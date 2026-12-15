@@ -124,7 +124,7 @@ export const manageService = Effect.fnUntraced(function* (
     return serviceDescription(current, manager.file)
   }
 
-  yield* prepareRegistration(manager.file, action === 'install')
+  yield* prepareChange(action, manager)
 
   if (action === 'uninstall') {
     if (current.loaded) {
@@ -185,6 +185,26 @@ const startService = Effect.fnUntraced(function* (
 
   return describe(ready.pid, ready.url)
 })
+
+const prepareChange = (action: ServiceOperation, manager: Manager) =>
+  action === 'install' ? checkInstall(manager) : prepareRegistration(manager.file, false)
+
+const checkInstall = (manager: Manager) =>
+  manager.ready.pipe(
+    Effect.timeout('3 seconds'),
+    Effect.mapError(
+      () =>
+        new ServiceError({
+          message: 'Cannot reach the user service manager. Check your login session.',
+        }),
+    ),
+    Effect.andThen(prepareRegistration(manager.file, true)),
+  )
+
+export const checkServiceInstall = localDatabase.pipe(
+  Effect.flatMap(registration),
+  Effect.flatMap(checkInstall),
+)
 
 export const localService = (action: ServiceOperation, target?: DesktopTarget) =>
   Effect.gen(function* () {

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { localDatabase } from '@harness/server/local-connection'
 import { withLocalServer } from '@harness/server/local-server'
-import { localService } from '@harness/server/service-lifecycle'
+import { checkServiceInstall, localService } from '@harness/server/service-lifecycle'
 import { Effect, Queue, Redacted, Schema, Stream } from 'effect'
 
 import { attach } from './attach.ts'
@@ -22,6 +22,11 @@ const nextRequest = (requests: Queue.Dequeue<Request>, owned: boolean) =>
   Queue.take(requests).pipe(
     Effect.repeat({ until: (action) => (owned ? action === 'install' : action !== 'install') }),
   )
+
+const describeFailure = (failure: { readonly _tag: string; readonly message?: string }) =>
+  failure._tag === 'ServiceError' && failure.message
+    ? failure.message
+    : 'Check your startup configuration and permissions.'
 
 export const connectDesktop = <E>(
   input: Stream.Stream<Uint8Array, E>,
@@ -47,11 +52,23 @@ export const connectDesktop = <E>(
         Effect.gen(function* () {
           const owned = owner !== undefined
 
-          yield* send(JSON.stringify({ link: Redacted.value(link), socket, owned, error }), owner)
+          while (true) {
+            yield* send(JSON.stringify({ link: Redacted.value(link), socket, owned, error }), owner)
 
-          const action = yield* nextRequest(requests, owned)
+            const action = yield* nextRequest(requests, owned)
 
-          return { action, socket }
+            if (action !== 'install') {
+              return { action, socket }
+            }
+
+            const check = yield* Effect.result(checkServiceInstall)
+
+            if (check._tag === 'Success') {
+              return { action, socket }
+            }
+
+            error = describeFailure(check.failure)
+          }
         })
 
       const connect = withLocalServer(
@@ -73,10 +90,7 @@ export const connectDesktop = <E>(
             : yield* localService(action, { entry, socket }).pipe(
                 Effect.match({
                   onSuccess: () => undefined,
-                  onFailure: (failure) =>
-                    failure._tag === 'ServiceError'
-                      ? failure.message
-                      : 'Check your startup configuration and permissions.',
+                  onFailure: describeFailure,
                 }),
               )
       }

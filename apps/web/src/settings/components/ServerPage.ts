@@ -169,34 +169,38 @@ const service = (h: H, status: ServerStatus, nativeControls: boolean, waiting: b
     .class('settings-section')
     .children(
       h.h2.class('settings-section-title').children('Background service'),
-      status.startup === 'Unsupported'
+      status.startup === 'Unknown'
         ? h.p
             .class('settings-status')
-            .children('This system does not support a background service.')
-        : h.div
-            .class('settings-rows')
-            .children(
-              h.div
-                .class('settings-row')
-                .children(
-                  h.span.class('settings-row-title settings-strong').children('Start at login'),
-                  h.span.class('settings-row-title muted').children(status.startup),
-                ),
-              h.div
-                .class('settings-row server-service')
-                .children(
-                  h.p.class('settings-row-title').children(serviceDetail(status.mode, native)),
-                  serviceActions(h, status, native, waiting),
-                  !native &&
-                    h.p
-                      .class('settings-row-detail')
-                      .children(
-                        'Using a custom database? Set ',
-                        h.code.class('settings-mono').children('HARNESS_DATABASE'),
-                        ' to the same path first.',
-                      ),
-                ),
-            ),
+            .children('Service status unavailable. Check your login session and refresh.')
+        : status.startup === 'Unsupported'
+          ? h.p
+              .class('settings-status')
+              .children('This system does not support a background service.')
+          : h.div
+              .class('settings-rows')
+              .children(
+                h.div
+                  .class('settings-row')
+                  .children(
+                    h.span.class('settings-row-title settings-strong').children('Start at login'),
+                    h.span.class('settings-row-title muted').children(status.startup),
+                  ),
+                h.div
+                  .class('settings-row server-service')
+                  .children(
+                    h.p.class('settings-row-title').children(serviceDetail(status.mode, native)),
+                    serviceActions(h, status, native, waiting),
+                    !native &&
+                      h.p
+                        .class('settings-row-detail')
+                        .children(
+                          'Using a custom database? Set ',
+                          h.code.class('settings-mono').children('HARNESS_DATABASE'),
+                          ' to the same path first.',
+                        ),
+                  ),
+              ),
     )
 }
 

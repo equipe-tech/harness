@@ -136,6 +136,7 @@ export const userService = (
       home,
       render: (launch: Launch) => launchAgent(label, launch),
       inspect,
+      ready: Effect.asVoid(invoke('/bin/launchctl', ['print-disabled', domain])),
       enable: Effect.void,
       enabled: invoke('/bin/launchctl', ['print-disabled', domain]).pipe(
         Effect.map(
@@ -159,6 +160,7 @@ export const userService = (
     file,
     home,
     render: systemdUnit,
+    ready: Effect.asVoid(systemctl('show', '--property=Version', '--value')),
     enable: Effect.asVoid(systemctl('enable', name)),
     enabled: systemctl('show', '--property=UnitFileState', '--value', name).pipe(
       Effect.map((state) => state?.trim() === 'enabled'),
@@ -187,7 +189,11 @@ export const registration = (database: string) =>
     const platform = process.platform
     const uid = process.getuid?.()
 
-    if ((platform !== 'linux' && platform !== 'darwin') || uid === undefined) {
+    if (
+      (platform !== 'linux' && platform !== 'darwin') ||
+      uid === undefined ||
+      (platform === 'linux' && systemctlPath === null)
+    ) {
       return yield* new ServiceError({
         message: 'User services require macOS or Linux with systemd.',
       })
@@ -208,7 +214,7 @@ export const serviceStatus = (database: string) =>
   > {
     const manager = yield* registration(database).pipe(Effect.orElseSucceed(() => undefined))
 
-    if (!manager || (process.platform === 'linux' && systemctlPath === null)) {
+    if (!manager) {
       return { pid: 0, startup: 'Unsupported' }
     }
 
@@ -216,7 +222,9 @@ export const serviceStatus = (database: string) =>
     const exists = yield* fs.exists(manager.file).pipe(Effect.orElseSucceed(() => undefined))
 
     if (!exists) {
-      return { pid: 0, startup: exists === false ? 'Disabled' : 'Unknown' }
+      const reachable = exists === false && (yield* Effect.isSuccess(manager.ready))
+
+      return { pid: 0, startup: reachable ? 'Disabled' : 'Unknown' }
     }
 
     const current = yield* manager.inspect.pipe(Effect.orElseSucceed(() => undefined))

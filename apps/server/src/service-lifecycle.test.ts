@@ -56,6 +56,7 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
 
   const manager = {
     ...agent,
+    ready: Effect.void,
     enable: Effect.sync(() => {
       enabled = true
     }),

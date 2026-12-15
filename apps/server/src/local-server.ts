@@ -253,8 +253,8 @@ const serve = Effect.fnUntraced(function* (database: string, trace: ServerTrace,
   return { ...server, socket }
 })
 
-export const withLocalServer = Effect.fnUntraced(function* <A>(
-  use: (url: URL, link: Redacted.Redacted<string>, socket: string) => Effect.Effect<A>,
+export const withLocalServer = Effect.fnUntraced(function* <A, R>(
+  use: (url: URL, link: Redacted.Redacted<string>, socket: string) => Effect.Effect<A, never, R>,
   mode: LaunchMode = 'Foreground',
 ) {
   const fs = yield* FileSystem.FileSystem

@@ -152,7 +152,13 @@ test('polls only while live and authorizes native actions from the latest confir
 })
 
 test('uses CLI commands in a browser and for foreground servers even with native controls', () => {
-  HtmlScene.start(ServerPageNoDeps, { live: true, nativeControls: false })
+  HtmlScene.start(ServerPageNoDeps, { live: true, nativeControls: true })
+    .loaded('status', { ...desktop, startup: 'Unknown' })
+    .expect(links)
+    .toBeAbsent()
+    .expect(Locator.text('harness service install'))
+    .toBeAbsent()
+    .props({ live: true, nativeControls: false })
     .loaded('status', service)
     .expect(links)
     .toBeAbsent()
