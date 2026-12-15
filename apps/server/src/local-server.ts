@@ -44,9 +44,13 @@ import { localProjectFolders } from './project-folders.ts'
 import { getProjectNamingSettings, ProjectNamingStore } from './project-naming-settings.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { makeRenameBranch } from './rename-branch.ts'
+import { ServerStatusReader } from './server-status.ts'
+import type { LaunchMode } from './server-status.ts'
 import { makeServerTrace, TraceRetention } from './server-trace.ts'
+import type { ServerTrace } from './server-trace.ts'
 import { watchServerVitals } from './server-vitals.ts'
 import { serveWorkspace } from './server.ts'
+import { serviceStatus } from './service-manager.ts'
 import { threadArchiveLayer } from './thread-archive.ts'
 import { threadCreationLayer } from './thread-creation.ts'
 import { threadDeletionLayer } from './thread-deletion.ts'
@@ -139,10 +143,7 @@ const loadSessionKey = Effect.fnUntraced(function* (database: string) {
   return created
 })
 
-const serve = Effect.fnUntraced(function* (
-  database: string,
-  retention: typeof TraceRetention.Service,
-) {
+const serve = Effect.fnUntraced(function* (database: string, trace: ServerTrace, mode: LaunchMode) {
   const fs = yield* FileSystem.FileSystem
   const port = yield* serverPort
   const socket = join(yield* fs.makeTempDirectoryScoped({ prefix: 'harness-' }), 'server.sock')
@@ -192,7 +193,7 @@ const serve = Effect.fnUntraced(function* (
     Layer.provide([
       catalog,
       Layer.succeedContext(reclaim),
-      Layer.succeed(TraceRetention, retention),
+      Layer.succeed(TraceRetention, trace),
       BunServices.layer,
     ]),
   )
@@ -205,6 +206,11 @@ const serve = Effect.fnUntraced(function* (
     port,
     token: Redacted.make(token),
     sessionKey: key,
+    status: ServerStatusReader.layer(
+      mode,
+      serviceStatus(database).pipe(Effect.provide(BunServices.layer)),
+      trace.latestVitals,
+    ),
     workspace: localWorkspace(database, catalog, { models, tools, accounts }),
     folders,
     naming,
@@ -247,8 +253,9 @@ const serve = Effect.fnUntraced(function* (
   return { ...server, socket }
 })
 
-export const withLocalServer = Effect.fnUntraced(function* (
-  use: (url: URL, link: Redacted.Redacted<string>, socket: string) => Effect.Effect<void>,
+export const withLocalServer = Effect.fnUntraced(function* <A>(
+  use: (url: URL, link: Redacted.Redacted<string>, socket: string) => Effect.Effect<A>,
+  mode: LaunchMode = 'Foreground',
 ) {
   const fs = yield* FileSystem.FileSystem
   const database = yield* localDatabase
@@ -263,7 +270,7 @@ export const withLocalServer = Effect.fnUntraced(function* (
 
           yield* Effect.forkScoped(watchServerVitals(trace, dirname(database)))
 
-          const server = yield* Effect.withTracer(serve(database, trace), trace.tracer)
+          const server = yield* Effect.withTracer(serve(database, trace, mode), trace.tracer)
 
           if (server.pairingLink === undefined) {
             return yield* Effect.die('Local server started without browser authentication')

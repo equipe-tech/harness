@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-02
 
-**Status:** Accepted
+**Status:** Accepted. [ADR-0066](0066-run-the-local-server-as-an-optional-user-service.md) amends item 9 for explicit service commands.
 
 ## Context
 

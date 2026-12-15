@@ -75,7 +75,7 @@ export const launchRuntime = (failed: () => void) => {
 
       return readProfile(first.value)
     },
-    request: () => child.stdin.write('connect\n'),
+    request: (action: string) => child.stdin.write(`${action}\n`),
     messages,
     async stop() {
       stopping = true

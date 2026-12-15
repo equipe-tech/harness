@@ -27,6 +27,7 @@ const sidebarActions = (preview: boolean) => ({
   unarchivedThread: !preview && ((id: ThreadId) => AppMessage.RequestedUnarchive({ id })),
   requestedArchiveUndo: AppMessage.RequestedArchiveUndo(),
   openedSettings: AppMessage.OpenedSettings(),
+  openedServerSettings: AppMessage.OpenedServerSettings(),
   changedProjectMenu: (open: boolean) => AppMessage.ChangedProjectMenu({ open }),
   pickedProjectSource:
     !preview && ((source: ProjectSource) => AppMessage.PickedProjectSource({ source })),
@@ -81,6 +82,7 @@ export const navigation = (
       liveSidebar(workspace.value, thread, state.selected, state.threadChanges),
       {
         ...state,
+        reconnecting: workspace.value.reconnecting === true,
         ...(isComposing(workspace, state.composing, state.selected) && { selected: null }),
         noProjects: AsyncResult.isSuccess(projects) && projects.value.projects.length === 0,
       },

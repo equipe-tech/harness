@@ -25,7 +25,7 @@ bun run verify
 bun run test
 ```
 
-Run `bun run desktop` to open Harness in Electron. It connects to your local server or starts one for the lifetime of the window. See [desktop setup](dev/docs/GETTING_STARTED.md#open-the-desktop-app).
+Run `bun run desktop` to open Harness in Electron. It connects to your local server or starts one until the app quits. On macOS, closing the window keeps the app running. To keep runs active even after quitting, [install the optional user service](dev/docs/GETTING_STARTED.md#run-the-server-in-the-background). See [desktop setup](dev/docs/GETTING_STARTED.md#open-the-desktop-app).
 
 ## Workspace
 

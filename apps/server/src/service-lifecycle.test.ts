@@ -1,0 +1,135 @@
+import { beforeAll, expect, test } from 'bun:test'
+import { join } from 'node:path'
+
+import { BunServices } from '@effect/platform-bun'
+import { ConfigProvider, Effect, FileSystem } from 'effect'
+
+import { manageService } from './service-lifecycle.ts'
+import type { ServiceOperation } from './service-lifecycle.ts'
+import { userService } from './service-manager.ts'
+
+const lifecycle = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const home = yield* fs.realPath(yield* fs.makeTempDirectoryScoped())
+  const database = join(home, 'project & tests.sqlite')
+  const env = { HOME: home, HARNESS_DATABASE: database, HARNESS_PORT: '0', PATH: '/usr/bin:/bin' }
+
+  const launch = () =>
+    Bun.spawn({
+      cmd: [
+        process.execPath,
+        '--no-env-file',
+        '--no-install',
+        join(import.meta.dir, '../../cli/src/main.ts'),
+        'server',
+        '--quiet',
+      ],
+      env,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+
+  let child: ReturnType<typeof launch> | undefined
+  const output = new Array<string>()
+
+  const stop = async () => {
+    if (child) {
+      child.kill('SIGTERM')
+
+      await child.exited
+
+      output.push(await child.stdout.text(), await child.stderr.text())
+
+      child = undefined
+    }
+  }
+
+  yield* Effect.addFinalizer(() => Effect.promise(stop))
+
+  const manager = {
+    ...userService('darwin', home, 123, database, home),
+    inspect: Effect.sync(() => ({ loaded: child !== undefined, pid: child?.pid ?? 0 })),
+    start: Effect.sync(() => {
+      if (child) {
+        throw new Error('Attempted to replace a live process')
+      }
+
+      child = launch()
+    }),
+    stop: Effect.promise(stop),
+  }
+
+  const run = (action: ServiceOperation, service = manager) =>
+    manageService(action, database, service).pipe(
+      Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+    )
+
+  yield* run('install')
+
+  const original = child?.pid
+  const file = yield* fs.readFileString(manager.file)
+
+  yield* run('install')
+
+  const reused = child?.pid
+  const other = { ...manager, inspect: Effect.succeed({ loaded: false, pid: 0 }) }
+  const conflict = yield* Effect.flip(run('restart', other))
+  const afterConflict = child?.pid
+
+  yield* run('restart')
+
+  const restarted = child?.pid
+
+  const stale = yield* Effect.flip(
+    manageService('uninstall', database, manager, { entry: Bun.main, socket: '/old/server.sock' }),
+  )
+
+  const afterStaleRequest = child?.pid
+
+  yield* run('uninstall')
+
+  return {
+    file,
+    original,
+    reused,
+    conflict: conflict._tag,
+    afterConflict,
+    restarted,
+    afterStaleRequest,
+    stale: stale._tag,
+    output: output.join(''),
+    registered: yield* fs.exists(manager.file),
+    published: yield* fs.exists(`${database}.server.json`),
+    retained: yield* fs.exists(database),
+  }
+})
+
+let observed: Effect.Success<typeof lifecycle>
+
+beforeAll(async () => {
+  observed = await Effect.runPromise(
+    lifecycle.pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds')),
+  )
+})
+
+test('install reuses its server and restart refuses a different owner', () => {
+  expect(observed.original).toBeGreaterThan(0)
+  expect(observed.reused).toBe(observed.original)
+  expect(observed.conflict).toBe('ServiceError')
+  expect(observed.afterConflict).toBe(observed.original)
+  expect(observed.restarted).not.toBe(observed.original)
+})
+
+test('a desktop confirmation for a previous socket cannot uninstall a replacement', () => {
+  expect(observed.stale).toBe('ServiceError')
+  expect(observed.afterStaleRequest).toBe(observed.restarted)
+})
+
+test('the service keeps pairing links out of logs and removes only the registration and live state', () => {
+  expect(observed.output).toBe('')
+  expect(observed.file).toContain('project &amp; tests.sqlite</string>')
+  expect(observed.file).toContain('<string>--quiet</string>')
+  expect(observed.registered).toBe(false)
+  expect(observed.published).toBe(false)
+  expect(observed.retained).toBe(true)
+})

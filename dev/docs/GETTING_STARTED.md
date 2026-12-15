@@ -64,6 +64,26 @@ Harness uses the original working directory even if you resume from another dire
 
 Press Ctrl-C once to cancel the run. Press Ctrl-C again to exit without waiting for the server. A run that you do not cancel continues on the server after the CLI exits. A prompt can have at most 10,000 characters.
 
+## Run the server in the background
+
+Click the connection indicator beside **Settings** or go to **Settings > Workspace > Server** to check the current server, startup at login, active runs, uptime, CPU and memory. Expand **Diagnostics** for the port, heap, event loop lag, disk space and child processes. The first vitals sample takes about 30 seconds. The page refreshes every five seconds while open.
+
+To keep runs active after quitting the desktop app, wait for active runs to finish, then choose **Install service** and confirm in the native dialog. Installing, restarting or uninstalling from the desktop interrupts active runs and reloads the workspace. Uninstalling returns to a desktop-owned server. Keep the installing app in place. The browser, AppImage and servers started in a terminal show CLI instructions instead.
+
+For a terminal installation, use the [linked CLI](#run-a-thread-in-your-terminal) from a trusted checkout that will stay on disk. The desktop installer does not install the CLI or register a service.
+
+1. Wait for active runs to finish. Quit the desktop app if it started the server (Command-Q on macOS), or stop the foreground server with Ctrl-C.
+2. Run `harness service install` as your normal user. This starts the server now and registers it for future logins. On macOS it uses a launchd agent in your graphical session. On Linux it requires a systemd user manager. To keep the Linux service running after logout, ask your administrator about user lingering.
+3. Run `harness service status` to check the server address, process ID, and registration path. Open the desktop app, run a prompt, or use `harness open` to sign in from a browser. The service does not print pairing links to logs.
+
+Use the same `HARNESS_DATABASE` for every command and client. Installation records the database, `HARNESS_PORT`, home directory, absolute entries in `PATH`, and paths to Bun and the CLI. The service uses the user manager's environment, not the rest of the installing shell's environment. Make sure Git and any provider tools are on the path before installation. Each database needs its own available port.
+
+- `harness service install` leaves an already running service alone. If another server owns the database, installation refuses to take over.
+- `harness service restart` restarts the server with its installed configuration. Reactivate or reopen the desktop app to reconnect to the new socket.
+- `harness service uninstall` stops the service and removes it from startup without deleting threads or credentials. Uninstall and reinstall to change the recorded paths or port.
+
+Restart and uninstall interrupt active runs on the service. If startup cannot be confirmed, check the registration with `harness service status` and check whether the port is free. Remove the registration with `harness service uninstall` if you no longer want automatic startup.
+
 ## Open the desktop app
 
 For an installed build on macOS or Linux, choose the [installer for your processor](../../README.md#desktop) from the [latest stable release](https://github.com/equipe-tech/harness/releases/latest). The installers include Electron, Bun, the web app, server and ripgrep. Provider sign-in and external tools such as Git, GitHub CLI and Claude Code are separate.
@@ -78,8 +98,10 @@ bun run desktop
 
 The first launch downloads Electron. The desktop window shows the same workspace as the browser and signs in automatically. Run the command again to bring the existing window forward. If a separately started server changed ports, the window pairs with the new server.
 
-- If a server already owns the selected database, the desktop app connects to it. Closing the window leaves that server and its runs active.
-- Otherwise the command starts the server in the current shell environment. Closing the window stops that server and interrupts its runs, including runs started from other clients. To keep work running after you quit, start `harness server` in another terminal **before** opening the desktop app.
+On macOS, closing the window hides it. Click the Dock icon to restore it, or use Command-Q to quit. On Linux, closing the window quits the app.
+
+- If a server already owns the selected database, the desktop app connects to it. Quitting leaves that server and its runs active.
+- Otherwise the app starts the server. Quitting interrupts its runs, including runs started from other clients. To keep work running after you quit, [install the user service](#run-the-server-in-the-background) or start `harness server` in another terminal **before** opening the desktop app.
 
 Use the same `HARNESS_DATABASE` as the CLI. `HARNESS_PORT` applies only when starting a server. Desktop preferences and drafts live in a separate Chromium profile for each database, under `~/.harness/desktop/`. Like browser storage, they are specific to the server port. If the session expires, quit and reopen the desktop app.
 

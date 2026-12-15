@@ -329,6 +329,7 @@ export const AppNoDeps = AppDef.make({
     ChangedPanelOverlay: ($, { overlaid }) => $.evolve({ overlaidPanel: overlaid }),
     ChangedSidebarOverlay: ($, { overlaid }) => $.evolve({ overlaidSidebar: overlaid }),
     OpenedSettings: ($) => $.evolve(openedSettings($.model)),
+    OpenedServerSettings: ($) => $.evolve({ ...openedSettings($.model), settings: 'Server' }),
     PickedSettingsArea: ($, { area }) =>
       $.evolve({ settings: area, settingsProject: null, panelOpen: false }),
     ClosedSettings: ($) => $.evolve({ settings: null, panelOpen: false }),

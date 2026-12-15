@@ -31,25 +31,20 @@ const launch = Effect.gen(function* () {
     }),
   )
 
-  const connect = connectDesktop((line, owner) =>
-    Effect.gen(function* () {
-      if (owner) {
-        yield* Console.log(`Harness: ${owner} (stops when you quit the desktop app)`)
-      }
+  const requests = connectDesktop(
+    child.stdout,
+    join(import.meta.dir, 'sidecar.ts'),
+    (line, owner) =>
+      Effect.gen(function* () {
+        if (owner) {
+          yield* Console.log(`Harness: ${owner} (stops when you quit the desktop app)`)
+        }
 
-      yield* Queue.offer(input, `${line}\n`)
-    }),
+        yield* Queue.offer(input, `${line}\n`)
+      }),
   )
 
-  const requests = child.stdout.pipe(
-    Stream.decodeText(),
-    Stream.splitLines,
-    Stream.filter((line) => line === 'connect'),
-    Stream.runForEach(() => connect),
-    Effect.andThen(Effect.never),
-  )
-
-  yield* Effect.raceFirst(child.exitCode, requests).pipe(
+  yield* Effect.raceFirst(child.exitCode, requests.pipe(Effect.andThen(Effect.never))).pipe(
     Effect.flatMap((code) =>
       code === 0 ? Effect.void : fail(`Electron exited with code ${code}.`),
     ),

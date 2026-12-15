@@ -140,7 +140,7 @@ test('keeps equal messages by reference without hiding an edited reply', () => {
   expect(updated?.timeline[1]).toMatchObject({ text: 'Done' })
 })
 
-test('reuses unchanged rows after reconnect while reflecting reordering and title edits', async () => {
+test('marks retained rows as reconnecting until a fresh snapshot reorders and edits them', async () => {
   const other = { ...row, id: ThreadId.make('other'), title: 'Other' }
 
   const initial = {
@@ -203,13 +203,15 @@ test('reuses unchanged rows after reconnect while reflecting reordering and titl
       const watch = yield* WorkspaceWatch
       const pull = yield* Stream.toPull(watch)
       const first = yield* pull
-      const next = yield* Effect.forkChild(pull, { startImmediately: true })
 
       yield* Deferred.succeed(disconnect, undefined)
 
+      const reconnecting = yield* pull
+      const next = yield* Effect.forkChild(pull, { startImmediately: true })
+
       yield* TestClock.adjust('1 second')
 
-      return [first, yield* Fiber.join(next)] as const
+      return [first, reconnecting, yield* Fiber.join(next)] as const
     }).pipe(
       Effect.provide(workspaceWatches(protocol, { token: () => undefined, lock: () => undefined })),
     )
@@ -220,6 +222,6 @@ test('reuses unchanged rows after reconnect while reflecting reordering and titl
     Effect.runPromise,
   )
 
-  expect(received).toEqual([[initial], [replacement]])
-  expect(received[1][0].threads[1]).toBe(received[0][0].threads[0])
+  expect(received).toEqual([[initial], [{ ...initial, reconnecting: true }], [replacement]])
+  expect(received[2][0].threads[1]).toBe(received[0][0].threads[0])
 })

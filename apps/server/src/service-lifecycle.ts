@@ -1,0 +1,190 @@
+import { homedir } from 'node:os'
+import { delimiter, dirname, isAbsolute, join } from 'node:path'
+
+import { Config, Data, Effect, FileSystem, Option, Schedule } from 'effect'
+
+import { localDatabase, readServerState } from './local-connection.ts'
+import { serverPort } from './local-server.ts'
+import { registration, ServiceError } from './service-manager.ts'
+import type { userService } from './service-manager.ts'
+
+export type ServiceOperation = 'install' | 'status' | 'restart' | 'uninstall'
+
+type Manager = ReturnType<typeof userService>
+
+const installFile = Effect.fnUntraced(function* (
+  manager: Manager,
+  database: string,
+  entry: string,
+) {
+  const fs = yield* FileSystem.FileSystem
+  const directory = dirname(manager.file)
+  const path = yield* Config.String('PATH')
+  const port = yield* serverPort
+
+  const launch = {
+    home: homedir(),
+    executable: process.execPath,
+    entry,
+    path: path.split(delimiter).filter(isAbsolute).join(delimiter),
+    database,
+    port,
+  }
+
+  if (!launch.path || Object.values(launch).some((value) => /\p{Cc}/u.test(String(value)))) {
+    return yield* new ServiceError({ message: 'Invalid path for the Harness service.' })
+  }
+
+  yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 })
+
+  const temporary = yield* fs.makeTempDirectoryScoped({ directory })
+  const draft = join(temporary, 'service')
+
+  yield* fs.writeFileString(draft, manager.render(launch), { mode: 0o600 })
+
+  yield* fs.rename(draft, manager.file)
+}, Effect.scoped)
+
+class Starting extends Data.TaggedError('Starting') {}
+
+const waitForServer = (manager: Manager, database: string, previous: number) =>
+  Effect.gen(function* () {
+    const state = yield* readServerState(database)
+
+    if (Option.isSome(state) && state.value.pid !== previous) {
+      const { pid } = yield* manager.inspect
+
+      if (pid === state.value.pid) {
+        return state.value
+      }
+    }
+
+    return yield* new Starting()
+  }).pipe(
+    Effect.retry({
+      while: (error) => error._tag === 'Starting',
+      schedule: Schedule.spaced('150 millis'),
+      times: 100,
+    }),
+    Effect.mapError((error) =>
+      error._tag === 'Starting'
+        ? new ServiceError({
+            message: 'Could not confirm startup. Check harness service status and the server port.',
+          })
+        : error,
+    ),
+  )
+
+const describe = (pid: number, url: URL) => `Harness service running at ${url} (pid ${pid}).`
+
+type DesktopTarget = { readonly entry: string; readonly socket: string }
+
+const inspectService = Effect.fnUntraced(function* (
+  database: string,
+  manager: Manager,
+  socket?: string,
+) {
+  const fs = yield* FileSystem.FileSystem
+  const installed = yield* fs.exists(manager.file)
+  const current = installed ? yield* manager.inspect : { loaded: false, pid: 0 }
+  const owner = Option.getOrUndefined(yield* readServerState(database))
+
+  if (
+    socket !== undefined &&
+    (!installed || owner?.socket !== socket || owner.pid !== current.pid)
+  ) {
+    return yield* new ServiceError({
+      message: 'The service changed. Reopen Harness and try again.',
+    })
+  }
+
+  return { ...current, installed, owner }
+})
+
+const notInstalled = (action: ServiceOperation) =>
+  action === 'restart'
+    ? Effect.fail(new ServiceError({ message: 'Run harness service install first.' }))
+    : Effect.succeed('Harness service not installed.')
+
+export const manageService = Effect.fnUntraced(function* (
+  action: ServiceOperation,
+  database: string,
+  manager: Manager,
+  target?: DesktopTarget,
+) {
+  const current = yield* inspectService(
+    database,
+    manager,
+    action === 'install' ? undefined : target?.socket,
+  )
+
+  if (!current.installed && action !== 'install') {
+    return yield* notInstalled(action)
+  }
+
+  if (action === 'status') {
+    return serviceDescription(current, manager.file)
+  }
+
+  if (action === 'uninstall') {
+    if (current.loaded) {
+      yield* manager.stop
+    }
+
+    yield* manager.remove
+
+    return 'Harness service uninstalled.'
+  }
+
+  return yield* startService(action, manager, database, current, target?.entry ?? Bun.main)
+})
+
+type ServiceState = Effect.Success<ReturnType<typeof inspectService>>
+
+const serviceDescription = ({ owner, pid }: ServiceState, file: string) => {
+  const status =
+    owner && owner.pid === pid
+      ? describe(pid, owner.url)
+      : 'Harness service installed but not ready.'
+
+  return `${status}\n${file}`
+}
+
+const startService = Effect.fnUntraced(function* (
+  action: 'install' | 'restart',
+  manager: Manager,
+  database: string,
+  { loaded, pid, owner }: ServiceState,
+  entry: string,
+) {
+  if (owner && owner.pid !== pid) {
+    return yield* new ServiceError({
+      message: `Another Harness server owns this database (pid ${owner.pid}). Quit the desktop app or stop that server first.`,
+    })
+  }
+
+  if (action === 'install' && owner) {
+    return describe(pid, owner.url)
+  }
+
+  if (action === 'install') {
+    yield* installFile(manager, database, entry)
+  }
+
+  if (loaded) {
+    yield* manager.stop
+  }
+
+  yield* manager.start
+
+  const ready = yield* waitForServer(manager, database, pid)
+
+  return describe(ready.pid, ready.url)
+})
+
+export const localService = (action: ServiceOperation, target?: DesktopTarget) =>
+  Effect.gen(function* () {
+    const database = yield* localDatabase
+
+    return yield* manageService(action, database, yield* registration(database), target)
+  })
