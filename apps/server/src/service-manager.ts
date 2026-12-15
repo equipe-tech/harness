@@ -136,6 +136,7 @@ export const userService = (
       home,
       render: (launch: Launch) => launchAgent(label, launch),
       inspect,
+      enable: Effect.void,
       enabled: invoke('/bin/launchctl', ['print-disabled', domain]).pipe(
         Effect.map(
           (output) =>
@@ -158,6 +159,7 @@ export const userService = (
     file,
     home,
     render: systemdUnit,
+    enable: Effect.asVoid(systemctl('enable', name)),
     enabled: systemctl('show', '--property=UnitFileState', '--value', name).pipe(
       Effect.map((state) => state?.trim() === 'enabled'),
     ),
@@ -168,7 +170,7 @@ export const userService = (
     start: Effect.gen(function* () {
       yield* reload
 
-      yield* systemctl('enable', '--now', name)
+      yield* systemctl('start', name)
     }),
     remove: Effect.gen(function* () {
       yield* systemctl('disable', name)

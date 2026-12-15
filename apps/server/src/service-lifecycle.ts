@@ -163,12 +163,16 @@ const startService = Effect.fnUntraced(function* (
     })
   }
 
-  if (action === 'install' && owner) {
-    return describe(pid, owner.url)
-  }
-
   if (action === 'install') {
-    yield* installFile(manager, database, entry)
+    if (!owner) {
+      yield* installFile(manager, database, entry)
+    }
+
+    yield* manager.enable
+
+    if (owner) {
+      return describe(pid, owner.url)
+    }
   }
 
   if (loaded) {

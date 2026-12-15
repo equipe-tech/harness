@@ -36,6 +36,7 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
       stderr: 'pipe',
     })
 
+  let enabled = false
   let child: ReturnType<typeof launch> | undefined
   const output = new Array<string>()
 
@@ -55,6 +56,9 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
 
   const manager = {
     ...agent,
+    enable: Effect.sync(() => {
+      enabled = true
+    }),
     inspect: Effect.sync(() => ({ loaded: child !== undefined, pid: child?.pid ?? 0 })),
     start: Effect.sync(() => {
       if (child) {
@@ -76,6 +80,7 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
 
   yield* run('install')
 
+  const installedAtLogin = enabled
   const original = child?.pid
   const publishedPid = Option.getOrThrow(yield* readServerState(database)).pid
   const file = yield* fs.readFileString(manager.file)
@@ -86,6 +91,8 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
   const other = { ...manager, inspect: Effect.succeed({ loaded: false, pid: 0 }) }
   const conflict = yield* Effect.flip(run('restart', other))
   const afterConflict = child?.pid
+
+  enabled = false
 
   yield* run('restart')
 
@@ -101,6 +108,8 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
 
   return {
     file,
+    installedAtLogin,
+    restartedAtLogin: enabled,
     original,
     publishedPid,
     reused,
@@ -131,6 +140,11 @@ test('install reuses its server and restart refuses a different owner', () => {
   expect(observed.conflict).toBe('ServiceError')
   expect(observed.afterConflict).toBe(observed.original)
   expect(observed.restarted).not.toBe(observed.original)
+})
+
+test('only install opts into startup at login, even if restart finds it disabled', () => {
+  expect(observed.installedAtLogin).toBe(true)
+  expect(observed.restartedAtLogin).toBe(false)
 })
 
 test('a desktop confirmation for a previous socket cannot uninstall a replacement', () => {
