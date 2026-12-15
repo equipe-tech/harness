@@ -1,5 +1,6 @@
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
 
+import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
 import { Config, Data, Effect, FileSystem, Option, Schedule } from 'effect'
 
 import { localDatabase, readServerState } from './local-connection.ts'
@@ -7,6 +8,7 @@ import { serverPort } from './local-server.ts'
 import { registration, ServiceError } from './service-manager.ts'
 import type { userService } from './service-manager.ts'
 import { prepareRegistration } from './service-registration.ts'
+import { stopConfirmedService } from './service-stop.ts'
 
 export type ServiceOperation = 'install' | 'status' | 'restart' | 'uninstall'
 
@@ -104,17 +106,16 @@ const notInstalled = (action: ServiceOperation) =>
     ? Effect.fail(new ServiceError({ message: 'Run harness service install first.' }))
     : Effect.succeed('Harness service not installed.')
 
-export const manageService = Effect.fnUntraced(function* (
+const confirmedSocket = (action: ServiceOperation, target?: DesktopTarget) =>
+  action === 'install' ? undefined : target?.socket
+
+const perform = Effect.fnUntraced(function* (
   action: ServiceOperation,
   database: string,
   manager: Manager,
   target?: DesktopTarget,
 ) {
-  const current = yield* inspectService(
-    database,
-    manager,
-    action === 'install' ? undefined : target?.socket,
-  )
+  const current = yield* inspectService(database, manager, confirmedSocket(action, target))
 
   if (!current.installed && action !== 'install') {
     return yield* notInstalled(action)
@@ -126,9 +127,35 @@ export const manageService = Effect.fnUntraced(function* (
 
   yield* prepareChange(action, manager)
 
+  if (target && action !== 'install') {
+    return yield* changeConfirmedService(action, database, manager, target.socket, current.pid)
+  }
+
+  if (action !== 'uninstall') {
+    return yield* startService(action, manager, database, current, target?.entry ?? Bun.main)
+  }
+
+  if (current.loaded) {
+    yield* manager.stop
+  }
+
+  yield* manager.remove
+
+  return 'Harness service uninstalled.'
+})
+
+const changeConfirmedService = Effect.fnUntraced(function* (
+  action: 'uninstall' | 'restart',
+  database: string,
+  manager: Manager,
+  socket: string,
+  pid: number,
+) {
+  const loaded = yield* stopConfirmedService(database, manager, socket, pid)
+
   if (action === 'uninstall') {
-    if (current.loaded) {
-      yield* manager.stop
+    if (loaded) {
+      yield* manager.unload
     }
 
     yield* manager.remove
@@ -136,8 +163,38 @@ export const manageService = Effect.fnUntraced(function* (
     return 'Harness service uninstalled.'
   }
 
-  return yield* startService(action, manager, database, current, target?.entry ?? Bun.main)
+  const start = loaded ? manager.resume : manager.start
+
+  yield* start
+
+  const ready = yield* waitForServer(manager, database, pid)
+
+  return describe(ready.pid, ready.url)
 })
+
+export const manageService = (
+  action: ServiceOperation,
+  database: string,
+  manager: Manager,
+  target?: DesktopTarget,
+) => {
+  const run = perform(action, database, manager, target)
+
+  if (action === 'status') {
+    return run
+  }
+
+  return Effect.flatMap(SqliteFileLock, (lock) => lock.exclusive(() => run)).pipe(
+    Effect.provide(SqliteFileLock.layer(`${database}.service-lock`, 0)),
+    Effect.catchTag('SqliteFileLockError', () =>
+      Effect.fail(
+        new ServiceError({
+          message: 'Could not lock the service. Check for another change and try again.',
+        }),
+      ),
+    ),
+  )
+}
 
 type ServiceState = Effect.Success<ReturnType<typeof inspectService>>
 

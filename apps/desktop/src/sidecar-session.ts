@@ -1,4 +1,4 @@
-import { withLocalServer } from '@harness/server/local-server'
+import { runQuietServer } from '@harness/server/local-server'
 import { Effect, FileSystem, Stdio, Stream } from 'effect'
 
 import { connectDesktop, desktopProfile } from './desktop-server.ts'
@@ -8,7 +8,7 @@ export const sidecarSession = Effect.gen(function* () {
   const [directory, flag] = yield* io.args
 
   if (directory === 'server' && flag === '--quiet') {
-    return yield* withLocalServer(() => Effect.never)
+    return yield* runQuietServer
   }
 
   if (directory) {

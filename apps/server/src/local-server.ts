@@ -30,6 +30,7 @@ import {
   Redacted,
   Schema,
 } from 'effect'
+import type { PlatformError } from 'effect'
 
 import { sessionKeyLength } from './browser-session.ts'
 import { GitHubConnection } from './github-connection.ts'
@@ -51,6 +52,7 @@ import type { ServerTrace } from './server-trace.ts'
 import { watchServerVitals } from './server-vitals.ts'
 import { serveWorkspace } from './server.ts'
 import { serviceStatus } from './service-manager.ts'
+import { awaitServiceStop } from './service-stop.ts'
 import { threadArchiveLayer } from './thread-archive.ts'
 import { threadCreationLayer } from './thread-creation.ts'
 import { threadDeletionLayer } from './thread-deletion.ts'
@@ -254,7 +256,11 @@ const serve = Effect.fnUntraced(function* (database: string, trace: ServerTrace,
 })
 
 export const withLocalServer = Effect.fnUntraced(function* <A, R>(
-  use: (url: URL, link: Redacted.Redacted<string>, socket: string) => Effect.Effect<A, never, R>,
+  use: (
+    url: URL,
+    link: Redacted.Redacted<string>,
+    socket: string,
+  ) => Effect.Effect<A, PlatformError.PlatformError, R>,
   mode: LaunchMode = 'Foreground',
 ) {
   const fs = yield* FileSystem.FileSystem
@@ -292,6 +298,8 @@ export const withLocalServer = Effect.fnUntraced(function* <A, R>(
     ),
   )
 })
+
+export const runQuietServer = withLocalServer((_url, _link, socket) => awaitServiceStop(socket))
 
 export const runLocalServer = withLocalServer((url, link) =>
   Effect.gen(function* () {

@@ -1,5 +1,5 @@
 import { readServerState } from '@harness/server/local-connection'
-import { runLocalServer, withLocalServer } from '@harness/server/local-server'
+import { runLocalServer, runQuietServer } from '@harness/server/local-server'
 import { Effect, Option } from 'effect'
 import { Command, Flag } from 'effect/cli'
 
@@ -29,7 +29,7 @@ export const serverCommand = Command.make(
     ),
   },
   ({ quiet }) =>
-    (quiet ? withLocalServer(() => Effect.never) : runLocalServer).pipe(
+    (quiet ? runQuietServer : runLocalServer).pipe(
       Effect.raceFirst(terminated),
       Effect.catchTag('ServerOwnershipError', (error) =>
         Effect.map(readServerState(error.database), (state) =>

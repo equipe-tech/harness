@@ -44,7 +44,7 @@ const launchAgent = (label: string, launch: Launch) => `<?xml version="1.0" enco
 <dict>${Object.entries(environment(launch))
   .map(([key, value]) => `<key>${key}</key>${plistString(value)}`)
   .join('')}</dict>
-<key>KeepAlive</key><true/>
+<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 <key>RunAtLoad</key><true/>
 </dict>
 </plist>
@@ -124,6 +124,8 @@ export const userService = (
     const domain = `gui/${uid}`
     const target = `${domain}/${label}`
 
+    const bootout = Effect.asVoid(invoke('/bin/launchctl', ['bootout', '--wait', target]))
+
     const inspect = invoke('/bin/launchctl', ['print', target], 113).pipe(
       Effect.map((output) => ({
         loaded: output !== undefined,
@@ -146,7 +148,9 @@ export const userService = (
               .some((line) => line.includes(`"${label}"`) && line.includes('disabled')),
         ),
       ),
-      stop: Effect.asVoid(invoke('/bin/launchctl', ['bootout', '--wait', target])),
+      resume: Effect.asVoid(invoke('/bin/launchctl', ['kickstart', target])),
+      unload: bootout,
+      stop: bootout,
       start: Effect.asVoid(invoke('/bin/launchctl', ['bootstrap', domain, file])),
       remove: removeFile(file),
     }
@@ -168,6 +172,8 @@ export const userService = (
     inspect: systemctl('show', '--property=MainPID', '--value', name).pipe(
       Effect.map((output) => ({ loaded: true, pid: Number(output?.trim()) })),
     ),
+    resume: Effect.asVoid(systemctl('start', name)),
+    unload: Effect.void,
     stop: Effect.asVoid(systemctl('stop', name)),
     start: Effect.gen(function* () {
       yield* reload

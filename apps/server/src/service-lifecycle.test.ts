@@ -60,7 +60,11 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
     enable: Effect.sync(() => {
       enabled = true
     }),
-    inspect: Effect.sync(() => ({ loaded: child !== undefined, pid: child?.pid ?? 0 })),
+    inspect: Effect.sync(() => ({
+      loaded: child !== undefined,
+      pid: child?.exitCode === null ? child.pid : 0,
+    })),
+    unload: Effect.promise(stop),
     start: Effect.sync(() => {
       if (child) {
         throw new Error('Attempted to replace a live process')
@@ -105,10 +109,47 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
 
   const afterStaleRequest = child?.pid
 
-  yield* run('uninstall')
+  const owner = Option.getOrThrow(yield* readServerState(database))
+  const target = { entry, socket: owner.socket }
+  let first = true
+
+  const replacing = {
+    ...manager,
+    inspect: Effect.sync(() => {
+      const pid = first ? owner.pid : owner.pid + 1
+
+      first = false
+
+      return { loaded: true, pid }
+    }),
+  }
+
+  const replaced = yield* Effect.flip(manageService('uninstall', database, replacing, target))
+
+  const competing = run('restart').pipe(
+    Effect.provide(BunServices.layer),
+    Effect.flip,
+    Effect.orDie,
+  )
+
+  let blocked = false
+
+  const confirmed = {
+    ...manager,
+    stop: Effect.die('A desktop action must not stop the job by name'),
+    unload: Effect.gen(function* () {
+      blocked = (yield* competing)._tag === 'ServiceError'
+
+      yield* manager.unload
+    }),
+  }
+
+  yield* manageService('uninstall', database, confirmed, target)
 
   return {
     file,
+    replaced: replaced._tag,
+    blocked,
     installedAtLogin,
     restartedAtLogin: enabled,
     original,
@@ -151,6 +192,11 @@ test('only install opts into startup at login, even if restart finds it disabled
 test('a desktop confirmation for a previous socket cannot uninstall a replacement', () => {
   expect(observed.stale).toBe('ServiceError')
   expect(observed.afterStaleRequest).toBe(observed.restarted)
+})
+
+test('desktop uninstall rejects PID replacement, targets its socket and excludes competing restart', () => {
+  expect(observed.replaced).toBe('ServiceError')
+  expect(observed.blocked).toBe(true)
 })
 
 test('the service keeps pairing links out of logs and removes only the registration and live state', () => {
