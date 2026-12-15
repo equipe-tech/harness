@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test'
 
 import {
+  quotaLimitName,
   quotaPace,
   quotaPeriodLabel,
+  quotaResetCountdown,
   quotaResetLabel,
   quotaResetTitle,
   quotaWindowLabel,
@@ -32,19 +34,42 @@ test('names Codex windows by their minutes and Claude windows by their keys', ()
   ])
 })
 
-test('shows the clock time of a reset within a day and the weekday from a day on', () => {
+test('shows the clock time of a reset later today and the weekday from tomorrow on', () => {
   const now = Date.UTC(2026, 11, 7, 12)
   const minute = 60 * 1000
   const day = 24 * 60 * minute
   const format = resetFormat('en-US', 'UTC')
 
   expect(
-    [now + 3 * 60 * minute, now + day - minute, now + day, now + 2 * day].map((resetsAt) =>
-      quotaResetLabel(resetsAt, now, format),
-    ),
-  ).toEqual(['15:00', '11:59', 'Tue', 'Wed'])
+    [
+      now + 3 * 60 * minute,
+      now + 12 * 60 * minute - minute,
+      now + 12 * 60 * minute,
+      now + 2 * day,
+    ].map((resetsAt) => quotaResetLabel(resetsAt, now, format)),
+  ).toEqual(['15:00', '23:59', 'Tue', 'Wed'])
 
   expect(quotaResetTitle(now + day, format)).toMatch(/^Resets Dec 8, 2026(,| at) 12:00 PM$/u)
+})
+
+test('names limits for the usage limit band and counts down to each reset', () => {
+  const now = Date.UTC(2026, 11, 7, 12)
+  const minute = 60 * 1000
+  const format = resetFormat('en-US', 'UTC')
+
+  expect([300, 'five_hour', 10_080, 'seven_day_sonnet', 1440].map(quotaLimitName)).toEqual([
+    '5-hour',
+    '5-hour',
+    'Weekly',
+    'Weekly Sonnet',
+    '1-day',
+  ])
+
+  expect(
+    [now + 134 * minute, now + (2 * 24 + 17) * 60 * minute, now - minute].map((resetsAt) =>
+      quotaResetCountdown(resetsAt, now, format),
+    ),
+  ).toEqual(['Resets 14:14 · in 2h 14m', 'Resets Thu 05:00 · in 2d 17h', 'Reset 11:59'])
 })
 
 test('omits the reset of a time outside the JavaScript date range', () => {

@@ -6,6 +6,7 @@ import { Effect, Option, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 import { SqlSchema } from 'effect/sql'
 
+import { storedResume } from './quota-resume-store.ts'
 import { savedColumns, savedTables } from './saved-columns.ts'
 import { ThreadRow, ThreadStart } from './workspace-thread-summary.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -18,6 +19,7 @@ export const EventRow = Schema.Struct({
 
 const SavedThread = Schema.Struct({
   ...ThreadRow.fields,
+  resume: Schema.NullOr(storedResume),
   speed: Schema.NonEmptyString,
   account: Schema.NullOr(Schema.String),
   systemPrompt: Schema.NullOr(Schema.String),
@@ -30,6 +32,7 @@ const ActivityRow = Schema.Struct({
 })
 
 const SavedRevision = Schema.Struct({
+  resume: Schema.optionalKey(Schema.NullOr(Schema.String)),
   sequence: Schema.Natural,
   readSequence: Schema.Natural,
   model: Schema.NullOr(Schema.String),
@@ -134,6 +137,7 @@ const threadQueries = (
     Request: ThreadId,
     Result: SavedThread,
     execute: (id) => sql`SELECT ${threadFields}, t.speed, ${account} AS account,
+      ${columns.resume} AS resume,
       t.system_prompt AS systemPrompt FROM threads t WHERE t.id = ${id}`,
   })
 
@@ -143,6 +147,7 @@ const threadQueries = (
     execute: (id) =>
       sql`SELECT ${lastSequence} AS sequence, ${readSequence} AS readSequence, t.cwd, t.model, t.thinking,
         t.speed, ${account} AS account, ${archivedAt} AS archivedAt,
+        ${columns.resume} AS resume,
         ${columns.savedTitle} AS savedTitle, ${columns.pinnedAt} AS pinnedAt,
         ${projectName} AS projectName
         FROM threads t WHERE t.id = ${id}`,
@@ -187,7 +192,7 @@ export const workspaceThreadRows = (sql: SqlClient.SqlClient) => {
 
         const row = tables.threads ? yield* select(queries) : Option.none<A>()
 
-        return { row, events: tables.events ? queries.events : undefined }
+        return { row, resumes: tables.resumes, events: tables.events ? queries.events : undefined }
       }),
     )
 

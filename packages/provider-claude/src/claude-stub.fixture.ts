@@ -53,6 +53,12 @@ if (process.argv.includes('auth') && process.argv.includes('logout')) {
 if (process.argv.includes('auth') && process.argv.includes('status')) {
   const directory = process.env.CLAUDE_CONFIG_DIR
 
+  if (!directory && process.env.STUB_AUTH_STATUS !== undefined) {
+    await Bun.write(Bun.stdout, process.env.STUB_AUTH_STATUS)
+
+    process.exit(Number(process.env.STUB_AUTH_EXIT ?? 0))
+  }
+
   const email = directory
     ? readFileSync(`${directory}/stub-email`, 'utf8').trim()
     : (process.env.STUB_DEFAULT_EMAIL ?? '')
@@ -61,6 +67,12 @@ if (process.argv.includes('auth') && process.argv.includes('status')) {
     Bun.stdout,
     JSON.stringify(email ? { loggedIn: true, email, orgId: 'stub-org' } : { loggedIn: false }),
   )
+
+  process.exit(0)
+}
+
+if (process.env.STUB_PROBE) {
+  await import('./claude-usage.fixture.ts')
 
   process.exit(0)
 }

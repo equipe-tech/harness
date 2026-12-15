@@ -25,12 +25,16 @@ import type { DraftImage, ImageKey } from '../attachment-draft.ts'
 import type { Caret } from '../composer-trigger.ts'
 import type { MessageDraft } from '../message-draft.ts'
 import { modelLabel } from '../model-menu.ts'
+import { quotaPaused } from '../quota-pause.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { chipEditor } from './ChipEditor.ts'
 import type { FieldKeys } from './ChipEditor.ts'
 import { composerDrawer, fieldDrawer } from './ComposerDrawer.ts'
 import type { Drawer } from './ComposerDrawer.ts'
+import { cancellationAction, pendingActions } from './PendingMessageActions.ts'
 import { PreviewImage } from './PreviewImage.ts'
+import { quotaResume } from './QuotaResume.ts'
+import type { QuotaControls } from './QuotaResume.ts'
 import { ThreadModelMenu } from './ThreadModelMenu.ts'
 import type { SettingsFailure } from './ThreadModelMenu.ts'
 
@@ -283,6 +287,7 @@ const continueButton = <M>(h: Html.H<M>, send: Send) =>
     .children(icon(h, 'play'))
 
 type Frame<M, R, S> = {
+  readonly resume?: View.Content<M, R> | undefined
   readonly label: string
   readonly drawer: Drawer<M> | undefined
   readonly live: boolean
@@ -314,7 +319,9 @@ export const composerFrame = <M, R = never, S = never>(h: Html.H<M>, frame: Fram
         .attr('data-mode', frame.live ? 'live' : 'preview')
         .on('submit', () => frame.submit?.())
         .children(
-          frame.drawer === undefined ? frame.tray : composerDrawer(h, frame.drawer),
+          frame.drawer === undefined
+            ? (frame.tray ?? frame.resume)
+            : composerDrawer(h, frame.drawer),
           h.div
             .key('composer-raised')
             .class('composer-raised')
@@ -324,6 +331,8 @@ export const composerFrame = <M, R = never, S = never>(h: Html.H<M>, frame: Fram
     )
 
 type Controls<M> = {
+  readonly now: number | null
+  readonly quota: Omit<QuotaControls<M>, 'retry'>
   readonly message: MessageDraft
   readonly blocked: boolean
   readonly retry: M | undefined
@@ -353,31 +362,7 @@ type Controls<M> = {
 export const modelEditable = (thread: ThreadDetail) =>
   thread.runId === undefined && thread.status !== 'Running'
 
-const composerActions = <M>(h: Html.H<M>, controls: Controls<M>) => {
-  if (controls.running) {
-    return [stopButton(h, { stopping: controls.stopping, primary: true, stop: controls.stop })]
-  }
-
-  if (controls.retry !== undefined) {
-    return [
-      controls.cancelRetry !== undefined &&
-        h.button
-          .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-          .attrs({
-            type: 'button',
-            'aria-label': 'Cancel pending retry',
-            title: 'Cancel pending retry',
-          })
-          .on('click', controls.cancelRetry)
-          .children(icon(h, 'close')),
-      h.button
-        .class(buttonClass({ variant: 'secondary', size: 'xs' }))
-        .attr('type', 'button')
-        .on('click', controls.retry)
-        .children('Retry pending message'),
-    ]
-  }
-
+const draftActions = <M>(h: Html.H<M>, controls: Controls<M>) => {
   if (
     controls.continuation !== undefined &&
     !hasInputContent(controls.message.text, controls.images.images.length)
@@ -397,6 +382,20 @@ const composerActions = <M>(h: Html.H<M>, controls: Controls<M>) => {
     : undefined
 
   return [stop ?? sendButton(h, { sending: controls.sending, disabled: controls.blocked })]
+}
+
+const composerActions = <M>(h: Html.H<M>, controls: Controls<M>, limited: boolean) => {
+  if (controls.running) {
+    return [stopButton(h, { stopping: controls.stopping, primary: true, stop: controls.stop })]
+  }
+
+  if (controls.retry !== undefined) {
+    return pendingActions(h, controls.retry, controls.cancelRetry)
+  }
+
+  return limited
+    ? [sendButton(h, { sending: controls.sending, disabled: controls.blocked })]
+    : draftActions(h, controls)
 }
 
 const savedComposer = <M, R>(h: Html.H<M>, thread: ThreadDetail, slots: ComposerSlots<M, R>) =>
@@ -437,14 +436,11 @@ const liveComposer = <M, R>(
     label: 'Reply',
     live: true,
     notice: controls.notice,
-    noticeAction:
-      controls.retryCancellation === undefined
-        ? undefined
-        : h.button
-            .class(buttonClass({ variant: 'secondary', size: 'xs' }))
-            .attr('type', 'button')
-            .on('click', controls.retryCancellation)
-            .children('Retry saving cancellation'),
+    noticeAction: cancellationAction(h, controls.retryCancellation),
+    resume: quotaResume(h, thread, controls.now, {
+      ...controls.quota,
+      retry: controls.continuation?.blocked === false,
+    }),
     submit: controls.submit,
     raised: [
       composerImages(h, controls.images),
@@ -481,7 +477,7 @@ const liveComposer = <M, R>(
           },
         }),
         controls.images,
-        composerActions(h, controls),
+        composerActions(h, controls, quotaPaused(thread)),
       ),
     ],
     context: undefined,

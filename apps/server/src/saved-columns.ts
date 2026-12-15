@@ -4,7 +4,7 @@ import type { SqlClient, Statement } from 'effect/sql'
 export const savedTables = (sql: SqlClient.SqlClient) =>
   sql<{
     readonly name: string
-  }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events', 'thread_starts')
+  }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events', 'thread_starts', 'thread_quota_resumes')
     UNION ALL SELECT name FROM sqlite_schema WHERE type = 'index' AND name = 'thread_events_lifecycle'
     UNION ALL SELECT 'thread_starts.revision' FROM pragma_table_info('thread_starts') WHERE name = 'revision'
     UNION ALL SELECT 'threads.project' FROM pragma_table_info('threads') WHERE name = 'project'
@@ -22,6 +22,7 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
       starts: rows.some(({ name }) => name === 'thread_starts'),
       startRevision: rows.some(({ name }) => name === 'thread_starts.revision'),
       events: rows.some(({ name }) => name === 'thread_events'),
+      resumes: rows.some(({ name }) => name === 'thread_quota_resumes'),
       lifecycleIndex: rows.some(({ name }) => name === 'thread_events_lifecycle'),
       projects: rows.some(({ name }) => name === 'threads.project'),
       readSequence: rows.some(({ name }) => name === 'threads.read_sequence'),
@@ -59,6 +60,9 @@ export const savedColumns = (
     ...projectFields(project),
     start: projectFields(sql`json_extract(s.request, '$.project')`),
     readSequence: tables.readSequence ? sql`t.read_sequence` : sql`0`,
+    resume: tables.resumes
+      ? sql`(SELECT job FROM thread_quota_resumes WHERE thread_id = t.id)`
+      : unset,
     coordinator: saved(tables.coordinator, 't.coordinator'),
     account: saved(tables.account, 't.account'),
     archivedAt: saved(tables.archived, 't.archived_at'),

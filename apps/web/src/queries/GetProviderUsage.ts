@@ -19,7 +19,7 @@ export class GetProviderUsage extends Query.Service<GetProviderUsage>()(
     Effect.gen(function* () {
       const client = yield* WorkspaceClient
 
-      return () => client.GetProviderUsage().pipe(Effect.mapError(workspaceFailure))
+      return () => client.GetProviderUsage(undefined).pipe(Effect.mapError(workspaceFailure))
     }),
   )
 }

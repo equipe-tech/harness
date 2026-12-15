@@ -300,6 +300,24 @@ test('offers only Continue for a paused run and holds it until /stop succeeds', 
     .expectExact(SendThreadInput)
 })
 
+test('leaves continuation of a usage limit pause to the band and keeps the reply composer', () => {
+  scene({
+    ...thread,
+    status: 'Failed',
+    runId,
+    stopSequence: 6,
+    failure: { reason: 'UsageLimitReached', message: 'Limit reached.' },
+    quotaResume: { account: 'work', runId, stopSequence: 6 },
+  })
+    .expectMount(editor(emptyMessage, false))
+    .expect(continueRun)
+    .toBeAbsent()
+    .expect(HtmlLocator.role('button', { name: 'Stop run' }))
+    .toBeAbsent()
+    .expect(send)
+    .toBeDisabled(true)
+})
+
 test('shows the latest Stop failure only while its run is open', () => {
   const view = scene(thread)
     .mounted(ChipEditor, typed('Start the run.'))

@@ -27,7 +27,7 @@ import { JumpToLatest } from './workspace/components/JumpToLatest.ts'
 import { QuestionCard } from './workspace/components/QuestionCard.ts'
 import { threadChangeFailureText, idleArchiveChange } from './workspace/components/ThreadArchive.ts'
 import type { ArchiveChange } from './workspace/components/ThreadArchive.ts'
-import { idleSettingsSave, settingsFailureText } from './workspace/components/ThreadModelMenu.ts'
+import { idleSettingsSave } from './workspace/components/ThreadModelMenu.ts'
 import type { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
 import { threadOptions } from './workspace/components/ThreadOptions.ts'
 import { threadTitleBar } from './workspace/components/ThreadTitleBar.ts'
@@ -39,7 +39,7 @@ import type { MessageDraft } from './workspace/message-draft.ts'
 import { steppedPrompt } from './workspace/prompt-history.ts'
 import type { HistoryStep } from './workspace/prompt-history.ts'
 import { runContinuation } from './workspace/run-continuation.ts'
-import { outboxNotice, runNotice } from './workspace/run-notice.ts'
+import { composerNotice, outboxNotice, runNotice } from './workspace/run-notice.ts'
 import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
 import {
   acceptsImages,
@@ -401,20 +401,6 @@ export const sheet = (
   )
 }
 
-const draftNotice = (
-  thread: ThreadDetail,
-  draft: ThreadDraft,
-  stop: typeof Stop.Type,
-  save: typeof SettingsSave.Type,
-  archive: ArchiveChange,
-) => {
-  if (archive.error !== null) {
-    return threadChangeFailureText(archive.error, 'archive')
-  }
-
-  return save.failure === null ? runNotice(thread, draft, stop) : settingsFailureText(save.failure)
-}
-
 const historyKey = (
   thread: ThreadDetail,
   draft: ThreadDraft,
@@ -425,10 +411,17 @@ const historyKey = (
     ? undefined
     : AppMessage.SteppedPromptHistory({ id: thread.id, step })
 
-const retryCancellation = (id: ThreadId, { submission }: ThreadDraft) =>
-  submission?.cancellation === 'Failed'
-    ? AppMessage.CancelledDraftRetry({ id, inputId: submission.input.inputId })
-    : undefined
+const retryActions = (id: ThreadId, draft: ThreadDraft, retry: ReturnType<typeof queuedRetry>) => ({
+  retry: retry && AppMessage.RetryQueuedDraft({ id, inputId: retry.inputId }),
+  retryCancellation:
+    draft.submission?.cancellation === 'Failed'
+      ? AppMessage.CancelledDraftRetry({ id, inputId: draft.submission.input.inputId })
+      : undefined,
+  cancelRetry:
+    retry && draft.outbox !== null
+      ? AppMessage.CancelledDraftRetry({ id, inputId: retry.inputId })
+      : undefined,
+})
 
 const renderDraft = (
   thread: ThreadDetail,
@@ -451,19 +444,20 @@ const renderDraft = (
     message: draft.message,
     blocked: draftBlocked(draft, busy || thread.status === 'Running'),
     continuation: runContinuation(thread, draft, { saving: busy, stopping }),
+    now: state.sidebarNow,
+    quota: {
+      blocked: busy || stopping || draft.sending,
+      preferences: state.preferences.models,
+      addAccount: AppMessage.PickedSettingsArea({ area: 'Providers' }),
+    },
     sending: draft.sending,
     running: thread.status === 'Running',
-    retry: retry && AppMessage.RetryQueuedDraft({ id, inputId: retry.inputId }),
-    retryCancellation: retryCancellation(id, draft),
-    cancelRetry:
-      retry && draft.outbox !== null
-        ? AppMessage.CancelledDraftRetry({ id, inputId: retry.inputId })
-        : undefined,
+    ...retryActions(id, draft, retry),
     stopping,
     picker: state.preferences.models.picker,
     notice:
       outboxNotice(draft, state.manualNavigation) ??
-      draftNotice(thread, draft, stop, save, archive),
+      composerNotice(thread, draft, stop, save.failure, archive.error),
     edit: (message: MessageDraft, caret: Caret) => AppMessage.EditedDraft({ id, message, caret }),
     moved: (caret: Caret) => AppMessage.MovedCaret({ id, caret }),
     drawer: threadDrawer(draft, context, mentionable, state.preferences.skillsInSlashMenu),

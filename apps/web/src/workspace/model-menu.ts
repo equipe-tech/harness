@@ -1,11 +1,11 @@
-import type { AccountChoice } from '@harness/contracts/provider-account'
 import type { ModelChoice } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
 import { Combobox, RadioGroup, Switch } from 'effect/ui/kit'
 
 import { icon, providerIcon } from '#components/Icon'
 
-import { providerAccounts } from './model-settings.ts'
+import { accountSummary, availabilitySummary } from './model-accounts.ts'
+import type { PickerAccount } from './model-accounts.ts'
 import type { ChosenModel, ModelSettings, ModelSummary } from './model-settings.ts'
 
 const speedNames = new Map([
@@ -74,11 +74,36 @@ const thinkingControl = <M>(
   levels: ReadonlyArray<string>,
   pick: Picked<M>,
 ) => {
-  const index = Math.max(0, levels.indexOf(chosen.thinking))
+  const index = levels.indexOf(chosen.thinking)
   const name = thinkingName(chosen.thinking)
+  const fact = h.dl.class('model-facts').children(modelFact(h, 'Thinking', name))
+
+  if (index < 0) {
+    return h.div.class('model-thinking').children(
+      fact,
+      h.span
+        .class('muted')
+        .attr('role', 'status')
+        .children('This account does not list this thinking level.'),
+      h.div.class('model-account-options').children(
+        ...levels.map((level) =>
+          h.button
+            .key(level)
+            .class('menu-item')
+            .attr('type', 'button')
+            .on('click', () => pick({ thinking: level }))
+            .children(`Use ${thinkingName(level)}`),
+        ),
+      ),
+    )
+  }
+
+  if (levels.length === 1) {
+    return fact
+  }
 
   return h.div.class('model-thinking').children(
-    h.dl.class('model-facts').children(modelFact(h, 'Thinking', name)),
+    fact,
     h.div.class('thinking-slider').children(
       ...levels.slice(0, index).map((level) => h.span.key(level).class('thinking-fill')),
       h.span.class('thinking-handle'),
@@ -128,17 +153,24 @@ const speedSwitch = <M>(
         ),
   })
 
-const automaticAccount = 'automatic'
+const automaticAccount = ''
+
+const accountHint = <M>(h: Html.H<M>, summary: string | undefined) =>
+  summary && h.span.class('menu-meta model-quota').attr('title', summary).children(summary)
 
 const accountControl = <M>(
   h: Html.H<M>,
   chosen: ChosenModel,
-  accounts: ReadonlyArray<AccountChoice>,
+  accounts: ReadonlyArray<PickerAccount>,
   pick: Picked<M>,
 ) => {
   const options = [
-    { value: automaticAccount, label: 'Automatic' },
-    ...accounts.map(({ id, label }) => ({ value: id, label })),
+    { value: automaticAccount, label: 'Automatic', summary: undefined },
+    ...accounts.map((account) => ({
+      value: account.id,
+      label: account.label,
+      summary: accountSummary(account, chosen.model),
+    })),
   ]
 
   return RadioGroup(h, {
@@ -153,7 +185,7 @@ const accountControl = <M>(
       h.div.class('model-account').children(
         h.span.class('muted').children('Account'),
         group.root(h.div.class('model-account-options').attr('aria-label', 'Account')).children(
-          ...options.map(({ value, label }) =>
+          ...options.map(({ value, label, summary }) =>
             group
               .radio({
                 element: h.button.key(value).class('menu-item').attr('type', 'button'),
@@ -161,6 +193,7 @@ const accountControl = <M>(
               })
               .children(
                 h.span.class('truncate').children(label),
+                accountHint(h, summary),
                 group
                   .indicator({ element: h.span.class('menu-check'), value })
                   ?.children(icon(h, 'check')),
@@ -175,10 +208,11 @@ const modelDetails = <M>(
   h: Html.H<M>,
   chosen: ChosenModel,
   choice: ModelChoice,
-  accounts: ReadonlyArray<AccountChoice>,
+  accounts: ReadonlyArray<PickerAccount>,
   pick: Picked<M>,
 ) => {
-  const connected = providerAccounts(accounts, choice.provider)
+  const connected = accounts.filter(({ provider }) => provider === choice.provider)
+  const summary = availabilitySummary(connected, choice, chosen.account)
 
   return h.div
     .class('menu model-details')
@@ -192,13 +226,10 @@ const modelDetails = <M>(
           choice.contextWindow !== undefined &&
             modelFact(h, 'Context window', contextSize.format(choice.contextWindow)),
           modelFact(h, 'Image input', choice.imageInput ? 'Yes' : 'No'),
+          summary && modelFact(h, 'Quota', summary),
         ),
       h.div.class('menu-divider'),
-      choice.thinkingLevels.length > 1
-        ? thinkingControl(h, chosen, choice.thinkingLevels, pick)
-        : h.dl
-            .class('model-facts')
-            .children(modelFact(h, 'Thinking', thinkingName(chosen.thinking))),
+      thinkingControl(h, chosen, choice.thinkingLevels, pick),
       ...speedOptions.flatMap((option) =>
         choice.speeds.includes(option.speed) ? [speedSwitch(h, chosen, option, pick)] : [],
       ),
@@ -210,7 +241,7 @@ const modelDetails = <M>(
 type ModelMenu<M> = {
   readonly key: string
   readonly models: ReadonlyArray<ModelChoice>
-  readonly accounts: ReadonlyArray<AccountChoice>
+  readonly accounts: ReadonlyArray<PickerAccount>
   readonly chosen: ChosenModel
   readonly summary: ModelSummary
   readonly open: boolean
@@ -237,7 +268,13 @@ export const modelMenu = <M>(h: Html.H<M>, menu: ModelMenu<M>) => {
     ...(grouped && { group: provider }),
   }))
 
-  const providerOf = (value: string) => models.find(({ id }) => `model:${id}` === value)?.provider
+  const modelOf = (value: string) => models.find(({ id }) => `model:${id}` === value)
+
+  const summaryOf = (model: ModelChoice) => {
+    const selected = chosen.choice?.provider === model.provider ? chosen.account : null
+
+    return availabilitySummary(menu.accounts, model, selected)
+  }
 
   return Combobox(h, {
     key: menu.key,
@@ -296,13 +333,14 @@ export const modelMenu = <M>(h: Html.H<M>, menu: ModelMenu<M>) => {
                           })
                           .children(group.key),
                       ...group.items.map(({ value, label }) => {
-                        const provider = providerOf(value)
+                        const model = modelOf(value)
 
                         return combobox
                           .item({ element: h.div.class('menu-item'), value })
                           .children(
-                            provider && providerIcon(h, provider),
+                            model && providerIcon(h, model.provider),
                             h.span.class('truncate').children(label),
+                            model && accountHint(h, summaryOf(model)),
                             combobox
                               .itemIndicator({ element: h.span.class('menu-check'), value })
                               ?.children(icon(h, 'check')),

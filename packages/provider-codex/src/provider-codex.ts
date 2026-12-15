@@ -9,7 +9,6 @@ import type {
   ProviderAccountControl,
   ProviderEvent,
 } from '@harness/agent-loop/model-provider'
-import { roundQuotaPercent } from '@harness/contracts/provider-quota'
 import { Clock, Data, Duration, Effect, Layer, Option, Redacted, Schema, Stream } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import type { HttpClientResponse } from 'effect/http'
@@ -18,6 +17,7 @@ import type { SignedOut, SignInFailed } from './chatgpt-auth-error.ts'
 import { ChatGptAuth } from './chatgpt-auth.ts'
 import type { ChatGptAccess } from './chatgpt-auth.ts'
 import { codexModels } from './codex-models.ts'
+import { codexQuota, probeUsage } from './codex-usage.ts'
 import { ChatGptAccountId } from './credential-store.ts'
 import type { StoreUnavailable } from './credential-store.ts'
 import { ErrorBody, responsesFailure, responsesHttpFailure } from './responses-errors.ts'
@@ -105,33 +105,26 @@ const quotaEvents = (
     const prefix = `x-codex-${slot}-`
     const window = headerNumber(headers[`${prefix}window-minutes`])
     const used = headerNumber(headers[`${prefix}used-percent`])
-    const resetsAt = headerNumber(headers[`${prefix}reset-at`]) * 1000
+    const reset = headerNumber(headers[`${prefix}reset-at`])
+    const quota = codexQuota(window, used, reset, observedAt)
 
-    return Number.isSafeInteger(window) &&
-      window > 0 &&
-      used >= 0 &&
-      used <= 100 &&
-      Number.isSafeInteger(resetsAt) &&
-      resetsAt > 0
-      ? [
-          {
-            _tag: 'QuotaObserved',
-            observation: {
-              provider: 'Codex',
-              account,
-              window,
-              usedPercent: roundQuotaPercent(used),
-              resetsAt,
-              observedAt,
-            },
-          },
-        ]
+    return quota
+      ? [{ _tag: 'QuotaObserved', observation: { provider: 'Codex', account, ...quota } }]
       : []
   })
 
 const makeProvider = Effect.gen(function* () {
   const auth = yield* ChatGptAuth
-  const client = HttpClient.withScope(yield* HttpClient.HttpClient)
+
+  const client = (yield* HttpClient.HttpClient).pipe(
+    HttpClient.withScope,
+    HttpClient.transformResponse((response) =>
+      response.pipe(
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: 'error' }),
+        Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+      ),
+    ),
+  )
 
   const send = Effect.fnUntraced(function* (
     request: ReturnType<typeof responsesRequest>,
@@ -157,8 +150,6 @@ const makeProvider = Effect.gen(function* () {
     const startedAt = yield* Clock.monotonicTimeNanos
 
     const response = yield* client.execute(post).pipe(
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: 'error' }),
-      Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
       Effect.timeout(httpDeadline),
       Effect.mapError(
         (error) =>
@@ -214,6 +205,7 @@ const makeProvider = Effect.gen(function* () {
 
   return ModelProvider.of({
     models: codexModels,
+    probeUsage: (account) => probeUsage(auth, client, account),
     accountControls: [accountControl],
     accounts: () =>
       auth.accounts.pipe(

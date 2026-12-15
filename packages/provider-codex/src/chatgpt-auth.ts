@@ -49,6 +49,7 @@ interface ChatGptAuthService {
   readonly credential: Effect.Effect<ChatGptAccess, AccessError>
   readonly accountCredential: (
     accountId: ChatGptAccountId,
+    mode?: 'ReadOnly',
   ) => Effect.Effect<ChatGptAccess, AccessError>
   readonly refreshRejectedAccess: (
     rejected: ChatGptAccess,
@@ -58,6 +59,11 @@ interface ChatGptAuthService {
   ) => Effect.Effect<void, SignedOut | StoreUnavailable>
   readonly signOut: (accountId?: ChatGptAccountId) => Effect.Effect<void, StoreUnavailable>
 }
+
+const access = ({ accountId, accessToken }: ChatGptCredential): ChatGptAccess => ({
+  accountId,
+  accessToken,
+})
 
 const signedIn = ({ accountId, expiresAt, email }: ChatGptCredential): SignedIn => ({
   _tag: 'SignedIn',
@@ -219,17 +225,24 @@ const makeAuth = Effect.fn(function* (port: number) {
       : Effect.succeed(first.accountId),
   )
 
-  const readCredential = Effect.fnUntraced(function* (accountId: ChatGptAccountId) {
+  const readCredential = Effect.fnUntraced(function* (
+    accountId: ChatGptAccountId,
+    mode: 'ReadOnly' | 'Persist',
+  ) {
     const saved = yield* store.get(accountId)
     const pending = unsaved.get(accountId)
 
     if (!pending || !Equal.equals(saved, Option.some(pending.replaces))) {
-      yield* forgetRotation(accountId)
+      if (mode === 'Persist') {
+        yield* forgetRotation(accountId)
+      }
 
       return yield* requireSaved(saved, accountId)
     }
 
-    yield* Effect.uninterruptible(persistRotation(pending))
+    if (mode === 'Persist') {
+      yield* Effect.uninterruptible(persistRotation(pending))
+    }
 
     return pending.credential
   })
@@ -239,7 +252,7 @@ const makeAuth = Effect.fn(function* (port: number) {
     rejected?: ChatGptAccess,
   ) {
     const accountId = requested ?? (yield* defaultAccount)
-    const stored = yield* readCredential(accountId)
+    const stored = yield* readCredential(accountId, 'Persist')
     const now = yield* DateTime.now
     const stillAccepted = !rejected || !Equal.equals(stored.accessToken, rejected.accessToken)
 
@@ -249,7 +262,7 @@ const makeAuth = Effect.fn(function* (port: number) {
         ? stored
         : yield* refresh(stored)
 
-    return { accessToken: credential.accessToken, accountId: credential.accountId }
+    return access(credential)
   })
 
   const inFlight = yield* Cache.make({
@@ -267,7 +280,10 @@ const makeAuth = Effect.fn(function* (port: number) {
     accounts,
     status: Effect.map(accounts, (saved): ChatGptSignInState => saved[0] ?? { _tag: 'SignedOut' }),
     credential: Cache.get(inFlight, null),
-    accountCredential: (accountId) => Cache.get(inFlight, accountId),
+    accountCredential: (accountId, mode) =>
+      mode === 'ReadOnly'
+        ? lock.exclusive(() => Effect.map(readCredential(accountId, mode), access))
+        : Cache.get(inFlight, accountId),
     refreshRejectedAccess: (rejected) =>
       lock
         .exclusive(() => resolve(rejected.accountId, rejected))

@@ -2,7 +2,11 @@ import type { RunId } from '@harness/contracts/ids'
 import type { ThreadDetail, WorkspaceError } from '@harness/contracts/workspace-rpc'
 
 import { attachmentFailureCopy, limitNotice, uploadFailureText } from './attachment-draft.ts'
+import { threadChangeFailureText } from './components/ThreadArchive.ts'
+import { settingsFailureText } from './components/ThreadModelMenu.ts'
+import type { SettingsFailure } from './components/ThreadModelMenu.ts'
 import { withLengthNotice } from './message-draft.ts'
+import { quotaPaused } from './quota-pause.ts'
 import type { ThreadDraft } from './thread-draft.ts'
 
 type Reason = WorkspaceError['reason']
@@ -48,11 +52,12 @@ type DraftState = Pick<ThreadDraft, 'message' | 'error' | 'uploadErrors' | 'imag
 
 type StopState = { readonly runId: RunId | null; readonly error: Reason | null }
 
-const stateNotice = (
-  thread: Pick<ThreadDetail, 'status' | 'runId' | 'failure'>,
-  draft: DraftState,
-  stop: StopState,
-) => {
+type NoticeThread = Pick<
+  ThreadDetail,
+  'status' | 'runId' | 'failure' | 'quotaResume' | 'archivedAt' | 'coordinator'
+>
+
+const stateNotice = (thread: NoticeThread, draft: DraftState, stop: StopState) => {
   if (stop.error !== null && stop.runId === thread.runId) {
     return stopError[stop.error]
   }
@@ -71,7 +76,9 @@ const stateNotice = (
     return thread.failure.message
   }
 
-  return thread.status === 'Failed' ? 'The run stopped before it finished.' : limitNotice(draft)
+  return thread.status === 'Failed' && !quotaPaused(thread)
+    ? 'The run stopped before it finished.'
+    : limitNotice(draft)
 }
 
 export const outboxNotice = (draft: ThreadDraft, navigation: number) => {
@@ -98,8 +105,19 @@ export const outboxNotice = (draft: ThreadDraft, navigation: number) => {
     : undefined
 }
 
-export const runNotice = (
-  thread: Pick<ThreadDetail, 'status' | 'runId' | 'failure'>,
+export const runNotice = (thread: NoticeThread, draft: DraftState, stop: StopState) =>
+  withLengthNotice(stateNotice(thread, draft, stop), draft.message)
+
+export const composerNotice = (
+  thread: NoticeThread,
   draft: DraftState,
   stop: StopState,
-) => withLengthNotice(stateNotice(thread, draft, stop), draft.message)
+  settings: SettingsFailure | null,
+  archive: Reason | null,
+) => {
+  if (archive !== null) {
+    return threadChangeFailureText(archive, 'archive')
+  }
+
+  return settings === null ? runNotice(thread, draft, stop) : settingsFailureText(settings)
+}

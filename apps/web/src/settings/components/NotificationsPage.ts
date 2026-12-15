@@ -1,4 +1,4 @@
-import { Effect, Layer, Schedule, Schema, Stream } from 'effect'
+import { Effect, Layer, Schema, Stream } from 'effect'
 import { Command, Component, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { makeSelect, Switch } from 'effect/ui/kit'
@@ -8,25 +8,8 @@ import { icon } from '#components/Icon'
 
 import { playCompletionSound } from '../completion-sound.ts'
 import { CompletionSound, Preferences } from '../preferences.ts'
+import { accessChanges, currentAccess, NotificationAccess } from '../system-notifications.ts'
 import { settingsSelect } from './SettingsSelect.ts'
-
-const NotificationAccess = Schema.Literals(['Granted', 'Default', 'Denied', 'Unsupported'])
-
-type NotificationAccess = typeof NotificationAccess.Type
-
-const accessOf: Record<NotificationPermission, NotificationAccess> = {
-  granted: 'Granted',
-  default: 'Default',
-  denied: 'Denied',
-}
-
-const currentAccess = () =>
-  typeof Notification === 'undefined' ? 'Unsupported' : accessOf[Notification.permission]
-
-const accessChanges = Stream.fromEffect(Effect.sync(currentAccess)).pipe(
-  Stream.repeat(Schedule.spaced('2 seconds')),
-  Stream.changes,
-)
 
 class RequestNotificationAccess extends Command.Service<RequestNotificationAccess>()(
   'settings/RequestNotificationAccess',
@@ -37,7 +20,7 @@ class RequestNotificationAccess extends Command.Service<RequestNotificationAcces
       typeof Notification === 'undefined'
         ? Effect.succeed<NotificationAccess>('Unsupported')
         : Effect.promise(() => Notification.requestPermission()).pipe(
-            Effect.map((permission) => accessOf[permission]),
+            Effect.map(currentAccess),
             Effect.orElseSucceed(currentAccess),
           ),
     ),
@@ -181,10 +164,20 @@ const NotificationsPageNoDeps = Html.component({
           .class('settings-row')
           .attr('data-disabled', off ? '' : undefined)
           .children(
-            h.span
-              .class('settings-row-title')
-              .attr('id', 'system-notifications')
-              .children('System notifications'),
+            h.div
+              .class('settings-row-text')
+              .children(
+                h.span
+                  .class('settings-row-title')
+                  .attr('id', 'system-notifications')
+                  .children('System notifications'),
+                h.span
+                  .class('settings-row-detail')
+                  .attr('id', 'system-notifications-detail')
+                  .children(
+                    'Get background alerts for thread updates, 90% quota usage and confirmed resets.',
+                  ),
+              ),
             Switch(h, {
               props: {
                 checked: preferences.systemNotifications && model.access === 'Granted',
@@ -195,9 +188,11 @@ const NotificationsPageNoDeps = Html.component({
               view: (parts) =>
                 parts
                   .root(
-                    h.button
-                      .class('switch')
-                      .attrs({ type: 'button', 'aria-labelledby': 'system-notifications' }),
+                    h.button.class('switch').attrs({
+                      type: 'button',
+                      'aria-labelledby': 'system-notifications',
+                      'aria-describedby': 'system-notifications-detail',
+                    }),
                   )
                   .children(parts.thumb(h.span.class('switch-thumb'))),
             }),

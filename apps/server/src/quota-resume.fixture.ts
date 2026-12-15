@@ -1,0 +1,81 @@
+import { ModelProvider } from '@harness/agent-loop/model-provider'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { InputId, RunId } from '@harness/contracts/ids'
+import type { ProviderUsage } from '@harness/contracts/provider-account'
+import { Context, Effect, Layer, Stream } from 'effect'
+
+import {
+  assistantText,
+  responseEnded,
+  scriptedProvider,
+} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import type { QuotaSources } from './quota-resume.ts'
+import { threadProject } from './scenario.test-utils.ts'
+import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import { localWorkspace, WorkspaceReader } from './workspace.ts'
+
+export const runId = RunId.make('limited')
+export const inputId = InputId.make('initial')
+export const work = { id: 'work', label: 'Work', provider: 'Codex' } as const
+export const schedule = { _tag: 'Schedule', resetsAt: 2000 } as const
+const blocked = { window: 300, usedPercent: 100, resetsAt: 2000, observedAt: 0 }
+export const available = { window: 300, usedPercent: 3, resetsAt: 90_000, observedAt: 2000 }
+
+export const limited: ProviderUsage = {
+  accounts: [
+    { ...work, id: 'other', windows: [{ ...blocked, resetsAt: 5000 }] },
+    { ...work, windows: [blocked, { ...blocked, window: 60, resetsAt: 1000 }] },
+  ],
+}
+
+export const refreshed: ProviderUsage = {
+  accounts: [{ ...work, windows: [available, { ...available, window: 60 }] }],
+}
+
+export const recover: QuotaSources['usage'] = (force) => Effect.succeed(force ? refreshed : limited)
+
+export const answer = () => Stream.make(assistantText('Continued.'), responseEnded())
+
+export const fixture = Effect.fnUntraced(function* (
+  usage: QuotaSources['usage'],
+  provider: ReturnType<typeof scriptedProvider> = scriptedProvider([answer]),
+) {
+  const { database, id } = yield* threadProject
+  const service = yield* Effect.provide(ModelProvider, provider.layer)
+
+  const connected = Layer.succeed(ModelProvider, {
+    ...service,
+    accounts: () => Effect.succeed([work]),
+  })
+
+  const start = Layer.build(
+    threadExecutionLayer(database, () => connected, undefined, undefined, undefined, undefined, {
+      models: service.models,
+      usage,
+    }),
+  ).pipe(Effect.map(Context.get(ThreadExecution)))
+
+  const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
+  const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+  const target = { id, runId, stopSequence: 4 }
+
+  const seed = store.appendBatch(id, [
+    {
+      _tag: 'InputQueued',
+      inputId,
+      text: 'Work',
+      delivery: 'Interrupt',
+      attachments: [],
+      mentions: [],
+    },
+    { _tag: 'InputAccepted', inputId, runId },
+    { _tag: 'ProviderAccountBound', account: work.id, runId },
+    { _tag: 'RunPaused', runId, reason: 'UsageLimitReached', message: 'Limited.' },
+  ])
+
+  const detail = reader.GetThread({ id })
+  const events = store.read(id)
+  const request = { ...target, change: schedule }
+
+  return { start, seed, target, request, detail, events, database, provider, store, reader }
+})
