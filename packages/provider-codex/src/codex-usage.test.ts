@@ -126,7 +126,7 @@ test('does not fall back to the default credential when the selected account is 
   expect(report).toEqual({ health: { status: 'SignedOut', checkedAt: 0 }, windows: [] })
 })
 
-test('does not rotate an expired token or retry a rejected request', async () => {
+test('reports a rejected expired token as unavailable without refreshing, retrying or signing out', async () => {
   const methods: Array<string> = []
 
   const result = await execute(
@@ -154,7 +154,7 @@ test('does not rotate an expired token or retry a rejected request', async () =>
   expect(methods).toEqual(['GET'])
 
   expect(result).toEqual({
-    report: { health: { status: 'SignedOut', checkedAt: 0 }, windows: [] },
+    report: { health: { status: 'Unavailable', checkedAt: 0 }, windows: [] },
     ids: ['acct-fixture', 'expired'],
   })
 })

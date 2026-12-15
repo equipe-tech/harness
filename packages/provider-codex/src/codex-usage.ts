@@ -94,8 +94,6 @@ const failed = (
 
 const rejected = ({ status, headers }: HttpClientResponse.HttpClientResponse) => {
   switch (status) {
-    case 401:
-      return failed('SignedOut')
     case 403:
     case 404:
       return failed('Unsupported')

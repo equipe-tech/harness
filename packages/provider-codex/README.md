@@ -26,7 +26,7 @@ Tests compose `ChatGptAuth.layerWithCallbackPort(0)` with `CredentialStore.layer
 
 `probeUsage(account)` uses the selected account's existing access token for one `GET https://chatgpt.com/backend-api/wham/usage`. The read-only credential lookup does not refresh or write tokens, even near expiry. The probe sends no model request, follows no redirects, disables HTTP tracing, and never retries a rejected request. The 15-second deadline includes reading the response body.
 
-The probe rejects a credential or response for another account. It reports the plan and valid primary and secondary windows in minutes, with the same percentage rounding as Responses headers. It ignores credit balances. HTTP 401 reports `SignedOut` without changing the saved sign-in. HTTP 429 reports `RateLimited` with a retry time when `Retry-After` is valid.
+The probe rejects a credential or response for another account. It reports the plan and valid primary and secondary windows in minutes, with the same percentage rounding as Responses headers. It ignores credit balances. HTTP 401 reports `Unavailable` because an expired token does not confirm sign-out. HTTP 429 reports `RateLimited` with a retry time when `Retry-After` is valid.
 
 ## Sign in for development
 
