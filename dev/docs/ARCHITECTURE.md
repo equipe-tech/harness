@@ -251,6 +251,8 @@ The [theme file reader](../../apps/web/src/settings/theme-file.ts) accepts Harne
 
 [Notifications](adr/0068-share-thread-alerts-across-notification-channels.md) controls in-app toasts, system notifications and sound independently. [Thread alerts](../../apps/web/src/settings/thread-alerts.ts) compare coordinator causes across live workspace snapshots. The [delivery policy](../../apps/web/src/app-notifications.ts) stays quiet for the conversation in view, uses a [toast](../../apps/web/src/components/NotificationToasts.ts) elsewhere in the focused app, and requests silent [system delivery](../../apps/web/src/settings/system-notifications.ts) in the background. Both actions open the matching thread by ID. A new cause replaces the old alert.
 
+Tabs on the same origin [sync notification preferences](../../apps/web/src/settings/preferences.ts) through browser storage. Each save merges only the edited fields into the latest record. The system adapter rechecks the saved channel and thread privacy level after any preview lookup and drops a notice if its settings no longer match.
+
 System thread content defaults to Private (event only). Names adds the title and project. Preview and in-app toasts can include a typed failure explanation, the first question or the first useful line of the final response. The [preview reader](../../apps/web/src/settings/alert-previews.ts) batches eligible keys for [server validation and lookup](../../apps/server/src/thread-alert-previews.ts) outside the workspace watch. Dismissal does not mark a thread read.
 
 Composer chooses whether the `/` drawer lists skills, on by default, and whether Escape stops the run of the open thread, off by default.

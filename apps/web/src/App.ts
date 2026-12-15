@@ -1,4 +1,4 @@
-import { Layer } from 'effect'
+import { Equal, Layer } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
 import { Toaster } from 'effect/ui/kit'
@@ -53,7 +53,8 @@ import { GetThread } from './queries/GetThread.ts'
 import { ListSkills } from './queries/ListSkills.ts'
 import { SearchFiles } from './queries/SearchFiles.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
-import { defaultPreferences } from './settings/preferences.ts'
+import { defaultPreferences, notificationPreferences } from './settings/preferences.ts'
+import { AnnounceQuota } from './settings/quota-alerts.ts'
 import { addedImages, failedImage, removedImage } from './workspace/attachment-draft.ts'
 import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
@@ -351,8 +352,27 @@ export const AppNoDeps = AppDef.make({
       }),
     ClosedSettings: ($) => $.evolve({ settings: null, panelOpen: false }),
     ChangedPreferences: ($, { preferences }) =>
-      $.evolve({ preferences }).run(...savedPreferences($.model.preferences, preferences)),
-    SettledPreferences: ($, { saved }) => $.evolve({ preferencesSaved: saved }),
+      $.evolve({ preferences, pendingPreferenceSaves: (count) => count + 1 }).run(
+        ...savedPreferences($.model.preferences, preferences),
+      ),
+    SyncedNotifications: ($, { notifications }) => {
+      const { preferences } = $.model
+
+      if (
+        $.model.pendingPreferenceSaves > 0 ||
+        Equal.equals(notificationPreferences(preferences), notifications)
+      ) {
+        return $.model
+      }
+
+      const synced = $.evolve({ preferences: { ...preferences, ...notifications } })
+
+      return preferences.systemNotifications && !notifications.systemNotifications
+        ? synced.run(Command.interrupt(AnnounceQuota))
+        : synced
+    },
+    SettledPreferences: ($, { saved }) =>
+      $.evolve({ preferencesSaved: saved, pendingPreferenceSaves: (count) => count - 1 }),
     ...notificationUpdates,
     ChangedAttention: changedAttention,
     ChangedBackgroundImage: ($, { image }) => $.evolve({ backgroundImage: image }),

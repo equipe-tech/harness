@@ -19,10 +19,22 @@ import type { AppModel } from './app-state.ts'
 import { archiveSubscriptions } from './app-thread-archive.ts'
 import { threadChangeSubscriptions } from './app-thread-changes.ts'
 import { threadPrefetch } from './app-thread-prefetch.ts'
+import { notificationChanges } from './settings/preferences.ts'
 import { sidebarTime } from './workspace/components/Sidebar.ts'
 import { overlaidSidebarQuery } from './workspace/sidebar-rail.ts'
 import { ThreadHistory } from './workspace/thread-history.ts'
 import { overlaidPanelQuery } from './workspace/worker-panel.ts'
+
+const storageKeys = ({ preferencesSaved }: AppModel) =>
+  Stream.suspend(() =>
+    typeof window === 'undefined'
+      ? Stream.empty
+      : Stream.fromEventListener<StorageEvent>(window, 'storage').pipe(
+          Stream.filter(({ storageArea }) => storageArea === window.localStorage),
+          Stream.map(({ key }) => key),
+          Stream.prepend(preferencesSaved ? [null] : []),
+        ),
+  )
 
 const threadSteps = [
   { key: 'ArrowUp', step: 'Previous' },
@@ -66,6 +78,13 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
   HtmlSubscription.onWindow('focus', AppMessage.ChangedWindowFocus({ focused: true })),
   HtmlSubscription.onWindow('blur', AppMessage.ChangedWindowFocus({ focused: false })),
   HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
+  model.pendingPreferenceSaves === 0 &&
+    Subscription.make(
+      'notification-preferences',
+      Stream.map(notificationChanges(storageKeys(model)), (notifications) =>
+        AppMessage.SyncedNotifications({ notifications }),
+      ),
+    ),
   threadStatusSubscription(queries.workspace),
   ...retiredAlerts({ model, props, queries }),
   quotaAlertSubscription(queries.workspace, model.preferences),

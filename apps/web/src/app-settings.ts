@@ -22,7 +22,7 @@ import { ServerPage } from './settings/components/ServerPage.ts'
 import { settingsMenu } from './settings/components/SettingsMenu.ts'
 import { threadsPage } from './settings/components/ThreadsPage.ts'
 import { UsagePage } from './settings/components/UsagePage.ts'
-import { ApplyTheme, SavePreferences } from './settings/preferences.ts'
+import { ApplyTheme, SavePreferences, savePreferences } from './settings/preferences.ts'
 import type { Preferences } from './settings/preferences.ts'
 import { AnnounceQuota, CloseQuota, quotaNotices } from './settings/quota-alerts.ts'
 import type { SettingsArea } from './settings/settings-area.ts'
@@ -57,7 +57,7 @@ export const openedSettings = ({ chatStart, creating }: AppModel) =>
   }) as const
 
 export const savedPreferences = (previous: Preferences, next: Preferences) => [
-  SavePreferences.make(next).pipe(
+  savePreferences(previous, next).pipe(
     Command.match({
       onSuccess: () => AppMessage.SettledPreferences({ saved: true }),
       onFailure: () => AppMessage.SettledPreferences({ saved: false }),

@@ -12,7 +12,7 @@ import { UiSchema } from 'effect/ui'
 
 import { ProjectSource } from './projects/project-sources.ts'
 import { OpenAlert } from './settings/announce-thread.ts'
-import { Preferences } from './settings/preferences.ts'
+import { NotificationPreferences, Preferences } from './settings/preferences.ts'
 import { QuotaNotice } from './settings/quota-alerts.ts'
 import { SettingsArea } from './settings/settings-area.ts'
 import { ThreadStatuses } from './settings/thread-alerts.ts'
@@ -199,6 +199,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   PickedSettingsArea: { area: SettingsArea },
   ClosedSettings: {},
   ChangedPreferences: { preferences: Preferences },
+  SyncedNotifications: { notifications: NotificationPreferences },
   SettledPreferences: { saved: Schema.Boolean },
   ChangedWindowFocus: { focused: Schema.Boolean },
   ChangedVisibility: { visible: Schema.Boolean },
@@ -281,6 +282,7 @@ export const AppModel = Schema.Struct({
   settings: Schema.NullOr(SettingsArea),
   settingsProject: Schema.NullOr(Schema.String),
   preferences: Preferences,
+  pendingPreferenceSaves: Schema.Natural,
   preferencesSaved: Schema.Boolean,
   focused: Schema.Boolean,
   visible: Schema.Boolean,
@@ -370,6 +372,7 @@ export const initialModel = (
   settings: null,
   settingsProject: null,
   preferences,
+  pendingPreferenceSaves: 0,
   preferencesSaved: true,
   focused: true,
   visible: true,

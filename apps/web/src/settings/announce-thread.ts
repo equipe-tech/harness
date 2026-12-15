@@ -7,7 +7,7 @@ import { AlertContent, alertText } from './alert-content.ts'
 import { previewReader } from './alert-previews.ts'
 import { playCompletionSound } from './completion-sound.ts'
 import { CompletionSound, NotificationContent } from './preferences.ts'
-import { currentAccess, showNotification } from './system-notifications.ts'
+import { systemNotifier } from './system-notifications.ts'
 
 export const OpenAlert = Schema.Struct({
   id: ThreadId,
@@ -36,6 +36,7 @@ const readDetail = (
 
 const announce = Effect.gen(function* () {
   const toaster = yield* Toaster
+  const system = yield* systemNotifier
   const read = yield* previewReader
 
   const toast = Effect.fnUntraced(function* (notice: Delivery) {
@@ -65,7 +66,7 @@ const announce = Effect.gen(function* () {
       return yield* toast(notice).pipe(Effect.ensuring(toaster.close(key)))
     }
 
-    if (notice.channel === 'Sound' || currentAccess() !== 'Granted') {
+    if (notice.channel === 'Sound' || system.currentAccess() !== 'Granted') {
       return null
     }
 
@@ -76,7 +77,11 @@ const announce = Effect.gen(function* () {
     }
 
     const { title, description } = alertText(notice.content, excerpt)
-    const clicked = yield* showNotification({ title, body: description, tag: notice.id })
+
+    const clicked = yield* system.show(
+      { title, body: description, tag: notice.id },
+      notice.content.level,
+    )
 
     return clicked ? notice.id : null
   })

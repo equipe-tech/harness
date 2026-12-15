@@ -9,7 +9,7 @@ import { Toaster } from 'effect/ui/kit'
 
 import { GetProviderUsage } from '../queries/GetProviderUsage.ts'
 import { knownQuotaWindow } from './quota-window.ts'
-import { accessChanges, showNotification } from './system-notifications.ts'
+import { accessChanges, systemNotifier } from './system-notifications.ts'
 import { defaultUsage, usageCards } from './usage-preferences.ts'
 
 export const QuotaNotice = Schema.Struct({
@@ -128,12 +128,12 @@ export class AnnounceQuota extends Command.Service<AnnounceQuota>()('settings/An
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
-      Toaster,
-      (toaster) =>
+      Effect.all([Toaster, systemNotifier]),
+      ([toaster, system]) =>
         ({ channel, body, tag }) =>
           channel === 'Toast'
             ? toaster.add({ id: tag, title: body, type: 'info' }).pipe(Effect.as(false))
-            : showNotification({ body, tag }),
+            : system.show({ body, tag }, null),
     ),
   )
 }
