@@ -100,7 +100,12 @@ const invoke = (command: string, args: ReadonlyArray<string>, absent?: number) =
     ),
   )
 
-const systemctl = (...args: ReadonlyArray<string>) => invoke('systemctl', ['--user', ...args])
+const systemctlPath = Bun.which('systemctl', { PATH: '/usr/bin:/bin' })
+
+const systemctl = (...args: ReadonlyArray<string>) =>
+  systemctlPath === null
+    ? Effect.fail(new ServiceError({ message: 'systemctl was not found in /usr/bin or /bin.' }))
+    : invoke(systemctlPath, ['--user', ...args])
 
 const removeFile = (file: string) => Effect.flatMap(FileSystem.FileSystem, (fs) => fs.remove(file))
 
@@ -199,7 +204,7 @@ export const serviceStatus = (database: string) =>
   > {
     const manager = yield* registration(database).pipe(Effect.orElseSucceed(() => undefined))
 
-    if (!manager || (process.platform === 'linux' && !Bun.which('systemctl'))) {
+    if (!manager || (process.platform === 'linux' && systemctlPath === null)) {
       return { pid: 0, startup: 'Unsupported' }
     }
 
