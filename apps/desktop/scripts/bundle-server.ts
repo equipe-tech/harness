@@ -26,6 +26,8 @@ await bundle(join(desktop, 'src/sidecar.ts'), 'server.js')
 
 await bundle(join(agentLoop, 'src/cell-worker.ts'), 'cell-worker.js')
 
+await bundle(join(agentLoop, 'src/database-worker.ts'), 'database-worker.js')
+
 await Bun.write(join(outdir, 'quickjs.wasm'), Bun.file(wasm))
 
 await buildBrowserClient({ outdir: client })

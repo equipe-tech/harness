@@ -1,17 +1,26 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import type { ThreadDetail, ThreadFrame, ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect, Fiber, Layer, Redacted, Stream } from 'effect'
+import type {
+  ThreadDetail,
+  ThreadFrame,
+  ThreadSummary,
+  Workspace,
+} from '@harness/contracts/workspace-rpc'
+import { Deferred, Effect, Fiber, Layer, Logger, Queue, Redacted, Schema, Stream } from 'effect'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
+import { Socket } from 'effect/socket'
 import { TestClock } from 'effect/testing'
 
+import { interruptibleWatch, workspaceProtocol } from '../../workspace-rpc.test-utils.ts'
 import {
   applyThreadFrame,
   ThreadWatch,
+  workspaceSocketProtocol,
   WorkspaceWatch,
   workspaceWatches,
 } from './WorkspaceClient.ts'
+import type { WatchedWorkspace } from './WorkspaceClient.ts'
 
 const row: ThreadSummary = {
   id: ThreadId.make('frame-thread'),
@@ -106,6 +115,78 @@ test('the authenticated watch opts into read metadata and keeps the timeline acr
   expect(received[1]?.timeline).toBe(received[0]?.timeline)
 })
 
+const afterWatchRetry = <A, E>(pull: Effect.Effect<A, E>, publish: Effect.Effect<boolean>) =>
+  Effect.gen(function* () {
+    const next = yield* Effect.forkChild(pull, { startImmediately: true })
+
+    yield* TestClock.adjust('400 millis')
+
+    yield* publish
+
+    return yield* Fiber.join(next)
+  })
+
+test('a healthy list update separates a detail-only recovery from a later outage', async () => {
+  await Effect.gen(function* () {
+    const rows = yield* Queue.unbounded<Workspace | null>()
+    const frames = yield* Queue.unbounded<ThreadDetail | ThreadFrame | null>()
+    const workspace = { threads: [row], preview: false }
+    const protocol = workspaceProtocol(interruptibleWatch(rows), () => interruptibleWatch(frames))
+    const watches = workspaceWatches(protocol, { token: () => undefined, lock: () => undefined })
+
+    yield* Effect.gen(function* () {
+      const watchThread = yield* ThreadWatch
+      const list = yield* Stream.toPull(yield* WorkspaceWatch)
+      const detail = yield* Stream.toPull(watchThread(thread.id))
+
+      yield* Queue.offer(rows, workspace)
+
+      yield* list
+
+      yield* Queue.offer(frames, { ...thread, sequence: 8 })
+
+      yield* detail
+
+      yield* Queue.offer(frames, null)
+
+      const [restored] = yield* afterWatchRetry(detail, Queue.offer(frames, thread))
+
+      expect(restored.sequence).toBe(1)
+
+      yield* Queue.offer(frames, { ...thread, sequence: 0 })
+
+      yield* Queue.offer(frames, { _tag: 'Streaming', from: 0, text: 'Live' })
+
+      expect(yield* detail).toEqual([{ ...restored, streaming: 'Live' }])
+
+      yield* Queue.offer(rows, { threads: [], preview: false })
+
+      yield* list
+
+      yield* Queue.offer(rows, null)
+
+      yield* list
+
+      const [recovered] = yield* afterWatchRetry(list, Queue.offer(rows, workspace))
+
+      expect(recovered.reconnectGeneration).not.toBe(restored.reconnectGeneration)
+
+      yield* Queue.offer(frames, null)
+
+      expect(yield* detail).toEqual([{ ...thread, streaming: 'Live' }])
+
+      const [fresh] = yield* afterWatchRetry(detail, Queue.offer(frames, thread))
+
+      expect(fresh.reconnectGeneration).toBe(recovered.reconnectGeneration)
+    }).pipe(Effect.provide(watches))
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestClock.layer()),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
 test('metadata cannot replace a different thread, newer detail or active run', () => {
   const frame: ThreadFrame = { _tag: 'Metadata', id: thread.id, sequence: 1, status: 'Idle' }
   const other: ThreadDetail = { ...thread, id: ThreadId.make('other'), status: 'Done' }
@@ -140,7 +221,182 @@ test('keeps equal messages by reference without hiding an edited reply', () => {
   expect(updated?.timeline[1]).toMatchObject({ text: 'Done' })
 })
 
+const workspacePeer = Effect.gen(function* () {
+  const requests =
+    yield* Queue.unbounded<(snapshot: Workspace | Socket.SocketError) => Effect.Effect<boolean>>()
+
+  const request = Schema.is(
+    Schema.Struct({
+      tag: Schema.Literal('WatchWorkspace'),
+      id: Schema.Union([Schema.String, Schema.Number]),
+    }),
+  )
+
+  const socket = Layer.effect(
+    Socket.Socket,
+    Effect.gen(function* () {
+      const frames = yield* Queue.unbounded<string, Socket.SocketError>()
+      const codec = RpcSerialization.json.makeUnsafe()
+
+      const write: Socket.Writer['write'] = (data) =>
+        Effect.gen(function* () {
+          if (Socket.isCloseEvent(data)) {
+            return
+          }
+
+          for (const message of codec.decode(data)) {
+            if (request(message)) {
+              yield* Queue.offer(requests, (snapshot) =>
+                Socket.isSocketError(snapshot)
+                  ? Queue.fail(frames, snapshot)
+                  : Queue.offer(
+                      frames,
+                      JSON.stringify({
+                        _tag: 'Chunk',
+                        requestId: message.id,
+                        values: [snapshot],
+                      }),
+                    ),
+              )
+            }
+          }
+        })
+
+      return Socket.make({
+        reader: Effect.succeed({
+          pull: Effect.map(Queue.take(frames), (frame) => [frame] as const),
+          upgrade: Socket.SocketUpgradeError.unsupported,
+        }),
+        writer: Effect.succeed({
+          write,
+          writeAll: (batch) => Effect.forEach(batch, write, { discard: true }),
+        }),
+      })
+    }),
+  )
+
+  const protocol = workspaceSocketProtocol.pipe(Layer.provide(socket))
+  const watches = workspaceWatches(protocol, { token: () => undefined, lock: () => undefined })
+  const updates = yield* Queue.unbounded<typeof WatchedWorkspace.Type>()
+
+  yield* WorkspaceWatch.use((watch) =>
+    Stream.runForEach(watch, (value) => Queue.offer(updates, value)),
+  ).pipe(Effect.provide(watches), Effect.forkScoped)
+
+  return { updates, subscribe: Queue.take(requests) }
+})
+
+const workspaceLogs = (events: Array<unknown>) =>
+  Logger.layer([Logger.map(Logger.formatStructured, ({ message }) => events.push(message))])
+
+test('keeps the workspace through a late frame, then recovers missed changes after prolonged silence', async () => {
+  const events: Array<unknown> = []
+  const initial = { threads: [row], preview: false }
+  const delayed = { threads: [{ ...row, title: 'Review' }], preview: false }
+
+  const recovered: Workspace = {
+    threads: [{ ...row, title: 'Review', status: 'Done' }],
+    preview: false,
+  }
+
+  const received = await Effect.gen(function* () {
+    const { updates, subscribe } = yield* workspacePeer
+    const send = yield* subscribe
+
+    yield* send(initial)
+
+    const first = yield* Queue.take(updates)
+
+    yield* TestClock.adjust('12 seconds')
+
+    yield* send(delayed)
+
+    const late = yield* Queue.take(updates)
+
+    expect(late).toEqual(delayed)
+    expect(events).toEqual([])
+
+    yield* TestClock.adjust('22 seconds')
+
+    const reconnecting = yield* Queue.take(updates)
+    const resume = yield* subscribe
+
+    expect(events).toEqual([
+      { event: 'workspace.disconnected', cause: 'PingTimeout', connectedMs: 30_000 },
+    ])
+
+    yield* resume(recovered)
+
+    return [first, reconnecting, yield* Queue.take(updates)]
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([TestClock.layer(), workspaceLogs(events)]),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+
+  expect(received).toEqual([
+    initial,
+    { ...delayed, reconnecting: true, reconnectGeneration: 1 },
+    { ...recovered, reconnectGeneration: 1 },
+  ])
+
+  expect(events).toEqual([
+    { event: 'workspace.disconnected', cause: 'PingTimeout', connectedMs: 30_000 },
+    { event: 'workspace.recovered', cause: 'PingTimeout', durationMs: 4000 },
+  ])
+})
+
+test('reports one outage across socket closes without logging close details or normal teardown', async () => {
+  const events: Array<unknown> = []
+  const snapshot = { threads: [row], preview: false }
+
+  const closed = new Socket.SocketError({
+    reason: new Socket.SocketCloseError({ code: 1006, closeReason: 'private reason' }),
+  })
+
+  await Effect.gen(function* () {
+    const { updates, subscribe } = yield* workspacePeer
+    const send = yield* subscribe
+
+    yield* send(snapshot)
+
+    yield* Queue.take(updates)
+
+    yield* TestClock.adjust('2 seconds')
+
+    yield* send(closed)
+
+    yield* Queue.take(updates)
+
+    yield* TestClock.adjust('1 second')
+
+    const retry = yield* subscribe
+
+    yield* retry(closed)
+
+    yield* TestClock.adjust('1 second')
+
+    const resume = yield* subscribe
+
+    yield* resume(snapshot)
+
+    yield* Queue.take(updates)
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([TestClock.layer(), workspaceLogs(events)]),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+
+  expect(events).toEqual([
+    { event: 'workspace.disconnected', cause: 'SocketCloseError', connectedMs: 2000 },
+    { event: 'workspace.recovered', cause: 'SocketCloseError', durationMs: 2000 },
+  ])
+})
+
 test('marks retained rows as reconnecting until a fresh snapshot reorders and edits them', async () => {
+  const events: Array<unknown> = []
   const other = { ...row, id: ThreadId.make('other'), title: 'Other' }
 
   const initial = {
@@ -217,11 +473,21 @@ test('marks retained rows as reconnecting until a fresh snapshot reorders and ed
     )
   }).pipe(
     Effect.scoped,
-    Effect.provide(TestClock.layer()),
+    Effect.provide([TestClock.layer(), workspaceLogs(events)]),
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )
 
-  expect(received).toEqual([[initial], [{ ...initial, reconnecting: true }], [replacement]])
+  expect(received).toEqual([
+    [initial],
+    [{ ...initial, reconnecting: true, reconnectGeneration: 1 }],
+    [{ ...replacement, reconnectGeneration: 1 }],
+  ])
+
   expect(received[2][0].threads[1]).toBe(received[0][0].threads[0])
+
+  expect(events).toEqual([
+    { event: 'workspace.disconnected', cause: 'Unavailable' },
+    { event: 'workspace.recovered', cause: 'Unavailable', durationMs: 400 },
+  ])
 })

@@ -1,4 +1,6 @@
+import { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
+import { Schema } from 'effect'
 import { Command, Component } from 'effect/ui'
 import { HtmlScene } from 'effect/ui/html/testing'
 
@@ -18,6 +20,9 @@ export const threadScene =
       .loaded('thread', detail)
       .mounted(FollowLatestTurn)
       .mounted(InsetTimeline)
+
+export const sent = (view: ReturnType<ReturnType<typeof threadScene>>) =>
+  Schema.decodeUnknownSync(SubmitThreadInput)(view.pending.at(-1)?.command.args)
 
 export const issued = <A, E, R>(command: Command.Unmatched<A, E, R, 'Effect'>) =>
   command.pipe(Command.match({ onSuccess: () => Component.noop, onFailure: () => Component.noop }))

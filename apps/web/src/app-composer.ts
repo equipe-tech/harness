@@ -263,7 +263,12 @@ export const requestedStop = AppDef.update('RequestedStop', ($, { id, runId }) =
         drafts: (drafts) => {
           const draft = drafts[id]
 
-          return draft === undefined ? drafts : { ...drafts, [id]: { ...draft, error: null } }
+          return draft === undefined
+            ? drafts
+            : {
+                ...drafts,
+                [id]: { ...draft, error: null, outbox: draft.outbox ? ('Manual' as const) : null },
+              }
         },
         stops: (stops) => ({ ...stops, [id]: { runId, sending: true, error: null } }),
         archives: (archives) => withoutArchiveError(archives, id),

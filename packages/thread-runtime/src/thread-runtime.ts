@@ -1,7 +1,6 @@
 import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
-import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { AttachmentStore } from '@harness/agent-loop/attachment-store'
 import { modelToolDefinitions } from '@harness/agent-loop/code-mode-tools'
@@ -9,7 +8,11 @@ import { DirectoryInstructions } from '@harness/agent-loop/directory-instruction
 import { ModelSettings } from '@harness/agent-loop/model-provider'
 import type { ModelCapability } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
-import { canonicalDatabase, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
+import {
+  canonicalDatabase,
+  threadDatabaseReader,
+  threadDatabaseWriter,
+} from '@harness/agent-loop/thread-database'
 import { runLifecycleTags } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
@@ -138,7 +141,7 @@ export const readStoredThread = (filename: string, id: ThreadId) =>
     const sql = yield* SqlClient.SqlClient
 
     return yield* findStoredThread(sql)(id)
-  }).pipe(Effect.provide(SqliteClient.layer({ filename, readonly: true })))
+  }).pipe(Effect.provide(threadDatabaseReader(filename)))
 
 const OpenWorker = Schema.Struct({ worker: ThreadId, coordinator: ThreadId })
 
@@ -174,7 +177,7 @@ export const readOpenWorkers = (filename: string) =>
         ORDER BY t.id
       `,
     })()
-  }).pipe(Effect.provide(SqliteClient.layer({ filename, readonly: true })))
+  }).pipe(Effect.provide(threadDatabaseReader(filename)))
 
 const makeThreadCatalog = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient

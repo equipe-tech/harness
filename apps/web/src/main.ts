@@ -2,7 +2,6 @@ import { workspaceSocketPath } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Stream } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { KeyValueStore } from 'effect/persistence'
-import { RpcClient, RpcSerialization } from 'effect/rpc'
 import { Socket } from 'effect/socket'
 import { BrowserHost } from 'effect/ui/html'
 
@@ -10,11 +9,12 @@ import { openAccess } from './Access.ts'
 import { AppMessage } from './app-state.ts'
 import { App } from './App.ts'
 import { pairBrowser } from './Pairing.ts'
+import { BrowserAccessSignal } from './queries/GetRecentThread.ts'
 import { loadBackgroundImage } from './settings/background-image.ts'
 import { applyTheme, loadPreferences } from './settings/preferences.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
-import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
+import { workspaceSocketProtocol, workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 import { ThreadHistory, threadHistoryChange, threadOfUrl } from './workspace/thread-history.ts'
 
 const rememberThread = RememberThread.toLayer((request) =>
@@ -53,6 +53,15 @@ if (container) {
   const access = openAccess()
   const token = access.token()
 
+  access.signal.addEventListener(
+    'abort',
+    () => {
+      container.hidden = true
+      container.inert = true
+    },
+    { once: true },
+  )
+
   const http = Layer.effect(
     HttpClient.HttpClient,
     Effect.map(HttpClient.HttpClient, (client) =>
@@ -73,13 +82,12 @@ if (container) {
 
   socketUrl.protocol = socketUrl.protocol === 'https:' ? 'wss:' : 'ws:'
 
-  const socket = RpcClient.layerProtocolSocket().pipe(
-    Layer.provide([
-      RpcSerialization.layerJson,
+  const socket = workspaceSocketProtocol.pipe(
+    Layer.provide(
       Socket.layerWebSocket(socketUrl.href).pipe(
         Layer.provide(Socket.layerWebSocketConstructorGlobal),
       ),
-    ]),
+    ),
   )
 
   const storage = KeyValueStore.layerStorage(() => access.storage)
@@ -117,6 +125,7 @@ if (container) {
       storage,
       workspaceWatches(socket, access),
     ]),
-    Effect.runFork,
+    Effect.provideService(BrowserAccessSignal, access.signal),
+    (app) => Effect.runFork(app, { signal: access.signal }),
   )
 }

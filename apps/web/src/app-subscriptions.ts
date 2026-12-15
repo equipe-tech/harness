@@ -6,6 +6,7 @@ import { HtmlSubscription } from 'effect/ui/html'
 import { attentionSubscription } from './app-attention.ts'
 import { commandSubscription } from './app-background.ts'
 import { AppDef } from './app-definition.ts'
+import { draftConnectionSubscription } from './app-draft-outbox.ts'
 import { escapeMessage } from './app-escape.ts'
 import { selectedId, startingThread, threadListed } from './app-queries.ts'
 import { draftEchoSubscription, draftSaveSubscription } from './app-saved-drafts.ts'
@@ -65,6 +66,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
   quotaAlertSubscription(queries.workspace, model.preferences),
   attentionSubscription({ model, props, queries }),
   draftSaveSubscription(model),
+  draftConnectionSubscription(model, queries),
   draftEchoSubscription(model, queries.thread),
   ...archiveSubscriptions(model, queries.workspace),
   ...threadChangeSubscriptions({ model, props, queries }),

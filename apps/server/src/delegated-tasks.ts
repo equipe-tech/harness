@@ -13,7 +13,12 @@ import {
   projectThreadRun,
 } from '@harness/agent-loop/thread-status'
 import type { OpenTask, WorkerCall } from '@harness/agent-loop/thread-status'
-import { readOpenTaskRuns, readTaskProgress, ThreadStore } from '@harness/agent-loop/thread-store'
+import {
+  onTaskCommit,
+  readOpenTaskRuns,
+  readTaskProgress,
+  ThreadStore,
+} from '@harness/agent-loop/thread-store'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -334,11 +339,14 @@ export const makeDelegatedTasks = <E>(
       )
 
     let retry = false
+    let idleTicks = 0
 
     const reconcile = Effect.gen(function* () {
       const reason = retry ? 'Tick' : 'Wake'
 
       retry = false
+
+      idleTicks = 0
 
       const open = yield* readOpenTaskRuns(database)
       const ids = new Set(open.map(({ threadId }) => threadId))
@@ -366,20 +374,34 @@ export const makeDelegatedTasks = <E>(
           discard: true,
         },
       )
+
+      if (open.length === 0 && stopping.size === 0 && closed.size === 0) {
+        idleTicks = 4
+      }
     }).pipe(
       Effect.catch((error) => Effect.logWarning('Could not continue delegated tasks.', { error })),
     )
 
-    const wake = Effect.sync(() => {
+    const notify = () => {
       Queue.offerUnsafe(wakes, undefined)
-    })
+    }
+
+    yield* onTaskCommit(database, notify)
+
+    const wake = Effect.sync(notify)
 
     const tick = Effect.sleep(watchInterval).pipe(
       Effect.andThen(
         Effect.sync(() => {
+          if (idleTicks > 0) {
+            idleTicks--
+
+            return
+          }
+
           retry = true
 
-          Queue.offerUnsafe(wakes, undefined)
+          notify()
         }),
       ),
       Effect.forever,

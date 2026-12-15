@@ -4,18 +4,31 @@ import type { CloneProgress, CloneRepository } from '@harness/contracts/github-r
 import type { ThreadId } from '@harness/contracts/ids'
 import type { CreateProject, ProjectCreation } from '@harness/contracts/project-creation'
 import type { AccountSignIn, ProviderName } from '@harness/contracts/provider-account'
-import type { ThreadDetail, ThreadFrame } from '@harness/contracts/workspace-rpc'
+import type { ThreadFrame } from '@harness/contracts/workspace-rpc'
 import {
+  ThreadDetail,
   threadMetadataHeader,
   Workspace,
   WorkspaceError,
   WorkspaceLiveRpc,
   WorkspaceRpc,
   WorkspaceUploadRpc,
+  workspacePingTimeout,
   workspaceRpcPath,
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
-import { Context, Effect, Equal, Layer, Redacted, Schedule, Schema, Stream } from 'effect'
+import {
+  Clock,
+  Context,
+  Duration,
+  Effect,
+  Equal,
+  Layer,
+  Redacted,
+  Schedule,
+  Schema,
+  Stream,
+} from 'effect'
 import { Headers } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 
@@ -44,6 +57,22 @@ export class WorkspaceClient extends Context.Service<WorkspaceClient, Client>()(
 
 const watchClient = RpcClient.make(WorkspaceLiveRpc)
 
+type OpenWatch = <A, E extends { readonly _tag: string }>(
+  request: (
+    client: Effect.Success<typeof watchClient>,
+    headers: Headers.Input | undefined,
+  ) => Stream.Stream<A, E>,
+) => Stream.Stream<A, WorkspaceError>
+
+const WorkspacePingTimeout = Context.Reference<Effect.Effect<void>>('web/WorkspacePingTimeout', {
+  defaultValue: () => Effect.void,
+})
+
+export const workspaceSocketProtocol = RpcClient.layerProtocolSocket({
+  pingTimeout: workspacePingTimeout,
+  onPingTimeout: Effect.flatten(WorkspacePingTimeout),
+}).pipe(Layer.provide(RpcSerialization.layerJson))
+
 const watchRetry = Schedule.min([
   Schedule.exponential('400 millis'),
   Schedule.spaced('5 seconds'),
@@ -51,10 +80,18 @@ const watchRetry = Schedule.min([
   Schedule.while(({ input }: { readonly input: WorkspaceError }) => input.reason === 'Unavailable'),
 )
 
+const reconnectGeneration = Schema.optionalKey(Schema.Natural)
+
+export const WatchedThread = Schema.Struct({ ...ThreadDetail.fields, reconnectGeneration })
+
 export const WatchedWorkspace = Schema.Struct({
   ...Workspace.fields,
+  reconnectGeneration,
   reconnecting: Schema.optionalKey(Schema.Literal(true)),
 })
+
+const watchedSnapshot = <A extends Workspace | ThreadDetail>(snapshot: A, generation?: number) =>
+  generation ? { ...snapshot, reconnectGeneration: generation } : snapshot
 
 const workspaceSnapshot = (previous: Workspace | undefined, next: Workspace) => {
   if (previous === undefined) {
@@ -73,11 +110,79 @@ const workspaceSnapshot = (previous: Workspace | undefined, next: Workspace) => 
   }
 }
 
-const workspaceSnapshots = (source: Stream.Stream<Workspace, WorkspaceError>) =>
+const observeWorkspace = (open: OpenWatch) => {
+  let connectedAt: bigint | undefined
+  let disconnectedAt: bigint | undefined
+  let timedOut = false
+  let outage: { readonly start: bigint; readonly cause: string } | undefined
+
+  const disconnected = (cause: string) =>
+    Effect.gen(function* () {
+      if (outage !== undefined) {
+        return
+      }
+
+      const start = disconnectedAt ?? (yield* Clock.monotonicTimeNanos)
+
+      const connectedMs =
+        connectedAt === undefined ? undefined : Duration.toMillis(start - connectedAt)
+
+      outage = { start, cause }
+
+      yield* Effect.logInfo({ event: 'workspace.disconnected', cause, connectedMs })
+    })
+
+  const recovered = Effect.gen(function* () {
+    if (outage === undefined) {
+      return
+    }
+
+    const durationMs = Duration.toMillis((yield* Clock.monotonicTimeNanos) - outage.start)
+
+    yield* Effect.logInfo({ event: 'workspace.recovered', cause: outage.cause, durationMs })
+
+    outage = undefined
+  })
+
+  return open((client, headers) =>
+    client.WatchWorkspace(undefined, { headers }).pipe(
+      Stream.tapError((error) => {
+        if (error._tag === 'WorkspaceError') {
+          return error.reason === 'Unavailable' ? disconnected(error.reason) : Effect.void
+        }
+
+        return disconnected(timedOut ? 'PingTimeout' : error.reason._tag)
+      }),
+    ),
+  ).pipe(
+    Stream.provideService(
+      WorkspacePingTimeout,
+      Effect.sync(() => {
+        timedOut = true
+      }),
+    ),
+    Stream.provideService(RpcClient.ConnectionHooks, {
+      onConnect: Effect.map(Clock.monotonicTimeNanos, (now) => {
+        connectedAt = now
+
+        disconnectedAt = undefined
+
+        timedOut = false
+      }),
+      onDisconnect: Effect.map(Clock.monotonicTimeNanos, (now) => {
+        disconnectedAt = now
+      }),
+    }),
+    Stream.onFirst(() => recovered),
+    Stream.onEnd(disconnected('StreamEnded')),
+  )
+}
+
+const workspaceSnapshots = (open: OpenWatch) =>
   Stream.suspend(() => {
     let latest: typeof WatchedWorkspace.Type | undefined
 
-    return source.pipe(
+    return observeWorkspace(open).pipe(
       Stream.map((next) => {
         latest = workspaceSnapshot(latest, next)
 
@@ -115,9 +220,13 @@ const threadSnapshot = (previous: ThreadDetail | undefined, next: ThreadDetail) 
   return { ...next, timeline: unchanged ? previous.timeline : timeline }
 }
 
-export const applyThreadFrame = (thread: ThreadDetail | undefined, frame: ThreadFrame) => {
+export const applyThreadFrame = (
+  thread: typeof WatchedThread.Type | undefined,
+  frame: ThreadFrame,
+  generation?: number,
+): typeof WatchedThread.Type | undefined => {
   if (frame._tag === 'Detail') {
-    return threadSnapshot(thread, frame.thread)
+    return watchedSnapshot(threadSnapshot(thread, frame.thread), generation)
   }
 
   if (thread === undefined) {
@@ -145,7 +254,7 @@ export const workspaceFailure = (error: { readonly _tag: string }) =>
 
 export class ThreadWatch extends Context.Service<
   ThreadWatch,
-  (id: ThreadId) => Stream.Stream<ThreadDetail, WorkspaceError>
+  (id: ThreadId) => Stream.Stream<typeof WatchedThread.Type, WorkspaceError>
 >()('web/ThreadWatch') {}
 
 export class WorkspaceWatch extends Context.Service<
@@ -183,6 +292,94 @@ export class CreateProjectStream extends Context.Service<
   (request: CreateProject) => Stream.Stream<ProjectCreation, WorkspaceError>
 >()('web/CreateProjectStream') {}
 
+const threadSnapshots = (
+  open: OpenWatch,
+  id: ThreadId,
+  detailGeneration: (previous: number | undefined, firstDetail: boolean) => number,
+) =>
+  Stream.suspend(() => {
+    let generation: number | undefined
+    let latest: typeof WatchedThread.Type | undefined
+
+    return open((client, headers) =>
+      client.WatchThread(
+        { id },
+        { headers: Headers.set(Headers.fromInput(headers), threadMetadataHeader, '1') },
+      ),
+    ).pipe(
+      Stream.map((frame) => {
+        if (frame._tag === 'Detail') {
+          if (frame.thread.id !== id || frame.thread.sequence < (latest?.sequence ?? 0)) {
+            return undefined
+          }
+
+          generation = detailGeneration(generation, latest === undefined)
+        }
+
+        latest = applyThreadFrame(latest, frame, generation)
+
+        return latest
+      }),
+      Stream.filter((thread) => thread !== undefined),
+      Stream.catch((error) => {
+        const previous = latest
+
+        latest = undefined
+
+        if (error.reason !== 'Unavailable' || previous?.reconnectGeneration === undefined) {
+          return Stream.fail(error)
+        }
+
+        const { reconnectGeneration: _, ...retained } = previous
+
+        return Stream.succeed(retained).pipe(Stream.concat(Stream.fail(error)))
+      }),
+      Stream.retry(watchRetry),
+    )
+  })
+
+const conversationWatches = (open: OpenWatch) =>
+  Layer.suspend(() => {
+    let workspaceGeneration = 0
+    let pendingGeneration: number | undefined
+    let nextGeneration = 1
+
+    const reserveGeneration = () => {
+      pendingGeneration ??= nextGeneration++
+
+      return pendingGeneration
+    }
+
+    const workspace = workspaceSnapshots(open).pipe(
+      Stream.map((snapshot) => {
+        if (snapshot.reconnecting) {
+          workspaceGeneration = reserveGeneration()
+        } else {
+          pendingGeneration = undefined
+        }
+
+        return watchedSnapshot(snapshot, workspaceGeneration)
+      }),
+    )
+
+    const detailGeneration = (previous: number | undefined, firstDetail: boolean) => {
+      if (previous === undefined || previous < workspaceGeneration) {
+        return workspaceGeneration
+      }
+
+      if (firstDetail) {
+        return reserveGeneration()
+      }
+
+      return previous === pendingGeneration ? previous : workspaceGeneration
+    }
+
+    return Layer.merge(
+      Layer.succeed(WorkspaceWatch, workspace),
+      Layer.succeed(ThreadWatch, (id) => threadSnapshots(open, id, detailGeneration)),
+    )
+  })
+
 export const workspaceWatches = (
   socketProtocol: Layer.Layer<RpcClient.Protocol>,
   access: {
@@ -190,12 +387,7 @@ export const workspaceWatches = (
     readonly lock: () => void
   },
 ) => {
-  const open = <A, E extends { readonly _tag: string }>(
-    request: (
-      client: Effect.Success<typeof watchClient>,
-      headers: Headers.Input | undefined,
-    ) => Stream.Stream<A, E>,
-  ) =>
+  const open: OpenWatch = (request) =>
     Stream.unwrap(
       Effect.map(watchClient, (client) => {
         const token = access.token()
@@ -222,10 +414,7 @@ export const workspaceWatches = (
       log: (id, commandId) =>
         open((client, headers) => client.WatchBackgroundLog({ id, commandId }, { headers })),
     }),
-    Layer.succeed(
-      WorkspaceWatch,
-      workspaceSnapshots(open((client, headers) => client.WatchWorkspace(undefined, { headers }))),
-    ),
+    conversationWatches(open),
     Layer.succeed(AccountSignInStream, (provider) =>
       open((client, headers) => client.AddAccount({ provider }, { headers })),
     ),
@@ -238,19 +427,6 @@ export const workspaceWatches = (
     ),
     Layer.succeed(CreateProjectStream, (request) =>
       open((client, headers) => client.CreateProject(request, { headers })),
-    ),
-    Layer.succeed(ThreadWatch, (id) =>
-      open((client, headers) =>
-        client
-          .WatchThread(
-            { id },
-            { headers: Headers.set(Headers.fromInput(headers), threadMetadataHeader, '1') },
-          )
-          .pipe(
-            Stream.scan((): ThreadDetail | undefined => undefined, applyThreadFrame),
-            Stream.filter((thread) => thread !== undefined),
-          ),
-      ).pipe(Stream.retry(watchRetry)),
     ),
   )
 }

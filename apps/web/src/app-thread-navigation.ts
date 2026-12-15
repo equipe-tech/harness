@@ -50,11 +50,13 @@ export const openedChat = (queries: Queries, project: string | undefined, sendin
 const openedThread = (queries: Queries, id: ThreadId | null) => ({
   threadChanges: (changes: AppModel['threadChanges']) => openedThreadChanges(changes, id),
   selected: id,
+  threadGeneration: (current: number) =>
+    AsyncResult.isSuccess(queries.thread) ? current : current + 1,
   hoveredThread: null,
   previousThread: (previous: ThreadId | null) => {
     const current = shownThread(queries.thread)
 
-    return current === null || current === id ? previous : current
+    return current === id ? previous : current
   },
   archiveRecovery: null,
   panelOpen: false,
@@ -162,6 +164,15 @@ export const archiveRecovery = (
         destination: shownThreadId(queries.workspace, model, props.selected),
       }
 
+const reopenedThread = ({ queries, model }: Parameters<typeof pickedThread>[0], id: ThreadId) => ({
+  ...openedThread(queries, id),
+  ...(model.composing &&
+    model.previousThread === id && {
+      threadGeneration: model.threadGeneration,
+      previousThread: model.previousThread,
+    }),
+})
+
 export const recoveredArchive = AppDef.update('FailedArchiveChange', ($, { id }) => {
   const recovery = $.model.archiveRecovery
 
@@ -178,7 +189,7 @@ export const recoveredArchive = AppDef.update('FailedArchiveChange', ($, { id })
     return $.evolve({ archiveRecovery: null })
   }
 
-  const opened = $.evolve(openedThread($.queries, id))
+  const opened = $.evolve(reopenedThread($, id))
 
   if (!recovery.advanced) {
     return recovery.destination === id

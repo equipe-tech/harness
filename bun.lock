@@ -47,13 +47,15 @@
       "name": "@harness/server",
       "dependencies": {
         "@effect/platform-bun": "catalog:",
-        "@effect/sql-sqlite-bun": "catalog:",
         "@harness/agent-loop": "workspace:*",
         "@harness/contracts": "workspace:*",
         "@harness/sqlite-file-lock": "workspace:*",
         "@harness/thread-runtime": "workspace:*",
         "@harness/tools": "workspace:*",
         "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@effect/sql-sqlite-bun": "catalog:",
       },
     },
     "apps/web": {
@@ -114,7 +116,6 @@
       "name": "@harness/thread-runtime",
       "dependencies": {
         "@effect/platform-bun": "catalog:",
-        "@effect/sql-sqlite-bun": "catalog:",
         "@harness/agent-loop": "workspace:*",
         "@harness/contracts": "workspace:*",
         "@harness/provider-claude": "workspace:*",

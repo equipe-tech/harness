@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
+import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import {
   accessTokenFile,
   ServerState,
@@ -146,12 +147,16 @@ const loadSessionKey = Effect.fnUntraced(function* (database: string) {
   return created
 })
 
-const serve = Effect.fnUntraced(function* (database: string, trace: ServerTrace, mode: LaunchMode) {
+const serve = Effect.fnUntraced(function* (
+  database: string,
+  trace: ServerTrace,
+  mode: LaunchMode,
+  key: Uint8Array,
+) {
   const fs = yield* FileSystem.FileSystem
   const port = yield* serverPort
   const socket = join(yield* fs.makeTempDirectoryScoped({ prefix: 'harness-' }), 'server.sock')
   const token = `${crypto.randomUUID()}${crypto.randomUUID()}`
-  const key = yield* loadSessionKey(database)
   const provider = Context.get(yield* Layer.build(liveProviders(homedir())), ModelProvider)
   const { models } = provider
   const { usage, invalidate } = yield* makeUsageSync(database, provider)
@@ -279,7 +284,14 @@ export const withLocalServer = Effect.fnUntraced(function* <A, R>(
 
           yield* Effect.forkScoped(watchServerVitals(trace, dirname(database)))
 
-          const server = yield* Effect.withTracer(serve(database, trace, mode), trace.tracer)
+          const key = yield* loadSessionKey(database)
+
+          const workers = yield* Layer.build(threadDatabaseWorkers(database))
+
+          const server = yield* serve(database, trace, mode, key).pipe(
+            Effect.provideContext(workers),
+            Effect.withTracer(trace.tracer),
+          )
 
           if (server.pairingLink === undefined) {
             return yield* Effect.die('Local server started without browser authentication')

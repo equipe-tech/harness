@@ -35,7 +35,7 @@ import {
   submittedProjectName,
 } from './app-projects.ts'
 import { deletionThread, selectedId, startingThread, titledWorkspace } from './app-queries.ts'
-import { savedDraftUpdates } from './app-saved-drafts.ts'
+import { changedDraft, savedDraftUpdates } from './app-saved-drafts.ts'
 import { alertCommands, openedSettings, savedPreferences, settingsLayer } from './app-settings.ts'
 import { railResizer, shellClass, sidebarScrim, workerDock } from './app-shell.ts'
 import { AppMessage, idleStop, initialModel } from './app-state.ts'
@@ -171,11 +171,15 @@ export const AppNoDeps = AppDef.make({
 
       const { draft, uploads } = addedImages($.model.drafts[id] ?? blankDraft, images)
 
-      return $.evolve({
-        drafts: (drafts) => ({ ...drafts, [id]: { ...draft, recall: null } }),
-        draggingFiles: false,
-        archives: (archives) => withoutArchiveError(archives, id),
-      }).run(...uploadImages(id, uploads))
+      return $.combine(
+        ($) =>
+          $.evolve({
+            drafts: (drafts) => ({ ...drafts, [id]: { ...draft, recall: null } }),
+            draggingFiles: false,
+            archives: (archives) => withoutArchiveError(archives, id),
+          }).run(...uploadImages(id, uploads)),
+        changedDraft($.model, id),
+      )
     },
     UploadedImage: ($, { id, key, attachment }) =>
       $.evolve({
@@ -188,10 +192,14 @@ export const AppNoDeps = AppDef.make({
           updateDraft(drafts, id, (draft) => withChipsOfImages(failedImage(draft, key, reason))),
       }),
     RemovedImage: ($, { id, key }) =>
-      $.evolve({
-        drafts: (drafts) =>
-          updateDraft(drafts, id, (draft) => withChipsOfImages(removedImage(draft, key))),
-      }),
+      $.combine(
+        ($) =>
+          $.evolve({
+            drafts: (drafts) =>
+              updateDraft(drafts, id, (draft) => withChipsOfImages(removedImage(draft, key))),
+          }),
+        changedDraft($.model, id),
+      ),
     DraggedFilesIn: ($) => $.evolve({ draggingFiles: true }),
     DraggedFilesOut: ($) => $.evolve({ draggingFiles: false }),
     RequestedStop: requestedStop,

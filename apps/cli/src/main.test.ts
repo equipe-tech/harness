@@ -36,6 +36,10 @@ const provider = fileURLToPath(
   new URL('../../../packages/provider-claude/src/claude-stub.fixture.ts', import.meta.url),
 )
 
+const databaseWorker = fileURLToPath(
+  new URL('../../../packages/agent-loop/src/database-worker.ts', import.meta.url),
+)
+
 const cellWorker = fileURLToPath(
   new URL('../../../packages/agent-loop/src/cell-worker.ts', import.meta.url),
 )
@@ -65,6 +69,7 @@ const start = (
     env: {
       ...process.env,
       HOME: stateDirectory,
+      HARNESS_DATABASE: join(stateDirectory, '.harness', 'threads.sqlite'),
       PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
       ...env,
     },
@@ -338,6 +343,7 @@ beforeAll(async () => {
     mkdir(other),
     mkdir(bin),
     Bun.build({ entrypoints: [entrypoint], outdir: home, target: 'bun', naming: 'harness.js' }),
+    writeFile(join(home, 'database-worker.ts'), `import ${JSON.stringify(databaseWorker)}\n`),
     writeFile(join(home, 'cell-worker.ts'), `import ${JSON.stringify(cellWorker)}\n`),
   ])
 

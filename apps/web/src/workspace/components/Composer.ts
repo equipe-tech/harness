@@ -31,6 +31,7 @@ import { chipEditor } from './ChipEditor.ts'
 import type { FieldKeys } from './ChipEditor.ts'
 import { composerDrawer, fieldDrawer } from './ComposerDrawer.ts'
 import type { Drawer } from './ComposerDrawer.ts'
+import { cancellationAction, pendingActions } from './PendingMessageActions.ts'
 import { PreviewImage } from './PreviewImage.ts'
 import { quotaResume } from './QuotaResume.ts'
 import type { QuotaControls } from './QuotaResume.ts'
@@ -291,6 +292,7 @@ type Frame<M, R, S> = {
   readonly drawer: Drawer<M> | undefined
   readonly live: boolean
   readonly notice: string | undefined
+  readonly noticeAction?: View.Content<M> | undefined
   readonly submit: (() => M) | undefined
   readonly raised: View.Children<M, R>
   readonly context: View.Children<M, R> | undefined
@@ -307,7 +309,11 @@ export const composerFrame = <M, R = never, S = never>(h: Html.H<M>, frame: Fram
     .attr('aria-label', frame.label)
     .children(
       frame.above,
-      frame.notice && h.p.class('composer-notice').attr('role', 'alert').children(frame.notice),
+      frame.notice &&
+        h.p
+          .class('composer-notice')
+          .attr('role', 'alert')
+          .children(frame.notice, frame.noticeAction && ' ', frame.noticeAction),
       h.form
         .class('composer')
         .attr('data-mode', frame.live ? 'live' : 'preview')
@@ -330,6 +336,8 @@ type Controls<M> = {
   readonly message: MessageDraft
   readonly blocked: boolean
   readonly retry: M | undefined
+  readonly cancelRetry: M | undefined
+  readonly retryCancellation: M | undefined
   readonly continuation: { readonly blocked: boolean } | undefined
   readonly sending: boolean
   readonly running: boolean
@@ -382,13 +390,7 @@ const composerActions = <M>(h: Html.H<M>, controls: Controls<M>, limited: boolea
   }
 
   if (controls.retry !== undefined) {
-    return [
-      h.button
-        .class(buttonClass({ variant: 'secondary', size: 'xs' }))
-        .attr('type', 'button')
-        .on('click', controls.retry)
-        .children('Retry pending message'),
-    ]
+    return pendingActions(h, controls.retry, controls.cancelRetry)
   }
 
   return limited
@@ -434,6 +436,7 @@ const liveComposer = <M, R>(
     label: 'Reply',
     live: true,
     notice: controls.notice,
+    noticeAction: cancellationAction(h, controls.retryCancellation),
     resume: quotaResume(h, thread, controls.now, {
       ...controls.quota,
       retry: controls.continuation?.blocked === false,

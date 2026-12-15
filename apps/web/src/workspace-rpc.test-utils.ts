@@ -1,9 +1,10 @@
 import { WatchBackgroundLog } from '@harness/contracts/background-command'
 import type { BackgroundLog, CommandSummary } from '@harness/contracts/background-command'
 import { ThreadId } from '@harness/contracts/ids'
-import { WorkspaceAccess } from '@harness/contracts/workspace-rpc'
+import { WorkspaceAccess, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadFrame, Workspace } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema, Stream } from 'effect'
+import type { Queue } from 'effect'
 import type { HttpClientError } from 'effect/http'
 import { HttpClient, HttpClientResponse, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import type { Rpc, RpcGroup } from 'effect/rpc'
@@ -18,9 +19,18 @@ type BackgroundStreams = {
   readonly log: (id: ThreadId, commandId: number) => Stream.Stream<BackgroundLog>
 }
 
+export const interruptibleWatch = <A>(queue: Queue.Dequeue<A | null>) =>
+  Stream.fromQueue(queue).pipe(
+    Stream.mapEffect((value) =>
+      value === null
+        ? Effect.fail(new WorkspaceError({ reason: 'Unavailable' }))
+        : Effect.succeed(value),
+    ),
+  )
+
 export const workspaceProtocol = (
-  workspace: Stream.Stream<Workspace>,
-  thread: (id: ThreadId) => Stream.Stream<ThreadDetail>,
+  workspace: Stream.Stream<Workspace, WorkspaceError>,
+  thread: (id: ThreadId) => Stream.Stream<ThreadDetail | ThreadFrame, WorkspaceError>,
   background?: BackgroundStreams,
 ) =>
   Layer.effect(
@@ -35,9 +45,17 @@ export const workspaceProtocol = (
             return Effect.void
           }
 
-          const send = <A>(frames: Stream.Stream<A>) =>
+          const send = <A>(frames: Stream.Stream<A, WorkspaceError>) =>
             Stream.runForEach(frames, (frame) =>
               write(clientId, { _tag: 'Chunk', requestId: request.id, values: [frame] }),
+            ).pipe(
+              Effect.catch((error) =>
+                write(clientId, {
+                  _tag: 'Exit',
+                  requestId: request.id,
+                  exit: { _tag: 'Failure', cause: [{ _tag: 'Fail', error }] },
+                }),
+              ),
             )
 
           switch (request.tag) {
@@ -46,7 +64,9 @@ export const workspaceProtocol = (
             case 'WatchThread':
               return send(
                 thread(watchedThread(request.payload).id).pipe(
-                  Stream.map((detail): ThreadFrame => ({ _tag: 'Detail', thread: detail })),
+                  Stream.map((frame): ThreadFrame =>
+                    '_tag' in frame ? frame : { _tag: 'Detail', thread: frame },
+                  ),
                 ),
               )
             case 'WatchBackgroundCommands':

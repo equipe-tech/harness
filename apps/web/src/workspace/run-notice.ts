@@ -81,6 +81,30 @@ const stateNotice = (thread: NoticeThread, draft: DraftState, stop: StopState) =
     : limitNotice(draft)
 }
 
+export const outboxNotice = (draft: ThreadDraft, navigation: number) => {
+  const { outbox, sending, message, submission } = draft
+
+  if (submission?.cancellation) {
+    return withLengthNotice(
+      submission.cancellation === 'Saving'
+        ? 'Saving cancellation…'
+        : 'Could not save the cancellation. The pending message may return after reload.',
+      message,
+    )
+  }
+
+  return !sending &&
+    outbox &&
+    outbox !== 'Manual' &&
+    outbox.navigation === navigation &&
+    outbox.disconnected
+    ? withLengthNotice(
+        'Message pending. We’ll retry once on reconnect unless you edit or cancel.',
+        message,
+      )
+    : undefined
+}
+
 export const runNotice = (thread: NoticeThread, draft: DraftState, stop: StopState) =>
   withLengthNotice(stateNotice(thread, draft, stop), draft.message)
 

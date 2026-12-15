@@ -39,7 +39,12 @@ export class ChangeThreadSettings extends Command.Service<ChangeThreadSettings>(
     mode: 'queue',
     group: ['id'],
     optimistic: ({ id, provider, imageInput, model, thinking, speed, account, changed }) => [
-      GetThread.patch({ id, preview: false }, ({ account: saved, ...thread }) => {
+      GetThread.patchAll((value, args) => {
+        if (args.id !== id || args.preview) {
+          return value
+        }
+
+        const { account: saved, ...thread } = value
         const selected = changed.includes('account') ? account : saved
 
         return {

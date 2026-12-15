@@ -174,6 +174,7 @@ test('opens the thread of a history entry without adding another entry', () => {
 const listedStory = (selected: ThreadId) =>
   Story.start(AppNoDeps, { selected })
     .loaded('workspace', { threads: [first, second], preview: false })
+    .loaded('recentThread', null)
     .keepPending('thread')
 
 test('keeps command deletions and late failures with their thread across navigation', () => {
@@ -194,7 +195,11 @@ test('keeps command deletions and late failures with their thread across navigat
     .keepPending(DeleteBackgroundCommand)
 
   const visit = (id: ThreadId) =>
-    story.send(AppMessage.RestoredThreadFromHistory({ id })).keepPending('thread').send(listed(id))
+    story
+      .send(AppMessage.RestoredThreadFromHistory({ id }))
+      .loaded('recentThread', null)
+      .keepPending('thread')
+      .send(listed(id))
 
   visit(second.id)
 
@@ -262,7 +267,10 @@ test('opens an unlisted created thread again from Forward', () => {
 
   story.resolve(RememberThread, undefined)
 
-  story.send(AppMessage.RestoredThreadFromHistory({ id: first.id })).keepPending('thread')
+  story
+    .send(AppMessage.RestoredThreadFromHistory({ id: first.id }))
+    .loaded('recentThread', null)
+    .keepPending('thread')
 
   story.send(AppMessage.RestoredThreadFromHistory({ id: created })).keepPending('thread')
 
@@ -274,6 +282,7 @@ test('opens the workspace default for a history entry without a listed thread', 
 
   story
     .send(AppMessage.RestoredThreadFromHistory({ id: ThreadId.make('thread-deleted') }))
+    .loaded('recentThread', null)
     .keepPending('thread')
 
   const deleted = story.model.selected
