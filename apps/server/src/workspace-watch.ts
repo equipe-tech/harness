@@ -6,7 +6,14 @@ import { pace, watchChanges } from './thread-changes.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import type { WorkspaceReader } from './workspace.ts'
 
-export const makeWorkspaceWatch = (
+type Delivery = {
+  readonly workspace: Workspace
+  readonly ticket: number
+  readonly revision: number
+}
+
+const deliveries = (
+  requested: () => number,
   reader: Pick<WorkspaceReader['Service'], 'readWorkspace'>,
   changes: ThreadChanges,
 ) =>
@@ -14,6 +21,13 @@ export const makeWorkspaceWatch = (
     let sent: Workspace | undefined
     let previousSnapshot: Workspace | undefined
     let previousArchiveRevision = 0
+    let delivered = 0
+    let revision = 0
+
+    const cached = (snapshot: Workspace, archiveRevision: number, ticket: number) =>
+      ticket === delivered &&
+      snapshot === previousSnapshot &&
+      archiveRevision === previousArchiveRevision
 
     const unread = (id: ThreadId) =>
       sent === undefined || sent.threads.some((row) => row.id === id && row.status === 'Done')
@@ -28,7 +42,7 @@ export const makeWorkspaceWatch = (
           : reads.remaining(),
       )
 
-      return Effect.gen(function* (): Effect.fn.Return<Workspace | undefined, WorkspaceError> {
+      return Effect.gen(function* (): Effect.fn.Return<Delivery | undefined, WorkspaceError> {
         if (sent?.preview) {
           return yield* Effect.never
         }
@@ -45,14 +59,11 @@ export const makeWorkspaceWatch = (
 
         reads.mark()
 
+        const ticket = requested()
         const archiveRevision = changes.archiveRevision()
         const snapshot = yield* reader.readWorkspace()
 
-        if (
-          previous !== undefined &&
-          snapshot === previousSnapshot &&
-          archiveRevision === previousArchiveRevision
-        ) {
+        if (cached(snapshot, archiveRevision, ticket)) {
           sent = previous
 
           return
@@ -65,8 +76,45 @@ export const makeWorkspaceWatch = (
         sent = archiveRevision === 0 ? snapshot : { ...snapshot, archiveRevision }
 
         if (!Equal.equals(previous, sent)) {
-          return sent
+          revision++
+        } else if (ticket === delivered) {
+          return
         }
+
+        delivered = ticket
+
+        return { workspace: sent, ticket, revision }
       })
     })
   }).pipe(Stream.share({ capacity: 1, strategy: 'sliding', replay: 1 }))
+
+export const makeWorkspaceFeed = Effect.fnUntraced(function* (
+  reader: Pick<WorkspaceReader['Service'], 'readWorkspace'>,
+  changes: ThreadChanges,
+) {
+  let requested = 0
+  const shared = yield* deliveries(() => requested, reader, changes)
+
+  const subscribe = (ticket: number) =>
+    shared.pipe(
+      Stream.dropWhile((item) => !item.workspace.preview && item.ticket < ticket),
+      Stream.changesWith((left, right) => left.revision === right.revision),
+      Stream.map(({ workspace }) => workspace),
+    )
+
+  return {
+    watch: subscribe(0),
+    fresh: Stream.suspend(() => {
+      const ticket = ++requested
+
+      changes.publishWorkspace()
+
+      return subscribe(ticket)
+    }),
+  }
+})
+
+export const makeWorkspaceWatch = (
+  reader: Pick<WorkspaceReader['Service'], 'readWorkspace'>,
+  changes: ThreadChanges,
+) => Effect.map(makeWorkspaceFeed(reader, changes), ({ watch }) => watch)

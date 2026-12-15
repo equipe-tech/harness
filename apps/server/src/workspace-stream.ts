@@ -1,27 +1,165 @@
-import type { Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { makeWorkspaceFrame } from '@harness/contracts/workspace-sync'
-import type { WorkspaceCursor, WorkspaceState } from '@harness/contracts/workspace-sync'
-import { Stream } from 'effect'
+import { ThreadId } from '@harness/contracts/ids'
+import type { Workspace } from '@harness/contracts/workspace-rpc'
+import {
+  fitsDeltaBudget,
+  makeWorkspaceFrame,
+  WorkspaceCursor,
+  workspaceProof,
+} from '@harness/contracts/workspace-sync'
+import type {
+  ThreadSummary,
+  WireWorkspace,
+  WorkspaceState,
+} from '@harness/contracts/workspace-sync'
+import { Effect, Option, Schema, Stream } from 'effect'
 
-export const workspaceFrames = (snapshots: Stream.Stream<Workspace, WorkspaceError>) =>
+import type { makeWorkspaceFeed } from './workspace-watch.ts'
+import type { WorkspaceReader } from './workspace.ts'
+
+type Journal = NonNullable<WorkspaceReader['Service']['journal']>
+
+const readCursor = Schema.decodeOption(Schema.fromJsonString(WorkspaceCursor), {
+  onExcessProperty: 'error',
+})
+
+const resumeCursor = (header: string | undefined) => {
+  if (!header || header.length > 512) {
+    return
+  }
+
+  const cursor = Option.getOrUndefined(readCursor(header))
+
+  return cursor?.checkpoint && cursor.sequence < Number.MAX_SAFE_INTEGER ? cursor : undefined
+}
+
+const isThread = Schema.is(ThreadId)
+
+const changedRows = (
+  workspace: Workspace,
+  changes: ReadonlyArray<{ readonly kind: 'Thread' | 'Project'; readonly id: string }>,
+) => {
+  const missing = new Set<ThreadId>()
+
+  for (const change of changes) {
+    if (change.kind === 'Project' || !isThread(change.id)) {
+      return
+    }
+
+    missing.add(change.id)
+  }
+
+  const threads: Array<ThreadSummary> = []
+  const indices: Array<number> = []
+
+  for (const [index, row] of workspace.threads.entries()) {
+    if (missing.delete(row.id)) {
+      threads.push(row)
+
+      indices.push(index)
+    }
+  }
+
+  return fitsDeltaBudget(threads.length, missing.size, workspace.threads.length)
+    ? { threads, indices, removals: [...missing] }
+    : undefined
+}
+
+const replay = Effect.fnUntraced(function* (
+  journal: Journal,
+  from: WorkspaceCursor,
+  workspace: Workspace,
+): Effect.fn.Return<WireWorkspace | undefined> {
+  const checkpoint = journal.checkpoint(workspace)
+
+  if (!checkpoint || checkpoint.epoch !== from.checkpoint?.epoch) {
+    return
+  }
+
+  const batch = yield* journal.read(from.checkpoint).pipe(Effect.orElseSucceed(() => null))
+
+  if (
+    !batch?.changes ||
+    batch.cursor.epoch !== checkpoint.epoch ||
+    batch.cursor.sequence !== checkpoint.sequence
+  ) {
+    return
+  }
+
+  if (batch.changes.length === 0) {
+    return {
+      ...workspace,
+      threads: [],
+      sync: { _tag: 'Synchronized', cursor: from, proof: yield* workspaceProof(workspace) },
+    }
+  }
+
+  const rows = changedRows(workspace, batch.changes)
+
+  if (!rows) {
+    return
+  }
+
+  const cursor = {
+    epoch: from.epoch,
+    sequence: from.sequence + 1,
+    fingerprint: crypto.randomUUID(),
+    checkpoint,
+  }
+
+  return {
+    ...workspace,
+    threads: rows.threads,
+    sync: {
+      _tag: 'Delta',
+      cursor,
+      from,
+      indices: rows.indices,
+      removals: rows.removals,
+      proof: yield* workspaceProof(workspace),
+    },
+  }
+})
+
+const liveFrame = (
+  previous: WorkspaceState | undefined,
+  workspace: Workspace,
+  journal: Journal | undefined,
+) => {
+  const checkpoint = journal?.checkpoint(workspace)
+  const before = previous?.cursor
+  const continued = before && before.sequence < Number.MAX_SAFE_INTEGER
+
+  const cursor: WorkspaceCursor = {
+    epoch: continued ? before.epoch : crypto.randomUUID(),
+    sequence: continued ? before.sequence + 1 : 1,
+    fingerprint: crypto.randomUUID(),
+    ...(checkpoint && { checkpoint }),
+  }
+
+  return makeWorkspaceFrame(previous, workspace, cursor)
+}
+
+export const workspaceFrames = (
+  feed: Effect.Success<ReturnType<typeof makeWorkspaceFeed>>,
+  journal: Journal | undefined,
+  header?: string,
+) =>
   Stream.suspend(() => {
-    const epoch = crypto.randomUUID()
+    const from = journal && resumeCursor(header)
     let previous: WorkspaceState | undefined
-    let sequence = 0
 
-    return snapshots.pipe(
-      Stream.map((workspace) => {
-        const cursor: WorkspaceCursor = {
-          epoch,
-          sequence: ++sequence,
-          fingerprint: crypto.randomUUID(),
-        }
+    return (header ? feed.fresh : feed.watch).pipe(
+      Stream.mapEffect((workspace) =>
+        Effect.gen(function* () {
+          const recovered =
+            !previous && journal && from ? yield* replay(journal, from, workspace) : undefined
 
-        const frame = makeWorkspaceFrame(previous, workspace, cursor)
+          const frame = recovered ?? liveFrame(previous, workspace, journal)
 
-        previous = { workspace, cursor }
+          previous = { workspace, cursor: frame.sync?.cursor }
 
-        return frame
-      }),
+          return frame
+        }),
+      ),
     )
   })

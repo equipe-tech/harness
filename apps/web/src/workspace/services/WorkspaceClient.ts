@@ -18,7 +18,7 @@ import {
   workspaceSyncHeader,
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
-import { applyWorkspaceFrame } from '@harness/contracts/workspace-sync'
+import { confirmWorkspaceFrame, workspaceResumeHeader } from '@harness/contracts/workspace-sync'
 import type { WireWorkspace, WorkspaceState } from '@harness/contracts/workspace-sync'
 import {
   Clock,
@@ -99,6 +99,7 @@ const watchedSnapshot = <A extends Workspace | ThreadDetail>(snapshot: A, genera
 const observeWorkspace = (open: OpenWatch) => {
   const traffic = { fullSnapshots: 0, deltas: 0, receivedRows: 0 }
   let held: WorkspaceState | undefined
+  let resuming = false
   let connectedAt: bigint | undefined
   let disconnectedAt: bigint | undefined
   let timedOut = false
@@ -142,10 +143,17 @@ const observeWorkspace = (open: OpenWatch) => {
     outage = undefined
   })
 
-  return open((client, headers) =>
-    client
+  return open((client, headers) => {
+    const base = Headers.set(Headers.fromInput(headers), workspaceSyncHeader, '1')
+    const cursor = held?.cursor
+
+    resuming = cursor?.checkpoint !== undefined && globalThis.crypto?.subtle !== undefined
+
+    const resume = resuming ? JSON.stringify(cursor) : outage ? 'reset' : undefined
+
+    return client
       .WatchWorkspace(undefined, {
-        headers: Headers.set(Headers.fromInput(headers), workspaceSyncHeader, '1'),
+        headers: resume ? Headers.set(base, workspaceResumeHeader, resume) : base,
       })
       .pipe(
         Stream.tapError((error) => {
@@ -153,10 +161,14 @@ const observeWorkspace = (open: OpenWatch) => {
             return error.reason === 'Unavailable' ? disconnected(error.reason) : Effect.void
           }
 
+          if (error.reason._tag === 'RpcClientDefect') {
+            held = undefined
+          }
+
           return disconnected(timedOut ? 'PingTimeout' : error.reason._tag)
         }),
-      ),
-  ).pipe(
+      )
+  }).pipe(
     Stream.provideService(
       WorkspacePingTimeout,
       Effect.sync(() => {
@@ -177,7 +189,9 @@ const observeWorkspace = (open: OpenWatch) => {
     }),
     Stream.mapEffect((frame) =>
       Effect.gen(function* () {
-        const state = applyWorkspaceFrame(held, frame)
+        const state = yield* confirmWorkspaceFrame(held, frame, resuming)
+
+        resuming = false
 
         if (!state) {
           held = undefined

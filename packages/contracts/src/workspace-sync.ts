@@ -1,4 +1,5 @@
-import { Schema, TextDiff } from 'effect'
+import { Effect, Schema, TextDiff } from 'effect'
+import { Digest } from 'effect/crypto'
 
 import { ThreadId } from './ids.ts'
 import { ProviderName } from './provider-account.ts'
@@ -31,7 +32,17 @@ export const Workspace = Schema.Struct({
 
 export type Workspace = typeof Workspace.Type
 
+export const WorkspaceCheckpoint = Schema.Struct({
+  epoch: Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/)),
+  sequence: Schema.Natural,
+})
+
+export type WorkspaceCheckpoint = typeof WorkspaceCheckpoint.Type
+
+export const workspaceResumeHeader = 'x-harness-workspace-resume'
+
 export const WorkspaceCursor = Schema.Struct({
+  checkpoint: Schema.optionalKey(WorkspaceCheckpoint),
   epoch: Schema.NonEmptyString.check(Schema.isTrimmed()),
   sequence: Schema.Natural,
   fingerprint: Schema.NonEmptyString.check(Schema.isTrimmed()),
@@ -39,15 +50,18 @@ export const WorkspaceCursor = Schema.Struct({
 
 export type WorkspaceCursor = typeof WorkspaceCursor.Type
 
+const proof = Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)))
+
 const WorkspaceSync = Schema.TaggedUnion({
   Snapshot: { cursor: WorkspaceCursor },
   Delta: {
+    proof,
     from: WorkspaceCursor,
     cursor: WorkspaceCursor,
     removals: Schema.Array(ThreadId),
     indices: Schema.Array(Schema.Natural),
   },
-  Synchronized: { cursor: WorkspaceCursor },
+  Synchronized: { cursor: WorkspaceCursor, proof },
 })
 
 export const WireWorkspace = Schema.Struct({
@@ -74,7 +88,7 @@ const follows = (from: WorkspaceCursor, cursor: WorkspaceCursor) =>
 
 const maxChanges = 64
 
-const fitsDeltaBudget = (upserts: number, removals: number, total: number) =>
+export const fitsDeltaBudget = (upserts: number, removals: number, total: number) =>
   upserts + removals <= maxChanges && upserts * 2 <= total && removals <= total
 
 const threadDelta = (before: Workspace['threads'], after: Workspace['threads']) => {
@@ -282,3 +296,35 @@ export const applyWorkspaceFrame = (
     ? undefined
     : { workspace: { ...workspace, threads }, cursor: sync?.cursor }
 }
+
+const fields = Object.keys(ThreadSummary.fields)
+const encoder = new TextEncoder()
+
+export const workspaceProof = (workspace: Workspace) =>
+  Digest.Digest.use((digest) =>
+    digest.digestHex(Digest.sha256, encoder.encode(JSON.stringify(workspace.threads, fields))),
+  ).pipe(Effect.provide(Digest.layerWebCrypto))
+
+export const confirmWorkspaceFrame = Effect.fnUntraced(function* (
+  held: WorkspaceState | undefined,
+  frame: WireWorkspace,
+  resuming: boolean,
+) {
+  const applied = applyWorkspaceFrame(held, frame)
+
+  if (!applied || !frame.sync || frame.sync._tag === 'Snapshot') {
+    return applied
+  }
+
+  const { proof } = frame.sync
+
+  if (proof === undefined) {
+    return resuming ? undefined : applied
+  }
+
+  if (!resuming || !globalThis.crypto?.subtle) {
+    return undefined
+  }
+
+  return (yield* workspaceProof(applied.workspace)) === proof ? applied : undefined
+})

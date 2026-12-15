@@ -223,6 +223,9 @@ test('keeps equal messages by reference without hiding an edited reply', () => {
 })
 
 const workspacePeer = Effect.gen(function* () {
+  const resumes: Array<string | undefined> = []
+  const ended = yield* Queue.unbounded<void>()
+
   const requests =
     yield* Queue.unbounded<
       (snapshot: WireWorkspace | Socket.SocketError) => Effect.Effect<boolean>
@@ -240,6 +243,9 @@ const workspacePeer = Effect.gen(function* () {
     Socket.Socket,
     Effect.gen(function* () {
       const frames = yield* Queue.unbounded<string, Socket.SocketError>()
+
+      yield* Effect.addFinalizer(() => Queue.offer(ended, undefined))
+
       const codec = RpcSerialization.json.makeUnsafe()
 
       const write: Socket.Writer['write'] = (data) =>
@@ -250,7 +256,11 @@ const workspacePeer = Effect.gen(function* () {
 
           for (const message of codec.decode(data)) {
             if (request(message)) {
-              expect(Object.fromEntries(message.headers)['x-harness-workspace-sync']).toBe('1')
+              const headers = Object.fromEntries(message.headers)
+
+              expect(headers['x-harness-workspace-sync']).toBe('1')
+
+              resumes.push(headers['x-harness-workspace-resume'])
 
               yield* Queue.offer(requests, (snapshot) =>
                 Socket.isSocketError(snapshot)
@@ -289,7 +299,7 @@ const workspacePeer = Effect.gen(function* () {
     Stream.runForEach(watch, (value) => Queue.offer(updates, value)),
   ).pipe(Effect.provide(watches), Effect.forkScoped)
 
-  return { updates, subscribe: Queue.take(requests) }
+  return { updates, resumes, ended: Queue.take(ended), subscribe: Queue.take(requests) }
 })
 
 const workspaceLogs = (events: Array<unknown>) =>
@@ -545,3 +555,61 @@ test('applies only a delta based on the held list and keeps that list until a re
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   ))
+
+test('a wrong recovery checksum forces a fresh subscription without reporting success or blanking the list', async () => {
+  const events: Array<unknown> = []
+
+  await Effect.gen(function* () {
+    const { updates, subscribe, resumes, ended } = yield* workspacePeer
+    const send = yield* subscribe
+    const checkpoint = { epoch: 'a'.repeat(32), sequence: 7 }
+    const cursor = { checkpoint, epoch: 'live', sequence: 2, fingerprint: 'held' }
+
+    yield* send({ threads: [row], preview: false, sync: { _tag: 'Snapshot', cursor } })
+
+    yield* Queue.take(updates)
+
+    yield* send(new Socket.SocketError({ reason: new Socket.SocketCloseError({ code: 1006 }) }))
+
+    expect((yield* Queue.take(updates)).threads).toEqual([row])
+
+    yield* ended
+
+    yield* TestClock.adjust('1 second')
+
+    const resume = yield* subscribe
+
+    expect(resumes).toEqual([undefined, JSON.stringify(cursor)])
+
+    yield* resume({
+      threads: [],
+      preview: false,
+      sync: { _tag: 'Synchronized', cursor, proof: '0'.repeat(64) },
+    })
+
+    yield* ended
+
+    yield* TestClock.adjust('2 seconds')
+
+    const reset = yield* subscribe
+
+    expect(resumes.at(-1)).toBe('reset')
+    expect(yield* Queue.size(updates)).toBe(0)
+    expect(events).toHaveLength(1)
+
+    yield* reset({ threads: [], preview: false })
+
+    expect(yield* Queue.take(updates)).toEqual({
+      threads: [],
+      preview: false,
+      reconnectGeneration: 1,
+    })
+
+    expect(events.at(-1)).toMatchObject({ event: 'workspace.recovered' })
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([TestClock.layer(), workspaceLogs(events)]),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})

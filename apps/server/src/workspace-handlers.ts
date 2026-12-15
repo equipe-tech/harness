@@ -7,6 +7,7 @@ import {
   WorkspaceRpc,
   workspaceSyncHeader,
 } from '@harness/contracts/workspace-rpc'
+import { workspaceResumeHeader } from '@harness/contracts/workspace-sync'
 import { Effect, Layer, Stream } from 'effect'
 
 import {
@@ -30,7 +31,7 @@ import { ThreadExecution } from './thread-execution.ts'
 import { ThreadOrganization } from './thread-organization.ts'
 import { watchThread } from './thread-watch.ts'
 import { workspaceFrames } from './workspace-stream.ts'
-import { makeWorkspaceWatch } from './workspace-watch.ts'
+import { makeWorkspaceFeed } from './workspace-watch.ts'
 import { WorkspaceReader } from './workspace.ts'
 
 const defaultQuota = (usage: ProviderUsage, provider: ProviderName) => {
@@ -231,7 +232,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
       Effect.gen(function* () {
         const reader = yield* WorkspaceReader
         const execution = yield* ThreadExecution
-        const workspace = yield* makeWorkspaceWatch(reader, execution.changes)
+        const workspace = yield* makeWorkspaceFeed(reader, execution.changes)
         const creation = yield* ThreadCreation
         const accounts = yield* ProviderAccounts
         const github = yield* GitHubConnection
@@ -240,7 +241,9 @@ export const workspaceHandlers = (live: boolean, port: number) =>
 
         return {
           WatchWorkspace: (_, { headers }) =>
-            headers[workspaceSyncHeader] === '1' ? workspaceFrames(workspace) : workspace,
+            headers[workspaceSyncHeader] === '1'
+              ? workspaceFrames(workspace, reader.journal, headers[workspaceResumeHeader])
+              : workspace.watch,
           ...(reader.background ?? backgroundWatch(execution.background)),
           WatchThread: ({ id }, { headers }) =>
             watchThread(

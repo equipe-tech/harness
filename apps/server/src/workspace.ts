@@ -13,6 +13,7 @@ import type {
   ThreadDetail,
   Workspace,
 } from '@harness/contracts/workspace-rpc'
+import type { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
 import {
   ThreadCatalog,
   threadCatalogLayer,
@@ -89,6 +90,12 @@ type LocalReader = WorkspaceSnapshots<FileSystem.FileSystem> & {
 export class WorkspaceReader extends Context.Service<
   WorkspaceReader,
   WorkspaceSnapshots & {
+    readonly journal?: {
+      readonly checkpoint: (workspace: Workspace) => WorkspaceCheckpoint | undefined
+      readonly read: NonNullable<
+        Effect.Success<ReturnType<typeof serverDatabase>>
+      >['workspaceChanges']
+    }
     readonly background?: ReturnType<typeof backgroundWatch>
     readonly GetThread: (request: {
       readonly id: ThreadId
@@ -363,6 +370,7 @@ export const localWorkspace = (
         : threadDatabaseReader(filename)
 
       const settled = new WeakMap<WorkspaceSnapshotData, Workspace>()
+      const checkpoints = new WeakMap<Workspace['threads'], WorkspaceCheckpoint>()
 
       const persistentReader = database
         ? yield* makeReader(filename, sources, probeActivity).pipe(
@@ -418,6 +426,10 @@ export const localWorkspace = (
             (ids) => read((reader) => reader.summarizeActive(ids)),
           )
 
+          if (snapshot.checkpoint) {
+            checkpoints.set(workspace.threads, snapshot.checkpoint)
+          }
+
           if (cacheable) {
             settled.set(snapshot, workspace)
           }
@@ -429,6 +441,12 @@ export const localWorkspace = (
       const readThread = (id: ThreadId) => read((reader) => reader.readThread(id))
 
       return WorkspaceReader.of({
+        ...(database && {
+          journal: {
+            checkpoint: (workspace) => checkpoints.get(workspace.threads),
+            read: database.workspaceChanges,
+          },
+        }),
         GetQuotas: (accounts) => localProviderUsage(filename, sqlite, Effect.succeed(accounts)),
         GetUsage: sources.usage ?? (() => localProviderUsage(filename, sqlite, sources.accounts)),
         revision: (id) => read((reader) => reader.revision(id)),

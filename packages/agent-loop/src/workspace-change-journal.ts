@@ -1,3 +1,4 @@
+import { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
 import { Effect, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
@@ -7,22 +8,17 @@ import { workspaceStateStatus } from './thread-workspace-state.ts'
 const retention = 4096
 const randomEpoch = 'lower(hex(randomblob(16)))'
 
-const Cursor = Schema.Struct({
-  epoch: Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/)),
-  sequence: Schema.Natural,
-})
-
 const Change = Schema.Struct({
   kind: Schema.Literals(['Thread', 'Project']),
   id: Schema.NonEmptyString,
 })
 
 type Batch = {
-  readonly cursor: typeof Cursor.Type
+  readonly cursor: WorkspaceCheckpoint
   readonly changes: ReadonlyArray<typeof Change.Type> | null
 }
 
-const isCursor = Schema.is(Cursor)
+const isCursor = Schema.is(WorkspaceCheckpoint)
 const isChangeGroup = Schema.is(Schema.Struct({ ...Change.fields, occurrences: Schema.Natural }))
 
 const tables = [
@@ -157,8 +153,8 @@ export const installWorkspaceJournal = Effect.fnUntraced(function* (sql: SqlClie
 
 const readChanges = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
-  cursor: typeof Cursor.Type,
-  after?: typeof Cursor.Type,
+  cursor: WorkspaceCheckpoint,
+  after?: WorkspaceCheckpoint,
 ): Effect.fn.Return<Batch['changes'], SqlError> {
   if (!isCursor(after) || after.epoch !== cursor.epoch) {
     return null
@@ -198,7 +194,7 @@ const readChanges = Effect.fnUntraced(function* (
 
 export const workspaceChanges =
   (sql: SqlClient.SqlClient) =>
-  (after?: typeof Cursor.Type): Effect.Effect<Batch | null, SqlError> =>
+  (after?: WorkspaceCheckpoint): Effect.Effect<Batch | null, SqlError> =>
     sql.withTransaction(
       Effect.gen(function* () {
         const { cursor } = yield* inspect(sql)
