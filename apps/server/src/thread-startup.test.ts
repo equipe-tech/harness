@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import { Deferred, Effect, Layer, Option, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Layer, Option, Stream } from 'effect'
 
 import { git, localBranches } from './git-checkout.ts'
 import { run } from './scenario.test-utils.ts'
@@ -175,6 +175,40 @@ test('recovers a saved creation on startup and permits confirmed deletion after 
       expect(yield* deletion.remove(id, impact)).toEqual({ _tag: 'None' })
       expect((yield* reader.GetThread({ id }).pipe(Effect.flip)).reason).toBe('NotFound')
       expect(provider.requests).toEqual([])
+    }),
+  )
+})
+
+test('rejects a background reservation while the same input is being placed synchronously', async () => {
+  await run(
+    Effect.gen(function* () {
+      const placing = yield* Deferred.make<void>()
+      const proceed = yield* Deferred.make<void>()
+
+      const { creation, request, provider, threads, execution } = yield* placement({
+        beforeCheckout: () =>
+          Deferred.succeed(placing, undefined).pipe(Effect.andThen(Deferred.await(proceed))),
+      })
+
+      const input = { ...request, checkout: { _tag: 'Current' as const } }
+      const owner = yield* creation.create(input).pipe(Effect.forkChild)
+
+      yield* Deferred.await(placing)
+
+      const competing = yield* creation
+        .create({ ...input, background: true, text: 'Competing prompt' })
+        .pipe(Effect.result)
+
+      yield* Deferred.succeed(proceed, undefined)
+
+      expect(competing).toMatchObject({ _tag: 'Failure', failure: { reason: 'InvalidInput' } })
+      expect(yield* threads.starts.unfinished).toEqual([])
+
+      const id = yield* Fiber.join(owner)
+
+      yield* Stream.runDrain(execution.follow({ id, after: 0, resume: false }))
+
+      expect(provider.requests.map(({ threadId }) => threadId)).toEqual([id])
     }),
   )
 })

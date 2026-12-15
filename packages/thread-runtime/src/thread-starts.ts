@@ -79,6 +79,7 @@ export const storedThreadStarts = (
 
   return {
     reserve,
+    sameRequest,
     unfinished: unfinished(undefined).pipe(Effect.mapError(onFindError)),
     settle: (id: ThreadId, failure: WorkspaceError['reason'] | null) =>
       (failure === null

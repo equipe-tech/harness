@@ -1,12 +1,17 @@
-import type { ThreadId } from '@harness/contracts/ids'
+import type { InputId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import { Effect, Exit, Schedule } from 'effect'
+import { Deferred, Effect, Exit, Schedule } from 'effect'
 
 import { rejection } from './thread-attempt.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import { unavailable } from './workspace-unavailable.ts'
+
+type PendingCreation = {
+  readonly request: CreateThread
+  readonly done: Deferred.Deferred<ThreadId, WorkspaceError>
+}
 
 export const threadStartup = Effect.fnUntraced(function* (
   catalog: ThreadCatalog['Service'],
@@ -62,7 +67,9 @@ export const threadStartup = Effect.fnUntraced(function* (
     return reserved
   }, Effect.uninterruptible)
 
-  const create = (request: CreateThread) =>
+  const pending = new Map<InputId, PendingCreation>()
+
+  const start = (request: CreateThread) =>
     request.background
       ? reserve(request).pipe(
           Effect.flatMap((result) =>
@@ -70,6 +77,29 @@ export const threadStartup = Effect.fnUntraced(function* (
           ),
         )
       : check(starts.hasOrigin(request.inputId)).pipe(Effect.andThen(submit(request)))
+
+  const create = (request: CreateThread) =>
+    Effect.uninterruptibleMask((restore) => {
+      const current = pending.get(request.inputId)
+
+      if (current) {
+        return starts.sameRequest(current.request, request)
+          ? restore(Deferred.await(current.done))
+          : Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))
+      }
+
+      const done = Deferred.makeUnsafe<ThreadId, WorkspaceError>()
+
+      pending.set(request.inputId, { request, done })
+
+      return restore(start(request)).pipe(
+        Effect.onExit((exit) => {
+          pending.delete(request.inputId)
+
+          return Deferred.done(done, exit)
+        }),
+      )
+    })
 
   return { create, ensureReady: (id: ThreadId) => check(starts.includes(id)) }
 })

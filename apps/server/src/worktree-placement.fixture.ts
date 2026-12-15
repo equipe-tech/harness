@@ -28,7 +28,6 @@ type Placement = {
   readonly beforeInstructions?: (cwd: string) => Effect.Effect<void>
   readonly beforeCheckout?: (project: string) => Effect.Effect<void>
   readonly beforeRun?: Effect.Effect<void>
-  readonly originMissing?: Effect.Effect<void>
 }
 
 export const placement = Effect.fnUntraced(function* ({
@@ -37,7 +36,6 @@ export const placement = Effect.fnUntraced(function* ({
   beforeInstructions,
   beforeCheckout,
   beforeRun,
-  originMissing = Effect.void,
 }: Placement = {}) {
   const { directory, database, cwd: project } = yield* threadProject
   const root = join(directory, 'linked-worktrees')
@@ -84,14 +82,6 @@ export const placement = Effect.fnUntraced(function* ({
         () => root,
         directory,
         suggest,
-      ).pipe(
-        Layer.updateService(ThreadCatalog, (threads) => ({
-          ...threads,
-          createdBy: (inputId) =>
-            threads
-              .createdBy(inputId)
-              .pipe(Effect.tap((id) => (Option.isNone(id) ? originMissing : Effect.void))),
-        })),
       ),
       threadArchiveLayer(database),
     ).pipe(
@@ -144,7 +134,6 @@ export const waitingForName = Effect.fnUntraced(function* (
   provider?: ReturnType<typeof scriptedProvider>,
 ) {
   const placing = yield* Deferred.make<void>()
-  const joining = yield* Deferred.make<void>()
   const proceed = yield* Deferred.make<void>()
   const entered = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>()
   const release = yield* Deferred.make<string | null>()
@@ -156,10 +145,6 @@ export const waitingForName = Effect.fnUntraced(function* (
     ...(provider && { provider }),
     beforeInstructions: () =>
       Deferred.succeed(placing, undefined).pipe(Effect.andThen(Deferred.await(proceed))),
-    originMissing: Deferred.isDone(placing).pipe(
-      Effect.flatMap((held) => (held ? Deferred.succeed(joining, undefined) : Effect.void)),
-      Effect.asVoid,
-    ),
     suggest: (...args) =>
       Effect.gen(function* () {
         prompts.push(args)
@@ -188,9 +173,7 @@ export const waitingForName = Effect.fnUntraced(function* (
 
   yield* Deferred.await(placing)
 
-  const duplicate = yield* Effect.forkChild(create)
-
-  yield* Deferred.await(joining)
+  const duplicate = yield* Effect.forkChild(create, { startImmediately: true })
 
   yield* Deferred.succeed(proceed, undefined)
 
