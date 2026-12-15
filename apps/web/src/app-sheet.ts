@@ -297,6 +297,7 @@ const selectedDraft = ({ selected, drafts }: AppModel) =>
 
 export const canAcknowledge = (state: AppModel, workspace: WorkspaceResult, thread: ThreadResult) =>
   foreground(state) &&
+  state.settings === null &&
   AsyncResult.isSuccess(workspace) &&
   !workspace.value.reconnecting &&
   isLive(workspace, thread)

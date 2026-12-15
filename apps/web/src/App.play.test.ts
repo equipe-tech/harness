@@ -22,7 +22,7 @@ import { KeyValueStore } from 'effect/persistence'
 import { RpcGroup } from 'effect/rpc'
 import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
-import { HtmlLocator, HtmlPlay, TestMediaQueries } from 'effect/ui/html/testing'
+import { HtmlLocator, HtmlPlay, TestGlobalEvents, TestMediaQueries } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
 import {
@@ -264,6 +264,36 @@ test('shows saved work while acknowledging it is still pending', async () => {
 
     yield* Deferred.succeed(release, undefined)
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('acknowledges the displayed sequence only when the window gains focus', async () => {
+  await Effect.gen(function* () {
+    const acknowledged: Array<{ readonly id: ThreadId; readonly sequence: number }> = []
+
+    const play = yield* HtmlPlay.make(
+      app((request) =>
+        Effect.sync(() => {
+          acknowledged.push(request)
+        }),
+      ),
+      { selected: id, initialFocus: false },
+    )
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    expect(acknowledged).toEqual([])
+
+    yield* TestGlobalEvents.fire('window', 'focus')
+
+    yield* TestHost.settle
+
+    expect(acknowledged).toEqual([{ id, sequence: 12 }])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.merge(host, TestGlobalEvents.layer)),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
 })
 
 const sidebar = HtmlLocator.role('complementary', { name: 'Workspace' })
@@ -807,30 +837,59 @@ test('keeps the destination, new-tab target, title and bold label of an assistan
   )
 })
 
-test('acknowledges only the finished sequence while the conversation stays visible', async () => {
+const runningConversation = Effect.gen(function* () {
   const running: ThreadDetail = { ...snapshot, status: 'Running', sequence: 10, timeline: [] }
   const acknowledged: Array<{ readonly id: ThreadId; readonly sequence: number }> = []
+  const frames = yield* Queue.unbounded<ThreadDetail>()
 
+  yield* Queue.offer(frames, running)
+
+  const play = yield* HtmlPlay.make(
+    app(
+      (request) =>
+        Effect.sync(() => {
+          acknowledged.push(request)
+        }),
+      {
+        workspace: liveValue({ threads: [running], preview: false }),
+        watchThread: () => Stream.fromQueue(frames),
+      },
+    ),
+    { selected: id },
+  )
+
+  yield* play.expect(Locator.inside(transcript, HtmlLocator.role('status'))).toExist()
+
+  return { play, frames, acknowledged }
+})
+
+test('acknowledges a run finished behind Settings only after returning to the conversation', async () => {
   await Effect.gen(function* () {
-    const frames = yield* Queue.unbounded<ThreadDetail>()
+    const { play, frames, acknowledged } = yield* runningConversation
 
-    yield* Queue.offer(frames, running)
+    play.root.send({ _tag: 'PickedSettingsArea', area: 'Threads' })
 
-    const play = yield* HtmlPlay.make(
-      app(
-        (request) =>
-          Effect.sync(() => {
-            acknowledged.push(request)
-          }),
-        {
-          workspace: liveValue({ threads: [running], preview: false }),
-          watchThread: () => Stream.fromQueue(frames),
-        },
-      ),
-      { selected: id },
-    )
+    yield* play.expect(transcript).toHaveCount(0)
 
-    yield* play.expect(Locator.inside(transcript, HtmlLocator.role('status'))).toExist()
+    yield* Queue.offer(frames, snapshot)
+
+    yield* play
+      .expect(HtmlLocator.role('region', { name: 'Conversation timeline', hidden: true }))
+      .toHaveText(answer)
+
+    expect(acknowledged).toEqual([])
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Close Settings' }))
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    expect(acknowledged).toEqual([{ id, sequence: 12 }])
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('acknowledges only the finished sequence while the conversation stays visible', async () => {
+  await Effect.gen(function* () {
+    const { play, frames, acknowledged } = yield* runningConversation
 
     expect(acknowledged).toEqual([])
 
