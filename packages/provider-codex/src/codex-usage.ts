@@ -2,7 +2,7 @@ import type { ProviderAccount } from '@harness/agent-loop/model-provider'
 import type { AccountHealth, ProviderProbe } from '@harness/contracts/provider-account'
 import { roundQuotaPercent } from '@harness/contracts/provider-quota'
 import type { Quota } from '@harness/contracts/provider-quota'
-import { Clock, Duration, Effect, Option, Result, Schema } from 'effect'
+import { Clock, Duration, Effect, Equal, Option, Result, Schema } from 'effect'
 import type { Scope } from 'effect'
 import { Headers, HttpClientRequest, HttpClientResponse } from 'effect/http'
 import type { HttpClient, HttpClientError } from 'effect/http'
@@ -164,6 +164,12 @@ export const probeUsage = Effect.fnUntraced(
     })
 
     if (windows.length === 0) {
+      return yield* failed('Unavailable')
+    }
+
+    const current = yield* auth.accountCredential(id, 'ReadOnly')
+
+    if (!Equal.equals(current, access)) {
       return yield* failed('Unavailable')
     }
 

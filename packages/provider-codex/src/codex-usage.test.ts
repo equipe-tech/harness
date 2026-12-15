@@ -5,6 +5,8 @@ import { Deferred, Effect, Fiber, Option } from 'effect'
 import { FetchHttpClient } from 'effect/http'
 import { TestClock } from 'effect/testing'
 
+import { ChatGptAuth } from './chatgpt-auth.ts'
+import { ChatGptAccountId } from './credential-store.ts'
 import { accessToken, addAccount, backendLayer, execute } from './provider-codex.fixture.ts'
 
 const probe = Effect.fnUntraced(function* (id = 'acct-fixture') {
@@ -47,7 +49,7 @@ test('reads only the selected account and normalizes both windows without exposi
 
   const report = await execute(
     Effect.gen(function* () {
-      yield* addAccount('acct-second')
+      yield* addAccount('acct-second', 0)
 
       yield* TestClock.setTime(1234)
 
@@ -199,34 +201,74 @@ test('accepts an HTTP retry date but drops invalid or overflowing delays', async
   })
 })
 
+const pendingUsage = () => {
+  const reading = Deferred.makeUnsafe<{
+    signal: AbortSignal
+    controller: ReadableStreamDefaultController<Uint8Array>
+  }>()
+
+  const backend = backendLayer(({ signal }) => {
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull: (controller) => {
+          Deferred.doneUnsafe(reading, Effect.succeed({ signal, controller }))
+        },
+      },
+      { highWaterMark: 0 },
+    )
+
+    return Effect.succeed(new Response(body))
+  })
+
+  return { backend, reading: Deferred.await(reading) }
+}
+
+test.each([
+  ['sign-out', Effect.void, 'SignedOut'],
+  ['sign-out and reconnection with a new token', addAccount('acct-fixture'), 'Unavailable'],
+] as const)('discards the pending plan and windows after %s', async (_name, reconnect, status) => {
+  const { backend, reading } = pendingUsage()
+
+  const report = await execute(
+    Effect.gen(function* () {
+      const auth = yield* ChatGptAuth
+
+      yield* addAccount('acct-other')
+
+      const pending = yield* Effect.forkChild(probe())
+      const { controller } = yield* reading
+
+      yield* auth.signOut(ChatGptAccountId.make('acct-fixture'))
+
+      yield* reconnect
+
+      const usage = { plan_type: 'plus', rate_limit: { primary_window: primary } }
+
+      controller.enqueue(new TextEncoder().encode(JSON.stringify(usage)))
+
+      controller.close()
+
+      return yield* Fiber.join(pending)
+    }).pipe(Effect.provide(backend)),
+  )
+
+  expect(report).toEqual({ health: { status, checkedAt: 0 }, windows: [] })
+})
+
 test('aborts a stalled usage body before returning a timeout report', async () => {
+  const { backend, reading } = pendingUsage()
+
   const observed = await execute(
     Effect.gen(function* () {
-      const reading = yield* Deferred.make<AbortSignal>()
-
-      const backend = backendLayer((incoming) => {
-        const body = new ReadableStream<Uint8Array>(
-          {
-            pull: () => {
-              Deferred.doneUnsafe(reading, Effect.succeed(incoming.signal))
-            },
-          },
-          { highWaterMark: 0 },
-        )
-
-        return Effect.succeed(new Response(body))
-      })
-
-      const pending = yield* probe().pipe(Effect.provide(backend), Effect.forkChild)
-
-      const signal = yield* Deferred.await(reading)
+      const pending = yield* Effect.forkChild(probe())
+      const { signal } = yield* reading
 
       yield* TestClock.adjust('15 seconds')
 
       const report = yield* Fiber.join(pending)
 
       return { report, aborted: signal.aborted }
-    }),
+    }).pipe(Effect.provide(backend)),
   )
 
   expect(observed).toEqual({
