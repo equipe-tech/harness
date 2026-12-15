@@ -16,7 +16,7 @@ Thread creation reads `~/.agents/AGENTS.md` of the server user instead of `~/.ha
 
 1. The order, the read before the checkout, the missing-file rule, and the `InvalidSettings` rejection of ADR-0050 still apply.
 2. Harness state stays in `~/.harness`.
-3. `CreateProject` refuses a destination whose real path is inside `~/.harness` or `~/.agents`, so a client cannot turn the personal file into a folder or create a project inside Harness state.
+3. `CreateProject` and `CloneRepository` refuse a destination inside `~/.harness` or `~/.agents` before they create any folder. The server resolves the destination and each reserved folder through their nearest existing folder, so a missing parent or a symbolic link cannot hide the match. A client cannot turn the personal file into a folder, place repository content in the shared folder, or create a project inside Harness state.
 
 ## Rollout
 
@@ -37,4 +37,4 @@ Every new thread carries the rules from the shared file. Threads created earlier
 - Supersedes [ADR-0050](0050-load-personal-instructions-from-the-harness-home.md).
 - [ADR-0041](0041-mention-skills-by-name-and-store-the-resolved-path.md) places personal skills in `~/.agents/skills`.
 - [`project-prompt.ts`](../../../packages/thread-runtime/src/project-prompt.ts) builds the prompt.
-- [`project-creation.ts`](../../../apps/server/src/project-creation.ts) refuses reserved destinations.
+- [`reserved-folders.ts`](../../../apps/server/src/reserved-folders.ts) decides whether a destination is reserved.

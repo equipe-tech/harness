@@ -1,5 +1,5 @@
 import { homedir } from 'node:os'
-import { join, sep } from 'node:path'
+import { join } from 'node:path'
 
 import { ProjectCreation as CreationEvent } from '@harness/contracts/project-creation'
 import type { CreateProject, GitHubRefusal } from '@harness/contracts/project-creation'
@@ -14,6 +14,7 @@ import { gh, gitHubSession } from './github-cli.ts'
 import { GitHubConnection, requireGitHubLogin } from './github-connection.ts'
 import { expandPath, shownPath } from './home-paths.ts'
 import { ProjectFolders } from './project-folders.ts'
+import { insideReservedFolder } from './reserved-folders.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 const messageLimit = 300
@@ -120,22 +121,6 @@ export class ProjectCreation extends Context.Service<
             ),
           )
 
-        const realOrSelf = (path: string) =>
-          fs.realPath(path).pipe(Effect.orElseSucceed(() => path))
-
-        const insideReservedFolder = (location: string, name: string) =>
-          Effect.gen(function* () {
-            const target = join(yield* realOrSelf(location), name)
-
-            const reserved = yield* Effect.forEach(['.harness', '.agents'], (folder) =>
-              realOrSelf(join(home, folder)),
-            )
-
-            return reserved.some(
-              (folder) => target === folder || target.startsWith(`${folder}${sep}`),
-            )
-          })
-
         const create = (request: CreateProject) =>
           Stream.callback<CreationEvent, WorkspaceError>((queue) =>
             Effect.gen(function* () {
@@ -146,7 +131,7 @@ export class ProjectCreation extends Context.Service<
               const location = expandPath(request.location, home)
               const target = join(location, request.name)
 
-              if (yield* insideReservedFolder(location, request.name)) {
+              if (yield* insideReservedFolder(fs, home, target)) {
                 return yield* new WorkspaceError({ reason: 'InvalidInput' })
               }
 
