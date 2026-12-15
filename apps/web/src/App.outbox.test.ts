@@ -364,7 +364,7 @@ test('a definite rejection leaves only the editable draft and its retry identity
     .expectNone()
 })
 
-test('a saved image-only outbox keeps the original upload and label for explicit retry', () => {
+test('a saved image-only outbox keeps the upload and label for manual retry after Busy', () => {
   const submitted = { id, inputId, text: '', attachmentIds: [imageAttachment.id] }
 
   const story = Story.start(AppNoDeps, {
@@ -381,6 +381,18 @@ test('a saved image-only outbox keeps the original upload and label for explicit
   })
     .loaded('workspace', resumed)
     .loaded('thread', { ...fresh, imageInput: true })
+    .send(reconnected)
+    .expectNone()
+    .send(retry)
+    .expectExact(SendThreadInput)
+
+  expect(story.pending[0]?.command.args).toEqual(submitted)
+
+  story
+    .fail(SendThreadInput, new WorkspaceError({ reason: 'Busy' }))
+    .expectNone()
+    .loaded('workspace', offline)
+    .loaded('workspace', resumed)
     .send(reconnected)
     .expectNone()
     .send(retry)

@@ -191,6 +191,25 @@ const confirmedDraft = (
   return persistedDraft($, input.id, next)
 }
 
+const rejectedOutbox = (
+  draft: ThreadDraft,
+  error: ThreadDraft['error'],
+  workspace: WorkspaceResult,
+): ThreadDraft['outbox'] => {
+  if (error === 'Unavailable') {
+    return disconnectedOutbox(draft, workspace) ?? draft.outbox
+  }
+
+  const { submission } = draft
+
+  return draft.outbox === 'Manual' &&
+    submission?.restored &&
+    submission.input.attachmentIds?.length &&
+    draft.message.text.trim() === ''
+    ? 'Manual'
+    : null
+}
+
 const rejectedSubmission = (
   draft: ThreadDraft,
   error: ThreadDraft['error'],
@@ -200,7 +219,7 @@ const rejectedSubmission = (
   sending: false,
   error,
   continuedStop: null,
-  outbox: error === 'Unavailable' ? (disconnectedOutbox(draft, workspace) ?? draft.outbox) : null,
+  outbox: rejectedOutbox(draft, error, workspace),
 })
 
 const retrying = ({ awaitingEcho }: ThreadDraft, inputId: InputId) =>
