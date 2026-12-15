@@ -1,7 +1,7 @@
 import { BunFileSystem } from '@effect/platform-bun'
 import { quotaTableExists, readQuota } from '@harness/agent-loop/quota-ledger'
 import { serverDatabase, threadDatabaseReader } from '@harness/agent-loop/thread-database'
-import type { DatabaseStamp } from '@harness/agent-loop/thread-database'
+import type { WorkspaceSnapshotData } from '@harness/agent-loop/thread-database'
 import { projectStopSequence, projectThreadStatus } from '@harness/agent-loop/thread-status'
 import { latestThreadAccount } from '@harness/agent-loop/thread-store'
 import type { ThreadId } from '@harness/contracts/ids'
@@ -414,7 +414,7 @@ export const localWorkspace = (
         : threadDatabaseReader(filename)
 
       let cachedWorkspace: {
-        readonly stamp: DatabaseStamp
+        readonly snapshot: WorkspaceSnapshotData
         readonly value: Workspace
       } | null = null
 
@@ -445,20 +445,14 @@ export const localWorkspace = (
         }
 
         return Effect.gen(function* () {
-          const before = database.stamp()
-
-          if (
-            before !== null &&
-            cachedWorkspace !== null &&
-            database.sameStamp(before, cachedWorkspace.stamp)
-          ) {
-            return cachedWorkspace.value
-          }
-
           const snapshot = yield* database.workspaceSnapshot().pipe(Effect.mapError(unavailable))
 
           if (snapshot === null) {
             return yield* read((reader) => reader.readWorkspace())
+          }
+
+          if (cachedWorkspace?.snapshot === snapshot) {
+            return cachedWorkspace.value
           }
 
           const { workspace, cacheable } = yield* projectWorkspaceSnapshot(
@@ -467,8 +461,8 @@ export const localWorkspace = (
             (ids) => read((reader) => reader.summarizeActive(ids)),
           )
 
-          if (cacheable && before !== null && database.sameStamp(before, database.stamp())) {
-            cachedWorkspace = { stamp: before, value: workspace }
+          if (cacheable) {
+            cachedWorkspace = { snapshot, value: workspace }
           }
 
           return workspace

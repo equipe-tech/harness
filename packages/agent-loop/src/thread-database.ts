@@ -1,4 +1,3 @@
-import { Database } from 'bun:sqlite'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
@@ -10,7 +9,7 @@ import { SqlClient } from 'effect/sql'
 
 import { databasePool } from './database-pool.ts'
 import type { StartDatabaseWorker } from './database-pool.ts'
-import type { TaskProgressRow, WorkspaceSnapshotData } from './database-protocol.ts'
+import type { TaskProgressRow } from './database-protocol.ts'
 import { decodeTaskProgress } from './open-task-runs.ts'
 
 export type {
@@ -19,55 +18,8 @@ export type {
   WorkspaceThreadRow,
 } from './database-protocol.ts'
 
-export type DatabaseStamp = {
-  readonly dataVersion: number
-  readonly schemaVersion: number
-}
-
-const sameStamp = (a: DatabaseStamp | null, b: DatabaseStamp | null): boolean =>
-  a !== null && b !== null && a.dataVersion === b.dataVersion && a.schemaVersion === b.schemaVersion
-
 const decodeOptionalTaskProgress = (result: ReadonlyArray<TaskProgressRow> | null) =>
   result === null ? Effect.succeed(null) : decodeTaskProgress(result)
-
-const openVersionProbe = (filename: string) =>
-  Effect.acquireRelease(
-    Effect.sync(() => {
-      try {
-        const db = new Database(filename, { readonly: true })
-
-        db.run('PRAGMA busy_timeout = 0')
-
-        const dataQuery = db.query<{ readonly data_version: number }, []>('PRAGMA data_version')
-
-        const schemaQuery = db.query<{ readonly schema_version: number }, []>(
-          'PRAGMA schema_version',
-        )
-
-        return {
-          db,
-          stamp: (): DatabaseStamp | null => {
-            try {
-              const data = dataQuery.get()
-              const schema = schemaQuery.get()
-
-              return data !== null && schema !== null
-                ? { dataVersion: data.data_version, schemaVersion: schema.schema_version }
-                : null
-            } catch {
-              return null
-            }
-          },
-        }
-      } catch {
-        return null
-      }
-    }),
-    (probe) =>
-      Effect.sync(() => {
-        probe?.db.close()
-      }),
-  )
 
 export const canonicalDatabase = (
   filename: string,
@@ -122,76 +74,20 @@ const openServerDatabase = Effect.fnUntraced(function* (
   yield* writer.sql`SELECT 1 FROM sqlite_schema LIMIT 1`
 
   const reader = yield* databasePool(filename, true, start)
-  const probe = yield* openVersionProbe(filename)
 
   const changes = yield* Reactivity.Reactivity
   const tasks = ['open-task-runs']
 
-  const stamp = (): DatabaseStamp | null => probe?.stamp() ?? null
-
-  let cachedOpenTasks: {
-    readonly stamp: DatabaseStamp
-    readonly value: ReadonlyArray<TaskProgressRow>
-  } | null = null
-
-  let cachedSnapshot: {
-    readonly stamp: DatabaseStamp
-    readonly value: WorkspaceSnapshotData
-  } | null = null
-
   let verifiedSchemaVersion: number | null = null
-
-  const taskProgress = (threads: ReadonlyArray<ThreadId> | null) => {
-    if (threads !== null) {
-      return Effect.flatMap(reader.taskProgress(threads), decodeOptionalTaskProgress)
-    }
-
-    const before = stamp()
-
-    if (before !== null && cachedOpenTasks !== null && sameStamp(before, cachedOpenTasks.stamp)) {
-      return Effect.succeed(cachedOpenTasks.value)
-    }
-
-    return Effect.flatMap(reader.taskProgress(null), (result) =>
-      Effect.map(decodeOptionalTaskProgress(result), (decoded) => {
-        if (decoded !== null && before !== null && sameStamp(before, stamp())) {
-          cachedOpenTasks = { stamp: before, value: decoded }
-        }
-
-        return decoded
-      }),
-    )
-  }
-
-  const workspaceSnapshot = () => {
-    const before = stamp()
-
-    if (before !== null && cachedSnapshot !== null && sameStamp(before, cachedSnapshot.stamp)) {
-      return Effect.succeed(cachedSnapshot.value)
-    }
-
-    return Effect.map(reader.workspaceSnapshot(), (result) => {
-      if (result !== null && before !== null && sameStamp(before, stamp())) {
-        cachedSnapshot = { stamp: before, value: result }
-      }
-
-      return result
-    })
-  }
 
   return {
     filename,
     writer,
     reader: reader.sql,
-    stamp,
-    sameStamp,
-    taskProgress,
-    workspaceSnapshot,
-    isEventSchemaReady: () => {
-      const current = stamp()
-
-      return current !== null && verifiedSchemaVersion === current.schemaVersion
-    },
+    taskProgress: (threads: ReadonlyArray<ThreadId> | null) =>
+      Effect.flatMap(reader.taskProgress(threads), decodeOptionalTaskProgress),
+    workspaceSnapshot: reader.workspaceSnapshot,
+    isEventSchemaReady: (version: number | undefined) => verifiedSchemaVersion === version,
     markEventSchemaReady: (version: number) => {
       verifiedSchemaVersion = version
     },

@@ -216,7 +216,7 @@ const eventDatabase = (filename: string) =>
       const database = yield* serverDatabase(filename)
       const reader = database?.reader ?? sql
 
-      if (database?.isEventSchemaReady()) {
+      if (database && database.isEventSchemaReady(yield* readSchemaVersion(reader))) {
         return reader
       }
 
