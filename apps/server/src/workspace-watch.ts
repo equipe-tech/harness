@@ -12,6 +12,8 @@ export const makeWorkspaceWatch = (
 ) =>
   Stream.suspend(() => {
     let sent: Workspace | undefined
+    let previousSnapshot: Workspace | undefined
+    let previousArchiveRevision = 0
 
     const unread = (id: ThreadId) =>
       sent === undefined || sent.threads.some((row) => row.id === id && row.status === 'Done')
@@ -45,6 +47,20 @@ export const makeWorkspaceWatch = (
 
         const archiveRevision = changes.archiveRevision()
         const snapshot = yield* reader.readWorkspace()
+
+        if (
+          previous !== undefined &&
+          snapshot === previousSnapshot &&
+          archiveRevision === previousArchiveRevision
+        ) {
+          sent = previous
+
+          return
+        }
+
+        previousSnapshot = snapshot
+
+        previousArchiveRevision = archiveRevision
 
         sent = archiveRevision === 0 ? snapshot : { ...snapshot, archiveRevision }
 

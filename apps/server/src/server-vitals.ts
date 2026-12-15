@@ -21,7 +21,7 @@ type ProcessRow = {
   readonly name: string
 }
 
-const serverVitalsLimits: VitalsLimits = { interval: '30 seconds', tickMs: 100, stallMs: 2000 }
+const serverVitalsLimits: VitalsLimits = { interval: '30 seconds', tickMs: 500, stallMs: 2000 }
 
 const lowDiskBytes = 1024 ** 3
 

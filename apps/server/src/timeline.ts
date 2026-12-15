@@ -48,14 +48,10 @@ const waitedCell = (args: Schema.Json) =>
 const endedBadly = ({ status }: ToolStep) => status === 'Failed' || status === 'Interrupted'
 
 const callKey = ({ runId, toolCallId }: Pick<CallEvent, 'runId' | 'toolCallId'>) =>
-  JSON.stringify([runId, toolCallId])
+  `${runId}\0${toolCallId}`
 
 const stepKey = (event: CallEvent) =>
-  JSON.stringify([
-    event.runId,
-    event.toolCallId,
-    'nested' in event ? event.nested?.cellId : undefined,
-  ])
+  `${event.runId}\0${event.toolCallId}\0${'nested' in event ? (event.nested?.cellId ?? '') : ''}`
 
 const questionTarget = ({ questions }: Tagged<'QuestionAsked' | 'TaskAsked'>) =>
   clipTarget(
@@ -238,7 +234,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
         openWork(event).steps.push({ _tag: 'Retry', sequence, reason, attempt, retryAt })
       },
       CellStarted: (event) => {
-        const script = tools.get(JSON.stringify([event.runId, event.toolCallId, undefined]))
+        const script = tools.get(`${event.runId}\0${event.toolCallId}\0`)
 
         if (script) {
           scripts.set(event.cellId, script)
@@ -386,7 +382,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
       return [entry]
     }
 
-    const steps = entry.steps.filter(shown).map((step) => ({ ...step }))
+    const steps = entry.steps.filter(shown)
 
     return steps.length === 0 ? [] : [{ ...entry, steps }]
   }

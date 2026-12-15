@@ -114,10 +114,40 @@ export const hasOtherRef = (project: string, ref: string, head: string) =>
     return holders.split('\n').some((holder) => holder.endsWith('\0') && holder !== `${ref}\0`)
   })
 
+const branchFilesCache = new Map<string, ReadonlyArray<string>>()
+const branchFilesCacheLimit = 32
+
 export const branchFiles = (directory: string, branch: string) =>
-  git(directory, ['ls-tree', '-r', '-z', '--name-only', `refs/heads/${branch}`]).pipe(
-    Effect.map((output) => output.split('\0').filter(Boolean)),
-  )
+  Effect.gen(function* () {
+    const treeOid = (yield* git(directory, [
+      'rev-parse',
+      '--verify',
+      '--quiet',
+      `refs/heads/${branch}^{tree}`,
+    ])).trim()
+
+    const key = `${directory}\0${treeOid}`
+    const cached = branchFilesCache.get(key)
+
+    if (cached !== undefined) {
+      return cached
+    }
+
+    const output = yield* git(directory, ['ls-tree', '-r', '-z', '--name-only', treeOid])
+    const files = output.split('\0').filter(Boolean)
+
+    if (branchFilesCache.size >= branchFilesCacheLimit) {
+      const oldest = branchFilesCache.keys().next().value
+
+      if (oldest !== undefined) {
+        branchFilesCache.delete(oldest)
+      }
+    }
+
+    branchFilesCache.set(key, files)
+
+    return files
+  })
 
 export const branchExists = (directory: string, branch: string) =>
   git(directory, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`]).pipe(

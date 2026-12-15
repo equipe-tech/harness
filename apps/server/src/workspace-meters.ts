@@ -1,9 +1,14 @@
 import { compactionWindow, estimateContext } from '@harness/agent-loop/history-compaction'
 import type { ModelCapability, ProviderAccount } from '@harness/agent-loop/model-provider'
+import { quotaTableExists, readQuota } from '@harness/agent-loop/quota-ledger'
+import { latestThreadAccount } from '@harness/agent-loop/thread-store'
 import type { ToolDefinition } from '@harness/agent-loop/tool-registry'
+import type { ThreadId } from '@harness/contracts/ids'
 import type { Quota } from '@harness/contracts/provider-quota'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
+import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Effect } from 'effect'
+import type { SqlClient } from 'effect/sql'
 
 export type MeterSources = {
   readonly models: ReadonlyArray<ModelCapability>
@@ -61,3 +66,63 @@ export const metersFor = (context: ReturnType<typeof contextMeter>, quota: Quota
     : {
         meters: { ...context, ...(quota && { quota }) },
       }
+
+export const makeQuotaReader = (sql: SqlClient.SqlClient, sources: MeterSources) => {
+  const readWindow = readQuota(sql)
+
+  const boundAccount = (id: ThreadId) =>
+    sql<{
+      readonly account: string | null
+    }>`SELECT ${latestThreadAccount(sql, sql`${id}`)} AS account`.pipe(
+      Effect.map(([row]) => row?.account),
+    )
+
+  const defaultQuota = Effect.fnUntraced(function* (
+    provider: ThreadSummary['provider'],
+    listed: ReadonlyArray<string>,
+  ) {
+    let first: Quota | undefined
+
+    for (const [index, account] of listed.entries()) {
+      const observed = yield* readWindow({ provider, account })
+
+      if (index === 0) {
+        first = observed
+      }
+
+      if (observed === undefined || observed.usedPercent < 100) {
+        return observed
+      }
+    }
+
+    return first
+  })
+
+  return Effect.fnUntraced(
+    function* (provider: ThreadSummary['provider'], id?: ThreadId, preferred?: string | null) {
+      if (!(yield* quotaTableExists(sql))) {
+        return undefined
+      }
+
+      const listed = (yield* sources.accounts)
+        .filter((account) => account.provider === provider)
+        .map(({ id: account }) => account)
+
+      if (listed.length === 0) {
+        return provider === 'Claude' ? yield* readWindow({ provider }) : undefined
+      }
+
+      const bound = id ? yield* boundAccount(id) : undefined
+
+      const chosen = [bound, preferred].find(
+        (candidate): candidate is string =>
+          typeof candidate === 'string' && listed.includes(candidate),
+      )
+
+      return chosen !== undefined
+        ? yield* readWindow({ provider, account: chosen })
+        : yield* defaultQuota(provider, listed)
+    },
+    Effect.orElseSucceed(() => undefined),
+  )
+}
