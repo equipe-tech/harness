@@ -107,13 +107,31 @@ test('workspace state projection tracks backfill, live appends, external writes,
 
       const afterEnd = firstRow(yield* database.workspaceSnapshot())
 
+      yield* store.appendBatch(ThreadId.make('t1'), [
+        { _tag: 'InputAccepted', inputId: InputId.make('in-3'), runId: RunId.make('run-3') },
+        {
+          _tag: 'RunEnded',
+          runId: RunId.make('run-3'),
+          failure: { reason: 'ProviderFailed', message: 'boom' },
+        },
+      ])
+
+      const afterFailedEnd = firstRow(yield* database.workspaceSnapshot())
+
+      yield* store.appendBatch(ThreadId.make('t1'), [
+        { _tag: 'InputAccepted', inputId: InputId.make('in-4'), runId: RunId.make('run-4') },
+        { _tag: 'RunEnded', runId: RunId.make('run-4') },
+      ])
+
+      const afterRecoveredEnd = firstRow(yield* database.workspaceSnapshot())
+
       using external = new Database(filename)
 
-      external.run("UPDATE threads SET read_sequence = 5 WHERE id = 't1'")
+      external.run("UPDATE threads SET read_sequence = 9 WHERE id = 't1'")
 
       const afterExternal = firstRow(yield* database.workspaceSnapshot())
 
-      external.run("DELETE FROM thread_events WHERE thread_id = 't1' AND sequence = 5")
+      external.run("DELETE FROM thread_events WHERE thread_id = 't1' AND sequence = 9")
 
       const afterDelete = firstRow(yield* database.workspaceSnapshot())
       const openTasks = yield* readOpenTaskRuns(filename)
@@ -127,6 +145,12 @@ test('workspace state projection tracks backfill, live appends, external writes,
           settledKind: afterEnd.settledKind,
           completedSequence: afterEnd.completedSequence,
           title: afterEnd.title,
+        },
+        afterFailedEndKind: afterFailedEnd.settledKind,
+        afterRecoveredEnd: {
+          settledKind: afterRecoveredEnd.settledKind,
+          completedSequence: afterRecoveredEnd.completedSequence,
+          runStartedAt: afterRecoveredEnd.runStartedAt,
         },
         afterExternalReadSeq: afterExternal.readSequence,
         afterDeleteKind: afterDelete.settledKind,
@@ -159,7 +183,15 @@ test('workspace state projection tracks backfill, live appends, external writes,
     title: 'Initial prompt',
   })
 
-  expect(observed.afterExternalReadSeq).toBe(5)
+  expect(observed.afterFailedEndKind).toBe('Active')
+
+  expect(observed.afterRecoveredEnd).toEqual({
+    settledKind: 'Done',
+    completedSequence: 9,
+    runStartedAt: expect.any(Number),
+  })
+
+  expect(observed.afterExternalReadSeq).toBe(9)
 
   expect(observed.afterDeleteKind).toBe('Active')
 

@@ -15,6 +15,10 @@ const isReceipt = (sql: SqlClient.SqlClient, payload: Statement.Fragment) => sql
   CASE WHEN json_valid(${payload}) THEN json_extract(${payload}, '$._tag') IN ('InputQueued', 'QuestionAnswered') END
 `
 
+const isTerminal = (sql: SqlClient.SqlClient, payload: Statement.Fragment) => sql`
+  CASE WHEN json_valid(${payload}) AND json_extract(${payload}, '$._tag') IN ('RunEnded', 'RunCancelled') THEN 1 ELSE 0 END
+`
+
 const validTime = (sql: SqlClient.SqlClient, column: Statement.Fragment) => sql`
   (${column} IS NULL OR (typeof(${column}) = 'integer' AND ${column} BETWEEN 0 AND ${sql.literal(maxSafeInteger)}))
 `
@@ -99,13 +103,16 @@ export const workspaceStateStatus = (sql: SqlClient.SqlClient) =>
     SELECT name FROM sqlite_schema
     WHERE (type = 'table' AND name = 'thread_workspace_state')
       OR (type = 'trigger' AND tbl_name = 'thread_events' AND name IN ${sql.in(workspaceStateTriggers)})
+    UNION ALL
+    SELECT 'thread_workspace_state.last_terminal' FROM pragma_table_info('thread_workspace_state')
+    WHERE name = 'last_terminal'
   `.pipe(
     Effect.map((rows) => {
       if (rows.length === 0) {
         return 'Missing' as const
       }
 
-      return rows.length === workspaceStateTriggers.length + 1
+      return rows.length === workspaceStateTriggers.length + 2
         ? ('Ready' as const)
         : ('Partial' as const)
     }),
@@ -178,7 +185,7 @@ const backfillSql = (sql: SqlClient.SqlClient) => sql`
     )
     INSERT INTO thread_workspace_state (
       thread_id, last_sequence, last_activity_at, derived_title, title_checked,
-      settled_kind, completed_sequence, run_started_at, last_run_id, clean_run
+      settled_kind, completed_sequence, run_started_at, last_run_id, clean_run, last_terminal
     )
     SELECT
       rc.thread_id,
@@ -207,7 +214,8 @@ const backfillSql = (sql: SqlClient.SqlClient) => sql`
         ELSE NULL
       END,
       rc.last_run_id,
-      rc.run_clean
+      rc.run_clean,
+      CASE WHEN rc.last_lifecycle_seq IS NULL THEN 1 ELSE ${isTerminal(sql, sql`rc.last_payload`)} END
     FROM run_checked rc
   `
 
@@ -225,7 +233,7 @@ const resetThreadState = (sql: SqlClient.SqlClient, id: Statement.Fragment) => s
   DELETE FROM thread_workspace_state WHERE thread_id = ${id};
   INSERT INTO thread_workspace_state (
     thread_id, last_sequence, last_activity_at, derived_title, title_checked,
-    settled_kind, completed_sequence, run_started_at, last_run_id, clean_run
+    settled_kind, completed_sequence, run_started_at, last_run_id, clean_run, last_terminal
   )
   SELECT
     ${id},
@@ -237,6 +245,7 @@ const resetThreadState = (sql: SqlClient.SqlClient, id: Statement.Fragment) => s
     NULL,
     NULL,
     NULL,
+    0,
     0
   FROM thread_events
   WHERE thread_id = ${id}
@@ -250,8 +259,8 @@ const installTriggers = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   const cleanEnd = isCleanRunEnded(sql, newPayload, newTime)
   const cleanCancel = isCleanRunCancelled(sql, newPayload, newTime)
   const cleanAccept = isCleanInputAccepted(sql, newPayload, newTime)
-  const cleanTask = isCleanTaskEvent(sql, newPayload, newTime)
   const cleanLifecycle = isCleanLifecycle(sql, newPayload, newTime)
+  const terminal = isTerminal(sql, newPayload)
   const newRunId = sql`CASE WHEN json_valid(NEW.payload) THEN json_extract(NEW.payload, '$.runId') END`
 
   yield* sql`
@@ -260,9 +269,9 @@ const installTriggers = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
     BEGIN
       INSERT INTO thread_workspace_state (
         thread_id, last_sequence, last_activity_at, derived_title, title_checked,
-        settled_kind, completed_sequence, run_started_at, last_run_id, clean_run
+        settled_kind, completed_sequence, run_started_at, last_run_id, clean_run, last_terminal
       )
-      VALUES (NEW.thread_id, NEW.sequence, ${newSafeTime}, NULL, 0, 'Idle', NULL, NULL, NULL, 1)
+      VALUES (NEW.thread_id, NEW.sequence, ${newSafeTime}, NULL, 0, 'Idle', NULL, NULL, NULL, 1, 1)
       ON CONFLICT (thread_id) DO UPDATE SET
         last_sequence = CASE WHEN NEW.sequence >= thread_workspace_state.last_sequence THEN NEW.sequence ELSE thread_workspace_state.last_sequence END,
         last_activity_at = CASE WHEN NEW.sequence >= thread_workspace_state.last_sequence THEN excluded.last_activity_at ELSE thread_workspace_state.last_activity_at END;
@@ -275,7 +284,7 @@ const installTriggers = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
     BEGIN
       INSERT INTO thread_workspace_state (
         thread_id, last_sequence, last_activity_at, derived_title, title_checked,
-        settled_kind, completed_sequence, run_started_at, last_run_id, clean_run
+        settled_kind, completed_sequence, run_started_at, last_run_id, clean_run, last_terminal
       )
       VALUES (
         NEW.thread_id,
@@ -296,7 +305,8 @@ const installTriggers = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
         CASE WHEN ${cleanEnd} THEN NEW.sequence ELSE NULL END,
         CASE WHEN ${cleanAccept} THEN ${newSafeTime} ELSE NULL END,
         ${newRunId},
-        ${cleanLifecycle}
+        ${cleanLifecycle},
+        ${terminal}
       )
       ON CONFLICT (thread_id) DO UPDATE SET
         last_sequence = CASE WHEN NEW.sequence >= thread_workspace_state.last_sequence THEN NEW.sequence ELSE thread_workspace_state.last_sequence END,
@@ -311,20 +321,20 @@ const installTriggers = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
         END,
         settled_kind = CASE
           WHEN NEW.sequence <= thread_workspace_state.last_sequence THEN 'Active'
-          WHEN ${cleanEnd} AND (thread_workspace_state.settled_kind <> 'Active' OR thread_workspace_state.clean_run = 1) THEN 'Done'
-          WHEN ${cleanCancel} AND (thread_workspace_state.settled_kind <> 'Active' OR thread_workspace_state.clean_run = 1) THEN 'Idle'
+          WHEN ${cleanEnd} AND (thread_workspace_state.last_terminal = 1 OR thread_workspace_state.clean_run = 1) THEN 'Done'
+          WHEN ${cleanCancel} AND (thread_workspace_state.last_terminal = 1 OR thread_workspace_state.clean_run = 1) THEN 'Idle'
           ELSE 'Active'
         END,
         completed_sequence = CASE
-          WHEN NEW.sequence > thread_workspace_state.last_sequence AND ${cleanEnd} AND (thread_workspace_state.settled_kind <> 'Active' OR thread_workspace_state.clean_run = 1) THEN NEW.sequence
+          WHEN NEW.sequence > thread_workspace_state.last_sequence AND ${cleanEnd} AND (thread_workspace_state.last_terminal = 1 OR thread_workspace_state.clean_run = 1) THEN NEW.sequence
           ELSE NULL
         END,
         run_started_at = CASE
           WHEN NEW.sequence <= thread_workspace_state.last_sequence THEN NULL
           WHEN ${cleanEnd} OR ${cleanCancel} THEN
-            CASE WHEN thread_workspace_state.settled_kind = 'Active' AND thread_workspace_state.last_run_id = ${newRunId} THEN thread_workspace_state.run_started_at ELSE NULL END
+            CASE WHEN thread_workspace_state.last_terminal = 0 AND thread_workspace_state.last_run_id = ${newRunId} THEN thread_workspace_state.run_started_at ELSE NULL END
           WHEN ${cleanAccept} THEN
-            CASE WHEN thread_workspace_state.settled_kind <> 'Active' OR thread_workspace_state.last_run_id IS NOT ${newRunId} THEN ${newSafeTime} ELSE thread_workspace_state.run_started_at END
+            CASE WHEN thread_workspace_state.last_terminal = 1 OR thread_workspace_state.last_run_id IS NOT ${newRunId} THEN ${newSafeTime} ELSE thread_workspace_state.run_started_at END
           ELSE thread_workspace_state.run_started_at
         END,
         last_run_id = CASE
@@ -334,9 +344,13 @@ const installTriggers = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
         END,
         clean_run = CASE
           WHEN NEW.sequence <= thread_workspace_state.last_sequence THEN 0
-          WHEN (${cleanEnd} OR ${cleanCancel}) AND (thread_workspace_state.settled_kind <> 'Active' OR thread_workspace_state.clean_run = 1) THEN 1
-          WHEN (${cleanAccept} OR ${cleanTask}) THEN CASE WHEN thread_workspace_state.settled_kind <> 'Active' THEN 1 ELSE thread_workspace_state.clean_run END
+          WHEN ${cleanLifecycle} = 1 THEN
+            CASE WHEN thread_workspace_state.last_terminal = 1 THEN 1 ELSE thread_workspace_state.clean_run END
           ELSE 0
+        END,
+        last_terminal = CASE
+          WHEN NEW.sequence <= thread_workspace_state.last_sequence THEN 0
+          ELSE ${terminal}
         END;
     END
   `
@@ -374,7 +388,8 @@ export const installWorkspaceState = Effect.fnUntraced(function* (sql: SqlClient
       completed_sequence INTEGER,
       run_started_at INTEGER,
       last_run_id TEXT,
-      clean_run INTEGER NOT NULL DEFAULT 1
+      clean_run INTEGER NOT NULL DEFAULT 1,
+      last_terminal INTEGER NOT NULL DEFAULT 1
     ) WITHOUT ROWID
   `
 
