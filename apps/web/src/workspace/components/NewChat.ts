@@ -344,7 +344,9 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
       ],
       context: [
         projectMenu(h, data, model, project, availableFolders(h.queries.folders)),
-        loaded && loaded.branches.length > 0 && branchMenu(h, loaded, model),
+        loaded &&
+          (loaded.branches.length > 0 || loaded.worktrees.length > 0 || checkout === undefined) &&
+          branchMenu(h, loaded, model, checkout),
         machineMenu(h, data, model),
         sendButton(h, {
           sending: model.sending,

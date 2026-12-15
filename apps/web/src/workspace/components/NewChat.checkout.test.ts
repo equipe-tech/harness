@@ -1,0 +1,141 @@
+import { expect, test } from 'bun:test'
+
+import { InputId } from '@harness/contracts/ids'
+import type { NewChat, ProjectCheckout } from '@harness/contracts/workspace-rpc'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Combobox, ComboboxEvents } from 'effect/ui/kit'
+import { Story } from 'effect/ui/testing'
+
+import { noModelPreferences } from '../../settings/model-preferences.ts'
+import { blankNewChatDraft } from '../new-chat-draft.ts'
+import type { NewChatDraft } from '../new-chat-draft.ts'
+import { NewChatMessage } from '../new-chat-state.ts'
+import { ChipEditor } from './ChipEditor.ts'
+import { CreateThread, NewChatEvents, NewChatNoDeps } from './NewChat.ts'
+
+const choices: NewChat = {
+  quotas: {},
+  host: 'studio',
+  projects: [
+    { name: 'app', path: '/app' },
+    { name: 'atlas', path: '/atlas' },
+  ],
+  models: [],
+  accounts: [],
+  model: 'sol',
+  thinking: 'medium',
+  speed: 'standard',
+}
+
+const checkout: ProjectCheckout = {
+  project: '/atlas',
+  current: 'main',
+  branches: ['main', 'release'],
+  worktrees: [{ path: '/trees/review', name: 'review', branch: 'audit' }],
+}
+
+const props = {
+  project: '/app',
+  live: true,
+  skillsInSlashMenu: true,
+  models: noModelPreferences,
+}
+
+const draft: NewChatDraft = {
+  ...blankNewChatDraft,
+  project: '/atlas',
+  message: { text: 'Review changes', mentions: [] },
+  base: 'release',
+  branchName: 'feature/login',
+}
+
+test('submits a restored draft to its saved project and named worktree', () => {
+  const story = Story.start(NewChatNoDeps, { ...props, draft })
+    .loaded('newChat', choices)
+    .loaded('checkout', checkout)
+    .send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make('restored') }))
+    .expectExact(CreateThread)
+
+  expect(story.pending.at(-1)?.command.args).toMatchObject({
+    text: 'Review changes',
+    project: '/atlas',
+    checkout: { _tag: 'NewWorktree', base: 'release', name: 'feature/login' },
+  })
+})
+
+const send = HtmlLocator.role('button', { name: 'Send message' })
+const editor = HtmlLocator.role('textbox', { name: 'Message draft' })
+const checkoutPicked = (value: string) => ComboboxEvents.Picked({ value, reason: 'item-press' })
+
+const missingCheckout = (saved: NewChatDraft, missing: RegExp, loaded = checkout) =>
+  HtmlScene.start(NewChatNoDeps, { ...props, draft: saved })
+    .loaded('newChat', choices)
+    .loaded('checkout', loaded)
+    .expectMount(
+      ChipEditor({ value: saved.message, readOnly: false, acceptsImages: false, autofocus: true }),
+    )
+    .expect(HtmlLocator.role('combobox', { name: missing }))
+    .toHaveAttribute('aria-invalid', 'true')
+    .expect(send)
+    .toBeDisabled()
+    .keydown(editor, 'Enter')
+    .expectNone()
+    .childEmit(Combobox, 'branch', ComboboxEvents.RequestedOpen({ reason: 'trigger-press' }))
+
+test('blocks a missing base until a listed branch replaces it without losing the new name', () => {
+  const view = missingCheckout({ ...draft, base: 'removed' }, /removed/)
+    .expect(HtmlLocator.role('option', { name: 'removed' }))
+    .toBeAbsent()
+    .childEmit(Combobox, 'branch', checkoutPicked('branch:main'))
+    .emitted(NewChatEvents.ChangedDraft({ draft: { ...draft, base: 'main' } }))
+    .expect(send)
+    .toBeDisabled(false)
+    .keydown(editor, 'Enter')
+    .expectExact(CreateThread)
+
+  expect(view.pending.at(-1)?.command.args).toHaveProperty('checkout', {
+    _tag: 'NewWorktree',
+    base: 'main',
+    name: 'feature/login',
+  })
+})
+
+test('blocks a missing worktree until a listed path replaces it', () => {
+  const saved = { ...draft, branchName: null, worktree: '/trees/removed' }
+
+  const view = missingCheckout(saved, /\/trees\/removed/)
+    .expect(HtmlLocator.role('option', { name: 'review' }))
+    .toExist()
+    .childEmit(Combobox, 'branch', checkoutPicked('existing:/trees/review'))
+    .emitted(NewChatEvents.ChangedDraft({ draft: { ...saved, worktree: '/trees/review' } }))
+    .expect(send)
+    .toBeDisabled(false)
+    .keydown(editor, 'Enter')
+    .expectExact(CreateThread)
+
+  expect(view.pending.at(-1)?.command.args).toHaveProperty('checkout', {
+    _tag: 'Worktree',
+    path: '/trees/review',
+  })
+})
+
+test('requires an explicit current checkout pick when no branches remain', () => {
+  const view = missingCheckout(draft, /release/, {
+    project: '/atlas',
+    current: null,
+    branches: [],
+    worktrees: [],
+  })
+    .expect(HtmlLocator.role('option', { name: 'Current checkout' }))
+    .toExist()
+    .childEmit(Combobox, 'branch', checkoutPicked('current'))
+    .emitted(
+      NewChatEvents.ChangedDraft({
+        draft: { ...draft, branchName: null, base: null, newWorktree: false },
+      }),
+    )
+    .keydown(editor, 'Enter')
+    .expectExact(CreateThread)
+
+  expect(view.pending.at(-1)?.command.args).toHaveProperty('checkout', { _tag: 'Current' })
+})

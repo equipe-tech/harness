@@ -160,12 +160,15 @@ export const chosenProject = (
   return paths.find((path) => path === initial) ?? paths[0]
 }
 
-export const baseBranch = (checkout: ProjectCheckout, model: Pick<NewChatModel, 'base'>) =>
-  [model.base, checkout.current].find(
-    (branch): branch is string => branch !== null && checkout.branches.includes(branch),
-  ) ??
-  checkout.branches[0] ??
-  null
+export const baseBranch = (checkout: ProjectCheckout, model: Pick<NewChatModel, 'base'>) => {
+  if (model.base !== null) {
+    return checkout.branches.find((branch) => branch === model.base) ?? null
+  }
+
+  return checkout.current !== null && checkout.branches.includes(checkout.current)
+    ? checkout.current
+    : (checkout.branches[0] ?? null)
+}
 
 export const checkoutChoice = (
   checkout: ProjectCheckout | undefined,
@@ -175,14 +178,16 @@ export const checkoutChoice = (
     return undefined
   }
 
-  const base = baseBranch(checkout, model)
-
   if (model.worktree !== null) {
-    return { _tag: 'Worktree', path: model.worktree }
+    return checkout.worktrees.some(({ path }) => path === model.worktree)
+      ? { _tag: 'Worktree', path: model.worktree }
+      : undefined
   }
 
+  const base = baseBranch(checkout, model)
+
   if (base === null) {
-    return { _tag: 'Current' }
+    return model.base === null ? { _tag: 'Current' } : undefined
   }
 
   if (model.newWorktree) {
@@ -274,6 +279,16 @@ export const canNameWorktree = (model: NewChatModel) =>
   model.newWorktree && model.worktree === null && !model.sending
 
 export const checkoutPick = (model: NewChatModel, value: string | null) => {
+  if (value === 'current') {
+    return {
+      ...unchipped(model, true),
+      base: null,
+      branchName: null,
+      newWorktree: false,
+      worktree: null,
+    }
+  }
+
   if (value === 'worktree:new') {
     return {
       ...unchipped(model, true),
