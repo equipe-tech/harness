@@ -54,6 +54,11 @@ export const storedThreadDeletions = (sql: SqlClient.SqlClient) => {
 
   return {
     snapshot: (id: ThreadId) => snapshot(id).pipe(Effect.mapError(onFindError)),
+    failedStart: (id: ThreadId) =>
+      sql`SELECT 1 FROM thread_starts WHERE id = ${id} AND failure IS NOT NULL`.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(onFindError),
+      ),
     remove: (
       id: ThreadId,
       confirmed: ReadonlyArray<typeof Member.Type>,
@@ -64,8 +69,20 @@ export const storedThreadDeletions = (sql: SqlClient.SqlClient) => {
           Effect.gen(function* () {
             const current = yield* snapshot(id)
 
-            if (current.length === 0 || !sameMembers(current, confirmed)) {
+            if (!sameMembers(current, confirmed)) {
               return yield* new ThreadDeletionChanged()
+            }
+
+            const failed = yield* sql`
+              DELETE FROM thread_starts WHERE id = ${id} AND failure IS NOT NULL RETURNING id
+            `
+
+            if (current.length === 0) {
+              if (failed.length === 0 || discard !== null) {
+                return yield* new ThreadDeletionChanged()
+              }
+
+              return [id]
             }
 
             const removed = current.map((member) => member.id)

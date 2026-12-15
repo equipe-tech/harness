@@ -20,6 +20,7 @@ import { ProjectCreation } from './project-creation.ts'
 import { ProjectFolders } from './project-folders.ts'
 import { ProjectNamingStore } from './project-naming-settings.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
+import { ServerStatusReader } from './server-status.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadDeletion } from './thread-deletion.ts'
@@ -29,12 +30,13 @@ import { watchThread } from './thread-watch.ts'
 import { makeWorkspaceWatch } from './workspace-watch.ts'
 import { WorkspaceReader } from './workspace.ts'
 
-export const workspaceHandlers = (live: boolean) =>
+export const workspaceHandlers = (live: boolean, port: number) =>
   Layer.mergeAll(
     WorkspaceRpc.toLayer(
       Effect.gen(function* () {
         const reader = yield* WorkspaceReader
         const execution = yield* ThreadExecution
+        const status = yield* ServerStatusReader
         const folders = yield* ProjectFolders
         const naming = yield* ProjectNamingStore
         const creation = yield* ThreadCreation
@@ -62,6 +64,7 @@ export const workspaceHandlers = (live: boolean) =>
           )
 
         return {
+          GetServerStatus: () => status.read(port),
           GetThread: reader.GetThread,
           DeleteBackgroundCommand: (request) =>
             deleteBackgroundCommand(live ? execution.background : undefined, request),
@@ -79,6 +82,8 @@ export const workspaceHandlers = (live: boolean) =>
           RevealMessageFile: ({ id, path }) => organization.revealMessageFile(id, path),
           SubmitThreadInput: (request) =>
             Effect.gen(function* () {
+              yield* creation.ensureReady(request.id)
+
               const { inputId, started } = yield* execution.submitReply(
                 request,
                 archive.reopen(request.id),
@@ -171,7 +176,9 @@ export const workspaceHandlers = (live: boolean) =>
               }),
             ),
           RenameThread: ({ id, title }) =>
-            organization.rename(id, title).pipe(Effect.tap(changed(id))),
+            creation
+              .ensureReady(id)
+              .pipe(Effect.andThen(organization.rename(id, title)), Effect.tap(changed(id))),
           PinThread: ({ id, pinned }) => organization.pin(id, pinned).pipe(Effect.tap(changed(id))),
           MarkThreadUnread: ({ id }) => organization.markUnread(id).pipe(Effect.tap(changed(id))),
           GetThreadLocation: ({ id }) => organization.location(id),
@@ -187,6 +194,7 @@ export const workspaceHandlers = (live: boolean) =>
         const reader = yield* WorkspaceReader
         const execution = yield* ThreadExecution
         const workspace = yield* makeWorkspaceWatch(reader, execution.changes)
+        const creation = yield* ThreadCreation
         const accounts = yield* ProviderAccounts
         const github = yield* GitHubConnection
         const repositories = yield* GitHubRepositories
@@ -202,7 +210,12 @@ export const workspaceHandlers = (live: boolean) =>
               id,
               headers[threadMetadataHeader] === '1' ? 'Metadata' : 'Detail',
             ),
-          FollowThread: execution.follow,
+          FollowThread: (request) =>
+            request.resume
+              ? Stream.unwrap(
+                  Effect.as(creation.ensureReady(request.id), execution.follow(request)),
+                )
+              : execution.follow(request),
           AddAccount: ({ provider }) => accounts.add(provider),
           ConnectGitHub: () => github.connect,
           CloneRepository: live

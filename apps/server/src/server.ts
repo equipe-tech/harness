@@ -32,6 +32,7 @@ import { ProjectCreation } from './project-creation.ts'
 import type { ProjectFolders } from './project-folders.ts'
 import { ProjectNamingStore } from './project-naming-settings.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
+import { ServerStatusReader } from './server-status.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadDeletion } from './thread-deletion.ts'
@@ -183,6 +184,7 @@ type ServeOptions = {
   readonly naming?: Layer.Layer<ProjectNamingStore>
   readonly sources?: Layer.Layer<MentionSources>
   readonly execution?: Layer.Layer<ThreadExecution>
+  readonly status?: Layer.Layer<ServerStatusReader, never, ThreadExecution>
   readonly creation?: Layer.Layer<ThreadCreation, never, ThreadExecution>
   readonly archive?: Layer.Layer<ThreadArchive, never, ThreadExecution>
   readonly deletion?: Layer.Layer<ThreadDeletion, never, ThreadExecution>
@@ -201,6 +203,7 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
 
   return {
     execution: choose(options.execution, ThreadExecution.readOnly),
+    status: choose(options.status, ServerStatusReader.readOnly),
     creation: choose(options.creation, ThreadCreation.readOnly),
     archive: choose(options.archive, ThreadArchive.readOnly),
     deletion: choose(options.deletion, ThreadDeletion.readOnly),
@@ -261,8 +264,9 @@ export const serveWorkspace = (options: ServeOptions) =>
     const layers = commandLayers(options, live)
     const { execution, creation, archive, deletion, accounts, github, repositories } = layers
 
-    const runtime = workspaceHandlers(live).pipe(
+    const runtime = workspaceHandlers(live, server.address.port).pipe(
       Layer.provide([
+        layers.status,
         creation,
         archive,
         deletion,

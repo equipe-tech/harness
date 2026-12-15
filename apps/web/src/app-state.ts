@@ -29,6 +29,7 @@ import { CommandName } from './workspace/composer-commands.ts'
 import { Caret, Trigger } from './workspace/composer-trigger.ts'
 import { InlineRename } from './workspace/inline-rename.ts'
 import { ChipTarget, MessageDraft } from './workspace/message-draft.ts'
+import { NewChatDraft } from './workspace/new-chat-draft.ts'
 import { HistoryStep } from './workspace/prompt-history.ts'
 import { ThreadStep } from './workspace/sidebar-order.ts'
 import { openRail, SidebarRail } from './workspace/sidebar-rail.ts'
@@ -70,7 +71,17 @@ export const AppMessage = UiSchema.TaggedEnum({
   ReflectedThreadChange: { sequence: Schema.Natural },
   ExpiredThreadChange: { sequence: Schema.Natural, sending: Schema.Boolean },
   CancelledThreadRename: {},
+  SubmittedChat: { inputId: InputId },
+  FailedChatSubmission: { inputId: InputId },
+  SettledNewChatSave: { revision: Schema.Natural, saved: Schema.Boolean },
+  ChangedNewChatDraft: { draft: Schema.NullOr(NewChatDraft) },
   CreatedThread: { id: ThreadId, pending: PendingMessage },
+  RetriedStartup: { id: ThreadId, inputId: InputId, revision: Schema.Natural },
+  FailedStartupRetry: {
+    id: ThreadId,
+    revision: Schema.Natural,
+    reason: WorkspaceError.fields.reason,
+  },
   ListedCreatedThread: { id: ThreadId },
   SwitchedView: { view: SidebarView },
   UpdatedSidebarTime: { now: Schema.Number },
@@ -178,6 +189,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ReleasedPointer: { pointer: Schema.Number },
   CancelledPointer: { pointer: Schema.Number },
   OpenedSettings: {},
+  OpenedServerSettings: {},
   PickedSettingsArea: { area: SettingsArea },
   ClosedSettings: {},
   ChangedPreferences: { preferences: Preferences },
@@ -211,6 +223,17 @@ export const AppModel = Schema.Struct({
   composing: Schema.Boolean,
   chatProject: Schema.NullOr(Schema.String),
   chatStart: Schema.Int,
+  creating: Schema.NullOr(InputId),
+  startupRetries: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      revision: Schema.Natural,
+      status: Schema.Union([Schema.Literal('Pending'), WorkspaceError.fields.reason]),
+    }),
+  ),
+  newChatDraft: Schema.NullOr(NewChatDraft),
+  newChatRevision: Schema.Natural,
+  newChatSave: Schema.Literals(['Saved', 'Dirty', 'Saving', 'Failed']),
   projectMenu: Schema.Boolean,
   projectSource: Schema.NullOr(ProjectSource),
   projectOptions: Schema.NullOr(Schema.String),
@@ -253,6 +276,16 @@ export const AppModel = Schema.Struct({
 
 export type AppModel = typeof AppModel.Type
 
+export const startupRetry = (
+  retries: AppModel['startupRetries'],
+  id: ThreadId,
+  revision: number | undefined,
+) => {
+  const retry = retries[id]
+
+  return retry?.revision === revision ? retry?.status : undefined
+}
+
 export const commandListFor = (
   { commandList, commandRemovals }: AppModel,
   id: ThreadId,
@@ -265,6 +298,7 @@ export const initialModel = (
   preferences: Preferences,
   backgroundImage: Blob | null,
   drafts: AppModel['drafts'],
+  newChatDraft: NewChatDraft | null = null,
 ): AppModel => ({
   view: 'Threads',
   sidebarNow: null,
@@ -278,6 +312,11 @@ export const initialModel = (
   composing: false,
   chatProject: null,
   chatStart: 0,
+  creating: null,
+  startupRetries: {},
+  newChatDraft,
+  newChatRevision: 0,
+  newChatSave: 'Saved',
   projectMenu: false,
   projectSource: null,
   projectOptions: null,

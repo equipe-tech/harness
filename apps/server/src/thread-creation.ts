@@ -1,14 +1,14 @@
 import { homedir } from 'node:os'
 
 import { ModelProvider } from '@harness/agent-loop/model-provider'
-import type { InputId, ThreadId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import { personalInstructions, projectPrompt } from '@harness/thread-runtime/project-prompt'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { resolveModelSettings, resolveThreadAccount } from '@harness/thread-runtime/thread-settings'
-import { Context, Deferred, Effect, Fiber, FileSystem, Layer, Option } from 'effect'
+import { Context, Effect, Fiber, FileSystem, Layer, Option } from 'effect'
 
 import {
   branchExists,
@@ -23,15 +23,18 @@ import { skillMentionsBeforeCheckout } from './skills.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { automaticBranchName } from './thread-naming.ts'
 import type { ProjectNameSuggestion } from './thread-naming.ts'
+import { recoverPlacedThread } from './thread-recovery.ts'
+import { threadStartup } from './thread-startup.ts'
 import { allocateWorktree } from './worktree-allocation.ts'
 import { WorktreeReclaim, worktreeRoot } from './worktree-reclaim.ts'
 
 export class ThreadCreation extends Context.Service<
   ThreadCreation,
-  { readonly create: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError> }
+  Effect.Success<ReturnType<typeof threadStartup>>
 >()('@harness/server/ThreadCreation') {
   static readonly readOnly = Layer.succeed(ThreadCreation, {
     create: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    ensureReady: () => Effect.void,
   })
 }
 
@@ -90,8 +93,6 @@ export const threadCreationLayer = <E>(
       const reclaim = yield* WorktreeReclaim
 
       const nameBranch = suggest && automaticBranchName(catalog, reclaim, execution, fs, suggest)
-
-      const pending = new Map<InputId, Deferred.Deferred<CreatedThread, WorkspaceError>>()
 
       const checkout = ({ project, checkout: choice, inputId }: CreateThread) =>
         Effect.gen(function* () {
@@ -161,7 +162,7 @@ export const threadCreationLayer = <E>(
           return { cwd: project, automaticBranch: undefined }
         })
 
-      const make = (request: CreateThread) =>
+      const make = (request: CreateThread, startId?: ThreadId) =>
         Effect.gen(function* () {
           yield* listedProject(catalog, request.project)
 
@@ -241,8 +242,9 @@ export const threadCreationLayer = <E>(
 
             const systemPrompt = [instructions, branchPolicy, skills].filter(Boolean).join('\n\n')
 
-            const created = yield* catalog
+            const id = yield* catalog
               .create({
+                startId,
                 cwd,
                 systemPrompt,
                 automaticBranch,
@@ -250,17 +252,7 @@ export const threadCreationLayer = <E>(
                 origin: request.inputId,
                 project: cwd === request.project ? undefined : request.project,
               })
-              .pipe(Effect.option)
-
-            if (Option.isNone(created)) {
-              const id = yield* catalog
-                .createdBy(request.inputId)
-                .pipe(Effect.flatMap(Effect.fromOption), Effect.mapError(rejected('Unavailable')))
-
-              return { id, mentions, cwd }
-            }
-
-            const id = created.value
+              .pipe(Effect.mapError(rejected('Unavailable')))
 
             if (!nameBranch || !automaticBranch || !request.text.trim()) {
               return { id, mentions, cwd }
@@ -287,36 +279,33 @@ export const threadCreationLayer = <E>(
           )
         }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
 
-      const create = (request: CreateThread) =>
+      const submitFirst = (request: CreateThread, startId?: ThreadId) =>
         Effect.gen(function* () {
           const saved = yield* catalog
             .createdBy(request.inputId)
             .pipe(Effect.mapError(rejected('Unavailable')))
 
+          if (startId !== undefined && Option.isSome(saved)) {
+            if (saved.value !== startId) {
+              return yield* new WorkspaceError({ reason: 'InvalidInput' })
+            }
+
+            const recovered = yield* recoverPlacedThread(
+              startId,
+              request,
+              catalog,
+              execution,
+              reclaim,
+            )
+
+            if (recovered === 'Accepted') {
+              return startId
+            }
+          }
+
           const created: CreatedThread = Option.isSome(saved)
             ? { id: saved.value }
-            : yield* Effect.suspend(() => {
-                const current = pending.get(request.inputId)
-
-                if (current) {
-                  return Deferred.await(current)
-                }
-
-                return Effect.gen(function* () {
-                  const done = yield* Deferred.make<CreatedThread, WorkspaceError>()
-
-                  pending.set(request.inputId, done)
-
-                  return yield* make(request).pipe(
-                    Effect.onExit((exit) =>
-                      Effect.andThen(
-                        Deferred.done(done, exit),
-                        Effect.sync(() => pending.delete(request.inputId)),
-                      ),
-                    ),
-                  )
-                })
-              })
+            : yield* make(request, startId)
 
           const { id, mentions } = created
 
@@ -343,7 +332,7 @@ export const threadCreationLayer = <E>(
           return id
         }).pipe(Effect.scoped)
 
-      return ThreadCreation.of({ create })
+      return yield* threadStartup(catalog, execution.changes, submitFirst)
     }),
   )
 }

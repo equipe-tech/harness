@@ -1,4 +1,5 @@
 import type {
+  Checkout,
   NewChat as NewChatData,
   ProjectCheckout,
   ProjectFolder,
@@ -160,28 +161,51 @@ export const projectMenu = (
   })
 }
 
-const branchLabel = (checkout: ProjectCheckout, model: NewChatModel) => {
-  const worktree = checkout.worktrees.find(({ path }) => path === model.worktree)
+const branchLabel = (
+  checkout: ProjectCheckout,
+  model: NewChatModel,
+  choice: Checkout | undefined,
+) => {
+  if (choice === undefined) {
+    const label =
+      model.worktree === null
+        ? `Missing branch: ${model.base}`
+        : `Missing worktree: ${model.worktree}`
 
-  if (worktree) {
-    return { label: worktree.branch ?? worktree.name, detail: 'worktree' }
+    return { label, detail: undefined }
   }
 
-  if (model.newWorktree && model.branchName !== null) {
-    return { label: model.branchName, detail: 'new branch' }
+  if (choice._tag === 'Worktree') {
+    const worktree = checkout.worktrees.find(({ path }) => path === choice.path)
+
+    const label = worktree ? (worktree.branch ?? worktree.name) : choice.path
+
+    return { label, detail: 'worktree' }
   }
 
-  const base = baseBranch(checkout, model) ?? 'detached'
+  if (choice._tag === 'NewWorktree') {
+    return model.branchName === null
+      ? { label: choice.base, detail: 'worktree base' }
+      : { label: model.branchName, detail: 'new branch' }
+  }
 
-  return { label: base, detail: model.newWorktree ? 'worktree base' : undefined }
+  const label = choice._tag === 'Branch' ? choice.branch : (checkout.current ?? 'Current checkout')
+
+  return { label, detail: undefined }
 }
 
-export const branchMenu = (h: H, checkout: ProjectCheckout, model: NewChatModel) => {
+export const branchMenu = (
+  h: H,
+  checkout: ProjectCheckout,
+  model: NewChatModel,
+  choice: Checkout | undefined,
+) => {
+  const hasBranches = checkout.branches.length > 0
   const state = menuState(model, 'Branch')
   const base = baseBranch(checkout, model)
-  const naming = canNameWorktree(model)
+  const naming = hasBranches && canNameWorktree(model)
   const placeholder = naming ? 'Search branches or name a new branch' : 'Search branches'
-  const { label, detail } = branchLabel(checkout, model)
+  const { label, detail } = branchLabel(checkout, model, choice)
 
   const exactName =
     naming && isWorktreeName(state.search) && !checkout.branches.includes(state.search)
@@ -194,7 +218,9 @@ export const branchMenu = (h: H, checkout: ProjectCheckout, model: NewChatModel)
       label: branch,
       group: 'branches',
     })),
-    { value: 'worktree:new', label: 'New worktree', group: 'mode' },
+    hasBranches
+      ? { value: 'worktree:new', label: 'New worktree', group: 'mode' }
+      : { value: 'current', label: 'Current checkout', group: 'mode' },
     ...(exactName !== null
       ? [
           {
@@ -214,12 +240,19 @@ export const branchMenu = (h: H, checkout: ProjectCheckout, model: NewChatModel)
     })),
   ]
 
-  const checked = (value: string) =>
-    value === `branch:${base}`
-      ? model.worktree === null
-      : value === 'worktree:new'
-        ? model.worktree === null && model.newWorktree
-        : value === `existing:${model.worktree}`
+  const checked = (value: string) => {
+    if (value === 'current') {
+      return choice?._tag === 'Current'
+    }
+
+    if (value === 'worktree:new') {
+      return model.worktree === null && model.newWorktree
+    }
+
+    return model.worktree === null
+      ? base !== null && value === `branch:${base}`
+      : value === `existing:${model.worktree}`
+  }
 
   return Combobox(h, {
     key: 'branch',
@@ -248,9 +281,12 @@ export const branchMenu = (h: H, checkout: ProjectCheckout, model: NewChatModel)
       h.div.class('selector-menu').children(
         combobox
           .trigger(
-            h.button
-              .class('selector')
-              .attrs({ type: 'button', 'aria-label': `Choose branch: ${label}` }),
+            h.button.class('selector').attrs({
+              type: 'button',
+              title: choice === undefined ? label : undefined,
+              'aria-label': `Choose branch: ${label}`,
+              'aria-invalid': choice === undefined ? 'true' : undefined,
+            }),
           )
           .children(
             ...contextLabel(h, 'branch', label, detail),

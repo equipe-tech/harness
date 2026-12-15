@@ -402,6 +402,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
 
   return {
     apply,
+    stopRun,
     result: () => ({
       timeline: entries.flatMap(finish),
       runningTools: runningTools(),
@@ -410,13 +411,46 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
   }
 }
 
+const pauseCleanup = new Set<ThreadEvent['_tag']>([
+  'CommandSessionClosed',
+  'CellEnded',
+  'ToolCallFinished',
+  'InputWithdrawn',
+])
+
+const pauseSettled = (
+  history: ReadonlyArray<ThreadEvent>,
+  index: number,
+  pause: Tagged<'RunPaused'>,
+) => {
+  let cursor = index + 1
+  let next = history[cursor]
+
+  while (next && pauseCleanup.has(next._tag)) {
+    cursor += 1
+
+    next = history[cursor]
+  }
+
+  return (
+    next?._tag === 'RunEnded' &&
+    next.runId === pause.runId &&
+    next.failure?.reason === pause.reason &&
+    next.failure.message === pause.message
+  )
+}
+
 export const projectWork = (
   history: ReadonlyArray<ThreadEvent>,
 ): Required<Pick<ThreadDetail, 'timeline' | 'runningTools'>> & Pick<ThreadDetail, 'runUsage'> => {
   const work = timelineBuilder(history)
 
-  for (const event of history) {
-    work.apply(event)
+  for (const [index, event] of history.entries()) {
+    if (event._tag === 'RunPaused' && pauseSettled(history, index, event)) {
+      work.stopRun(event)
+    } else {
+      work.apply(event)
+    }
   }
 
   return work.result()

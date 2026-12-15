@@ -14,6 +14,7 @@ import {
   requestedArchive,
   requestedStop,
   startedChat,
+  startupUpdates,
   uploadImages,
 } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
@@ -33,7 +34,7 @@ import {
   startedProjectRename,
   submittedProjectName,
 } from './app-projects.ts'
-import { deletionThread, selectedId, titledWorkspace } from './app-queries.ts'
+import { deletionThread, selectedId, startingThread, titledWorkspace } from './app-queries.ts'
 import { savedDraftUpdates } from './app-saved-drafts.ts'
 import { alertCommands, openedSettings, savedPreferences, settingsLayer } from './app-settings.ts'
 import { railResizer, shellClass, sidebarScrim, workerDock } from './app-shell.ts'
@@ -53,6 +54,7 @@ import { defaultPreferences } from './settings/preferences.ts'
 import { threadStatuses } from './settings/thread-alerts.ts'
 import { addedImages, failedImage, removedImage } from './workspace/attachment-draft.ts'
 import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
+import { CreateThread } from './workspace/components/NewChat.ts'
 import {
   ArchiveThread,
   UnarchiveThread,
@@ -66,7 +68,7 @@ import {
 } from './workspace/components/ThreadDeletion.ts'
 import { uploadedChipImage, withChipsOfImages } from './workspace/image-chips.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
-import { restoredDrafts, SaveDraft } from './workspace/saved-drafts.ts'
+import { restoredDrafts, SaveDraft, SaveNewChatDraft } from './workspace/saved-drafts.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import {
   cancelledRailResize,
@@ -100,9 +102,11 @@ export const AppNoDeps = AppDef.make({
       $.props.initialPreferences ?? defaultPreferences,
       $.props.initialBackground ?? null,
       restoredDrafts($.props.initialDrafts ?? []),
+      $.props.initialNewChatDraft,
     ),
   update: {
     ...threadNavigationUpdates,
+    ...startupUpdates,
     StartedChat: startedChat,
     ChangedProjectMenu: changedProjectMenu,
     PickedProjectSource: pickedProjectSource,
@@ -119,8 +123,14 @@ export const AppNoDeps = AppDef.make({
     PickedSettingsProject: ($, { project }) => $.evolve({ settingsProject: project }),
     ...threadOrganizationUpdates,
     ...threadChangeUpdates,
-    CreatedThread: ($, { id, pending }) =>
-      $.evolve({
+    FailedChatSubmission: ($, { inputId }) =>
+      $.model.creating === inputId ? $.evolve({ creating: null }) : $.model,
+    CreatedThread: ($, { id, pending }) => {
+      if ($.model.creating !== pending.inputId) {
+        return $.model
+      }
+
+      return $.evolve({
         ...navigated,
         selected: id,
         created: id,
@@ -128,7 +138,8 @@ export const AppNoDeps = AppDef.make({
         workerPanel: closedPanel,
         drafts: (drafts) =>
           updateDraft(drafts, id, (draft) => ({ ...draft, awaitingEcho: pending })),
-      }).run(RememberThread.make({ id }).pipe(Command.asNoop)),
+      }).run(RememberThread.make({ id }).pipe(Command.asNoop))
+    },
     ListedCreatedThread: ($, { id }) =>
       $.evolve({ created: (created) => (created === id ? null : created) }),
     SwitchedView: ($, { view }) => $.evolve({ view, search: null }),
@@ -154,6 +165,10 @@ export const AppNoDeps = AppDef.make({
     ClosedDrawer: closedDrawer,
     ChangedModelMenu: changedModelMenu,
     AddedImages: ($, { id, images }) => {
+      if (startingThread($.queries, id)) {
+        return $.model
+      }
+
       const { draft, uploads } = addedImages($.model.drafts[id] ?? blankDraft, images)
 
       return $.evolve({
@@ -313,7 +328,8 @@ export const AppNoDeps = AppDef.make({
     NudgedRailWidth: ($, { steps }) => $.evolve({ rail: (rail) => nudgedRail(rail, steps) }),
     ChangedPanelOverlay: ($, { overlaid }) => $.evolve({ overlaidPanel: overlaid }),
     ChangedSidebarOverlay: ($, { overlaid }) => $.evolve({ overlaidSidebar: overlaid }),
-    OpenedSettings: ($) => $.evolve(openedSettings),
+    OpenedSettings: ($) => $.evolve(openedSettings($.model)),
+    OpenedServerSettings: ($) => $.evolve({ ...openedSettings($.model), settings: 'Server' }),
     PickedSettingsArea: ($, { area }) =>
       $.evolve({ settings: area, settingsProject: null, panelOpen: false }),
     ClosedSettings: ($) => $.evolve({ settings: null, panelOpen: false }),
@@ -351,6 +367,7 @@ export const AppNoDeps = AppDef.make({
       .attr('data-chat-width', model.preferences.chatWidth.toLowerCase())
       .onMount(RailWidth({ width: model.rail.width }))
       .children(
+        AsyncResult.isSuccess(workspace) && h.div.class('desktop-rail-header').children('Harness'),
         navigation(h, { workspace, thread, projects: h.queries.projects }, state),
         showsSidebarOverlay(model) && sidebarScrim(h),
         AsyncResult.isSuccess(workspace) && railResizer(h, model.rail),
@@ -381,6 +398,7 @@ export const App = AppNoDeps.pipe(
       GetThread.layer,
       SearchFiles.layer,
       ListSkills.layer,
+      CreateThread.layer,
       SendThreadInput.layer,
       CancelThreadRun.layer,
       UploadImage.layer,
@@ -390,6 +408,7 @@ export const App = AppNoDeps.pipe(
       DeleteThread.layer,
       RenameProject.layer,
       SaveDraft.layer,
+      SaveNewChatDraft.layer,
       ...threadOrganizationLayers,
       settingsLayer,
     ).pipe(Layer.provideMerge(WorkspaceClient.layer)),

@@ -4,9 +4,17 @@ import { InputId, ThreadId } from '@harness/contracts/ids'
 import { Deferred, Effect, Fiber, Layer } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 
-import { ImageKey } from './attachment-draft.ts'
+import { DraftImage, ImageKey } from './attachment-draft.ts'
 import { ChipTarget } from './message-draft.ts'
-import { loadSavedDrafts, SaveDraft, savedMessage } from './saved-drafts.ts'
+import { blankNewChatDraft } from './new-chat-draft.ts'
+import {
+  loadNewChatDraft,
+  loadSavedDrafts,
+  SaveDraft,
+  savedMessage,
+  SaveNewChatDraft,
+  saveNewChatDraft,
+} from './saved-drafts.ts'
 
 const file = ChipTarget.File({ path: 'src/app.ts' })
 const skill = ChipTarget.Skill({ name: 'review', source: 'Project' })
@@ -106,6 +114,32 @@ test('restores the 50 most recently saved drafts and removes the older entries',
 })
 
 const message = (text: string) => ({ text, mentions: [] })
+
+test('replacing saved New chat text with only an image chip removes the stored draft', async () => {
+  const image = { key: ImageKey.make('chart'), file: new File([], 'chart.png') }
+
+  const saved = await Effect.gen(function* () {
+    yield* saveNewChatDraft({ ...blankNewChatDraft, message: message('Earlier text') }).effect
+
+    const before = yield* loadNewChatDraft
+
+    yield* saveNewChatDraft({
+      ...blankNewChatDraft,
+      message: {
+        text: 'chart.png',
+        mentions: [{ start: 0, end: 9, target: ChipTarget.Image(image) }],
+      },
+      images: [DraftImage.Uploading(image)],
+    }).effect
+
+    return [before?.message.text, yield* loadNewChatDraft]
+  }).pipe(
+    Effect.provide(SaveNewChatDraft.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
+    Effect.runPromise,
+  )
+
+  expect(saved).toEqual(['Earlier text', null])
+})
 
 const save = (store: KeyValueStore.KeyValueStore, thread: string, text: string) =>
   SaveDraft.make({ thread: ThreadId.make(thread), message: message(text) }).effect.pipe(

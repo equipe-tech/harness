@@ -1,15 +1,21 @@
 import { Config, Effect, Schema } from 'effect'
-import { app, BrowserWindow, dialog, shell } from 'electron'
+import { app, autoUpdater, BrowserWindow, dialog, shell } from 'electron'
 
-import { destination, pairingUrl, previewFrame } from './navigation.ts'
+import { destination, pairingUrl, previewFrame, serviceAction } from './navigation.ts'
 import { desktopMessages, launchRuntime } from './packaged-runtime.ts'
+import { confirmService } from './service-confirmation.ts'
 import { watchWorkspace } from './smoke.ts'
 import { startUpdates } from './update.ts'
 import { bindWorkspace } from './workspace-proxy.ts'
 
 const readConnection = Schema.decodeUnknownSync(
   Schema.fromJsonString(
-    Schema.Struct({ link: Schema.String, socket: Schema.NonEmptyString, owned: Schema.Boolean }),
+    Schema.Struct({
+      link: Schema.String,
+      socket: Schema.NonEmptyString,
+      owned: Schema.Boolean,
+      error: Schema.optionalKey(Schema.String),
+    }),
   ),
 )
 
@@ -69,11 +75,13 @@ function waitForServer(event: Electron.Event) {
 
 const fail = () => void shutdown(true)
 
-const request = () => {
+const controls = !smoke && !Effect.runSync(Config.String('APPIMAGE').pipe(Config.withDefault('')))
+
+const request = (action = 'connect') => {
   if (runtime) {
-    runtime.request()
+    runtime.request(action)
   } else {
-    process.stdout.write('connect\n')
+    process.stdout.write(`${action}\n`)
   }
 }
 
@@ -85,11 +93,23 @@ const openWindow = () => {
     minWidth: 480,
     minHeight: 400,
     show: false,
+    ...(process.platform === 'darwin' && {
+      enableLargerThanScreen: smoke,
+      titleBarStyle: 'hidden',
+      titleBarOverlay: true,
+      trafficLightPosition: { x: 18, y: 18 },
+    }),
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
   })
 
   const contents = window.webContents
   let active: Workspace | undefined
+  let pending = true
+  let quitting = false
+
+  if (controls) {
+    contents.setUserAgent(`${contents.getUserAgent()} HarnessServiceControls`)
+  }
 
   const navigated = () => {
     if (smoke || closing || window.isDestroyed()) {
@@ -132,6 +152,36 @@ const openWindow = () => {
     reply(details.isMainFrame && trusted(details.requestingUrl) && permitted(permission)),
   )
 
+  const canInteract = () => !quitting && !closing && !window.isDestroyed()
+
+  const confirm = async (url: string) => {
+    if (!controls || !active || pending || !canInteract() || !trusted(contents.getURL())) {
+      return
+    }
+
+    const action = serviceAction(url, active.owned)
+
+    if (!action) {
+      return
+    }
+
+    pending = true
+
+    try {
+      if ((await confirmService(window, action)) && canInteract()) {
+        window.setProgressBar(2)
+
+        request(action)
+
+        return
+      }
+    } catch {
+      dialog.showErrorBox('Harness', 'Could not request a service change.')
+    }
+
+    pending = false
+  }
+
   contents.on('will-frame-navigate', (event) => {
     const allowed = event.isMainFrame
       ? trusted(event.url)
@@ -142,6 +192,10 @@ const openWindow = () => {
 
     if (!allowed) {
       event.preventDefault()
+
+      if (event.isMainFrame && event.initiator === contents.mainFrame) {
+        void confirm(event.url)
+      }
     }
   })
 
@@ -163,8 +217,8 @@ const openWindow = () => {
     return { action: 'deny' }
   })
 
-  app.on('second-instance', () => {
-    if (closing || window.isDestroyed()) {
+  const restore = () => {
+    if (!canInteract()) {
       return
     }
 
@@ -174,15 +228,38 @@ const openWindow = () => {
 
     window.show()
 
-    if (active && !active.owned) {
+    if (active && !active.owned && !pending) {
+      pending = true
+
       request()
     }
-  })
+  }
+
+  app.on('second-instance', restore)
+
+  if (process.platform === 'darwin' && !smoke) {
+    const beginQuit = () => {
+      quitting = true
+    }
+
+    app.once('before-quit', beginQuit)
+
+    autoUpdater.once('before-quit-for-update', beginQuit)
+
+    window.on('close', (event) => {
+      if (!quitting && !closing) {
+        event.preventDefault()
+
+        window.hide()
+      }
+    })
+
+    window.once('ready-to-show', () => app.on('activate', restore))
+  }
 
   window.once('ready-to-show', () => window.show())
 
-  return async (line: string) => {
-    const connection = readConnection(line)
+  const connect = async (connection: ReturnType<typeof readConnection>) => {
     const link = pairingUrl(connection.link)
 
     if (!link) {
@@ -215,6 +292,22 @@ const openWindow = () => {
     await window.loadURL(link.href)
 
     navigated()
+  }
+
+  return async (line: string) => {
+    const connection = readConnection(line)
+
+    await connect(connection)
+
+    pending = false
+
+    if (!window.isDestroyed()) {
+      window.setProgressBar(-1)
+
+      if (connection.error) {
+        dialog.showErrorBox('Could not change the Harness service', connection.error)
+      }
+    }
   }
 }
 

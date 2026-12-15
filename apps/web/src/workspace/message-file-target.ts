@@ -1,7 +1,4 @@
-import { messageFilePosition } from '@harness/contracts/message-file'
-import { Option, Schema } from 'effect'
-
-const decode = Schema.decodeUnknownOption(Schema.StringFromUriComponent)
+import { messageFilePath, messageFilePosition } from '@harness/contracts/message-file'
 
 const position = new RegExp(`${messageFilePosition.source}$`, 'u')
 
@@ -18,18 +15,6 @@ const inlinePath = (value: string) =>
 
 const unsafePath = /^(?:[/\\]{2}|[a-z][\w+.-]*:(?![\\/]))|[\p{Cc}\p{Cf}]/iu
 
-const filePath = (value: string) => {
-  const path = value
-    .replace(/^file:\/\/(?:localhost)?(?=\/)/iu, '')
-    .replace(/^\/(?=[a-z]:\/)/iu, '')
-
-  if (!path || /^(?:[?#]|[a-z][\w+.-]+:)/iu.test(path) || /%2f|%5c/iu.test(path)) {
-    return
-  }
-
-  return path.includes('%') ? Option.getOrUndefined(decode(path)) : path
-}
-
 const pathCandidate = (path: string) =>
   !unsafePath.test(path) &&
   !/[/\\]$/u.test(path) &&
@@ -44,7 +29,7 @@ export const messageFileTarget = (value: string, inline = false) => {
     return
   }
 
-  const path = filePath(base)
+  const path = messageFilePath(base)
 
   if (!path || !pathCandidate(path)) {
     return

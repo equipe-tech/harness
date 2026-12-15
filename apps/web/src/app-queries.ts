@@ -2,6 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 
+import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { isComposing } from './app-sheet.ts'
 import type { AppModel } from './app-state.ts'
 import { GetNewChat } from './queries/GetNewChat.ts'
@@ -22,6 +23,14 @@ export const listedThread = (
   AsyncResult.isSuccess(workspace)
     ? workspace.value.threads.find((thread) => thread.id === id)
     : undefined
+
+export const startingThread = (
+  { workspace, thread }: { readonly workspace: WorkspaceResult; readonly thread: ThreadResult },
+  id: ThreadId,
+) =>
+  AsyncResult.isSuccess(thread) && thread.value.id === id
+    ? thread.value.starting === true
+    : listedThread(workspace, id)?.starting === true
 
 export const threadListed = (
   workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
@@ -217,21 +226,24 @@ export const liveWorkspace = (
     return workspace
   }
 
-  const { id, status, lastActivityAt } = thread.value
+  const { id, status, lastActivityAt, starting } = thread.value
   const current = workspace.threads.find((entry) => entry.id === id)
 
   if (
     current === undefined ||
-    (current.status === status && current.lastActivityAt === lastActivityAt)
+    (current.status === status &&
+      current.lastActivityAt === lastActivityAt &&
+      current.starting === starting)
   ) {
     return workspace
   }
 
+  const { starting: _starting, ...summary } = current
+  const updated = { ...summary, status, lastActivityAt, ...(starting && { starting }) }
+
   return {
     ...workspace,
-    threads: workspace.threads.map((entry) =>
-      entry.id === id ? { ...entry, status, lastActivityAt } : entry,
-    ),
+    threads: workspace.threads.map((entry) => (entry.id === id ? updated : entry)),
   }
 }
 

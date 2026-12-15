@@ -56,7 +56,10 @@ test('opens the created chat after a model pick while the chat is created', () =
 
   story.send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make('input') }))
 
-  story.expectExact(CreateThread).keepPending(CreateThread)
+  story
+    .emitted(NewChatEvents.Submitted({ inputId: InputId.make('input') }))
+    .expectExact(CreateThread)
+    .keepPending(CreateThread)
 
   story.send(
     NewChatMessage.PickedModelSettings({
@@ -219,14 +222,23 @@ const startedChat = (loaded: ProjectCheckout) =>
     .loaded('newChat', choices)
     .loaded('checkout', loaded)
 
-const failedCreate = (story: ReturnType<typeof startedChat>, newInputId: string) => {
+const failedCreate = (
+  story: ReturnType<typeof startedChat>,
+  newInputId: string,
+  expectedInputId = newInputId,
+) => {
   story.send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make(newInputId) }))
 
   story.expectExact(CreateThread)
 
   const args = story.pending.at(-1)?.command.args
 
-  story.fail(CreateThread, new WorkspaceError({ reason: 'Unavailable' }))
+  const inputId = InputId.make(expectedInputId)
+
+  story
+    .emitted(NewChatEvents.Submitted({ inputId }))
+    .fail(CreateThread, new WorkspaceError({ reason: 'Unavailable' }))
+    .emitted(NewChatEvents.FailedSubmission({ inputId }))
 
   return args
 }
@@ -284,18 +296,17 @@ test('creates the chat with the exact text and a fresh input ID when only its sp
 
 test('creates the chat with a fresh input ID after the project changes', () => {
   const story = startedChat(checkout)
-  const create = (newInputId: string) => failedCreate(story, newInputId)
 
   story.send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] }, caret: null }))
 
-  const sent = create('first')
-  const retried = create('second')
+  const sent = failedCreate(story, 'first')
+  const retried = failedCreate(story, 'second', 'first')
 
   story
     .send(NewChatMessage.AddedProject({ project: { name: 'other', path: '/other' } }))
     .loaded('checkout', { ...checkout, project: '/other' })
 
-  const moved = create('third')
+  const moved = failedCreate(story, 'third')
 
   expect([sent, retried, moved]).toMatchObject([
     { inputId: 'first', project: '/fixture' },
@@ -363,6 +374,23 @@ test('creates the chat with a fresh input ID after only the branch changes', () 
   expect([sent, failedCreate(story, 'second')]).toMatchObject([
     { inputId: 'first', checkout: { _tag: 'Branch', branch: 'audit' } },
     { inputId: 'second', checkout: { _tag: 'Branch', branch: 'fix' } },
+  ])
+})
+
+test('uses a fresh input ID when an automatic branch gets an explicit name', () => {
+  const story = startedChat({ ...checkout, current: 'main', branches: ['main'] })
+
+  story.send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] }, caret: null }))
+
+  const automatic = failedCreate(story, 'automatic')
+
+  story.send(NewChatMessage.PickedBranchName({ name: 'feature/Login' }))
+
+  const named = failedCreate(story, 'named')
+
+  expect([automatic, named]).toMatchObject([
+    { inputId: 'automatic', checkout: { _tag: 'NewWorktree', base: 'main' } },
+    { inputId: 'named', checkout: { _tag: 'NewWorktree', base: 'main', name: 'feature/Login' } },
   ])
 })
 

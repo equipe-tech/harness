@@ -4,9 +4,15 @@ import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { ThreadId } from '@harness/contracts/ids'
-import { threadRunIsLive, trackThreadRun } from '@harness/thread-runtime/thread-runtime'
-import { Deferred, Effect, Fiber, FileSystem, Stream } from 'effect'
+import { InputId, ThreadId } from '@harness/contracts/ids'
+import type { CreateThread } from '@harness/contracts/workspace-rpc'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  threadRunIsLive,
+  trackThreadRun,
+} from '@harness/thread-runtime/thread-runtime'
+import { Context, Deferred, Effect, Fiber, FileSystem, Layer, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { makeThreadChanges } from './thread-changes.ts'
@@ -52,6 +58,61 @@ const addThread = (db: Database, threadId: ThreadId, events: ReadonlyArray<strin
     ])
   }
 }
+
+test('publishes a repeated startup failure even when the watcher misses the running attempt', async () => {
+  await Effect.runPromise(
+    withHistory((db, filename) =>
+      Effect.gen(function* () {
+        const request: CreateThread = {
+          inputId: InputId.make('initial'),
+          text: 'Start',
+          project: '/project',
+          background: true,
+          checkout: { _tag: 'NewWorktree', base: 'main', name: 'taken' },
+          model: 'stub',
+          thinking: 'low',
+          speed: 'standard',
+        }
+
+        db.exec(`CREATE TABLE thread_starts (
+          id TEXT PRIMARY KEY, origin_input TEXT UNIQUE, request TEXT, started_at INTEGER, failure TEXT
+        ) WITHOUT ROWID`)
+
+        db.run("INSERT INTO thread_starts VALUES (?, ?, ?, 100, 'BranchNameConflict')", [
+          id,
+          request.inputId,
+          JSON.stringify(request),
+        ])
+
+        const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
+        const changes = makeThreadChanges()
+
+        const pull = yield* Stream.toPull(
+          watchThread(reader, { changes, tail: () => undefined }, id),
+        )
+
+        expect(yield* pull).toMatchObject([
+          { thread: { startup: { revision: 0, failure: 'BranchNameConflict' } } },
+        ])
+
+        const { starts } = Context.get(
+          yield* Layer.build(threadCatalogLayer(filename)),
+          ThreadCatalog,
+        )
+
+        yield* starts.reserve(request)
+
+        yield* starts.settle(id, 'BranchNameConflict')
+
+        changes.publish(id, 'Interactive')
+
+        expect(yield* pull).toMatchObject([
+          { thread: { startup: { revision: 1, failure: 'BranchNameConflict' } } },
+        ])
+      }),
+    ),
+  )
+})
 
 const endingDuringProbe = (view: 'list' | 'detail', endAt: 'before' | 'after') =>
   withHistory((db, filename) =>

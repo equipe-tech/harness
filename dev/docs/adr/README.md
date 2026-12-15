@@ -71,6 +71,9 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0061](0061-open-the-web-app-in-electron.md) | Open the web app in Electron | Accepted |
 | [0062](0062-scope-message-file-previews-to-the-thread.md) | Scope message file previews to the thread | Accepted |
 | [0063](0063-load-github-project-sources-on-demand.md) | Load GitHub project sources on demand | Accepted |
+| [0064](0064-allow-thread-linked-desktop-reports.md) | Allow thread-linked Desktop reports | Accepted |
+| [0065](0065-save-new-chats-before-checkout.md) | Save new chats before checkout | Accepted |
+| [0066](0066-run-the-local-server-as-an-optional-user-service.md) | Run the local server as an optional user service | Accepted |
 
 ## When to write an ADR
 

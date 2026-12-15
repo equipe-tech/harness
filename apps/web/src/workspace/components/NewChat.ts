@@ -4,7 +4,7 @@ import {
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
 import type { NewChat as NewChatData } from '@harness/contracts/workspace-rpc'
-import { Effect, Equal, Layer, Schema } from 'effect'
+import { Effect, Equal, Fiber, Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -19,12 +19,11 @@ import { ModelPreferences, preferredNewChat } from '../../settings/model-prefere
 import {
   addedImages,
   attachmentIds,
+  DraftImage,
   emptyAttachments,
   failedImage,
-  limitNotice,
   pickedImages,
   removedImage,
-  uploadFailureText,
 } from '../attachment-draft.ts'
 import type { PickedImage } from '../attachment-draft.ts'
 import { commandMessage } from '../composer-commands.ts'
@@ -42,7 +41,13 @@ import {
   uploadedChipImage,
   withChipsOfImages,
 } from '../image-chips.ts'
-import { emptyMessage, withLengthNotice } from '../message-draft.ts'
+import { emptyMessage } from '../message-draft.ts'
+import {
+  blankNewChatDraft,
+  changedNewChatDraft,
+  NewChatDraft,
+  newChatDraft,
+} from '../new-chat-draft.ts'
 import {
   branchMenu,
   machineMenu,
@@ -60,7 +65,8 @@ import {
   chosenProject,
   closedMenu,
   currentCheckout,
-  failureCopy,
+  composerNotice,
+  initialNewChat,
   modelSettings,
   newChatCommands,
   newChatDrawer,
@@ -73,7 +79,7 @@ import {
 import { ProjectsTag } from '../projects-tag.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { PendingMessage, submittedMessage } from '../thread-draft.ts'
-import { startingConversation } from '../workspace-notice.ts'
+import { preparation, startingConversation } from '../workspace-notice.ts'
 import { chipEditor } from './ChipEditor.ts'
 import {
   composerFrame,
@@ -89,6 +95,9 @@ import { fieldDrawer, hasDrawerChoice } from './ComposerDrawer.ts'
 import { usageMeter } from './UsageMeter.ts'
 
 export const NewChatEvents = UiSchema.TaggedEnum({
+  Submitted: { inputId: InputId },
+  FailedSubmission: { inputId: InputId },
+  ChangedDraft: { draft: Schema.NullOr(NewChatDraft) },
   Created: { id: ThreadId, pending: PendingMessage },
 })
 
@@ -101,8 +110,16 @@ export class CreateThread extends Command.Service<CreateThread>()('workspace/Cre
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* WorkspaceClient
+      const scope = yield* Effect.scope
 
-      return (request) => client.CreateThread(request).pipe(Effect.mapError(workspaceFailure))
+      return (request) =>
+        client
+          .CreateThread({ ...request, background: true })
+          .pipe(
+            Effect.mapError(workspaceFailure),
+            Effect.forkIn(scope, { startImmediately: true }),
+            Effect.flatMap(Fiber.join),
+          )
     }),
   )
 }
@@ -111,6 +128,8 @@ const NewChatDef = Html.component({
   name: 'NewChat',
   props: Schema.Struct({
     project: Schema.NullOr(Schema.String),
+    draft: Schema.optionalKey(Schema.NullOr(NewChatDraft)),
+    saveFailed: Schema.optionalKey(Schema.Boolean),
     live: Schema.Boolean,
     models: ModelPreferences,
     skillsInSlashMenu: Schema.Boolean,
@@ -211,14 +230,16 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
 
   const { inputId } = input
 
-  return $.evolve({ submitted: input, sending: true, error: null, uploadErrors: [] }).run(
-    CreateThread.make(input).pipe(
-      Command.match({
-        onSuccess: (id) => NewChatMessage.SucceededCreate({ id, inputId }),
-        onFailure: ({ reason }) => NewChatMessage.FailedCreate({ inputId, reason }),
-      }),
-    ),
-  )
+  return $.evolve({ submitted: input, sending: true, error: null, uploadErrors: [] })
+    .emit(NewChatEvents.Submitted({ inputId }))
+    .run(
+      CreateThread.make(input).pipe(
+        Command.match({
+          onSuccess: (id) => NewChatMessage.SucceededCreate({ id, inputId }),
+          onFailure: ({ reason }) => NewChatMessage.FailedCreate({ inputId, reason }),
+        }),
+      ),
+    )
 })
 
 const requestedOpenMenu = NewChatDef.update('RequestedOpenMenu', ($, { menu }) =>
@@ -270,14 +291,6 @@ const uploadImages = (uploads: ReadonlyArray<PickedImage>) =>
 const submit = () =>
   NewChatMessage.SubmittedDraft({ newInputId: InputId.make(crypto.randomUUID()) })
 
-const composerNotice = (model: NewChatModel) =>
-  withLengthNotice(
-    uploadFailureText(model.uploadErrors) ??
-      (model.error === null ? undefined : failureCopy[model.error]) ??
-      limitNotice(model),
-    model.message,
-  )
-
 const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatData) => {
   const project = chosenProject(data, model, h.props.project)
   const loaded = currentCheckout(h.queries.checkout, project)
@@ -311,7 +324,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
       drawer,
       label: 'New chat',
       live: h.props.live,
-      notice: composerNotice(model),
+      notice: composerNotice(model, h.props.saveFailed),
       submit,
       raised: [
         composerImages(h, images),
@@ -332,7 +345,9 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
       ],
       context: [
         projectMenu(h, data, model, project, availableFolders(h.queries.folders)),
-        loaded && loaded.branches.length > 0 && branchMenu(h, loaded, model),
+        loaded &&
+          (loaded.branches.length > 0 || loaded.worktrees.length > 0 || checkout === undefined) &&
+          branchMenu(h, loaded, model, checkout),
         machineMenu(h, data, model),
         sendButton(h, {
           sending: model.sending,
@@ -345,110 +360,106 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
   )
 })
 
-export const NewChatNoDeps = NewChatDef.make({
-  init: () => ({
-    message: emptyMessage,
-    trigger: closedTrigger,
-    submitted: null,
-    sending: false,
-    ...emptyAttachments,
-    error: null,
-    draggingFiles: false,
-    open: null,
-    search: '',
-    project: null,
-    pickedFor: null,
-    added: [],
-    sourceMenu: false,
-    source: null,
-    base: null,
-    newWorktree: true,
-    branchName: null,
-    worktree: null,
-    settings: null,
-  }),
-  update: {
-    EditedDraft: ($, { message, caret }) => {
-      const { draft, uploads } = editedChips($.model, message)
+const updateChat = NewChatDef.update({
+  EditedDraft: ($, { message, caret }) => {
+    const { draft, uploads } = editedChips($.model, message)
 
-      return $.evolve({ ...draft, trigger: nextTrigger($.model.trigger, message, caret) }).run(
-        ...uploadImages(uploads),
-      )
-    },
-    MovedCaret: ($, { caret }) =>
-      $.evolve({ trigger: nextTrigger($.model.trigger, $.model.message, caret) }),
-    HighlightedDrawerRow: ($, { row, trigger }) =>
-      Equal.equals($.model.trigger, trigger) &&
-      currentDrawer($)?.rows.some(({ key }) => key === row)
-        ? $.evolve({ trigger: highlightedRow(trigger, row) })
-        : $.model,
-    ClosedDrawer: ($, { trigger }) =>
-      Equal.equals($.model.trigger, trigger)
-        ? $.evolve({ trigger: dismissedTrigger(trigger) })
-        : $.model,
-    RanCommand: ranCommand,
-    PickedMention: pickedMention,
-    AddedImages: ($, { images }) => {
-      const { draft, uploads } = addedImages($.model, images)
-
-      return $.evolve({ ...draft, draggingFiles: false }).run(...uploadImages(uploads))
-    },
-    UploadedImage: ($, { key, attachment }) =>
-      $.evolve(uploadedChipImage($.model, key, attachment)),
-    FailedImage: ($, { key, reason }) =>
-      $.evolve(withChipsOfImages(failedImage($.model, key, reason))),
-    RemovedImage: ($, { key }) => $.evolve(withChipsOfImages(removedImage($.model, key))),
-    DraggedFilesIn: ($) => $.evolve({ draggingFiles: true }),
-    DraggedFilesOut: ($) => $.evolve({ draggingFiles: false }),
-    SubmittedDraft: submittedDraft,
-    SucceededCreate: ($, { id, inputId }) =>
-      $.model.submitted?.inputId === inputId
-        ? $.evolve({
-            message: emptyMessage,
-            branchName: null,
-            trigger: closedTrigger,
-            submitted: null,
-            sending: false,
-            ...emptyAttachments,
-          }).emit(
-            NewChatEvents.Created({
-              id,
-              pending: submittedMessage($.model.submitted, $.model.images),
-            }),
-          )
-        : $.model,
-    FailedCreate: ($, { inputId, reason }) =>
-      $.model.submitted?.inputId === inputId
-        ? $.evolve({ sending: false, error: reason })
-        : $.model,
-    RequestedOpenMenu: requestedOpenMenu,
-    RequestedCloseMenu: ($, { menu }) => ($.model.open === menu ? $.evolve(closedMenu) : $.model),
-    EditedMenuSearch: ($, { menu, text }) =>
-      $.model.open === menu ? $.evolve({ search: text }) : $.model,
-    PickedProject: pickedProject,
-    AddedProject: ($, { project }) =>
-      $.evolve({
-        ...projectPick($.model, shownProject($), project.path, $.props.project),
-        added: (added) => [...added.filter(({ path }) => path !== project.path), project],
-        source: null,
-        error: null,
-      }),
-    FailedAddProject: ($, { reason }) => $.evolve({ error: reason }),
-    ChangedSourceMenu: ($, { open }) => $.evolve({ sourceMenu: open }),
-    PickedSource: ($, { source }) => $.evolve({ sourceMenu: false, source }),
-    ClosedSource: ($) => $.evolve({ source: null }),
-    PickedBranchName: ($, { name }) =>
-      canNameWorktree($.model) ? $.evolve({ ...closedMenu, branchName: name }) : $.model,
-    PickedCheckout: ($, { value }) => $.evolve({ ...closedMenu, ...checkoutPick($.model, value) }),
-    PickedModelSettings: ($, { settings }) =>
-      $.model.sending ? $.model : $.evolve({ settings, error: null }),
+    return $.evolve({ ...draft, trigger: nextTrigger($.model.trigger, message, caret) }).run(
+      ...uploadImages(uploads),
+    )
   },
+  MovedCaret: ($, { caret }) =>
+    $.evolve({ trigger: nextTrigger($.model.trigger, $.model.message, caret) }),
+  HighlightedDrawerRow: ($, { row, trigger }) =>
+    Equal.equals($.model.trigger, trigger) && currentDrawer($)?.rows.some(({ key }) => key === row)
+      ? $.evolve({ trigger: highlightedRow(trigger, row) })
+      : $.model,
+  ClosedDrawer: ($, { trigger }) =>
+    Equal.equals($.model.trigger, trigger)
+      ? $.evolve({ trigger: dismissedTrigger(trigger) })
+      : $.model,
+  RanCommand: ranCommand,
+  PickedMention: pickedMention,
+  AddedImages: ($, { images }) => {
+    const { draft, uploads } = addedImages($.model, images)
+
+    return $.evolve({ ...draft, draggingFiles: false }).run(...uploadImages(uploads))
+  },
+  UploadedImage: ($, { key, attachment }) => $.evolve(uploadedChipImage($.model, key, attachment)),
+  FailedImage: ($, { key, reason }) =>
+    $.evolve(withChipsOfImages(failedImage($.model, key, reason))),
+  RemovedImage: ($, { key }) => $.evolve(withChipsOfImages(removedImage($.model, key))),
+  DraggedFilesIn: ($) => $.evolve({ draggingFiles: true }),
+  DraggedFilesOut: ($) => $.evolve({ draggingFiles: false }),
+  SubmittedDraft: submittedDraft,
+  SucceededCreate: ($, { id, inputId }) =>
+    $.model.submitted?.inputId === inputId
+      ? $.evolve({
+          message: emptyMessage,
+          branchName: null,
+          trigger: closedTrigger,
+          submitted: null,
+          sending: false,
+          ...emptyAttachments,
+        }).emit(
+          NewChatEvents.Created({
+            id,
+            pending: submittedMessage($.model.submitted, $.model.images),
+          }),
+        )
+      : $.model,
+  FailedCreate: ($, { inputId, reason }) =>
+    $.model.submitted?.inputId === inputId
+      ? $.evolve({ sending: false, error: reason }).emit(
+          NewChatEvents.FailedSubmission({ inputId }),
+        )
+      : $.model,
+  RequestedOpenMenu: requestedOpenMenu,
+  RequestedCloseMenu: ($, { menu }) => ($.model.open === menu ? $.evolve(closedMenu) : $.model),
+  EditedMenuSearch: ($, { menu, text }) =>
+    $.model.open === menu ? $.evolve({ search: text }) : $.model,
+  PickedProject: pickedProject,
+  AddedProject: ($, { project }) =>
+    $.evolve({
+      ...projectPick($.model, shownProject($), project.path, $.props.project),
+      added: (added) => [...added.filter(({ path }) => path !== project.path), project],
+      source: null,
+      error: null,
+    }),
+  FailedAddProject: ($, { reason }) => $.evolve({ error: reason }),
+  ChangedSourceMenu: ($, { open }) => $.evolve({ sourceMenu: open }),
+  PickedSource: ($, { source }) => $.evolve({ sourceMenu: false, source }),
+  ClosedSource: ($) => $.evolve({ source: null }),
+  PickedBranchName: ($, { name }) =>
+    canNameWorktree($.model) ? $.evolve({ ...closedMenu, branchName: name }) : $.model,
+  PickedCheckout: ($, { value }) => $.evolve({ ...closedMenu, ...checkoutPick($.model, value) }),
+  PickedModelSettings: ($, { settings }) =>
+    $.model.sending ? $.model : $.evolve({ settings, error: null }),
+})
+
+export const NewChatNoDeps = NewChatDef.make({
+  init: ($) => {
+    const draft = $.props.draft ?? blankNewChatDraft
+
+    return $.set(initialNewChat(draft, $.props.project)).run(
+      ...uploadImages(draft.images.filter(DraftImage.is('Uploading'))),
+    )
+  },
+  update: ($) =>
+    $.combine(updateChat, (next) => {
+      if ($.props.draft === undefined || !changedNewChatDraft($.model, next.model)) {
+        return next.model
+      }
+
+      const draft = newChatDraft(next.model, shownProject(next))
+
+      return next.emit(NewChatEvents.ChangedDraft({ draft }))
+    }),
   view: (h, model) => {
     if (model.sending && model.submitted) {
       const { text } = submittedMessage(model.submitted, model.images)
-      const creating = model.submitted.checkout._tag === 'NewWorktree'
 
-      return startingConversation(h, text, creating ? 'Preparing worktree…' : 'Starting chat…')
+      return startingConversation(h, text, preparation(model.submitted))
     }
 
     const { newChat } = h.queries
@@ -476,7 +487,6 @@ export const NewChat = NewChatNoDeps.pipe(
       GetProjectCheckout.layer,
       SearchFiles.layer,
       ListSkills.layer,
-      CreateThread.layer,
       AddProject.layer,
       UploadImage.layer,
     ).pipe(Layer.provide(WorkspaceClient.layer)),

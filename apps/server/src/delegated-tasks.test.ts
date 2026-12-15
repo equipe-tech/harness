@@ -1,13 +1,18 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
+import { ProviderError } from '@harness/agent-loop/model-provider'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { projectPendingCalls } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  withThreadLock,
+} from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Exit, Fiber, FileSystem, Option, Queue, Scheduler, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -936,6 +941,30 @@ const pausedWorker: ReadonlyArray<ThreadEventData> = [
     message: 'The provider failed.',
   },
 ]
+
+test('releases the worker lock when a pause returns a failure to the coordinator', async () => {
+  const continued = Deferred.makeUnsafe<ModelRequest>()
+
+  const provider = scriptedProvider([
+    () => Stream.fail(new ProviderError({ reason: 'InvalidRequest', message: 'Rejected.' })),
+    capture(continued),
+  ])
+
+  const last = await run(
+    Effect.gen(function* () {
+      const { database, events } = yield* savedTask(accepted)
+      const execution = yield* serve(database, provider)
+
+      yield* Deferred.await(continued)
+
+      yield* Stream.runDrain(execution.follow({ id: worker, after: 0, resume: false }))
+
+      return (yield* withThreadLock(database, worker, events(worker))).at(-1)
+    }),
+  )
+
+  expect(last).toMatchObject({ _tag: 'RunPaused', runId: workerRun, reason: 'InvalidRequest' })
+})
 
 test('does not continue a paused worker run for a client that follows the worker', async () => {
   const provider = scriptedProvider([

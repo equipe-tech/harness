@@ -2,13 +2,14 @@ import { ThreadId } from '@harness/contracts/ids'
 import { mentionsFit } from '@harness/contracts/mention'
 import { ThreadSequence } from '@harness/contracts/thread-event'
 import { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
-import { Array as Arr, Clock, Effect, Option, Order, Schema } from 'effect'
+import { Array as Arr, Clock, Effect, Option, Order, Schema, Struct } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { Command } from 'effect/ui'
 
 import { withoutChips } from './chip-text.ts'
 import { ChipTarget } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
+import { blankNewChatDraft, NewChatDraft, newChatTarget } from './new-chat-draft.ts'
 import { blankDraft } from './thread-draft.ts'
 import type { ThreadDraft } from './thread-draft.ts'
 
@@ -41,10 +42,12 @@ const StoredDraft = Schema.Struct({ ...draftFields, savedAt: Schema.Int })
 
 const savedDraftPrefix = 'harness/drafts/'
 
+export const newChatDraftKey = 'harness/new-chat-draft'
+
 const legacyDraftsKey = 'harness/drafts'
 
 export const isSavedDraftKey = (key: string) =>
-  key === legacyDraftsKey || key.startsWith(savedDraftPrefix)
+  key === newChatDraftKey || key === legacyDraftsKey || key.startsWith(savedDraftPrefix)
 
 const savedDraftLimit = 50
 
@@ -61,6 +64,76 @@ export const savedMessage = (message: MessageDraft): SavedMessage => {
       isImage(target) ? [] : [{ start, end, target }],
     ),
   }
+}
+
+const SavedNewChatDraft = Schema.Struct({
+  ...newChatTarget,
+  message: SavedMessage,
+  submitted: Schema.optionalKey(NewChatDraft.fields.submitted),
+  settings: Schema.optionalKey(NewChatDraft.fields.settings),
+})
+
+export const loadNewChatDraft = Effect.gen(function* () {
+  const store = KeyValueStore.toSchemaStore(yield* KeyValueStore.KeyValueStore, SavedNewChatDraft)
+  const saved = yield* Effect.orElseSucceed(store.get(newChatDraftKey), Option.none)
+
+  return Option.isSome(saved) ? { ...blankNewChatDraft, ...saved.value } : null
+})
+
+const StoredNewChatDraft = Schema.Struct({
+  ...SavedNewChatDraft.fields,
+  version: Schema.String,
+})
+
+const withDraftLock = (write: Effect.Effect<void, 'Unsaved'>) =>
+  typeof navigator === 'undefined' || !navigator.locks
+    ? write
+    : Effect.tryPromise({
+        try: (signal) =>
+          navigator.locks.request(newChatDraftKey, { signal }, () =>
+            Effect.runPromiseExit(write, { signal }),
+          ),
+        catch: () => 'Unsaved' as const,
+      }).pipe(Effect.flatten)
+
+export class SaveNewChatDraft extends Command.Service<SaveNewChatDraft>()(
+  'workspace/SaveNewChatDraft',
+  {
+    args: { draft: Schema.NullOr(SavedNewChatDraft) },
+    error: Schema.Literal('Unsaved'),
+    mode: 'queue',
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(KeyValueStore.KeyValueStore, (store) => {
+      const drafts = KeyValueStore.toSchemaStore(store, StoredNewChatDraft)
+
+      return ({ draft }) =>
+        (draft === null
+          ? drafts.remove(newChatDraftKey)
+          : drafts.set(newChatDraftKey, { ...draft, version: crypto.randomUUID() })
+        ).pipe(
+          Effect.mapError(() => 'Unsaved' as const),
+          withDraftLock,
+        )
+    }),
+  )
+}
+
+export const saveNewChatDraft = (current: NewChatDraft | null) => {
+  const message = current && savedMessage(current.message)
+
+  const draft =
+    current && message && message.text.trim() !== ''
+      ? {
+          ...Struct.pick(current, Struct.keys(newChatTarget)),
+          message,
+          settings: current.settings,
+          ...(current.submitted?.text === current.message.text && { submitted: current.submitted }),
+        }
+      : null
+
+  return SaveNewChatDraft.make({ draft })
 }
 
 export const sameSavedDraft = Schema.toEquivalence(SavedDraft)

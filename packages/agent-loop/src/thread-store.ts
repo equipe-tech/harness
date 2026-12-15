@@ -1,8 +1,9 @@
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { InputId, ThreadId } from '@harness/contracts/ids'
+import type { RunId } from '@harness/contracts/ids'
 import { historyWriteSpan } from '@harness/contracts/server-trace'
 import { RecordedAt, StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
-import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Array as Arr, Clock, Context, Data, Effect, Layer, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 import type { Statement } from 'effect/sql'
@@ -41,12 +42,12 @@ export class ThreadStore extends Context.Service<
 >()('@harness/agent-loop/ThreadStore') {
   static readonly sqlite = (filename: string) => sqliteStore(filename)
 
-  static readonly hasSavedAssistantReference = (
+  static readonly savedAssistantReference = (
     filename: string,
     threadId: ThreadId,
     variants: Arr.NonEmptyReadonlyArray<string>,
     matches: (text: string) => boolean,
-  ): Effect.Effect<boolean, ThreadStoreError> =>
+  ) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
 
@@ -56,15 +57,21 @@ export class ThreadStore extends Context.Service<
 
       const select = SqlSchema.findAll({
         Request: ThreadId,
-        Result: Schema.Struct({ text: Schema.String }),
+        Result: Schema.Struct({
+          text: Schema.String,
+          startedAt: RecordedAt,
+          recordedAt: RecordedAt,
+        }),
         execute: (id) => sql`
-          SELECT json_extract(payload, '$.item.text') AS text
+          SELECT json_extract(payload, '$.item.text') AS text, recorded_at AS recordedAt,
+            (SELECT recorded_at FROM thread_events WHERE thread_id = ${id} AND sequence = 1) AS startedAt
           FROM thread_events INDEXED BY thread_events_assistant_text
           WHERE thread_id = ${id} AND ${assistantText(sql)} AND ${sql.or(candidates)}
+          ORDER BY sequence DESC
         `,
       })
 
-      return (yield* select(threadId)).some(({ text }) => matches(text))
+      return Arr.findFirst(yield* select(threadId), ({ text }) => matches(text))
     }).pipe(
       Effect.provide(eventDatabase(filename)),
       Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })),
@@ -326,7 +333,7 @@ const eventWriter = (sql: SqlClient.SqlClient) => {
   })
 }
 
-export const withdrawBackgroundInputs = (sql: SqlClient.SqlClient) => {
+export const archiveHistory = (sql: SqlClient.SqlClient) => {
   const write = eventWriter(sql)
 
   const pending = SqlSchema.findAll({
@@ -349,7 +356,7 @@ export const withdrawBackgroundInputs = (sql: SqlClient.SqlClient) => {
     `,
   })
 
-  return Effect.fnUntraced(function* (ids: ReadonlyArray<ThreadId>) {
+  const withdrawBackgroundInputs = Effect.fnUntraced(function* (ids: ReadonlyArray<ThreadId>) {
     const receipts = yield* sql`
       SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'thread_events_input_receipt'
     `
@@ -362,6 +369,12 @@ export const withdrawBackgroundInputs = (sql: SqlClient.SqlClient) => {
       yield* write(threadId, { _tag: 'InputWithdrawn', inputId })
     }
   })
+
+  return {
+    withdrawBackgroundInputs,
+    endPausedWorker: (worker: ThreadId, runId: RunId, failure: RunFailure) =>
+      write(worker, { _tag: 'RunEnded', runId, failure }),
+  }
 }
 
 const sqliteStore = (filename: string) =>

@@ -23,6 +23,7 @@ import {
   workspaceErrorMessage,
 } from './server-client.ts'
 import { serverCommand } from './server-command.ts'
+import { serviceCommand } from './service-command.ts'
 import { CommandError, reportError } from './terminal-output.ts'
 import { followThread } from './thread-session.ts'
 import type { ThreadSession } from './thread-session.ts'
@@ -303,7 +304,9 @@ const run = Command.make('harness', parameters, (args) =>
   ),
 ).pipe(Command.withDescription('Run or resume a Harness thread.'))
 
-const command = run.pipe(Command.withSubcommands([serverCommand, openCommand, traceCommand]))
+const command = run.pipe(
+  Command.withSubcommands([serverCommand, serviceCommand, openCommand, traceCommand]),
+)
 
 const exit = await Effect.runPromiseExit(
   Command.runWith(command, { version: '0.1.0' })(process.argv.slice(2)).pipe(

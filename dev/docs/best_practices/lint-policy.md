@@ -29,7 +29,7 @@ Both presets are npm dependencies. Update them through the lockfile, not by copy
 
 - The root configuration redeclares `typescript/await-thenable` without options. `bun lint` rejects the `allowMixedPromiseArrays` option that `@nkzw/oxlint-config` sets.
 - `landmines/no-scripts-directory` and `landmines/package-scripts` stay off. The check gate and hooks live in `scripts/`, and package scripts run TypeScript entrypoints with `bun`.
-- `git-checkout.ts` and `command-sessions.ts` read `process.env` to give a child process the environment of its parent.
+- `git-checkout.ts`, `command-sessions.ts` and `packaged-runtime.ts` read `process.env` to give a child process the environment of its parent.
 - `preview-workspace.ts` reads `Date.now` once to date the demo data.
 - `message-file-handle.ts` uses `node:fs/promises` for kernel open flags and directory descriptors. Effect's `noFollow` only protects the last path component.
 - Electron's `packaged-runtime.ts` uses `node:child_process` to run the bundled Bun executable with private pipes.
