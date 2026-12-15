@@ -8,6 +8,8 @@ import { ThreadExecution } from './thread-execution.ts'
 
 export type LaunchMode = Exclude<ServerStatus['mode'], 'Service'>
 
+type ManagerStatus = Pick<ServerStatus, 'pid' | 'startup'>
+
 const diagnostics = (sample: VitalsRecord): ServerStatus['diagnostics'] => ({
   sampledAt: sample.at,
   diskFreeBytes: sample.diskFreeBytes,
@@ -26,14 +28,21 @@ export class ServerStatusReader extends Context.Service<
 
   static readonly layer = (
     mode: LaunchMode,
-    inspect: Effect.Effect<Pick<ServerStatus, 'pid' | 'startup'>>,
+    inspect: Effect.Effect<ManagerStatus>,
     latestVitals: () => VitalsRecord | undefined,
   ) =>
     Layer.effect(
       ServerStatusReader,
       Effect.gen(function* () {
         const execution = yield* ThreadExecution
-        const manager = yield* Effect.cachedWithTTL(inspect, '5 seconds')
+
+        const manager = yield* inspect.pipe(
+          Effect.timeoutOrElse({
+            duration: '1 second',
+            orElse: () => Effect.succeed<ManagerStatus>({ pid: 0, startup: 'Unknown' }),
+          }),
+          Effect.cachedWithTTL('5 seconds'),
+        )
 
         const read = Effect.fnUntraced(function* (port: number) {
           const { pid, startup } = yield* manager
