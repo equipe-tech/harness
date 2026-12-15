@@ -1,6 +1,6 @@
 import { BunFileSystem } from '@effect/platform-bun'
 import { serverDatabase, threadDatabaseReader } from '@harness/agent-loop/thread-database'
-import type { DatabaseStamp } from '@harness/agent-loop/thread-database'
+import type { WorkspaceSnapshotData } from '@harness/agent-loop/thread-database'
 import { projectStopSequence, projectThreadStatus } from '@harness/agent-loop/thread-status'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { AttachmentContent, AttachmentId } from '@harness/contracts/input-attachment'
@@ -11,7 +11,6 @@ import type {
   CreateThread,
   NewChat,
   ThreadDetail,
-  ThreadSummary,
   Workspace,
 } from '@harness/contracts/workspace-rpc'
 import {
@@ -19,7 +18,7 @@ import {
   threadCatalogLayer,
   threadRunIsLive,
 } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, Layer, Option, Order, Schema } from 'effect'
+import { Context, Effect, Layer, Option, Order } from 'effect'
 import type { FileSystem } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -27,6 +26,7 @@ import type { backgroundWatch } from './background-watch.ts'
 import { readCheckout } from './git-checkout.ts'
 import { machineName } from './project-folders.ts'
 import { localProviderUsage } from './provider-usage.ts'
+import { resumeDetail } from './quota-resume-store.ts'
 import { savedTables } from './saved-columns.ts'
 import { readSentAttachment } from './sent-attachment.ts'
 import { projectWork, projectWorkers } from './timeline.ts'
@@ -38,14 +38,18 @@ import {
   noMeterSources,
 } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
-import { projectWorkspaceSnapshot } from './workspace-snapshot.ts'
-import { EventRow, workspaceThreadRows } from './workspace-thread-rows.ts'
+import {
+  decodeLifecycle,
+  projectWorkspaceSnapshot,
+  resolveActiveRows,
+  toEvent,
+} from './workspace-snapshot.ts'
+import type { ActiveThreadActivity, ActiveThreadTarget } from './workspace-snapshot.ts'
+import { workspaceThreadRows } from './workspace-thread-rows.ts'
 import type { SavedRevision } from './workspace-thread-rows.ts'
 import { startingSummary, toSummary } from './workspace-thread-summary.ts'
 import type { ThreadRow, ThreadStart } from './workspace-thread-summary.ts'
 import { unavailable } from './workspace-unavailable.ts'
-
-const decodeLifecycle = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(EventRow)))
 
 export type ThreadRevision = SavedRevision & {
   readonly start?: NonNullable<ThreadDetail['startup']> & {
@@ -66,7 +70,6 @@ type WorkspaceSnapshots<R = never> = {
   readonly readWorkspace: () => Effect.Effect<Workspace, WorkspaceError, R>
   readonly readThread: (id: ThreadId) => Effect.Effect<ThreadRead, WorkspaceError, R>
   readonly revision: (id: ThreadId) => Effect.Effect<ThreadRevision, WorkspaceError, R>
-  readonly GetQuotas: () => Effect.Effect<NewChat['quotas'], WorkspaceError, R>
   readonly GetThreadAttachment: (request: {
     readonly id: ThreadId
     readonly attachmentId: AttachmentId
@@ -75,8 +78,12 @@ type WorkspaceSnapshots<R = never> = {
 
 type LocalReader = WorkspaceSnapshots<FileSystem.FileSystem> & {
   readonly summarizeActive: (
-    ids: ReadonlyArray<ThreadId>,
-  ) => Effect.Effect<ReadonlyMap<ThreadId, ThreadSummary>, WorkspaceError, FileSystem.FileSystem>
+    targets: ReadonlyArray<ActiveThreadTarget>,
+  ) => Effect.Effect<
+    ReadonlyMap<ThreadId, ActiveThreadActivity>,
+    WorkspaceError,
+    FileSystem.FileSystem
+  >
 }
 
 export class WorkspaceReader extends Context.Service<
@@ -90,7 +97,8 @@ export class WorkspaceReader extends Context.Service<
       readonly id: ThreadId
       readonly sequence: number
     }) => Effect.Effect<void, WorkspaceError>
-    readonly GetUsage: () => ReturnType<typeof localProviderUsage>
+    readonly GetQuotas: (accounts: NewChat['accounts']) => ReturnType<typeof localProviderUsage>
+    readonly GetUsage: (force?: boolean) => ReturnType<typeof localProviderUsage>
   }
 >()('@harness/server/WorkspaceReader') {}
 
@@ -117,15 +125,8 @@ const emptyWorkspace: LocalReader = {
   summarizeActive: () => Effect.succeed(new Map()),
   readThread: () => Effect.fail(notFound()),
   revision: () => Effect.succeed(emptyRevision),
-  GetQuotas: () => Effect.succeed({}),
   GetThreadAttachment: () => Effect.fail(notFound()),
 }
-
-const toEvent = ({ sequence, recordedAt, data }: typeof EventRow.Type): ThreadEvent => ({
-  ...data,
-  sequence,
-  recordedAt,
-})
 
 const threadOrder = Order.Struct({ project: Order.String, id: Order.String })
 
@@ -165,7 +166,7 @@ const makeReader = Effect.fnUntraced(function* (
     probeActivity(filename, id).pipe(Effect.orElseSucceed(() => null))
 
   const statusOf = Effect.fnUntraced(function* (
-    { id, readSequence }: typeof ThreadRow.Type,
+    { id, readSequence }: Pick<typeof ThreadRow.Type, 'id' | 'readSequence'>,
     history: ReadonlyArray<ThreadEvent>,
     liveBefore: boolean | null,
   ) {
@@ -207,29 +208,14 @@ const makeReader = Effect.fnUntraced(function* (
       Effect.orElseSucceed(() => toSummary(sources, row, { status: 'Failed', runStartedAt: null })),
     )
 
-  const summarizeIds = (ids: ReadonlyArray<ThreadId>) =>
+  const summarizeIds = (targets: ReadonlyArray<ActiveThreadTarget>) =>
     Effect.gen(function* () {
-      const { rows, findActivity } = yield* threads.listByIds(ids)
+      const { rows, findEventActivity } = yield* threads.listByIds(targets.map(({ id }) => id))
 
-      const summarized = yield* Effect.forEach(rows, summarize(findActivity), { concurrency: 8 })
-
-      return new Map(summarized.map((summary) => [summary.id, summary]))
+      return yield* resolveActiveRows(targets, rows, findEventActivity, isLive, statusOf)
     })
 
   return {
-    GetQuotas: () =>
-      Effect.gen(function* () {
-        const tables = yield* savedTables(sql).pipe(Effect.mapError(unavailable))
-
-        if (!tables.threads) {
-          return {}
-        }
-
-        const Claude = yield* quotaFor('Claude')
-        const Codex = yield* quotaFor('Codex')
-
-        return { ...(Claude && { Claude }), ...(Codex && { Codex }) }
-      }),
     readWorkspace: () =>
       Effect.gen(function* () {
         const projected = yield* threads.listProjected
@@ -287,6 +273,7 @@ const makeReader = Effect.fnUntraced(function* (
           modelProvider(sources, row.model),
           result.events ? id : undefined,
           row.account,
+          row.model,
         )
 
         const context = contextMeter(row, history, sources)
@@ -295,6 +282,7 @@ const makeReader = Effect.fnUntraced(function* (
           ...toSummary(sources, { ...row, lastActivityAt: last?.recordedAt ?? null }, status),
           ...status,
           ...projectStopSequence(history, status),
+          ...resumeDetail(row, history, live, result.resumes),
           sequence,
           ...settings(row),
           cwd: row.cwd,
@@ -327,7 +315,7 @@ const makeReader = Effect.fnUntraced(function* (
           return emptyRevision
         }
 
-        const { cwd, ...saved } = result.row.value
+        const { cwd, resume, ...saved } = result.row.value
 
         const fields = yield* Effect.all({
           live: isLive(id),
@@ -337,11 +325,12 @@ const makeReader = Effect.fnUntraced(function* (
                 modelProvider(sources, saved.model),
                 result.events ? id : undefined,
                 saved.account,
+                saved.model,
               )
             : Effect.succeed(undefined),
         })
 
-        return { ...saved, ...fields }
+        return { ...saved, ...fields, ...(resume && { resume }) }
       }),
     GetThreadAttachment: (request) =>
       Effect.gen(function* () {
@@ -359,7 +348,9 @@ const makeReader = Effect.fnUntraced(function* (
 export const localWorkspace = (
   filename: string,
   catalog = threadCatalogLayer(filename),
-  sources = noMeterSources,
+  sources: MeterSources & {
+    readonly usage?: WorkspaceReader['Service']['GetUsage']
+  } = noMeterSources,
   probeActivity = threadRunIsLive,
 ) =>
   Layer.effect(
@@ -372,7 +363,7 @@ export const localWorkspace = (
         : threadDatabaseReader(filename)
 
       let cachedWorkspace: {
-        readonly stamp: DatabaseStamp
+        readonly snapshot: WorkspaceSnapshotData
         readonly value: Workspace
       } | null = null
 
@@ -412,20 +403,14 @@ export const localWorkspace = (
         }
 
         return Effect.gen(function* () {
-          const before = database.stamp()
-
-          if (
-            before !== null &&
-            cachedWorkspace !== null &&
-            database.sameStamp(before, cachedWorkspace.stamp)
-          ) {
-            return cachedWorkspace.value
-          }
-
           const snapshot = yield* database.workspaceSnapshot().pipe(Effect.mapError(unavailable))
 
           if (snapshot === null) {
             return yield* read((reader) => reader.readWorkspace())
+          }
+
+          if (cachedWorkspace?.snapshot === snapshot) {
+            return cachedWorkspace.value
           }
 
           const { workspace, cacheable } = yield* projectWorkspaceSnapshot(
@@ -434,8 +419,8 @@ export const localWorkspace = (
             (ids) => read((reader) => reader.summarizeActive(ids)),
           )
 
-          if (cacheable && before !== null && database.sameStamp(before, database.stamp())) {
-            cachedWorkspace = { stamp: before, value: workspace }
+          if (cacheable) {
+            cachedWorkspace = { snapshot, value: workspace }
           }
 
           return workspace
@@ -445,8 +430,8 @@ export const localWorkspace = (
       const readThread = (id: ThreadId) => read((reader) => reader.readThread(id))
 
       return WorkspaceReader.of({
-        GetQuotas: () => read((reader) => reader.GetQuotas()),
-        GetUsage: () => localProviderUsage(filename, sqlite, sources.accounts),
+        GetQuotas: (accounts) => localProviderUsage(filename, sqlite, Effect.succeed(accounts)),
+        GetUsage: sources.usage ?? (() => localProviderUsage(filename, sqlite, sources.accounts)),
         revision: (id) => read((reader) => reader.revision(id)),
         readWorkspace,
         readThread,

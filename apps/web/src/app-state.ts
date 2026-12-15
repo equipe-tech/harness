@@ -126,6 +126,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   DisconnectedDraft: { id: ThreadId, inputId: InputId },
   ReconnectedDraft: { id: ThreadId, inputId: InputId },
   CancelledDraftRetry: { id: ThreadId, inputId: InputId },
+  SettledDraftCancellation: { id: ThreadId, inputId: InputId, saved: Schema.Boolean },
   RetryQueuedDraft: { id: ThreadId, inputId: InputId },
   RejectedDraft: {
     id: ThreadId,

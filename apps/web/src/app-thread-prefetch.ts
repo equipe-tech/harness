@@ -1,6 +1,6 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
-import { Cache, Effect, Stream } from 'effect'
+import { Effect, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Subscription } from 'effect/ui'
 
@@ -9,6 +9,7 @@ import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { archiveAdvance } from './app-thread-navigation.ts'
+import { GetProviderUsage } from './queries/GetProviderUsage.ts'
 import { RecentThreads } from './queries/GetRecentThread.ts'
 import { GetThread } from './queries/GetThread.ts'
 import { isArchived } from './workspace/thread-summary.ts'
@@ -18,9 +19,14 @@ const keepThread = (id: ThreadId, generation: number) =>
     GetThread.changes(threadArgs(id, generation)).pipe(
       Stream.tap((result) =>
         AsyncResult.isSuccess(result) && result.value.id === id
-          ? RecentThreads.use((recent) => Cache.set(recent, id, result.value))
+          ? RecentThreads.use((recent) => recent.retain(result.value))
           : Effect.void,
       ),
+      Stream.filter(AsyncResult.isSuccess),
+      Stream.map(({ value }) => value.meters?.quota?.observedAt),
+      Stream.changes,
+      Stream.drop(1),
+      Stream.tap(() => GetProviderUsage.invalidate()),
       Stream.drain,
     ),
   )

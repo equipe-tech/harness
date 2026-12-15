@@ -52,25 +52,9 @@ export const launchSignature = (
 ): string =>
   hash([model, thinking, systemPrompt, cwd, tools, account?.directory ?? null, account?.id ?? null])
 
-const messageHashCache = new WeakMap<ModelMessage, string>()
-
-const hashMessage = (message: ModelMessage): string => {
-  const cached = messageHashCache.get(message)
-
-  if (cached !== undefined) {
-    return cached
-  }
-
-  const digest = hash(message)
-
-  messageHashCache.set(message, digest)
-
-  return digest
-}
-
 const checkpoint = (messages: ReadonlyArray<ModelMessage>): Checkpoint => ({
   length: messages.length,
-  hash: hash(messages.map(hashMessage)),
+  hash: hash(messages),
 })
 
 export const acknowledge = (

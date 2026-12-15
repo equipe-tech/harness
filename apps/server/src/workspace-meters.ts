@@ -4,6 +4,7 @@ import { quotaTableExists, readQuota } from '@harness/agent-loop/quota-ledger'
 import { latestThreadAccount } from '@harness/agent-loop/thread-store'
 import type { ToolDefinition } from '@harness/agent-loop/tool-registry'
 import type { ThreadId } from '@harness/contracts/ids'
+import { claudeModelFamily } from '@harness/contracts/provider-quota'
 import type { Quota } from '@harness/contracts/provider-quota'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
@@ -24,7 +25,9 @@ export const noMeterSources: MeterSources = {
 
 export const modelProvider = ({ models }: MeterSources, model: string) =>
   models.find(({ id }) => id === model)?.provider ??
-  (model.startsWith('claude-') ? 'Claude' : 'Codex')
+  (model.startsWith('claude-') || model === 'default' || claudeModelFamily(model) !== undefined
+    ? 'Claude'
+    : 'Codex')
 
 export const contextMeter = (
   row: {
@@ -80,26 +83,28 @@ export const makeQuotaReader = (sql: SqlClient.SqlClient, sources: MeterSources)
   const defaultQuota = Effect.fnUntraced(function* (
     provider: ThreadSummary['provider'],
     listed: ReadonlyArray<string>,
+    model: string | undefined,
   ) {
-    let first: Quota | undefined
-
-    for (const [index, account] of listed.entries()) {
-      const observed = yield* readWindow({ provider, account })
-
-      if (index === 0) {
-        first = observed
-      }
+    for (const account of listed) {
+      const observed = yield* readWindow({ provider, account, model })
 
       if (observed === undefined || observed.usedPercent < 100) {
         return observed
       }
     }
 
-    return first
+    const [account] = listed
+
+    return account === undefined ? undefined : yield* readWindow({ provider, account, model })
   })
 
   return Effect.fnUntraced(
-    function* (provider: ThreadSummary['provider'], id?: ThreadId, preferred?: string | null) {
+    function* (
+      provider: ThreadSummary['provider'],
+      id?: ThreadId,
+      preferred?: string | null,
+      model?: string,
+    ) {
       if (!(yield* quotaTableExists(sql))) {
         return undefined
       }
@@ -109,7 +114,7 @@ export const makeQuotaReader = (sql: SqlClient.SqlClient, sources: MeterSources)
         .map(({ id: account }) => account)
 
       if (listed.length === 0) {
-        return provider === 'Claude' ? yield* readWindow({ provider }) : undefined
+        return provider === 'Claude' ? yield* readWindow({ provider, model }) : undefined
       }
 
       const bound = id ? yield* boundAccount(id) : undefined
@@ -120,8 +125,8 @@ export const makeQuotaReader = (sql: SqlClient.SqlClient, sources: MeterSources)
       )
 
       return chosen !== undefined
-        ? yield* readWindow({ provider, account: chosen })
-        : yield* defaultQuota(provider, listed)
+        ? yield* readWindow({ provider, account: chosen, model })
+        : yield* defaultQuota(provider, listed, model)
     },
     Effect.orElseSucceed(() => undefined),
   )

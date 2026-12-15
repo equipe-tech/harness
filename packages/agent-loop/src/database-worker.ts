@@ -1,8 +1,10 @@
 import { constants, Database } from 'bun:sqlite'
 import type { SQLQueryBindings } from 'bun:sqlite'
 
-import { ThreadSequence } from '@harness/contracts/thread-event'
+import { ThreadId } from '@harness/contracts/ids'
+import { StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
+import { Schema } from 'effect'
 
 import { serializeSqlError } from './database-protocol.ts'
 import type {
@@ -72,7 +74,7 @@ const enableWal = async (db: Database, busyTimeoutMs: number) => {
   db.run(`PRAGMA busy_timeout = ${busyTimeoutMs}`)
 }
 
-const createConnection = ({ filename, readonly }: WorkerInit, safeIntegers: boolean): Database => {
+const createConnection = ({ filename, readonly }: WorkerInit): Database => {
   if (filename.startsWith('file:')) {
     const flags =
       constants.SQLITE_OPEN_URI |
@@ -87,13 +89,12 @@ const createConnection = ({ filename, readonly }: WorkerInit, safeIntegers: bool
     readonly,
     readwrite: !readonly,
     create: !readonly,
-    safeIntegers,
   })
 }
 
-const openDatabase = async (init: WorkerInit, safeIntegers: boolean): Promise<Database> => {
+const openDatabase = async (init: WorkerInit): Promise<Database> => {
   const busyTimeoutMs = init.readonly ? readerBusyTimeoutMs : writerBusyTimeoutMs
-  const db = createConnection(init, safeIntegers)
+  const db = createConnection(init)
 
   try {
     db.run(`PRAGMA busy_timeout = ${busyTimeoutMs}`)
@@ -171,6 +172,7 @@ const executeRows = async (
   readonly: boolean,
   text: string,
   params: ReadonlyArray<unknown>,
+  safeIntegers: boolean,
 ): Promise<ReadonlyArray<object>> => {
   if (!readonly && params.length === 0 && text.trim() === 'BEGIN IMMEDIATE') {
     await beginImmediate(db, writerBusyTimeoutMs)
@@ -180,6 +182,8 @@ const executeRows = async (
 
   const statement = db.query<object, Array<SQLQueryBindings>>(text)
 
+  statement.safeIntegers(safeIntegers)
+
   return statement.all(...toSqlBindings(params))
 }
 
@@ -188,6 +192,7 @@ const executeValues = async (
   readonly: boolean,
   text: string,
   params: ReadonlyArray<unknown>,
+  safeIntegers: boolean,
 ): Promise<ReadonlyArray<ReadonlyArray<unknown>>> => {
   if (!readonly && params.length === 0 && text.trim() === 'BEGIN IMMEDIATE') {
     await beginImmediate(db, writerBusyTimeoutMs)
@@ -196,6 +201,8 @@ const executeValues = async (
   }
 
   const statement = db.query<object, Array<SQLQueryBindings>>(text)
+
+  statement.safeIntegers(safeIntegers)
 
   return statement.values(...toSqlBindings(params))
 }
@@ -206,26 +213,39 @@ const maxSequenceSql =
 const insertEventSql =
   'INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (?, ?, ?, ?)'
 
+const AppendBatch = Schema.Struct({
+  threadId: ThreadId,
+  recordedAt: Schema.Natural,
+  events: Schema.Array(Schema.fromJsonString(StoredThreadEventData)),
+})
+
+const encodeAppendBatch = Schema.encodeUnknownSync(AppendBatch)
+
 const appendEvents = async (
   db: Database,
   threadId: string,
   events: ReadonlyArray<ThreadEventData>,
   recordedAt: number,
 ): Promise<ReadonlyArray<AppendReceipt>> => {
+  const encoded = encodeAppendBatch({ threadId, recordedAt, events })
+
   await beginImmediate(db, writerBusyTimeoutMs)
 
   try {
-    const row = db.query<{ readonly maxSeq: number }, [string]>(maxSequenceSql).get(threadId)
+    const row = db
+      .query<{ readonly maxSeq: number }, [string]>(maxSequenceSql)
+      .get(encoded.threadId)
+
     let next = row?.maxSeq ?? 0
     const insert = db.query(insertEventSql)
     const receipts: Array<AppendReceipt> = []
 
-    for (const event of events) {
+    for (const payload of encoded.events) {
       next += 1
 
-      insert.run(threadId, next, JSON.stringify(event), recordedAt)
+      insert.run(encoded.threadId, next, payload, encoded.recordedAt)
 
-      receipts.push({ sequence: ThreadSequence.make(next), recordedAt })
+      receipts.push({ sequence: ThreadSequence.make(next), recordedAt: encoded.recordedAt })
     }
 
     db.run('COMMIT')
@@ -242,25 +262,8 @@ const appendEvents = async (
 
 let activeInit: WorkerInit | null = null
 let activeDb: Database | null = null
-let safeIntegersDb: Database | null = null
 let openError: SerializedSqlError | null = null
 const queryCache = makeWorkerQueryCache()
-
-const connectionFor = async (safeIntegers: boolean): Promise<Database> => {
-  if (!safeIntegers || activeInit === null) {
-    if (activeDb === null) {
-      throw new Error('Database worker not initialized')
-    }
-
-    return activeDb
-  }
-
-  if (safeIntegersDb === null) {
-    safeIntegersDb = await openDatabase(activeInit, true)
-  }
-
-  return safeIntegersDb
-}
 
 const dispatchRequest = async (request: WorkerRequest): Promise<WorkerResponse> => {
   if (openError !== null) {
@@ -276,24 +279,30 @@ const dispatchRequest = async (request: WorkerRequest): Promise<WorkerResponse> 
   }
 
   switch (request._tag) {
-    case 'Query': {
-      const db = await connectionFor(request.safeIntegers)
-
+    case 'Query':
       return {
         id: request.id,
         _tag: 'Query',
-        value: await executeRows(db, activeInit.readonly, request.text, request.params),
+        value: await executeRows(
+          activeDb,
+          activeInit.readonly,
+          request.text,
+          request.params,
+          request.safeIntegers,
+        ),
       }
-    }
-    case 'Values': {
-      const db = await connectionFor(request.safeIntegers)
-
+    case 'Values':
       return {
         id: request.id,
         _tag: 'Values',
-        value: await executeValues(db, activeInit.readonly, request.text, request.params),
+        value: await executeValues(
+          activeDb,
+          activeInit.readonly,
+          request.text,
+          request.params,
+          request.safeIntegers,
+        ),
       }
-    }
     case 'TaskProgress':
       return {
         id: request.id,
@@ -320,7 +329,7 @@ const handleInbound = async (message: WorkerInbound) => {
     activeInit = message
 
     try {
-      activeDb = await openDatabase(message, false)
+      activeDb = await openDatabase(message)
     } catch (error) {
       openError = serializeSqlError(error, 'connect')
     }

@@ -28,7 +28,10 @@ export class ProviderAccounts extends Context.Service<
     signOut: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
   })
 
-  static readonly fromControls = (controls: ReadonlyArray<ProviderAccountControl>) => {
+  static readonly fromControls = (
+    controls: ReadonlyArray<ProviderAccountControl>,
+    invalidate: (target: AccountTarget) => Effect.Effect<void> = () => Effect.void,
+  ) => {
     const control = (provider: Provider): Effect.Effect<ProviderAccountControl, WorkspaceError> => {
       const found = controls.find((entry) => entry.provider === provider)
 
@@ -52,6 +55,7 @@ export class ProviderAccounts extends Context.Service<
                 ).pipe(Effect.asVoid),
               ).pipe(Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' }))),
             ),
+            Effect.tap(({ id }) => invalidate({ provider, account: id })),
             Effect.flatMap((account) =>
               Queue.offer(queue, AccountSignIn.cases.SignedIn.make({ account })),
             ),
@@ -68,6 +72,7 @@ export class ProviderAccounts extends Context.Service<
       signOut: ({ provider, account }) =>
         control(provider).pipe(
           Effect.flatMap(({ signOut }) => signOut(account).pipe(Effect.mapError(changeFailed))),
+          Effect.tap(() => invalidate({ provider, account })),
         ),
     })
   }

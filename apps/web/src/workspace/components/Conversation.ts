@@ -11,6 +11,7 @@ import type { WorkDisplay } from '../../settings/preferences.ts'
 import { commandOutcome } from '../background-commands.ts'
 import { conversationPages, visibleStep } from '../conversation-pages.ts'
 import type { ConversationEntry } from '../conversation-pages.ts'
+import { limitPause, quotaPaused } from '../quota-pause.ts'
 import { retryWait, runActivity } from '../run-activity.ts'
 import { runStopText } from '../run-stop.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
@@ -25,6 +26,7 @@ import { CopyButton } from './CopyButton.ts'
 import { HistoryWindow } from './HistoryWindow.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
 import { messageTime } from './MessageTime.ts'
+import { ModelContinued } from './ModelContinued.ts'
 import { usageSummary } from './UsageMeter.ts'
 import { PromptFolds, userMessage } from './UserMessage.ts'
 import { WorkBlock, WorkViews } from './WorkBlock.ts'
@@ -178,7 +180,53 @@ const messageView = <M>(
 
   const mentionsWorker = entry.mentions?.some(({ target }) => target._tag === 'Worker')
 
-  return h.lazy(userMessage<M>, entry, thread.id, mentionsWorker ? workers : noWorkers, sentAt)
+  const sendsAt = entry.queued ? (thread.quotaResume?.schedule?.resetsAt ?? null) : undefined
+
+  return h.lazy(
+    userMessage<M>,
+    entry,
+    thread.id,
+    mentionsWorker ? workers : noWorkers,
+    sentAt,
+    sendsAt,
+  )
+}
+
+const runStopView = <M>(
+  h: Html.H<M>,
+  entry: Extract<ConversationEntry, { _tag: 'RunStopped' }>,
+) => {
+  const pause = limitPause(entry)
+
+  return h.p
+    .key(String(entry.sequence))
+    .class('run-stop')
+    .attrs({ 'data-cause': entry.cause, 'data-reason': entry.reason })
+    .children(
+      pause
+        ? ['Paused at ', messageTime(h, pause.at), ' · Usage limit reached']
+        : runStopText(entry),
+    )
+}
+
+const runContinueView = <M>(
+  h: Html.H<M>,
+  entry: Extract<ConversationEntry, { _tag: 'RunContinued' }>,
+  timeline: ThreadDetail['timeline'],
+) => {
+  const { at, model, sequence } = entry
+  const previous = timeline[timeline.findIndex((candidate) => candidate.sequence === sequence) - 1]
+  const line = h.p.key(String(sequence)).class('run-continue')
+
+  if (at === undefined || !limitPause(previous)) {
+    return line.children(continuationText(entry))
+  }
+
+  return line.children(
+    model === undefined
+      ? ['Resumed at ', messageTime(h, at)]
+      : ModelContinued(h, { key: `continued-${sequence}`, props: { model, at } }),
+  )
 }
 
 const entryView = <M>(
@@ -209,11 +257,7 @@ const entryView = <M>(
         .class('workspace-notice')
         .children(attachmentWithholdingNotice(entry.names))
     case 'RunStopped':
-      return h.p
-        .key(String(entry.sequence))
-        .class('run-stop')
-        .attr('data-cause', entry.cause)
-        .children(runStopText(entry))
+      return runStopView(h, entry)
     case 'BackgroundFinished':
       return h.p
         .key(String(entry.sequence))
@@ -225,7 +269,7 @@ const entryView = <M>(
         })
         .children(icon(h, 'terminal'), `${entry.name} · ${commandOutcome(entry)}`)
     case 'RunContinued':
-      return h.p.key(String(entry.sequence)).class('run-continue').children(continuationText(entry))
+      return runContinueView(h, entry, thread.timeline)
     case 'Message':
       return messageView(h, entry, thread, workers, first)
   }
@@ -240,6 +284,14 @@ const entriesView = <M>(
   display: WorkDisplay,
 ) =>
   entries.flatMap((entry) => {
+    if (
+      entry._tag === 'RunStopped' &&
+      entry.sequence === thread.quotaResume?.stopSequence &&
+      quotaPaused(thread)
+    ) {
+      return []
+    }
+
     const row = entryView(h, thread, workers, entry, display, first)
 
     if (entry === first && first.sentAt !== null) {

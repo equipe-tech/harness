@@ -31,6 +31,7 @@ const DraftSubmission = Schema.Struct({
   stopSequence: Schema.NullOr(ThreadSequence),
   restored: Schema.optionalKey(Schema.Literal(true)),
   imageNames: Schema.optionalKey(Schema.String),
+  cancellation: Schema.optionalKey(Schema.Literals(['Saving', 'Failed'])),
 })
 
 export type DraftSubmission = typeof DraftSubmission.Type

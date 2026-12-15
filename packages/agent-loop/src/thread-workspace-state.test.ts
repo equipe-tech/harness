@@ -41,6 +41,22 @@ test('workspace state projection tracks backfill, live appends, external writes,
 
       seed.run("INSERT INTO threads VALUES ('t1', '/proj', 'gpt-6.2-sol', 'medium', 0)")
 
+      seed.run("INSERT INTO threads VALUES ('t2', '/proj', 'gpt-6.2-sol', 'medium', 0)")
+
+      seed.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
+        't2',
+        1,
+        JSON.stringify({ _tag: 'InputAccepted', runId: 'run-bad' }),
+        100,
+      ])
+
+      seed.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
+        't2',
+        2,
+        JSON.stringify({ _tag: 'RunEnded', runId: 'run-bad' }),
+        110,
+      ])
+
       seed.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
         't1',
         1,
@@ -91,13 +107,31 @@ test('workspace state projection tracks backfill, live appends, external writes,
 
       const afterEnd = firstRow(yield* database.workspaceSnapshot())
 
+      yield* store.appendBatch(ThreadId.make('t1'), [
+        { _tag: 'InputAccepted', inputId: InputId.make('in-3'), runId: RunId.make('run-3') },
+        {
+          _tag: 'RunEnded',
+          runId: RunId.make('run-3'),
+          failure: { reason: 'ProviderFailed', message: 'boom' },
+        },
+      ])
+
+      const afterFailedEnd = firstRow(yield* database.workspaceSnapshot())
+
+      yield* store.appendBatch(ThreadId.make('t1'), [
+        { _tag: 'InputAccepted', inputId: InputId.make('in-4'), runId: RunId.make('run-4') },
+        { _tag: 'RunEnded', runId: RunId.make('run-4') },
+      ])
+
+      const afterRecoveredEnd = firstRow(yield* database.workspaceSnapshot())
+
       using external = new Database(filename)
 
-      external.run("UPDATE threads SET read_sequence = 5 WHERE id = 't1'")
+      external.run("UPDATE threads SET read_sequence = 9 WHERE id = 't1'")
 
       const afterExternal = firstRow(yield* database.workspaceSnapshot())
 
-      external.run("DELETE FROM thread_events WHERE thread_id = 't1' AND sequence = 5")
+      external.run("DELETE FROM thread_events WHERE thread_id = 't1' AND sequence = 9")
 
       const afterDelete = firstRow(yield* database.workspaceSnapshot())
       const openTasks = yield* readOpenTaskRuns(filename)
@@ -105,11 +139,18 @@ test('workspace state projection tracks backfill, live appends, external writes,
       return {
         sameReference: initial === cached,
         initial: firstRow(initial),
+        missingFieldKind: initial?.rows.find((row) => row.id === 't2')?.settledKind,
         whileActive: whileActive.settledKind,
         afterEnd: {
           settledKind: afterEnd.settledKind,
           completedSequence: afterEnd.completedSequence,
           title: afterEnd.title,
+        },
+        afterFailedEndKind: afterFailedEnd.settledKind,
+        afterRecoveredEnd: {
+          settledKind: afterRecoveredEnd.settledKind,
+          completedSequence: afterRecoveredEnd.completedSequence,
+          runStartedAt: afterRecoveredEnd.runStartedAt,
         },
         afterExternalReadSeq: afterExternal.readSequence,
         afterDeleteKind: afterDelete.settledKind,
@@ -122,6 +163,8 @@ test('workspace state projection tracks backfill, live appends, external writes,
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
 
   expect(observed.sameReference).toBe(true)
+
+  expect(observed.missingFieldKind).toBe('Active')
 
   expect(observed.initial).toMatchObject({
     id: 't1',
@@ -140,7 +183,15 @@ test('workspace state projection tracks backfill, live appends, external writes,
     title: 'Initial prompt',
   })
 
-  expect(observed.afterExternalReadSeq).toBe(5)
+  expect(observed.afterFailedEndKind).toBe('Active')
+
+  expect(observed.afterRecoveredEnd).toEqual({
+    settledKind: 'Done',
+    completedSequence: 9,
+    runStartedAt: expect.any(Number),
+  })
+
+  expect(observed.afterExternalReadSeq).toBe(9)
 
   expect(observed.afterDeleteKind).toBe('Active')
 

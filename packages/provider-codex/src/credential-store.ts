@@ -81,29 +81,32 @@ const reconcileLegacy = (
 }
 
 const credentialStore = (vault: SecretVault): CredentialStoreService => {
-  const entries = Effect.gen(function* () {
+  const snapshot = Effect.gen(function* () {
     const [list, legacy] = yield* Effect.all([vault.get(listEntry), vault.get(legacyEntry)], {
       concurrency: 'unbounded',
     })
 
-    if (list === null) {
-      return legacy === null
-        ? []
-        : [{ account: (yield* readCredential(legacy)).accountId, entry: legacyEntry }]
+    const credential = legacy === null ? Option.none() : decodeCredential(Redacted.value(legacy))
+
+    if (list === null && legacy !== null && Option.isNone(credential)) {
+      return yield* Effect.fail(invalid())
     }
 
-    const indexed = yield* Option.match(decodeList(Redacted.value(list)), {
-      onNone: () => Effect.fail(invalid()),
-      onSome: Effect.succeed,
-    })
+    const indexed =
+      list === null
+        ? []
+        : yield* Option.match(decodeList(Redacted.value(list)), {
+            onNone: () => Effect.fail(invalid()),
+            onSome: Effect.succeed,
+          })
 
-    const legacyAccount =
-      legacy === null
-        ? undefined
-        : Option.getOrUndefined(decodeCredential(Redacted.value(legacy)))?.accountId
-
-    return reconcileLegacy(indexed, legacyAccount)
+    return {
+      list: reconcileLegacy(indexed, Option.getOrUndefined(credential)?.accountId),
+      legacy: credential,
+    }
   })
+
+  const entries = Effect.map(snapshot, ({ list }) => list)
 
   const writeList = (next: ReadonlyArray<AccountEntry>) =>
     next.length === 0
@@ -140,10 +143,12 @@ const credentialStore = (vault: SecretVault): CredentialStoreService => {
 
   return {
     accounts: Effect.map(entries, (list) => list.map(({ account }) => account)),
-    list: Effect.flatMap(entries, (list) =>
-      Effect.forEach(list, loadEntry, { concurrency: 'unbounded' }).pipe(
-        Effect.map((saved) => saved.flatMap((entry) => Option.toArray(entry))),
-      ),
+    list: Effect.flatMap(snapshot, ({ list, legacy }) =>
+      Effect.forEach(
+        list,
+        (found) => (found.entry === legacyEntry ? Effect.succeed(legacy) : loadEntry(found)),
+        { concurrency: 'unbounded' },
+      ).pipe(Effect.map((saved) => saved.flatMap((entry) => Option.toArray(entry)))),
     ),
     get: (accountId) =>
       Effect.flatMap(find(accountId), (found) =>

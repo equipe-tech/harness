@@ -69,6 +69,7 @@ export const TimelineEntry = Schema.TaggedUnion({
     attachments: Schema.optionalKey(Schema.Array(InputAttachment)),
     mentions: Schema.optionalKey(Schema.Array(Mention)),
     sentAt: RecordedAt,
+    queued: Schema.optionalKey(Schema.Literal(true)),
   },
   Answer: {
     sequence: ThreadSequence,
@@ -88,6 +89,7 @@ export const TimelineEntry = Schema.TaggedUnion({
     sequence: ThreadSequence,
     cause: Schema.Literals(['Cancelled', 'Paused', 'Failed']),
     reason: Schema.optionalKey(RunFailure.fields.reason),
+    at: Schema.optionalKey(Schema.Natural),
   },
   BackgroundFinished: {
     sequence: ThreadSequence,
@@ -95,7 +97,12 @@ export const TimelineEntry = Schema.TaggedUnion({
     status: BackgroundCommand.fields.status,
     exitCode: BackgroundCommand.fields.exitCode,
   },
-  RunContinued: { sequence: ThreadSequence, background: Schema.optionalKey(Schema.Literal(true)) },
+  RunContinued: {
+    sequence: ThreadSequence,
+    background: Schema.optionalKey(Schema.Literal(true)),
+    at: Schema.optionalKey(Schema.Natural),
+    model: Schema.optionalKey(Schema.NonEmptyString),
+  },
 })
 
 export type TimelineEntry = typeof TimelineEntry.Type

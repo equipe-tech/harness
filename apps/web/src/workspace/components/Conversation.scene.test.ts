@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test'
 
-import { ThreadId } from '@harness/contracts/ids'
+import { RunId, ThreadId } from '@harness/contracts/ids'
 import { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Schema } from 'effect'
+import { Schema, Struct } from 'effect'
 import { Html } from 'effect/ui/html'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
@@ -91,6 +91,62 @@ test('retains saved command outcomes in Zen and distinguishes automatic resumes 
     .expect(Locator.text('Run resumed automatically after a background command finished.'))
     .toExist()
     .expect(Locator.className('message-user'))
+    .toBeAbsent()
+})
+
+test('leaves a usage limit pause to the composer band and keeps its times once the run resumes', () => {
+  const runId = RunId.make('limited')
+
+  const pause = {
+    _tag: 'RunStopped',
+    sequence: 2,
+    cause: 'Paused',
+    reason: 'UsageLimitReached',
+    at: 1000,
+  } as const
+
+  const owner = { ...Struct.omit(worker, ['coordinator']), provider: 'Claude' } as const
+
+  const queued = {
+    _tag: 'Message',
+    sequence: 3,
+    role: 'User',
+    text: 'Then run the checks.',
+    sentAt: 1500,
+    queued: true,
+  } as const
+
+  const paused: ThreadDetail = {
+    ...owner,
+    status: 'Failed',
+    runId,
+    stopSequence: 2,
+    failure: { reason: 'UsageLimitReached', message: 'Limit.' },
+    quotaResume: {
+      account: 'work',
+      runId,
+      stopSequence: 2,
+      schedule: { token: 't', resetsAt: 5000 },
+    },
+    timeline: [pause, queued],
+  }
+
+  const continued = { _tag: 'RunContinued', sequence: 4, at: 6000 } as const
+
+  HtmlScene.start(Timeline, { thread: paused, display: 'Summary' })
+    .expect(Locator.className('run-stop'))
+    .toBeAbsent()
+    .expect(Locator.className('message-queued'))
+    .toHaveText(/^Sends at /u)
+    .props((props) => ({
+      ...props,
+      thread: { ...owner, timeline: [pause, continued, Struct.omit(queued, ['queued'])] },
+    }))
+    .expect(Locator.text('Usage limit reached'))
+    .toHaveText(/^Paused at .+ · Usage limit reached$/u)
+    .expect(Locator.text('Resumed at'))
+    .toExist()
+    .expect(Locator.className('message-queued'))
     .toBeAbsent()
 })
 

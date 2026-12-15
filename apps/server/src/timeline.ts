@@ -6,6 +6,7 @@ import type { RecordedAt, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
 import { Match, Option, Schema } from 'effect'
 
+import { heldPause } from './quota-pause.ts'
 import { projectResponses } from './run-usage.ts'
 import { clipTarget, describeToolCall, toolStatus } from './tool-step.ts'
 
@@ -64,6 +65,21 @@ const questionTarget = ({ questions }: Tagged<'QuestionAsked' | 'TaskAsked'>) =>
       .join(' · '),
   )
 
+const heldMessages = (history: ReadonlyArray<ThreadEvent>): ReadonlyArray<TimelineEntry> =>
+  (heldPause(history)?.held ?? []).map(
+    ({ sequence, inputId, text, attachments, mentions, recordedAt }) => ({
+      _tag: 'Message',
+      sequence,
+      role: 'User',
+      inputId,
+      text,
+      ...(attachments.length > 0 && { attachments }),
+      ...(mentions.length > 0 && { mentions }),
+      sentAt: recordedAt,
+      queued: true,
+    }),
+  )
+
 const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
   const entries: Array<Exclude<TimelineEntry, Work> | WorkDraft> = []
   const { answer, runUsage } = projectResponses(history)
@@ -78,6 +94,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
   const collectors = new Set<ToolDraft>()
   let work: WorkDraft | undefined
   let boundaryAt: At = null
+  let limitPause: Tagged<'RunPaused'> | undefined
 
   const closeWork = (at: At) => {
     if (work) {
@@ -133,7 +150,15 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
     event: ThreadEvent,
     stop: Pick<Extract<TimelineEntry, { _tag: 'RunStopped' }>, 'cause' | 'reason'>,
   ) => {
-    pushEntry({ _tag: 'RunStopped', sequence: event.sequence, ...stop }, event.recordedAt)
+    pushEntry(
+      {
+        _tag: 'RunStopped',
+        sequence: event.sequence,
+        ...stop,
+        ...(event.recordedAt !== null && { at: event.recordedAt }),
+      },
+      event.recordedAt,
+    )
 
     boundaryAt = null
   }
@@ -182,6 +207,8 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
               _tag: 'RunContinued',
               sequence: event.sequence,
               ...(input.background && { background: true }),
+              ...(event.recordedAt !== null && { at: event.recordedAt }),
+              ...(input.model && { model: input.model }),
             },
             event.recordedAt,
           )
@@ -360,9 +387,15 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
       },
       RunPaused: (event) => {
         pushStop(event, { cause: 'Paused', reason: event.reason })
+
+        limitPause = event.reason === 'UsageLimitReached' ? event : undefined
       },
       RunCancelled: (event) => {
-        pushStop(event, { cause: 'Cancelled' })
+        if (limitPause?.runId === event.runId && entries.at(-1)?.sequence === limitPause.sequence) {
+          stopRun(event)
+        } else {
+          pushStop(event, { cause: 'Cancelled' })
+        }
       },
       RunEnded: (event) => {
         if (event.failure) {
@@ -400,7 +433,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
     apply,
     stopRun,
     result: () => ({
-      timeline: entries.flatMap(finish),
+      timeline: [...entries.flatMap(finish), ...heldMessages(history)],
       runningTools: runningTools(),
       ...(runUsage && { runUsage }),
     }),

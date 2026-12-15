@@ -371,11 +371,9 @@ test('keeps an attachment-only send identifiable without an empty bubble', () =>
     .toBeAbsent()
 })
 
-test('cancelling an offline retry keeps the editor and disarms reconnect', () => {
-  const offline = { threads: [first], preview: false, reconnecting: true as const }
-
-  const view = scene(thread)
-    .loaded('workspace', offline)
+const cancelOffline = () =>
+  scene(thread)
+    .loaded('workspace', { threads: [first], preview: false, reconnecting: true })
     .mounted(ChipEditor, typed(text))
     .keydown(draft, 'Enter')
     .resolve(SaveDraft, Component.noop)
@@ -387,6 +385,9 @@ test('cancelling an offline retry keeps the editor and disarms reconnect', () =>
     .toBeAbsent()
     .expectExact(SaveDraft)
 
+test('cancelling an offline retry keeps the editor and disarms reconnect', () => {
+  const view = cancelOffline()
+
   expect(view.pending[0]?.command.args).toMatchObject({ message: { text, mentions: [] } })
 
   view
@@ -395,6 +396,56 @@ test('cancelling an offline retry keeps the editor and disarms reconnect', () =>
     .expectNone()
     .expect(send)
     .toBeDisabled(false)
+})
+
+test('a failed cancellation stays disarmed and retries only storage with the latest edit', () => {
+  const retrySave = HtmlLocator.role('button', { name: 'Retry saving cancellation' })
+
+  const view = cancelOffline()
+    .keepPending(SaveDraft)
+    .loaded('workspace', { threads: [first], preview: false, reconnectGeneration: 1 })
+    .loaded('thread', { ...thread, reconnectGeneration: 1 })
+    .fail(SaveDraft, 'Unsaved')
+    .expectNone()
+    .expect(HtmlLocator.role('alert'))
+    .toExist()
+    .expect(pending)
+    .toBeAbsent()
+    .expect(HtmlLocator.role('button', { name: 'Retry pending message' }))
+    .toBeAbsent()
+    .mounted(ChipEditor, typed('Keep this edit.'))
+    .click(retrySave)
+    .expectExact(SaveDraft)
+    .expect(retrySave)
+    .toBeAbsent()
+
+  expect(view.pending[0]?.command.args).toMatchObject({
+    message: { text: 'Keep this edit.', mentions: [] },
+  })
+
+  expect(view.pending[0]?.command.args).not.toHaveProperty('pending')
+
+  view
+    .resolve(SaveDraft, Component.noop)
+    .expectNone()
+    .expect(HtmlLocator.role('alert'))
+    .toBeAbsent()
+    .expect(send)
+    .toBeDisabled(false)
+})
+
+test('a late cancellation failure cannot mark a new send of the same input as cancelled', () => {
+  cancelOffline()
+    .keepPending(SaveDraft)
+    .keydown(draft, 'Enter')
+    .fail(SaveDraft, 'Unsaved')
+    .resolve(SaveDraft, Component.noop)
+    .expect(pending)
+    .toHaveText(text)
+    .expect(HtmlLocator.role('button', { name: 'Retry saving cancellation' }))
+    .toBeAbsent()
+    .click(HtmlLocator.role('button', { name: 'Retry pending message' }))
+    .expectExact(SendThreadInput)
 })
 
 test('removing a pending attachment cancels its retry and sends the edited text with a new ID', () => {
