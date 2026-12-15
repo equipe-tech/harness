@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
-import { Head } from 'effect/ui'
+import { Head, Subscription } from 'effect/ui'
 import { Scene, Story } from 'effect/ui/testing'
 
 import { threadScene } from './app-scene.test-utils.ts'
@@ -155,7 +155,7 @@ test('opens a legacy completion inferred from Idle and ignores a closed notifica
 
   observe('Idle')
 
-  expect(story.subscriptions).not.toContain('retire-legacy:Idle:thread-open')
+  expect(story.subscriptions).not.toContain(Subscription.keyOf('retire-legacy:Idle:thread-open'))
 
   story.resolve(AnnounceThread, id)
 
@@ -252,5 +252,34 @@ test('only a focused conversation suppresses a thread alert and its attention co
       channel: 'System',
       level: 'Private',
     },
+  ])
+})
+
+test('switching to Private interrupts the pending system preview in this tab', () => {
+  const preferences = { ...defaultPreferences, systemNotifications: true }
+  const key = 'thread:Done:8:thread-open'
+
+  const story = Story.start(AppNoDeps, {
+    selected: id,
+    initialFocus: false,
+    initialPreferences: { ...preferences, notificationContent: 'Preview' },
+  })
+    .loaded('workspace', {
+      preview: false,
+      threads: [summary(id, { status: 'Running', alert: null })],
+    })
+    .loaded('thread', thread)
+    .send(AppMessage.ObservedThreads())
+    .loaded('workspace', {
+      preview: false,
+      threads: [summary(id, { status: 'Done', alert: { kind: 'Done', sequence: 8 } })],
+    })
+    .send(AppMessage.ObservedThreads())
+    .keepPending(AnnounceThread)
+    .send(AppMessage.ChangedPreferences({ preferences }))
+    .subscription(Subscription.keyOf(`retire-${key}`), AppMessage.DismissedAlert({ key }))
+
+  expect(story.interrupted.map(({ args }) => args)).toMatchObject([
+    { key, channel: 'System', content: { level: 'Preview' } },
   ])
 })
