@@ -5,6 +5,7 @@ import { Html } from 'effect/ui/html'
 import { workspaceQueries } from './app-queries.ts'
 import { AppMessage, AppModel } from './app-state.ts'
 import { Preferences } from './settings/preferences.ts'
+import { NewChatDraft } from './workspace/new-chat-draft.ts'
 import { SavedDraft } from './workspace/saved-drafts.ts'
 
 export const AppDef = Html.component({
@@ -13,6 +14,7 @@ export const AppDef = Html.component({
     selected: Schema.NullOr(ThreadId),
     initialPreferences: Schema.optionalKey(Preferences),
     initialBackground: Schema.optionalKey(Schema.NullOr(Schema.instanceOf(Blob))),
+    initialNewChatDraft: Schema.optionalKey(Schema.NullOr(NewChatDraft)),
     initialDrafts: Schema.optionalKey(Schema.Array(SavedDraft)),
   }),
   model: AppModel,

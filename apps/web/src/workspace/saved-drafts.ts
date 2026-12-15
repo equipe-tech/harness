@@ -2,13 +2,15 @@ import { ThreadId } from '@harness/contracts/ids'
 import { mentionsFit } from '@harness/contracts/mention'
 import { ThreadSequence } from '@harness/contracts/thread-event'
 import { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
-import { Array as Arr, Clock, Effect, Option, Order, Schema } from 'effect'
+import { Array as Arr, Clock, Effect, Option, Order, Schema, Struct } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { Command } from 'effect/ui'
 
 import { withoutChips } from './chip-text.ts'
 import { ChipTarget } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
+import { blankNewChatDraft, newChatTarget } from './new-chat-draft.ts'
+import type { NewChatDraft } from './new-chat-draft.ts'
 import { blankDraft } from './thread-draft.ts'
 import type { ThreadDraft } from './thread-draft.ts'
 
@@ -41,10 +43,12 @@ const StoredDraft = Schema.Struct({ ...draftFields, savedAt: Schema.Int })
 
 const savedDraftPrefix = 'harness/drafts/'
 
+const newChatDraftKey = 'harness/new-chat-draft'
+
 const legacyDraftsKey = 'harness/drafts'
 
 export const isSavedDraftKey = (key: string) =>
-  key === legacyDraftsKey || key.startsWith(savedDraftPrefix)
+  key === newChatDraftKey || key === legacyDraftsKey || key.startsWith(savedDraftPrefix)
 
 const savedDraftLimit = 50
 
@@ -61,6 +65,45 @@ export const savedMessage = (message: MessageDraft): SavedMessage => {
       isImage(target) ? [] : [{ start, end, target }],
     ),
   }
+}
+
+const SavedNewChatDraft = Schema.Struct({ ...newChatTarget, message: SavedMessage })
+
+export const loadNewChatDraft = Effect.gen(function* () {
+  const store = KeyValueStore.toSchemaStore(yield* KeyValueStore.KeyValueStore, SavedNewChatDraft)
+  const saved = yield* Effect.orElseSucceed(store.get(newChatDraftKey), Option.none)
+
+  return Option.isSome(saved) ? { ...blankNewChatDraft, ...saved.value } : null
+})
+
+export class SaveNewChatDraft extends Command.Service<SaveNewChatDraft>()(
+  'workspace/SaveNewChatDraft',
+  {
+    args: { draft: Schema.NullOr(SavedNewChatDraft) },
+    mode: 'queue',
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(KeyValueStore.KeyValueStore, (store) => {
+      const drafts = KeyValueStore.toSchemaStore(store, SavedNewChatDraft)
+
+      return ({ draft }) =>
+        Effect.ignore(
+          draft === null ? drafts.remove(newChatDraftKey) : drafts.set(newChatDraftKey, draft),
+        )
+    }),
+  )
+}
+
+export const saveNewChatDraft = (current: NewChatDraft | null) => {
+  const message = current && savedMessage(current.message)
+
+  const draft =
+    current && message && message.text.trim() !== ''
+      ? { ...Struct.pick(current, Struct.keys(newChatTarget)), message }
+      : null
+
+  return SaveNewChatDraft.make({ draft }).pipe(Command.asNoop)
 }
 
 export const sameSavedDraft = Schema.toEquivalence(SavedDraft)

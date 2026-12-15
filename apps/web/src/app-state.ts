@@ -29,6 +29,7 @@ import { CommandName } from './workspace/composer-commands.ts'
 import { Caret, Trigger } from './workspace/composer-trigger.ts'
 import { InlineRename } from './workspace/inline-rename.ts'
 import { ChipTarget, MessageDraft } from './workspace/message-draft.ts'
+import { NewChatDraft } from './workspace/new-chat-draft.ts'
 import { HistoryStep } from './workspace/prompt-history.ts'
 import { ThreadStep } from './workspace/sidebar-order.ts'
 import { openRail, SidebarRail } from './workspace/sidebar-rail.ts'
@@ -72,6 +73,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   CancelledThreadRename: {},
   SubmittedChat: { inputId: InputId },
   FailedChatSubmission: { inputId: InputId },
+  ChangedNewChatDraft: { draft: Schema.NullOr(NewChatDraft) },
   CreatedThread: { id: ThreadId, pending: PendingMessage },
   RetriedStartup: { id: ThreadId, inputId: InputId, revision: Schema.Natural },
   FailedStartupRetry: {
@@ -228,6 +230,8 @@ export const AppModel = Schema.Struct({
       status: Schema.Union([Schema.Literal('Pending'), WorkspaceError.fields.reason]),
     }),
   ),
+  newChatDraft: Schema.NullOr(NewChatDraft),
+  unsavedNewChat: Schema.Boolean,
   projectMenu: Schema.Boolean,
   projectSource: Schema.NullOr(ProjectSource),
   projectOptions: Schema.NullOr(Schema.String),
@@ -292,6 +296,7 @@ export const initialModel = (
   preferences: Preferences,
   backgroundImage: Blob | null,
   drafts: AppModel['drafts'],
+  newChatDraft: NewChatDraft | null = null,
 ): AppModel => ({
   view: 'Threads',
   sidebarNow: null,
@@ -307,6 +312,8 @@ export const initialModel = (
   chatStart: 0,
   creating: null,
   startupRetries: {},
+  newChatDraft,
+  unsavedNewChat: false,
   projectMenu: false,
   projectSource: null,
   projectOptions: null,

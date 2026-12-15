@@ -26,7 +26,7 @@ import { loadPreferences } from './settings/preferences.ts'
 import { workspaceHttp, workspaceProtocol } from './workspace-rpc.test-utils.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
-import { loadSavedDrafts } from './workspace/saved-drafts.ts'
+import { loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
 import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 
 const id = ThreadId.make('mounted-thread')
@@ -1026,6 +1026,17 @@ test('delivers a New chat request after switching away before it reaches the ser
     expect(yield* Deferred.isDone(received)).toBe(true)
 
     expect(yield* Deferred.await(received)).toMatchObject({ text: title, background: true })
+
+    yield* play.click(button('New chat'))
+
+    yield* play.expectMount(
+      ChipEditor({
+        value: { text: '', mentions: [] },
+        readOnly: false,
+        acceptsImages: false,
+        autofocus: true,
+      }),
+    )
   }).pipe(
     Effect.scoped,
     Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
@@ -1034,7 +1045,7 @@ test('delivers a New chat request after switching away before it reaches the ser
   )
 })
 
-test('keeps the New chat draft while Settings is open', async () => {
+test('keeps the latest New chat draft through Settings and a visit to a thread before autosave', async () => {
   const planned = { text: 'Plan the release', mentions: [] }
 
   await Effect.gen(function* () {
@@ -1056,9 +1067,109 @@ test('keeps the New chat draft while Settings is open', async () => {
     yield* play.expectMount(
       ChipEditor({ value: planned, readOnly: false, acceptsImages: false, autofocus: true }),
     )
+
+    yield* play.mounted(ChipEditor, edited('Plan the release\nCheck the notes'))
+
+    yield* play.click(sidebarButton(snapshot.title))
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* play.mounted(ChipEditor, edited('Thread reply'))
+
+    yield* play.click(HtmlLocator.role('button', { name: 'New chat' }))
+
+    yield* play.expectMount(
+      ChipEditor({
+        value: { text: 'Plan the release\nCheck the notes', mentions: [] },
+        readOnly: false,
+        acceptsImages: false,
+        autofocus: true,
+      }),
+    )
   }).pipe(
     Effect.scoped,
     Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
+test('restores a rejected New chat draft after reload and clears only its draft on retry', async () => {
+  const open = HtmlLocator.role('button', { name: 'New chat' })
+
+  const message = {
+    text: 'Check @notes.md',
+    mentions: [{ start: 6, end: 15, target: { _tag: 'File', path: 'notes.md' } }],
+  } as const
+
+  await Effect.gen(function* () {
+    const store = Layer.succeed(KeyValueStore.KeyValueStore, yield* KeyValueStore.KeyValueStore)
+
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(
+          app(() => Effect.void, { store }),
+          { selected: id },
+        )
+
+        yield* play.expect(transcript).toHaveText(answer)
+
+        yield* play.mounted(ChipEditor, edited('Thread reply'))
+
+        yield* play.click(open)
+
+        yield* play.mounted(ChipEditor, { _tag: 'Edited', message, caret: null })
+
+        yield* play.click(button('Send message'))
+
+        yield* play.expect(HtmlLocator.role('alert')).toExist()
+
+        yield* play.click(sidebarButton(snapshot.title))
+
+        yield* TestClock.adjust('500 millis')
+      }),
+    )
+
+    const initialNewChatDraft = yield* loadNewChatDraft
+    const received = yield* Deferred.make<CreateThread>()
+    const created = ThreadId.make('created-after-reload')
+
+    const reloaded = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        store,
+        create: (input) => Deferred.succeed(received, input).pipe(Effect.as(created)),
+        watchThread: (thread) => liveValue({ ...snapshot, id: thread }),
+      }),
+      { selected: id, initialNewChatDraft },
+    )
+
+    yield* reloaded.expect(transcript).toHaveText(answer)
+
+    yield* reloaded.click(open)
+
+    yield* reloaded.expectMount(
+      ChipEditor({ value: message, readOnly: false, acceptsImages: false, autofocus: true }),
+    )
+
+    yield* reloaded.click(HtmlLocator.role('button', { name: 'Send message' }))
+
+    expect(yield* Deferred.await(received)).toMatchObject({ ...message, project: '/work/harness' })
+
+    yield* reloaded.expect(transcript).toExist()
+
+    yield* TestClock.adjust('500 millis')
+
+    expect(yield* loadNewChatDraft).toBeNull()
+
+    expect(yield* loadSavedDrafts).toEqual([
+      { thread: id, message: { text: 'Thread reply', mentions: [] } },
+    ])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([
+      TestHost.layer().pipe(Layer.provideMerge(TestClock.layer())),
+      KeyValueStore.layerMemory,
+    ]),
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )

@@ -13,7 +13,7 @@ import { pairBrowser } from './Pairing.ts'
 import { loadBackgroundImage } from './settings/background-image.ts'
 import { applyTheme, loadPreferences } from './settings/preferences.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
-import { loadSavedDrafts } from './workspace/saved-drafts.ts'
+import { loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
 import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 import { ThreadHistory, threadHistoryChange, threadOfUrl } from './workspace/thread-history.ts'
 
@@ -86,12 +86,13 @@ if (container) {
   Effect.gen(function* () {
     const initialPreferences = yield* loadPreferences
     const initialDrafts = yield* loadSavedDrafts
+    const initialNewChatDraft = yield* loadNewChatDraft
 
     applyTheme(document.documentElement, initialPreferences)
 
     const root = yield* BrowserHost.mountEffect(
       App,
-      { selected, initialPreferences, initialDrafts },
+      { selected, initialPreferences, initialDrafts, initialNewChatDraft },
       container,
     )
 

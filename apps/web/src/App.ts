@@ -68,7 +68,12 @@ import {
 } from './workspace/components/ThreadDeletion.ts'
 import { uploadedChipImage, withChipsOfImages } from './workspace/image-chips.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
-import { restoredDrafts, SaveDraft } from './workspace/saved-drafts.ts'
+import {
+  restoredDrafts,
+  SaveDraft,
+  SaveNewChatDraft,
+  saveNewChatDraft,
+} from './workspace/saved-drafts.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import {
   cancelledRailResize,
@@ -102,6 +107,7 @@ export const AppNoDeps = AppDef.make({
       $.props.initialPreferences ?? defaultPreferences,
       $.props.initialBackground ?? null,
       restoredDrafts($.props.initialDrafts ?? []),
+      $.props.initialNewChatDraft,
     ),
   update: {
     ...threadNavigationUpdates,
@@ -122,7 +128,13 @@ export const AppNoDeps = AppDef.make({
     PickedSettingsProject: ($, { project }) => $.evolve({ settingsProject: project }),
     ...threadOrganizationUpdates,
     ...threadChangeUpdates,
-    SubmittedChat: ($, { inputId }) => $.evolve({ composing: true, creating: inputId }),
+    SubmittedChat: ($, { inputId }) =>
+      $.evolve({
+        composing: true,
+        creating: inputId,
+        newChatDraft: null,
+        unsavedNewChat: false,
+      }).run(...($.model.newChatDraft ? [saveNewChatDraft(null)] : [])),
     FailedChatSubmission: ($, { inputId }) =>
       $.model.creating === inputId ? $.evolve({ creating: null }) : $.model,
     CreatedThread: ($, { id, pending }) => {
@@ -408,6 +420,7 @@ export const App = AppNoDeps.pipe(
       DeleteThread.layer,
       RenameProject.layer,
       SaveDraft.layer,
+      SaveNewChatDraft.layer,
       ...threadOrganizationLayers,
       settingsLayer,
     ).pipe(Layer.provideMerge(WorkspaceClient.layer)),

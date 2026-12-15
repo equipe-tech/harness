@@ -266,7 +266,9 @@ The browser treats `ListProjects`, `GetProjectNamingSettings` and `GetProviderUs
 
 The browser keeps the chat width, theme, background, notification, sound, model, and composer preferences in its storage.
 
-The browser saves thread drafts under separate storage keys, half a second after the first unsaved edit. It keeps the 50 most recent valid drafts on load. New chat has no saved draft. Restoring a draft keeps text, file, skill and worker mentions, but omits image chips and their labels.
+The browser saves each thread draft and one New chat draft under separate storage keys, half a second after the first unsaved edit. It keeps the 50 most recent valid thread drafts on load. Restoring a draft from storage keeps text, file, skill and worker mentions, but omits image chips and their labels.
+
+New chat keeps the latest edit and attachments in memory across navigation, even before autosave. Reopening New chat restores the draft's project and checkout choices. Starting a chat explicitly in another project opens an empty composer. If the saved project is no longer listed, the user must choose a project before sending. Sending hands the draft to the background request and clears it from New chat. A failed submission in the open editor restores the draft.
 
 For an existing thread, Send and Continue first save the exact submission and input ID in the same per-thread write queue. A storage failure leaves the draft editable and sends nothing. If a text edit was waiting for autosave, the browser retries that save once without sending. After a reload a matching submission reuses the input ID, including when the user reselects the same images in order with the same mentions. The browser stores attachment IDs, not image bytes. Continue also matches the sequence of the stop, so a later stop gets a new input ID. Confirmation clears the submitted draft but preserves newer edits. Deleting the thread removes its draft.
 

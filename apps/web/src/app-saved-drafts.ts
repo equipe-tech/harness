@@ -25,7 +25,13 @@ import { withoutArchiveError } from './workspace/components/ThreadArchive.ts'
 import { deletedThread } from './workspace/components/ThreadDeletion.ts'
 import { draftSubmission } from './workspace/draft-submission.ts'
 import { submittedMentions } from './workspace/image-chips.ts'
-import { draftSaveDelay, SaveDraft, sameSavedDraft, savedDraft } from './workspace/saved-drafts.ts'
+import {
+  draftSaveDelay,
+  SaveDraft,
+  sameSavedDraft,
+  savedDraft,
+  saveNewChatDraft,
+} from './workspace/saved-drafts.ts'
 import type { SavedDraft } from './workspace/saved-drafts.ts'
 import { blankDraft, echoedInput, pendingMessage, queuedRetry } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
@@ -53,8 +59,8 @@ const changedDraft = (before: AppModel, id: ThreadId) =>
       : $.evolve({ unsavedDrafts: (unsaved) => withUnsaved(unsaved, id) }),
   )
 
-export const draftSaveSubscription = ({ unsavedDrafts }: AppModel) =>
-  unsavedDrafts.length > 0 &&
+export const draftSaveSubscription = ({ unsavedDrafts, unsavedNewChat }: AppModel) =>
+  (unsavedNewChat || unsavedDrafts.length > 0) &&
   Subscription.make(
     'draft-save',
     Stream.fromEffect(Effect.as(Effect.sleep(draftSaveDelay), AppMessage.ElapsedDraftSaveDelay())),
@@ -343,8 +349,12 @@ export const savedDraftUpdates = {
       archiveNotice: (notice) => (notice?.id === id ? null : notice),
     }).run(removedDraft(id)),
   ),
+  ChangedNewChatDraft: AppDef.update('ChangedNewChatDraft', ($, { draft }) =>
+    $.evolve({ newChatDraft: draft, unsavedNewChat: true }),
+  ),
   ElapsedDraftSaveDelay: AppDef.update('ElapsedDraftSaveDelay', ($) =>
-    $.evolve({ unsavedDrafts: [] }).run(
+    $.evolve({ unsavedDrafts: [], unsavedNewChat: false }).run(
+      ...($.model.unsavedNewChat ? [saveNewChatDraft($.model.newChatDraft)] : []),
       ...$.model.unsavedDrafts.map((thread) => autosave(storedDraft($.model, thread))),
     ),
   ),

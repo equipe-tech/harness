@@ -139,14 +139,24 @@ const sheetHeader = (
 
 const newChat = (
   h: H,
-  project: string | null,
-  start: number,
-  { models, skillsInSlashMenu }: Preferences,
-) =>
-  NewChat(h, {
-    key: `new-chat-${start}`,
-    props: { project, live: true, models, skillsInSlashMenu },
+  { chatProject, chatStart, newChatDraft, preferences }: AppModel,
+  listed: string | undefined,
+) => {
+  const { models, skillsInSlashMenu } = preferences
+  const project = chatProject ?? listed ?? null
+  const restore = newChatDraft && (chatProject === null || chatProject === newChatDraft.project)
+
+  return NewChat(h, {
+    key: `new-chat-${chatStart}`,
+    props: {
+      project,
+      live: true,
+      models,
+      skillsInSlashMenu,
+      draft: restore ? newChatDraft : null,
+    },
     onEmit: {
+      ChangedDraft: AppMessage.ChangedNewChatDraft,
       Submitted: AppMessage.SubmittedChat,
       FailedSubmission: AppMessage.FailedChatSubmission,
       Created: AppMessage.CreatedThread,
@@ -157,6 +167,7 @@ const newChat = (
         .attr('role', 'alert')
         .children('Could not open a new chat. Refresh to try again.'),
   })
+}
 
 export const openThread = (thread: ThreadResult, selected: ThreadId | null) =>
   AsyncResult.isSuccess(thread) && thread.value.id === selected ? thread.value : undefined
@@ -365,7 +376,7 @@ const homeSheet = (h: H, state: AppModel, listed: string | undefined) => {
   ).children(
     backdrop(h, background, image),
     sheetHeader(h, state, { title: 'New chat', summary: undefined, detail: undefined }),
-    newChat(h, state.chatProject ?? listed ?? null, state.chatStart, state.preferences),
+    newChat(h, state, listed),
   )
 }
 
