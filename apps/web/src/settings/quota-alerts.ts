@@ -1,6 +1,6 @@
 import { ProviderName } from '@harness/contracts/provider-account'
 import type { ProviderUsage } from '@harness/contracts/provider-account'
-import type { Quota } from '@harness/contracts/provider-quota'
+import { Quota } from '@harness/contracts/provider-quota'
 import { Clock, Context, Effect, Layer, Schema, Stream, SubscriptionRef } from 'effect'
 import { Digest } from 'effect/crypto'
 import { AsyncResult } from 'effect/reactivity'
@@ -13,10 +13,18 @@ import { systemNotifier } from './system-notifications.ts'
 import type { NotificationAccess } from './system-notifications.ts'
 import { defaultUsage, usageCards } from './usage-preferences.ts'
 
+const noticeFields = { body: Schema.String, tag: Schema.String }
+
 export const QuotaNotice = Schema.Struct({
-  body: Schema.String,
-  tag: Schema.String,
-  exhausted: Schema.optionalKey(ProviderName),
+  ...noticeFields,
+  exhausted: Schema.optionalKey(
+    Schema.Struct({
+      provider: ProviderName,
+      account: Schema.NonEmptyString,
+      window: Quota.fields.window,
+      resetsAt: Quota.fields.resetsAt,
+    }),
+  ),
 })
 
 type Observation = { readonly observedAt: number; readonly warnedUntil: number | null }
@@ -52,7 +60,7 @@ export const quotaAlerts = Effect.fnUntraced(function* (
   const { cards } = usageCards(usage.accounts, defaultUsage, now)
   const alerts: Array<typeof QuotaNotice.Type> = []
 
-  for (const { heading, windows, provider, number } of cards) {
+  for (const { heading, windows, provider, account, number } of cards) {
     for (const [index, { id, name, quota }] of windows.entries()) {
       const last = observations.get(id)
 
@@ -70,7 +78,16 @@ export const quotaAlerts = Effect.fnUntraced(function* (
         const tag = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(id))
 
         alerts.push({
-          ...(quota.usedPercent === 100 && !number && { exhausted: provider }),
+          ...(quota.usedPercent === 100 &&
+            !number &&
+            account.id !== '' && {
+              exhausted: {
+                provider,
+                account: account.id,
+                window: quota.window,
+                resetsAt: quota.resetsAt,
+              },
+            }),
           body: `${heading} · ${period} · ${status}`,
           tag: `quota:${tag}`,
         })
@@ -151,7 +168,7 @@ export const quotaNotices = changes.pipe(
 )
 
 export class AnnounceQuota extends Command.Service<AnnounceQuota>()('settings/AnnounceQuota', {
-  args: { ...QuotaNotice.fields, channel: Schema.Literals(['Toast', 'System']) },
+  args: { ...noticeFields, channel: Schema.Literals(['Toast', 'System']) },
   success: Schema.Boolean,
   mode: 'switch',
   group: ['tag'],

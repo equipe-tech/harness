@@ -8,12 +8,14 @@ import { viewedCoordinator } from './app-attention.ts'
 import { AppDef } from './app-definition.ts'
 import { listedThread } from './app-queries.ts'
 import { openedSettings } from './app-settings.ts'
+import { openThread } from './app-sheet.ts'
 import type { WorkspaceResult } from './app-sheet.ts'
 import { AppMessage, foreground } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { pickedThread } from './app-thread-navigation.ts'
 import { AnnounceThread } from './settings/announce-thread.ts'
 import type { Preferences } from './settings/preferences.ts'
+import type { QuotaNotice } from './settings/quota-alerts.ts'
 import { AnnounceQuota, CloseQuota } from './settings/quota-alerts.ts'
 import {
   observedThreads,
@@ -185,6 +187,30 @@ const opened = AppDef.update('OpenedAlert', ($, { key }) => {
     : dismissed($, finished(key))
 })
 
+const pausedAtLimit = (alert: ThreadSummary['alert'], sequence: number) =>
+  alert?.kind === 'Failed' &&
+  alert.reason === 'UsageLimitReached' &&
+  alert.paused &&
+  alert.sequence === sequence
+
+const viewingLimit = (scope: Scope, limit: NonNullable<typeof QuotaNotice.Type.exhausted>) => {
+  const thread = openThread(scope.queries.thread, viewedCoordinator(scope))
+  const pause = thread?.quotaResume
+
+  if (!thread || !pause?.schedule || pause.account !== limit.account) {
+    return false
+  }
+
+  const alert = listedThread(scope.queries.workspace, thread.id)?.alert
+
+  return (
+    thread.provider === limit.provider &&
+    pausedAtLimit(alert, pause.stopSequence) &&
+    pause.schedule.window === limit.window &&
+    pause.schedule.resetsAt === limit.resetsAt
+  )
+}
+
 const observedQuota = AppDef.update('ObservedQuota', ($, { tag, body, exhausted }) => {
   const channel = channelFor($.model)
   const { workspace } = $.queries
@@ -203,16 +229,7 @@ const observedQuota = AppDef.update('ObservedQuota', ($, { tag, body, exhausted 
     return $.model
   }
 
-  if (
-    exhausted &&
-    workspace.value.threads.some(
-      ({ alert, provider }) =>
-        provider === exhausted &&
-        alert?.kind === 'Failed' &&
-        alert.paused &&
-        alert.reason === 'UsageLimitReached',
-    )
-  ) {
+  if (exhausted && viewingLimit($, exhausted)) {
     return $.model
   }
 
