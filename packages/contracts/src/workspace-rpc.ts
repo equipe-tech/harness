@@ -47,6 +47,7 @@ import {
 } from './provider-account.ts'
 import { Quota } from './provider-quota.ts'
 import { Questions } from './question.ts'
+import { ServerStatus } from './server-status.ts'
 import { ArchiveThread, UnarchiveThread } from './thread-archive.ts'
 import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
 import { RecordedAt, RunFailure, ThreadEvent, ThreadSequence } from './thread-event.ts'
@@ -77,6 +78,7 @@ export type PendingQuestion = typeof PendingQuestion.Type
 
 export const ThreadSummary = Schema.Struct({
   id: ThreadId,
+  starting: Schema.optionalKey(Schema.Literal(true)),
   project: Schema.NonEmptyString,
   projectName: Schema.NonEmptyString,
   title: Schema.NonEmptyString,
@@ -95,6 +97,13 @@ export type { TimelineEntry, WorkStep } from './thread-timeline.ts'
 
 export const ThreadDetail = Schema.Struct({
   ...ThreadSummary.fields,
+  startup: Schema.optionalKey(
+    Schema.Struct({
+      request: CreateThread,
+      revision: Schema.Natural,
+      failure: Schema.optionalKey(WorkspaceError.fields.reason),
+    }),
+  ),
   timeline: Schema.Array(TimelineEntry),
   workers: Schema.optionalKey(Schema.Array(ThreadId)),
   runningTools: Schema.optionalKey(Schema.Array(ToolKind)),
@@ -284,6 +293,7 @@ export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('GetProviderUsage', { success: ProviderUsage, error: WorkspaceError }),
   Rpc.make('MakeDefaultAccount', { payload: AccountTarget, error: WorkspaceError }),
   Rpc.make('SignOutAccount', { payload: AccountTarget, error: WorkspaceError }),
+  Rpc.make('GetServerStatus', { success: ServerStatus, error: WorkspaceError }),
   Rpc.make('GetGitHubStatus', { success: GitHubStatus, error: WorkspaceError }),
   Rpc.make('ListGitHubRepositories', {
     payload: GitHubRepositoryRequest,

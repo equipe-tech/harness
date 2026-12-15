@@ -70,6 +70,7 @@ export const MessageFileActions = Html.component({
     thread: ThreadId,
     path: Schema.String,
     file: Schema.NullOr(Schema.instanceOf(File)),
+    canReveal: Schema.Boolean,
   }),
   model: Schema.Struct({ Copy: Status, Reveal: Status, Download: Status }),
   message: MessageFileActionsMessage,
@@ -77,7 +78,11 @@ export const MessageFileActions = Html.component({
   init: () => ({ Copy: 'Idle', Reveal: 'Idle', Download: 'Idle' }),
   update: {
     ClickedAction: ($, { action }) => {
-      if ($.model[action] === 'Pending' || (action !== 'Copy' && $.props.file === null)) {
+      if (
+        $.model[action] === 'Pending' ||
+        (action !== 'Copy' && $.props.file === null) ||
+        (action === 'Reveal' && !$.props.canReveal)
+      ) {
         return $.model
       }
 
@@ -101,6 +106,10 @@ export const MessageFileActions = Html.component({
   view: (h, model) =>
     h.div.class('message-file-actions').children(
       Action.literals.map((action) => {
+        if (action === 'Reveal' && !h.props.canReveal) {
+          return undefined
+        }
+
         const status = model[action]
         const pending = status === 'Pending'
         const done = status === 'Succeeded' && action !== 'Download'

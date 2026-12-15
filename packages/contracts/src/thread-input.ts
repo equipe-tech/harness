@@ -63,6 +63,7 @@ export const SubmitThreadInput = Schema.Struct({
 export type SubmitThreadInput = typeof SubmitThreadInput.Type
 
 export const CreateThread = Schema.Struct({
+  background: Schema.optionalKey(Schema.Literal(true)),
   inputId: SubmitThreadInput.fields.inputId,
   text: SubmitThreadInput.fields.text,
   attachmentIds: SubmitThreadInput.fields.attachmentIds,

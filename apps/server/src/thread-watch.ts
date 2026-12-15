@@ -20,11 +20,12 @@ type Sent = {
 }
 
 const detailRevision = (
-  revision: Sent['revision'],
+  { start: _, ...revision }: Sent['revision'],
   detail: ThreadDetail,
   live: ThreadRevision['live'],
 ): Sent['revision'] => ({
   ...revision,
+  ...(detail.startup && { start: { ...detail.startup, startedAt: detail.lastActivityAt } }),
   branch: detail.branch ?? null,
   live,
   quota: detail.meters?.quota,
@@ -81,7 +82,9 @@ export const watchThread = (
 
     const retry = inbox.wait((pending) => (urgent(pending) ? 0n : reads.remaining()))
 
-    const ahead = () => (tail(id)?.sequence ?? 0) > (sent?.sequence ?? 0)
+    const visibleTail = () => (sent?.revision.start === undefined ? tail(id) : undefined)
+
+    const ahead = () => (visibleTail()?.sequence ?? 0) > (sent?.sequence ?? 0)
 
     const needsRefresh = (pending: PendingChanges) =>
       pending.has('Durable') || pending.has('Branch') || ahead()
@@ -105,7 +108,7 @@ export const watchThread = (
         reads.mark()
 
         const saved = yield* reader.readThread(id)
-        const current = tail(id)
+        const current = saved.detail.starting ? undefined : tail(id)
 
         if ((current?.sequence ?? 0) <= saved.detail.sequence) {
           return { ...saved, current }
@@ -186,7 +189,7 @@ export const watchThread = (
         return
       }
 
-      const current = tail(id)
+      const current = visibleTail()
       const streaming = streamingText(current, sent.sequence, sent.unseen)
 
       if (streaming === sent.streaming) {

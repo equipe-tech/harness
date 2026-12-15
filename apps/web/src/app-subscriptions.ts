@@ -7,7 +7,7 @@ import { attentionSubscription } from './app-attention.ts'
 import { commandSubscription } from './app-background.ts'
 import { AppDef } from './app-definition.ts'
 import { escapeMessage } from './app-escape.ts'
-import { selectedId, threadListed } from './app-queries.ts'
+import { selectedId, startingThread, threadListed } from './app-queries.ts'
 import { draftEchoSubscription, draftSaveSubscription } from './app-saved-drafts.ts'
 import { threadStatusSubscription } from './app-settings.ts'
 import { composerThread } from './app-sheet.ts'
@@ -27,13 +27,19 @@ const threadSteps = [
   { key: 'ArrowDown', step: 'Next' },
 ] as const
 
-type ShortcutScope = {
+type SubscriptionScope = {
   readonly model: AppModel
   readonly props: { readonly selected: AppModel['selected'] }
   readonly queries: { readonly workspace: WorkspaceResult; readonly thread: ThreadResult }
 }
 
-const escapeShortcut = ({ model, props, queries }: ShortcutScope) => {
+const commandThread = ({ model, props, queries }: SubscriptionScope) => {
+  const id = model.composing ? undefined : selectedId(queries.workspace, model, props.selected)
+
+  return id === undefined || startingThread(queries, id) ? undefined : id
+}
+
+const escapeShortcut = ({ model, props, queries }: SubscriptionScope) => {
   const state = { ...model, selected: selectedId(queries.workspace, model, props.selected) ?? null }
   const message = escapeMessage(state, composerThread(queries.workspace, queries.thread, state))
 
@@ -54,10 +60,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
       `listed-${model.created}`,
       Stream.make(AppMessage.ListedCreatedThread({ id: model.created })),
     ),
-  commandSubscription(
-    model.composing ? undefined : selectedId(queries.workspace, model, props.selected),
-    model.commandAttempt,
-  ),
+  commandSubscription(commandThread({ model, props, queries }), model.commandAttempt),
   threadStatusSubscription(queries.workspace),
   attentionSubscription({ model, props, queries }),
   draftSaveSubscription(model),

@@ -200,6 +200,7 @@ export const localProjectFolders = (
             yield* catalog.removeProject(path, yield* Clock.currentTimeMillis).pipe(
               Effect.catchTags({
                 ThreadSettingsOpenRun: () => Effect.fail(new WorkspaceError({ reason: 'OpenRun' })),
+                ProjectHasFailedStart: () => Effect.fail(new WorkspaceError({ reason: 'Busy' })),
                 ThreadCatalogError: () => Effect.fail(unavailable()),
               }),
             )

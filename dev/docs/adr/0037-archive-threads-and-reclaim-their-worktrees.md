@@ -69,3 +69,4 @@ The branch remains. Branch deletion and attachment garbage collection are outsid
 ## Notes
 
 - 2026-12-10: Archiving the thread on screen now opens the next coordinator in the sidebar order, or New chat in its project, and an Undo notice offers unarchive. This browser behavior leaves the decision unchanged. The [thread archive](../ARCHITECTURE.md#a-thread-archive) section of the architecture describes it.
+- 2026-12-14: Before the open-run check in item 2 can pass, archive now closes a paused worker with its recorded failure in the same transaction. A pause already answers the worker call under [ADR-0033](0033-route-worker-questions-and-messages-through-the-coordinator.md), and a stopped coordinator has no open task that could resume it. Archive never cancels a run. An open coordinator or any other open worker run still blocks archive.

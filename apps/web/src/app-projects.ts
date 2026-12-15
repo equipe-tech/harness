@@ -91,7 +91,7 @@ export const cancelledProjectRename = AppDef.update('CancelledProjectRename', ($
 
 export const openedProjectSettings = AppDef.update('OpenedProjectSettings', ($, { project }) =>
   $.evolve({
-    ...openedSettings,
+    ...openedSettings($.model),
     settings: 'Projects',
     settingsProject: project,
     projectOptions: null,

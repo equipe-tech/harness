@@ -227,11 +227,31 @@ test('keeps command deletions and late failures with their thread across navigat
   visit(second.id).send(remove(second.id)).expectExact(request(second.id))
 })
 
+test('a late creation receipt cannot replace a newer New chat submission', () => {
+  const inputId = InputId.make('earlier')
+
+  const story = listedStory(first.id)
+    .send(AppMessage.StartedChat({}))
+    .send(AppMessage.SubmittedChat({ inputId }))
+    .send(AppMessage.StartedChat({}))
+    .send(AppMessage.SubmittedChat({ inputId: InputId.make('latest') }))
+    .send(
+      AppMessage.CreatedThread({
+        id: ThreadId.make('late'),
+        pending: { inputId, text: 'First request' },
+      }),
+    )
+    .expectNone()
+
+  expect(story.model).toMatchObject({ composing: true, creating: 'latest', created: null })
+})
+
 test('opens an unlisted created thread again from Forward', () => {
   const created = ThreadId.make('thread-created')
   const story = listedStory(first.id)
 
   story
+    .send(AppMessage.SubmittedChat({ inputId: InputId.make('first') }))
     .send(
       AppMessage.CreatedThread({
         id: created,

@@ -134,6 +134,8 @@ test('reports work until the last of two overlapping runs ends', async () => {
 
       yield* Deferred.await(held)
 
+      expect(yield* execution.activeRuns).toBe(2)
+
       yield* Deferred.succeed(release, undefined)
 
       yield* pollUntil(live, (active) => !active)

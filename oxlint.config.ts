@@ -141,7 +141,11 @@ export default {
       },
     },
     {
-      files: ['apps/server/src/git-checkout.ts', 'packages/tools/src/command-sessions.ts'],
+      files: [
+        'apps/desktop/src/packaged-runtime.ts',
+        'apps/server/src/git-checkout.ts',
+        'packages/tools/src/command-sessions.ts',
+      ],
       rules: {
         'no-restricted-properties': [
           'error',

@@ -36,3 +36,19 @@ export const previewFrame = (origin: string, text: string) => {
 
   return text === 'about:srcdoc' || (url?.protocol === 'blob:' && url.origin === origin)
 }
+
+export const serviceAction = (url: string, owned: boolean) => {
+  if (owned && url === 'harness-service:install') {
+    return 'install'
+  }
+
+  if (!owned && url === 'harness-service:restart') {
+    return 'restart'
+  }
+
+  if (!owned && url === 'harness-service:uninstall') {
+    return 'uninstall'
+  }
+
+  return undefined
+}

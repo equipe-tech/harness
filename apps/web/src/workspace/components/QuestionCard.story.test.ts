@@ -3,14 +3,10 @@ import { expect, test } from 'bun:test'
 import { InputId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { Question } from '@harness/contracts/question'
 import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 
-import {
-  AnswerThreadQuestion,
-  QuestionCardEvents,
-  QuestionCardMessage,
-  QuestionCardNoDeps,
-} from './QuestionCard.ts'
+import { AnswerThreadQuestion, QuestionCardMessage, QuestionCardNoDeps } from './QuestionCard.ts'
 
 const id = ThreadId.make('thread-question')
 const toolCallId = ToolCallId.make('ask-form')
@@ -37,8 +33,6 @@ const start = (live = true) =>
     toolCallId,
     questions,
     live,
-    stoppable: live,
-    stopping: false,
   })
 
 type QuestionStory = ReturnType<typeof start>
@@ -195,12 +189,17 @@ test('sends nothing while the question is not live', () => {
   expect(story.pending).toEqual([])
 })
 
-test('asks the thread to stop the run without answering the question', () => {
-  const story = start()
-
-  story.send(QuestionCardMessage.PressedStop())
-
-  story.emitted(QuestionCardEvents.RequestedStop())
-
-  expect(story.pending).toEqual([])
+test('offers only Dismiss and Submit for a live text question', () => {
+  HtmlScene.start(QuestionCardNoDeps, {
+    id,
+    toolCallId,
+    questions: questions.slice(-1),
+    live: true,
+  })
+    .expect(HtmlLocator.role('button', { name: 'Dismiss' }))
+    .toHaveCount(1)
+    .expect(HtmlLocator.role('button', { name: 'Submit' }))
+    .toHaveCount(1)
+    .expect(HtmlLocator.role('button'))
+    .toHaveCount(2)
 })

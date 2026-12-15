@@ -350,6 +350,7 @@ test('leaves a thread that another tab deleted and keeps a new thread until the 
     .expect(heading('Fix the composer'))
     .toExist()
     .click(HtmlLocator.role('button', { name: 'New chat' }))
+    .childEmit(NewChat, 'new-chat-0', NewChatEvents.Submitted({ inputId: InputId.make('first') }))
     .childEmit(
       NewChat,
       'new-chat-0',

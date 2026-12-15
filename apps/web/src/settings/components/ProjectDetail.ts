@@ -73,6 +73,8 @@ const removalFailureText = (reason: WorkspaceError['reason']) => {
       return 'This project is no longer listed.'
     case 'OpenRun':
       return 'A thread in this project is still running. Stop it first.'
+    case 'Busy':
+      return 'A chat in this project failed to start. Retry or delete it before removing the project.'
     default:
       return 'Could not remove the project. Try again.'
   }

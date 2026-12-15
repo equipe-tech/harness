@@ -58,6 +58,16 @@ const composer = () =>
       caret: null,
     })
 
+const acknowledge = (view: ReturnType<typeof composer>, tag: 'Submitted' | 'FailedSubmission') => {
+  const [event] = view.current.emitted
+
+  if (event?._tag !== tag) {
+    throw new Error(`Expected ${tag} event`)
+  }
+
+  return view.emitted(event)
+}
+
 test('only an explicit branch chooser pick overrides automatic naming', () => {
   const view = composer()
     .expect(HtmlLocator.role('textbox'))
@@ -77,8 +87,9 @@ test('only an explicit branch chooser pick overrides automatic naming', () => {
     base: 'main',
   })
 
-  view
-    .fail(CreateThread, new WorkspaceError({ reason: 'Unavailable' }))
+  acknowledge(view, 'Submitted').fail(CreateThread, new WorkspaceError({ reason: 'Unavailable' }))
+
+  acknowledge(view, 'FailedSubmission')
     .expectMount(restored)
     .childEmit(Combobox, 'branch', opened)
     .childEmit(Combobox, 'branch', searched('feature/Login'))
@@ -94,8 +105,12 @@ test('only an explicit branch chooser pick overrides automatic naming', () => {
     name: 'feature/Login',
   })
 
-  view
-    .fail(CreateThread, new WorkspaceError({ reason: 'BranchNameConflict' }))
+  acknowledge(view, 'Submitted').fail(
+    CreateThread,
+    new WorkspaceError({ reason: 'BranchNameConflict' }),
+  )
+
+  acknowledge(view, 'FailedSubmission')
     .expectMount(restored)
     .expect(HtmlLocator.role('combobox', { name: 'Choose branch: feature/Login' }))
     .toExist()

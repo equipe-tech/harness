@@ -1,0 +1,227 @@
+import { beforeAll, expect, test } from 'bun:test'
+import { join } from 'node:path'
+
+import { BunServices } from '@effect/platform-bun'
+import { ConfigProvider, Deferred, Effect, Fiber, FileSystem, Option } from 'effect'
+
+import { readServerState } from './local-connection.ts'
+import { manageService } from './service-lifecycle.ts'
+import type { ServiceOperation } from './service-lifecycle.ts'
+import { userService } from './service-manager.ts'
+
+const lifecycle = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const home = yield* fs.realPath(yield* fs.makeTempDirectoryScoped())
+  const database = join(home, 'project & tests.sqlite')
+  const env = { HOME: home, HARNESS_DATABASE: database, HARNESS_PORT: '0', PATH: '/usr/bin:/bin' }
+
+  const agent = userService('darwin', home, 123, database, home)
+  const entry = join(import.meta.dir, '../../cli/src/main.ts')
+
+  const launch = () =>
+    Bun.spawn({
+      cmd: [
+        'python3',
+        '-I',
+        '-c',
+        `import os, plistlib, sys
+with open(sys.argv[1], 'rb') as file:
+    agent = plistlib.load(file)
+args = agent['ProgramArguments']
+os.execve(args[0], args, agent['EnvironmentVariables'])`,
+        agent.file,
+      ],
+      cwd: home,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+
+  let enabled = false
+  let child: ReturnType<typeof launch> | undefined
+  const output = new Array<string>()
+
+  const stop = async () => {
+    if (child) {
+      child.kill('SIGTERM')
+
+      await child.exited
+
+      output.push(await child.stdout.text(), await child.stderr.text())
+
+      child = undefined
+    }
+  }
+
+  yield* Effect.addFinalizer(() => Effect.promise(stop))
+
+  const manager = {
+    ...agent,
+    ready: Effect.void,
+    enable: Effect.sync(() => {
+      enabled = true
+    }),
+    inspect: Effect.sync(() => ({
+      loaded: child !== undefined,
+      pid: child?.exitCode === null ? child.pid : 0,
+    })),
+    unload: Effect.promise(stop),
+    start: Effect.sync(() => {
+      if (child) {
+        throw new Error('Attempted to replace a live process')
+      }
+
+      child = launch()
+    }),
+    stop: Effect.promise(stop),
+  }
+
+  const run = (action: ServiceOperation, service = manager) =>
+    manageService(
+      action,
+      database,
+      service,
+      action === 'install' ? { entry, socket: '' } : undefined,
+    ).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))))
+
+  yield* run('install')
+
+  const installedAtLogin = enabled
+  const original = child?.pid
+  const publishedPid = Option.getOrThrow(yield* readServerState(database)).pid
+  const file = yield* fs.readFileString(manager.file)
+
+  yield* run('install')
+
+  const reused = child?.pid
+  const other = { ...manager, inspect: Effect.succeed({ loaded: false, pid: 0 }) }
+  const conflict = yield* Effect.flip(run('restart', other))
+  const afterConflict = child?.pid
+
+  enabled = false
+
+  yield* run('restart')
+
+  const restarted = child?.pid
+
+  const stale = yield* Effect.flip(
+    manageService('uninstall', database, manager, { entry: Bun.main, socket: '/old/server.sock' }),
+  )
+
+  const afterStaleRequest = child?.pid
+
+  const owner = Option.getOrThrow(yield* readServerState(database))
+  const target = { entry, socket: owner.socket }
+  let first = true
+
+  const replacing = {
+    ...manager,
+    inspect: Effect.sync(() => {
+      const pid = first ? owner.pid : owner.pid + 1
+
+      first = false
+
+      return { loaded: true, pid }
+    }),
+  }
+
+  const replaced = yield* Effect.flip(manageService('uninstall', database, replacing, target))
+
+  const competing = run('restart').pipe(
+    Effect.provide(BunServices.layer),
+    Effect.flip,
+    Effect.orDie,
+  )
+
+  const accepted = yield* Deferred.make<void>()
+  const complete = yield* Deferred.make<void>()
+  let blocked = false
+
+  const confirmed = {
+    ...manager,
+    stop: Effect.die('A desktop action must not stop the job by name'),
+    unload: Effect.gen(function* () {
+      blocked = (yield* competing)._tag === 'ServiceError'
+
+      yield* manager.unload
+
+      yield* Deferred.succeed(accepted, undefined)
+
+      yield* Deferred.await(complete)
+    }),
+  }
+
+  const uninstall = yield* manageService('uninstall', database, confirmed, target).pipe(
+    Effect.forkChild,
+  )
+
+  yield* Deferred.await(accepted)
+
+  const shutdown = yield* Fiber.interrupt(uninstall).pipe(
+    Effect.forkChild({ startImmediately: true }),
+  )
+
+  yield* Deferred.succeed(complete, undefined)
+
+  yield* Fiber.join(shutdown)
+
+  return {
+    file,
+    replaced: replaced._tag,
+    blocked,
+    installedAtLogin,
+    restartedAtLogin: enabled,
+    original,
+    publishedPid,
+    reused,
+    conflict: conflict._tag,
+    afterConflict,
+    restarted,
+    afterStaleRequest,
+    stale: stale._tag,
+    output: output.join(''),
+    registered: yield* fs.exists(manager.file),
+    published: yield* fs.exists(`${database}.server.json`),
+    retained: yield* fs.exists(database),
+  }
+})
+
+let observed: Effect.Success<typeof lifecycle>
+
+beforeAll(async () => {
+  observed = await Effect.runPromise(
+    lifecycle.pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds')),
+  )
+})
+
+test('install reuses its server and restart refuses a different owner', () => {
+  expect(observed.original).toBeGreaterThan(0)
+  expect(observed.original).toBe(observed.publishedPid)
+  expect(observed.reused).toBe(observed.original)
+  expect(observed.conflict).toBe('ServiceError')
+  expect(observed.afterConflict).toBe(observed.original)
+  expect(observed.restarted).not.toBe(observed.original)
+})
+
+test('only install opts into startup at login, even if restart finds it disabled', () => {
+  expect(observed.installedAtLogin).toBe(true)
+  expect(observed.restartedAtLogin).toBe(false)
+})
+
+test('a desktop confirmation for a previous socket cannot uninstall a replacement', () => {
+  expect(observed.stale).toBe('ServiceError')
+  expect(observed.afterStaleRequest).toBe(observed.restarted)
+})
+
+test('desktop uninstall rejects PID replacement, targets its socket and excludes competing restart', () => {
+  expect(observed.replaced).toBe('ServiceError')
+  expect(observed.blocked).toBe(true)
+})
+
+test('desktop shutdown after the stop still removes the registration and keeps the database', () => {
+  expect(observed.output).toBe('')
+  expect(observed.file).toContain('project &amp; tests.sqlite</string>')
+  expect(observed.file).toContain('<string>--quiet</string>')
+  expect(observed.registered).toBe(false)
+  expect(observed.published).toBe(false)
+  expect(observed.retained).toBe(true)
+})

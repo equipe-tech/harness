@@ -76,6 +76,7 @@ export class ThreadExecution extends Context.Service<
     readonly background?: CommandSessions['Service']['background']
     readonly checkout: CheckoutAccess
     readonly tail: (id: ThreadId) => ThreadTail | undefined
+    readonly acceptedInput: (request: SubmitThreadInput) => Effect.Effect<boolean, WorkspaceError>
     readonly submit: (
       request: SubmitThreadInput,
       mentions?: ReadonlyArray<Mention>,
@@ -92,6 +93,7 @@ export class ThreadExecution extends Context.Service<
     ) => Effect.Effect<void, WorkspaceError | ThreadSettingsError>
     readonly closeCommandSessions: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<void>
     readonly withIdleCheckout: CommandSessions['Service']['withIdleCheckout']
+    readonly activeRuns: Effect.Effect<number>
     readonly working: Stream.Stream<boolean>
   }
 >()('@harness/server/ThreadExecution') {
@@ -104,6 +106,7 @@ export class ThreadExecution extends Context.Service<
     tail: () => undefined,
     uploadAttachment: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     validateSubmission: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    acceptedInput: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     submit: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     submitReply: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     cancel: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
@@ -112,6 +115,7 @@ export class ThreadExecution extends Context.Service<
     updateSettings: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     closeCommandSessions: () => Effect.void,
     withIdleCheckout: () => Effect.succeedNone,
+    activeRuns: Effect.succeed(0),
     working: Stream.make(false),
   })
 }
@@ -184,7 +188,7 @@ export const threadExecutionLayer = <E>(
       const settle = (
         current: Attempt,
         exit: Exit.Exit<unknown, unknown>,
-        inbox: Queue.Queue<Attempt, Cause.Done>,
+        inbox: Queue.Queue<Attempt, Cause.Done> | undefined,
         previouslyPaused: boolean,
       ) =>
         Effect.gen(function* () {
@@ -197,11 +201,12 @@ export const threadExecutionLayer = <E>(
           const rejected = !(yield* isAnswered(current))
 
           const saved =
-            !rejected || previouslyPaused
+            inbox !== undefined && (!rejected || previouslyPaused)
               ? yield* savedEvents(database, id).pipe(Effect.orElseSucceed(() => []))
               : []
 
-          const retain = !cancelledBy(current, saved) && Option.isSome(activeRun(saved))
+          const retain =
+            inbox !== undefined && !cancelledBy(current, saved) && Option.isSome(activeRun(saved))
 
           if (retain) {
             paused.set(id, inbox)
@@ -229,7 +234,12 @@ export const threadExecutionLayer = <E>(
 
           const context = yield* environment.runtime(found.value)
           const loop = Context.get(context, AgentLoop)
-          const inbox = yield* Queue.unbounded<Attempt, Cause.Done>()
+
+          const inbox =
+            found.value.coordinator === null
+              ? yield* Queue.unbounded<Attempt, Cause.Done>()
+              : undefined
+
           let current = first
 
           owners.set(id, {
@@ -266,7 +276,7 @@ export const threadExecutionLayer = <E>(
 
             yield* tasks.wake
 
-            if (!retain) {
+            if (!retain || inbox === undefined) {
               return current
             }
 
@@ -462,6 +472,10 @@ export const threadExecutionLayer = <E>(
         background: environment.background,
         changes,
         tail: outputs.tail,
+        acceptedInput: (request) =>
+          savedReceipt(database, request).pipe(
+            Effect.map((receipt) => Option.isSome(receipt) && receipt.value.resume === undefined),
+          ),
         submit: (request, mentions) =>
           Effect.map(submitFromClient(request, mentions), ({ inputId }) => inputId),
         submitReply: (request, reopen) =>
@@ -472,6 +486,7 @@ export const threadExecutionLayer = <E>(
         updateSettings,
         closeCommandSessions: environment.closeCommandSessions,
         withIdleCheckout: environment.withIdleCheckout,
+        activeRuns: SubscriptionRef.get(executions),
         working: SubscriptionRef.changes(executions).pipe(
           Stream.map((count) => count > 0),
           Stream.changes,

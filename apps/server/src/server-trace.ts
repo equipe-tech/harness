@@ -109,9 +109,12 @@ const spanRecord = (span: RecordedSpan): Option.Option<SpanRecord> => {
   })
 }
 
-type ServerTrace = {
+export type VitalsRecord = Extract<TraceRecord, { readonly _tag: 'Vitals' }>
+
+export type ServerTrace = {
   readonly tracer: Tracer.Tracer
   readonly write: (record: TraceRecord) => void
+  readonly latestVitals: () => VitalsRecord | undefined
   readonly openSpans: () => Iterable<Tracer.Span>
   readonly forgetThreads: (threads: ReadonlyArray<string>) => Effect.Effect<void>
 }
@@ -124,6 +127,7 @@ export const makeServerTrace = Effect.fnUntraced(function* (
   const queue = yield* Queue.dropping<TraceEntry, Cause.Done>(queueCapacity)
   const open = new Set<Tracer.Span>()
   const forgotten = new Set<string>()
+  let latestVitals: VitalsRecord | undefined
   let failing = false
 
   let size = yield* fs.stat(file).pipe(
@@ -132,6 +136,10 @@ export const makeServerTrace = Effect.fnUntraced(function* (
   )
 
   const write = (record: TraceRecord) => {
+    if (record._tag === 'Vitals') {
+      latestVitals = record
+    }
+
     Queue.offerUnsafe(queue, record)
   }
 
@@ -270,5 +278,11 @@ export const makeServerTrace = Effect.fnUntraced(function* (
     },
   })
 
-  return { tracer, write, openSpans: () => open.values(), forgetThreads } satisfies ServerTrace
+  return {
+    tracer,
+    write,
+    latestVitals: () => latestVitals,
+    openSpans: () => open.values(),
+    forgetThreads,
+  } satisfies ServerTrace
 })
