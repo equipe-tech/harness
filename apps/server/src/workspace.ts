@@ -61,7 +61,6 @@ type WorkspaceSnapshots<R = never> = {
   readonly readWorkspace: () => Effect.Effect<Workspace, WorkspaceError, R>
   readonly readThread: (id: ThreadId) => Effect.Effect<ThreadRead, WorkspaceError, R>
   readonly revision: (id: ThreadId) => Effect.Effect<ThreadRevision, WorkspaceError, R>
-  readonly GetQuotas: () => Effect.Effect<NewChat['quotas'], WorkspaceError, R>
   readonly GetThreadAttachment: (request: {
     readonly id: ThreadId
     readonly attachmentId: AttachmentId
@@ -79,6 +78,7 @@ export class WorkspaceReader extends Context.Service<
       readonly id: ThreadId
       readonly sequence: number
     }) => Effect.Effect<void, WorkspaceError>
+    readonly GetQuotas: (accounts: NewChat['accounts']) => ReturnType<typeof localProviderUsage>
     readonly GetUsage: (force?: boolean) => ReturnType<typeof localProviderUsage>
   }
 >()('@harness/server/WorkspaceReader') {}
@@ -105,7 +105,6 @@ const emptyWorkspace: WorkspaceSnapshots = {
   readWorkspace: () => Effect.succeed({ threads: [], preview: false }),
   readThread: () => Effect.fail(notFound()),
   revision: () => Effect.succeed(emptyRevision),
-  GetQuotas: () => Effect.succeed({}),
   GetThreadAttachment: () => Effect.fail(notFound()),
 }
 
@@ -250,19 +249,6 @@ const makeReader = Effect.fnUntraced(function* (
     )
 
   return {
-    GetQuotas: () =>
-      Effect.gen(function* () {
-        const tables = yield* savedTables(sql).pipe(Effect.mapError(unavailable))
-
-        if (!tables.threads) {
-          return {}
-        }
-
-        const Claude = yield* quotaFor('Claude')
-        const Codex = yield* quotaFor('Codex')
-
-        return { ...(Claude && { Claude }), ...(Codex && { Codex }) }
-      }),
     readWorkspace: () =>
       Effect.gen(function* () {
         const { starts, rows, findActivity } = yield* threads.list
@@ -417,7 +403,7 @@ export const localWorkspace = (
   const readThread = (id: ThreadId) => read((reader) => reader.readThread(id))
 
   return Layer.succeed(WorkspaceReader, {
-    GetQuotas: () => read((reader) => reader.GetQuotas()),
+    GetQuotas: (accounts) => localProviderUsage(filename, sqlite, Effect.succeed(accounts)),
     GetUsage: sources.usage ?? (() => localProviderUsage(filename, sqlite, sources.accounts)),
     revision: (id) => read((reader) => reader.revision(id)),
     readWorkspace: () => read((reader) => reader.readWorkspace()),

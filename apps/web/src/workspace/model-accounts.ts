@@ -1,11 +1,7 @@
-import type {
-  AccountChoice,
-  AccountUsage,
-  ProviderUsage,
-} from '@harness/contracts/provider-account'
+import type { AccountUsage, ProviderUsage } from '@harness/contracts/provider-account'
 import { quotaAppliesToModel } from '@harness/contracts/provider-quota'
 import type { Quota } from '@harness/contracts/provider-quota'
-import type { ModelChoice, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { ModelChoice, NewChat, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Array } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 
@@ -16,13 +12,12 @@ import {
   quotaWindowLabel,
 } from '../settings/quota-window.ts'
 
-export type PickerAccount = AccountChoice & {
+export type PickerAccount = NewChat['accounts'][number] & {
   readonly health?: AccountUsage['health']
-  readonly windows?: ReadonlyArray<Quota>
 }
 
 export const pickerAccounts = (
-  accounts: ReadonlyArray<AccountChoice>,
+  accounts: NewChat['accounts'],
   usage: AsyncResult.AsyncResult<ProviderUsage, WorkspaceError>,
 ): ReadonlyArray<PickerAccount> => {
   if (!AsyncResult.isSuccess(usage) || usage.waiting) {
@@ -50,7 +45,7 @@ export const pickerAccounts = (
   })
 }
 
-export const modelQuota = (account: PickerAccount, model: string) =>
+const modelQuota = (account: Pick<PickerAccount, 'windows'>, model: string) =>
   account.windows?.reduce<Quota | undefined>((highest, quota) => {
     if (!quotaAppliesToModel(quota.window, model)) {
       return highest
@@ -63,7 +58,7 @@ export const modelQuota = (account: PickerAccount, model: string) =>
     return quota.usedPercent === 100 && quota.resetsAt > highest.resetsAt ? quota : highest
   }, undefined)
 
-export const modelAccount = (
+const modelAccount = (
   accounts: ReadonlyArray<PickerAccount>,
   choice: ModelChoice,
   selected: string | null,
@@ -81,6 +76,22 @@ export const modelAccount = (
     active[0] ??
     connected[0]
   )
+}
+
+export const draftQuota = (data: NewChat, choice: ModelChoice, selected: string | null) => {
+  const account = modelAccount(data.accounts, choice, selected)
+
+  if (account?.windows !== undefined || selected !== null) {
+    return account && modelQuota(account, choice.id)
+  }
+
+  if (!account && choice.provider === 'Claude' && data.anonymousClaudeWindows) {
+    return modelQuota({ windows: data.anonymousClaudeWindows }, choice.id)
+  }
+
+  const fallback = data.quotas[choice.provider]
+
+  return fallback && quotaAppliesToModel(fallback.window, choice.id) ? fallback : undefined
 }
 
 const accountLevels = (choice: ModelChoice, account: PickerAccount | undefined) => {

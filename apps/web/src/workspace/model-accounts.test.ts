@@ -3,10 +3,11 @@ import { expect, test } from 'bun:test'
 import type { AccountUsage } from '@harness/contracts/provider-account'
 import { AsyncResult } from 'effect/reactivity'
 
+import { noModelPreferences } from '../settings/model-preferences.ts'
 import { quotaTime } from '../settings/quota-window.ts'
 import { availabilitySummary, pickerAccounts } from './model-accounts.ts'
 import { chosenModel } from './model-settings.ts'
-import { modelSettings } from './new-chat-state.ts'
+import { chatChoices, modelSettings } from './new-chat-state.ts'
 
 const work = { provider: 'Claude', id: 'same', label: 'Work' } as const
 const personal = { provider: 'Claude', id: 'personal', label: 'Personal' } as const
@@ -77,6 +78,43 @@ test('automatic skips only accounts exhausted for the chosen model and never pin
   expect(opus.account).toBeNull()
   expect(modelSettings(data, selected).meters?.quota.usedPercent).toBe(25)
   expect(selected.account).toBeNull()
+})
+
+test('a closed draft picker ranks applicable ledger windows on the selected or automatic account', () => {
+  const shared = { window: 'seven_day', observedAt: 10, resetsAt: 30, usedPercent: 38 }
+  const full = { ...shared, window: 'seven_day_opus', usedPercent: 100 }
+  const fable = { ...sonnet, id: 'claude-fable-5', name: 'Fable' }
+
+  const data = chatChoices(
+    {
+      ...catalog(true),
+      models: [...models, fable],
+      quotas: { Claude: full },
+      accounts: [
+        { ...work, windows: [full, shared] },
+        { ...personal, windows: [{ ...shared, usedPercent: 17 }] },
+      ],
+    },
+    noModelPreferences,
+    AsyncResult.initial(),
+  )
+
+  const meter = (model: string, account: string | null) => {
+    const chosen = chosenModel(data.models, data, { ...defaults, model, account }, data.accounts)
+
+    return modelSettings(data, chosen).meters?.quota.usedPercent
+  }
+
+  expect(meter('claude-fable-5', null)).toBe(38)
+  expect(meter('claude-fable-5', 'personal')).toBe(17)
+  expect(meter('opus', null)).toBe(17)
+  expect(meter('opus', 'same')).toBe(100)
+
+  const anonymous = { ...data, accounts: [], anonymousClaudeWindows: [full, shared] }
+  const chosen = chosenModel(data.models, data, { ...defaults, model: 'claude-fable-5' })
+
+  expect(modelSettings(anonymous, chosen).meters?.quota.usedPercent).toBe(38)
+  expect(modelSettings(anonymous, { ...chosen, account: 'removed' }).meters).toBeUndefined()
 })
 
 test('limits the selected account to common levels in catalog order without reviving retired models', () => {

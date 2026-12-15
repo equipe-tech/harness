@@ -185,10 +185,13 @@ export type ModelChoice = typeof ModelChoice.Type
 
 export const NewChat = Schema.Struct({
   quotas: Schema.Struct({ Claude: Schema.optionalKey(Quota), Codex: Schema.optionalKey(Quota) }),
+  anonymousClaudeWindows: Schema.optionalKey(Schema.Array(Quota)),
   host: Schema.NonEmptyString,
   projects: Schema.Array(ProjectChoice),
   models: Schema.Array(ModelChoice),
-  accounts: Schema.Array(AccountChoice),
+  accounts: Schema.Array(
+    Schema.Struct({ ...AccountChoice.fields, windows: Schema.optionalKey(Schema.Array(Quota)) }),
+  ),
   model: Schema.NonEmptyString,
   thinking: Schema.NonEmptyString,
   speed: Schema.NonEmptyString,

@@ -1,6 +1,5 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { InputAttachment } from '@harness/contracts/input-attachment'
-import { quotaAppliesToModel } from '@harness/contracts/provider-quota'
 import { CreateThread, ProjectChoice, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
   Checkout,
@@ -32,7 +31,7 @@ import { fileChip, fileDrawer, fileQuery, withoutFileChips } from './file-mentio
 import type { FileSearch } from './file-mentions.ts'
 import { inputRetry } from './input-retry.ts'
 import { ChipTarget, MessageDraft, withLengthNotice } from './message-draft.ts'
-import { accountSettings, modelAccount, modelQuota, pickerAccounts } from './model-accounts.ts'
+import { accountSettings, draftQuota, pickerAccounts } from './model-accounts.ts'
 import { chosenModel, ModelSettings, modelSummary, pickedModel } from './model-settings.ts'
 import type { ChosenModel } from './model-settings.ts'
 import { NewChatDraft, WorktreeName } from './new-chat-draft.ts'
@@ -414,26 +413,8 @@ export const pickedChatSettings = (
   return picked
 }
 
-const chatQuota = (data: NewChatData, chosen: ChosenModel) => {
-  if (!chosen.choice) {
-    return undefined
-  }
-
-  const account = modelAccount(data.accounts, chosen.choice, chosen.account)
-
-  if (account?.windows !== undefined) {
-    return modelQuota(account, chosen.model)
-  }
-
-  const fallback = data.quotas[chosen.choice.provider]
-
-  return chosen.account === null && fallback && quotaAppliesToModel(fallback.window, chosen.model)
-    ? fallback
-    : undefined
-}
-
 export const modelSettings = (data: NewChatData, chosen: ChosenModel) => {
-  const quota = chatQuota(data, chosen)
+  const quota = chosen.choice && draftQuota(data, chosen.choice, chosen.account)
 
   return {
     summary: modelSummary(chosen, 'Codex'),

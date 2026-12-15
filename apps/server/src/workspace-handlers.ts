@@ -1,4 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import type { ProviderName, ProviderUsage } from '@harness/contracts/provider-account'
 import {
   threadMetadataHeader,
   WorkspaceError,
@@ -29,6 +30,32 @@ import { ThreadOrganization } from './thread-organization.ts'
 import { watchThread } from './thread-watch.ts'
 import { makeWorkspaceWatch } from './workspace-watch.ts'
 import { WorkspaceReader } from './workspace.ts'
+
+const defaultQuota = (usage: ProviderUsage, provider: ProviderName) => {
+  const connected = usage.accounts.filter((account) => account.provider === provider)
+
+  const selected =
+    connected.find(({ windows }) => !windows?.some(({ usedPercent }) => usedPercent === 100)) ??
+    connected[0]
+
+  return selected?.windows?.toSorted(
+    (a, b) => b.usedPercent - a.usedPercent || b.observedAt - a.observedAt,
+  )[0]
+}
+
+const draftQuotas = (usage: ProviderUsage) => {
+  const Claude = defaultQuota(usage, 'Claude')
+  const Codex = defaultQuota(usage, 'Codex')
+  const anonymous = usage.accounts.find(({ provider, id }) => provider === 'Claude' && id === '')
+
+  return {
+    quotas: { ...(Claude && { Claude }), ...(Codex && { Codex }) },
+    ...(anonymous?.windows && { anonymousClaudeWindows: anonymous.windows }),
+    accounts: usage.accounts.flatMap(({ provider, id, label, windows }) =>
+      id === '' ? [] : [{ provider, id, label, windows: windows ?? [] }],
+    ),
+  }
+}
 
 export const workspaceHandlers = (live: boolean, port: number) =>
   Layer.mergeAll(
@@ -103,10 +130,16 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           CancelThreadInput: ({ id, inputId }) =>
             execution.cancelInput(id, inputId).pipe(Effect.tap(changed(id))),
           GetNewChat: () =>
-            Effect.all({
-              data: folders.newChat,
-              quotas: reader.GetQuotas().pipe(Effect.orElseSucceed(() => ({}))),
-            }).pipe(Effect.map(({ data, quotas }) => ({ ...data, quotas }))),
+            Effect.gen(function* () {
+              const data = yield* folders.newChat
+
+              const quotas = yield* reader.GetQuotas(data.accounts).pipe(
+                Effect.map(draftQuotas),
+                Effect.orElseSucceed(() => ({ quotas: {} })),
+              )
+
+              return { ...data, ...quotas }
+            }),
           GetProviderUsage: (request) => reader.GetUsage(live && request?.force === true),
           MakeDefaultAccount: accounts.makeDefault,
           SignOutAccount: accounts.signOut,
