@@ -180,7 +180,7 @@ A directory with a `SKILL.md` file whose front matter has a `name` and a `descri
 _Avoid_: Command, prompt, recipe
 
 **Personal instructions**:
-The `~/.harness/AGENTS.md` file of the server user. Thread creation puts it in the system prompt of every new thread, before the project instructions.
+The `~/.agents/AGENTS.md` file of the server user. Thread creation puts it in the system prompt of every new thread, before the project instructions.
 
 **Directory instructions**:
 An `AGENTS.md` file in a directory below the working directory of a thread. The loop sends it to the model after a tool first reads or changes a file under that directory, and again after the file changes or a compaction removes it.

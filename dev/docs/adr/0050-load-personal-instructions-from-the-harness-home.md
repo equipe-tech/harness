@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-09
 
-**Status:** Accepted
+**Status:** Superseded by [ADR-0068](0068-load-personal-instructions-from-the-shared-agents-folder.md)
 
 ## Context
 

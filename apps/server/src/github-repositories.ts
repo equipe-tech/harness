@@ -34,6 +34,7 @@ import { pagesFrom, pageSize, repositoryPage } from './github-repository-page.ts
 import type { RepositoryRow } from './github-repository-page.ts'
 import { expandPath, shownPath } from './home-paths.ts'
 import { ProjectFolders } from './project-folders.ts'
+import { insideReservedFolder } from './reserved-folders.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 const cloneCredentials = ChildProcess.setEnv({
@@ -282,8 +283,13 @@ export class GitHubRepositories extends Context.Service<
         const clone = (request: CloneRepository) =>
           Stream.callback<CloneProgress, WorkspaceError>((queue) =>
             Effect.gen(function* () {
-              const { token } = yield* session(request.login)
               const target = expandPath(request.path, home)
+
+              if (yield* insideReservedFolder(fs, home, target)) {
+                return yield* new WorkspaceError({ reason: 'InvalidInput' })
+              }
+
+              const { token } = yield* session(request.login)
 
               const staging = yield* stageFolder(fs, target)
 

@@ -61,7 +61,7 @@ export const placement = Effect.fnUntraced(function* ({
   const files = Layer.succeed(FileSystem.FileSystem, {
     ...fs,
     readFileString: (path, encoding) => {
-      if (beforeCheckout && path === join(directory, '.harness', 'AGENTS.md')) {
+      if (beforeCheckout && path === join(directory, '.agents', 'AGENTS.md')) {
         return beforeCheckout(project).pipe(Effect.andThen(fs.readFileString(path, encoding)))
       }
 

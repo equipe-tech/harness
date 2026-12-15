@@ -39,7 +39,7 @@ const instructionsFile = (fs: FileSystem.FileSystem, file: string, heading: stri
 
 export const personalInstructions = (home: string) =>
   Effect.flatMap(FileSystem.FileSystem, (fs) =>
-    instructionsFile(fs, join(home, '.harness', 'AGENTS.md'), '~/.harness/AGENTS.md'),
+    instructionsFile(fs, join(home, '.agents', 'AGENTS.md'), '~/.agents/AGENTS.md'),
   )
 
 export const projectPrompt = (cwd: string, personal: string) =>

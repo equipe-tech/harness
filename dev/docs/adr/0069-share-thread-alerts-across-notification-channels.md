@@ -1,4 +1,4 @@
-# ADR-0068: Share thread alerts across notification channels
+# ADR-0069: Share thread alerts across notification channels
 
 **Date:** 2026-12-15
 
