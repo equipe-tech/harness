@@ -15,7 +15,7 @@ import type {
   Workspace,
   WorktreeOutcome,
 } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect, Layer, Queue, Stream } from 'effect'
+import { Array as Arr, Deferred, Effect, Layer, Queue, Stream } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { RpcGroup } from 'effect/rpc'
 import { TestClock } from 'effect/testing'
@@ -1674,7 +1674,7 @@ test('retries the original request once when the detail watch recovers before th
 
     yield* play.expect(HtmlLocator.role('alert')).toExist()
 
-    const original = { id, text, inputId: sent[0]?.inputId }
+    const original = { id, text, inputId: Arr.getUnsafe(sent, 0).inputId }
 
     yield* Queue.offer(frames, null)
 
