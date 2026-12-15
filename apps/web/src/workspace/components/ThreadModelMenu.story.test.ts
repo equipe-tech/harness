@@ -232,6 +232,54 @@ test('keeps a saved account that discovery omits when the pick changes another s
   expect(story.pending.map(({ command }) => command.args)).toEqual([
     expect.objectContaining({ thinking: 'low', changed: ['thinking'] }),
   ])
+
+  const optimistic = story.pending.flatMap(({ command }) => command.optimistic)
+
+  expect(
+    Query.applyPatches(
+      optimistic,
+      GetThread,
+      { id, preview: false },
+      {
+        ...thread,
+        account: 'removed',
+      },
+    ),
+  ).toMatchObject({ account: 'removed', thinking: 'low' })
+})
+
+test('saves the thinking change required by the new account and ignores a stale account pick', () => {
+  const story = start({ ...props, open: true, account: 'work' }).loaded('usage', {
+    accounts: [
+      {
+        provider: 'Codex',
+        id: 'personal',
+        label: 'Personal',
+        windows: [],
+        health: {
+          status: 'Ready',
+          checkedAt: 10,
+          models: [{ id: 'sol', thinkingLevels: ['low'] }],
+        },
+      },
+    ],
+  })
+
+  const settings = { model: 'sol', thinking: 'high', speed: 'ultrafast', account: 'personal' }
+
+  story.send(pick(settings)).emitted(saving)
+
+  expect(story.pending.map(({ command }) => command.args)).toMatchObject([
+    { account: 'personal', thinking: 'low', changed: ['thinking', 'account'] },
+  ])
+
+  story
+    .resolve(ChangeThreadSettings, Component.noop)
+    .emitted(saved)
+    .loaded('choices', { ...choices, accounts: choices.accounts.slice(0, 1) })
+    .send(pick(settings))
+
+  expect(story.pending).toEqual([])
 })
 
 test('sends no change while the thread has an open run', () => {

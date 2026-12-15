@@ -13,12 +13,12 @@ import { AddProject } from '../../projects/project-commands.ts'
 import { BrowseFolders } from '../../queries/BrowseFolders.ts'
 import { GetNewChat } from '../../queries/GetNewChat.ts'
 import { GetProjectCheckout } from '../../queries/GetProjectCheckout.ts'
+import { GetProviderUsage } from '../../queries/GetProviderUsage.ts'
 import { ListSkills } from '../../queries/ListSkills.ts'
 import { SearchFiles } from '../../queries/SearchFiles.ts'
-import { ModelPreferences, preferredNewChat } from '../../settings/model-preferences.ts'
+import { ModelPreferences } from '../../settings/model-preferences.ts'
 import {
   addedImages,
-  attachmentIds,
   DraftImage,
   emptyAttachments,
   failedImage,
@@ -35,12 +35,7 @@ import {
   withoutTriggerText,
   withTriggerChip,
 } from '../composer-trigger.ts'
-import {
-  editedChips,
-  submittedMentions,
-  uploadedChipImage,
-  withChipsOfImages,
-} from '../image-chips.ts'
+import { editedChips, uploadedChipImage, withChipsOfImages } from '../image-chips.ts'
 import { emptyMessage } from '../message-draft.ts'
 import {
   blankNewChatDraft,
@@ -60,6 +55,7 @@ import {
   NewChatMessage,
   NewChatModel,
   canNameWorktree,
+  chatChoices,
   checkoutChoice,
   checkoutPick,
   chosenProject,
@@ -71,11 +67,12 @@ import {
   newChatCommands,
   newChatDrawer,
   newChatModel,
+  pickedChatSettings,
   projectPick,
   requestedCheckout,
-  retriedCreate,
   sendBlocked,
 } from '../new-chat-state.ts'
+import { newChatSubmission } from '../new-chat-submission.ts'
 import { ProjectsTag } from '../projects-tag.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { PendingMessage, submittedMessage } from '../thread-draft.ts'
@@ -208,25 +205,13 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
     return $.model
   }
 
-  const { model, thinking, speed, account } = newChatModel(
-    preferredNewChat(data.value, $.props.models),
+  const input = newChatSubmission(
+    newInputId,
     $.model,
-  )
-
-  const mentions = submittedMentions($.model)
-
-  const input = retriedCreate($.model.submitted, {
-    inputId: newInputId,
-    text: $.model.message.text,
-    ...($.model.images.length > 0 && { attachmentIds: attachmentIds($.model) }),
-    ...(mentions.length > 0 && { mentions }),
+    chatChoices(data.value, $.props.models, $.queries.usage),
     project,
     checkout,
-    model,
-    thinking,
-    speed,
-    ...(account !== null && { account }),
-  })
+  )
 
   const { inputId } = input
 
@@ -433,8 +418,11 @@ const updateChat = NewChatDef.update({
   PickedBranchName: ($, { name }) =>
     canNameWorktree($.model) ? $.evolve({ ...closedMenu, branchName: name }) : $.model,
   PickedCheckout: ($, { value }) => $.evolve({ ...closedMenu, ...checkoutPick($.model, value) }),
-  PickedModelSettings: ($, { settings }) =>
-    $.model.sending ? $.model : $.evolve({ settings, error: null }),
+  PickedModelSettings: ($, { settings }) => {
+    const picked = pickedChatSettings($, settings)
+
+    return picked === undefined ? $.model : $.evolve({ settings: picked, error: null })
+  },
 })
 
 export const NewChatNoDeps = NewChatDef.make({
@@ -475,7 +463,7 @@ export const NewChatNoDeps = NewChatDef.make({
         )
     }
 
-    return newChatView(h, model, preferredNewChat(newChat.value, h.props.models))
+    return newChatView(h, model, chatChoices(newChat.value, h.props.models, h.queries.usage))
   },
 })
 
@@ -483,6 +471,7 @@ export const NewChat = NewChatNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(
       GetNewChat.layer,
+      GetProviderUsage.layer,
       BrowseFolders.layer,
       GetProjectCheckout.layer,
       SearchFiles.layer,

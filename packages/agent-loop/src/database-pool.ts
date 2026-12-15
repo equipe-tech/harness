@@ -1,7 +1,6 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
-import { Clock, Deferred, Effect, Pool, Stream } from 'effect'
-import type { Scope } from 'effect'
+import { Clock, Deferred, Effect, Exit, Pool, Scope, Stream } from 'effect'
 import { SqlClient, Statement } from 'effect/sql'
 import type { SqlConnection } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
@@ -14,7 +13,6 @@ import type {
   WorkerRequest,
   WorkerResponse,
   WorkerSuccess,
-  WorkspaceSnapshotData,
 } from './database-protocol.ts'
 
 declare const HARNESS_BUNDLED: boolean
@@ -33,6 +31,33 @@ export type StartDatabaseWorker = (entry: URL, readonly: boolean) => Worker
 type PendingRequest = {
   readonly reply: Deferred.Deferred<WorkerSuccess, SqlError>
   readonly timer: ReturnType<typeof setTimeout>
+}
+
+const cachedRead = <A>(
+  version: Effect.Effect<ReadonlyArray<unknown>, SqlError>,
+  read: Effect.Effect<A, SqlError>,
+) => {
+  let cached: { readonly data: number; readonly schema: number; readonly value: A } | undefined
+
+  return Effect.gen(function* () {
+    const [data, schema] = yield* version
+
+    if (cached && cached.data === data && cached.schema === schema) {
+      return cached.value
+    }
+
+    const value = yield* read
+
+    if (typeof data === 'number' && typeof schema === 'number' && value !== null) {
+      const [currentData, currentSchema] = yield* version
+
+      if (currentData === data && currentSchema === schema) {
+        cached = { data, schema, value }
+      }
+    }
+
+    return value
+  })
 }
 
 const acquire = Effect.fnUntraced(function* (
@@ -162,19 +187,43 @@ const acquire = Effect.fnUntraced(function* (
     executeStream: () => Stream.die('SQLite streaming is not supported'),
   }
 
+  const version = Effect.map(
+    values(
+      'SELECT data_version, schema_version FROM pragma_data_version, pragma_schema_version',
+      [],
+    ),
+    (result) => result[0] ?? [],
+  )
+
+  const taskProgress = (
+    threads: ReadonlyArray<ThreadId> | null,
+  ): Effect.Effect<ReadonlyArray<TaskProgressRow> | null, SqlError> =>
+    Effect.flatMap(
+      send((id) => ({ _tag: 'TaskProgress', id, threads })),
+      (response) =>
+        response._tag === 'TaskProgress'
+          ? Effect.succeed(response.value)
+          : Effect.fail(lostWorkerError()),
+    )
+
+  const openTasks = cachedRead(version, taskProgress(null))
+
+  const snapshot = cachedRead(
+    version,
+    Effect.flatMap(
+      send((id) => ({ _tag: 'WorkspaceSnapshot', id })),
+      (response) =>
+        response._tag === 'WorkspaceSnapshot'
+          ? Effect.succeed(response.value)
+          : Effect.fail(lostWorkerError()),
+    ),
+  )
+
   return {
     connection,
     closed: () => closed,
-    taskProgress: (
-      threads: ReadonlyArray<ThreadId> | null,
-    ): Effect.Effect<ReadonlyArray<TaskProgressRow> | null, SqlError> =>
-      Effect.flatMap(
-        send((id) => ({ _tag: 'TaskProgress', id, threads })),
-        (response) =>
-          response._tag === 'TaskProgress'
-            ? Effect.succeed(response.value)
-            : Effect.fail(lostWorkerError()),
-      ),
+    taskProgress: (threads: ReadonlyArray<ThreadId> | null) =>
+      threads === null ? openTasks : taskProgress(threads),
     append: (request: {
       readonly threadId: ThreadId
       readonly events: ReadonlyArray<ThreadEventData>
@@ -194,14 +243,7 @@ const acquire = Effect.fnUntraced(function* (
               : Effect.fail(lostWorkerError()),
         ),
       ),
-    workspaceSnapshot: (): Effect.Effect<WorkspaceSnapshotData | null, SqlError> =>
-      Effect.flatMap(
-        send((id) => ({ _tag: 'WorkspaceSnapshot', id })),
-        (response) =>
-          response._tag === 'WorkspaceSnapshot'
-            ? Effect.succeed(response.value)
-            : Effect.fail(lostWorkerError()),
-      ),
+    workspaceSnapshot: () => snapshot,
   }
 })
 
@@ -209,25 +251,22 @@ type WorkerLease = Effect.Success<ReturnType<typeof acquire>>
 
 const checkout = (pool: Pool.Pool<WorkerLease, never>) =>
   Effect.gen(function* () {
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const lease = yield* Pool.get(pool)
+    const owner = yield* Effect.scope
+
+    while (true) {
+      const scope = yield* Scope.fork(owner)
+      const lease = yield* Scope.provide(Pool.get(pool), scope)
+
+      yield* Scope.addFinalizerExit(scope, () =>
+        lease.closed() ? Pool.invalidate(pool, lease) : Effect.void,
+      )
 
       if (!lease.closed()) {
-        yield* Effect.addFinalizer(() =>
-          lease.closed() ? Pool.invalidate(pool, lease) : Effect.void,
-        )
-
         return lease
       }
 
-      yield* Pool.invalidate(pool, lease)
+      yield* Scope.close(scope, Exit.void)
     }
-
-    const lease = yield* Pool.get(pool)
-
-    yield* Effect.addFinalizer(() => (lease.closed() ? Pool.invalidate(pool, lease) : Effect.void))
-
-    return lease
   })
 
 export const databasePool = Effect.fnUntraced(function* (

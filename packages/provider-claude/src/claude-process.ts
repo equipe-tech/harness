@@ -29,7 +29,7 @@ const transportFailed = (message: string) =>
 export const unavailable = (message: string) =>
   new ProviderError({ reason: 'ProviderUnavailable', message })
 
-export const checkCli = Effect.fnUntraced(
+export const detectCli = Effect.fnUntraced(
   function* (spawner: ChildProcessSpawner.ChildProcessSpawner['Service'], command: ClaudeLaunch) {
     const child = yield* spawner.spawn(
       ChildProcess.make(command.command, [...command.args, '--version'], {
@@ -52,13 +52,10 @@ export const checkCli = Effect.fnUntraced(
 
     const version = readCliVersion(output)
 
-    if (!version || !Bun.semver.satisfies(version, `>=${minimumCliVersion}`)) {
-      return yield* unavailable(
-        `Claude CLI ${minimumCliVersion} or later is required; detected ${version ?? 'no version'}.`,
-      )
+    return {
+      version,
+      compatible: version !== undefined && Bun.semver.satisfies(version, `>=${minimumCliVersion}`),
     }
-
-    return version
   },
   (effect) =>
     effect.pipe(
@@ -72,6 +69,21 @@ export const checkCli = Effect.fnUntraced(
       }),
     ),
 )
+
+export const checkCli = Effect.fnUntraced(function* (
+  spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],
+  command: ClaudeLaunch,
+) {
+  const { version, compatible } = yield* detectCli(spawner, command)
+
+  if (!compatible || !version) {
+    return yield* unavailable(
+      `Claude CLI ${minimumCliVersion} or later is required; detected ${version ?? 'no version'}.`,
+    )
+  }
+
+  return version
+})
 
 export const startProcess = Effect.fnUntraced(function* (
   spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],

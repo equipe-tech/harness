@@ -12,6 +12,7 @@ import { RpcClient, RpcSerialization } from 'effect/rpc'
 import { Socket } from 'effect/socket'
 import { TestClock } from 'effect/testing'
 
+import { interruptibleWatch, workspaceProtocol } from '../../workspace-rpc.test-utils.ts'
 import {
   applyThreadFrame,
   ThreadWatch,
@@ -112,6 +113,78 @@ test('the authenticated watch opts into read metadata and keeps the timeline acr
 
   expect(received).toEqual([done, { ...done, status: 'Idle' }, done])
   expect(received[1]?.timeline).toBe(received[0]?.timeline)
+})
+
+const afterWatchRetry = <A, E>(pull: Effect.Effect<A, E>, publish: Effect.Effect<boolean>) =>
+  Effect.gen(function* () {
+    const next = yield* Effect.forkChild(pull, { startImmediately: true })
+
+    yield* TestClock.adjust('400 millis')
+
+    yield* publish
+
+    return yield* Fiber.join(next)
+  })
+
+test('a healthy list update separates a detail-only recovery from a later outage', async () => {
+  await Effect.gen(function* () {
+    const rows = yield* Queue.unbounded<Workspace | null>()
+    const frames = yield* Queue.unbounded<ThreadDetail | ThreadFrame | null>()
+    const workspace = { threads: [row], preview: false }
+    const protocol = workspaceProtocol(interruptibleWatch(rows), () => interruptibleWatch(frames))
+    const watches = workspaceWatches(protocol, { token: () => undefined, lock: () => undefined })
+
+    yield* Effect.gen(function* () {
+      const watchThread = yield* ThreadWatch
+      const list = yield* Stream.toPull(yield* WorkspaceWatch)
+      const detail = yield* Stream.toPull(watchThread(thread.id))
+
+      yield* Queue.offer(rows, workspace)
+
+      yield* list
+
+      yield* Queue.offer(frames, { ...thread, sequence: 8 })
+
+      yield* detail
+
+      yield* Queue.offer(frames, null)
+
+      const [restored] = yield* afterWatchRetry(detail, Queue.offer(frames, thread))
+
+      expect(restored.sequence).toBe(1)
+
+      yield* Queue.offer(frames, { ...thread, sequence: 0 })
+
+      yield* Queue.offer(frames, { _tag: 'Streaming', from: 0, text: 'Live' })
+
+      expect(yield* detail).toEqual([{ ...restored, streaming: 'Live' }])
+
+      yield* Queue.offer(rows, { threads: [], preview: false })
+
+      yield* list
+
+      yield* Queue.offer(rows, null)
+
+      yield* list
+
+      const [recovered] = yield* afterWatchRetry(list, Queue.offer(rows, workspace))
+
+      expect(recovered.reconnectGeneration).not.toBe(restored.reconnectGeneration)
+
+      yield* Queue.offer(frames, null)
+
+      expect(yield* detail).toEqual([{ ...thread, streaming: 'Live' }])
+
+      const [fresh] = yield* afterWatchRetry(detail, Queue.offer(frames, thread))
+
+      expect(fresh.reconnectGeneration).toBe(recovered.reconnectGeneration)
+    }).pipe(Effect.provide(watches))
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestClock.layer()),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
 })
 
 test('metadata cannot replace a different thread, newer detail or active run', () => {

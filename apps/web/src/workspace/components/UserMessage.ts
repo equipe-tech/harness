@@ -209,17 +209,23 @@ export const userMessage = <M>(
   thread: ThreadId,
   workers: Workers,
   sentAt: number | null,
+  sendsAt?: number | null,
 ) => {
   const { text, sequence, attachments = [] } = entry
+  const queued = sendsAt !== undefined
   const hasText = text.trim().length > 0
   const hasBubble = attachments.length === 0 || hasText || Boolean(entry.mentions?.length)
   const limit = hasText ? previewEnd(text) : undefined
 
   const actions = (toggle?: View.Input<M>) =>
-    (hasText || sentAt !== null) &&
+    (hasText || sentAt !== null || queued) &&
     h.div.class('message-actions user-message-actions').children(
       toggle,
-      sentAt !== null && messageTime(h, sentAt),
+      queued
+        ? h.span
+            .class('message-queued')
+            .children(...(sendsAt === null ? ['Queued'] : ['Sends at ', messageTime(h, sendsAt)]))
+        : sentAt !== null && messageTime(h, sentAt),
       hasText &&
         CopyButton(h, {
           key: `copy-${thread}-${sequence}`,
@@ -249,7 +255,11 @@ export const userMessage = <M>(
               bubble,
             )
 
-    return h.div.key(String(sequence)).class('user-message').children(body, actions(fold?.toggle))
+    return h.div
+      .key(String(sequence))
+      .class('user-message')
+      .attr('data-queued', queued ? '' : undefined)
+      .children(body, actions(fold?.toggle))
   }
 
   if (limit === undefined) {

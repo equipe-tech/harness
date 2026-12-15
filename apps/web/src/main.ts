@@ -9,6 +9,7 @@ import { openAccess } from './Access.ts'
 import { AppMessage } from './app-state.ts'
 import { App } from './App.ts'
 import { pairBrowser } from './Pairing.ts'
+import { BrowserAccessSignal } from './queries/GetRecentThread.ts'
 import { loadBackgroundImage } from './settings/background-image.ts'
 import { applyTheme, loadPreferences } from './settings/preferences.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
@@ -51,6 +52,15 @@ if (pairing) {
 if (container) {
   const access = openAccess()
   const token = access.token()
+
+  access.signal.addEventListener(
+    'abort',
+    () => {
+      container.hidden = true
+      container.inert = true
+    },
+    { once: true },
+  )
 
   const http = Layer.effect(
     HttpClient.HttpClient,
@@ -115,6 +125,7 @@ if (container) {
       storage,
       workspaceWatches(socket, access),
     ]),
-    Effect.runFork,
+    Effect.provideService(BrowserAccessSignal, access.signal),
+    (app) => Effect.runFork(app, { signal: access.signal }),
   )
 }

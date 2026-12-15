@@ -84,6 +84,8 @@ export const pairingCodes = () => {
   return { mint, redeem }
 }
 
+export const workspaceScope = (key: SessionKey) => sign(key, ['workspace', 'drafts'])
+
 export const mintSession = (key: SessionKey, now: number) =>
   Effect.gen(function* () {
     const expiresAt = String(now + Duration.toMillis(sessionLifetime))

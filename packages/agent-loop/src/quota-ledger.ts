@@ -1,11 +1,14 @@
-import { Quota } from '@harness/contracts/provider-quota'
-import { Clock, Context, Effect, Layer, Option, Schema } from 'effect'
+import { Quota, quotaAppliesToModel } from '@harness/contracts/provider-quota'
+import { Clock, Context, Effect, Layer, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
+import type { Statement } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
 
 import { threadDatabaseWriter } from './thread-database.ts'
 
 type QuotaAccount = { readonly provider: string; readonly account?: string }
+
+type MeterTarget = QuotaAccount & { readonly model?: string | undefined }
 
 export type QuotaObservation = Quota & QuotaAccount
 
@@ -13,7 +16,10 @@ export class QuotaLedger extends Context.Service<
   QuotaLedger,
   {
     readonly observe: (observation: QuotaObservation) => Effect.Effect<void, SqlError>
-    readonly limited: (provider: string) => Effect.Effect<ReadonlySet<string>, SqlError>
+    readonly limited: (
+      provider: string,
+      model: string,
+    ) => Effect.Effect<ReadonlySet<string>, SqlError>
   }
 >()('@harness/agent-loop/QuotaLedger') {
   static readonly sqlite = (filename: string) =>
@@ -69,43 +75,30 @@ const makeLedger = Effect.gen(function* () {
         WHERE excluded.observed_at >= provider_quota.observed_at
       `.pipe(Effect.asVoid)
     },
-    limited: (provider) =>
+    limited: (provider, model) =>
       Clock.currentTimeMillis.pipe(
         Effect.flatMap(
-          (now) => sql<{ readonly account: string }>`
-            SELECT DISTINCT account FROM provider_quota
+          (now) => sql<{ readonly account: string; readonly window: Quota['window'] }>`
+            SELECT account, window FROM provider_quota
             WHERE provider = ${provider} AND used_percent >= 100 AND resets_at > ${now}
           `,
         ),
-        Effect.map((rows) => new Set(rows.map(({ account }) => account))),
+        Effect.map((rows) => {
+          const limited = new Set<string>()
+
+          for (const { account, window } of rows) {
+            if (quotaAppliesToModel(window, model)) {
+              limited.add(account)
+            }
+          }
+
+          return limited
+        }),
       ),
   })
 })
 
-export const readQuota = (sql: SqlClient.SqlClient) => {
-  const find = SqlSchema.findOneOption({
-    Request: Schema.Struct({
-      provider: Schema.NonEmptyString,
-      account: Schema.String,
-      now: Schema.Number,
-    }),
-    Result: Quota,
-    execute: ({ provider, account, now }) => sql`
-      SELECT used_percent AS usedPercent, window, resets_at AS resetsAt, observed_at AS observedAt
-      FROM provider_quota
-      WHERE provider = ${provider} AND account = ${account} AND resets_at > ${now}
-      ORDER BY used_percent DESC, observed_at DESC, window LIMIT 1
-    `,
-  })
-
-  return ({ provider, account = '' }: QuotaAccount) =>
-    Clock.currentTimeMillis.pipe(
-      Effect.flatMap((now) => find({ provider, account, now })),
-      Effect.map(Option.getOrUndefined),
-    )
-}
-
-export const readQuotaWindows = (sql: SqlClient.SqlClient) => {
+const activeWindows = (sql: SqlClient.SqlClient, order: Statement.Fragment) => {
   const find = SqlSchema.findAll({
     Request: Schema.Struct({
       provider: Schema.NonEmptyString,
@@ -117,10 +110,21 @@ export const readQuotaWindows = (sql: SqlClient.SqlClient) => {
       SELECT used_percent AS usedPercent, window, resets_at AS resetsAt, observed_at AS observedAt
       FROM provider_quota
       WHERE provider = ${provider} AND account = ${account} AND resets_at > ${now}
-      ORDER BY window
+      ORDER BY ${order}
     `,
   })
 
   return ({ provider, account = '' }: QuotaAccount) =>
     Clock.currentTimeMillis.pipe(Effect.flatMap((now) => find({ provider, account, now })))
+}
+
+export const readQuotaWindows = (sql: SqlClient.SqlClient) => activeWindows(sql, sql`window`)
+
+export const readQuota = (sql: SqlClient.SqlClient) => {
+  const ranked = activeWindows(sql, sql`used_percent DESC, observed_at DESC, window`)
+
+  return ({ model, ...account }: MeterTarget) =>
+    Effect.map(ranked(account), (windows) =>
+      windows.find(({ window }) => model === undefined || quotaAppliesToModel(window, model)),
+    )
 }

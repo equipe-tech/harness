@@ -116,6 +116,7 @@ export const ThreadEventData = Schema.Union([
     mentions: Mentions,
     account: Schema.optionalKey(Schema.NonEmptyString),
     continuation: Schema.optionalKey(Schema.Literal(true)),
+    model: Schema.optionalKey(Schema.NonEmptyString),
     background: Schema.optionalKey(
       Schema.Union([
         Schema.Literal(true),

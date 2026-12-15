@@ -224,9 +224,17 @@ const readThread = (id: ThreadId) => {
 const previewEvents = (id: ThreadId) =>
   id === dossier.id ? dossierEvents : (cases.find((entry) => entry.id === id)?.events ?? [])
 
+const previewAccountUsage = () =>
+  Effect.succeed({
+    accounts: previewAccounts.map((account) => ({
+      ...account,
+      windows: previewUsage.get(account.id) ?? [],
+    })),
+  })
+
 export const previewWorkspace = Layer.succeed(WorkspaceReader, {
   background: commands.background,
-  GetQuotas: () => Effect.succeed({ Codex: previewQuota }),
+  GetQuotas: previewAccountUsage,
   revision: (id) =>
     Effect.succeed({
       sequence: 0,
@@ -244,13 +252,7 @@ export const previewWorkspace = Layer.succeed(WorkspaceReader, {
       quota: undefined,
     }),
   MarkThreadRead: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-  GetUsage: () =>
-    Effect.succeed({
-      accounts: previewAccounts.map((account) => ({
-        ...account,
-        windows: previewUsage.get(account.id) ?? [],
-      })),
-    }),
+  GetUsage: previewAccountUsage,
   readWorkspace: () => Effect.succeed({ threads, preview: true }),
   readThread,
   GetThread: ({ id }) => Effect.map(readThread(id), ({ detail }) => detail),

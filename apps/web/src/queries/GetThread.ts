@@ -1,6 +1,6 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Cache, Effect, Layer, Option, Schema, Stream } from 'effect'
+import { Effect, Layer, Schema, Stream } from 'effect'
 import { Query } from 'effect/ui'
 
 import {
@@ -10,30 +10,6 @@ import {
   workspaceFailure,
 } from '../workspace/services/WorkspaceClient.ts'
 import { GetRecentThread, RecentThreads } from './GetRecentThread.ts'
-
-const currentDetails = (
-  id: ThreadId,
-  source: Stream.Stream<typeof WatchedThread.Type, WorkspaceError>,
-  recent: RecentThreads['Service'],
-) =>
-  Stream.unwrap(
-    Effect.gen(function* () {
-      const previous = yield* Cache.getOption(recent, id)
-      let sequence = Option.getOrNull(previous)?.sequence ?? 0
-
-      return source.pipe(
-        Stream.filter((detail) => {
-          if (detail.id !== id || detail.sequence < sequence) {
-            return false
-          }
-
-          sequence = detail.sequence
-
-          return true
-        }),
-      )
-    }),
-  )
 
 export class GetThread extends Query.StreamService<GetThread>()('workspace/GetThread', {
   args: { id: ThreadId, preview: Schema.Boolean, generation: Schema.optionalKey(Schema.Natural) },
@@ -58,15 +34,15 @@ export class GetThread extends Query.StreamService<GetThread>()('workspace/GetTh
                 ),
               ),
             )
-          : currentDetails(id, watchThread(id), recent)
+          : watchThread(id)
 
         return source.pipe(
           Stream.tapError(({ reason }) => {
             if (reason === 'Unauthorized') {
-              return Cache.invalidateAll(recent)
+              return recent.close
             }
 
-            return preview || reason === 'Unavailable' ? Effect.void : Cache.invalidate(recent, id)
+            return preview || reason === 'Unavailable' ? Effect.void : recent.forget(id)
           }),
         )
       }

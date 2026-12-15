@@ -120,7 +120,7 @@ export const eventIndexes = (sql: SqlClient.SqlClient, names: ReadonlyArray<stri
 
 const TaskProgress = Schema.Struct({ threadId: ThreadId, sequence: ThreadSequence })
 
-const decodeTaskProgress = Schema.decodeUnknownEffect(Schema.Array(TaskProgress))
+export const decodeTaskProgress = Schema.decodeUnknownEffect(Schema.Array(TaskProgress))
 
 export const taskProgress = (
   sql: SqlClient.SqlClient,

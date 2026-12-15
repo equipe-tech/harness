@@ -19,6 +19,7 @@ import {
   sessionCrypto,
   sessionKey,
   verifySession,
+  workspaceScope,
 } from './browser-session.ts'
 import { previewProjectFolders } from './preview-workspace.ts'
 import { serveWorkspace } from './server.ts'
@@ -204,6 +205,15 @@ test('pairs the browser once and returns the session in the body without a cooki
 
   const reused = await pair(token)
 
+  const scope = paired.headers.get('x-harness-workspace-scope')
+
+  const [expected, different] = await withKeys((key, other) =>
+    Effect.all([workspaceScope(key), workspaceScope(other)]),
+  )
+
+  expect(scope).toBe(expected)
+  expect(scope).not.toBe(different)
+  expect(reused.headers.get('x-harness-workspace-scope')).toBeNull()
   expect(paired.status).toBe(200)
   expect(paired.headers.get('set-cookie')).toBeNull()
   expect(session).toMatch(/^\d+\.[\w-]{43}$/u)
