@@ -6026,8 +6026,7 @@ textarea:focus-visible {
       padding-inline: var(--space-3);
     }
     .shell-rail-collapsed .sheet-header,
-    .shell:not(:has(> .sidebar)) .sheet-header,
-    .shell-rail-collapsed.shell-workers-maximized .worker-tabs {
+    .shell:not(:has(> .sidebar)) .sheet-header {
       padding-inline-start: var(--window-controls-inset);
     }
     .title-where {
@@ -6050,6 +6049,9 @@ textarea:focus-visible {
   @media (min-width: 1021px) {
     .worker-panel {
       border-inline-start: var(--edge-hairline-width) solid var(--edge-default);
+    }
+    .shell-rail-collapsed.shell-workers-maximized .worker-tabs {
+      padding-inline-start: var(--window-controls-inset);
     }
   }
 
