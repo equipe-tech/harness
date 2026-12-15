@@ -177,6 +177,8 @@ const observeWorkspace = (open: OpenWatch) => {
     }),
     Stream.mapEffect((frame) =>
       Effect.gen(function* () {
+        traffic.receivedRows += frame.threads.length
+
         const state = applyWorkspaceFrame(held, frame)
 
         if (!state) {
@@ -188,8 +190,6 @@ const observeWorkspace = (open: OpenWatch) => {
         }
 
         held = state
-
-        traffic.receivedRows += frame.threads.length
 
         if (frame.sync?._tag === 'Delta') {
           traffic.deltas++
