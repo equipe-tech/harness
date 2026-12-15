@@ -30,8 +30,34 @@ export type Attempt =
   | {
       readonly _tag: 'Continuation'
       readonly id: ThreadId
+      readonly claim: Effect.Effect<void, WorkspaceError>
       readonly started: Deferred.Deferred<void, WorkspaceError>
     }
+
+export const makeContinuations = (
+  schedule: (attempt: Attempt) => Effect.Effect<void>,
+  attempts: ReadonlyMap<ThreadId, Attempt>,
+  wakes: Set<ThreadId>,
+) => {
+  const continuation = (id: ThreadId, claim: Effect.Effect<void, WorkspaceError> = Effect.void) => {
+    const started = Deferred.makeUnsafe<void, WorkspaceError>()
+
+    return Effect.as(schedule({ _tag: 'Continuation', id, started, claim }), started)
+  }
+
+  const resume = (id: ThreadId): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      if (attempts.has(id)) {
+        wakes.add(id)
+
+        return Effect.void
+      }
+
+      return Effect.asVoid(continuation(id))
+    })
+
+  return { continuation, resume }
+}
 
 export const threadOf = (attempt: Attempt) =>
   attempt._tag === 'Input' ? attempt.request.id : attempt.id
@@ -284,6 +310,8 @@ export const runAttempt =
       }
 
       if (current._tag === 'Continuation') {
+        yield* current.claim
+
         yield* Deferred.succeed(current.started, undefined)
 
         yield* loop.run(current.id)

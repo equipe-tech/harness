@@ -7,11 +7,13 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { GetNewChat } from '../../queries/GetNewChat.ts'
+import { GetProviderUsage } from '../../queries/GetProviderUsage.ts'
 import { GetThread } from '../../queries/GetThread.ts'
 import { WatchWorkspace } from '../../queries/WatchWorkspace.ts'
 import { pickerModels } from '../../settings/model-preferences.ts'
+import { pickerAccounts } from '../model-accounts.ts'
 import { modelLabel, modelMenu } from '../model-menu.ts'
-import { chosenModel, ModelSettings, modelSummary } from '../model-settings.ts'
+import { chosenModel, ModelSettings, modelSummary, pickedModel } from '../model-settings.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 
 export const SettingsFailure = Schema.Union([
@@ -36,16 +38,20 @@ export class ChangeThreadSettings extends Command.Service<ChangeThreadSettings>(
     error: Schema.Union([WorkspaceError, ThreadSettingsError]),
     mode: 'queue',
     group: ['id'],
-    optimistic: ({ id, provider, imageInput, model, thinking, speed, account }) => [
-      GetThread.patch({ id, preview: false }, ({ account: _saved, ...thread }) => ({
-        ...thread,
-        provider,
-        imageInput,
-        model,
-        thinking,
-        speed,
-        ...(account && { account }),
-      })),
+    optimistic: ({ id, provider, imageInput, model, thinking, speed, account, changed }) => [
+      GetThread.patch({ id, preview: false }, ({ account: saved, ...thread }) => {
+        const selected = changed.includes('account') ? account : saved
+
+        return {
+          ...thread,
+          provider,
+          imageInput,
+          model,
+          thinking,
+          speed,
+          ...(selected && { account: selected }),
+        }
+      }),
       WatchWorkspace.patch({}, (workspace) => ({
         ...workspace,
         threads: workspace.threads.map((thread) =>
@@ -113,8 +119,6 @@ export const ThreadModelMenuEvents = UiSchema.TaggedEnum({
   RequestedOpen: { open: Schema.Boolean },
 })
 
-const queries = { choices: { query: GetNewChat, args: () => ({}) } }
-
 const ThreadModelMenuDef = Html.component({
   name: 'ThreadModelMenu',
   props: Schema.Struct({
@@ -133,7 +137,15 @@ const ThreadModelMenuDef = Html.component({
   }),
   message: ThreadModelMenuMessage,
   events: ThreadModelMenuEvents,
-  queries,
+  queries: {
+    choices: { query: GetNewChat, args: () => ({}) },
+    usage: {
+      query: GetProviderUsage,
+      restore: false,
+      dropPrevious: true,
+      args: ({ props }) => (props.open && props.editable ? {} : undefined),
+    },
+  },
 })
 
 const picked = ThreadModelMenuDef.update('PickedModelSettings', ($, { settings }) => {
@@ -143,15 +155,22 @@ const picked = ThreadModelMenuDef.update('PickedModelSettings', ($, { settings }
     return $.model
   }
 
-  const { choice, ...next } = chosenModel(
-    choices.value.models,
-    $.props,
-    settings,
-    choices.value.accounts,
-  )
+  const accounts = pickerAccounts(choices.value.accounts, $.queries.usage)
+  const shown = chosenModel(choices.value.models, $.props, null, accounts)
 
-  const shown = chosenModel(choices.value.models, $.props, null, choices.value.accounts)
-  const saved = { ...$.props, account: shown.account }
+  const selection = pickedModel(choices.value.models, $.props, shown, settings, accounts)
+
+  if (selection === undefined) {
+    return $.model
+  }
+
+  const { choice, ...next } = selection
+
+  const saved = {
+    ...$.props,
+    account: choice?.provider === $.props.provider ? shown.account : ($.props.account ?? null),
+  }
+
   const changed = SettingsField.literals.filter((field) => next[field] !== saved[field])
 
   if (choice === undefined || changed.length === 0) {
@@ -207,14 +226,15 @@ export const ThreadModelMenuNoDeps = ThreadModelMenuDef.make({
       return modelLabel(h, h.props)
     }
 
-    const chosen = chosenModel(choices.value.models, h.props, null, choices.value.accounts)
+    const accounts = pickerAccounts(choices.value.accounts, h.queries.usage)
+    const chosen = chosenModel(choices.value.models, h.props, null, accounts)
 
     return modelMenu(h, {
       key: 'model',
       models: pickerModels(choices.value.models, h.props.picker),
-      accounts: choices.value.accounts,
+      accounts,
       chosen,
-      summary: modelSummary(chosen, h.props.provider),
+      summary: modelSummary({ ...chosen, thinking: h.props.thinking }, h.props.provider),
       open: h.props.open && h.props.editable,
       search: model.search,
       disabled: !h.props.editable,
@@ -228,7 +248,7 @@ export const ThreadModelMenuNoDeps = ThreadModelMenuDef.make({
 
 export const ThreadModelMenu = ThreadModelMenuNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(GetNewChat.layer, ChangeThreadSettings.layer).pipe(
+    Layer.mergeAll(GetNewChat.layer, GetProviderUsage.layer, ChangeThreadSettings.layer).pipe(
       Layer.provide(WorkspaceClient.layer),
     ),
   ),

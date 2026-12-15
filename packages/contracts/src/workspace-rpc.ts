@@ -47,6 +47,7 @@ import {
 } from './provider-account.ts'
 import { Quota } from './provider-quota.ts'
 import { Questions } from './question.ts'
+import { ResumeSchedule, SetQuotaResume } from './quota-resume.ts'
 import { ServerStatus } from './server-status.ts'
 import { ArchiveThread, UnarchiveThread } from './thread-archive.ts'
 import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
@@ -122,12 +123,20 @@ export const ThreadDetail = Schema.Struct({
   runStartedAt: RecordedAt,
   runUsage: Schema.optionalKey(RunUsage),
   stopSequence: Schema.optionalKey(ThreadSequence),
+  quotaResume: Schema.optionalKey(
+    Schema.Struct({
+      account: Schema.NonEmptyString,
+      schedule: Schema.optionalKey(ResumeSchedule),
+    }),
+  ),
   failure: Schema.optionalKey(ThreadFailure),
   pendingQuestion: Schema.optionalKey(PendingQuestion),
   meters: Schema.optionalKey(ThreadMeters),
 })
 
 export type ThreadDetail = typeof ThreadDetail.Type
+
+export { matchingQuota, ResumeSchedule, SetQuotaResume } from './quota-resume.ts'
 
 export const threadMetadataHeader = 'x-harness-thread-metadata'
 
@@ -285,12 +294,17 @@ export const WorkspaceRpc = RpcGroup.make(
     payload: { id: ThreadId, runId: RunId },
     error: WorkspaceError,
   }),
+  Rpc.make('SetQuotaResume', { payload: SetQuotaResume, error: WorkspaceError }),
   Rpc.make('CancelThreadInput', {
     payload: { id: ThreadId, inputId: SubmitThreadInput.fields.inputId },
     error: WorkspaceError,
   }),
   Rpc.make('GetNewChat', { success: NewChat, error: WorkspaceError }),
-  Rpc.make('GetProviderUsage', { success: ProviderUsage, error: WorkspaceError }),
+  Rpc.make('GetProviderUsage', {
+    payload: Schema.UndefinedOr(Schema.Struct({ force: Schema.Boolean })),
+    success: ProviderUsage,
+    error: WorkspaceError,
+  }),
   Rpc.make('MakeDefaultAccount', { payload: AccountTarget, error: WorkspaceError }),
   Rpc.make('SignOutAccount', { payload: AccountTarget, error: WorkspaceError }),
   Rpc.make('GetServerStatus', { success: ServerStatus, error: WorkspaceError }),

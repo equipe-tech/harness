@@ -24,8 +24,9 @@ import { defaultAccountsDirectory, makeClaudeAccounts, readAccount } from './cla
 import { billingError, importHistory, streamEpisode } from './claude-episode.ts'
 import { promptCacheTtl, supportsStructuredImport } from './claude-launch.ts'
 import { claudeModels } from './claude-models.ts'
-import { checkCli, startProcess, writeForResponse } from './claude-process.ts'
+import { checkCli, detectCli, startProcess, writeForResponse } from './claude-process.ts'
 import type { ClaudeCommand, ClaudeProcess } from './claude-process.ts'
+import { makeUsageProbe } from './claude-usage-probe.ts'
 import { invalidResponse, userLine } from './cli-protocol.ts'
 import { labeledHistory, userBlocks } from './history-import.ts'
 import { makeToolAliases } from './mcp-inband.ts'
@@ -340,6 +341,15 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
 
   return ModelProvider.of({
     models: claudeModels,
+    accountIssue: detectCli(spawner, command).pipe(
+      Effect.map(({ compatible, version }) => ({
+        provider: 'Claude' as const,
+        status: compatible ? ('SignedOut' as const) : ('Incompatible' as const),
+        ...(version && { version }),
+      })),
+      Effect.orElseSucceed(() => ({ provider: 'Claude', status: 'Unavailable' }) as const),
+    ),
+    probeUsage: makeUsageProbe(spawner, command, accounts),
     accounts: () =>
       Effect.map(accounts.list, (list) =>
         list.map(({ provider, id, label }) => ({ provider, id, label })),

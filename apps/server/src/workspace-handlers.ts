@@ -99,6 +99,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
             }),
           CancelThreadRun: ({ id, runId }) =>
             execution.cancel(id, runId).pipe(Effect.tap(changed(id))),
+          SetQuotaResume: execution.setQuotaResume,
           CancelThreadInput: ({ id, inputId }) =>
             execution.cancelInput(id, inputId).pipe(Effect.tap(changed(id))),
           GetNewChat: () =>
@@ -106,7 +107,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
               data: folders.newChat,
               quotas: reader.GetQuotas().pipe(Effect.orElseSucceed(() => ({}))),
             }).pipe(Effect.map(({ data, quotas }) => ({ ...data, quotas }))),
-          GetProviderUsage: () => reader.GetUsage(),
+          GetProviderUsage: (request) => reader.GetUsage(live && request?.force === true),
           MakeDefaultAccount: accounts.makeDefault,
           SignOutAccount: accounts.signOut,
           GetGitHubStatus: () => github.status,

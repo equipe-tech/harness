@@ -68,18 +68,21 @@ export const readAccount = Effect.fnUntraced(
 
     const output = yield* Stream.mkString(child.stdout.pipe(Stream.decodeText()))
 
-    yield* child.exitCode
+    const code = yield* child.exitCode
+    const status = Option.getOrUndefined(decodeStatus(output))
 
-    return Option.flatMap(decodeStatus(output), (status) =>
-      status.loggedIn && status.email
-        ? Option.some<ClaudeAccount>({
-            provider: 'Claude',
-            id: accountKey(status.email, status.orgId ?? undefined),
-            label: status.email,
-            directory,
-          })
-        : Option.none(),
-    )
+    if (code !== 0 && status?.loggedIn !== false) {
+      return yield* unavailable('Could not verify the Claude sign-in.')
+    }
+
+    return status?.loggedIn && status.email
+      ? Option.some<ClaudeAccount>({
+          provider: 'Claude',
+          id: accountKey(status.email, status.orgId ?? undefined),
+          label: status.email,
+          directory,
+        })
+      : Option.none<ClaudeAccount>()
   },
   (effect) =>
     effect.pipe(
@@ -200,15 +203,17 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
 
   const signedInAs = (account: ClaudeAccount) =>
     readAccount(spawner, command, account.directory).pipe(
-      Effect.option,
-      Effect.map((current) => Option.getOrUndefined(Option.flatten(current))?.id === account.id),
+      Effect.map((current) => Option.getOrUndefined(current)?.id === account.id),
     )
 
   const find = (id: string) =>
     Effect.gen(function* () {
       const listed = (yield* load(false)).find((account) => account.id === id)
 
-      if (listed !== undefined && (yield* signedInAs(listed))) {
+      if (
+        listed !== undefined &&
+        (yield* signedInAs(listed).pipe(Effect.orElseSucceed(() => false)))
+      ) {
         return listed
       }
 
@@ -327,6 +332,7 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
     fresh: load(true),
     all: readAll,
     find,
+    signedInAs,
     retain,
     abandon,
     signOut,

@@ -31,6 +31,7 @@ import type { FieldKeys } from './ChipEditor.ts'
 import { composerDrawer, fieldDrawer } from './ComposerDrawer.ts'
 import type { Drawer } from './ComposerDrawer.ts'
 import { PreviewImage } from './PreviewImage.ts'
+import { quotaResume } from './QuotaResume.ts'
 import { ThreadModelMenu } from './ThreadModelMenu.ts'
 import type { SettingsFailure } from './ThreadModelMenu.ts'
 
@@ -283,6 +284,7 @@ const continueButton = <M>(h: Html.H<M>, send: Send) =>
     .children(icon(h, 'play'))
 
 type Frame<M, R, S> = {
+  readonly resume?: View.Content<M, R> | undefined
   readonly label: string
   readonly drawer: Drawer<M> | undefined
   readonly live: boolean
@@ -304,6 +306,7 @@ export const composerFrame = <M, R = never, S = never>(h: Html.H<M>, frame: Fram
     .children(
       frame.above,
       frame.notice && h.p.class('composer-notice').attr('role', 'alert').children(frame.notice),
+      frame.resume,
       h.form
         .class('composer')
         .attr('data-mode', frame.live ? 'live' : 'preview')
@@ -319,6 +322,7 @@ export const composerFrame = <M, R = never, S = never>(h: Html.H<M>, frame: Fram
     )
 
 type Controls<M> = {
+  readonly now: number | null
   readonly message: MessageDraft
   readonly blocked: boolean
   readonly retry: M | undefined
@@ -420,6 +424,7 @@ const liveComposer = <M, R>(
     label: 'Reply',
     live: true,
     notice: controls.notice,
+    resume: quotaResume(h, thread, controls.now, controls.continuation?.blocked !== false),
     submit: controls.submit,
     raised: [
       composerImages(h, controls.images),

@@ -9,6 +9,7 @@ import type { H } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { navigated } from './app-thread-navigation.ts'
+import { GetProviderUsage } from './queries/GetProviderUsage.ts'
 import { AppearancePage } from './settings/components/AppearancePage.ts'
 import { composerPage } from './settings/components/ComposerPage.ts'
 import { ConnectionsPage } from './settings/components/ConnectionsPage.ts'
@@ -22,6 +23,7 @@ import { threadsPage } from './settings/components/ThreadsPage.ts'
 import { UsagePage } from './settings/components/UsagePage.ts'
 import { ApplyTheme, SavePreferences } from './settings/preferences.ts'
 import type { Preferences } from './settings/preferences.ts'
+import { quotaNotificationClicks } from './settings/quota-alerts.ts'
 import type { SettingsArea } from './settings/settings-area.ts'
 import {
   AnnounceThread,
@@ -40,6 +42,7 @@ const changedPreferences = (preferences: Preferences) =>
   AppMessage.ChangedPreferences({ preferences })
 
 export const settingsLayer = Layer.mergeAll(
+  GetProviderUsage.layer,
   SavePreferences.layer,
   ApplyTheme.layer,
   AnnounceThread.layer,
@@ -80,6 +83,15 @@ export const alertCommands = (
       notify: preferences.systemNotifications,
       sound: preferences.completionSound,
     }).pipe(Command.map((id) => (id === null ? Component.noop : AppMessage.PickedThread({ id })))),
+  )
+
+export const quotaAlertSubscription = (workspace: WorkspaceResult, preferences: Preferences) =>
+  preferences.systemNotifications &&
+  AsyncResult.isSuccess(workspace) &&
+  !workspace.value.preview &&
+  Subscription.make(
+    'quota-alerts',
+    Stream.map(quotaNotificationClicks, () => AppMessage.PickedSettingsArea({ area: 'Usage' })),
   )
 
 export const threadStatusSubscription = (workspace: WorkspaceResult) => {

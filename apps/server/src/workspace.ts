@@ -28,6 +28,7 @@ import type { backgroundWatch } from './background-watch.ts'
 import { readCheckout } from './git-checkout.ts'
 import { machineName } from './project-folders.ts'
 import { localProviderUsage } from './provider-usage.ts'
+import { resumeDetail } from './quota-resume-store.ts'
 import { savedTables } from './saved-columns.ts'
 import { readSentAttachment } from './sent-attachment.ts'
 import { projectWork, projectWorkers } from './timeline.ts'
@@ -78,7 +79,7 @@ export class WorkspaceReader extends Context.Service<
       readonly id: ThreadId
       readonly sequence: number
     }) => Effect.Effect<void, WorkspaceError>
-    readonly GetUsage: () => ReturnType<typeof localProviderUsage>
+    readonly GetUsage: (force?: boolean) => ReturnType<typeof localProviderUsage>
   }
 >()('@harness/server/WorkspaceReader') {}
 
@@ -149,9 +150,10 @@ const makeReader = Effect.fnUntraced(function* (
   const defaultAccount = Effect.fnUntraced(function* (
     provider: ThreadSummary['provider'],
     listed: ReadonlyArray<string>,
+    model: string | undefined,
   ) {
     for (const account of listed) {
-      const observed = yield* readWindow({ provider, account })
+      const observed = yield* readWindow({ provider, account, model })
 
       if (observed === undefined || observed.usedPercent < 100) {
         return account
@@ -162,7 +164,12 @@ const makeReader = Effect.fnUntraced(function* (
   })
 
   const quotaFor = Effect.fnUntraced(
-    function* (provider: ThreadSummary['provider'], id?: ThreadId, preferred?: string | null) {
+    function* (
+      provider: ThreadSummary['provider'],
+      id?: ThreadId,
+      preferred?: string | null,
+      model?: string,
+    ) {
       if (!(yield* quotaTableExists(sql))) {
         return undefined
       }
@@ -172,7 +179,7 @@ const makeReader = Effect.fnUntraced(function* (
         .map(({ id: account }) => account)
 
       if (listed.length === 0) {
-        return provider === 'Claude' ? yield* readWindow({ provider }) : undefined
+        return provider === 'Claude' ? yield* readWindow({ provider, model }) : undefined
       }
 
       const bound = id ? yield* boundAccount(id) : undefined
@@ -180,9 +187,9 @@ const makeReader = Effect.fnUntraced(function* (
       const account =
         [bound, preferred].find(
           (candidate) => typeof candidate === 'string' && listed.includes(candidate),
-        ) ?? (yield* defaultAccount(provider, listed))
+        ) ?? (yield* defaultAccount(provider, listed, model))
 
-      return account === undefined ? undefined : yield* readWindow({ provider, account })
+      return account === undefined ? undefined : yield* readWindow({ provider, account, model })
     },
     Effect.orElseSucceed(() => undefined),
   )
@@ -304,6 +311,7 @@ const makeReader = Effect.fnUntraced(function* (
           modelProvider(sources, row.model),
           result.events ? id : undefined,
           row.account,
+          row.model,
         )
 
         const context = contextMeter(row, history, sources)
@@ -312,6 +320,7 @@ const makeReader = Effect.fnUntraced(function* (
           ...toSummary(sources, { ...row, lastActivityAt: last?.recordedAt ?? null }, status),
           ...status,
           ...projectStopSequence(history, status),
+          ...resumeDetail(row, history, live, result.resumes),
           sequence,
           ...settings(row),
           cwd: row.cwd,
@@ -344,7 +353,7 @@ const makeReader = Effect.fnUntraced(function* (
           return emptyRevision
         }
 
-        const { cwd, ...saved } = result.row.value
+        const { cwd, resume, ...saved } = result.row.value
 
         const fields = yield* Effect.all({
           live: isLive(id),
@@ -354,11 +363,12 @@ const makeReader = Effect.fnUntraced(function* (
                 modelProvider(sources, saved.model),
                 result.events ? id : undefined,
                 saved.account,
+                saved.model,
               )
             : Effect.succeed(undefined),
         })
 
-        return { ...saved, ...fields }
+        return { ...saved, ...fields, ...(resume && { resume }) }
       }),
     GetThreadAttachment: (request) =>
       Effect.gen(function* () {
@@ -376,7 +386,9 @@ const makeReader = Effect.fnUntraced(function* (
 export const localWorkspace = (
   filename: string,
   catalog = threadCatalogLayer(filename),
-  sources = noMeterSources,
+  sources: MeterSources & {
+    readonly usage?: WorkspaceReader['Service']['GetUsage']
+  } = noMeterSources,
   probeActivity = threadRunIsLive,
 ) => {
   const sqlite = SqliteClient.layer({ filename, readonly: true, busyTimeout: '250 millis' })
@@ -406,7 +418,7 @@ export const localWorkspace = (
 
   return Layer.succeed(WorkspaceReader, {
     GetQuotas: () => read((reader) => reader.GetQuotas()),
-    GetUsage: () => localProviderUsage(filename, sqlite, sources.accounts),
+    GetUsage: sources.usage ?? (() => localProviderUsage(filename, sqlite, sources.accounts)),
     revision: (id) => read((reader) => reader.revision(id)),
     readWorkspace: () => read((reader) => reader.readWorkspace()),
     readThread,

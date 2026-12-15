@@ -471,6 +471,7 @@ const renderDraft = (
     message: draft.message,
     blocked: draftBlocked(draft, busy || thread.status === 'Running'),
     continuation: runContinuation(thread, draft, { saving: busy, stopping }),
+    now: state.sidebarNow,
     sending: draft.sending,
     running: thread.status === 'Running',
     retry: retry && AppMessage.RetryQueuedDraft({ id, inputId: retry.inputId }),

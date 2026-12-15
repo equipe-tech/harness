@@ -6,6 +6,8 @@ const namedWindows = new Map([
   ['daily', { minutes: 1440, suffix: '' }],
   ['seven_day', { minutes: 10_080, suffix: '' }],
   ['seven_day_fable', { minutes: 10_080, suffix: ' Fable' }],
+  ['seven_day_haiku', { minutes: 10_080, suffix: ' Haiku' }],
+  ['seven_day_oauth_apps', { minutes: 10_080, suffix: ' OAuth apps' }],
   ['seven_day_opus', { minutes: 10_080, suffix: ' Opus' }],
   ['seven_day_sonnet', { minutes: 10_080, suffix: ' Sonnet' }],
 ])
@@ -49,6 +51,9 @@ export const quotaWindowName = (window: Quota['window']) => {
     ? `${label} window`
     : `${amount}-${name}${rest} window`
 }
+
+export const knownQuotaWindow = (window: Quota['window']) =>
+  typeof window === 'number' || namedWindows.has(window)
 
 export const currentWindows = (windows: ReadonlyArray<Quota> | null, now: number | null) =>
   windows === null ? [] : windows.filter(({ resetsAt }) => now === null || resetsAt > now)
@@ -136,8 +141,14 @@ export const quotaResetLabel = (resetsAt: number, now: number, format = localFor
   return (resetsAt - now < day ? format.clock : format.weekday).format(resetsAt)
 }
 
-export const quotaResetTitle = (resetsAt: number, format = localFormat) =>
-  validReset(resetsAt) ? `Resets ${format.full.format(resetsAt)}` : undefined
+export const quotaTimestamp = (at: number, format = localFormat.full) =>
+  validReset(at) ? format.format(at) : undefined
+
+export const quotaResetTitle = (resetsAt: number, format = localFormat) => {
+  const timestamp = quotaTimestamp(resetsAt, format.full)
+
+  return timestamp && `Resets ${timestamp}`
+}
 
 export const quotaTime = (at: number) =>
   `${localFormat.weekday.format(at)} ${localFormat.clock.format(at)}`

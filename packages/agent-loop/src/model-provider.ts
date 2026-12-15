@@ -1,5 +1,6 @@
 import type { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { InputAttachment } from '@harness/contracts/input-attachment'
+import type { ProviderIssue, ProviderProbe } from '@harness/contracts/provider-account'
 import type {
   ModelUsage,
   ProviderFailureReason,
@@ -162,6 +163,12 @@ export class ProviderError extends Data.TaggedError('ProviderError')<{
 }> {}
 
 interface ModelProviderService {
+  readonly probeUsage?: (account: ProviderAccount) => Effect.Effect<ProviderProbe>
+  readonly accountIssue?: Effect.Effect<ProviderIssue>
+  readonly usageAccounts?: Effect.Effect<{
+    readonly accounts: ReadonlyArray<ProviderAccount>
+    readonly issues: ReadonlyArray<ProviderIssue>
+  }>
   readonly models: ReadonlyArray<ModelCapability>
   readonly stream: (request: ModelRequest) => Stream.Stream<ProviderEvent, ProviderError>
   readonly accounts?: (
@@ -244,6 +251,28 @@ class DuplicateModelDeclaration extends Data.TaggedError('DuplicateModelDeclarat
 
 const invalidRequest = (message: string) => new ProviderError({ reason: 'InvalidRequest', message })
 
+const inspectAccounts = Effect.fnUntraced(function* (source: ModelProviderService) {
+  const provider = source.models[0]?.provider
+  const listed = yield* (source.accounts?.() ?? Effect.succeed([])).pipe(Effect.result)
+
+  if (listed._tag === 'Failure') {
+    const issues: Array<ProviderIssue> = provider ? [{ provider, status: 'Unavailable' }] : []
+
+    return { accounts: [], issues }
+  }
+
+  const accounts = listed.success
+  const issues: Array<ProviderIssue> = []
+
+  if (provider && source.accounts && !accounts.length) {
+    issues.push(
+      source.accountIssue ? yield* source.accountIssue : { provider, status: 'SignedOut' },
+    )
+  }
+
+  return { accounts, issues }
+})
+
 const routeModels = Effect.fnUntraced(function* (providers: ReadonlyArray<ModelProviderService>) {
   const routes = new Map<string, { model: ModelCapability; provider: ModelProviderService }>()
 
@@ -268,6 +297,20 @@ const routeModels = Effect.fnUntraced(function* (providers: ReadonlyArray<ModelP
 
   return ModelProvider.of({
     models: Array.from(routes.values(), ({ model }) => model),
+    usageAccounts: Effect.forEach(providers, inspectAccounts, { concurrency: 2 }).pipe(
+      Effect.map((results) => ({
+        accounts: results.flatMap(({ accounts }) => accounts),
+        issues: results.flatMap(({ issues }) => issues),
+      })),
+    ),
+    probeUsage: (account) =>
+      providers
+        .find((candidate) => candidate.models.some((model) => model.provider === account.provider))
+        ?.probeUsage?.(account) ??
+      Effect.map(Clock.currentTimeMillis, (checkedAt) => ({
+        windows: [],
+        health: { status: 'Unsupported' as const, checkedAt },
+      })),
     accounts: (model) =>
       model === undefined ? combined : listAccounts(routes.get(model)?.provider),
     accountControls: providers.flatMap((provider) => provider.accountControls ?? []),

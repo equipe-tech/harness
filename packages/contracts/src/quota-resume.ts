@@ -1,0 +1,51 @@
+import { Schema } from 'effect'
+
+import { RunId, ThreadId } from './ids.ts'
+import type { ProviderName, ProviderUsage } from './provider-account.ts'
+import { quotaAppliesToModel } from './provider-quota.ts'
+import { ThreadSequence } from './thread-event.ts'
+
+const resetsAt = Schema.Natural.check(Schema.isLessThanOrEqualTo(8.64e15))
+
+export const ResumeSchedule = Schema.Struct({ token: Schema.NonEmptyString, resetsAt })
+
+export const SetQuotaResume = Schema.Struct({
+  id: ThreadId,
+  runId: RunId,
+  stopSequence: ThreadSequence,
+  change: Schema.TaggedUnion({
+    Schedule: { resetsAt },
+    Cancel: { token: Schema.NonEmptyString },
+  }),
+})
+
+export type SetQuotaResume = typeof SetQuotaResume.Type
+
+export const matchingQuota = (
+  usage: ProviderUsage,
+  target: { readonly provider: ProviderName; readonly account: string; readonly model: string },
+  now: number,
+) => {
+  const account = usage.accounts.find(
+    ({ provider, id }) => provider === target.provider && id === target.account,
+  )
+
+  const health = account?.health
+
+  const windows = account?.windows?.filter(
+    (quota) =>
+      quota.resetsAt > now &&
+      quota.observedAt <= now &&
+      quotaAppliesToModel(quota.window, target.model),
+  )
+
+  const exhausted = windows?.filter(({ usedPercent }) => usedPercent === 100) ?? []
+  const latest = exhausted.reduce((reset, quota) => Math.max(reset, quota.resetsAt), 0)
+
+  return {
+    health,
+    windows,
+    exhausted,
+    resetsAt: health === undefined || health.status === 'Ready' ? latest : 0,
+  }
+}

@@ -65,6 +65,12 @@ if (process.argv.includes('auth') && process.argv.includes('status')) {
   process.exit(0)
 }
 
+if (process.env.STUB_PROBE) {
+  await import('./claude-usage.fixture.ts')
+
+  process.exit(0)
+}
+
 const Schema = await import('effect/Schema')
 
 const decode = Schema.decodeUnknownOption(

@@ -34,7 +34,7 @@ export const makeAccountChoice = (
         : ids
 
     const limited = yield* quota
-      .limited(name)
+      .limited(name, model.value.id)
       .pipe(Effect.orElseSucceed((): ReadonlySet<string> => new Set()))
 
     return { ordered, limited }

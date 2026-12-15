@@ -1,0 +1,166 @@
+import { expect, test } from 'bun:test'
+
+import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
+import type { ProviderProbe } from '@harness/contracts/provider-account'
+import { Clock, Context, Deferred, Effect, Fiber, Layer } from 'effect'
+import { TestClock } from 'effect/testing'
+
+import { makeUsageSync } from './provider-usage-sync.ts'
+import { run, threadProject } from './scenario.test-utils.ts'
+
+const account = { provider: 'Claude', id: 'work', label: 'Work' } as const
+
+const usageAccounts = Effect.succeed({ accounts: [account], issues: [] })
+
+const ready = (checkedAt: number, usedPercent: number): ProviderProbe => ({
+  health: { status: 'Ready', plan: 'max', checkedAt },
+  windows: [{ window: 'five_hour', usedPercent, resetsAt: 9_000_000, observedAt: checkedAt }],
+})
+
+test('checks every login independently once in five minutes and bypasses freshness on demand', () =>
+  run(
+    Effect.gen(function* () {
+      const { database } = yield* threadProject
+      const calls: Array<string> = []
+
+      const usage = yield* makeUsageSync(database, {
+        usageAccounts: Effect.sync(() => ({
+          accounts: [{ ...account }, { ...account, id: 'other' }],
+          issues: [{ provider: 'Codex', status: 'SignedOut' }] as const,
+        })),
+        probeUsage: ({ id }) =>
+          Effect.map(Clock.currentTimeMillis, (now) => {
+            calls.push(id)
+
+            return ready(now, id === 'work' ? 37 : 81)
+          }),
+      })
+
+      const first = yield* usage()
+
+      expect(first.issues).toEqual([{ provider: 'Codex', status: 'SignedOut' }])
+      expect(first.accounts.map(({ windows }) => windows?.[0]?.usedPercent)).toEqual([37, 81])
+
+      yield* TestClock.adjust(299_999)
+
+      expect(yield* usage()).toEqual(first)
+      expect(calls.toSorted()).toEqual(['other', 'work'])
+
+      yield* TestClock.adjust(1)
+
+      expect((yield* usage()).accounts[0]?.health?.lastSuccessAt).toBe(300_000)
+
+      yield* TestClock.adjust(1000)
+
+      expect((yield* usage(true)).accounts[1]?.health?.lastSuccessAt).toBe(301_000)
+      expect(calls.toSorted()).toEqual(['other', 'other', 'other', 'work', 'work', 'work'])
+
+      const bound = yield* usage(true, { provider: 'Claude', account: 'other' })
+
+      expect(bound.accounts.map(({ id }) => id)).toEqual(['other'])
+      expect(calls.slice(6)).toEqual(['other'])
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('a slow shared check cannot roll back a newer observation received during a conversation', () =>
+  run(
+    Effect.gen(function* () {
+      const { database } = yield* threadProject
+      const started = yield* Deferred.make<void>()
+      const finish = yield* Deferred.make<void>()
+      const ledger = Context.get(yield* Layer.build(QuotaLedger.sqlite(database)), QuotaLedger)
+      let requests = 0
+
+      const usage = yield* makeUsageSync(database, {
+        usageAccounts,
+        probeUsage: () =>
+          Effect.gen(function* () {
+            requests++
+
+            yield* Deferred.succeed(started, undefined)
+
+            yield* Deferred.await(finish)
+
+            return ready(yield* Clock.currentTimeMillis, 17)
+          }),
+      })
+
+      const pending = yield* Effect.all([usage(), usage(true)], { concurrency: 2 }).pipe(
+        Effect.forkChild,
+      )
+
+      yield* Deferred.await(started)
+
+      yield* TestClock.adjust(100)
+
+      yield* ledger.observe({
+        provider: 'Claude',
+        account: 'work',
+        window: 'five_hour',
+        usedPercent: 63,
+        observedAt: 100,
+        resetsAt: 10_000,
+      })
+
+      yield* TestClock.adjust(100)
+
+      yield* Deferred.succeed(finish, undefined)
+
+      const responses = yield* Fiber.join(pending)
+
+      expect(requests).toBe(1)
+
+      expect(responses.map(({ accounts }) => accounts[0]?.windows?.[0]?.usedPercent)).toEqual([
+        63, 63,
+      ])
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('failed checks retain valid quota and manual refresh respects server and progressive 429 delays', () =>
+  run(
+    Effect.gen(function* () {
+      const { database } = yield* threadProject
+      let calls = 0
+
+      const usage = yield* makeUsageSync(database, {
+        usageAccounts,
+        probeUsage: () =>
+          Effect.map(Clock.currentTimeMillis, (checkedAt): ProviderProbe => {
+            calls++
+
+            return calls === 1
+              ? ready(checkedAt, 41)
+              : {
+                  health: { status: 'RateLimited', checkedAt, retryAt: 432_000 },
+                  windows: [],
+                }
+          }),
+      })
+
+      yield* usage()
+
+      yield* TestClock.adjust(5000)
+
+      expect((yield* usage(true)).accounts[0]).toMatchObject({
+        health: {
+          status: 'RateLimited',
+          checkedAt: 5000,
+          lastSuccessAt: 0,
+          retryAt: 432_000,
+          plan: 'max',
+        },
+        windows: [{ usedPercent: 41, observedAt: 0 }],
+      })
+
+      yield* TestClock.setTime(431_999)
+
+      yield* usage(true)
+
+      expect(calls).toBe(2)
+
+      yield* TestClock.setTime(432_000)
+
+      expect((yield* usage()).accounts[0]?.health?.retryAt).toBe(1_032_000)
+      expect(calls).toBe(3)
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))

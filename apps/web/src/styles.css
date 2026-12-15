@@ -4004,8 +4004,17 @@ textarea:focus-visible {
 .model-details {
   gap: var(--space-3);
   padding: var(--space-3);
+  overflow-y: auto;
   font-size: var(--type-mini-size);
   line-height: var(--type-mini-leading);
+}
+.model-quota {
+  display: block;
+  max-width: 50%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
 }
 .model-details > .menu-divider {
   margin-block: 0;
@@ -6091,4 +6100,8 @@ textarea:focus-visible {
       app-region: no-drag;
     }
   }
+}
+
+.provider-diagnostic {
+  overflow-wrap: anywhere;
 }

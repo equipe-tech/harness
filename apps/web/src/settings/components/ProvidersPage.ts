@@ -13,6 +13,7 @@ import { icon, providerIcon } from '#components/Icon'
 import { GetProviderUsage, providerUsageQueries } from '../../queries/GetProviderUsage.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
 import { AddAccount, MakeDefaultAccount, SignOutAccount } from '../provider-accounts.ts'
+import { accountDiagnostics, providerIssue } from '../provider-diagnostics.ts'
 import { currentWindows, limitReached } from '../quota-window.ts'
 import { accountKey } from '../usage-preferences.ts'
 import { accountMenu } from './AccountMenu.ts'
@@ -66,20 +67,26 @@ const accountRow = (
 ) => {
   const windows = currentWindows(account.windows, view.now)
   const title = index === null ? 'Unlisted account' : account.label
+  const detail = accountDiagnostics(account)
 
   return h.li
     .key(account.id)
     .class('settings-row account-row')
     .children(
       h.div
-        .class('account-identity')
+        .class('settings-row-text')
         .children(
-          h.span.class('settings-row-title settings-strong truncate').children(title),
-          index === 0 && h.span.class(badgeClass({ size: 'sm' })).children('Default'),
-          limitReached(windows) &&
-            h.span
-              .class(badgeClass({ size: 'sm', variant: 'destructive' }))
-              .children('Limit reached'),
+          h.div
+            .class('account-identity')
+            .children(
+              h.span.class('settings-row-title settings-strong truncate').children(title),
+              index === 0 && h.span.class(badgeClass({ size: 'sm' })).children('Default'),
+              limitReached(windows) &&
+                h.span
+                  .class(badgeClass({ size: 'sm', variant: 'destructive' }))
+                  .children('Limit reached'),
+            ),
+          detail && h.span.class('settings-row-detail provider-diagnostic').children(detail),
         ),
       windows.length > 0 &&
         h.div
@@ -128,6 +135,7 @@ const providerSection = (
   const listed = accounts.filter(({ id }) => id !== '')
   const unlisted = accounts.filter(({ id }) => id === '')
   const heading = `provider-${provider.toLowerCase()}`
+  const issue = usage.issues?.find((item) => item.provider === provider)
 
   return h.section
     .key(provider)
@@ -144,13 +152,26 @@ const providerSection = (
           view.live && listed.length > 0 && addAccountButton(h, provider, false, view.busy),
         ),
       h.ul.class('settings-rows').children(
+        issue &&
+          listed.length > 0 &&
+          h.li
+            .class('settings-row settings-row-detail provider-diagnostic')
+            .children(providerIssue(issue)),
         listed.length > 0
           ? listed.map((account, index) => accountRow(h, account, index, view))
           : h.li
               .key('empty')
               .class('settings-row settings-row-empty')
               .children(
-                h.p.children(view.busy ? 'Updating accounts…' : 'No accounts yet'),
+                h.p
+                  .class('provider-diagnostic')
+                  .children(
+                    view.busy
+                      ? 'Updating accounts…'
+                      : issue
+                        ? providerIssue(issue)
+                        : 'No accounts yet',
+                  ),
                 view.live && addAccountButton(h, provider, true, view.busy),
               ),
         unlisted.map((account) => accountRow(h, account, null, view)),

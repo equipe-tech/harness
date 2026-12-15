@@ -243,6 +243,43 @@ const failedCreate = (
   return args
 }
 
+test('keeps the picked account and validates late capabilities before closing the picker', () => {
+  const work = { provider: 'Codex', id: 'work', label: 'Work' } as const
+  const personal = { provider: 'Codex', id: 'personal', label: 'Personal' } as const
+
+  const story = startedChat(checkout)
+    .loaded('newChat', { ...choices, accounts: [work, personal] })
+    .send(NewChatMessage.RequestedOpenMenu({ menu: 'Model' }))
+    .keepPending('usage')
+    .send(
+      NewChatMessage.PickedModelSettings({
+        settings: { model: 'sol', account: 'personal', thinking: 'high', speed: 'fast' },
+      }),
+    )
+    .loaded('usage', {
+      accounts: [
+        {
+          ...personal,
+          windows: [],
+          health: {
+            status: 'Ready',
+            checkedAt: 10,
+            models: [{ id: 'sol', thinkingLevels: ['experimental', 'low'] }],
+          },
+        },
+      ],
+    })
+    .send(NewChatMessage.RequestedCloseMenu({ menu: 'Model' }))
+    .send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] }, caret: null }))
+
+  expect(failedCreate(story, 'input')).toMatchObject({
+    model: 'sol',
+    account: 'personal',
+    thinking: 'low',
+    speed: 'fast',
+  })
+})
+
 test('rejects a folder pick after the path changes while the next list is pending', () => {
   const story = startedChat(checkout)
     .send(NewChatMessage.RequestedOpenMenu({ menu: 'Project' }))

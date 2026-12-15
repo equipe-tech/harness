@@ -1,3 +1,4 @@
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
@@ -8,16 +9,30 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
 import { GetProviderUsage } from '../../queries/GetProviderUsage.ts'
-import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
+import { WorkspaceClient, workspaceFailure } from '../../workspace/services/WorkspaceClient.ts'
 import { movedItems } from '../item-order.ts'
+import { providerIssue } from '../provider-diagnostics.ts'
 import { Percentages, usageCards, UsagePreferences } from '../usage-preferences.ts'
 import { segments } from './Segments.ts'
 import { switchRow } from './SwitchRow.ts'
 import { usageList, usageSummary } from './UsageCards.ts'
 
-const RefreshUsage = Command.make('settings/RefreshUsage', { args: {} }, () =>
-  GetProviderUsage.invalidate().pipe(Effect.as(Component.noop)),
-)
+class RefreshUsage extends Command.Service<RefreshUsage>()('settings/RefreshUsage', {
+  args: {},
+  error: WorkspaceError,
+  invalidates: () => [GetProviderUsage],
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* WorkspaceClient
+
+      return () =>
+        client
+          .GetProviderUsage({ force: true })
+          .pipe(Effect.mapError(workspaceFailure), Effect.asVoid)
+    }),
+  )
+}
 
 const UsagePageMessage = UiSchema.TaggedEnum({
   ChangedDialog: { open: Schema.Boolean },
@@ -27,6 +42,7 @@ const UsagePageMessage = UiSchema.TaggedEnum({
   ToggledPin: { id: Schema.String },
   Reordered: { ids: Schema.Array(Schema.String), from: Schema.Number, to: Schema.Number },
   ClickedRefresh: {},
+  RefreshFailed: {},
 })
 
 const UsagePageEvents = UiSchema.TaggedEnum({
@@ -98,7 +114,7 @@ const UsagePageNoDeps = Html.component({
     preferences: UsagePreferences,
     saved: Schema.Boolean,
   }),
-  model: Schema.Struct({ dialog: Schema.Boolean, options: Schema.Boolean }),
+  model: Schema.Struct({ dialog: Schema.Boolean, options: Schema.Boolean, failed: Schema.Boolean }),
   message: UsagePageMessage,
   events: UsagePageEvents,
   queries: {
@@ -111,7 +127,7 @@ const UsagePageNoDeps = Html.component({
     },
   },
 }).make({
-  init: () => ({ dialog: false, options: false }),
+  init: () => ({ dialog: false, options: false, failed: false }),
   update: {
     ChangedDialog: ($, { open }) => $.evolve({ dialog: open, options: false }),
     ChangedOptions: ($, { open }) => $.evolve({ options: open }),
@@ -142,7 +158,18 @@ const UsagePageNoDeps = Html.component({
           order: movedItems($.props.preferences.order, ids, from, to),
         }),
       ),
-    ClickedRefresh: ($) => ($.queries.usage.waiting ? $.model : $.run(RefreshUsage.make({}))),
+    ClickedRefresh: ($) =>
+      $.queries.usage.waiting
+        ? $.model
+        : $.evolve({ failed: false }).run(
+            RefreshUsage.make({}).pipe(
+              Command.match({
+                onSuccess: () => Component.noop,
+                onFailure: () => UsagePageMessage.RefreshFailed(),
+              }),
+            ),
+          ),
+    RefreshFailed: ($) => $.evolve({ failed: true }),
   },
   view: (h, model) => {
     const { preferences, now, footer, saved } = h.props
@@ -154,7 +181,7 @@ const UsagePageNoDeps = Html.component({
       now,
     )
 
-    const busy = usage.waiting || h.patched.usage
+    const busy = usage.waiting || h.patched.usage || h.isRunning(RefreshUsage)
 
     const report = () =>
       h.div.class('settings-section').children(
@@ -173,12 +200,24 @@ const UsagePageNoDeps = Html.component({
             .children(icon(h, 'retry')),
           options(h, preferences, model.options),
         ),
+        model.failed &&
+          h.p
+            .class('settings-status')
+            .attr('role', 'alert')
+            .children('Could not refresh usage. Try again.'),
         footer &&
           !saved &&
           h.p
             .class('settings-status')
             .attr('role', 'alert')
             .children('Your settings were not saved.'),
+        AsyncResult.isSuccess(usage) &&
+          usage.value.issues?.map((issue) =>
+            h.p
+              .key(issue.provider)
+              .class('settings-row-detail provider-diagnostic')
+              .children(`${issue.provider} · ${providerIssue(issue)}`),
+          ),
         AsyncResult.isFailure(usage)
           ? h.p
               .class('settings-status')
@@ -239,5 +278,9 @@ const UsagePageNoDeps = Html.component({
 })
 
 export const UsagePage = UsagePageNoDeps.pipe(
-  Component.provide(GetProviderUsage.layer.pipe(Layer.provide(WorkspaceClient.layer))),
+  Component.provide(
+    Layer.merge(GetProviderUsage.layer, RefreshUsage.layer).pipe(
+      Layer.provide(WorkspaceClient.layer),
+    ),
+  ),
 )

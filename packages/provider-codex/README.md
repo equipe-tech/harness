@@ -22,6 +22,12 @@ HTTP 401 forces one credential refresh and at most one retry on the same ChatGPT
 
 Tests compose `ChatGptAuth.layerWithCallbackPort(0)` with `CredentialStore.layerMemory()`, `CredentialLock.layerMemory`, and a local OAuth HTTP fake. Cross-process tests use `CredentialLock.layerFile` on a temporary lock file. Port `0` lets the OS assign a free loopback port. The production layer uses port 1455.
 
+## Subscription usage
+
+`probeUsage(account)` uses the selected account's existing access token for one `GET https://chatgpt.com/backend-api/wham/usage`. The read-only credential lookup does not refresh or write tokens, even near expiry. The probe sends no model request, follows no redirects, disables HTTP tracing, and never retries a rejected request. The 15-second deadline includes reading the response body.
+
+The probe rejects a credential or response for another account. It reports the plan and valid primary and secondary windows in minutes, with the same percentage rounding as Responses headers. It ignores credit balances. HTTP 401 reports `SignedOut` without changing the saved sign-in. HTTP 429 reports `RateLimited` with a retry time when `Retry-After` is valid.
+
 ## Sign in for development
 
 Run this command at the repository root, then open the printed URL in your browser:

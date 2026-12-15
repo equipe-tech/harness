@@ -11,6 +11,7 @@ import type { ThreadSettingsError, UpdateThreadSettings } from '@harness/contrac
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
   FollowThread,
+  SetQuotaResume,
   SubmitThreadInput,
   ThreadOutput,
 } from '@harness/contracts/workspace-rpc'
@@ -39,6 +40,8 @@ import {
 import { makeBackgroundCompletions } from './background-completions.ts'
 import type { CheckoutAccess } from './checkout-access.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
+import { makeQuotaResumes } from './quota-resume.ts'
+import type { QuotaSources } from './quota-resume.ts'
 import { threadAttachments } from './thread-attachments.ts'
 import {
   cancelledBy,
@@ -46,6 +49,7 @@ import {
   confirmInput,
   isAnswered,
   joinAttempt,
+  makeContinuations,
   needsAttempt,
   reject,
   rejection,
@@ -86,6 +90,7 @@ export class ThreadExecution extends Context.Service<
       reopen: Effect.Effect<void, WorkspaceError>,
     ) => ReturnType<typeof submitReply>
     readonly cancel: (id: ThreadId, runId: RunId) => Effect.Effect<void, WorkspaceError>
+    readonly setQuotaResume: (request: SetQuotaResume) => Effect.Effect<void, WorkspaceError>
     readonly cancelInput: (id: ThreadId, inputId: InputId) => Effect.Effect<void, WorkspaceError>
     readonly follow: (request: FollowThread) => Stream.Stream<ThreadOutput, WorkspaceError>
     readonly updateSettings: (
@@ -110,6 +115,7 @@ export class ThreadExecution extends Context.Service<
     submit: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     submitReply: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     cancel: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    setQuotaResume: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     cancelInput: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     follow: () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     updateSettings: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
@@ -129,6 +135,7 @@ export const threadExecutionLayer = <E>(
   home = homedir(),
   titleOnHandoff?: ReturnType<typeof automaticThreadTitle>,
   renameBranch?: Tool,
+  quota?: QuotaSources,
 ) =>
   Layer.effect(
     ThreadExecution,
@@ -343,22 +350,7 @@ export const threadExecutionLayer = <E>(
         return inbox !== undefined && Queue.offerUnsafe(inbox, next) ? Effect.void : start(next)
       }
 
-      const continuation = (id: ThreadId) => {
-        const started = Deferred.makeUnsafe<void, WorkspaceError>()
-
-        return Effect.as(schedule({ _tag: 'Continuation', id, started }), started)
-      }
-
-      const resume = (id: ThreadId): Effect.Effect<void> =>
-        Effect.suspend(() => {
-          if (attempts.has(id)) {
-            wakes.add(id)
-
-            return Effect.void
-          }
-
-          return Effect.asVoid(continuation(id))
-        })
+      const { continuation, resume } = makeContinuations(schedule, attempts, wakes)
 
       const submit = (
         request: SubmitThreadInput,
@@ -466,6 +458,12 @@ export const threadExecutionLayer = <E>(
 
       const updateSettings = threadSettingsUpdate(database, providers, catalogLayer, fs)
 
+      const setQuotaResume = yield* makeQuotaResumes(database, quota, {
+        changes,
+        busy: (id) => attempts.has(id),
+        continuation,
+      })
+
       return ThreadExecution.of({
         ...threadAttachments(database, fs),
         checkout: environment.checkout,
@@ -481,6 +479,7 @@ export const threadExecutionLayer = <E>(
         submitReply: (request, reopen) =>
           submitReply(database, request, reopen, submitFromClient(request)),
         cancel: tasks.cancel,
+        setQuotaResume,
         cancelInput: tasks.cancelInput,
         follow,
         updateSettings,

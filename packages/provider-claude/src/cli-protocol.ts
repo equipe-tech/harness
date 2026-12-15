@@ -106,6 +106,7 @@ const KnownMessage = Schema.Union([
       subtype: Schema.String,
       request_id: Schema.String,
       response: Schema.optionalKey(Schema.Unknown),
+      error: Schema.optionalKey(Schema.Unknown),
     }),
   }),
   Schema.Struct({
@@ -124,6 +125,9 @@ const KnownMessage = Schema.Union([
 const RateLimitInfo = Schema.Struct({
   isUsingOverage: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
   unifiedWindows: Schema.optionalKey(Schema.Unknown),
+  rateLimitType: Schema.optionalKey(Schema.Unknown),
+  utilization: Schema.optionalKey(Schema.Unknown),
+  resetsAt: Schema.optionalKey(Schema.Unknown),
 })
 
 const decodeRateLimitInfo = Schema.decodeUnknownOption(RateLimitInfo)
@@ -343,16 +347,19 @@ export const interruptLine = (requestId: string) => requestLine(requestId, 'inte
 
 export const initializeLine = (requestId: string) => requestLine(requestId, 'initialize')
 
-const decodeModels = Schema.decodeUnknownOption(
-  Schema.Struct({
-    models: Schema.Array(
-      Schema.Struct({
-        value: Schema.String,
-        resolvedModel: Schema.optionalKey(Schema.NonEmptyString),
-      }),
-    ),
-  }),
-)
+export const usageLine = (requestId: string) =>
+  line({
+    type: 'control_request',
+    request_id: requestId,
+    request: { subtype: 'get_usage', skip_behaviors: true },
+  })
+
+export const CliModel = Schema.Struct({
+  value: Schema.String,
+  resolvedModel: Schema.optionalKey(Schema.NonEmptyString),
+})
+
+const decodeModels = Schema.decodeUnknownOption(Schema.Struct({ models: Schema.Array(CliModel) }))
 
 export const resolvedModelFrom = (response: unknown, requested: string) =>
   Option.getOrUndefined(decodeModels(response))?.models.find(({ value }) => value === requested)

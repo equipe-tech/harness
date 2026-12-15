@@ -44,6 +44,7 @@ import { ProjectCreation } from './project-creation.ts'
 import { localProjectFolders } from './project-folders.ts'
 import { getProjectNamingSettings, ProjectNamingStore } from './project-naming-settings.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
+import { makeUsageSync } from './provider-usage-sync.ts'
 import { makeRenameBranch } from './rename-branch.ts'
 import { ServerStatusReader } from './server-status.ts'
 import type { LaunchMode } from './server-status.ts'
@@ -153,6 +154,7 @@ const serve = Effect.fnUntraced(function* (database: string, trace: ServerTrace,
   const key = yield* loadSessionKey(database)
   const provider = Context.get(yield* Layer.build(liveProviders(homedir())), ModelProvider)
   const { models } = provider
+  const usage = yield* makeUsageSync(database, provider)
 
   const accounts = (provider.accounts?.() ?? Effect.succeed([])).pipe(
     Effect.orElseSucceed(() => []),
@@ -213,7 +215,7 @@ const serve = Effect.fnUntraced(function* (database: string, trace: ServerTrace,
       serviceStatus(database).pipe(Effect.provide(BunServices.layer)),
       trace.latestVitals,
     ),
-    workspace: localWorkspace(database, catalog, { models, tools, accounts }),
+    workspace: localWorkspace(database, catalog, { models, tools, accounts, usage }),
     folders,
     naming,
     sources: mentionSourcesLayer(homedir()).pipe(
@@ -226,6 +228,7 @@ const serve = Effect.fnUntraced(function* (database: string, trace: ServerTrace,
       homedir(),
       titleOnHandoff,
       renameBranch,
+      { models, usage },
     ).pipe(
       Layer.tap((execution) =>
         Effect.forkScoped(keepAwake(Context.get(execution, ThreadExecution).working)),

@@ -1,5 +1,6 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { InputAttachment } from '@harness/contracts/input-attachment'
+import { quotaAppliesToModel } from '@harness/contracts/provider-quota'
 import { CreateThread, ProjectChoice, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
   Checkout,
@@ -11,6 +12,8 @@ import { AsyncResult } from 'effect/reactivity'
 import { UiSchema } from 'effect/ui'
 
 import { ProjectSource } from '../projects/project-sources.ts'
+import { preferredNewChat } from '../settings/model-preferences.ts'
+import type { ModelPreferences } from '../settings/model-preferences.ts'
 import {
   attachmentDraftFields,
   attachmentFailureCopy,
@@ -29,7 +32,8 @@ import { fileChip, fileDrawer, fileQuery, withoutFileChips } from './file-mentio
 import type { FileSearch } from './file-mentions.ts'
 import { inputRetry } from './input-retry.ts'
 import { ChipTarget, MessageDraft, withLengthNotice } from './message-draft.ts'
-import { chosenModel, ModelSettings, modelSummary } from './model-settings.ts'
+import { modelAccount, modelQuota, pickerAccounts } from './model-accounts.ts'
+import { chosenModel, ModelSettings, modelSummary, pickedModel } from './model-settings.ts'
 import type { ChosenModel } from './model-settings.ts'
 import { NewChatDraft, WorktreeName } from './new-chat-draft.ts'
 import { listsSkills, skillDrawer, slashDrawer } from './skill-mentions.ts'
@@ -343,15 +347,72 @@ export const menuEvents = (
   Settled: () => undefined,
 })
 
+export const chatChoices = (
+  data: NewChatData,
+  preferences: ModelPreferences,
+  usage: Parameters<typeof pickerAccounts>[1],
+) => ({
+  ...preferredNewChat(data, preferences),
+  accounts: pickerAccounts(data.accounts, usage),
+})
+
 export const newChatModel = (data: NewChatData, model: NewChatModel) =>
   chosenModel(data.models, data, model.settings, data.accounts)
 
+export const pickedChatSettings = (
+  {
+    model,
+    props,
+    queries,
+  }: {
+    readonly model: NewChatModel
+    readonly props: { readonly models: ModelPreferences }
+    readonly queries: {
+      readonly newChat: NewChatLoaded['newChat']
+      readonly usage: Parameters<typeof pickerAccounts>[1]
+    }
+  },
+  settings: ModelSettings | null,
+) => {
+  if (!settings || model.sending || !AsyncResult.isSuccess(queries.newChat)) {
+    return undefined
+  }
+
+  const data = chatChoices(queries.newChat.value, props.models, queries.usage)
+  const next = pickedModel(data.models, data, newChatModel(data, model), settings, data.accounts)
+
+  if (next === undefined) {
+    return undefined
+  }
+
+  const { choice: _choice, ...picked } = next
+
+  return picked
+}
+
+const chatQuota = (data: NewChatData, chosen: ChosenModel) => {
+  if (!chosen.choice) {
+    return undefined
+  }
+
+  const account = modelAccount(data.accounts, chosen.choice, chosen.account)
+
+  if (account?.windows !== undefined) {
+    return modelQuota(account, chosen.model)
+  }
+
+  const fallback = data.quotas[chosen.choice.provider]
+
+  return chosen.account === null && fallback && quotaAppliesToModel(fallback.window, chosen.model)
+    ? fallback
+    : undefined
+}
+
 export const modelSettings = (data: NewChatData, chosen: ChosenModel) => {
-  const summary = modelSummary(chosen, 'Codex')
-  const quota = data.quotas[summary.provider]
+  const quota = chatQuota(data, chosen)
 
   return {
-    summary,
+    summary: modelSummary(chosen, 'Codex'),
     imageInput: chosen.choice?.imageInput === true,
     ...(quota && { meters: { quota } }),
   }
