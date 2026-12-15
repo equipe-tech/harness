@@ -5,7 +5,7 @@ import type { SqlClient, Statement } from 'effect/sql'
 export const savedTables = (sql: SqlClient.SqlClient) =>
   sql<{
     readonly name: string
-  }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events', 'thread_starts', 'thread_workspace_state')
+  }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events', 'thread_starts', 'thread_workspace_state', 'thread_quota_resumes')
     UNION ALL SELECT name FROM sqlite_schema WHERE type = 'index' AND name = 'thread_events_lifecycle'
     UNION ALL SELECT name FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'thread_events' AND name IN ${sql.in(workspaceStateTriggers)}
     UNION ALL SELECT 'thread_workspace_state.last_terminal' FROM pragma_table_info('thread_workspace_state') WHERE name = 'last_terminal'
@@ -25,6 +25,7 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
 
       return {
         threads: names.has('threads'),
+        resumes: names.has('thread_quota_resumes'),
         starts: names.has('thread_starts'),
         startRevision: names.has('thread_starts.revision'),
         events: names.has('thread_events'),
@@ -70,6 +71,9 @@ export const savedColumns = (
     ...projectFields(project),
     start: projectFields(sql`json_extract(s.request, '$.project')`),
     readSequence: tables.readSequence ? sql`t.read_sequence` : sql`0`,
+    resume: tables.resumes
+      ? sql`(SELECT job FROM thread_quota_resumes WHERE thread_id = t.id)`
+      : unset,
     coordinator: saved(tables.coordinator, 't.coordinator'),
     account: saved(tables.account, 't.account'),
     archivedAt: saved(tables.archived, 't.archived_at'),

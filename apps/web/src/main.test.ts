@@ -112,13 +112,13 @@ test('cleans up after an in-flight draft write without removing preferences', as
       access.lock()
       const { pending } = await tab.contentWindow.navigator.locks.query()
       localStorage.setItem(draft, 'pending prompt')
-      return pending.some(lock => lock.name === draft)
+      return [pending.some(lock => lock.name === draft), access.signal.aborted]
     })
     return [queued, await locked, localStorage.getItem(session), localStorage.getItem(draft),
       localStorage.getItem('harness/drafts/thread'), localStorage.getItem('harness/preferences')]
   `)
 
-  expect(result).toEqual([true, '/locked', null, null, null, 'kept'])
+  expect(result).toEqual([[true, true], '/locked', null, null, null, 'kept'])
 })
 
 test('a delayed lock leaves a replacement pairing and its draft intact', async () => {
@@ -171,4 +171,26 @@ test('restores the local wallpaper after the first paint without a workspace sna
   })`)
 
   expect(restored).toBe(true)
+})
+
+test('direct pairing isolates pending drafts even when two databases share thread IDs', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome' })
+
+  await page.navigate(server.url.href)
+
+  const result = await page.evaluate(`(async () => {
+    const { openTab } = await import('/access.js')
+    const first = openTab('first', 'workspace-a')
+    await first.queue('Private')
+    const renewed = openTab('renewed', 'workspace-a')
+    const restored = await renewed.loadThreads()
+    const other = openTab('second', 'workspace-b')
+    const before = await other.loadThreads()
+    await other.queue('Other')
+    const late = await renewed.loadThreads()
+    const after = await openTab().loadThreads()
+    return [restored[0]?.submitted?.text, restored[0]?.pending, before, late, after.map(d => d.message.text)]
+  })()`)
+
+  expect(result).toEqual(['Private', true, [], [], ['Other']])
 })

@@ -1,5 +1,5 @@
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Cache, Effect, Layer, Stream } from 'effect'
+import { Effect, Layer, Stream } from 'effect'
 import { Query } from 'effect/ui'
 
 import { WatchedWorkspace, WorkspaceWatch } from '../workspace/services/WorkspaceClient.ts'
@@ -16,8 +16,10 @@ export class WatchWorkspace extends Query.StreamService<WatchWorkspace>()(
 
       return () =>
         stream.pipe(
-          Stream.tap(({ preview }) => (preview ? Cache.invalidateAll(recent) : Effect.void)),
-          Stream.tapError(() => Cache.invalidateAll(recent)),
+          Stream.tap(({ preview }) => (preview ? recent.clear : Effect.void)),
+          Stream.tapError(({ reason }) =>
+            reason === 'Unauthorized' ? recent.close : recent.clear,
+          ),
         )
     }),
   ).pipe(Layer.provide(RecentThreads.layer))

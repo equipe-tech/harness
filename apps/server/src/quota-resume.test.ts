@@ -1,0 +1,588 @@
+import { Database } from 'bun:sqlite'
+import { expect, test } from 'bun:test'
+
+import { ProviderError } from '@harness/agent-loop/model-provider'
+import { InputId } from '@harness/contracts/ids'
+import { Deferred, Effect, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
+
+import {
+  assistantText,
+  hold,
+  scriptedProvider,
+  withOtherProvider,
+} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import {
+  answer,
+  available,
+  fixture,
+  inputId,
+  limited,
+  recover,
+  refreshed,
+  runId,
+  schedule,
+  work,
+} from './quota-resume.fixture.ts'
+import { pollUntil, run } from './scenario.test-utils.ts'
+
+test('recovers one opt-in after restart and resumes the bound run without another user input', () =>
+  run(
+    Effect.gen(function* () {
+      const forced: Array<boolean> = []
+
+      const { start, seed, detail, events, request, provider, reader } = yield* fixture((force) =>
+        Effect.sync(() => {
+          forced.push(force === true)
+
+          return force ? refreshed : limited
+        }),
+      )
+
+      yield* seed
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const execution = yield* start
+
+          expect((yield* detail).quotaResume).toEqual({ account: 'work', runId, stopSequence: 4 })
+
+          const before = yield* reader.revision(request.id)
+
+          yield* execution.setQuotaResume(request)
+
+          expect(yield* reader.revision(request.id)).not.toEqual(before)
+
+          expect(yield* execution.setQuotaResume(request).pipe(Effect.flip)).toMatchObject({
+            reason: 'InvalidInput',
+          })
+
+          yield* TestClock.setTime(1999)
+
+          expect(provider.requests).toHaveLength(0)
+        }),
+      )
+
+      expect((yield* detail).quotaResume?.schedule?.resetsAt).toBe(2000)
+
+      yield* TestClock.setTime(2500)
+
+      yield* start
+
+      const history = yield* TestClock.withLive(
+        pollUntil(events, (saved) => saved.at(-1)?._tag === 'RunEnded'),
+      )
+
+      expect(forced).toEqual([false, false, true])
+      expect(provider.requests).toHaveLength(1)
+      expect(provider.requestAt(0)).toMatchObject({ runId: 'limited', account: { value: 'work' } })
+      expect(history.filter(({ _tag }) => _tag === 'InputQueued')).toHaveLength(1)
+      expect((yield* detail).quotaResume).toBeUndefined()
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('restores an interrupted claim until the bound run commits its first event', () =>
+  run(
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const committed = yield* Deferred.make<void>()
+
+      const provider = scriptedProvider([
+        () => hold(entered),
+        () => Stream.concat(Stream.make(assistantText('Continued.')), hold(committed)),
+      ])
+
+      const { start, seed, request, target, detail, events, database } = yield* fixture(
+        recover,
+        provider,
+      )
+
+      yield* seed
+
+      const before = yield* events
+      using db = new Database(database)
+      const jobs = Effect.sync(() => db.query('SELECT thread_id FROM thread_quota_resumes').all())
+
+      const token = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const execution = yield* start
+
+          yield* execution.setQuotaResume(request)
+
+          const saved = (yield* detail).quotaResume?.schedule?.token ?? ''
+
+          yield* TestClock.setTime(2000)
+
+          yield* Deferred.await(entered)
+
+          expect(yield* events).toEqual(before)
+
+          expect(yield* jobs).toEqual([{ thread_id: target.id }])
+
+          const cancel = execution.setQuotaResume({
+            ...target,
+            change: { _tag: 'Cancel', token: saved },
+          })
+
+          expect(yield* Effect.flip(cancel)).toMatchObject({ reason: 'Busy' })
+
+          return saved
+        }),
+      )
+
+      expect((yield* detail).quotaResume?.schedule).toEqual({ token, resetsAt: 2000 })
+
+      yield* start
+
+      yield* Deferred.await(committed)
+
+      expect((yield* events).at(-1)).toMatchObject({ _tag: 'ItemCompleted', runId: 'limited' })
+      expect(provider.requests).toHaveLength(2)
+      expect(provider.requestAt(1)).toMatchObject({ runId: 'limited', account: { value: 'work' } })
+      expect(yield* TestClock.withLive(pollUntil(jobs, (rows) => rows.length === 0))).toEqual([])
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('retries a claimed schedule when storage rejects all progress', () =>
+  run(
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+
+      const provider = scriptedProvider([
+        () => Stream.unwrap(Deferred.succeed(entered, undefined).pipe(Effect.as(answer()))),
+        answer,
+      ])
+
+      const { start, seed, request, database, detail, events } = yield* fixture(recover, provider)
+
+      yield* seed
+
+      using db = new Database(database)
+
+      db.run(`CREATE TRIGGER reject_progress BEFORE INSERT ON thread_events
+        BEGIN SELECT RAISE(ABORT, 'rejected'); END`)
+
+      const execution = yield* start
+
+      yield* execution.setQuotaResume(request)
+
+      yield* TestClock.setTime(2000)
+
+      yield* Deferred.await(entered)
+
+      const paused = yield* TestClock.withLive(
+        pollUntil(detail, (thread) => thread.quotaResume !== undefined),
+      )
+
+      expect(paused.quotaResume?.schedule?.resetsAt).toBe(2000)
+
+      db.run('DROP TRIGGER reject_progress')
+
+      yield* TestClock.adjust('1 minute')
+
+      yield* TestClock.withLive(pollUntil(events, (history) => history.at(-1)?._tag === 'RunEnded'))
+
+      expect(provider.requests).toHaveLength(2)
+      expect(provider.requestAt(1).runId).toBe(runId)
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('cancelling during a forced check revokes the durable claim and leaves the pause intact', () =>
+  run(
+    Effect.gen(function* () {
+      const checking = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+
+      const { start, seed, detail, events, request, target, provider } = yield* fixture((force) =>
+        force
+          ? Deferred.succeed(checking, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as(refreshed),
+            )
+          : Effect.succeed(limited),
+      )
+
+      yield* seed
+
+      const execution = yield* start
+
+      yield* execution.setQuotaResume(request)
+
+      const previous = (yield* detail).quotaResume?.schedule?.token ?? ''
+
+      const cancelPrevious = execution.setQuotaResume({
+        ...target,
+        change: { _tag: 'Cancel', token: previous },
+      })
+
+      yield* cancelPrevious
+
+      yield* execution.setQuotaResume(request)
+
+      expect(yield* cancelPrevious.pipe(Effect.flip)).toMatchObject({ reason: 'InvalidInput' })
+
+      const token = (yield* detail).quotaResume?.schedule?.token ?? ''
+
+      yield* TestClock.setTime(2000)
+
+      yield* Deferred.await(checking)
+
+      yield* execution.setQuotaResume({ ...target, change: { _tag: 'Cancel', token } })
+
+      yield* Deferred.succeed(release, undefined)
+
+      expect((yield* detail).quotaResume).toEqual({ account: 'work', runId, stopSequence: 4 })
+      expect((yield* events).at(-1)?._tag).toBe('RunPaused')
+      expect(provider.requests).toHaveLength(0)
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test.each(['new pause', 'archive', 'cancel'] as const)(
+  'discards a pending wake when a slow refresh races with %s',
+  (change) =>
+    run(
+      Effect.gen(function* () {
+        const checking = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+
+        const { start, seed, store, target, request, provider, database, events } = yield* fixture(
+          (force) =>
+            force
+              ? Deferred.succeed(checking, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                  Effect.as(refreshed),
+                )
+              : Effect.succeed(limited),
+        )
+
+        yield* seed
+
+        const execution = yield* start
+
+        yield* execution.setQuotaResume(request)
+
+        yield* TestClock.setTime(2000)
+
+        yield* Deferred.await(checking)
+
+        using db = new Database(database)
+
+        switch (change) {
+          case 'new pause':
+            yield* store.append(target.id, {
+              _tag: 'RunPaused',
+              runId,
+              reason: 'UsageLimitReached',
+              message: 'Newer pause.',
+            })
+
+            break
+          case 'archive':
+            db.run('UPDATE threads SET archived_at = 2000 WHERE id = ?', [target.id])
+
+            break
+          case 'cancel':
+            yield* execution.cancel(target.id, runId)
+
+            break
+        }
+
+        const before = yield* events
+        const inbox = yield* execution.changes.subscribe(target.id)
+
+        yield* Deferred.succeed(release, undefined)
+
+        yield* inbox.take.pipe(Effect.repeat({ until: (changes) => changes.has('Interactive') }))
+
+        yield* execution.working.pipe(
+          Stream.filter((working) => !working),
+          Stream.runHead,
+        )
+
+        expect(db.query('SELECT thread_id FROM thread_quota_resumes').all()).toEqual([])
+        expect(yield* events).toEqual(before)
+        expect(provider.requests).toHaveLength(0)
+
+        expect(yield* execution.setQuotaResume(request).pipe(Effect.result)).toMatchObject({
+          _tag: 'Failure',
+        })
+      }).pipe(Effect.provide(TestClock.layer())),
+    ),
+)
+
+test('retires a removed secondary window but waits for the extended primary window', () =>
+  run(
+    Effect.gen(function* () {
+      const provider = scriptedProvider([
+        () => Stream.fail(new ProviderError({ reason: 'UsageLimitReached', message: 'Limited.' })),
+        answer,
+      ])
+
+      let checks = 0
+      const extended = { ...available, usedPercent: 100, resetsAt: 5000 }
+      const renewed = { ...available, observedAt: 5000 }
+
+      const { start, detail, events, target } = yield* fixture(
+        (force) =>
+          Effect.sync(() => {
+            if (!force) {
+              return limited
+            }
+
+            checks++
+
+            const reading = checks === 1 ? extended : renewed
+
+            const health = {
+              status: 'Ready' as const,
+              checkedAt: reading.observedAt,
+              ...(checks === 1 && { soleWindowMinutes: 60 }),
+            }
+
+            return { accounts: [{ ...work, health, windows: [{ ...reading, window: 60 }] }] }
+          }),
+        provider,
+      )
+
+      const execution = yield* start
+      const { id } = target
+
+      yield* execution.submit({ id, inputId, text: 'Work' })
+
+      const paused = yield* TestClock.withLive(
+        pollUntil(detail, (thread) => thread.status === 'Failed'),
+      )
+
+      yield* execution.setQuotaResume({
+        id,
+        runId: paused.runId ?? runId,
+        stopSequence: paused.stopSequence ?? 0,
+        change: schedule,
+      })
+
+      yield* TestClock.setTime(2000)
+
+      yield* TestClock.withLive(
+        pollUntil(detail, (thread) => thread.quotaResume?.schedule?.resetsAt === 5000),
+      )
+
+      expect(provider.requests).toHaveLength(1)
+
+      yield* TestClock.setTime(5000)
+
+      yield* TestClock.withLive(pollUntil(events, (history) => history.at(-1)?._tag === 'RunEnded'))
+
+      expect(provider.requests).toHaveLength(2)
+      expect(provider.requestAt(1).runId).toBe(provider.requestAt(0).runId)
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test.each([
+  {
+    report: 'a failed probe',
+    health: { status: 'Unavailable', checkedAt: 2000, lastSuccessAt: 1000 },
+    windows: [available, { ...available, window: 60 }],
+  },
+  {
+    report: 'a partial probe missing the longer window without confirmed removal',
+    health: { status: 'Ready', checkedAt: 2000 },
+    windows: [{ ...available, window: 60 }],
+  },
+  {
+    report: 'a successful probe missing the shorter window',
+    health: { status: 'Ready', checkedAt: 2000, lastSuccessAt: 2000 },
+    windows: [available],
+  },
+] as const)(
+  'waits for both fresh windows after $report before resuming the bound run once',
+  ({ health, windows }) =>
+    run(
+      Effect.gen(function* () {
+        const ready = { status: 'Ready', checkedAt: 62_000, lastSuccessAt: 62_000 } as const
+        const reading = { ...available, observedAt: ready.checkedAt }
+        const complete = { health: ready, windows: [reading, { ...reading, window: 60 }] }
+        const first = yield* Deferred.make<void>()
+        let checks = 0
+
+        const { start, seed, request, events, provider, detail } = yield* fixture((force) =>
+          Effect.gen(function* () {
+            if (!force) {
+              return limited
+            }
+
+            checks++
+
+            yield* Deferred.succeed(first, undefined)
+
+            const report = checks === 1 ? { health, windows } : complete
+
+            return { accounts: [{ ...work, ...report }] }
+          }),
+        )
+
+        yield* seed
+
+        const execution = yield* start
+
+        yield* execution.setQuotaResume(request)
+
+        yield* TestClock.setTime(2000)
+
+        yield* Deferred.await(first)
+
+        expect((yield* detail).quotaResume?.schedule?.resetsAt).toBe(2000)
+        expect(provider.requests).toHaveLength(0)
+
+        yield* TestClock.adjust('1 minute')
+
+        yield* TestClock.withLive(
+          pollUntil(events, (history) => history.at(-1)?._tag === 'RunEnded'),
+        )
+
+        expect(checks).toBe(2)
+        expect(provider.requests).toHaveLength(1)
+
+        expect(provider.requestAt(0)).toMatchObject({
+          runId: 'limited',
+          account: { value: 'work' },
+        })
+      }).pipe(Effect.provide(TestClock.layer())),
+    ),
+)
+
+test('holds a message sent while a resume is scheduled until the bound run continues', () =>
+  run(
+    Effect.gen(function* () {
+      const { start, seed, detail, events, request, target, provider } = yield* fixture(
+        recover,
+        scriptedProvider([answer, answer]),
+      )
+
+      yield* seed
+
+      const execution = yield* start
+      const later = InputId.make('later')
+
+      yield* execution.setQuotaResume(request)
+
+      yield* execution.submit({
+        id: target.id,
+        inputId: later,
+        text: 'Then check.',
+        attachmentIds: [],
+      })
+
+      const held = yield* detail
+
+      expect(held.quotaResume?.schedule?.resetsAt).toBe(2000)
+      expect(held.timeline.at(-1)).toMatchObject({ inputId: later, queued: true })
+      expect(provider.requests).toHaveLength(0)
+
+      yield* TestClock.setTime(2500)
+
+      const history = yield* TestClock.withLive(
+        pollUntil(
+          events,
+          (saved) =>
+            saved.some((event) => event._tag === 'InputAccepted' && event.inputId === later) &&
+            saved.at(-1)?._tag === 'RunEnded',
+        ),
+      )
+
+      const accepted = history.flatMap((event) =>
+        event._tag === 'InputAccepted' ? [event.runId] : [],
+      )
+
+      expect(accepted.slice(1, 2)).toEqual([runId])
+      expect(provider.requestAt(0)).toMatchObject({ runId })
+      expect((yield* detail).timeline.at(-1)).not.toHaveProperty('queued')
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('continues the paused run once on another model and drops the scheduled resume', () =>
+  run(
+    Effect.gen(function* () {
+      const { start, seed, detail, events, request, target, provider } = yield* fixture(
+        recover,
+        scriptedProvider([answer], withOtherProvider),
+      )
+
+      yield* seed
+
+      const execution = yield* start
+      const switched = InputId.make('switch')
+
+      yield* execution.setQuotaResume(request)
+
+      const choice = {
+        ...target,
+        inputId: switched,
+        model: 'stub-claude',
+        thinking: 'high',
+        speed: 'standard',
+      }
+
+      expect(
+        yield* execution.continueWithModel({ ...choice, model: 'stub' }).pipe(Effect.flip),
+      ).toMatchObject({ reason: 'InvalidSettings' })
+
+      yield* execution.continueWithModel(choice)
+
+      yield* execution.continueWithModel(choice)
+
+      const history = yield* TestClock.withLive(
+        pollUntil(events, (saved) => saved.at(-1)?._tag === 'RunEnded'),
+      )
+
+      const thread = yield* detail
+
+      expect(provider.requests).toHaveLength(1)
+      expect(provider.requestAt(0)).toMatchObject({ model: 'stub-claude' })
+      expect(history.filter(({ _tag }) => _tag === 'InputQueued')).toHaveLength(2)
+      expect(thread).toMatchObject({ model: 'stub-claude', thinking: 'high' })
+      expect(thread.quotaResume).toBeUndefined()
+
+      expect(thread.timeline).toContainEqual(
+        expect.objectContaining({ _tag: 'RunContinued', model: 'stub-claude' }),
+      )
+
+      yield* TestClock.setTime(2500)
+
+      expect(provider.requests).toHaveLength(1)
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('sends held messages when the user cancels the scheduled resume', () =>
+  run(
+    Effect.gen(function* () {
+      const { start, seed, detail, events, request, target, provider } = yield* fixture(recover)
+
+      yield* seed
+
+      const execution = yield* start
+      const later = InputId.make('later')
+
+      yield* execution.setQuotaResume(request)
+
+      yield* execution.submit({
+        id: target.id,
+        inputId: later,
+        text: 'Then check.',
+        attachmentIds: [],
+      })
+
+      const token = (yield* detail).quotaResume?.schedule?.token ?? ''
+
+      yield* execution.setQuotaResume({ ...target, change: { _tag: 'Cancel', token } })
+
+      const history = yield* TestClock.withLive(
+        pollUntil(events, (saved) => saved.at(-1)?._tag === 'RunEnded'),
+      )
+
+      expect(provider.requests).toHaveLength(1)
+
+      expect(history).toContainEqual(
+        expect.objectContaining({ _tag: 'InputAccepted', inputId: later }),
+      )
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))

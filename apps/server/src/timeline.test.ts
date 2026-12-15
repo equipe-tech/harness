@@ -498,7 +498,7 @@ test('closes the work block and records the reason when the run pauses', () => {
       finishedAt: 400,
       steps: [{ _tag: 'Retry', sequence: 3, reason: 'RateLimited', attempt: 1, retryAt: 5000 }],
     },
-    { _tag: 'RunStopped', sequence: 4, cause: 'Paused', reason: 'UsageLimitReached' },
+    { _tag: 'RunStopped', sequence: 4, cause: 'Paused', reason: 'UsageLimitReached', at: 400 },
   ])
 })
 
@@ -511,17 +511,17 @@ test('shows one failed stop for a settled pause but keeps failures separated by 
   const end = { _tag: 'RunEnded', runId, failure } as const
 
   expect(stops(pause, end)).toEqual([
-    { _tag: 'RunStopped', sequence: 2, cause: 'Failed', reason: 'StreamFailed' },
+    { _tag: 'RunStopped', sequence: 2, cause: 'Failed', reason: 'StreamFailed', at: 200 },
   ])
 
   expect(stops(pause, ...input, end)).toEqual([
-    { _tag: 'RunStopped', sequence: 1, cause: 'Paused', reason: 'StreamFailed' },
-    { _tag: 'RunStopped', sequence: 4, cause: 'Failed', reason: 'StreamFailed' },
+    { _tag: 'RunStopped', sequence: 1, cause: 'Paused', reason: 'StreamFailed', at: 100 },
+    { _tag: 'RunStopped', sequence: 4, cause: 'Failed', reason: 'StreamFailed', at: 400 },
   ])
 
   expect(
     stops(pause, { _tag: 'CommandSessionClosed', runId, sessionId: 1, reason: 'Lost' }, end),
-  ).toEqual([{ _tag: 'RunStopped', sequence: 3, cause: 'Failed', reason: 'StreamFailed' }])
+  ).toEqual([{ _tag: 'RunStopped', sequence: 3, cause: 'Failed', reason: 'StreamFailed', at: 300 }])
 })
 
 test('shows a continuation as a marker instead of an empty user message', () => {
@@ -553,7 +553,7 @@ test('shows a continuation as a marker instead of an empty user message', () => 
     'Work',
   ])
 
-  expect(timeline[2]).toEqual({ _tag: 'RunContinued', sequence: 5 })
+  expect(timeline[2]).toEqual({ _tag: 'RunContinued', sequence: 5, at: 500 })
   expect(timeline[3]).toMatchObject({ startedAt: 500 })
 })
 

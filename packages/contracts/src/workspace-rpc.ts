@@ -47,6 +47,7 @@ import {
 } from './provider-account.ts'
 import { Quota } from './provider-quota.ts'
 import { Questions } from './question.ts'
+import { ContinueWithModel, QuotaPause, SetQuotaResume } from './quota-resume.ts'
 import { ServerStatus } from './server-status.ts'
 import { ArchiveThread, UnarchiveThread } from './thread-archive.ts'
 import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
@@ -122,12 +123,15 @@ export const ThreadDetail = Schema.Struct({
   runStartedAt: RecordedAt,
   runUsage: Schema.optionalKey(RunUsage),
   stopSequence: Schema.optionalKey(ThreadSequence),
+  quotaResume: Schema.optionalKey(QuotaPause),
   failure: Schema.optionalKey(ThreadFailure),
   pendingQuestion: Schema.optionalKey(PendingQuestion),
   meters: Schema.optionalKey(ThreadMeters),
 })
 
 export type ThreadDetail = typeof ThreadDetail.Type
+
+export { ContinueWithModel, matchingQuota, ResumeSchedule, SetQuotaResume } from './quota-resume.ts'
 
 export const threadMetadataHeader = 'x-harness-thread-metadata'
 
@@ -176,10 +180,13 @@ export type ModelChoice = typeof ModelChoice.Type
 
 export const NewChat = Schema.Struct({
   quotas: Schema.Struct({ Claude: Schema.optionalKey(Quota), Codex: Schema.optionalKey(Quota) }),
+  anonymousClaudeWindows: Schema.optionalKey(Schema.Array(Quota)),
   host: Schema.NonEmptyString,
   projects: Schema.Array(ProjectChoice),
   models: Schema.Array(ModelChoice),
-  accounts: Schema.Array(AccountChoice),
+  accounts: Schema.Array(
+    Schema.Struct({ ...AccountChoice.fields, windows: Schema.optionalKey(Schema.Array(Quota)) }),
+  ),
   model: Schema.NonEmptyString,
   thinking: Schema.NonEmptyString,
   speed: Schema.NonEmptyString,
@@ -218,6 +225,7 @@ export type FollowThread = typeof FollowThread.Type
 export const workspaceRpcPath = '/rpc/'
 export const workspaceUploadPath = '/rpc/upload-attachment/'
 export const workspaceSocketPath = '/live'
+export const workspaceScopeHeader = 'x-harness-workspace-scope'
 export const workspacePingTimeout = '15 seconds'
 
 export class WorkspaceAccess extends RpcMiddleware.Service<WorkspaceAccess>()('WorkspaceAccess', {
@@ -286,12 +294,18 @@ export const WorkspaceRpc = RpcGroup.make(
     payload: { id: ThreadId, runId: RunId },
     error: WorkspaceError,
   }),
+  Rpc.make('SetQuotaResume', { payload: SetQuotaResume, error: WorkspaceError }),
+  Rpc.make('ContinueWithModel', { payload: ContinueWithModel, error: WorkspaceError }),
   Rpc.make('CancelThreadInput', {
     payload: { id: ThreadId, inputId: SubmitThreadInput.fields.inputId },
     error: WorkspaceError,
   }),
   Rpc.make('GetNewChat', { success: NewChat, error: WorkspaceError }),
-  Rpc.make('GetProviderUsage', { success: ProviderUsage, error: WorkspaceError }),
+  Rpc.make('GetProviderUsage', {
+    payload: Schema.UndefinedOr(Schema.Struct({ force: Schema.Boolean })),
+    success: ProviderUsage,
+    error: WorkspaceError,
+  }),
   Rpc.make('MakeDefaultAccount', { payload: AccountTarget, error: WorkspaceError }),
   Rpc.make('SignOutAccount', { payload: AccountTarget, error: WorkspaceError }),
   Rpc.make('GetServerStatus', { success: ServerStatus, error: WorkspaceError }),

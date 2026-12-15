@@ -1,7 +1,6 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
-import { Clock, Deferred, Effect, Pool, Stream } from 'effect'
-import type { Scope } from 'effect'
+import { Clock, Deferred, Effect, Exit, Pool, Scope, Stream } from 'effect'
 import { SqlClient, Statement } from 'effect/sql'
 import type { SqlConnection } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
@@ -209,25 +208,22 @@ type WorkerLease = Effect.Success<ReturnType<typeof acquire>>
 
 const checkout = (pool: Pool.Pool<WorkerLease, never>) =>
   Effect.gen(function* () {
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const lease = yield* Pool.get(pool)
+    const owner = yield* Effect.scope
+
+    while (true) {
+      const scope = yield* Scope.fork(owner)
+      const lease = yield* Scope.provide(Pool.get(pool), scope)
+
+      yield* Scope.addFinalizerExit(scope, () =>
+        lease.closed() ? Pool.invalidate(pool, lease) : Effect.void,
+      )
 
       if (!lease.closed()) {
-        yield* Effect.addFinalizer(() =>
-          lease.closed() ? Pool.invalidate(pool, lease) : Effect.void,
-        )
-
         return lease
       }
 
-      yield* Pool.invalidate(pool, lease)
+      yield* Scope.close(scope, Exit.void)
     }
-
-    const lease = yield* Pool.get(pool)
-
-    yield* Effect.addFinalizer(() => (lease.closed() ? Pool.invalidate(pool, lease) : Effect.void))
-
-    return lease
   })
 
 export const databasePool = Effect.fnUntraced(function* (

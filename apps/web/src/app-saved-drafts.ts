@@ -1,6 +1,6 @@
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
-import { Effect, Stream } from 'effect'
+import { Effect, Stream, Struct } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Subscription } from 'effect/ui'
 
@@ -35,7 +35,6 @@ import {
   savedDraft,
   saveNewChatDraft,
 } from './workspace/saved-drafts.ts'
-import type { SavedDraft } from './workspace/saved-drafts.ts'
 import { blankDraft, echoedInput, pendingMessage, queuedRetry } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 
@@ -48,12 +47,18 @@ const withUnsaved = (unsaved: ReadonlyArray<ThreadId>, id: ThreadId) =>
 const withoutUnsaved = (unsaved: ReadonlyArray<ThreadId>, id: ThreadId) =>
   unsaved.filter((thread) => thread !== id)
 
-const autosave = (draft: SavedDraft) =>
-  SaveDraft.make(draft).pipe(
-    Command.match({ onSuccess: () => Component.noop, onFailure: () => Component.noop }),
-  )
+const saveEditor = (id: ThreadId, draft: ThreadDraft) => {
+  const { submission } = draft
 
-const removedDraft = (thread: ThreadId) => autosave(savedDraft(thread, blankDraft))
+  const settled = (saved: boolean) =>
+    submission?.cancellation
+      ? AppMessage.SettledDraftCancellation({ id, inputId: submission.input.inputId, saved })
+      : Component.noop
+
+  return SaveDraft.make(savedDraft(id, draft)).pipe(
+    Command.match({ onSuccess: () => settled(true), onFailure: () => settled(false) }),
+  )
+}
 
 export const changedDraft = (before: AppModel, id: ThreadId) =>
   AppDef.update(($) => {
@@ -176,7 +181,7 @@ const persistedDraft = ($: Parameters<typeof submittedDraft>[0], id: ThreadId, n
   $.evolve({
     drafts: (drafts) => ({ ...drafts, [id]: next }),
     unsavedDrafts: (unsaved) => withoutUnsaved(unsaved, id),
-  }).run(autosave(savedDraft(id, next)))
+  }).run(saveEditor(id, next))
 
 const confirmedDraft = (
   $: Parameters<typeof submittedDraft>[0],
@@ -191,6 +196,25 @@ const confirmedDraft = (
   return persistedDraft($, input.id, next)
 }
 
+const rejectedOutbox = (
+  draft: ThreadDraft,
+  error: ThreadDraft['error'],
+  workspace: WorkspaceResult,
+): ThreadDraft['outbox'] => {
+  if (error === 'Unavailable') {
+    return disconnectedOutbox(draft, workspace) ?? draft.outbox
+  }
+
+  const { submission } = draft
+
+  return draft.outbox === 'Manual' &&
+    submission?.restored &&
+    submission.input.attachmentIds?.length &&
+    draft.message.text.trim() === ''
+    ? 'Manual'
+    : null
+}
+
 const rejectedSubmission = (
   draft: ThreadDraft,
   error: ThreadDraft['error'],
@@ -200,7 +224,7 @@ const rejectedSubmission = (
   sending: false,
   error,
   continuedStop: null,
-  outbox: error === 'Unavailable' ? (disconnectedOutbox(draft, workspace) ?? draft.outbox) : null,
+  outbox: rejectedOutbox(draft, error, workspace),
 })
 
 const retrying = ({ awaitingEcho }: ThreadDraft, inputId: InputId) =>
@@ -271,13 +295,34 @@ export const savedDraftUpdates = {
   CancelledDraftRetry: AppDef.update('CancelledDraftRetry', ($, { id, inputId }) => {
     const draft = $.model.drafts[id]
 
-    return draft?.outbox &&
+    return draft?.submission?.input.inputId === inputId &&
+      (draft.outbox || draft.submission.cancellation === 'Failed') &&
       !draft.sending &&
-      draft.submission?.input.inputId === inputId &&
       activeComposer($, id)
-      ? persistedDraft($, id, { ...draft, outbox: null, error: null })
+      ? persistedDraft($, id, {
+          ...draft,
+          outbox: null,
+          error: null,
+          submission: { ...draft.submission, cancellation: 'Saving' },
+        })
       : $.model
   }),
+  SettledDraftCancellation: AppDef.update(
+    'SettledDraftCancellation',
+    ($, { id, inputId, saved }) => {
+      const draft = $.model.drafts[id]
+
+      if (draft?.submission?.input.inputId !== inputId || !draft.submission.cancellation) {
+        return $.model
+      }
+
+      const submission = saved
+        ? Struct.omit(draft.submission, ['cancellation'])
+        : { ...draft.submission, cancellation: 'Failed' as const }
+
+      return $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: { ...draft, submission } }) })
+    },
+  ),
   RejectedDraft: AppDef.update('RejectedDraft', ($, { id, inputId, reason, restoreAutosave }) => {
     const draft = $.model.drafts[id]
 
@@ -349,7 +394,7 @@ export const savedDraftUpdates = {
       unsavedDrafts: (unsaved) => withoutUnsaved(unsaved, id),
       archives: ({ [id]: _archive, ...archives }) => archives,
       archiveNotice: (notice) => (notice?.id === id ? null : notice),
-    }).run(removedDraft(id)),
+    }).run(saveEditor(id, blankDraft)),
   ),
   SubmittedChat: AppDef.update('SubmittedChat', ($, { inputId }) => {
     const revision = $.model.newChatRevision + 1
@@ -382,7 +427,7 @@ export const savedDraftUpdates = {
       newChatSave: newChatSave === 'Dirty' ? 'Saving' : newChatSave,
     }).run(
       ...(newChatSave === 'Dirty' ? [writeNewChat(newChatDraft, newChatRevision)] : []),
-      ...unsavedDrafts.map((thread) => autosave(storedDraft($.model, thread))),
+      ...unsavedDrafts.map((thread) => saveEditor(thread, $.model.drafts[thread] ?? blankDraft)),
     )
   }),
 }

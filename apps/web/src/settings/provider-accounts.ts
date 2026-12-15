@@ -18,22 +18,23 @@ const changeAccount = (
   { provider, account }: typeof AccountTarget.Type,
   action: 'MakeDefault' | 'SignOut',
 ) =>
-  GetProviderUsage.patch({}, ({ accounts }) => {
+  GetProviderUsage.patch({}, (usage) => {
+    const { accounts } = usage
     const selected = accounts.find((entry) => entry.provider === provider && entry.id === account)
 
     if (selected === undefined) {
-      return { accounts }
+      return usage
     }
 
     const others = accounts.filter((entry) => entry !== selected)
 
     if (action === 'SignOut') {
-      return { accounts: others }
+      return { ...usage, accounts: others }
     }
 
     const first = accounts.findIndex((entry) => entry.provider === provider && entry.id !== '')
 
-    return { accounts: others.toSpliced(first, 0, selected) }
+    return { ...usage, accounts: others.toSpliced(first, 0, selected) }
   })
 
 export class AddAccount extends Command.Service<AddAccount>()('settings/AddAccount', {

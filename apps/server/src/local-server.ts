@@ -45,6 +45,7 @@ import { ProjectCreation } from './project-creation.ts'
 import { localProjectFolders } from './project-folders.ts'
 import { getProjectNamingSettings, ProjectNamingStore } from './project-naming-settings.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
+import { makeUsageSync } from './provider-usage-sync.ts'
 import { makeRenameBranch } from './rename-branch.ts'
 import { ServerStatusReader } from './server-status.ts'
 import type { LaunchMode } from './server-status.ts'
@@ -158,6 +159,7 @@ const serve = Effect.fnUntraced(function* (
   const token = `${crypto.randomUUID()}${crypto.randomUUID()}`
   const provider = Context.get(yield* Layer.build(liveProviders(homedir())), ModelProvider)
   const { models } = provider
+  const { usage, invalidate } = yield* makeUsageSync(database, provider)
 
   const accounts = (provider.accounts?.() ?? Effect.succeed([])).pipe(
     Effect.orElseSucceed(() => []),
@@ -218,7 +220,7 @@ const serve = Effect.fnUntraced(function* (
       serviceStatus(database).pipe(Effect.provide(BunServices.layer)),
       trace.latestVitals,
     ),
-    workspace: localWorkspace(database, catalog, { models, tools, accounts }),
+    workspace: localWorkspace(database, catalog, { models, tools, accounts, usage }),
     folders,
     naming,
     sources: mentionSourcesLayer(homedir()).pipe(
@@ -231,6 +233,7 @@ const serve = Effect.fnUntraced(function* (
       homedir(),
       titleOnHandoff,
       renameBranch,
+      { models, usage },
     ).pipe(
       Layer.tap((execution) =>
         Effect.forkScoped(keepAwake(Context.get(execution, ThreadExecution).working)),
@@ -245,7 +248,7 @@ const serve = Effect.fnUntraced(function* (
     organization: threadOrganizationLayer(database).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
     ),
-    accounts: ProviderAccounts.fromControls(provider.accountControls ?? []),
+    accounts: ProviderAccounts.fromControls(provider.accountControls ?? [], invalidate),
     github: GitHubConnection.layer.pipe(Layer.provide(BunServices.layer)),
     repositories: GitHubRepositories.layer.pipe(
       Layer.provide([folders, catalog, BunServices.layer]),

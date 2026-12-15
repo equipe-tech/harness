@@ -124,7 +124,7 @@ test('reports an account at its limit for one provider only until that window re
 
     const at = (time: number) =>
       TestClock.setTime(time).pipe(
-        Effect.andThen(Effect.all([limited('Codex'), limited('Claude')])),
+        Effect.andThen(Effect.all([limited('Codex', 'gpt-6-luna'), limited('Claude', 'opus')])),
         Effect.map(([codex, claude]) => ({ codex: [...codex], claude: [...claude] })),
       )
 
@@ -140,6 +140,50 @@ test('reports an account at its limit for one provider only until that window re
     { codex: [], claude: ['shared'] },
     { codex: [], claude: [] },
   ])
+})
+
+test('meters the highest applicable window without hiding other families from usage', async () => {
+  const reads = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+    const ledger = yield* Layer.build(QuotaLedger.sqlite(filename))
+    const { observe } = yield* Effect.provide(QuotaLedger, ledger)
+    const account = { provider: 'Claude', account: 'work' }
+    const shared = { ...account, observedAt: 0, resetsAt: 1000 }
+
+    yield* observe({ ...shared, window: 'seven_day_opus', usedPercent: 100 })
+
+    yield* observe({ ...shared, window: 'seven_day_sonnet', usedPercent: 75 })
+
+    yield* observe({ ...shared, window: 'five_hour', usedPercent: 40, resetsAt: 500 })
+
+    return yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const read = readQuota(sql)
+      const sonnet = yield* read({ ...account, model: 'claude-sonnet-5-5' })
+      const fable = yield* read({ ...account, model: 'fable' })
+      const overall = yield* read(account)
+      const usage = yield* readQuotaWindows(sql)(account)
+
+      yield* TestClock.setTime(500)
+
+      const expired = yield* read({ ...account, model: 'fable' })
+
+      return { sonnet, fable, overall, expired, usage: usage.map(({ window }) => window) }
+    }).pipe(Effect.provide(SqliteClient.layer({ filename, readonly: true })))
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([BunFileSystem.layer, TestClock.layer()]),
+    Effect.runPromise,
+  )
+
+  expect(reads).toEqual({
+    sonnet: { window: 'seven_day_sonnet', usedPercent: 75, observedAt: 0, resetsAt: 1000 },
+    fable: { window: 'five_hour', usedPercent: 40, observedAt: 0, resetsAt: 500 },
+    overall: { window: 'seven_day_opus', usedPercent: 100, observedAt: 0, resetsAt: 1000 },
+    expired: undefined,
+    usage: ['five_hour', 'seven_day_opus', 'seven_day_sonnet'],
+  })
 })
 
 test('lists an account quota window until its exact reset time', async () => {
