@@ -250,13 +250,24 @@ test('isolates projection revisions across external commits, rolls back cleanly 
 
       external.run('UPDATE threads SET read_sequence = 8')
 
+      const fallback = firstRow(yield* snapshot).readSequence
+
+      external.run(
+        'CREATE TRIGGER projection_threads_update AFTER UPDATE ON threads BEGIN SELECT 1; END',
+      )
+
+      yield* snapshot
+
+      external.run('UPDATE threads SET read_sequence = 9')
+
       return {
         reused: initial === unrelated,
         project,
         starts: started?.starts.map(({ id }) => id),
         hidden: started?.rows.length,
         read,
-        fallback: firstRow(yield* snapshot).readSequence,
+        fallback,
+        replaced: firstRow(yield* snapshot).readSequence,
       }
     }).pipe(
       Effect.provide(ThreadStore.sqlite(filename)),
@@ -271,6 +282,7 @@ test('isolates projection revisions across external commits, rolls back cleanly 
     hidden: 0,
     read: 7,
     fallback: 8,
+    replaced: 9,
   })
 })
 
