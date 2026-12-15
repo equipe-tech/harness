@@ -13,23 +13,24 @@ import { RecentThreads } from './queries/GetRecentThread.ts'
 import { GetThread } from './queries/GetThread.ts'
 import { isArchived } from './workspace/thread-summary.ts'
 
+const retain = (id: ThreadId) =>
+  Stream.tap<AsyncResult.AsyncResult<ThreadDetail, unknown>, void, never, RecentThreads>(
+    (result) =>
+      AsyncResult.isSuccess(result) && result.value.id === id
+        ? RecentThreads.use((recent) => Cache.set(recent, id, result.value))
+        : Effect.void,
+  )
+
 const keepThread = (id: ThreadId, generation: number) =>
   Subscription.make('recent-thread', [id, generation], () =>
-    GetThread.changes(threadArgs(id, generation)).pipe(
-      Stream.tap((result) =>
-        AsyncResult.isSuccess(result) && result.value.id === id
-          ? RecentThreads.use((recent) => Cache.set(recent, id, result.value))
-          : Effect.void,
-      ),
-      Stream.drain,
-    ),
+    GetThread.changes(threadArgs(id, generation)).pipe(retain(id), Stream.drain),
   )
 
 const prefetch = (id: ThreadId, generation: number) =>
   Subscription.make('intended-thread', [id, generation], () =>
     Stream.unwrap(
       Effect.as(Effect.sleep('120 millis'), GetThread.changes(threadArgs(id, generation))),
-    ).pipe(Stream.interruptWhen(Effect.sleep('15 seconds')), Stream.drain),
+    ).pipe(retain(id), Stream.interruptWhen(Effect.sleep('15 seconds')), Stream.drain),
   )
 
 const expirePrevious = (id: ThreadId | null) =>

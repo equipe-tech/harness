@@ -48,7 +48,7 @@ const prepare = (text: string, formulas: Map<string, Formula>) => {
 
 const formulaTokens = /(\uE000\d+:\d+\uE001)/gu
 
-export const assistantMarkdown = boundedMemo(400_000, (text) => {
+export const parseAssistantMarkdown = (text: string) => {
   const formulas = new Map<string, Formula>()
   const source = prepare(text, formulas)
   const { document } = MarkdownParser.parseMarkdownLenient(source, { islands: {} })
@@ -62,4 +62,6 @@ export const assistantMarkdown = boundedMemo(400_000, (text) => {
       : value.replaceAll(formulaTokens, (key) => formulas.get(key)?.source ?? key)
 
   return { document: withReferenceLinks(document), parts, restore }
-})
+}
+
+export const assistantMarkdown = boundedMemo(400_000, parseAssistantMarkdown)

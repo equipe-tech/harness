@@ -6,7 +6,7 @@ import type { Html } from 'effect/ui/html'
 
 import { icon } from '#components/Icon'
 
-import { assistantMarkdown } from '../assistant-markdown.ts'
+import { assistantMarkdown, parseAssistantMarkdown } from '../assistant-markdown.ts'
 import { isGitHubUrl } from '../github-links.ts'
 import { messageFileTarget } from '../message-file-target.ts'
 import { linkReference } from '../message-links.ts'
@@ -138,7 +138,10 @@ const views = <M>(
 
     return !streaming && name?.toLowerCase() === 'mermaid'
       ? MermaidBlock(h, { key, props: { code, block } })
-      : CodeBlock(h, { key, props: { language: name, code, block } })
+      : CodeBlock(h, {
+          key,
+          props: { language: name, code, block, ...(streaming && { streaming: true }) },
+        })
   },
   ListItem: (h, { checked }, blocks) =>
     Option.match(checked, {
@@ -168,11 +171,12 @@ export const messageMarkdown = <M>(
   text: string,
   slot: number,
 ) => {
-  const parsed = assistantMarkdown(text)
+  const streaming = scope === 'streaming'
+  const parsed = streaming ? parseAssistantMarkdown(text) : assistantMarkdown(text)
 
   return h.div.class('markdown').children(
     Markdown.viewBlocks(h, parsed.document, {
-      views: views(thread, `${thread}-${scope}`, slot, scope === 'streaming', parsed),
+      views: views(thread, `${thread}-${scope}`, slot, streaming, parsed),
     }),
   )
 }

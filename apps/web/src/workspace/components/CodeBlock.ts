@@ -37,6 +37,7 @@ export const CodeWraps = Html.component({
 const CodeBlockProps = Schema.Struct({
   ...WrappedCode.fields,
   block: Schema.optionalKey(Schema.String),
+  streaming: Schema.optionalKey(Schema.Boolean),
 })
 
 export const wrapReads = { wrapped: { owner: CodeWraps, optional: true } } as const
@@ -102,9 +103,9 @@ export const CodeBlock = Html.component({
     },
   },
   view: (h, model) => {
-    const { language, code } = h.props
+    const { language, code, streaming } = h.props
     const wrap = codeWrap(h, h.props, model.wrapLines, CodeBlockMessage.ToggledLineWrap)
-    const lines = highlightCode(language ?? undefined, code.replace(/\n$/u, ''))
+    const lines = highlightCode(language ?? undefined, code.replace(/\n$/u, ''), streaming === true)
 
     return h.div
       .class('code-block')

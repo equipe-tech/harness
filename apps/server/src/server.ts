@@ -42,12 +42,44 @@ import { browserClient, web } from './web-assets.ts'
 import { workspaceHandlers } from './workspace-handlers.ts'
 import type { WorkspaceReader } from './workspace.ts'
 
-const headers = {
-  'Cache-Control': 'no-store',
+const securityHeaders = {
   'Content-Security-Policy':
     "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: https://avatars.githubusercontent.com; frame-src blob:; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
   'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
+}
+
+const headers = {
+  'Cache-Control': 'no-store',
+  ...securityHeaders,
+}
+
+const immutableAssets = new Set(['/geist.woff2', '/geist-mono.woff2', '/grain.svg'])
+
+const revalidatedAssets = new Set([
+  '/main.js',
+  '/dither-worker.js',
+  '/tokens.css',
+  '/styles.css',
+  '/mermaid.css',
+  '/math.css',
+  '/message-file.css',
+])
+
+const responseHeaders = (method: string, path: string) => {
+  if (method !== 'GET') {
+    return headers
+  }
+
+  if (path.startsWith('/chunks/') || immutableAssets.has(path)) {
+    return { 'Cache-Control': 'public, max-age=31536000, immutable', ...securityHeaders }
+  }
+
+  if (revalidatedAssets.has(path)) {
+    return { 'Cache-Control': 'no-cache', ...securityHeaders }
+  }
+
+  return headers
 }
 
 const fileResponse = (path: string) =>
@@ -170,7 +202,9 @@ const requestGuard = (url: URL, authorize: Authorize) =>
               )
             : next
 
-        return yield* response.pipe(Effect.map(HttpServerResponse.setHeaders(headers)))
+        return yield* response.pipe(
+          Effect.map(HttpServerResponse.setHeaders(responseHeaders(request.method, path))),
+        )
       }),
     { global: true },
   )
