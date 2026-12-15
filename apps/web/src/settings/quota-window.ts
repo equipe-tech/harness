@@ -52,6 +52,11 @@ export const quotaWindowName = (window: Quota['window']) => {
     : `${amount}-${name}${rest} window`
 }
 
+export const quotaLimitName = (window: Quota['window']) =>
+  quotaWindowName(window)
+    .replace(/^7-day/u, 'Weekly')
+    .replace(/ window$/u, '')
+
 export const knownQuotaWindow = (window: Quota['window']) =>
   typeof window === 'number' || namedWindows.has(window)
 
@@ -150,24 +155,38 @@ export const quotaResetTitle = (resetsAt: number, format = localFormat) => {
   return timestamp && `Resets ${timestamp}`
 }
 
-export const quotaTime = (at: number) =>
-  `${localFormat.weekday.format(at)} ${localFormat.clock.format(at)}`
+export const quotaTime = (at: number, format = localFormat) =>
+  `${format.weekday.format(at)} ${format.clock.format(at)}`
+
+export const quotaMoment = (at: number, now: number, format = localFormat) =>
+  at - now < day ? `at ${format.clock.format(at)}` : quotaTime(at, format)
+
+const remaining = (resetsAt: number, now: number) => {
+  const { days, hours, minutes } = Duration.parts(Duration.millis(resetsAt - now))
+
+  return days > 0
+    ? `${days}d ${hours}h`
+    : hours > 0
+      ? `${hours}h ${minutes}m`
+      : minutes > 0
+        ? `${minutes}m`
+        : '<1m'
+}
 
 export const quotaResetDetail = (resetsAt: number, now: number | null) => {
   if (now === null || !validReset(resetsAt)) {
     return quotaResetTitle(resetsAt)
   }
 
-  const { days, hours, minutes } = Duration.parts(Duration.millis(resetsAt - now))
+  return `Resets in ${remaining(resetsAt, now)} · ${quotaTime(resetsAt)}`
+}
 
-  const remaining =
-    days > 0
-      ? `${days}d ${hours}h`
-      : hours > 0
-        ? `${hours}h ${minutes}m`
-        : minutes > 0
-          ? `${minutes}m`
-          : '<1m'
+export const quotaResetCountdown = (resetsAt: number, now: number, format = localFormat) => {
+  if (!validReset(resetsAt)) {
+    return ''
+  }
 
-  return `Resets in ${remaining} · ${quotaTime(resetsAt)}`
+  const moment = quotaMoment(resetsAt, now, format).replace(/^at /u, '')
+
+  return resetsAt <= now ? `Reset ${moment}` : `Resets ${moment} · in ${remaining(resetsAt, now)}`
 }
