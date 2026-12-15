@@ -123,12 +123,17 @@ export class ProjectCreation extends Context.Service<
         const realOrSelf = (path: string) =>
           fs.realPath(path).pipe(Effect.orElseSucceed(() => path))
 
-        const insideState = (location: string, name: string) =>
+        const insideReservedFolder = (location: string, name: string) =>
           Effect.gen(function* () {
-            const state = yield* realOrSelf(join(home, '.harness'))
             const target = join(yield* realOrSelf(location), name)
 
-            return target === state || target.startsWith(`${state}${sep}`)
+            const reserved = yield* Effect.forEach(['.harness', '.agents'], (folder) =>
+              realOrSelf(join(home, folder)),
+            )
+
+            return reserved.some(
+              (folder) => target === folder || target.startsWith(`${folder}${sep}`),
+            )
           })
 
         const create = (request: CreateProject) =>
@@ -141,7 +146,7 @@ export class ProjectCreation extends Context.Service<
               const location = expandPath(request.location, home)
               const target = join(location, request.name)
 
-              if (yield* insideState(location, request.name)) {
+              if (yield* insideReservedFolder(location, request.name)) {
                 return yield* new WorkspaceError({ reason: 'InvalidInput' })
               }
 

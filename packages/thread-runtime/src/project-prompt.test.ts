@@ -20,17 +20,17 @@ const prompt = (cwd: string, home: string) =>
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'harness-project-prompt-'))
 
-  await mkdir(join(root, 'home', '.harness'), { recursive: true })
+  await mkdir(join(root, 'home', '.agents'), { recursive: true })
 
   await mkdir(join(root, 'project', 'packages', 'app'), { recursive: true })
 
   await mkdir(join(root, 'empty'), { recursive: true })
 
-  await mkdir(join(root, 'broken', '.harness', 'AGENTS.md'), { recursive: true })
+  await mkdir(join(root, 'broken', '.agents', 'AGENTS.md'), { recursive: true })
 
   await Bun.spawn(['git', 'init', '--quiet', join(root, 'project')]).exited
 
-  await writeFile(join(root, 'home', '.harness', 'AGENTS.md'), 'Personal rule')
+  await writeFile(join(root, 'home', '.agents', 'AGENTS.md'), 'Personal rule')
 
   await writeFile(join(root, 'project', 'AGENTS.md'), 'Root rule')
 
@@ -47,7 +47,7 @@ test('puts the personal instructions before the project instructions', async () 
   const text = await prompt(join(root, 'project', 'packages', 'app'), join(root, 'home'))
 
   expect(text.split('\n\n').slice(1)).toEqual([
-    '# ~/.harness/AGENTS.md',
+    '# ~/.agents/AGENTS.md',
     'Personal rule',
     '# AGENTS.md',
     'Root rule',
@@ -80,6 +80,6 @@ test('fails with the personal file when it cannot be read', async () => {
 
   expect(failure).toMatchObject({
     _tag: 'ProjectPromptError',
-    file: join(root, 'broken', '.harness', 'AGENTS.md'),
+    file: join(root, 'broken', '.agents', 'AGENTS.md'),
   })
 })

@@ -56,7 +56,7 @@ type Setup = {
   readonly files?: Readonly<Record<string, string>>
   readonly existing?: boolean
   readonly failedAdd?: boolean
-  readonly locationInState?: boolean
+  readonly locationIn?: '.harness' | '.agents'
 }
 
 const failingAdd = Layer.effect(
@@ -72,7 +72,7 @@ const failingAdd = Layer.effect(
 )
 
 const create = async (
-  { files = {}, existing = false, failedAdd = false, locationInState = false }: Setup,
+  { files = {}, existing = false, failedAdd = false, locationIn }: Setup,
   request: CreateProject,
 ) => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), 'harness-create-')))
@@ -104,10 +104,10 @@ const create = async (
     const location = join(directory, 'work')
     const target = join(location, request.name)
 
-    if (locationInState) {
-      await mkdir(join(directory, '.harness'))
+    if (locationIn !== undefined) {
+      await mkdir(join(directory, locationIn))
 
-      await symlink(join(directory, '.harness'), location)
+      await symlink(join(directory, locationIn), location)
     }
 
     if (existing) {
@@ -263,14 +263,18 @@ test('refuses an existing destination and leaves its files', async () => {
   ])
 })
 
-test('refuses a destination inside the Harness state folder through a symlinked location', async () => {
-  const observed = await create(
-    { locationInState: true },
-    { name: 'AGENTS.md', location: '', github: null },
-  )
+test.each(['.harness', '.agents'] as const)(
+  'refuses a destination inside ~/%s through a symlinked location',
+  async (locationIn) => {
+    const observed = await create({ locationIn }, { name: 'AGENTS.md', location: '', github: null })
 
-  expect([observed.failure, observed.entries, observed.projects]).toEqual(['InvalidInput', [], []])
-})
+    expect([observed.failure, observed.entries, observed.projects]).toEqual([
+      'InvalidInput',
+      [],
+      [],
+    ])
+  },
+)
 
 test('removes the claimed destination and its staging folder when Git init fails', async () => {
   const config = process.env['GIT_CONFIG_GLOBAL']
