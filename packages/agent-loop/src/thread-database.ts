@@ -192,12 +192,8 @@ const openServerDatabase = Effect.fnUntraced(function* (
 
       return current !== null && verifiedSchemaVersion === current.schemaVersion
     },
-    markEventSchemaReady: () => {
-      const current = stamp()
-
-      if (current !== null) {
-        verifiedSchemaVersion = current.schemaVersion
-      }
+    markEventSchemaReady: (version: number) => {
+      verifiedSchemaVersion = version
     },
     tasksCommitted: changes.invalidate(tasks),
     subscribeTasks: (notify: () => void) =>
