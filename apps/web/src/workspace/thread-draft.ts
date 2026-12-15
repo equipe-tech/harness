@@ -145,7 +145,6 @@ export const acceptsImages = (thread: ThreadDetail, draft: ThreadDraft, saving: 
   thread.imageInput === true &&
   thread.coordinator === undefined &&
   thread.status !== 'Waiting' &&
-  thread.status !== 'Running' &&
   !draft.sending &&
   !saving
 

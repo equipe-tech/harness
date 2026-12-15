@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import type { BackgroundCommand, BackgroundLog } from '@harness/contracts/background-command'
 import type { InputId } from '@harness/contracts/ids'
 import { ThreadId } from '@harness/contracts/ids'
+import type { AttachmentUpload, InputAttachment } from '@harness/contracts/input-attachment'
 import type { ProviderUsage } from '@harness/contracts/provider-account'
 import { WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
 import type {
@@ -22,12 +23,16 @@ import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay, TestMediaQueries } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
+import {
+  imageAttachment,
+  imageUpload,
+} from '../../../packages/agent-loop/src/attachment.fixture.ts'
 import { App } from './App.ts'
 import { loadPreferences } from './settings/preferences.ts'
 import { workspaceHttp, workspaceProtocol } from './workspace-rpc.test-utils.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
-import { loadSavedDrafts } from './workspace/saved-drafts.ts'
+import { loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
 import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 
 const id = ThreadId.make('mounted-thread')
@@ -63,6 +68,7 @@ const workspaceRequests = RpcGroup.make(
     (rpc) =>
       rpc._tag === 'MarkThreadRead' ||
       rpc._tag === 'PinThread' ||
+      rpc._tag === 'UploadAttachment' ||
       rpc._tag === 'SubmitThreadInput' ||
       rpc._tag === 'DeleteBackgroundCommand' ||
       rpc._tag === 'ArchiveThread' ||
@@ -89,6 +95,7 @@ const app = (
     deleteCommand = unavailable,
     beforeRequest,
     create = unavailable,
+    upload,
     submit = unavailable,
     archive = unavailable,
     store = KeyValueStore.layerMemory,
@@ -105,6 +112,7 @@ const app = (
     }) => Effect.Effect<void, WorkspaceError>
     readonly beforeRequest?: Effect.Effect<void>
     readonly create?: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError>
+    readonly upload?: (request: AttachmentUpload) => Effect.Effect<InputAttachment, WorkspaceError>
     readonly submit?: (input: SubmitThreadInput) => Effect.Effect<InputId, WorkspaceError>
     readonly archive?: (request: {
       readonly id: ThreadId
@@ -131,6 +139,7 @@ const app = (
                 id: settings.model,
                 name: settings.model,
                 provider: 'Codex',
+                imageInput: upload !== undefined,
                 thinkingLevels: ['medium'],
                 speeds: ['standard'],
                 contextWindow: 272_000,
@@ -142,6 +151,7 @@ const app = (
         GetProjectCheckout: ({ project }) =>
           Effect.succeed({ project, current: null, branches: [], worktrees: [] }),
         CreateThread: create,
+        UploadAttachment: (request) => upload?.(request) ?? unavailable(),
         SubmitThreadInput: submit,
         DeleteBackgroundCommand: deleteCommand,
         ArchiveThread: archive,
@@ -1027,6 +1037,17 @@ test('delivers a New chat request after switching away before it reaches the ser
     expect(yield* Deferred.isDone(received)).toBe(true)
 
     expect(yield* Deferred.await(received)).toMatchObject({ text: title, background: true })
+
+    yield* play.click(button('New chat'))
+
+    yield* play.expectMount(
+      ChipEditor({
+        value: { text: '', mentions: [] },
+        readOnly: false,
+        acceptsImages: false,
+        autofocus: true,
+      }),
+    )
   }).pipe(
     Effect.scoped,
     Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
@@ -1035,7 +1056,59 @@ test('delivers a New chat request after switching away before it reaches the ser
   )
 })
 
-test('keeps the New chat draft while Settings is open', async () => {
+test('returning to New chat waits for the original upload without sending the file again', async () => {
+  const file = new File([imageUpload.bytes], imageUpload.name, { type: imageUpload.mediaType })
+  const uploads: Array<string> = []
+
+  await Effect.gen(function* () {
+    const received = yield* Deferred.make<void>()
+    const reply = yield* Deferred.make<InputAttachment>()
+    const created = yield* Deferred.make<CreateThread>()
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        upload: ({ name }) => {
+          uploads.push(name)
+
+          return Deferred.succeed(received, undefined).pipe(Effect.andThen(Deferred.await(reply)))
+        },
+        create: (request) => Deferred.succeed(created, request).pipe(Effect.as(id)),
+      }),
+      { selected: id },
+    )
+
+    yield* play.click(button('New chat'))
+
+    yield* play.change(HtmlLocator.label('Add attachment'), { files: [file] })
+
+    yield* Deferred.await(received)
+
+    yield* play.click(sidebarButton(snapshot.title))
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* play.click(button('New chat'))
+
+    yield* play.expect(button('Send message')).toBeDisabled()
+
+    yield* Deferred.succeed(reply, imageAttachment)
+
+    yield* play.expect(button('Send message')).toBeDisabled(false)
+
+    yield* play.click(button('Send message'))
+
+    expect((yield* Deferred.await(created)).attachmentIds).toEqual([imageAttachment.id])
+
+    expect(uploads).toEqual([imageUpload.name])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
+test('keeps the latest New chat draft through Settings and a visit to a thread before autosave', async () => {
   const planned = { text: 'Plan the release', mentions: [] }
 
   await Effect.gen(function* () {
@@ -1057,9 +1130,121 @@ test('keeps the New chat draft while Settings is open', async () => {
     yield* play.expectMount(
       ChipEditor({ value: planned, readOnly: false, acceptsImages: false, autofocus: true }),
     )
+
+    yield* play.mounted(ChipEditor, edited('Plan the release\nCheck the notes'))
+
+    yield* play.click(sidebarButton(snapshot.title))
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* play.mounted(ChipEditor, edited('Thread reply'))
+
+    yield* play.click(HtmlLocator.role('button', { name: 'New chat' }))
+
+    yield* play.expectMount(
+      ChipEditor({
+        value: { text: 'Plan the release\nCheck the notes', mentions: [] },
+        readOnly: false,
+        acceptsImages: false,
+        autofocus: true,
+      }),
+    )
   }).pipe(
     Effect.scoped,
     Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
+test('restores a rejected New chat draft after reload and clears only its draft on retry', async () => {
+  const open = HtmlLocator.role('button', { name: 'New chat' })
+
+  const message = {
+    text: 'Check @notes.md',
+    mentions: [{ start: 6, end: 15, target: { _tag: 'File', path: 'notes.md' } }],
+  } as const
+
+  await Effect.gen(function* () {
+    const store = Layer.succeed(KeyValueStore.KeyValueStore, yield* KeyValueStore.KeyValueStore)
+
+    const rejected = yield* Deferred.make<CreateThread>()
+
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(
+          app(() => Effect.void, {
+            store,
+            create: (input) =>
+              Deferred.succeed(rejected, input).pipe(Effect.andThen(unavailable())),
+          }),
+          { selected: id },
+        )
+
+        yield* play.expect(transcript).toHaveText(answer)
+
+        yield* play.mounted(ChipEditor, edited('Thread reply'))
+
+        yield* play.click(open)
+
+        yield* play.mounted(ChipEditor, { _tag: 'Edited', message, caret: null })
+
+        yield* play.click(button('Send message'))
+
+        yield* play.expect(HtmlLocator.role('alert')).toExist()
+
+        yield* play.click(sidebarButton(snapshot.title))
+
+        yield* TestClock.adjust('500 millis')
+      }),
+    )
+
+    const initialNewChatDraft = yield* loadNewChatDraft
+    const received = yield* Deferred.make<CreateThread>()
+    const created = ThreadId.make('created-after-reload')
+
+    const reloaded = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        store,
+        create: (input) => Deferred.succeed(received, input).pipe(Effect.as(created)),
+        watchThread: (thread) => liveValue({ ...snapshot, id: thread }),
+      }),
+      { selected: id, initialNewChatDraft },
+    )
+
+    yield* reloaded.expect(transcript).toHaveText(answer)
+
+    yield* reloaded.click(open)
+
+    yield* reloaded.expectMount(
+      ChipEditor({ value: message, readOnly: false, acceptsImages: false, autofocus: true }),
+    )
+
+    yield* reloaded.click(HtmlLocator.role('button', { name: 'Send message' }))
+
+    const first = yield* Deferred.await(rejected)
+
+    expect(yield* Deferred.await(received)).toMatchObject({
+      ...message,
+      project: '/work/harness',
+      inputId: first.inputId,
+    })
+
+    yield* reloaded.expect(transcript).toExist()
+
+    yield* TestClock.adjust('500 millis')
+
+    expect(yield* loadNewChatDraft).toBeNull()
+
+    expect(yield* loadSavedDrafts).toEqual([
+      { thread: id, message: { text: 'Thread reply', mentions: [] } },
+    ])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([
+      TestHost.layer().pipe(Layer.provideMerge(TestClock.layer())),
+      KeyValueStore.layerMemory,
+    ]),
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )
@@ -1348,6 +1533,70 @@ const fullStorage: Storage = {
     throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
   },
 }
+
+test('warns when a New chat autosave fails and saves the next edit after recovery', async () => {
+  await Effect.gen(function* () {
+    const memory = yield* KeyValueStore.KeyValueStore
+
+    const full = yield* Effect.provide(
+      KeyValueStore.KeyValueStore,
+      KeyValueStore.layerStorage(() => fullStorage),
+    )
+
+    let writable = false
+
+    const store = Layer.succeed(KeyValueStore.KeyValueStore, {
+      ...memory,
+      set: (key, value) => (writable ? memory : full).set(key, value),
+    })
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, { store }),
+      { selected: id },
+    )
+
+    yield* play.click(button('New chat'))
+
+    yield* play.mounted(ChipEditor, edited('Unsaved'))
+
+    yield* TestClock.adjust('500 millis')
+
+    yield* play
+      .expect(HtmlLocator.role('alert'))
+      .toHaveText('Draft not saved. Reloading may lose your latest changes.')
+
+    yield* play.click(sidebarButton(snapshot.title))
+
+    yield* play.click(button('New chat'))
+
+    yield* play.expectMount(
+      ChipEditor({
+        value: { text: 'Unsaved', mentions: [] },
+        readOnly: false,
+        acceptsImages: false,
+        autofocus: true,
+      }),
+    )
+
+    writable = true
+
+    yield* play.mounted(ChipEditor, edited('Saved now'))
+
+    yield* TestClock.adjust('500 millis')
+
+    yield* play.expect(HtmlLocator.role('alert')).toBeAbsent()
+
+    expect((yield* loadNewChatDraft)?.message.text).toBe('Saved now')
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([
+      TestHost.layer().pipe(Layer.provideMerge(TestClock.layer())),
+      KeyValueStore.layerMemory,
+    ]),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
 
 test('warns in Settings when the browser cannot store a changed preference', async () => {
   await Effect.gen(function* () {

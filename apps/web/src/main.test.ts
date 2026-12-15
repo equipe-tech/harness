@@ -4,13 +4,20 @@ let server: Bun.Server<undefined>
 
 beforeAll(async () => {
   const build = await Bun.build({
-    entrypoints: [Bun.fileURLToPath(import.meta.resolve('./main.ts'))],
+    entrypoints: [
+      Bun.fileURLToPath(import.meta.resolve('./main.ts')),
+      Bun.fileURLToPath(import.meta.resolve('./new-chat-storage.fixture.ts')),
+    ],
     target: 'browser',
   })
 
-  const [bundle] = build.outputs
+  const bundle = build.outputs.find((output) => output.path.endsWith('/main.js'))
 
-  if (!bundle) {
+  const access = build.outputs.find((output) =>
+    output.path.endsWith('/new-chat-storage.fixture.js'),
+  )
+
+  if (!bundle || !access) {
     throw new Error('Missing browser entry bundle')
   }
 
@@ -19,12 +26,129 @@ beforeAll(async () => {
     port: 0,
     routes: {
       '/': new Response('<div id="app"></div>', { headers: { 'Content-Type': 'text/html' } }),
+      '/locked': new Response('Locked'),
       '/main.js': new Response(bundle, { headers: { 'Content-Type': 'text/javascript' } }),
+      '/access.js': new Response(access, { headers: { 'Content-Type': 'text/javascript' } }),
     },
   })
 })
 
 afterAll(() => server.stop(true))
+
+const sessionTab = async (action: string, paired = true) => {
+  await using page = new Bun.WebView({ backend: 'chrome' })
+
+  await page.navigate(server.url.href)
+
+  return await page.evaluate(`(async () => {
+    const session = 'harness/session'
+    const draft = 'harness/new-chat-draft'
+    if (${paired}) localStorage.setItem(session, 'first')
+    else localStorage.removeItem(session)
+    const tab = document.createElement('iframe')
+    document.body.append(tab)
+    const ready = new Promise(resolve =>
+      window.addEventListener('opened', event => resolve(event.detail), { once: true }))
+    const script = tab.contentDocument.createElement('script')
+    script.type = 'module'
+    script.textContent = "import {openTab} from '/access.js'; parent.dispatchEvent(new CustomEvent('opened', {detail: openTab()}))"
+    tab.contentDocument.body.append(script)
+    const access = await ready
+    const failureOf = operation => {
+      try {
+        operation()
+      } catch (error) {
+        return error.name
+      }
+    }
+    const locked = new Promise(resolve => {
+      tab.onload = () => resolve(tab.contentWindow.location.pathname)
+    })
+    ${action}
+  })()`)
+}
+
+test('sending an older draft cannot remove a newer version saved in another tab', async () => {
+  const result = await sessionTab(`
+    const { openTab } = await import('/access.js')
+    const newer = openTab()
+    await newer.save('Older draft')
+    const restored = await access.load()
+    const pending = await navigator.locks.request(draft, async () => {
+      const saving = newer.save('Newer draft')
+      const first = await navigator.locks.query()
+      const clearing = access.save(null)
+      const second = await tab.contentWindow.navigator.locks.query()
+      const counts = [first, second].map(({ pending }) => pending.filter(lock => lock.name === draft).length)
+      return { counts, saving, clearing }
+    })
+    await Promise.all([pending.saving, pending.clearing])
+    const kept = await openTab().load()
+    await newer.save(null)
+    return [restored.message.text, pending.counts, kept?.message.text, await openTab().load()]
+  `)
+
+  expect(result).toEqual(['Older draft', [1, 2], 'Newer draft', null])
+})
+
+test('rejects a pending save before the other tab receives the session removal', async () => {
+  const result = await sessionTab(`
+    access.storage.setItem(draft, 'first prompt')
+    const saved = localStorage.getItem(draft)
+    localStorage.removeItem(session)
+    localStorage.removeItem(draft)
+    const failure = failureOf(() => access.storage.setItem(draft, 'pending prompt'))
+    return [saved, failure, await locked, localStorage.getItem(draft)]
+  `)
+
+  expect(result).toEqual(['first prompt', 'InvalidStateError', '/locked', null])
+})
+
+test('cleans up after an in-flight draft write without removing preferences', async () => {
+  const result = await sessionTab(`
+    localStorage.setItem('harness/preferences', 'kept')
+    localStorage.setItem('harness/drafts/thread', 'thread prompt')
+    const queued = await navigator.locks.request(draft, async () => {
+      access.lock()
+      const { pending } = await tab.contentWindow.navigator.locks.query()
+      localStorage.setItem(draft, 'pending prompt')
+      return pending.some(lock => lock.name === draft)
+    })
+    return [queued, await locked, localStorage.getItem(session), localStorage.getItem(draft),
+      localStorage.getItem('harness/drafts/thread'), localStorage.getItem('harness/preferences')]
+  `)
+
+  expect(result).toEqual([true, '/locked', null, null, null, 'kept'])
+})
+
+test('a delayed lock leaves a replacement pairing and its draft intact', async () => {
+  const result = await sessionTab(`
+    await navigator.locks.request(draft, () => {
+      access.lock()
+      tab.contentWindow.localStorage.setItem(session, 'second')
+      localStorage.setItem(draft, 'second prompt')
+    })
+    return [await locked, localStorage.getItem(session), localStorage.getItem(draft)]
+  `)
+
+  expect(result).toEqual(['/locked', 'second', 'second prompt'])
+})
+
+test('a tokenless tab can save but cannot delete the draft of a newly paired session', async () => {
+  const result = await sessionTab(
+    `
+    access.storage.setItem(draft, 'preview prompt')
+    const saved = localStorage.getItem(draft)
+    localStorage.setItem(session, 'paired')
+    localStorage.setItem(draft, 'paired prompt')
+    const failure = failureOf(() => access.storage.removeItem(draft))
+    return [saved, failure, await locked, localStorage.getItem(draft)]
+  `,
+    false,
+  )
+
+  expect(result).toEqual(['preview prompt', 'InvalidStateError', '/locked', 'paired prompt'])
+})
 
 test('restores the local wallpaper after the first paint without a workspace snapshot', async () => {
   await using page = new Bun.WebView({ backend: 'chrome', width: 360 })

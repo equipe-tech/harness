@@ -11,6 +11,7 @@ import { activitySlots } from './app-activity.ts'
 import { threadCommandContext, threadDrawer } from './app-commands.ts'
 import type { Mentionable, MentionSources } from './app-commands.ts'
 import { escapeMessage } from './app-escape.ts'
+import { newChat } from './app-new-chat.ts'
 import { retainedEditor } from './app-retained-thread.ts'
 import { threadStartup } from './app-startup.ts'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
@@ -23,7 +24,6 @@ import type { ImageControls } from './workspace/components/Composer.ts'
 import { conversation } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { JumpToLatest } from './workspace/components/JumpToLatest.ts'
-import { NewChat } from './workspace/components/NewChat.ts'
 import { QuestionCard } from './workspace/components/QuestionCard.ts'
 import { threadChangeFailureText, idleArchiveChange } from './workspace/components/ThreadArchive.ts'
 import type { ArchiveChange } from './workspace/components/ThreadArchive.ts'
@@ -137,27 +137,6 @@ const sheetHeader = (
     live && optionsControl(h, state, bar),
     workers && !bar.detail?.starting && !state.workerPanel.open && workersOpener(h, workerActions),
   )
-
-const newChat = (
-  h: H,
-  project: string | null,
-  start: number,
-  { models, skillsInSlashMenu }: Preferences,
-) =>
-  NewChat(h, {
-    key: `new-chat-${start}`,
-    props: { project, live: true, models, skillsInSlashMenu },
-    onEmit: {
-      Submitted: AppMessage.SubmittedChat,
-      FailedSubmission: AppMessage.FailedChatSubmission,
-      Created: AppMessage.CreatedThread,
-    },
-    fallback: () =>
-      h.div
-        .class('workspace-notice')
-        .attr('role', 'alert')
-        .children('Could not open a new chat. Refresh to try again.'),
-  })
 
 export const openThread = (thread: ThreadResult, selected: ThreadId | null) =>
   AsyncResult.isSuccess(thread) && thread.value.id === selected ? thread.value : undefined
@@ -372,7 +351,7 @@ const homeSheet = (h: H, state: AppModel, listed: string | undefined) => {
   ).children(
     backdrop(h, background, image),
     sheetHeader(h, state, { title: 'New chat', summary: undefined, detail: undefined }),
-    newChat(h, state.chatProject ?? listed ?? null, state.chatStart, state.preferences),
+    newChat(h, state, listed),
   )
 }
 
