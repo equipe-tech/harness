@@ -1,18 +1,54 @@
-import { Config, Effect } from 'effect'
+import { Config, Effect, Schema } from 'effect'
 import type { BrowserWindow } from 'electron'
 
-const ready = `new Promise(resolve => {
+const waitFor = (window: BrowserWindow, selector: string) =>
+  window.webContents.executeJavaScript(`new Promise(resolve => {
   const check = () => {
-    if (document.querySelector('#workspace-sidebar') &&
-        document.querySelector('[role="textbox"][contenteditable="true"]')) {
+    if (document.querySelector(${JSON.stringify(selector)})) {
       observer.disconnect()
       resolve(true)
     }
   }
   const observer = new MutationObserver(check)
-  observer.observe(document.body, { childList: true, subtree: true })
+  observer.observe(document.body, { attributes: true, childList: true, subtree: true })
   check()
-})`
+})`)
+
+const clickRail = async (window: BrowserWindow) => {
+  const contents = window.webContents
+
+  const point: unknown = await contents.executeJavaScript(`(() => {
+    const bar = navigator.windowControlsOverlay.getTitlebarAreaRect()
+    const toggle = document.querySelector('.toggle-rail[aria-expanded="true"]')
+    const rect = toggle.getBoundingClientRect()
+    if (innerWidth !== 1280 || bar.x <= 0 || rect.left !== bar.x ||
+        rect.top < bar.top || rect.bottom > bar.bottom ||
+        getComputedStyle(toggle).appRegion !== 'no-drag') {
+      throw new Error('Collapse button is not beside the native window controls')
+    }
+    return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) }
+  })()`)
+
+  const position = Schema.decodeUnknownSync(Schema.Struct({ x: Schema.Int, y: Schema.Int }))(point)
+
+  window.focus()
+
+  contents.sendInputEvent({ type: 'mouseDown', ...position, button: 'left', clickCount: 1 })
+
+  contents.sendInputEvent({ type: 'mouseUp', ...position, button: 'left', clickCount: 1 })
+
+  await waitFor(window, '.toggle-rail[aria-expanded="false"]')
+}
+
+const checkWorkspace = async (window: BrowserWindow) => {
+  await waitFor(window, 'body:has(#workspace-sidebar) [role="textbox"][contenteditable="true"]')
+
+  process.stderr.write('Desktop smoke: sidebar and editor ready\n')
+
+  if (process.platform === 'darwin') {
+    await clickRail(window)
+  }
+}
 
 const diagnose = (window: BrowserWindow) => {
   const contents = window.webContents
@@ -99,15 +135,7 @@ export const watchWorkspace = (window: BrowserWindow, opened: () => void, failed
     if (pathname === '/') {
       process.stderr.write('Desktop smoke: workspace page loaded\n')
 
-      void contents.executeJavaScript(ready).then((result: unknown) => {
-        if (result === true) {
-          process.stderr.write('Desktop smoke: sidebar and editor ready\n')
-
-          opened()
-        } else {
-          failed()
-        }
-      }, failed)
+      void checkWorkspace(window).then(opened, failed)
     }
   })
 }
