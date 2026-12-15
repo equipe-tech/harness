@@ -6,7 +6,7 @@ import { RpcClient, RpcSerialization } from 'effect/rpc'
 import { Socket } from 'effect/socket'
 import { BrowserHost } from 'effect/ui/html'
 
-import { accessToken, lockAccess } from './Access.ts'
+import { openAccess } from './Access.ts'
 import { AppMessage } from './app-state.ts'
 import { App } from './App.ts'
 import { pairBrowser } from './Pairing.ts'
@@ -50,7 +50,8 @@ if (pairing) {
 }
 
 if (container) {
-  const token = accessToken()
+  const access = openAccess()
+  const token = access.token()
 
   const http = Layer.effect(
     HttpClient.HttpClient,
@@ -60,7 +61,7 @@ if (container) {
         : HttpClient.mapRequest(client, HttpClientRequest.bearerToken(token))
       ).pipe(
         HttpClient.tap((response) =>
-          response.status === 401 ? Effect.sync(lockAccess) : Effect.void,
+          response.status === 401 ? Effect.sync(access.lock) : Effect.void,
         ),
       ),
     ),
@@ -81,7 +82,7 @@ if (container) {
     ]),
   )
 
-  const preferences = KeyValueStore.layerStorage(() => localStorage)
+  const storage = KeyValueStore.layerStorage(() => access.storage)
 
   Effect.gen(function* () {
     const initialPreferences = yield* loadPreferences
@@ -113,8 +114,8 @@ if (container) {
       http,
       rememberThread,
       threadHistory,
-      preferences,
-      workspaceWatches(socket, { token: accessToken, lock: lockAccess }),
+      storage,
+      workspaceWatches(socket, access),
     ]),
     Effect.runFork,
   )

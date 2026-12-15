@@ -42,7 +42,7 @@ const StoredDraft = Schema.Struct({ ...draftFields, savedAt: Schema.Int })
 
 const savedDraftPrefix = 'harness/drafts/'
 
-const newChatDraftKey = 'harness/new-chat-draft'
+export const newChatDraftKey = 'harness/new-chat-draft'
 
 const legacyDraftsKey = 'harness/drafts'
 
