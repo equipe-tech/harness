@@ -30,6 +30,7 @@ const DraftSubmission = Schema.Struct({
   input: SubmitThreadInput,
   stopSequence: Schema.NullOr(ThreadSequence),
   restored: Schema.optionalKey(Schema.Literal(true)),
+  imageNames: Schema.optionalKey(Schema.String),
 })
 
 export type DraftSubmission = typeof DraftSubmission.Type
@@ -46,7 +47,17 @@ const AwaitingEcho = Schema.Struct({
   ),
 })
 
+const Outbox = Schema.Union([
+  Schema.Literal('Manual'),
+  Schema.Struct({
+    navigation: Schema.Natural,
+    sequence: Schema.Natural,
+    disconnected: Schema.Boolean,
+  }),
+])
+
 export const ThreadDraft = Schema.Struct({
+  outbox: Schema.NullOr(Outbox),
   message: MessageDraft,
   trigger: Trigger,
   recall: Schema.NullOr(PromptRecall),
@@ -62,6 +73,7 @@ export type ThreadDraft = typeof ThreadDraft.Type
 
 export const blankDraft: ThreadDraft = {
   message: emptyMessage,
+  outbox: null,
   trigger: closedTrigger,
   recall: null,
   submission: null,
@@ -93,12 +105,14 @@ export const echoedInput = (thread: ThreadDetail, draft: ThreadDraft) => {
     : undefined
 }
 
-const sendingMessage = ({ sending, submission, images }: ThreadDraft) => {
-  if (!sending || submission === null || submission.input.continuation) {
+const sendingMessage = ({ sending, submission, images, outbox }: ThreadDraft) => {
+  if ((!sending && outbox === null) || submission === null || submission.input.continuation) {
     return undefined
   }
 
-  return submittedMessage(submission.input, images)
+  return submission.imageNames && images.length === 0 && submission.input.text.trim() === ''
+    ? { inputId: submission.input.inputId, text: submission.imageNames }
+    : submittedMessage(submission.input, images)
 }
 
 export const pendingMessage = (draft: ThreadDraft, thread: ThreadDetail | undefined) => {
@@ -107,16 +121,23 @@ export const pendingMessage = (draft: ThreadDraft, thread: ThreadDetail | undefi
   return pending && thread && echoedInput(thread, draft) !== undefined ? undefined : pending
 }
 
-export const queuedRetry = (draft: ThreadDraft, thread: ThreadDetail, saving: boolean) => {
-  const retry = draft.awaitingEcho?.retry
+const retryInput = ({ outbox, sending, submission, awaitingEcho }: ThreadDraft) => {
+  if (outbox !== null && !sending) {
+    return submission?.input
+  }
 
-  return retry?.status === 'Ready' &&
-    retry.input.id === thread.id &&
+  return awaitingEcho?.retry?.status === 'Ready' ? awaitingEcho.retry.input : undefined
+}
+
+export const queuedRetry = (draft: ThreadDraft, thread: ThreadDetail, saving: boolean) => {
+  const input = retryInput(draft)
+
+  return input?.id === thread.id &&
     thread.status !== 'Running' &&
     thread.coordinator === undefined &&
     !saving &&
     echoedInput(thread, draft) === undefined
-    ? retry.input
+    ? input
     : undefined
 }
 

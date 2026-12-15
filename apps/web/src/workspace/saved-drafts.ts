@@ -7,6 +7,7 @@ import { KeyValueStore } from 'effect/persistence'
 import { Command } from 'effect/ui'
 
 import { withoutChips } from './chip-text.ts'
+import { unchangedDraft } from './draft-submission.ts'
 import { ChipTarget } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
 import { blankDraft } from './thread-draft.ts'
@@ -28,6 +29,7 @@ type SavedMessage = typeof SavedMessage.Type
 const draftFields = {
   message: SavedMessage,
   submitted: Schema.optionalKey(SubmitThreadInput),
+  pending: Schema.optionalKey(Schema.Literal(true)),
   queued: Schema.optionalKey(Schema.Literal(true)),
   imageNames: Schema.optionalKey(Schema.String),
   stopSequence: Schema.optionalKey(ThreadSequence),
@@ -65,9 +67,19 @@ export const savedMessage = (message: MessageDraft): SavedMessage => {
 
 export const sameSavedDraft = Schema.toEquivalence(SavedDraft)
 
+const pendingSubmission = (
+  submission: NonNullable<ThreadDraft['submission']>,
+  images: ThreadDraft['images'],
+) => ({
+  pending: true as const,
+  ...(submission.input.text.trim() === '' && {
+    imageNames: submission.imageNames ?? images.map(({ file }) => file.name).join(', '),
+  }),
+})
+
 export const savedDraft = (
   thread: ThreadId,
-  { message, submission, sending, awaitingEcho }: ThreadDraft,
+  { message, submission, sending, awaitingEcho, outbox, images }: ThreadDraft,
 ): SavedDraft => {
   const draft = { thread, message: savedMessage(message) }
 
@@ -82,13 +94,14 @@ export const savedDraft = (
     }
   }
 
-  if (submission === null || (!sending && message.text.trim() === '')) {
+  if (submission === null || (!sending && outbox === null && message.text.trim() === '')) {
     return draft
   }
 
   return {
     ...draft,
     submitted: submission.input,
+    ...(outbox !== null && pendingSubmission(submission, images)),
     ...(submission.stopSequence !== null && { stopSequence: submission.stopSequence }),
   }
 }
@@ -122,12 +135,16 @@ export const loadSavedDrafts = Effect.gen(function* () {
   return kept.map(({ savedAt: _savedAt, ...draft }): SavedDraft => draft)
 })
 
+const canRetryRestored = (draft: ThreadDraft, input: SubmitThreadInput) =>
+  !input.continuation && unchangedDraft(draft, input)
+
 const restoredDraft = ({
   thread,
   message,
   submitted,
   stopSequence,
   queued,
+  pending,
   imageNames,
 }: SavedDraft): ThreadDraft => {
   const draft = { ...blankDraft, message }
@@ -147,10 +164,19 @@ const restoredDraft = ({
     }
   }
 
-  return {
+  const restored: ThreadDraft = {
     ...draft,
-    submission: { input: submitted, stopSequence: stopSequence ?? null, restored: true },
+    submission: {
+      input: submitted,
+      stopSequence: stopSequence ?? null,
+      restored: true,
+      ...(imageNames && { imageNames }),
+    },
   }
+
+  return pending && canRetryRestored(restored, submitted)
+    ? { ...restored, outbox: 'Manual' }
+    : restored
 }
 
 export const restoredDrafts = (

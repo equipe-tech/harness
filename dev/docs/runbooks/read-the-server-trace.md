@@ -39,6 +39,35 @@ Use this when Harness or the machine feels slow, a disk fills, or tests fail in 
 
    Each span carries `traceId`, `spanId`, and `parentSpanId`, so a `Command.process` points at its `ToolPipeline.call`, and a top-level tool call points at its `Model.response`.
 
+## Diagnose repeated reconnects
+
+Distinguish a stalled server loop from a lost connection. A long SQLite span overlapping a stall is a lead, not proof of the disconnect reason. For an awake, active server, target zero `Server.stall` records and zero unplanned reconnects over 30 minutes of comparable work. Count reconnects at the client, not from the stall count. A missing client observation or a trace that rotated before the window started is inconclusive.
+
+In the browser console, filter for `workspace.disconnected` and `workspace.recovered`. The cause distinguishes a ping timeout, a socket error, an ended subscription and a typed unavailable reply. Recovery measures from detected failure to the first replacement list, not from the start of a physical outage. The thread detail can arrive separately. On the server, `db.worker.role` identifies reader or writer SQL spans. A long worker span is not by itself a server stall.
+
+From the checkout, run the following without a live server or provider account:
+
+```sh
+bun test ./apps/web/src/workspace/services/WorkspaceClient.test.ts ./apps/server/src/thread-execution.test.ts
+bun test ./packages/agent-loop/src/database-pool.test.ts ./apps/web/src/App.recent-thread.test.ts ./apps/web/src/App.outbox.test.ts
+bun apps/server/scripts/benchmark-workspace.ts --reconnect
+```
+
+The tests use controlled subscriptions and disposable infrastructure. A workspace update after 12 seconds of simulated silence must arrive without an intervening reconnect. After another 22 seconds of silence, retain the last list as reconnecting until a fresh list replaces it. A repeated send must produce one durable receipt and the reconnected timeline must match saved history. These checks do not measure browser paint or real network latency.
+
+The [benchmark](../../../apps/server/scripts/benchmark-workspace.ts) uses a temporary WAL database with 500 threads, 100,000 events and completed delegations in every third thread. Allow 1 GiB of free space. Compare the same script, machine, Bun version and load before and after a change. Run three times without other builds. Keep the JSON and machine conditions in the issue or pull request, not the repository.
+
+| Signal | Measurement | Initial target |
+| --- | --- | --- |
+| `openTaskRunsMs` | Start of recovery scan to decoded open runs | p95 at most 10 ms |
+| `workspaceMs` | Start of workspace read to all 500 decoded summaries | p95 at most 50 ms |
+| `turnMs` | Start of a write behind another connection's lock to the next event loop turn | Below 100 ms, with `pendingAtRelease: true` |
+| `settledMs`, `outcome`, `saved` | Same start to write settlement, then an independent history read | `Committed` and exactly one saved event after release |
+
+Each run reports nearest-rank p50, p95 and maximum for 40 sequential scan/list pairs after two warmups, excluding seeding and migration. Report each run separately. The single lock probe per run deliberately holds `BEGIN IMMEDIATE` until the next turn. A synchronous writer can prevent that turn until SQLite times out. `LockTimeout` with zero saved events is a measured miss, even if the diagnostic exits successfully. Never run this probe against a user's database. These targets guide investigation, not wall-clock assertions in CI.
+
+For the [browser](../ARCHITECTURE.md#workspace-streaming), also exercise a 30-second interruption on a disposable workspace. Open two conversations, interrupt the transport, switch between the already loaded conversations and type a new draft. Restore the transport after a change on the server. Check for zero blank transitions on the loaded views, zero lost edits and zero false send confirmations. Compare the recovered history to an uninterrupted client, including message order and duplicates. Record input to first visible feedback separately from transport restoration to the first correct snapshot. This is a manual acceptance target, not covered by the SQLite probe.
+
 ## Verify
 
 The summary names a window that covers the time of the problem, and the record count is above zero. A server that ran at least 30 seconds has at least one vitals sample.

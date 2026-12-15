@@ -6,6 +6,7 @@ import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { isComposing } from './app-sheet.ts'
 import type { AppModel } from './app-state.ts'
 import { GetNewChat } from './queries/GetNewChat.ts'
+import { GetRecentThread } from './queries/GetRecentThread.ts'
 import { GetThread } from './queries/GetThread.ts'
 import { ListSkills } from './queries/ListSkills.ts'
 import { fileSearchDebounce, SearchFiles } from './queries/SearchFiles.ts'
@@ -103,6 +104,28 @@ const hasNoThreads = (workspace: AsyncResult.AsyncResult<Workspace, WorkspaceErr
   !workspace.value.preview &&
   workspace.value.threads.every((thread) => isWorker(thread) || isArchived(thread))
 
+type Selection = {
+  readonly model: AppModel
+  readonly props: { readonly selected: ThreadId | null }
+  readonly queries: { readonly workspace: WorkspaceResult }
+}
+
+export const threadArgs = (id: ThreadId, generation: number, preview = false) => ({
+  id,
+  preview,
+  ...(generation > 0 && { generation }),
+})
+
+const selectedThread = ({ model, props, queries: { workspace } }: Selection) => {
+  const id = selectedId(workspace, model, props.selected)
+
+  return id !== undefined &&
+    AsyncResult.isSuccess(workspace) &&
+    !isComposing(workspace, model.composing, id)
+    ? threadArgs(id, model.threadGeneration, workspace.value.preview)
+    : undefined
+}
+
 export const workspaceQueries = {
   workspace: { query: WatchWorkspace, args: () => ({}) },
   projects: {
@@ -116,36 +139,30 @@ export const workspaceQueries = {
   thread: {
     query: GetThread,
     dropPrevious: true as const,
-    args: ({
-      model,
-      props,
-      queries,
-    }: {
-      readonly model: AppModel
-      readonly props: { readonly selected: ThreadId | null }
-      readonly queries: { readonly workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError> }
-    }) => {
-      const id = selectedId(queries.workspace, model, props.selected)
+    restore: false as const,
+    args: selectedThread,
+  },
+  recentThread: {
+    query: GetRecentThread,
+    dropPrevious: true as const,
+    restore: false as const,
+    args: (scope: Selection & { readonly queries: { readonly thread: ThreadResult } }) => {
+      if (!AsyncResult.isInitial(scope.queries.thread)) {
+        return undefined
+      }
 
-      return id !== undefined &&
-        AsyncResult.isSuccess(queries.workspace) &&
-        !isComposing(queries.workspace, model.composing, id)
-        ? { id, preview: queries.workspace.value.preview }
+      const selected = selectedThread(scope)
+
+      return selected && !selected.preview && threadListed(scope.queries.workspace, selected.id)
+        ? { id: selected.id, navigation: scope.model.manualNavigation }
         : undefined
     },
   },
   worker: {
     query: GetThread,
     dropPrevious: true as const,
-    args: ({
-      model,
-      props,
-      queries,
-    }: {
-      readonly model: AppModel
-      readonly props: { readonly selected: ThreadId | null }
-      readonly queries: { readonly workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError> }
-    }) => {
+    restore: false as const,
+    args: ({ model, props, queries }: Selection) => {
       const id = shownWorker(model.workerPanel)
       const workspace = queries.workspace
 

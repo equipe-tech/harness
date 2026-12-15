@@ -301,6 +301,7 @@ type Controls<M> = {
   readonly message: MessageDraft
   readonly blocked: boolean
   readonly retry: M | undefined
+  readonly cancelRetry: M | undefined
   readonly continuation: { readonly blocked: boolean } | undefined
   readonly sending: boolean
   readonly running: boolean
@@ -332,6 +333,16 @@ const composerActions = <M>(h: Html.H<M>, controls: Controls<M>) => {
 
   if (controls.retry !== undefined) {
     return [
+      controls.cancelRetry !== undefined &&
+        h.button
+          .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
+          .attrs({
+            type: 'button',
+            'aria-label': 'Cancel pending retry',
+            title: 'Cancel pending retry',
+          })
+          .on('click', controls.cancelRetry)
+          .children(icon(h, 'close')),
       h.button
         .class(buttonClass({ variant: 'secondary', size: 'xs' }))
         .attr('type', 'button')

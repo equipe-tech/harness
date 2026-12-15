@@ -13,7 +13,6 @@
   },
   "dependencies": {
     "@effect/platform-bun": "catalog:",
-    "@effect/sql-sqlite-bun": "catalog:",
     "@harness/agent-loop": "workspace:*",
     "@harness/contracts": "workspace:*",
     "@harness/provider-claude": "workspace:*",

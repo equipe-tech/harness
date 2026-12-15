@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { InputId, ThreadId } from '@harness/contracts/ids'
-import { SubmitThreadInput, ThreadDetail, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { ThreadDetail, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 import { Component } from 'effect/ui'
@@ -12,7 +12,7 @@ import {
   imageAttachment,
   imageUpload,
 } from '../../../packages/agent-loop/src/attachment.fixture.ts'
-import { threadDetail, threadScene } from './app-scene.test-utils.ts'
+import { sent, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
@@ -52,9 +52,6 @@ const typed = (value: string): FieldChange => ({
   message: { text: value, mentions: [] },
   caret: null,
 })
-
-const sent = (view: ReturnType<typeof scene>) =>
-  Schema.decodeUnknownSync(SubmitThreadInput)(view.pending.at(-1)?.command.args)
 
 const echoed = (inputId: InputId): ThreadDetail => ({
   ...thread,
@@ -176,18 +173,17 @@ test('settles a normal send accepted as an answer when a question races submissi
   expect(sent(view).text).toBe('Check the discount.')
 })
 
-test('drops the pending row on rejection and retries with the original receipt', () => {
+test('keeps an unavailable send pending and retries only the original request', () => {
   const view = submit()
   const original = sent(view)
 
   view
     .fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
     .expect(pending)
-    .toBeAbsent()
-    .expect(send)
-    .toBeDisabled(false)
+    .toHaveText(text)
     .keydown(draft, 'Enter')
-    .resolve(SaveDraft, Component.noop)
+    .expectNone()
+    .click(HtmlLocator.role('button', { name: 'Retry pending message' }))
     .expectExact(SendThreadInput)
     .expect(pending)
     .toHaveText(text)
@@ -373,4 +369,57 @@ test('keeps an attachment-only send identifiable without an empty bubble', () =>
     .resolve(SaveDraft, Component.noop)
     .expect(HtmlLocator.role('alert'))
     .toBeAbsent()
+})
+
+test('cancelling an offline retry keeps the editor and disarms reconnect', () => {
+  const offline = { threads: [first], preview: false, reconnecting: true as const }
+
+  const view = scene(thread)
+    .loaded('workspace', offline)
+    .mounted(ChipEditor, typed(text))
+    .keydown(draft, 'Enter')
+    .resolve(SaveDraft, Component.noop)
+    .expectNone()
+    .expect(pending)
+    .toHaveText(text)
+    .click(HtmlLocator.role('button', { name: 'Cancel pending retry' }))
+    .expect(pending)
+    .toBeAbsent()
+    .expectExact(SaveDraft)
+
+  expect(view.pending[0]?.command.args).toMatchObject({ message: { text, mentions: [] } })
+
+  view
+    .resolve(SaveDraft, Component.noop)
+    .loaded('workspace', { threads: [first], preview: false })
+    .expectNone()
+    .expect(send)
+    .toBeDisabled(false)
+})
+
+test('removing a pending attachment cancels its retry and sends the edited text with a new ID', () => {
+  const file = new File([imageUpload.bytes], imageUpload.name, { type: imageUpload.mediaType })
+
+  const view = scene({ ...thread, imageInput: true })
+    .mounted(ChipEditor, typed(text))
+    .change(HtmlLocator.label('Add attachment'), { files: [file] })
+    .expectMount(PreviewImage({ file }))
+    .resolve(UploadImage, imageAttachment)
+    .keydown(draft, 'Enter')
+    .resolve(SaveDraft, Component.noop)
+    .expectExact(SendThreadInput)
+
+  const original = sent(view)
+
+  view
+    .fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
+    .click(HtmlLocator.role('button', { name: 'Remove calibration.png' }))
+    .expect(pending)
+    .toBeAbsent()
+    .keydown(draft, 'Enter')
+    .resolve(SaveDraft, Component.noop)
+    .expectExact(SendThreadInput)
+
+  expect(sent(view)).toEqual({ id, text, inputId: expect.any(String) })
+  expect(sent(view).inputId).not.toBe(original.inputId)
 })

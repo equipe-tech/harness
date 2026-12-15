@@ -1,0 +1,400 @@
+import { expect, test } from 'bun:test'
+
+import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { Component } from 'effect/ui'
+import { Story } from 'effect/ui/testing'
+
+import { imageAttachment } from '../../../packages/agent-loop/src/attachment.fixture.ts'
+import { threadDetail } from './app-scene.test-utils.ts'
+import { AppMessage } from './app-state.ts'
+import { AppNoDeps } from './App.ts'
+import { CancelThreadRun, SendThreadInput } from './workspace/components/Composer.ts'
+import { ChipTarget } from './workspace/message-draft.ts'
+import { SaveDraft } from './workspace/saved-drafts.ts'
+
+const id = ThreadId.make('offline')
+const inputId = InputId.make('original')
+const other = ThreadId.make('other')
+
+const row: ThreadSummary = {
+  id,
+  project: '/project',
+  projectName: 'project',
+  title: 'Review',
+  provider: 'Codex',
+  status: 'Idle',
+  lastActivityAt: null,
+}
+
+const detail = threadDetail(row)
+const workspace = { threads: [row, { ...row, id: other }], preview: false }
+const resumed = { ...workspace, reconnectGeneration: 1 }
+const offline = { ...resumed, reconnecting: true as const }
+const fresh = { ...detail, reconnectGeneration: 1 }
+const text = 'Open @app.ts'
+const mentions = [{ start: 5, end: 12, target: ChipTarget.File({ path: 'app.ts' }) }]
+const message = { text, mentions }
+const edit = AppMessage.EditedDraft({ id, message, caret: null })
+const submit = AppMessage.SubmittedDraft({ id, newInputId: inputId })
+const reconnected = AppMessage.ReconnectedDraft({ id, inputId })
+const retry = AppMessage.RetryQueuedDraft({ id, inputId })
+const recovered = 'reconnected-offline-original'
+const unavailable = new WorkspaceError({ reason: 'Unavailable' })
+
+const start = () =>
+  Story.start(AppNoDeps, { selected: id })
+    .loaded('workspace', workspace)
+    .loaded('thread', detail)
+    .send(edit)
+
+const paused = () =>
+  start()
+    .loaded('workspace', offline)
+    .send(submit)
+    .expectExact(SaveDraft)
+    .resolve(SaveDraft, Component.noop)
+    .expectNone()
+
+test('saves the exact offline input before delivery and spends only one reconnect attempt', () => {
+  const story = start().loaded('workspace', offline).send(submit).expectExact(SaveDraft)
+
+  expect(story.pending[0]?.command.args).toEqual({
+    thread: 'offline',
+    message,
+    submitted: { id: 'offline', inputId: 'original', text, mentions },
+    pending: true,
+  })
+
+  story
+    .resolve(SaveDraft, Component.noop)
+    .send(submit)
+    .expectNone()
+    .loaded('workspace', resumed)
+    .send(reconnected)
+    .expectNone()
+
+  expect(story.subscriptions).not.toContain(recovered)
+
+  story
+    .loaded('thread', fresh)
+    .subscription(recovered, reconnected)
+    .keepPending(SendThreadInput)
+    .send(reconnected)
+    .send(retry)
+    .expectExact(SendThreadInput)
+
+  expect(story.pending[0]?.command.args).toEqual({
+    id: 'offline',
+    inputId: 'original',
+    text,
+    mentions,
+  })
+
+  story
+    .fail(SendThreadInput, unavailable)
+    .loaded('workspace', offline)
+    .loaded('workspace', resumed)
+    .loaded('thread', fresh)
+    .send(reconnected)
+    .expectNone()
+
+  expect(story.subscriptions).not.toContain(recovered)
+
+  story.send(retry).expectExact(SendThreadInput)
+
+  expect(story.pending[0]?.command.args).toEqual({ id, inputId, text, mentions })
+})
+
+test('waits for a disconnect before retrying a lost receipt and still waits for its echo', () => {
+  const story = start()
+    .send(submit)
+    .resolve(SaveDraft, Component.noop)
+    .fail(SendThreadInput, unavailable)
+    .loaded('workspace', workspace)
+    .send(reconnected)
+    .expectNone()
+    .loaded('workspace', offline)
+    .subscription('disconnected-offline-original', AppMessage.DisconnectedDraft({ id, inputId }))
+    .loaded('thread', fresh)
+    .loaded('workspace', resumed)
+    .subscription(recovered, reconnected)
+    .expectExact(SendThreadInput)
+
+  expect(story.pending[0]?.command.args).toEqual({ id, inputId, text, mentions })
+
+  story
+    .resolve(SendThreadInput, inputId)
+    .resolve(SaveDraft, Component.noop)
+    .send(reconnected)
+    .expectNone()
+
+  expect(story.model.drafts[id]?.awaitingEcho?.inputId).toBe(inputId)
+})
+
+test('an echo crossing reconnect wins even before its settlement update', () => {
+  const story = paused()
+    .loaded('workspace', resumed)
+    .loaded('thread', {
+      ...fresh,
+      timeline: [{ _tag: 'Message', role: 'User', sequence: 1, sentAt: null, inputId, text }],
+    })
+    .send(reconnected)
+    .send(retry)
+    .expectNone()
+    .subscription('echo-offline-original', AppMessage.EchoedDraft({ id, inputId }))
+    .expectExact(SaveDraft)
+
+  expect(story.pending[0]?.command.args).toEqual({
+    thread: id,
+    message: { text: '', mentions: [] },
+  })
+})
+
+test('keeps an edit made after workspace recovery while the selected detail is still stale', () => {
+  const replacement = { text: 'Review on Friday', mentions: [] }
+
+  const story = paused()
+    .loaded('workspace', resumed)
+    .send(reconnected)
+    .expectNone()
+    .send(AppMessage.EditedDraft({ id, message: replacement, caret: null }))
+    .loaded('thread', fresh)
+    .send(reconnected)
+    .send(retry)
+    .expectNone()
+
+  expect(story.model.drafts[id]?.message).toEqual(replacement)
+})
+
+test('a detail from the previous recovery cannot authorize the next retry', () => {
+  const story = paused()
+    .loaded('thread', fresh)
+    .loaded('workspace', { ...offline, reconnectGeneration: 2 })
+    .loaded('workspace', { ...resumed, reconnectGeneration: 2 })
+    .send(reconnected)
+    .expectNone()
+
+  expect(story.subscriptions).not.toContain(recovered)
+
+  story
+    .loaded('thread', { ...detail, reconnectGeneration: 2 })
+    .subscription(recovered, reconnected)
+    .expectExact(SendThreadInput)
+})
+
+test('a changed mention disarms delivery even when the user reverses the edit', () => {
+  const story = paused()
+    .send(AppMessage.EditedDraft({ id, message: { text, mentions: [] }, caret: null }))
+    .send(edit)
+    .loaded('workspace', resumed)
+    .loaded('thread', fresh)
+    .send(reconnected)
+    .send(retry)
+    .expectNone()
+
+  expect(story.model.drafts[id]?.message).toEqual(message)
+  expect(story.subscriptions).not.toContain(recovered)
+})
+
+test('navigation away and back cannot revive a disconnected send', () => {
+  const story = paused()
+    .send(AppMessage.RestoredThreadFromHistory({ id: other }))
+    .loaded('thread', { ...detail, id: other })
+    .loaded('workspace', resumed)
+    .send(retry)
+    .expectNone()
+    .send(AppMessage.RestoredThreadFromHistory({ id }))
+    .loaded('thread', fresh)
+    .send(reconnected)
+    .expectNone()
+
+  expect(story.model.drafts[id]?.message).toEqual(message)
+
+  story.send(retry).expectExact(SendThreadInput)
+})
+
+test('a newer thread state requires an explicit retry instead of resuming the old message', () => {
+  paused()
+    .loaded('thread', { ...fresh, sequence: 3 })
+    .loaded('workspace', resumed)
+    .send(reconnected)
+    .expectNone()
+    .loaded('thread', fresh)
+    .send(reconnected)
+    .expectNone()
+    .send(retry)
+    .expectExact(SendThreadInput)
+})
+
+test('a different receipt cannot clear the pending input', () => {
+  const story = start()
+    .send(submit)
+    .resolve(SaveDraft, Component.noop)
+    .resolve(SendThreadInput, InputId.make('unrelated'))
+    .expectNone()
+
+  expect(story.model.drafts[id]?.message).toEqual(message)
+
+  story.send(retry).expectExact(SendThreadInput)
+
+  expect(story.pending[0]?.command.args).toEqual({ id, inputId, text, mentions })
+})
+
+test('a reload restores a pending request for manual retry only', () => {
+  const story = Story.start(AppNoDeps, {
+    selected: id,
+    initialDrafts: [
+      { thread: id, message, submitted: { id, inputId, text, mentions }, pending: true },
+    ],
+  })
+    .loaded('workspace', offline)
+    .loaded('thread', fresh)
+    .send(AppMessage.DisconnectedDraft({ id, inputId }))
+    .loaded('workspace', resumed)
+    .send(reconnected)
+    .expectNone()
+
+  expect(story.subscriptions).not.toContain(recovered)
+
+  story.send(retry).expectExact(SendThreadInput)
+
+  expect(story.pending[0]?.command.args).toEqual({ id, inputId, text, mentions })
+})
+
+test('an edit crossing the storage write cannot deliver the earlier input', () => {
+  const replacement = { text: 'Do not send this yet', mentions: [] }
+
+  const story = start()
+    .send(submit)
+    .keepPending(SaveDraft)
+    .send(AppMessage.EditedDraft({ id, message: replacement, caret: null }))
+    .resolve(SaveDraft, Component.noop)
+    .loaded('workspace', offline)
+    .loaded('workspace', resumed)
+    .loaded('thread', fresh)
+    .send(reconnected)
+    .send(retry)
+    .expectNone()
+
+  expect(story.model.drafts[id]).toMatchObject({ message: replacement, sending: false })
+})
+
+test('failed storage never arms an offline retry', () => {
+  const story = start()
+    .loaded('workspace', offline)
+    .send(submit)
+    .fail(SaveDraft, 'Unsaved')
+    .loaded('workspace', resumed)
+    .loaded('thread', fresh)
+    .send(reconnected)
+    .send(retry)
+    .expectNone()
+
+  expect(story.model.drafts[id]).toMatchObject({ message, error: 'Unsaved', sending: false })
+})
+
+test('a late unavailable response after reconnect uses the interrupted request only once', () => {
+  const story = start()
+    .send(submit)
+    .resolve(SaveDraft, Component.noop)
+    .keepPending(SendThreadInput)
+    .loaded('workspace', offline)
+    .subscription('disconnected-offline-original', AppMessage.DisconnectedDraft({ id, inputId }))
+    .loaded('thread', fresh)
+    .loaded('workspace', resumed)
+    .send(reconnected)
+    .expectExact(SendThreadInput)
+    .fail(SendThreadInput, unavailable)
+    .subscription(recovered, reconnected)
+    .expectExact(SendThreadInput)
+
+  expect(story.pending[0]?.command.args).toEqual({ id, inputId, text, mentions })
+})
+
+test('stopping the run disarms reconnect even when the run closes before the workspace returns', () => {
+  const runId = RunId.make('run')
+
+  const story = paused()
+    .loaded('thread', { ...detail, status: 'Running', runId })
+    .send(AppMessage.RequestedStop({ id, runId }))
+    .resolve(CancelThreadRun, Component.noop)
+    .loaded('thread', fresh)
+    .loaded('workspace', resumed)
+    .send(reconnected)
+    .expectNone()
+
+  expect(story.model.drafts[id]?.message).toEqual(message)
+})
+
+test('reconnect does not answer a question that appeared during the outage', () => {
+  paused()
+    .loaded('thread', fresh)
+    .loaded('workspace', { ...resumed, threads: [{ ...row, status: 'Waiting' }] })
+    .send(reconnected)
+    .expectNone()
+    .loaded('workspace', resumed)
+    .loaded('thread', fresh)
+    .send(reconnected)
+    .expectNone()
+})
+
+test('a definite rejection leaves only the editable draft and its retry identity', () => {
+  const story = start()
+    .send(submit)
+    .resolve(SaveDraft, Component.noop)
+    .fail(SendThreadInput, new WorkspaceError({ reason: 'InvalidInput' }))
+    .expectExact(SaveDraft)
+
+  expect(story.pending[0]?.command.args).toEqual({
+    thread: id,
+    message,
+    submitted: { id, inputId, text, mentions },
+  })
+
+  story
+    .resolve(SaveDraft, Component.noop)
+    .loaded('workspace', offline)
+    .send(AppMessage.DisconnectedDraft({ id, inputId }))
+    .loaded('workspace', resumed)
+    .loaded('thread', fresh)
+    .send(reconnected)
+    .send(retry)
+    .expectNone()
+})
+
+test('a saved image-only outbox keeps the original upload and label for explicit retry', () => {
+  const submitted = { id, inputId, text: '', attachmentIds: [imageAttachment.id] }
+
+  const story = Story.start(AppNoDeps, {
+    selected: id,
+    initialDrafts: [
+      {
+        thread: id,
+        message: { text: '', mentions: [] },
+        submitted,
+        pending: true,
+        imageNames: 'calibration.png',
+      },
+    ],
+  })
+    .loaded('workspace', resumed)
+    .loaded('thread', { ...fresh, imageInput: true })
+    .send(reconnected)
+    .expectNone()
+    .send(retry)
+    .expectExact(SendThreadInput)
+
+  expect(story.pending[0]?.command.args).toEqual(submitted)
+
+  story.resolve(SendThreadInput, inputId).expectExact(SaveDraft)
+
+  expect(story.pending[0]?.command.args).toEqual({
+    thread: id,
+    message: { text: '', mentions: [] },
+    submitted,
+    queued: true,
+    imageNames: 'calibration.png',
+  })
+})

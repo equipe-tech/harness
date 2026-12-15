@@ -10,6 +10,7 @@ import type {
   CreateThread,
   SubmitThreadInput,
   ThreadDetail,
+  ThreadFrame,
   Workspace,
   WorktreeOutcome,
 } from '@harness/contracts/workspace-rpc'
@@ -94,8 +95,8 @@ const app = (
   }: {
     readonly preview?: boolean
     readonly usage?: Effect.Effect<ProviderUsage>
-    readonly workspace?: Stream.Stream<Workspace>
-    readonly watchThread?: (id: ThreadId) => Stream.Stream<ThreadDetail>
+    readonly workspace?: Stream.Stream<Workspace, WorkspaceError>
+    readonly watchThread?: (id: ThreadId) => Stream.Stream<ThreadDetail | ThreadFrame>
     readonly background?: Parameters<typeof workspaceProtocol>[2]
     readonly deleteCommand?: (request: {
       readonly id: ThreadId
@@ -1393,6 +1394,81 @@ const withEcho = (input: SubmitThreadInput): ThreadDetail => ({
   ],
 })
 
+test('waits for a full thread snapshot after the workspace recovers before sending offline input', async () => {
+  await Effect.gen(function* () {
+    const rows = yield* Queue.unbounded<Workspace | null>()
+    const frames = yield* Queue.unbounded<ThreadDetail | ThreadFrame>()
+    const sent: Array<SubmitThreadInput> = []
+    const workspace = { preview: false, threads: [snapshot] }
+
+    yield* Queue.offer(rows, workspace)
+
+    yield* Queue.offer(frames, snapshot)
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace: Stream.fromQueue(rows).pipe(
+          Stream.mapEffect((row) => (row === null ? unavailable() : Effect.succeed(row))),
+        ),
+        watchThread: () => Stream.fromQueue(frames),
+        submit: (input) =>
+          Effect.sync(() => {
+            sent.push(input)
+
+            return input.inputId
+          }),
+      }),
+      { selected: id },
+    )
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* Queue.offer(rows, null)
+
+    yield* play
+      .expect(HtmlLocator.role('button', { name: 'Reconnecting - Open Server settings' }))
+      .toExist()
+
+    yield* play.mounted(ChipEditor, edited('Check the invoice'))
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Send message' }))
+
+    const pending = HtmlLocator.role('status', { name: 'Pending user message' })
+
+    yield* play.expect(pending).toHaveText('Check the invoice')
+
+    const inputId = play.root.model()?.drafts[id]?.submission?.input.inputId
+
+    yield* Queue.offer(rows, workspace)
+
+    yield* TestClock.adjust('400 millis')
+
+    yield* play
+      .expect(HtmlLocator.role('button', { name: 'Connected - Open Server settings' }))
+      .toExist()
+
+    expect(sent).toEqual([])
+
+    yield* Queue.offer(frames, { _tag: 'Metadata', id, sequence: 12, status: 'Idle' })
+
+    yield* play.expect(pending).toHaveText('Check the invoice')
+
+    expect(sent).toEqual([])
+
+    yield* Queue.offer(frames, { ...snapshot, status: 'Idle' })
+
+    yield* play.expect(pending).toHaveText('Check the invoice')
+
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({ id, text: 'Check the invoice', inputId })
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
 test('a live message clears a failed send from storage without another HTTP request', async () => {
   await Effect.gen(function* () {
     const store = Layer.succeed(KeyValueStore.KeyValueStore, yield* KeyValueStore.KeyValueStore)
@@ -1489,15 +1565,21 @@ test('reuses the submitted input after reloading before the reply or the next dr
       { selected: id, initialDrafts },
     )
 
-    yield* reloaded.expect(transcript).toHaveText(answer)
+    yield* reloaded
+      .expect(HtmlLocator.role('status', { name: 'Pending user message' }))
+      .toHaveText(text)
 
-    yield* reloaded.click(send)
+    yield* reloaded.click(HtmlLocator.role('button', { name: 'Retry pending message' }))
 
     expect(yield* Deferred.await(retry)).toEqual({ id, inputId: first.inputId, text })
 
     expect((yield* loadSavedDrafts)[0]?.submitted).toEqual(first)
 
     yield* Deferred.succeed(echo, withEcho(first))
+
+    yield* reloaded
+      .expect(HtmlLocator.role('status', { name: 'Pending user message' }))
+      .toBeAbsent()
 
     yield* reloaded.expect(transcript).toHaveText(answer + text)
 

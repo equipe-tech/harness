@@ -218,6 +218,7 @@ export type FollowThread = typeof FollowThread.Type
 export const workspaceRpcPath = '/rpc/'
 export const workspaceUploadPath = '/rpc/upload-attachment/'
 export const workspaceSocketPath = '/live'
+export const workspacePingTimeout = '15 seconds'
 
 export class WorkspaceAccess extends RpcMiddleware.Service<WorkspaceAccess>()('WorkspaceAccess', {
   error: WorkspaceError,

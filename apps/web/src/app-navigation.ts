@@ -1,5 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import type { NewChat, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { NewChat, ThreadDetail, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 
 import type { MentionSources } from './app-commands.ts'
@@ -92,16 +92,32 @@ export const navigation = (
   )
 }
 
+type RecentThread = AsyncResult.AsyncResult<ThreadDetail | null>
+
+const displayedThread = (
+  { workspace, thread }: Queries,
+  recent: RecentThread,
+  selected: ThreadId | null,
+): ThreadResult =>
+  AsyncResult.isInitial(thread) &&
+  AsyncResult.isSuccess(workspace) &&
+  !workspace.value.preview &&
+  AsyncResult.isSuccess(recent) &&
+  recent.value?.id === selected
+    ? AsyncResult.success(recent.value, { waiting: true })
+    : thread
+
 export const content = (
-  h: H,
+  h: H & { readonly queries: { readonly recentThread: RecentThread } },
   { workspace, thread, ...sources }: Queries & MentionSources,
   state: AppModel,
   maximized: boolean,
 ) => {
   const settings = settingsArea(workspace, state)
+  const shown = displayedThread({ workspace, thread }, h.queries.recentThread, state.selected)
 
   return [
-    sheet(h, workspace, thread, state, sources)
+    sheet(h, workspace, shown, state, sources)
       .key('sheet')
       .attr('hidden', maximized || settings !== null ? '' : undefined),
     settings !== null && settingsSheet(h, settings, workspace, state).key('settings'),

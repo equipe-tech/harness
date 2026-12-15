@@ -7,7 +7,7 @@ import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contr
 import { Effect, FileSystem, Option } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { readInputReceiptEvents, ThreadStore } from './thread-store.ts'
+import { readInputReceiptEvents, readOpenTaskRuns, ThreadStore } from './thread-store.ts'
 
 const id = ThreadId.make('old-thread')
 
@@ -113,14 +113,8 @@ test('four concurrent processes open an old thread and read an unknown event tim
   )
 })
 
-test('looks up an accepted input on first opening a database without the receipt index', async () => {
-  const events = await Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-old-receipts-' })
-    const filename = join(directory, 'threads.sqlite')
-    using db = new Database(filename)
-
-    db.run(`CREATE TABLE thread_events (
+const createLegacyEvents = (db: Database) => {
+  db.run(`CREATE TABLE thread_events (
       thread_id TEXT NOT NULL,
       sequence INTEGER NOT NULL CHECK (sequence > 0),
       payload TEXT NOT NULL,
@@ -128,19 +122,89 @@ test('looks up an accepted input on first opening a database without the receipt
       PRIMARY KEY (thread_id, sequence)
     ) WITHOUT ROWID`)
 
-    db.run(`CREATE INDEX thread_events_account_binding ON thread_events (thread_id, sequence)
+  db.run(`CREATE INDEX thread_events_account_binding ON thread_events (thread_id, sequence)
       WHERE CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ProviderAccountBound'
         AND json_type(payload, '$.account') = 'text' AND json_extract(payload, '$.account') <> '' END`)
 
-    db.run(`CREATE INDEX thread_events_worker_progress ON thread_events (thread_id, sequence)
+  db.run(`CREATE INDEX thread_events_worker_progress ON thread_events (thread_id, sequence)
       WHERE CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
         IN ('TaskDelegated', 'WorkerMessaged', 'TaskAsked', 'TaskFinished', 'QuestionAsked',
           'RunEnded', 'RunCancelled', 'RunPaused') END`)
 
-    db.run(`CREATE INDEX thread_events_lifecycle ON thread_events (thread_id, sequence)
+  db.run(`CREATE INDEX thread_events_lifecycle ON thread_events (thread_id, sequence)
       WHERE CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
         IN ('InputAccepted', 'QuestionAsked', 'QuestionAnswered', 'TaskDelegated', 'WorkerMessaged',
           'TaskAsked', 'TaskFinished', 'RunPaused', 'RunCancelled', 'RunEnded') ELSE 1 END`)
+}
+
+test('worker recovery upgrades old indexes to cover background reads before the next write', async () => {
+  const result = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-task-index-' })
+    const filename = join(directory, 'threads.sqlite')
+    using db = new Database(filename)
+
+    createLegacyEvents(db)
+
+    db.run(`INSERT INTO thread_events VALUES
+      ('open', 1, '{"_tag":"TaskDelegated","runId":"run","toolCallId":"call","worker":"worker","task":"Read"}', 100),
+      ('open', 2, '{"_tag":"InputWithdrawn","inputId":"other"}', 101),
+      ('closed', 1, '{"_tag":"TaskFinished","runId":"run","toolCallId":"call"}', 102),
+      ('closed', 2, '{"_tag":"RunEnded","runId":"run"}', 103)`)
+
+    const open = yield* readOpenTaskRuns(filename)
+    const columns = db.query('SELECT name FROM pragma_index_info(?) ORDER BY seqno')
+
+    return {
+      open,
+      progress: columns.values('thread_events_worker_progress').flat(),
+      lifecycle: columns.values('thread_events_lifecycle').flat(),
+      activity: columns.values('thread_events_activity_time').flat(),
+    }
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
+
+  expect(result).toEqual({
+    open: [{ threadId: ThreadId.make('open'), sequence: 2 }],
+    progress: ['thread_id', 'sequence', null, 'payload'],
+    lifecycle: ['thread_id', 'sequence', 'recorded_at', 'payload'],
+    activity: ['thread_id', 'sequence', 'recorded_at'],
+  })
+})
+
+test('worker recovery reads a legacy read-only database without installing a projection', async () => {
+  const result = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-readonly-tasks-' })
+    const filename = join(directory, 'threads.sqlite')
+    using db = new Database(filename)
+
+    createLegacyEvents(db)
+
+    db.run(`INSERT INTO thread_events VALUES
+      ('open', 1, '{"_tag":"TaskFinished"}', 100),
+      ('open', 2, 'not json', 101),
+      ('closed', 1, '{"_tag":"TaskAsked"}', 102),
+      ('closed', 2, '{"_tag":"RunCancelled"}', 103)`)
+
+    const open = yield* readOpenTaskRuns(`file:${filename}?mode=ro`)
+
+    return { open, projection: db.query("PRAGMA table_info('thread_open_task_runs')").all() }
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
+
+  expect(result).toEqual({
+    open: [{ threadId: ThreadId.make('open'), sequence: 2 }],
+    projection: [],
+  })
+})
+
+test('looks up an accepted input on first opening a database without the receipt index', async () => {
+  const events = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-old-receipts-' })
+    const filename = join(directory, 'threads.sqlite')
+    using db = new Database(filename)
+
+    createLegacyEvents(db)
 
     db.run(
       `INSERT INTO thread_events VALUES

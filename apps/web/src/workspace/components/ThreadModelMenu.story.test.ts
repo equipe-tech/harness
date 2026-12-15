@@ -120,7 +120,9 @@ test('shows a picked model on the thread and its sidebar row while the change is
 
   const optimistic = story.pending.flatMap(({ command }) => command.optimistic)
 
-  expect(Query.applyPatches(optimistic, GetThread, { id, preview: false }, thread)).toEqual({
+  const live = { id, preview: false, generation: 2 }
+
+  expect(Query.applyPatches(optimistic, GetThread, live, thread)).toEqual({
     ...thread,
     provider: 'Claude',
     imageInput: true,
@@ -128,6 +130,12 @@ test('shows a picked model on the thread and its sidebar row while the change is
     thinking: 'high',
     speed: 'standard',
   })
+
+  expect(Query.applyPatches(optimistic, GetThread, { id, preview: true }, thread)).toEqual(thread)
+
+  const other = { ...live, id: ThreadId.make('other') }
+
+  expect(Query.applyPatches(optimistic, GetThread, other, thread)).toEqual(thread)
 
   expect(Query.applyPatches(optimistic, WatchWorkspace, {}, workspace).threads).toEqual([
     { ...summary, provider: 'Claude' },

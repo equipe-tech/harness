@@ -295,6 +295,7 @@ test('never reopens a deleted selection from stale history or resurrects its pen
 
   view
     .resolve(DeleteThread, { _tag: 'None' })
+    .loaded('recentThread', null)
     .keepPending('thread')
     .fail(MarkThreadUnread, refused)
     .send(AppMessage.ExpiredThreadChange({ sequence: 2, sending: false }))
@@ -310,6 +311,8 @@ test('never reopens a deleted selection from stale history or resurrects its pen
 
   view
     .send(AppMessage.RestoredThreadFromHistory({ id }))
+    .loaded('recentThread', null)
+    .keepPending('thread')
     .send(AppMessage.SteppedThread({ step: 'Next' }))
 
   expect(view.model.selected).toBe(next.id)

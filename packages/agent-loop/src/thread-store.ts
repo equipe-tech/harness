@@ -1,14 +1,24 @@
-import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { RunId } from '@harness/contracts/ids'
 import { historyWriteSpan } from '@harness/contracts/server-trace'
 import { RecordedAt, StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import { Array as Arr, Clock, Context, Data, Effect, Layer, Schema } from 'effect'
+import { Array as Arr, Context, Data, Effect, Layer, Predicate, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 import type { Statement } from 'effect/sql'
 
-import { threadDatabaseWriter } from './thread-database.ts'
+import { eventWriter } from './event-writer.ts'
+import {
+  eventIndexes,
+  installOpenTaskRuns,
+  lifecycleIndex,
+  projectedTasks,
+  taskProgress,
+  taskProjectionState,
+  workerProgress,
+  workerProgressIndex,
+} from './open-task-runs.ts'
+import { serverDatabase, threadDatabaseReader, threadDatabaseWriter } from './thread-database.ts'
 import { runLifecycleTags } from './thread-status.ts'
 
 export class ThreadStoreError extends Data.TaggedError('ThreadStoreError')<{
@@ -99,24 +109,13 @@ const assistantText = (sql: SqlClient.SqlClient) => sql`
     AND json_type(payload, '$.responseId') = 'text' AND json_extract(payload, '$.responseId') <> '' END
 `
 
-const workerProgress = (sql: SqlClient.SqlClient) => sql`
-  CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
-    IN ('TaskDelegated', 'WorkerMessaged', 'TaskAsked', 'TaskFinished', 'QuestionAsked',
-      'RunEnded', 'RunCancelled', 'RunPaused') END
-`
-
-const workerProgressIndex = 'thread_events_worker_progress'
-
-const priorTaskIndexes = ['thread_events_task_waits', 'thread_events_task_progress']
-
-const taskIndexes = [workerProgressIndex, ...priorTaskIndexes]
-
 const storeIndexes = [
   'thread_events_account_binding',
   'thread_events_input_receipt',
   'thread_events_assistant_text',
   workerProgressIndex,
-  'thread_events_lifecycle',
+  lifecycleIndex,
+  'thread_events_activity_time',
 ]
 
 const lifecycleTags = runLifecycleTags.map((tag) => `'${tag}'`).join(', ')
@@ -133,68 +132,44 @@ export const latestThreadAccount = (
   WHERE thread_id = ${threadId} AND ${accountBinding(sql)} ORDER BY sequence DESC LIMIT 1
 )`
 
-const TaskProgress = Schema.Struct({ threadId: ThreadId, sequence: ThreadSequence })
+const migrateTaskProjection = (filename: string) =>
+  Effect.as(SqlClient.SqlClient, true).pipe(
+    Effect.provide(eventDatabase(filename)),
+    Effect.catchIf(
+      ({ reason }) =>
+        Predicate.hasProperty(reason.cause, 'code') && reason.cause.code === 'SQLITE_READONLY',
+      () => Effect.succeed(false),
+    ),
+  )
 
-const decodeTaskProgress = Schema.decodeUnknownEffect(Schema.Array(TaskProgress))
-
-const readTaskEvents = (
-  filename: string,
-  query: (sql: SqlClient.SqlClient) => Effect.Effect<ReadonlyArray<unknown>, unknown>,
-) =>
+const readTaskEvents = (filename: string, threads: ReadonlyArray<ThreadId> | null) =>
   Effect.gen(function* () {
+    const database = yield* serverDatabase(filename)
     const sql = yield* SqlClient.SqlClient
+    const saved = yield* database ? database.taskProgress(threads) : projectedTasks(sql, threads)
 
-    const indexes = yield* sql<{ readonly name: string }>`
-      SELECT name FROM sqlite_schema WHERE type = 'index' AND name IN ${sql.in(taskIndexes)}
-    `
-
-    if (indexes.length === 0) {
-      return []
+    if (saved !== null) {
+      return saved
     }
 
-    if (indexes.every(({ name }) => name !== workerProgressIndex)) {
-      yield* Effect.asVoid(ThreadStore).pipe(Effect.provide(sqliteStore(filename)))
-    }
-
-    return yield* decodeTaskProgress(yield* query(sql))
+    return yield* taskProgress(sql, threads, yield* migrateTaskProjection(filename))
   }).pipe(
-    Effect.provide(SqliteClient.layer({ filename, readonly: true })),
+    Effect.provide(threadDatabaseReader(filename)),
     Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })),
   )
 
-export const readOpenTaskRuns = (filename: string) =>
-  readTaskEvents(
-    filename,
-    (sql) => sql`
-      SELECT open.threadId, (
-        SELECT MAX(sequence) FROM thread_events latest WHERE latest.thread_id = open.threadId
-      ) AS sequence
-      FROM (
-        SELECT thread_id AS threadId,
-          MAX(CASE WHEN json_extract(payload, '$._tag')
-            IN ('TaskDelegated', 'WorkerMessaged', 'TaskAsked', 'TaskFinished') THEN sequence END) AS task,
-          MAX(CASE WHEN json_extract(payload, '$._tag')
-            IN ('RunEnded', 'RunCancelled') THEN sequence END) AS stopped
-        FROM thread_events INDEXED BY thread_events_worker_progress
-        WHERE ${workerProgress(sql)}
-        GROUP BY thread_id
-      ) open
-      WHERE open.task > COALESCE(open.stopped, 0)
-    `,
+export const onTaskCommit = (filename: string, notify: () => void) =>
+  Effect.flatMap(serverDatabase(filename), (database) =>
+    database ? Effect.asVoid(database.subscribeTasks(notify)) : Effect.void,
   )
 
+export const readOpenTaskRuns = (filename: string) => readTaskEvents(filename, null)
+
 export const readTaskProgress = (filename: string, threads: ReadonlyArray<ThreadId>) =>
-  threads.length === 0
-    ? Effect.succeed([])
-    : readTaskEvents(
-        filename,
-        (sql) => sql`
-          SELECT thread_id AS threadId, MAX(sequence) AS sequence
-          FROM thread_events INDEXED BY thread_events_worker_progress
-          WHERE thread_id IN ${sql.in(threads)} AND ${workerProgress(sql)}
-          GROUP BY thread_id
-        `,
-      )
+  threads.length === 0 ? Effect.succeed([]) : readTaskEvents(filename, threads)
+
+const eventColumns = (db: SqlClient.SqlClient) =>
+  db<{ name: string }>`SELECT name FROM pragma_table_info('thread_events')`
 
 const eventDatabase = (filename: string) =>
   Layer.effect(
@@ -202,18 +177,17 @@ const eventDatabase = (filename: string) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
 
-      const columns = sql<{
-        readonly name: string
-      }>`SELECT name FROM pragma_table_info('thread_events')`
+      const reader = (yield* serverDatabase(filename))?.reader ?? sql
 
-      const indexes = sql`
-        SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name IN ${sql.in(storeIndexes)}
-      `
-
-      if (!hasRecordedAt(yield* columns) || (yield* indexes).length < storeIndexes.length) {
+      if (
+        !hasRecordedAt(yield* eventColumns(reader)) ||
+        (yield* eventIndexes(reader, storeIndexes)).filter((index) => !index.outdated).length <
+          storeIndexes.length ||
+        (yield* taskProjectionState(reader)) !== 'Ready'
+      ) {
         yield* sql.withTransaction(
           Effect.gen(function* () {
-            const current = yield* columns
+            const current = yield* eventColumns(sql)
 
             if (current.length === 0) {
               yield* sql`
@@ -245,22 +219,36 @@ const eventDatabase = (filename: string) =>
               ON thread_events (thread_id, sequence) WHERE ${assistantText(sql)}
             `
 
+            for (const index of yield* eventIndexes(sql, storeIndexes)) {
+              if (index.outdated) {
+                yield* sql`DROP INDEX ${sql(index.name)}`
+              }
+            }
+
+            yield* sql`
+              CREATE INDEX IF NOT EXISTS thread_events_activity_time
+              ON thread_events (thread_id, sequence, recorded_at)
+            `
+
             yield* sql`
               CREATE INDEX IF NOT EXISTS thread_events_lifecycle
-              ON thread_events (thread_id, sequence) WHERE ${lifecycleEvent(sql)}
+              ON thread_events (thread_id, sequence, recorded_at, payload) WHERE ${lifecycleEvent(sql)}
             `
 
             yield* sql`DROP INDEX IF EXISTS thread_events_task_waits`
 
             yield* sql`
               CREATE INDEX IF NOT EXISTS thread_events_worker_progress
-              ON thread_events (thread_id, sequence) WHERE ${workerProgress(sql)}
+              ON thread_events (thread_id, sequence, json_extract(payload, '$._tag'), payload)
+              WHERE ${workerProgress(sql)}
             `
+
+            yield* installOpenTaskRuns(sql)
           }),
         )
       }
 
-      return sql
+      return reader
     }),
   ).pipe(Layer.provide(threadDatabaseWriter(filename)))
 
@@ -308,30 +296,6 @@ export const readInputReceiptEvents = (filename: string, threadId: ThreadId, inp
     Effect.provide(eventDatabase(filename)),
     Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })),
   )
-
-const eventWriter = (sql: SqlClient.SqlClient) => {
-  const insert = SqlSchema.findOne({
-    Request: Schema.Struct({
-      threadId: ThreadId,
-      payload: EventPayload,
-      recordedAt: Schema.Natural,
-    }),
-    Result: Schema.Struct({ sequence: ThreadSequence }),
-    execute: ({ threadId, payload, recordedAt }) => sql`
-      INSERT INTO thread_events (thread_id, sequence, payload, recorded_at)
-      SELECT ${threadId}, COALESCE(MAX(sequence), 0) + 1, ${payload}, ${recordedAt}
-      FROM thread_events WHERE thread_id = ${threadId}
-      RETURNING sequence
-    `,
-  })
-
-  return Effect.fnUntraced(function* (threadId: ThreadId, event: ThreadEventData) {
-    const recordedAt = yield* Clock.currentTimeMillis
-    const { sequence } = yield* insert({ threadId, payload: event, recordedAt })
-
-    return { ...event, sequence, recordedAt }
-  })
-}
 
 export const archiveHistory = (sql: SqlClient.SqlClient) => {
   const write = eventWriter(sql)
@@ -382,6 +346,7 @@ const sqliteStore = (filename: string) =>
     ThreadStore,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
+      const database = yield* serverDatabase(filename)
       const write = eventWriter(sql)
 
       const select = SqlSchema.findAll({
@@ -393,20 +358,47 @@ const sqliteStore = (filename: string) =>
         `,
       })
 
-      const commit = <A, E>(threadId: ThreadId, eventCount: number, effect: Effect.Effect<A, E>) =>
-        sql.withTransaction(effect).pipe(
+      const commit = (threadId: ThreadId, events: ReadonlyArray<ThreadEventData>) => {
+        const append = database
+          ? database.writer.append({ threadId, events }).pipe(
+              Effect.tap(() =>
+                events.some(
+                  ({ _tag }) =>
+                    _tag === 'TaskDelegated' ||
+                    _tag === 'WorkerMessaged' ||
+                    _tag === 'TaskAsked' ||
+                    _tag === 'TaskFinished' ||
+                    _tag === 'QuestionAsked',
+                )
+                  ? database.tasksCommitted
+                  : Effect.void,
+              ),
+              Effect.map((saved) =>
+                events.map((event, index) => {
+                  const receipt = saved[index]
+
+                  if (receipt === undefined) {
+                    throw new Error('Missing committed event')
+                  }
+
+                  return { ...event, ...receipt }
+                }),
+              ),
+            )
+          : sql.withTransaction(Effect.forEach(events, (event) => write(threadId, event)))
+
+        return append.pipe(
           Effect.mapError((cause) => new ThreadStoreError({ operation: 'append', cause })),
-          Effect.withSpan(historyWriteSpan, { attributes: { threadId, eventCount } }),
+          Effect.withSpan(historyWriteSpan, {
+            attributes: { threadId, eventCount: events.length },
+          }),
         )
+      }
 
       return ThreadStore.of({
-        append: (threadId, event) => commit(threadId, 1, write(threadId, event)),
-        appendBatch: (threadId, events) =>
-          commit(
-            threadId,
-            events.length,
-            Effect.forEach(events, (event) => write(threadId, event)),
-          ),
+        append: (threadId, event) =>
+          commit(threadId, [event]).pipe(Effect.map((saved) => Arr.getUnsafe(saved, 0))),
+        appendBatch: commit,
         read: (threadId) =>
           select(threadId).pipe(
             Effect.map((rows) => rows.map(toEvent)),

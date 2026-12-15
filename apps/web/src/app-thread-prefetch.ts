@@ -1,26 +1,34 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
-import { Effect, Stream } from 'effect'
+import { Cache, Effect, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Subscription } from 'effect/ui'
 
-import { listedThread, shownThread } from './app-queries.ts'
+import { listedThread, shownThread, threadArgs } from './app-queries.ts'
 import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { archiveAdvance } from './app-thread-navigation.ts'
+import { RecentThreads } from './queries/GetRecentThread.ts'
 import { GetThread } from './queries/GetThread.ts'
 import { isArchived } from './workspace/thread-summary.ts'
 
-const keepThread = (id: ThreadId) =>
-  Subscription.make('recent-thread', id, () =>
-    GetThread.changes({ id, preview: false }).pipe(Stream.drain),
+const keepThread = (id: ThreadId, generation: number) =>
+  Subscription.make('recent-thread', [id, generation], () =>
+    GetThread.changes(threadArgs(id, generation)).pipe(
+      Stream.tap((result) =>
+        AsyncResult.isSuccess(result) && result.value.id === id
+          ? RecentThreads.use((recent) => Cache.set(recent, id, result.value))
+          : Effect.void,
+      ),
+      Stream.drain,
+    ),
   )
 
-const prefetch = (id: ThreadId) =>
-  Subscription.make('intended-thread', id, () =>
+const prefetch = (id: ThreadId, generation: number) =>
+  Subscription.make('intended-thread', [id, generation], () =>
     Stream.unwrap(
-      Effect.as(Effect.sleep('120 millis'), GetThread.changes({ id, preview: false })),
+      Effect.as(Effect.sleep('120 millis'), GetThread.changes(threadArgs(id, generation))),
     ).pipe(Stream.interruptWhen(Effect.sleep('15 seconds')), Stream.drain),
   )
 
@@ -63,20 +71,28 @@ const intendedThread = (model: AppModel, queries: Queries, initial: ThreadId | n
 }
 
 export const threadPrefetch = (model: AppModel, queries: Queries, initial: ThreadId | null) => {
-  const { workspace, thread } = queries
+  const { workspace } = queries
 
   if (!AsyncResult.isSuccess(workspace) || workspace.value.preview) {
     return []
   }
 
-  const current = shownThread(thread)
+  const current = shownThread(queries.thread)
   const previous = model.previousThread
-  const intent = model.settings === null ? intendedThread(model, queries, initial) : null
-  const recent = new Set([current, previous].filter((id) => listedCoordinator(workspace.value, id)))
+
+  const intent =
+    model.settings === null && !workspace.value.reconnecting
+      ? intendedThread(model, queries, initial)
+      : null
+
+  const watched = workspace.value.reconnecting ? [current] : [current, previous]
+  const recent = new Set(watched.filter((id) => listedCoordinator(workspace.value, id)))
 
   return [
-    ...Array.from(recent, keepThread),
+    ...Array.from(recent, (id) => keepThread(id, model.threadGeneration)),
     expirePrevious(previous),
-    listedCoordinator(workspace.value, intent) && !recent.has(intent) && prefetch(intent),
+    listedCoordinator(workspace.value, intent) &&
+      !recent.has(intent) &&
+      prefetch(intent, model.threadGeneration),
   ]
 }

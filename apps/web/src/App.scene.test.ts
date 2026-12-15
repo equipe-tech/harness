@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { AttachmentId } from '@harness/contracts/input-attachment'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
@@ -9,7 +9,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { imageAttachment } from '../../../packages/agent-loop/src/attachment.fixture.ts'
-import { threadScene } from './app-scene.test-utils.ts'
+import { sent, threadScene } from './app-scene.test-utils.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import type { FieldChange } from './workspace/components/ChipEditor.ts'
@@ -136,7 +136,7 @@ test('sends the draft on Enter, keeps Shift+Enter for a new line, and clears it 
   expect(view.pending.at(-1)?.command.args).toMatchObject({ id, text: 'Run the checks.' })
 
   view
-    .resolve(SendThreadInput, InputId.make('accepted'))
+    .resolve(SendThreadInput, sent(view).inputId)
     .expectMount(editor(emptyMessage, false))
     .expect(draft)
     .toHaveAttribute('aria-readonly', false)
@@ -239,12 +239,14 @@ test('continues a cancelled run from an empty draft and offers Send once the dra
 })
 
 test('offers Continue again only after the thread shows a new stop', () => {
-  scene(cancelledThread)
+  const view = scene(cancelledThread)
     .expectMount(editor(emptyMessage, false))
     .click(continueRun)
     .resolve(SaveDraft, Component.noop)
     .expectExact(SendThreadInput)
-    .resolve(SendThreadInput, InputId.make('continued'))
+
+  view
+    .resolve(SendThreadInput, sent(view).inputId)
     .expectExact(SaveDraft)
     .resolve(SaveDraft, Component.noop)
     .expect(continueRun)

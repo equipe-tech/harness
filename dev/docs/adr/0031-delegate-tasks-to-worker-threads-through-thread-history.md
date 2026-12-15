@@ -65,7 +65,7 @@ The coordinator does not work while its tasks are pending, and input for it wait
 
 A coordinator with pending tasks has no live run owner. Its thread status is running while a task is pending.
 
-The server finds open task runs through a partial index on `TaskDelegated`, `TaskFinished`, and the run end events. The same index gives the latest progress of each worker, so a tick reads full histories only after a change. The thread catalog gains a `coordinator` column. `TaskDelegated` and `InputQueued` gain an optional provider account.
+The server finds open task runs through a rebuildable projection of coordinator IDs, maintained transactionally from thread events. It holds no independent task state. A partial index gives the latest progress of each worker, so a tick reads full histories only after a change. Older read-only databases derive open runs from history without installing the projection. The thread catalog gains a `coordinator` column. `TaskDelegated` and `InputQueued` gain an optional provider account.
 
 Workers share the working directory of their coordinator. Patch locks under [ADR-0029](0029-share-patch-locks-across-processes.md) serialize patches to the same file, but they do not prevent two workers from making changes that conflict in meaning. A worktree for a task needs a later decision.
 

@@ -11,6 +11,7 @@ import { activitySlots } from './app-activity.ts'
 import { threadCommandContext, threadDrawer } from './app-commands.ts'
 import type { Mentionable, MentionSources } from './app-commands.ts'
 import { escapeMessage } from './app-escape.ts'
+import { retainedEditor } from './app-retained-thread.ts'
 import { threadStartup } from './app-startup.ts'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel, Stop } from './app-state.ts'
@@ -38,7 +39,7 @@ import type { MessageDraft } from './workspace/message-draft.ts'
 import { steppedPrompt } from './workspace/prompt-history.ts'
 import type { HistoryStep } from './workspace/prompt-history.ts'
 import { runContinuation } from './workspace/run-continuation.ts'
-import { runNotice } from './workspace/run-notice.ts'
+import { outboxNotice, runNotice } from './workspace/run-notice.ts'
 import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
 import {
   acceptsImages,
@@ -227,8 +228,8 @@ const turnNavigator = (
   return TurnNavigator(h, { key: `turns-${id}`, props: { turns } })
 }
 
-const isLive = (workspace: WorkspaceResult) =>
-  AsyncResult.isSuccess(workspace) && !workspace.value.preview
+const isLive = (workspace: WorkspaceResult, thread?: ThreadResult) =>
+  AsyncResult.isSuccess(workspace) && !workspace.value.preview && !thread?.waiting
 
 const pendingQuestion = (thread: ThreadDetail) =>
   thread.coordinator === undefined ? thread.pendingQuestion : undefined
@@ -289,8 +290,9 @@ const threadArea = (
   mentions: Mentionable,
   pending: boolean,
   summary: ThreadSummary | undefined,
+  retained: boolean,
 ) => {
-  const live = isLive(workspace)
+  const live = !retained && isLive(workspace)
   const archive = state.archives[data.id] ?? idleArchiveChange
 
   const slots = composerSlots(h, data, state, mentions.workers, live)
@@ -300,6 +302,10 @@ const threadArea = (
 
   if (question !== undefined) {
     return questionArea(h, data, question, live, stop, slots, archive)
+  }
+
+  if (retained) {
+    return retainedEditor(h, data, state)
   }
 
   const controls = images && renderDraft(data, state, images, mentions, pending, summary)
@@ -320,14 +326,14 @@ const threadView = (
   summary: ThreadSummary | undefined,
 ) => {
   const data = openThread(thread, state.selected)
-  const pending = pendingMessage(selectedDraft(state), data)
+  const pending = pendingMessage(selectedDraft(state), thread.waiting ? undefined : data)
 
   if (data === undefined) {
     return workspaceNotice(h, workspace, thread, state.selected, pending?.text)
   }
 
   if (data.starting) {
-    return threadStartup(h, data, state.startupRetries, pending, isLive(workspace))
+    return threadStartup(h, data, state.startupRetries, pending, isLive(workspace, thread))
   }
 
   const covered = coversCoordinator(state.workerPanel, state.overlaidPanel)
@@ -343,9 +349,10 @@ const threadView = (
     mentions,
     pending !== undefined,
     summary,
+    thread.waiting,
   )
 
-  const markRead = isLive(workspace) && !covered
+  const markRead = isLive(workspace, thread) && !covered
   const display = state.preferences.workDisplay
 
   return [
@@ -385,7 +392,8 @@ export const sheet = (
   }
 
   const detail = openThread(thread, state.selected)
-  const images = imageControls(workspace, detail, state)
+  const current = thread.waiting ? undefined : detail
+  const images = imageControls(workspace, current, state)
   const { background } = state.preferences
   const image = state.backgroundImage
 
@@ -406,8 +414,8 @@ export const sheet = (
       h,
       state,
       { title: summary?.title ?? detail?.title ?? 'Harness', summary, detail },
-      detail !== undefined && AsyncResult.isSuccess(workspace),
-      isLive(workspace),
+      current !== undefined,
+      isLive(workspace, thread),
     ),
     threadView(h, workspace, thread, state, images, sources, summary),
     overlay,
@@ -462,9 +470,15 @@ const renderDraft = (
     sending: draft.sending,
     running: thread.status === 'Running',
     retry: retry && AppMessage.RetryQueuedDraft({ id, inputId: retry.inputId }),
+    cancelRetry:
+      retry && draft.outbox !== null
+        ? AppMessage.CancelledDraftRetry({ id, inputId: retry.inputId })
+        : undefined,
     stopping,
     picker: state.preferences.models.picker,
-    notice: draftNotice(thread, draft, stop, save, archive),
+    notice:
+      outboxNotice(draft, state.manualNavigation) ??
+      draftNotice(thread, draft, stop, save, archive),
     edit: (message: MessageDraft, caret: Caret) => AppMessage.EditedDraft({ id, message, caret }),
     moved: (caret: Caret) => AppMessage.MovedCaret({ id, caret }),
     drawer: threadDrawer(draft, context, mentionable, state.preferences.skillsInSlashMenu),

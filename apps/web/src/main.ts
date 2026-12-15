@@ -2,7 +2,6 @@ import { workspaceSocketPath } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Stream } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { KeyValueStore } from 'effect/persistence'
-import { RpcClient, RpcSerialization } from 'effect/rpc'
 import { Socket } from 'effect/socket'
 import { BrowserHost } from 'effect/ui/html'
 
@@ -14,7 +13,7 @@ import { loadBackgroundImage } from './settings/background-image.ts'
 import { applyTheme, loadPreferences } from './settings/preferences.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { loadSavedDrafts } from './workspace/saved-drafts.ts'
-import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
+import { workspaceSocketProtocol, workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 import { ThreadHistory, threadHistoryChange, threadOfUrl } from './workspace/thread-history.ts'
 
 const rememberThread = RememberThread.toLayer((request) =>
@@ -72,13 +71,12 @@ if (container) {
 
   socketUrl.protocol = socketUrl.protocol === 'https:' ? 'wss:' : 'ws:'
 
-  const socket = RpcClient.layerProtocolSocket().pipe(
-    Layer.provide([
-      RpcSerialization.layerJson,
+  const socket = workspaceSocketProtocol.pipe(
+    Layer.provide(
       Socket.layerWebSocket(socketUrl.href).pipe(
         Layer.provide(Socket.layerWebSocketConstructorGlobal),
       ),
-    ]),
+    ),
   )
 
   const preferences = KeyValueStore.layerStorage(() => localStorage)

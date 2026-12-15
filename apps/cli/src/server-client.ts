@@ -4,6 +4,7 @@ import {
   WorkspaceLiveRpc,
   WorkspaceRpc,
   WorkspaceUploadRpc,
+  workspacePingTimeout,
   workspaceRpcPath,
   workspaceSocketPath,
   workspaceUploadPath,
@@ -34,7 +35,7 @@ const connect = Effect.gen(function* () {
       Layer.provide([http, RpcSerialization.layerJson]),
     )
 
-  const live = RpcClient.layerProtocolSocket().pipe(
+  const live = RpcClient.layerProtocolSocket({ pingTimeout: workspacePingTimeout }).pipe(
     Layer.provide([
       RpcSerialization.layerJson,
       Socket.layerWebSocket(`ws+unix://${socket}:${workspaceSocketPath}`, {

@@ -37,15 +37,23 @@ export class ChangeThreadSettings extends Command.Service<ChangeThreadSettings>(
     mode: 'queue',
     group: ['id'],
     optimistic: ({ id, provider, imageInput, model, thinking, speed, account }) => [
-      GetThread.patch({ id, preview: false }, ({ account: _saved, ...thread }) => ({
-        ...thread,
-        provider,
-        imageInput,
-        model,
-        thinking,
-        speed,
-        ...(account && { account }),
-      })),
+      GetThread.patchAll((value, args) => {
+        if (args.id !== id || args.preview) {
+          return value
+        }
+
+        const { account: _saved, ...thread } = value
+
+        return {
+          ...thread,
+          provider,
+          imageInput,
+          model,
+          thinking,
+          speed,
+          ...(account && { account }),
+        }
+      }),
       WatchWorkspace.patch({}, (workspace) => ({
         ...workspace,
         threads: workspace.threads.map((thread) =>

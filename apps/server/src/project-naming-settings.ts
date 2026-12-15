@@ -1,4 +1,4 @@
-import { SqliteClient } from '@effect/sql-sqlite-bun'
+import { threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import type { ProjectNamingChange } from '@harness/contracts/project-folders'
 import { ProjectNamingSettings, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ModelChoice } from '@harness/contracts/workspace-rpc'
@@ -79,7 +79,7 @@ export class ProjectNamingStore extends Context.Service<
             ),
         })
       }),
-    ).pipe(Layer.provide(SqliteClient.layer({ filename })))
+    ).pipe(Layer.provide(threadDatabaseWriter(filename)))
 }
 
 export const getProjectNamingSettings = (project: string) =>

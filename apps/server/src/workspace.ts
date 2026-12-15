@@ -1,6 +1,6 @@
 import { BunFileSystem } from '@effect/platform-bun'
-import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { quotaTableExists, readQuota } from '@harness/agent-loop/quota-ledger'
+import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
 import { projectStopSequence, projectThreadStatus } from '@harness/agent-loop/thread-status'
 import { latestThreadAccount } from '@harness/agent-loop/thread-store'
 import type { ThreadId } from '@harness/contracts/ids'
@@ -379,7 +379,7 @@ export const localWorkspace = (
   sources = noMeterSources,
   probeActivity = threadRunIsLive,
 ) => {
-  const sqlite = SqliteClient.layer({ filename, readonly: true, busyTimeout: '250 millis' })
+  const sqlite = threadDatabaseReader(filename)
 
   const read = <A>(
     use: (
