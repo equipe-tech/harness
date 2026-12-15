@@ -2,7 +2,7 @@ import { CellId } from '@harness/contracts/ids'
 import type { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { CellWorkerShutdown } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
-import { Context, Deferred, Duration, Effect, Exit, Layer, Result, Scope } from 'effect'
+import { Context, Deferred, Effect, Layer, Result, Scope } from 'effect'
 
 import { cellTransportLimit } from './cell-protocol.ts'
 import type { WorkerMessage } from './cell-protocol.ts'
@@ -191,6 +191,25 @@ const settleCalls = (cell: Cell): Effect.Effect<void> =>
         )
   })
 
+let compiledRuntimePromise: Promise<WebAssembly.Module> | null = null
+
+const sharedCellRuntime: Effect.Effect<WebAssembly.Module, ToolFailure> = Effect.suspend(() => {
+  const current =
+    compiledRuntimePromise ??
+    Effect.runPromise(compileCellRuntime).catch((error: unknown) => {
+      compiledRuntimePromise = null
+
+      throw error
+    })
+
+  compiledRuntimePromise = current
+
+  return Effect.tryPromise({
+    try: () => current,
+    catch: () => new ToolFailure({ message: 'Could not initialize the JavaScript cell runtime.' }),
+  })
+})
+
 export class CodeModeCells extends Context.Service<
   CodeModeCells,
   {
@@ -213,9 +232,7 @@ export class CodeModeCells extends Context.Service<
       const store = yield* ThreadStore
       const scope = yield* Effect.scope
 
-      const runtime = yield* Effect.cachedWithTTL(compileCellRuntime, (exit) =>
-        Exit.isSuccess(exit) ? Duration.infinity : Duration.zero,
-      )
+      const runtime = sharedCellRuntime
 
       const threads = new Map<ThreadId, Map<CellId, Cell>>()
       const workers = new Map<ThreadId, Set<Worker>>()

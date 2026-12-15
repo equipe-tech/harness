@@ -260,12 +260,28 @@ const present = ({ cellId, state, output }: CellObservation, maxTokens?: number 
   }
 }
 
-const execSpec = (definitions: ReadonlyArray<ToolDefinition>) => ({
+const buildExecSpec = (definitions: ReadonlyArray<ToolDefinition>) => ({
   name: 'exec',
   description: execDescription(definitions),
   inputSchema: ExecInput,
   format: { type: 'grammar', syntax: 'lark', definition: grammar } as const,
 })
+
+const execSpecCache = new WeakMap<ReadonlyArray<ToolDefinition>, ReturnType<typeof buildExecSpec>>()
+
+const execSpec = (definitions: ReadonlyArray<ToolDefinition>) => {
+  const cached = execSpecCache.get(definitions)
+
+  if (cached !== undefined) {
+    return cached
+  }
+
+  const built = buildExecSpec(definitions)
+
+  execSpecCache.set(definitions, built)
+
+  return built
+}
 
 const waitSpec = {
   name: waitToolName,

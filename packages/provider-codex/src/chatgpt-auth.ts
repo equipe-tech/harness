@@ -207,11 +207,7 @@ const makeAuth = Effect.fn(function* (port: number) {
     return renewed
   }, Effect.uninterruptible)
 
-  const accounts = Effect.flatMap(store.accounts, (ids) =>
-    Effect.forEach(ids, (accountId) =>
-      Effect.map(store.get(accountId), (saved) => Option.map(saved, signedIn)),
-    ).pipe(Effect.map((saved) => saved.flatMap((entry) => Option.toArray(entry)))),
-  )
+  const accounts = Effect.map(store.list, (saved) => saved.map(signedIn))
 
   const defaultAccount = Effect.flatMap(accounts, ([first]) =>
     first === undefined

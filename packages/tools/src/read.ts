@@ -67,7 +67,12 @@ class ReadWindow {
         this.omitted = true
         this.oversized = this.currentBytes
       } else {
-        const raw = Buffer.concat(this.current, this.currentBytes)
+        const first = this.current[0]
+
+        const raw =
+          this.current.length === 1 && first !== undefined
+            ? first
+            : Buffer.concat(this.current, this.currentBytes)
 
         this.lines.push({ text: prefix + decodeText(raw), bytes })
 
@@ -161,13 +166,15 @@ class ReadWindow {
   }
 }
 
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
 const decodeText = (bytes: Uint8Array) => {
   try {
     if (bytes.includes(0)) {
       throw new Error('NUL byte')
     }
 
-    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+    return utf8Decoder.decode(bytes)
   } catch (error) {
     throw new Error('File is binary or not UTF-8 text.', { cause: error })
   }

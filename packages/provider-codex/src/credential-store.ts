@@ -20,6 +20,7 @@ export class StoreUnavailable extends Data.TaggedError('StoreUnavailable')<{
 
 interface CredentialStoreService {
   readonly accounts: Effect.Effect<ReadonlyArray<ChatGptAccountId>, StoreUnavailable>
+  readonly list: Effect.Effect<ReadonlyArray<ChatGptCredential>, StoreUnavailable>
   readonly get: (
     accountId: ChatGptAccountId,
   ) => Effect.Effect<Option.Option<ChatGptCredential>, StoreUnavailable>
@@ -81,8 +82,9 @@ const reconcileLegacy = (
 
 const credentialStore = (vault: SecretVault): CredentialStoreService => {
   const entries = Effect.gen(function* () {
-    const list = yield* vault.get(listEntry)
-    const legacy = yield* vault.get(legacyEntry)
+    const [list, legacy] = yield* Effect.all([vault.get(listEntry), vault.get(legacyEntry)], {
+      concurrency: 'unbounded',
+    })
 
     if (list === null) {
       return legacy === null
@@ -121,23 +123,32 @@ const credentialStore = (vault: SecretVault): CredentialStoreService => {
     ),
   )
 
+  const loadEntry = (found: AccountEntry) =>
+    Effect.gen(function* () {
+      const value = yield* vault.get(found.entry)
+
+      if (value === null) {
+        return Option.none<ChatGptCredential>()
+      }
+
+      const credential = yield* readCredential(value)
+
+      return credential.accountId === found.account
+        ? Option.some(credential)
+        : yield* Effect.fail(invalid())
+    })
+
   return {
     accounts: Effect.map(entries, (list) => list.map(({ account }) => account)),
+    list: Effect.flatMap(entries, (list) =>
+      Effect.forEach(list, loadEntry, { concurrency: 'unbounded' }).pipe(
+        Effect.map((saved) => saved.flatMap((entry) => Option.toArray(entry))),
+      ),
+    ),
     get: (accountId) =>
-      Effect.gen(function* () {
-        const found = yield* find(accountId)
-        const value = found === undefined ? null : yield* vault.get(found.entry)
-
-        if (value === null) {
-          return Option.none()
-        }
-
-        const credential = yield* readCredential(value)
-
-        return credential.accountId === accountId
-          ? Option.some(credential)
-          : yield* Effect.fail(invalid())
-      }),
+      Effect.flatMap(find(accountId), (found) =>
+        found === undefined ? Effect.succeedNone : loadEntry(found),
+      ),
     set: (credential) =>
       Effect.gen(function* () {
         const list = yield* replaceable
