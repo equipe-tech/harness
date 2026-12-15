@@ -3,7 +3,7 @@ import { beforeAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Fiber, FileSystem, Result } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -252,6 +252,25 @@ const missingReceipt = Effect.fnUntraced(function* (dropReply: () => void) {
   }
 })
 
+const invalidBatch = Effect.fnUntraced(function* () {
+  const store = yield* ThreadStore
+  const thread = ThreadId.make('invalid-batch')
+
+  const invalid = {
+    _tag: 'ResponseEnded',
+    runId: ended.runId,
+    responseId: ResponseId.make('resp-1'),
+    model: 'gpt-6.2-sol',
+    usage: { input: -1, output: 0, cacheRead: 0, cacheWrite: 0 },
+    promptCharacters: 0,
+  } as const
+
+  const failed = yield* Effect.flip(store.appendBatch(thread, [ended, invalid]))
+  const saved = yield* store.read(thread)
+
+  return { operation: failed.operation, saved }
+})
+
 const scenario = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
@@ -293,7 +312,19 @@ const scenario = Effect.gen(function* () {
       discardReply = true
     })
 
-    return { write, batch, readers, commit, lost, tasks, interrupted, lostReceipt }
+    const schemaRejected = yield* invalidBatch()
+
+    return {
+      write,
+      batch,
+      readers,
+      commit,
+      lost,
+      tasks,
+      interrupted,
+      lostReceipt,
+      schemaRejected,
+    }
   }).pipe(Effect.provide(ThreadStore.sqlite(filename)), Effect.provide(workers))
 })
 
@@ -362,4 +393,8 @@ test('losing the reply after commit reports an uncertain append without replayin
     next: 2,
     after: ['RunEnded', 'RunCancelled'],
   })
+})
+
+test('a schema-invalid worker append batch fails without committing any events', () => {
+  expect(observed.schemaRejected).toEqual({ operation: 'append', saved: [] })
 })

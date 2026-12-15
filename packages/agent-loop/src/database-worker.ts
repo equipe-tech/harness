@@ -1,8 +1,10 @@
 import { constants, Database } from 'bun:sqlite'
 import type { SQLQueryBindings } from 'bun:sqlite'
 
-import { ThreadSequence } from '@harness/contracts/thread-event'
+import { ThreadId } from '@harness/contracts/ids'
+import { StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
+import { Schema } from 'effect'
 
 import { serializeSqlError } from './database-protocol.ts'
 import type {
@@ -211,26 +213,39 @@ const maxSequenceSql =
 const insertEventSql =
   'INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (?, ?, ?, ?)'
 
+const AppendBatch = Schema.Struct({
+  threadId: ThreadId,
+  recordedAt: Schema.Natural,
+  events: Schema.Array(Schema.fromJsonString(StoredThreadEventData)),
+})
+
+const encodeAppendBatch = Schema.encodeUnknownSync(AppendBatch)
+
 const appendEvents = async (
   db: Database,
   threadId: string,
   events: ReadonlyArray<ThreadEventData>,
   recordedAt: number,
 ): Promise<ReadonlyArray<AppendReceipt>> => {
+  const encoded = encodeAppendBatch({ threadId, recordedAt, events })
+
   await beginImmediate(db, writerBusyTimeoutMs)
 
   try {
-    const row = db.query<{ readonly maxSeq: number }, [string]>(maxSequenceSql).get(threadId)
+    const row = db
+      .query<{ readonly maxSeq: number }, [string]>(maxSequenceSql)
+      .get(encoded.threadId)
+
     let next = row?.maxSeq ?? 0
     const insert = db.query(insertEventSql)
     const receipts: Array<AppendReceipt> = []
 
-    for (const event of events) {
+    for (const payload of encoded.events) {
       next += 1
 
-      insert.run(threadId, next, JSON.stringify(event), recordedAt)
+      insert.run(encoded.threadId, next, payload, encoded.recordedAt)
 
-      receipts.push({ sequence: ThreadSequence.make(next), recordedAt })
+      receipts.push({ sequence: ThreadSequence.make(next), recordedAt: encoded.recordedAt })
     }
 
     db.run('COMMIT')
