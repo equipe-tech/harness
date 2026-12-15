@@ -21,7 +21,7 @@ import {
   threadCatalogLayer,
   threadRunIsLive,
 } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, Layer, Option, Order, Schema } from 'effect'
+import { Context, Effect, Layer, Option, Order } from 'effect'
 import type { FileSystem } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -34,14 +34,18 @@ import { readSentAttachment } from './sent-attachment.ts'
 import { projectWork, projectWorkers } from './timeline.ts'
 import { contextMeter, metersFor, modelProvider, noMeterSources } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
-import { projectWorkspaceSnapshot } from './workspace-snapshot.ts'
-import { EventRow, workspaceThreadRows } from './workspace-thread-rows.ts'
+import {
+  decodeLifecycle,
+  projectWorkspaceSnapshot,
+  resolveActiveRows,
+  toEvent,
+} from './workspace-snapshot.ts'
+import type { ActiveThreadActivity, ActiveThreadTarget } from './workspace-snapshot.ts'
+import { workspaceThreadRows } from './workspace-thread-rows.ts'
 import type { SavedRevision } from './workspace-thread-rows.ts'
 import { startingSummary, toSummary } from './workspace-thread-summary.ts'
 import type { ThreadRow, ThreadStart } from './workspace-thread-summary.ts'
 import { unavailable } from './workspace-unavailable.ts'
-
-const decodeLifecycle = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(EventRow)))
 
 export type ThreadRevision = SavedRevision & {
   readonly start?: NonNullable<ThreadDetail['startup']> & {
@@ -71,8 +75,12 @@ type WorkspaceSnapshots<R = never> = {
 
 type LocalReader = WorkspaceSnapshots<FileSystem.FileSystem> & {
   readonly summarizeActive: (
-    ids: ReadonlyArray<ThreadId>,
-  ) => Effect.Effect<ReadonlyMap<ThreadId, ThreadSummary>, WorkspaceError, FileSystem.FileSystem>
+    targets: ReadonlyArray<ActiveThreadTarget>,
+  ) => Effect.Effect<
+    ReadonlyMap<ThreadId, ActiveThreadActivity>,
+    WorkspaceError,
+    FileSystem.FileSystem
+  >
 }
 
 export class WorkspaceReader extends Context.Service<
@@ -116,12 +124,6 @@ const emptyWorkspace: LocalReader = {
   GetQuotas: () => Effect.succeed({}),
   GetThreadAttachment: () => Effect.fail(notFound()),
 }
-
-const toEvent = ({ sequence, recordedAt, data }: typeof EventRow.Type): ThreadEvent => ({
-  ...data,
-  sequence,
-  recordedAt,
-})
 
 const threadOrder = Order.Struct({ project: Order.String, id: Order.String })
 
@@ -209,7 +211,7 @@ const makeReader = Effect.fnUntraced(function* (
     probeActivity(filename, id).pipe(Effect.orElseSucceed(() => null))
 
   const statusOf = Effect.fnUntraced(function* (
-    { id, readSequence }: typeof ThreadRow.Type,
+    { id, readSequence }: Pick<typeof ThreadRow.Type, 'id' | 'readSequence'>,
     history: ReadonlyArray<ThreadEvent>,
     liveBefore: boolean | null,
   ) {
@@ -251,13 +253,11 @@ const makeReader = Effect.fnUntraced(function* (
       Effect.orElseSucceed(() => toSummary(sources, row, { status: 'Failed', runStartedAt: null })),
     )
 
-  const summarizeIds = (ids: ReadonlyArray<ThreadId>) =>
+  const summarizeIds = (targets: ReadonlyArray<ActiveThreadTarget>) =>
     Effect.gen(function* () {
-      const { rows, findActivity } = yield* threads.listByIds(ids)
+      const { rows, findEventActivity } = yield* threads.listByIds(targets.map(({ id }) => id))
 
-      const summarized = yield* Effect.forEach(rows, summarize(findActivity), { concurrency: 8 })
-
-      return new Map(summarized.map((summary) => [summary.id, summary]))
+      return yield* resolveActiveRows(targets, rows, findEventActivity, isLive, statusOf)
     })
 
   return {

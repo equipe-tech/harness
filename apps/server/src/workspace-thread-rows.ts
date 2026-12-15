@@ -8,7 +8,7 @@ import { ThreadId } from '@harness/contracts/ids'
 import { RecordedAt, StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import { firstAcceptedInput } from '@harness/thread-runtime/thread-organization'
 import { Effect, Option, Schema } from 'effect'
-import type { SqlClient } from 'effect/sql'
+import type { SqlClient, Statement } from 'effect/sql'
 import { SqlSchema } from 'effect/sql'
 
 import { savedColumns, savedTables } from './saved-columns.ts'
@@ -30,6 +30,13 @@ const SavedThread = Schema.Struct({
 
 const ActivityRow = Schema.Struct({
   ...ThreadRow.fields,
+  lastActivityAt: RecordedAt,
+  lifecycle: Schema.String,
+})
+
+const ActiveEventRow = Schema.Struct({
+  id: ThreadId,
+  derivedTitle: Schema.NullOr(Schema.String),
   lastActivityAt: RecordedAt,
   lifecycle: Schema.String,
 })
@@ -155,11 +162,50 @@ const threadQueries = (
       ORDER BY ${project}, t.id
     `
 
+  const eventActivity = (id: Statement.Fragment) => {
+    const derived = tables.events
+      ? sql`(SELECT text FROM (${firstAcceptedInput(sql, id)}))`
+      : sql`NULL`
+
+    const lastTime = tables.events
+      ? sql`(SELECT CASE WHEN typeof(${recordedAt}) = 'integer' AND ${recordedAt} BETWEEN 0 AND ${Number.MAX_SAFE_INTEGER}
+          THEN ${recordedAt} END FROM thread_events WHERE thread_id = ${id} ORDER BY sequence DESC LIMIT 1)`
+      : sql`NULL`
+
+    const latest = sql`
+      SELECT sequence FROM ${lifecycleTable} WHERE thread_id = ${id} AND ${lifecycle}
+      ORDER BY sequence DESC LIMIT 1
+    `
+
+    const previousEnd = sql`
+      SELECT sequence FROM ${lifecycleTable} WHERE thread_id = ${id} AND sequence < (${latest})
+        AND ${lifecycle} AND ${tag} IN ('RunEnded', 'RunCancelled')
+      ORDER BY sequence DESC LIMIT 1
+    `
+
+    const events = tables.events
+      ? sql`(SELECT json_group_array(json_object('sequence', sequence, 'recordedAt', eventTime, 'data', payload))
+          FROM (
+            SELECT sequence, ${recordedAt} AS eventTime, payload FROM ${lifecycleTable}
+            WHERE thread_id = ${id} AND sequence > COALESCE((${previousEnd}), 0) AND ${lifecycle}
+            ORDER BY sequence
+          ))`
+      : sql`'[]'`
+
+    return sql`${derived} AS derivedTitle, ${lastTime} AS lastActivityAt, ${events} AS lifecycle`
+  }
+
   const listByIds = SqlSchema.findAll({
     Request: Schema.Array(ThreadId),
-    Result: ActivityRow,
+    Result: ActiveEventRow,
     execute: (ids) =>
-      sql`SELECT ${threadFields}, ${activityFields} FROM threads t WHERE t.id IN ${sql.in(ids)}`,
+      sql`SELECT item.value AS id, ${eventActivity(sql`item.value`)} FROM json_each(${JSON.stringify(ids)}) item`,
+  })
+
+  const findEventActivity = SqlSchema.findOne({
+    Request: ThreadId,
+    Result: ActiveEventRow,
+    execute: (id) => sql`SELECT ${id} AS id, ${eventActivity(sql`${id}`)}`,
   })
 
   const findActivity = SqlSchema.findOne({
@@ -202,6 +248,7 @@ const threadQueries = (
     projectedStarts,
     projectedRows,
     listByIds,
+    findEventActivity,
     findActivity,
     find,
     revision,
@@ -266,7 +313,7 @@ export const workspaceThreadRows = (sql: SqlClient.SqlClient) => {
         Effect.gen(function* () {
           const rows = tables.threads && ids.length > 0 ? yield* queries.listByIds(ids) : []
 
-          return { rows, findActivity: queries.findActivity }
+          return { rows, findEventActivity: queries.findEventActivity }
         }),
       ),
     find: (id: ThreadId) => lookup(id, (queries) => queries.find(id)),
