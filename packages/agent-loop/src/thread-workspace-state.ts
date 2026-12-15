@@ -229,6 +229,24 @@ const queuedTitleLookup = (sql: SqlClient.SqlClient) => sql`
     ORDER BY q.sequence LIMIT 1)
 `
 
+const firstAcceptedTitleLookup = (sql: SqlClient.SqlClient, threadId: Statement.Fragment) => sql`
+  (SELECT json_extract(q.payload, '$.text')
+    FROM thread_events a, thread_events q INDEXED BY thread_events_input_receipt
+    WHERE a.thread_id = ${threadId}
+      AND a.sequence = (
+        SELECT sequence FROM thread_events INDEXED BY thread_events_lifecycle
+        WHERE thread_id = ${threadId} AND ${isLifecycle(sql, sql`payload`)}
+          AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'InputAccepted' END
+        ORDER BY sequence LIMIT 1
+      )
+      AND q.thread_id = ${threadId} AND ${isReceipt(sql, sql`q.payload`)}
+      AND json_extract(q.payload, '$.inputId') = CASE WHEN json_valid(a.payload) THEN json_extract(a.payload, '$.inputId') END
+      AND q.sequence < a.sequence
+      AND json_extract(q.payload, '$._tag') = 'InputQueued'
+      AND json_type(q.payload, '$.text') = 'text'
+    ORDER BY q.sequence LIMIT 1)
+`
+
 const resetThreadState = (sql: SqlClient.SqlClient, id: Statement.Fragment) => sql`
   DELETE FROM thread_workspace_state WHERE thread_id = ${id};
   INSERT INTO thread_workspace_state (
@@ -274,7 +292,15 @@ const installTriggers = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
       VALUES (NEW.thread_id, NEW.sequence, ${newSafeTime}, NULL, 0, 'Idle', NULL, NULL, NULL, 1, 1)
       ON CONFLICT (thread_id) DO UPDATE SET
         last_sequence = CASE WHEN NEW.sequence >= thread_workspace_state.last_sequence THEN NEW.sequence ELSE thread_workspace_state.last_sequence END,
-        last_activity_at = CASE WHEN NEW.sequence >= thread_workspace_state.last_sequence THEN excluded.last_activity_at ELSE thread_workspace_state.last_activity_at END;
+        last_activity_at = CASE WHEN NEW.sequence >= thread_workspace_state.last_sequence THEN excluded.last_activity_at ELSE thread_workspace_state.last_activity_at END,
+        derived_title = CASE
+          WHEN NEW.sequence < thread_workspace_state.last_sequence
+            AND thread_workspace_state.title_checked = 1
+            AND json_valid(NEW.payload)
+            AND json_extract(NEW.payload, '$._tag') = 'InputQueued'
+          THEN ${firstAcceptedTitleLookup(sql, sql`NEW.thread_id`)}
+          ELSE thread_workspace_state.derived_title
+        END;
     END
   `
 
@@ -312,11 +338,18 @@ const installTriggers = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
         last_sequence = CASE WHEN NEW.sequence >= thread_workspace_state.last_sequence THEN NEW.sequence ELSE thread_workspace_state.last_sequence END,
         last_activity_at = CASE WHEN NEW.sequence >= thread_workspace_state.last_sequence THEN excluded.last_activity_at ELSE thread_workspace_state.last_activity_at END,
         derived_title = CASE
-          WHEN NEW.sequence > thread_workspace_state.last_sequence AND thread_workspace_state.title_checked = 0 AND ${cleanAccept} THEN ${queuedTitleLookup(sql)}
+          WHEN NEW.sequence <= thread_workspace_state.last_sequence THEN ${firstAcceptedTitleLookup(sql, sql`NEW.thread_id`)}
+          WHEN thread_workspace_state.title_checked = 0 AND ${cleanAccept} THEN ${queuedTitleLookup(sql)}
           ELSE thread_workspace_state.derived_title
         END,
         title_checked = CASE
-          WHEN NEW.sequence > thread_workspace_state.last_sequence AND ${cleanAccept} THEN 1
+          WHEN NEW.sequence <= thread_workspace_state.last_sequence THEN
+            CASE WHEN EXISTS (
+              SELECT 1 FROM thread_events INDEXED BY thread_events_lifecycle
+              WHERE thread_id = NEW.thread_id AND ${isLifecycle(sql, sql`payload`)}
+                AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'InputAccepted' END
+            ) THEN 1 ELSE 0 END
+          WHEN ${cleanAccept} THEN 1
           ELSE thread_workspace_state.title_checked
         END,
         settled_kind = CASE

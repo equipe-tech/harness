@@ -1,0 +1,100 @@
+import { Database } from 'bun:sqlite'
+import { expect, test } from 'bun:test'
+import { join } from 'node:path'
+
+import { BunFileSystem } from '@effect/platform-bun'
+import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { ThreadId } from '@harness/contracts/ids'
+import { Effect, FileSystem } from 'effect'
+
+import { localWorkspace, WorkspaceReader } from './workspace.ts'
+
+test('worker-backed workspace list refreshes the derived title when queued input arrives out of order', async () => {
+  const observed = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-ws-snapshot-' })
+    const filename = join(directory, 'threads.sqlite')
+    const threadId = ThreadId.make('late-queued')
+
+    {
+      using seed = new Database(filename)
+
+      seed.exec(`
+        PRAGMA journal_mode = WAL;
+        CREATE TABLE threads (
+          id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, speed TEXT, system_prompt TEXT, tool_mode TEXT
+        ) WITHOUT ROWID;
+        CREATE TABLE thread_events (
+          thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
+        ) WITHOUT ROWID;
+      `)
+
+      seed.run(
+        "INSERT INTO threads VALUES (?, '/project', 'gpt-6.2-sol', 'medium', 'standard', '', 'direct')",
+        [threadId],
+      )
+
+      seed.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
+        threadId,
+        2,
+        JSON.stringify({ _tag: 'InputAccepted', inputId: 'in-1', runId: 'run-1' }),
+        110,
+      ])
+
+      seed.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
+        threadId,
+        3,
+        JSON.stringify({ _tag: 'RunEnded', runId: 'run-1' }),
+        120,
+      ])
+    }
+
+    return yield* Effect.gen(function* () {
+      yield* ThreadStore
+
+      const reader = yield* WorkspaceReader
+      const before = yield* reader.readWorkspace()
+
+      using external = new Database(filename)
+
+      external.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
+        threadId,
+        1,
+        JSON.stringify({
+          _tag: 'InputQueued',
+          inputId: 'in-1',
+          text: 'Restored initial prompt',
+          delivery: 'Interrupt',
+          attachments: [],
+          mentions: [],
+        }),
+        100,
+      ])
+
+      const after = yield* reader.readWorkspace()
+      const detail = yield* reader.GetThread({ id: threadId })
+
+      return {
+        beforeTitle: before.threads[0]?.title,
+        afterListTitle: after.threads[0]?.title,
+        afterDetailTitle: detail.title,
+      }
+    }).pipe(
+      Effect.provide(ThreadStore.sqlite(filename)),
+      Effect.provide(localWorkspace(filename)),
+      Effect.provide(threadDatabaseWorkers(filename)),
+    )
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+
+  expect(observed).toEqual({
+    beforeTitle: 'Untitled thread',
+    afterListTitle: 'Restored initial prompt',
+    afterDetailTitle: 'Restored initial prompt',
+  })
+})
