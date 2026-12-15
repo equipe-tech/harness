@@ -1,11 +1,11 @@
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
 import type { ResponseItem } from '@harness/agent-loop/thread-projections'
-import { roundQuotaPercent } from '@harness/contracts/provider-quota'
-import { Effect, Option, Schema, Stream } from 'effect'
+import { Effect, Option, Stream } from 'effect'
 
 import { writeForResponse } from './claude-process.ts'
 import type { ClaudeProcess } from './claude-process.ts'
+import { quotaEvents } from './claude-quota.ts'
 import {
   assistantLine,
   initializeLine,
@@ -146,43 +146,6 @@ export const billingError = (message: CliMessage, allowUsageCredits: boolean) =>
     ? rateLimitBillingError(message, allowUsageCredits)
     : undefined
 }
-
-const readWindows = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
-
-const readWindow = Schema.decodeUnknownOption(
-  Schema.Struct({
-    utilization: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
-    resetsAt: Schema.Int.check(
-      Schema.isBetween({ minimum: 1, maximum: Math.floor(Number.MAX_SAFE_INTEGER / 1000) }),
-    ),
-  }),
-)
-
-const quotaEvents = (unifiedWindows: unknown, observedAt: number): ReadonlyArray<ProviderEvent> =>
-  Option.match(readWindows(unifiedWindows), {
-    onNone: () => [],
-    onSome: (entries) =>
-      Object.entries(entries).flatMap(([window, fields]) =>
-        Option.match(readWindow(fields), {
-          onNone: () => [],
-          onSome: ({ utilization, resetsAt }): ReadonlyArray<ProviderEvent> =>
-            window
-              ? [
-                  {
-                    _tag: 'QuotaObserved',
-                    observation: {
-                      provider: 'Claude',
-                      window,
-                      usedPercent: roundQuotaPercent(utilization * 100),
-                      resetsAt: resetsAt * 1000,
-                      observedAt,
-                    },
-                  },
-                ]
-              : [],
-        }),
-      ),
-  })
 
 const historyReplyDeadline = '30 seconds'
 
@@ -464,9 +427,7 @@ export const streamEpisode = (
       case 'result':
         return complete(message)
       case 'rate_limit_event':
-        return Effect.succeed(
-          quotaEvents(Option.getOrUndefined(message.info)?.unifiedWindows, message.observedAt),
-        )
+        return Effect.succeed(quotaEvents(message))
       default:
         return Effect.succeed([])
     }

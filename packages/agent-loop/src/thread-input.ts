@@ -43,6 +43,7 @@ export type Submission = {
   readonly mentions: ReadonlyArray<SubmittedMention>
   readonly answer?: QuestionAnswerInput | undefined
   readonly continuation?: boolean | undefined
+  readonly model?: string | undefined
 }
 
 export const sameAttachmentIds = (
@@ -175,7 +176,7 @@ export const resolveSubmission = Effect.fnUntraced(function* (
   return attachments
 })
 
-export const continuationInput = (inputId: InputId) => ({
+export const continuationInput = (inputId: InputId, model?: string) => ({
   text: '',
   delivery: 'Interrupt' as const,
   inputId,
@@ -183,6 +184,7 @@ export const continuationInput = (inputId: InputId) => ({
   mentions: [],
   account: undefined,
   continuation: true,
+  model,
 })
 
 export const commitThreadInput = Effect.fnUntraced(function* (
@@ -225,6 +227,7 @@ export const commitThreadInput = Effect.fnUntraced(function* (
       attachments: [],
       mentions: [],
       continuation: true,
+      ...(submission.model && { model: submission.model }),
     })
 
     return { inputId, interrupt: delivery === 'Interrupt' }

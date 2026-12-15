@@ -331,7 +331,12 @@ export const AppNoDeps = AppDef.make({
     OpenedSettings: ($) => $.evolve(openedSettings($.model)),
     OpenedServerSettings: ($) => $.evolve({ ...openedSettings($.model), settings: 'Server' }),
     PickedSettingsArea: ($, { area }) =>
-      $.evolve({ settings: area, settingsProject: null, panelOpen: false }),
+      $.evolve({
+        ...($.model.settings === null && openedSettings($.model)),
+        settings: area,
+        settingsProject: null,
+        panelOpen: false,
+      }),
     ClosedSettings: ($) => $.evolve({ settings: null, panelOpen: false }),
     ChangedPreferences: ($, { preferences }) =>
       $.evolve({ preferences }).run(...savedPreferences($.model.preferences, preferences)),

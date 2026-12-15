@@ -100,6 +100,34 @@ test('names New chat and drops the count when nothing needs the user', () => {
   expect(Story.head(story.current)).toEqual([Head.title('New chat - Harness')])
 })
 
+test('watches quotas for system notifications only in a live workspace and stops when disabled', () => {
+  const preferences = { ...defaultPreferences, systemNotifications: true }
+
+  const story = Story.start(AppNoDeps, { selected: null, initialPreferences: preferences }).loaded(
+    'workspace',
+    { ...workspace, preview: true },
+  )
+
+  expect(story.subscriptions).not.toContain('quota-alerts')
+
+  story.loaded('workspace', workspace).loaded('thread', thread)
+
+  expect(story.subscriptions).toContain('quota-alerts')
+
+  story.send(AppMessage.ToggledRail()).send(AppMessage.PickedSettingsArea({ area: 'Usage' }))
+
+  expect([story.model.settings, story.model.rail.collapsed]).toEqual(['Usage', false])
+  expect(story.subscriptions).toContain('quota-alerts')
+
+  story.send(
+    AppMessage.ChangedPreferences({
+      preferences: { ...defaultPreferences, completionSound: 'Ping' },
+    }),
+  )
+
+  expect(story.subscriptions).not.toContain('quota-alerts')
+})
+
 test('opens the thread of a clicked notification and ignores a closed one', () => {
   const story = Story.start(AppNoDeps, {
     selected: null,

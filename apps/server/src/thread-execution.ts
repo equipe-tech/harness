@@ -10,7 +10,9 @@ import type { Mention } from '@harness/contracts/mention'
 import type { ThreadSettingsError, UpdateThreadSettings } from '@harness/contracts/thread-settings'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
+  ContinueWithModel,
   FollowThread,
+  SetQuotaResume,
   SubmitThreadInput,
   ThreadOutput,
 } from '@harness/contracts/workspace-rpc'
@@ -39,13 +41,17 @@ import {
 import { makeBackgroundCompletions } from './background-completions.ts'
 import type { CheckoutAccess } from './checkout-access.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
+import { makeQuotaResumes } from './quota-resume.ts'
+import type { QuotaSources } from './quota-resume.ts'
 import { threadAttachments } from './thread-attachments.ts'
 import {
   cancelledBy,
   clientInputRejection,
-  confirmInput,
+  clientSubmission,
+  confirmProgress,
   isAnswered,
   joinAttempt,
+  makeContinuations,
   needsAttempt,
   reject,
   rejection,
@@ -56,7 +62,7 @@ import {
   submitReply,
   threadOf,
 } from './thread-attempt.ts'
-import type { Attempt } from './thread-attempt.ts'
+import type { Attempt, InputOptions } from './thread-attempt.ts'
 import { makeThreadCancellation } from './thread-cancellation.ts'
 import type { RunOwner } from './thread-cancellation.ts'
 import { makeThreadChanges } from './thread-changes.ts'
@@ -86,6 +92,8 @@ export class ThreadExecution extends Context.Service<
       reopen: Effect.Effect<void, WorkspaceError>,
     ) => ReturnType<typeof submitReply>
     readonly cancel: (id: ThreadId, runId: RunId) => Effect.Effect<void, WorkspaceError>
+    readonly setQuotaResume: (request: SetQuotaResume) => Effect.Effect<void, WorkspaceError>
+    readonly continueWithModel: (request: ContinueWithModel) => Effect.Effect<void, WorkspaceError>
     readonly cancelInput: (id: ThreadId, inputId: InputId) => Effect.Effect<void, WorkspaceError>
     readonly follow: (request: FollowThread) => Stream.Stream<ThreadOutput, WorkspaceError>
     readonly updateSettings: (
@@ -110,6 +118,8 @@ export class ThreadExecution extends Context.Service<
     submit: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     submitReply: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     cancel: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    setQuotaResume: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    continueWithModel: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     cancelInput: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     follow: () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     updateSettings: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
@@ -129,6 +139,7 @@ export const threadExecutionLayer = <E>(
   home = homedir(),
   titleOnHandoff?: ReturnType<typeof automaticThreadTitle>,
   renameBranch?: Tool,
+  quota?: QuotaSources,
 ) =>
   Layer.effect(
     ThreadExecution,
@@ -162,8 +173,8 @@ export const threadExecutionLayer = <E>(
 
         outputs.observe(output)
 
-        if (output._tag === 'EventAppended' && output.event._tag === 'InputAccepted') {
-          confirmInput(attempts.get(output.threadId), output.event.inputId)
+        if (output._tag === 'EventAppended') {
+          confirmProgress(attempts.get(output.threadId), output.event)
         }
 
         if (output._tag === 'EventAppended' && output.event._tag === 'TaskFinished') {
@@ -343,27 +354,13 @@ export const threadExecutionLayer = <E>(
         return inbox !== undefined && Queue.offerUnsafe(inbox, next) ? Effect.void : start(next)
       }
 
-      const continuation = (id: ThreadId) => {
-        const started = Deferred.makeUnsafe<void, WorkspaceError>()
-
-        return Effect.as(schedule({ _tag: 'Continuation', id, started }), started)
-      }
-
-      const resume = (id: ThreadId): Effect.Effect<void> =>
-        Effect.suspend(() => {
-          if (attempts.has(id)) {
-            wakes.add(id)
-
-            return Effect.void
-          }
-
-          return Effect.asVoid(continuation(id))
-        })
+      const { continuation, resume } = makeContinuations(schedule, attempts, wakes)
 
       const submit = (
         request: SubmitThreadInput,
         account?: string,
         mentions?: ReadonlyArray<Mention>,
+        options: InputOptions = {},
       ) =>
         Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
@@ -389,7 +386,7 @@ export const threadExecutionLayer = <E>(
 
             const accepted = Deferred.makeUnsafe<InputId, WorkspaceError>()
 
-            yield* schedule({ _tag: 'Input', request, account, mentions, accepted })
+            yield* schedule({ _tag: 'Input', request, account, mentions, ...options, accepted })
 
             const inputId =
               Option.isSome(saved) && saved.value.resume === 'Answer'
@@ -397,17 +394,6 @@ export const threadExecutionLayer = <E>(
                 : yield* restore(Deferred.await(accepted))
 
             return { inputId, started: true }
-          }),
-        )
-
-      const submitFromClient = (request: SubmitThreadInput, mentions?: ReadonlyArray<Mention>) =>
-        storedThread(database, request.id).pipe(
-          Effect.flatMap((found) => {
-            const rejected = clientInputRejection(found)
-
-            return rejected === undefined
-              ? submit(request, undefined, mentions)
-              : Effect.fail(rejected)
           }),
         )
 
@@ -466,6 +452,18 @@ export const threadExecutionLayer = <E>(
 
       const updateSettings = threadSettingsUpdate(database, providers, catalogLayer, fs)
 
+      const quotaResumes = yield* makeQuotaResumes(database, quota, {
+        changes,
+        busy: (id) => attempts.has(id),
+        continuation,
+        cancel: tasks.cancel,
+        resume,
+        updateSettings,
+        submit: (request, model) => submit(request, undefined, undefined, { model }),
+      })
+
+      const submitFromClient = clientSubmission(database, quotaResumes.holds, submit)
+
       return ThreadExecution.of({
         ...threadAttachments(database, fs),
         checkout: environment.checkout,
@@ -481,6 +479,8 @@ export const threadExecutionLayer = <E>(
         submitReply: (request, reopen) =>
           submitReply(database, request, reopen, submitFromClient(request)),
         cancel: tasks.cancel,
+        setQuotaResume: quotaResumes.set,
+        continueWithModel: quotaResumes.continueWith,
         cancelInput: tasks.cancelInput,
         follow,
         updateSettings,

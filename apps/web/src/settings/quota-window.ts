@@ -6,6 +6,8 @@ const namedWindows = new Map([
   ['daily', { minutes: 1440, suffix: '' }],
   ['seven_day', { minutes: 10_080, suffix: '' }],
   ['seven_day_fable', { minutes: 10_080, suffix: ' Fable' }],
+  ['seven_day_haiku', { minutes: 10_080, suffix: ' Haiku' }],
+  ['seven_day_oauth_apps', { minutes: 10_080, suffix: ' OAuth apps' }],
   ['seven_day_opus', { minutes: 10_080, suffix: ' Opus' }],
   ['seven_day_sonnet', { minutes: 10_080, suffix: ' Sonnet' }],
 ])
@@ -50,11 +52,37 @@ export const quotaWindowName = (window: Quota['window']) => {
     : `${amount}-${name}${rest} window`
 }
 
+export const quotaLimitName = (window: Quota['window']) =>
+  quotaWindowName(window)
+    .replace(/^7-day/u, 'Weekly')
+    .replace(/ window$/u, '')
+
+export const knownQuotaWindow = (window: Quota['window']) =>
+  typeof window === 'number' || namedWindows.has(window)
+
 export const currentWindows = (windows: ReadonlyArray<Quota> | null, now: number | null) =>
   windows === null ? [] : windows.filter(({ resetsAt }) => now === null || resetsAt > now)
 
-export const limitReached = (windows: ReadonlyArray<Quota>) =>
-  windows.some(({ usedPercent }) => usedPercent >= 100)
+export const quotaColumnLabel = (window: Quota['window']) => {
+  const suffix = typeof window === 'string' ? namedWindows.get(window)?.suffix.trim() : undefined
+
+  return suffix || quotaWindowLabel(window)
+}
+
+const accountWide = (window: Quota['window']) =>
+  typeof window === 'number' || namedWindows.get(window)?.suffix === ''
+
+const latestReset = (windows: ReadonlyArray<Quota>) =>
+  windows.length === 0 ? null : Math.max(...windows.map(({ resetsAt }) => resetsAt))
+
+export const accountReturn = (windows: ReadonlyArray<Quota>) =>
+  latestReset(
+    windows.filter(({ window, usedPercent }) => usedPercent >= 100 && accountWide(window)),
+  )
+
+export const accountReset = (windows: ReadonlyArray<Quota>) =>
+  latestReset(windows.filter(({ usedPercent }) => usedPercent >= 100)) ??
+  (windows.length === 0 ? null : Math.min(...windows.map(({ resetsAt }) => resetsAt)))
 
 const day = 24 * 60 * 60 * 1000
 
@@ -123,40 +151,70 @@ export const resetFormat = (locale?: string, timeZone?: string) => ({
     timeZone,
   }),
   weekday: new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone }),
+  day: new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeZone }),
   full: new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone }),
 })
 
 const localFormat = resetFormat()
+
+const sameDay = (at: number, now: number, format = localFormat) =>
+  format.day.format(at) === format.day.format(now)
 
 export const quotaResetLabel = (resetsAt: number, now: number, format = localFormat) => {
   if (!validReset(resetsAt)) {
     return ''
   }
 
-  return (resetsAt - now < day ? format.clock : format.weekday).format(resetsAt)
+  return (sameDay(resetsAt, now, format) ? format.clock : format.weekday).format(resetsAt)
 }
 
-export const quotaResetTitle = (resetsAt: number, format = localFormat) =>
-  validReset(resetsAt) ? `Resets ${format.full.format(resetsAt)}` : undefined
+export const quotaTimestamp = (at: number, format = localFormat.full) =>
+  validReset(at) ? format.format(at) : undefined
 
-export const quotaTime = (at: number) =>
-  `${localFormat.weekday.format(at)} ${localFormat.clock.format(at)}`
+export const quotaResetTitle = (resetsAt: number, format = localFormat) => {
+  const timestamp = quotaTimestamp(resetsAt, format.full)
+
+  return timestamp && `Resets ${timestamp}`
+}
+
+export const quotaTime = (at: number, format = localFormat) =>
+  `${format.weekday.format(at)} ${format.clock.format(at)}`
+
+export const quotaMoment = (at: number, now: number, format = localFormat) =>
+  at - now < day ? `at ${format.clock.format(at)}` : quotaTime(at, format)
+
+export const quotaClock = (at: number, now: number | null, format = localFormat) =>
+  now !== null && sameDay(at, now, format) ? format.clock.format(at) : quotaTime(at, format)
+
+export const quotaWhen = (at: number, now: number, format = localFormat) =>
+  sameDay(at, now, format) ? `at ${format.clock.format(at)}` : `on ${quotaTime(at, format)}`
+
+const remaining = (resetsAt: number, now: number) => {
+  const { days, hours, minutes } = Duration.parts(Duration.millis(resetsAt - now))
+
+  return days > 0
+    ? `${days}d ${hours}h`
+    : hours > 0
+      ? `${hours}h ${minutes}m`
+      : minutes > 0
+        ? `${minutes}m`
+        : '<1m'
+}
 
 export const quotaResetDetail = (resetsAt: number, now: number | null) => {
   if (now === null || !validReset(resetsAt)) {
     return quotaResetTitle(resetsAt)
   }
 
-  const { days, hours, minutes } = Duration.parts(Duration.millis(resetsAt - now))
+  return `Resets in ${remaining(resetsAt, now)} · ${quotaTime(resetsAt)}`
+}
 
-  const remaining =
-    days > 0
-      ? `${days}d ${hours}h`
-      : hours > 0
-        ? `${hours}h ${minutes}m`
-        : minutes > 0
-          ? `${minutes}m`
-          : '<1m'
+export const quotaResetCountdown = (resetsAt: number, now: number, format = localFormat) => {
+  if (!validReset(resetsAt)) {
+    return ''
+  }
 
-  return `Resets in ${remaining} · ${quotaTime(resetsAt)}`
+  const moment = quotaMoment(resetsAt, now, format).replace(/^at /u, '')
+
+  return resetsAt <= now ? `Reset ${moment}` : `Resets ${moment} · in ${remaining(resetsAt, now)}`
 }

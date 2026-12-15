@@ -39,6 +39,7 @@ export const usageSummary = <M>(h: Html.H<M>, usage: RunUsage) => {
 export const usageMeter = <M>(h: Html.H<M>, label: string, value: number) =>
   h.span
     .class('metric')
+    .attr('data-limit', value >= 100 ? '' : undefined)
     .children(
       h.span(label),
       h.meter.attrs({ min: '0', max: '100', value: String(value), 'aria-label': label }),

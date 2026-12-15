@@ -595,10 +595,15 @@ test('returns the rotation on write failure and retries saving it before reusing
 
         writable = true
 
+        const readOnly = yield* auth.accountCredential(accountId, 'ReadOnly')
+        const afterRead = yield* store.get(accountId)
+
         return {
           first,
           fromMemory,
           beforeRecovery,
+          readOnly,
+          afterRead,
           recovered: yield* auth.credential,
           saved: yield* store.get(accountId),
           attempted,
@@ -611,6 +616,8 @@ test('returns the rotation on write failure and retries saving it before reusing
 
   expect(outcome.first).toEqual(expected)
   expect(outcome.fromMemory).toEqual(expected)
+  expect(outcome.readOnly).toEqual(expected)
+  expect(outcome.afterRead).toEqual(outcome.beforeRecovery)
   expect(outcome.recovered).toEqual(expected)
   expect(outcome.attempted).toEqual([oldRefresh])
 

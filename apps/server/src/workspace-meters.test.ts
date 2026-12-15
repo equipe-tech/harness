@@ -5,8 +5,14 @@ import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect } from 'effect'
 
-import { contextMeter } from './workspace-meters.ts'
+import { contextMeter, modelProvider, noMeterSources } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
+
+test('reads Claude meters for saved aliases even without a model catalog', () => {
+  expect(modelProvider(noMeterSources, 'sonnet')).toBe('Claude')
+  expect(modelProvider(noMeterSources, 'default')).toBe('Claude')
+  expect(modelProvider(noMeterSources, 'gpt-6-luna')).toBe('Codex')
+})
 
 test('counts the delegate tool in the context estimate of a coordinator only', () => {
   const models: MeterSources['models'] = [

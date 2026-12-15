@@ -6,6 +6,7 @@ import {
 } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderEvent, RequestImages } from '@harness/agent-loop/model-provider'
 import type { ThreadId } from '@harness/contracts/ids'
+import type { ProviderIssue } from '@harness/contracts/provider-account'
 import {
   Clock,
   ConfigProvider,
@@ -20,12 +21,14 @@ import {
 import { ChildProcessSpawner } from 'effect/process'
 
 import { makeClaudeAccountControl } from './claude-account-control.ts'
+import type { ClaudeAccount } from './claude-accounts.ts'
 import { defaultAccountsDirectory, makeClaudeAccounts, readAccount } from './claude-accounts.ts'
 import { billingError, importHistory, streamEpisode } from './claude-episode.ts'
 import { promptCacheTtl, supportsStructuredImport } from './claude-launch.ts'
 import { claudeModels } from './claude-models.ts'
-import { checkCli, startProcess, writeForResponse } from './claude-process.ts'
+import { checkCli, detectCli, startProcess, writeForResponse } from './claude-process.ts'
 import type { ClaudeCommand, ClaudeProcess } from './claude-process.ts'
+import { makeUsageProbe } from './claude-usage-probe.ts'
 import { invalidResponse, userLine } from './cli-protocol.ts'
 import { labeledHistory, userBlocks } from './history-import.ts'
 import { makeToolAliases } from './mcp-inband.ts'
@@ -47,6 +50,8 @@ const accountChanged = () =>
     message:
       'The Claude account of this run is no longer signed in. Submit new input to continue with another account.',
   })
+
+const publicAccount = ({ provider, id, label }: ClaudeAccount) => ({ provider, id, label })
 
 const resume = Effect.fnUntraced(function* (
   session: Parked,
@@ -340,10 +345,25 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
 
   return ModelProvider.of({
     models: claudeModels,
-    accounts: () =>
-      Effect.map(accounts.list, (list) =>
-        list.map(({ provider, id, label }) => ({ provider, id, label })),
-      ),
+    usageAccounts: Effect.gen(function* () {
+      const { accounts: listed, incomplete } = yield* accounts.inspect
+      const issues: Array<ProviderIssue> = []
+
+      if (incomplete || listed.length === 0) {
+        const cli = yield* detectCli(spawner, command).pipe(Effect.orElseSucceed(() => undefined))
+
+        issues.push({
+          provider: 'Claude',
+          status:
+            incomplete || !cli ? 'Unavailable' : cli.compatible ? 'SignedOut' : 'Incompatible',
+          ...(cli?.version && { version: cli.version }),
+        })
+      }
+
+      return { accounts: listed.map(publicAccount), issues }
+    }),
+    probeUsage: makeUsageProbe(spawner, command, accounts),
+    accounts: () => Effect.map(accounts.list, (list) => list.map(publicAccount)),
     accountControls: [makeClaudeAccountControl(spawner, fs, command, accountsRoot, accounts)],
     stream: (request) => Stream.unwrap(serve(request)),
     releaseSession: ({ threadId }) =>

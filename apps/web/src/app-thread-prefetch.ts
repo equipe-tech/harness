@@ -9,12 +9,20 @@ import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { archiveAdvance } from './app-thread-navigation.ts'
+import { GetProviderUsage } from './queries/GetProviderUsage.ts'
 import { GetThread } from './queries/GetThread.ts'
 import { isArchived } from './workspace/thread-summary.ts'
 
 const keepThread = (id: ThreadId) =>
   Subscription.make('recent-thread', id, () =>
-    GetThread.changes({ id, preview: false }).pipe(Stream.drain),
+    GetThread.changes({ id, preview: false }).pipe(
+      Stream.filter(AsyncResult.isSuccess),
+      Stream.map(({ value }) => value.meters?.quota?.observedAt),
+      Stream.changes,
+      Stream.drop(1),
+      Stream.tap(() => GetProviderUsage.invalidate()),
+      Stream.drain,
+    ),
   )
 
 const prefetch = (id: ThreadId) =>

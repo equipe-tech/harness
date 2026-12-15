@@ -10,6 +10,7 @@ import { attentionStatus, isArchived, isWorker } from '../workspace/thread-summa
 import { playCompletionSound } from './completion-sound.ts'
 import { CompletionSound } from './preferences.ts'
 import type { Preferences } from './preferences.ts'
+import { showNotification } from './system-notifications.ts'
 
 const ThreadAlert = Schema.Struct({
   id: ThreadId,
@@ -98,40 +99,6 @@ export const threadAlerts = (
   })
 }
 
-const pageInView = () => document.visibilityState === 'visible' && document.hasFocus()
-
-const openNotification = ({ id, status }: ThreadAlert) =>
-  Effect.try(() =>
-    typeof Notification === 'undefined' || Notification.permission !== 'granted' || pageInView()
-      ? null
-      : new Notification('Harness', { body: threadStatusLabel[status], tag: id, silent: true }),
-  )
-
-const clickOf = (notification: Notification, id: ThreadId) =>
-  Effect.callback<ThreadId | null>((resume) => {
-    notification.onclick = () => {
-      resume(Effect.succeed(id))
-
-      window.focus()
-
-      notification.close()
-    }
-
-    notification.onclose = () => resume(Effect.succeed(null))
-
-    notification.onerror = () => resume(Effect.succeed(null))
-
-    return Effect.sync(() => notification.close())
-  })
-
-const showNotification = (alert: ThreadAlert) =>
-  openNotification(alert).pipe(
-    Effect.flatMap((notification) =>
-      notification === null ? Effect.succeed(null) : clickOf(notification, alert.id),
-    ),
-    Effect.orElseSucceed(() => null),
-  )
-
 export class AnnounceThread extends Command.Service<AnnounceThread>()('settings/AnnounceThread', {
   args: { ...ThreadAlert.fields, notify: Schema.Boolean, sound: CompletionSound },
   success: Schema.NullOr(ThreadId),
@@ -141,7 +108,12 @@ export class AnnounceThread extends Command.Service<AnnounceThread>()('settings/
   static readonly layer = this.toLayer(
     Effect.succeed(({ id, status, notify, sound }) =>
       playCompletionSound(sound).pipe(
-        Effect.andThen(notify ? showNotification({ id, status }) : Effect.succeed(null)),
+        Effect.andThen(
+          notify
+            ? showNotification({ body: threadStatusLabel[status], tag: id })
+            : Effect.succeed(false),
+        ),
+        Effect.map((clicked) => (clicked ? id : null)),
       ),
     ),
   )
