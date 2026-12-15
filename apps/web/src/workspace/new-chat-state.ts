@@ -128,13 +128,18 @@ export const failureCopy = {
   DeletionChanged: 'Could not start the thread. Try again.',
 }
 
-export const composerNotice = (model: NewChatModel) =>
-  withLengthNotice(
+export const composerNotice = (model: NewChatModel, saveFailed: boolean | undefined) => {
+  const notice = withLengthNotice(
     uploadFailureText(model.uploadErrors) ??
       (model.error === null ? undefined : failureCopy[model.error]) ??
       limitNotice(model),
     model.message,
   )
+
+  return saveFailed
+    ? [notice, 'Draft not saved. Reloading may lose your latest changes.'].filter(Boolean).join(' ')
+    : notice
+}
 
 export const isPath = (text: string) => text.startsWith('~') || text.startsWith('/')
 

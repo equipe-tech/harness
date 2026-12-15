@@ -129,6 +129,7 @@ const NewChatDef = Html.component({
   props: Schema.Struct({
     project: Schema.NullOr(Schema.String),
     draft: Schema.optionalKey(Schema.NullOr(NewChatDraft)),
+    saveFailed: Schema.optionalKey(Schema.Boolean),
     live: Schema.Boolean,
     models: ModelPreferences,
     skillsInSlashMenu: Schema.Boolean,
@@ -323,7 +324,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
       drawer,
       label: 'New chat',
       live: h.props.live,
-      notice: composerNotice(model),
+      notice: composerNotice(model, h.props.saveFailed),
       submit,
       raised: [
         composerImages(h, images),

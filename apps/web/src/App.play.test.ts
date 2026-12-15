@@ -1533,6 +1533,70 @@ const fullStorage: Storage = {
   },
 }
 
+test('warns when a New chat autosave fails and saves the next edit after recovery', async () => {
+  await Effect.gen(function* () {
+    const memory = yield* KeyValueStore.KeyValueStore
+
+    const full = yield* Effect.provide(
+      KeyValueStore.KeyValueStore,
+      KeyValueStore.layerStorage(() => fullStorage),
+    )
+
+    let writable = false
+
+    const store = Layer.succeed(KeyValueStore.KeyValueStore, {
+      ...memory,
+      set: (key, value) => (writable ? memory : full).set(key, value),
+    })
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, { store }),
+      { selected: id },
+    )
+
+    yield* play.click(button('New chat'))
+
+    yield* play.mounted(ChipEditor, edited('Unsaved'))
+
+    yield* TestClock.adjust('500 millis')
+
+    yield* play
+      .expect(HtmlLocator.role('alert'))
+      .toHaveText('Draft not saved. Reloading may lose your latest changes.')
+
+    yield* play.click(sidebarButton(snapshot.title))
+
+    yield* play.click(button('New chat'))
+
+    yield* play.expectMount(
+      ChipEditor({
+        value: { text: 'Unsaved', mentions: [] },
+        readOnly: false,
+        acceptsImages: false,
+        autofocus: true,
+      }),
+    )
+
+    writable = true
+
+    yield* play.mounted(ChipEditor, edited('Saved now'))
+
+    yield* TestClock.adjust('500 millis')
+
+    yield* play.expect(HtmlLocator.role('alert')).toBeAbsent()
+
+    expect((yield* loadNewChatDraft)?.message.text).toBe('Saved now')
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([
+      TestHost.layer().pipe(Layer.provideMerge(TestClock.layer())),
+      KeyValueStore.layerMemory,
+    ]),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
 test('warns in Settings when the browser cannot store a changed preference', async () => {
   await Effect.gen(function* () {
     const play = yield* HtmlPlay.make(

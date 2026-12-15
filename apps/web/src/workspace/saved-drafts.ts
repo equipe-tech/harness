@@ -84,6 +84,7 @@ export class SaveNewChatDraft extends Command.Service<SaveNewChatDraft>()(
   'workspace/SaveNewChatDraft',
   {
     args: { draft: Schema.NullOr(SavedNewChatDraft) },
+    error: Schema.Literal('Unsaved'),
     mode: 'queue',
   },
 ) {
@@ -92,8 +93,8 @@ export class SaveNewChatDraft extends Command.Service<SaveNewChatDraft>()(
       const drafts = KeyValueStore.toSchemaStore(store, SavedNewChatDraft)
 
       return ({ draft }) =>
-        Effect.ignore(
-          draft === null ? drafts.remove(newChatDraftKey) : drafts.set(newChatDraftKey, draft),
+        (draft === null ? drafts.remove(newChatDraftKey) : drafts.set(newChatDraftKey, draft)).pipe(
+          Effect.mapError(() => 'Unsaved' as const),
         )
     }),
   )
@@ -112,7 +113,7 @@ export const saveNewChatDraft = (current: NewChatDraft | null) => {
         }
       : null
 
-  return SaveNewChatDraft.make({ draft }).pipe(Command.asNoop)
+  return SaveNewChatDraft.make({ draft })
 }
 
 export const sameSavedDraft = Schema.toEquivalence(SavedDraft)

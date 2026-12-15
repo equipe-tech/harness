@@ -139,7 +139,7 @@ const sheetHeader = (
 
 const newChat = (
   h: H,
-  { chatProject, chatStart, newChatDraft, preferences }: AppModel,
+  { chatProject, chatStart, newChatDraft, newChatSave, preferences }: AppModel,
   listed: string | undefined,
 ) => {
   const { models, skillsInSlashMenu } = preferences
@@ -154,6 +154,7 @@ const newChat = (
       models,
       skillsInSlashMenu,
       draft: restore ? newChatDraft : null,
+      saveFailed: newChatSave === 'Failed' && (newChatDraft === null || !!restore),
     },
     onEmit: {
       ChangedDraft: AppMessage.ChangedNewChatDraft,
