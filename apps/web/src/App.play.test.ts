@@ -721,6 +721,41 @@ test('keeps the destination, new-tab target, title and bold label of an assistan
   )
 })
 
+test('acknowledges only the finished sequence while the conversation stays visible', async () => {
+  const running: ThreadDetail = { ...snapshot, status: 'Running', sequence: 10, timeline: [] }
+  const acknowledged: Array<{ readonly id: ThreadId; readonly sequence: number }> = []
+
+  await Effect.gen(function* () {
+    const frames = yield* Queue.unbounded<ThreadDetail>()
+
+    yield* Queue.offer(frames, running)
+
+    const play = yield* HtmlPlay.make(
+      app(
+        (request) =>
+          Effect.sync(() => {
+            acknowledged.push(request)
+          }),
+        {
+          workspace: liveValue({ threads: [running], preview: false }),
+          watchThread: () => Stream.fromQueue(frames),
+        },
+      ),
+      { selected: id },
+    )
+
+    yield* play.expect(Locator.inside(transcript, HtmlLocator.role('status'))).toExist()
+
+    expect(acknowledged).toEqual([])
+
+    yield* Queue.offer(frames, snapshot)
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    expect(acknowledged).toEqual([{ id, sequence: 12 }])
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
 test('retries a transient read acknowledgement without another snapshot', async () => {
   const attempts: Array<number> = []
 
