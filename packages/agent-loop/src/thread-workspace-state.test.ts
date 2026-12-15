@@ -317,9 +317,13 @@ test('external edits to ordinary events advance only the affected open coordinat
 
       const moved = yield* read
 
+      other.run("UPDATE thread_events SET thread_id = 'parent' WHERE sequence = 2")
+
+      const returned = yield* read
+
       other.run("DELETE FROM thread_events WHERE thread_id = 'parent'")
 
-      return { first, reused: first === unrelated, next, moved, deleted: yield* read }
+      return { first, reused: first === unrelated, next, moved, returned, deleted: yield* read }
     }).pipe(
       Effect.provide(ThreadStore.sqlite(filename)),
       Effect.provide(threadDatabaseWorkers(filename)),
@@ -333,6 +337,7 @@ test('external edits to ordinary events advance only the affected open coordinat
     reused: true,
     next: [{ threadId, sequence: 2 }],
     moved: [{ threadId, sequence: 1 }],
+    returned: [{ threadId, sequence: 2 }],
     deleted: [],
   })
 })
