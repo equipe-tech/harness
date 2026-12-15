@@ -32,7 +32,7 @@ import { fileChip, fileDrawer, fileQuery, withoutFileChips } from './file-mentio
 import type { FileSearch } from './file-mentions.ts'
 import { inputRetry } from './input-retry.ts'
 import { ChipTarget, MessageDraft, withLengthNotice } from './message-draft.ts'
-import { modelAccount, modelQuota, pickerAccounts } from './model-accounts.ts'
+import { accountSettings, modelAccount, modelQuota, pickerAccounts } from './model-accounts.ts'
 import { chosenModel, ModelSettings, modelSummary, pickedModel } from './model-settings.ts'
 import type { ChosenModel } from './model-settings.ts'
 import { NewChatDraft, WorktreeName } from './new-chat-draft.ts'
@@ -356,8 +356,21 @@ export const chatChoices = (
   accounts: pickerAccounts(data.accounts, usage),
 })
 
-export const newChatModel = (data: NewChatData, model: NewChatModel) =>
-  chosenModel(data.models, data, model.settings, data.accounts)
+export const newChatModel = (data: NewChatData, { settings }: NewChatModel): ChosenModel => {
+  if (settings === null) {
+    return chosenModel(data.models, data, null, data.accounts)
+  }
+
+  const model = data.models.find(({ id }) => id === settings.model)
+  const account = settings.account ?? null
+
+  const choice = model && {
+    ...model,
+    thinkingLevels: accountSettings(data.accounts, model, account).thinkingLevels,
+  }
+
+  return { ...settings, account, choice }
+}
 
 export const pickedChatSettings = (
   {
@@ -372,20 +385,31 @@ export const pickedChatSettings = (
       readonly usage: Parameters<typeof pickerAccounts>[1]
     }
   },
-  settings: ModelSettings | null,
+  settings: ModelSettings,
 ) => {
-  if (!settings || model.sending || !AsyncResult.isSuccess(queries.newChat)) {
+  if (model.sending || !AsyncResult.isSuccess(queries.newChat)) {
     return undefined
   }
 
   const data = chatChoices(queries.newChat.value, props.models, queries.usage)
-  const next = pickedModel(data.models, data, newChatModel(data, model), settings, data.accounts)
+  const current = newChatModel(data, model)
+  const next = pickedModel(data.models, data, current, settings, data.accounts)
 
   if (next === undefined) {
     return undefined
   }
 
   const { choice: _choice, ...picked } = next
+
+  if (
+    picked.model === current.model &&
+    picked.account === current.account &&
+    picked.thinking !== settings.thinking
+  ) {
+    return settings.thinking === current.thinking
+      ? { ...picked, thinking: current.thinking }
+      : undefined
+  }
 
   return picked
 }

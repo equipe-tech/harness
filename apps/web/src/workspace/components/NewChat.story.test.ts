@@ -243,12 +243,13 @@ const failedCreate = (
   return args
 }
 
-test('keeps the picked account and validates late capabilities before closing the picker', () => {
+const lateCapabilities = () => {
   const work = { provider: 'Codex', id: 'work', label: 'Work' } as const
   const personal = { provider: 'Codex', id: 'personal', label: 'Personal' } as const
 
-  const story = startedChat(checkout)
+  return startedChat(checkout)
     .loaded('newChat', { ...choices, accounts: [work, personal] })
+    .send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] }, caret: null }))
     .send(NewChatMessage.RequestedOpenMenu({ menu: 'Model' }))
     .keepPending('usage')
     .send(
@@ -269,15 +270,38 @@ test('keeps the picked account and validates late capabilities before closing th
         },
       ],
     })
-    .send(NewChatMessage.RequestedCloseMenu({ menu: 'Model' }))
-    .send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] }, caret: null }))
+}
+
+test('dismisses the picker without replacing the draft with a late account suggestion', () => {
+  const story = lateCapabilities().send(NewChatMessage.RequestedCloseMenu({ menu: 'Model' }))
+
+  expect(story.model.settings).toMatchObject({ thinking: 'high' })
 
   expect(failedCreate(story, 'input')).toMatchObject({
     model: 'sol',
     account: 'personal',
-    thinking: 'low',
+    thinking: 'high',
     speed: 'fast',
   })
+})
+
+test('submits the explicit thinking level while conflicting usage is still attached', () => {
+  const story = lateCapabilities()
+
+  expect(failedCreate(story, 'input')).toMatchObject({ thinking: 'high', account: 'personal' })
+})
+
+test('keeps the conflicting level on a speed change until a replacement is picked', () => {
+  const story = lateCapabilities()
+  const settings = { model: 'sol', account: 'personal', thinking: 'high', speed: 'standard' }
+
+  story.send(NewChatMessage.PickedModelSettings({ settings }))
+
+  expect(story.model.settings).toEqual(settings)
+
+  story.send(NewChatMessage.PickedModelSettings({ settings: { ...settings, thinking: 'low' } }))
+
+  expect(failedCreate(story, 'input')).toMatchObject({ thinking: 'low', speed: 'standard' })
 })
 
 test('rejects a folder pick after the path changes while the next list is pending', () => {

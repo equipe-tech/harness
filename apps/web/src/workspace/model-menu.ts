@@ -74,11 +74,36 @@ const thinkingControl = <M>(
   levels: ReadonlyArray<string>,
   pick: Picked<M>,
 ) => {
-  const index = Math.max(0, levels.indexOf(chosen.thinking))
+  const index = levels.indexOf(chosen.thinking)
   const name = thinkingName(chosen.thinking)
+  const fact = h.dl.class('model-facts').children(modelFact(h, 'Thinking', name))
+
+  if (index < 0) {
+    return h.div.class('model-thinking').children(
+      fact,
+      h.span
+        .class('muted')
+        .attr('role', 'status')
+        .children('This account does not list this thinking level.'),
+      h.div.class('model-account-options').children(
+        ...levels.map((level) =>
+          h.button
+            .key(level)
+            .class('menu-item')
+            .attr('type', 'button')
+            .on('click', () => pick({ thinking: level }))
+            .children(`Use ${thinkingName(level)}`),
+        ),
+      ),
+    )
+  }
+
+  if (levels.length === 1) {
+    return fact
+  }
 
   return h.div.class('model-thinking').children(
-    h.dl.class('model-facts').children(modelFact(h, 'Thinking', name)),
+    fact,
     h.div.class('thinking-slider').children(
       ...levels.slice(0, index).map((level) => h.span.key(level).class('thinking-fill')),
       h.span.class('thinking-handle'),
@@ -204,11 +229,7 @@ const modelDetails = <M>(
           summary && modelFact(h, 'Quota', summary),
         ),
       h.div.class('menu-divider'),
-      choice.thinkingLevels.length > 1
-        ? thinkingControl(h, chosen, choice.thinkingLevels, pick)
-        : h.dl
-            .class('model-facts')
-            .children(modelFact(h, 'Thinking', thinkingName(chosen.thinking))),
+      thinkingControl(h, chosen, choice.thinkingLevels, pick),
       ...speedOptions.flatMap((option) =>
         choice.speeds.includes(option.speed) ? [speedSwitch(h, chosen, option, pick)] : [],
       ),

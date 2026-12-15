@@ -400,15 +400,7 @@ const updateChat = NewChatDef.update({
         )
       : $.model,
   RequestedOpenMenu: requestedOpenMenu,
-  RequestedCloseMenu: ($, { menu }) => {
-    if ($.model.open !== menu) {
-      return $.model
-    }
-
-    const settings = menu === 'Model' ? pickedChatSettings($, $.model.settings) : undefined
-
-    return $.evolve({ ...closedMenu, settings: settings ?? $.model.settings })
-  },
+  RequestedCloseMenu: ($, { menu }) => ($.model.open === menu ? $.evolve(closedMenu) : $.model),
   EditedMenuSearch: ($, { menu, text }) =>
     $.model.open === menu ? $.evolve({ search: text }) : $.model,
   PickedProject: pickedProject,
