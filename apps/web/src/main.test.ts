@@ -172,3 +172,25 @@ test('restores the local wallpaper after the first paint without a workspace sna
 
   expect(restored).toBe(true)
 })
+
+test('direct pairing isolates pending drafts even when two databases share thread IDs', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome' })
+
+  await page.navigate(server.url.href)
+
+  const result = await page.evaluate(`(async () => {
+    const { openTab } = await import('/access.js')
+    const first = openTab('first', 'workspace-a')
+    await first.queue('Private')
+    const renewed = openTab('renewed', 'workspace-a')
+    const restored = await renewed.loadThreads()
+    const other = openTab('second', 'workspace-b')
+    const before = await other.loadThreads()
+    await other.queue('Other')
+    const late = await renewed.loadThreads()
+    const after = await openTab().loadThreads()
+    return [restored[0]?.submitted?.text, restored[0]?.pending, before, late, after.map(d => d.message.text)]
+  })()`)
+
+  expect(result).toEqual(['Private', true, [], [], ['Other']])
+})
