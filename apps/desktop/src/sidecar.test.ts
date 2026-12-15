@@ -8,26 +8,36 @@ import { Schema } from 'effect'
 
 import { desktopMessages, desktopPath } from './packaged-runtime.ts'
 
-const readOwnership = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Struct({ owned: Schema.Boolean })),
+const readReply = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      owned: Schema.Boolean,
+      socket: Schema.String,
+      link: Schema.String,
+      error: Schema.optionalKey(Schema.String),
+    }),
+  ),
 )
 
-const start = async (home: string, database: string, processes: AsyncDisposableStack) => {
-  const child = Bun.spawn(
-    [process.execPath, '--no-env-file', join(import.meta.dir, 'sidecar.ts')],
-    {
-      env: {
-        ...process.env,
-        HOME: home,
-        HARNESS_DATABASE: database,
-        HARNESS_PORT: '0',
-      },
-      stdin: 'pipe',
-      stdout: 'pipe',
-      timeout: 30_000,
-      killSignal: 'SIGKILL',
+const start = async (
+  home: string,
+  database: string,
+  processes: AsyncDisposableStack,
+  entry = 'sidecar.ts',
+) => {
+  const child = Bun.spawn([process.execPath, '--no-env-file', join(import.meta.dir, entry)], {
+    env: {
+      ...process.env,
+      HOME: home,
+      XDG_CONFIG_HOME: join(home, '.config'),
+      HARNESS_DATABASE: database,
+      HARNESS_PORT: '0',
     },
-  )
+    stdin: 'pipe',
+    stdout: 'pipe',
+    timeout: 30_000,
+    killSignal: 'SIGKILL',
+  })
 
   processes.defer(async () => {
     if (child.exitCode === null) {
@@ -42,12 +52,12 @@ const start = async (home: string, database: string, processes: AsyncDisposableS
   await replies.next()
 
   return {
-    async connect() {
-      await child.stdin.write('connect\n')
+    async request(action = 'connect') {
+      await child.stdin.write(`${action}\n`)
 
       await child.stdin.flush()
 
-      return readOwnership((await replies.next()).value).owned
+      return readReply((await replies.next()).value)
     },
     async close() {
       await child.stdin.end()
@@ -70,11 +80,11 @@ const lifetime = async () => {
 
     const beforeConnect = existsSync(state)
 
-    const owned = await primary.connect()
+    const owned = (await primary.request()).owned
 
     const secondary = await start(home, database, processes)
 
-    const secondaryOwned = await secondary.connect()
+    const secondaryOwned = (await secondary.request()).owned
 
     const detached = await secondary.close()
 
@@ -126,4 +136,64 @@ test('a GUI launch finds user and Homebrew CLIs after inherited commands, never 
   expect(desktopPath('bin::.:../scripts', '/home/dev', 'linux')).toBe(
     '/usr/bin:/bin:/home/dev/.local/bin:/usr/local/bin',
   )
+})
+
+const failedHandoff = async () => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'desktop-')))
+
+  const database = join(home, 'threads.sqlite')
+
+  try {
+    await using processes = new AsyncDisposableStack()
+
+    const desktop = await start(home, database, processes, 'unavailable-manager.fixture.ts')
+
+    const initial = await desktop.request()
+
+    const unavailable = await desktop.request('install')
+
+    const recovered = await desktop.request('install')
+
+    const link = new URL(recovered.link)
+
+    const response = await fetch(new URL('/session', link), {
+      unix: recovered.socket,
+      method: 'POST',
+      headers: { Origin: link.origin },
+      body: link.hash.slice('#token='.length),
+    })
+
+    return {
+      initial: initial.socket,
+      unavailable,
+      recovered,
+      previousSocket: existsSync(initial.socket),
+      status: response.status,
+      paired: (await response.text()) !== '',
+      stopped: await desktop.close(),
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+}
+
+let handoff: Awaited<ReturnType<typeof failedHandoff>>
+
+beforeAll(async () => {
+  handoff = await failedHandoff()
+})
+
+test('a failed manager preflight keeps the original desktop socket', () => {
+  expect(handoff.unavailable.socket).toBe(handoff.initial)
+  expect(handoff.unavailable.error).toContain('Cannot reach the user service manager')
+})
+
+test('a failed service start returns a fresh working desktop pairing and the error', () => {
+  expect(handoff.recovered.error).toContain('exit 71')
+  expect(handoff.recovered.owned).toBe(true)
+  expect(handoff.recovered.socket).not.toBe(handoff.initial)
+  expect(handoff.previousSocket).toBe(false)
+  expect(handoff.status).toBe(200)
+  expect(handoff.paired).toBe(true)
+  expect(handoff.stopped).toBe(0)
 })
