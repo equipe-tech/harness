@@ -173,7 +173,9 @@ export const workspaceHandlers = (live: boolean) =>
               }),
             ),
           RenameThread: ({ id, title }) =>
-            organization.rename(id, title).pipe(Effect.tap(changed(id))),
+            creation
+              .ensureReady(id)
+              .pipe(Effect.andThen(organization.rename(id, title)), Effect.tap(changed(id))),
           PinThread: ({ id, pinned }) => organization.pin(id, pinned).pipe(Effect.tap(changed(id))),
           MarkThreadUnread: ({ id }) => organization.markUnread(id).pipe(Effect.tap(changed(id))),
           GetThreadLocation: ({ id }) => organization.location(id),
@@ -189,6 +191,7 @@ export const workspaceHandlers = (live: boolean) =>
         const reader = yield* WorkspaceReader
         const execution = yield* ThreadExecution
         const workspace = yield* makeWorkspaceWatch(reader, execution.changes)
+        const creation = yield* ThreadCreation
         const accounts = yield* ProviderAccounts
         const github = yield* GitHubConnection
         const repositories = yield* GitHubRepositories
@@ -204,7 +207,12 @@ export const workspaceHandlers = (live: boolean) =>
               id,
               headers[threadMetadataHeader] === '1' ? 'Metadata' : 'Detail',
             ),
-          FollowThread: execution.follow,
+          FollowThread: (request) =>
+            request.resume
+              ? Stream.unwrap(
+                  Effect.as(creation.ensureReady(request.id), execution.follow(request)),
+                )
+              : execution.follow(request),
           AddAccount: ({ provider }) => accounts.add(provider),
           ConnectGitHub: () => github.connect,
           CloneRepository: live
