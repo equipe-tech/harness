@@ -550,6 +550,10 @@ Confirming [deletion](#a-thread-deletion) hides the row from the sidebar and key
 
 One workspace watcher shares reads across subscribers and stops when the last leaves. It sends only changed snapshots and keeps only the latest for a slow subscriber. Preview sends its list once.
 
+The browser opts into [incremental frames](../../packages/contracts/src/workspace-sync.ts) with the `WatchWorkspace` RPC header `x-harness-workspace-sync: 1`. Without it the server sends full lists. The browser accepts full lists from older servers. Each [subscription](../../apps/server/src/workspace-stream.ts) compares the last list sent to that client with the next complete list pulled from the shared watcher. The sliding buffer holds complete lists, never dependent patches. A delta carries complete replacement rows at their final indices, removed IDs and authoritative workspace metadata. Large edits send a snapshot instead.
+
+The browser keeps its confirmed list separate from optimistic overlays. It retains equal rows by identity and publishes only a complete list after validating the frame and its base. An incompatible delta invalidates the cursor and retries with the last visible list marked as reconnecting. Neither a socket opening nor a rejected frame confirms recovery.
+
 Returning a saved input receipt without starting work does not wake the watchers. After two consecutive early workspace reads, further hints coalesce until the next paced read.
 
 The [shared wake mechanism](../../apps/server/src/thread-changes.ts) coalesces hints by kind. Workspace and thread watchers normally space background reads at least 250 milliseconds apart. Interactive commands such as submission, cancellation, thread rename and archive interrupt that wait. `AddProject`, `RenameProject` and `RemoveProject` wake the workspace watcher directly. A read acknowledgment wakes it only for a `Done` row or while the snapshot is unknown. Text hints stay local to the thread. A branch suggestion that renames a checkout wakes every thread on its saved or physical path, not the workspace. A five-second tick catches workspace changes without hints.

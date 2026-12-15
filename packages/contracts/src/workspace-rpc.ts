@@ -58,8 +58,7 @@ import { ThreadLocation, ThreadTitle } from './thread-organization.ts'
 import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
 import { TimelineEntry, ToolKind } from './thread-timeline.ts'
 import { WorkspaceError } from './workspace-error.ts'
-
-const ThreadStatus = Schema.Literals(['Running', 'Waiting', 'Failed', 'Done', 'Idle'])
+import { ThreadSummary, WireWorkspace } from './workspace-sync.ts'
 
 const ThreadFailure = Schema.Struct({
   ...RunFailure.fields,
@@ -77,22 +76,7 @@ const PendingQuestion = Schema.Struct({
 
 export type PendingQuestion = typeof PendingQuestion.Type
 
-export const ThreadSummary = Schema.Struct({
-  id: ThreadId,
-  starting: Schema.optionalKey(Schema.Literal(true)),
-  project: Schema.NonEmptyString,
-  projectName: Schema.NonEmptyString,
-  title: Schema.NonEmptyString,
-  provider: ProviderName,
-  status: ThreadStatus,
-  lastActivityAt: RecordedAt,
-  runStartedAt: Schema.optionalKey(RecordedAt),
-  coordinator: Schema.optionalKey(ThreadId),
-  archivedAt: Schema.optionalKey(Schema.Natural),
-  pinnedAt: Schema.optionalKey(Schema.Natural),
-})
-
-export type ThreadSummary = typeof ThreadSummary.Type
+export { ThreadSummary, Workspace } from './workspace-sync.ts'
 
 export type { TimelineEntry, WorkStep } from './thread-timeline.ts'
 
@@ -143,13 +127,7 @@ export const ThreadFrame = Schema.TaggedUnion({
 
 export type ThreadFrame = typeof ThreadFrame.Type
 
-export const Workspace = Schema.Struct({
-  threads: Schema.Array(ThreadSummary),
-  preview: Schema.Boolean,
-  archiveRevision: Schema.optionalKey(Schema.Natural),
-})
-
-export type Workspace = typeof Workspace.Type
+export const workspaceSyncHeader = 'x-harness-workspace-sync'
 
 export { WorkspaceError } from './workspace-error.ts'
 
@@ -439,7 +417,7 @@ export const WorkspaceRpc = RpcGroup.make(
 export const WorkspaceLiveRpc = RpcGroup.make(
   WatchBackgroundCommands,
   WatchBackgroundLog,
-  Rpc.make('WatchWorkspace', { success: Workspace, error: WorkspaceError, stream: true }),
+  Rpc.make('WatchWorkspace', { success: WireWorkspace, error: WorkspaceError, stream: true }),
   Rpc.make('WatchThread', {
     payload: { id: ThreadId },
     success: ThreadFrame,

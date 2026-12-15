@@ -5,6 +5,7 @@ import {
   WorkspaceError,
   WorkspaceLiveRpc,
   WorkspaceRpc,
+  workspaceSyncHeader,
 } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Stream } from 'effect'
 
@@ -28,6 +29,7 @@ import { ThreadDeletion } from './thread-deletion.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { ThreadOrganization } from './thread-organization.ts'
 import { watchThread } from './thread-watch.ts'
+import { workspaceFrames } from './workspace-stream.ts'
 import { makeWorkspaceWatch } from './workspace-watch.ts'
 import { WorkspaceReader } from './workspace.ts'
 
@@ -237,7 +239,8 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const projects = yield* ProjectCreation
 
         return {
-          WatchWorkspace: () => workspace,
+          WatchWorkspace: (_, { headers }) =>
+            headers[workspaceSyncHeader] === '1' ? workspaceFrames(workspace) : workspace,
           ...(reader.background ?? backgroundWatch(execution.background)),
           WatchThread: ({ id }, { headers }) =>
             watchThread(

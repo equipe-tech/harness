@@ -7,6 +7,7 @@ import type {
   ThreadSummary,
   Workspace,
 } from '@harness/contracts/workspace-rpc'
+import type { WireWorkspace } from '@harness/contracts/workspace-sync'
 import { Deferred, Effect, Fiber, Layer, Logger, Queue, Redacted, Schema, Stream } from 'effect'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 import { Socket } from 'effect/socket'
@@ -223,11 +224,14 @@ test('keeps equal messages by reference without hiding an edited reply', () => {
 
 const workspacePeer = Effect.gen(function* () {
   const requests =
-    yield* Queue.unbounded<(snapshot: Workspace | Socket.SocketError) => Effect.Effect<boolean>>()
+    yield* Queue.unbounded<
+      (snapshot: WireWorkspace | Socket.SocketError) => Effect.Effect<boolean>
+    >()
 
   const request = Schema.is(
     Schema.Struct({
       tag: Schema.Literal('WatchWorkspace'),
+      headers: Schema.Array(Schema.Tuple([Schema.String, Schema.String])),
       id: Schema.Union([Schema.String, Schema.Number]),
     }),
   )
@@ -246,6 +250,8 @@ const workspacePeer = Effect.gen(function* () {
 
           for (const message of codec.decode(data)) {
             if (request(message)) {
+              expect(Object.fromEntries(message.headers)['x-harness-workspace-sync']).toBe('1')
+
               yield* Queue.offer(requests, (snapshot) =>
                 Socket.isSocketError(snapshot)
                   ? Queue.fail(frames, snapshot)
@@ -491,3 +497,51 @@ test('marks retained rows as reconnecting until a fresh snapshot reorders and ed
     { event: 'workspace.recovered', cause: 'Unavailable', durationMs: 400 },
   ])
 })
+
+test('applies only a delta based on the held list and keeps that list until a replacement after a gap', () =>
+  Effect.gen(function* () {
+    const { updates, subscribe } = yield* workspacePeer
+    const send = yield* subscribe
+    const other = { ...row, id: ThreadId.make('other') }
+    const from = { epoch: 'live', sequence: 1, fingerprint: 'initial' }
+    const cursor = { ...from, sequence: 2, fingerprint: 'renamed' }
+
+    yield* send({ threads: [row, other], preview: false, sync: { _tag: 'Snapshot', cursor: from } })
+
+    const first = yield* Queue.take(updates)
+    const renamed = { ...row, title: 'Changed' }
+    const sync = { _tag: 'Delta', from, cursor, indices: [0], removals: [] } as const
+
+    yield* send({ threads: [renamed], preview: false, sync })
+
+    const changed = yield* Queue.take(updates)
+
+    expect(changed).toEqual({ threads: [renamed, other], preview: false })
+
+    expect(changed.threads[1]).toBe(first.threads[1])
+
+    yield* send({ threads: [row], preview: false, sync })
+
+    expect(yield* Queue.take(updates)).toEqual({
+      ...changed,
+      reconnecting: true,
+      reconnectGeneration: 1,
+    })
+
+    yield* TestClock.adjust('1 second')
+
+    const retry = yield* subscribe
+
+    yield* retry({ threads: [other], preview: false })
+
+    expect(yield* Queue.take(updates)).toEqual({
+      threads: [other],
+      preview: false,
+      reconnectGeneration: 1,
+    })
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestClock.layer()),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))

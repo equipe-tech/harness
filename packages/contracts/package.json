@@ -23,7 +23,8 @@
     "./thread-event": "./src/thread-event.ts",
     "./thread-settings": "./src/thread-settings.ts",
     "./turn-item": "./src/turn-item.ts",
-    "./workspace-rpc": "./src/workspace-rpc.ts"
+    "./workspace-rpc": "./src/workspace-rpc.ts",
+    "./workspace-sync": "./src/workspace-sync.ts"
   },
   "dependencies": {
     "effect": "catalog:"

@@ -82,15 +82,16 @@ Run from the repository root with no live server or provider:
 ```sh
 bun apps/server/scripts/benchmark-workspace-sync.ts --smoke
 bun apps/server/scripts/benchmark-workspace-sync.ts
+bun apps/server/scripts/benchmark-workspace-sync.ts --incremental
 ```
 
 Each JSON line covers one disposable SQLite workspace (500 or 2,000 idle threads). The benchmark uses the database workers, workspace reader and shared watcher. It records the initial subscription, 100 sequential renames of one thread with an interactive hint, then 20 resubscriptions after renaming that thread while unsubscribed. Smoke uses three updates and two resubscriptions per size. Each pull must yield one frame; the decoded list must have the expected size, title and one changed thread after each rename.
 
 - Compare `fullSnapshots`, `transmittedThreads`, `changedThreads`, `totalBytes` and `bytesPerFrame` within each phase. Counts are totals. Changes compare rows by ID and value, including additions and removals. All initial rows are additions. Bytes are schema-encoded JSON in UTF-8, without RPC envelopes, socket framing or compression.
 - `observedMs` starts at hint publication after commit, or before subscribing for initial and recovery reads. It ends at the watcher pull, including real pacing. `serializeMs` and `decodeMs` cover schema, JSON and UTF-8 work. `throughDecodeMs` ends before fixture checks. Recovery measures a fresh subscription, not outage detection, retry backoff, network or browser paint.
-- Compare nearest-rank p50/p95/p99 and max on the same machine, Bun version and load. Smoke checks correctness, not tails. For a new protocol, change the watch source, protocol label and frame codec in the benchmark. Count the actual frame before applying it to the previous workspace; keep the fixture, checks and timing boundaries unchanged.
+- Compare nearest-rank p50/p95/p99 and max on the same machine, Bun version and load. Smoke checks correctness, not tails. Compare legacy and `--incremental` on the same checkout. The probe counts the wire frame before reconciling it with the held list.
 
-In the browser, `workspace.disconnected` log annotations count `fullSnapshots`, `receivedRows` and equal rows reused by reference (`reusedRows`) since subscription or the previous outage. `workspace.recovered` reports `recoveryRows` on the first fresh list. These counts exclude the locally retained list and require no payload logging or reserialization.
+In the browser, `workspace.disconnected` log annotations count `fullSnapshots`, `receivedRows` and applied `deltas` since subscription or the previous outage. `workspace.recovered` reports `recoveryRows` on the first fresh list. These counts exclude the locally retained list and require no payload logging or reserialization.
 
 ## Verify
 
