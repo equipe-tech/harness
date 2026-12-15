@@ -1,7 +1,6 @@
 import { BunWorker } from '@effect/platform-bun'
 import type { ThreadId } from '@harness/contracts/ids'
-import { Deferred, Effect, Layer, Pool, Stream } from 'effect'
-import type { Scope } from 'effect'
+import { Deferred, Effect, Exit, Layer, Pool, Scope, Stream } from 'effect'
 import { RpcClient, RpcWorker } from 'effect/rpc'
 import { SqlClient, Statement } from 'effect/sql'
 import type { SqlConnection } from 'effect/sql'
@@ -109,11 +108,22 @@ type WorkerLease = Effect.Success<ReturnType<typeof acquire>>
 
 const checkout = (pool: Pool.Pool<WorkerLease, SqlError>) =>
   Effect.gen(function* () {
-    const lease = yield* Pool.get(pool)
+    const owner = yield* Effect.scope
 
-    yield* Effect.addFinalizer(() => (lease.closed() ? Pool.invalidate(pool, lease) : Effect.void))
+    while (true) {
+      const scope = yield* Scope.fork(owner)
+      const lease = yield* Scope.provide(Pool.get(pool), scope)
 
-    return lease
+      yield* Scope.addFinalizerExit(scope, () =>
+        lease.closed() ? Pool.invalidate(pool, lease) : Effect.void,
+      )
+
+      if (!lease.closed()) {
+        return lease
+      }
+
+      yield* Scope.close(scope, Exit.void)
+    }
   })
 
 export const databasePool = Effect.fnUntraced(function* (

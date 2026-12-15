@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, FileSystem, Result } from 'effect'
+import { Deferred, Effect, Fiber, FileSystem, Queue, Result } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import {
@@ -140,6 +140,13 @@ const failedCommit = Effect.fnUntraced(function* (filename: string) {
   }
 })
 
+const terminateWriter = (worker: Worker) =>
+  Effect.callback<void>((resume) => {
+    worker.addEventListener('close', () => resume(Effect.void), { once: true })
+
+    worker.terminate()
+  })
+
 const lostWriter = Effect.fnUntraced(function* (filename: string, writerWorker: Worker) {
   const writer = yield* SqlClient.SqlClient.pipe(Effect.provide(threadDatabaseWriter(filename)))
 
@@ -148,13 +155,7 @@ const lostWriter = Effect.fnUntraced(function* (filename: string, writerWorker: 
       Effect.gen(function* () {
         yield* writer`INSERT INTO sample VALUES (4)`
 
-        const closed = Promise.withResolvers<void>()
-
-        writerWorker.addEventListener('close', () => closed.resolve(), { once: true })
-
-        writerWorker.terminate()
-
-        yield* Effect.promise(() => closed.promise)
+        yield* terminateWriter(writerWorker)
 
         yield* writer`INSERT INTO sample VALUES (5)`
       }),
@@ -168,6 +169,20 @@ const lostWriter = Effect.fnUntraced(function* (filename: string, writerWorker: 
   return {
     reason: failed.reason._tag,
     values: other.query('SELECT n FROM sample ORDER BY n').values(),
+  }
+})
+
+const idleWriter = Effect.fnUntraced(function* (worker: Worker) {
+  const store = yield* ThreadStore
+  const thread = ThreadId.make('idle-writer')
+
+  yield* terminateWriter(worker)
+
+  const append = yield* Effect.result(store.append(thread, ended))
+
+  return {
+    saved: Result.isSuccess(append),
+    history: (yield* store.read(thread)).map((event) => event._tag),
   }
 })
 
@@ -254,7 +269,7 @@ const scenario = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
 
-  const started = Promise.withResolvers<Worker>()
+  const writers = yield* Queue.unbounded<Worker>()
   let discardReply = false
 
   const workers = threadDatabaseWorkers(filename, (url, readonly) => {
@@ -271,7 +286,7 @@ const scenario = Effect.gen(function* () {
         }
       })
 
-      started.resolve(worker)
+      Queue.offerUnsafe(writers, worker)
     }
 
     return worker
@@ -281,7 +296,8 @@ const scenario = Effect.gen(function* () {
     const write = yield* heldWrite(filename)
     const batch = yield* rejectedBatch(filename)
     const readers = yield* snapshots(filename)
-    const lost = yield* lostWriter(filename, yield* Effect.promise(() => started.promise))
+    const lost = yield* lostWriter(filename, yield* Queue.take(writers))
+    const idle = yield* idleWriter(yield* Queue.take(writers))
     const commit = yield* failedCommit(filename)
 
     const tasks = yield* taskCommit(filename)
@@ -291,7 +307,7 @@ const scenario = Effect.gen(function* () {
       discardReply = true
     })
 
-    return { write, batch, readers, commit, lost, tasks, interrupted, lostReceipt }
+    return { write, batch, readers, commit, lost, idle, tasks, interrupted, lostReceipt }
   }).pipe(Effect.provide(ThreadStore.sqlite(filename)), Effect.provide(workers))
 })
 
@@ -339,6 +355,10 @@ test('a failed commit cannot leak into the next transaction', () => {
 
 test('losing the writer aborts its entire transaction and the next request gets a new worker', () => {
   expect(observed.lost).toEqual({ reason: 'ConnectionError', values: [[2], [6]] })
+})
+
+test('the first append after an idle writer exits commits once', () => {
+  expect(observed.idle).toEqual({ saved: true, history: ['RunEnded'] })
 })
 
 test('task invalidation follows a successful commit, never a rolled-back batch', () => {
