@@ -18,7 +18,7 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('projects', 'reclaimed_worktrees', 'discarded_worktrees', 'automatic_branches', 'workspace_settings', 'thread_starts')) = 6
         AND EXISTS (SELECT 1 FROM pragma_table_info('discarded_worktrees') WHERE name = 'revision')
         AND EXISTS (${startRevision})
-        AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'threads_origin_input')
+        AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name IN ('threads_origin_input', 'threads_coordinator', 'threads_project_cwd_archived')) = 3
         AND (SELECT COUNT(*) FROM pragma_table_info('projects') WHERE name IN ('name', 'removed_at')) = 2
     `.pipe(Effect.map((rows) => rows.length > 0))
 
@@ -95,6 +95,10 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
           }
 
           yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS threads_origin_input ON threads (origin_input)`
+
+          yield* sql`CREATE INDEX IF NOT EXISTS threads_coordinator ON threads (coordinator) WHERE coordinator IS NOT NULL`
+
+          yield* sql`CREATE INDEX IF NOT EXISTS threads_project_cwd_archived ON threads (project, cwd, archived_at)`
         }),
       )
     }

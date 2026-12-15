@@ -2,6 +2,8 @@ import { dirname, isAbsolute, join } from 'node:path'
 
 import { Data, Effect, FileSystem, Stream } from 'effect'
 
+import { makeBranchFilesCache } from './branch-files-cache.ts'
+
 export class GitFailure extends Data.TaggedError('GitFailure')<{
   readonly args: ReadonlyArray<string>
   readonly output: string
@@ -114,10 +116,44 @@ export const hasOtherRef = (project: string, ref: string, head: string) =>
     return holders.split('\n').some((holder) => holder.endsWith('\0') && holder !== `${ref}\0`)
   })
 
+const branchFilesCache = makeBranchFilesCache(16 * 1024 * 1024)
+const listTree = ['ls-tree', '-r', '-z', '--name-only']
+
 export const branchFiles = (directory: string, branch: string) =>
-  git(directory, ['ls-tree', '-r', '-z', '--name-only', `refs/heads/${branch}`]).pipe(
-    Effect.map((output) => output.split('\0').filter(Boolean)),
-  )
+  Effect.gen(function* () {
+    const ref = `refs/heads/${branch}^{tree}`
+
+    const revisions = yield* git(directory, [
+      'rev-parse',
+      '--glob=refs/replace/*',
+      '--verify',
+      '--quiet',
+      ref,
+    ])
+
+    const hasReplacements =
+      revisions.includes('\n') || process.env.GIT_REPLACE_REF_BASE !== undefined
+
+    const key = hasReplacements ? undefined : `${directory}\0${revisions}`
+    const cached = key === undefined ? undefined : branchFilesCache.get(key)
+
+    if (cached !== undefined) {
+      return cached
+    }
+
+    const output = yield* git(
+      directory,
+      hasReplacements ? [...listTree, ref] : ['--no-replace-objects', ...listTree, revisions],
+    )
+
+    const files = output.split('\0').filter(Boolean)
+
+    if (key !== undefined) {
+      branchFilesCache.set(key, files)
+    }
+
+    return files
+  })
 
 export const branchExists = (directory: string, branch: string) =>
   git(directory, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`]).pipe(

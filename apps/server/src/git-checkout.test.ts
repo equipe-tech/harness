@@ -3,7 +3,7 @@ import { basename, join } from 'node:path'
 
 import { Effect, FileSystem } from 'effect'
 
-import { git, localBranches, readCheckout } from './git-checkout.ts'
+import { branchFiles, git, localBranches, readCheckout } from './git-checkout.ts'
 import { run } from './scenario.test-utils.ts'
 import { allocateWorktree } from './worktree-allocation.ts'
 
@@ -13,6 +13,38 @@ const seedRepository = (project: string) =>
   git(project, ['init', '--quiet', '--initial-branch=main']).pipe(
     Effect.andThen(git(project, [...commit, '--allow-empty', '-m', 'Seed'])),
   )
+
+test('branch listings follow subtree replacements and their removal without a new commit', async () => {
+  const listings = await run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const project = yield* fs.makeTempDirectoryScoped()
+
+      yield* seedRepository(project)
+
+      yield* fs.makeDirectory(join(project, 'src'))
+
+      yield* fs.writeFileString(join(project, 'src', 'old.ts'), '')
+
+      yield* git(project, ['add', 'src'])
+
+      yield* git(project, [...commit, '-m', 'Add subtree'])
+
+      const subtree = yield* git(project, ['rev-parse', 'HEAD:src'])
+      const original = yield* branchFiles(project, 'main')
+
+      yield* git(project, ['replace', subtree, 'HEAD~1^{tree}'])
+
+      const replaced = yield* branchFiles(project, 'main')
+
+      yield* git(project, ['replace', '-d', subtree])
+
+      return { original, replaced, restored: yield* branchFiles(project, 'main') }
+    }),
+  )
+
+  expect(listings).toEqual({ original: ['src/old.ts'], replaced: [], restored: ['src/old.ts'] })
+})
 
 test('reports the exact checkout root when its name ends in whitespace', async () => {
   const root = await run(

@@ -243,14 +243,17 @@ export const localProjectFolders = (
                 : []
 
               const paths = yield* catalog.worktrees(project).pipe(Effect.mapError(unavailable))
-              const existing = yield* Effect.filter(paths, directory)
+              const existing = yield* Effect.filter(paths, directory, { concurrency: 16 })
 
-              const worktrees = yield* Effect.forEach(existing, (path) =>
-                Effect.map(readCheckout(path), ({ branch }) => ({
-                  path,
-                  name: basename(path),
-                  branch,
-                })),
+              const worktrees = yield* Effect.forEach(
+                existing,
+                (path) =>
+                  Effect.map(readCheckout(path), ({ branch }) => ({
+                    path,
+                    name: basename(path),
+                    branch,
+                  })),
+                { concurrency: 16 },
               )
 
               return { project, current: branch, branches, worktrees }

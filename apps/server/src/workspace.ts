@@ -1,9 +1,7 @@
 import { BunFileSystem } from '@effect/platform-bun'
-import { quotaTableExists, readQuota } from '@harness/agent-loop/quota-ledger'
 import { serverDatabase, threadDatabaseReader } from '@harness/agent-loop/thread-database'
 import type { WorkspaceSnapshotData } from '@harness/agent-loop/thread-database'
 import { projectStopSequence, projectThreadStatus } from '@harness/agent-loop/thread-status'
-import { latestThreadAccount } from '@harness/agent-loop/thread-store'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { AttachmentContent, AttachmentId } from '@harness/contracts/input-attachment'
 import type { Quota } from '@harness/contracts/provider-quota'
@@ -13,7 +11,6 @@ import type {
   CreateThread,
   NewChat,
   ThreadDetail,
-  ThreadSummary,
   Workspace,
 } from '@harness/contracts/workspace-rpc'
 import {
@@ -33,7 +30,13 @@ import { resumeDetail } from './quota-resume-store.ts'
 import { savedTables } from './saved-columns.ts'
 import { readSentAttachment } from './sent-attachment.ts'
 import { projectWork, projectWorkers } from './timeline.ts'
-import { contextMeter, metersFor, modelProvider, noMeterSources } from './workspace-meters.ts'
+import {
+  contextMeter,
+  makeQuotaReader,
+  metersFor,
+  modelProvider,
+  noMeterSources,
+} from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
 import {
   decodeLifecycle,
@@ -148,61 +151,7 @@ const makeReader = Effect.fnUntraced(function* (
 ) {
   const sql = yield* SqlClient.SqlClient
   const threads = workspaceThreadRows(sql)
-  const readWindow = readQuota(sql)
-
-  const boundAccount = (id: ThreadId) =>
-    sql<{
-      readonly account: string | null
-    }>`SELECT ${latestThreadAccount(sql, sql`${id}`)} AS account`.pipe(
-      Effect.map(([row]) => row?.account),
-    )
-
-  const defaultAccount = Effect.fnUntraced(function* (
-    provider: ThreadSummary['provider'],
-    listed: ReadonlyArray<string>,
-    model: string | undefined,
-  ) {
-    for (const account of listed) {
-      const observed = yield* readWindow({ provider, account, model })
-
-      if (observed === undefined || observed.usedPercent < 100) {
-        return account
-      }
-    }
-
-    return listed[0]
-  })
-
-  const quotaFor = Effect.fnUntraced(
-    function* (
-      provider: ThreadSummary['provider'],
-      id?: ThreadId,
-      preferred?: string | null,
-      model?: string,
-    ) {
-      if (!(yield* quotaTableExists(sql))) {
-        return undefined
-      }
-
-      const listed = (yield* sources.accounts)
-        .filter((account) => account.provider === provider)
-        .map(({ id: account }) => account)
-
-      if (listed.length === 0) {
-        return provider === 'Claude' ? yield* readWindow({ provider, model }) : undefined
-      }
-
-      const bound = id ? yield* boundAccount(id) : undefined
-
-      const account =
-        [bound, preferred].find(
-          (candidate) => typeof candidate === 'string' && listed.includes(candidate),
-        ) ?? (yield* defaultAccount(provider, listed, model))
-
-      return account === undefined ? undefined : yield* readWindow({ provider, account, model })
-    },
-    Effect.orElseSucceed(() => undefined),
-  )
+  const quotaFor = makeQuotaReader(sql, sources)
 
   const settings = ({ model, thinking, speed, account }: ThreadSettings) => ({
     host: machineName(),
@@ -418,26 +367,35 @@ export const localWorkspace = (
         readonly value: Workspace
       } | null = null
 
-      const read = <A>(
-        use: (reader: LocalReader) => Effect.Effect<A, WorkspaceError, FileSystem.FileSystem>,
-      ) =>
-        Effect.gen(function* () {
-          if (database === undefined) {
-            const exists = yield* Effect.tryPromise(() => Bun.file(filename).exists()).pipe(
-              Effect.mapError(unavailable),
-            )
-
-            if (!exists) {
-              return yield* use(emptyWorkspace)
-            }
-          }
-
-          return yield* makeReader(filename, sources, probeActivity).pipe(
-            Effect.flatMap(use),
-            Effect.provide(sqlite),
-            Effect.mapError((error) => (error._tag === 'WorkspaceError' ? error : unavailable())),
+      const persistentReader = database
+        ? yield* makeReader(filename, sources, probeActivity).pipe(
+            Effect.provideService(SqlClient.SqlClient, database.reader),
           )
-        }).pipe(Effect.provide(BunFileSystem.layer))
+        : undefined
+
+      const read = <A>(
+        run: (reader: LocalReader) => Effect.Effect<A, WorkspaceError, FileSystem.FileSystem>,
+      ) =>
+        (persistentReader !== undefined
+          ? run(persistentReader)
+          : Effect.gen(function* () {
+              const exists = yield* Effect.tryPromise(() => Bun.file(filename).exists()).pipe(
+                Effect.mapError(unavailable),
+              )
+
+              if (!exists) {
+                return yield* run(emptyWorkspace)
+              }
+
+              return yield* makeReader(filename, sources, probeActivity).pipe(
+                Effect.flatMap(run),
+                Effect.provide(sqlite),
+                Effect.mapError((error) =>
+                  error._tag === 'WorkspaceError' ? error : unavailable(),
+                ),
+              )
+            })
+        ).pipe(Effect.provide(BunFileSystem.layer))
 
       const readWorkspace = () => {
         if (database === undefined) {

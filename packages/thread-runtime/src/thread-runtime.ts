@@ -14,7 +14,7 @@ import {
   threadDatabaseWriter,
 } from '@harness/agent-loop/thread-database'
 import { runLifecycleTags } from '@harness/agent-loop/thread-status'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { lifecycleEvent, ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import type { Tool } from '@harness/agent-loop/tool-registry'
@@ -168,7 +168,7 @@ export const readOpenWorkers = (filename: string) =>
         SELECT t.id AS worker, t.coordinator FROM threads t
         WHERE t.coordinator IS NOT NULL AND ((
           SELECT ${tag} FROM thread_events
-          WHERE thread_id = t.id AND ${tag} IN ${sql.in(runLifecycleTags)}
+          WHERE thread_id = t.id AND ${lifecycleEvent(sql)} AND ${tag} IN ${sql.in(runLifecycleTags)}
           ORDER BY sequence DESC LIMIT 1
         ) NOT IN ('RunEnded', 'RunCancelled', 'RunPaused') OR (
           SELECT ${tag} FROM thread_events
