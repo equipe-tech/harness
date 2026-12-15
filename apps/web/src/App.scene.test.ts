@@ -515,6 +515,28 @@ test('drops an image anywhere over the open thread and removes it once uploaded'
     .toBeAbsent()
 })
 
+test('keeps a dropped image in the next draft until the current run ends', () => {
+  const image = png(imageAttachment.name)
+
+  const view = scene({ ...thread, status: 'Running', runId, imageInput: true })
+    .expectMount(editor(emptyMessage, false, true))
+    .drop(HtmlLocator.role('heading', { name: thread.title }), { files: [image] })
+    .expectMount(PreviewImage({ file: image }))
+    .expectExact(UploadImage)
+    .resolve(UploadImage, imageAttachment)
+    .keydown(draft, 'Enter')
+    .expectNone()
+    .loaded('thread', { ...thread, status: 'Done', imageInput: true })
+    .keydown(draft, 'Enter')
+    .resolve(SaveDraft, Component.noop)
+    .expectExact(SendThreadInput)
+
+  expect(view.pending.at(-1)?.command.args).toMatchObject({
+    id,
+    attachmentIds: [imageAttachment.id],
+  })
+})
+
 test('leaves a file dropped inside the draft to the editor instead of the thread drop area', () => {
   imageScene()
     .fire(draft, 'dragenter')
