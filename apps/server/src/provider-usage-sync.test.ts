@@ -164,3 +164,48 @@ test('failed checks retain valid quota and manual refresh respects server and pr
       expect(calls).toBe(3)
     }).pipe(Effect.provide(TestClock.layer())),
   ))
+
+test('queues the third account until one of the two active probes finishes', () =>
+  run(
+    Effect.gen(function* () {
+      const { database } = yield* threadProject
+      const gate = yield* Deferred.make<void>()
+      const pair = yield* Deferred.make<void>()
+      const accounts = ['work', 'second', 'third'].map((id) => ({ ...account, id }))
+      const started: Array<string> = []
+
+      const usage = yield* makeUsageSync(database, {
+        usageAccounts: Effect.succeed({ accounts, issues: [] }),
+        probeUsage: ({ id }) =>
+          Effect.gen(function* () {
+            started.push(id)
+
+            if (started.length === 2) {
+              yield* Deferred.succeed(pair, undefined)
+            }
+
+            yield* Deferred.await(gate)
+
+            return ready(0, 27)
+          }),
+      })
+
+      const pending = yield* Effect.forkChild(usage())
+
+      yield* Deferred.await(pair)
+
+      yield* TestClock.adjust(0)
+
+      expect(started).toHaveLength(2)
+
+      yield* Deferred.succeed(gate, undefined)
+
+      const result = yield* Fiber.join(pending)
+
+      expect(result.accounts.map(({ id, windows }) => [id, windows?.[0]?.usedPercent])).toEqual([
+        ['work', 27],
+        ['second', 27],
+        ['third', 27],
+      ])
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
