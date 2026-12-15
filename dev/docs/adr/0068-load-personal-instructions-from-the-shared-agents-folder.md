@@ -30,7 +30,7 @@ Harness no longer reads `~/.harness/AGENTS.md`. A person who has that file moves
 
 ## Consequences
 
-Every new thread carries the rules from the shared file. Threads created earlier keep their saved prompt. A rule written for another tool reaches Harness too, so the shared file must stay tool-neutral.
+New chats read the rules from the shared file when it exists. Existing threads keep their saved prompt, and workers inherit the saved prompt of their coordinator. A rule written for another tool reaches Harness too, so the shared file must stay tool-neutral.
 
 ## References
 
