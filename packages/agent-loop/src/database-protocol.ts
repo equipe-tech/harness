@@ -1,0 +1,163 @@
+import type { ThreadId } from '@harness/contracts/ids'
+import type { ThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
+import { classifySqliteError, ConnectionError, SqlError } from 'effect/sql/SqlError'
+
+export type TaskProgressRow = {
+  readonly threadId: ThreadId
+  readonly sequence: typeof ThreadSequence.Type
+}
+
+export type AppendReceipt = {
+  readonly sequence: typeof ThreadSequence.Type
+  readonly recordedAt: number
+}
+
+export type WorkspaceStartRow = {
+  readonly id: string
+  readonly request: string
+  readonly startedAt: number
+  readonly failure: string | null
+  readonly revision: number
+  readonly projectName: string | null
+}
+
+export type WorkspaceThreadRow = {
+  readonly id: string
+  readonly cwd: string
+  readonly project: string
+  readonly projectName: string | null
+  readonly model: string
+  readonly thinking: string
+  readonly title: string | null
+  readonly readSequence: number
+  readonly coordinator: string | null
+  readonly archivedAt: number | null
+  readonly pinnedAt: number | null
+  readonly lastActivityAt: number | null
+  readonly settledKind: string
+  readonly completedSequence: number | null
+  readonly runStartedAt: number | null
+}
+
+export type WorkspaceSnapshotData = {
+  readonly starts: ReadonlyArray<WorkspaceStartRow>
+  readonly rows: ReadonlyArray<WorkspaceThreadRow>
+}
+
+export type WorkerInit = {
+  readonly _tag: 'Init'
+  readonly filename: string
+  readonly readonly: boolean
+}
+
+export type WorkerRequest =
+  | {
+      readonly _tag: 'Query'
+      readonly id: number
+      readonly text: string
+      readonly params: ReadonlyArray<unknown>
+      readonly safeIntegers: boolean
+    }
+  | {
+      readonly _tag: 'Values'
+      readonly id: number
+      readonly text: string
+      readonly params: ReadonlyArray<unknown>
+      readonly safeIntegers: boolean
+    }
+  | {
+      readonly _tag: 'TaskProgress'
+      readonly id: number
+      readonly threads: ReadonlyArray<ThreadId> | null
+    }
+  | {
+      readonly _tag: 'Append'
+      readonly id: number
+      readonly threadId: ThreadId
+      readonly events: ReadonlyArray<ThreadEventData>
+      readonly recordedAt: number
+    }
+  | {
+      readonly _tag: 'WorkspaceSnapshot'
+      readonly id: number
+    }
+
+export type WorkerInbound = WorkerInit | WorkerRequest
+
+export type SerializedSqlError = {
+  readonly code?: string | undefined
+  readonly errno?: number | undefined
+  readonly message: string
+  readonly operation: 'connect' | 'execute'
+}
+
+export type WorkerSuccess =
+  | { readonly id: number; readonly _tag: 'Query'; readonly value: ReadonlyArray<object> }
+  | {
+      readonly id: number
+      readonly _tag: 'Values'
+      readonly value: ReadonlyArray<ReadonlyArray<unknown>>
+    }
+  | {
+      readonly id: number
+      readonly _tag: 'TaskProgress'
+      readonly value: ReadonlyArray<TaskProgressRow> | null
+    }
+  | {
+      readonly id: number
+      readonly _tag: 'Append'
+      readonly value: ReadonlyArray<AppendReceipt>
+    }
+  | {
+      readonly id: number
+      readonly _tag: 'WorkspaceSnapshot'
+      readonly value: WorkspaceSnapshotData | null
+    }
+
+export type WorkerResponse =
+  | WorkerSuccess
+  | { readonly id: number; readonly _tag: 'Error'; readonly error: SerializedSqlError }
+
+const readStringField = (cause: unknown, key: string): string | undefined => {
+  if (typeof cause !== 'object' || cause === null || !(key in cause)) {
+    return undefined
+  }
+
+  const value: unknown = Object.getOwnPropertyDescriptor(cause, key)?.value
+
+  return typeof value === 'string' ? value : undefined
+}
+
+const readNumberField = (cause: unknown, key: string): number | undefined => {
+  if (typeof cause !== 'object' || cause === null || !(key in cause)) {
+    return undefined
+  }
+
+  const value: unknown = Object.getOwnPropertyDescriptor(cause, key)?.value
+
+  return typeof value === 'number' ? value : undefined
+}
+
+export const serializeSqlError = (
+  cause: unknown,
+  operation: 'connect' | 'execute',
+): SerializedSqlError => ({
+  code: readStringField(cause, 'code'),
+  errno: readNumberField(cause, 'errno'),
+  message: readStringField(cause, 'message') ?? String(cause),
+  operation,
+})
+
+export const deserializeSqlError = (error: SerializedSqlError): SqlError =>
+  new SqlError({
+    reason: classifySqliteError(error, {
+      message:
+        error.operation === 'connect' ? 'Failed to open database' : 'Failed to execute statement',
+      operation: error.operation,
+    }),
+  })
+
+export const lostWorkerError = () =>
+  new SqlError({
+    reason: new ConnectionError({ cause: 'Database worker unavailable', operation: 'execute' }),
+  })

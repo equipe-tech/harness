@@ -1,11 +1,13 @@
+import { workspaceStateTriggers } from '@harness/agent-loop/thread-store'
 import { Effect } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 
 export const savedTables = (sql: SqlClient.SqlClient) =>
   sql<{
     readonly name: string
-  }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events', 'thread_starts')
+  }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events', 'thread_starts', 'thread_workspace_state')
     UNION ALL SELECT name FROM sqlite_schema WHERE type = 'index' AND name = 'thread_events_lifecycle'
+    UNION ALL SELECT name FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'thread_events' AND name IN ${sql.in(workspaceStateTriggers)}
     UNION ALL SELECT 'thread_starts.revision' FROM pragma_table_info('thread_starts') WHERE name = 'revision'
     UNION ALL SELECT 'threads.project' FROM pragma_table_info('threads') WHERE name = 'project'
     UNION ALL SELECT 'threads.read_sequence' FROM pragma_table_info('threads') WHERE name = 'read_sequence'
@@ -17,23 +19,30 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
     UNION ALL SELECT 'threads.title' FROM pragma_table_info('threads') WHERE name = 'title'
     UNION ALL SELECT 'threads.pinned_at' FROM pragma_table_info('threads') WHERE name = 'pinned_at'
     UNION ALL SELECT 'projects.removed_at' FROM pragma_table_info('projects') WHERE name = 'removed_at'`.pipe(
-    Effect.map((rows) => ({
-      threads: rows.some(({ name }) => name === 'threads'),
-      starts: rows.some(({ name }) => name === 'thread_starts'),
-      startRevision: rows.some(({ name }) => name === 'thread_starts.revision'),
-      events: rows.some(({ name }) => name === 'thread_events'),
-      lifecycleIndex: rows.some(({ name }) => name === 'thread_events_lifecycle'),
-      projects: rows.some(({ name }) => name === 'threads.project'),
-      readSequence: rows.some(({ name }) => name === 'threads.read_sequence'),
-      coordinator: rows.some(({ name }) => name === 'threads.coordinator'),
-      account: rows.some(({ name }) => name === 'threads.account'),
-      archived: rows.some(({ name }) => name === 'threads.archived_at'),
-      recordedAt: rows.some(({ name }) => name === 'thread_events.recorded_at'),
-      projectNames: rows.some(({ name }) => name === 'projects.name'),
-      titles: rows.some(({ name }) => name === 'threads.title'),
-      pins: rows.some(({ name }) => name === 'threads.pinned_at'),
-      removals: rows.some(({ name }) => name === 'projects.removed_at'),
-    })),
+    Effect.map((rows) => {
+      const names = new Set(rows.map(({ name }) => name))
+
+      return {
+        threads: names.has('threads'),
+        starts: names.has('thread_starts'),
+        startRevision: names.has('thread_starts.revision'),
+        events: names.has('thread_events'),
+        lifecycleIndex: names.has('thread_events_lifecycle'),
+        workspaceState:
+          names.has('thread_workspace_state') &&
+          workspaceStateTriggers.every((trigger) => names.has(trigger)),
+        projects: names.has('threads.project'),
+        readSequence: names.has('threads.read_sequence'),
+        coordinator: names.has('threads.coordinator'),
+        account: names.has('threads.account'),
+        archived: names.has('threads.archived_at'),
+        recordedAt: names.has('thread_events.recorded_at'),
+        projectNames: names.has('projects.name'),
+        titles: names.has('threads.title'),
+        pins: names.has('threads.pinned_at'),
+        removals: names.has('projects.removed_at'),
+      }
+    }),
   )
 
 export const savedColumns = (

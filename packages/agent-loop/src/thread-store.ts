@@ -20,6 +20,13 @@ import {
 } from './open-task-runs.ts'
 import { serverDatabase, threadDatabaseReader, threadDatabaseWriter } from './thread-database.ts'
 import { runLifecycleTags } from './thread-status.ts'
+import {
+  installWorkspaceState,
+  workspaceStateStatus,
+  workspaceStateTriggers,
+} from './thread-workspace-state.ts'
+
+export { workspaceStateTriggers }
 
 export class ThreadStoreError extends Data.TaggedError('ThreadStoreError')<{
   readonly operation: 'open' | 'append' | 'read'
@@ -143,20 +150,28 @@ const migrateTaskProjection = (filename: string) =>
   )
 
 const readTaskEvents = (filename: string, threads: ReadonlyArray<ThreadId> | null) =>
-  Effect.gen(function* () {
-    const database = yield* serverDatabase(filename)
-    const sql = yield* SqlClient.SqlClient
-    const saved = yield* database ? database.taskProgress(threads) : projectedTasks(sql, threads)
-
-    if (saved !== null) {
-      return saved
+  Effect.flatMap(serverDatabase(filename), (database) => {
+    if (database !== undefined) {
+      return Effect.flatMap(database.taskProgress(threads), (saved) =>
+        saved !== null
+          ? Effect.succeed(saved)
+          : Effect.flatMap(migrateTaskProjection(filename), (projected) =>
+              taskProgress(database.reader, threads, projected),
+            ),
+      )
     }
 
-    return yield* taskProgress(sql, threads, yield* migrateTaskProjection(filename))
-  }).pipe(
-    Effect.provide(threadDatabaseReader(filename)),
-    Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })),
-  )
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const saved = yield* projectedTasks(sql, threads)
+
+      if (saved !== null) {
+        return saved
+      }
+
+      return yield* taskProgress(sql, threads, yield* migrateTaskProjection(filename))
+    }).pipe(Effect.provide(threadDatabaseReader(filename)))
+  }).pipe(Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })))
 
 export const onTaskCommit = (filename: string, notify: () => void) =>
   Effect.flatMap(serverDatabase(filename), (database) =>
@@ -171,20 +186,36 @@ export const readTaskProgress = (filename: string, threads: ReadonlyArray<Thread
 const eventColumns = (db: SqlClient.SqlClient) =>
   db<{ name: string }>`SELECT name FROM pragma_table_info('thread_events')`
 
+const needsEventMigration = Effect.fnUntraced(function* (reader: SqlClient.SqlClient) {
+  if (!hasRecordedAt(yield* eventColumns(reader))) {
+    return true
+  }
+
+  const indexes = yield* eventIndexes(reader, storeIndexes)
+
+  if (indexes.filter((index) => !index.outdated).length < storeIndexes.length) {
+    return true
+  }
+
+  return (
+    (yield* taskProjectionState(reader)) !== 'Ready' ||
+    (yield* workspaceStateStatus(reader)) !== 'Ready'
+  )
+})
+
 const eventDatabase = (filename: string) =>
   Layer.effect(
     SqlClient.SqlClient,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
+      const database = yield* serverDatabase(filename)
+      const reader = database?.reader ?? sql
 
-      const reader = (yield* serverDatabase(filename))?.reader ?? sql
+      if (database?.isEventSchemaReady()) {
+        return reader
+      }
 
-      if (
-        !hasRecordedAt(yield* eventColumns(reader)) ||
-        (yield* eventIndexes(reader, storeIndexes)).filter((index) => !index.outdated).length <
-          storeIndexes.length ||
-        (yield* taskProjectionState(reader)) !== 'Ready'
-      ) {
+      if (yield* needsEventMigration(reader)) {
         yield* sql.withTransaction(
           Effect.gen(function* () {
             const current = yield* eventColumns(sql)
@@ -244,9 +275,13 @@ const eventDatabase = (filename: string) =>
             `
 
             yield* installOpenTaskRuns(sql)
+
+            yield* installWorkspaceState(sql)
           }),
         )
       }
+
+      database?.markEventSchemaReady()
 
       return reader
     }),

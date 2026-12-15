@@ -118,7 +118,7 @@ export const eventIndexes = (sql: SqlClient.SqlClient, names: ReadonlyArray<stri
     FROM sqlite_schema i WHERE i.type = 'index' AND i.name IN ${sql.in(names)}
   `
 
-export const TaskProgress = Schema.Struct({ threadId: ThreadId, sequence: ThreadSequence })
+const TaskProgress = Schema.Struct({ threadId: ThreadId, sequence: ThreadSequence })
 
 const decodeTaskProgress = Schema.decodeUnknownEffect(Schema.Array(TaskProgress))
 

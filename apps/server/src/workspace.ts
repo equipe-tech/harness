@@ -1,6 +1,7 @@
 import { BunFileSystem } from '@effect/platform-bun'
 import { quotaTableExists, readQuota } from '@harness/agent-loop/quota-ledger'
-import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
+import { serverDatabase, threadDatabaseReader } from '@harness/agent-loop/thread-database'
+import type { DatabaseStamp } from '@harness/agent-loop/thread-database'
 import { projectStopSequence, projectThreadStatus } from '@harness/agent-loop/thread-status'
 import { latestThreadAccount } from '@harness/agent-loop/thread-store'
 import type { ThreadId } from '@harness/contracts/ids'
@@ -33,6 +34,7 @@ import { readSentAttachment } from './sent-attachment.ts'
 import { projectWork, projectWorkers } from './timeline.ts'
 import { contextMeter, metersFor, modelProvider, noMeterSources } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
+import { projectWorkspaceSnapshot } from './workspace-snapshot.ts'
 import { EventRow, workspaceThreadRows } from './workspace-thread-rows.ts'
 import type { SavedRevision } from './workspace-thread-rows.ts'
 import { startingSummary, toSummary } from './workspace-thread-summary.ts'
@@ -65,6 +67,12 @@ type WorkspaceSnapshots<R = never> = {
     readonly id: ThreadId
     readonly attachmentId: AttachmentId
   }) => Effect.Effect<typeof AttachmentContent.Type, WorkspaceError, R>
+}
+
+type LocalReader = WorkspaceSnapshots<FileSystem.FileSystem> & {
+  readonly summarizeActive: (
+    ids: ReadonlyArray<ThreadId>,
+  ) => Effect.Effect<ReadonlyMap<ThreadId, ThreadSummary>, WorkspaceError, FileSystem.FileSystem>
 }
 
 export class WorkspaceReader extends Context.Service<
@@ -100,8 +108,9 @@ const emptyRevision: ThreadRevision = {
   quota: undefined,
 }
 
-const emptyWorkspace: WorkspaceSnapshots = {
+const emptyWorkspace: LocalReader = {
   readWorkspace: () => Effect.succeed({ threads: [], preview: false }),
+  summarizeActive: () => Effect.succeed(new Map()),
   readThread: () => Effect.fail(notFound()),
   revision: () => Effect.succeed(emptyRevision),
   GetQuotas: () => Effect.succeed({}),
@@ -242,6 +251,15 @@ const makeReader = Effect.fnUntraced(function* (
       Effect.orElseSucceed(() => toSummary(sources, row, { status: 'Failed', runStartedAt: null })),
     )
 
+  const summarizeIds = (ids: ReadonlyArray<ThreadId>) =>
+    Effect.gen(function* () {
+      const { rows, findActivity } = yield* threads.listByIds(ids)
+
+      const summarized = yield* Effect.forEach(rows, summarize(findActivity), { concurrency: 8 })
+
+      return new Map(summarized.map((summary) => [summary.id, summary]))
+    })
+
   return {
     GetQuotas: () =>
       Effect.gen(function* () {
@@ -258,6 +276,14 @@ const makeReader = Effect.fnUntraced(function* (
       }),
     readWorkspace: () =>
       Effect.gen(function* () {
+        const projected = yield* threads.listProjected
+
+        if (projected !== null) {
+          const { workspace } = yield* projectWorkspaceSnapshot(sources, projected, summarizeIds)
+
+          return workspace
+        }
+
         const { starts, rows, findActivity } = yield* threads.list
         const saved = yield* Effect.forEach(rows, summarize(findActivity), { concurrency: 8 })
         const pending = starts.map((start) => startingSummary(sources, start))
@@ -267,6 +293,7 @@ const makeReader = Effect.fnUntraced(function* (
           preview: false,
         }
       }),
+    summarizeActive: summarizeIds,
     readThread: (id) =>
       Effect.gen(function* () {
         const result = yield* threads.find(id)
@@ -370,7 +397,7 @@ const makeReader = Effect.fnUntraced(function* (
 
         return yield* readSentAttachment(sql, filename)(request)
       }),
-  } satisfies WorkspaceSnapshots<FileSystem.FileSystem>
+  } satisfies LocalReader
 })
 
 export const localWorkspace = (
@@ -378,45 +405,94 @@ export const localWorkspace = (
   catalog = threadCatalogLayer(filename),
   sources = noMeterSources,
   probeActivity = threadRunIsLive,
-) => {
-  const sqlite = threadDatabaseReader(filename)
-
-  const read = <A>(
-    use: (
-      reader: WorkspaceSnapshots<FileSystem.FileSystem>,
-    ) => Effect.Effect<A, WorkspaceError, FileSystem.FileSystem>,
-  ) =>
+) =>
+  Layer.effect(
+    WorkspaceReader,
     Effect.gen(function* () {
-      const exists = yield* Effect.tryPromise(() => Bun.file(filename).exists()).pipe(
-        Effect.mapError(unavailable),
-      )
+      const database = yield* serverDatabase(filename)
 
-      if (!exists) {
-        return yield* use(emptyWorkspace)
+      const sqlite = database
+        ? Layer.succeed(SqlClient.SqlClient, database.reader)
+        : threadDatabaseReader(filename)
+
+      let cachedWorkspace: {
+        readonly stamp: DatabaseStamp
+        readonly value: Workspace
+      } | null = null
+
+      const read = <A>(
+        use: (reader: LocalReader) => Effect.Effect<A, WorkspaceError, FileSystem.FileSystem>,
+      ) =>
+        Effect.gen(function* () {
+          if (database === undefined) {
+            const exists = yield* Effect.tryPromise(() => Bun.file(filename).exists()).pipe(
+              Effect.mapError(unavailable),
+            )
+
+            if (!exists) {
+              return yield* use(emptyWorkspace)
+            }
+          }
+
+          return yield* makeReader(filename, sources, probeActivity).pipe(
+            Effect.flatMap(use),
+            Effect.provide(sqlite),
+            Effect.mapError((error) => (error._tag === 'WorkspaceError' ? error : unavailable())),
+          )
+        }).pipe(Effect.provide(BunFileSystem.layer))
+
+      const readWorkspace = () => {
+        if (database === undefined) {
+          return read((reader) => reader.readWorkspace())
+        }
+
+        return Effect.gen(function* () {
+          const before = database.stamp()
+
+          if (
+            before !== null &&
+            cachedWorkspace !== null &&
+            database.sameStamp(before, cachedWorkspace.stamp)
+          ) {
+            return cachedWorkspace.value
+          }
+
+          const snapshot = yield* database.workspaceSnapshot().pipe(Effect.mapError(unavailable))
+
+          if (snapshot === null) {
+            return yield* read((reader) => reader.readWorkspace())
+          }
+
+          const { workspace, cacheable } = yield* projectWorkspaceSnapshot(
+            sources,
+            snapshot,
+            (ids) => read((reader) => reader.summarizeActive(ids)),
+          )
+
+          if (cacheable && before !== null && database.sameStamp(before, database.stamp())) {
+            cachedWorkspace = { stamp: before, value: workspace }
+          }
+
+          return workspace
+        })
       }
 
-      return yield* makeReader(filename, sources, probeActivity).pipe(
-        Effect.flatMap(use),
-        Effect.provide(sqlite),
-        Effect.mapError((error) => (error._tag === 'WorkspaceError' ? error : unavailable())),
-      )
-    }).pipe(Effect.provide(BunFileSystem.layer))
+      const readThread = (id: ThreadId) => read((reader) => reader.readThread(id))
 
-  const readThread = (id: ThreadId) => read((reader) => reader.readThread(id))
-
-  return Layer.succeed(WorkspaceReader, {
-    GetQuotas: () => read((reader) => reader.GetQuotas()),
-    GetUsage: () => localProviderUsage(filename, sqlite, sources.accounts),
-    revision: (id) => read((reader) => reader.revision(id)),
-    readWorkspace: () => read((reader) => reader.readWorkspace()),
-    readThread,
-    GetThread: ({ id }) => Effect.map(readThread(id), ({ detail }) => detail),
-    GetThreadAttachment: (request) => read((reader) => reader.GetThreadAttachment(request)),
-    MarkThreadRead: ({ id, sequence }) =>
-      Effect.flatMap(ThreadCatalog, (threads) => threads.markRead(id, sequence)).pipe(
-        Effect.provide(catalog),
-        Effect.mapError(unavailable),
-        Effect.flatMap((found) => (found ? Effect.void : Effect.fail(notFound()))),
-      ),
-  })
-}
+      return WorkspaceReader.of({
+        GetQuotas: () => read((reader) => reader.GetQuotas()),
+        GetUsage: () => localProviderUsage(filename, sqlite, sources.accounts),
+        revision: (id) => read((reader) => reader.revision(id)),
+        readWorkspace,
+        readThread,
+        GetThread: ({ id }) => Effect.map(readThread(id), ({ detail }) => detail),
+        GetThreadAttachment: (request) => read((reader) => reader.GetThreadAttachment(request)),
+        MarkThreadRead: ({ id, sequence }) =>
+          Effect.flatMap(ThreadCatalog, (threads) => threads.markRead(id, sequence)).pipe(
+            Effect.provide(catalog),
+            Effect.mapError(unavailable),
+            Effect.flatMap((found) => (found ? Effect.void : Effect.fail(notFound()))),
+          ),
+      })
+    }),
+  )

@@ -1,0 +1,326 @@
+import type { Database } from 'bun:sqlite'
+
+import type { ThreadId } from '@harness/contracts/ids'
+
+import type {
+  TaskProgressRow,
+  WorkspaceSnapshotData,
+  WorkspaceStartRow,
+  WorkspaceThreadRow,
+} from './database-protocol.ts'
+import { workerProgressIndex } from './open-task-runs.ts'
+import { workspaceStateTriggers } from './thread-workspace-state.ts'
+
+type TaskCache = {
+  schemaVersion: number
+  mode: 'Empty' | 'Ready' | 'Fallback'
+}
+
+type WorkspaceTables = {
+  readonly threads: boolean
+  readonly starts: boolean
+  readonly startRevision: boolean
+  readonly events: boolean
+  readonly projects: boolean
+  readonly readSequence: boolean
+  readonly coordinator: boolean
+  readonly archived: boolean
+  readonly projectNames: boolean
+  readonly titles: boolean
+  readonly pins: boolean
+  readonly removals: boolean
+  readonly workspaceState: boolean
+}
+
+type WorkspaceCache = {
+  schemaVersion: number
+  tables: WorkspaceTables
+  startsSql: string | null
+  threadsSql: string | null
+}
+
+type WorkerQueryCache = {
+  task: TaskCache | null
+  workspace: WorkspaceCache | null
+}
+
+export const makeWorkerQueryCache = (): WorkerQueryCache => ({
+  task: null,
+  workspace: null,
+})
+
+const taskTriggers = [
+  'thread_open_task_insert',
+  'thread_open_task_delete',
+  'thread_open_task_update',
+]
+
+const priorTaskIndexes = ['thread_events_task_waits', 'thread_events_task_progress']
+
+const workerProgressPredicate =
+  "CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') IN ('TaskDelegated', 'WorkerMessaged', 'TaskAsked', 'TaskFinished', 'QuestionAsked', 'RunEnded', 'RunCancelled', 'RunPaused') END"
+
+const openTaskRunsSql = `
+  SELECT open.thread_id AS threadId, (
+    SELECT sequence FROM thread_events WHERE thread_id = open.thread_id
+    ORDER BY sequence DESC LIMIT 1
+  ) AS sequence
+  FROM thread_open_task_runs open
+  ORDER BY open.thread_id
+`
+
+const threadTaskProgressSql = `
+  WITH progress AS MATERIALIZED (
+    SELECT worker.value AS threadId, (
+      SELECT sequence FROM thread_events
+      INDEXED BY thread_events_worker_progress
+      WHERE thread_id = worker.value AND ${workerProgressPredicate}
+      ORDER BY sequence DESC LIMIT 1
+    ) AS sequence
+    FROM json_each(?) worker GROUP BY worker.value
+  )
+  SELECT threadId, sequence FROM progress WHERE sequence IS NOT NULL ORDER BY threadId
+`
+
+const schemaVersion = (db: Database): number => {
+  const row = db.query<{ schema_version: number }, []>('PRAGMA schema_version').get()
+
+  return row?.schema_version ?? 0
+}
+
+const inspectTaskMode = (db: Database): TaskCache['mode'] => {
+  const indexNames = [workerProgressIndex, ...priorTaskIndexes]
+  const indexList = indexNames.map((name) => `'${name}'`).join(', ')
+  const triggerList = taskTriggers.map((name) => `'${name}'`).join(', ')
+
+  const indexes = db
+    .query<{ readonly name: string; readonly outdated: number }, []>(
+      `SELECT i.name, i.name = '${workerProgressIndex}' AND NOT EXISTS (
+        SELECT 1 FROM pragma_index_info(i.name) WHERE name = 'payload'
+      ) AS outdated
+      FROM sqlite_schema i WHERE i.type = 'index' AND i.name IN (${indexList})`,
+    )
+    .all()
+
+  const projection = db
+    .query<{ readonly name: string }, []>(
+      `SELECT name FROM sqlite_schema
+      WHERE (type = 'table' AND name = 'thread_open_task_runs')
+        OR (type = 'trigger' AND tbl_name = 'thread_events' AND name IN (${triggerList}))`,
+    )
+    .all()
+
+  if (indexes.length === 0 && projection.length === 0) {
+    return 'Empty'
+  }
+
+  const current = indexes.some(({ name, outdated }) => name === workerProgressIndex && !outdated)
+
+  return current && projection.length === taskTriggers.length + 1 ? 'Ready' : 'Fallback'
+}
+
+export const readTaskProgressWorker = (
+  db: Database,
+  cache: WorkerQueryCache,
+  threads: ReadonlyArray<ThreadId> | null,
+): ReadonlyArray<TaskProgressRow> | null => {
+  const version = schemaVersion(db)
+
+  if (cache.task === null || cache.task.schemaVersion !== version) {
+    cache.task = { schemaVersion: version, mode: inspectTaskMode(db) }
+  }
+
+  if (cache.task.mode === 'Empty') {
+    return []
+  }
+
+  if (cache.task.mode === 'Fallback') {
+    return null
+  }
+
+  if (threads === null) {
+    return db.query<TaskProgressRow, []>(openTaskRunsSql).all()
+  }
+
+  return db.query<TaskProgressRow, [string]>(threadTaskProgressSql).all(JSON.stringify(threads))
+}
+
+const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
+  const triggerList = workspaceStateTriggers.map((name) => `'${name}'`).join(', ')
+
+  const rows = db
+    .query<{ readonly name: string }, []>(
+      `SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events', 'thread_starts', 'thread_workspace_state')
+      UNION ALL SELECT name FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'thread_events' AND name IN (${triggerList})
+      UNION ALL SELECT 'thread_starts.revision' FROM pragma_table_info('thread_starts') WHERE name = 'revision'
+      UNION ALL SELECT 'threads.project' FROM pragma_table_info('threads') WHERE name = 'project'
+      UNION ALL SELECT 'threads.read_sequence' FROM pragma_table_info('threads') WHERE name = 'read_sequence'
+      UNION ALL SELECT 'threads.coordinator' FROM pragma_table_info('threads') WHERE name = 'coordinator'
+      UNION ALL SELECT 'threads.archived_at' FROM pragma_table_info('threads') WHERE name = 'archived_at'
+      UNION ALL SELECT 'projects.name' FROM pragma_table_info('projects') WHERE name = 'name'
+      UNION ALL SELECT 'threads.title' FROM pragma_table_info('threads') WHERE name = 'title'
+      UNION ALL SELECT 'threads.pinned_at' FROM pragma_table_info('threads') WHERE name = 'pinned_at'
+      UNION ALL SELECT 'projects.removed_at' FROM pragma_table_info('projects') WHERE name = 'removed_at'`,
+    )
+    .all()
+
+  const names = new Set(rows.map(({ name }) => name))
+  const hasStateTable = names.has('thread_workspace_state')
+  const hasAllTriggers = workspaceStateTriggers.every((trigger) => names.has(trigger))
+
+  return {
+    threads: names.has('threads'),
+    starts: names.has('thread_starts'),
+    startRevision: names.has('thread_starts.revision'),
+    events: names.has('thread_events'),
+    projects: names.has('threads.project'),
+    readSequence: names.has('threads.read_sequence'),
+    coordinator: names.has('threads.coordinator'),
+    archived: names.has('threads.archived_at'),
+    projectNames: names.has('projects.name'),
+    titles: names.has('threads.title'),
+    pins: names.has('threads.pinned_at'),
+    removals: names.has('projects.removed_at'),
+    workspaceState: hasStateTable && hasAllTriggers,
+  }
+}
+
+const buildStartsSql = (tables: WorkspaceTables): string | null => {
+  if (!tables.starts) {
+    return null
+  }
+
+  const revision = tables.startRevision ? 's.revision' : '0'
+  const projectName = tables.projectNames ? 'p.name' : 'NULL'
+
+  const joinProjects =
+    tables.projectNames || tables.removals
+      ? "LEFT JOIN projects p ON p.path = json_extract(s.request, '$.project')"
+      : ''
+
+  const listed = tables.removals ? 'p.removed_at IS NULL' : '1'
+
+  return `
+    SELECT s.id, s.request, s.started_at AS startedAt, s.failure,
+      ${revision} AS revision, ${projectName} AS projectName
+    FROM thread_starts s
+    ${joinProjects}
+    WHERE ${listed}
+  `
+}
+
+const buildTitleSql = (tables: WorkspaceTables) => {
+  if (tables.titles && tables.events) {
+    return 'COALESCE(t.title, ws.derived_title)'
+  }
+
+  if (tables.titles) {
+    return 't.title'
+  }
+
+  return tables.events ? 'ws.derived_title' : 'NULL'
+}
+
+const threadColumnsSql = (tables: WorkspaceTables, project: string) => {
+  const projectName = tables.projectNames ? 'p.name' : 'NULL'
+  const title = buildTitleSql(tables)
+  const readSequence = tables.readSequence ? 't.read_sequence' : '0'
+  const coordinator = tables.coordinator ? 't.coordinator' : 'NULL'
+  const archivedAt = tables.archived ? 't.archived_at' : 'NULL'
+  const pinnedAt = tables.pins ? 't.pinned_at' : 'NULL'
+
+  return `t.id, t.cwd, ${project} AS project, ${projectName} AS projectName,
+      t.model, t.thinking, ${title} AS title,
+      ${readSequence} AS readSequence, ${coordinator} AS coordinator,
+      ${archivedAt} AS archivedAt, ${pinnedAt} AS pinnedAt`
+}
+
+const stateColumnsSql = (events: boolean) =>
+  events
+    ? `ws.last_activity_at AS lastActivityAt, COALESCE(ws.settled_kind, 'Idle') AS settledKind,
+      ws.completed_sequence AS completedSequence, ws.run_started_at AS runStartedAt`
+    : "NULL AS lastActivityAt, 'Idle' AS settledKind, NULL AS completedSequence, NULL AS runStartedAt"
+
+const buildThreadsSql = (tables: WorkspaceTables): string | null => {
+  if (!tables.threads) {
+    return null
+  }
+
+  const project = tables.projects ? 'COALESCE(t.project, t.cwd)' : 't.cwd'
+
+  const joinProjects =
+    tables.projectNames || tables.removals ? `LEFT JOIN projects p ON p.path = ${project}` : ''
+
+  const listed = tables.removals ? 'p.removed_at IS NULL' : '1'
+
+  const submitted = tables.starts
+    ? 'NOT EXISTS (SELECT 1 FROM thread_starts s WHERE s.id = t.id)'
+    : '1'
+
+  const stateJoin = tables.events
+    ? 'LEFT JOIN thread_workspace_state ws ON ws.thread_id = t.id'
+    : ''
+
+  return `
+    SELECT
+      ${threadColumnsSql(tables, project)},
+      ${stateColumnsSql(tables.events)}
+    FROM threads t
+    ${joinProjects}
+    ${stateJoin}
+    WHERE ${listed} AND ${submitted}
+    ORDER BY ${project}, t.id
+  `
+}
+
+const resolveWorkspaceCache = (db: Database, cache: WorkerQueryCache): WorkspaceCache => {
+  const version = schemaVersion(db)
+
+  if (cache.workspace !== null && cache.workspace.schemaVersion === version) {
+    return cache.workspace
+  }
+
+  const tables = inspectWorkspaceTables(db)
+
+  cache.workspace = {
+    schemaVersion: version,
+    tables,
+    startsSql: buildStartsSql(tables),
+    threadsSql: buildThreadsSql(tables),
+  }
+
+  return cache.workspace
+}
+
+export const readWorkspaceSnapshotWorker = (
+  db: Database,
+  cache: WorkerQueryCache,
+): WorkspaceSnapshotData | null => {
+  db.run('BEGIN')
+
+  try {
+    const entry = resolveWorkspaceCache(db, cache)
+
+    if (entry.tables.events && !entry.tables.workspaceState) {
+      db.run('COMMIT')
+
+      return null
+    }
+
+    const starts =
+      entry.startsSql === null ? [] : db.query<WorkspaceStartRow, []>(entry.startsSql).all()
+
+    const rows =
+      entry.threadsSql === null ? [] : db.query<WorkspaceThreadRow, []>(entry.threadsSql).all()
+
+    db.run('COMMIT')
+
+    return { starts, rows }
+  } catch (error) {
+    if (db.inTransaction) {
+      db.run('ROLLBACK')
+    }
+
+    throw error
+  }
+}
