@@ -47,7 +47,7 @@ import {
 } from './provider-account.ts'
 import { Quota } from './provider-quota.ts'
 import { Questions } from './question.ts'
-import { ResumeSchedule, SetQuotaResume } from './quota-resume.ts'
+import { ContinueWithModel, QuotaPause, SetQuotaResume } from './quota-resume.ts'
 import { ServerStatus } from './server-status.ts'
 import { ArchiveThread, UnarchiveThread } from './thread-archive.ts'
 import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
@@ -123,12 +123,7 @@ export const ThreadDetail = Schema.Struct({
   runStartedAt: RecordedAt,
   runUsage: Schema.optionalKey(RunUsage),
   stopSequence: Schema.optionalKey(ThreadSequence),
-  quotaResume: Schema.optionalKey(
-    Schema.Struct({
-      account: Schema.NonEmptyString,
-      schedule: Schema.optionalKey(ResumeSchedule),
-    }),
-  ),
+  quotaResume: Schema.optionalKey(QuotaPause),
   failure: Schema.optionalKey(ThreadFailure),
   pendingQuestion: Schema.optionalKey(PendingQuestion),
   meters: Schema.optionalKey(ThreadMeters),
@@ -136,7 +131,7 @@ export const ThreadDetail = Schema.Struct({
 
 export type ThreadDetail = typeof ThreadDetail.Type
 
-export { matchingQuota, ResumeSchedule, SetQuotaResume } from './quota-resume.ts'
+export { ContinueWithModel, matchingQuota, ResumeSchedule, SetQuotaResume } from './quota-resume.ts'
 
 export const threadMetadataHeader = 'x-harness-thread-metadata'
 
@@ -298,6 +293,7 @@ export const WorkspaceRpc = RpcGroup.make(
     error: WorkspaceError,
   }),
   Rpc.make('SetQuotaResume', { payload: SetQuotaResume, error: WorkspaceError }),
+  Rpc.make('ContinueWithModel', { payload: ContinueWithModel, error: WorkspaceError }),
   Rpc.make('CancelThreadInput', {
     payload: { id: ThreadId, inputId: SubmitThreadInput.fields.inputId },
     error: WorkspaceError,

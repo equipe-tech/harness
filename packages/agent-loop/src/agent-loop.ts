@@ -63,6 +63,7 @@ export class AgentLoop extends Context.Service<
     readonly requestContinuation: (
       threadId: ThreadId,
       inputId: InputId,
+      model?: string,
     ) => Effect.Effect<InputId, ThreadStoreError | InputRejection>
     readonly cancel: (threadId: ThreadId, runId?: RunId) => Effect.Effect<void, ThreadStoreError>
     readonly cancelInput: (
@@ -470,7 +471,8 @@ export class AgentLoop extends Context.Service<
           mentions = [],
         ) =>
           commit(threadId, { text, delivery, inputId, attachmentIds, mentions, account, answer }),
-        requestContinuation: (threadId, inputId) => commit(threadId, continuationInput(inputId)),
+        requestContinuation: (threadId, inputId, model) =>
+          commit(threadId, continuationInput(inputId, model)),
         cancel,
         cancelInput: (threadId, inputId) =>
           guarded(threadId, () => claimInput(store, threadId, inputId)).pipe(

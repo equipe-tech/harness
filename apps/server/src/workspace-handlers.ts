@@ -127,6 +127,8 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           CancelThreadRun: ({ id, runId }) =>
             execution.cancel(id, runId).pipe(Effect.tap(changed(id))),
           SetQuotaResume: execution.setQuotaResume,
+          ContinueWithModel: (request) =>
+            execution.continueWithModel(request).pipe(Effect.tap(changed(request.id))),
           CancelThreadInput: ({ id, inputId }) =>
             execution.cancelInput(id, inputId).pipe(Effect.tap(changed(id))),
           GetNewChat: () =>

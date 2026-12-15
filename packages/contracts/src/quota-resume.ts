@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 
-import { RunId, ThreadId } from './ids.ts'
+import { InputId, RunId, ThreadId } from './ids.ts'
 import type { ProviderName, ProviderUsage } from './provider-account.ts'
 import { quotaAppliesToModel } from './provider-quota.ts'
 import { ThreadSequence } from './thread-event.ts'
@@ -20,6 +20,25 @@ export const SetQuotaResume = Schema.Struct({
 })
 
 export type SetQuotaResume = typeof SetQuotaResume.Type
+
+export const QuotaPause = Schema.Struct({
+  account: Schema.NonEmptyString,
+  runId: RunId,
+  stopSequence: ThreadSequence,
+  schedule: Schema.optionalKey(ResumeSchedule),
+})
+
+export const ContinueWithModel = Schema.Struct({
+  id: ThreadId,
+  runId: RunId,
+  stopSequence: ThreadSequence,
+  inputId: InputId.check(Schema.isMaxLength(100)),
+  model: Schema.NonEmptyString,
+  thinking: Schema.NonEmptyString,
+  speed: Schema.NonEmptyString,
+})
+
+export type ContinueWithModel = typeof ContinueWithModel.Type
 
 export const matchingQuota = (
   usage: ProviderUsage,

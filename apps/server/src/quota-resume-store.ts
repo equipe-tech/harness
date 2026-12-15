@@ -1,14 +1,13 @@
 import { threadDatabaseWriter } from '@harness/agent-loop/thread-database'
-import { pendingInput, runAccount } from '@harness/agent-loop/thread-projections'
-import { projectPendingQuestion } from '@harness/agent-loop/thread-status'
 import { ProviderName } from '@harness/contracts/provider-account'
 import { Quota } from '@harness/contracts/provider-quota'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { ResumeSchedule, SetQuotaResume, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Context, Effect, Layer, Option, Schema } from 'effect'
+import { Context, Effect, Layer, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
+import { quotaPause } from './quota-pause.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 const ResumeJob = Schema.Struct({
@@ -30,25 +29,6 @@ const encode = Schema.encodeEffect(storedResume)
 
 const requireJob = (rows: ReadonlyArray<unknown>) =>
   rows.length > 0 ? Effect.void : Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))
-
-export const quotaPause = (events: ReadonlyArray<ThreadEvent>) => {
-  const last = events.at(-1)
-
-  if (
-    last?._tag !== 'RunPaused' ||
-    last.reason !== 'UsageLimitReached' ||
-    pendingInput(events).length > 0 ||
-    projectPendingQuestion(events, last.runId) !== undefined
-  ) {
-    return
-  }
-
-  const account = Option.getOrUndefined(runAccount(events, last.runId))
-
-  return account === undefined
-    ? undefined
-    : { account, runId: last.runId, stopSequence: last.sequence }
-}
 
 export const resumeDetail = (
   row: {
@@ -75,7 +55,7 @@ export const resumeDetail = (
 
   return {
     quotaResume: {
-      account: pause.account,
+      ...pause,
       ...(scheduled && { schedule: { token: resume.token, resetsAt: resume.resetsAt } }),
     },
   }
@@ -89,6 +69,17 @@ export const makeQuotaResumeStore = Effect.fnUntraced(function* (database: strin
       thread_id TEXT PRIMARY KEY NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
       job TEXT NOT NULL
     ) STRICT, WITHOUT ROWID
+  `
+
+  const paused = (id: string, stopSequence: number) => sql`
+    EXISTS (
+      SELECT 1 FROM thread_events WHERE thread_id = ${id} AND sequence = ${stopSequence}
+        AND json_extract(payload, '$._tag') = 'RunPaused'
+    ) AND NOT EXISTS (
+      SELECT 1 FROM thread_events WHERE thread_id = ${id} AND sequence > ${stopSequence}
+        AND (json_extract(payload, '$._tag') NOT IN ('InputQueued', 'InputWithdrawn')
+          OR json_extract(payload, '$.continuation') IS NOT NULL)
+    )
   `
 
   const list = SqlSchema.findAll({
@@ -105,7 +96,7 @@ export const makeQuotaResumeStore = Effect.fnUntraced(function* (database: strin
         INSERT INTO thread_quota_resumes (thread_id, job)
         SELECT id, ${value} FROM threads
         WHERE id = ${job.id} AND archived_at IS NULL AND coordinator IS NULL AND model = ${job.model}
-          AND (SELECT MAX(sequence) FROM thread_events WHERE thread_id = ${job.id}) = ${job.stopSequence}
+          AND ${paused(job.id, job.stopSequence)}
         ON CONFLICT (thread_id) DO UPDATE SET job = excluded.job
         WHERE json_extract(job, '$.stopSequence') < ${job.stopSequence}
         RETURNING thread_id
@@ -130,7 +121,7 @@ export const makeQuotaResumeStore = Effect.fnUntraced(function* (database: strin
 
       return yield* sql`
         UPDATE thread_quota_resumes SET job = ${value} WHERE ${current(job)}
-          AND (SELECT MAX(sequence) FROM thread_events WHERE thread_id = ${job.id}) = ${job.stopSequence}
+          AND ${paused(job.id, job.stopSequence)}
         RETURNING thread_id
       `
     }).pipe(Effect.mapError(unavailable), Effect.flatMap(requireJob))
@@ -148,7 +139,7 @@ export const makeQuotaResumeStore = Effect.fnUntraced(function* (database: strin
   ) =>
     sql`
       DELETE FROM thread_quota_resumes WHERE ${matches(target, token)}
-        AND (SELECT MAX(sequence) FROM thread_events WHERE thread_id = ${target.id}) = ${target.stopSequence}
+        AND ${paused(target.id, target.stopSequence)}
       RETURNING thread_id
     `.pipe(
       Effect.flatMap(requireJob),
@@ -162,8 +153,28 @@ export const makeQuotaResumeStore = Effect.fnUntraced(function* (database: strin
       Effect.asVoid,
     )
 
+  const scheduled = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: Schema.Struct({ job: storedResume }),
+    execute: (id) => sql`SELECT job FROM thread_quota_resumes WHERE thread_id = ${id}`,
+  })
+
+  const find = (id: string) =>
+    scheduled(id).pipe(
+      Effect.map(([row]) => row?.job),
+      Effect.mapError(unavailable),
+    )
+
+  const discard = (id: string) =>
+    sql`DELETE FROM thread_quota_resumes WHERE thread_id = ${id}`.pipe(
+      Effect.mapError(unavailable),
+      Effect.asVoid,
+    )
+
   return {
     saved: yield* list(undefined),
+    find,
+    discard,
     save,
     postpone: update,
     claim: (job: ResumeJob) => update(job, job),

@@ -30,6 +30,8 @@ export type Attempt =
       readonly request: SubmitThreadInput
       readonly account: string | undefined
       readonly mentions: ReadonlyArray<Mention> | undefined
+      readonly model?: string | undefined
+      readonly hold?: Effect.Effect<boolean, WorkspaceError> | undefined
       readonly accepted: Deferred.Deferred<InputId, WorkspaceError>
     }
   | {
@@ -159,6 +161,34 @@ export const clientInputRejection = (
   return thread.value.archivedAt === null ? undefined : new WorkspaceError({ reason: 'Archived' })
 }
 
+export type InputOptions = Pick<Extract<Attempt, { readonly _tag: 'Input' }>, 'model' | 'hold'>
+
+export const clientSubmission =
+  <A>(
+    database: string,
+    holds: (id: ThreadId) => Effect.Effect<boolean, WorkspaceError>,
+    submit: (
+      request: SubmitThreadInput,
+      account: undefined,
+      mentions: ReadonlyArray<Mention> | undefined,
+      options: InputOptions,
+    ) => Effect.Effect<A, WorkspaceError>,
+  ) =>
+  (request: SubmitThreadInput, mentions?: ReadonlyArray<Mention>) =>
+    storedThread(database, request.id).pipe(
+      Effect.flatMap((found) => {
+        const rejected = clientInputRejection(found)
+
+        if (rejected !== undefined) {
+          return Effect.fail(rejected)
+        }
+
+        const immediate = request.continuation === true || request.answer !== undefined
+
+        return submit(request, undefined, mentions, immediate ? {} : { hold: holds(request.id) })
+      }),
+    )
+
 const workerAccount = (
   database: string,
   thread: Pick<SavedThread, 'coordinator' | 'model'>,
@@ -281,10 +311,15 @@ const submitInput = (
   {
     account,
     mentions,
-  }: { readonly account: string | undefined; readonly mentions: ReadonlyArray<Mention> },
+    model,
+  }: {
+    readonly account: string | undefined
+    readonly mentions: ReadonlyArray<Mention>
+    readonly model: string | undefined
+  },
 ) =>
   (request.continuation === true
-    ? loop.requestContinuation(request.id, request.inputId)
+    ? loop.requestContinuation(request.id, request.inputId, model)
     : loop.submit(
         request.id,
         request.text,
@@ -354,12 +389,13 @@ export const runAttempt =
         return yield* continueRun(loop, current)
       }
 
-      const { request, accepted, account } = current
+      const { request, accepted, account, model } = current
+      const held = current.hold ? yield* current.hold : false
 
       const prior = yield* savedReceipt(database, request)
 
       if (Option.isSome(prior)) {
-        if (prior.value.resume === 'Queued' && thread.coordinator === null) {
+        if (prior.value.resume === 'Queued' && thread.coordinator === null && !held) {
           return yield* resumeQueuedInput(database, loop, current)
         }
 
@@ -375,9 +411,12 @@ export const runAttempt =
       const id = yield* submitInput(loop, request, {
         account: yield* workerAccount(database, thread, account),
         mentions: yield* attemptMentions(fs, home, thread, current),
+        model,
       })
 
       yield* Deferred.succeed(accepted, id)
 
-      yield* loop.run(request.id)
+      if (!held) {
+        yield* loop.run(request.id)
+      }
     })

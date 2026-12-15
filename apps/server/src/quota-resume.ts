@@ -1,11 +1,18 @@
-import type { ThreadId } from '@harness/contracts/ids'
+import { submittedInput } from '@harness/agent-loop/thread-projections'
+import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { AccountTarget, ProviderUsage } from '@harness/contracts/provider-account'
+import type { ThreadSettingsError, UpdateThreadSettings } from '@harness/contracts/thread-settings'
 import { matchingQuota, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { SetQuotaResume } from '@harness/contracts/workspace-rpc'
+import type {
+  ContinueWithModel,
+  SetQuotaResume,
+  SubmitThreadInput,
+} from '@harness/contracts/workspace-rpc'
 import { threadRunIsLive } from '@harness/thread-runtime/thread-runtime'
 import { Array, Clock, Deferred, Effect, FiberMap, FileSystem, Option, Schedule } from 'effect'
 
-import { makeQuotaResumeStore, quotaPause } from './quota-resume-store.ts'
+import { heldPause, quotaPause } from './quota-pause.ts'
+import { makeQuotaResumeStore } from './quota-resume-store.ts'
 import type { ResumeJob } from './quota-resume-store.ts'
 import { clientInputRejection, savedEvents, storedThread } from './thread-attempt.ts'
 import type { ContinuationClaim } from './thread-attempt.ts'
@@ -29,6 +36,15 @@ type Execution = {
     id: ThreadId,
     claim: ContinuationClaim,
   ) => Effect.Effect<Deferred.Deferred<void, WorkspaceError>>
+  readonly cancel: (id: ThreadId, runId: RunId) => Effect.Effect<void, WorkspaceError>
+  readonly resume: (id: ThreadId) => Effect.Effect<void>
+  readonly updateSettings: (
+    request: UpdateThreadSettings,
+  ) => Effect.Effect<void, WorkspaceError | ThreadSettingsError>
+  readonly submit: (
+    request: SubmitThreadInput,
+    model: string,
+  ) => Effect.Effect<unknown, WorkspaceError>
 }
 
 const stale = () => new WorkspaceError({ reason: 'InvalidInput' })
@@ -215,15 +231,75 @@ const setup = Effect.fnUntraced(function* (
 
   yield* Effect.forEach(store.saved, ({ job }) => watch(job), { discard: true })
 
-  return Effect.fnUntraced(function* (request: SetQuotaResume) {
+  const holds = (id: ThreadId) =>
+    Effect.gen(function* () {
+      const job = yield* store.find(id)
+
+      if (job === undefined) {
+        return false
+      }
+
+      const pause = quotaPause(yield* savedEvents(database, id).pipe(Effect.mapError(unavailable)))
+
+      return pause?.runId === job.runId && pause.stopSequence === job.stopSequence
+    })
+
+  const continueWith = Effect.fnUntraced(function* (request: ContinueWithModel) {
+    const { id, runId, stopSequence, inputId, model, thinking, speed } = request
+    const events = yield* savedEvents(database, id).pipe(Effect.mapError(unavailable))
+
+    if (submittedInput(events, inputId)) {
+      return
+    }
+
+    const pause = yield* currentPause(database, sources, { id, runId, stopSequence })
+
+    if (model === pause.model || !sources.models.some((choice) => choice.id === model)) {
+      return yield* new WorkspaceError({ reason: 'InvalidSettings' })
+    }
+
+    const job = yield* store.find(id)
+
+    yield* store.discard(id)
+
+    if (job) {
+      yield* FiberMap.remove(timers, job.token)
+    }
+
+    if (execution.busy(id) || (yield* live(id))) {
+      return yield* new WorkspaceError({ reason: 'Busy' })
+    }
+
+    yield* execution.cancel(id, runId)
+
+    yield* execution
+      .updateSettings({ id, model, thinking, speed, account: null })
+      .pipe(
+        Effect.catchTag('ThreadSettingsError', () =>
+          Effect.fail(new WorkspaceError({ reason: 'InvalidSettings' })),
+        ),
+      )
+
+    yield* execution.submit({ id, inputId, text: '', continuation: true }, model)
+
+    yield* changed(id)
+  })
+
+  const set = Effect.fnUntraced(function* (request: SetQuotaResume) {
     const { id, change } = request
 
     if (change._tag === 'Cancel') {
       yield* store.cancel(request, change.token, live(id))
 
-      yield* changed(id)
-
       yield* FiberMap.remove(timers, change.token)
+
+      const events = yield* savedEvents(database, id).pipe(Effect.mapError(unavailable))
+
+      if ((heldPause(events)?.held.length ?? 0) > 0) {
+        yield* execution.resume(id)
+      }
+
+      yield* changed(id)
 
       return
     }
@@ -259,7 +335,11 @@ const setup = Effect.fnUntraced(function* (
       }),
     )
   })
+
+  return { set, holds, continueWith }
 })
+
+const readOnly = () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' }))
 
 export const makeQuotaResumes = (
   database: string,
@@ -267,11 +347,13 @@ export const makeQuotaResumes = (
   execution: Execution,
 ) =>
   sources === undefined
-    ? Effect.succeed(() => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })))
+    ? Effect.succeed({ set: readOnly, holds: () => Effect.succeed(false), continueWith: readOnly })
     : setup(database, sources, execution).pipe(
         Effect.catch(() =>
-          Effect.as(Effect.logWarning('Could not load scheduled quota resumes.'), () =>
-            Effect.fail(unavailable()),
-          ),
+          Effect.as(Effect.logWarning('Could not load scheduled quota resumes.'), {
+            set: () => Effect.fail(unavailable()),
+            holds: () => Effect.succeed(false),
+            continueWith: () => Effect.fail(unavailable()),
+          }),
         ),
       )

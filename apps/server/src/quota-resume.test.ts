@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
 import { ProviderError } from '@harness/agent-loop/model-provider'
+import { InputId } from '@harness/contracts/ids'
 import { Deferred, Effect, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -9,6 +10,7 @@ import {
   assistantText,
   hold,
   scriptedProvider,
+  withOtherProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import {
   answer,
@@ -43,7 +45,7 @@ test('recovers one opt-in after restart and resumes the bound run without anothe
         Effect.gen(function* () {
           const execution = yield* start
 
-          expect((yield* detail).quotaResume).toEqual({ account: 'work' })
+          expect((yield* detail).quotaResume).toEqual({ account: 'work', runId, stopSequence: 4 })
 
           const before = yield* reader.revision(request.id)
 
@@ -229,7 +231,7 @@ test('cancelling during a forced check revokes the durable claim and leaves the 
 
       yield* Deferred.succeed(release, undefined)
 
-      expect((yield* detail).quotaResume).toEqual({ account: 'work' })
+      expect((yield* detail).quotaResume).toEqual({ account: 'work', runId, stopSequence: 4 })
       expect((yield* events).at(-1)?._tag).toBe('RunPaused')
       expect(provider.requests).toHaveLength(0)
     }).pipe(Effect.provide(TestClock.layer())),
@@ -447,3 +449,140 @@ test.each([
       }).pipe(Effect.provide(TestClock.layer())),
     ),
 )
+
+test('holds a message sent while a resume is scheduled until the bound run continues', () =>
+  run(
+    Effect.gen(function* () {
+      const { start, seed, detail, events, request, target, provider } = yield* fixture(
+        recover,
+        scriptedProvider([answer, answer]),
+      )
+
+      yield* seed
+
+      const execution = yield* start
+      const later = InputId.make('later')
+
+      yield* execution.setQuotaResume(request)
+
+      yield* execution.submit({
+        id: target.id,
+        inputId: later,
+        text: 'Then check.',
+        attachmentIds: [],
+      })
+
+      const held = yield* detail
+
+      expect(held.quotaResume?.schedule?.resetsAt).toBe(2000)
+      expect(held.timeline.at(-1)).toMatchObject({ inputId: later, queued: true })
+      expect(provider.requests).toHaveLength(0)
+
+      yield* TestClock.setTime(2500)
+
+      const history = yield* TestClock.withLive(
+        pollUntil(
+          events,
+          (saved) =>
+            saved.some((event) => event._tag === 'InputAccepted' && event.inputId === later) &&
+            saved.at(-1)?._tag === 'RunEnded',
+        ),
+      )
+
+      const accepted = history.flatMap((event) =>
+        event._tag === 'InputAccepted' ? [event.runId] : [],
+      )
+
+      expect(accepted.slice(1, 2)).toEqual([runId])
+      expect(provider.requestAt(0)).toMatchObject({ runId })
+      expect((yield* detail).timeline.at(-1)).not.toHaveProperty('queued')
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('continues the paused run once on another model and drops the scheduled resume', () =>
+  run(
+    Effect.gen(function* () {
+      const { start, seed, detail, events, request, target, provider } = yield* fixture(
+        recover,
+        scriptedProvider([answer], withOtherProvider),
+      )
+
+      yield* seed
+
+      const execution = yield* start
+      const switched = InputId.make('switch')
+
+      yield* execution.setQuotaResume(request)
+
+      const choice = {
+        ...target,
+        inputId: switched,
+        model: 'stub-claude',
+        thinking: 'high',
+        speed: 'standard',
+      }
+
+      expect(
+        yield* execution.continueWithModel({ ...choice, model: 'stub' }).pipe(Effect.flip),
+      ).toMatchObject({ reason: 'InvalidSettings' })
+
+      yield* execution.continueWithModel(choice)
+
+      yield* execution.continueWithModel(choice)
+
+      const history = yield* TestClock.withLive(
+        pollUntil(events, (saved) => saved.at(-1)?._tag === 'RunEnded'),
+      )
+
+      const thread = yield* detail
+
+      expect(provider.requests).toHaveLength(1)
+      expect(provider.requestAt(0)).toMatchObject({ model: 'stub-claude' })
+      expect(history.filter(({ _tag }) => _tag === 'InputQueued')).toHaveLength(2)
+      expect(thread).toMatchObject({ model: 'stub-claude', thinking: 'high' })
+      expect(thread.quotaResume).toBeUndefined()
+
+      expect(thread.timeline).toContainEqual(
+        expect.objectContaining({ _tag: 'RunContinued', model: 'stub-claude' }),
+      )
+
+      yield* TestClock.setTime(2500)
+
+      expect(provider.requests).toHaveLength(1)
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('sends held messages when the user cancels the scheduled resume', () =>
+  run(
+    Effect.gen(function* () {
+      const { start, seed, detail, events, request, target, provider } = yield* fixture(recover)
+
+      yield* seed
+
+      const execution = yield* start
+      const later = InputId.make('later')
+
+      yield* execution.setQuotaResume(request)
+
+      yield* execution.submit({
+        id: target.id,
+        inputId: later,
+        text: 'Then check.',
+        attachmentIds: [],
+      })
+
+      const token = (yield* detail).quotaResume?.schedule?.token ?? ''
+
+      yield* execution.setQuotaResume({ ...target, change: { _tag: 'Cancel', token } })
+
+      const history = yield* TestClock.withLive(
+        pollUntil(events, (saved) => saved.at(-1)?._tag === 'RunEnded'),
+      )
+
+      expect(provider.requests).toHaveLength(1)
+
+      expect(history).toContainEqual(
+        expect.objectContaining({ _tag: 'InputAccepted', inputId: later }),
+      )
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
