@@ -20,22 +20,24 @@ const final = ResponseId.make('final')
 const accepted = { _tag: 'InputAccepted', runId, inputId } as const
 const ended = { _tag: 'RunEnded', runId } as const
 
-const text = (responseId: ResponseId, value: string): ThreadEventData => ({
-  _tag: 'ItemCompleted',
-  runId,
-  responseId,
-  item: { _tag: 'AssistantText', text: value },
-})
+const text = (responseId: ResponseId, value: string) =>
+  ({
+    _tag: 'ItemCompleted',
+    runId,
+    responseId,
+    item: { _tag: 'AssistantText', text: value },
+  }) as const satisfies ThreadEventData
 
-const response = (responseId: ResponseId, decision: 'Continue' | 'End'): ThreadEventData => ({
-  _tag: 'ResponseEnded',
-  responseId,
-  runId,
-  decision,
-  model: 'stub',
-  promptCharacters: 1,
-  usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cacheWriteOneHour: 0 },
-})
+const response = (responseId: ResponseId, decision?: 'Continue' | 'End') =>
+  ({
+    _tag: 'ResponseEnded',
+    responseId,
+    runId,
+    ...(decision && { decision }),
+    model: 'stub',
+    promptCharacters: 1,
+    usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cacheWriteOneHour: 0 },
+  }) as const satisfies ThreadEventData
 
 const answered = { _tag: 'QuestionAnswered', runId, toolCallId, inputId, text: 'private' } as const
 
@@ -136,6 +138,20 @@ test('previews only the current form or committed final answer of a listed coord
       yield* store.append(waiting.id, answered)
 
       expect(yield* previews).toEqual([{ ...empty, text: null }])
+
+      const savedRun = RunId.make('legacy')
+      const legacy = { ...empty, sequence: 10 }
+
+      yield* store.appendBatch(empty.id, [
+        { ...accepted, runId: savedRun, inputId: InputId.make('legacy') },
+        { ...text(final, 'Previously saved answer'), runId: savedRun },
+        { ...response(final), runId: savedRun },
+        { ...ended, runId: savedRun },
+      ])
+
+      expect(yield* reader.GetThreadAlertPreviews({ keys: [legacy] })).toEqual([
+        { ...legacy, text: 'Previously saved answer' },
+      ])
     }).pipe(
       Effect.provide(ThreadStore.sqlite(filename)),
       Effect.provide(localWorkspace(filename)),

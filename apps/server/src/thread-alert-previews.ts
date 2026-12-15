@@ -28,7 +28,8 @@ const finalResponse = (sql: SqlClient.SqlClient) => {
   return sql`
     SELECT CASE WHEN json_extract(response.payload, '$._tag') = 'ResponseEnded'
       AND json_extract(response.payload, '$.runId') = json_extract(cause.payload, '$.runId')
-      AND json_extract(response.payload, '$.decision') = 'End'
+      AND (json_type(response.payload, '$.decision') IS NULL
+        OR json_extract(response.payload, '$.decision') = 'End')
       THEN (${assistantText}) END
     FROM thread_events response
     WHERE response.thread_id = cause.thread_id AND response.sequence < cause.sequence
