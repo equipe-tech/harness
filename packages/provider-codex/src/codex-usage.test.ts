@@ -80,6 +80,20 @@ test('reads only the selected account and normalizes both windows without exposi
 const read = (response: Response) =>
   execute(probe().pipe(Effect.provide(backendLayer(() => Effect.succeed(response)))))
 
+test.each([
+  ['explicitly absent', { secondary_window: null }, 300],
+  ['omitted', {}, undefined],
+  ['malformed', { secondary_window: {} }, undefined],
+] as const)(
+  'distinguishes an %s secondary window in a valid primary report',
+  async (_, fields, sole) => {
+    const report = await read(Response.json({ rate_limit: { primary_window: primary, ...fields } }))
+
+    expect(report.health.status).toBe('Ready')
+    expect(report.health.soleWindowMinutes).toBe(sole)
+  },
+)
+
 test('discards the report and plan of a different account', async () => {
   expect(
     await read(

@@ -1,89 +1,28 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
-import { ModelProvider, ProviderError } from '@harness/agent-loop/model-provider'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, RunId } from '@harness/contracts/ids'
-import type { ProviderUsage } from '@harness/contracts/provider-account'
-import { Context, Deferred, Effect, Layer, Stream } from 'effect'
+import { ProviderError } from '@harness/agent-loop/model-provider'
+import { Deferred, Effect, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import {
   assistantText,
   hold,
-  responseEnded,
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import type { QuotaSources } from './quota-resume.ts'
-import { pollUntil, run, threadProject } from './scenario.test-utils.ts'
-import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
-import { localWorkspace, WorkspaceReader } from './workspace.ts'
-
-const runId = RunId.make('limited')
-const inputId = InputId.make('initial')
-const work = { id: 'work', label: 'Work', provider: 'Codex' } as const
-const schedule = { _tag: 'Schedule', resetsAt: 2000 } as const
-const blocked = { window: 300, usedPercent: 100, resetsAt: 2000, observedAt: 0 }
-const available = { window: 300, usedPercent: 3, resetsAt: 90_000, observedAt: 2000 }
-
-const limited: ProviderUsage = {
-  accounts: [
-    { ...work, id: 'other', windows: [{ ...blocked, resetsAt: 5000 }] },
-    { ...work, windows: [blocked, { ...blocked, window: 60, resetsAt: 1000 }] },
-  ],
-}
-
-const refreshed: ProviderUsage = {
-  accounts: [{ ...work, windows: [available, { ...available, window: 60 }] }],
-}
-
-const recover: QuotaSources['usage'] = (force) => Effect.succeed(force ? refreshed : limited)
-
-const answer = () => Stream.make(assistantText('Continued.'), responseEnded())
-
-const fixture = Effect.fnUntraced(function* (
-  usage: QuotaSources['usage'],
-  provider: ReturnType<typeof scriptedProvider> = scriptedProvider([answer]),
-) {
-  const { database, id } = yield* threadProject
-  const service = yield* Effect.provide(ModelProvider, provider.layer)
-
-  const connected = Layer.succeed(ModelProvider, {
-    ...service,
-    accounts: () => Effect.succeed([work]),
-  })
-
-  const start = Layer.build(
-    threadExecutionLayer(database, () => connected, undefined, undefined, undefined, undefined, {
-      models: service.models,
-      usage,
-    }),
-  ).pipe(Effect.map(Context.get(ThreadExecution)))
-
-  const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
-  const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
-  const target = { id, runId, stopSequence: 4 }
-
-  const seed = store.appendBatch(id, [
-    {
-      _tag: 'InputQueued',
-      inputId,
-      text: 'Work',
-      delivery: 'Interrupt',
-      attachments: [],
-      mentions: [],
-    },
-    { _tag: 'InputAccepted', inputId, runId },
-    { _tag: 'ProviderAccountBound', account: work.id, runId },
-    { _tag: 'RunPaused', runId, reason: 'UsageLimitReached', message: 'Limited.' },
-  ])
-
-  const detail = reader.GetThread({ id })
-  const events = store.read(id)
-  const request = { ...target, change: schedule }
-
-  return { start, seed, target, request, detail, events, database, provider, store, reader }
-})
+import {
+  answer,
+  available,
+  fixture,
+  inputId,
+  limited,
+  recover,
+  refreshed,
+  runId,
+  schedule,
+  work,
+} from './quota-resume.fixture.ts'
+import { pollUntil, run } from './scenario.test-utils.ts'
 
 test('recovers one opt-in after restart and resumes the bound run without another user input', () =>
   run(
@@ -369,7 +308,7 @@ test.each(['new pause', 'archive', 'cancel'] as const)(
     ),
 )
 
-test('retains a live pause while refreshed quota is still exhausted and continues only after fresh evidence', () =>
+test('retires a removed secondary window but waits for the extended primary window', () =>
   run(
     Effect.gen(function* () {
       const provider = scriptedProvider([
@@ -392,7 +331,13 @@ test('retains a live pause while refreshed quota is still exhausted and continue
 
             const reading = checks === 1 ? extended : renewed
 
-            return { accounts: [{ ...work, windows: [reading, { ...reading, window: 60 }] }] }
+            const health = {
+              status: 'Ready' as const,
+              checkedAt: reading.observedAt,
+              ...(checks === 1 && { soleWindowMinutes: 60 }),
+            }
+
+            return { accounts: [{ ...work, health, windows: [{ ...reading, window: 60 }] }] }
           }),
         provider,
       )
@@ -435,6 +380,11 @@ test.each([
     report: 'a failed probe',
     health: { status: 'Unavailable', checkedAt: 2000, lastSuccessAt: 1000 },
     windows: [available, { ...available, window: 60 }],
+  },
+  {
+    report: 'a partial probe missing the longer window without confirmed removal',
+    health: { status: 'Ready', checkedAt: 2000 },
+    windows: [{ ...available, window: 60 }],
   },
   {
     report: 'a successful probe missing the shorter window',

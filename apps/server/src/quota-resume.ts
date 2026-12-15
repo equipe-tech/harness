@@ -66,7 +66,7 @@ const currentPause = Effect.fnUntraced(function* (
   return { id: target.id, ...pause, model, provider }
 })
 
-const fresh = (job: ResumeJob, quota: ReturnType<typeof matchingQuota>, now: number) => {
+const freshBlockers = (job: ResumeJob, quota: ReturnType<typeof matchingQuota>, now: number) => {
   const { windows, health } = quota
 
   if (health) {
@@ -78,13 +78,26 @@ const fresh = (job: ResumeJob, quota: ReturnType<typeof matchingQuota>, now: num
       health.checkedAt > now ||
       success > health.checkedAt
     ) {
-      return false
+      return undefined
     }
   }
 
-  return job.windows.every((window) =>
+  const sole = job.provider === 'Codex' ? health?.soleWindowMinutes : undefined
+
+  const required = Array.map(job.windows, (window) =>
+    sole !== undefined &&
+    typeof window === 'number' &&
+    window > sole &&
+    !windows?.some((reading) => reading.window === window)
+      ? sole
+      : window,
+  )
+
+  const confirmed = required.every((window) =>
     windows?.some((reading) => reading.window === window && reading.observedAt >= job.resetsAt),
   )
+
+  return confirmed ? required : undefined
 }
 
 const waitUntil = Effect.fnUntraced(function* (reset: number) {
@@ -137,14 +150,16 @@ const setup = Effect.fnUntraced(function* (
       return yield* stale()
     }
 
-    if (!fresh(job, quota, now)) {
+    const required = freshBlockers(job, quota, now)
+
+    if (!required) {
       return yield* unavailable()
     }
 
     if (quota.resetsAt > 0) {
       const windows = Array.dedupe(
         Array.appendAll(
-          job.windows,
+          required,
           quota.exhausted.map(({ window }) => window),
         ),
       )

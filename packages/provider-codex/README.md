@@ -30,7 +30,7 @@ The probe rejects a credential or response for another account. After reading th
 
 HTTP 401 reports `Unavailable`. An expired access token does not confirm sign-out, so a scheduled continuation can wait for a fresh token. HTTP 429 reports `RateLimited` with a retry time when `Retry-After` is valid.
 
-The probe reports the plan and valid primary and secondary windows in minutes, with the same percentage rounding as Responses headers. It ignores credit balances.
+The probe reports the plan and valid primary and secondary windows in minutes, with the same percentage rounding as Responses headers. It ignores credit balances. Only an explicit `secondary_window: null` with a valid, unexpired primary window confirms a single-window plan. An omitted or malformed secondary window is not confirmation.
 
 ## Sign in for development
 

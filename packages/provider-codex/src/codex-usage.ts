@@ -104,6 +104,11 @@ const rejected = ({ status, headers }: HttpClientResponse.HttpClientResponse) =>
   }
 }
 
+const confirmedSingleWindow = (first: Quota, secondary: unknown) =>
+  secondary === null && typeof first.window === 'number' && first.resetsAt > first.observedAt
+    ? { soleWindowMinutes: first.window }
+    : {}
+
 export const probeUsage = Effect.fnUntraced(
   function* (
     auth: ChatGptAuth['Service'],
@@ -163,7 +168,9 @@ export const probeUsage = Effect.fnUntraced(
       return quota ? [quota] : []
     })
 
-    if (windows.length === 0) {
+    const first = windows[0]
+
+    if (!first) {
       return yield* failed('Unavailable')
     }
 
@@ -178,6 +185,7 @@ export const probeUsage = Effect.fnUntraced(
       health: {
         status: 'Ready',
         checkedAt,
+        ...confirmedSingleWindow(first, secondary_window),
         ...(isPlan(usage.plan_type) && { plan: usage.plan_type }),
       },
     } satisfies ProviderProbe

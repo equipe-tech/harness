@@ -24,6 +24,7 @@ const AccountHealth = Schema.Struct({
     'Incompatible',
   ]),
   checkedAt: Schema.Natural,
+  soleWindowMinutes: Schema.optionalKey(Schema.Natural.check(Schema.isGreaterThan(0))),
   lastSuccessAt: Schema.optionalKey(Schema.Natural),
   retryAt: Schema.optionalKey(Schema.Natural),
   plan: Schema.optionalKey(Schema.NonEmptyString),
