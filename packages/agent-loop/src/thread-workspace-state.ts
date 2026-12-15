@@ -11,6 +11,10 @@ const isLifecycle = (sql: SqlClient.SqlClient, payload: Statement.Fragment) => s
   CASE WHEN json_valid(${payload}) THEN json_extract(${payload}, '$._tag') IN (${sql.literal(lifecycleTagList)}) ELSE 1 END
 `
 
+const isReceipt = (sql: SqlClient.SqlClient, payload: Statement.Fragment) => sql`
+  CASE WHEN json_valid(${payload}) THEN json_extract(${payload}, '$._tag') IN ('InputQueued', 'QuestionAnswered') END
+`
+
 const validTime = (sql: SqlClient.SqlClient, column: Statement.Fragment) => sql`
   (${column} IS NULL OR (typeof(${column}) = 'integer' AND ${column} BETWEEN 0 AND ${sql.literal(maxSafeInteger)}))
 `
@@ -145,13 +149,14 @@ const backfillSql = (sql: SqlClient.SqlClient) => sql`
           WHERE thread_id = le.thread_id AND sequence = le.last_lifecycle_seq) AS last_recorded_at,
         CASE WHEN le.first_accepted_seq IS NOT NULL THEN (
           SELECT json_extract(q.payload, '$.text')
-          FROM thread_events a, thread_events q
+          FROM thread_events a, thread_events q INDEXED BY thread_events_input_receipt
           WHERE a.thread_id = le.thread_id AND a.sequence = le.first_accepted_seq
-            AND q.thread_id = le.thread_id AND q.sequence < a.sequence
-            AND json_valid(q.payload) AND json_extract(q.payload, '$._tag') = 'InputQueued'
-            AND json_type(q.payload, '$.text') = 'text'
+            AND q.thread_id = le.thread_id AND ${isReceipt(sql, sql`q.payload`)}
             AND json_extract(q.payload, '$.inputId') = CASE WHEN json_valid(a.payload) THEN json_extract(a.payload, '$.inputId') END
-          LIMIT 1
+            AND q.sequence < a.sequence
+            AND json_extract(q.payload, '$._tag') = 'InputQueued'
+            AND json_type(q.payload, '$.text') = 'text'
+          ORDER BY q.sequence LIMIT 1
         ) END AS derived_title
       FROM latest_event le
     ),
@@ -207,12 +212,13 @@ const backfillSql = (sql: SqlClient.SqlClient) => sql`
   `
 
 const queuedTitleLookup = (sql: SqlClient.SqlClient) => sql`
-  (SELECT json_extract(q.payload, '$.text') FROM thread_events q
-    WHERE q.thread_id = NEW.thread_id AND q.sequence < NEW.sequence
-      AND json_valid(q.payload) AND json_extract(q.payload, '$._tag') = 'InputQueued'
-      AND json_type(q.payload, '$.text') = 'text'
+  (SELECT json_extract(q.payload, '$.text') FROM thread_events q INDEXED BY thread_events_input_receipt
+    WHERE q.thread_id = NEW.thread_id AND ${isReceipt(sql, sql`q.payload`)}
       AND json_extract(q.payload, '$.inputId') = json_extract(NEW.payload, '$.inputId')
-    LIMIT 1)
+      AND q.sequence < NEW.sequence
+      AND json_extract(q.payload, '$._tag') = 'InputQueued'
+      AND json_type(q.payload, '$.text') = 'text'
+    ORDER BY q.sequence LIMIT 1)
 `
 
 const resetThreadState = (sql: SqlClient.SqlClient, id: Statement.Fragment) => sql`
@@ -275,7 +281,12 @@ const installTriggers = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
         NEW.thread_id,
         NEW.sequence,
         ${newSafeTime},
-        CASE WHEN ${cleanAccept} THEN ${queuedTitleLookup(sql)} ELSE NULL END,
+        CASE
+          WHEN ${cleanAccept}
+            AND NOT EXISTS (SELECT 1 FROM thread_workspace_state s WHERE s.thread_id = NEW.thread_id)
+          THEN ${queuedTitleLookup(sql)}
+          ELSE NULL
+        END,
         CASE WHEN ${cleanAccept} THEN 1 ELSE 0 END,
         CASE
           WHEN ${cleanEnd} THEN 'Done'
