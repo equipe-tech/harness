@@ -2,7 +2,7 @@ import { beforeAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
-import { ConfigProvider, Effect, FileSystem, Option } from 'effect'
+import { ConfigProvider, Deferred, Effect, Fiber, FileSystem, Option } from 'effect'
 
 import { readServerState } from './local-connection.ts'
 import { manageService } from './service-lifecycle.ts'
@@ -132,6 +132,8 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
     Effect.orDie,
   )
 
+  const accepted = yield* Deferred.make<void>()
+  const complete = yield* Deferred.make<void>()
   let blocked = false
 
   const confirmed = {
@@ -141,10 +143,26 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
       blocked = (yield* competing)._tag === 'ServiceError'
 
       yield* manager.unload
+
+      yield* Deferred.succeed(accepted, undefined)
+
+      yield* Deferred.await(complete)
     }),
   }
 
-  yield* manageService('uninstall', database, confirmed, target)
+  const uninstall = yield* manageService('uninstall', database, confirmed, target).pipe(
+    Effect.forkChild,
+  )
+
+  yield* Deferred.await(accepted)
+
+  const shutdown = yield* Fiber.interrupt(uninstall).pipe(
+    Effect.forkChild({ startImmediately: true }),
+  )
+
+  yield* Deferred.succeed(complete, undefined)
+
+  yield* Fiber.join(shutdown)
 
   return {
     file,
@@ -199,7 +217,7 @@ test('desktop uninstall rejects PID replacement, targets its socket and excludes
   expect(observed.blocked).toBe(true)
 })
 
-test('the service keeps pairing links out of logs and removes only the registration and live state', () => {
+test('desktop shutdown after the stop still removes the registration and keeps the database', () => {
   expect(observed.output).toBe('')
   expect(observed.file).toContain('project &amp; tests.sqlite</string>')
   expect(observed.file).toContain('<string>--quiet</string>')

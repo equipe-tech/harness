@@ -1,7 +1,7 @@
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
 
 import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
-import { Config, Data, Effect, FileSystem, Option, Schedule } from 'effect'
+import { Config, Data, Effect, Fiber, FileSystem, Option, Schedule } from 'effect'
 
 import { localDatabase, readServerState } from './local-connection.ts'
 import { serverPort } from './local-server.ts'
@@ -184,7 +184,7 @@ export const manageService = (
     return run
   }
 
-  return Effect.flatMap(SqliteFileLock, (lock) => lock.exclusive(() => run)).pipe(
+  const change = Effect.flatMap(SqliteFileLock, (lock) => lock.exclusive(() => run)).pipe(
     Effect.provide(SqliteFileLock.layer(`${database}.service-lock`, 0)),
     Effect.catchTag('SqliteFileLockError', () =>
       Effect.fail(
@@ -194,6 +194,14 @@ export const manageService = (
       ),
     ),
   )
+
+  return target
+    ? change.pipe(
+        Effect.forkChild({ uninterruptible: false }),
+        Effect.flatMap(Fiber.join),
+        Effect.uninterruptible,
+      )
+    : change
 }
 
 type ServiceState = Effect.Success<ReturnType<typeof inspectService>>
