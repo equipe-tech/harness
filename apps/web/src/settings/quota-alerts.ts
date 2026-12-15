@@ -1,6 +1,7 @@
 import type { ProviderUsage } from '@harness/contracts/provider-account'
 import type { Quota } from '@harness/contracts/provider-quota'
 import { Clock, Effect, Stream } from 'effect'
+import { Digest } from 'effect/crypto'
 import { AsyncResult } from 'effect/reactivity'
 import { Query } from 'effect/ui'
 
@@ -28,7 +29,13 @@ const transition = (previous: Observation | undefined, quota: Quota) => {
   }
 }
 
-export const quotaAlerts = (previous: Observations | null, usage: ProviderUsage, now: number) => {
+export const quotaAlerts = Effect.fnUntraced(function* (
+  previous: Observations | null,
+  usage: ProviderUsage,
+  now: number,
+) {
+  const digest = yield* Digest.Digest
+
   const observations = new Map(previous)
   const { cards } = usageCards(usage.accounts, defaultUsage, now)
   const alerts: Array<{ body: string; tag: string }> = []
@@ -48,16 +55,18 @@ export const quotaAlerts = (previous: Observations | null, usage: ProviderUsage,
       if (previous !== null && status) {
         const period = knownQuotaWindow(quota.window) ? name : `Window #${index + 1}`
 
+        const tag = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(id))
+
         alerts.push({
           body: `${heading} · ${period} · ${status}`,
-          tag: `quota:${heading}:${period}`,
+          tag: `quota:${tag}`,
         })
       }
     }
   }
 
   return [observations, alerts] as const
-}
+})
 
 const backgroundChecks = Stream.unwrap(
   Effect.gen(function* () {
@@ -79,8 +88,9 @@ const changes = GetProviderUsage.changes({}).pipe(
   Stream.mapAccumEffect(
     (): Observations | null => null,
     (previous, usage) =>
-      Effect.map(Clock.currentTimeMillis, (now) => quotaAlerts(previous, usage.value, now)),
+      Effect.flatMap(Clock.currentTimeMillis, (now) => quotaAlerts(previous, usage.value, now)),
   ),
+  Stream.provide(Digest.layerWebCrypto),
   Stream.mapEffect(showNotification, { concurrency: 'unbounded', unordered: true }),
   Stream.filter(Boolean),
 )
