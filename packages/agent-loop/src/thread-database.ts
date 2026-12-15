@@ -11,6 +11,7 @@ import { SqlClient } from 'effect/sql'
 import { databasePool } from './database-pool.ts'
 import type { StartDatabaseWorker } from './database-pool.ts'
 import type { TaskProgressRow, WorkspaceSnapshotData } from './database-protocol.ts'
+import { decodeTaskProgress } from './open-task-runs.ts'
 
 export type {
   WorkspaceSnapshotData,
@@ -25,6 +26,9 @@ export type DatabaseStamp = {
 
 const sameStamp = (a: DatabaseStamp | null, b: DatabaseStamp | null): boolean =>
   a !== null && b !== null && a.dataVersion === b.dataVersion && a.schemaVersion === b.schemaVersion
+
+const decodeOptionalTaskProgress = (result: ReadonlyArray<TaskProgressRow> | null) =>
+  result === null ? Effect.succeed(null) : decodeTaskProgress(result)
 
 const openVersionProbe = (filename: string) =>
   Effect.acquireRelease(
@@ -139,7 +143,7 @@ const openServerDatabase = Effect.fnUntraced(function* (
 
   const taskProgress = (threads: ReadonlyArray<ThreadId> | null) => {
     if (threads !== null) {
-      return reader.taskProgress(threads)
+      return Effect.flatMap(reader.taskProgress(threads), decodeOptionalTaskProgress)
     }
 
     const before = stamp()
@@ -148,13 +152,15 @@ const openServerDatabase = Effect.fnUntraced(function* (
       return Effect.succeed(cachedOpenTasks.value)
     }
 
-    return Effect.map(reader.taskProgress(null), (result) => {
-      if (result !== null && before !== null && sameStamp(before, stamp())) {
-        cachedOpenTasks = { stamp: before, value: result }
-      }
+    return Effect.flatMap(reader.taskProgress(null), (result) =>
+      Effect.map(decodeOptionalTaskProgress(result), (decoded) => {
+        if (decoded !== null && before !== null && sameStamp(before, stamp())) {
+          cachedOpenTasks = { stamp: before, value: decoded }
+        }
 
-      return result
-    })
+        return decoded
+      }),
+    )
   }
 
   const workspaceSnapshot = () => {

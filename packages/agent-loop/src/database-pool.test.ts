@@ -12,7 +12,7 @@ import {
   threadDatabaseWorkers,
   threadDatabaseWriter,
 } from './thread-database.ts'
-import { onTaskCommit, readOpenTaskRuns, ThreadStore } from './thread-store.ts'
+import { onTaskCommit, readOpenTaskRuns, readTaskProgress, ThreadStore } from './thread-store.ts'
 
 const id = ThreadId.make('delayed')
 const ended = { _tag: 'RunEnded', runId: RunId.make('one') } as const
@@ -271,6 +271,23 @@ const invalidBatch = Effect.fnUntraced(function* () {
   return { operation: failed.operation, saved }
 })
 
+const fractionalTaskSequence = Effect.fnUntraced(function* (filename: string) {
+  const worker = ThreadId.make('fractional-worker')
+
+  using db = new Database(filename)
+
+  db.run(
+    'INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (?, ?, ?, ?)',
+    [worker, 1.5, JSON.stringify(ended), 100],
+  )
+
+  const failed = yield* Effect.flip(readTaskProgress(filename, [worker]))
+
+  db.run('DELETE FROM thread_events WHERE thread_id = ?', [worker])
+
+  return failed.operation
+})
+
 const scenario = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
@@ -313,6 +330,7 @@ const scenario = Effect.gen(function* () {
     })
 
     const schemaRejected = yield* invalidBatch()
+    const fractionalTask = yield* fractionalTaskSequence(filename)
 
     return {
       write,
@@ -324,6 +342,7 @@ const scenario = Effect.gen(function* () {
       interrupted,
       lostReceipt,
       schemaRejected,
+      fractionalTask,
     }
   }).pipe(Effect.provide(ThreadStore.sqlite(filename)), Effect.provide(workers))
 })
@@ -397,4 +416,8 @@ test('losing the reply after commit reports an uncertain append without replayin
 
 test('a schema-invalid worker append batch fails without committing any events', () => {
   expect(observed.schemaRejected).toEqual({ operation: 'append', saved: [] })
+})
+
+test('a fractional task sequence from the worker fails with a typed read error', () => {
+  expect(observed.fractionalTask).toBe('read')
 })
