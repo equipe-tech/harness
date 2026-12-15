@@ -1,45 +1,33 @@
-import type { WorkspaceSnapshotData, WorkspaceThreadRow } from '@harness/agent-loop/thread-database'
-import { ThreadId } from '@harness/contracts/ids'
+import type { WorkspaceSnapshotData } from '@harness/agent-loop/thread-database'
+import type { ThreadId } from '@harness/contracts/ids'
+import { RecordedAt, ThreadSequence } from '@harness/contracts/thread-event'
 import type { ThreadSummary, Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Order, Schema } from 'effect'
 
 import type { MeterSources } from './workspace-meters.ts'
-import { startingSummary, ThreadStart, toSummary } from './workspace-thread-summary.ts'
+import { startingSummary, ThreadRow, ThreadStart, toSummary } from './workspace-thread-summary.ts'
 import { unavailable } from './workspace-unavailable.ts'
+
+const ProjectedThreadRow = Schema.Struct({
+  ...ThreadRow.fields,
+  lastActivityAt: RecordedAt,
+  settledKind: Schema.Literals(['Done', 'Idle', 'Active']),
+  completedSequence: Schema.NullOr(ThreadSequence),
+  runStartedAt: RecordedAt,
+})
+
+type ProjectedThreadRow = typeof ProjectedThreadRow.Type
+
+const decodeProjectedRows = Schema.decodeUnknownEffect(Schema.Array(ProjectedThreadRow))
 
 const decodeStarts = Schema.decodeUnknownEffect(Schema.Array(ThreadStart))
 
 const threadOrder = Order.Struct({ project: Order.String, id: Order.String })
 
-const isNonEmpty = (value: string): boolean => value.length > 0
-
-const isNatural = (value: number): boolean => Number.isInteger(value) && value >= 0
-
-const isOptionalNatural = (value: number | null): boolean => value === null || isNatural(value)
-
-const hasRequiredStrings = (row: WorkspaceThreadRow): boolean =>
-  isNonEmpty(row.id) &&
-  isNonEmpty(row.cwd) &&
-  isNonEmpty(row.project) &&
-  isNonEmpty(row.model) &&
-  isNonEmpty(row.thinking)
-
-const hasValidOptionals = (row: WorkspaceThreadRow): boolean =>
-  (row.projectName === null || isNonEmpty(row.projectName)) &&
-  (row.coordinator === null || isNonEmpty(row.coordinator)) &&
-  isNatural(row.readSequence) &&
-  isOptionalNatural(row.archivedAt) &&
-  isOptionalNatural(row.pinnedAt) &&
-  isOptionalNatural(row.lastActivityAt) &&
-  isOptionalNatural(row.runStartedAt)
-
-const isValidThreadRow = (row: WorkspaceThreadRow): boolean =>
-  hasRequiredStrings(row) && hasValidOptionals(row)
-
-const isSettled = (row: WorkspaceThreadRow): boolean =>
+const isSettled = (row: ProjectedThreadRow): boolean =>
   row.settledKind === 'Done' || row.settledKind === 'Idle'
 
-const settledSummary = (sources: MeterSources, row: WorkspaceThreadRow): ThreadSummary => {
+const settledSummary = (sources: MeterSources, row: ProjectedThreadRow): ThreadSummary => {
   const status =
     row.settledKind === 'Done' &&
     row.completedSequence !== null &&
@@ -47,45 +35,12 @@ const settledSummary = (sources: MeterSources, row: WorkspaceThreadRow): ThreadS
       ? 'Done'
       : 'Idle'
 
-  return toSummary(
-    sources,
-    {
-      id: ThreadId.make(row.id),
-      cwd: row.cwd,
-      project: row.project,
-      projectName: row.projectName,
-      model: row.model,
-      thinking: row.thinking,
-      title: row.title,
-      readSequence: row.readSequence,
-      coordinator: row.coordinator === null ? null : ThreadId.make(row.coordinator),
-      archivedAt: row.archivedAt,
-      pinnedAt: row.pinnedAt,
-      lastActivityAt: row.lastActivityAt,
-    },
-    { status, runStartedAt: row.runStartedAt },
-  )
-}
-
-const collectActiveIds = (rows: ReadonlyArray<WorkspaceThreadRow>): Array<ThreadId> | null => {
-  const activeIds: Array<ThreadId> = []
-
-  for (const row of rows) {
-    if (!isValidThreadRow(row)) {
-      return null
-    }
-
-    if (!isSettled(row)) {
-      activeIds.push(ThreadId.make(row.id))
-    }
-  }
-
-  return activeIds
+  return toSummary(sources, row, { status, runStartedAt: row.runStartedAt })
 }
 
 const assembleSummaries = (
   sources: MeterSources,
-  rows: ReadonlyArray<WorkspaceThreadRow>,
+  rows: ReadonlyArray<ProjectedThreadRow>,
   active: ReadonlyMap<ThreadId, ThreadSummary>,
 ): Array<ThreadSummary> => {
   const saved: Array<ThreadSummary> = []
@@ -94,7 +49,7 @@ const assembleSummaries = (
     if (isSettled(row)) {
       saved.push(settledSummary(sources, row))
     } else {
-      const resolved = active.get(ThreadId.make(row.id))
+      const resolved = active.get(row.id)
 
       if (resolved !== undefined) {
         saved.push(resolved)
@@ -116,16 +71,14 @@ export const projectWorkspaceSnapshot = Effect.fnUntraced(function* <R>(
   WorkspaceError,
   R
 > {
-  const activeIds = collectActiveIds(snapshot.rows)
+  const rows = yield* decodeProjectedRows(snapshot.rows).pipe(Effect.mapError(unavailable))
 
-  if (activeIds === null) {
-    return yield* unavailable()
-  }
+  const activeIds = rows.filter((row) => !isSettled(row)).map((row) => row.id)
 
   const active =
     activeIds.length === 0 ? new Map<ThreadId, ThreadSummary>() : yield* resolveActive(activeIds)
 
-  const saved = assembleSummaries(sources, snapshot.rows, active)
+  const saved = assembleSummaries(sources, rows, active)
 
   const starts =
     snapshot.starts.length === 0
