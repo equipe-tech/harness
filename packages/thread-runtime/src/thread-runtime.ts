@@ -27,7 +27,7 @@ import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { observeRun } from './run-observation.ts'
 import { storedProjects } from './saved-projects.ts'
-import type { SavedProject } from './saved-projects.ts'
+import type { ProjectHasFailedStart, SavedProject } from './saved-projects.ts'
 import { storedThreadArchives } from './thread-archives.ts'
 import type { ThreadArchives } from './thread-archives.ts'
 import { storedThreadBranches } from './thread-branches.ts'
@@ -41,6 +41,7 @@ import type { ThreadOrganization } from './thread-organization.ts'
 import { markSavedThreadRead } from './thread-read-sequence.ts'
 import { storedThreadSettings } from './thread-settings.ts'
 import type { ThreadSettingsOpenRun } from './thread-settings.ts'
+import { storedThreadStarts } from './thread-starts.ts'
 import { storedWorkspaceSettings } from './workspace-settings.ts'
 
 const StoredThread = Schema.Struct({
@@ -71,6 +72,7 @@ export class ThreadCatalog extends Context.Service<
   {
     readonly create: (
       thread: Omit<StoredThread, 'account'> & {
+        readonly startId?: ThreadId | undefined
         readonly account?: string | undefined
         readonly automaticBranch?: AutomaticBranch | undefined
         readonly project?: string | undefined
@@ -93,7 +95,7 @@ export class ThreadCatalog extends Context.Service<
     readonly removeProject: (
       path: string,
       at: number,
-    ) => Effect.Effect<void, ThreadCatalogError | ThreadSettingsOpenRun>
+    ) => Effect.Effect<void, ThreadCatalogError | ThreadSettingsOpenRun | ProjectHasFailedStart>
     readonly defaultFolder: Effect.Effect<Option.Option<string>, ThreadCatalogError>
     readonly saveDefaultFolder: (path: string) => Effect.Effect<void, ThreadCatalogError>
     readonly worktrees: (
@@ -113,6 +115,7 @@ export class ThreadCatalog extends Context.Service<
       settings: ThreadSettings & { readonly account?: string | null | undefined },
     ) => Effect.Effect<void, ThreadCatalogError | ThreadSettingsOpenRun>
     readonly archives: ThreadArchives
+    readonly starts: ReturnType<typeof storedThreadStarts>
     readonly branches: ThreadBranches
     readonly deletions: ThreadDeletions
     readonly organization: ThreadOrganization
@@ -178,7 +181,8 @@ const makeThreadCatalog = Effect.gen(function* () {
 
   yield* migrateThreadCatalog(sql)
 
-  const insert = SqlSchema.void({
+  const insert = SqlSchema.findOne({
+    Result: Schema.Struct({ id: ThreadId }),
     Request: Schema.Struct({
       id: ThreadId,
       ...StoredThread.fields,
@@ -187,7 +191,9 @@ const makeThreadCatalog = Effect.gen(function* () {
     }),
     execute: ({ id, cwd, systemPrompt, model, thinking, speed, account, project, origin }) => sql`
       INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, account, project, origin_input)
-      VALUES (${id}, ${cwd}, ${systemPrompt}, ${model}, ${thinking}, ${speed}, ${account}, ${project}, ${origin})
+      SELECT ${id}, ${cwd}, ${systemPrompt}, ${model}, ${thinking}, ${speed}, ${account}, ${project}, ${origin}
+      WHERE NOT EXISTS (SELECT 1 FROM thread_starts WHERE origin_input = ${origin} AND id <> ${id})
+      RETURNING id
     `,
   })
 
@@ -205,8 +211,9 @@ const makeThreadCatalog = Effect.gen(function* () {
   const { record, branches } = storedThreadBranches(sql)
 
   return ThreadCatalog.of({
-    create: ({ project, origin, account, automaticBranch, ...thread }) => {
-      const id = ThreadId.make(crypto.randomUUID())
+    starts: storedThreadStarts(sql, savedProjects.list),
+    create: ({ startId, project, origin, account, automaticBranch, ...thread }) => {
+      const id = startId ?? ThreadId.make(crypto.randomUUID())
 
       const save = insert({
         id,

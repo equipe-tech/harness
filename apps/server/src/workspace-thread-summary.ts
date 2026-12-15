@@ -1,6 +1,7 @@
 import { basename } from 'node:path'
 
 import { ThreadId } from '@harness/contracts/ids'
+import { CreateThread, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
@@ -21,16 +22,42 @@ export const ThreadRow = Schema.Struct({
   pinnedAt: Schema.NullOr(Schema.Natural),
 })
 
-export const toSummary = (
+export const ThreadStart = Schema.Struct({
+  id: ThreadId,
+  request: Schema.fromJsonString(CreateThread),
+  startedAt: Schema.Natural,
+  revision: Schema.Natural,
+  failure: Schema.NullOr(WorkspaceError.fields.reason),
+  projectName: ThreadRow.fields.projectName,
+})
+
+const summaryFields = (
   sources: MeterSources,
-  row: typeof ThreadRow.Type & Pick<ThreadSummary, 'lastActivityAt'>,
-  { status, runStartedAt }: Pick<ThreadDetail, 'status' | 'runStartedAt'>,
-): ThreadSummary => ({
+  row: Pick<typeof ThreadRow.Type, 'id' | 'project' | 'projectName' | 'model' | 'title'>,
+) => ({
   id: row.id,
   project: row.project,
   projectName: row.projectName ?? (basename(row.project) || row.project),
   provider: modelProvider(sources, row.model),
   title: row.title?.trim().split('\n', 1)[0]?.slice(0, 120) || 'Untitled thread',
+})
+
+export const startingSummary = (
+  sources: MeterSources,
+  { id, request, projectName, failure, startedAt }: typeof ThreadStart.Type,
+): ThreadSummary => ({
+  ...summaryFields(sources, { id, projectName, ...request, title: request.text }),
+  starting: true,
+  status: failure === null ? 'Running' : 'Failed',
+  lastActivityAt: startedAt,
+})
+
+export const toSummary = (
+  sources: MeterSources,
+  row: typeof ThreadRow.Type & Pick<ThreadSummary, 'lastActivityAt'>,
+  { status, runStartedAt }: Pick<ThreadDetail, 'status' | 'runStartedAt'>,
+): ThreadSummary => ({
+  ...summaryFields(sources, row),
   status,
   lastActivityAt: row.lastActivityAt,
   ...(runStartedAt !== null && { runStartedAt }),

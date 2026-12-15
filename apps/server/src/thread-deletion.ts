@@ -51,14 +51,18 @@ export const threadDeletionLayer = (database: string) =>
 
       const impactOf = (id: ThreadId) =>
         Effect.gen(function* () {
-          const thread = yield* coordinator(id)
-
           const members = yield* catalog.deletions.snapshot(id).pipe(Effect.mapError(unavailable))
 
-          const { worktree, pending } = yield* worktrees.planDiscard(
-            thread,
-            members.map((member) => member.id),
-          )
+          const unplaced =
+            members.length === 0 &&
+            (yield* catalog.deletions.failedStart(id).pipe(Effect.mapError(unavailable)))
+
+          const { worktree, pending } = unplaced
+            ? { worktree: null, pending: null }
+            : yield* worktrees.planDiscard(
+                yield* coordinator(id),
+                members.map((member) => member.id),
+              )
 
           const revision = new Bun.CryptoHasher('sha256')
             .update(JSON.stringify([id, members, pending]))

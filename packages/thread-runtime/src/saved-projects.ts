@@ -1,11 +1,13 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { Effect } from 'effect'
+import { Data, Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { onFindError, onUpdateError, ThreadCatalogError } from './thread-catalog-error.ts'
-import { storedThreadSettings } from './thread-settings.ts'
+import { storedThreadSettings, ThreadSettingsOpenRun } from './thread-settings.ts'
 
 export type SavedProject = { readonly path: string; readonly name: string | null }
+
+export class ProjectHasFailedStart extends Data.TaggedError('ProjectHasFailedStart') {}
 
 export const migrateSavedProjects = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
@@ -60,6 +62,19 @@ export const storedProjects = (sql: SqlClient.SqlClient) => {
       sql
         .withTransaction(
           Effect.gen(function* () {
+            const [start] = yield* sql`
+              SELECT failure FROM thread_starts WHERE json_extract(request, '$.project') = ${path}
+              ORDER BY failure IS NOT NULL LIMIT 1
+            `
+
+            if (start?.failure === null) {
+              return yield* new ThreadSettingsOpenRun()
+            }
+
+            if (start) {
+              return yield* new ProjectHasFailedStart()
+            }
+
             const threads = yield* sql<{ readonly id: ThreadId }>`
               SELECT id FROM threads WHERE COALESCE(project, cwd) = ${path} ORDER BY id
             `
@@ -74,7 +89,9 @@ export const storedProjects = (sql: SqlClient.SqlClient) => {
         )
         .pipe(
           Effect.mapError((cause) =>
-            cause._tag === 'ThreadSettingsOpenRun' ? cause : onUpdateError(cause),
+            cause._tag === 'ThreadSettingsOpenRun' || cause._tag === 'ProjectHasFailedStart'
+              ? cause
+              : onUpdateError(cause),
           ),
         ),
   }

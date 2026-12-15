@@ -1,0 +1,98 @@
+import type { ThreadId } from '@harness/contracts/ids'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { Checkout, CreateThread } from '@harness/contracts/workspace-rpc'
+import type { SavedThread, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import { Effect, Option } from 'effect'
+import type { Scope } from 'effect'
+
+import { branchExists, git } from './git-checkout.ts'
+import type { ThreadExecution } from './thread-execution.ts'
+import { unavailable } from './workspace-unavailable.ts'
+import type { WorktreeReclaim } from './worktree-reclaim.ts'
+
+const commonDirectory = (cwd: string) =>
+  git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+
+const linkedCheckout = Effect.fnUntraced(
+  function* (reclaim: WorktreeReclaim['Service'], project: string, cwd: string) {
+    if (!(yield* reclaim.linked(project, cwd))) {
+      return false
+    }
+
+    const prefix = yield* git(cwd, ['rev-parse', '--show-prefix'])
+
+    return prefix === '' && (yield* commonDirectory(cwd)) === (yield* commonDirectory(project))
+  },
+  Effect.orElseSucceed(() => false),
+)
+
+const verifyBranch = Effect.fnUntraced(function* (cwd: string, checkout: Checkout) {
+  const branch =
+    checkout._tag === 'Branch'
+      ? checkout.branch
+      : checkout._tag === 'NewWorktree'
+        ? checkout.name
+        : undefined
+
+  if (branch === undefined) {
+    return
+  }
+
+  const head = yield* git(cwd, ['symbolic-ref', '--quiet', 'HEAD']).pipe(
+    Effect.mapError(() => new WorkspaceError({ reason: 'InvalidSettings' })),
+  )
+
+  if (head !== `refs/heads/${branch}` || !(yield* branchExists(cwd, branch))) {
+    return yield* new WorkspaceError({ reason: 'InvalidSettings' })
+  }
+})
+
+const verifyCheckout = Effect.fnUntraced(function* (
+  reclaim: WorktreeReclaim['Service'],
+  { project, checkout }: CreateThread,
+  saved: SavedThread,
+) {
+  const { cwd } = saved
+
+  if (checkout._tag === 'Worktree' || checkout._tag === 'NewWorktree') {
+    if (
+      saved.project !== project ||
+      (checkout._tag === 'Worktree' && checkout.path !== cwd) ||
+      !(yield* linkedCheckout(reclaim, project, cwd))
+    ) {
+      return yield* new WorkspaceError({ reason: 'NotFound' })
+    }
+  } else if (cwd !== project || saved.project !== null) {
+    return yield* new WorkspaceError({ reason: 'InvalidSettings' })
+  }
+
+  yield* verifyBranch(cwd, checkout)
+})
+
+export const recoverPlacedThread = Effect.fnUntraced(function* (
+  id: ThreadId,
+  request: CreateThread,
+  catalog: ThreadCatalog['Service'],
+  execution: ThreadExecution['Service'],
+  reclaim: WorktreeReclaim['Service'],
+): Effect.fn.Return<'Accepted' | 'Submit', WorkspaceError, Scope.Scope> {
+  if (yield* execution.acceptedInput({ ...request, id })) {
+    return 'Accepted'
+  }
+
+  yield* reclaim.exclusive(
+    Effect.gen(function* () {
+      const saved = yield* catalog.find(id).pipe(Effect.mapError(unavailable))
+
+      if (Option.isNone(saved)) {
+        return yield* new WorkspaceError({ reason: 'NotFound' })
+      }
+
+      yield* execution.checkout.use(saved.value.cwd)
+
+      yield* verifyCheckout(reclaim, request, saved.value)
+    }),
+  )
+
+  return 'Submit'
+})

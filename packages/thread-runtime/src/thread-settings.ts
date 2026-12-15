@@ -133,6 +133,10 @@ export const storedThreadSettings = (sql: SqlClient.SqlClient) => {
   })
 
   const ensureEditable = Effect.fnUntraced(function* (id: ThreadId) {
+    if ((yield* sql`SELECT 1 FROM thread_starts WHERE id = ${id}`).length > 0) {
+      return yield* new ThreadSettingsOpenRun()
+    }
+
     if ((yield* readRun(id)).runId !== undefined) {
       return yield* new ThreadSettingsOpenRun()
     }
