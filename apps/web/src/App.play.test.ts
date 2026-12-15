@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import type { BackgroundCommand, BackgroundLog } from '@harness/contracts/background-command'
 import type { InputId } from '@harness/contracts/ids'
 import { ThreadId } from '@harness/contracts/ids'
+import type { AttachmentUpload, InputAttachment } from '@harness/contracts/input-attachment'
 import type { ProviderUsage } from '@harness/contracts/provider-account'
 import { WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
 import type {
@@ -21,6 +22,10 @@ import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay, TestMediaQueries } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
+import {
+  imageAttachment,
+  imageUpload,
+} from '../../../packages/agent-loop/src/attachment.fixture.ts'
 import { App } from './App.ts'
 import { loadPreferences } from './settings/preferences.ts'
 import { workspaceHttp, workspaceProtocol } from './workspace-rpc.test-utils.ts'
@@ -62,6 +67,7 @@ const workspaceRequests = RpcGroup.make(
     (rpc) =>
       rpc._tag === 'MarkThreadRead' ||
       rpc._tag === 'PinThread' ||
+      rpc._tag === 'UploadAttachment' ||
       rpc._tag === 'SubmitThreadInput' ||
       rpc._tag === 'DeleteBackgroundCommand' ||
       rpc._tag === 'ArchiveThread' ||
@@ -88,6 +94,7 @@ const app = (
     deleteCommand = unavailable,
     beforeRequest,
     create = unavailable,
+    upload,
     submit = unavailable,
     archive = unavailable,
     store = KeyValueStore.layerMemory,
@@ -104,6 +111,7 @@ const app = (
     }) => Effect.Effect<void, WorkspaceError>
     readonly beforeRequest?: Effect.Effect<void>
     readonly create?: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError>
+    readonly upload?: (request: AttachmentUpload) => Effect.Effect<InputAttachment, WorkspaceError>
     readonly submit?: (input: SubmitThreadInput) => Effect.Effect<InputId, WorkspaceError>
     readonly archive?: (request: {
       readonly id: ThreadId
@@ -130,6 +138,7 @@ const app = (
                 id: settings.model,
                 name: settings.model,
                 provider: 'Codex',
+                imageInput: upload !== undefined,
                 thinkingLevels: ['medium'],
                 speeds: ['standard'],
                 contextWindow: 272_000,
@@ -141,6 +150,7 @@ const app = (
         GetProjectCheckout: ({ project }) =>
           Effect.succeed({ project, current: null, branches: [], worktrees: [] }),
         CreateThread: create,
+        UploadAttachment: (request) => upload?.(request) ?? unavailable(),
         SubmitThreadInput: submit,
         DeleteBackgroundCommand: deleteCommand,
         ArchiveThread: archive,
@@ -1037,6 +1047,58 @@ test('delivers a New chat request after switching away before it reaches the ser
         autofocus: true,
       }),
     )
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
+test('returning to New chat waits for the original upload without sending the file again', async () => {
+  const file = new File([imageUpload.bytes], imageUpload.name, { type: imageUpload.mediaType })
+  const uploads: Array<string> = []
+
+  await Effect.gen(function* () {
+    const received = yield* Deferred.make<void>()
+    const reply = yield* Deferred.make<InputAttachment>()
+    const created = yield* Deferred.make<CreateThread>()
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        upload: ({ name }) => {
+          uploads.push(name)
+
+          return Deferred.succeed(received, undefined).pipe(Effect.andThen(Deferred.await(reply)))
+        },
+        create: (request) => Deferred.succeed(created, request).pipe(Effect.as(id)),
+      }),
+      { selected: id },
+    )
+
+    yield* play.click(button('New chat'))
+
+    yield* play.change(HtmlLocator.label('Add attachment'), { files: [file] })
+
+    yield* Deferred.await(received)
+
+    yield* play.click(sidebarButton(snapshot.title))
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* play.click(button('New chat'))
+
+    yield* play.expect(button('Send message')).toBeDisabled()
+
+    yield* Deferred.succeed(reply, imageAttachment)
+
+    yield* play.expect(button('Send message')).toBeDisabled(false)
+
+    yield* play.click(button('Send message'))
+
+    expect((yield* Deferred.await(created)).attachmentIds).toEqual([imageAttachment.id])
+
+    expect(uploads).toEqual([imageUpload.name])
   }).pipe(
     Effect.scoped,
     Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
