@@ -28,6 +28,7 @@ const triggers = sources.flatMap((source) =>
 
     return {
       source,
+      column,
       name,
       sql: `CREATE TRIGGER ${name} AFTER ${action} ON ${source}${condition}
             BEGIN UPDATE ${table} SET ${column} = ${column} + 1; END`,
@@ -42,14 +43,19 @@ const coverage = (definitions: ReadonlyArray<Definition>) => {
     (entry) => existing.has(entry.source) && existing.get(entry.name) !== entry.sql,
   )
 
-  return { ready: existing.has(table) && missing.length === 0, missing }
+  const covered = {
+    workspace: existing.has(table) && !missing.some(({ column }) => column === 'workspace'),
+    tasks: existing.has(table) && !missing.some(({ column }) => column === 'tasks'),
+  }
+
+  return { covered, missing }
 }
 
 const inspect = (sql: SqlClient.SqlClient) =>
   Effect.map(sql.unsafe<Definition>(schemaSql), coverage)
 
 export const projectionRevisionsReady = (sql: SqlClient.SqlClient) =>
-  Effect.map(inspect(sql), (state) => state.ready)
+  Effect.map(inspect(sql), ({ covered }) => covered.workspace && covered.tasks)
 
 export const installProjectionRevisions = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   const { missing } = yield* inspect(sql)
@@ -76,28 +82,34 @@ export const makeProjectionVersion = (db: Database) => {
     'SELECT data_version AS data, schema_version AS schema FROM pragma_data_version, pragma_schema_version',
   )
 
-  const refresh = db.transaction((priorSchema: number | undefined, ready: boolean) => {
-    const current = stamp.get()
+  const refresh = db.transaction(
+    (
+      priorSchema: number | undefined,
+      ready: ReturnType<typeof coverage>['covered'] | undefined,
+    ) => {
+      const current = stamp.get()
 
-    if (!current) {
-      throw new Error('Missing SQLite version')
-    }
+      if (!current) {
+        throw new Error('Missing SQLite version')
+      }
 
-    const covered =
-      priorSchema === current.schema
-        ? ready
-        : coverage(db.query<Definition, []>(schemaSql).all()).ready
+      const covered =
+        ready && priorSchema === current.schema
+          ? ready
+          : coverage(db.query<Definition, []>(schemaSql).all()).covered
 
-    const revisions = covered
-      ? db
-          .query<Revisions, []>(
-            'SELECT workspace, tasks FROM thread_projection_revisions WHERE id = 1',
-          )
-          .get()
-      : null
+      const revisions =
+        covered.workspace || covered.tasks
+          ? db
+              .query<Revisions, []>(
+                'SELECT workspace, tasks FROM thread_projection_revisions WHERE id = 1',
+              )
+              .get()
+          : null
 
-    return { ...current, covered, revisions }
-  })
+      return { ...current, covered, revisions }
+    },
+  )
 
   let previous: ReturnType<typeof refresh> | undefined
 
@@ -105,12 +117,12 @@ export const makeProjectionVersion = (db: Database) => {
     const current = stamp.get()
 
     if (!previous || current?.data !== previous.data || current.schema !== previous.schema) {
-      previous = refresh(previous?.schema, previous?.covered ?? false)
+      previous = refresh(previous?.schema, previous?.covered)
     }
 
     const revision = previous.revisions?.[projection]
 
-    return Number.isSafeInteger(revision)
+    return previous.covered[projection] && Number.isSafeInteger(revision)
       ? `${previous.schema}:revision:${revision}`
       : `${previous.schema}:data:${previous.data}`
   }

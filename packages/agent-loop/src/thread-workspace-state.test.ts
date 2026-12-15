@@ -251,6 +251,11 @@ test('isolates projection revisions across external commits, rolls back cleanly 
       external.run('UPDATE threads SET read_sequence = 8')
 
       const fallback = firstRow(yield* snapshot).readSequence
+      const tasks = yield* database.taskProgress(null)
+
+      external.run('INSERT INTO quota VALUES (2)')
+
+      const independent = tasks !== null && tasks === (yield* database.taskProgress(null))
 
       external.run(
         'CREATE TRIGGER projection_threads_update AFTER UPDATE ON threads BEGIN SELECT 1; END',
@@ -266,6 +271,7 @@ test('isolates projection revisions across external commits, rolls back cleanly 
         starts: started?.starts.map(({ id }) => id),
         hidden: started?.rows.length,
         read,
+        independent,
         fallback,
         replaced: firstRow(yield* snapshot).readSequence,
       }
@@ -281,6 +287,7 @@ test('isolates projection revisions across external commits, rolls back cleanly 
     starts: ['one'],
     hidden: 0,
     read: 7,
+    independent: true,
     fallback: 8,
     replaced: 9,
   })
