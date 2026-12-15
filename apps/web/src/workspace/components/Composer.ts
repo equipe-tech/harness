@@ -25,6 +25,7 @@ import type { DraftImage, ImageKey } from '../attachment-draft.ts'
 import type { Caret } from '../composer-trigger.ts'
 import type { MessageDraft } from '../message-draft.ts'
 import { modelLabel } from '../model-menu.ts'
+import { quotaPaused } from '../quota-pause.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { chipEditor } from './ChipEditor.ts'
 import type { FieldKeys } from './ChipEditor.ts'
@@ -353,21 +354,7 @@ type Controls<M> = {
 export const modelEditable = (thread: ThreadDetail) =>
   thread.runId === undefined && thread.status !== 'Running'
 
-const composerActions = <M>(h: Html.H<M>, controls: Controls<M>) => {
-  if (controls.running) {
-    return [stopButton(h, { stopping: controls.stopping, primary: true, stop: controls.stop })]
-  }
-
-  if (controls.retry !== undefined) {
-    return [
-      h.button
-        .class(buttonClass({ variant: 'secondary', size: 'xs' }))
-        .attr('type', 'button')
-        .on('click', controls.retry)
-        .children('Retry pending message'),
-    ]
-  }
-
+const draftActions = <M>(h: Html.H<M>, controls: Controls<M>) => {
   if (
     controls.continuation !== undefined &&
     !hasInputContent(controls.message.text, controls.images.images.length)
@@ -387,6 +374,26 @@ const composerActions = <M>(h: Html.H<M>, controls: Controls<M>) => {
     : undefined
 
   return [stop ?? sendButton(h, { sending: controls.sending, disabled: controls.blocked })]
+}
+
+const composerActions = <M>(h: Html.H<M>, controls: Controls<M>, limited: boolean) => {
+  if (controls.running) {
+    return [stopButton(h, { stopping: controls.stopping, primary: true, stop: controls.stop })]
+  }
+
+  if (controls.retry !== undefined) {
+    return [
+      h.button
+        .class(buttonClass({ variant: 'secondary', size: 'xs' }))
+        .attr('type', 'button')
+        .on('click', controls.retry)
+        .children('Retry pending message'),
+    ]
+  }
+
+  return limited
+    ? [sendButton(h, { sending: controls.sending, disabled: controls.blocked })]
+    : draftActions(h, controls)
 }
 
 const savedComposer = <M, R>(h: Html.H<M>, thread: ThreadDetail, slots: ComposerSlots<M, R>) =>
@@ -467,7 +474,7 @@ const liveComposer = <M, R>(
           },
         }),
         controls.images,
-        composerActions(h, controls),
+        composerActions(h, controls, quotaPaused(thread)),
       ),
     ],
     context: undefined,
