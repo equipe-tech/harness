@@ -5,6 +5,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { BrowseFolders } from '../queries/BrowseFolders.ts'
 import { GetNewChat } from '../queries/GetNewChat.ts'
 import { GetProjectCheckout } from '../queries/GetProjectCheckout.ts'
+import { GetProviderUsage } from '../queries/GetProviderUsage.ts'
 import { ListSkills } from '../queries/ListSkills.ts'
 import { fileSearchDebounce, SearchFiles } from '../queries/SearchFiles.ts'
 import { chosenProject, isPath, newChatFileSearch, newChatSkillList } from './new-chat-state.ts'
@@ -12,6 +13,13 @@ import type { NewChatModel } from './new-chat-state.ts'
 
 export const newChatQueries = {
   newChat: { query: GetNewChat, args: () => ({}) },
+  usage: {
+    query: GetProviderUsage,
+    restore: false as const,
+    dropPrevious: true as const,
+    args: ({ model }: { readonly model: NewChatModel }) =>
+      model.open === 'Model' && !model.sending ? {} : undefined,
+  },
   folders: {
     query: BrowseFolders,
     dropPrevious: true as const,

@@ -30,6 +30,12 @@ bun packages/provider-claude/scripts/accounts.ts remove <email or key>
 
 `add` creates a configuration directory and runs `claude auth login --claudeai` in it. Sign in with another account than the existing ones. `remove` signs the CLI out of the directory of that account and deletes the directory. The default account follows the CLI sign-in. Run `claude auth logout` to remove it.
 
+## Subscription usage
+
+`probeUsage(account)` checks the CLI version and verifies the sign-in in the selected configuration directory before and after the probe. It starts a separate stream-json process with hooks, tools, MCP servers, and session persistence disabled. It sends only `initialize` and `get_usage`, with `skip_behaviors` to avoid scanning transcripts. It never sends a prompt or uses a parked session. The entire check has a 15-second deadline.
+
+The probe reports plan windows, including model-specific weekly limits, and the intersection of CLI effort levels with the active model catalog. If the sign-in changes, the provider discards the report. Failed probes return a health status without CLI error text. During a model request, the provider still reads `unifiedWindows` and fills a missing window from the top-level rate limit without replacing a valid unified observation.
+
 ## Tool exchange
 
 The agent loop starts a tool when its block closes. The CLI asks for each result through an in-band MCP `tools/call`, one request at a time.

@@ -11,11 +11,15 @@ const subscriptionOverrides = [
   'ANTHROPIC_FOUNDRY_API_KEY',
   'ANTHROPIC_FOUNDRY_AUTH_TOKEN',
   'ANTHROPIC_AWS_API_KEY',
+  'CLAUDE_CODE_OAUTH_TOKEN',
+  'CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR',
+  'CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR',
   'CLAUDE_CODE_USE_BEDROCK',
   'CLAUDE_CODE_USE_MANTLE',
   'CLAUDE_CODE_USE_VERTEX',
   'CLAUDE_CODE_USE_FOUNDRY',
   'CLAUDE_CODE_USE_ANTHROPIC_AWS',
+  'CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD',
 ]
 
 const selectsShortTtl = (name: string) =>
@@ -73,23 +77,13 @@ const thinkingArgs = (level: ThinkingLevel): ReadonlyArray<string> =>
         'summarized',
       ]
 
-export const launchArguments = (
-  request: Pick<ModelRequest, 'model' | 'thinking'>,
-  systemPromptFile: string,
-): ReadonlyArray<string> => [
+const streamArguments = [
   '-p',
   '--input-format',
   'stream-json',
   '--output-format',
   'stream-json',
   '--verbose',
-  '--include-partial-messages',
-  '--model',
-  request.model,
-  '--permission-prompt-tool',
-  'stdio',
-  '--permission-mode',
-  'default',
   '--strict-mcp-config',
   '--setting-sources',
   '',
@@ -97,9 +91,29 @@ export const launchArguments = (
   '--no-chrome',
   '--tools',
   '',
+  '--no-session-persistence',
+]
+
+export const usageArguments = [
+  ...streamArguments,
+  '--settings',
+  JSON.stringify({ disableAllHooks: true }),
+]
+
+export const launchArguments = (
+  request: Pick<ModelRequest, 'model' | 'thinking'>,
+  systemPromptFile: string,
+): ReadonlyArray<string> => [
+  ...streamArguments,
+  '--include-partial-messages',
+  '--model',
+  request.model,
+  '--permission-prompt-tool',
+  'stdio',
+  '--permission-mode',
+  'default',
   '--session-id',
   crypto.randomUUID(),
-  '--no-session-persistence',
   '--system-prompt-file',
   systemPromptFile,
   ...thinkingArgs(request.thinking),
@@ -110,7 +124,7 @@ export const launchArguments = (
 export const minimumCliVersion = '2.1.265'
 
 export const readCliVersion = (output: string): string | undefined =>
-  /(\d+\.\d+\.\d+)(?=\s|$)/.exec(output.trim())?.[1]
+  /^(\d{1,6}\.\d{1,6}\.\d{1,6})(?=\s|$)/.exec(output.trim())?.[1]
 
 export const supportsStructuredImport = (version: string): boolean =>
   Bun.semver.satisfies(version, '>=2.1.292')

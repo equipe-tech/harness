@@ -1,6 +1,8 @@
-import type { AccountChoice } from '@harness/contracts/provider-account'
 import type { ModelChoice, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
+
+import { accountSettings } from './model-accounts.ts'
+import type { PickerAccount } from './model-accounts.ts'
 
 export const ModelSettings = Schema.Struct({
   model: Schema.String,
@@ -18,13 +20,6 @@ export type ModelSummary = ModelSettings & {
   readonly name?: string
 }
 
-const connectedAccount = (
-  accounts: ReadonlyArray<AccountChoice>,
-  provider: ThreadSummary['provider'],
-  wanted: string | null | undefined,
-) =>
-  accounts.find(({ id, ...account }) => id === wanted && account.provider === provider)?.id ?? null
-
 const supported = (choices: ReadonlyArray<string>, candidates: ReadonlyArray<string>) =>
   candidates.find((candidate) => choices.includes(candidate)) ?? choices[0]
 
@@ -32,7 +27,7 @@ export const chosenModel = (
   models: ReadonlyArray<ModelChoice>,
   defaults: ModelSettings,
   settings: ModelSettings | null,
-  accounts: ReadonlyArray<AccountChoice> = [],
+  accounts: ReadonlyArray<PickerAccount> = [],
 ): ChosenModel => {
   const wanted = settings ?? defaults
 
@@ -43,7 +38,8 @@ export const chosenModel = (
     return { ...defaults, account: defaults.account ?? null, choice }
   }
 
-  const thinking = supported(choice.thinkingLevels, [wanted.thinking, defaults.thinking])
+  const { account, thinkingLevels } = accountSettings(accounts, choice, wanted.account)
+  const thinking = supported(thinkingLevels, [wanted.thinking, defaults.thinking])
 
   const speed = supported(choice.speeds, [
     wanted.speed,
@@ -52,18 +48,39 @@ export const chosenModel = (
   ])
 
   return {
-    choice,
+    choice: { ...choice, thinkingLevels },
     model: choice.id,
     thinking: thinking ?? defaults.thinking,
     speed: speed ?? defaults.speed,
-    account: connectedAccount(accounts, choice.provider, wanted.account),
+    account,
   }
 }
 
-export const providerAccounts = (
-  accounts: ReadonlyArray<AccountChoice>,
-  provider: ThreadSummary['provider'] | undefined,
-) => accounts.filter((account) => account.provider === provider)
+export const pickedModel = (
+  models: ReadonlyArray<ModelChoice>,
+  defaults: ModelSettings,
+  current: ChosenModel,
+  settings: ModelSettings,
+  accounts: ReadonlyArray<PickerAccount>,
+) => {
+  const target = models.find(({ id }) => id === settings.model)
+
+  if (!target) {
+    return undefined
+  }
+
+  const account = current.choice?.provider === target.provider ? (settings.account ?? null) : null
+  const next = chosenModel(models, defaults, { ...settings, account }, accounts)
+
+  if (
+    account !== next.account ||
+    (target.thinkingLevels.length > 0 && !next.choice?.thinkingLevels.length)
+  ) {
+    return undefined
+  }
+
+  return next
+}
 
 export const modelSummary = (
   chosen: ChosenModel,

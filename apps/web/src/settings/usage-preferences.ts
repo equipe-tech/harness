@@ -84,6 +84,7 @@ export const usageCards = (
 
       return {
         id,
+        account,
         provider: account.provider,
         number,
         heading: number ? `${account.provider} ${number}` : account.provider,

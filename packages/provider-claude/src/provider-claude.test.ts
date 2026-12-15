@@ -10,7 +10,7 @@ import type { ModelMessage } from '@harness/agent-loop/thread-projections'
 import { ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Layer, Option, Result, Stream } from 'effect'
 import type { Schema } from 'effect'
-import { ChildProcessSpawner } from 'effect/process'
+import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import { TestClock } from 'effect/testing'
 
 import {
@@ -302,8 +302,15 @@ const parkedHandoffFrame = (rateLimitInfo: Schema.Json) =>
       Effect.map(ChildProcessSpawner.ChildProcessSpawner, (spawner) =>
         ChildProcessSpawner.make((command) =>
           spawner.spawn(command).pipe(
-            Effect.map((child) =>
-              ChildProcessSpawner.makeHandle({
+            Effect.map((child) => {
+              if (
+                !ChildProcess.isStandardCommand(command) ||
+                !command.args.includes('stream-json')
+              ) {
+                return child
+              }
+
+              return ChildProcessSpawner.makeHandle({
                 ...child,
                 stdout: child.stdout.pipe(
                   Stream.decodeText(),
@@ -313,8 +320,8 @@ const parkedHandoffFrame = (rateLimitInfo: Schema.Json) =>
                   Stream.flatten,
                   Stream.encodeText,
                 ),
-              }),
-            ),
+              })
+            }),
           ),
         ),
       ),

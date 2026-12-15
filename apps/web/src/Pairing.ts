@@ -1,3 +1,5 @@
+import { workspaceScopeHeader } from '@harness/contracts/workspace-rpc'
+
 import { storeAccess } from './Access.ts'
 
 const explain = (status: HTMLElement, ...content: ReadonlyArray<Node | string>) => {
@@ -21,8 +23,10 @@ export const pairBrowser = (status: HTMLElement) => {
 
   fetch('/session', { method: 'POST', body: token, redirect: 'error' }).then(
     async (response) => {
-      if (response.ok) {
-        storeAccess(await response.text())
+      const workspace = response.headers.get(workspaceScopeHeader)
+
+      if (response.ok && workspace) {
+        storeAccess(await response.text(), workspace)
 
         location.replace('/')
       } else {

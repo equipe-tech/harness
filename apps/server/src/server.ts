@@ -8,6 +8,7 @@ import {
   WorkspaceRpc,
   WorkspaceUploadRpc,
   workspaceRpcPath,
+  workspaceScopeHeader,
   workspaceSocketPath,
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
@@ -23,6 +24,7 @@ import {
   sessionCrypto,
   sessionKey,
   verifySession,
+  workspaceScope,
 } from './browser-session.ts'
 import { GitHubConnection } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
@@ -99,6 +101,7 @@ const browserSessions = (bytes: Uint8Array, url: URL) =>
     const key = yield* sessionKey(bytes)
     const crypto = yield* Effect.context<Mac.Mac | SecureRandom.SecureRandom>()
     const codes = pairingCodes()
+    const scope = yield* workspaceScope(key)
 
     const verify = (session: string) =>
       Clock.currentTimeMillis.pipe(
@@ -111,7 +114,9 @@ const browserSessions = (bytes: Uint8Array, url: URL) =>
       const code = yield* Effect.orElseSucceed(request.text, () => '')
 
       return (yield* codes.redeem(code, yield* monotonicMillis))
-        ? HttpServerResponse.text(yield* mintSession(key, yield* Clock.currentTimeMillis))
+        ? HttpServerResponse.text(yield* mintSession(key, yield* Clock.currentTimeMillis), {
+            headers: { [workspaceScopeHeader]: scope },
+          })
         : denied(401)
     }).pipe(Effect.provideContext(crypto))
 

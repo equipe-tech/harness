@@ -292,38 +292,91 @@ export class CreateProjectStream extends Context.Service<
   (request: CreateProject) => Stream.Stream<ProjectCreation, WorkspaceError>
 >()('web/CreateProjectStream') {}
 
+const threadSnapshots = (
+  open: OpenWatch,
+  id: ThreadId,
+  detailGeneration: (previous: number | undefined, firstDetail: boolean) => number,
+) =>
+  Stream.suspend(() => {
+    let generation: number | undefined
+    let latest: typeof WatchedThread.Type | undefined
+
+    return open((client, headers) =>
+      client.WatchThread(
+        { id },
+        { headers: Headers.set(Headers.fromInput(headers), threadMetadataHeader, '1') },
+      ),
+    ).pipe(
+      Stream.map((frame) => {
+        if (frame._tag === 'Detail') {
+          if (frame.thread.id !== id || frame.thread.sequence < (latest?.sequence ?? 0)) {
+            return undefined
+          }
+
+          generation = detailGeneration(generation, latest === undefined)
+        }
+
+        latest = applyThreadFrame(latest, frame, generation)
+
+        return latest
+      }),
+      Stream.filter((thread) => thread !== undefined),
+      Stream.catch((error) => {
+        const previous = latest
+
+        latest = undefined
+
+        if (error.reason !== 'Unavailable' || previous?.reconnectGeneration === undefined) {
+          return Stream.fail(error)
+        }
+
+        const { reconnectGeneration: _, ...retained } = previous
+
+        return Stream.succeed(retained).pipe(Stream.concat(Stream.fail(error)))
+      }),
+      Stream.retry(watchRetry),
+    )
+  })
+
 const conversationWatches = (open: OpenWatch) =>
   Layer.suspend(() => {
-    let generation = 0
+    let workspaceGeneration = 0
+    let pendingGeneration: number | undefined
+    let nextGeneration = 1
+
+    const reserveGeneration = () => {
+      pendingGeneration ??= nextGeneration++
+
+      return pendingGeneration
+    }
 
     const workspace = workspaceSnapshots(open).pipe(
       Stream.map((snapshot) => {
         if (snapshot.reconnecting) {
-          generation++
+          workspaceGeneration = reserveGeneration()
+        } else {
+          pendingGeneration = undefined
         }
 
-        return watchedSnapshot(snapshot, generation)
+        return watchedSnapshot(snapshot, workspaceGeneration)
       }),
     )
 
+    const detailGeneration = (previous: number | undefined, firstDetail: boolean) => {
+      if (previous === undefined || previous < workspaceGeneration) {
+        return workspaceGeneration
+      }
+
+      if (firstDetail) {
+        return reserveGeneration()
+      }
+
+      return previous === pendingGeneration ? previous : workspaceGeneration
+    }
+
     return Layer.merge(
       Layer.succeed(WorkspaceWatch, workspace),
-      Layer.succeed(ThreadWatch, (id) =>
-        open((client, headers) =>
-          client
-            .WatchThread(
-              { id },
-              { headers: Headers.set(Headers.fromInput(headers), threadMetadataHeader, '1') },
-            )
-            .pipe(
-              Stream.scan(
-                (): typeof WatchedThread.Type | undefined => undefined,
-                (thread, frame) => applyThreadFrame(thread, frame, generation),
-              ),
-              Stream.filter((thread) => thread !== undefined),
-            ),
-        ).pipe(Stream.retry(watchRetry)),
-      ),
+      Layer.succeed(ThreadWatch, (id) => threadSnapshots(open, id, detailGeneration)),
     )
   })
 

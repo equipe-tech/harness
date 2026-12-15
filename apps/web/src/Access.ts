@@ -1,18 +1,18 @@
-import { Equal, Redacted } from 'effect'
+import { Option, Redacted, Schema } from 'effect'
 
 import { isSavedDraftKey, newChatDraftKey } from './workspace/saved-drafts.ts'
 
 const sessionKey = 'harness/session'
 
-const accessToken = () => {
-  const value = localStorage.getItem(sessionKey)
+const pairing = Schema.fromJsonString(
+  Schema.Struct({ session: Schema.NonEmptyString, workspace: Schema.NonEmptyString }),
+)
 
-  return value === null ? undefined : Redacted.make(value)
-}
+export const storeAccess = (session: string, workspace: string) =>
+  localStorage.setItem(sessionKey, Schema.encodeSync(pairing)({ session, workspace }))
 
-export const storeAccess = (session: string) => localStorage.setItem(sessionKey, session)
-
-const guardedStorage = (active: () => boolean): Storage => {
+const guardedStorage = (active: () => boolean, prefix: string): Storage => {
+  const scoped = (key: string) => (isSavedDraftKey(key) ? prefix + key : key)
   let ownedDraft: string | null = null
 
   const storage = (key?: string) => {
@@ -27,10 +27,18 @@ const guardedStorage = (active: () => boolean): Storage => {
     get length() {
       return localStorage.length
     },
-    key: (index) => localStorage.key(index),
+    key: (index) => {
+      const key = localStorage.key(index)
+
+      if (!key || !prefix) {
+        return key
+      }
+
+      return key.startsWith(prefix) ? key.slice(prefix.length) : isSavedDraftKey(key) ? null : key
+    },
     clear: () => storage().clear(),
     getItem: (key) => {
-      const value = storage(key).getItem(key)
+      const value = storage(key).getItem(scoped(key))
 
       if (key === newChatDraftKey) {
         ownedDraft = value
@@ -39,7 +47,7 @@ const guardedStorage = (active: () => boolean): Storage => {
       return value
     },
     setItem: (key, value) => {
-      storage(key).setItem(key, value)
+      storage(key).setItem(scoped(key), value)
 
       if (key === newChatDraftKey) {
         ownedDraft = value
@@ -48,8 +56,8 @@ const guardedStorage = (active: () => boolean): Storage => {
     removeItem: (key) => {
       const store = storage(key)
 
-      if (key !== newChatDraftKey || store.getItem(key) === ownedDraft) {
-        store.removeItem(key)
+      if (key !== newChatDraftKey || store.getItem(scoped(key)) === ownedDraft) {
+        store.removeItem(scoped(key))
       }
 
       if (key === newChatDraftKey) {
@@ -60,12 +68,15 @@ const guardedStorage = (active: () => boolean): Storage => {
 }
 
 export const openAccess = () => {
-  const token = accessToken()
-  const current = () => Equal.equals(token, accessToken())
-  let ended = false
+  const saved = localStorage.getItem(sessionKey)
+  const paired = Option.getOrUndefined(Schema.decodeUnknownOption(pairing)(saved))
+  const token = saved === null ? undefined : Redacted.make(paired?.session ?? saved)
+  const prefix = paired ? `harness/workspace/${paired.workspace}/` : ''
+  const current = () => saved === localStorage.getItem(sessionKey)
+  const lifetime = new AbortController()
 
   const redirect = () => {
-    ended = true
+    lifetime.abort()
 
     location.replace('/locked')
   }
@@ -81,7 +92,7 @@ export const openAccess = () => {
       localStorage.removeItem(sessionKey)
 
       Object.keys(localStorage)
-        .filter(isSavedDraftKey)
+        .filter((key) => key.startsWith(prefix) && isSavedDraftKey(key.slice(prefix.length)))
         .forEach((key) => localStorage.removeItem(key))
     }
 
@@ -89,11 +100,11 @@ export const openAccess = () => {
   }
 
   const lock = () => {
-    if (ended) {
+    if (lifetime.signal.aborted) {
       return
     }
 
-    ended = true
+    lifetime.abort()
 
     if (navigator.locks) {
       void navigator.locks.request(newChatDraftKey, clear).catch(clear)
@@ -103,8 +114,9 @@ export const openAccess = () => {
   }
 
   return {
+    signal: lifetime.signal,
     token: () => token,
     lock,
-    storage: guardedStorage(() => !ended && current()),
+    storage: guardedStorage(() => !lifetime.signal.aborted && current(), prefix),
   }
 }
