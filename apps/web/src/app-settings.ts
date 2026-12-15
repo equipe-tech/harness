@@ -24,8 +24,15 @@ import { threadsPage } from './settings/components/ThreadsPage.ts'
 import { UsagePage } from './settings/components/UsagePage.ts'
 import { ApplyTheme, SavePreferences, savePreferences } from './settings/preferences.ts'
 import type { Preferences } from './settings/preferences.ts'
-import { AnnounceQuota, CloseQuota, quotaNotices } from './settings/quota-alerts.ts'
+import {
+  AnnounceQuota,
+  CloseQuota,
+  quotaNotices,
+  QuotaPolling,
+  watchQuotaAccess,
+} from './settings/quota-alerts.ts'
 import type { SettingsArea } from './settings/settings-area.ts'
+import { accessChanges } from './settings/system-notifications.ts'
 import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
 import { shownRail } from './workspace/sidebar-rail.ts'
 import { isArchived, isWorker } from './workspace/thread-summary.ts'
@@ -42,6 +49,7 @@ export const settingsLayer = Layer.mergeAll(
   AnnounceThread.layer,
   AnnounceQuota.layer,
   CloseQuota.layer,
+  QuotaPolling.layer,
 )
 
 export const openedSettings = ({ chatStart, creating }: AppModel) =>
@@ -71,18 +79,32 @@ export const savedPreferences = (previous: Preferences, next: Preferences) => [
     : [ApplyTheme.make({ theme: next.theme, colors: next.colors }).pipe(Command.asNoop)]),
 ]
 
+export const quotaObservationSubscription = Subscription.make(
+  'quota-observations',
+  Stream.map(quotaNotices, AppMessage.ObservedQuota),
+)
+
 export const quotaAlertSubscription = (
   workspace: WorkspaceResult,
-  { inAppNotifications, systemNotifications }: Preferences,
-) =>
-  (inAppNotifications || systemNotifications) &&
-  AsyncResult.isSuccess(workspace) &&
-  !workspace.value.preview &&
-  !workspace.value.reconnecting &&
-  Subscription.make(
-    inAppNotifications ? `quota-alerts-app-${systemNotifications}` : 'quota-alerts',
-    Stream.map(quotaNotices(inAppNotifications, systemNotifications), AppMessage.ObservedQuota),
+  { preferences, visible }: Pick<AppModel, 'preferences' | 'visible'>,
+) => {
+  const inApp = visible && preferences.inAppNotifications
+  const system = preferences.systemNotifications
+
+  if (
+    !(inApp || system) ||
+    !AsyncResult.isSuccess(workspace) ||
+    workspace.value.preview ||
+    workspace.value.reconnecting
+  ) {
+    return Subscription.make('quota-alerts-off', watchQuotaAccess(false))
+  }
+
+  return Subscription.make(
+    inApp ? `quota-alerts-app-${system}` : 'quota-alerts',
+    watchQuotaAccess(inApp, system ? accessChanges : undefined),
   )
+}
 
 export const appSettingsMenu = (h: H, area: SettingsArea, state: AppModel) =>
   settingsMenu(h, area, state.panelOpen, {

@@ -1,7 +1,7 @@
 import { ProviderName } from '@harness/contracts/provider-account'
 import type { ProviderUsage } from '@harness/contracts/provider-account'
 import type { Quota } from '@harness/contracts/provider-quota'
-import { Clock, Effect, Schema, Stream } from 'effect'
+import { Clock, Context, Effect, Layer, Schema, Stream, SubscriptionRef } from 'effect'
 import { Digest } from 'effect/crypto'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Query } from 'effect/ui'
@@ -9,7 +9,8 @@ import { Toaster } from 'effect/ui/kit'
 
 import { GetProviderUsage } from '../queries/GetProviderUsage.ts'
 import { knownQuotaWindow } from './quota-window.ts'
-import { accessChanges, systemNotifier } from './system-notifications.ts'
+import { systemNotifier } from './system-notifications.ts'
+import type { NotificationAccess } from './system-notifications.ts'
 import { defaultUsage, usageCards } from './usage-preferences.ts'
 
 export const QuotaNotice = Schema.Struct({
@@ -93,7 +94,47 @@ const backgroundChecks = Stream.unwrap(
   }),
 )
 
-const changes = GetProviderUsage.changes({}).pipe(
+type Polling = 'Off' | 'Foreground' | 'Background'
+
+const makePolling = Effect.gen(function* () {
+  const mode = yield* SubscriptionRef.make<Polling>('Off')
+
+  return {
+    changes: SubscriptionRef.changes(mode),
+    set: (next: Polling) => SubscriptionRef.set(mode, next),
+  }
+})
+
+export class QuotaPolling extends Context.Service<
+  QuotaPolling,
+  Effect.Success<typeof makePolling>
+>()('settings/QuotaPolling') {
+  static readonly layer = Layer.effect(this, makePolling)
+}
+
+export const watchQuotaAccess = (inApp: boolean, system?: Stream.Stream<NotificationAccess>) => {
+  const fallback: Polling = inApp ? 'Foreground' : 'Off'
+
+  const modes = system
+    ? Stream.map(system, (permission): Polling =>
+        permission === 'Granted' ? 'Background' : fallback,
+      )
+    : Stream.succeed(fallback)
+
+  return modes.pipe(
+    Stream.tap((mode) => QuotaPolling.use((polling) => polling.set(mode))),
+    Stream.drain,
+  )
+}
+
+const changes = Stream.unwrap(Effect.map(QuotaPolling, (polling) => polling.changes)).pipe(
+  Stream.changes,
+)
+
+export const quotaNotices = changes.pipe(
+  Stream.map((mode) => mode !== 'Off'),
+  Stream.changes,
+  Stream.switchMap((enabled) => (enabled ? GetProviderUsage.changes({}) : Stream.empty)),
   Stream.filter(AsyncResult.isSuccess),
   Stream.filter((usage) => !usage.waiting),
   Stream.mapAccumEffect(
@@ -102,23 +143,12 @@ const changes = GetProviderUsage.changes({}).pipe(
       Effect.flatMap(Clock.currentTimeMillis, (now) => quotaAlerts(previous, usage.value, now)),
   ),
   Stream.provide(Digest.layerWebCrypto),
-)
-
-export const quotaNotices = (inApp: boolean, system: boolean) => {
-  if (!system) {
-    return changes
-  }
-
-  return accessChanges.pipe(
-    Stream.switchMap((access) =>
-      access === 'Granted'
-        ? changes.pipe(Stream.drainFork(backgroundChecks))
-        : inApp
-          ? changes
-          : Stream.empty,
+  Stream.drainFork(
+    changes.pipe(
+      Stream.switchMap((mode) => (mode === 'Background' ? backgroundChecks : Stream.empty)),
     ),
-  )
-}
+  ),
+)
 
 export class AnnounceQuota extends Command.Service<AnnounceQuota>()('settings/AnnounceQuota', {
   args: { ...QuotaNotice.fields, channel: Schema.Literals(['Toast', 'System']) },

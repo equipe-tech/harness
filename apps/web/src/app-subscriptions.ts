@@ -11,7 +11,7 @@ import { escapeMessage } from './app-escape.ts'
 import { retiredAlerts, threadStatusSubscription } from './app-notifications.ts'
 import { selectedId, startingThread, threadListed } from './app-queries.ts'
 import { draftEchoSubscription, draftSaveSubscription } from './app-saved-drafts.ts'
-import { quotaAlertSubscription } from './app-settings.ts'
+import { quotaAlertSubscription, quotaObservationSubscription } from './app-settings.ts'
 import { composerThread } from './app-sheet.ts'
 import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
@@ -87,7 +87,8 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
     ),
   threadStatusSubscription(queries.workspace),
   ...retiredAlerts({ model, props, queries }),
-  quotaAlertSubscription(queries.workspace, model.preferences),
+  quotaObservationSubscription,
+  quotaAlertSubscription(queries.workspace, model),
   attentionSubscription({ model, props, queries }),
   draftSaveSubscription(model),
   draftConnectionSubscription(model, queries),
