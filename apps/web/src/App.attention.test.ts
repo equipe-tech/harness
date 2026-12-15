@@ -128,7 +128,7 @@ test('watches quotas for system notifications only in a live workspace and stops
   expect(story.subscriptions).not.toContain('quota-alerts')
 })
 
-test('opens the thread of a clicked notification and ignores a closed one', () => {
+test('opens a legacy completion inferred from Idle and ignores a closed notification', () => {
   const story = Story.start(AppNoDeps, {
     selected: null,
     initialFocus: false,
@@ -151,7 +151,11 @@ test('opens the thread of a clicked notification and ignores a closed one', () =
 
   expect([story.model.selected, story.model.settings]).toEqual([null, 'Appearance'])
 
-  observe('Done')
+  observe('Running')
+
+  observe('Idle')
+
+  expect(story.subscriptions).not.toContain('retire-legacy:Idle:thread-open')
 
   story.resolve(AnnounceThread, id)
 

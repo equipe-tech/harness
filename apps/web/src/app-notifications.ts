@@ -57,7 +57,7 @@ const stillCurrent = ({ model, queries: { workspace } }: Scope, open: Open) => {
   return (
     row !== undefined &&
     !isArchived(row, model.archives[open.id]) &&
-    row.status !== 'Idle' &&
+    (row.alert === undefined || (row.alert !== null && row.status !== 'Idle')) &&
     alertKey(open.id, row) === open.key
   )
 }
