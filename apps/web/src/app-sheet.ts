@@ -425,6 +425,11 @@ const historyKey = (
     ? undefined
     : AppMessage.SteppedPromptHistory({ id: thread.id, step })
 
+const retryCancellation = (id: ThreadId, { submission }: ThreadDraft) =>
+  submission?.cancellation === 'Failed'
+    ? AppMessage.CancelledDraftRetry({ id, inputId: submission.input.inputId })
+    : undefined
+
 const renderDraft = (
   thread: ThreadDetail,
   state: AppModel,
@@ -449,6 +454,7 @@ const renderDraft = (
     sending: draft.sending,
     running: thread.status === 'Running',
     retry: retry && AppMessage.RetryQueuedDraft({ id, inputId: retry.inputId }),
+    retryCancellation: retryCancellation(id, draft),
     cancelRetry:
       retry && draft.outbox !== null
         ? AppMessage.CancelledDraftRetry({ id, inputId: retry.inputId })

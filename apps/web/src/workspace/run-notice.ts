@@ -74,17 +74,29 @@ const stateNotice = (
   return thread.status === 'Failed' ? 'The run stopped before it finished.' : limitNotice(draft)
 }
 
-export const outboxNotice = ({ outbox, sending, message }: ThreadDraft, navigation: number) =>
-  !sending &&
-  outbox &&
-  outbox !== 'Manual' &&
-  outbox.navigation === navigation &&
-  outbox.disconnected
+export const outboxNotice = (draft: ThreadDraft, navigation: number) => {
+  const { outbox, sending, message, submission } = draft
+
+  if (submission?.cancellation) {
+    return withLengthNotice(
+      submission.cancellation === 'Saving'
+        ? 'Saving cancellation…'
+        : 'Could not save the cancellation. The pending message may return after reload.',
+      message,
+    )
+  }
+
+  return !sending &&
+    outbox &&
+    outbox !== 'Manual' &&
+    outbox.navigation === navigation &&
+    outbox.disconnected
     ? withLengthNotice(
         'Message pending. We’ll retry once on reconnect unless you edit or cancel.',
         message,
       )
     : undefined
+}
 
 export const runNotice = (
   thread: Pick<ThreadDetail, 'status' | 'runId' | 'failure'>,

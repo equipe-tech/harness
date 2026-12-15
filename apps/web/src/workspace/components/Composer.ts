@@ -287,6 +287,7 @@ type Frame<M, R, S> = {
   readonly drawer: Drawer<M> | undefined
   readonly live: boolean
   readonly notice: string | undefined
+  readonly noticeAction?: View.Content<M> | undefined
   readonly submit: (() => M) | undefined
   readonly raised: View.Children<M, R>
   readonly context: View.Children<M, R> | undefined
@@ -303,7 +304,11 @@ export const composerFrame = <M, R = never, S = never>(h: Html.H<M>, frame: Fram
     .attr('aria-label', frame.label)
     .children(
       frame.above,
-      frame.notice && h.p.class('composer-notice').attr('role', 'alert').children(frame.notice),
+      frame.notice &&
+        h.p
+          .class('composer-notice')
+          .attr('role', 'alert')
+          .children(frame.notice, frame.noticeAction && ' ', frame.noticeAction),
       h.form
         .class('composer')
         .attr('data-mode', frame.live ? 'live' : 'preview')
@@ -323,6 +328,7 @@ type Controls<M> = {
   readonly blocked: boolean
   readonly retry: M | undefined
   readonly cancelRetry: M | undefined
+  readonly retryCancellation: M | undefined
   readonly continuation: { readonly blocked: boolean } | undefined
   readonly sending: boolean
   readonly running: boolean
@@ -431,6 +437,14 @@ const liveComposer = <M, R>(
     label: 'Reply',
     live: true,
     notice: controls.notice,
+    noticeAction:
+      controls.retryCancellation === undefined
+        ? undefined
+        : h.button
+            .class(buttonClass({ variant: 'secondary', size: 'xs' }))
+            .attr('type', 'button')
+            .on('click', controls.retryCancellation)
+            .children('Retry saving cancellation'),
     submit: controls.submit,
     raised: [
       composerImages(h, controls.images),

@@ -3,6 +3,8 @@ import { expect, test } from 'bun:test'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { Effect, Layer, Schema } from 'effect'
+import { KeyValueStore } from 'effect/persistence'
 import { Component } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
 
@@ -12,7 +14,7 @@ import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { CancelThreadRun, SendThreadInput } from './workspace/components/Composer.ts'
 import { ChipTarget } from './workspace/message-draft.ts'
-import { SaveDraft } from './workspace/saved-drafts.ts'
+import { loadSavedDrafts, SaveDraft, SavedDraft } from './workspace/saved-drafts.ts'
 
 const id = ThreadId.make('offline')
 const inputId = InputId.make('original')
@@ -261,6 +263,43 @@ test('a reload restores a pending request for manual retry only', () => {
   story.send(retry).expectExact(SendThreadInput)
 
   expect(story.pending[0]?.command.args).toEqual({ id, inputId, text, mentions })
+})
+
+test('reloading a cancelled retry keeps the editor and input ID without restoring delivery', async () => {
+  const story = start().loaded('workspace', offline).send(submit).expectExact(SaveDraft)
+  const record = () => Schema.decodeUnknownSync(SavedDraft)(story.pending[0]?.command.args)
+
+  const initialDrafts = await Effect.gen(function* () {
+    yield* SaveDraft.make(record()).effect
+
+    story
+      .resolve(SaveDraft, Component.noop)
+      .send(AppMessage.CancelledDraftRetry({ id, inputId }))
+      .expectExact(SaveDraft)
+
+    yield* SaveDraft.make(record()).effect
+
+    return yield* loadSavedDrafts
+  }).pipe(
+    Effect.provide(SaveDraft.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
+    Effect.runPromise,
+  )
+
+  expect(initialDrafts).toEqual([
+    { thread: id, message, submitted: { id, inputId, text, mentions } },
+  ])
+
+  const reloaded = Story.start(AppNoDeps, { selected: id, initialDrafts })
+    .loaded('workspace', resumed)
+    .loaded('thread', fresh)
+    .send(reconnected)
+    .send(retry)
+    .expectNone()
+    .send(AppMessage.SubmittedDraft({ id, newInputId: InputId.make('replacement') }))
+    .resolve(SaveDraft, Component.noop)
+    .expectExact(SendThreadInput)
+
+  expect(reloaded.pending[0]?.command.args).toEqual({ id, inputId: 'original', text, mentions })
 })
 
 test('an edit crossing the storage write cannot deliver the earlier input', () => {
