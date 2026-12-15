@@ -4,10 +4,12 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { badgeClass } from '#components/Badge'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
 import { GetServerStatus } from '../../queries/GetServerStatus.ts'
+import { CopyButton } from '../../workspace/components/CopyButton.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
 
 const RefreshServerStatus = Command.make('settings/RefreshServerStatus', { args: {} }, () =>
@@ -18,7 +20,7 @@ const ServerPageMessage = UiSchema.TaggedEnum({ ClickedRefresh: {} })
 
 type H = Html.H<typeof ServerPageMessage.Type>
 
-const sampled = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' })
+const sampled = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium' })
 
 const memory = (bytes: number) => `${Math.round(bytes / 1024 ** 2)} MiB`
 
@@ -32,9 +34,21 @@ const diagnostics = (h: H, { heapBytes, port, diagnostics: sample }: ServerStatu
   h.details
     .class('server-diagnostics')
     .children(
-      h.summary.class('settings-row-title').children('Diagnostics'),
+      h.summary
+        .class('settings-row')
+        .children(
+          h.span.class('settings-row-title settings-strong').children('Diagnostics'),
+          h.span
+            .class('settings-row-detail')
+            .children(
+              sample
+                ? `Sampled at ${sampled.format(sample.sampledAt)}`
+                : 'Waiting for first sample',
+            ),
+          icon(h, 'chevronDown'),
+        ),
       h.dl
-        .class('server-facts')
+        .class('server-readings')
         .children(
           fact(h, 'Port', port),
           fact(h, 'Heap used', memory(heapBytes)),
@@ -45,39 +59,63 @@ const diagnostics = (h: H, { heapBytes, port, diagnostics: sample }: ServerStatu
             fact(h, 'Child memory', memory(sample.childMemoryBytes)),
           ],
         ),
-      h.p
-        .class('settings-row-detail')
-        .children(
-          sample === null
-            ? 'No diagnostic sample yet.'
-            : `Last diagnostic sample: ${sampled.format(sample.sampledAt)}`,
-        ),
     )
 
-const overview = (h: H, status: ServerStatus, waiting: boolean) =>
-  h.div
-    .class('settings-rows')
+const modes = {
+  Desktop: { label: 'Desktop server', icon: 'screen' },
+  Foreground: { label: 'Foreground server', icon: 'terminal' },
+  Service: { label: 'Background server', icon: 'server' },
+} as const
+
+const overview = (h: H, status: ServerStatus) => {
+  const mode = modes[status.mode]
+
+  return h.section
+    .class('settings-rows server-overview')
     .children(
+      h.div
+        .class('settings-row server-identity')
+        .children(
+          h.span.class('server-mark').children(icon(h, mode.icon)),
+          h.div
+            .class('settings-row-text')
+            .children(
+              h.h2.class('settings-section-title').children(mode.label),
+              h.p
+                .class('settings-row-detail settings-mono')
+                .children(`127.0.0.1:${status.port}`, h.span.children(`PID ${status.pid}`)),
+            ),
+          h.span
+            .class(badgeClass({}), 'server-running')
+            .children(icon(h, 'circleCheck'), 'Running'),
+        ),
       h.dl
         .class('server-facts')
         .children(
-          fact(h, 'Status', waiting ? 'Checking…' : 'Running'),
-          fact(h, 'Execution mode', status.mode === 'Service' ? 'Background service' : status.mode),
-          fact(h, 'Start at login', status.startup),
-          fact(h, 'PID', status.pid),
           fact(
             h,
             'Uptime',
-            status.uptimeSeconds === 0
-              ? '0s'
-              : Duration.format(Duration.seconds(status.uptimeSeconds)),
+            status.uptimeSeconds ? Duration.format(Duration.seconds(status.uptimeSeconds)) : '0s',
           ),
-          fact(h, 'Memory', memory(status.memoryBytes)),
-          fact(h, 'CPU (recent)', `${status.cpuPercent.toFixed(1)}%`),
           fact(h, 'Active runs', status.activeRuns),
+          fact(h, 'CPU (recent)', `${status.cpuPercent.toFixed(1)}%`),
+          fact(h, 'Memory', memory(status.memoryBytes)),
         ),
       diagnostics(h, status),
     )
+}
+
+const terminalCommand = (h: H, name: string) => {
+  const text = `harness service ${name}`
+
+  return h.div
+    .class('server-command')
+    .children(
+      h.span.attr('aria-hidden', 'true').children('$'),
+      h.code.class('settings-mono').children(text),
+      CopyButton(h, { key: name, props: { text, label: `Copy ${name} command` } }),
+    )
+}
 
 const serviceActions = (
   h: H,
@@ -88,16 +126,22 @@ const serviceActions = (
   const action = (name: 'install' | 'restart' | 'uninstall', label: string) =>
     native
       ? h.a
-          .class(buttonClass({ variant: 'secondary', size: 'xs' }), 'server-action')
+          .class(
+            buttonClass({
+              variant: name === 'install' ? 'primary' : name === 'restart' ? 'secondary' : 'ghost',
+              size: 'xs',
+            }),
+            'server-action',
+          )
           .attrs({
             href: waiting ? undefined : `harness-service:${name}`,
             'aria-disabled': waiting ? 'true' : undefined,
           })
-          .children(label)
-      : h.code.class('settings-mono settings-row-title').children(`harness service ${name}`)
+          .children(name === 'restart' && icon(h, 'retry'), label)
+      : terminalCommand(h, name)
 
   return h.div
-    .class('server-actions')
+    .class(native ? 'server-actions' : 'server-commands')
     .children(
       mode === 'Service'
         ? [action('restart', 'Restart'), action('uninstall', 'Uninstall')]
@@ -108,13 +152,13 @@ const serviceActions = (
 const serviceDetail = (mode: ServerStatus['mode'], native: boolean) => {
   switch (mode) {
     case 'Service':
-      return 'The server runs independently of the desktop app. Restarting or uninstalling interrupts active runs.'
+      return 'Runs continue after you quit the app. Restarting or uninstalling stops active runs.'
     case 'Foreground':
-      return 'Wait for active runs to finish, then stop the server with Ctrl-C in its terminal before installing the service.'
+      return 'Let active runs finish, then press Ctrl-C in the server terminal. Run this command to start Harness at login.'
     case 'Desktop':
       return native
-        ? 'Switch to a service to keep runs going after you quit the desktop app.'
-        : 'Wait for active runs to finish, then quit the desktop app before installing the service.'
+        ? 'Start Harness at login and keep runs going after you quit the app.'
+        : 'Let active runs finish, then quit the desktop app and run this command on the same machine.'
   }
 }
 
@@ -133,21 +177,25 @@ const service = (h: H, status: ServerStatus, nativeControls: boolean, waiting: b
             .class('settings-rows')
             .children(
               h.div
+                .class('settings-row')
+                .children(
+                  h.span.class('settings-row-title settings-strong').children('Start at login'),
+                  h.span.class('settings-row-title muted').children(status.startup),
+                ),
+              h.div
                 .class('settings-row server-service')
                 .children(
                   h.p.class('settings-row-title').children(serviceDetail(status.mode, native)),
                   serviceActions(h, status, native, waiting),
+                  !native &&
+                    h.p
+                      .class('settings-row-detail')
+                      .children(
+                        'Using a custom database? Set ',
+                        h.code.class('settings-mono').children('HARNESS_DATABASE'),
+                        ' to the same path first.',
+                      ),
                 ),
-              !native &&
-                h.p
-                  .class('settings-row settings-row-detail server-cli')
-                  .children(
-                    'Run the command on the server host. For a custom database, first run ',
-                    h.code
-                      .class('settings-mono')
-                      .children('export HARNESS_DATABASE=/path/to/threads.sqlite'),
-                    ' with the same database path as the server.',
-                  ),
             ),
     )
 }
@@ -180,7 +228,7 @@ export const ServerPageNoDeps = Html.component({
         h.h1.class('settings-title').children('Server'),
         live &&
           h.button
-            .class(buttonClass({ variant: 'ghost', size: 'sm' }))
+            .class(buttonClass({ variant: 'ghost', size: 'xs' }))
             .attrs({
               type: 'button',
               'aria-label': 'Refresh server status',
@@ -193,10 +241,7 @@ export const ServerPageNoDeps = Html.component({
       !live
         ? h.p.class('settings-status').children('Server status requires a live workspace.')
         : AsyncResult.isSuccess(status)
-          ? [
-              overview(h, status.value, status.waiting),
-              service(h, status.value, nativeControls, status.waiting),
-            ]
+          ? [overview(h, status.value), service(h, status.value, nativeControls, status.waiting)]
           : AsyncResult.isFailure(status)
             ? h.p
                 .class('settings-status')
