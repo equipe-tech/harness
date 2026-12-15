@@ -7,6 +7,7 @@ import { localDatabase, readServerState } from './local-connection.ts'
 import { serverPort } from './local-server.ts'
 import { registration, ServiceError } from './service-manager.ts'
 import type { userService } from './service-manager.ts'
+import { prepareRegistration } from './service-registration.ts'
 
 export type ServiceOperation = 'install' | 'status' | 'restart' | 'uninstall'
 
@@ -34,8 +35,6 @@ const installFile = Effect.fnUntraced(function* (
   if (!launch.path || Object.values(launch).some((value) => /\p{Cc}/u.test(String(value)))) {
     return yield* new ServiceError({ message: 'Invalid path for the Harness service.' })
   }
-
-  yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 })
 
   const temporary = yield* fs.makeTempDirectoryScoped({ directory })
   const draft = join(temporary, 'service')
@@ -125,6 +124,8 @@ export const manageService = Effect.fnUntraced(function* (
   if (action === 'status') {
     return serviceDescription(current, manager.file)
   }
+
+  yield* prepareRegistration(manager.file, action === 'install')
 
   if (action === 'uninstall') {
     if (current.loaded) {
