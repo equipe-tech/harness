@@ -2,9 +2,10 @@ import { expect, test } from 'bun:test'
 
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import type { ProviderProbe } from '@harness/contracts/provider-account'
-import { Clock, Context, Deferred, Effect, Fiber, Layer } from 'effect'
+import { Clock, Context, Deferred, Effect, Fiber, Layer, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import { ProviderAccounts } from './provider-accounts.ts'
 import { makeUsageSync } from './provider-usage-sync.ts'
 import { run, threadProject } from './scenario.test-utils.ts'
 
@@ -23,7 +24,7 @@ test('checks every login independently once in five minutes and bypasses freshne
       const { database } = yield* threadProject
       const calls: Array<string> = []
 
-      const usage = yield* makeUsageSync(database, {
+      const { usage } = yield* makeUsageSync(database, {
         usageAccounts: Effect.sync(() => ({
           accounts: [{ ...account }, { ...account, id: 'other' }],
           issues: [{ provider: 'Codex', status: 'SignedOut' }] as const,
@@ -71,7 +72,7 @@ test('a slow shared check cannot roll back a newer observation received during a
       const ledger = Context.get(yield* Layer.build(QuotaLedger.sqlite(database)), QuotaLedger)
       let requests = 0
 
-      const usage = yield* makeUsageSync(database, {
+      const { usage } = yield* makeUsageSync(database, {
         usageAccounts,
         probeUsage: () =>
           Effect.gen(function* () {
@@ -122,7 +123,7 @@ test('failed checks retain valid quota and manual refresh respects server and pr
       const { database } = yield* threadProject
       let calls = 0
 
-      const usage = yield* makeUsageSync(database, {
+      const { usage } = yield* makeUsageSync(database, {
         usageAccounts,
         probeUsage: () =>
           Effect.map(Clock.currentTimeMillis, (checkedAt): ProviderProbe => {
@@ -174,7 +175,7 @@ test('queues the third account until one of the two active probes finishes', () 
       const accounts = ['work', 'second', 'third'].map((id) => ({ ...account, id }))
       const started: Array<string> = []
 
-      const usage = yield* makeUsageSync(database, {
+      const { usage } = yield* makeUsageSync(database, {
         usageAccounts: Effect.succeed({ accounts, issues: [] }),
         probeUsage: ({ id }) =>
           Effect.gen(function* () {
@@ -219,7 +220,7 @@ test.each([
     Effect.gen(function* () {
       const { database } = yield* threadProject
 
-      const usage = yield* makeUsageSync(database, {
+      const { usage } = yield* makeUsageSync(database, {
         usageAccounts: Effect.succeed({
           accounts: [],
           issues: [{ provider: 'Claude', status }],
@@ -238,7 +239,7 @@ test('a complete catalog confirms removal even when another account or provider 
     Effect.gen(function* () {
       const { database } = yield* threadProject
 
-      const usage = yield* makeUsageSync(database, {
+      const { usage } = yield* makeUsageSync(database, {
         usageAccounts: Effect.succeed({
           accounts: [account],
           issues: [{ provider: 'Codex', status: 'Unavailable' }],
@@ -249,4 +250,73 @@ test('a complete catalog confirms removal even when another account or provider 
 
       expect(result.reason).toBe('NotFound')
     }),
+  ))
+
+test('reconnecting the same account clears cached health and rejects a prior pending check', () =>
+  run(
+    Effect.gen(function* () {
+      const { database } = yield* threadProject
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      let checks = 0
+
+      const { usage, invalidate } = yield* makeUsageSync(database, {
+        usageAccounts,
+        probeUsage: () =>
+          Effect.gen(function* () {
+            checks++
+
+            if (checks === 1) {
+              return { health: { status: 'SignedOut' as const, checkedAt: 0 }, windows: [] }
+            }
+
+            if (checks === 3) {
+              yield* Deferred.succeed(entered, undefined)
+
+              yield* Deferred.await(release)
+
+              return ready(100, 93)
+            }
+
+            return ready(0, 21)
+          }),
+      })
+
+      const controls = ProviderAccounts.fromControls(
+        [
+          {
+            provider: 'Claude',
+            signIn: () => Effect.succeed(account),
+            setDefault: () => Effect.void,
+            signOut: () => Effect.void,
+          },
+        ],
+        invalidate,
+      )
+
+      const accounts = yield* Effect.provide(ProviderAccounts, controls)
+
+      expect((yield* usage()).accounts[0]?.health?.status).toBe('SignedOut')
+
+      yield* Stream.runDrain(accounts.add('Claude'))
+
+      expect((yield* usage()).accounts[0]?.health?.status).toBe('Ready')
+
+      yield* TestClock.adjust(100)
+
+      const pending = yield* Effect.forkChild(usage(true).pipe(Effect.result))
+
+      yield* Deferred.await(entered)
+
+      yield* accounts.signOut({ provider: 'Claude', account: 'work' })
+
+      yield* Deferred.succeed(release, undefined)
+
+      expect(yield* Fiber.join(pending)).toMatchObject({
+        _tag: 'Failure',
+        failure: { reason: 'Unavailable' },
+      })
+
+      expect((yield* usage()).accounts[0]?.windows?.[0]?.usedPercent).toBe(21)
+    }).pipe(Effect.provide(TestClock.layer())),
   ))

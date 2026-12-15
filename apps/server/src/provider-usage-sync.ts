@@ -8,11 +8,12 @@ import type {
   ProviderUsage,
 } from '@harness/contracts/provider-account'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Cache, Clock, Context, Data, Effect, Layer, Semaphore } from 'effect'
+import { Cache, Clock, Context, Data, Effect, Layer, Option, Semaphore } from 'effect'
 
 import { localProviderUsage } from './provider-usage.ts'
+import { unavailable } from './workspace-unavailable.ts'
 
-class Account extends Data.Class<ProviderAccount> {}
+class Account extends Data.Class<AccountTarget> {}
 
 const interval = 5 * 60_000
 
@@ -81,14 +82,25 @@ const accountChecks = Effect.fnUntraced(function* (
   return yield* Cache.make({
     capacity: 128,
     timeToLive: '24 hours',
-    lookup: (account: Account) =>
+    lookup: ({ provider, account: id }: Account) =>
       Effect.gen(function* () {
         let latest: AccountHealth | undefined
         let strikes = 0
+        let revoked = false
 
-        const check = Effect.gen(function* () {
+        const check = Effect.fnUntraced(function* (label: string) {
+          if (revoked) {
+            return yield* unavailable()
+          }
+
+          const account = { provider, id, label }
           const started = yield* Clock.currentTimeMillis
           const report = yield* probe(account)
+
+          if (revoked) {
+            return yield* unavailable()
+          }
+
           const health = yield* record(ledger, account, report, started)
 
           latest = checkResult(health, latest, strikes)
@@ -101,10 +113,10 @@ const accountChecks = Effect.fnUntraced(function* (
         const pending = yield* Cache.make({
           capacity: 1,
           timeToLive: 0,
-          lookup: () => permits.withPermit(check),
+          lookup: (label: string) => permits.withPermit(check(label)),
         })
 
-        return (force: boolean) =>
+        const read = (label: string, force: boolean) =>
           Effect.flatMap(Clock.currentTimeMillis, (now) => {
             if (
               latest &&
@@ -113,8 +125,15 @@ const accountChecks = Effect.fnUntraced(function* (
               return Effect.succeed(latest)
             }
 
-            return Cache.get(pending, account.id)
+            return Cache.get(pending, label)
           })
+
+        return {
+          read,
+          revoke: () => {
+            revoked = true
+          },
+        }
       }),
   })
 })
@@ -132,7 +151,22 @@ export const makeUsageSync = Effect.fnUntraced(function* (
 
   const checks = provider.probeUsage ? yield* accountChecks(provider.probeUsage, ledger) : undefined
 
-  return Effect.fnUntraced(function* (force: boolean = false, target?: AccountTarget) {
+  const invalidate = Effect.fnUntraced(function* ({ provider, account }: AccountTarget) {
+    if (!checks) {
+      return
+    }
+
+    const key = new Account({ provider, account })
+    const entry = yield* Cache.getOption(checks, key)
+
+    if (Option.isSome(entry)) {
+      entry.value.revoke()
+
+      yield* Cache.invalidate(checks, key)
+    }
+  })
+
+  const usage = Effect.fnUntraced(function* (force: boolean = false, target?: AccountTarget) {
     const { accounts, issues } = yield* (
       provider.usageAccounts ?? Effect.succeed({ accounts: [], issues: [] })
     )
@@ -153,16 +187,21 @@ export const makeUsageSync = Effect.fnUntraced(function* (
       selected,
       (account) =>
         checks
-          ? Cache.get(checks, new Account(account)).pipe(
-              Effect.flatMap((check) => check(force)),
+          ? Cache.get(
+              checks,
+              new Account({ provider: account.provider, account: account.id }),
+            ).pipe(
+              Effect.flatMap(({ read }) => read(account.label, force)),
               Effect.map((health) => ({ ...account, health })),
             )
           : Effect.succeed(account),
       { concurrency: 'unbounded' },
     )
 
-    const usage = yield* localProviderUsage(filename, sqlite, Effect.succeed(listed))
+    const result = yield* localProviderUsage(filename, sqlite, Effect.succeed(listed))
 
-    return { ...usage, ...(issues.length > 0 && { issues }) } satisfies ProviderUsage
+    return { ...result, ...(issues.length > 0 && { issues }) } satisfies ProviderUsage
   })
+
+  return { usage, invalidate }
 })

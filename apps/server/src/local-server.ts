@@ -154,7 +154,7 @@ const serve = Effect.fnUntraced(function* (database: string, trace: ServerTrace,
   const key = yield* loadSessionKey(database)
   const provider = Context.get(yield* Layer.build(liveProviders(homedir())), ModelProvider)
   const { models } = provider
-  const usage = yield* makeUsageSync(database, provider)
+  const { usage, invalidate } = yield* makeUsageSync(database, provider)
 
   const accounts = (provider.accounts?.() ?? Effect.succeed([])).pipe(
     Effect.orElseSucceed(() => []),
@@ -243,7 +243,7 @@ const serve = Effect.fnUntraced(function* (database: string, trace: ServerTrace,
     organization: threadOrganizationLayer(database).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
     ),
-    accounts: ProviderAccounts.fromControls(provider.accountControls ?? []),
+    accounts: ProviderAccounts.fromControls(provider.accountControls ?? [], invalidate),
     github: GitHubConnection.layer.pipe(Layer.provide(BunServices.layer)),
     repositories: GitHubRepositories.layer.pipe(
       Layer.provide([folders, catalog, BunServices.layer]),
