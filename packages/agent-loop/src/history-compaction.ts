@@ -40,20 +40,47 @@ const summaryBudget = { minimum: 1000, maximum: 32_000 }
 
 const inlineImageTokens = 1600
 
+const messageLengthCache = new WeakMap<ModelMessage, number>()
+
+const messageCharacters = (message: ModelMessage): number => {
+  const cached = messageLengthCache.get(message)
+
+  if (cached !== undefined) {
+    return cached
+  }
+
+  const length = JSON.stringify(
+    message._tag === 'UserMessage' ? { _tag: message._tag, text: message.text } : message,
+  ).length
+
+  messageLengthCache.set(message, length)
+
+  return length
+}
+
 const requestSize = (messages: ReadonlyArray<ModelMessage>) => {
   let images = 0
+  let characters = 2
 
-  const text = messages.map((message) => {
-    if (message._tag !== 'UserMessage') {
-      return message
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index]
+
+    if (message === undefined) {
+      continue
     }
 
-    images += message.attachments.length
+    if (index > 0) {
+      characters += 1
+    }
 
-    return { _tag: message._tag, text: message.text }
-  })
+    if (message._tag === 'UserMessage') {
+      images += message.attachments.length
+    }
 
-  return { characters: JSON.stringify(text).length, imageTokens: images * inlineImageTokens }
+    characters += messageCharacters(message)
+  }
+
+  return { characters, imageTokens: images * inlineImageTokens }
 }
 
 const measuredMessages = (

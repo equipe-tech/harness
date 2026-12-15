@@ -20,6 +20,7 @@ export class StoreUnavailable extends Data.TaggedError('StoreUnavailable')<{
 
 interface CredentialStoreService {
   readonly accounts: Effect.Effect<ReadonlyArray<ChatGptAccountId>, StoreUnavailable>
+  readonly list: Effect.Effect<ReadonlyArray<ChatGptCredential>, StoreUnavailable>
   readonly get: (
     accountId: ChatGptAccountId,
   ) => Effect.Effect<Option.Option<ChatGptCredential>, StoreUnavailable>
@@ -80,28 +81,32 @@ const reconcileLegacy = (
 }
 
 const credentialStore = (vault: SecretVault): CredentialStoreService => {
-  const entries = Effect.gen(function* () {
-    const list = yield* vault.get(listEntry)
-    const legacy = yield* vault.get(legacyEntry)
-
-    if (list === null) {
-      return legacy === null
-        ? []
-        : [{ account: (yield* readCredential(legacy)).accountId, entry: legacyEntry }]
-    }
-
-    const indexed = yield* Option.match(decodeList(Redacted.value(list)), {
-      onNone: () => Effect.fail(invalid()),
-      onSome: Effect.succeed,
+  const snapshot = Effect.gen(function* () {
+    const [list, legacy] = yield* Effect.all([vault.get(listEntry), vault.get(legacyEntry)], {
+      concurrency: 'unbounded',
     })
 
-    const legacyAccount =
-      legacy === null
-        ? undefined
-        : Option.getOrUndefined(decodeCredential(Redacted.value(legacy)))?.accountId
+    const credential = legacy === null ? Option.none() : decodeCredential(Redacted.value(legacy))
 
-    return reconcileLegacy(indexed, legacyAccount)
+    if (list === null && legacy !== null && Option.isNone(credential)) {
+      return yield* Effect.fail(invalid())
+    }
+
+    const indexed =
+      list === null
+        ? []
+        : yield* Option.match(decodeList(Redacted.value(list)), {
+            onNone: () => Effect.fail(invalid()),
+            onSome: Effect.succeed,
+          })
+
+    return {
+      list: reconcileLegacy(indexed, Option.getOrUndefined(credential)?.accountId),
+      legacy: credential,
+    }
   })
+
+  const entries = Effect.map(snapshot, ({ list }) => list)
 
   const writeList = (next: ReadonlyArray<AccountEntry>) =>
     next.length === 0
@@ -121,23 +126,34 @@ const credentialStore = (vault: SecretVault): CredentialStoreService => {
     ),
   )
 
+  const loadEntry = (found: AccountEntry) =>
+    Effect.gen(function* () {
+      const value = yield* vault.get(found.entry)
+
+      if (value === null) {
+        return Option.none<ChatGptCredential>()
+      }
+
+      const credential = yield* readCredential(value)
+
+      return credential.accountId === found.account
+        ? Option.some(credential)
+        : yield* Effect.fail(invalid())
+    })
+
   return {
     accounts: Effect.map(entries, (list) => list.map(({ account }) => account)),
+    list: Effect.flatMap(snapshot, ({ list, legacy }) =>
+      Effect.forEach(
+        list,
+        (found) => (found.entry === legacyEntry ? Effect.succeed(legacy) : loadEntry(found)),
+        { concurrency: 'unbounded' },
+      ).pipe(Effect.map((saved) => saved.flatMap((entry) => Option.toArray(entry)))),
+    ),
     get: (accountId) =>
-      Effect.gen(function* () {
-        const found = yield* find(accountId)
-        const value = found === undefined ? null : yield* vault.get(found.entry)
-
-        if (value === null) {
-          return Option.none()
-        }
-
-        const credential = yield* readCredential(value)
-
-        return credential.accountId === accountId
-          ? Option.some(credential)
-          : yield* Effect.fail(invalid())
-      }),
+      Effect.flatMap(find(accountId), (found) =>
+        found === undefined ? Effect.succeedNone : loadEntry(found),
+      ),
     set: (credential) =>
       Effect.gen(function* () {
         const list = yield* replaceable

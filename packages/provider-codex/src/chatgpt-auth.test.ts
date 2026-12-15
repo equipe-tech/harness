@@ -766,6 +766,7 @@ test('does not begin either authorization flow when the credential store is unav
     unexpected,
     Layer.succeed(CredentialStore, {
       accounts: Effect.fail(unavailable),
+      list: Effect.fail(unavailable),
       get: unexpected,
       set: unexpected,
       delete: unexpected,
