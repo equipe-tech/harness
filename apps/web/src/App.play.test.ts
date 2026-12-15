@@ -1167,10 +1167,16 @@ test('restores a rejected New chat draft after reload and clears only its draft 
   await Effect.gen(function* () {
     const store = Layer.succeed(KeyValueStore.KeyValueStore, yield* KeyValueStore.KeyValueStore)
 
+    const rejected = yield* Deferred.make<CreateThread>()
+
     yield* Effect.scoped(
       Effect.gen(function* () {
         const play = yield* HtmlPlay.make(
-          app(() => Effect.void, { store }),
+          app(() => Effect.void, {
+            store,
+            create: (input) =>
+              Deferred.succeed(rejected, input).pipe(Effect.andThen(unavailable())),
+          }),
           { selected: id },
         )
 
@@ -1215,7 +1221,13 @@ test('restores a rejected New chat draft after reload and clears only its draft 
 
     yield* reloaded.click(HtmlLocator.role('button', { name: 'Send message' }))
 
-    expect(yield* Deferred.await(received)).toMatchObject({ ...message, project: '/work/harness' })
+    const first = yield* Deferred.await(rejected)
+
+    expect(yield* Deferred.await(received)).toMatchObject({
+      ...message,
+      project: '/work/harness',
+      inputId: first.inputId,
+    })
 
     yield* reloaded.expect(transcript).toExist()
 

@@ -9,8 +9,7 @@ import { Command } from 'effect/ui'
 import { withoutChips } from './chip-text.ts'
 import { ChipTarget } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
-import { blankNewChatDraft, newChatTarget } from './new-chat-draft.ts'
-import type { NewChatDraft } from './new-chat-draft.ts'
+import { blankNewChatDraft, NewChatDraft, newChatTarget } from './new-chat-draft.ts'
 import { blankDraft } from './thread-draft.ts'
 import type { ThreadDraft } from './thread-draft.ts'
 
@@ -67,7 +66,12 @@ export const savedMessage = (message: MessageDraft): SavedMessage => {
   }
 }
 
-const SavedNewChatDraft = Schema.Struct({ ...newChatTarget, message: SavedMessage })
+const SavedNewChatDraft = Schema.Struct({
+  ...newChatTarget,
+  message: SavedMessage,
+  submitted: Schema.optionalKey(NewChatDraft.fields.submitted),
+  settings: Schema.optionalKey(NewChatDraft.fields.settings),
+})
 
 export const loadNewChatDraft = Effect.gen(function* () {
   const store = KeyValueStore.toSchemaStore(yield* KeyValueStore.KeyValueStore, SavedNewChatDraft)
@@ -100,7 +104,12 @@ export const saveNewChatDraft = (current: NewChatDraft | null) => {
 
   const draft =
     current && message && message.text.trim() !== ''
-      ? { ...Struct.pick(current, Struct.keys(newChatTarget)), message }
+      ? {
+          ...Struct.pick(current, Struct.keys(newChatTarget)),
+          message,
+          settings: current.settings,
+          ...(current.submitted?.text === current.message.text && { submitted: current.submitted }),
+        }
       : null
 
   return SaveNewChatDraft.make({ draft }).pipe(Command.asNoop)
