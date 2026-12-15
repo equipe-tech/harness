@@ -63,8 +63,26 @@ export const knownQuotaWindow = (window: Quota['window']) =>
 export const currentWindows = (windows: ReadonlyArray<Quota> | null, now: number | null) =>
   windows === null ? [] : windows.filter(({ resetsAt }) => now === null || resetsAt > now)
 
-export const limitReached = (windows: ReadonlyArray<Quota>) =>
-  windows.some(({ usedPercent }) => usedPercent >= 100)
+export const quotaColumnLabel = (window: Quota['window']) => {
+  const suffix = typeof window === 'string' ? namedWindows.get(window)?.suffix.trim() : undefined
+
+  return suffix || quotaWindowLabel(window)
+}
+
+const accountWide = (window: Quota['window']) =>
+  typeof window === 'number' || namedWindows.get(window)?.suffix === ''
+
+const latestReset = (windows: ReadonlyArray<Quota>) =>
+  windows.length === 0 ? null : Math.max(...windows.map(({ resetsAt }) => resetsAt))
+
+export const accountReturn = (windows: ReadonlyArray<Quota>) =>
+  latestReset(
+    windows.filter(({ window, usedPercent }) => usedPercent >= 100 && accountWide(window)),
+  )
+
+export const accountReset = (windows: ReadonlyArray<Quota>) =>
+  latestReset(windows.filter(({ usedPercent }) => usedPercent >= 100)) ??
+  (windows.length === 0 ? null : Math.min(...windows.map(({ resetsAt }) => resetsAt)))
 
 const day = 24 * 60 * 60 * 1000
 
@@ -133,17 +151,21 @@ export const resetFormat = (locale?: string, timeZone?: string) => ({
     timeZone,
   }),
   weekday: new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone }),
+  day: new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeZone }),
   full: new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone }),
 })
 
 const localFormat = resetFormat()
+
+const sameDay = (at: number, now: number, format = localFormat) =>
+  format.day.format(at) === format.day.format(now)
 
 export const quotaResetLabel = (resetsAt: number, now: number, format = localFormat) => {
   if (!validReset(resetsAt)) {
     return ''
   }
 
-  return (resetsAt - now < day ? format.clock : format.weekday).format(resetsAt)
+  return (sameDay(resetsAt, now, format) ? format.clock : format.weekday).format(resetsAt)
 }
 
 export const quotaTimestamp = (at: number, format = localFormat.full) =>
@@ -160,6 +182,12 @@ export const quotaTime = (at: number, format = localFormat) =>
 
 export const quotaMoment = (at: number, now: number, format = localFormat) =>
   at - now < day ? `at ${format.clock.format(at)}` : quotaTime(at, format)
+
+export const quotaClock = (at: number, now: number | null, format = localFormat) =>
+  now !== null && sameDay(at, now, format) ? format.clock.format(at) : quotaTime(at, format)
+
+export const quotaWhen = (at: number, now: number, format = localFormat) =>
+  sameDay(at, now, format) ? `at ${format.clock.format(at)}` : `on ${quotaTime(at, format)}`
 
 const remaining = (resetsAt: number, now: number) => {
   const { days, hours, minutes } = Duration.parts(Duration.millis(resetsAt - now))

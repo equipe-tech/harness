@@ -20,15 +20,29 @@ const usage = {
   issues: [{ provider: 'Claude', status: 'Incompatible', version: '1.2.3' }],
 } as const
 
-test('Providers explains a missing account separately from the connected provider', () => {
+test('Providers raises an incompatible CLI above the cards and keeps the connected plan in its row', () => {
   const claude = HtmlLocator.role('region', { name: 'Claude' })
   const codex = HtmlLocator.role('region', { name: 'Codex' })
 
+  const notice =
+    'Claude Code 1.2.3 is incompatible with Harness. Update it so Claude threads can run.'
+
   HtmlScene.start(ProvidersPageNoDeps, { live: true, now: 200 })
     .loaded('usage', usage)
-    .expect(Locator.inside(claude, Locator.text('Incompatible CLI · Version 1.2.3')))
+    .expect(Locator.text(notice))
     .toExist()
-    .expect(Locator.inside(codex, Locator.text('Signed in · Plan: Team')))
+    .expect(Locator.inside(claude, Locator.text(notice)))
+    .toBeAbsent()
+    .expect(
+      Locator.inside(
+        claude,
+        Locator.text('No Claude accounts on this host. Add one and usage appears here.'),
+      ),
+    )
+    .toExist()
+    .expect(Locator.inside(codex, Locator.text('Team')))
+    .toExist()
+    .expect(Locator.inside(codex, Locator.text('43%')))
     .toExist()
 })
 

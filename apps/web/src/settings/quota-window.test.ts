@@ -34,17 +34,20 @@ test('names Codex windows by their minutes and Claude windows by their keys', ()
   ])
 })
 
-test('shows the clock time of a reset within a day and the weekday from a day on', () => {
+test('shows the clock time of a reset later today and the weekday from tomorrow on', () => {
   const now = Date.UTC(2026, 11, 7, 12)
   const minute = 60 * 1000
   const day = 24 * 60 * minute
   const format = resetFormat('en-US', 'UTC')
 
   expect(
-    [now + 3 * 60 * minute, now + day - minute, now + day, now + 2 * day].map((resetsAt) =>
-      quotaResetLabel(resetsAt, now, format),
-    ),
-  ).toEqual(['15:00', '11:59', 'Tue', 'Wed'])
+    [
+      now + 3 * 60 * minute,
+      now + 12 * 60 * minute - minute,
+      now + 12 * 60 * minute,
+      now + 2 * day,
+    ].map((resetsAt) => quotaResetLabel(resetsAt, now, format)),
+  ).toEqual(['15:00', '23:59', 'Tue', 'Wed'])
 
   expect(quotaResetTitle(now + day, format)).toMatch(/^Resets Dec 8, 2026(,| at) 12:00 PM$/u)
 })
