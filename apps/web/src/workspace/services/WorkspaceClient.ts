@@ -99,6 +99,11 @@ const watchedSnapshot = <A extends Workspace | ThreadDetail>(snapshot: A, genera
 const observeWorkspace = (open: OpenWatch) => {
   const traffic = { fullSnapshots: 0, deltas: 0, receivedRows: 0 }
   let held: WorkspaceState | undefined
+
+  const forgetCursor = () => {
+    held = held === undefined ? undefined : { ...held, cursor: undefined }
+  }
+
   let resuming = false
   let connectedAt: bigint | undefined
   let disconnectedAt: bigint | undefined
@@ -162,7 +167,7 @@ const observeWorkspace = (open: OpenWatch) => {
           }
 
           if (error.reason._tag === 'RpcClientDefect') {
-            held = undefined
+            forgetCursor()
           }
 
           return disconnected(timedOut ? 'PingTimeout' : error.reason._tag)
@@ -189,12 +194,14 @@ const observeWorkspace = (open: OpenWatch) => {
     }),
     Stream.mapEffect((frame) =>
       Effect.gen(function* () {
+        traffic.receivedRows += frame.threads.length
+
         const state = yield* confirmWorkspaceFrame(held, frame, resuming)
 
         resuming = false
 
         if (!state) {
-          held = undefined
+          forgetCursor()
 
           yield* disconnected('InvalidFrame')
 
@@ -202,8 +209,6 @@ const observeWorkspace = (open: OpenWatch) => {
         }
 
         held = state
-
-        traffic.receivedRows += frame.threads.length
 
         if (frame.sync?._tag === 'Delta') {
           traffic.deltas++

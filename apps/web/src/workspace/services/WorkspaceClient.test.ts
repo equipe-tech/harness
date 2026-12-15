@@ -510,7 +510,13 @@ test('marks retained rows as reconnecting until a fresh snapshot reorders and ed
 
 test('applies only a delta based on the held list and keeps that list until a replacement after a gap', () =>
   Effect.gen(function* () {
-    const { updates, subscribe } = yield* workspacePeer
+    const traffic: Array<unknown> = []
+
+    const logs = Logger.layer([
+      Logger.map(Logger.formatStructured, ({ annotations }) => traffic.push(annotations)),
+    ])
+
+    const { updates, subscribe } = yield* workspacePeer.pipe(Effect.provide(logs))
     const send = yield* subscribe
     const other = { ...row, id: ThreadId.make('other') }
     const from = { epoch: 'live', sequence: 1, fingerprint: 'initial' }
@@ -538,13 +544,19 @@ test('applies only a delta based on the held list and keeps that list until a re
       reconnectGeneration: 1,
     })
 
+    expect(traffic[0]).toMatchObject({ fullSnapshots: 1, deltas: 1, receivedRows: 4 })
+
     yield* TestClock.adjust('1 second')
 
     const retry = yield* subscribe
 
     yield* retry({ threads: [other], preview: false })
 
-    expect(yield* Queue.take(updates)).toEqual({
+    const reset = yield* Queue.take(updates)
+
+    expect(reset.threads[0]).toBe(first.threads[1])
+
+    expect(reset).toEqual({
       threads: [other],
       preview: false,
       reconnectGeneration: 1,
