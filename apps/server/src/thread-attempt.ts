@@ -5,7 +5,7 @@ import { matchInput, sameAnswer, sameAttachmentIds } from '@harness/agent-loop/t
 import type { Submission } from '@harness/agent-loop/thread-input'
 import { pendingInput, submittedInput } from '@harness/agent-loop/thread-projections'
 import { readInputReceiptEvents, ThreadStore } from '@harness/agent-loop/thread-store'
-import type { InputId, ThreadId } from '@harness/contracts/ids'
+import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { sameMentions } from '@harness/contracts/mention'
 import type { Mention } from '@harness/contracts/mention'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
@@ -19,6 +19,11 @@ import type { Cause, FileSystem } from 'effect'
 import { resolveSkillMentions } from './skills.ts'
 import { attachmentRejection } from './thread-attachments.ts'
 
+export type ContinuationClaim = {
+  readonly runId: RunId
+  readonly acquire: Effect.Effect<void, WorkspaceError>
+}
+
 export type Attempt =
   | {
       readonly _tag: 'Input'
@@ -30,7 +35,7 @@ export type Attempt =
   | {
       readonly _tag: 'Continuation'
       readonly id: ThreadId
-      readonly claim: Effect.Effect<void, WorkspaceError>
+      readonly claim: ContinuationClaim | undefined
       readonly started: Deferred.Deferred<void, WorkspaceError>
     }
 
@@ -39,7 +44,7 @@ export const makeContinuations = (
   attempts: ReadonlyMap<ThreadId, Attempt>,
   wakes: Set<ThreadId>,
 ) => {
-  const continuation = (id: ThreadId, claim: Effect.Effect<void, WorkspaceError> = Effect.void) => {
+  const continuation = (id: ThreadId, claim?: ContinuationClaim) => {
     const started = Deferred.makeUnsafe<void, WorkspaceError>()
 
     return Effect.as(schedule({ _tag: 'Continuation', id, started, claim }), started)
@@ -70,9 +75,30 @@ export const reject = (attempt: Attempt, error: WorkspaceError) =>
     ? Deferred.fail(attempt.accepted, error)
     : Deferred.fail(attempt.started, error)
 
-export const confirmInput = (attempt: Attempt | undefined, inputId: InputId) => {
-  if (attempt?._tag === 'Input' && attempt.request.inputId === inputId) {
-    Deferred.doneUnsafe(attempt.accepted, Effect.succeed(inputId))
+const invalidInput = () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))
+
+const continued = (event: ThreadEvent, claim: ContinuationClaim) =>
+  'runId' in event &&
+  event.runId === claim.runId &&
+  event._tag !== 'RunCancelled' &&
+  event._tag !== 'RunPaused'
+
+export const confirmProgress = (attempt: Attempt | undefined, event: ThreadEvent) => {
+  if (
+    attempt?._tag === 'Continuation' &&
+    attempt.claim &&
+    !Deferred.isDoneUnsafe(attempt.started)
+  ) {
+    Deferred.doneUnsafe(
+      attempt.started,
+      continued(event, attempt.claim) ? Effect.void : invalidInput(),
+    )
+  } else if (
+    attempt?._tag === 'Input' &&
+    event._tag === 'InputAccepted' &&
+    attempt.request.inputId === event.inputId
+  ) {
+    Deferred.doneUnsafe(attempt.accepted, Effect.succeed(event.inputId))
   }
 }
 
@@ -239,8 +265,6 @@ export const submitReply = (
     return yield* submit
   })
 
-const invalidInput = () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))
-
 const attemptMentions = (
   fs: FileSystem.FileSystem,
   home: string,
@@ -299,6 +323,23 @@ const resumeQueuedInput = Effect.fnUntraced(function* (
   }
 })
 
+const continueRun = Effect.fnUntraced(function* (
+  loop: AgentLoop['Service'],
+  { id, started, claim }: Extract<Attempt, { readonly _tag: 'Continuation' }>,
+) {
+  if (claim) {
+    yield* claim.acquire
+  } else {
+    yield* Deferred.succeed(started, undefined)
+  }
+
+  yield* loop.run(id)
+
+  if (!Deferred.isDoneUnsafe(started)) {
+    return yield* new WorkspaceError({ reason: 'Unavailable' })
+  }
+})
+
 export const runAttempt =
   (database: string, fs: FileSystem.FileSystem, home: string) =>
   (current: Attempt, thread: SavedThread) =>
@@ -310,13 +351,7 @@ export const runAttempt =
       }
 
       if (current._tag === 'Continuation') {
-        yield* current.claim
-
-        yield* Deferred.succeed(current.started, undefined)
-
-        yield* loop.run(current.id)
-
-        return
+        return yield* continueRun(loop, current)
       }
 
       const { request, accepted, account } = current

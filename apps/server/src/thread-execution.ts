@@ -46,7 +46,7 @@ import { threadAttachments } from './thread-attachments.ts'
 import {
   cancelledBy,
   clientInputRejection,
-  confirmInput,
+  confirmProgress,
   isAnswered,
   joinAttempt,
   makeContinuations,
@@ -169,8 +169,8 @@ export const threadExecutionLayer = <E>(
 
         outputs.observe(output)
 
-        if (output._tag === 'EventAppended' && output.event._tag === 'InputAccepted') {
-          confirmInput(attempts.get(output.threadId), output.event.inputId)
+        if (output._tag === 'EventAppended') {
+          confirmProgress(attempts.get(output.threadId), output.event)
         }
 
         if (output._tag === 'EventAppended' && output.event._tag === 'TaskFinished') {

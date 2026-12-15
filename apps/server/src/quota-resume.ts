@@ -8,6 +8,7 @@ import { Array, Clock, Deferred, Effect, FiberMap, FileSystem, Option, Schedule 
 import { makeQuotaResumeStore, quotaPause } from './quota-resume-store.ts'
 import type { ResumeJob } from './quota-resume-store.ts'
 import { clientInputRejection, savedEvents, storedThread } from './thread-attempt.ts'
+import type { ContinuationClaim } from './thread-attempt.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import type { MeterSources } from './workspace-meters.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -26,7 +27,7 @@ type Execution = {
   readonly busy: (id: ThreadId) => boolean
   readonly continuation: (
     id: ThreadId,
-    claim: Effect.Effect<void, WorkspaceError>,
+    claim: ContinuationClaim,
   ) => Effect.Effect<Deferred.Deferred<void, WorkspaceError>>
 }
 
@@ -108,6 +109,12 @@ const setup = Effect.fnUntraced(function* (
   const timers = yield* FiberMap.make<string>()
   const changed = (id: ThreadId) => Effect.sync(() => execution.changes.publish(id, 'Interactive'))
 
+  const live = (id: ThreadId) =>
+    threadRunIsLive(database, id).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.mapError(unavailable),
+    )
+
   const validate = (job: ResumeJob) =>
     currentPause(database, sources, job).pipe(
       Effect.filterOrFail(
@@ -144,26 +151,26 @@ const setup = Effect.fnUntraced(function* (
 
       const next = { ...job, resetsAt: quota.resetsAt, windows }
 
-      if (!(yield* store.postpone(next))) {
-        return yield* stale()
-      }
+      yield* store.postpone(job, next)
 
       yield* changed(job.id)
 
       return next
     }
 
-    const claim = validate(job).pipe(Effect.andThen(store.remove(job, job.token)))
+    const acquire = validate(job).pipe(Effect.andThen(store.claim(job)))
 
     const started = yield* Effect.uninterruptible(
       Effect.suspend(() =>
         execution.busy(job.id)
           ? Effect.fail(new WorkspaceError({ reason: 'Busy' }))
-          : execution.continuation(job.id, claim),
+          : execution.continuation(job.id, { runId: job.runId, acquire }),
       ),
     )
 
     yield* Deferred.await(started)
+
+    yield* store.remove(job)
   })
 
   const watch = (job: ResumeJob) =>
@@ -174,16 +181,16 @@ const setup = Effect.fnUntraced(function* (
         let current: ResumeJob | undefined = job
 
         while (current !== undefined) {
-          yield* waitUntil(current.resetsAt)
+          const pending: ResumeJob = current
 
-          current = yield* attempt(current).pipe(
+          yield* waitUntil(pending.resetsAt)
+
+          current = yield* attempt(pending).pipe(
             Effect.retry({
               schedule: backoff,
               while: ({ reason }) => reason === 'Busy' || reason === 'Unavailable',
             }),
-            Effect.catch(() =>
-              store.remove(job, job.token).pipe(Effect.ignore, Effect.as(undefined)),
-            ),
+            Effect.catch(() => store.remove(pending).pipe(Effect.ignore, Effect.as(undefined))),
           )
         }
 
@@ -197,7 +204,7 @@ const setup = Effect.fnUntraced(function* (
     const { id, change } = request
 
     if (change._tag === 'Cancel') {
-      yield* store.remove(request, change.token)
+      yield* store.cancel(request, change.token, live(id))
 
       yield* changed(id)
 
@@ -219,13 +226,7 @@ const setup = Effect.fnUntraced(function* (
       return yield* stale()
     }
 
-    if (
-      execution.busy(id) ||
-      (yield* threadRunIsLive(database, id).pipe(
-        Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.mapError(unavailable),
-      ))
-    ) {
+    if (execution.busy(id) || (yield* live(id))) {
       return yield* new WorkspaceError({ reason: 'Busy' })
     }
 

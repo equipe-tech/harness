@@ -10,6 +10,7 @@ import { TestClock } from 'effect/testing'
 
 import {
   assistantText,
+  hold,
   responseEnded,
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
@@ -35,6 +36,8 @@ const limited: ProviderUsage = {
 const refreshed: ProviderUsage = {
   accounts: [{ ...work, windows: [available, { ...available, window: 60 }] }],
 }
+
+const recover: QuotaSources['usage'] = (force) => Effect.succeed(force ? refreshed : limited)
 
 const answer = () => Stream.make(assistantText('Continued.'), responseEnded())
 
@@ -134,6 +137,112 @@ test('recovers one opt-in after restart and resumes the bound run without anothe
       expect(provider.requestAt(0)).toMatchObject({ runId: 'limited', account: { value: 'work' } })
       expect(history.filter(({ _tag }) => _tag === 'InputQueued')).toHaveLength(1)
       expect((yield* detail).quotaResume).toBeUndefined()
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('restores an interrupted claim until the bound run commits its first event', () =>
+  run(
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const committed = yield* Deferred.make<void>()
+
+      const provider = scriptedProvider([
+        () => hold(entered),
+        () => Stream.concat(Stream.make(assistantText('Continued.')), hold(committed)),
+      ])
+
+      const { start, seed, request, target, detail, events, database } = yield* fixture(
+        recover,
+        provider,
+      )
+
+      yield* seed
+
+      const before = yield* events
+      using db = new Database(database)
+      const jobs = Effect.sync(() => db.query('SELECT thread_id FROM thread_quota_resumes').all())
+
+      const token = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const execution = yield* start
+
+          yield* execution.setQuotaResume(request)
+
+          const saved = (yield* detail).quotaResume?.schedule?.token ?? ''
+
+          yield* TestClock.setTime(2000)
+
+          yield* Deferred.await(entered)
+
+          expect(yield* events).toEqual(before)
+
+          expect(yield* jobs).toEqual([{ thread_id: target.id }])
+
+          const cancel = execution.setQuotaResume({
+            ...target,
+            change: { _tag: 'Cancel', token: saved },
+          })
+
+          expect(yield* Effect.flip(cancel)).toMatchObject({ reason: 'Busy' })
+
+          return saved
+        }),
+      )
+
+      expect((yield* detail).quotaResume?.schedule).toEqual({ token, resetsAt: 2000 })
+
+      yield* start
+
+      yield* Deferred.await(committed)
+
+      expect((yield* events).at(-1)).toMatchObject({ _tag: 'ItemCompleted', runId: 'limited' })
+      expect(provider.requests).toHaveLength(2)
+      expect(provider.requestAt(1)).toMatchObject({ runId: 'limited', account: { value: 'work' } })
+      expect(yield* TestClock.withLive(pollUntil(jobs, (rows) => rows.length === 0))).toEqual([])
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('retries a claimed schedule when storage rejects all progress', () =>
+  run(
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+
+      const provider = scriptedProvider([
+        () => Stream.unwrap(Deferred.succeed(entered, undefined).pipe(Effect.as(answer()))),
+        answer,
+      ])
+
+      const { start, seed, request, database, detail, events } = yield* fixture(recover, provider)
+
+      yield* seed
+
+      using db = new Database(database)
+
+      db.run(`CREATE TRIGGER reject_progress BEFORE INSERT ON thread_events
+        BEGIN SELECT RAISE(ABORT, 'rejected'); END`)
+
+      const execution = yield* start
+
+      yield* execution.setQuotaResume(request)
+
+      yield* TestClock.setTime(2000)
+
+      yield* Deferred.await(entered)
+
+      const paused = yield* TestClock.withLive(
+        pollUntil(detail, (thread) => thread.quotaResume !== undefined),
+      )
+
+      expect(paused.quotaResume?.schedule?.resetsAt).toBe(2000)
+
+      db.run('DROP TRIGGER reject_progress')
+
+      yield* TestClock.adjust('1 minute')
+
+      yield* TestClock.withLive(pollUntil(events, (history) => history.at(-1)?._tag === 'RunEnded'))
+
+      expect(provider.requests).toHaveLength(2)
+      expect(provider.requestAt(1).runId).toBe(runId)
     }).pipe(Effect.provide(TestClock.layer())),
   ))
 

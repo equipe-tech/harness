@@ -28,6 +28,9 @@ export const storedResume = Schema.fromJsonString(ResumeJob)
 
 const encode = Schema.encodeEffect(storedResume)
 
+const requireJob = (rows: ReadonlyArray<unknown>) =>
+  rows.length > 0 ? Effect.void : Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))
+
 export const quotaPause = (events: ReadonlyArray<ThreadEvent>) => {
   const last = events.at(-1)
 
@@ -111,34 +114,60 @@ export const makeQuotaResumeStore = Effect.fnUntraced(function* (database: strin
       return rows.length > 0
     }).pipe(Effect.mapError(unavailable))
 
-  const postpone = (job: ResumeJob) =>
-    Effect.gen(function* () {
-      const value = yield* encode(job)
+  const matches = (target: Omit<SetQuotaResume, 'change'>, token: string) => sql`
+    thread_id = ${target.id} AND json_extract(job, '$.token') = ${token}
+      AND json_extract(job, '$.runId') = ${target.runId}
+      AND json_extract(job, '$.stopSequence') = ${target.stopSequence}
+  `
 
-      const rows = yield* sql`
-        UPDATE thread_quota_resumes SET job = ${value}
-        WHERE thread_id = ${job.id} AND json_extract(job, '$.token') = ${job.token}
+  const current = (job: ResumeJob) => sql`
+    ${matches(job, job.token)} AND json_extract(job, '$.resetsAt') = ${job.resetsAt}
+  `
+
+  const update = (job: ResumeJob, next: ResumeJob) =>
+    Effect.gen(function* () {
+      const value = yield* encode(next)
+
+      return yield* sql`
+        UPDATE thread_quota_resumes SET job = ${value} WHERE ${current(job)}
+          AND (SELECT MAX(sequence) FROM thread_events WHERE thread_id = ${job.id}) = ${job.stopSequence}
         RETURNING thread_id
       `
+    }).pipe(Effect.mapError(unavailable), Effect.flatMap(requireJob))
 
-      return rows.length > 0
-    }).pipe(Effect.mapError(unavailable))
-
-  const remove = (target: Omit<SetQuotaResume, 'change'>, token: string) =>
-    sql`
-      DELETE FROM thread_quota_resumes WHERE thread_id = ${target.id}
-        AND json_extract(job, '$.token') = ${token}
-        AND json_extract(job, '$.runId') = ${target.runId}
-        AND json_extract(job, '$.stopSequence') = ${target.stopSequence}
-      RETURNING thread_id
-    `.pipe(
+  const remove = (job: ResumeJob) =>
+    sql`DELETE FROM thread_quota_resumes WHERE ${current(job)}`.pipe(
       Effect.mapError(unavailable),
-      Effect.filterOrFail(
-        (rows) => rows.length > 0,
-        () => new WorkspaceError({ reason: 'InvalidInput' }),
-      ),
       Effect.asVoid,
     )
 
-  return { saved: yield* list(undefined), save, postpone, remove }
+  const cancel = (
+    target: Omit<SetQuotaResume, 'change'>,
+    token: string,
+    live: Effect.Effect<boolean, WorkspaceError>,
+  ) =>
+    sql`
+      DELETE FROM thread_quota_resumes WHERE ${matches(target, token)}
+        AND (SELECT MAX(sequence) FROM thread_events WHERE thread_id = ${target.id}) = ${target.stopSequence}
+      RETURNING thread_id
+    `.pipe(
+      Effect.flatMap(requireJob),
+      Effect.andThen(live),
+      Effect.filterOrFail(
+        (running) => !running,
+        () => new WorkspaceError({ reason: 'Busy' }),
+      ),
+      sql.withTransaction,
+      Effect.catchTag('SqlError', () => Effect.fail(unavailable())),
+      Effect.asVoid,
+    )
+
+  return {
+    saved: yield* list(undefined),
+    save,
+    postpone: update,
+    claim: (job: ResumeJob) => update(job, job),
+    remove,
+    cancel,
+  }
 })
