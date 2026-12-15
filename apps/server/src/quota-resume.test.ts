@@ -430,46 +430,70 @@ test('retains a live pause while refreshed quota is still exhausted and continue
     }).pipe(Effect.provide(TestClock.layer())),
   ))
 
-test('a failed probe cannot authorize a resume from otherwise available quota windows', () =>
-  run(
-    Effect.gen(function* () {
-      const failed = { status: 'Unavailable', checkedAt: 2000, lastSuccessAt: 1000 } as const
-      const healthy = { status: 'Ready', checkedAt: 62_000, lastSuccessAt: 62_000 } as const
-      const first = yield* Deferred.make<void>()
-      let checks = 0
+test.each([
+  {
+    report: 'a failed probe',
+    health: { status: 'Unavailable', checkedAt: 2000, lastSuccessAt: 1000 },
+    windows: [available, { ...available, window: 60 }],
+  },
+  {
+    report: 'a successful probe missing the shorter window',
+    health: { status: 'Ready', checkedAt: 2000, lastSuccessAt: 2000 },
+    windows: [available],
+  },
+] as const)(
+  'waits for both fresh windows after $report before resuming the bound run once',
+  ({ health, windows }) =>
+    run(
+      Effect.gen(function* () {
+        const ready = { status: 'Ready', checkedAt: 62_000, lastSuccessAt: 62_000 } as const
+        const reading = { ...available, observedAt: ready.checkedAt }
+        const complete = { health: ready, windows: [reading, { ...reading, window: 60 }] }
+        const first = yield* Deferred.make<void>()
+        let checks = 0
 
-      const { start, seed, request, events, provider } = yield* fixture((force) =>
-        Effect.gen(function* () {
-          if (!force) {
-            return limited
-          }
+        const { start, seed, request, events, provider, detail } = yield* fixture((force) =>
+          Effect.gen(function* () {
+            if (!force) {
+              return limited
+            }
 
-          checks++
+            checks++
 
-          yield* Deferred.succeed(first, undefined)
+            yield* Deferred.succeed(first, undefined)
 
-          const health = checks === 1 ? failed : healthy
-          const reading = { ...available, observedAt: health.checkedAt }
+            const report = checks === 1 ? { health, windows } : complete
 
-          return { accounts: [{ ...work, health, windows: [reading, { ...reading, window: 60 }] }] }
-        }),
-      )
+            return { accounts: [{ ...work, ...report }] }
+          }),
+        )
 
-      yield* seed
+        yield* seed
 
-      const execution = yield* start
+        const execution = yield* start
 
-      yield* execution.setQuotaResume(request)
+        yield* execution.setQuotaResume(request)
 
-      yield* TestClock.setTime(2000)
+        yield* TestClock.setTime(2000)
 
-      yield* Deferred.await(first)
+        yield* Deferred.await(first)
 
-      yield* TestClock.adjust('1 minute')
+        expect((yield* detail).quotaResume?.schedule?.resetsAt).toBe(2000)
+        expect(provider.requests).toHaveLength(0)
 
-      yield* TestClock.withLive(pollUntil(events, (history) => history.at(-1)?._tag === 'RunEnded'))
+        yield* TestClock.adjust('1 minute')
 
-      expect(checks).toBe(2)
-      expect(provider.requests).toHaveLength(1)
-    }).pipe(Effect.provide(TestClock.layer())),
-  ))
+        yield* TestClock.withLive(
+          pollUntil(events, (history) => history.at(-1)?._tag === 'RunEnded'),
+        )
+
+        expect(checks).toBe(2)
+        expect(provider.requests).toHaveLength(1)
+
+        expect(provider.requestAt(0)).toMatchObject({
+          runId: 'limited',
+          account: { value: 'work' },
+        })
+      }).pipe(Effect.provide(TestClock.layer())),
+    ),
+)
