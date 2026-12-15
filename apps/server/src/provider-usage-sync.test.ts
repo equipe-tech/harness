@@ -209,3 +209,44 @@ test('queues the third account until one of the two active probes finishes', () 
       ])
     }).pipe(Effect.provide(TestClock.layer())),
   ))
+
+test.each([
+  ['Unavailable', 'Unavailable'],
+  ['Incompatible', 'Unavailable'],
+  ['SignedOut', 'NotFound'],
+] as const)('classifies a missing resume account when the catalog reports %s', (status, reason) =>
+  run(
+    Effect.gen(function* () {
+      const { database } = yield* threadProject
+
+      const usage = yield* makeUsageSync(database, {
+        usageAccounts: Effect.succeed({
+          accounts: [],
+          issues: [{ provider: 'Claude', status }],
+        }),
+      })
+
+      const result = yield* Effect.flip(usage(true, { provider: 'Claude', account: 'gone' }))
+
+      expect(result.reason).toBe(reason)
+    }),
+  ),
+)
+
+test('a complete catalog confirms removal even when another account or provider remains', () =>
+  run(
+    Effect.gen(function* () {
+      const { database } = yield* threadProject
+
+      const usage = yield* makeUsageSync(database, {
+        usageAccounts: Effect.succeed({
+          accounts: [account],
+          issues: [{ provider: 'Codex', status: 'Unavailable' }],
+        }),
+      })
+
+      const result = yield* Effect.flip(usage(true, { provider: 'Claude', account: 'gone' }))
+
+      expect(result.reason).toBe('NotFound')
+    }),
+  ))

@@ -7,6 +7,7 @@ import type {
   ProviderProbe,
   ProviderUsage,
 } from '@harness/contracts/provider-account'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Cache, Clock, Context, Data, Effect, Layer, Semaphore } from 'effect'
 
 import { localProviderUsage } from './provider-usage.ts'
@@ -139,6 +140,14 @@ export const makeUsageSync = Effect.fnUntraced(function* (
     const selected = target
       ? accounts.filter(({ provider, id }) => provider === target.provider && id === target.account)
       : accounts
+
+    if (target && selected.length === 0) {
+      const incomplete =
+        !provider.usageAccounts ||
+        issues.some((issue) => issue.provider === target.provider && issue.status !== 'SignedOut')
+
+      return yield* new WorkspaceError({ reason: incomplete ? 'Unavailable' : 'NotFound' })
+    }
 
     const listed = yield* Effect.forEach(
       selected,
