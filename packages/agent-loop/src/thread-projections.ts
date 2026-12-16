@@ -1,4 +1,4 @@
-import type { CellId, InputId, ResponseId, RunId } from '@harness/contracts/ids'
+import type { InputId, ResponseId, RunId } from '@harness/contracts/ids'
 import type {
   ResponseDecision,
   ThreadEvent,
@@ -7,7 +7,7 @@ import type {
 import type { TurnItem } from '@harness/contracts/turn-item'
 import { Option } from 'effect'
 
-import { callKey, collectableCells, uncollectedCells } from './cell-collection.ts'
+import { callKey, cellInventory } from './cell-collection.ts'
 import { continuationNote, retainedSessions, runNote } from './run-notes.ts'
 import type { RetainedSessions } from './run-notes.ts'
 import { projectPendingCalls, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
@@ -190,20 +190,6 @@ const historyEntries = (
   )
 }
 
-const liveCells = (events: ReadonlyArray<ThreadEvent>) => {
-  const live = new Map<CellId, Extract<ThreadEvent, { _tag: 'CellStarted' }>>()
-
-  for (const event of events) {
-    if (event._tag === 'CellStarted') {
-      live.set(event.cellId, event)
-    } else if (event._tag === 'CellEnded') {
-      live.delete(event.cellId)
-    }
-  }
-
-  return live
-}
-
 export const latestCompaction = (events: ReadonlyArray<ThreadEvent>) =>
   Option.fromUndefinedOr(
     events.findLast(
@@ -217,7 +203,11 @@ export const heldBeforeCut = (
   compacting: RunId,
   workers = modelToolHistory(events).held,
 ) => {
-  const owners = collectableCells(events).union(workers)
+  const owners = new Set(workers)
+
+  for (const { owner } of cellInventory(events).uncollected.values()) {
+    owners.add(owner)
+  }
 
   for (const event of events) {
     if (event._tag === 'QuestionAnswered' && event.runId === compacting) {
@@ -373,9 +363,11 @@ export const recoveryEvents = (events: ReadonlyArray<ThreadEvent>): ReadonlyArra
 export const recoverCells = (
   events: ReadonlyArray<ThreadEvent>,
 ): ReadonlyArray<ThreadEventData> => {
+  const { running, uncollected } = cellInventory(events)
+
   const recovered = Array.from(
-    liveCells(events),
-    ([cellId, { runId, replayOf }]): ThreadEventData => ({
+    running.values(),
+    ({ cellId, runId, replayOf }): ThreadEventData => ({
       _tag: 'CellEnded',
       cellId,
       runId,
@@ -384,7 +376,7 @@ export const recoverCells = (
     }),
   )
 
-  for (const [cellId, { runId, ended, replayOf }] of uncollectedCells(events)) {
+  for (const [cellId, { runId, ended, replayOf }] of uncollected) {
     if (ended) {
       recovered.push({
         _tag: 'CellOutputLost',

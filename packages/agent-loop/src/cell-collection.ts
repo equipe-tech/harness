@@ -1,5 +1,7 @@
-import type { CellId, RunId, ToolCallId } from '@harness/contracts/ids'
+import { CellId } from '@harness/contracts/ids'
+import type { RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
+import type { TurnItem } from '@harness/contracts/turn-item'
 import { Option, Schema } from 'effect'
 
 export const callKey = (runId: RunId, toolCallId: ToolCallId, nested?: CellId) =>
@@ -7,18 +9,12 @@ export const callKey = (runId: RunId, toolCallId: ToolCallId, nested?: CellId) =
 
 export const waitToolName = 'wait'
 
-const decodeWaitArguments = Schema.decodeUnknownOption(Schema.Struct({ cell_id: Schema.String }))
+const decodeWaitArguments = Schema.decodeUnknownOption(Schema.Struct({ cell_id: CellId }))
 
-export const waitedCell = ({
-  name,
-  arguments: input,
-}: {
-  readonly name: string
-  readonly arguments: Schema.Json
-}) =>
-  name === waitToolName
-    ? Option.map(decodeWaitArguments(input), ({ cell_id }) => cell_id)
-    : Option.none<string>()
+export const waitedCell = (item: Extract<TurnItem, { _tag: 'ToolCall' }>) =>
+  item.name === waitToolName
+    ? Option.map(decodeWaitArguments(item.arguments), ({ cell_id }) => cell_id)
+    : Option.none<CellId>()
 
 type CellHandle = {
   readonly replayOf?: CellId
@@ -27,129 +23,114 @@ type CellHandle = {
   readonly ended: false | Extract<ThreadEvent, { _tag: 'CellOutputLost' }>['status']
 }
 
-type CellTracker = {
-  readonly cells: Map<CellId, CellHandle>
-  readonly waits: Map<string, string>
-}
+type Start = Extract<ThreadEvent, { _tag: 'CellStarted' }>
 
-const deleteCells = (
-  tracker: CellTracker,
-  matches: (cellId: CellId, cell: CellHandle) => boolean,
-) => {
-  for (const [cellId, cell] of tracker.cells) {
-    if (matches(cellId, cell)) {
-      tracker.cells.delete(cellId)
-    }
-  }
-}
+type Delivery = Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>
 
-const endCell = (tracker: CellTracker, event: Extract<ThreadEvent, { _tag: 'CellEnded' }>) => {
-  const cell = tracker.cells.get(event.cellId)
-
-  if (cell && event.status !== 'InterruptedByRestart') {
-    tracker.cells.set(event.cellId, { ...cell, ended: event.status })
-  } else {
-    tracker.cells.delete(event.cellId)
-  }
-}
-
-const recordWait = (
-  tracker: CellTracker,
-  event: Extract<ThreadEvent, { _tag: 'ItemCompleted' }>,
-) => {
-  if (event.item._tag === 'ToolCall') {
-    const key = callKey(event.runId, event.item.toolCallId)
-
-    Option.map(waitedCell(event.item), (cellId) => tracker.waits.set(key, cellId))
-  }
-}
-
-const collectCells = (tracker: CellTracker, key: string) =>
-  deleteCells(
-    tracker,
-    (cellId, cell) => cell.ended && (cell.owner === key || tracker.waits.get(key) === cellId),
+const legacyCollected = ({ outcome }: Delivery) =>
+  outcome._tag === 'Completed' &&
+  !(
+    typeof outcome.content === 'string' &&
+    outcome.content.startsWith('Script running with cell ID ')
   )
 
-const recordDelivery = (
-  tracker: CellTracker,
-  event: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,
-) => {
-  if (event.nested) {
-    return
-  }
+export const cellInventory = (events: ReadonlyArray<ThreadEvent>) => {
+  const cells = new Map<CellId, CellHandle>()
+  const targets = new Map<string, CellId>()
+  const running = new Map<CellId, Start>()
 
-  const { cellDelivery, outcome } = event
-
-  if (cellDelivery) {
-    if (
-      cellDelivery.status === 'Collected' &&
-      tracker.cells.get(cellDelivery.cellId)?.runId === event.runId
-    ) {
-      tracker.cells.delete(cellDelivery.cellId)
+  const recordDelivery = (event: Delivery) => {
+    if (event.nested) {
+      return
     }
 
-    return
+    const key = callKey(event.runId, event.toolCallId)
+    const explicit = event.cellDelivery
+    const id = explicit?.cellId ?? targets.get(key)
+
+    targets.delete(key)
+
+    if (!id) {
+      return
+    }
+
+    const cell = cells.get(id)
+
+    if (
+      cell?.runId === event.runId &&
+      (explicit ? explicit.status === 'Collected' : cell.ended && legacyCollected(event))
+    ) {
+      cells.delete(id)
+    }
   }
 
-  if (
-    outcome._tag === 'Completed' &&
-    !(
-      typeof outcome.content === 'string' &&
-      outcome.content.startsWith('Script running with cell ID ')
-    )
-  ) {
-    collectCells(tracker, callKey(event.runId, event.toolCallId))
+  const endCell = (event: Extract<ThreadEvent, { _tag: 'CellEnded' | 'CellOutputLost' }>) => {
+    if (event._tag === 'CellEnded' && running.get(event.cellId)?.runId === event.runId) {
+      running.delete(event.cellId)
+    }
+
+    const cell = cells.get(event.cellId)
+
+    if (cell?.runId !== event.runId) {
+      return
+    }
+
+    if (event._tag === 'CellOutputLost' || event.status === 'InterruptedByRestart') {
+      cells.delete(event.cellId)
+    } else {
+      cells.set(event.cellId, { ...cell, ended: event.status })
+    }
   }
+
+  const close = (runId: RunId) => {
+    for (const [id, cell] of cells) {
+      if (cell.runId === runId) {
+        cells.delete(id)
+      }
+    }
+  }
+
+  events.forEach((event) => {
+    switch (event._tag) {
+      case 'CellStarted': {
+        const { runId, cellId, toolCallId, replayOf } = event
+        const owner = callKey(runId, toolCallId)
+
+        running.set(cellId, event)
+
+        cells.set(cellId, { owner, runId, ended: false, ...(replayOf && { replayOf }) })
+
+        targets.set(owner, cellId)
+
+        break
+      }
+      case 'CellEnded':
+      case 'CellOutputLost':
+        endCell(event)
+
+        break
+      case 'ItemCompleted': {
+        const { item, runId } = event
+
+        if (item._tag === 'ToolCall') {
+          Option.map(waitedCell(item), (id) => targets.set(callKey(runId, item.toolCallId), id))
+        }
+
+        break
+      }
+      case 'ToolCallFinished':
+        recordDelivery(event)
+
+        break
+      case 'RunEnded':
+      case 'RunCancelled':
+        close(event.runId)
+
+        break
+      default:
+        break
+    }
+  })
+
+  return { running, uncollected: cells }
 }
-
-const trackCell = (tracker: CellTracker, event: ThreadEvent) => {
-  switch (event._tag) {
-    case 'CellStarted':
-      tracker.cells.set(event.cellId, {
-        owner: callKey(event.runId, event.toolCallId),
-        runId: event.runId,
-        ended: false,
-        ...(event.replayOf && { replayOf: event.replayOf }),
-      })
-
-      break
-    case 'CellEnded':
-      endCell(tracker, event)
-
-      break
-    case 'CellOutputLost':
-      tracker.cells.delete(event.cellId)
-
-      break
-    case 'ItemCompleted':
-      recordWait(tracker, event)
-
-      break
-    case 'ToolCallFinished':
-      recordDelivery(tracker, event)
-
-      break
-    case 'RunEnded':
-    case 'RunCancelled':
-      deleteCells(tracker, (_, cell) => cell.runId === event.runId)
-
-      break
-    default:
-      break
-  }
-}
-
-export const uncollectedCells = (
-  events: ReadonlyArray<ThreadEvent>,
-): ReadonlyMap<CellId, CellHandle> => {
-  const tracker: CellTracker = { cells: new Map(), waits: new Map() }
-
-  for (const event of events) {
-    trackCell(tracker, event)
-  }
-
-  return tracker.cells
-}
-
-export const collectableCells = (events: ReadonlyArray<ThreadEvent>) =>
-  new Set(Array.from(uncollectedCells(events).values(), ({ owner }) => owner))
