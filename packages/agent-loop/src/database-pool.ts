@@ -81,7 +81,7 @@ const acquire = Effect.fnUntraced(function* (
 
   worker.postMessage(init)
 
-  const detach = monitor?.attach(worker)
+  const detach = monitor?.attach(worker, () => pending.size > 0)
 
   const stop = (reason: 'Closed' | 'Retired') => {
     if (closed) {

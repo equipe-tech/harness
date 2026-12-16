@@ -1,16 +1,30 @@
 import { Effect } from 'effect'
 
+import { projectionIntervalMs } from './database-protocol.ts'
 import type { ProjectionNotice, WorkerInbound } from './database-protocol.ts'
 
 type Listener = { readonly projection: 'workspace' | 'tasks'; readonly notify: () => void }
 
 export const makeProjectionMonitor = () => {
-  const readers = new Set<Worker>()
+  const readers = new Map<Worker, () => boolean>()
   const listeners = new Set<Listener>()
   let active: Worker | undefined
+  let fallback: ReturnType<typeof setInterval> | undefined
+
+  const invalidate = () => {
+    for (const listener of listeners) {
+      listener.notify()
+    }
+  }
+
+  const checkReader = () => {
+    if (!active || readers.get(active)?.()) {
+      invalidate()
+    }
+  }
 
   const select = () => {
-    const next = listeners.size > 0 ? readers.values().next().value : undefined
+    const next = listeners.size > 0 ? readers.keys().next().value : undefined
 
     if (next === active) {
       return
@@ -24,8 +38,8 @@ export const makeProjectionMonitor = () => {
   }
 
   return {
-    attach: (worker: Worker) => {
-      readers.add(worker)
+    attach: (worker: Worker, busy: () => boolean) => {
+      readers.set(worker, busy)
 
       select()
 
@@ -37,9 +51,7 @@ export const makeProjectionMonitor = () => {
 
           select()
 
-          for (const listener of listeners) {
-            listener.notify()
-          }
+          invalidate()
         }
       }
     },
@@ -59,6 +71,10 @@ export const makeProjectionMonitor = () => {
         Effect.sync(() => {
           const listener = { projection, notify }
 
+          if (listeners.size === 0) {
+            fallback = setInterval(checkReader, projectionIntervalMs)
+          }
+
           listeners.add(listener)
 
           select()
@@ -68,6 +84,10 @@ export const makeProjectionMonitor = () => {
         (listener) =>
           Effect.sync(() => {
             listeners.delete(listener)
+
+            if (listeners.size === 0) {
+              clearInterval(fallback)
+            }
 
             select()
           }),
