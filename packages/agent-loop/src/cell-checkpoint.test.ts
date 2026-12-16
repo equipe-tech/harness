@@ -4,10 +4,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { RunId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Stream } from 'effect'
+import { Deferred, Effect, Layer, Stream } from 'effect'
 
 import {
   exec,
+  handle,
+  loopLayer,
+  signal,
   hold,
   responseEnded,
   runWithLoop,
@@ -206,4 +209,93 @@ test('rejects divergence before exposing replayed output or entering the continu
     },
     { state: { _tag: 'Failed', message: 'Read does not match the next receipt.' }, output: '' },
   ])
+})
+
+test('does not turn an ignored suspension followed by unrelated idle work into a checkpoint', async () => {
+  const observed = await runWithLoop(
+    scriptedProvider([]).layer,
+    [],
+    Effect.gen(function* () {
+      const cells = yield* CodeModeCells
+      const owner = { threadId: thread, runId: RunId.make('detached') }
+
+      const id = yield* cells.start({
+        ...owner,
+        source: 'suspend(); await new Promise(() => {});',
+        tools: [],
+        toolCallId: ToolCallId.make('ignored'),
+        durable: true,
+        invoke: () => Effect.die('Unexpected call'),
+      })
+
+      return yield* cells.observe(owner, id, {
+        yieldTimeMs: Infinity,
+        yieldRequested: Effect.never,
+      })
+    }).pipe(Effect.provide(CodeModeCells.layer)),
+  )
+
+  expect(observed.state).toEqual({
+    _tag: 'Failed',
+    message: 'Expected one awaited suspend() in a durable script.',
+  })
+})
+
+test('resumes a checkpoint committed after the model request opened without repeating the read', async () => {
+  const release = Deferred.makeUnsafe<void>()
+  const committed = Deferred.makeUnsafe<void>()
+
+  const code =
+    '// @exec: {"durable":true,"yield_time_ms":0}\nconst value=await tools.read({});await suspend();value'
+
+  const provider = scriptedProvider([
+    () => Stream.make(exec('begin', code), responseEnded('ToolUse')),
+    ({ messages }) =>
+      Stream.fromEffect(
+        signal(release).pipe(
+          Effect.andThen(Deferred.await(committed)),
+          Effect.as(toolCall('wait', 'continue', { cell_id: handle(messages), resume: true })),
+        ),
+      ).pipe(Stream.concat(Stream.make(responseEnded('ToolUse')))),
+    stop,
+  ])
+
+  const store = Layer.effect(
+    ThreadStore,
+    Effect.map(ThreadStore, (store) => ({
+      ...store,
+      commitCell: (...args: Parameters<typeof store.commitCell>) =>
+        store.commitCell(...args).pipe(Effect.tap(() => signal(committed))),
+    })),
+  ).pipe(Layer.provide(ThreadStore.sqlite(':memory:')))
+
+  let reads = 0
+
+  const read = testTool('read', {
+    lockMode: 'shared',
+    run: () => Deferred.await(release).pipe(Effect.map(() => String(++reads))),
+  })
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+
+      yield* loop.submit(thread, 'Read later.', 'Interrupt')
+
+      yield* loop.run(thread)
+    }).pipe(Effect.provide(loopLayer(provider.layer, [read], store)), Effect.timeout('30 seconds')),
+  )
+
+  const original = handle(provider.requestAt(1).messages)
+
+  expect(reads).toBe(1)
+
+  expect(provider.requestAt(2).messages.at(-1)).toMatchObject({
+    _tag: 'ToolResult',
+    toolCallId: 'continue',
+    outcome: {
+      _tag: 'Completed',
+      content: `Script completed. Historical reads from cell ${original}; no live tools ran.\n1`,
+    },
+  })
 })

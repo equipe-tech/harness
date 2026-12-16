@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test'
 
-import { CellId, RunId, ToolCallId } from '@harness/contracts/ids'
+import { CellId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect } from 'effect'
 
-import { restartReceipts } from './cell-recovery.ts'
+import { checkpointReads, restartReceipts } from './cell-recovery.ts'
 import { runNote } from './run-notes.ts'
 import { sequenced } from './thread-events.test-utils.ts'
 import { recoverCells } from './thread-projections.ts'
@@ -198,4 +198,40 @@ test('reports recall outcomes without publishing an unusable recall sequence', (
 
   expect(lookup(cellId).report).toContain('(not recallable) line 6 recall: Completed')
   expect(lookup(cellId).report).not.toContain('[3]')
+})
+
+test('recovers the original checkpoint and its reads when restart loses the uncollected output', () => {
+  const args = {
+    code: '// @exec: {"durable":true}\nconst a=await tools.read({id:2});await suspend();a',
+  }
+
+  const checkpoint = 'ad'.repeat(32)
+
+  const before: ReadonlyArray<ThreadEventData> = [
+    {
+      _tag: 'ItemCompleted',
+      runId,
+      responseId: ResponseId.make('turn'),
+      item: { _tag: 'ToolCall', name: 'exec', toolCallId: start.toolCallId, arguments: args },
+    },
+    start,
+    read.started,
+    read.finished,
+    { ...end, status: 'Completed', checkpoint },
+  ]
+
+  const lost = recoverCells(sequenced(before))
+
+  expect(lost).toEqual([{ _tag: 'CellOutputLost', runId, cellId, status: 'Completed' }])
+
+  expect(checkpointReads(sequenced([...before, ...lost]), runId, cellId, tools)).toEqual({
+    args,
+    checkpoint,
+    replay: {
+      cellId,
+      reads: [
+        { name: 'read', line: 2, args: { id: 2 }, outcome: { _tag: 'Completed', content: 'old' } },
+      ],
+    },
+  })
 })
