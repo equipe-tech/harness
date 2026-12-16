@@ -40,7 +40,7 @@ const signInChanges = new Map<string, readonly [string, string]>([
   ['unnamed', ['stub-org', 'moved']],
 ])
 
-const scenario = Effect.fnUntraced(function* (mode: string) {
+const stubProvider = Effect.fnUntraced(function* (mode: string) {
   const fs = yield* FileSystem.FileSystem
   const root = yield* fs.makeTempDirectoryScoped()
   const directory = join(root, 'added')
@@ -77,14 +77,27 @@ const scenario = Effect.fnUntraced(function* (mode: string) {
     platform,
   )
 
-  return yield* Effect.gen(function* () {
-    const provider = yield* ModelProvider
-    const list = yield* provider.accounts?.() ?? Effect.succeed([])
-    const account = list.find(({ label }) => label === 'added@example.com')
+  return { fs, directory, log, version, started, layer }
+})
 
-    if (!account || !provider.probeUsage) {
-      return yield* Effect.die('Missing Claude account or usage probe')
-    }
+const signedIn = Effect.gen(function* () {
+  const provider = yield* ModelProvider
+  const list = yield* provider.accounts?.() ?? Effect.succeed([])
+  const account = list.find(({ label }) => label === 'added@example.com')
+  const probe = provider.probeUsage
+
+  if (!account || !probe) {
+    return yield* Effect.die('Missing Claude account or usage probe')
+  }
+
+  return () => probe(account)
+})
+
+const scenario = Effect.fnUntraced(function* (mode: string) {
+  const { fs, directory, log, started, layer } = yield* stubProvider(mode)
+
+  return yield* Effect.gen(function* () {
+    const probeUsage = yield* signedIn
 
     const change = signInChanges.get(mode)
 
@@ -92,7 +105,7 @@ const scenario = Effect.fnUntraced(function* (mode: string) {
       yield* fs.writeFileString(join(directory, change[0]), change[1])
     }
 
-    const probe = yield* provider.probeUsage(account).pipe(Effect.forkChild)
+    const probe = yield* probeUsage().pipe(Effect.forkChild)
 
     const held = mode === 'timeout' ? yield* Deferred.await(started) : undefined
 
@@ -108,6 +121,27 @@ const scenario = Effect.fnUntraced(function* (mode: string) {
   }).pipe(Effect.provide(layer), Effect.provide(TestClock.layer()))
 }, Effect.scoped)
 
+const versionCache = Effect.gen(function* () {
+  const { fs, version, layer } = yield* stubProvider('ready')
+
+  return yield* Effect.gen(function* () {
+    const probeUsage = yield* signedIn
+    const first = yield* probeUsage()
+
+    yield* fs.writeFileString(version, '2.1.264')
+
+    yield* TestClock.adjust('9 minutes')
+
+    const cached = yield* probeUsage()
+
+    yield* TestClock.adjust('2 minutes')
+
+    const expired = yield* probeUsage()
+
+    return [first, cached, expired].map(({ health }) => [health.status, health.version])
+  }).pipe(Effect.provide(layer), Effect.provide(TestClock.layer()))
+}).pipe(Effect.scoped)
+
 const scenarios = Effect.all(
   {
     ready: scenario('ready'),
@@ -121,6 +155,7 @@ const scenarios = Effect.all(
     limited: scenario('limited'),
     busy: scenario('busy'),
     broken: scenario('broken'),
+    cache: versionCache,
   },
   { concurrency: 3 },
 )
@@ -233,4 +268,12 @@ test('a rate limit from another sign-in never starts backoff for the requested a
     windows: [],
     health: { status: 'SignedOut', version: '2.1.346', checkedAt: 0 },
   })
+})
+
+test('reuses a compatible CLI version for ten minutes, then rejects a downgraded CLI', () => {
+  expect(results.cache).toEqual([
+    ['Ready', '2.1.346'],
+    ['Ready', '2.1.346'],
+    ['Incompatible', '2.1.264'],
+  ])
 })
