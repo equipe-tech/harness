@@ -107,7 +107,7 @@ export const makeWorkspaceFeed = Effect.fnUntraced(function* (
     fresh: Stream.suspend(() => {
       const ticket = ++requested
 
-      changes.publishWorkspace()
+      changes.publishWorkspace('Resume')
 
       return subscribe(ticket)
     }),

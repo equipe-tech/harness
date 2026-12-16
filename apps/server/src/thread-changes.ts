@@ -2,7 +2,9 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { Clock, Duration, Effect, Latch, Stream } from 'effect'
 import type { Scope } from 'effect'
 
-type Change = 'Durable' | 'Text' | 'Read' | 'Interactive' | 'Branch'
+type ThreadChange = 'Durable' | 'Text' | 'Read' | 'Interactive' | 'Branch'
+
+type Change = ThreadChange | 'Resume'
 
 export type PendingChanges = ReadonlySet<Change>
 
@@ -112,7 +114,7 @@ export const makeThreadChanges = (
   const workspaceWatchers = new Map<Inbox, (id: ThreadId) => boolean>()
   let archiveRevision = initialArchiveRevision
 
-  const publish = (id: ThreadId, change: Change) => {
+  const publish = (id: ThreadId, change: ThreadChange) => {
     for (const inbox of watchers.get(id) ?? []) {
       inbox.wake(change)
     }
@@ -136,9 +138,9 @@ export const makeThreadChanges = (
 
       return archiveRevision
     },
-    publishWorkspace: () => {
+    publishWorkspace: (change: 'Interactive' | 'Resume' = 'Interactive') => {
       for (const inbox of workspaceWatchers.keys()) {
-        inbox.wake('Interactive')
+        inbox.wake(change)
       }
     },
     subscribeWorkspace: (unread: (id: ThreadId) => boolean) =>
