@@ -226,6 +226,8 @@ export const codeModeTools = (
     project: ToolOutcomeProjection,
   ) => Effect.Effect<ToolOutcome, unknown>,
 ): ReadonlyArray<Tool> => {
+  const lookup = restartReceipts(history, owner.runId, catalog.cellTools)
+
   const invoke: InvokeCellTool = (cellId, call, project) =>
     dispatch(
       {
@@ -262,7 +264,7 @@ export const codeModeTools = (
     ),
     wait.bind(({ cell_id, yield_time_ms, max_tokens, terminate, replay_code }, context, stop) =>
       Effect.gen(function* () {
-        const receipts = restartReceipts(history, owner.runId, cell_id, catalog.cellTools)
+        const receipts = lookup(cell_id)
 
         const start = () =>
           Effect.gen(function* () {
@@ -285,7 +287,8 @@ export const codeModeTools = (
 
             if (receipts.report !== undefined) {
               const message = yield* render(context, {
-                prefix: `Restart interrupted cell ${cell_id}. The cell was not replayed.\n`,
+                prefix:
+                  'prefix' in receipts ? receipts.prefix : `Cell ${cell_id} recovery report.\n`,
                 body: receipts.report,
                 maxTokens: max_tokens ?? defaultMaxTokens,
                 truncated: false,

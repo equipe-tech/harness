@@ -59,7 +59,7 @@ test('pairs concurrent reads in start order and excludes commands even when they
     end,
   ])
 
-  const recovered = restartReceipts(events, runId, cellId, tools)
+  const recovered = restartReceipts(events, runId, tools)(cellId)
   const mode = Effect.runSync(recovered.replay)
 
   expect(mode.tools.map(({ name }) => name)).toEqual(['read', 'search'])
@@ -72,7 +72,7 @@ test('pairs concurrent reads in start order and excludes commands even when they
   expect(recovered.report).toContain('[6] line 4 exec_command: Completed')
   expect(recovered.report).not.toContain('private output')
 
-  const other = restartReceipts(events, RunId.make('new'), cellId, tools)
+  const other = restartReceipts(events, RunId.make('new'), tools)(cellId)
 
   expect(other.report).toBeUndefined()
   expect(Effect.runSync(Effect.isFailure(other.replay))).toBe(true)
@@ -81,7 +81,7 @@ test('pairs concurrent reads in start order and excludes commands even when they
 test('refuses ambiguous or already committed history instead of replaying a partial journal', () => {
   const refused = (events: ReadonlyArray<ThreadEventData>) =>
     Effect.runSync(
-      Effect.isFailure(restartReceipts(sequenced(events), runId, cellId, tools).replay),
+      Effect.isFailure(restartReceipts(sequenced(events), runId, tools)(cellId).replay),
     )
 
   expect(refused([start, read.started, read.finished, search.started, end])).toBe(true)
@@ -121,7 +121,7 @@ test('refuses ambiguous or already committed history instead of replaying a part
     end,
   ])
 
-  const result = restartReceipts(committed, runId, cellId, tools)
+  const result = restartReceipts(committed, runId, tools)(cellId)
 
   expect(result.report).toContain('already ended (Completed)')
   expect(result.report).toContain('[5] line 4 exec_command: Completed')
@@ -140,7 +140,22 @@ test('tracks what the model collected even if the cell ended while the yield was
   const ended = { ...end, status: 'Failed' } as const
   const before = sequenced([start, ended, yielded])
 
-  expect(recoverCells(before)).toEqual([end])
+  const lost = { _tag: 'CellOutputLost', runId, cellId, status: 'Failed' } as const
+
+  expect(recoverCells(before)).toEqual([lost])
+
+  const recovered = sequenced([...before, lost])
+
+  expect(recoverCells(recovered)).toEqual([])
+
+  expect(runNote({ ...lost, sequence: 4, recordedAt: null }, new Map())?.message.text).toContain(
+    'Cell lost ended (Failed).',
+  )
+
+  const report = restartReceipts(recovered, runId, tools)(cellId)
+
+  expect(report.report).toContain('already ended (Failed)')
+  expect(Effect.runSync(Effect.isFailure(report.replay))).toBe(true)
 
   const after = sequenced([
     ...before,
@@ -166,8 +181,21 @@ test('retains the source after a second restart without offering a replay of a r
 
   expect(runNote(lost, new Map())?.message.text).toContain('No live tools ran.')
 
-  const result = restartReceipts(history, runId, cellId, tools)
+  const result = restartReceipts(history, runId, tools)(cellId)
 
   expect(result.report).toContain('Use wait on source cell source.')
   expect(Effect.runSync(Effect.isFailure(result.replay))).toBe(true)
+})
+
+test('reports recall outcomes without publishing an unusable recall sequence', () => {
+  const recall = receipt('recall', 6, 'old result')
+
+  const lookup = restartReceipts(
+    sequenced([start, recall.started, recall.finished, end]),
+    runId,
+    tools,
+  )
+
+  expect(lookup(cellId).report).toContain('(not recallable) line 6 recall: Completed')
+  expect(lookup(cellId).report).not.toContain('[3]')
 })

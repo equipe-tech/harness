@@ -241,15 +241,13 @@ const eventExcerpt = (event: ThreadEvent, sources: Sources): ReadonlyArray<Summa
         : []
     case 'ToolCallFinished':
       return toolExcerpts(event, sources)
-    case 'RunCancelled':
-    case 'CellEnded':
-    case 'CommandSessionClosed': {
+    case 'InstructionsLoaded':
+      return []
+    default: {
       const note = runNote(event, sources.sessions)
 
       return note ? [{ category: 'RunNote', source, text: note.message.text }] : []
     }
-    default:
-      return []
   }
 }
 

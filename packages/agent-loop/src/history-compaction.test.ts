@@ -551,7 +551,7 @@ test('holds a response between the summary and the tail until the model collects
   expect(contextMessages(modelContext(events))).toEqual([...held, ...execEntry, ...tail])
   expect(contextMessages(modelContext(invalidWait)).slice(0, 4)).toEqual([...held, ...execEntry])
 
-  const lost = { _tag: 'CellEnded', runId, cellId, status: 'InterruptedByRestart' } as const
+  const lost = { _tag: 'CellOutputLost', runId, cellId, status: 'Completed' } as const
 
   expect(recoverCells(ended)).toEqual([lost])
   expect(recoverCells(collected)).toEqual([])

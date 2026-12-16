@@ -169,6 +169,12 @@ export const ThreadEventData = Schema.Union([
     workerShutdown: Schema.optionalKey(CellWorkerShutdown),
     replayOf: Schema.optionalKey(CellId),
   }),
+  Schema.TaggedStruct('CellOutputLost', {
+    runId: RunId,
+    cellId: CellId,
+    status: Schema.Literals(['Completed', 'Failed', 'Interrupted']),
+    replayOf: Schema.optionalKey(CellId),
+  }),
   Schema.TaggedStruct('ToolCallStarted', {
     runId: RunId,
     toolCallId: ToolCallId,

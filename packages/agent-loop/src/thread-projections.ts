@@ -404,29 +404,30 @@ export const recoveryEvents = (events: ReadonlyArray<ThreadEvent>): ReadonlyArra
 export const recoverCells = (
   events: ReadonlyArray<ThreadEvent>,
 ): ReadonlyArray<ThreadEventData> => {
-  const lost = new Map(
-    Array.from(liveCells(events), ([cellId, cell]) => [
+  const recovered = Array.from(
+    liveCells(events),
+    ([cellId, { runId, replayOf }]): ThreadEventData => ({
+      _tag: 'CellEnded',
       cellId,
-      {
-        runId: cell.runId,
-        replayOf: cell.replayOf,
-      },
-    ]),
+      runId,
+      status: 'InterruptedByRestart',
+      ...(replayOf && { replayOf }),
+    }),
   )
 
   for (const [cellId, { runId, ended, replayOf }] of uncollectedCells(events)) {
     if (ended) {
-      lost.set(cellId, { runId, replayOf })
+      recovered.push({
+        _tag: 'CellOutputLost',
+        cellId,
+        runId,
+        status: ended,
+        ...(replayOf && { replayOf }),
+      })
     }
   }
 
-  return Array.from(lost, ([cellId, { runId, replayOf }]) => ({
-    _tag: 'CellEnded',
-    cellId,
-    runId,
-    status: 'InterruptedByRestart',
-    ...(replayOf && { replayOf }),
-  }))
+  return recovered
 }
 
 export const withAcceptedInput = (

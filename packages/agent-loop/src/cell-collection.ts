@@ -24,7 +24,7 @@ type CellHandle = {
   readonly replayOf?: CellId
   readonly owner: string
   readonly runId: RunId
-  readonly ended: boolean
+  readonly ended: false | Extract<ThreadEvent, { _tag: 'CellOutputLost' }>['status']
 }
 
 type CellTracker = {
@@ -47,7 +47,7 @@ const endCell = (tracker: CellTracker, event: Extract<ThreadEvent, { _tag: 'Cell
   const cell = tracker.cells.get(event.cellId)
 
   if (cell && event.status !== 'InterruptedByRestart') {
-    tracker.cells.set(event.cellId, { ...cell, ended: true })
+    tracker.cells.set(event.cellId, { ...cell, ended: event.status })
   } else {
     tracker.cells.delete(event.cellId)
   }
@@ -115,6 +115,10 @@ const trackCell = (tracker: CellTracker, event: ThreadEvent) => {
       break
     case 'CellEnded':
       endCell(tracker, event)
+
+      break
+    case 'CellOutputLost':
+      tracker.cells.delete(event.cellId)
 
       break
     case 'ItemCompleted':

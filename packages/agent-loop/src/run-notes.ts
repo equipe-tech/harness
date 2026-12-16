@@ -49,6 +49,14 @@ const instructionsNote = (files: ReadonlyArray<InstructionFile>) =>
     ),
   ].join('\n\n')
 
+const lostOutputNote = (event: Extract<ThreadEvent, { _tag: 'CellOutputLost' }>) => {
+  const advice = event.replayOf
+    ? `No live tools ran. Use wait on source cell ${event.replayOf}.`
+    : 'Use wait for recorded outcomes and check committed thread values before retrying.'
+
+  return `Cell ${event.cellId} ended (${event.status}). Restart lost its uncollected output. ${advice}`
+}
+
 export const runNote = (
   event: ThreadEvent,
   sessions: RetainedSessions,
@@ -73,6 +81,10 @@ export const runNote = (
         text: cancellationNote(sessions.get(event.runId) ?? []),
       },
     }
+  }
+
+  if (event._tag === 'CellOutputLost') {
+    return { runId: event.runId, message: { _tag: 'RunNote', text: lostOutputNote(event) } }
   }
 
   if (event._tag === 'CellEnded' && event.status === 'InterruptedByRestart') {

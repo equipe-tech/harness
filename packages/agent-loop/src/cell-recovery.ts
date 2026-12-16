@@ -6,6 +6,7 @@ import type { Schema } from 'effect'
 
 import { cellTransportLimit } from './cell-protocol.ts'
 import type { CellTool } from './cell-protocol.ts'
+import { recallToolName } from './thread-recall.ts'
 import { ToolFailure } from './tool-registry.ts'
 
 type ReadReceipt = {
@@ -113,23 +114,63 @@ const readReceipt = (
 export const restartReceipts = (
   history: ReadonlyArray<ThreadEvent>,
   runId: RunId,
+  tools: ReadonlyArray<CellTool>,
+) => {
+  const lost = new Set<CellId>()
+
+  for (const event of history) {
+    if (
+      (event._tag === 'CellOutputLost' ||
+        (event._tag === 'CellEnded' && event.status === 'InterruptedByRestart')) &&
+      event.runId === runId
+    ) {
+      lost.add(event.cellId)
+    }
+  }
+
+  const missing = unavailable()
+
+  return (cellId: CellId) =>
+    lost.has(cellId) ? readJournal(history, runId, cellId, tools) : missing
+}
+
+type End = Extract<ThreadEvent, { _tag: 'CellEnded' | 'CellOutputLost' }>
+
+const originalEnd = ([end, lost, extra]: ReadonlyArray<End>) => {
+  if (!end || end._tag !== 'CellEnded' || extra) {
+    return undefined
+  }
+
+  if (lost) {
+    if (end.status === 'InterruptedByRestart') {
+      return undefined
+    }
+
+    return lost.status === (lost._tag === 'CellEnded' ? 'InterruptedByRestart' : end.status)
+      ? end
+      : undefined
+  }
+
+  return end.status === 'InterruptedByRestart' ? end : undefined
+}
+
+const readJournal = (
+  history: ReadonlyArray<ThreadEvent>,
+  runId: RunId,
   cellId: CellId,
   tools: ReadonlyArray<CellTool>,
 ) => {
   const ends = history.filter(
-    (event): event is Extract<ThreadEvent, { _tag: 'CellEnded' }> =>
-      event._tag === 'CellEnded' && event.runId === runId && event.cellId === cellId,
+    (event): event is Extract<ThreadEvent, { _tag: 'CellEnded' | 'CellOutputLost' }> =>
+      (event._tag === 'CellEnded' || event._tag === 'CellOutputLost') &&
+      event.runId === runId &&
+      event.cellId === cellId,
   )
 
-  const [end, lost] = ends
+  const end = originalEnd(ends)
+  const source = end && journal(history, end)
 
-  if (!end || ends.at(-1)?.status !== 'InterruptedByRestart') {
-    return unavailable()
-  }
-
-  const source = journal(history, end)
-
-  if (!source || ends.length > 2 || (lost && end.status === 'InterruptedByRestart')) {
+  if (!source || !end) {
     return unavailable('Ambiguous receipts. Inspect history and external state before retrying.')
   }
 
@@ -139,8 +180,17 @@ export const restartReceipts = (
     )
   }
 
-  return recordedReads(source.entries, end, tools)
+  return {
+    ...recordedReads(source.entries, end, tools),
+    prefix:
+      end.status === 'InterruptedByRestart'
+        ? `Restart interrupted cell ${cellId}. The cell was not replayed.\n`
+        : `Cell ${cellId} output lost on restart.\n`,
+  }
 }
+
+const reportPointer = (name: string, sequence: number) =>
+  name === recallToolName ? '(not recallable)' : `[${sequence}]`
 
 const recordedReads = (
   entries: ReadonlyMap<ToolCallId, Entry>,
@@ -179,8 +229,10 @@ const recordedReads = (
     const resultStatus =
       outcome._tag === 'InterruptedByRestart' ? 'unknown after restart' : outcome._tag
 
+    const pointer = reportPointer(name, result.sequence)
+
     report.push(
-      `[${result.sequence}] line ${line} ${name}: ${resultStatus}${eligible ? ' (recorded read)' : ''}`,
+      `${pointer} line ${line} ${name}: ${resultStatus}${eligible ? ' (recorded read)' : ''}`,
     )
   }
 
