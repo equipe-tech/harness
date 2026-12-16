@@ -131,6 +131,9 @@ _Avoid_: Survey, questionnaire
 **Thread status**:
 The thread's current state projected from its history, live run owner, and read sequence. The states are running, waiting, failed, done, and idle.
 
+**Thread alert**:
+A notice that a coordinator finished a run, needs an answer, paused, or stopped with a failure. Dismissing the alert does not mark the thread as read.
+
 **Read sequence**:
 The highest thread event sequence a client has acknowledged seeing. Only Mark as unread moves it backward, to zero.
 
@@ -177,7 +180,7 @@ A directory with a `SKILL.md` file whose front matter has a `name` and a `descri
 _Avoid_: Command, prompt, recipe
 
 **Personal instructions**:
-The `~/.harness/AGENTS.md` file of the server user. Thread creation puts it in the system prompt of every new thread, before the project instructions.
+The `~/.agents/AGENTS.md` file of the server user. Thread creation puts it in the system prompt of every new thread, before the project instructions.
 
 **Directory instructions**:
 An `AGENTS.md` file in a directory below the working directory of a thread. The loop sends it to the model after a tool first reads or changes a file under that directory, and again after the file changes or a compaction removes it.

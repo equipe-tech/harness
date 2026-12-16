@@ -47,7 +47,7 @@ const startRefresh = Effect.gen(function* () {
   yield* Queue.offer(poll, { accounts: [] })
 
   const play = yield* HtmlPlay.make(UsagePage.pipe(Component.provide(client)), {
-    footer: false,
+    surface: 'Settings',
     sidebarVisible: true,
     preferences: defaultUsage,
     saved: true,

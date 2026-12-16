@@ -39,6 +39,7 @@ bun run test
 Both checks read source text, so they follow the formatter's layout and compare production files and test files separately.
 
 `bun run test` runs every `*.test.ts` file in parallel workers, isolates modules per file, and runs in random order.
+[`bunfig.toml`](../../bunfig.toml) loads [`dev/scripts/test-environment.ts`](../scripts/test-environment.ts), which removes `HARNESS_DATABASE` and `HARNESS_PORT` before each test file. A shell inside a Harness thread inherits both, and a spawned CLI or server would otherwise reach the live database and server instead of its temporary home.
 No suite retries a failed test.
 
 On a machine with a graphical session, run `bun run --cwd apps/desktop smoke` to exercise Electron with a disposable profile. The smoke check pairs through one private socket, stops that server, and launches again against another port. It checks that only the primary instance requests pairing and that neither TCP listener receives desktop traffic.

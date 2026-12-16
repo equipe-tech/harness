@@ -33,6 +33,7 @@ const thread = (
   title,
   provider,
   status,
+  alert: null,
   lastActivityAt,
 })
 
@@ -256,6 +257,7 @@ export const previewWorkspace = Layer.succeed(WorkspaceReader, {
   readWorkspace: () => Effect.succeed({ threads, preview: true }),
   readThread,
   GetThread: ({ id }) => Effect.map(readThread(id), ({ detail }) => detail),
+  GetThreadAlertPreviews: () => Effect.succeed([]),
   GetThreadAttachment: ({ id, attachmentId }) => {
     const attachment = previewEvents(id)
       .flatMap((event) => (event._tag === 'InputQueued' ? event.attachments : []))

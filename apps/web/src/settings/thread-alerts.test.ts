@@ -87,3 +87,38 @@ test('alerts for nothing before the first snapshot, in the preview, or with both
     threadAlerts(threads, previous, false, { ...defaultPreferences, systemNotifications: true }),
   ).toHaveLength(6)
 })
+
+test('uses the cause sequence across resyncs, unread changes, new forms and cancellation', () => {
+  const before = observedThreads({
+    preview: false,
+    threads: [
+      thread('cancel', { alert: null }),
+      thread('seen', { status: 'Idle', alert: { kind: 'Done', sequence: 9 } }),
+      thread('ask', { status: 'Waiting', alert: { kind: 'Waiting', sequence: 3, count: 2 } }),
+      thread('done', { status: 'Done', alert: { kind: 'Done', sequence: 7 } }),
+    ],
+  })
+
+  const after = observedThreads({
+    preview: false,
+    threads: [
+      thread('cancel', { status: 'Idle', alert: null }),
+      thread('seen', {
+        status: 'Done',
+        lastActivityAt: 3000,
+        alert: { kind: 'Done', sequence: 9 },
+      }),
+      thread('ask', { status: 'Waiting', alert: { kind: 'Waiting', sequence: 6, count: 2 } }),
+      thread('done', { status: 'Done', alert: { kind: 'Done', sequence: 11 } }),
+    ],
+  })
+
+  const preferences = { ...defaultPreferences, inAppNotifications: true }
+
+  expect(threadAlerts(after, threadStatuses(before, null), false, preferences)).toEqual([
+    { id: ThreadId.make('ask'), status: 'Waiting' },
+    { id: ThreadId.make('done'), status: 'Done' },
+  ])
+
+  expect(threadAlerts(after, threadStatuses(after, null), false, preferences)).toEqual([])
+})

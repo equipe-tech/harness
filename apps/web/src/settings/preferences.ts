@@ -1,4 +1,4 @@
-import { Effect, Option, Schema } from 'effect'
+import { Effect, Equal, Option, Schema, Stream, Struct } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { Command } from 'effect/ui'
 
@@ -15,6 +15,12 @@ export type Theme = typeof Theme.Type
 export const ChatWidth = Schema.Literals(['Default', 'Wide'])
 
 const defaultChatWidth = 'Default'
+
+export const NotificationContent = Schema.Literals(['Private', 'Names', 'Preview'])
+
+export type NotificationContent = typeof NotificationContent.Type
+
+const defaultNotificationContent = 'Private'
 
 export const CompletionSound = Schema.Literals(['None', 'Chime', 'Ping'])
 
@@ -33,7 +39,11 @@ export const Preferences = Schema.Struct({
     Schema.withDecodingDefaultKey(Effect.succeed(defaultThemes)),
   ),
   chatWidth: ChatWidth.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultChatWidth))),
+  inAppNotifications: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   systemNotifications: Schema.Boolean,
+  notificationContent: NotificationContent.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(defaultNotificationContent)),
+  ),
   completionSound: CompletionSound,
   background: Background.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultBackground))),
   usage: UsagePreferences.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultUsage))),
@@ -45,11 +55,27 @@ export const Preferences = Schema.Struct({
 
 export type Preferences = typeof Preferences.Type
 
+export const NotificationPreferences = Preferences.mapFields(
+  Struct.pick([
+    'inAppNotifications',
+    'systemNotifications',
+    'notificationContent',
+    'completionSound',
+  ]),
+)
+
+export const notificationPreferences = (
+  preferences: Preferences,
+): typeof NotificationPreferences.Type =>
+  Struct.pick(preferences, Struct.keys(NotificationPreferences.fields))
+
 export const defaultPreferences: Preferences = {
   theme: 'Dark',
   colors: defaultThemes,
   chatWidth: defaultChatWidth,
+  inAppNotifications: false,
   systemNotifications: false,
+  notificationContent: defaultNotificationContent,
   completionSound: 'None',
   background: defaultBackground,
   models: noModelPreferences,
@@ -65,11 +91,24 @@ const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) =>
   KeyValueStore.toSchemaStore(store, Preferences),
 )
 
-export const loadPreferences = preferencesStore.pipe(
-  Effect.flatMap((store) => store.get(preferencesKey)),
-  Effect.map(Option.getOrElse(() => defaultPreferences)),
-  Effect.orElseSucceed(() => defaultPreferences),
+const readPreferences = (store: KeyValueStore.SchemaStore<typeof Preferences>) =>
+  store.get(preferencesKey).pipe(
+    Effect.map(Option.getOrElse(() => defaultPreferences)),
+    Effect.catchTag('SchemaError', () => Effect.succeed(defaultPreferences)),
+  )
+
+export const preferenceReader = Effect.map(preferencesStore, (store) =>
+  readPreferences(store).pipe(Effect.orElseSucceed(() => defaultPreferences)),
 )
+
+export const loadPreferences = Effect.flatten(preferenceReader)
+
+export const notificationChanges = (keys: Stream.Stream<string | null>) =>
+  keys.pipe(
+    Stream.filter((key) => key === preferencesKey || key === null),
+    Stream.mapEffect(() => loadPreferences),
+    Stream.map(notificationPreferences),
+  )
 
 const appearance = { theme: Theme, colors: ThemeLibrary }
 
@@ -90,17 +129,44 @@ export const applyTheme = (
   }
 }
 
+const withPreferencesLock = (write: Effect.Effect<void, 'Unsaved'>) =>
+  typeof navigator === 'undefined' || !navigator.locks
+    ? write
+    : Effect.tryPromise({
+        try: (signal) =>
+          navigator.locks.request(preferencesKey, { signal }, () =>
+            Effect.runPromiseExit(write, { signal }),
+          ),
+        catch: () => 'Unsaved' as const,
+      }).pipe(Effect.flatten)
+
 export class SavePreferences extends Command.Service<SavePreferences>()(
   'settings/SavePreferences',
-  { args: Preferences.fields, error: Schema.Literal('Unsaved'), mode: 'queue' },
+  {
+    args: Struct.map(Struct.map(Preferences.fields, Schema.toType), Schema.optionalKey),
+    error: Schema.Literal('Unsaved'),
+    mode: 'queue',
+  },
 ) {
   static readonly layer = this.toLayer(
     Effect.map(
       preferencesStore,
-      (store) => (preferences) =>
-        store.set(preferencesKey, preferences).pipe(Effect.mapError(() => 'Unsaved' as const)),
+      (store) => (changes) =>
+        readPreferences(store).pipe(
+          Effect.flatMap((saved) => store.set(preferencesKey, { ...saved, ...changes })),
+          Effect.mapError(() => 'Unsaved' as const),
+          withPreferencesLock,
+        ),
     ),
   )
+}
+
+export const savePreferences = (previous: Preferences, next: Preferences) => {
+  const changed = Struct.keys(Preferences.fields).filter(
+    (key) => !Equal.equals(previous[key], next[key]),
+  )
+
+  return SavePreferences.make(Struct.pick(next, changed))
 }
 
 export class ApplyTheme extends Command.Service<ApplyTheme>()('settings/ApplyTheme', {

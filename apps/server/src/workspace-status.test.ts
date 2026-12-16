@@ -87,6 +87,12 @@ test('publishes a repeated startup failure even when the watcher misses the runn
         const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
         const changes = makeThreadChanges()
 
+        expect((yield* reader.readWorkspace()).threads[0]).toMatchObject({
+          starting: true,
+          status: 'Failed',
+          alert: null,
+        })
+
         const pull = yield* Stream.toPull(
           watchThread(reader, { changes, tail: () => undefined }, id),
         )
@@ -412,6 +418,7 @@ test('the list keeps healthy threads when one activity file or saved run is unre
 
   expect(detail).toMatchObject({
     status: 'Failed',
+    alert: { kind: 'Failed', sequence: 2, reason: 'RunActivityUnavailable', paused: false },
     failure: { reason: 'RunActivityUnavailable' },
     timeline: [{ _tag: 'Message', role: 'User', text: 'Read the file.' }],
   })

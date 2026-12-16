@@ -115,7 +115,9 @@ const withRepositories = async <A>(
     const folders = localProjectFolders([]).pipe(Layer.provide([catalog, BunServices.layer]))
 
     const layer = Layer.mergeAll(
-      GitHubRepositories.make(command).pipe(Layer.provide([folders, catalog, BunServices.layer])),
+      GitHubRepositories.make(command, directory).pipe(
+        Layer.provide([folders, catalog, BunServices.layer]),
+      ),
       folders,
     )
 
@@ -384,6 +386,18 @@ test('rejects an account switch before reserving the clone destination', async (
   )
 
   expect(result).toEqual({ reason: 'InvalidAccount', reserved: false })
+})
+
+test('refuses to clone into the shared agents folder before reserving it', async () => {
+  const result = await withRepositories({}, (directory) =>
+    Effect.gen(function* () {
+      const reason = yield* cloneLedger(join(directory, '.agents'))
+
+      return { reason, reserved: yield* Effect.promise(() => exists(join(directory, '.agents'))) }
+    }),
+  )
+
+  expect(result).toEqual({ reason: 'InvalidInput', reserved: false })
 })
 
 test('keeps the verified credential out of clone failure events', async () => {

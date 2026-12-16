@@ -11,5 +11,5 @@ minimumReleaseAgeExcludes = [
 ]
 
 [test]
-preload = ["./dev/scripts/test-timeout.ts"]
+preload = ["./dev/scripts/test-environment.ts", "./dev/scripts/test-timeout.ts"]
 pathIgnorePatterns = ["repos/**", "**/node_modules/**"]

@@ -62,6 +62,7 @@ const UsagePageMessage = UiSchema.TaggedEnum({
 })
 
 const UsagePageEvents = UiSchema.TaggedEnum({
+  RequestedDialog: { open: Schema.Boolean },
   RequestedUsage: { usage: UsagePreferences },
 })
 
@@ -125,27 +126,28 @@ const UsagePageNoDeps = Html.component({
   name: 'UsagePage',
   props: Schema.Struct({
     now: Schema.NullOr(Schema.Number),
-    footer: Schema.Boolean,
+    surface: Schema.Literals(['Settings', 'Summary', 'Dialog']),
     sidebarVisible: Schema.Boolean,
     preferences: UsagePreferences,
     saved: Schema.Boolean,
   }),
-  model: Schema.Struct({ dialog: Schema.Boolean, options: Schema.Boolean, failed: Schema.Boolean }),
+  model: Schema.Struct({ options: Schema.Boolean, failed: Schema.Boolean }),
   message: UsagePageMessage,
   events: UsagePageEvents,
   queries: {
     usage: {
       query: GetProviderUsage,
-      args: ({ props, model }) =>
-        !props.footer || model.dialog || (props.sidebarVisible && props.preferences.sidebar)
+      args: ({ props }) =>
+        props.surface !== 'Summary' || (props.sidebarVisible && props.preferences.sidebar)
           ? {}
           : undefined,
     },
   },
 }).make({
-  init: () => ({ dialog: false, options: false, failed: false }),
+  init: () => ({ options: false, failed: false }),
   update: {
-    ChangedDialog: ($, { open }) => $.evolve({ dialog: open, options: false }),
+    ChangedDialog: ($, { open }) =>
+      $.evolve({ options: false }).emit(UsagePageEvents.RequestedDialog({ open })),
     ChangedOptions: ($, { open }) => $.evolve({ options: open }),
     ChangedSidebar: ($, { sidebar }) => $.emit(changed($.props.preferences, { sidebar })),
     PickedPercentages: ($, { percentages }) =>
@@ -188,7 +190,7 @@ const UsagePageNoDeps = Html.component({
     RefreshFailed: ($) => $.evolve({ failed: true }),
   },
   view: (h, model) => {
-    const { preferences, now, footer, saved } = h.props
+    const { preferences, now, surface, saved } = h.props
     const { usage } = h.queries
 
     const data = usageCards(
@@ -221,7 +223,7 @@ const UsagePageNoDeps = Html.component({
             .class('settings-status')
             .attr('role', 'alert')
             .children('Could not refresh usage. Try again.'),
-        footer &&
+        surface !== 'Settings' &&
           !saved &&
           h.p
             .class('settings-status')
@@ -251,7 +253,7 @@ const UsagePageNoDeps = Html.component({
                 }),
       )
 
-    if (!footer) {
+    if (surface === 'Settings') {
       return h.div
         .class('settings-page')
         .children(h.h1.class('settings-title').children('Usage'), report())
@@ -260,7 +262,7 @@ const UsagePageNoDeps = Html.component({
     const summary = usageSummary(h, data)
 
     return Dialog(h, {
-      props: { open: model.dialog },
+      props: { open: surface === 'Dialog' },
       onEmit: {
         RequestedOpen: () => UsagePageMessage.ChangedDialog({ open: true }),
         RequestedClose: () => UsagePageMessage.ChangedDialog({ open: false }),

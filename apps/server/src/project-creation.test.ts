@@ -56,7 +56,7 @@ type Setup = {
   readonly files?: Readonly<Record<string, string>>
   readonly existing?: boolean
   readonly failedAdd?: boolean
-  readonly locationInState?: boolean
+  readonly locate?: (home: string) => Promise<string>
 }
 
 const failingAdd = Layer.effect(
@@ -72,7 +72,7 @@ const failingAdd = Layer.effect(
 )
 
 const create = async (
-  { files = {}, existing = false, failedAdd = false, locationInState = false }: Setup,
+  { files = {}, existing = false, failedAdd = false, locate }: Setup,
   request: CreateProject,
 ) => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), 'harness-create-')))
@@ -101,14 +101,9 @@ const create = async (
       folders,
     )
 
-    const location = join(directory, 'work')
+    const location = locate === undefined ? join(directory, 'work') : await locate(directory)
+
     const target = join(location, request.name)
-
-    if (locationInState) {
-      await mkdir(join(directory, '.harness'))
-
-      await symlink(join(directory, '.harness'), location)
-    }
 
     if (existing) {
       await mkdir(target, { recursive: true })
@@ -136,6 +131,7 @@ const create = async (
           readFile(join(target, 'notes.txt'), 'utf8').catch(() => null),
         ),
         git: existsSync(join(target, '.git')),
+        claimed: existsSync(target),
         arguments: yield* Effect.promise(() =>
           readFile(join(directory, 'arguments'), 'utf8').catch(() => ''),
         ),
@@ -263,13 +259,35 @@ test('refuses an existing destination and leaves its files', async () => {
   ])
 })
 
-test('refuses a destination inside the Harness state folder through a symlinked location', async () => {
-  const observed = await create(
-    { locationInState: true },
-    { name: 'AGENTS.md', location: '', github: null },
-  )
+const symlinkedLocation = (folder: string) => async (home: string) => {
+  await mkdir(join(home, folder))
 
-  expect([observed.failure, observed.entries, observed.projects]).toEqual(['InvalidInput', [], []])
+  await symlink(join(home, folder), join(home, 'work'))
+
+  return join(home, 'work')
+}
+
+const missingParentInLinkedAgents = async (home: string) => {
+  await mkdir(join(home, 'shared'))
+
+  await symlink(join(home, 'shared'), join(home, '.agents'))
+
+  return join(home, '.agents', 'AGENTS.md')
+}
+
+test.each([
+  ['inside ~/.harness through a symlinked location', 'AGENTS.md', symlinkedLocation('.harness')],
+  ['inside ~/.agents through a symlinked location', 'AGENTS.md', symlinkedLocation('.agents')],
+  ['at the absent ~/.agents itself', '.agents', async (home: string) => home],
+  ['under a missing parent in a symlinked ~/.agents', 'rules', missingParentInLinkedAgents],
+] as const)('refuses a destination %s', async (_, name, locate) => {
+  const observed = await create({ locate }, { name, location: '', github: null })
+
+  expect([observed.failure, observed.claimed, observed.projects]).toEqual([
+    'InvalidInput',
+    false,
+    [],
+  ])
 })
 
 test('removes the claimed destination and its staging folder when Git init fails', async () => {

@@ -1,39 +1,26 @@
-import { ThreadId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
 import { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import type { Workspace } from '@harness/contracts/workspace-rpc'
-import { Effect, Schema } from 'effect'
-import { Command } from 'effect/ui'
-
-import { threadStatusLabel } from '#components/ThreadStatus'
+import { Schema } from 'effect'
 
 import { attentionStatus, isArchived, isWorker } from '../workspace/thread-summary.ts'
-import { playCompletionSound } from './completion-sound.ts'
-import { CompletionSound } from './preferences.ts'
 import type { Preferences } from './preferences.ts'
-import { showNotification } from './system-notifications.ts'
 
-const ThreadAlert = Schema.Struct({
-  id: ThreadId,
-  status: Schema.Literals(['Done', 'Waiting', 'Failed']),
-})
-
-type ThreadAlert = typeof ThreadAlert.Type
-
-export const ObservedThread = Schema.Struct({
-  id: ThreadId,
-  status: ThreadSummary.fields.status,
-  activity: ThreadSummary.fields.lastActivityAt,
-  archived: Schema.Boolean,
-})
-
-export type ObservedThread = typeof ObservedThread.Type
+type ThreadAlert = {
+  readonly id: ThreadId
+  readonly status: NonNullable<ThreadSummary['alert']>['kind']
+}
 
 const ObservedStatus = Schema.Struct({
+  archived: Schema.optionalKey(Schema.Boolean),
+  alert: ThreadSummary.fields.alert,
   status: ThreadSummary.fields.status,
   activity: ThreadSummary.fields.lastActivityAt,
 })
 
 type ObservedStatus = typeof ObservedStatus.Type
+
+type ObservedThread = ObservedStatus & { readonly id: ThreadId; readonly archived: boolean }
 
 export const ThreadStatuses = Schema.Record(Schema.String, ObservedStatus)
 
@@ -49,25 +36,26 @@ export const observedThreads = ({ threads }: Workspace): ReadonlyArray<ObservedT
             status: thread.status,
             activity: thread.lastActivityAt,
             archived: isArchived(thread),
+            ...(thread.alert !== undefined && { alert: thread.alert }),
           },
         ],
   )
 
 export const observedThreadsKey = (threads: ReadonlyArray<ObservedThread>) =>
-  `thread-statuses-${threads.map(({ id, status, activity, archived }) => `${id}:${status}:${activity}:${archived}`).join(',')}`
+  `thread-statuses-${threads.map(({ id, status, activity, archived, alert }) => `${id}:${status}:${activity}:${archived}:${alert === null ? 'none' : alert?.sequence}`).join(',')}`
 
 export const threadStatuses = (
   threads: ReadonlyArray<ObservedThread>,
   previous: ThreadStatuses | null,
 ): ThreadStatuses => ({
   ...previous,
-  ...Object.fromEntries(threads.map(({ id, status, activity }) => [id, { status, activity }])),
+  ...Object.fromEntries(threads.map(({ id, ...current }) => [id, current])),
 })
 
 const unreadAgain = (previous: ObservedStatus | undefined, current: ObservedStatus) =>
   previous?.status === 'Idle' && current.status === 'Done' && previous.activity === current.activity
 
-const alertStatus = (
+const legacyStatus = (
   previous: ObservedStatus | undefined,
   current: ObservedStatus,
 ): ThreadAlert['status'] | undefined => {
@@ -82,39 +70,40 @@ const alertStatus = (
   )
 }
 
+const alertStatus = (previous: ObservedStatus | undefined, current: ObservedStatus) => {
+  const { alert } = current
+
+  if (alert === undefined) {
+    return legacyStatus(previous, current)
+  }
+
+  if (!alert || previous?.archived || current.status === 'Idle') {
+    return undefined
+  }
+
+  return previous?.alert?.kind === alert.kind && previous.alert.sequence === alert.sequence
+    ? undefined
+    : alert.kind
+}
+
 export const threadAlerts = (
   threads: ReadonlyArray<ObservedThread>,
   previous: ThreadStatuses | null,
   preview: boolean,
-  { systemNotifications, completionSound }: Preferences,
+  { systemNotifications, inAppNotifications, completionSound }: Preferences,
 ): ReadonlyArray<ThreadAlert> => {
-  if (previous === null || preview || (!systemNotifications && completionSound === 'None')) {
+  if (
+    previous === null ||
+    preview ||
+    (!systemNotifications && !inAppNotifications && completionSound === 'None')
+  ) {
     return []
   }
 
-  return threads.flatMap(({ id, status, activity, archived }) => {
-    const alert = archived ? undefined : alertStatus(previous[id], { status, activity })
+  return threads.flatMap((row) => {
+    const { id, archived } = row
+    const alert = archived ? undefined : alertStatus(previous[id], row)
 
     return alert === undefined ? [] : [{ id, status: alert }]
   })
-}
-
-export class AnnounceThread extends Command.Service<AnnounceThread>()('settings/AnnounceThread', {
-  args: { ...ThreadAlert.fields, notify: Schema.Boolean, sound: CompletionSound },
-  success: Schema.NullOr(ThreadId),
-  mode: 'switch',
-  group: ['id'],
-}) {
-  static readonly layer = this.toLayer(
-    Effect.succeed(({ id, status, notify, sound }) =>
-      playCompletionSound(sound).pipe(
-        Effect.andThen(
-          notify
-            ? showNotification({ body: threadStatusLabel[status], tag: id })
-            : Effect.succeed(false),
-        ),
-        Effect.map((clicked) => (clicked ? id : null)),
-      ),
-    ),
-  )
 }

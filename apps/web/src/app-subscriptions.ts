@@ -8,9 +8,10 @@ import { commandSubscription } from './app-background.ts'
 import { AppDef } from './app-definition.ts'
 import { draftConnectionSubscription } from './app-draft-outbox.ts'
 import { escapeMessage } from './app-escape.ts'
+import { retiredAlerts, threadStatusSubscription } from './app-notifications.ts'
 import { selectedId, startingThread, threadListed } from './app-queries.ts'
 import { draftEchoSubscription, draftSaveSubscription } from './app-saved-drafts.ts'
-import { quotaAlertSubscription, threadStatusSubscription } from './app-settings.ts'
+import { quotaAlertSubscription, quotaObservationSubscription } from './app-settings.ts'
 import { composerThread } from './app-sheet.ts'
 import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
@@ -18,10 +19,22 @@ import type { AppModel } from './app-state.ts'
 import { archiveSubscriptions } from './app-thread-archive.ts'
 import { threadChangeSubscriptions } from './app-thread-changes.ts'
 import { threadPrefetch } from './app-thread-prefetch.ts'
+import { notificationChanges } from './settings/preferences.ts'
 import { sidebarTime } from './workspace/components/Sidebar.ts'
 import { overlaidSidebarQuery } from './workspace/sidebar-rail.ts'
 import { ThreadHistory } from './workspace/thread-history.ts'
 import { overlaidPanelQuery } from './workspace/worker-panel.ts'
+
+const storageKeys = ({ preferencesSaved }: AppModel) =>
+  Stream.suspend(() =>
+    typeof window === 'undefined'
+      ? Stream.empty
+      : Stream.fromEventListener<StorageEvent>(window, 'storage').pipe(
+          Stream.filter(({ storageArea }) => storageArea === window.localStorage),
+          Stream.map(({ key }) => key),
+          Stream.prepend(preferencesSaved ? [null] : []),
+        ),
+  )
 
 const threadSteps = [
   { key: 'ArrowUp', step: 'Previous' },
@@ -62,8 +75,20 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
       Stream.make(AppMessage.ListedCreatedThread({ id: model.created })),
     ),
   commandSubscription(commandThread({ model, props, queries }), model.commandAttempt),
+  HtmlSubscription.onWindow('focus', AppMessage.ChangedWindowFocus({ focused: true })),
+  HtmlSubscription.onWindow('blur', AppMessage.ChangedWindowFocus({ focused: false })),
+  HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
+  model.pendingPreferenceSaves === 0 &&
+    Subscription.make(
+      'notification-preferences',
+      Stream.map(notificationChanges(storageKeys(model)), (notifications) =>
+        AppMessage.SyncedNotifications({ notifications }),
+      ),
+    ),
   threadStatusSubscription(queries.workspace),
-  quotaAlertSubscription(queries.workspace, model.preferences),
+  ...retiredAlerts({ model, props, queries }),
+  quotaObservationSubscription,
+  quotaAlertSubscription(queries.workspace, model),
   attentionSubscription({ model, props, queries }),
   draftSaveSubscription(model),
   draftConnectionSubscription(model, queries),

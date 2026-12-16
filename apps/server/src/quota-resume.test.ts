@@ -26,6 +26,25 @@ import {
 } from './quota-resume.fixture.ts'
 import { pollUntil, run } from './scenario.test-utils.ts'
 
+test('identifies the sole blocking quota window of a scheduled pause', () =>
+  run(
+    Effect.gen(function* () {
+      const blocker = { window: 300, usedPercent: 100, observedAt: 0, resetsAt: 2000 }
+
+      const { start, seed, request, detail } = yield* fixture(() =>
+        Effect.succeed({ accounts: [{ ...work, windows: [blocker] }] }),
+      )
+
+      yield* seed
+
+      const execution = yield* start
+
+      yield* execution.setQuotaResume(request)
+
+      expect((yield* detail).quotaResume?.schedule).toMatchObject({ window: 300, resetsAt: 2000 })
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
 test('recovers one opt-in after restart and resumes the bound run without another user input', () =>
   run(
     Effect.gen(function* () {

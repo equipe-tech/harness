@@ -11,9 +11,11 @@ import { Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 
 import { ProjectSource } from './projects/project-sources.ts'
-import { Preferences } from './settings/preferences.ts'
+import { OpenAlert } from './settings/announce-thread.ts'
+import { NotificationPreferences, Preferences } from './settings/preferences.ts'
+import { QuotaNotice } from './settings/quota-alerts.ts'
 import { SettingsArea } from './settings/settings-area.ts'
-import { ObservedThread, ThreadStatuses } from './settings/thread-alerts.ts'
+import { ThreadStatuses } from './settings/thread-alerts.ts'
 import { ImageKey, PickedImages } from './workspace/attachment-draft.ts'
 import { CommandRemoval, CommandSnapshot, CommandTarget } from './workspace/background-commands.ts'
 import type { CommandList } from './workspace/background-commands.ts'
@@ -196,9 +198,16 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedServerSettings: {},
   PickedSettingsArea: { area: SettingsArea },
   ClosedSettings: {},
+  ChangedUsageDialog: { open: Schema.Boolean },
   ChangedPreferences: { preferences: Preferences },
+  SyncedNotifications: { notifications: NotificationPreferences },
   SettledPreferences: { saved: Schema.Boolean },
-  ObservedThreads: { threads: Schema.Array(ObservedThread), preview: Schema.Boolean },
+  ChangedWindowFocus: { focused: Schema.Boolean },
+  ChangedVisibility: { visible: Schema.Boolean },
+  OpenedAlert: { key: Schema.String },
+  DismissedAlert: { key: Schema.String },
+  ObservedQuota: QuotaNotice.fields,
+  ObservedThreads: {},
   ChangedAttention: { count: Schema.Natural },
   ChangedBackgroundImage: { image: Schema.NullOr(Schema.instanceOf(Blob)) },
 })
@@ -274,7 +283,12 @@ export const AppModel = Schema.Struct({
   settings: Schema.NullOr(SettingsArea),
   settingsProject: Schema.NullOr(Schema.String),
   preferences: Preferences,
+  pendingPreferenceSaves: Schema.Natural,
   preferencesSaved: Schema.Boolean,
+  usageDialogOpen: Schema.Boolean,
+  focused: Schema.Boolean,
+  visible: Schema.Boolean,
+  openAlerts: Schema.Array(OpenAlert),
   threadStatuses: Schema.NullOr(ThreadStatuses),
   backgroundImage: Schema.NullOr(Schema.instanceOf(Blob)),
 })
@@ -290,6 +304,8 @@ export const startupRetry = (
 
   return retry?.revision === revision ? retry?.status : undefined
 }
+
+export const foreground = (model: AppModel) => model.focused && model.visible
 
 export const commandListFor = (
   { commandList, commandRemovals }: AppModel,
@@ -358,7 +374,12 @@ export const initialModel = (
   settings: null,
   settingsProject: null,
   preferences,
+  pendingPreferenceSaves: 0,
   preferencesSaved: true,
+  usageDialogOpen: false,
+  focused: true,
+  visible: true,
+  openAlerts: [],
   threadStatuses: null,
   backgroundImage,
 })

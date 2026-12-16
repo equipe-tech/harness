@@ -228,3 +228,26 @@ test('rejects repeated ids and incomplete upserts rather than accepting a partia
   expect(applyWorkspaceFrame(held, { ...workspace, threads: [a, a] })).toBeUndefined()
   expect(Schema.is(WireWorkspace)({ ...update, threads: [d, { id: e.id }] })).toBe(false)
 })
+
+test('a resume proof distinguishes a changed alert even when the row status stays the same', () =>
+  Effect.gen(function* () {
+    const sync = {
+      _tag: 'Synchronized',
+      cursor: from,
+      proof: '41c6f368877c60bf6eff9ebc63ec4120119d2c940aba357ac3507e1ee14c07e8',
+    } as const
+
+    const frame = { threads: [], preview: false, sync }
+
+    const previous = (count: number) =>
+      ({
+        cursor: from,
+        workspace: {
+          preview: false,
+          threads: [{ ...a, status: 'Waiting', alert: { count, sequence: 7, kind: 'Waiting' } }],
+        },
+      }) as const
+
+    expect(yield* confirmWorkspaceFrame(previous(2), frame, true)).toEqual(previous(2))
+    expect(yield* confirmWorkspaceFrame(previous(1), frame, true)).toBeUndefined()
+  }).pipe(Effect.runPromise))

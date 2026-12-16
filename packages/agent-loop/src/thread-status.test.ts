@@ -84,12 +84,22 @@ const question = {
   ],
 }
 
+const waitingAlert = { kind: 'Waiting', sequence: 4, count: 1 } as const
+const endedAlert = { kind: 'Done', sequence: 7 } as const
+
+const failureAlert = {
+  kind: 'Failed',
+  sequence: 7,
+  reason: 'BillingRestricted',
+  paused: false,
+} as const
+
 type Case = readonly [
   name: string,
   history: ReadonlyArray<ThreadEvent>,
   readSequence: number,
   live: boolean,
-  expected: Pick<ThreadDetail, 'status' | 'runStartedAt' | 'runId' | 'failure' | 'pendingQuestion'>,
+  expected: ReturnType<typeof projectThreadStatus>,
 ]
 
 const cases: ReadonlyArray<Case> = [
@@ -98,35 +108,41 @@ const cases: ReadonlyArray<Case> = [
     [accepted, waiting],
     0,
     false,
-    { status: 'Waiting', runId, runStartedAt: 100, pendingQuestion: question },
+    { status: 'Waiting', alert: waitingAlert, runId, runStartedAt: 100, pendingQuestion: question },
   ],
   [
     'a pending question takes precedence over a live owner',
     [accepted, waiting],
     4,
     true,
-    { status: 'Waiting', runId, runStartedAt: 100, pendingQuestion: question },
+    { status: 'Waiting', alert: waitingAlert, runId, runStartedAt: 100, pendingQuestion: question },
   ],
   [
     'an open run with a live owner keeps its first start time',
     [accepted, interrupted],
     4,
     true,
-    { status: 'Running', runId, runStartedAt: 100 },
+    { status: 'Running', alert: null, runId, runStartedAt: 100 },
   ],
   [
     'an answered question does not hide resumed execution',
     [accepted, waiting, answered, paused],
     5,
     true,
-    { status: 'Running', runId, runStartedAt: 100 },
+    { status: 'Running', alert: null, runId, runStartedAt: 100 },
   ],
   [
     'retaining a paused run is not live execution',
     [accepted, paused],
     6,
     false,
-    { status: 'Failed', runId, runStartedAt: 100, failure },
+    {
+      status: 'Failed',
+      alert: { ...failureAlert, sequence: 6, paused: true },
+      runId,
+      runStartedAt: 100,
+      failure,
+    },
   ],
   [
     'a dead process leaves an open run without a pause event',
@@ -135,6 +151,7 @@ const cases: ReadonlyArray<Case> = [
     false,
     {
       status: 'Failed',
+      alert: { kind: 'Failed', sequence: 2, reason: 'RunInterrupted', paused: false },
       runId,
       runStartedAt: 100,
       failure: { reason: 'RunInterrupted', message: 'The run stopped before it finished.' },
@@ -145,46 +162,58 @@ const cases: ReadonlyArray<Case> = [
     [accepted, failed],
     7,
     false,
-    { status: 'Failed', runStartedAt: 100, failure },
+    { status: 'Failed', alert: failureAlert, runStartedAt: 100, failure },
   ],
   [
     'queued input does not clear a failed end',
     [accepted, failed, queued],
     0,
     true,
-    { status: 'Failed', runStartedAt: 100, failure },
+    { status: 'Failed', alert: failureAlert, runStartedAt: 100, failure },
   ],
   [
     'later accepted input replaces a failed end',
     [accepted, failed, queued, next],
     7,
     true,
-    { status: 'Running', runId: newRun, runStartedAt: 800 },
+    { status: 'Running', alert: null, runId: newRun, runStartedAt: 800 },
   ],
   [
     'a successful end above the read sequence is done',
     [accepted, ended],
     6,
     false,
-    { status: 'Done', runStartedAt: 100 },
+    { status: 'Done', alert: endedAlert, runStartedAt: 100 },
   ],
-  ['a read end is idle', [accepted, ended], 7, false, { status: 'Idle', runStartedAt: 100 }],
+  [
+    'a read end is idle',
+    [accepted, ended],
+    7,
+    false,
+    { status: 'Idle', alert: endedAlert, runStartedAt: 100 },
+  ],
   [
     'a read end stays idle after another input is queued',
     [accepted, ended, queued],
     7,
     false,
-    { status: 'Idle', runStartedAt: 100 },
+    { status: 'Idle', alert: endedAlert, runStartedAt: 100 },
   ],
-  ['queued input alone is idle', [queued], 0, false, { status: 'Idle', runStartedAt: null }],
+  [
+    'queued input alone is idle',
+    [queued],
+    0,
+    false,
+    { status: 'Idle', alert: null, runStartedAt: null },
+  ],
   [
     'cancellation clears a saved pause without marking the run done',
     [accepted, paused, cancelled],
     6,
     false,
-    { status: 'Idle', runStartedAt: 100 },
+    { status: 'Idle', alert: null, runStartedAt: 100 },
   ],
-  ['a new empty thread is idle', [], 0, false, { status: 'Idle', runStartedAt: null }],
+  ['a new empty thread is idle', [], 0, false, { status: 'Idle', alert: null, runStartedAt: null }],
 ]
 
 test.each(cases)('%s', (_name, history, readSequence, live, expected) => {

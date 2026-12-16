@@ -1,9 +1,14 @@
 import { expect, test } from 'bun:test'
 
-import { Effect } from 'effect'
+import { Effect, Layer, Stream } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 
-import { loadPreferences } from './preferences.ts'
+import {
+  loadPreferences,
+  notificationChanges,
+  SavePreferences,
+  savePreferences,
+} from './preferences.ts'
 import { builtInThemes } from './theme-colors.ts'
 import { defaultUsage, usageCards } from './usage-preferences.ts'
 
@@ -16,6 +21,91 @@ const stored = (value: string) =>
     return yield* loadPreferences
   }).pipe(Effect.provide(KeyValueStore.layerMemory), Effect.runPromise)
 
+test('queued edits cannot restore another tab’s revoked system channel or preview content', async () => {
+  const saved = await Effect.gen(function* () {
+    const store = yield* KeyValueStore.KeyValueStore
+
+    yield* store.set(
+      'harness/preferences',
+      JSON.stringify({
+        theme: 'Dark',
+        systemNotifications: true,
+        notificationContent: 'Preview',
+        completionSound: 'None',
+      }),
+    )
+
+    const previous = yield* loadPreferences
+    const edit = savePreferences(previous, { ...previous, completionSound: 'Chime' })
+
+    yield* store.set(
+      'harness/preferences',
+      JSON.stringify({
+        theme: 'Light',
+        systemNotifications: false,
+        notificationContent: 'Private',
+        inAppNotifications: true,
+        completionSound: 'None',
+      }),
+    )
+
+    yield* edit.effect
+
+    return yield* loadPreferences
+  }).pipe(
+    Effect.provide(SavePreferences.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
+    Effect.runPromise,
+  )
+
+  expect(saved).toMatchObject({
+    theme: 'Light',
+    systemNotifications: false,
+    notificationContent: 'Private',
+    inAppNotifications: true,
+    completionSound: 'Chime',
+  })
+})
+
+test('sync ignores other keys and resets only notification preferences on storage clear', async () => {
+  const changes = await Effect.gen(function* () {
+    const store = yield* KeyValueStore.KeyValueStore
+
+    yield* store.set(
+      'harness/preferences',
+      JSON.stringify({
+        theme: 'Light',
+        systemNotifications: true,
+        completionSound: 'Ping',
+      }),
+    )
+
+    const saved = yield* Stream.runCollect(
+      notificationChanges(Stream.make('harness/drafts/x', 'harness/preferences')),
+    )
+
+    yield* store.clear
+
+    const cleared = yield* Stream.runCollect(notificationChanges(Stream.make(null)))
+
+    return [...saved, ...cleared]
+  }).pipe(Effect.provide(KeyValueStore.layerMemory), Effect.runPromise)
+
+  expect(changes).toEqual([
+    {
+      inAppNotifications: false,
+      systemNotifications: true,
+      notificationContent: 'Private',
+      completionSound: 'Ping',
+    },
+    {
+      inAppNotifications: false,
+      systemNotifications: false,
+      notificationContent: 'Private',
+      completionSound: 'None',
+    },
+  ])
+})
+
 test('preserves older browser preferences and fills in missing settings', async () => {
   const preferences = await stored(
     JSON.stringify({ theme: 'Light', systemNotifications: true, completionSound: 'Ping' }),
@@ -25,7 +115,9 @@ test('preserves older browser preferences and fills in missing settings', async 
     theme: 'Light',
     colors: { light: 'Harness', dark: 'Harness', contrast: 100, custom: [] },
     chatWidth: 'Default',
+    inAppNotifications: false,
     systemNotifications: true,
+    notificationContent: 'Private',
     completionSound: 'Ping',
     background: {
       effect: 'None',

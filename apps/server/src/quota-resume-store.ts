@@ -30,6 +30,12 @@ const encode = Schema.encodeEffect(storedResume)
 const requireJob = (rows: ReadonlyArray<unknown>) =>
   rows.length > 0 ? Effect.void : Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))
 
+const scheduledReset = ({ token, resetsAt, windows }: ResumeJob) => ({
+  token,
+  resetsAt,
+  ...(windows.length === 1 && { window: windows[0] }),
+})
+
 export const resumeDetail = (
   row: {
     readonly coordinator: string | null
@@ -51,12 +57,16 @@ export const resumeDetail = (
   }
 
   const { resume } = row
-  const scheduled = resume?.runId === pause.runId && resume.stopSequence === pause.stopSequence
+
+  const scheduled =
+    resume?.runId === pause.runId &&
+    resume.stopSequence === pause.stopSequence &&
+    resume.account === pause.account
 
   return {
     quotaResume: {
       ...pause,
-      ...(scheduled && { schedule: { token: resume.token, resetsAt: resume.resetsAt } }),
+      ...(scheduled && { schedule: scheduledReset(resume) }),
     },
   }
 }
