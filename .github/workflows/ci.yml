@@ -49,6 +49,8 @@ jobs:
           node-version-file: .node-version
           package-manager-cache: false
       - uses: ./.github/actions/setup
+      - name: Select Xcode 26 to compile the Icon Composer app icon
+        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       - name: Check the workspace against the runner's SQLite
         run: |
           bun -e 'import { Database } from "bun:sqlite"; console.log(new Database().query("SELECT sqlite_version() AS sqlite").get())'

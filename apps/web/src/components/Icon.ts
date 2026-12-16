@@ -136,6 +136,17 @@ export const gitHubMark = <M>(h: Html.H<M>) =>
     .attrs({ viewBox: '0 0 16 16', fill: 'currentColor', 'aria-hidden': 'true' })
     .children(h.path.attr('d', gitHubPath))
 
+export const brandMark = <M>(h: Html.H<M>) =>
+  h.svg
+    .class('brand-mark')
+    .attrs({ viewBox: '3 3 42 42', fill: 'currentColor', 'aria-hidden': 'true' })
+    .children(
+      h.path.attr(
+        'd',
+        'M29 3.604A21 21 0 0 1 29 44.396V29L19 33V44.396A21 21 0 0 1 19 3.604V19L29 15Z',
+      ),
+    )
+
 type ProviderMark = keyof typeof marks
 
 const providerAttributes = (provider: ProviderMark) =>

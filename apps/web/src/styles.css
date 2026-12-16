@@ -6431,10 +6431,23 @@ textarea:focus-visible {
       padding-inline-start: calc(
         var(--window-controls-inset) + var(--control-height-sm) + var(--space-2)
       );
+      gap: 0.7cap;
+      container: rail-header / inline-size;
       border-inline-end: var(--edge-hairline-width) solid var(--edge-default);
-      color: var(--ink-text-muted);
-      font-weight: var(--type-weight-medium);
+      color: var(--ink-text);
+      font-weight: var(--type-weight-semibold);
+      letter-spacing: -0.02em;
       app-region: drag;
+    }
+    .desktop-rail-header > .brand-mark {
+      inline-size: 1.7cap;
+      block-size: 1.7cap;
+      flex: none;
+    }
+    @container rail-header (max-width: 76px) {
+      .desktop-rail-name {
+        display: none;
+      }
     }
     .shell:not(.shell-rail-collapsed):has(> .sidebar) .toggle-rail {
       position: fixed;

@@ -111,6 +111,9 @@ jobs:
         env:
           REVISION: ${{ needs.bundle.outputs.revision }}
         run: test "$(bun --revision)" = "$REVISION"
+      - name: Select Xcode 26 to compile the Icon Composer app icon
+        if: runner.os == 'macOS'
+        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       - name: Keep Electron tooling outside the workspace module scope
         run: |
           echo "ELECTRON_CACHE=$RUNNER_TEMP/electron" >> "$GITHUB_ENV"

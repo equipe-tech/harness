@@ -91,6 +91,8 @@ The script refuses to move a checkout with local changes or a different origin.
 
 Run a local rehearsal on macOS or Linux on the target architecture with Node from `.node-version` and the workspace Bun toolchain. Replace `arm64` with `x64` on Intel or AMD.
 
+On macOS, select Xcode 26 or later with `xcode-select` or `DEVELOPER_DIR`. The packager compiles the [Icon Composer app icon](../../apps/desktop/assets/Harness.icon) with its `actool`. The icon holds the light, dark, and tinted appearances. Linux uses [`icon.png`](../../apps/desktop/assets/icon.png).
+
 ```bash
 bun run --cwd apps/desktop bundle
 bun run --cwd apps/desktop package 0.1.0 arm64 unsigned

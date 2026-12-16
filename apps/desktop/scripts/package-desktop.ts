@@ -60,6 +60,7 @@ const config: Configuration = {
   publish: { provider: 'github', owner: 'equipe-tech', repo: 'harness' },
   forceCodeSigning: signed,
   mac: {
+    icon: join(desktop, 'assets/Harness.icon'),
     target: ['dmg', 'zip'],
     artifactName: `Harness-macos-${arch}.\${ext}`,
     category: 'public.app-category.developer-tools',
