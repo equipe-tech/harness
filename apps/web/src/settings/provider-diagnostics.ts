@@ -1,6 +1,7 @@
 import type { AccountUsage, ProviderUsage } from '@harness/contracts/provider-account'
+import { Duration } from 'effect'
 
-import { quotaClock } from './quota-window.ts'
+import { quotaClock, quotaTimestamp } from './quota-window.ts'
 import type { resetFormat } from './quota-window.ts'
 
 type Health = NonNullable<AccountUsage['health']>
@@ -17,6 +18,12 @@ const checks: Record<Health['status'], string> = {
 }
 
 const versionLabel = (version?: string) => version && `Version ${version}`
+
+const distant = Duration.toMillis(Duration.days(6))
+
+const originTime = (at: number, now: number | null, format?: ReturnType<typeof resetFormat>) =>
+  (now !== null && Math.abs(at - now) >= distant && quotaTimestamp(at, format?.full)) ||
+  quotaClock(at, now, format)
 
 const clients: Record<AccountUsage['provider'], string> = {
   Claude: 'Claude Code',
@@ -58,8 +65,8 @@ export const accountOrigin = (
   return [
     clientName(account.provider, health?.version),
     status,
-    at !== undefined && `${verb} ${quotaClock(at, now, format)}`,
-    health?.retryAt !== undefined && `retry ${quotaClock(health.retryAt, now, format)}`,
+    at !== undefined && `${verb} ${originTime(at, now, format)}`,
+    health?.retryAt !== undefined && `retry ${originTime(health.retryAt, now, format)}`,
   ]
     .filter(Boolean)
     .join(' · ')
