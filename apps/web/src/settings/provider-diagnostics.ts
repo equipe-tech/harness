@@ -1,6 +1,6 @@
 import type { AccountUsage, ProviderUsage } from '@harness/contracts/provider-account'
 
-import { quotaClock, quotaTimestamp } from './quota-window.ts'
+import { quotaClock } from './quota-window.ts'
 import type { resetFormat } from './quota-window.ts'
 
 type Health = NonNullable<AccountUsage['health']>
@@ -36,14 +36,14 @@ const lastReading = ({ health, windows }: AccountUsage) => {
     health?.lastSuccessAt ?? (health?.status === 'Ready' ? health.checkedAt : undefined)
 
   if (success !== undefined) {
-    return { label: 'Last successful check', at: success }
+    return { verb: 'checked', at: success }
   }
 
   if (windows && windows.length > 0) {
-    return { label: 'Last observed', at: Math.max(...windows.map(({ observedAt }) => observedAt)) }
+    return { verb: 'observed', at: Math.max(...windows.map(({ observedAt }) => observedAt)) }
   }
 
-  return { label: 'Last check', at: health?.checkedAt }
+  return { verb: 'checked', at: health?.checkedAt }
 }
 
 export const accountOrigin = (
@@ -52,32 +52,14 @@ export const accountOrigin = (
   format?: ReturnType<typeof resetFormat>,
 ) => {
   const { health } = account
-  const { label, at } = lastReading(account)
+  const { verb, at } = lastReading(account)
   const status = health && health.status !== 'Ready' ? checks[health.status] : undefined
-  const verb = label === 'Last observed' ? 'observed' : 'checked'
 
   return [
     clientName(account.provider, health?.version),
     status,
     at !== undefined && `${verb} ${quotaClock(at, now, format)}`,
     health?.retryAt !== undefined && `retry ${quotaClock(health.retryAt, now, format)}`,
-  ]
-    .filter(Boolean)
-    .join(' · ')
-}
-
-export const accountDiagnostics = (account: AccountUsage, format?: Intl.DateTimeFormat) => {
-  const { health } = account
-  const { label, at } = lastReading(account)
-  const timestamp = at === undefined ? undefined : quotaTimestamp(at, format)
-  const retry = health?.retryAt === undefined ? undefined : quotaTimestamp(health.retryAt, format)
-
-  return [
-    health && checks[health.status],
-    health?.plan && `Plan: ${health.plan}`,
-    versionLabel(health?.version),
-    timestamp && `${label}: ${timestamp}`,
-    retry && `Retry at ${retry}`,
   ]
     .filter(Boolean)
     .join(' · ')

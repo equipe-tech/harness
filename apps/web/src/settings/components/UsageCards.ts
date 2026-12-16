@@ -4,7 +4,7 @@ import { SortableList } from 'effect/ui/kit'
 import { buttonClass } from '#components/Button'
 import { icon, providerIcon } from '#components/Icon'
 
-import { accountDiagnostics } from '../provider-diagnostics.ts'
+import { accountOrigin } from '../provider-diagnostics.ts'
 import { quotaResetDetail, quotaResetTitle, quotaTime } from '../quota-window.ts'
 import type { UsageCards } from '../usage-preferences.ts'
 import { quotaBar } from './QuotaMeter.ts'
@@ -126,6 +126,7 @@ export const usageList = <M>(
                     .children(icon(h, 'grip')),
                 h.h3
                   .class('settings-section-title provider-title')
+                  .attr('title', label)
                   .children(providerIcon(h, provider), heading),
               ),
               windows.length > 0
@@ -148,9 +149,7 @@ export const usageList = <M>(
                     .children(
                       unavailable ? 'Usage is unavailable right now' : 'No usage reported yet',
                     ),
-              h.span
-                .class('settings-row-detail')
-                .children([label, accountDiagnostics(account)].filter(Boolean).join(' · ')),
+              h.p.class('account-origin').children(accountOrigin(account, now)),
             ),
           ),
         ),
