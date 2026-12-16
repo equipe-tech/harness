@@ -83,12 +83,16 @@ const acquire = Effect.fnUntraced(function* (
 
   const detach = monitor?.attach(worker)
 
-  const stop = () => {
+  const stop = (reason: 'Closed' | 'Retired') => {
     if (closed) {
       return
     }
 
     closed = true
+
+    if (reason === 'Retired') {
+      worker.terminate()
+    }
 
     detach?.()
 
@@ -103,9 +107,11 @@ const acquire = Effect.fnUntraced(function* (
     pending.clear()
   }
 
-  worker.addEventListener('close', stop, { once: true })
+  const retire = () => stop('Retired')
 
-  worker.addEventListener('error', stop, { once: true })
+  worker.addEventListener('close', () => stop('Closed'), { once: true })
+
+  worker.addEventListener('error', retire, { once: true })
 
   worker.addEventListener('message', (event: MessageEvent<WorkerResponse | ProjectionNotice>) => {
     const response = event.data
@@ -130,7 +136,7 @@ const acquire = Effect.fnUntraced(function* (
       const error = deserializeSqlError(response.error)
 
       if (error.reason._tag === 'ConnectionError') {
-        stop()
+        retire()
       }
 
       Deferred.doneUnsafe(item.reply, Effect.fail(error))
@@ -141,13 +147,7 @@ const acquire = Effect.fnUntraced(function* (
     Deferred.doneUnsafe(item.reply, Effect.succeed(response))
   })
 
-  yield* Effect.addFinalizer(() =>
-    Effect.sync(() => {
-      stop()
-
-      worker.terminate()
-    }),
-  )
+  yield* Effect.addFinalizer(() => Effect.sync(retire))
 
   const send = (
     makeRequest: (id: number) => WorkerRequest,
@@ -162,7 +162,7 @@ const acquire = Effect.fnUntraced(function* (
       nextId += 1
 
       const reply = Deferred.makeUnsafe<WorkerSuccess, SqlError>()
-      const timer = setTimeout(stop, requestTimeoutMs)
+      const timer = setTimeout(retire, requestTimeoutMs)
 
       pending.set(id, { reply, timer })
 

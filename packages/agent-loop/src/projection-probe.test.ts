@@ -159,3 +159,68 @@ test('workspace and task listeners share a reader and resume monitoring on its r
     Effect.timeout('15 seconds'),
     Effect.runPromise,
   ))
+
+test('a connection failure retires the probe before handoff while both reader leases remain open', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'retirement.sqlite')
+    const commands: Array<string> = []
+    let elected: Worker | undefined
+    let queried: Worker | undefined
+
+    class Reader extends Worker {
+      override postMessage(message: { readonly _tag: string; readonly enabled: boolean }) {
+        if (message._tag === 'Query') {
+          queried = this
+        }
+
+        if (message._tag === 'Monitor' && message.enabled) {
+          commands.push('enable')
+
+          elected = this
+        }
+
+        super.postMessage(message)
+      }
+
+      override terminate() {
+        if (elected === this) {
+          commands.push('terminate')
+        }
+
+        super.terminate()
+      }
+    }
+
+    yield* Effect.gen(function* () {
+      const storage = yield* serverDatabase(filename)
+
+      if (!storage) {
+        return yield* Effect.die('Missing storage')
+      }
+
+      yield* storage.monitor('tasks', () => commands.push('wake'))
+
+      const first = yield* storage.reader.reserve
+      const second = yield* storage.reader.reserve
+
+      const missing = join(filename, 'missing.sqlite')
+
+      yield* first.executeRaw('SELECT 1', [])
+
+      const active = queried === elected ? first : second
+
+      const error = yield* Effect.flip(active.executeRaw('ATTACH DATABASE ? AS missing', [missing]))
+
+      expect(error.reason._tag).toBe('ConnectionError')
+      expect(commands).toEqual(['enable', 'terminate', 'enable', 'wake'])
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(threadDatabaseWorkers(filename, (url) => new Reader(url))),
+    )
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('15 seconds'),
+    Effect.runPromise,
+  ))
