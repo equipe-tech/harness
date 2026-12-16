@@ -3,7 +3,7 @@ import { cellImageByteLimit } from '@harness/contracts/thread-event'
 import { outputCapacity } from './bounded-output.ts'
 import { cellKeyLimit, cellValueLimit } from './cell-values.ts'
 
-export const prelude = `(invoke, print, catalog, access) => {
+export const prelude = `(invoke, print, catalog, lookup, access) => {
   const stringify = JSON.stringify;
   const parse = JSON.parse;
   const ScriptError = Error;
@@ -107,17 +107,21 @@ export const prelude = `(invoke, print, catalog, access) => {
     if (live >= 0) flush();
   };
   const tools = Object.create(null);
-  const docs = Object.create(null);
   const keys = Object.keys;
-  const api = name => {
-    if (name === undefined) return keys(docs);
-    if (typeof name !== 'string' || docs[name] === undefined) {
+  const api = request => {
+    if (request === undefined) return keys(tools);
+    const ranked = typeof request !== 'string';
+    const key = ranked ? stringify(request) : request;
+    if (typeof key !== 'string' || (ranked && key.length > 4096)) throw new InvalidValue('Invalid tool search.');
+    const answer = lookup(key, ranked);
+    if (answer === false) throw new Limit('Cell help limit exceeded.');
+    if (answer === undefined) {
+      if (ranked) throw new InvalidValue('Use api({query, namespace?, limit?}) with limit 1-12.');
       throw new ScriptError('Unknown tool. Use api() for the available names.');
     }
-    return docs[name];
+    return ranked ? parse(answer) : answer;
   };
-  for (const { name, help } of parse(catalog)) {
-    docs[name] = help;
+  for (const name of parse(catalog)) {
     tools[name] = async (args) => {
       canYield = true;
       const error = new ScriptError();

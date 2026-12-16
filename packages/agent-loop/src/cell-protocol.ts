@@ -16,16 +16,19 @@ export const workerFlag = {
 
 const Sequence = Schema.Int.check(Schema.isGreaterThan(0))
 
-const CellTool = Schema.Struct({ name: Schema.NonEmptyString, help: Schema.String })
+export type CellTool = { readonly name: string; readonly help: string }
 
-export type CellTool = typeof CellTool.Type
+const SharedTool = Schema.Struct({
+  name: Schema.NonEmptyString,
+  help: Schema.instanceOf(SharedArrayBuffer),
+})
 
 export const HostMessage = Schema.TaggedUnion({
   Start: {
     wasm: Schema.instanceOf(WebAssembly.Module),
     interrupt: Schema.instanceOf(SharedArrayBuffer),
     source: Schema.String,
-    tools: Schema.Array(CellTool),
+    tools: Schema.Array(SharedTool),
     snapshot: Schema.optionalKey(CellValues),
     historical: Schema.optionalKey(Schema.Literal(true)),
   },

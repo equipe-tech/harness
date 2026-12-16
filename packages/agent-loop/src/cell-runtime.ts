@@ -1,12 +1,13 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { AttachmentUpload } from '@harness/contracts/input-attachment'
 import type { CellDelivery, CellWorkerShutdown } from '@harness/contracts/thread-event'
-import { Context, Deferred, Effect, Latch, Option, Queue, Schema } from 'effect'
+import { Context, Deferred, Effect, Function as Fn, Latch, Option, Queue, Schema } from 'effect'
 
 import { cellImageBudget } from './cell-image.ts'
 import { CellOutput } from './cell-output.ts'
 import type { RetainedText } from './cell-output.ts'
 import { HostMessage, observerSlot, workerFlag, WorkerMessage } from './cell-protocol.ts'
+import type { CellTool } from './cell-protocol.ts'
 import { ToolFailure } from './tool-registry.ts'
 
 declare const HARNESS_BUNDLED: boolean
@@ -140,8 +141,20 @@ export class CellStream {
   }
 }
 
+const shareTools = Fn.memoize((tools: ReadonlyArray<CellTool>) =>
+  tools.map(({ name, help }) => {
+    const bytes = new SharedArrayBuffer(Buffer.byteLength(help))
+
+    Buffer.from(bytes).write(help)
+
+    return { name, help: bytes }
+  }),
+)
+
 export const openCellWorker = (
-  start: Omit<Extract<HostMessage, { _tag: 'Start' }>, '_tag' | 'interrupt'>,
+  start: Omit<Extract<HostMessage, { _tag: 'Start' }>, '_tag' | 'interrupt' | 'tools'> & {
+    readonly tools: ReadonlyArray<CellTool>
+  },
   workers: Map<ThreadId, Set<Worker>>,
   threadId: ThreadId,
   output: CellStream,
@@ -285,7 +298,7 @@ export const openCellWorker = (
 
     const send = (message: HostMessage) => Effect.sync(() => worker.postMessage(message))
 
-    yield* send({ _tag: 'Start', interrupt: flag.buffer, ...start })
+    yield* send({ _tag: 'Start', interrupt: flag.buffer, ...start, tools: shareTools(start.tools) })
 
     return { receive: Queue.take(inbox), send }
   })
