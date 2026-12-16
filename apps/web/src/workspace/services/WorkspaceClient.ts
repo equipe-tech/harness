@@ -93,7 +93,21 @@ export const WatchedWorkspace = Schema.Struct({
 const watchedSnapshot = <A extends Workspace | ThreadDetail>(snapshot: A, generation?: number) =>
   generation ? { ...snapshot, reconnectGeneration: generation } : snapshot
 
-const workspaceSnapshot = (previous: Workspace | undefined, next: Workspace) => {
+type WorkspaceTraffic = {
+  fullSnapshots: number
+  receivedRows: number
+  reusedRows: number
+}
+
+const workspaceSnapshot = (
+  previous: Workspace | undefined,
+  next: Workspace,
+  traffic: WorkspaceTraffic,
+) => {
+  traffic.fullSnapshots++
+
+  traffic.receivedRows += next.threads.length
+
   if (previous === undefined) {
     return next
   }
@@ -105,12 +119,18 @@ const workspaceSnapshot = (previous: Workspace | undefined, next: Workspace) => 
     threads: next.threads.map((row) => {
       const current = rows.get(row.id)
 
-      return current !== undefined && Equal.equals(current, row) ? current : row
+      if (current !== undefined && Equal.equals(current, row)) {
+        traffic.reusedRows++
+
+        return current
+      }
+
+      return row
     }),
   }
 }
 
-const observeWorkspace = (open: OpenWatch) => {
+const observeWorkspace = (open: OpenWatch, traffic: WorkspaceTraffic) => {
   let connectedAt: bigint | undefined
   let disconnectedAt: bigint | undefined
   let timedOut = false
@@ -129,17 +149,27 @@ const observeWorkspace = (open: OpenWatch) => {
 
       outage = { start, cause }
 
-      yield* Effect.logInfo({ event: 'workspace.disconnected', cause, connectedMs })
+      yield* Effect.logInfo({ event: 'workspace.disconnected', cause, connectedMs }).pipe(
+        Effect.annotateLogs({ ...traffic }),
+      )
+
+      traffic.fullSnapshots = 0
+
+      traffic.receivedRows = 0
+
+      traffic.reusedRows = 0
     })
 
-  const recovered = Effect.gen(function* () {
+  const recovered = Effect.fnUntraced(function* (snapshot: Workspace) {
     if (outage === undefined) {
       return
     }
 
     const durationMs = Duration.toMillis((yield* Clock.monotonicTimeNanos) - outage.start)
 
-    yield* Effect.logInfo({ event: 'workspace.recovered', cause: outage.cause, durationMs })
+    yield* Effect.logInfo({ event: 'workspace.recovered', cause: outage.cause, durationMs }).pipe(
+      Effect.annotateLogs({ recoveryRows: snapshot.threads.length }),
+    )
 
     outage = undefined
   })
@@ -173,18 +203,19 @@ const observeWorkspace = (open: OpenWatch) => {
         disconnectedAt = now
       }),
     }),
-    Stream.onFirst(() => recovered),
+    Stream.onFirst(recovered),
     Stream.onEnd(disconnected('StreamEnded')),
   )
 }
 
 const workspaceSnapshots = (open: OpenWatch) =>
   Stream.suspend(() => {
+    const traffic = { fullSnapshots: 0, receivedRows: 0, reusedRows: 0 }
     let latest: typeof WatchedWorkspace.Type | undefined
 
-    return observeWorkspace(open).pipe(
+    return observeWorkspace(open, traffic).pipe(
       Stream.map((next) => {
-        latest = workspaceSnapshot(latest, next)
+        latest = workspaceSnapshot(latest, next, traffic)
 
         return latest
       }),
