@@ -26,7 +26,7 @@ import {
   threadRunIsLive,
 } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Option, Order } from 'effect'
-import type { FileSystem } from 'effect'
+import type { FileSystem, Scope } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import type { backgroundWatch } from './background-watch.ts'
@@ -102,6 +102,10 @@ type LocalReader = WorkspaceSnapshots<FileSystem.FileSystem> & {
 export class WorkspaceReader extends Context.Service<
   WorkspaceReader,
   WorkspaceSnapshots & {
+    readonly idle?: {
+      readonly subscribe: (notify: () => void) => Effect.Effect<void, never, Scope.Scope>
+      readonly isSettled: (workspace: Workspace) => boolean
+    }
     readonly journal?: {
       readonly checkpoint: (workspace: Workspace) => WorkspaceCheckpoint | undefined
       readonly proof: Effect.Success<ReturnType<typeof makeWorkspaceProofs>>
@@ -440,6 +444,10 @@ export const localWorkspace = (
 
       return WorkspaceReader.of({
         ...(database && {
+          idle: {
+            subscribe: (notify) => database.monitor('workspace', notify),
+            isSettled: projections.isSettled,
+          },
           journal: {
             checkpoint: projections.checkpoint,
             proof: yield* makeWorkspaceProofs(workspaceProof),

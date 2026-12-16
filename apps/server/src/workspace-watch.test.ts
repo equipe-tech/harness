@@ -607,3 +607,82 @@ test('a committed append outside the run observer wakes the workspace and only i
       }).pipe(Effect.scoped, Effect.provide(threadDatabaseWorkers(database)))
     }),
   ))
+
+test('a monitored settled list skips idle reads, wakes on change and still catches a missed notice', () =>
+  Effect.gen(function* () {
+    const changes = makeThreadChanges()
+    let snapshot: Workspace = { threads: [thread], preview: false }
+    let reads = 0
+    const listeners = new Set<() => void>()
+
+    const watch = yield* makeWorkspaceWatch(
+      {
+        readWorkspace: () =>
+          Effect.sync(() => {
+            reads++
+
+            return snapshot
+          }),
+        idle: {
+          subscribe: (notify) =>
+            Effect.acquireRelease(
+              Effect.sync(() => listeners.add(notify)),
+              () => Effect.sync(() => listeners.delete(notify)),
+            ).pipe(Effect.asVoid),
+          isSettled: (list) => list.threads[0]?.status === 'Idle',
+        },
+      },
+      changes,
+    )
+
+    yield* Effect.gen(function* () {
+      const first = yield* Stream.toPull(watch)
+      const second = yield* Stream.toPull(watch)
+
+      yield* first
+
+      yield* second
+
+      expect(listeners.size).toBe(1)
+
+      yield* Effect.replicateEffect(TestClock.adjust('5 seconds'), 11)
+
+      expect(reads).toBe(1)
+
+      snapshot = { threads: [{ ...thread, title: 'Missed' }], preview: false }
+
+      yield* TestClock.adjust('5 seconds')
+
+      expect(reads).toBe(2)
+      expect((yield* first)[0].threads[0]?.title).toBe('Missed')
+
+      snapshot = { threads: [{ ...thread, status: 'Running' }], preview: false }
+
+      for (const notify of listeners) {
+        notify()
+      }
+
+      yield* TestClock.adjust('250 millis')
+
+      expect(reads).toBe(3)
+      expect((yield* first)[0].threads[0]?.status).toBe('Running')
+
+      snapshot = { threads: [thread], preview: false }
+
+      yield* TestClock.adjust('5 seconds')
+
+      expect(reads).toBe(4)
+      expect((yield* first)[0].threads[0]?.status).toBe('Idle')
+
+      yield* Effect.replicateEffect(TestClock.adjust('5 seconds'), 8)
+
+      snapshot = { threads: [{ ...thread, title: 'Immediate' }], preview: false }
+
+      changes.publishWorkspace()
+
+      expect((yield* first)[0].threads[0]?.title).toBe('Immediate')
+      expect(reads).toBe(5)
+    }).pipe(Effect.scoped)
+
+    expect(listeners.size).toBe(0)
+  }).pipe(runTimed, Effect.runPromise))

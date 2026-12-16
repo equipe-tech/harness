@@ -91,7 +91,16 @@ export type WorkerRequest =
       readonly id: number
     }
 
-export type WorkerInbound = WorkerInit | WorkerRequest
+export type WorkerInbound =
+  | WorkerInit
+  | WorkerRequest
+  | { readonly _tag: 'Monitor'; readonly enabled: boolean }
+
+export type ProjectionNotice = {
+  readonly _tag: 'ProjectionChanged'
+  readonly workspace: boolean
+  readonly tasks: boolean
+}
 
 export type SerializedSqlError = {
   readonly code?: string | undefined

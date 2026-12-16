@@ -2352,3 +2352,24 @@ test('withdraws a queued client input from a worker whose task is still open', a
     expect.objectContaining({ _tag: 'InputWithdrawn', inputId: 'direct' }),
   )
 })
+
+test('a confirmed idle worker monitor backs off but a new local task bypasses the safety poll', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* project
+
+      yield* Effect.gen(function* () {
+        const submitted = yield* watchIdle(database)
+
+        yield* TestClock.adjust('5 seconds')
+
+        expect(yield* nextMaintenance).toBe(65_000)
+
+        yield* save(database, id, parked)
+
+        expect(yield* Queue.take(submitted)).toBe(worker)
+
+        expect(yield* nextMaintenance).toBe(6000)
+      }).pipe(Effect.scoped, Effect.provide(threadDatabaseWorkers(database)))
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))

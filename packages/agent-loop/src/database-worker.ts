@@ -22,6 +22,7 @@ import {
   readWorkspaceCheckpoint,
   readWorkspaceSnapshotWorker,
 } from './database-worker-queries.ts'
+import { makeProjectionProbe } from './projection-probe.ts'
 import { makeProjectionVersion } from './projection-revisions.ts'
 
 declare const self: Worker
@@ -332,7 +333,7 @@ const readProjection = (
   }
 
   const projection = request._tag === 'WorkspaceSnapshot' ? 'workspace' : 'tasks'
-  const { stamp, revision } = projectionVersion(projection)
+  const { stamp, revision } = projectionVersion.current(projection)
 
   if (request.stamp === stamp) {
     return { id, _tag: 'Unchanged' }
@@ -344,7 +345,9 @@ const readProjection = (
       : { _tag: request._tag, value: readTaskProgressWorker(db, queryCache, null) }
 
   const reusable =
-    withinProjectionBudget(result) && projectionVersion(projection).stamp === stamp ? stamp : null
+    withinProjectionBudget(result) && projectionVersion.current(projection).stamp === stamp
+      ? stamp
+      : null
 
   return result._tag === 'WorkspaceSnapshot'
     ? workspaceResponse(id, result.value, reusable, revision)
@@ -401,6 +404,8 @@ const dispatchRequest = async (request: WorkerRequest): Promise<WorkerResponse> 
   }
 }
 
+let monitoring: ReturnType<typeof setInterval> | undefined
+
 const handleInbound = async (message: WorkerInbound) => {
   if (message._tag === 'Init') {
     activeInit = message
@@ -413,6 +418,20 @@ const handleInbound = async (message: WorkerInbound) => {
       )
     } catch (error) {
       openError = serializeSqlError(error, 'connect')
+    }
+
+    return
+  }
+
+  if (message._tag === 'Monitor') {
+    clearInterval(monitoring)
+
+    if (message.enabled && activeInit?.readonly && activeDb) {
+      const probe = makeProjectionProbe(activeDb, projectionVersion, (notice) =>
+        self.postMessage(notice),
+      )
+
+      monitoring = setInterval(probe, 5000)
     }
 
     return

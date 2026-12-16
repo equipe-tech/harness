@@ -152,13 +152,25 @@ export const makeProjectionVersion = (
 
   let previous: ReturnType<typeof refresh> | undefined
 
-  return (projection: keyof Revisions) => {
+  const read = () => {
     const current = stamp.get()
 
     if (!previous || current?.data !== previous.data || current.schema !== previous.schema) {
       previous = refresh(previous?.schema, previous?.covered)
     }
 
-    return projectionStamp(projection, previous)
+    return previous
+  }
+
+  return {
+    current: (projection: keyof Revisions) => projectionStamp(projection, read()),
+    both: () => {
+      const snapshot = read()
+
+      return {
+        workspace: projectionStamp('workspace', snapshot).stamp,
+        tasks: projectionStamp('tasks', snapshot).stamp,
+      }
+    },
   }
 }

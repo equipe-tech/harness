@@ -78,6 +78,7 @@ export const watchChanges = <A, E, R>(
   subscription: Effect.Effect<Inbox, never, Scope.Scope>,
   tick: Duration.Input,
   makeStep: (inbox: Inbox, clock: Clock.Clock) => Effect.Effect<A | undefined, E, R>,
+  shouldCheck: () => boolean = () => true,
 ): Stream.Stream<A, E, R> =>
   Stream.unwrap(
     Effect.gen(function* () {
@@ -85,7 +86,13 @@ export const watchChanges = <A, E, R>(
       const clock = yield* Clock.Clock
 
       yield* Effect.sleep(tick).pipe(
-        Effect.andThen(Effect.sync(() => inbox.wake('Durable'))),
+        Effect.andThen(
+          Effect.sync(() => {
+            if (shouldCheck()) {
+              inbox.wake('Durable')
+            }
+          }),
+        ),
         Effect.forever,
         Effect.forkScoped({ startImmediately: true }),
       )

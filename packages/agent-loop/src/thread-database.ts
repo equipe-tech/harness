@@ -118,6 +118,7 @@ const openServerDatabase = Effect.fnUntraced(function* (
     filename,
     writer,
     reader: reader.sql,
+    monitor: reader.monitor,
     taskProgress: (threads: ReadonlyArray<ThreadId> | null) =>
       Effect.flatMap(reader.taskProgress(threads), decodeOptionalTaskProgress),
     workspaceSnapshot: reader.workspaceSnapshot,

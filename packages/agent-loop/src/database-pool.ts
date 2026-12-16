@@ -8,6 +8,7 @@ import type { SqlError } from 'effect/sql/SqlError'
 import { deserializeSqlError, lostWorkerError } from './database-protocol.ts'
 import type {
   AppendReceipt,
+  ProjectionNotice,
   TaskProgressRow,
   WorkerInit,
   WorkerRequest,
@@ -15,6 +16,7 @@ import type {
   WorkerSuccess,
   WorkspaceSnapshotData,
 } from './database-protocol.ts'
+import { makeProjectionMonitor } from './projection-monitor.ts'
 import { coalesceQueuedRead } from './queued-database-read.ts'
 import { makeReaderAdmission, ReaderPriority } from './reader-admission.ts'
 
@@ -68,11 +70,18 @@ const acquire = Effect.fnUntraced(function* (
   filename: string,
   readonly: boolean,
   startWorker: StartDatabaseWorker,
+  monitor: ReturnType<typeof makeProjectionMonitor> | undefined,
 ) {
   const worker = startWorker(entry, readonly)
   const pending = new Map<number, PendingRequest>()
   let closed = false
   let nextId = 1
+
+  const init: WorkerInit = { _tag: 'Init', filename, readonly }
+
+  worker.postMessage(init)
+
+  const detach = monitor?.attach(worker)
 
   const stop = () => {
     if (closed) {
@@ -80,6 +89,8 @@ const acquire = Effect.fnUntraced(function* (
     }
 
     closed = true
+
+    detach?.()
 
     const failure = Effect.fail(lostWorkerError())
 
@@ -96,8 +107,15 @@ const acquire = Effect.fnUntraced(function* (
 
   worker.addEventListener('error', stop, { once: true })
 
-  worker.addEventListener('message', (event: MessageEvent<WorkerResponse>) => {
+  worker.addEventListener('message', (event: MessageEvent<WorkerResponse | ProjectionNotice>) => {
     const response = event.data
+
+    if (response._tag === 'ProjectionChanged') {
+      monitor?.changed(worker, response)
+
+      return
+    }
+
     const item = pending.get(response.id)
 
     if (item === undefined) {
@@ -130,10 +148,6 @@ const acquire = Effect.fnUntraced(function* (
       worker.terminate()
     }),
   )
-
-  const init: WorkerInit = { _tag: 'Init', filename, readonly }
-
-  worker.postMessage(init)
 
   const send = (
     makeRequest: (id: number) => WorkerRequest,
@@ -286,11 +300,12 @@ export const databasePool = Effect.fnUntraced(function* (
   startWorker: StartDatabaseWorker = (url) => new Worker(url),
   committed?: (request: Parameters<WorkerLease['append']>[0]) => void,
 ) {
+  const monitor = makeProjectionMonitor()
   const size = readonly ? 2 : 1
 
   const pool = yield* Pool.make({
     size,
-    acquire: acquire(filename, readonly, startWorker),
+    acquire: acquire(filename, readonly, startWorker, readonly ? monitor : undefined),
   })
 
   const lease = readonly
@@ -339,6 +354,7 @@ export const databasePool = Effect.fnUntraced(function* (
 
   return {
     sql,
+    monitor: monitor.subscribe,
     taskProgress: (threads: ReadonlyArray<ThreadId> | null) =>
       threads === null
         ? openTasks

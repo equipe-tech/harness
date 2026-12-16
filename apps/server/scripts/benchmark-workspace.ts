@@ -293,7 +293,7 @@ const measureIdle = Effect.fnUntraced(function* (ipc: Map<string, number>) {
       return snapshot
     }).pipe(Effect.ensuring(settled.open))
 
-  const watch = yield* makeWorkspaceWatch({ readWorkspace }, makeThreadChanges())
+  const watch = yield* makeWorkspaceWatch({ ...reader, readWorkspace }, makeThreadChanges())
   const pull = yield* Stream.toPull(watch)
 
   yield* pull
