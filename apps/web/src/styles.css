@@ -2773,9 +2773,11 @@ textarea:focus-visible {
 .background-finished[data-failed],
 .run-stop[data-cause='Paused'],
 .run-stop[data-cause='Failed'] {
+  --run-stop-rule: var(--status-failed);
   color: var(--status-failed);
 }
 .run-stop[data-cause='Paused'][data-reason='UsageLimitReached'] {
+  --run-stop-rule: color-mix(in oklch, var(--ink-text-faint) 45%, transparent);
   color: var(--ink-text-muted);
 }
 .run-stop {
@@ -2790,7 +2792,7 @@ textarea:focus-visible {
   flex: 1 1 var(--space-6);
   min-width: var(--space-6);
   border-block-start: var(--edge-hairline-width) solid
-    color-mix(in oklch, var(--ink-text-faint) 45%, transparent);
+    var(--run-stop-rule, color-mix(in oklch, var(--ink-text-faint) 45%, transparent));
 }
 .run-stop-text {
   min-width: 0;
