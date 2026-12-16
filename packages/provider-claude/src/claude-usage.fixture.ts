@@ -74,7 +74,9 @@ for await (const line of createInterface({ input: process.stdin })) {
 
   reply({ request_id: 'unrelated', subtype: 'error', error: '401 secret' })
 
-  if (request.subtype === 'initialize') {
+  if (request.subtype === 'initialize' && mode === 'busy') {
+    reply({ request_id, subtype: 'error', error: 'HTTP 429 secret' })
+  } else if (request.subtype === 'initialize') {
     const email =
       mode === 'wrong'
         ? 'other@example.com'

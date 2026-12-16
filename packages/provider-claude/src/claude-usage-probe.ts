@@ -104,6 +104,27 @@ const query = Effect.fnUntraced(function* (
   return report
 }, Effect.scoped)
 
+const attributed = ({ health }: ProviderProbe) =>
+  health.models !== undefined || health.status === 'RateLimited'
+
+const confirmOwner = Effect.fnUntraced(function* (
+  signedIn: Effect.Effect<boolean, unknown>,
+  report: ProviderProbe,
+  version: string,
+) {
+  if (!attributed(report)) {
+    return report
+  }
+
+  const current = yield* Effect.result(signedIn)
+
+  if (current._tag === 'Success' && current.success) {
+    return report
+  }
+
+  return yield* failed('account', current._tag === 'Success' ? 'SignedOut' : 'Unavailable', version)
+})
+
 export const makeUsageProbe = Effect.fnUntraced(function* (
   spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],
   command: ClaudeLaunch,
@@ -138,21 +159,7 @@ export const makeUsageProbe = Effect.fnUntraced(function* (
         Effect.catch(() => failed('process', 'Unavailable', version)),
       )
 
-      if (report.health.models === undefined) {
-        return report
-      }
-
-      const signedIn = yield* accounts.signedInAs(account).pipe(Effect.result)
-
-      if (signedIn._tag === 'Success' && signedIn.success) {
-        return report
-      }
-
-      return yield* failed(
-        'account',
-        signedIn._tag === 'Success' ? 'SignedOut' : 'Unavailable',
-        version,
-      )
+      return yield* confirmOwner(accounts.signedInAs(account), report, version)
     },
     (effect) =>
       effect.pipe(

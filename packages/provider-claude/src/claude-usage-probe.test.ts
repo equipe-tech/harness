@@ -80,7 +80,7 @@ const scenario = Effect.fnUntraced(function* (mode: string) {
       return yield* Effect.die('Missing Claude account or usage probe')
     }
 
-    if (mode === 'before') {
+    if (mode === 'before' || mode === 'busy') {
       yield* fs.writeFileString(email, 'other@example.com')
     }
 
@@ -109,6 +109,7 @@ const scenarios = Effect.all(
     timeout: scenario('timeout'),
     old: scenario('old'),
     limited: scenario('limited'),
+    busy: scenario('busy'),
     broken: scenario('broken'),
   },
   { concurrency: 3 },
@@ -206,5 +207,12 @@ test('translates matched control failures and malformed output without exposing 
   expect(results.broken.report).toEqual({
     windows: [],
     health: { status: 'Unavailable', version: '2.1.346', checkedAt: 0 },
+  })
+})
+
+test('a rate limit from another sign-in never starts backoff for the requested account', () => {
+  expect(results.busy.report).toEqual({
+    windows: [],
+    health: { status: 'SignedOut', version: '2.1.346', checkedAt: 0 },
   })
 })
