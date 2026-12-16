@@ -1,7 +1,7 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { Option, Schema } from 'effect'
+import { Effect, Option, Schema } from 'effect'
 
 const InstallRecord = Schema.fromJsonString(
   Schema.Struct({ from: Schema.String, target: Schema.String }),
@@ -28,13 +28,23 @@ const readRecord = (path: string) => {
   }
 }
 
+const attempt = <A>(action: () => A, fallback: A) => {
+  try {
+    return action()
+  } catch (error) {
+    Effect.runSync(Effect.logWarning('Could not update the desktop install record', error))
+
+    return fallback
+  }
+}
+
 export const installRecord = (directory: string, current: string) => {
   const path = join(directory, 'update-install.json')
-  const clear = () => rmSync(path, { force: true })
+  const clear = () => attempt(() => rmSync(path, { force: true }), undefined)
 
   return {
     takeNotApplied: () => {
-      const text = readRecord(path)
+      const text = attempt(() => readRecord(path), '')
 
       clear()
 
