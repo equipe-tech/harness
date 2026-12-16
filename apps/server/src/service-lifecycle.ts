@@ -122,9 +122,13 @@ export const needsServiceUpgrade = Effect.fnUntraced(function* (
   yield* prepareRegistration(manager.file, false)
 
   const file = yield* fs.readFileString(manager.file)
-  const program = manager.program({ executable: process.execPath, entry: target.entry })
+  const program = { executable: process.execPath, entry: target.entry }
 
-  return file.split('\n').includes(program) && (yield* manager.inspect).pid === owner.pid
+  return (
+    file.split('\n').includes(manager.program(program)) &&
+    (yield* manager.inspect).pid === owner.pid &&
+    (yield* manager.matchesProgram(program))
+  )
 })
 
 export const desktopServiceUpgrade = (target: DesktopTarget) =>

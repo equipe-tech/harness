@@ -1,6 +1,58 @@
 import { expect, test } from 'bun:test'
 
-import { userService } from './service-manager.ts'
+import { Effect } from 'effect'
+
+import { matchesLoadedProgram, userService } from './service-manager.ts'
+
+const program = { executable: '/opt/Harness App/bun', entry: '/opt/Harness App/server.js' }
+
+test('systemd must load the exact command, including argument boundaries', () => {
+  const matches = (args: Array<string>) =>
+    Effect.runSync(
+      matchesLoadedProgram(
+        'linux',
+        JSON.stringify({ data: [[program.executable, args, false, 0]] }),
+        program,
+      ),
+    )
+
+  expect(
+    matches([
+      program.executable,
+      '--no-env-file',
+      '--no-install',
+      program.entry,
+      'server',
+      '--quiet',
+    ]),
+  ).toBe(true)
+
+  expect(
+    matches([
+      program.executable,
+      '--no-env-file',
+      '--no-install',
+      '/opt/Harness',
+      'App/server.js',
+      'server',
+      '--quiet',
+    ]),
+  ).toBe(false)
+})
+
+test('launchd must load the desktop executable as well as the desktop arguments', () => {
+  const matches = (path: string) =>
+    Effect.runSync(
+      matchesLoadedProgram(
+        'darwin',
+        `\tprogram = ${path}\n\targuments = {\n\t\t/opt/Harness App/bun\n\t\t--no-env-file\n\t\t--no-install\n\t\t/opt/Harness App/server.js\n\t\tserver\n\t\t--quiet\n\t}`,
+        program,
+      ),
+    )
+
+  expect(matches(program.executable)).toBe(true)
+  expect(matches('/opt/cli/bun')).toBe(false)
+})
 
 test('systemd treats database specifiers and executable arguments as literal paths', () => {
   const database = '/home/me/100%u "data".sqlite'

@@ -57,6 +57,7 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
   const manager = {
     ...agent,
     ready: Effect.void,
+    matchesProgram: () => Effect.succeed(true),
     enable: Effect.sync(() => {
       enabled = true
     }),
@@ -117,6 +118,12 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
 
   const legacy = yield* upgrade()
   const differentOwner = yield* upgrade(other)
+
+  const differentProgram = yield* upgrade({
+    ...manager,
+    matchesProgram: () => Effect.succeed(false),
+  })
+
   const differentEntry = yield* upgrade(manager, { ...target, entry: '/another/server.js' })
   const previousSocket = yield* upgrade(manager, { ...target, socket: '/previous/server.sock' })
   const state = `${database}.server.json`
@@ -186,7 +193,15 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
 
   return {
     file,
-    upgrades: { legacy, differentOwner, differentEntry, previousSocket, outdated, current },
+    upgrades: {
+      legacy,
+      differentOwner,
+      differentProgram,
+      differentEntry,
+      previousSocket,
+      outdated,
+      current,
+    },
     replaced: replaced._tag,
     blocked,
     installedAtLogin,
@@ -220,6 +235,7 @@ test('only a legacy or outdated service from this installation needs a restart b
     outdated: true,
     current: false,
     differentOwner: false,
+    differentProgram: false,
     differentEntry: false,
     previousSocket: false,
   })
