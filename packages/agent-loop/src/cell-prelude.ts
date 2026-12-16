@@ -111,6 +111,9 @@ export const prelude = `(invoke, print, catalog, lookup, access) => {
   const api = request => {
     if (request === undefined) return keys(tools);
     const ranked = typeof request !== 'string';
+    if (!ranked && tools[request] === undefined) {
+      throw new ScriptError('Unknown tool. Use api() for the available names.');
+    }
     const key = ranked ? stringify(request) : request;
     if (typeof key !== 'string' || (ranked && key.length > 4096)) throw new InvalidValue('Invalid tool search.');
     const answer = lookup(key, ranked);

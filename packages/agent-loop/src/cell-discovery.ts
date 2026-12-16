@@ -10,13 +10,13 @@ const Term = Schema.NonEmptyString.check(
   Schema.makeFilter((term) => term.trim().length > 0),
 )
 
-const Search = Schema.Struct({
+export const ToolSearch = Schema.Struct({
   query: Schema.optionalKey(Term),
   namespace: Schema.optionalKey(Term),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 12 }))),
 }).check(Schema.makeFilter(({ query, namespace }) => Boolean(query || namespace)))
 
-const decodeSearch = Schema.decodeOption(Schema.fromJsonString(Search), {
+const decodeSearch = Schema.decodeOption(Schema.fromJsonString(ToolSearch), {
   onExcessProperty: 'error',
 })
 
@@ -54,7 +54,7 @@ const index = Fn.memoize((tools: Catalog) =>
   }),
 )
 
-const search = (tools: Catalog, { query, namespace, limit = 6 }: typeof Search.Type) => {
+const search = (tools: Catalog, { query, namespace, limit = 6 }: typeof ToolSearch.Type) => {
   const scope = namespace?.toLowerCase()
   const documents = index(tools).filter((doc) => !scope || scope === doc.namespace)
 
@@ -83,7 +83,7 @@ const search = (tools: Catalog, { query, namespace, limit = 6 }: typeof Search.T
       return sum + (weight * 2.2 * count) / (count + normalization)
     }, 0)
 
-    return { result, score }
+    return { result, score: result.name === query ? Infinity : score }
   })
 
   return ranked
@@ -108,6 +108,10 @@ export const cellDiscovery = (vm: QuickJS, tools: Catalog) => {
 
     remaining -= 128 + Buffer.byteLength(key)
 
+    if (remaining <= 0) {
+      return vm.false
+    }
+
     if (ranked.toBoolean()) {
       if (--searches < 0) {
         return vm.false
@@ -124,11 +128,15 @@ export const cellDiscovery = (vm: QuickJS, tools: Catalog) => {
 
     const tool = byName.get(key)
 
-    return tool ? deliver(helpFor(tool)) : vm.undefined
+    if (!tool) {
+      return vm.undefined
+    }
+
+    return deliver(tool.help)
   }
 
-  const deliver = (text: string) => {
-    remaining -= Buffer.byteLength(text)
+  const deliver = (value: string | SharedArrayBuffer) => {
+    remaining -= typeof value === 'string' ? Buffer.byteLength(value) : value.byteLength
 
     if (remaining < 0) {
       return vm.false
@@ -136,7 +144,7 @@ export const cellDiscovery = (vm: QuickJS, tools: Catalog) => {
 
     previous?.dispose()
 
-    previous = vm.newString(text)
+    previous = vm.newString(typeof value === 'string' ? value : Buffer.from(value).toString('utf8'))
 
     return previous
   }
