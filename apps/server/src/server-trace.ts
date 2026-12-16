@@ -126,7 +126,7 @@ export const makeServerTrace = Effect.fnUntraced(function* (
   rotateAt = rotationBytes,
 ) {
   const fs = yield* FileSystem.FileSystem
-  const queue = yield* Queue.dropping<TraceEntry, Cause.Done>(queueCapacity)
+  const queue = yield* Queue.bounded<TraceEntry, Cause.Done>(queueCapacity)
   const open = new Set<Tracer.Span>()
   const forgotten = new Set<string>()
   let latestVitals: VitalsRecord | undefined
@@ -247,10 +247,14 @@ export const makeServerTrace = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       const done = yield* Deferred.make<void>()
 
-      if (Queue.offerUnsafe(queue, { _tag: 'ForgetThreads', threads, done })) {
-        yield* Deferred.await(done)
+      const accepted = yield* Queue.offer(queue, { _tag: 'ForgetThreads', threads, done })
+
+      if (!accepted) {
+        return yield* Effect.logWarning('Trace writer closed before thread cleanup.')
       }
-    })
+
+      yield* Deferred.await(done)
+    }).pipe(Effect.uninterruptible)
 
   const writer = yield* Queue.takeAll(queue).pipe(
     Effect.flatMap((entries) => Effect.uninterruptible(writeBatch(entries))),

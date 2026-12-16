@@ -431,3 +431,39 @@ test('removes the records of forgotten threads from both trace files and drops t
     vitals(5),
   ])
 })
+
+test('a full diagnostic queue cannot drop a deletion or retain later command text', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'harness-trace-'))
+
+  const file = join(directory, 'trace.ndjson')
+
+  try {
+    await writeFile(file, `${JSON.stringify(call('deleted', 1))}\n`, { mode: 0o600 })
+
+    await Effect.gen(function* () {
+      const { write, forgetThreads } = yield* makeServerTrace(file)
+      const sample = vitals(2)
+
+      for (let i = 0; i < 10_000; i++) {
+        write(sample)
+      }
+
+      yield* forgetThreads(['deleted'])
+
+      const purged = yield* Effect.promise(() => readFile(file, 'utf8'))
+
+      expect(purged.includes('echo deleted')).toBe(false)
+
+      write(call('deleted', 3))
+
+      write(call('kept', 4))
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+    const text = await readFile(file, 'utf8')
+
+    expect(text.includes('echo deleted')).toBe(false)
+    expect(text.includes('echo kept')).toBe(true)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
