@@ -95,7 +95,7 @@ const measureTrial = (events: ReadonlyArray<ThreadEvent>) => {
     cacheRead: total('cacheRead'),
     cacheWrite: total('cacheWrite'),
     requests: responses.length,
-    ...eventMetrics(events),
+    ...eventMetrics(events.filter(({ sequence }) => sequence <= last.sequence)),
     elapsedMs: last.recordedAt - first.recordedAt,
     status: last._tag === 'RunCancelled' ? 'Cancelled' : (last.failure?.reason ?? 'Ended'),
   }
@@ -169,6 +169,11 @@ export const readIsolatedTrial = (
       events.some(
         (event) =>
           event._tag === 'RunPaused' ||
+          event._tag === 'CellOutputLost' ||
+          (event._tag === 'CellEnded' && event.status === 'InterruptedByRestart') ||
+          (event._tag === 'ToolCallFinished' &&
+            (event.outcome._tag === 'NotRunAfterRestart' ||
+              event.outcome._tag === 'InterruptedByRestart')) ||
           event._tag === 'TaskDelegated' ||
           event._tag === 'WorkerMessaged',
       )
