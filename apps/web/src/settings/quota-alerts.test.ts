@@ -44,6 +44,20 @@ test('warns at 90% once per reset, without putting account details in the notifi
   expect((await observe(repeated, report(reading(90, 550, 900)), 550))[1]).toEqual(warning)
 })
 
+test('keeps the exhausted account window internal to the observation', async () => {
+  const [initial] = await observe(null, report(), 0)
+
+  const [, alerts] = await observe(initial, report(reading(100, 200)), 200)
+
+  expect(alerts).toEqual([
+    {
+      tag: workTag,
+      body: 'Codex · 5-hour window · 100% used',
+      exhausted: { provider: 'Codex', account: 'private-id', window: 300, resetsAt: 500 },
+    },
+  ])
+})
+
 test('neither the account nor an unknown provider window key escapes to the system', async () => {
   const [initial] = await observe(null, report(), 100)
 

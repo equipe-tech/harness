@@ -12,6 +12,7 @@ export const AppDef = Html.component({
   name: 'App',
   props: Schema.Struct({
     selected: Schema.NullOr(ThreadId),
+    initialFocus: Schema.optionalKey(Schema.Boolean),
     initialPreferences: Schema.optionalKey(Preferences),
     initialBackground: Schema.optionalKey(Schema.NullOr(Schema.instanceOf(Blob))),
     initialNewChatDraft: Schema.optionalKey(Schema.NullOr(NewChatDraft)),

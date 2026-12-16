@@ -2,9 +2,32 @@ import { Schema, TextDiff } from 'effect'
 
 import { ThreadId } from './ids.ts'
 import { ProviderName } from './provider-account.ts'
-import { RecordedAt } from './thread-event.ts'
+import { RecordedAt, RunFailure, ThreadSequence } from './thread-event.ts'
 
 const ThreadStatus = Schema.Literals(['Running', 'Waiting', 'Failed', 'Done', 'Idle'])
+
+export const ThreadFailure = Schema.Struct({
+  ...RunFailure.fields,
+  reason: Schema.Union([
+    RunFailure.fields.reason,
+    Schema.Literals(['RunInterrupted', 'RunActivityUnavailable']),
+  ]),
+})
+
+const ThreadAlert = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal('Done'), sequence: ThreadSequence }),
+  Schema.Struct({
+    kind: Schema.Literal('Waiting'),
+    sequence: ThreadSequence,
+    count: Schema.Int.check(Schema.isGreaterThan(0)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal('Failed'),
+    sequence: ThreadSequence,
+    reason: ThreadFailure.fields.reason,
+    paused: Schema.Boolean,
+  }),
+])
 
 export const ThreadSummary = Schema.Struct({
   id: ThreadId,
@@ -14,6 +37,7 @@ export const ThreadSummary = Schema.Struct({
   title: Schema.NonEmptyString,
   provider: ProviderName,
   status: ThreadStatus,
+  alert: Schema.optionalKey(Schema.NullOr(ThreadAlert)),
   lastActivityAt: RecordedAt,
   runStartedAt: Schema.optionalKey(RecordedAt),
   coordinator: Schema.optionalKey(ThreadId),

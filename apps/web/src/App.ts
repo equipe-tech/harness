@@ -1,7 +1,9 @@
-import { Layer } from 'effect'
+import { Equal, Layer } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
+import { Toaster } from 'effect/ui/kit'
 
+import { notificationToasts } from '#components/NotificationToasts'
 import { styleLength } from '#components/StyleLength'
 
 import { appHead, changedAttention } from './app-attention.ts'
@@ -19,6 +21,7 @@ import {
 } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
 import { content, navigation } from './app-navigation.ts'
+import { notificationUpdates } from './app-notifications.ts'
 import {
   addedProject,
   appProjectDialog,
@@ -36,7 +39,7 @@ import {
 } from './app-projects.ts'
 import { deletionThread, selectedId, startingThread, titledWorkspace } from './app-queries.ts'
 import { changedDraft, savedDraftUpdates } from './app-saved-drafts.ts'
-import { alertCommands, openedSettings, savedPreferences, settingsLayer } from './app-settings.ts'
+import { openedSettings, savedPreferences, settingsLayer } from './app-settings.ts'
 import { railResizer, shellClass, sidebarScrim, workerDock } from './app-shell.ts'
 import { AppMessage, idleStop, initialModel } from './app-state.ts'
 import { appSubscriptions } from './app-subscriptions.ts'
@@ -50,8 +53,8 @@ import { GetThread } from './queries/GetThread.ts'
 import { ListSkills } from './queries/ListSkills.ts'
 import { SearchFiles } from './queries/SearchFiles.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
-import { defaultPreferences } from './settings/preferences.ts'
-import { threadStatuses } from './settings/thread-alerts.ts'
+import { defaultPreferences, notificationPreferences } from './settings/preferences.ts'
+import { AnnounceQuota } from './settings/quota-alerts.ts'
 import { addedImages, failedImage, removedImage } from './workspace/attachment-draft.ts'
 import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
@@ -97,13 +100,15 @@ import {
 } from './workspace/worker-panel.ts'
 
 export const AppNoDeps = AppDef.make({
-  init: ($) =>
-    initialModel(
+  init: ($) => ({
+    ...initialModel(
       $.props.initialPreferences ?? defaultPreferences,
       $.props.initialBackground ?? null,
       restoredDrafts($.props.initialDrafts ?? []),
       $.props.initialNewChatDraft,
     ),
+    focused: $.props.initialFocus ?? true,
+  }),
   update: {
     ...threadNavigationUpdates,
     ...startupUpdates,
@@ -345,14 +350,31 @@ export const AppNoDeps = AppDef.make({
         settingsProject: null,
         panelOpen: false,
       }),
+    ChangedUsageDialog: ($, { open }) => $.evolve({ usageDialogOpen: open }),
     ClosedSettings: ($) => $.evolve({ settings: null, panelOpen: false }),
     ChangedPreferences: ($, { preferences }) =>
-      $.evolve({ preferences }).run(...savedPreferences($.model.preferences, preferences)),
-    SettledPreferences: ($, { saved }) => $.evolve({ preferencesSaved: saved }),
-    ObservedThreads: ($, { threads, preview }) =>
-      $.evolve({ threadStatuses: threadStatuses(threads, $.model.threadStatuses) }).run(
-        ...alertCommands($.model, threads, preview),
+      $.evolve({ preferences, pendingPreferenceSaves: (count) => count + 1 }).run(
+        ...savedPreferences($.model.preferences, preferences),
       ),
+    SyncedNotifications: ($, { notifications }) => {
+      const { preferences } = $.model
+
+      if (
+        $.model.pendingPreferenceSaves > 0 ||
+        Equal.equals(notificationPreferences(preferences), notifications)
+      ) {
+        return $.model
+      }
+
+      const synced = $.evolve({ preferences: { ...preferences, ...notifications } })
+
+      return preferences.systemNotifications && !notifications.systemNotifications
+        ? synced.run(Command.interrupt(AnnounceQuota))
+        : synced
+    },
+    SettledPreferences: ($, { saved }) =>
+      $.evolve({ preferencesSaved: saved, pendingPreferenceSaves: (count) => count - 1 }),
+    ...notificationUpdates,
     ChangedAttention: changedAttention,
     ChangedBackgroundImage: ($, { image }) => $.evolve({ backgroundImage: image }),
     ReleasedPointer: ($, { pointer }) =>
@@ -396,6 +418,12 @@ export const AppNoDeps = AppDef.make({
           confirmed: AppMessage.ConfirmedDelete(),
         }),
         appProjectDialog(h, model),
+        model.preferences.inAppNotifications &&
+          notificationToasts(
+            h,
+            (key) => AppMessage.OpenedAlert({ key }),
+            (key) => AppMessage.DismissedAlert({ key }),
+          ),
       )
   },
 })
@@ -424,6 +452,6 @@ export const App = AppNoDeps.pipe(
       SaveNewChatDraft.layer,
       ...threadOrganizationLayers,
       settingsLayer,
-    ).pipe(Layer.provideMerge(WorkspaceClient.layer)),
+    ).pipe(Layer.provideMerge(WorkspaceClient.layer), Layer.provideMerge(Toaster.layer)),
   ),
 )

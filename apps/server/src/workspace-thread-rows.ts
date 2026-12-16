@@ -6,6 +6,7 @@ import type {
 import { lifecycleEvent } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { RecordedAt, StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
+import type { ThreadAlertPreviewKey } from '@harness/contracts/workspace-rpc'
 import { firstAcceptedInput } from '@harness/thread-runtime/thread-organization'
 import { Effect, Option, Schema } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
@@ -13,6 +14,8 @@ import { SqlSchema } from 'effect/sql'
 
 import { storedResume } from './quota-resume-store.ts'
 import { savedColumns, savedTables } from './saved-columns.ts'
+import { threadAlertPreviews } from './thread-alert-previews.ts'
+import { threadAlertText } from './thread-alert-text.ts'
 import { ThreadRow, ThreadStart } from './workspace-thread-summary.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
@@ -249,6 +252,12 @@ const threadQueries = (
 
   return {
     starts,
+    previews: (keys: ReadonlyArray<ThreadAlertPreviewKey>) =>
+      threadAlertPreviews(
+        sql,
+        sql`${columns.listed} AND ${submitted} AND ${coordinator} IS NULL AND ${archivedAt} IS NULL`,
+        lifecycleTable,
+      )(keys),
     list,
     projectedStarts,
     projectedRows,
@@ -293,6 +302,19 @@ export const workspaceThreadRows = (sql: SqlClient.SqlClient) => {
     )
 
   return {
+    previews: (keys: ReadonlyArray<ThreadAlertPreviewKey>) =>
+      snapshot((tables, queries) =>
+        tables.threads && tables.events && keys.length > 0
+          ? queries.previews(keys)
+          : Effect.succeed([]),
+      ).pipe(
+        Effect.map((rows) =>
+          rows.map(({ text, ...key }) => ({
+            ...key,
+            text: threadAlertText(key.kind, text),
+          })),
+        ),
+      ),
     list: snapshot((tables, queries) =>
       Effect.gen(function* () {
         const starts = tables.starts ? yield* queries.starts(undefined) : []

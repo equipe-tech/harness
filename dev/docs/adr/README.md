@@ -57,7 +57,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0047](0047-name-and-remove-projects-and-organize-threads.md) | Name and remove projects and organize threads from the sidebar | Accepted |
 | [0048](0048-list-model-invocable-skills-in-the-system-prompt.md) | List model-invocable skills in the system prompt | Accepted |
 | [0049](0049-load-directory-instructions-when-tools-touch-a-subdirectory.md) | Load directory instructions when tools touch a subdirectory | Accepted |
-| [0050](0050-load-personal-instructions-from-the-harness-home.md) | Load personal instructions from the Harness home | Accepted |
+| [0050](0050-load-personal-instructions-from-the-harness-home.md) | Load personal instructions from the Harness home | Superseded by [0068](0068-load-personal-instructions-from-the-shared-agents-folder.md) |
 | [0051](0051-trace-the-local-server-to-a-file.md) | Trace the local server to a file | Accepted |
 | [0052](0052-continue-a-stopped-run-with-an-input-without-content.md) | Continue a stopped run with an input without content | Accepted |
 | [0053](0053-cap-the-compaction-window.md) | Cap the compaction window at 500,000 tokens | Accepted |
@@ -75,6 +75,8 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0065](0065-save-new-chats-before-checkout.md) | Save new chats before checkout | Accepted |
 | [0066](0066-run-the-local-server-as-an-optional-user-service.md) | Run the local server as an optional user service | Accepted |
 | [0067](0067-hold-input-or-switch-models-at-a-usage-limit-pause.md) | Hold input or switch models at a usage limit pause | Accepted |
+| [0068](0068-load-personal-instructions-from-the-shared-agents-folder.md) | Load personal instructions from the shared agents folder | Accepted |
+| [0069](0069-share-thread-alerts-across-notification-channels.md) | Share thread alerts across notification channels | Accepted |
 
 ## When to write an ADR
 

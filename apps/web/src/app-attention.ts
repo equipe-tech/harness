@@ -7,7 +7,7 @@ import { AppDef } from './app-definition.ts'
 import { selectedId } from './app-queries.ts'
 import { isComposing, openThread } from './app-sheet.ts'
 import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
-import { AppMessage } from './app-state.ts'
+import { AppMessage, foreground } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { attentionCount } from './workspace/thread-summary.ts'
 import { coversCoordinator } from './workspace/worker-panel.ts'
@@ -18,17 +18,7 @@ type Shown = {
   readonly queries: { readonly workspace: WorkspaceResult; readonly thread: ThreadResult }
 }
 
-const visibleThread = (model: AppModel, thread: ThreadResult, open: ThreadId | null) =>
-  openThread(thread, open) !== undefined &&
-  coversCoordinator(model.workerPanel, model.overlaidPanel)
-    ? null
-    : open
-
-const attention = ({ model, props, queries: { workspace, thread } }: Shown) => {
-  if (!AsyncResult.isSuccess(workspace)) {
-    return undefined
-  }
-
+const pageSelection = ({ model, props, queries: { workspace } }: Shown) => {
   const selected = selectedId(workspace, model, props.selected) ?? null
 
   const page =
@@ -38,11 +28,35 @@ const attention = ({ model, props, queries: { workspace, thread } }: Shown) => {
         ? 'New chat'
         : undefined
 
-  const open = page === undefined ? selected : null
+  return { page, open: page === undefined ? selected : null }
+}
+
+export const viewedCoordinator = (shown: Shown, open = pageSelection(shown).open) => {
+  const {
+    model,
+    queries: { thread },
+  } = shown
+
+  return foreground(model) &&
+    openThread(thread, open) !== undefined &&
+    !thread.waiting &&
+    !coversCoordinator(model.workerPanel, model.overlaidPanel)
+    ? open
+    : null
+}
+
+const attention = (shown: Shown) => {
+  const { workspace, thread } = shown.queries
+
+  if (!AsyncResult.isSuccess(workspace)) {
+    return undefined
+  }
+
+  const { page, open } = pageSelection(shown)
   const { threads } = workspace.value
 
   return {
-    count: attentionCount(threads, visibleThread(model, thread, open)),
+    count: attentionCount(threads, viewedCoordinator(shown, open)),
     page: page ?? threads.find(({ id }) => id === open)?.title ?? openThread(thread, open)?.title,
   }
 }

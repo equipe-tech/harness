@@ -95,6 +95,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         return {
           GetServerStatus: () => status.read(port),
           GetThread: reader.GetThread,
+          GetThreadAlertPreviews: reader.GetThreadAlertPreviews,
           DeleteBackgroundCommand: (request) =>
             deleteBackgroundCommand(live ? execution.background : undefined, request),
           StopBackgroundCommands: ({ id, commandIds }) =>

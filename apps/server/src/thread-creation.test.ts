@@ -115,7 +115,7 @@ const scenario = Effect.gen(function* () {
 
     yield* fs.writeFileString(join(project, 'note.txt'), 'First version.\n')
 
-    yield* fs.makeDirectory(join(directory, '.harness', 'AGENTS.md'), { recursive: true })
+    yield* fs.makeDirectory(join(directory, '.agents', 'AGENTS.md'), { recursive: true })
 
     const unreadablePersonal = yield* creation
       .create({

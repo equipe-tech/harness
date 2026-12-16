@@ -251,7 +251,11 @@ test('reads saved thread history without pending input or tool outputs', async (
       }),
     ).pipe(Stream.runHead, Effect.map(Option.getOrThrow))
 
-    return { workspace, thread: yield* client.GetThread({ id }) }
+    const previews = yield* client.GetThreadAlertPreviews({
+      keys: [{ id, kind: 'Done', sequence: 8 }],
+    })
+
+    return { workspace, previews, thread: yield* client.GetThread({ id }) }
   }).pipe(Effect.scoped, Effect.runPromise)
 
   expect(result.workspace).toEqual({
@@ -264,6 +268,7 @@ test('reads saved thread history without pending input or tool outputs', async (
         title: 'Review the dossier',
         provider: 'Codex',
         status: 'Done',
+        alert: { kind: 'Done', sequence: 8 },
         lastActivityAt: null,
       },
       {
@@ -273,10 +278,13 @@ test('reads saved thread history without pending input or tool outputs', async (
         title: 'Untitled thread',
         provider: 'Codex',
         status: 'Idle',
+        alert: null,
         lastActivityAt: null,
       },
     ],
   })
+
+  expect(result.previews).toEqual([{ id, kind: 'Done', sequence: 8, text: null }])
 
   expect(result.thread.timeline).toEqual([
     {

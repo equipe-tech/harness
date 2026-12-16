@@ -178,7 +178,8 @@ export const runIsObserved = (
 type ThreadStatus = Pick<
   ThreadDetail,
   'status' | 'runId' | 'runStartedAt' | 'failure' | 'pendingQuestion'
->
+> &
+  Required<Pick<ThreadDetail, 'alert'>>
 
 const unobservedRunFailure = (live: boolean | null): NonNullable<ThreadStatus['failure']> =>
   live === null
@@ -190,6 +191,29 @@ const unobservedRunFailure = (live: boolean | null): NonNullable<ThreadStatus['f
 
 const continuableStatus = ({ status, failure }: Pick<ThreadStatus, 'status' | 'failure'>) =>
   status === 'Failed' && failure?.reason !== 'RunActivityUnavailable'
+
+const failedStatus = (
+  events: ReadonlyArray<ThreadEvent>,
+  runStartedAt: number | null,
+  failure: NonNullable<ThreadStatus['failure']>,
+): ThreadStatus => {
+  const cause = events.findLast(isRunLifecycleEvent)
+
+  return {
+    status: 'Failed',
+    runStartedAt,
+    failure,
+    alert:
+      cause === undefined
+        ? null
+        : {
+            kind: 'Failed',
+            sequence: cause.sequence,
+            reason: failure.reason,
+            paused: cause._tag === 'RunPaused',
+          },
+  }
+}
 
 export const projectStopSequence = (
   events: ReadonlyArray<ThreadEvent>,
@@ -208,6 +232,16 @@ export const projectStopSequence = (
 
   return cancelled || continuableStatus(status) ? { stopSequence: last.sequence } : {}
 }
+
+export const settledThreadStatus = (
+  completedSequence: number | null,
+  readSequence: number,
+  runStartedAt: number | null,
+): ThreadStatus => ({
+  status: completedSequence !== null && completedSequence > readSequence ? 'Done' : 'Idle',
+  alert: completedSequence === null ? null : { kind: 'Done', sequence: completedSequence },
+  runStartedAt,
+})
 
 export const projectThreadStatus = (
   events: ReadonlyArray<ThreadEvent>,
@@ -229,6 +263,7 @@ export const projectThreadStatus = (
 
       return {
         status: 'Waiting',
+        alert: { kind: 'Waiting', sequence: pending.sequence, count: questions.length },
         runId,
         runStartedAt,
         pendingQuestion: { runId, toolCallId, questions },
@@ -236,23 +271,18 @@ export const projectThreadStatus = (
     }
 
     if (runIsObserved(events, live, run)) {
-      return { status: 'Running', runId, runStartedAt }
+      return { status: 'Running', alert: null, runId, runStartedAt }
     }
 
     return {
-      status: 'Failed',
+      ...failedStatus(events, runStartedAt, failure ?? unobservedRunFailure(live)),
       runId,
-      runStartedAt,
-      failure: failure ?? unobservedRunFailure(live),
     }
   }
 
   if (failure !== undefined) {
-    return { status: 'Failed', runStartedAt, failure }
+    return failedStatus(events, runStartedAt, failure)
   }
 
-  return {
-    status: completedSequence !== undefined && completedSequence > readSequence ? 'Done' : 'Idle',
-    runStartedAt,
-  }
+  return settledThreadStatus(completedSequence ?? null, readSequence, runStartedAt)
 }

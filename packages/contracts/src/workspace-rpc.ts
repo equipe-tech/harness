@@ -49,24 +49,17 @@ import { Quota } from './provider-quota.ts'
 import { Questions } from './question.ts'
 import { ContinueWithModel, QuotaPause, SetQuotaResume } from './quota-resume.ts'
 import { ServerStatus } from './server-status.ts'
+import { GetThreadAlertPreviews } from './thread-alert-preview.ts'
 import { ArchiveThread, UnarchiveThread } from './thread-archive.ts'
 import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
-import { RecordedAt, RunFailure, ThreadEvent, ThreadSequence } from './thread-event.ts'
+import { RecordedAt, ThreadEvent, ThreadSequence } from './thread-event.ts'
 import { CreateThread, SubmitThreadInput } from './thread-input.ts'
 import { RunUsage, ThreadMeters } from './thread-meters.ts'
 import { ThreadLocation, ThreadTitle } from './thread-organization.ts'
 import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
 import { TimelineEntry, ToolKind } from './thread-timeline.ts'
 import { WorkspaceError } from './workspace-error.ts'
-import { ThreadSummary, WireWorkspace } from './workspace-sync.ts'
-
-const ThreadFailure = Schema.Struct({
-  ...RunFailure.fields,
-  reason: Schema.Union([
-    RunFailure.fields.reason,
-    Schema.Literals(['RunInterrupted', 'RunActivityUnavailable']),
-  ]),
-})
+import { ThreadFailure, ThreadSummary, WireWorkspace } from './workspace-sync.ts'
 
 const PendingQuestion = Schema.Struct({
   runId: RunId,
@@ -75,6 +68,10 @@ const PendingQuestion = Schema.Struct({
 })
 
 export type PendingQuestion = typeof PendingQuestion.Type
+
+export { ThreadAlertPreview, ThreadAlertPreviewKeys } from './thread-alert-preview.ts'
+
+export type { ThreadAlertPreviewKey } from './thread-alert-preview.ts'
 
 export { ThreadSummary, Workspace } from './workspace-sync.ts'
 
@@ -234,6 +231,7 @@ const GitHubRepositoryRequest = Schema.UndefinedOr(
 
 export const WorkspaceRpc = RpcGroup.make(
   DeleteBackgroundCommand,
+  GetThreadAlertPreviews,
   StopBackgroundCommands,
   Rpc.make('GetThread', {
     payload: { id: ThreadId },

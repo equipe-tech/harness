@@ -10,6 +10,8 @@ import type {
   ArchiveResult,
   CreateThread,
   SubmitThreadInput,
+  ThreadAlertPreview,
+  ThreadAlertPreviewKey,
   ThreadDetail,
   ThreadFrame,
   Workspace,
@@ -20,7 +22,7 @@ import { KeyValueStore } from 'effect/persistence'
 import { RpcGroup } from 'effect/rpc'
 import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
-import { HtmlLocator, HtmlPlay, TestMediaQueries } from 'effect/ui/html/testing'
+import { HtmlLocator, HtmlPlay, TestGlobalEvents, TestMediaQueries } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
 import {
@@ -28,7 +30,7 @@ import {
   imageUpload,
 } from '../../../packages/agent-loop/src/attachment.fixture.ts'
 import { App } from './App.ts'
-import { loadPreferences } from './settings/preferences.ts'
+import { defaultPreferences, loadPreferences } from './settings/preferences.ts'
 import { interruptibleWatch, workspaceHttp, workspaceProtocol } from './workspace-rpc.test-utils.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
@@ -58,6 +60,7 @@ const requests = Array.from(WorkspaceRpc.requests.values())
 const workspaceRequests = RpcGroup.make(
   ...requests.filter(
     (rpc) =>
+      rpc._tag === 'GetThreadAlertPreviews' ||
       rpc._tag === 'GetThread' ||
       rpc._tag === 'GetProviderUsage' ||
       rpc._tag === 'GetThreadLocation' ||
@@ -87,6 +90,7 @@ const app = (
     readonly sequence: number
   }) => Effect.Effect<void, WorkspaceError>,
   {
+    previews,
     preview = false,
     usage,
     workspace = liveValue({ threads: [snapshot], preview }),
@@ -100,6 +104,9 @@ const app = (
     archive = unavailable,
     store = KeyValueStore.layerMemory,
   }: {
+    readonly previews?: (
+      keys: ReadonlyArray<ThreadAlertPreviewKey>,
+    ) => Effect.Effect<ReadonlyArray<ThreadAlertPreview>, WorkspaceError>
     readonly preview?: boolean
     readonly usage?: Effect.Effect<ProviderUsage>
     readonly workspace?: Stream.Stream<Workspace, WorkspaceError>
@@ -124,6 +131,7 @@ const app = (
   const client = workspaceHttp(workspaceRequests, beforeRequest).pipe(
     Layer.provide(
       workspaceRequests.toLayer({
+        GetThreadAlertPreviews: ({ keys }) => previews?.(keys) ?? unavailable(),
         GetThread: () => Effect.succeed(snapshot),
         GetProviderUsage: () => usage ?? Effect.succeed({ accounts: [] }),
         MarkThreadRead: markRead,
@@ -182,6 +190,86 @@ const host = Layer.effect(
   })),
 ).pipe(Layer.provideMerge(TestHost.layer()), Layer.provideMerge(TestClock.layer()))
 
+const alertHost = TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))
+const viewQuestions = HtmlLocator.role('button', { name: 'View questions' })
+
+const pendingQuestionAlert = Effect.gen(function* () {
+  const other = { ...snapshot, id: ThreadId.make('other'), title: 'Import customers' }
+
+  const waiting = {
+    ...other,
+    status: 'Waiting',
+    alert: { kind: 'Waiting', count: 3, sequence: 17 },
+  } as const
+
+  const frames = yield* Queue.unbounded<Workspace>()
+  const received = yield* Deferred.make<ReadonlyArray<ThreadAlertPreviewKey>>()
+  const reply = yield* Deferred.make<ReadonlyArray<ThreadAlertPreview>>()
+
+  yield* Queue.offer(frames, { preview: false, threads: [snapshot, other] })
+
+  const play = yield* HtmlPlay.make(
+    app(() => Effect.void, {
+      workspace: Stream.fromQueue(frames),
+      watchThread: (target) => liveValue(target === id ? snapshot : waiting),
+      previews: (keys) =>
+        Deferred.succeed(received, keys).pipe(Effect.andThen(Deferred.await(reply))),
+    }),
+    { selected: id, initialPreferences: { ...defaultPreferences, inAppNotifications: true } },
+  )
+
+  yield* play.expect(transcript).toHaveText(answer)
+
+  yield* Queue.offer(frames, { preview: false, threads: [snapshot, waiting] })
+
+  yield* play.expect(Locator.text('Answer needed: Import customers')).toExist()
+
+  expect(yield* Deferred.await(received)).toEqual([
+    { id: ThreadId.make('other'), kind: 'Waiting', sequence: 17 },
+  ])
+
+  return { play, reply, other }
+})
+
+test('enriches the same in-app alert and opens its coordinator, not the current thread', async () => {
+  await Effect.gen(function* () {
+    const { play, reply, other } = yield* pendingQuestionAlert
+
+    yield* Deferred.succeed(reply, [
+      { id: other.id, kind: 'Waiting', sequence: 17, text: 'Which column?' },
+    ])
+
+    yield* play.expect(Locator.text('harness · Which column? (+2 more)')).toExist()
+
+    yield* play.click(viewQuestions)
+
+    expect(play.root.model()?.selected).toBe(other.id)
+  }).pipe(Effect.scoped, Effect.provide(alertHost), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('removes the question action when the preview omits the still-listed form', async () => {
+  await Effect.gen(function* () {
+    const { play, reply } = yield* pendingQuestionAlert
+
+    yield* play.expect(viewQuestions).toExist()
+
+    yield* Deferred.succeed(reply, [])
+
+    yield* TestHost.settle
+
+    expect(play.root.model()?.openAlerts).toEqual([])
+
+    const { host: renderer } = yield* TestHost.TestHost
+
+    renderer
+      .mounts()
+      .find(({ mount }) => mount.name === 'TrackToast')
+      ?.answer({ _tag: 'FinishedExit' })
+
+    yield* play.expect(viewQuestions).toHaveCount(0)
+  }).pipe(Effect.scoped, Effect.provide(alertHost), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
 test('shows saved work while acknowledging it is still pending', async () => {
   const received = Deferred.makeUnsafe<{ readonly id: ThreadId; readonly sequence: number }>()
   const release = Deferred.makeUnsafe<void>()
@@ -200,6 +288,36 @@ test('shows saved work while acknowledging it is still pending', async () => {
 
     yield* Deferred.succeed(release, undefined)
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('acknowledges the displayed sequence only when the window gains focus', async () => {
+  await Effect.gen(function* () {
+    const acknowledged: Array<{ readonly id: ThreadId; readonly sequence: number }> = []
+
+    const play = yield* HtmlPlay.make(
+      app((request) =>
+        Effect.sync(() => {
+          acknowledged.push(request)
+        }),
+      ),
+      { selected: id, initialFocus: false },
+    )
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    expect(acknowledged).toEqual([])
+
+    yield* TestGlobalEvents.fire('window', 'focus')
+
+    yield* TestHost.settle
+
+    expect(acknowledged).toEqual([{ id, sequence: 12 }])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.merge(host, TestGlobalEvents.layer)),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
 })
 
 const sidebar = HtmlLocator.role('complementary', { name: 'Workspace' })
@@ -743,30 +861,59 @@ test('keeps the destination, new-tab target, title and bold label of an assistan
   )
 })
 
-test('acknowledges only the finished sequence while the conversation stays visible', async () => {
+const runningConversation = Effect.gen(function* () {
   const running: ThreadDetail = { ...snapshot, status: 'Running', sequence: 10, timeline: [] }
   const acknowledged: Array<{ readonly id: ThreadId; readonly sequence: number }> = []
+  const frames = yield* Queue.unbounded<ThreadDetail>()
 
+  yield* Queue.offer(frames, running)
+
+  const play = yield* HtmlPlay.make(
+    app(
+      (request) =>
+        Effect.sync(() => {
+          acknowledged.push(request)
+        }),
+      {
+        workspace: liveValue({ threads: [running], preview: false }),
+        watchThread: () => Stream.fromQueue(frames),
+      },
+    ),
+    { selected: id },
+  )
+
+  yield* play.expect(Locator.inside(transcript, HtmlLocator.role('status'))).toExist()
+
+  return { play, frames, acknowledged }
+})
+
+test('acknowledges a run finished behind Settings only after returning to the conversation', async () => {
   await Effect.gen(function* () {
-    const frames = yield* Queue.unbounded<ThreadDetail>()
+    const { play, frames, acknowledged } = yield* runningConversation
 
-    yield* Queue.offer(frames, running)
+    play.root.send({ _tag: 'PickedSettingsArea', area: 'Threads' })
 
-    const play = yield* HtmlPlay.make(
-      app(
-        (request) =>
-          Effect.sync(() => {
-            acknowledged.push(request)
-          }),
-        {
-          workspace: liveValue({ threads: [running], preview: false }),
-          watchThread: () => Stream.fromQueue(frames),
-        },
-      ),
-      { selected: id },
-    )
+    yield* play.expect(transcript).toHaveCount(0)
 
-    yield* play.expect(Locator.inside(transcript, HtmlLocator.role('status'))).toExist()
+    yield* Queue.offer(frames, snapshot)
+
+    yield* play
+      .expect(HtmlLocator.role('region', { name: 'Conversation timeline', hidden: true }))
+      .toHaveText(answer)
+
+    expect(acknowledged).toEqual([])
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Close Settings' }))
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    expect(acknowledged).toEqual([{ id, sequence: 12 }])
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('acknowledges only the finished sequence while the conversation stays visible', async () => {
+  await Effect.gen(function* () {
+    const { play, frames, acknowledged } = yield* runningConversation
 
     expect(acknowledged).toEqual([])
 
