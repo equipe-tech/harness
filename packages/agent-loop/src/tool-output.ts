@@ -2,6 +2,7 @@ import { join } from 'node:path'
 
 import { Context, Effect, FileSystem, Layer, Result } from 'effect'
 
+import { bytesPerToken, outputPreview } from './bounded-output.ts'
 import type { ToolOutcomeProjection } from './tool-pipeline.ts'
 import type { ToolCallIdentity } from './tool-registry.ts'
 
@@ -15,9 +16,27 @@ const fileName = ({ runId, toolCallId }: ToolCallIdentity) => {
   return `${label}-${hash(JSON.stringify([runId, toolCallId]))}.txt`
 }
 
+type TextOutput = {
+  readonly prefix: string
+  readonly body: string
+  readonly maxTokens: number
+  readonly truncated: boolean
+}
+
+const spillNotice = (path: string | undefined, truncated: boolean) => {
+  const label = truncated ? 'Retained output' : 'Full output'
+
+  return path
+    ? `\n[Output truncated. ${label}: ${path}]`
+    : `\n[Output truncated. Could not save the ${label.toLowerCase()}.]`
+}
+
 export class ToolOutputSpill extends Context.Service<
   ToolOutputSpill,
-  { readonly project: ToolOutcomeProjection }
+  {
+    readonly project: ToolOutcomeProjection
+    readonly render: (identity: ToolCallIdentity, output: TextOutput) => Effect.Effect<string>
+  }
 >()('@harness/agent-loop/ToolOutputSpill') {
   static readonly layer = (parent?: string) =>
     Layer.effect(
@@ -40,6 +59,29 @@ export class ToolOutputSpill extends Context.Service<
           return path
         })
 
+        const render = Effect.fn('ToolOutputSpill.render')(function* (
+          identity: ToolCallIdentity,
+          { prefix, body, maxTokens, truncated }: TextOutput,
+        ) {
+          const prefixLength = Buffer.byteLength(prefix)
+          const available = toolOutputLimit - prefixLength
+          const budget = Math.min(toolOutputLimit, maxTokens * bytesPerToken)
+
+          if (!truncated && Buffer.byteLength(body) <= Math.min(available, budget)) {
+            return prefix + body
+          }
+
+          const bytes = Buffer.from(prefix + body)
+          const saved = yield* Effect.result(save(identity, bytes))
+          const notice = spillNotice(Result.getOrUndefined(saved), truncated)
+          const gap = budget === 0 ? '' : '…'
+          const space = available - Buffer.byteLength(notice) - Buffer.byteLength(gap)
+          const limit = Math.max(0, Math.min(budget, space))
+          const preview = outputPreview(bytes.subarray(prefixLength), limit, gap)
+
+          return (preview ? prefix + preview : prefix.trimEnd()) + notice
+        })
+
         const project: ToolOutcomeProjection = Effect.fnUntraced(function* (outcome, identity) {
           const value =
             outcome._tag === 'Completed'
@@ -52,24 +94,19 @@ export class ToolOutputSpill extends Context.Service<
             return outcome
           }
 
-          const bytes = Buffer.from(value)
-          const saved = yield* Effect.result(save(identity, bytes))
-
-          const notice = Result.isSuccess(saved)
-            ? `\n[Output truncated. Full output: ${saved.success}]`
-            : '\n[Output truncated. Could not save the full output.]'
-
-          const head = bytes.subarray(0, Math.max(0, toolOutputLimit - Buffer.byteLength(notice)))
-
-          const preview =
-            new TextDecoder('utf-8', { ignoreBOM: true }).decode(head, { stream: true }) + notice
+          const preview = yield* render(identity, {
+            prefix: '',
+            body: value,
+            maxTokens: Infinity,
+            truncated: false,
+          })
 
           return outcome._tag === 'Completed'
             ? { _tag: 'Completed', content: preview }
             : { _tag: 'Failed', message: preview }
         })
 
-        return { project }
+        return { project, render }
       }),
     )
 }

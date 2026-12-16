@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { AttachmentStore } from '@harness/agent-loop/attachment-store'
-import { modelToolDefinitions } from '@harness/agent-loop/code-mode-tools'
+import { codeModeCatalog } from '@harness/agent-loop/code-mode-tools'
 import { DirectoryInstructions } from '@harness/agent-loop/directory-instructions'
 import { ModelSettings } from '@harness/agent-loop/model-provider'
 import type { ModelCapability } from '@harness/agent-loop/model-provider'
@@ -422,14 +422,24 @@ export const runtimeToolDefinitions = (
   filename: string,
   models: ReadonlyArray<ModelCapability>,
   renameBranch?: Tool,
-) =>
-  Effect.map(ToolRegistry, ({ definitions }) => ({
-    coordinator: modelToolDefinitions(definitions, models),
-    worker: modelToolDefinitions(definitions),
-  })).pipe(
-    Effect.provide(workTools(renameBranch)),
+) => {
+  const registry = workTools(renameBranch)
+
+  return Effect.map(ToolRegistry, ({ definitions }) => {
+    const catalog = codeModeCatalog(definitions, models)
+
+    return {
+      coordinator: catalog.coordinator,
+      worker: catalog.worker,
+      loop: AgentLoop.layerWithCatalog(catalog).pipe(Layer.provide(registry)),
+    }
+  }).pipe(
+    Effect.provide(registry),
     Effect.provide([ThreadStore.sqlite(filename), workToolServices(filename)]),
   )
+}
+
+export type RuntimeLoop = Effect.Success<ReturnType<typeof runtimeToolDefinitions>>['loop']
 
 export const runtimeConfiguration = (
   thread: Omit<typeof ModelSettings.Service, 'preferredAccount'> & {
@@ -468,12 +478,11 @@ export const harnessRuntimeLayer = (
   filename: string,
   cwd: string,
   configuration: typeof ModelSettings.Service,
-  renameBranch?: Tool,
+  loop: RuntimeLoop = AgentLoop.layer.pipe(Layer.provide(workTools())),
 ) =>
   closeLostSessionsBeforeRun.pipe(
-    Layer.provide(AgentLoop.layer),
+    Layer.provide(loop),
     Layer.provide([
-      workTools(renameBranch),
       AttachmentStore.sqlite(filename).pipe(Layer.provide(BunServices.layer)),
       QuotaLedger.sqlite(filename).pipe(
         Layer.catch(() =>

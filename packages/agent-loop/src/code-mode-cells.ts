@@ -4,6 +4,7 @@ import type { CellWorkerShutdown } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Context, Deferred, Effect, Layer, Result, Scope } from 'effect'
 
+import { CellOutput } from './cell-output.ts'
 import { cellTransportLimit } from './cell-protocol.ts'
 import type { WorkerMessage } from './cell-protocol.ts'
 import { compileCellRuntime, openCellWorker } from './cell-runtime.ts'
@@ -29,15 +30,20 @@ type Start = CellOwner & {
 type Closure = 'Cancelled' | 'RunEnded' | 'Terminated' | 'Interrupted'
 
 type Terminal =
-  | { readonly _tag: 'Completed'; readonly value?: string }
-  | { readonly _tag: 'Failed'; readonly message: string; readonly line?: number }
+  | { readonly _tag: 'Completed'; readonly value?: string; readonly truncated?: true }
+  | {
+      readonly _tag: 'Failed'
+      readonly message: string
+      readonly line?: number
+      readonly truncated?: true
+    }
   | { readonly _tag: 'Interrupted'; readonly reason: Closure | 'TimedOut' }
 
 type CellState = { readonly _tag: 'Running' } | { readonly _tag: 'Yielded' } | Terminal
 
 type Cell = CellOwner & {
   readonly id: CellId
-  readonly output: Array<string>
+  readonly output: CellOutput
   readonly stop: Deferred.Deferred<Closure>
   readonly done: Deferred.Deferred<void, ToolFailure>
   readonly calls: Set<Deferred.Deferred<void>>
@@ -50,6 +56,7 @@ export type CellObservation = {
   readonly cellId: CellId
   readonly state: Exclude<CellState, { _tag: 'Running' }>
   readonly output: string
+  readonly truncated?: true
 }
 
 type ObservationOptions = {
@@ -168,7 +175,7 @@ const playCell = (
             break
           }
           case 'Output':
-            cell.output.push(message.text)
+            cell.output.append(message)
 
             break
           case 'Done':
@@ -313,7 +320,7 @@ export class CodeModeCells extends Context.Service<
               threadId,
               runId,
               state: { _tag: 'Running' },
-              output: [],
+              output: new CellOutput(),
               stop: Deferred.makeUnsafe(),
               done: Deferred.makeUnsafe(),
               calls: new Set(),
@@ -385,7 +392,14 @@ export class CodeModeCells extends Context.Service<
               remove(cell)
             }
 
-            return { cellId, state: cell.state, output: cell.output.splice(0).join('\n') }
+            const printed = cell.output.drain()
+
+            return {
+              cellId,
+              state: cell.state,
+              output: printed?.text ?? '',
+              ...(printed?.truncated && { truncated: printed.truncated }),
+            }
           }).pipe(
             Effect.ensuring(
               Effect.sync(() => {

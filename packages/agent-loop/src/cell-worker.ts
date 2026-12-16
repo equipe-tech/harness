@@ -2,7 +2,9 @@ import { Option, Schema } from 'effect'
 import { EvalFlags, JSException, QuickJS } from 'quickjs-wasi'
 import type { Deferred, JSValueHandle } from 'quickjs-wasi'
 
-import { cellOutputLimit, cellTransportLimit, clipCellText, HostMessage } from './cell-protocol.ts'
+import { outputCapacity } from './bounded-output.ts'
+import { CellOutput, retainCellText } from './cell-output.ts'
+import { cellTransportLimit, HostMessage } from './cell-protocol.ts'
 import type { WorkerMessage } from './cell-protocol.ts'
 
 const decodeHost = Schema.decodeUnknownOption(HostMessage)
@@ -41,7 +43,8 @@ const lineIn = (stack: string | undefined) => {
 const formatError = (message: string, stack?: string): WorkerMessage => {
   const line = lineIn(stack)
 
-  const error = { _tag: 'Error', message: clipCellText(message, 8192) } as const
+  const { text, ...retention } = retainCellText(message)
+  const error = { _tag: 'Error', message: text, ...retention } as const
 
   return line === undefined ? error : { ...error, line }
 }
@@ -75,7 +78,16 @@ const prelude = `(invoke, print, names) => {
 const makeBridge = (vm: QuickJS) => {
   const pending = new Map<number, Deferred>()
   let issued = 0
-  let budget = cellOutputLimit
+  const buffered = new CellOutput()
+  let liveBudget = outputCapacity
+
+  const flush = () => {
+    const output = buffered.drain('')
+
+    if (output) {
+      send({ _tag: 'Output', ...output })
+    }
+  }
 
   const invoke = (name: JSValueHandle, args: JSValueHandle, stack: JSValueHandle) => {
     if (!name.isString || !args.isString || !stack.isString) {
@@ -98,6 +110,8 @@ const makeBridge = (vm: QuickJS) => {
 
     pending.set(id, deferred)
 
+    flush()
+
     send({
       _tag: 'Call',
       id,
@@ -110,12 +124,16 @@ const makeBridge = (vm: QuickJS) => {
   }
 
   const print = (value?: JSValueHandle) => {
-    if (value?.isString && budget > 0) {
-      const text = clipCellText(value.toString(), budget)
+    if (value?.isString) {
+      const text = value.toString()
 
-      budget -= Buffer.byteLength(text) + 128
+      liveBudget -= Buffer.byteLength(text) + 128
 
-      send({ _tag: 'Output', text })
+      if (liveBudget >= 0) {
+        send({ _tag: 'Output', text })
+      } else {
+        buffered.append({ text })
+      }
     }
 
     return vm.undefined
@@ -151,7 +169,7 @@ const makeBridge = (vm: QuickJS) => {
     return pending.size === 0
   }
 
-  return { invoke, print, receive, drain, pending }
+  return { invoke, print, receive, drain, pending, flush }
 }
 
 const sendResult = (
@@ -183,11 +201,13 @@ const sendResult = (
   using completion = result.value
   using value = vm.callFunction(render, vm.undefined, completion)
 
-  send(
-    value.isString
-      ? { _tag: 'Done', value: clipCellText(value.toString(), cellOutputLimit) }
-      : { _tag: 'Done' },
-  )
+  if (value.isString) {
+    const { text, ...retention } = retainCellText(value.toString())
+
+    send({ _tag: 'Done', value: text, ...retention })
+  } else {
+    send({ _tag: 'Done' })
+  }
 }
 
 const runCell = async ({
@@ -204,7 +224,7 @@ const runCell = async ({
     interruptHandler: () => Atomics.load(flag, 0) !== 0,
   })
 
-  const { invoke, print, receive, drain, pending } = makeBridge(vm)
+  const { invoke, print, receive, drain, pending, flush } = makeBridge(vm)
 
   try {
     using install = vm.evalCode(prelude, 'cell-prelude.js')
@@ -233,8 +253,14 @@ const runCell = async ({
       idle.resolve()
     }
 
-    sendResult(vm, render, await Promise.race([settled, idle.promise]))
+    const result = await Promise.race([settled, idle.promise])
+
+    flush()
+
+    sendResult(vm, render, result)
   } catch (error) {
+    flush()
+
     if (error instanceof JSException) {
       send(formatError(error.message, error.stack))
     } else {

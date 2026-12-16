@@ -7,7 +7,7 @@ import { Context, Deferred, Effect, Layer, Option, PubSub, RcMap, Stream } from 
 
 import { AttachmentStore } from './attachment-store.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
-import { codeModeTools, modelToolDefinitions, parkingToolNames } from './code-mode-tools.ts'
+import { codeModeCatalog, codeModeTools } from './code-mode-tools.ts'
 import { instructionLoader } from './directory-instructions.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import { QuotaLedger } from './quota-ledger.ts'
@@ -78,8 +78,7 @@ export class AgentLoop extends Context.Service<
     readonly deltas: Stream.Stream<TextDelta>
   }
 >()('@harness/agent-loop/AgentLoop') {
-  static readonly layer = Layer.effect(
-    AgentLoop,
+  private static readonly make = (provided?: ReturnType<typeof codeModeCatalog>) =>
     Effect.gen(function* () {
       const store = yield* ThreadStore
       const attachments = Option.getOrUndefined(yield* Effect.serviceOption(AttachmentStore))
@@ -95,13 +94,12 @@ export class AgentLoop extends Context.Service<
       const threads = yield* RcMap.make({ lookup: (_threadId: ThreadId) => makeControl })
       const pausedRuns = new Map<ThreadId, Run>()
       const model = Option.fromUndefinedOr(provider.models.find(({ id }) => id === settings.model))
-      const tools = modelToolDefinitions(registry.definitions, delegation && provider.models)
 
-      const workTools = ToolRegistry.of({
-        definitions: registry.definitions.filter(({ name }) => !parkingToolNames.has(name)),
-        get: (name) => (parkingToolNames.has(name) ? Option.none() : registry.get(name)),
-      })
+      const catalog =
+        provided ?? codeModeCatalog(registry.definitions, delegation && provider.models)
 
+      const tools = delegation ? catalog.coordinator : catalog.worker
+      const workTools = catalog.workTools(registry)
       const nested = makeToolPipeline(store, workTools, directories)
 
       const fileOperations = registryFileOperations(workTools)
@@ -166,7 +164,7 @@ export class AgentLoop extends Context.Service<
             const restarted = restartedCells(history, run.id)
 
             const modelTools = ToolRegistry.make(
-              codeModeTools(cells, owner, restarted, workTools.definitions, (call, project) =>
+              codeModeTools(cells, owner, restarted, catalog, output.render, (call, project) =>
                 nested(threadId, run, call, project, pendingInterrupt(control, run)),
               ),
             )
@@ -493,6 +491,10 @@ export class AgentLoop extends Context.Service<
           ),
         deltas: Stream.fromPubSub(deltas),
       })
-    }),
-  ).pipe(Layer.provide(CodeModeCells.layer))
+    })
+
+  static readonly layerWithCatalog = (catalog?: ReturnType<typeof codeModeCatalog>) =>
+    Layer.effect(AgentLoop, AgentLoop.make(catalog)).pipe(Layer.provide(CodeModeCells.layer))
+
+  static readonly layer = AgentLoop.layerWithCatalog()
 }

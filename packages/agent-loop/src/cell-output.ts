@@ -1,0 +1,43 @@
+import { BoundedOutput, outputCapacity, outputPreview } from './bounded-output.ts'
+
+const gap = '\n[Cell output omitted at the retention limit.]\n'
+const retainedBytes = outputCapacity - Buffer.byteLength(gap)
+
+type RetainedText = { readonly text: string; readonly truncated?: true }
+
+export const retainCellText = (text: string): RetainedText =>
+  Buffer.byteLength(text) <= outputCapacity
+    ? { text }
+    : { text: outputPreview(Buffer.from(text), retainedBytes, gap), truncated: true }
+
+export class CellOutput {
+  private readonly buffer = new BoundedOutput()
+  private truncated = false
+  private pending = false
+
+  append({ text, truncated }: RetainedText): void {
+    if (this.pending) {
+      this.buffer.append('\n')
+    }
+
+    this.pending = true
+    this.truncated ||= truncated === true
+
+    this.buffer.append(text)
+  }
+
+  drain(marker = gap): RetainedText | undefined {
+    if (!this.pending) {
+      return undefined
+    }
+
+    const truncated = this.truncated || this.buffer.size > outputCapacity
+    const limit = truncated ? outputCapacity - Buffer.byteLength(marker) : outputCapacity
+    const text = this.buffer.take(limit, marker)
+
+    this.pending = false
+    this.truncated = false
+
+    return truncated ? { text, truncated } : { text }
+  }
+}

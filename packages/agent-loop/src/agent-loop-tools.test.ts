@@ -153,7 +153,7 @@ const spillPath = (result: Awaited<ReturnType<typeof dumpOutputs>>[number] | und
 }
 
 test('saves complete oversized outputs in one thread directory and gives the model bounded previews', async () => {
-  const output = '📘'.repeat(20_000)
+  const output = 'begin' + '📘'.repeat(20_000) + 'end'
 
   const parent = await mkdtemp(join(tmpdir(), 'harness-spill-test-'))
 
@@ -164,7 +164,7 @@ test('saves complete oversized outputs in one thread directory and gives the mod
     const other = spillPath(second)
 
     expect(Buffer.byteLength(preview)).toBeLessThanOrEqual(51_200)
-    expect(preview).toMatch(/^Script completed\.\n📘+\n\[Output truncated/u)
+    expect(preview).toMatch(/^Script completed\.\nbegin📘+…📘+end\n\[Output truncated/u)
     expect(dirname(path)).toBe(dirname(other.path))
     expect(basename(path)).toMatch(/^first_dump-/)
     expect(basename(other.path)).toMatch(/^second_dump-/)
@@ -172,6 +172,54 @@ test('saves complete oversized outputs in one thread directory and gives the mod
     expect(await readFile(path, 'utf8')).toBe(`Script completed.\n${output}`)
 
     expect(await readFile(other.path, 'utf8')).toBe(`Script completed.\n${output}`)
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
+})
+
+test('spills the unabridged observation even when its token budget is zero', async () => {
+  const parent = await mkdtemp(join(tmpdir(), 'harness-spill-test-'))
+
+  try {
+    const [first] = await dumpOutputs(
+      parent,
+      () => Effect.succeed('middle'),
+      '// @exec: {"max_output_tokens":0}\ntext("head"); text(await tools.dump({})); "end"',
+    )
+
+    const { path, preview } = spillPath(first)
+
+    expect(preview).toBe(`Script completed.\n[Output truncated. Full output: ${path}]`)
+
+    expect(await readFile(path, 'utf8')).toBe('Script completed.\nhead\nmiddle\nend')
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
+})
+
+test('marks the retained file as incomplete after the worker drops the middle of a large print', async () => {
+  const parent = await mkdtemp(join(tmpdir(), 'harness-spill-test-'))
+
+  try {
+    const [first] = await dumpOutputs(
+      parent,
+      () => Effect.die('unexpected call'),
+      'text("first"); text("📘".repeat(300000)); text("later"); "last"',
+    )
+
+    const content = first?.outcome._tag === 'Completed' ? first.outcome.content : undefined
+    const preview = Schema.decodeUnknownSync(Schema.String)(content)
+    const path = /\[Output truncated\. Retained output: ([^\n]+)\]$/.exec(preview)?.[1]
+
+    if (!path) {
+      throw new Error('Expected a partial output file.')
+    }
+
+    expect(preview).toMatch(/^Script completed\.\nfirst\n📘+…📘+\nlater\nlast\n\[/u)
+
+    expect(await readFile(path, 'utf8')).toMatch(
+      /^Script completed\.\nfirst\n📘+\n\[Cell output omitted at the retention limit\.\]\n📘+\nlater\nlast$/u,
+    )
   } finally {
     await rm(parent, { recursive: true, force: true })
   }
@@ -227,7 +275,7 @@ test('keeps an oversized tool failure failed when its spill cannot be saved', as
     }
 
     expect(outcome.message).toMatch(
-      /^Script failed on line 2: 📘+\n📘+\n\[Output truncated\. Could not save the full output\.\]$/u,
+      /^Script failed on line 2: 📘+…📘+\n\[Output truncated\. Could not save the full output\.\]$/u,
     )
 
     expect(Buffer.byteLength(outcome.message)).toBeLessThanOrEqual(51_200)

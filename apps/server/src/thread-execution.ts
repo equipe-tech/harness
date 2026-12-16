@@ -5,7 +5,6 @@ import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import { ReaderPriority, serverDatabase } from '@harness/agent-loop/thread-database'
 import { activeRun } from '@harness/agent-loop/thread-projections'
 import { runIsObserved } from '@harness/agent-loop/thread-status'
-import type { Tool } from '@harness/agent-loop/tool-registry'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
 import type { ThreadSettingsError, UpdateThreadSettings } from '@harness/contracts/thread-settings'
@@ -23,6 +22,7 @@ import {
   trackThreadRun,
   withThreadLock,
 } from '@harness/thread-runtime/thread-runtime'
+import type { RuntimeLoop } from '@harness/thread-runtime/thread-runtime'
 import type { CommandSessions } from '@harness/tools/command-sessions'
 import {
   Cause,
@@ -140,7 +140,7 @@ export const threadExecutionLayer = <E>(
   catalogLayer = threadCatalogLayer(database),
   home = homedir(),
   titleOnHandoff?: ReturnType<typeof automaticThreadTitle>,
-  renameBranch?: Tool,
+  runtimeLoop?: RuntimeLoop,
   quota?: QuotaSources,
 ) =>
   Layer.effect(
@@ -190,7 +190,7 @@ export const threadExecutionLayer = <E>(
         completions.wake(id)
       }
 
-      const environment = yield* makeThreadEnvironment(database, providers, observe, renameBranch)
+      const environment = yield* makeThreadEnvironment(database, providers, observe, runtimeLoop)
 
       const settle = (
         current: Attempt,

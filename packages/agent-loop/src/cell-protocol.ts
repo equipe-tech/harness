@@ -1,15 +1,7 @@
 import { ScriptLine } from '@harness/contracts/thread-event'
 import { Schema } from 'effect'
 
-export const cellOutputLimit = 1024 * 1024
 export const cellTransportLimit = 4 * 1024 * 1024 + 1024
-
-export const clipCellText = (text: string, limit: number) =>
-  Buffer.byteLength(text) <= limit
-    ? text
-    : new TextDecoder('utf-8', { ignoreBOM: true }).decode(Buffer.from(text).subarray(0, limit), {
-        stream: true,
-      })
 
 const CallId = Schema.Int.check(Schema.isGreaterThan(0))
 
@@ -30,11 +22,13 @@ export const HostMessage = Schema.TaggedUnion({
   Cancel: {},
 })
 
+const truncated = Schema.optionalKey(Schema.Literal(true))
+
 export const WorkerMessage = Schema.TaggedUnion({
   Call: { id: CallId, name: Schema.NonEmptyString, arguments: Schema.Json, line: ScriptLine },
-  Output: { text: Schema.String },
-  Done: { value: Schema.optionalKey(Schema.String) },
-  Error: { message: Schema.String, line: Schema.optionalKey(ScriptLine) },
+  Output: { text: Schema.String, truncated },
+  Done: { value: Schema.optionalKey(Schema.String), truncated },
+  Error: { message: Schema.String, line: Schema.optionalKey(ScriptLine), truncated },
   Stopped: {},
 })
 
