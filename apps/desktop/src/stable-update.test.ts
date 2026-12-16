@@ -1,8 +1,11 @@
 import { expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { releaseNotesText } from './release-notes.ts'
 import { isStableUpgrade, stableUpdates } from './stable-update.ts'
-import { notAppliedVersion } from './update-install-record.ts'
+import { installRecord, notAppliedVersion } from './update-install-record.ts'
 
 test('only a newer stable release can be downloaded', () => {
   expect(
@@ -45,14 +48,25 @@ const recorder = (overrides: Partial<Parameters<typeof stableUpdates>[0]> = {}) 
   return { events, host }
 }
 
-test('a background check downloads with progress and waits for an explicit install', async () => {
+test('a background download reports progress and a joined menu check offers it once', async () => {
+  const started = Promise.withResolvers<void>()
   const download = Promise.withResolvers<void>()
-  const { events, host } = recorder({ download: () => download.promise })
+
+  const { events, host } = recorder({
+    download: () => {
+      started.resolve()
+
+      return download.promise
+    },
+  })
+
   const updates = stableUpdates(host, '1.2.3', null)
 
   const checking = updates.check('Automatic')
+  const menu = updates.check('Menu')
+  const window = updates.check('Window')
 
-  await updates.check('Window')
+  await started.promise
 
   updates.progress(41.7)
 
@@ -60,19 +74,96 @@ test('a background check downloads with progress and waits for an explicit insta
 
   download.resolve()
 
-  await checking
+  await Promise.all([checking, menu, window])
+
+  expect(events).toEqual([
+    'Checking',
+    'Downloading',
+    'Downloading 41',
+    'Ready',
+    'confirm 1.3.0 null',
+    'Ready',
+    'install 1.3.0',
+  ])
+})
+
+test('Later keeps the download ready and a second request can install it', async () => {
+  let accept = false
+
+  const { events, host } = recorder({
+    confirm: (version, runs) => {
+      events.push(`confirm ${version} ${runs}`)
+
+      return Promise.resolve(accept)
+    },
+  })
+
+  const updates = stableUpdates(host, '1.2.3', null)
 
   await updates.check('Automatic')
 
-  expect(events).toEqual(['Checking', 'Downloading', 'Downloading 41', 'Ready'])
-
   expect(await updates.install('1.2.9', 2)).toBe('Unavailable')
 
-  expect(await updates.install('1.3.0', 2)).toBe('Installing')
+  expect(await updates.install('1.3.0', 2)).toBe('Cancelled')
 
-  expect(await updates.install('1.3.0', 2)).toBe('Unavailable')
+  expect(updates.state()).toMatchObject({ status: 'Ready', version: '1.3.0', failure: null })
 
-  expect(events.slice(4)).toEqual(['confirm 1.3.0 2', 'Ready', 'install 1.3.0'])
+  await updates.check('Automatic')
+
+  accept = true
+
+  expect(await updates.install('1.3.0', 0)).toBe('Installing')
+
+  expect(events.slice(3)).toEqual(['confirm 1.3.0 2', 'confirm 1.3.0 0', 'Ready', 'install 1.3.0'])
+})
+
+test('a second install request does not open another confirmation', async () => {
+  const choice = Promise.withResolvers<boolean>()
+
+  const { events, host } = recorder({
+    confirm: (version, runs) => {
+      events.push(`confirm ${version} ${runs}`)
+
+      return choice.promise
+    },
+  })
+
+  const updates = stableUpdates(host, '1.2.3', null)
+
+  await updates.check('Automatic')
+
+  const first = updates.install('1.3.0', 1)
+
+  expect(await updates.install('1.3.0', 1)).toBe('Unavailable')
+
+  choice.resolve(true)
+
+  expect(await first).toBe('Installing')
+
+  expect(events.filter((event) => !/^[A-Z]/.test(event))).toEqual([
+    'confirm 1.3.0 1',
+    'install 1.3.0',
+  ])
+})
+
+test('a rejected download can be retried until the same version is ready', async () => {
+  let reject = true
+
+  const { host } = recorder({
+    download: () => (reject ? Promise.reject(new Error('offline')) : Promise.resolve()),
+  })
+
+  const updates = stableUpdates(host, '1.2.3', null)
+
+  await updates.check('Automatic')
+
+  expect(updates.state()).toMatchObject({ status: 'Failed', failure: 'Download', version: '1.3.0' })
+
+  reject = false
+
+  await updates.check('Window')
+
+  expect(updates.state()).toMatchObject({ status: 'Ready', failure: null, version: '1.3.0' })
 })
 
 test('a failed background check keeps the last state while a window check reports it', async () => {
@@ -98,16 +189,17 @@ test('a failed background check keeps the last state while a window check report
   expect(updates.state().notApplied).toBe('1.3.0')
 })
 
-test('a failed install can be retried and a closed window cannot restart', async () => {
+test('a failed install handoff is reported and can be retried until the window closes', async () => {
   const choice = Promise.withResolvers<boolean>()
   const dialog = Promise.withResolvers<void>()
-  let first = true
+  let confirmations = 0
+  let handoff = false
 
   const { events, host } = recorder({
     confirm: () => {
-      if (first) {
-        first = false
+      confirmations += 1
 
+      if (confirmations < 3) {
         return Promise.resolve(true)
       }
 
@@ -115,15 +207,28 @@ test('a failed install can be retried and a closed window cannot restart', async
 
       return choice.promise
     },
+    install: (version) => {
+      if (!handoff) {
+        throw new Error('read-only profile')
+      }
+
+      events.push(`install ${version}`)
+    },
   })
 
   const updates = stableUpdates(host, '1.2.3', null)
 
-  await updates.check('Menu')
+  await updates.check('Automatic')
 
-  expect(updates.failed()).toBe(true)
+  expect(await updates.install('1.3.0', null)).toBe('Failed')
 
   expect(updates.state()).toMatchObject({ status: 'Ready', failure: 'Install' })
+
+  handoff = true
+
+  expect(await updates.install('1.3.0', null)).toBe('Installing')
+
+  expect(updates.failed()).toBe(true)
 
   const retry = updates.install('1.3.0', null)
 
@@ -136,20 +241,34 @@ test('a failed install can be retried and a closed window cannot restart', async
   expect(await retry).toBe('Cancelled')
 
   expect(events.filter((event) => event.startsWith('install') || event === 'failed')).toEqual([
+    'failed',
     'install 1.3.0',
     'failed',
   ])
 })
 
-test('an install record reports only a target the restart did not reach', () => {
-  const record = JSON.stringify({ from: '1.2.3', target: '1.3.0' })
+test('an install record reports a target the restart did not reach once', () => {
+  const profile = mkdtempSync(join(tmpdir(), 'desktop-update-'))
 
-  expect([notAppliedVersion(record, '1.2.3'), notAppliedVersion(record, '1.3.0')]).toEqual([
-    '1.3.0',
-    null,
-  ])
+  try {
+    installRecord(profile, '1.2.3').record('1.3.0')
 
-  expect(notAppliedVersion('{', '1.2.3')).toBeNull()
+    const relaunch = () => installRecord(profile, '1.2.3').takeNotApplied()
+
+    expect([relaunch(), relaunch()]).toEqual(['1.3.0', null])
+
+    installRecord(profile, '1.2.3').record('1.3.0')
+
+    expect(installRecord(profile, '1.3.0').takeNotApplied()).toBeNull()
+
+    mkdirSync(join(profile, 'update-install.json'))
+
+    expect(relaunch()).toBeNull()
+
+    expect(notAppliedVersion('{', '1.2.3')).toBeNull()
+  } finally {
+    rmSync(profile, { recursive: true, force: true })
+  }
 })
 
 test('GitHub release HTML becomes plain text notes', () => {

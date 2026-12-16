@@ -54,7 +54,7 @@ export const stableUpdates = (
     notApplied,
   }
 
-  let pending = false
+  let inflight: Promise<boolean> | undefined
   let confirming = false
   let installing = false
   let closed = false
@@ -106,6 +106,8 @@ export const stableUpdates = (
       host.install(version)
     } catch {
       failed()
+
+      return 'Failed'
     }
 
     return 'Installing'
@@ -153,31 +155,35 @@ export const stableUpdates = (
 
   const current = () => state
 
-  const refresh = async (origin: CheckOrigin) => {
-    pending = true
+  const refresh = (origin: CheckOrigin) => {
+    inflight ??= fetch(origin).finally(() => {
+      inflight = undefined
+    })
 
-    try {
-      const fetched = await fetch(origin)
+    return inflight
+  }
 
-      if (origin === 'Menu' && !closed && current().status !== 'Ready') {
-        host.report(fetched ? 'current' : 'failed')
-      }
-    } finally {
-      pending = false
+  const answerMenu = async (fetched: boolean | undefined) => {
+    if (closed) {
+      return
+    }
+
+    if (current().status === 'Ready') {
+      await offer(null)
+    } else if (fetched !== undefined) {
+      host.report(fetched ? 'current' : 'failed')
     }
   }
 
   const check = async (origin: CheckOrigin) => {
-    if (pending || installing || closed) {
+    if (installing || closed) {
       return
     }
 
-    if (state.status !== 'Ready') {
-      await refresh(origin)
-    }
+    const fetched = current().status === 'Ready' ? undefined : await refresh(origin)
 
-    if (origin === 'Menu' && current().status === 'Ready') {
-      await offer(null)
+    if (origin === 'Menu') {
+      await answerMenu(fetched)
     }
   }
 

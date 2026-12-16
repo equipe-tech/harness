@@ -22,4 +22,5 @@ export const DesktopUpdateInstallResult = Schema.Literals([
   'Installing',
   'Cancelled',
   'Unavailable',
+  'Failed',
 ])
