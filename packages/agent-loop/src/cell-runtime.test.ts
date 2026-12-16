@@ -290,3 +290,23 @@ test('coalesces huge prints while credit is held without delaying calls or compl
     /^ø+\n\[Cell output omitted at the retention limit\.\]\nø+\nlast$/,
   )
 })
+
+test('retains both UTF-8 ends when collecting across an undelivered yield', () => {
+  const stream = new CellStream()
+
+  stream.append({ text: 'before-' + 'é'.repeat(300_000) })
+
+  stream.publish({ _tag: 'Yield', observer: 1 })
+
+  stream.append({ text: '猫'.repeat(200_000) + '-after' })
+
+  const retained = stream.drain('Collected')
+  const text = retained?.text ?? ''
+
+  expect(retained?.truncated).toBe(true)
+  expect(Buffer.byteLength(text)).toBeLessThanOrEqual(1_048_576)
+  expect(text.startsWith('before-é')).toBe(true)
+  expect(text.endsWith('猫-after')).toBe(true)
+  expect(text).toContain('\n[Cell output omitted at the retention limit.]\n')
+  expect(text).not.toContain('�')
+})

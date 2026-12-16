@@ -102,6 +102,10 @@ export class CellStream {
     return this.images.splice(0, count)
   }
 
+  get hasCheckpoint(): boolean {
+    return this.checkpoint !== undefined
+  }
+
   private merge() {
     if (this.checkpoint) {
       const rest = this.pending.drain('')
