@@ -25,10 +25,17 @@ type Offer = {
   readonly releaseUrl: string | null
 }
 
+export type UpdateWorkspace = { readonly owned: boolean }
+
 type UpdateHost = {
+  readonly workspace: () => UpdateWorkspace | undefined
   readonly find: () => Promise<Offer | undefined>
   readonly download: () => Promise<void>
-  readonly confirm: (version: string, activeRuns: number | null) => Promise<boolean>
+  readonly confirm: (
+    version: string,
+    activeRuns: number | null,
+    workspace: UpdateWorkspace,
+  ) => Promise<boolean>
   readonly install: (version: string) => void
   readonly report: (status: 'current' | 'failed') => void
   readonly publish: (state: DesktopUpdateState) => void
@@ -81,17 +88,31 @@ export const stableUpdates = (
     return true
   }
 
-  const offer = async (activeRuns: number | null): Promise<InstallResult> => {
-    const { version } = state
+  const readyVersion = () =>
+    state.status === 'Ready' && !confirming && !installing && !closed ? state.version : null
 
-    if (state.status !== 'Ready' || version === null || confirming || installing || closed) {
+  const offer = async (activeRuns: number | null): Promise<InstallResult> => {
+    const version = readyVersion()
+    const workspace = host.workspace()
+
+    if (version === null || !workspace) {
       return 'Unavailable'
     }
+
+    const { owned } = workspace
 
     confirming = true
 
     try {
-      if (!(await host.confirm(version, activeRuns)) || closed || state.version !== version) {
+      const accepted = await host.confirm(version, activeRuns, workspace)
+
+      if (
+        !accepted ||
+        closed ||
+        state.version !== version ||
+        host.workspace() !== workspace ||
+        workspace.owned !== owned
+      ) {
         return 'Cancelled'
       }
     } finally {

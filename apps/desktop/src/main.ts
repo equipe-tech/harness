@@ -148,7 +148,7 @@ const openWindow = () => {
   const trusted = (url: string) => targetOf(url) === 'Workspace'
 
   if (app.isPackaged) {
-    startUpdates({ window, smoke, owned: () => active?.owned ?? true, trusted })
+    startUpdates({ window, smoke, workspace: () => (pending ? undefined : active), trusted })
   }
 
   window.once('closed', () => active?.close())
@@ -281,6 +281,7 @@ const openWindow = () => {
     if (
       active?.socket === socket &&
       active.origin === origin &&
+      active.owned === owned &&
       contents.getURL() !== `${origin}/locked`
     ) {
       return

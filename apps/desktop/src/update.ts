@@ -6,6 +6,7 @@ import { autoUpdater } from 'electron-updater'
 
 import { releaseNotesText, releaseUrl } from './release-notes.ts'
 import { isStableUpgrade, stableUpdates } from './stable-update.ts'
+import type { UpdateWorkspace } from './stable-update.ts'
 import { updateChannels } from './update-channels.ts'
 import { installRecord } from './update-install-record.ts'
 
@@ -45,11 +46,11 @@ const refuse = () =>
 type UpdateWindow = {
   readonly window: BrowserWindow
   readonly smoke: boolean
-  readonly owned: () => boolean
+  readonly workspace: () => UpdateWorkspace | undefined
   readonly trusted: (url: string) => boolean
 }
 
-export const startUpdates = ({ window, smoke, owned, trusted }: UpdateWindow) => {
+export const startUpdates = ({ window, smoke, workspace, trusted }: UpdateWindow) => {
   configure()
 
   const contents = window.webContents
@@ -57,6 +58,7 @@ export const startUpdates = ({ window, smoke, owned, trusted }: UpdateWindow) =>
 
   const updates = stableUpdates(
     {
+      workspace,
       find: async () => {
         const result = await autoUpdater.checkForUpdates()
 
@@ -79,9 +81,7 @@ export const startUpdates = ({ window, smoke, owned, trusted }: UpdateWindow) =>
       download: async () => {
         await autoUpdater.downloadUpdate()
       },
-      confirm: async (version, activeRuns) => {
-        const ownsRuns = owned()
-
+      confirm: async (version, activeRuns, { owned: ownsRuns }) => {
         const { response } = await dialog.showMessageBox(window, {
           type: ownsRuns ? 'warning' : 'info',
           message: `Restart to install Harness ${version}?`,
@@ -91,7 +91,7 @@ export const startUpdates = ({ window, smoke, owned, trusted }: UpdateWindow) =>
           cancelId: 1,
         })
 
-        return response === 0 && owned() === ownsRuns
+        return response === 0
       },
       install: (version) => {
         installs.record(version)

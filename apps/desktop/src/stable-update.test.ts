@@ -19,8 +19,10 @@ const offer = { version: '1.3.0', releaseNotes: '- Faster', releaseUrl: 'https:/
 
 const recorder = (overrides: Partial<Parameters<typeof stableUpdates>[0]> = {}) => {
   const events: Array<string> = []
+  const workspace = { owned: true }
 
   const host = {
+    workspace: () => workspace,
     find: () => Promise.resolve(offer),
     download: () => Promise.resolve(),
     confirm: (version: string, runs: number | null) => {
@@ -115,6 +117,46 @@ test('Later keeps the download ready and a second request can install it', async
   expect(await updates.install('1.3.0', 0)).toBe('Installing')
 
   expect(events.slice(3)).toEqual(['confirm 1.3.0 2', 'confirm 1.3.0 0', 'Ready', 'install 1.3.0'])
+})
+
+test('a replacement workspace with the same ownership requires fresh restart consent', async () => {
+  let active = { owned: true }
+  let choice = Promise.withResolvers<boolean>()
+
+  const { events, host } = recorder({
+    workspace: () => active,
+    confirm: (version, runs) => {
+      events.push(`confirm ${version} ${runs}`)
+
+      return choice.promise
+    },
+  })
+
+  const updates = stableUpdates(host, '1.2.3', null)
+
+  await updates.check('Automatic')
+
+  const first = updates.install('1.3.0', 1)
+
+  active = { owned: true }
+
+  choice.resolve(true)
+
+  expect(await first).toBe('Cancelled')
+
+  expect(updates.state().status).toBe('Ready')
+
+  choice = Promise.withResolvers<boolean>()
+
+  const retry = updates.install('1.3.0', 2)
+
+  expect(events.slice(3)).toEqual(['confirm 1.3.0 1', 'confirm 1.3.0 2'])
+
+  choice.resolve(true)
+
+  expect(await retry).toBe('Installing')
+
+  expect(events.slice(5)).toEqual(['Ready', 'install 1.3.0'])
 })
 
 test('a second install request does not open another confirmation', async () => {
