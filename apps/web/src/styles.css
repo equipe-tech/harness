@@ -3091,11 +3091,13 @@ textarea:focus-visible {
 .message-field {
   position: relative;
   display: block;
+  min-height: calc(2lh + var(--space-3) + var(--space-2));
   max-height: min(240px, 40dvh);
   overflow-y: auto;
-  padding: calc(var(--space-3) - var(--space-1-5) / 2) var(--space-4)
-    calc(var(--space-2) - var(--space-1-5) / 2);
-  line-height: calc(1.5em + var(--space-1-5));
+  border-block-start: var(--space-3) solid transparent;
+  border-block-end: var(--space-2) solid transparent;
+  padding-inline: var(--space-4);
+  line-height: 1.625;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   cursor: text;
@@ -4004,9 +4006,6 @@ textarea:focus-visible {
 }
 .new-chat .composer-area {
   padding-block-end: 0;
-}
-.new-chat .message-field {
-  min-height: var(--space-16);
 }
 .composer-context {
   gap: var(--space-1);

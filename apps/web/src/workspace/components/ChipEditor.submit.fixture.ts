@@ -2,6 +2,7 @@ import { Effect, Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 import { BrowserHost, Html } from 'effect/ui/html'
 
+import { withoutChips } from '../chip-text.ts'
 import { Caret } from '../composer-trigger.ts'
 import { ChipTarget, MessageDraft } from '../message-draft.ts'
 import { chipEditor } from './ChipEditor.ts'
@@ -11,11 +12,13 @@ const Draft = Schema.Struct({ message: MessageDraft, caret: Caret })
 
 const Message = UiSchema.TaggedEnum({
   EditedDraft: Draft.fields,
+  RemovedMention: {},
   SubmittedDraft: {},
 })
 
 const Events = UiSchema.TaggedEnum({ Submitted: Draft.fields })
 const submit = () => Message.SubmittedDraft()
+const tail = document.body.hasAttribute('data-long') ? '\nrow'.repeat(60) : ''
 
 const Fixture = Html.component({
   name: 'ChipEditorFixture',
@@ -25,13 +28,14 @@ const Fixture = Html.component({
 }).make({
   init: () => ({
     message: {
-      text: 'Check @src/a.ts 678',
+      text: `Check @src/a.ts 678${tail}`,
       mentions: [{ start: 6, end: 15, target: ChipTarget.File({ path: 'src/a.ts' }) }],
     },
     caret: null,
   }),
   update: {
     EditedDraft: (_, { message, caret }) => ({ message, caret }),
+    RemovedMention: ($) => $.evolve({ message: withoutChips($.model.message, () => true) }),
     SubmittedDraft: ($) => $.emit(Events.Submitted($.model)),
   },
   view: (h, model) =>
@@ -44,6 +48,7 @@ const Fixture = Html.component({
       context: undefined,
       raised: [
         chipEditor(h, {
+          autofocusKey: 'draft',
           message: model.message,
           placeholder: '',
           readOnly: false,
@@ -53,13 +58,19 @@ const Fixture = Html.component({
           drop: undefined,
           drawer: undefined,
         }),
+        h.button
+          .attrs({ type: 'button' })
+          .on('click', Message.RemovedMention())
+          .children('Remove mention'),
         sendButton(h, { sending: false, disabled: false }),
       ],
     }),
 })
 
 Effect.gen(function* () {
-  yield* BrowserHost.mountEffect(Fixture, {}, document.body, {
+  const container = document.querySelector('main') ?? document.body
+
+  yield* BrowserHost.mountEffect(Fixture, {}, container, {
     onEmit: (detail) => document.dispatchEvent(new CustomEvent('submitted', { detail })),
   })
 

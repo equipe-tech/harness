@@ -1,6 +1,9 @@
 import { beforeAll, expect, test } from 'bun:test'
 
+import { waitFor } from './Conversation.window.test-utils.ts'
+
 let fixture: string
+let css: string
 
 beforeAll(async () => {
   const build = await Bun.build({
@@ -16,6 +19,159 @@ beforeAll(async () => {
   }
 
   fixture = await bundle.text()
+
+  const tokens = await Bun.file(new URL('../../tokens.css', import.meta.url)).text()
+
+  const styles = await Bun.file(new URL('../../styles.css', import.meta.url)).text()
+
+  css = encodeURIComponent(tokens + styles)
+})
+
+test('reveals a restored draft without taking focus or scrolling its parent', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 740 })
+
+  await page.navigate(`data:text/html,<!doctype html><style>${css}</style><body data-long>
+    <input><section style="height:160px;overflow:auto"><div style="height:320px"></div><main></main></section>`)
+
+  await page.evaluate(`(() => {
+    document.querySelector('input').focus()
+    document.querySelector('section').scrollTop = 80
+  })()`)
+
+  await page.evaluate(`(() => { ${fixture} })()`)
+
+  const restored = await page.evaluate(`(() => {
+    const field = document.querySelector('[role=textbox]')
+    return {
+      atEnd: field.scrollTop > 0 && field.scrollTop + field.clientHeight >= field.scrollHeight - 1,
+      focused: document.activeElement.tagName,
+      parentScroll: document.querySelector('section').scrollTop
+    }
+  })()`)
+
+  expect(restored).toEqual({ atEnd: true, focused: 'INPUT', parentScroll: 80 })
+})
+
+test('preserves manual scroll when a mention disappears while the toolbar has focus', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 740 })
+
+  await page.navigate(`data:text/html,<!doctype html><style>${css}</style><body data-long>`)
+
+  await page.evaluate(`(() => { ${fixture} })()`)
+
+  await page.evaluate(`(() => {
+    const field = document.querySelector('[role=textbox]')
+    const button = document.querySelector('button[type=button]')
+    field.focus()
+    getSelection().selectAllChildren(field)
+    getSelection().collapseToEnd()
+    document.dispatchEvent(new Event('selectionchange'))
+    button.focus()
+    field.scrollTop = 90
+    button.click()
+  })()`)
+
+  expect(
+    await waitFor(
+      page,
+      "document.querySelector('[role=textbox]').textContent.startsWith('Check  678')",
+    ),
+  ).toBe(true)
+
+  const reading = await page.evaluate(`(() => {
+    const field = document.querySelector('[role=textbox]')
+    return {
+      toolbar: document.activeElement.textContent,
+      scroll: field.scrollTop
+    }
+  })()`)
+
+  expect(reading).toEqual({ toolbar: 'Remove mention', scroll: 90 })
+})
+
+test('undo reveals the earlier focus of a backward selection across multiple screens', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 740 })
+
+  await page.navigate(`data:text/html,<!doctype html><style>${css}</style><body data-long>`)
+
+  await page.evaluate(`(() => { ${fixture} })()`)
+
+  const restored = await page.evaluate(`(() => {
+    const field = document.querySelector('[role=textbox]')
+    const text = field.lastChild.previousSibling
+    const selection = getSelection()
+    field.focus()
+    selection.setBaseAndExtent(text, 222, text, 82)
+    document.dispatchEvent(new Event('selectionchange'))
+    field.dispatchEvent(new InputEvent('beforeinput', {
+      inputType: 'insertText', data: 'x', bubbles: true, cancelable: true
+    }))
+    field.scrollTop = 0
+    field.dispatchEvent(new InputEvent('beforeinput', {
+      inputType: 'historyUndo', bubbles: true, cancelable: true
+    }))
+    const range = document.createRange()
+    range.setStart(selection.focusNode, selection.focusOffset)
+    const focus = range.getBoundingClientRect()
+    const box = field.getBoundingClientRect()
+    return {
+      anchor: selection.anchorOffset,
+      focus: selection.focusOffset,
+      visible: focus.height > 0 && focus.top >= box.top + 12 && focus.bottom <= box.bottom - 8
+    }
+  })()`)
+
+  expect(restored).toEqual({ anchor: 222, focus: 82, visible: true })
+})
+
+test('keeps the edited line visible across wrapping, blank lines and history', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 740 })
+
+  await page.navigate(`data:text/html,<!doctype html><style>${css}</style><body>`)
+
+  await page.evaluate(`(() => { ${fixture} })()`)
+
+  const visibility = await page.evaluate(`(() => {
+    const field = document.querySelector('[role=textbox]')
+    const selection = getSelection()
+    const edit = (inputType, data) => field.dispatchEvent(new InputEvent('beforeinput', {
+      inputType, data, bubbles: true, cancelable: true
+    }))
+    const visible = rect => {
+      const box = field.getBoundingClientRect()
+      return rect.height > 0 && rect.top >= box.top + 12 && rect.bottom <= box.bottom - 8
+    }
+    const caretVisible = () => visible(selection.getRangeAt(0).getBoundingClientRect())
+    field.focus()
+    selection.selectAllChildren(field)
+    const clipboardData = new DataTransfer()
+    clipboardData.setData('text/plain', 'wrapped text '.repeat(100))
+    field.dispatchEvent(new ClipboardEvent('paste', { clipboardData, cancelable: true }))
+    const pasted = caretVisible()
+    edit('insertLineBreak')
+    const blank = visible(field.lastChild.getBoundingClientRect())
+    edit('insertText', 'x')
+    const typed = caretVisible()
+    selection.collapse(field.firstChild, 100)
+    document.dispatchEvent(new Event('selectionchange'))
+    edit('insertLineBreak')
+    const middle = caretVisible()
+    field.scrollTop = field.scrollHeight
+    edit('historyUndo')
+    const undone = caretVisible()
+    field.scrollTop = field.scrollHeight
+    edit('historyRedo')
+    return { pasted, blank, typed, middle, undone, redone: caretVisible() }
+  })()`)
+
+  expect(visibility).toEqual({
+    pasted: true,
+    blank: true,
+    typed: true,
+    middle: true,
+    undone: true,
+    redone: true,
+  })
 })
 
 test.each([
