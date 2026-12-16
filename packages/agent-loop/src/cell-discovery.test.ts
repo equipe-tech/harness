@@ -83,3 +83,24 @@ test('charges an over-budget ranked request before validating the search options
 
   expect(result).toEqual({ _tag: 'Done', value: 'RangeError' })
 })
+
+test('charges rejected UTF-8 writes to storage without consuming discovery or staging a value', async () => {
+  const result = await discover(
+    `
+    const key = "é".repeat(129);
+    const value = "é".repeat(130878);
+    let rejected = 0;
+    for (let i=0; i<32; i++) {
+      try { store(key, value) } catch (error) {
+        if (error instanceof RangeError) rejected++;
+      }
+    }
+    let exhausted = false;
+    try { load("x") } catch (error) { exhausted = error instanceof RangeError }
+    [rejected, exhausted, api("read")]
+  `,
+    [{ name: 'read', help: 'Read one file.' }],
+  )
+
+  expect(result).toEqual({ _tag: 'Done', value: '[32,true,"Read one file."]' })
+})
