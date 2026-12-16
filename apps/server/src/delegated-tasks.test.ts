@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
+import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { projectPendingCalls } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
@@ -26,7 +27,7 @@ import {
   withOtherProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
-import { run, serve, threadProject } from './scenario.test-utils.ts'
+import { pollUntil, run, serve, threadProject } from './scenario.test-utils.ts'
 import { makeThreadCancellation } from './thread-cancellation.ts'
 import { projectWork } from './timeline.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
@@ -481,6 +482,65 @@ test('continues the coordinator when the run of its worker is cancelled', async 
   })
 })
 
+const nextMaintenance = TestClock.testClockWith((clock) =>
+  TestClock.withLive(
+    pollUntil(
+      Effect.sync(() => clock.stateUnsafe().sleeps[0]?.[0]),
+      (at) => at !== undefined,
+    ),
+  ),
+)
+
+const watchIdle = Effect.fnUntraced(function* (database: string) {
+  const submitted = yield* Queue.unbounded<ThreadId>()
+
+  const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+    submit: ({ id, inputId }) => Effect.as(Queue.offer(submitted, id), inputId),
+    resume: () => Effect.void,
+    ...noCancellation,
+    isRunning: () => false,
+  })
+
+  yield* Effect.forkScoped(tasks.watch)
+
+  expect(yield* nextMaintenance).toBe(5000)
+
+  return submitted
+})
+
+test('waits until the idle poll to discover a task committed without a notification', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* project
+      const submitted = yield* watchIdle(database)
+
+      yield* save(database, id, parked)
+
+      yield* TestClock.adjust('5 seconds')
+
+      expect(yield* Queue.take(submitted)).toBe(worker)
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('interrupts the idle wait on a task commit and retries the pending delivery on the next tick', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* project
+
+      yield* Effect.gen(function* () {
+        const submitted = yield* watchIdle(database)
+
+        yield* save(database, id, parked)
+
+        expect(yield* Queue.take(submitted)).toBe(worker)
+
+        yield* TestClock.adjust('1 second')
+
+        expect(yield* Queue.take(submitted)).toBe(worker)
+      }).pipe(Effect.scoped, Effect.provide(threadDatabaseWorkers(database)))
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
 test('continues the coordinator on the next tick after another process stops its worker', async () => {
   const result = await run(
     Effect.gen(function* () {
@@ -578,11 +638,15 @@ test('retries an ownerless worker on the next tick but not on execution wakes', 
 
       const first = yield* Queue.take(resumed)
 
+      yield* TestClock.adjust('600 millis')
+
       yield* reconcileBeforeTick(tasks.wake)
+
+      expect(yield* nextMaintenance).toBe(1000)
 
       const early = yield* Queue.clear(resumed)
 
-      yield* TestClock.adjust('1 second')
+      yield* TestClock.adjust('400 millis')
 
       const next = yield* Queue.take(resumed)
 
@@ -990,6 +1054,38 @@ const cancelledCoordinator: ReadonlyArray<ThreadEventData> = [
   { _tag: 'ToolCallFinished', runId, toolCallId, outcome: { _tag: 'Cancelled' } },
   { _tag: 'RunCancelled', runId },
 ]
+
+test('waits for a busy worker stop to succeed before going idle with no open tasks', () =>
+  run(
+    Effect.gen(function* () {
+      const { database } = yield* savedTask(accepted.slice(0, 1), cancelledCoordinator)
+      const withdrawn = yield* Deferred.make<InputId>()
+      let busy = true
+
+      const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+        ...noCancellation,
+        submit: () => Effect.succeed(taskInput),
+        resume: () => Effect.void,
+        isRunning: () => false,
+        withdrawInput: (_, input) =>
+          busy
+            ? Effect.fail(new WorkspaceError({ reason: 'Busy' }))
+            : Effect.asVoid(Deferred.succeed(withdrawn, input)),
+      })
+
+      yield* Effect.forkScoped(tasks.watch)
+
+      expect(yield* nextMaintenance).toBe(1000)
+
+      busy = false
+
+      yield* TestClock.adjust('1 second')
+
+      expect(yield* Deferred.await(withdrawn)).toBe(taskInput)
+
+      expect(yield* nextMaintenance).toBe(6000)
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
 
 const busyWorker = ThreadId.make('busy-worker')
 

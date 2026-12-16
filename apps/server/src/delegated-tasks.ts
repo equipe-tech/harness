@@ -24,11 +24,12 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import { readOpenWorkers, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import { Effect, Option, Queue, RcMap, Semaphore } from 'effect'
+import { Clock, Effect, Option, Queue, RcMap, Semaphore } from 'effect'
 import type { Layer } from 'effect'
 
 import { storedThread } from './thread-attempt.ts'
 import type { CancelledRun } from './thread-cancellation.ts'
+import { pace } from './thread-changes.ts'
 
 type Cancellation = Effect.Effect<Option.Option<CancelledRun>, WorkspaceError>
 
@@ -44,6 +45,8 @@ type TaskExecution = {
   readonly isRunning: (id: ThreadId) => boolean
 }
 
+type WatchReason = 'Wake' | 'Tick'
+
 type Watch = {
   readonly revision: string
   readonly workers: ReadonlyArray<ThreadId>
@@ -57,8 +60,6 @@ type WorkerStop = {
   readonly coordinator: ThreadId
   readonly reason: 'Closed' | 'Recovery'
 }
-
-const watchInterval = '1 second'
 
 const isFailedRun = (events: ReadonlyArray<ThreadEvent>) =>
   projectThreadRun(events).failure !== undefined
@@ -298,7 +299,7 @@ export const makeDelegatedTasks = <E>(
       ),
     )
 
-    const currentWatch = (id: ThreadId, sequence: number, reason: 'Wake' | 'Tick') =>
+    const currentWatch = (id: ThreadId, sequence: number, reason: WatchReason) =>
       Effect.gen(function* () {
         const prior = watched.get(id)
 
@@ -316,7 +317,7 @@ export const makeDelegatedTasks = <E>(
         return yield* inspect(id, sequence, prior.retryOnTick)
       })
 
-    const watchCoordinator = (id: ThreadId, sequence: number, reason: 'Wake' | 'Tick') =>
+    const watchCoordinator = (id: ThreadId, sequence: number, reason: WatchReason) =>
       Effect.gen(function* () {
         if (execution.isRunning(id)) {
           return
@@ -338,48 +339,52 @@ export const makeDelegatedTasks = <E>(
         ),
       )
 
-    let retry = false
-    let idleTicks = 0
+    const isIdle = (open: number) =>
+      open === 0 && watched.size === 0 && stopping.size === 0 && closed.size === 0
 
-    const reconcile = Effect.gen(function* () {
-      const reason = retry ? 'Tick' : 'Wake'
+    const reconcile = Effect.fnUntraced(
+      function* (reason: WatchReason) {
+        const open = yield* readOpenTaskRuns(database)
 
-      retry = false
-
-      idleTicks = 0
-
-      const open = yield* readOpenTaskRuns(database)
-      const ids = new Set(open.map(({ threadId }) => threadId))
-
-      for (const id of watched.keys()) {
-        if (!ids.has(id)) {
-          watched.delete(id)
-
-          yield* stopCancelledTasks(id)
+        if (isIdle(open.length)) {
+          return true
         }
-      }
 
-      yield* Effect.forEach(
-        Array.from(stopping),
-        ([worker, { coordinator }]) => stopPendingWorker(worker, coordinator, 'Retry'),
-        { concurrency: 'unbounded', discard: true },
-      )
+        const ids = new Set(open.map(({ threadId }) => threadId))
 
-      yield* stopClosedTasks
+        for (const id of watched.keys()) {
+          if (!ids.has(id)) {
+            watched.delete(id)
 
-      yield* Effect.forEach(
-        open,
-        ({ threadId, sequence }) => watchCoordinator(threadId, sequence, reason),
-        {
-          discard: true,
-        },
-      )
+            yield* stopCancelledTasks(id)
+          }
+        }
 
-      if (open.length === 0 && stopping.size === 0 && closed.size === 0) {
-        idleTicks = 4
-      }
-    }).pipe(
-      Effect.catch((error) => Effect.logWarning('Could not continue delegated tasks.', { error })),
+        if (stopping.size > 0) {
+          yield* Effect.forEach(
+            Array.from(stopping),
+            ([worker, { coordinator }]) => stopPendingWorker(worker, coordinator, 'Retry'),
+            { concurrency: 'unbounded', discard: true },
+          )
+        }
+
+        if (closed.size > 0) {
+          yield* stopClosedTasks
+        }
+
+        yield* Effect.forEach(
+          open,
+          ({ threadId, sequence }) => watchCoordinator(threadId, sequence, reason),
+          {
+            discard: true,
+          },
+        )
+
+        return isIdle(open.length)
+      },
+      Effect.catch((error) =>
+        Effect.as(Effect.logWarning('Could not continue delegated tasks.', { error }), false),
+      ),
     )
 
     const notify = () => {
@@ -389,23 +394,6 @@ export const makeDelegatedTasks = <E>(
     yield* onTaskCommit(database, notify)
 
     const wake = Effect.sync(notify)
-
-    const tick = Effect.sleep(watchInterval).pipe(
-      Effect.andThen(
-        Effect.sync(() => {
-          if (idleTicks > 0) {
-            idleTicks--
-
-            return
-          }
-
-          retry = true
-
-          notify()
-        }),
-      ),
-      Effect.forever,
-    )
 
     const stopAllWorkWithoutTask = readOpenWorkers(database).pipe(
       Effect.flatMap(
@@ -419,11 +407,33 @@ export const makeDelegatedTasks = <E>(
       ),
     )
 
-    const watch = stopAllWorkWithoutTask.pipe(
-      Effect.andThen(
-        reconcile.pipe(Effect.andThen(Queue.take(wakes)), Effect.forever, Effect.raceFirst(tick)),
-      ),
-    )
+    const watch = Effect.gen(function* () {
+      yield* stopAllWorkWithoutTask
+
+      const clock = yield* Clock.Clock
+      const retry = pace(clock, 1_000_000_000n)
+      const idlePoll = pace(clock, 5_000_000_000n)
+      let idle = true
+      let reason: WatchReason = 'Wake'
+
+      while (true) {
+        if (idle || reason === 'Tick') {
+          retry.mark()
+        }
+
+        idlePoll.mark()
+
+        idle = yield* reconcile(reason)
+
+        const remaining: bigint = (idle ? idlePoll : retry).remaining()
+
+        const notified =
+          remaining > 0n &&
+          Option.isSome(yield* Queue.take(wakes).pipe(Effect.timeoutOption(remaining)))
+
+        reason = notified ? 'Wake' : 'Tick'
+      }
+    })
 
     const cancel = (id: ThreadId, commit: Cancellation) =>
       Effect.gen(function* () {

@@ -20,6 +20,7 @@ import {
   readTaskProgressWorker,
   readWorkspaceSnapshotWorker,
 } from './database-worker-queries.ts'
+import { makeProjectionVersion } from './projection-revisions.ts'
 
 declare const self: Worker
 
@@ -264,6 +265,37 @@ let activeInit: WorkerInit | null = null
 let activeDb: Database | null = null
 let openError: SerializedSqlError | null = null
 const queryCache = makeWorkerQueryCache()
+let projectionVersion: ReturnType<typeof makeProjectionVersion>
+
+const readProjection = (
+  db: Database,
+  request: Extract<WorkerRequest, { readonly _tag: 'WorkspaceSnapshot' | 'TaskProgress' }>,
+): WorkerResponse => {
+  const { id } = request
+
+  if (request._tag === 'TaskProgress' && request.threads !== null) {
+    return {
+      id,
+      _tag: 'TaskProgress',
+      stamp: null,
+      value: readTaskProgressWorker(db, queryCache, request.threads),
+    }
+  }
+
+  const projection = request._tag === 'WorkspaceSnapshot' ? 'workspace' : 'tasks'
+  const stamp = projectionVersion(projection)
+
+  if (request.stamp === stamp) {
+    return { id, _tag: 'Unchanged' }
+  }
+
+  const result =
+    request._tag === 'WorkspaceSnapshot'
+      ? { _tag: request._tag, value: readWorkspaceSnapshotWorker(db, queryCache) }
+      : { _tag: request._tag, value: readTaskProgressWorker(db, queryCache, null) }
+
+  return { ...result, id, stamp: projectionVersion(projection) === stamp ? stamp : null }
+}
 
 const dispatchRequest = async (request: WorkerRequest): Promise<WorkerResponse> => {
   if (openError !== null) {
@@ -304,22 +336,13 @@ const dispatchRequest = async (request: WorkerRequest): Promise<WorkerResponse> 
         ),
       }
     case 'TaskProgress':
-      return {
-        id: request.id,
-        _tag: 'TaskProgress',
-        value: readTaskProgressWorker(activeDb, queryCache, request.threads),
-      }
+    case 'WorkspaceSnapshot':
+      return readProjection(activeDb, request)
     case 'Append':
       return {
         id: request.id,
         _tag: 'Append',
         value: await appendEvents(activeDb, request.threadId, request.events, request.recordedAt),
-      }
-    case 'WorkspaceSnapshot':
-      return {
-        id: request.id,
-        _tag: 'WorkspaceSnapshot',
-        value: readWorkspaceSnapshotWorker(activeDb, queryCache),
       }
   }
 }
@@ -330,6 +353,8 @@ const handleInbound = async (message: WorkerInbound) => {
 
     try {
       activeDb = await openDatabase(message)
+
+      projectionVersion = makeProjectionVersion(activeDb)
     } catch (error) {
       openError = serializeSqlError(error, 'connect')
     }

@@ -69,14 +69,43 @@ const openServerDatabase = Effect.fnUntraced(function* (
   filename: string,
   start?: StartDatabaseWorker,
 ) {
-  const writer = yield* databasePool(filename, false, start)
+  const changes = yield* Reactivity.make
+  const tasks = 'open-task-runs'
+  const history = 'thread-history'
+  const thread = (id: ThreadId) => `${history}:${id}`
+
+  const subscribe = (key: string, notify: () => void) =>
+    Effect.acquireRelease(
+      Effect.sync(() => changes.registerUnsafe([key], notify)),
+      (unsubscribe) => Effect.sync(unsubscribe),
+    )
+
+  const writer = yield* databasePool(filename, false, start, ({ threadId, events }) => {
+    if (events.length === 0) {
+      return
+    }
+
+    const keys = [history, thread(threadId)]
+
+    if (
+      events.some(
+        ({ _tag }) =>
+          _tag === 'TaskDelegated' ||
+          _tag === 'WorkerMessaged' ||
+          _tag === 'TaskAsked' ||
+          _tag === 'TaskFinished' ||
+          _tag === 'QuestionAsked',
+      )
+    ) {
+      keys.push(tasks)
+    }
+
+    changes.invalidateUnsafe(keys)
+  })
 
   yield* writer.sql`SELECT 1 FROM sqlite_schema LIMIT 1`
 
   const reader = yield* databasePool(filename, true, start)
-
-  const changes = yield* Reactivity.Reactivity
-  const tasks = ['open-task-runs']
 
   let verifiedSchemaVersion: number | null = null
 
@@ -91,12 +120,9 @@ const openServerDatabase = Effect.fnUntraced(function* (
     markEventSchemaReady: (version: number) => {
       verifiedSchemaVersion = version
     },
-    tasksCommitted: changes.invalidate(tasks),
-    subscribeTasks: (notify: () => void) =>
-      Effect.acquireRelease(
-        Effect.sync(() => changes.registerUnsafe(tasks, notify)),
-        (unsubscribe) => Effect.sync(unsubscribe),
-      ),
+    subscribeTasks: (notify: () => void) => subscribe(tasks, notify),
+    subscribeHistory: (id: ThreadId | undefined, notify: () => void) =>
+      subscribe(id === undefined ? history : thread(id), notify),
   }
 })
 
