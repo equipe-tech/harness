@@ -100,11 +100,11 @@ export const workspaceStateTriggers = [
 
 export const workspaceStateStatus = (sql: SqlClient.SqlClient) =>
   sql`
-    SELECT name FROM sqlite_schema
+    SELECT name, sql AS definition FROM sqlite_schema
     WHERE (type = 'table' AND name = 'thread_workspace_state')
       OR (type = 'trigger' AND tbl_name = 'thread_events' AND name IN ${sql.in(workspaceStateTriggers)})
     UNION ALL
-    SELECT 'thread_workspace_state.last_terminal' FROM pragma_table_info('thread_workspace_state')
+    SELECT 'thread_workspace_state.last_terminal', NULL FROM pragma_table_info('thread_workspace_state')
     WHERE name = 'last_terminal'
   `.pipe(
     Effect.map((rows) => {
@@ -112,7 +112,10 @@ export const workspaceStateStatus = (sql: SqlClient.SqlClient) =>
         return 'Missing' as const
       }
 
-      return rows.length === workspaceStateTriggers.length + 2
+      const definitions = new Set(rows.map(({ definition }) => definition))
+
+      return rows.length === workspaceStateTriggers.length + 2 &&
+        triggerStatements(sql).every((statement) => definitions.has(statement.compile()[0].trim()))
         ? ('Ready' as const)
         : ('Partial' as const)
     }),
@@ -270,7 +273,7 @@ const resetThreadState = (sql: SqlClient.SqlClient, id: Statement.Fragment) => s
   ORDER BY sequence DESC LIMIT 1;
 `
 
-const installTriggers = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+const triggerStatements = (sql: SqlClient.SqlClient) => {
   const newPayload = sql`NEW.payload`
   const newTime = sql`NEW.recorded_at`
   const newSafeTime = safeTime(sql, newTime)
@@ -281,7 +284,8 @@ const installTriggers = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   const terminal = isTerminal(sql, newPayload)
   const newRunId = sql`CASE WHEN json_valid(NEW.payload) THEN json_extract(NEW.payload, '$.runId') END`
 
-  yield* sql`
+  return [
+    sql`
     CREATE TRIGGER thread_workspace_state_insert_other AFTER INSERT ON thread_events
     WHEN ${isLifecycle(sql, newPayload)} IS NOT 1
     BEGIN
@@ -302,9 +306,9 @@ const installTriggers = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
           ELSE thread_workspace_state.derived_title
         END;
     END
-  `
+  `,
 
-  yield* sql`
+    sql`
     CREATE TRIGGER thread_workspace_state_insert_lifecycle AFTER INSERT ON thread_events
     WHEN ${isLifecycle(sql, newPayload)} = 1
     BEGIN
@@ -386,18 +390,19 @@ const installTriggers = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
           ELSE ${terminal}
         END;
     END
-  `
+  `,
 
-  yield* sql`
+    sql`
     CREATE TRIGGER thread_workspace_state_delete AFTER DELETE ON thread_events
     BEGIN ${resetThreadState(sql, sql`OLD.thread_id`)} END
-  `
+  `,
 
-  yield* sql`
+    sql`
     CREATE TRIGGER thread_workspace_state_update AFTER UPDATE OF thread_id, sequence, payload, recorded_at ON thread_events
     BEGIN ${resetThreadState(sql, sql`OLD.thread_id`)} ${resetThreadState(sql, sql`NEW.thread_id`)} END
-  `
-})
+  `,
+  ]
+}
 
 export const installWorkspaceState = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   if ((yield* workspaceStateStatus(sql)) === 'Ready') {
@@ -428,5 +433,7 @@ export const installWorkspaceState = Effect.fnUntraced(function* (sql: SqlClient
 
   yield* backfillSql(sql)
 
-  yield* installTriggers(sql)
+  for (const statement of triggerStatements(sql)) {
+    yield* statement
+  }
 })

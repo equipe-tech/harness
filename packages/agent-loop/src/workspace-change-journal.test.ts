@@ -348,3 +348,44 @@ test('non-text source keys allow catalog writes but force a snapshot for the aff
       expect((yield* read(current))?.changes).toEqual([{ kind: 'Thread', id: 'child' }])
     }),
   ))
+
+test('a substituted event trigger disables replay until migration rebuilds the projection and resets the epoch', () =>
+  Effect.gen(function* () {
+    const filename = yield* seedCatalog
+
+    const previous = yield* open(filename, (read, db) =>
+      Effect.gen(function* () {
+        const cursor = yield* baseline(read)
+
+        db.exec(`
+          DROP TRIGGER thread_workspace_state_insert_other;
+          CREATE TRIGGER thread_workspace_state_insert_other AFTER INSERT ON thread_events BEGIN SELECT 1; END;
+          INSERT INTO thread_events VALUES ('lost', 1, '{"_tag":"InputQueued"}', 17);
+        `)
+
+        expect(yield* read(cursor)).toBeNull()
+
+        return cursor
+      }),
+    )
+
+    yield* open(filename, (read, db) =>
+      Effect.gen(function* () {
+        const repaired = yield* baseline(read)
+
+        expect(repaired.epoch).not.toBe(previous.epoch)
+        expect(yield* read(previous)).toEqual({ cursor: repaired, changes: null })
+
+        expect(
+          db
+            .query("SELECT last_activity_at FROM thread_workspace_state WHERE thread_id = 'lost'")
+            .get(),
+        ).toEqual({ last_activity_at: 17 })
+      }),
+    )
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))
