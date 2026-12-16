@@ -19,7 +19,7 @@ import { InputId, ThreadId } from '@harness/contracts/ids'
 import { ThreadSettings } from '@harness/contracts/thread-settings'
 import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
 import { closeLostCommandSessions } from '@harness/tools/command-session-closure'
-import type { CommandSessions } from '@harness/tools/command-sessions'
+import { CommandSessions } from '@harness/tools/command-sessions'
 import { Context, Data, Effect, FileSystem, Layer, Option, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
