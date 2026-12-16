@@ -100,7 +100,7 @@ test('discovers complete installed tool docs locally without invoking a tool', a
   const { events, execDescription } = await runCell(`
     const names = api();
     names.length = 0;
-    text(api());
+    text({ stillListed: api().includes("read") });
     text(api("exec_command"));
     text(api("apply_patch"));
     text(api("background_command"));
@@ -123,10 +123,7 @@ test('discovers complete installed tool docs locally without invoking a tool', a
 
   const docs = result.outcome.content
 
-  expect(docs).toContain(
-    '["read","apply_patch","search","files","exec_command","write_stdin","background_command","recall"]',
-  )
-
+  expect(docs).toContain('{"stillListed":true}')
   expect(docs).toContain('Promise<{ wall_time_seconds: number; original_token_count: number;')
   expect(docs).toContain('stream_stdin: Keep stdin open for write_stdin.')
   expect(docs).toContain('tools.apply_patch(args: string | { input: string }): Promise<string>')

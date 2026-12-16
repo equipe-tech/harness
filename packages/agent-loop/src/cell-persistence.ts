@@ -133,10 +133,14 @@ export const storedCells = (
             return yield* Effect.fail('Cell is no longer active.')
           }
 
-          const merged = mergeCellValues(yield* read(threadId), writes)
+          const merged = writes.length === 0 ? [] : mergeCellValues(yield* read(threadId), writes)
 
           if (events.some(({ tag }) => tag === 'RunCancelled' || tag === 'RunEnded') || stopped()) {
             return yield* write(threadId, { ...completion, status: 'Interrupted' })
+          }
+
+          if (writes.length === 0) {
+            return yield* write(threadId, completion)
           }
 
           if (!merged) {

@@ -10,10 +10,6 @@ import {
 } from '../../packages/contracts/src/thread-event.ts'
 import { eventMetrics } from './code-mode-events.ts'
 
-const [filename, threadId] = Schema.decodeUnknownSync(
-  Schema.Tuple([Schema.NonEmptyString, ThreadId]),
-)(Bun.argv.slice(2))
-
 const decode = Schema.decodeUnknownOption(
   Schema.Array(
     Schema.Struct({
@@ -24,50 +20,73 @@ const decode = Schema.decodeUnknownOption(
   ),
 )
 
-using database = new Database(filename, { readonly: true })
+export const readTrial = (filename: string, threadId: ThreadId) => {
+  using database = new Database(filename, { readonly: true })
 
-const rows = decode(
-  database
-    .query(
-      'SELECT sequence, recorded_at AS recordedAt, payload FROM thread_events WHERE thread_id = ? ORDER BY sequence',
-    )
-    .all(threadId),
-)
+  const rows = decode(
+    database
+      .query(
+        'SELECT sequence, recorded_at AS recordedAt, payload FROM thread_events WHERE thread_id = ? ORDER BY sequence',
+      )
+      .all(threadId),
+  )
 
-if (rows._tag === 'None') {
-  throw new Error('Cannot decode the trial history.')
-}
+  if (rows._tag === 'None') {
+    throw new Error('Cannot decode the trial history.')
+  }
 
-const events = rows.value.map(({ sequence, recordedAt, payload }) => ({
-  ...payload,
-  sequence,
-  recordedAt,
-}))
+  const events = rows.value.map(({ sequence, recordedAt, payload }) => ({
+    ...payload,
+    sequence,
+    recordedAt,
+  }))
 
-const inputs = events.filter((event) => event._tag === 'InputQueued')
-const responses = events.filter((event) => event._tag === 'ResponseEnded')
-const last = events.at(-1)
-const first = inputs[0]
+  const inputs = events.filter((event) => event._tag === 'InputQueued')
+  const accepted = events.filter((event) => event._tag === 'InputAccepted')
+  const responses = events.filter((event) => event._tag === 'ResponseEnded')
 
-if (
-  !first ||
-  first.recordedAt === null ||
-  first.attachments.length ||
-  first.mentions.length ||
-  inputs.length !== 1 ||
-  new Set(responses.map(({ model }) => model)).size !== 1 ||
-  (last?._tag !== 'RunEnded' && last?._tag !== 'RunCancelled') ||
-  last.recordedAt === null ||
-  responses.some(({ runId }) => runId !== last.runId)
-) {
-  throw new Error('Expected a finished, single-input text trial with responses from one model.')
-}
+  const terminal = events.filter(
+    (event) => event._tag === 'RunEnded' || event._tag === 'RunCancelled',
+  )
 
-const total = (key: 'input' | 'output' | 'cacheRead' | 'cacheWrite') =>
-  Num.sumAll(responses.map(({ usage }) => usage[key]))
+  const first = inputs[0]
+  const last = terminal[0]
+  const receipt = accepted[0]
 
-console.log(
-  JSON.stringify({
+  if (
+    !first ||
+    first.recordedAt === null ||
+    !first.text.trim() ||
+    first.attachments.length ||
+    first.mentions.length ||
+    first.background ||
+    first.continuation ||
+    inputs.length !== 1 ||
+    events.some((event) => event._tag === 'QuestionAnswered')
+  ) {
+    throw new Error('Expected a single fresh text input without follow-up answers.')
+  }
+
+  if (
+    !receipt ||
+    accepted.length !== 1 ||
+    receipt.inputId !== first.inputId ||
+    !last ||
+    terminal.length !== 1 ||
+    last.recordedAt === null ||
+    first.sequence >= receipt.sequence ||
+    last.recordedAt < first.recordedAt ||
+    events.some((event) => 'runId' in event && event.runId !== last.runId) ||
+    new Set(responses.map(({ model }) => model)).size !== 1 ||
+    responses.some(({ sequence }) => sequence <= receipt.sequence || sequence >= last.sequence)
+  ) {
+    throw new Error('Expected a finished trial with responses from one run and model.')
+  }
+
+  const total = (key: 'input' | 'output' | 'cacheRead' | 'cacheWrite') =>
+    Num.sumAll(responses.map(({ usage }) => usage[key]))
+
+  return {
     model: responses[0]?.model,
     inputTokens: total('input') + total('cacheRead') + total('cacheWrite'),
     outputTokens: total('output'),
@@ -77,5 +96,13 @@ console.log(
     ...eventMetrics(events),
     elapsedMs: last.recordedAt - first.recordedAt,
     status: last._tag === 'RunCancelled' ? 'Cancelled' : (last.failure?.reason ?? 'Ended'),
-  }),
-)
+  }
+}
+
+if (import.meta.main) {
+  const [filename, threadId] = Schema.decodeUnknownSync(
+    Schema.Tuple([Schema.NonEmptyString, ThreadId]),
+  )(Bun.argv.slice(2))
+
+  console.log(JSON.stringify(readTrial(filename, threadId)))
+}

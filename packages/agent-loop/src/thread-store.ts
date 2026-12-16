@@ -3,10 +3,9 @@ import type { RunId } from '@harness/contracts/ids'
 import { historyWriteSpan } from '@harness/contracts/server-trace'
 import { RecordedAt, StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import { Array as Arr, Context, Data, Effect, Layer, Predicate, Schema } from 'effect'
+import { Array as Arr, Context, Effect, Layer, Predicate, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 import type { Statement } from 'effect/sql'
-import { isSqlError } from 'effect/sql/SqlError'
 
 import { cellStorageReady, installCellStorage, storedCells } from './cell-persistence.ts'
 import type { CellPersistence } from './cell-persistence.ts'
@@ -29,6 +28,7 @@ import {
   threadDatabaseWriter,
 } from './thread-database.ts'
 import { runLifecycleTags } from './thread-status.ts'
+import { isReaderAdmissionFailure, ThreadStoreError } from './thread-store-error.ts'
 import {
   installWorkspaceState,
   workspaceStateStatus,
@@ -36,23 +36,7 @@ import {
 } from './thread-workspace-state.ts'
 import { installWorkspaceJournal, workspaceJournalReady } from './workspace-change-journal.ts'
 
-export { workspaceStateTriggers }
-
-export class ThreadStoreError extends Data.TaggedError('ThreadStoreError')<{
-  readonly operation: 'open' | 'append' | 'read'
-  readonly cause: unknown
-}> {}
-
-export const isReaderAdmissionFailure = (error: unknown) => {
-  const cause =
-    error instanceof ThreadStoreError && error.operation !== 'append' ? error.cause : error
-
-  return (
-    isSqlError(cause) &&
-    cause.reason._tag === 'LockTimeoutError' &&
-    cause.reason.operation === 'acquire'
-  )
-}
+export { isReaderAdmissionFailure, ThreadStoreError, workspaceStateTriggers }
 
 const appendError = (cause: unknown) => new ThreadStoreError({ operation: 'append', cause })
 

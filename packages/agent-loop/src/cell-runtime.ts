@@ -2,7 +2,8 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { CellWorkerShutdown } from '@harness/contracts/thread-event'
 import { Context, Deferred, Effect, Option, Queue, Schema } from 'effect'
 
-import { HostMessage, WorkerMessage } from './cell-protocol.ts'
+import type { CellOutput } from './cell-output.ts'
+import { HostMessage, workerFlag, WorkerMessage } from './cell-protocol.ts'
 import { ToolFailure } from './tool-registry.ts'
 
 declare const HARNESS_BUNDLED: boolean
@@ -22,7 +23,7 @@ export const CellWorkerFactory = Context.Reference<(url: URL) => Worker>(
   { defaultValue: () => (url) => new Worker(url, { smol: true }) },
 )
 
-type CellMessage = Exclude<WorkerMessage, { readonly _tag: 'Stopped' }>
+type CellMessage = Exclude<WorkerMessage, { readonly _tag: 'Stopped' | 'Output' }>
 
 const workerError = (message: string): CellMessage => ({ _tag: 'Error', message })
 
@@ -36,6 +37,7 @@ export const openCellWorker = (
   start: Omit<Extract<HostMessage, { _tag: 'Start' }>, '_tag' | 'interrupt'>,
   workers: Map<ThreadId, Set<Worker>>,
   threadId: ThreadId,
+  output: Pick<CellOutput, 'append'>,
   recordShutdown?: (outcome: CellWorkerShutdown) => void,
 ) =>
   Effect.gen(function* () {
@@ -46,6 +48,7 @@ export const openCellWorker = (
     const listeners = new AbortController()
     const interrupt = new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT)
     const flag = new Int32Array(interrupt)
+    let flushed = false
 
     const worker = yield* Effect.acquireRelease(
       Effect.gen(function* () {
@@ -93,7 +96,24 @@ export const openCellWorker = (
               workerError('Invalid cell worker message.'),
             )
 
-            if (message._tag === 'Stopped') {
+            if (message._tag === 'Output') {
+              output.append(message)
+
+              const previous = Atomics.compareExchange(
+                flag,
+                0,
+                workerFlag.outputPending,
+                workerFlag.ready,
+              )
+
+              if (previous === workerFlag.flushRequested) {
+                Atomics.store(flag, 0, workerFlag.ready)
+
+                instance.postMessage(HostMessage.make({ _tag: 'Flush' }))
+              }
+            } else if (message._tag === 'Stopped') {
+              flushed = true
+
               Deferred.doneUnsafe(stopped, Effect.void)
             } else {
               Queue.offerUnsafe(inbox, message)
@@ -107,7 +127,7 @@ export const openCellWorker = (
       (instance) =>
         Effect.gen(function* () {
           if (!Deferred.isDoneUnsafe(stopped)) {
-            Atomics.store(flag, 0, 1)
+            Atomics.store(flag, 0, workerFlag.interrupted)
 
             instance.postMessage(HostMessage.make({ _tag: 'Cancel' }))
 
@@ -133,6 +153,13 @@ export const openCellWorker = (
           Effect.ensuring(
             Effect.sync(() => {
               listeners.abort()
+
+              if (!flushed) {
+                output.append({
+                  text: '[Cell output incomplete: worker did not flush.]',
+                  truncated: true,
+                })
+              }
 
               const capacity = workers.get(threadId)
 

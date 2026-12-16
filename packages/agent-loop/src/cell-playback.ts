@@ -159,9 +159,15 @@ export const playCell = (
       const mode = 'replay' in input ? { historical: true as const } : { snapshot }
 
       const worker = yield* Scope.provide(scope)(
-        openCellWorker({ wasm, source, tools, ...mode }, workers, cell.threadId, (outcome) => {
-          cell.workerShutdown = outcome
-        }),
+        openCellWorker(
+          { wasm, source, tools, ...mode },
+          workers,
+          cell.threadId,
+          cell.output,
+          (outcome) => {
+            cell.workerShutdown = outcome
+          },
+        ),
       )
 
       const { call, replay } = cellCalls(cell, input, scope)
@@ -178,10 +184,6 @@ export const playCell = (
 
             break
           }
-          case 'Output':
-            cell.output.append(message)
-
-            break
           case 'Done':
             if (replay && !replay.complete(message)) {
               return {

@@ -12,6 +12,7 @@ import type { CellOwner } from './code-mode-cells.ts'
 import { recoverRun } from './run-cancellation.ts'
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import { ThreadStore } from './thread-store.ts'
+import { installWorkspaceJournal } from './workspace-change-journal.ts'
 
 const owner = { threadId: ThreadId.make('first'), runId: RunId.make('run') }
 const nextRun = { ...owner, runId: RunId.make('next') }
@@ -268,6 +269,7 @@ test('discards writes on exceptions, termination and a cancellation already comm
       expect(result.state).toEqual({ _tag: 'Interrupted', reason: 'Terminated' })
 
       const pending = yield* suspended('store("cancel", 3); await tools.hold({})')
+      const readOnly = yield* suspended('await tools.hold({}); "discard this result"')
 
       yield* store.append(owner.threadId, { _tag: 'RunCancelled', runId: owner.runId })
 
@@ -276,6 +278,19 @@ test('discards writes on exceptions, termination and a cancellation already comm
       const cancelled = yield* cells.observe(owner, pending.id, wait)
 
       expect(cancelled.state._tag).toBe('Interrupted')
+
+      yield* readOnly.release
+
+      expect((yield* cells.observe(owner, readOnly.id, wait)).state).toEqual({
+        _tag: 'Interrupted',
+        reason: 'Interrupted',
+      })
+
+      expect((yield* store.read(owner.threadId)).at(-1)).toMatchObject({
+        _tag: 'CellEnded',
+        cellId: readOnly.id,
+        status: 'Interrupted',
+      })
 
       const read = yield* execute(
         '["error","terminate","cancel"].every(key => load(key) === undefined)',
@@ -310,6 +325,69 @@ test('refuses a late worker result after recovery already retired its cell', () 
         _tag: 'Completed',
         value: 'true',
       })
+    }),
+  ))
+
+test('upgrades existing history and notifies readers only after cell writes become visible', () =>
+  withDatabase((filename) =>
+    Effect.gen(function* () {
+      const saved = yield* Effect.gen(function* () {
+        const store = yield* ThreadStore
+        const database = yield* serverDatabase(filename)
+
+        if (!database) {
+          return yield* Effect.die('Expected the worker-backed database.')
+        }
+
+        const event = yield* store.append(owner.threadId, { _tag: 'RunEnded', runId: owner.runId })
+
+        yield* database.writer.sql`DROP TRIGGER thread_cell_values_delete`
+
+        yield* database.writer.sql`DROP INDEX thread_events_cell_lifecycle`
+
+        yield* database.writer.sql`DROP TABLE thread_cell_values`
+
+        yield* installWorkspaceJournal(database.writer.sql)
+
+        return event
+      }).pipe(
+        Effect.provide(ThreadStore.sqlite(filename)),
+        Effect.provide(threadDatabaseWorkers(filename)),
+      )
+
+      using db = new Database(filename, { readonly: true })
+
+      yield* Effect.gen(function* () {
+        const database = yield* serverDatabase(filename)
+        const store = yield* ThreadStore
+
+        if (!database) {
+          return yield* Effect.die('Expected the worker-backed database.')
+        }
+
+        expect(yield* store.read(owner.threadId)).toEqual([saved])
+
+        const latest = db.query(`
+          SELECT json_extract(e.payload, '$._tag'), json_extract(v.entries, '$[0][1]')
+          FROM thread_events e LEFT JOIN thread_cell_values v USING(thread_id)
+          WHERE e.thread_id = ? ORDER BY sequence DESC LIMIT 1
+        `)
+
+        const seen: Array<unknown> = []
+
+        yield* database.subscribeHistory(owner.threadId, () =>
+          seen.push(latest.values(owner.threadId)),
+        )
+
+        const written = yield* execute('store("answer", 42)', nextRun)
+
+        expect(written.state).toEqual({ _tag: 'Completed' })
+        expect(seen).toEqual([[['CellStarted', null]], [['CellEnded', '42']]])
+
+        const loaded = yield* execute('load("answer")', nextRun)
+
+        expect(loaded.state).toEqual({ _tag: 'Completed', value: '42' })
+      }).pipe(Effect.provide(services(filename)), Effect.provide(threadDatabaseWorkers(filename)))
     }),
   ))
 
@@ -369,6 +447,8 @@ test('rolls back writes with a refused CellEnded and recovers without replaying 
         })
 
         const error = yield* Effect.flip(cells.observe(owner, id, wait))
+
+        expect(yield* cells.hasRun(owner)).toBe(false)
 
         yield* database.writer.sql`DROP TRIGGER reject_cell`
 

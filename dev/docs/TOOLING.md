@@ -60,7 +60,7 @@ No automated check covers Markdown links, anchors, or factual accuracy. The form
 
 ## Offline code mode comparison
 
-From the repository root, give the [driver](../scripts/code-mode-eval.sh) one or more trusted local refs. Use `--json` for one JSON object per ref instead of tables.
+From the repository root, give the [driver](../scripts/code-mode-eval.sh) one or more trusted local refs. Use `--json` for one JSON object per ref instead of tables. If a ref cannot be resolved, installed or evaluated, the driver reports `{variant, ref, success: false}` on its line, tries the remaining refs and exits nonzero. Diagnostics go to stderr.
 
 ```bash
 bash dev/scripts/code-mode-eval.sh baseline=HEAD
@@ -78,7 +78,7 @@ Each task uses a fresh SQLite database and project, the thread runtime without s
 
 Input bytes sum the UTF-8 JSON sizes of `{systemPrompt, tools, messages}` on every request, including replay and the final stop request. Output bytes count each scripted tool call item once. Token estimates round each task total up at four bytes per token. These are not provider wire sizes, usage, billing or cache measurements.
 
-The [provider comparison](../scripts/code-mode-wire.ts) also measures each request through both local adapters. `codexRequestBytes` counts the serialized Responses body with free-form exec calls. `claudeReplayBytes` counts the system prompt, MCP listing and structured history as if every request had to import history into a fresh CLI process. Compare each measure across refs, not against the other provider. This does not measure live CLI reuse, model behavior or the providers' tokenizers.
+The [provider comparison](../scripts/code-mode-wire.ts) also measures each request through both local adapters. `codexRequestBytes` counts the serialized Responses body with free-form exec calls and matching custom tool outputs. `claudeReplayBytes` counts the system prompt, MCP listing and structured history as if every request had to import history into a fresh CLI process. Compare each measure across refs, not against the other provider. This does not measure live CLI reuse, model behavior or the providers' tokenizers.
 
 - Scripts count started cells. Failed cells include JavaScript errors and unhandled tool failures. Nested calls count journaled starts, including rejected calls. Validation errors count failed tool outcomes prefixed with `Invalid arguments for `.
 - Costly repeats count additional calls with identical tool name and JSON arguments among successful nested results of at least 8 KiB of JSON.
@@ -93,7 +93,7 @@ To compare actual model behavior, use the same model, thinking level, speed, iso
 bun dev/scripts/code-mode-recording.ts /path/to/trial.sqlite THREAD_ID
 ```
 
-The [recording reader](../scripts/code-mode-recording.ts) opens the named database read-only and prints aggregate metrics, not prompts or tool output. It requires a single input, a single model and a terminal run. Token totals come from committed response events. Input includes cache reads and writes, which are also reported separately. Requests count ended responses, not retries without usage. Elapsed time covers input queue to terminal event. Check the task result separately: a run can end normally with the wrong answer. Keep the trial label, commit and scored outcome alongside the output.
+The [recording reader](../scripts/code-mode-recording.ts) opens the named database read-only and prints aggregate metrics, not prompts or tool output. It requires one fresh text prompt accepted by one run, responses from one model and a terminal run event. It rejects continuations, background inputs and question replies. Later session bookkeeping does not extend the measured run. Token totals come from committed response events. Input includes cache reads and writes, which are also reported separately. Requests count ended responses, not retries without usage. Elapsed time covers input queue to terminal event. Check the task result separately: a run can end normally with the wrong answer. Keep the trial label, commit and scored outcome alongside the output.
 
 ## Validation
 

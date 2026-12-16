@@ -1,6 +1,7 @@
 import { Effect } from 'effect'
 
 import type { ModelRequest } from '../../packages/agent-loop/src/model-provider.ts'
+import type { ToolCallId } from '../../packages/contracts/src/ids.ts'
 import { structuredHistory } from '../../packages/provider-claude/src/history-import.ts'
 import { makeToolAliases, respondToControl } from '../../packages/provider-claude/src/mcp-inband.ts'
 import { responsesRequest } from '../../packages/provider-codex/src/responses-request.ts'
@@ -10,18 +11,29 @@ const noImages = (): never => {
 }
 
 const codexBody = (request: ModelRequest) => {
-  const messages = request.messages.map((message) =>
-    message._tag === 'ModelResponse'
-      ? {
-          ...message,
-          items: message.items.map((item) =>
-            item._tag === 'ToolCall' && item.name === 'exec'
-              ? { ...item, format: 'freeform' as const }
-              : item,
-          ),
-        }
-      : message,
-  )
+  const freeform = new Set<ToolCallId>()
+
+  const messages = request.messages.map((message) => {
+    if (message._tag === 'ToolResult' && freeform.delete(message.toolCallId)) {
+      return { ...message, format: 'freeform' as const }
+    }
+
+    if (message._tag !== 'ModelResponse') {
+      return message
+    }
+
+    const items = message.items.map((item) => {
+      if (item._tag !== 'ToolCall' || item.name !== 'exec') {
+        return item
+      }
+
+      freeform.add(item.toolCallId)
+
+      return { ...item, format: 'freeform' as const }
+    })
+
+    return { ...message, items }
+  })
 
   return responsesRequest({ ...request, messages }, noImages).body
 }

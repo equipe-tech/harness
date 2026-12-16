@@ -91,18 +91,14 @@ const finishCell = Effect.fnUntraced(function* (
   const { writes, ...output } = state
   const completed = { ...event, status: 'Completed' } as const
 
-  if (writes) {
-    const saved = yield* store.commitCell(cell.threadId, completed, writes, stopped)
+  const saved = yield* store.commitCell(cell.threadId, completed, writes ?? [], stopped)
 
-    if (saved.status === 'Failed') {
-      return { _tag: 'Failed', message: 'Concurrent writes exceeded the thread storage limit.' }
-    }
+  if (saved.status === 'Failed') {
+    return { _tag: 'Failed', message: 'Concurrent writes exceeded the thread storage limit.' }
+  }
 
-    if (saved.status !== 'Completed') {
-      return interrupted(stopped() ? yield* Deferred.await(cell.stop) : 'Interrupted')
-    }
-  } else {
-    yield* store.append(cell.threadId, completed)
+  if (saved.status !== 'Completed') {
+    return interrupted(stopped() ? yield* Deferred.await(cell.stop) : 'Interrupted')
   }
 
   return { ...output, _tag: 'Completed' }
@@ -321,6 +317,7 @@ export class CodeModeCells extends Context.Service<
               ...(printed?.truncated && { truncated: printed.truncated }),
             }
           }).pipe(
+            Effect.tapError(() => Effect.sync(() => remove(cell))),
             Effect.ensuring(
               Effect.sync(() => {
                 cell.observing = false
