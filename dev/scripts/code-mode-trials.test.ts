@@ -29,6 +29,9 @@ const sample = (
     readonly speed?: string
     readonly model?: string
     readonly cancelled?: boolean
+    readonly outputLimit?: boolean
+    readonly lookupOnly?: boolean
+    readonly recovered?: boolean
     readonly paused?: boolean
     readonly rejectedCall?: boolean
   } = {},
@@ -72,26 +75,41 @@ const sample = (
       ? [{ _tag: 'RunPaused', runId, reason: 'TransportFailed', message: 'private-error' }]
       : []),
     { _tag: 'CellStarted', runId, cellId, toolCallId: 'exec' },
+    ...(options.lookupOnly
+      ? []
+      : [
+          {
+            _tag: 'ToolCallStarted',
+            runId,
+            toolCallId: 'nested',
+            nested: {
+              ...nested,
+              name: 'exec_command',
+              arguments: { cmd: 'private-command', login: false },
+            },
+          },
+          {
+            _tag: 'ToolCallFinished',
+            runId,
+            toolCallId: 'nested',
+            nested,
+            outcome: options.rejectedCall
+              ? { _tag: 'Failed', message: 'private-error' }
+              : { _tag: 'Completed', content: 'private-output' },
+          },
+        ]),
     {
-      _tag: 'ToolCallStarted',
+      _tag: 'CellEnded',
       runId,
-      toolCallId: 'nested',
-      nested: {
-        ...nested,
-        name: 'exec_command',
-        arguments: { cmd: 'private-command', login: false },
-      },
+      cellId,
+      status: options.recovered ? 'InterruptedByRestart' : 'Completed',
     },
     {
       _tag: 'ToolCallFinished',
       runId,
-      toolCallId: 'nested',
-      nested,
-      outcome: options.rejectedCall
-        ? { _tag: 'Failed', message: 'private-error' }
-        : { _tag: 'Completed', content: 'private-output' },
+      toolCallId: 'exec',
+      outcome: { _tag: 'Completed', content: 'Script completed.' },
     },
-    { _tag: 'CellEnded', runId, cellId, status: 'Completed' },
     {
       _tag: 'ItemCompleted',
       runId,
@@ -106,7 +124,13 @@ const sample = (
       usage: { input, cacheRead: 2, cacheWrite: 1, output: 4 },
       promptCharacters: 20,
     },
-    { _tag: options.cancelled ? 'RunCancelled' : 'RunEnded', runId },
+    {
+      _tag: options.cancelled ? 'RunCancelled' : 'RunEnded',
+      runId,
+      ...(options.outputLimit && {
+        failure: { reason: 'OutputLimitReached', message: 'Incomplete' },
+      }),
+    },
   ]
 
   events.forEach((event, index) => insert.run(id, index + 1, 100 + index, JSON.stringify(event)))
@@ -195,6 +219,10 @@ test('rejects reused, resumed or mismatched recordings without exposing their co
   expect(compare(sample('fast', 5, { speed: 'fast' }))).toEqual(rejected('SettingsMismatch'))
   expect(compare(sample('different', 5, { model: 'other' }))).toEqual(rejected('SettingsMismatch'))
   expect(compare(sample('resume', 5, { paused: true }))).toEqual(rejected('AssistedOrResumed'))
+
+  expect(compare(sample('recovered', 5, { recovered: true }))).toEqual(
+    rejected('AssistedOrResumed'),
+  )
 })
 
 test('rejects shared databases and never creates missing ones', async () => {
@@ -204,6 +232,14 @@ test('rejects shared databases and never creates missing ones', async () => {
   const invalid = rejected('InvalidRecording')
 
   using db = new Database(candidate.database)
+
+  db.run(
+    "INSERT INTO thread_events SELECT 'foreign', sequence, recorded_at, payload FROM thread_events LIMIT 1",
+  )
+
+  expect(compareTrials(manifest([{ task: 'command', baseline, candidate }]))).toEqual(invalid)
+
+  db.run("DELETE FROM thread_events WHERE thread_id = 'foreign'")
 
   db.run("INSERT INTO threads VALUES ('another', NULL, 'stub', 'low', 'standard')")
 
@@ -216,4 +252,44 @@ test('rejects shared databases and never creates missing ones', async () => {
   ).toEqual(invalid)
 
   expect(await Bun.file(missing).exists()).toBe(false)
+})
+
+test('excludes incomplete answers and direct-only successes despite passing grades', () => {
+  const report = Result.getOrThrow(
+    compareTrials(
+      manifest([
+        {
+          task: 'command',
+          baseline: sample('partial', 7, { outputLimit: true }),
+          candidate: sample('lookup', 8, { lookupOnly: true }),
+        },
+      ]),
+    ),
+  )
+
+  expect(report.scores[0]).toMatchObject({
+    baseline: { status: 'OutputLimitReached', passed: false, metrics: { completedNestedCalls: 1 } },
+    candidate: { status: 'Ended', passed: false, metrics: { completedNestedCalls: 0 } },
+  })
+
+  expect(report.summary[0]).toMatchObject({ bothPassed: 0, meanDelta: null })
+})
+
+test('ends tool accounting at cancellation even when a nested result drains later', () => {
+  const baseline = sample('before', 3)
+  const candidate = sample('cleanup', 1, { cancelled: true })
+  using db = new Database(candidate.database)
+
+  db.run(
+    `UPDATE thread_events SET sequence = 99, recorded_at = 198 WHERE json_extract(payload,'$.toolCallId') = 'nested' AND json_extract(payload,'$._tag') = 'ToolCallFinished'`,
+  )
+
+  const report = Result.getOrThrow(
+    compareTrials(manifest([{ task: 'command', baseline, candidate }])),
+  )
+
+  expect(report.scores[0]?.candidate).toMatchObject({
+    status: 'Cancelled',
+    metrics: { nestedCalls: 1, completedNestedCalls: 0 },
+  })
 })
