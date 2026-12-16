@@ -96,6 +96,46 @@ const runCell = async (code: string, cwd = process.cwd()) => {
   return { events, offered, execDescription }
 }
 
+test('discovers complete installed tool docs locally without invoking a tool', async () => {
+  const { events, execDescription } = await runCell(`
+    const names = api();
+    names.length = 0;
+    text(api());
+    text(api("exec_command"));
+    text(api("apply_patch"));
+    text(api("background_command"));
+    for (const name of ["ask", "delegate", "message_worker", "rename_branch", "toString"]) {
+      try { api(name); } catch (error) { text(error.message); }
+    }
+  `)
+
+  expect(execDescription).toContain('api("name")')
+  expect(execDescription).toContain('tools.background_command(...) - see api("background_command")')
+  expect(execDescription).not.toContain('*** Begin Patch')
+  expect(execDescription).not.toContain('Keep stdin open')
+  expect(events.filter((event) => event._tag === 'ToolCallStarted' && event.nested)).toEqual([])
+
+  const result = events.find((event) => event._tag === 'ToolCallFinished')
+
+  if (result?.outcome._tag !== 'Completed' || typeof result.outcome.content !== 'string') {
+    throw new Error('Expected the cell to return the documentation.')
+  }
+
+  const docs = result.outcome.content
+
+  expect(docs).toContain(
+    '["read","apply_patch","search","files","exec_command","write_stdin","background_command","recall"]',
+  )
+
+  expect(docs).toContain('Promise<{ wall_time_seconds: number; original_token_count: number;')
+  expect(docs).toContain('stream_stdin: Keep stdin open for write_stdin.')
+  expect(docs).toContain('tools.apply_patch(args: string | { input: string }): Promise<string>')
+  expect(docs).toContain('*** Begin Patch\n*** Add File: new.txt')
+  expect(docs).toContain('tools.background_command(args: { action: "start"; command: string;')
+  expect(docs).toContain('lastLine: string }>>')
+  expect(docs.match(/Unknown tool\./g)).toHaveLength(5)
+})
+
 test('passes a command session between nested tools inside one cell', async () => {
   const { events, offered, execDescription } = await runCell(code)
 

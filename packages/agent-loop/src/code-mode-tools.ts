@@ -6,7 +6,7 @@ import { askTool } from './ask-tool.ts'
 import { waitToolName } from './cell-collection.ts'
 import { cellTransportLimit } from './cell-protocol.ts'
 import type { CellObservation, CellOwner, CodeModeCells } from './code-mode-cells.ts'
-import { execDescription } from './code-mode-declarations.ts'
+import { cellCatalog } from './code-mode-declarations.ts'
 import type { ModelCapability } from './model-provider.ts'
 import { delegateTool, delegateToolName, messageWorkerTool } from './task-delegation.ts'
 import type { ToolOutputSpill } from './tool-output.ts'
@@ -167,11 +167,12 @@ export const codeModeCatalog = (
   models?: ReadonlyArray<ModelCapability>,
 ) => {
   const work = definitions.filter(({ name }) => !parkingToolNames.has(name))
-  const names = work.map(({ name }) => name)
+  const { description, catalog } = cellCatalog(work)
+  const names = new Set(catalog.map(({ name }) => name))
 
   const exec = compileTool({
     name: 'exec',
-    description: execDescription(work),
+    description,
     inputSchema: ExecInput,
     format: { type: 'grammar', syntax: 'lark', definition: grammar },
     lockMode: 'none',
@@ -187,10 +188,10 @@ export const codeModeCatalog = (
   const workTools = (registry: ToolRegistry['Service']) =>
     ToolRegistry.of({
       definitions: work,
-      get: (name) => (names.includes(name) ? registry.get(name) : Option.none()),
+      get: (name) => (names.has(name) ? registry.get(name) : Option.none()),
     })
 
-  return { worker, coordinator, names, exec, workTools }
+  return { worker, coordinator, cellTools: catalog, exec, workTools }
 }
 
 export const codeModeTools = (
@@ -231,7 +232,7 @@ export const codeModeTools = (
             ...owner,
             toolCallId: context.toolCallId,
             source,
-            tools: catalog.names,
+            tools: catalog.cellTools,
             invoke,
           })
 

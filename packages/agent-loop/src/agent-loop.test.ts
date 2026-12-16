@@ -146,7 +146,7 @@ test('interrupts a response without discarding closed items or stopping started 
   })
 
   expect(initial.tools[0]?.description).toContain(
-    'tools.read(args: Record<string, unknown>): Promise<unknown>\nRun read',
+    'tools.read(args: Record<string, unknown>): Promise<unknown>',
   )
 
   expect(initial.tools.map((tool) => Object.keys(tool).sort())).toEqual([
@@ -271,7 +271,7 @@ test('commits the usage of each ended response with its model and prompt size', 
       decision: 'End',
       model: 'stub',
       usage,
-      promptCharacters: 2861,
+      promptCharacters: 2940,
     },
   ])
 })

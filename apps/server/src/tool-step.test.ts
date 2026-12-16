@@ -57,20 +57,27 @@ const registeredTools = Effect.gen(function* () {
     Effect.provide([ThreadStore.sqlite(database), workToolServices(database)]),
   )
 
-  const { coordinator } = yield* runtimeToolDefinitions(database, withOtherProvider, renameBranch)
+  const { coordinator, worker } = yield* runtimeToolDefinitions(
+    database,
+    withOtherProvider,
+    renameBranch,
+  )
 
   return {
     tools: new Map(
       [...work, ...coordinator].map(({ name, inputSchema }) => [name, inputKeys(inputSchema)]),
     ),
+    workerDescription: worker.find(({ name }) => name === 'exec')?.description ?? '',
     description: coordinator.find(({ name }) => name === 'exec')?.description ?? '',
   }
 })
 
 test('fits all server tools in the Claude exec description', async () => {
-  const { description } = await run(registeredTools)
+  const { description, workerDescription } = await run(registeredTools)
 
   expect(description).toContain('tools.rename_branch(')
+  expect(workerDescription).not.toContain('rename_branch')
+  expect(workerDescription).toContain('tools.read(')
 
   expect(Buffer.byteLength(description)).toBeLessThanOrEqual(4096)
 })

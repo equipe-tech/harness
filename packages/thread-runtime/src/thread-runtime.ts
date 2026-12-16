@@ -428,10 +428,16 @@ export const runtimeToolDefinitions = (
   return Effect.map(ToolRegistry, ({ definitions }) => {
     const catalog = codeModeCatalog(definitions, models)
 
+    const worker = renameBranch
+      ? codeModeCatalog(definitions.filter(({ name }) => name !== renameBranch.definition.name))
+      : catalog
+
     return {
       coordinator: catalog.coordinator,
-      worker: catalog.worker,
-      loop: AgentLoop.layerWithCatalog(catalog).pipe(Layer.provide(registry)),
+      worker: worker.worker,
+      loop: AgentLoop.layerWithCatalog((delegates) => (delegates ? catalog : worker)).pipe(
+        Layer.provide(registry),
+      ),
     }
   }).pipe(
     Effect.provide(registry),

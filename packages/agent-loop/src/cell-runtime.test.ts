@@ -19,7 +19,11 @@ test('closes the worker and frees its slot after interrupting a busy QuickJS cel
       yield* Effect.scoped(
         Effect.gen(function* () {
           const worker = yield* openCellWorker(
-            { wasm, source: 'tools.enter({}); while (true) {}', tools: ['enter'] },
+            {
+              wasm,
+              source: 'tools.enter({}); while (true) {}',
+              tools: [{ name: 'enter', help: '' }],
+            },
             workers,
             thread,
           )
@@ -47,7 +51,12 @@ test('keeps live workers in one thread from blocking another thread', async () =
       Effect.gen(function* () {
         const wasm = yield* compileCellRuntime
         const open = Scope.provide(scope)
-        const pending = { wasm, source: 'await tools.hold({})', tools: ['hold'] }
+
+        const pending = {
+          wasm,
+          source: 'await tools.hold({})',
+          tools: [{ name: 'hold', help: '' }],
+        }
 
         for (let i = 0; i < 8; i++) {
           yield* open(openCellWorker(pending, workers, thread))

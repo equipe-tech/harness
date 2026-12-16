@@ -84,19 +84,34 @@ const describeType = (
 
 const signature = (schema: Schema.Json) => describe(schema, object(object(schema)?.$defs))
 
-const declaration = (
-  { name, description, inputSchema, scriptInputKey }: ToolDefinition,
-  result: string,
-) => {
-  const accessor = isIdentifier(name) ? `.${name}` : `[${JSON.stringify(name)}]`
-  const args = (scriptInputKey ? 'string | ' : '') + signature(inputSchema)
+const accessor = (name: string) =>
+  isIdentifier(name) ? `tools.${name}` : `tools[${JSON.stringify(name)}]`
 
-  return `tools${accessor}(args: ${args}): Promise<${result}>\n${description}`
+const declaration = (name: string, args: string, result: string) =>
+  `${accessor(name)}(args: ${args}): Promise<${result}>`
+
+const fieldNotes = (schema: Schema.Json, prefix = ''): ReadonlyArray<string> => {
+  const node = object(schema)
+
+  if (array(node?.anyOf)) {
+    return node.anyOf.flatMap((entry) => fieldNotes(entry, prefix))
+  }
+
+  return Object.entries(object(node?.properties) ?? {}).flatMap(([name, field]) => {
+    const path = prefix + name
+    const note = object(field)?.description
+
+    return [
+      ...(typeof note === 'string' ? [`${path}: ${note}`] : []),
+      ...fieldNotes(field, path + '.'),
+    ]
+  })
 }
 
-export const execDescription = (tools: ReadonlyArray<ToolDefinition>): string => {
+export const cellCatalog = (tools: ReadonlyArray<ToolDefinition>) => {
   const entries = tools.map((tool) => ({
     tool,
+    args: (tool.scriptInputKey ? 'string | ' : '') + signature(tool.inputSchema),
     result: tool.outputSchema === undefined ? 'unknown' : signature(tool.outputSchema),
   }))
 
@@ -111,11 +126,29 @@ export const execDescription = (tools: ReadonlyArray<ToolDefinition>): string =>
     }
   }
 
-  return [
+  const description = [
     'Fresh isolated JavaScript. Send raw source or JSON code, no fences. No imports or timers.',
     'Await tools.name(args); failures reject. Use Promise.all for independent calls. Only text(value) and the last expression produce output.',
     'After 10000 ms use wait with the returned cell ID, not a new exec. Optional first line: // @exec: {"yield_time_ms":1000,"max_output_tokens":2000}',
+    'api() lists work tools. Use api("name") for help, field notes and examples.',
     ...Array.from(aliases, ([shape, name]) => `type ${name} = ${shape}`),
-    ...entries.map(({ tool, result }) => declaration(tool, aliases.get(result) ?? result)),
+    ...entries.map(({ tool, args, result }) => {
+      const line = declaration(tool.name, args, aliases.get(result) ?? result)
+
+      return line.length <= 256
+        ? line
+        : `${accessor(tool.name)}(...) - see api(${JSON.stringify(tool.name)})`
+    }),
   ].join('\n')
+
+  const catalog = entries.map(({ tool, args, result }) => ({
+    name: tool.name,
+    help: [
+      declaration(tool.name, args, result),
+      tool.description,
+      ...fieldNotes(tool.inputSchema),
+    ].join('\n'),
+  }))
+
+  return { description, catalog }
 }

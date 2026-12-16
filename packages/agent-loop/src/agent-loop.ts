@@ -45,6 +45,8 @@ import { ToolOutputSpill } from './tool-output.ts'
 import { makeToolPipeline } from './tool-pipeline.ts'
 import { registryFileOperations, ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
 
+type Catalog = (delegates: boolean) => ReturnType<typeof codeModeCatalog>
+
 type AgentLoopError = ProviderError | ThreadStoreError
 
 export class AgentLoop extends Context.Service<
@@ -78,7 +80,7 @@ export class AgentLoop extends Context.Service<
     readonly deltas: Stream.Stream<TextDelta>
   }
 >()('@harness/agent-loop/AgentLoop') {
-  private static readonly make = (provided?: ReturnType<typeof codeModeCatalog>) =>
+  private static readonly make = (provided?: Catalog) =>
     Effect.gen(function* () {
       const store = yield* ThreadStore
       const attachments = Option.getOrUndefined(yield* Effect.serviceOption(AttachmentStore))
@@ -96,7 +98,8 @@ export class AgentLoop extends Context.Service<
       const model = Option.fromUndefinedOr(provider.models.find(({ id }) => id === settings.model))
 
       const catalog =
-        provided ?? codeModeCatalog(registry.definitions, delegation && provider.models)
+        provided?.(!!delegation) ??
+        codeModeCatalog(registry.definitions, delegation && provider.models)
 
       const tools = delegation ? catalog.coordinator : catalog.worker
       const workTools = catalog.workTools(registry)
@@ -127,9 +130,6 @@ export class AgentLoop extends Context.Service<
         quota.observe,
         delegation?.taskLimit,
       )
-
-      const recover = (threadId: ThreadId, events: ReadonlyArray<ThreadEvent>) =>
-        recoverRun(store, threadId, events)
 
       const runThread = (threadId: ThreadId, control: ThreadControl) => {
         const { gate } = control
@@ -254,7 +254,7 @@ export class AgentLoop extends Context.Service<
               const { runId, failure } = projectThreadRun(events)
               const paused = pausedRuns.get(threadId)
               const resumed = paused?.id === runId ? paused : undefined
-              const recovered = resumed ? [] : yield* recover(threadId, events)
+              const recovered = resumed ? [] : yield* recoverRun(store, threadId, events)
 
               const history = yield* withReplies([...events, ...recovered])
 
@@ -384,7 +384,7 @@ export class AgentLoop extends Context.Service<
           const paused = pausedRuns.get(threadId)
 
           if (paused?.id !== runId) {
-            yield* recover(threadId, events)
+            yield* recoverRun(store, threadId, events)
           }
 
           yield* recordRunCancellation(store, threadId, runId, events)
@@ -493,7 +493,7 @@ export class AgentLoop extends Context.Service<
       })
     })
 
-  static readonly layerWithCatalog = (catalog?: ReturnType<typeof codeModeCatalog>) =>
+  static readonly layerWithCatalog = (catalog?: Catalog) =>
     Layer.effect(AgentLoop, AgentLoop.make(catalog)).pipe(Layer.provide(CodeModeCells.layer))
 
   static readonly layer = AgentLoop.layerWithCatalog()
