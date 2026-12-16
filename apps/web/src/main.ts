@@ -12,6 +12,7 @@ import { pairBrowser } from './Pairing.ts'
 import { BrowserAccessSignal } from './queries/GetRecentThread.ts'
 import { loadBackgroundImage } from './settings/background-image.ts'
 import { applyTheme, loadPreferences } from './settings/preferences.ts'
+import { pageInView } from './settings/system-notifications.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
 import { workspaceSocketProtocol, workspaceWatches } from './workspace/services/WorkspaceClient.ts'
@@ -101,7 +102,13 @@ if (container) {
 
     const root = yield* BrowserHost.mountEffect(
       App,
-      { selected, initialPreferences, initialDrafts, initialNewChatDraft },
+      {
+        selected,
+        initialFocus: pageInView(),
+        initialPreferences,
+        initialDrafts,
+        initialNewChatDraft,
+      },
       container,
     )
 

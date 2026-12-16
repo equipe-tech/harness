@@ -1,4 +1,7 @@
-import { Effect, Schedule, Schema, Stream } from 'effect'
+import { Context, Effect, Schedule, Schema, Stream } from 'effect'
+
+import { preferenceReader } from './preferences.ts'
+import type { NotificationContent } from './preferences.ts'
 
 export const NotificationAccess = Schema.Literals(['Granted', 'Default', 'Denied', 'Unsupported'])
 
@@ -18,15 +21,15 @@ export const accessChanges = Stream.fromEffect(Effect.sync(currentAccess)).pipe(
   Stream.changes,
 )
 
-const pageInView = () => document.visibilityState === 'visible' && document.hasFocus()
+export const pageInView = () => document.visibilityState === 'visible' && document.hasFocus()
 
-type Notice = { readonly body: string; readonly tag: string }
+type Notice = { readonly title?: string; readonly body: string; readonly tag: string }
 
-const openNotification = (notice: Notice) =>
+const openNotification = ({ title = 'Harness', ...notice }: Notice) =>
   Effect.try(() =>
     currentAccess() !== 'Granted' || pageInView()
       ? null
-      : new Notification('Harness', { ...notice, silent: true }),
+      : new Notification(title, { ...notice, silent: true }),
   )
 
 const clickOf = (notification: Notification) =>
@@ -46,10 +49,29 @@ const clickOf = (notification: Notification) =>
     return Effect.sync(() => notification.close())
   })
 
-export const showNotification = (notice: Notice) =>
+const showNotification = (notice: Notice) =>
   openNotification(notice).pipe(
     Effect.flatMap((notification) =>
       notification === null ? Effect.succeed(false) : clickOf(notification),
     ),
     Effect.orElseSucceed(() => false),
   )
+
+export const NotificationHost = Context.Reference('web/NotificationHost', {
+  defaultValue: () => ({ currentAccess, showNotification }),
+})
+
+export const systemNotifier = Effect.gen(function* () {
+  const host = yield* NotificationHost
+  const read = yield* preferenceReader
+
+  return {
+    currentAccess: host.currentAccess,
+    show: (notice: Notice, level: NotificationContent | null) =>
+      Effect.flatMap(read, ({ systemNotifications, notificationContent }) =>
+        systemNotifications && (level === null || level === notificationContent)
+          ? host.showNotification(notice)
+          : Effect.succeed(false),
+      ),
+  }
+})

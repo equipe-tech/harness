@@ -48,12 +48,12 @@ test('Providers raises an incompatible CLI above the cards and keeps the connect
 
 test('Usage keeps provider issues visible with no accounts and details out of the sidebar', () => {
   const props = {
-    footer: false,
+    surface: 'Settings',
     sidebarVisible: true,
     preferences: defaultUsage,
     saved: true,
     now: 200,
-  }
+  } as const
 
   HtmlScene.start(UsagePage, props)
     .loaded('usage', { ...usage, accounts: [] })
@@ -62,7 +62,7 @@ test('Usage keeps provider issues visible with no accounts and details out of th
     .loaded('usage', usage)
     .expect(Locator.text('Signed in · Plan: Team'))
     .toExist()
-    .props({ ...props, footer: true })
+    .props({ ...props, surface: 'Summary' })
     .expect(HtmlLocator.role('button', { name: 'Usage: Codex · 5-hour window · 43% used' }))
     .toExist()
     .expect(Locator.text('Team'))

@@ -87,7 +87,7 @@ export const navigation = (
         noProjects: AsyncResult.isSuccess(projects) && projects.value.projects.length === 0,
       },
       workspace.value.preview ? previewActions : liveActions,
-      appUsage(h, state, true),
+      appUsage(h, state, state.usageDialogOpen ? 'Dialog' : 'Summary'),
     )
   )
 }

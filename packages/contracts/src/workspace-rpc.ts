@@ -49,6 +49,7 @@ import { Quota } from './provider-quota.ts'
 import { Questions } from './question.ts'
 import { ContinueWithModel, QuotaPause, SetQuotaResume } from './quota-resume.ts'
 import { ServerStatus } from './server-status.ts'
+import { GetThreadAlertPreviews } from './thread-alert-preview.ts'
 import { ArchiveThread, UnarchiveThread } from './thread-archive.ts'
 import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
 import { RecordedAt, RunFailure, ThreadEvent, ThreadSequence } from './thread-event.ts'
@@ -77,6 +78,25 @@ const PendingQuestion = Schema.Struct({
 
 export type PendingQuestion = typeof PendingQuestion.Type
 
+export { ThreadAlertPreview, ThreadAlertPreviewKeys } from './thread-alert-preview.ts'
+
+export type { ThreadAlertPreviewKey } from './thread-alert-preview.ts'
+
+const ThreadAlert = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal('Done'), sequence: ThreadSequence }),
+  Schema.Struct({
+    kind: Schema.Literal('Waiting'),
+    sequence: ThreadSequence,
+    count: Schema.Int.check(Schema.isGreaterThan(0)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal('Failed'),
+    sequence: ThreadSequence,
+    reason: ThreadFailure.fields.reason,
+    paused: Schema.Boolean,
+  }),
+])
+
 export const ThreadSummary = Schema.Struct({
   id: ThreadId,
   starting: Schema.optionalKey(Schema.Literal(true)),
@@ -85,6 +105,7 @@ export const ThreadSummary = Schema.Struct({
   title: Schema.NonEmptyString,
   provider: ProviderName,
   status: ThreadStatus,
+  alert: Schema.optionalKey(Schema.NullOr(ThreadAlert)),
   lastActivityAt: RecordedAt,
   runStartedAt: Schema.optionalKey(RecordedAt),
   coordinator: Schema.optionalKey(ThreadId),
@@ -256,6 +277,7 @@ const GitHubRepositoryRequest = Schema.UndefinedOr(
 
 export const WorkspaceRpc = RpcGroup.make(
   DeleteBackgroundCommand,
+  GetThreadAlertPreviews,
   StopBackgroundCommands,
   Rpc.make('GetThread', {
     payload: { id: ThreadId },

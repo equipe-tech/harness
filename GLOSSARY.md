@@ -131,6 +131,9 @@ _Avoid_: Survey, questionnaire
 **Thread status**:
 The thread's current state projected from its history, live run owner, and read sequence. The states are running, waiting, failed, done, and idle.
 
+**Thread alert**:
+A notice that a coordinator finished a run, needs an answer, paused, or stopped with a failure. Dismissing the alert does not mark the thread as read.
+
 **Read sequence**:
 The highest thread event sequence a client has acknowledged seeing. Only Mark as unread moves it backward, to zero.
 

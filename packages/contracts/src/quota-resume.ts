@@ -2,7 +2,7 @@ import { Schema } from 'effect'
 
 import { InputId, RunId, ThreadId } from './ids.ts'
 import type { ProviderName, ProviderUsage } from './provider-account.ts'
-import { quotaAppliesToModel } from './provider-quota.ts'
+import { Quota, quotaAppliesToModel } from './provider-quota.ts'
 import { ThreadSequence } from './thread-event.ts'
 
 const resetsAt = Schema.Natural.check(Schema.isLessThanOrEqualTo(8.64e15))
@@ -25,7 +25,9 @@ export const QuotaPause = Schema.Struct({
   account: Schema.NonEmptyString,
   runId: RunId,
   stopSequence: ThreadSequence,
-  schedule: Schema.optionalKey(ResumeSchedule),
+  schedule: Schema.optionalKey(
+    Schema.Struct({ ...ResumeSchedule.fields, window: Schema.optionalKey(Quota.fields.window) }),
+  ),
 })
 
 export const ContinueWithModel = Schema.Struct({
