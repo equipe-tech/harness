@@ -46,17 +46,11 @@ const WaitInput = Schema.Struct({
   cell_id: CellId,
   yield_time_ms: Schema.optionalKey(SafeNatural),
   max_tokens: maxTokens,
-  resume: Schema.optionalKey(
-    Schema.Boolean.annotate({ description: 'Resume a durable checkpoint offline.' }),
-  ),
+  resume: Schema.optionalKey(Schema.Boolean),
   replay_code: Schema.optionalKey(
-    Schema.NonEmptyString.check(Schema.isMaxLength(cellTransportLimit)).annotate({
-      description: 'After restart: JS over saved reads, no live tools.',
-    }),
+    Schema.NonEmptyString.check(Schema.isMaxLength(cellTransportLimit)),
   ),
-  terminate: Schema.optionalKey(
-    Schema.Boolean.annotate({ description: 'Stop cell and cancel pending calls.' }),
-  ),
+  terminate: Schema.optionalKey(Schema.Boolean),
 })
 
 const decodeOptions = Schema.decodeUnknownOption(
@@ -188,7 +182,7 @@ const present = (
 const wait = compileTool({
   name: waitToolName,
   description:
-    'Collect new output or yield the same cell_id. Default wait: 10s; preview: 10000 tokens. After restart, inspect outcomes here before retrying.',
+    'Collect new output (defaults: 10s, 10000 tokens) or yield the same ID. terminate cancels pending calls. Offline: resume a suspension or replay_code over saved reads after restart. Check outcomes before retrying.',
   inputSchema: WaitInput,
   lockMode: 'none',
   yieldOnStop: true,
