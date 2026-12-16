@@ -1,5 +1,7 @@
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 
+import { isStoragePause } from './thread-projections.ts'
+
 export const finalResponseOutcomes = ['Completed', 'StopSequence'] as const
 
 export const responseBoundaries = [
@@ -33,7 +35,7 @@ const previousBoundary = (
   for (let index = before - 1; index >= 0; index--) {
     const event = history[index]
 
-    if (event && tags.has(event._tag)) {
+    if (event && tags.has(event._tag) && !isStoragePause(event)) {
       return index
     }
   }

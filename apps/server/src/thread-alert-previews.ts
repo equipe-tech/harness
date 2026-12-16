@@ -4,11 +4,17 @@ import { ThreadAlertPreview, ThreadAlertPreviewKeys } from '@harness/contracts/w
 import type { SqlClient, Statement } from 'effect/sql'
 import { SqlSchema } from 'effect/sql'
 
+const storagePause = (sql: SqlClient.SqlClient, payload: Statement.Fragment) => sql`
+  (json_extract(${payload}, '$._tag') = 'RunPaused'
+    AND json_extract(${payload}, '$.reason') IS 'ThreadStoreFailed')
+`
+
 const finalResponse = (sql: SqlClient.SqlClient) => {
   const boundary = sql`
     SELECT sequence FROM thread_events
     WHERE thread_id = cause.thread_id AND sequence < response.sequence
       AND json_extract(payload, '$._tag') IN ${sql.in(responseBoundaries)}
+      AND NOT ${storagePause(sql, sql`payload`)}
     ORDER BY sequence DESC LIMIT 1
   `
 
@@ -42,6 +48,7 @@ const finalResponse = (sql: SqlClient.SqlClient) => {
     FROM thread_events response
     WHERE response.thread_id = cause.thread_id AND response.sequence < cause.sequence
       AND json_extract(response.payload, '$._tag') IN ${sql.in([...responseBoundaries, 'ItemCompleted'])}
+      AND NOT ${storagePause(sql, sql`response.payload`)}
     ORDER BY response.sequence DESC LIMIT 1
   `
 }

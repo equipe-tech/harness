@@ -438,6 +438,9 @@ export const requiredAccount = (events: ReadonlyArray<ThreadEvent>, runId: RunId
   )?.account
 }
 
+export const isStoragePause = (event: ThreadEvent) =>
+  event._tag === 'RunPaused' && event.reason === 'ThreadStoreFailed'
+
 export const replayDecision = (
   events: ReadonlyArray<ThreadEvent>,
   runId: RunId,
@@ -448,7 +451,7 @@ export const replayDecision = (
       event.runId === runId &&
       ('responseId' in event ||
         event._tag === 'InputAccepted' ||
-        (event._tag === 'RunPaused' && event.reason !== 'ThreadStoreFailed')),
+        (event._tag === 'RunPaused' && !isStoragePause(event))),
   )
 
   return last?._tag === 'ResponseEnded' ? (last.decision ?? 'Continue') : 'Continue'

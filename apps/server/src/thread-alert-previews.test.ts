@@ -217,9 +217,20 @@ test('previews only the current form or committed final answer of a listed coord
         response(final),
       ])
 
+      const recovered = seed('recovered', [
+        text(final, 'Saved answer'),
+        { ...response(final, 'End'), outcome: { _tag: 'Completed' } },
+        {
+          _tag: 'RunPaused',
+          runId,
+          reason: 'ThreadStoreFailed',
+          message: 'The agent loop could not read or write the thread history.',
+        },
+      ])
+
       expect(
         yield* reader.GetThreadAlertPreviews({
-          keys: [explicit, draft, interrupted, failed, limited, tool],
+          keys: [explicit, draft, interrupted, failed, limited, tool, recovered],
         }),
       ).toEqual([
         { ...explicit, text: 'Published' },
@@ -228,6 +239,7 @@ test('previews only the current form or committed final answer of a listed coord
         { ...failed, text: null },
         { ...limited, text: null },
         { ...tool, text: null },
+        { ...recovered, text: 'Saved answer' },
       ])
     }).pipe(
       Effect.provide(ThreadStore.sqlite(filename)),

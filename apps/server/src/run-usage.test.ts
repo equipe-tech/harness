@@ -163,3 +163,22 @@ test('keeps untimed usage out of the speed calculation and omits unknown first-t
     tokensPerSecond: 50,
   })
 })
+
+test('keeps the final answer of a run that ends after a thread store pause', () => {
+  const { timeline } = project([
+    accept(runId),
+    text('Saved answer'),
+    { ...response, decision: 'End', outcome: { _tag: 'Completed' } },
+    {
+      _tag: 'RunPaused',
+      runId,
+      reason: 'ThreadStoreFailed',
+      message: 'The agent loop could not read or write the thread history.',
+    },
+    { _tag: 'RunEnded', runId },
+  ])
+
+  expect(
+    timeline.flatMap((entry) => (entry._tag === 'Message' ? [[entry.text, entry.final]] : [])),
+  ).toEqual([['Saved answer', true]])
+})
