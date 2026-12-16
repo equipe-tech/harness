@@ -17,7 +17,7 @@ import {
   trackThreadRun,
   withThreadLock,
 } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, Fiber, FileSystem, Layer, Option, Result, Stream } from 'effect'
+import { Context, Deferred, Effect, Fiber, FileSystem, Layer, Option, Result, Stream } from 'effect'
 
 import {
   assistantText,
@@ -220,25 +220,26 @@ test('rejects a retained run’s next send when activity cannot open and accepts
   )
 })
 
-test('accepts the next send after a paused run fails to release its activity lock', async () => {
+test('rejects buffered input and accepts the next send when a paused run fails to release its activity lock', async () => {
   const provider = scriptedProvider([
     () => Stream.fail(new ProviderError({ reason: 'InvalidRequest', message: 'Fixture failure.' })),
     () => Stream.make(assistantText('Resumed.'), responseEnded()),
   ])
 
-  let releaseFailed = false
+  const registered = Deferred.makeUnsafe<void>()
+  const release = Deferred.makeUnsafe<void>()
 
   const track: typeof trackThreadRun = (database, threadId, run) =>
     trackThreadRun(database, threadId, run).pipe(
-      Effect.tap(() => {
-        if (releaseFailed) {
-          return Effect.void
-        }
+      Effect.tap(() =>
+        Effect.gen(function* () {
+          if (yield* Deferred.succeed(registered, undefined)) {
+            yield* Deferred.await(release)
 
-        releaseFailed = true
-
-        return Effect.fail(new ThreadLockError({ threadId, reason: 'Unavailable' }))
-      }),
+            return yield* new ThreadLockError({ threadId, reason: 'Unavailable' })
+          }
+        }),
+      ),
     )
 
   await Effect.gen(function* () {
@@ -246,11 +247,28 @@ test('accepts the next send after a paused run fails to release its activity loc
 
     yield* execution.submit({ id, inputId: InputId.make('pause'), text: 'Pause.' })
 
-    yield* settled(database, id, (events) => events.at(-1)?._tag === 'RunPaused')
+    yield* Deferred.await(registered)
 
-    yield* pollUntil(
-      withThreadLock(database, id, Effect.void).pipe(Effect.result),
-      Result.isSuccess,
+    const send = (key: string) =>
+      execution
+        .submit({ id, inputId: InputId.make(key), text: key })
+        .pipe(Effect.result, Effect.forkScoped)
+
+    const first = yield* send('first')
+    const second = yield* send('second')
+    const competing = yield* Effect.raceFirst(Fiber.join(first), Fiber.join(second))
+
+    expect(competing).toMatchObject({ _tag: 'Failure', failure: { reason: 'Busy' } })
+
+    yield* Deferred.succeed(release, undefined)
+
+    const results = yield* Effect.all([Fiber.join(first), Fiber.join(second)])
+
+    expect(results).toContainEqual(
+      expect.objectContaining({
+        _tag: 'Failure',
+        failure: expect.objectContaining({ reason: 'Unavailable' }),
+      }),
     )
 
     const receipt = yield* execution
