@@ -47,7 +47,7 @@ The agent loop starts a tool when its block closes. The CLI asks for each result
 
 ## Response outcomes
 
-The provider uses the streamed `stop_reason` and falls back to the stop reason on a successful CLI result. Only `end_turn` means `Completed`. A `pause_turn` means `Unfinished`. Tool use, output limits, stop sequences and refusals have distinct outcomes. An unrecognized reason or a successful result without either reason gives `Unknown`. The provider retains an unknown code only if it starts with a lowercase ASCII letter and contains at most 64 lowercase ASCII letters, digits or underscores.
+The provider uses the streamed `stop_reason` and falls back to the stop reason on a successful CLI result. That fallback sets only the outcome. It never confirms a closed block, so a successful result that follows an unconfirmed or malformed block, or tool calls without a handoff, fails with `InvalidResponse`. A `message_stop` without a stop reason is a cut stream, described under [failure reasons](#failure-reasons). Only `end_turn` means `Completed`. A `pause_turn` means `Unfinished`. Tool use, output limits, stop sequences and refusals have distinct outcomes. An unrecognized reason or a successful result without either reason gives `Unknown`. The provider retains an unknown code only if it starts with a lowercase ASCII letter and contains at most 64 lowercase ASCII letters, digits or underscores.
 
 Claude text blocks have no assistant phase. The provider leaves the phase absent and omits phases from other providers when replaying history.
 
