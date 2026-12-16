@@ -348,3 +348,58 @@ test('external edits to ordinary events advance only the affected open coordinat
     deleted: [],
   })
 })
+
+test('large workspace payloads are delivered intact without retaining them as the next reader base', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'oversize.sqlite')
+    using external = new Database(filename)
+
+    external.exec(`
+      CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, read_sequence INTEGER);
+      CREATE TABLE thread_starts (id TEXT PRIMARY KEY, request TEXT, started_at INTEGER, failure TEXT);
+      INSERT INTO threads VALUES ('one', '/repo', 'model', 'medium', 0);
+    `)
+
+    yield* Effect.gen(function* () {
+      const database = yield* serverDatabase(filename)
+
+      if (!database) {
+        return yield* Effect.die('Missing database')
+      }
+
+      yield* database.reader.reserve
+
+      const read = database.workspaceSnapshot()
+      const small = yield* read
+
+      expect(yield* read).toBe(small)
+
+      external.run("INSERT INTO thread_starts VALUES ('large', ?, 1, NULL)", [
+        'x'.repeat(4 * 1024 * 1024),
+      ])
+
+      const large = yield* read
+      const next = yield* read
+
+      expect(large?.starts[0]?.request.length).toBe(4_194_304)
+      expect(next?.starts[0]?.request.length).toBe(4_194_304)
+      expect(next === large).toBe(false)
+
+      external.exec('DELETE FROM thread_starts')
+
+      const smaller = yield* read
+
+      expect(smaller?.starts).toEqual([])
+      expect(yield* read).toBe(smaller)
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(ThreadStore.sqlite(filename)),
+      Effect.provide(threadDatabaseWorkers(filename)),
+    )
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('15 seconds'),
+    Effect.runPromise,
+  ))

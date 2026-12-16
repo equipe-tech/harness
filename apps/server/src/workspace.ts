@@ -4,7 +4,6 @@ import {
   serverDatabase,
   threadDatabaseReader,
 } from '@harness/agent-loop/thread-database'
-import type { WorkspaceSnapshotData } from '@harness/agent-loop/thread-database'
 import { projectStopSequence, projectThreadStatus } from '@harness/agent-loop/thread-status'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { AttachmentContent, AttachmentId } from '@harness/contracts/input-attachment'
@@ -47,6 +46,7 @@ import {
   noMeterSources,
 } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
+import { makeWorkspaceProjectionCache } from './workspace-projection-cache.ts'
 import { makeWorkspaceProofs } from './workspace-proofs.ts'
 import {
   decodeLifecycle,
@@ -384,9 +384,6 @@ export const localWorkspace = (
         ? Layer.succeed(SqlClient.SqlClient, database.reader)
         : threadDatabaseReader(filename)
 
-      const settled = new WeakMap<WorkspaceSnapshotData, Workspace>()
-      const checkpoints = new WeakMap<Workspace['threads'], WorkspaceCheckpoint>()
-
       const persistentReader = database
         ? yield* makeReader(filename, sources, probeActivity).pipe(
             Effect.provideService(SqlClient.SqlClient, database.reader),
@@ -417,6 +414,12 @@ export const localWorkspace = (
             })
         ).pipe(Effect.provide(BunFileSystem.layer))
 
+      const projections = makeWorkspaceProjectionCache(
+        sources,
+        (ids) => read((reader) => reader.summarizeActive(ids)),
+        8 * 1024 * 1024,
+      )
+
       const readWorkspace = () => {
         if (database === undefined) {
           return read((reader) => reader.readWorkspace())
@@ -429,27 +432,7 @@ export const localWorkspace = (
             return yield* read((reader) => reader.readWorkspace())
           }
 
-          const cached = settled.get(snapshot)
-
-          if (cached) {
-            return cached
-          }
-
-          const { workspace, cacheable } = yield* projectWorkspaceSnapshot(
-            sources,
-            snapshot,
-            (ids) => read((reader) => reader.summarizeActive(ids)),
-          )
-
-          if (snapshot.checkpoint) {
-            checkpoints.set(workspace.threads, snapshot.checkpoint)
-          }
-
-          if (cacheable) {
-            settled.set(snapshot, workspace)
-          }
-
-          return workspace
+          return yield* projections.project(snapshot)
         })
       }
 
@@ -458,7 +441,7 @@ export const localWorkspace = (
       return WorkspaceReader.of({
         ...(database && {
           journal: {
-            checkpoint: (workspace) => checkpoints.get(workspace.threads),
+            checkpoint: projections.checkpoint,
             proof: yield* makeWorkspaceProofs(workspaceProof),
             read: yield* makeWorkspaceJournalReads(database.workspaceChanges),
           },

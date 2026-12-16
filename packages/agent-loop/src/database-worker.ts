@@ -267,6 +267,41 @@ let openError: SerializedSqlError | null = null
 const queryCache = makeWorkerQueryCache()
 let projectionVersion: ReturnType<typeof makeProjectionVersion>
 
+const withinProjectionBudget = (
+  result:
+    | Pick<Extract<WorkerResponse, { _tag: 'WorkspaceSnapshot' }>, '_tag' | 'value'>
+    | Pick<Extract<WorkerResponse, { _tag: 'TaskProgress' }>, '_tag' | 'value'>,
+) => {
+  if (!result.value) {
+    return false
+  }
+
+  let remaining = result._tag === 'WorkspaceSnapshot' ? 8 * 1024 * 1024 : 1024 * 1024
+
+  const groups =
+    result._tag === 'WorkspaceSnapshot' ? [result.value.rows, result.value.starts] : [result.value]
+
+  for (const group of groups) {
+    remaining -= 256 * group.length
+
+    for (const row of group) {
+      for (const value of Object.values(row)) {
+        if (typeof value === 'string') {
+          remaining -= 2 * value.length
+        } else if (ArrayBuffer.isView(value)) {
+          remaining -= value.byteLength
+        }
+      }
+
+      if (remaining < 0) {
+        return false
+      }
+    }
+  }
+
+  return true
+}
+
 const readProjection = (
   db: Database,
   request: Extract<WorkerRequest, { readonly _tag: 'WorkspaceSnapshot' | 'TaskProgress' }>,
@@ -294,7 +329,9 @@ const readProjection = (
       ? { _tag: request._tag, value: readWorkspaceSnapshotWorker(db, queryCache) }
       : { _tag: request._tag, value: readTaskProgressWorker(db, queryCache, null) }
 
-  return { ...result, id, stamp: projectionVersion(projection) === stamp ? stamp : null }
+  const reusable = withinProjectionBudget(result) && projectionVersion(projection) === stamp
+
+  return { ...result, id, stamp: reusable ? stamp : null }
 }
 
 const dispatchRequest = async (request: WorkerRequest): Promise<WorkerResponse> => {
