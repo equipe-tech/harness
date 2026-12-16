@@ -130,7 +130,7 @@ const header = (count: number) =>
   [
     'Fresh isolated JS: raw or JSON code. No fences, imports or timers.',
     'Output: last expression, text(x), image(base64 or Uint8Array). Max 4 PNG/JPEG/GIF/WebP, 2 MiB total.',
-    'yield_control() requests a yield only while observed. Text, image or call to rearm. On yield, wait with ID. First line: // @exec: {"yield_time_ms":1000,"max_output_tokens":2000}',
+    'yield_control() requests a yield only while observed. Text, image or call to rearm. On yield, wait with ID. Optional first line: // @exec: {"yield_time_ms":1000,"max_output_tokens":2000}',
     ...(count > 0
       ? [
           'Await tools.name(args); errors reject. Parallel: Promise.all.',

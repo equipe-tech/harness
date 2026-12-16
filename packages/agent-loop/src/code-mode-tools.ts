@@ -24,9 +24,8 @@ const observationLimitMs = 300_000
 const SafeNatural = Schema.Natural.check(Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER))
 
 const grammar = String.raw`
-start: pragma_source | plain_source
+start: pragma_source | SOURCE
 pragma_source: PRAGMA_LINE NEWLINE SOURCE
-plain_source: SOURCE
 
 PRAGMA_LINE: /[ \t]*\/\/ @exec:[^\r\n]*/
 NEWLINE: /\r?\n/
