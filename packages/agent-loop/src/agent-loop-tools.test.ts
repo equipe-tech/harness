@@ -21,10 +21,31 @@ import {
   toolCall,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
+import { cellCatalog } from './code-mode-declarations.ts'
 import { ThreadStore } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
 import { defineTool, ToolFailure } from './tool-registry.ts'
 import type { Tool, ToolLockMode } from './tool-registry.ts'
+
+test('keeps field help inside referenced input objects and array items', () => {
+  const entry = Schema.Struct({
+    path: Schema.String.annotate({ description: 'Absolute only.' }),
+  }).annotate({ identifier: 'LookupEntry' })
+
+  const lookup = defineTool({
+    name: 'lookup',
+    description: 'Read a batch.',
+    inputSchema: Schema.Struct({ entries: Schema.Array(entry) }).annotate({ identifier: 'Batch' }),
+    outputSchema: Schema.String,
+    lockMode: 'shared',
+    run: () => Effect.succeed(''),
+  })
+
+  const { description, catalog } = cellCatalog([lookup.definition])
+
+  expect(description).not.toContain('Absolute only.')
+  expect(catalog[0]?.help).toContain('entries[].path: Absolute only.')
+})
 
 test('reports invalid arguments to the model without starting the tool', async () => {
   let invoked = false

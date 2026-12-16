@@ -95,7 +95,12 @@ test('delivers buffered prints at suspension and again after rendering the final
           ({ toJSON() { text("rendered"); return 7 } })
         `
 
-        const worker = yield* openCellWorker({ wasm, source, tools: ['hold'] }, new Map(), thread)
+        const worker = yield* openCellWorker(
+          { wasm, source, tools: [{ name: 'hold', help: '' }] },
+          new Map(),
+          thread,
+        )
+
         const first = yield* worker.receive
 
         if (first._tag !== 'Call') {

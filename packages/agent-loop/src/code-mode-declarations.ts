@@ -8,11 +8,10 @@ const array = (value: Schema.Json | undefined): value is Schema.JsonArray => Arr
 const object = (value: Schema.Json | undefined): Schema.JsonObject | undefined =>
   typeof value === 'object' && value !== null && !array(value) ? value : undefined
 
-const describe = (
-  value: Schema.Json,
-  definitions?: Readonly<Record<string, Schema.Json>>,
-  depth = 0,
-): string => {
+const referenced = (ref: string, definitions?: Schema.JsonObject) =>
+  ref.startsWith('#/$defs/') ? (definitions?.[ref.slice(8)] ?? null) : null
+
+const describe = (value: Schema.Json, definitions?: Schema.JsonObject, depth = 0): string => {
   const schema = object(value)
 
   if (!schema) {
@@ -22,11 +21,7 @@ const describe = (
   const { type, properties, required, items, anyOf, enum: values, const: literal, $ref } = schema
 
   if (typeof $ref === 'string') {
-    return describe(
-      depth < 8 ? (definitions?.[$ref.slice(8)] ?? null) : null,
-      definitions,
-      depth + 1,
-    )
+    return describe(depth < 8 ? referenced($ref, definitions) : null, definitions, depth + 1)
   }
 
   if (literal !== undefined) {
@@ -90,22 +85,43 @@ const accessor = (name: string) =>
 const declaration = (name: string, args: string, result: string) =>
   `${accessor(name)}(args: ${args}): Promise<${result}>`
 
-const fieldNotes = (schema: Schema.Json, prefix = ''): ReadonlyArray<string> => {
-  const node = object(schema)
+const fieldNotes = (schema: Schema.Json) => {
+  const definitions = object(object(schema)?.$defs)
+  const notes = new Set<string>()
 
-  if (array(node?.anyOf)) {
-    return node.anyOf.flatMap((entry) => fieldNotes(entry, prefix))
+  const visit = (value: Schema.Json, path: string, depth: number): void => {
+    const node = object(value)
+
+    if (!node || depth > 8) {
+      return
+    }
+
+    if (path && typeof node.description === 'string') {
+      notes.add(`${path}: ${node.description}`)
+    }
+
+    const descend = (entry: Schema.Json) => visit(entry, path, depth + 1)
+
+    if (typeof node.$ref === 'string') {
+      descend(referenced(node.$ref, definitions))
+    }
+
+    if (array(node.anyOf)) {
+      node.anyOf.forEach(descend)
+    }
+
+    if (node.items) {
+      visit(node.items, path + '[]', depth + 1)
+    }
+
+    Object.entries(object(node.properties) ?? {}).forEach(([name, field]) => {
+      visit(field, path ? path + '.' + name : name, depth + 1)
+    })
   }
 
-  return Object.entries(object(node?.properties) ?? {}).flatMap(([name, field]) => {
-    const path = prefix + name
-    const note = object(field)?.description
+  visit(schema, '', 0)
 
-    return [
-      ...(typeof note === 'string' ? [`${path}: ${note}`] : []),
-      ...fieldNotes(field, path + '.'),
-    ]
-  })
+  return notes
 }
 
 const descriptionBudget = 2500
