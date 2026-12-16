@@ -25,7 +25,6 @@ import {
 } from '@harness/thread-runtime/thread-runtime'
 import type { CommandSessions } from '@harness/tools/command-sessions'
 import {
-  Cause,
   Clock,
   Context,
   Deferred,
@@ -37,11 +36,13 @@ import {
   Queue,
   Stream,
 } from 'effect'
+import type { Cause } from 'effect'
 
 import { makeBackgroundCompletions } from './background-completions.ts'
 import type { CheckoutAccess } from './checkout-access.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
 import { makeExecutionCount } from './execution-count.ts'
+import { makePausedRunHolds } from './paused-run-holds.ts'
 import { makeQuotaResumes } from './quota-resume.ts'
 import type { QuotaSources } from './quota-resume.ts'
 import { threadAttachments } from './thread-attachments.ts'
@@ -132,8 +133,6 @@ export class ThreadExecution extends Context.Service<
   })
 }
 
-const pausedRunHold = '5 minutes'
-
 export const threadExecutionLayer = <E>(
   database: string,
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
@@ -142,6 +141,7 @@ export const threadExecutionLayer = <E>(
   titleOnHandoff?: ReturnType<typeof automaticThreadTitle>,
   renameBranch?: Tool,
   quota?: QuotaSources,
+  track = trackThreadRun,
 ) =>
   Layer.effect(
     ThreadExecution,
@@ -150,7 +150,7 @@ export const threadExecutionLayer = <E>(
       const fs = yield* FileSystem.FileSystem
 
       const attempts = new Map<ThreadId, Attempt>()
-      const paused = new Map<ThreadId, Queue.Queue<Attempt, Cause.Done>>()
+      const pauses = makePausedRunHolds<Attempt>()
       const owners = new Map<ThreadId, RunOwner>()
       const wakes = new Set<ThreadId>()
       const outputs = makeThreadOutputs()
@@ -216,7 +216,7 @@ export const threadExecutionLayer = <E>(
             inbox !== undefined && !cancelledBy(current, saved) && Option.isSome(activeRun(saved))
 
           if (retain) {
-            paused.set(id, inbox)
+            pauses.hold(id, inbox)
 
             attempts.delete(id)
 
@@ -228,6 +228,15 @@ export const threadExecutionLayer = <E>(
           }
 
           return retain
+        })
+
+      const drop = (current: Attempt) =>
+        Effect.suspend(() => {
+          if (attempts.get(threadOf(current)) === current) {
+            attempts.delete(threadOf(current))
+          }
+
+          return reject(current, unavailable())
         })
 
       const own = (first: Attempt) =>
@@ -247,6 +256,14 @@ export const threadExecutionLayer = <E>(
               ? yield* Queue.unbounded<Attempt, Cause.Done>()
               : undefined
 
+          if (inbox !== undefined) {
+            yield* Effect.addFinalizer(() =>
+              Effect.flatMap(pauses.abandon(id, inbox), (stranded) =>
+                Effect.forEach(stranded, drop, { discard: true }),
+              ),
+            )
+          }
+
           let current = first
 
           owners.set(id, {
@@ -256,7 +273,7 @@ export const threadExecutionLayer = <E>(
           })
 
           while (true) {
-            const retain = yield* trackThreadRun(
+            const retain = yield* track(
               database,
               id,
               attempt(current, found.value).pipe(
@@ -266,19 +283,7 @@ export const threadExecutionLayer = <E>(
                 attemptReads(current),
                 counted,
               ),
-            ).pipe(
-              Effect.catchTag('ThreadLockError', () =>
-                Effect.gen(function* () {
-                  if (attempts.get(id) === current) {
-                    attempts.delete(id)
-                  }
-
-                  yield* reject(current, unavailable())
-
-                  return false
-                }),
-              ),
-            )
+            ).pipe(Effect.catchTag('ThreadLockError', () => Effect.as(drop(current), false)))
 
             yield* tasks.wake
 
@@ -286,24 +291,13 @@ export const threadExecutionLayer = <E>(
               return current
             }
 
-            const next = yield* Queue.take(inbox).pipe(
-              Effect.timeoutOption(pausedRunHold),
-              Effect.catchIf(Cause.isDone, () => Effect.succeed(undefined)),
-            )
+            const next = yield* pauses.next(id, inbox)
 
-            paused.delete(id)
-
-            if (next === undefined) {
+            if (Option.isNone(next)) {
               return
             }
 
-            const queued = Option.isSome(next) ? next : yield* Queue.poll(inbox)
-
-            if (Option.isNone(queued)) {
-              return
-            }
-
-            current = queued.value
+            current = next.value
           }
         }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(() => owners.delete(threadOf(first)))))
 
@@ -344,7 +338,7 @@ export const threadExecutionLayer = <E>(
 
       const schedule = (next: Attempt) => {
         const id = threadOf(next)
-        const inbox = paused.get(id)
+        const inbox = pauses.inbox(id)
 
         attempts.set(id, next)
 
@@ -398,7 +392,7 @@ export const threadExecutionLayer = <E>(
         fs,
         owner: (id) => owners.get(id),
         isRunning: (id) => attempts.has(id),
-        pausedInbox: (id) => paused.get(id),
+        pausedInbox: pauses.inbox,
         ownershipChanged,
       })
 

@@ -12,7 +12,9 @@ import { AttachmentId } from '@harness/contracts/input-attachment'
 import {
   ThreadCatalog,
   threadCatalogLayer,
+  ThreadLockError,
   threadRunIsLive,
+  trackThreadRun,
   withThreadLock,
 } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Fiber, FileSystem, Layer, Option, Result, Stream } from 'effect'
@@ -67,7 +69,7 @@ const settled = (
     ([events, live]) => !live && done(events),
   ).pipe(Effect.map(([events]) => events))
 
-const executionThread = (providerLayer: typeof provider.layer) =>
+const executionThread = (providerLayer: typeof provider.layer, track?: typeof trackThreadRun) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-paused-run-' })
@@ -85,7 +87,16 @@ const executionThread = (providerLayer: typeof provider.layer) =>
 
     const execution = Context.get(
       yield* Layer.build(
-        threadExecutionLayer(database, () => providerLayer).pipe(Layer.provide(BunServices.layer)),
+        threadExecutionLayer(
+          database,
+          () => providerLayer,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          track,
+        ).pipe(Layer.provide(BunServices.layer)),
       ),
       ThreadExecution,
     )
@@ -201,6 +212,57 @@ test('rejects a retained run’s next send when activity cannot open and accepts
       _tag: 'Failure',
       failure: { reason: 'Unavailable' },
     })
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunServices.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
+test('accepts the next send after a paused run fails to release its activity lock', async () => {
+  const provider = scriptedProvider([
+    () => Stream.fail(new ProviderError({ reason: 'InvalidRequest', message: 'Fixture failure.' })),
+    () => Stream.make(assistantText('Resumed.'), responseEnded()),
+  ])
+
+  let releaseFailed = false
+
+  const track: typeof trackThreadRun = (database, threadId, run) =>
+    trackThreadRun(database, threadId, run).pipe(
+      Effect.tap(() => {
+        if (releaseFailed) {
+          return Effect.void
+        }
+
+        releaseFailed = true
+
+        return Effect.fail(new ThreadLockError({ threadId, reason: 'Unavailable' }))
+      }),
+    )
+
+  await Effect.gen(function* () {
+    const { database, id, execution } = yield* executionThread(provider.layer, track)
+
+    yield* execution.submit({ id, inputId: InputId.make('pause'), text: 'Pause.' })
+
+    yield* settled(database, id, (events) => events.at(-1)?._tag === 'RunPaused')
+
+    yield* pollUntil(
+      withThreadLock(database, id, Effect.void).pipe(Effect.result),
+      Result.isSuccess,
+    )
+
+    const receipt = yield* execution
+      .submit({ id, inputId: InputId.make('resume'), text: 'Resume.' })
+      .pipe(Effect.result)
+
+    expect(receipt).toMatchObject({ _tag: 'Success', success: 'resume' })
+
+    const finished = yield* settled(database, id, (events) => Option.isNone(activeRun(events)))
+
+    expect(finished.at(-1)?._tag).toBe('RunEnded')
+    expect(provider.requestAt(1).runId).toBe(provider.requestAt(0).runId)
   }).pipe(
     Effect.scoped,
     Effect.provide(BunServices.layer),
