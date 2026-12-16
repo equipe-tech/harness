@@ -100,20 +100,22 @@ export const attachChipField = <T>(
     }
   })
 
-  const paint = () => {
-    surface.paint(value, selection)
+  const paint = (reveal = true) => {
+    surface.paint(value)
+
+    surface.place(selection, reveal)
 
     observer.takeRecords()
   }
 
   const current = () => surface.readSelection() ?? selection
 
-  const show = (next: Snapshot<T>) => {
+  const show = (next: Snapshot<T>, reveal = true) => {
     value = next.value
 
     selection = next.selection
 
-    paint()
+    paint(reveal)
   }
 
   const caretNow = (): FieldCaret =>
@@ -403,7 +405,9 @@ export const attachChipField = <T>(
 
     sent = []
 
-    show({ value: next, selection: mappedSelection(value, next, selection) })
+    const reveal = document.activeElement === node || wasReadOnly || value.text === ''
+
+    show({ value: next, selection: mappedSelection(value, next, selection) }, reveal)
 
     report()
   }

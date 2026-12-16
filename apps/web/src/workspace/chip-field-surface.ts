@@ -14,8 +14,8 @@ export type ChipNodes<T> = {
 }
 
 type FieldSurface<T> = {
-  readonly paint: (value: ChipText<T>, selection: Selection) => void
-  readonly place: (selection: Selection) => void
+  readonly paint: (value: ChipText<T>) => void
+  readonly place: (selection: Selection, reveal?: boolean) => void
   readonly mark: (selection: Selection) => void
   readonly offsetOf: (container: Node | null, offset: number) => number | undefined
   readonly readSelection: () => Selection | undefined
@@ -158,7 +158,7 @@ export const fieldSurface = <T>(node: HTMLElement, chips: ChipNodes<T>): FieldSu
     }
   }
 
-  const place = (selection: Selection) => {
+  const place = (selection: Selection, reveal = true) => {
     const [anchor, focus] =
       selection.direction === 'backward'
         ? [selection.end, selection.start]
@@ -174,10 +174,12 @@ export const fieldSurface = <T>(node: HTMLElement, chips: ChipNodes<T>): FieldSu
 
     mark(selection)
 
-    revealCaret(focus, focusNode, focusOffset)
+    if (reveal) {
+      revealCaret(focus, focusNode, focusOffset)
+    }
   }
 
-  const paint = (value: ChipText<T>, selection: Selection) => {
+  const paint = (value: ChipText<T>) => {
     const live = new Set<T>()
 
     pieces = fieldPieces(value)
@@ -192,8 +194,6 @@ export const fieldSurface = <T>(node: HTMLElement, chips: ChipNodes<T>): FieldSu
     releaseChips(live)
 
     node.toggleAttribute('data-empty', value.text === '')
-
-    place(selection)
   }
 
   const childOf = (target: Node) => {

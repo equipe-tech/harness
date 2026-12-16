@@ -1,5 +1,7 @@
 import { beforeAll, expect, test } from 'bun:test'
 
+import { waitFor } from './Conversation.window.test-utils.ts'
+
 let fixture: string
 let css: string
 
@@ -48,6 +50,43 @@ test('reveals a restored draft without taking focus or scrolling its parent', as
   })()`)
 
   expect(restored).toEqual({ atEnd: true, focused: 'INPUT', parentScroll: 80 })
+})
+
+test('preserves manual scroll when a mention disappears while the toolbar has focus', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 740 })
+
+  await page.navigate(`data:text/html,<!doctype html><style>${css}</style><body data-long>`)
+
+  await page.evaluate(`(() => { ${fixture} })()`)
+
+  await page.evaluate(`(() => {
+    const field = document.querySelector('[role=textbox]')
+    const button = document.querySelector('button[type=button]')
+    field.focus()
+    getSelection().selectAllChildren(field)
+    getSelection().collapseToEnd()
+    document.dispatchEvent(new Event('selectionchange'))
+    button.focus()
+    field.scrollTop = 90
+    button.click()
+  })()`)
+
+  expect(
+    await waitFor(
+      page,
+      "document.querySelector('[role=textbox]').textContent.startsWith('Check  678')",
+    ),
+  ).toBe(true)
+
+  const reading = await page.evaluate(`(() => {
+    const field = document.querySelector('[role=textbox]')
+    return {
+      toolbar: document.activeElement.textContent,
+      scroll: field.scrollTop
+    }
+  })()`)
+
+  expect(reading).toEqual({ toolbar: 'Remove mention', scroll: 90 })
 })
 
 test('undo reveals the earlier focus of a backward selection across multiple screens', async () => {

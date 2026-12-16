@@ -2,6 +2,7 @@ import { Effect, Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 import { BrowserHost, Html } from 'effect/ui/html'
 
+import { withoutChips } from '../chip-text.ts'
 import { Caret } from '../composer-trigger.ts'
 import { ChipTarget, MessageDraft } from '../message-draft.ts'
 import { chipEditor } from './ChipEditor.ts'
@@ -11,6 +12,7 @@ const Draft = Schema.Struct({ message: MessageDraft, caret: Caret })
 
 const Message = UiSchema.TaggedEnum({
   EditedDraft: Draft.fields,
+  RemovedMention: {},
   SubmittedDraft: {},
 })
 
@@ -33,6 +35,7 @@ const Fixture = Html.component({
   }),
   update: {
     EditedDraft: (_, { message, caret }) => ({ message, caret }),
+    RemovedMention: ($) => $.evolve({ message: withoutChips($.model.message, () => true) }),
     SubmittedDraft: ($) => $.emit(Events.Submitted($.model)),
   },
   view: (h, model) =>
@@ -55,6 +58,10 @@ const Fixture = Html.component({
           drop: undefined,
           drawer: undefined,
         }),
+        h.button
+          .attrs({ type: 'button' })
+          .on('click', Message.RemovedMention())
+          .children('Remove mention'),
         sendButton(h, { sending: false, disabled: false }),
       ],
     }),
