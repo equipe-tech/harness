@@ -5,7 +5,7 @@ import { app, autoUpdater, BrowserWindow, dialog, shell } from 'electron'
 
 import { destination, pairingUrl, previewFrame, serviceAction } from './navigation.ts'
 import { desktopMessages, launchRuntime } from './packaged-runtime.ts'
-import { confirmService } from './service-confirmation.ts'
+import { confirmService, confirmServiceUpgrade } from './service-confirmation.ts'
 import { watchWorkspace } from './smoke.ts'
 import { startUpdates } from './update.ts'
 import { bindWorkspace } from './workspace-proxy.ts'
@@ -16,6 +16,7 @@ const readConnection = Schema.decodeUnknownSync(
       link: Schema.String,
       socket: Schema.NonEmptyString,
       owned: Schema.Boolean,
+      upgrade: Schema.Boolean,
       error: Schema.optionalKey(Schema.String),
     }),
   ),
@@ -306,6 +307,28 @@ const openWindow = () => {
 
   return async (line: string) => {
     const connection = readConnection(line)
+
+    if (connection.upgrade) {
+      clearTimeout(startup)
+
+      if (connection.error) {
+        dialog.showErrorBox('Could not restart the Harness service', connection.error)
+
+        return shutdown(false)
+      }
+
+      if (!(await confirmServiceUpgrade())) {
+        return shutdown(false)
+      }
+
+      if (canInteract()) {
+        startup = setTimeout(fail, 45_000)
+
+        request('restart')
+      }
+
+      return
+    }
 
     await connect(connection)
 

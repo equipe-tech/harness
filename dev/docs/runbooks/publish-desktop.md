@@ -23,6 +23,7 @@ Get authorization for the version, source commit and publication. The workflow m
 - Check the six installer links and SHA256SUMS in the [README](../../../README.md#desktop) against the release. Verify Developer ID and notarization on macOS and both Linux formats on clean machines.
 - From the previous stable app, use **Help > Check for Updates**. Confirm **Later** keeps the session open, then choose **Restart and Update** when all runs can stop. Check the installed version, saved workspace and provider access. Test installation alone for the first release.
 - When the previous stable app has **Settings > Updates**, also wait for the sidebar to show **Restart to update** or use **Check for updates** on that page. Confirm the release notes match the release, that **Later** leaves **Restart to update** available, and that the sidebar shows **Restarting…** only after **Restart and Update**. If the app reopens on the old version, it must show that the update did not install.
+- Repeat the upgrade with a service installed from the previous desktop version. Choose **Quit Harness** at the service prompt. Confirm the original service still runs. Reopen Harness and choose **Restart service** after all runs finish. Verify that the service PID changes and the sidebar and editor load.
 
 ## Back out
 
@@ -35,4 +36,5 @@ An installed client rejects downgrades. Publish a corrected higher patch from a 
 | Bun revision mismatch | Start a fresh run so every runner uses the same Bun revision. |
 | Native smoke or signing failure | Inspect the failed job. Fix permissions, runner support, credentials or package contents. Do not bypass the check. |
 | macOS loads the workspace page but not the editor | [Diagnose startup](../TOOLING.md#diagnose-a-macos-startup-failure). A WebSocket that closes after its first reply can indicate a failed workspace read. Check the SQLite version used by Bun on that runner. |
+| Blank window after upgrading a desktop with a background service | Wait for active runs to finish. Run `harness service restart` and reopen Harness. From a checkout without a linked CLI, run `bun --no-env-file apps/cli/src/main.ts service restart`. |
 | Stale tags or incomplete draft | Inspect current tags and drafts. With authorization, discard only an unpublished failed draft for that exact commit. Start a fresh run. |

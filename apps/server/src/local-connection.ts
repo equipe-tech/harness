@@ -24,18 +24,18 @@ const readPrivateText = (path: string) =>
 const publishedServer = (database: string) =>
   Effect.gen(function* () {
     const path = serverStateFile(database)
-    const { pid, url: address, socket } = yield* decodeState(yield* readPrivateText(path))
-    const url = yield* Effect.try(() => new URL(address))
+    const state = yield* decodeState(yield* readPrivateText(path))
+    const url = yield* Effect.try(() => new URL(state.url))
 
     if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1') {
       return yield* new UntrustedServerFile({ path })
     }
 
-    yield* Effect.try(() => process.kill(pid, 0))
+    yield* Effect.try(() => process.kill(state.pid, 0))
 
-    yield* requirePrivateDirectory(dirname(socket))
+    yield* requirePrivateDirectory(dirname(state.socket))
 
-    return { pid, url, socket }
+    return { ...state, url }
   }).pipe(
     Effect.mapError((error) =>
       error._tag === 'UntrustedServerFile' ? error : new ServerNotRunning(),

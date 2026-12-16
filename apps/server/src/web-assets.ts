@@ -19,21 +19,35 @@ const browserBundle = (entry: 'main' | 'dither-worker', options: Pick<Bun.BuildC
 export const buildBrowserClient = (options: Pick<Bun.BuildConfig, 'outdir'> = {}) =>
   Promise.all([browserBundle('main', options), browserBundle('dither-worker', options)])
 
-export const browserClient = Effect.promise(async () => {
-  if (bundled) {
-    const scripts = new Map<string, Blob>()
-    const files = new Bun.Glob('**/*.js')
-
-    for await (const path of files.scan({ cwd: Bun.fileURLToPath(web) })) {
-      scripts.set(`./${path}`, Bun.file(new URL(path, web)))
-    }
-
-    return scripts
-  }
-
+const developmentScripts = Effect.promise(async () => {
   const bundles = await buildBrowserClient()
 
   return new Map(
     bundles.flatMap(({ outputs }) => outputs.map((file) => [file.path, file] as const)),
   )
 })
+
+export const browserAssets = (directory = bundled ? web : undefined) =>
+  Effect.gen(function* () {
+    if (!directory) {
+      return {
+        scripts: yield* Effect.cached(developmentScripts),
+        file: (path: string) => Bun.file(new URL(path, web)),
+      }
+    }
+
+    const assets = yield* Effect.promise(async () => {
+      const files = new Bun.Glob('**/*')
+      const snapshot = new Map<string, Blob>()
+
+      for await (const path of files.scan({ cwd: Bun.fileURLToPath(directory) })) {
+        const file = Bun.file(new URL(path, directory))
+
+        snapshot.set(`./${path}`, new Blob([await file.bytes()], { type: file.type }))
+      }
+
+      return snapshot
+    })
+
+    return { scripts: Effect.succeed(assets), file: (path: string) => assets.get(`./${path}`) }
+  })

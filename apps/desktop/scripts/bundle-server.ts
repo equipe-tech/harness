@@ -10,11 +10,13 @@ const outdir = join(desktop, 'dist/server')
 const client = join(outdir, 'web')
 const wasm = Bun.resolveSync('quickjs-wasi/quickjs.wasm', agentLoop)
 
+const desktopBuild = JSON.stringify(crypto.randomUUID())
+
 const bundle = (entry: string, name: string) =>
   Bun.build({
     entrypoints: [entry],
     target: 'bun',
-    define: { HARNESS_BUNDLED: 'true' },
+    define: { HARNESS_BUNDLED: 'true', HARNESS_DESKTOP_BUILD: desktopBuild },
     minify: { syntax: true, whitespace: true },
     naming: name,
     outdir,

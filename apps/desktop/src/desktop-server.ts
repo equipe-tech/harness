@@ -3,7 +3,11 @@ import { join } from 'node:path'
 
 import { localDatabase } from '@harness/server/local-connection'
 import { withLocalServer } from '@harness/server/local-server'
-import { checkServiceInstall, localService } from '@harness/server/service-lifecycle'
+import {
+  checkServiceInstall,
+  desktopServiceUpgrade,
+  localService,
+} from '@harness/server/service-lifecycle'
 import { Effect, Queue, Redacted, Schema, Stream } from 'effect'
 
 import { attach } from './attach.ts'
@@ -51,9 +55,13 @@ export const connectDesktop = <E>(
       const exchange = (link: Redacted.Redacted<string>, socket: string, owner?: URL) =>
         Effect.gen(function* () {
           const owned = owner !== undefined
+          const upgrade = !owned && (yield* desktopServiceUpgrade({ entry, socket }))
 
           while (true) {
-            yield* send(JSON.stringify({ link: Redacted.value(link), socket, owned, error }), owner)
+            yield* send(
+              JSON.stringify({ link: Redacted.value(link), socket, owned, upgrade, error }),
+              owner,
+            )
 
             const action = yield* nextRequest(requests, owned)
 

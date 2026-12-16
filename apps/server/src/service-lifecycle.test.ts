@@ -5,7 +5,7 @@ import { BunServices } from '@effect/platform-bun'
 import { ConfigProvider, Deferred, Effect, Fiber, FileSystem, Option } from 'effect'
 
 import { readServerState } from './local-connection.ts'
-import { manageService } from './service-lifecycle.ts'
+import { manageService, needsServiceUpgrade } from './service-lifecycle.ts'
 import type { ServiceOperation } from './service-lifecycle.ts'
 import { userService } from './service-manager.ts'
 
@@ -111,6 +111,26 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
 
   const owner = Option.getOrThrow(yield* readServerState(database))
   const target = { entry, socket: owner.socket }
+
+  const upgrade = (service = manager, connection = target) =>
+    needsServiceUpgrade(database, service, connection, 'new-build')
+
+  const legacy = yield* upgrade()
+  const differentOwner = yield* upgrade(other)
+  const differentEntry = yield* upgrade(manager, { ...target, entry: '/another/server.js' })
+  const previousSocket = yield* upgrade(manager, { ...target, socket: '/previous/server.sock' })
+  const state = `${database}.server.json`
+
+  const publish = (desktopBuild: string) =>
+    fs.writeFileString(state, JSON.stringify({ ...owner, desktopBuild }))
+
+  yield* publish('old-build')
+
+  const outdated = yield* upgrade()
+
+  yield* publish('new-build')
+
+  const current = yield* upgrade()
   let first = true
 
   const replacing = {
@@ -166,6 +186,7 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
 
   return {
     file,
+    upgrades: { legacy, differentOwner, differentEntry, previousSocket, outdated, current },
     replaced: replaced._tag,
     blocked,
     installedAtLogin,
@@ -191,6 +212,17 @@ beforeAll(async () => {
   observed = await Effect.runPromise(
     lifecycle.pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds')),
   )
+})
+
+test('only a legacy or outdated service from this installation needs a restart before pairing', () => {
+  expect(observed.upgrades).toEqual({
+    legacy: true,
+    outdated: true,
+    current: false,
+    differentOwner: false,
+    differentEntry: false,
+    previousSocket: false,
+  })
 })
 
 test('install reuses its server and restart refuses a different owner', () => {

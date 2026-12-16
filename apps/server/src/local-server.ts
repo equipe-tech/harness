@@ -83,6 +83,11 @@ export const serverPort = Config.schema(
   'HARNESS_PORT',
 ).pipe(Config.withDefault(9411))
 
+declare const HARNESS_DESKTOP_BUILD: string
+
+export const desktopBuild =
+  typeof HARNESS_DESKTOP_BUILD === 'string' ? HARNESS_DESKTOP_BUILD : undefined
+
 const encodeState = Schema.encodeEffect(Schema.fromJsonString(ServerState))
 
 const publish = Effect.fnUntraced(function* (
@@ -111,7 +116,12 @@ const publish = Effect.fnUntraced(function* (
 
   yield* create(
     draft,
-    yield* encodeState({ pid: process.pid, url: address.url.href, socket: address.socket }),
+    yield* encodeState({
+      pid: process.pid,
+      url: address.url.href,
+      socket: address.socket,
+      ...(desktopBuild && { desktopBuild }),
+    }),
   )
 
   yield* fs.rename(draft, stateFile)

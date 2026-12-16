@@ -70,7 +70,7 @@ const workspace = (socket: string, code: string) =>
     const link = new URL(`/pair#token=${code}`, port.url).href
 
     return {
-      message: JSON.stringify({ link, socket, owned: false }),
+      message: JSON.stringify({ link, socket, owned: false, upgrade: false }),
       ready: result.promise,
       server,
       contacts: () => contacts,

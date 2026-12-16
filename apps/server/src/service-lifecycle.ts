@@ -4,7 +4,7 @@ import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
 import { Config, Data, Effect, Fiber, FileSystem, Option, Schedule } from 'effect'
 
 import { localDatabase, readServerState } from './local-connection.ts'
-import { serverPort } from './local-server.ts'
+import { desktopBuild, serverPort } from './local-server.ts'
 import { registration, ServiceError } from './service-manager.ts'
 import type { userService } from './service-manager.ts'
 import { prepareRegistration } from './service-registration.ts'
@@ -100,6 +100,43 @@ const inspectService = Effect.fnUntraced(function* (
 
   return { ...current, installed, owner }
 })
+
+export const needsServiceUpgrade = Effect.fnUntraced(function* (
+  database: string,
+  manager: Manager,
+  target: DesktopTarget,
+  build: string,
+) {
+  const owner = Option.getOrUndefined(yield* readServerState(database))
+
+  if (!owner || owner.socket !== target.socket || owner.desktopBuild === build) {
+    return false
+  }
+
+  const fs = yield* FileSystem.FileSystem
+
+  if (!(yield* fs.exists(manager.file))) {
+    return false
+  }
+
+  yield* prepareRegistration(manager.file, false)
+
+  const file = yield* fs.readFileString(manager.file)
+  const program = manager.program({ executable: process.execPath, entry: target.entry })
+
+  return file.split('\n').includes(program) && (yield* manager.inspect).pid === owner.pid
+})
+
+export const desktopServiceUpgrade = (target: DesktopTarget) =>
+  Effect.gen(function* () {
+    if (!desktopBuild) {
+      return false
+    }
+
+    const database = yield* localDatabase
+
+    return yield* needsServiceUpgrade(database, yield* registration(database), target, desktopBuild)
+  }).pipe(Effect.orElseSucceed(() => false))
 
 const notInstalled = (action: ServiceOperation) =>
   action === 'restart'

@@ -16,7 +16,9 @@ type Launch = {
   readonly port: number
 }
 
-const argumentsFor = ({ executable, entry }: Launch) => [
+type Program = Pick<Launch, 'executable' | 'entry'>
+
+const argumentsFor = ({ executable, entry }: Program) => [
   executable,
   '--no-env-file',
   '--no-install',
@@ -34,12 +36,15 @@ const environment = ({ home, path, database, port }: Launch) => ({
 
 const plistString = (value: string) => `<string>${Bun.escapeHTML(value)}</string>`
 
+const launchArguments = (program: Program) =>
+  `<array>${argumentsFor(program).map(plistString).join('')}</array>`
+
 const launchAgent = (label: string, launch: Launch) => `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
 <dict>
 <key>Label</key>${plistString(label)}
 <key>ProgramArguments</key>
-<array>${argumentsFor(launch).map(plistString).join('')}</array>
+${launchArguments(launch)}
 <key>EnvironmentVariables</key>
 <dict>${Object.entries(environment(launch))
   .map(([key, value]) => `<key>${key}</key>${plistString(value)}`)
@@ -52,12 +57,15 @@ const launchAgent = (label: string, launch: Launch) => `<?xml version="1.0" enco
 
 const unitString = (value: string) => JSON.stringify(value.replaceAll('%', '%%'))
 
+const execStart = (program: Program) =>
+  `ExecStart=:${argumentsFor(program).map(unitString).join(' ')}`
+
 const systemdUnit = (launch: Launch) => `[Unit]
 Description=Harness local server
 
 [Service]
 Type=exec
-ExecStart=:${argumentsFor(launch).map(unitString).join(' ')}
+${execStart(launch)}
 ${Object.entries(environment(launch))
   .map(([key, value]) => `Environment=${unitString(`${key}=${value}`)}`)
   .join('\n')}
@@ -137,6 +145,7 @@ export const userService = (
       file,
       home,
       render: (launch: Launch) => launchAgent(label, launch),
+      program: launchArguments,
       inspect,
       ready: Effect.asVoid(invoke('/bin/launchctl', ['print-disabled', domain])),
       enable: Effect.void,
@@ -164,6 +173,7 @@ export const userService = (
     file,
     home,
     render: systemdUnit,
+    program: execStart,
     ready: Effect.asVoid(systemctl('show', '--property=Version', '--value')),
     enable: Effect.asVoid(systemctl('enable', name)),
     enabled: systemctl('show', '--property=UnitFileState', '--value', name).pipe(

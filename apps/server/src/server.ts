@@ -40,7 +40,7 @@ import { ThreadCreation } from './thread-creation.ts'
 import { ThreadDeletion } from './thread-deletion.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { ThreadOrganization } from './thread-organization.ts'
-import { browserClient, web } from './web-assets.ts'
+import { browserAssets } from './web-assets.ts'
 import { workspaceHandlers } from './workspace-handlers.ts'
 import type { WorkspaceReader } from './workspace.ts'
 
@@ -86,8 +86,7 @@ const responseHeaders = (method: string, path: string, status: number) => {
   return headers
 }
 
-const fileResponse = (path: string) =>
-  Effect.sync(() => HttpServerResponse.fromWeb(new Response(Bun.file(new URL(path, web)))))
+type BrowserAssets = Effect.Success<ReturnType<typeof browserAssets>>
 
 const denied = (status: 401 | 403) => HttpServerResponse.empty({ status, headers })
 
@@ -134,7 +133,7 @@ type BrowserSessions = Effect.Success<ReturnType<typeof browserSessions>>
 type Authorize = (authorization: string | undefined) => Effect.Effect<boolean>
 
 const scriptRoute = (
-  client: typeof browserClient,
+  client: BrowserAssets['scripts'],
   name: '/main.js' | '/dither-worker.js' | '/chunks/:name',
 ) =>
   HttpRouter.add(
@@ -151,8 +150,17 @@ const scriptRoute = (
     }),
   )
 
-const pages = (sessions: BrowserSessions | undefined, client: typeof browserClient) =>
-  Layer.mergeAll(
+const pages = (sessions: BrowserSessions | undefined, { scripts, file }: BrowserAssets) => {
+  const fileResponse = (path: string) =>
+    Effect.sync(() => {
+      const asset = file(path)
+
+      return asset === undefined
+        ? HttpServerResponse.empty({ status: 404 })
+        : HttpServerResponse.fromWeb(new Response(asset))
+    })
+
+  return Layer.mergeAll(
     HttpRouter.add('GET', '/', fileResponse('index.html')),
     HttpRouter.add('GET', '/locked', fileResponse('locked.html')),
     sessions === undefined
@@ -162,9 +170,9 @@ const pages = (sessions: BrowserSessions | undefined, client: typeof browserClie
           HttpRouter.add('POST', sessionPath, sessions.pair),
           HttpRouter.add('POST', pairingPath, Effect.map(sessions.link, HttpServerResponse.text)),
         ),
-    scriptRoute(client, '/main.js'),
-    scriptRoute(client, '/dither-worker.js'),
-    scriptRoute(client, '/chunks/:name'),
+    scriptRoute(scripts, '/main.js'),
+    scriptRoute(scripts, '/dither-worker.js'),
+    scriptRoute(scripts, '/chunks/:name'),
     HttpRouter.add('GET', '/tokens.css', fileResponse('src/tokens.css')),
     HttpRouter.add('GET', '/styles.css', fileResponse('src/styles.css')),
     HttpRouter.add('GET', '/mermaid.css', fileResponse('src/mermaid.css')),
@@ -175,6 +183,7 @@ const pages = (sessions: BrowserSessions | undefined, client: typeof browserClie
     HttpRouter.add('GET', '/grain.svg', fileResponse('assets/grain.svg')),
     HttpRouter.add('GET', '/favicon.svg', fileResponse('assets/favicon.svg')),
   )
+}
 
 const requestGuard = (url: URL, authorize: Authorize) =>
   HttpRouter.middleware(
@@ -352,7 +361,7 @@ export const serveWorkspace = (options: ServeOptions) =>
       }),
     ).pipe(Layer.provide([runtime, authorization, RpcSerialization.layerJson]))
 
-    const client = yield* Effect.cached(browserClient)
+    const client = yield* browserAssets()
 
     const routes = Layer.mergeAll(rpc, pages(sessions, client)).pipe(
       Layer.provide(requestGuard(url, authorize)),
