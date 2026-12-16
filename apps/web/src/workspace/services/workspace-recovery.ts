@@ -21,11 +21,11 @@ export type WorkspaceOutage = {
   readonly cause: WorkspaceRecovery['cause']
   readonly start: bigint
   readonly connectedMs: number | undefined
-  readonly hadWorkspace: boolean
+  readonly hadLiveWorkspace: boolean
 }
 
 export const workspaceRecovered = Effect.fnUntraced(function* (
-  { start, cause, connectedMs, hadWorkspace }: WorkspaceOutage,
+  { start, cause, connectedMs, hadLiveWorkspace }: WorkspaceOutage,
   snapshot: WireWorkspace,
 ) {
   const durationMs = Duration.toMillis((yield* Clock.monotonicTimeNanos) - start)
@@ -34,7 +34,7 @@ export const workspaceRecovered = Effect.fnUntraced(function* (
     Effect.annotateLogs({ recoveryRows: snapshot.threads.length }),
   )
 
-  if (hadWorkspace && !snapshot.preview) {
+  if (hadLiveWorkspace && !snapshot.preview) {
     const report = yield* ReportRecovery
 
     yield* report({

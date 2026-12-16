@@ -124,7 +124,7 @@ const observeWorkspace = (open: OpenWatch) => {
       const connectedMs =
         connectedAt === undefined ? undefined : Duration.toMillis(start - connectedAt)
 
-      outage = { start, cause, connectedMs, hadWorkspace: held !== undefined }
+      outage = { start, cause, connectedMs, hadLiveWorkspace: held?.workspace.preview === false }
 
       yield* Effect.logInfo({ event: 'workspace.disconnected', cause, connectedMs }).pipe(
         Effect.annotateLogs({ ...traffic }),
