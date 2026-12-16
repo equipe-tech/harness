@@ -158,11 +158,11 @@ export const makeTimeline = (
     }
   }
 
-  const discardStreamed = (runId: RunId, retriedResponse?: ResponseId) => {
+  const discardStreamed = (runId: RunId, responseId?: ResponseId, retried = false) => {
     if (
       !streamed ||
       streamed.runId !== runId ||
-      (retriedResponse !== undefined && streamed.responseId !== retriedResponse)
+      (responseId !== undefined && streamed.responseId !== responseId)
     ) {
       return
     }
@@ -170,7 +170,7 @@ export const makeTimeline = (
     discardedResponses.add(streamed.responseId)
 
     if (streamed.text) {
-      const suffix = retriedResponse === undefined ? '' : ' The retry writes a new response.'
+      const suffix = retried ? ' The retry writes a new response.' : ''
 
       writer.line(`Discarded the uncommitted text above.${suffix}`)
     }
@@ -230,7 +230,7 @@ export const makeTimeline = (
 
         discardStreamed(runId)
       },
-      ResponseRetryScheduled: ({ runId, responseId }) => discardStreamed(runId, responseId),
+      ResponseRetryScheduled: ({ runId, responseId }) => discardStreamed(runId, responseId, true),
     }),
     Match.orElse(() => undefined),
   )
