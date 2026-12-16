@@ -9,11 +9,20 @@ import type {
 } from '@harness/contracts/workspace-rpc'
 import { WireWorkspace } from '@harness/contracts/workspace-sync'
 import { Deferred, Effect, Fiber, Layer, Logger, Queue, Redacted, Schema, Stream } from 'effect'
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientRequest,
+  HttpClientResponse,
+  HttpServerRequest,
+} from 'effect/http'
+import type { HttpClientError } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 import { Socket } from 'effect/socket'
 import { TestClock } from 'effect/testing'
 
 import { interruptibleWatch, workspaceProtocol } from '../../workspace-rpc.test-utils.ts'
+import { workspaceRecovered, workspaceRecoveryReports } from './workspace-recovery.ts'
 import {
   applyThreadFrame,
   ThreadWatch,
@@ -306,6 +315,102 @@ const workspacePeer = Effect.gen(function* () {
 const workspaceLogs = (events: Array<unknown>) =>
   Logger.layer([Logger.map(Logger.formatStructured, ({ message }) => events.push(message))])
 
+const recoveryReports = (requests: Array<unknown>, reply: Effect.Effect<Response>) => {
+  const http = HttpClient.makeWith<
+    HttpClientError.HttpClientError,
+    never,
+    HttpClientError.HttpClientError,
+    never
+  >(
+    (input) =>
+      Effect.gen(function* () {
+        const request = yield* input
+        const body = yield* HttpServerRequest.fromClientRequest(request).json.pipe(Effect.orDie)
+
+        requests.push({ path: request.url, authorization: request.headers.authorization, body })
+
+        return HttpClientResponse.fromWeb(request, yield* reply)
+      }),
+    Effect.succeed,
+  )
+
+  return workspaceRecoveryReports(Redacted.make('fixture')).pipe(
+    Layer.provide(Layer.succeed(HttpClient.HttpClient, http)),
+  )
+}
+
+const pendingRecoveryReport = Effect.gen(function* () {
+  const started = yield* Deferred.make<AbortSignal>()
+
+  const send = (input: Request | URL | string, init?: RequestInit) => {
+    const { signal } = new Request(input, init)
+
+    Deferred.doneUnsafe(started, Effect.succeed(signal))
+
+    return new Promise<Response>((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+    })
+  }
+
+  const reports = workspaceRecoveryReports(Redacted.make('fixture')).pipe(
+    Layer.updateService(HttpClient.HttpClient, (client) =>
+      HttpClient.makeWith(
+        (input) =>
+          client.postprocess(
+            Effect.map(input, HttpClientRequest.prependUrl('https://fixture.test')),
+          ),
+        client.preprocess,
+      ),
+    ),
+    Layer.provide(FetchHttpClient.layer),
+    Layer.provide(
+      Layer.succeed(FetchHttpClient.Fetch, Object.assign(send, { preconnect: fetch.preconnect })),
+    ),
+  )
+
+  const session = yield* Layer.build(reports)
+
+  yield* workspaceRecovered(
+    { start: 0n, cause: 'StreamEnded', connectedMs: 0, hadLiveWorkspace: true },
+    { threads: [row], preview: false },
+  ).pipe(Effect.provide(session))
+
+  const signal = yield* Deferred.await(started)
+
+  expect(signal.aborted).toBe(false)
+
+  return signal
+})
+
+test('aborts a pending recovery fetch at two seconds while the session stays open', () =>
+  Effect.gen(function* () {
+    const signal = yield* pendingRecoveryReport
+
+    yield* TestClock.adjust('1999 millis')
+
+    expect(signal.aborted).toBe(false)
+
+    yield* TestClock.adjust('1 millis')
+
+    expect(signal.aborted).toBe(true)
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([TestClock.layer(), workspaceLogs([])]),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))
+
+test('ending the session aborts a pending recovery fetch before its deadline', () =>
+  Effect.gen(function* () {
+    const signal = yield* Effect.scoped(pendingRecoveryReport)
+
+    expect(signal.aborted).toBe(true)
+  }).pipe(
+    Effect.provide([TestClock.layer(), workspaceLogs([])]),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))
+
 test('keeps the workspace through a late frame, then recovers missed changes after prolonged silence', async () => {
   const events: Array<unknown> = []
   const initial = { threads: [row], preview: false }
@@ -364,9 +469,40 @@ test('keeps the workspace through a late frame, then recovers missed changes aft
   ])
 })
 
+test('does not report a retry before the first confirmed workspace as a recovered outage', async () => {
+  const requests: Array<unknown> = []
+
+  await Effect.gen(function* () {
+    const { updates, subscribe, ended } = yield* workspacePeer
+    const first = yield* subscribe
+
+    yield* first(new Socket.SocketError({ reason: new Socket.SocketCloseError({ code: 1006 }) }))
+
+    yield* ended
+
+    yield* TestClock.adjust('1 second')
+
+    const retry = yield* subscribe
+
+    yield* retry({ threads: [row], preview: false })
+
+    yield* Queue.take(updates)
+
+    yield* TestClock.adjust('1 second')
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([TestClock.layer(), workspaceLogs([]), recoveryReports(requests, Effect.never)]),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+
+  expect(requests).toEqual([])
+})
+
 test('reports one outage across socket closes without logging close details or normal teardown', async () => {
   const events: Array<unknown> = []
   const counters: Array<unknown> = []
+  const requests: Array<unknown> = []
 
   const logs = Logger.layer([
     Logger.map(Logger.formatStructured, ({ message, annotations }) => {
@@ -410,16 +546,20 @@ test('reports one outage across socket closes without logging close details or n
 
     const resume = yield* subscribe
 
+    expect(requests).toEqual([])
+
     yield* resume(snapshot)
 
     yield* Queue.take(updates)
 
     yield* resume(closed)
 
-    yield* Queue.take(updates)
+    expect(yield* Queue.take(updates)).toMatchObject({ reconnecting: true })
+
+    yield* TestClock.adjust('3 seconds')
   }).pipe(
     Effect.scoped,
-    Effect.provide([TestClock.layer(), logs]),
+    Effect.provide([TestClock.layer(), logs, recoveryReports(requests, Effect.never)]),
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )
@@ -433,6 +573,25 @@ test('reports one outage across socket closes without logging close details or n
   expect(counters[0]).toMatchObject({ fullSnapshots: 2, receivedRows: 3 })
   expect(counters[1]).toMatchObject({ recoveryRows: 1 })
   expect(counters[2]).toMatchObject({ fullSnapshots: 1, receivedRows: 1 })
+
+  expect(requests).toEqual([
+    {
+      path: '/rpc/',
+      authorization: 'Bearer fixture',
+      body: {
+        _tag: 'Request',
+        tag: 'ReportWorkspaceRecovery',
+        id: expect.any(Number),
+        headers: [],
+        payload: {
+          cause: 'SocketCloseError',
+          connectedMs: 2000,
+          recoveryMs: 2000,
+          outcome: 'Snapshot',
+        },
+      },
+    },
+  ])
 })
 
 test('marks retained rows as reconnecting until a fresh snapshot reorders and edits them', async () => {
@@ -600,7 +759,7 @@ const reconnectWorkspace = Effect.gen(function* () {
 
   yield* send({ threads: [row], preview: false, sync: { _tag: 'Snapshot', cursor } })
 
-  yield* Queue.take(peer.updates)
+  const initial = yield* Queue.take(peer.updates)
 
   yield* send(new Socket.SocketError({ reason: new Socket.SocketCloseError({ code: 1006 }) }))
 
@@ -619,11 +778,98 @@ const reconnectWorkspace = Effect.gen(function* () {
 
   expect(peer.resumes).toEqual([undefined, JSON.stringify(cursor)])
 
-  return { ...peer, resume, cursor }
+  return { ...peer, resume, cursor, initial }
+})
+
+test('publishes live to preview and preview to live recoveries without reporting either', async () => {
+  const requests: Array<unknown> = []
+
+  await Effect.gen(function* () {
+    const { updates, subscribe, ended, resume } = yield* reconnectWorkspace
+    const preview = { threads: [{ ...row, id: ThreadId.make('demo') }], preview: true }
+
+    yield* resume(preview)
+
+    expect(yield* Queue.take(updates)).toEqual({ ...preview, reconnectGeneration: 1 })
+
+    yield* resume(new Socket.SocketError({ reason: new Socket.SocketCloseError({ code: 1006 }) }))
+
+    expect(yield* Queue.take(updates)).toEqual({
+      ...preview,
+      reconnecting: true,
+      reconnectGeneration: 2,
+    })
+
+    yield* ended
+
+    yield* TestClock.adjust('1 second')
+
+    expect(requests).toEqual([])
+
+    const live = yield* subscribe
+
+    yield* live({ threads: [row], preview: false })
+
+    expect(yield* Queue.take(updates)).toEqual({
+      threads: [row],
+      preview: false,
+      reconnectGeneration: 2,
+    })
+
+    yield* TestClock.adjust('1 second')
+
+    expect(requests).toEqual([])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([TestClock.layer(), workspaceLogs([]), recoveryReports(requests, Effect.never)]),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
+test('a verified synchronized resume retains the rows and reports Synchronized exactly once', async () => {
+  const requests: Array<unknown> = []
+
+  await Effect.gen(function* () {
+    const { updates, resume, cursor, initial } = yield* reconnectWorkspace
+
+    yield* resume({
+      threads: [],
+      preview: false,
+      sync: {
+        _tag: 'Synchronized',
+        cursor,
+        proof: 'c0af542127f911d3b2ed258c82e4aaed0258e2a7220d2a30d315d1f759e0cc4e',
+      },
+    })
+
+    const recovered = yield* Queue.take(updates)
+
+    expect(recovered).toEqual({ threads: [row], preview: false, reconnectGeneration: 1 })
+    expect(recovered.threads[0]).toBe(initial.threads[0])
+
+    yield* TestClock.adjust('2 seconds')
+
+    expect(requests).toHaveLength(1)
+
+    expect(requests[0]).toMatchObject({
+      body: {
+        tag: 'ReportWorkspaceRecovery',
+        payload: { cause: 'SocketCloseError', outcome: 'Synchronized', recoveryMs: 1000 },
+      },
+    })
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([TestClock.layer(), workspaceLogs([]), recoveryReports(requests, Effect.never)]),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
 })
 
 test('a verified resume delta publishes the recovered list without a reset', async () => {
   const events: Array<unknown> = []
+  const requests: Array<unknown> = []
+  const refused = recoveryReports(requests, Effect.succeed(new Response(null, { status: 401 })))
 
   await Effect.gen(function* () {
     const { updates, resumes, ended, resume, cursor: from } = yield* reconnectWorkspace
@@ -655,9 +901,13 @@ test('a verified resume delta publishes the recovered list without a reset', asy
     yield* TestClock.adjust('2 seconds')
 
     expect(resumes).toEqual([undefined, JSON.stringify(from)])
+
+    expect(requests).toMatchObject([
+      { body: { payload: { cause: 'SocketCloseError', outcome: 'Delta', recoveryMs: 1000 } } },
+    ])
   }).pipe(
     Effect.scoped,
-    Effect.provide([TestClock.layer(), workspaceLogs(events)]),
+    Effect.provide([TestClock.layer(), workspaceLogs(events), refused]),
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )
@@ -665,6 +915,7 @@ test('a verified resume delta publishes the recovered list without a reset', asy
 
 test('a wrong recovery checksum forces a fresh subscription without reporting success or blanking the list', async () => {
   const events: Array<unknown> = []
+  const requests: Array<unknown> = []
 
   await Effect.gen(function* () {
     const { updates, subscribe, resumes, ended, resume, cursor } = yield* reconnectWorkspace
@@ -684,6 +935,7 @@ test('a wrong recovery checksum forces a fresh subscription without reporting su
     expect(resumes.at(-1)).toBe('reset')
     expect(yield* Queue.size(updates)).toBe(0)
     expect(events).toHaveLength(1)
+    expect(requests).toEqual([])
 
     yield* reset({ threads: [], preview: false })
 
@@ -694,9 +946,19 @@ test('a wrong recovery checksum forces a fresh subscription without reporting su
     })
 
     expect(events.at(-1)).toMatchObject({ event: 'workspace.recovered' })
+
+    yield* TestClock.adjust('1 second')
+
+    expect(requests).toMatchObject([
+      { body: { payload: { cause: 'SocketCloseError', outcome: 'Snapshot', recoveryMs: 3000 } } },
+    ])
   }).pipe(
     Effect.scoped,
-    Effect.provide([TestClock.layer(), workspaceLogs(events)]),
+    Effect.provide([
+      TestClock.layer(),
+      workspaceLogs(events),
+      recoveryReports(requests, Effect.never),
+    ]),
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )

@@ -4,15 +4,20 @@ import {
   modelResponseSpan,
   serverStallSpan,
   TraceLine,
+  workspaceDurationLimitMs,
+  WorkspaceRecovery,
+  workspaceRecoverySpan,
 } from '@harness/contracts/server-trace'
 import type { ChildGroup, SpanRecord, TraceRecord } from '@harness/contracts/server-trace'
-import { Option, Schema } from 'effect'
+import { Array as Arr, Option, Schema } from 'effect'
 
 import { tokenTables } from './token-summary.ts'
 
 type VitalsRecord = Extract<TraceRecord, { readonly _tag: 'Vitals' }>
 
 const decodeLine = Schema.decodeUnknownOption(TraceLine)
+
+const decodeRecovery = Schema.decodeUnknownOption(WorkspaceRecovery, { onExcessProperty: 'error' })
 
 const topCommandCount = 5
 const commandTextWidth = 80
@@ -78,6 +83,44 @@ const numberAttribute = (span: SpanRecord, key: string) => {
   const value = span.attributes[key]
 
   return typeof value === 'number' ? value : 0
+}
+
+const browserDuration = (ms: number) => (ms === workspaceDurationLimitMs ? '>=7 days' : `${ms} ms`)
+
+const workspaceRecoveries = (spans: ReadonlyArray<SpanRecord>) => {
+  const reports = spans.flatMap(({ status, attributes }) =>
+    status === 'Ok' ? Option.toArray(decodeRecovery(attributes)) : [],
+  )
+
+  if (reports.length === 0) {
+    return []
+  }
+
+  const groups = Arr.groupBy(reports, ({ cause, outcome }) => `${cause}:${outcome}`)
+
+  const rows = Object.values(groups).map((group) => {
+    const connected = group
+      .flatMap(({ connectedMs }) => connectedMs ?? [])
+      .toSorted((a, b) => a - b)
+
+    const recovery = group.map(({ recoveryMs }) => recoveryMs).toSorted((a, b) => a - b)
+
+    return [
+      group[0].cause,
+      group[0].outcome,
+      String(group.length),
+      connected.length === 0 ? 'n/a' : browserDuration(percentile(connected, 0.5)),
+      browserDuration(percentile(recovery, 0.5)),
+      browserDuration(percentile(recovery, 0.95)),
+      browserDuration(percentile(recovery, 1)),
+    ]
+  })
+
+  return [
+    '',
+    'Browser workspace recoveries (disconnect detection to verified list, by server receipt)',
+    ...table(['CAUSE', 'OUTCOME', 'REPORTS', 'CONNECTED P50', 'RECOVERY P50', 'P95', 'MAX'], rows),
+  ]
 }
 
 const historyWrites = (writes: ReadonlyArray<SpanRecord>, windowMs: number) => {
@@ -177,6 +220,7 @@ export const summarizeTrace = (
   file: string,
   lines: ReadonlyArray<string>,
   since: Option.Option<number>,
+  recoveryLines: ReadonlyArray<string> = [],
 ) => {
   const content = lines.filter((line) => line.trim() !== '')
   const decoded = content.flatMap((line) => Option.toArray(decodeLine(line)))
@@ -196,8 +240,17 @@ export const summarizeTrace = (
   const unreadable =
     skipped === 0 ? '' : `, ${skipped} unreadable ${skipped === 1 ? 'line' : 'lines'} skipped`
 
+  const reports = recoveryLines
+    .flatMap((line) => Option.toArray(decodeLine(line)))
+    .filter(
+      (record): record is SpanRecord =>
+        record._tag === 'Span' &&
+        record.name === workspaceRecoverySpan &&
+        record.startedAt >= cutoff,
+    )
+
   if (records.length === 0) {
-    return `No trace records in ${file}${unreadable}.`
+    return [`No trace records in ${file}${unreadable}.`, ...workspaceRecoveries(reports)].join('\n')
   }
 
   const start = Math.max(cutoff, min(records.map(recordTime)))
@@ -212,7 +265,11 @@ export const summarizeTrace = (
   return [
     header,
     '',
-    ...spanTable(spans),
+    ...spanTable(spans.filter(({ name }) => name !== workspaceRecoverySpan)),
+    ...workspaceRecoveries([
+      ...spans.filter(({ name }) => name === workspaceRecoverySpan),
+      ...reports,
+    ]),
     '',
     'Tokens by model',
     ...table(tokens.models.header, tokens.models.rows),

@@ -1,8 +1,10 @@
 import {
   commandProcessSpan,
   historyWriteSpan,
+  recoveryTraceFile,
   rotatedTraceFile,
   TraceLine,
+  workspaceRecoverySpan,
 } from '@harness/contracts/server-trace'
 import type { SpanAttribute, SpanRecord, TraceRecord } from '@harness/contracts/server-trace'
 import {
@@ -22,7 +24,7 @@ import {
 import { appendPrivateFile } from './private-file.ts'
 
 const rotationBytes = 20 * 1024 * 1024
-const queueCapacity = 10_000
+const recoveryRotationBytes = 1024 * 1024
 const shortSpanMs = 10
 
 const encodeLine = Schema.encodeSync(TraceLine)
@@ -89,7 +91,8 @@ const spanRecord = (span: RecordedSpan): Option.Option<SpanRecord> => {
     durationMs < shortSpanMs &&
     span.events.length === 0 &&
     span.name !== commandProcessSpan &&
-    span.name !== historyWriteSpan
+    span.name !== historyWriteSpan &&
+    span.name !== workspaceRecoverySpan
   ) {
     return Option.none()
   }
@@ -119,29 +122,20 @@ export type ServerTrace = {
   readonly forgetThreads: (threads: ReadonlyArray<string>) => Effect.Effect<void>
 }
 
-export const makeServerTrace = Effect.fnUntraced(function* (
+const makeTraceWriter = Effect.fnUntraced(function* (
   file: string,
-  rotateAt = rotationBytes,
+  rotateAt: number,
+  queueCapacity: number,
 ) {
   const fs = yield* FileSystem.FileSystem
-  const queue = yield* Queue.dropping<TraceEntry, Cause.Done>(queueCapacity)
-  const open = new Set<Tracer.Span>()
+  const queue = yield* Queue.bounded<TraceEntry, Cause.Done>(queueCapacity)
   const forgotten = new Set<string>()
-  let latestVitals: VitalsRecord | undefined
   let failing = false
 
   let size = yield* fs.stat(file).pipe(
     Effect.map((info) => Number(info.size)),
     Effect.orElseSucceed(() => 0),
   )
-
-  const write = (record: TraceRecord) => {
-    if (record._tag === 'Vitals') {
-      latestVitals = record
-    }
-
-    Queue.offerUnsafe(queue, record)
-  }
 
   const append = Effect.fnUntraced(function* (text: string) {
     const bytes = Buffer.byteLength(text)
@@ -245,10 +239,14 @@ export const makeServerTrace = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       const done = yield* Deferred.make<void>()
 
-      if (Queue.offerUnsafe(queue, { _tag: 'ForgetThreads', threads, done })) {
-        yield* Deferred.await(done)
+      const accepted = yield* Queue.offer(queue, { _tag: 'ForgetThreads', threads, done })
+
+      if (!accepted) {
+        return yield* Effect.logWarning('Trace writer closed before thread cleanup.')
       }
-    })
+
+      yield* Deferred.await(done)
+    }).pipe(Effect.uninterruptible)
 
   const writer = yield* Queue.takeAll(queue).pipe(
     Effect.flatMap((entries) => Effect.uninterruptible(writeBatch(entries))),
@@ -261,6 +259,33 @@ export const makeServerTrace = Effect.fnUntraced(function* (
   yield* Effect.addFinalizer(() =>
     Queue.end(queue).pipe(Effect.andThen(Fiber.await(writer)), Effect.asVoid),
   )
+
+  return {
+    write: (record: TraceRecord) => Queue.offerUnsafe(queue, record),
+    forgetThreads,
+  }
+})
+
+export const makeServerTrace = Effect.fnUntraced(function* (
+  file: string,
+  rotateAt: number = rotationBytes,
+) {
+  const diagnostics = yield* makeTraceWriter(file, rotateAt, 10_000)
+  const recoveries = yield* makeTraceWriter(recoveryTraceFile(file), recoveryRotationBytes, 64)
+  const open = new Set<Tracer.Span>()
+  let latestVitals: VitalsRecord | undefined
+
+  const write = (record: TraceRecord) => {
+    if (record._tag === 'Vitals') {
+      latestVitals = record
+    } else if (record.name === workspaceRecoverySpan) {
+      recoveries.write(record)
+
+      return
+    }
+
+    diagnostics.write(record)
+  }
 
   const ended = (span: RecordedSpan) => {
     open.delete(span)
@@ -283,6 +308,6 @@ export const makeServerTrace = Effect.fnUntraced(function* (
     write,
     latestVitals: () => latestVitals,
     openSpans: () => open.values(),
-    forgetThreads,
+    forgetThreads: diagnostics.forgetThreads,
   } satisfies ServerTrace
 })

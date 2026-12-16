@@ -2,6 +2,8 @@ import { Schema } from 'effect'
 
 export const serverTraceFile = (database: string) => `${database}.trace.ndjson`
 
+export const recoveryTraceFile = (file: string) => `${file}.recoveries`
+
 export const rotatedTraceFile = (file: string) => `${file}.1`
 
 export const commandProcessSpan = 'Command.process'
@@ -9,6 +11,33 @@ export const commandProcessSpan = 'Command.process'
 export const historyWriteSpan = 'ThreadStore.write'
 
 export const serverStallSpan = 'Server.stall'
+
+export const workspaceRecoverySpan = 'Browser.workspaceRecovery'
+
+export const workspaceDurationLimitMs = 604_800_000
+
+const WorkspaceDuration = Schema.Natural.check(Schema.isLessThanOrEqualTo(workspaceDurationLimitMs))
+
+export const WorkspaceRecovery = Schema.Struct({
+  cause: Schema.Literals([
+    'PingTimeout',
+    'SocketCloseError',
+    'SocketOpenError',
+    'SocketReadError',
+    'SocketWriteError',
+    'SocketUpgradeError',
+    'RpcClientDefect',
+    'Unavailable',
+    'StreamEnded',
+    'InvalidFrame',
+    'Other',
+  ]),
+  outcome: Schema.Literals(['Snapshot', 'Delta', 'Synchronized']),
+  connectedMs: Schema.optionalKey(WorkspaceDuration),
+  recoveryMs: WorkspaceDuration,
+})
+
+export type WorkspaceRecovery = typeof WorkspaceRecovery.Type
 
 export const modelResponseSpan = 'Model.response'
 

@@ -146,6 +146,58 @@ test('summarizes spans, command processes, and vitals within the window', () => 
   )
 })
 
+test('groups only valid browser reports by receipt, never treating server spans as outage time', () => {
+  const report = {
+    cause: 'SocketCloseError',
+    outcome: 'Delta',
+    recoveryMs: 4300,
+    connectedMs: 13_000,
+  }
+
+  const snapshot = { cause: 'SocketCloseError', outcome: 'Snapshot', recoveryMs: 2100 }
+
+  const records = [
+    span('Browser.workspaceRecovery', start - 1, 50, report),
+    span('Browser.workspaceRecovery', start, 0.1, report),
+    span('Browser.workspaceRecovery', start + 1, 2, { ...report, recoveryMs: 7900 }),
+    span('Browser.workspaceRecovery', start + 2, 1, { ...report, cause: 'private reason' }),
+    span('Browser.workspaceRecovery', start + 3, 1, { ...report, recoveryMs: -1 }),
+    span('Browser.workspaceRecovery', start + 4, 1, { ...report, outcome: 'private outcome' }),
+    span('Browser.workspaceRecovery', start + 5, 1, {
+      cause: 'StreamEnded',
+      outcome: 'Snapshot',
+      recoveryMs: 604_800_000,
+    }),
+    span('Browser.workspaceRecovery', start + 6, 1, snapshot),
+    span('Browser.workspaceRecovery', start + 7, 1, { ...snapshot, connectedMs: 9000 }),
+    span('Browser.workspaceRecovery', start + 8, 1, { ...snapshot, connectedMs: 0 }),
+    span('Browser.workspaceRecovery', start + 9, 1, snapshot),
+    span('Browser.workspaceRecovery', start + 10, 1, { ...snapshot, connectedMs: 3000 }),
+    span('Browser.workspaceRecovery', start + 11, 1, { ...snapshot, connectedMs: 6000 }),
+  ]
+
+  const summary = summarizeTrace(
+    'trace',
+    records.map((record) => JSON.stringify(record)),
+    Option.some(start),
+  )
+
+  expect(summary).toContain('to 2026-12-10T10:53:20.012Z: 12 records')
+  expect(summary).not.toContain('Browser.workspaceRecovery')
+  expect(summary).not.toContain('private')
+
+  expect(
+    summary
+      .split('\n')
+      .slice(7, 10)
+      .map((line) => line.split(/\s{2,}/u).slice(1)),
+  ).toEqual([
+    ['SocketCloseError', 'Delta', '2', '13000 ms', '4300 ms', '7900 ms', '7900 ms'],
+    ['StreamEnded', 'Snapshot', '1', 'n/a', '>=7 days', '>=7 days', '>=7 days'],
+    ['SocketCloseError', 'Snapshot', '6', '3000 ms', '2100 ms', '2100 ms', '2100 ms'],
+  ])
+})
+
 test('counts committed events over the observed window and takes p95 per successful write', () => {
   const records = [
     span('ThreadStore.write', start - 1000, 1, { eventCount: 900 }),
@@ -224,4 +276,36 @@ test('totals tokens by model and thread, with cache writes beyond prompt growth'
     '  thread-a  3          33.0k   12.0k       30.3%  11.0k',
     '  thread-b  1          4.0k    4.0k        25.0%  0',
   ])
+})
+
+test('separate browser reports cannot stretch the server write window or inject diagnostics', () => {
+  const report = { cause: 'PingTimeout', outcome: 'Snapshot', recoveryMs: 123 }
+
+  const reports = [
+    span('Browser.workspaceRecovery', start - 1, 1, report),
+    span('Browser.workspaceRecovery', start + 90_000, 0, report),
+    span('ThreadStore.write', start + 95_000, 1, { eventCount: 900 }),
+  ].map((record) => JSON.stringify(record))
+
+  const summary = summarizeTrace(
+    'trace',
+    [JSON.stringify(span('ThreadStore.write', start, 1000, { eventCount: 3 }))],
+    Option.some(start),
+    reports,
+  )
+
+  expect(summary).toContain('Committed events    3 (3.00 events/s)')
+  expect(summary).toContain('to 2026-12-10T10:53:21.000Z: 1 records')
+
+  const alone = summarizeTrace('trace', [], Option.some(start), reports)
+
+  for (const text of [summary, alone]) {
+    expect(
+      text
+        .split('\n')
+        .find((line) => line.includes('PingTimeout'))
+        ?.trim()
+        .split(/\s{2,}/u),
+    ).toEqual(['PingTimeout', 'Snapshot', '1', 'n/a', '123 ms', '123 ms', '123 ms'])
+  }
 })

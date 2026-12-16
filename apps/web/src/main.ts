@@ -15,6 +15,7 @@ import { applyTheme, loadPreferences } from './settings/preferences.ts'
 import { pageInView } from './settings/system-notifications.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
+import { workspaceRecoveryReports } from './workspace/services/workspace-recovery.ts'
 import { workspaceSocketProtocol, workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 import { ThreadHistory, threadHistoryChange, threadOfUrl } from './workspace/thread-history.ts'
 
@@ -130,6 +131,7 @@ if (container) {
       rememberThread,
       threadHistory,
       storage,
+      workspaceRecoveryReports(token).pipe(Layer.provide(FetchHttpClient.layer)),
       workspaceWatches(socket, access),
     ]),
     Effect.provideService(BrowserAccessSignal, access.signal),

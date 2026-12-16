@@ -11,10 +11,12 @@ import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { TraceLine } from '@harness/contracts/server-trace'
 import type { TraceRecord } from '@harness/contracts/server-trace'
 import { CommandSessions } from '@harness/tools/command-sessions'
-import { Effect, Layer, Schema } from 'effect'
+import { Effect, Layer, Redacted, Schema } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import { previewProjectFolders, previewWorkspace } from './preview-workspace.ts'
 import { makeServerTrace } from './server-trace.ts'
+import { serveWorkspace } from './server.ts'
 
 const decodeLine = Schema.decodeUnknownSync(TraceLine)
 
@@ -80,6 +82,106 @@ test('records ended spans with the parent span id of the enclosing span', async 
   expect(outer).not.toHaveProperty('parentSpanId')
 
   expect(inner?.parentSpanId).toBe(outer?.spanId ?? 'missing outer span')
+})
+
+test('only authenticated bounded recovery reports become fast server spans', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'harness-recovery-'))
+
+  const file = join(directory, 'trace.ndjson')
+
+  const report = {
+    cause: 'PingTimeout',
+    outcome: 'Synchronized',
+    connectedMs: 604_800_000,
+    recoveryMs: 3210,
+  }
+
+  try {
+    await Effect.gen(function* () {
+      const { tracer } = yield* makeServerTrace(file)
+
+      const { url } = yield* serveWorkspace({
+        port: 0,
+        token: Redacted.make('private-token'),
+        workspace: previewWorkspace,
+        folders: previewProjectFolders,
+      }).pipe(Effect.withTracer(tracer))
+
+      const post = (payload: unknown, token = 'private-token') =>
+        Effect.promise(async () => {
+          const response = await fetch(new URL('/rpc/', url), {
+            method: 'POST',
+            headers: {
+              Origin: url.origin,
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              _tag: 'Request',
+              tag: 'ReportWorkspaceRecovery',
+              id: '1',
+              headers: [],
+              payload,
+            }),
+          })
+
+          return response.ok ? response.json() : response.status
+        })
+
+      expect(yield* post(report, 'wrong')).toBe(401)
+
+      for (const invalid of [
+        { cause: 'private reason' },
+        { outcome: 'private outcome' },
+        { threadId: 'private-id' },
+        { connectedMs: 604_800_001 },
+        { recoveryMs: -1 },
+        { recoveryMs: 0.5 },
+        { recoveryMs: '10' },
+        { recoveryMs: null },
+        { recoveryMs: 604_800_001 },
+      ]) {
+        expect(yield* post({ ...report, ...invalid })).toMatchObject([
+          { exit: { _tag: 'Failure' } },
+        ])
+      }
+
+      for (let i = 0; i < 18; i++) {
+        expect(yield* post({ ...report, recoveryMs: i })).toMatchObject([
+          { exit: { _tag: 'Success' } },
+        ])
+      }
+
+      yield* TestClock.adjust('1 minute')
+
+      expect(yield* post(report)).toMatchObject([{ exit: { _tag: 'Success' } }])
+    }).pipe(
+      Effect.scoped,
+      Effect.provide([BunServices.layer, TestClock.layer()]),
+      Effect.runPromise,
+    )
+
+    const recoveries = `${file}.recoveries`
+
+    const spans = (await readTrace(recoveries)).filter((record) => record._tag === 'Span')
+
+    expect(spans.map((span) => span.attributes['recoveryMs'])).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 3210,
+    ])
+
+    expect(spans.at(-1)).toMatchObject({
+      name: 'Browser.workspaceRecovery',
+      durationMs: 0,
+      status: 'Ok',
+      attributes: report,
+    })
+
+    expect(await readFile(recoveries, 'utf8')).not.toContain('private')
+
+    expect(existsSync(file)).toBe(false)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 })
 
 test('records every command process, and fails one that exits nonzero', async () => {
@@ -345,4 +447,79 @@ test('removes the records of forgotten threads from both trace files and drops t
     call('kept', 2),
     vitals(5),
   ])
+})
+
+test('a full diagnostic queue cannot drop a deletion or retain later command text', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'harness-trace-'))
+
+  const file = join(directory, 'trace.ndjson')
+
+  try {
+    await writeFile(file, `${JSON.stringify(call('deleted', 1))}\n`, { mode: 0o600 })
+
+    await Effect.gen(function* () {
+      const { write, forgetThreads } = yield* makeServerTrace(file)
+      const sample = vitals(2)
+
+      for (let i = 0; i < 10_000; i++) {
+        write(sample)
+      }
+
+      yield* forgetThreads(['deleted'])
+
+      const purged = yield* Effect.promise(() => readFile(file, 'utf8'))
+
+      expect(purged.includes('echo deleted')).toBe(false)
+
+      write(call('deleted', 3))
+
+      write(call('kept', 4))
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+    const text = await readFile(file, 'utf8')
+
+    expect(text.includes('echo deleted')).toBe(false)
+    expect(text.includes('echo kept')).toBe(true)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('recovery bursts have their own queue and rotation independent of server diagnostics', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'harness-recovery-'))
+
+  const file = join(directory, 'trace.ndjson')
+  const reports = `${file}.recoveries`
+
+  try {
+    await writeFile(reports, 'x'.repeat(1024 * 1024), { mode: 0o600 })
+
+    await Effect.gen(function* () {
+      const { write } = yield* makeServerTrace(file, 300)
+
+      const report = {
+        ...call('browser', 1),
+        name: 'Browser.workspaceRecovery',
+        attributes: { cause: 'PingTimeout', outcome: 'Snapshot', recoveryMs: 23 },
+      } as const
+
+      for (let i = 0; i < 10_001; i++) {
+        write(report)
+      }
+
+      write(call('kept', 2))
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+    expect((await readTrace(file)).length).toBe(1)
+
+    expect(await readTrace(file)).toEqual([call('kept', 2)])
+
+    expect(existsSync(`${file}.1`)).toBe(false)
+
+    expect((await readFile(`${reports}.1`, 'utf8')).length).toBe(1024 * 1024)
+
+    expect((await readTrace(reports)).length).toBe(64)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 })

@@ -17,10 +17,11 @@ Use this when Harness or the machine feels slow, a disk fills, or tests fail in 
    harness trace --since "1 hour"
    ```
 
-   `--since` takes an Effect duration such as `"30 minutes"` or `"2 hours"`. Without it, the summary covers the current file and the rotated `.1` file.
+   `--since` takes an Effect duration such as `"30 minutes"` or `"2 hours"`. Without it, the summary covers both current and rotated `.1` files for server diagnostics and browser reports. The header and history write rate use the server trace window, not the separate browser files.
 
 2. Read the sections in order.
    - **Spans** lists each span name with its count, failures, and p50, p95, and max duration. A slow `Model.response` points at the provider. A slow `ToolPipeline.call` with a slow `Command.process` points at the command. A failed `Command.process` exited nonzero, exited by a signal, or did not launch.
+   - **Browser workspace recoveries** appears only with valid reports. It groups by detected cause and verified outcome (`Snapshot`, `Delta` or `Synchronized`). Compare the report count, prior connected p50 and recovery p50/p95/max. Durations come from the browser, not the duration of the HTTP handler. Values at the seven-day cap are lower bounds.
    - **Tokens by model** totals the prompt, cache read, cache write, the one-hour part of the cache write, uncached input, and output of each model, with the cache hit rate. `REWRITTEN` counts cache writes beyond the growth of the prompt since the previous response of the same thread. A high value means the provider wrote an unchanged prefix again, because the cache expired or the prefix changed. A `1H WRITE` below `CACHE WRITE` means part of the cache used the five-minute TTL.
    - **Threads by prompt tokens** lists the five threads with the largest prompt totals, their largest single prompt, hit rate, and rewritten tokens.
    - **Command processes by CPU time** and **by peak RSS** name the exit code or signal, the thread, the tool call, and the command text. CPU time includes the descendants that the command waited for. Peak RSS is the largest single process in the tree.
@@ -42,6 +43,18 @@ Use this when Harness or the machine feels slow, a disk fills, or tests fail in 
 ## Diagnose repeated reconnects
 
 Distinguish a stalled server loop from a lost connection. A long SQLite span overlapping a stall is a lead, not proof of the disconnect reason. For an awake, active server, target zero `Server.stall` records and zero unplanned reconnects over 30 minutes of comparable work. Count reconnects at the client, not from the stall count. A missing client observation or a trace that rotated before the window started is inconclusive.
+
+Use `harness trace --since "1 hour"` to count observed recoveries received in that hour, not unique outages. Multiple browsers can report the same incident. A report can cross a window boundary. A closed tab, an unrecovered session, an older version or a failed report can leave no record. A server-wide bucket admits a burst of 16 reports and refills at 16 per minute. Excess reports are dropped before creating spans. Reports use a separate 64-entry queue and rotate independently at 1 MiB, so overload and rotation can also reduce counts. These are client observations, not a server availability metric.
+
+Compare receipt times with nearby `Server.stall`, `database.reader.wait`, `database.worker.reply` and vitals records. A ping timeout during high loop lag warrants checking the host. A socket close without a stall is not proof of a network fault. A snapshot after an invalid frame can be an intentional fallback. The following prints only bounded recovery fields:
+
+```sh
+trace="${HARNESS_DATABASE:-$HOME/.harness/threads.sqlite}.trace.ndjson"
+for file in "$trace.recoveries.1" "$trace.recoveries"; do
+  [ -f "$file" ] || continue
+  jq -c 'select(.name == "Browser.workspaceRecovery") | {startedAt, cause: .attributes.cause, outcome: .attributes.outcome, recoveryMs: .attributes.recoveryMs}' "$file"
+done
+```
 
 In the browser console, filter for `workspace.disconnected` and `workspace.recovered`. The cause distinguishes a ping timeout, a socket error, an ended subscription and a typed unavailable reply. Recovery measures from detected failure to the first replacement list, not from the start of a physical outage. The thread detail can arrive separately. On the server, `db.worker.role` identifies reader or writer SQL spans. A long worker span is not by itself a server stall. Compare `database.reader.wait` (waiting for admission, with priority and queue depth for that class) against `database.worker.reply` (waiting for a posted request, with role and operation). The latter includes worker execution, reply transfer and event loop scheduling, not just SQLite time. Successful spans shorter than 10 ms are normally omitted. Do not infer full-population percentiles from this trace.
 
@@ -113,7 +126,7 @@ The summary names a window that covers the time of the problem, and the record c
 
 ## Back out
 
-Reading the trace changes nothing. To discard it, stop the server and remove `threads.sqlite.trace.ndjson` and `threads.sqlite.trace.ndjson.1`. The server creates a new file on its next record.
+Reading the trace changes nothing. To discard it, stop the server and remove `threads.sqlite.trace.ndjson`, `threads.sqlite.trace.ndjson.1`, `threads.sqlite.trace.ndjson.recoveries` and `threads.sqlite.trace.ndjson.recoveries.1`. The server creates a new file on its next record.
 
 ## If it fails
 

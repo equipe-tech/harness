@@ -1,5 +1,6 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ProviderName, ProviderUsage } from '@harness/contracts/provider-account'
+import { workspaceRecoverySpan } from '@harness/contracts/server-trace'
 import {
   threadMetadataHeader,
   WorkspaceError,
@@ -9,6 +10,7 @@ import {
 } from '@harness/contracts/workspace-rpc'
 import { workspaceResumeHeader } from '@harness/contracts/workspace-sync'
 import { Effect, Layer, Stream } from 'effect'
+import { RateLimiter } from 'effect/persistence'
 
 import {
   backgroundWatch,
@@ -67,6 +69,16 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const reader = yield* WorkspaceReader
         const execution = yield* ThreadExecution
         const status = yield* ServerStatusReader
+        const limiter = yield* RateLimiter.make
+
+        const admitReport = limiter.consume({
+          key: workspaceRecoverySpan,
+          limit: 16,
+          window: '1 minute',
+          algorithm: 'token-bucket',
+          onExceeded: 'fail',
+        })
+
         const folders = yield* ProjectFolders
         const naming = yield* ProjectNamingStore
         const creation = yield* ThreadCreation
@@ -95,6 +107,18 @@ export const workspaceHandlers = (live: boolean, port: number) =>
 
         return {
           GetServerStatus: () => status.read(port),
+          ReportWorkspaceRecovery: ({ cause, outcome, recoveryMs, connectedMs }) =>
+            admitReport.pipe(
+              Effect.andThen(() =>
+                Effect.void.pipe(
+                  Effect.withSpan(workspaceRecoverySpan, {
+                    root: true,
+                    attributes: { cause, outcome, recoveryMs, connectedMs },
+                  }),
+                ),
+              ),
+              Effect.ignore,
+            ),
           GetThread: reader.GetThread,
           GetThreadAlertPreviews: reader.GetThreadAlertPreviews,
           DeleteBackgroundCommand: (request) =>
@@ -228,7 +252,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
             deletion.remove(id, confirmed).pipe(Effect.tap(changed(id))),
         }
       }),
-    ),
+    ).pipe(Layer.provide(RateLimiter.layerStoreMemory)),
     WorkspaceLiveRpc.toLayer(
       Effect.gen(function* () {
         const reader = yield* WorkspaceReader
