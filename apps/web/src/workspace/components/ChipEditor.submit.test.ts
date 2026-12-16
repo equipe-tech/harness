@@ -50,6 +50,41 @@ test('reveals a restored draft without taking focus or scrolling its parent', as
   expect(restored).toEqual({ atEnd: true, focused: 'INPUT', parentScroll: 80 })
 })
 
+test('undo reveals the earlier focus of a backward selection across multiple screens', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 740 })
+
+  await page.navigate(`data:text/html,<!doctype html><style>${css}</style><body data-long>`)
+
+  await page.evaluate(`(() => { ${fixture} })()`)
+
+  const restored = await page.evaluate(`(() => {
+    const field = document.querySelector('[role=textbox]')
+    const text = field.lastChild.previousSibling
+    const selection = getSelection()
+    field.focus()
+    selection.setBaseAndExtent(text, 222, text, 82)
+    document.dispatchEvent(new Event('selectionchange'))
+    field.dispatchEvent(new InputEvent('beforeinput', {
+      inputType: 'insertText', data: 'x', bubbles: true, cancelable: true
+    }))
+    field.scrollTop = 0
+    field.dispatchEvent(new InputEvent('beforeinput', {
+      inputType: 'historyUndo', bubbles: true, cancelable: true
+    }))
+    const range = document.createRange()
+    range.setStart(selection.focusNode, selection.focusOffset)
+    const focus = range.getBoundingClientRect()
+    const box = field.getBoundingClientRect()
+    return {
+      anchor: selection.anchorOffset,
+      focus: selection.focusOffset,
+      visible: focus.height > 0 && focus.top >= box.top + 12 && focus.bottom <= box.bottom - 8
+    }
+  })()`)
+
+  expect(restored).toEqual({ anchor: 222, focus: 82, visible: true })
+})
+
 test('keeps the edited line visible across wrapping, blank lines and history', async () => {
   await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 740 })
 
