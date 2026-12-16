@@ -67,6 +67,8 @@ const rotate = {
     END`,
 }
 
+const journalKey = (key: string) => `CASE WHEN typeof(${key}) = 'text' THEN ${key} ELSE '' END`
+
 const triggers = sources.flatMap(({ table, key, kind }) =>
   ['insert', 'update', 'delete'].map((action) => {
     const name = `workspace_change_${table}_${action}`
@@ -76,7 +78,7 @@ const triggers = sources.flatMap(({ table, key, kind }) =>
 
     const previous =
       action === 'update'
-        ? `INSERT INTO workspace_changes SELECT sequence - 1, '${kind}', OLD.${key}
+        ? `INSERT INTO workspace_changes SELECT sequence - 1, '${kind}', ${journalKey(`OLD.${key}`)}
            FROM workspace_change_cursor WHERE ${moved};`
         : ''
 
@@ -87,7 +89,7 @@ const triggers = sources.flatMap(({ table, key, kind }) =>
         BEGIN
           UPDATE workspace_change_cursor SET sequence = sequence + ${increment};
           ${previous}
-          INSERT INTO workspace_changes SELECT sequence, '${kind}', ${row}.${key} FROM workspace_change_cursor;
+          INSERT INTO workspace_changes SELECT sequence, '${kind}', ${journalKey(`${row}.${key}`)} FROM workspace_change_cursor;
         END`,
     }
   }),

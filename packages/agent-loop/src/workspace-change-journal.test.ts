@@ -322,3 +322,29 @@ test('losing a source or the event projection makes an apparently current journa
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   ))
+
+test('non-text source keys allow catalog writes but force a snapshot for the affected interval', () =>
+  withJournal((read, db) =>
+    Effect.gen(function* () {
+      const cursor = yield* baseline(read)
+
+      db.exec(`
+        INSERT INTO threads VALUES ('parent', NULL), (X'FF', NULL);
+        UPDATE threads SET title = 'restored';
+        UPDATE threads SET id = 'child' WHERE typeof(id) = 'blob';
+      `)
+
+      expect(db.query("SELECT count(*) AS n FROM threads WHERE title = 'restored'").get()).toEqual({
+        n: 2,
+      })
+
+      const current = { ...cursor, sequence: 6 }
+
+      expect(yield* read(cursor)).toEqual({ cursor: current, changes: null })
+      expect(yield* read({ ...cursor, sequence: 4 })).toEqual({ cursor: current, changes: null })
+
+      db.exec("UPDATE threads SET title = 'again' WHERE id = 'child'")
+
+      expect((yield* read(current))?.changes).toEqual([{ kind: 'Thread', id: 'child' }])
+    }),
+  ))
