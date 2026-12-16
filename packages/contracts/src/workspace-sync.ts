@@ -115,7 +115,7 @@ const maxChanges = 64
 export const fitsDeltaBudget = (upserts: number, removals: number, total: number) =>
   upserts + removals <= maxChanges && upserts * 2 <= total && removals <= total
 
-const threadDelta = (before: Workspace['threads'], after: Workspace['threads']) => {
+export const threadDelta = (before: Workspace['threads'], after: Workspace['threads']) => {
   if (Math.abs(before.length - after.length) > maxChanges) {
     return
   }

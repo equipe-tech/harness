@@ -56,7 +56,7 @@ test('resumes share a pending and completed digest only for the exact projected 
       const feed = {
         watch: Stream.empty,
         fresh: Stream.make(snapshot),
-        acquireBase: makeWorkspaceBases(),
+        acquireBase: makeWorkspaceBases().acquireBase,
       }
 
       const header = JSON.stringify({
