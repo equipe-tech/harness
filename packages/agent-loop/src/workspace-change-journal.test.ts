@@ -389,3 +389,51 @@ test('a substituted event trigger disables replay until migration rebuilds the p
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   ))
+
+test('event opens on the same workers repair a deleted cursor without a schema change', () =>
+  Effect.gen(function* () {
+    const filename = yield* seedCatalog
+
+    yield* Effect.gen(function* () {
+      const database = yield* serverDatabase(filename)
+
+      if (!database) {
+        return yield* Effect.die('Missing server database')
+      }
+
+      const reopen = Effect.void.pipe(Effect.provide(ThreadStore.sqlite(filename)))
+
+      yield* reopen
+
+      const previous = yield* baseline(database.workspaceChanges)
+      using external = new Database(filename)
+
+      external.exec(
+        "DELETE FROM workspace_change_cursor; INSERT INTO threads VALUES ('missed', NULL)",
+      )
+
+      expect(yield* database.workspaceChanges(previous)).toBeNull()
+
+      yield* reopen
+
+      const repaired = yield* baseline(database.workspaceChanges)
+
+      expect(repaired.epoch).not.toBe(previous.epoch)
+
+      expect(yield* database.workspaceChanges(previous)).toEqual({
+        cursor: repaired,
+        changes: null,
+      })
+
+      external.exec("UPDATE threads SET title = 'tracked'")
+
+      expect((yield* database.workspaceChanges(repaired))?.changes).toEqual([
+        { kind: 'Thread', id: 'missed' },
+      ])
+    }).pipe(Effect.provide(threadDatabaseWorkers(filename)))
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))
