@@ -181,7 +181,7 @@ const present = (
 const wait = compileTool({
   name: waitToolName,
   description:
-    'Collect new output (defaults: 10s, 10000 tokens) or yield the same ID. terminate cancels pending calls. Offline: resume a suspension or replay_code over saved reads after restart. Check outcomes before retrying.',
+    'New output or same ID on yield (default 10s, 10000 tokens). terminate stops the cell and pending calls, returning remaining output. Offline: resume suspension or replay_code over saved reads after restart. Check outcomes before retrying.',
   inputSchema: WaitInput,
   lockMode: 'none',
   yieldOnStop: true,
