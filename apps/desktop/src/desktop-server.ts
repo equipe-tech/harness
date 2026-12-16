@@ -106,6 +106,12 @@ export const connectDesktop = <E>(
                   onFailure: describeFailure,
                 }),
               )
+
+        if (upgradeBuild && error) {
+          yield* send(JSON.stringify({ upgradeFailure: error }))
+
+          return yield* Effect.never
+        }
       }
     })
 

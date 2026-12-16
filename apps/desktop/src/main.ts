@@ -10,15 +10,17 @@ import { watchWorkspace } from './smoke.ts'
 import { startUpdates } from './update.ts'
 import { bindWorkspace } from './workspace-proxy.ts'
 
+const Connection = Schema.Struct({
+  link: Schema.String,
+  socket: Schema.NonEmptyString,
+  owned: Schema.Boolean,
+  upgrade: Schema.Boolean,
+  error: Schema.optionalKey(Schema.String),
+})
+
 const readConnection = Schema.decodeUnknownSync(
   Schema.fromJsonString(
-    Schema.Struct({
-      link: Schema.String,
-      socket: Schema.NonEmptyString,
-      owned: Schema.Boolean,
-      upgrade: Schema.Boolean,
-      error: Schema.optionalKey(Schema.String),
-    }),
+    Schema.Union([Schema.Struct({ upgradeFailure: Schema.NonEmptyString }), Connection]),
   ),
 )
 
@@ -269,7 +271,7 @@ const openWindow = () => {
 
   window.once('ready-to-show', () => window.show())
 
-  const connect = async (connection: ReturnType<typeof readConnection>) => {
+  const connect = async (connection: typeof Connection.Type) => {
     const link = pairingUrl(connection.link)
 
     if (!link) {
@@ -308,14 +310,16 @@ const openWindow = () => {
   return async (line: string) => {
     const connection = readConnection(line)
 
-    if (connection.upgrade) {
+    if ('upgradeFailure' in connection) {
       clearTimeout(startup)
 
-      if (connection.error) {
-        dialog.showErrorBox('Could not restart the Harness service', connection.error)
+      dialog.showErrorBox('Could not restart the Harness service', connection.upgradeFailure)
 
-        return shutdown(false)
-      }
+      return shutdown(false)
+    }
+
+    if (connection.upgrade) {
+      clearTimeout(startup)
 
       if (!(await confirmServiceUpgrade())) {
         return shutdown(false)

@@ -97,6 +97,16 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
   const other = { ...manager, inspect: Effect.succeed({ loaded: false, pid: 0 }) }
   const conflict = yield* Effect.flip(run('restart', other))
   const afterConflict = child?.pid
+  const installed = Option.getOrThrow(yield* readServerState(database))
+
+  const mismatch = yield* manageService(
+    'restart',
+    database,
+    { ...manager, resume: Effect.andThen(manager.stop, manager.start) },
+    { entry, socket: installed.socket, upgradeBuild: 'expected-build' },
+  ).pipe(Effect.flip)
+
+  const replacement = Option.getOrThrow(yield* readServerState(database))
 
   enabled = false
 
@@ -220,6 +230,8 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
     replaced: replaced._tag,
     blocked,
     installedAtLogin,
+    mismatch: mismatch._tag,
+    replacement: replacement.pid,
     restartedAtLogin: enabled,
     original,
     publishedPid,
@@ -268,6 +280,12 @@ test('install reuses its server and restart refuses a different owner', () => {
   expect(observed.conflict).toBe('ServiceError')
   expect(observed.afterConflict).toBe(observed.original)
   expect(observed.restarted).not.toBe(observed.original)
+  expect(observed.restarted).not.toBe(observed.replacement)
+})
+
+test('a new service PID without the approved build cannot complete an upgrade', () => {
+  expect(observed.replacement).not.toBe(observed.original)
+  expect(observed.mismatch).toBe('ServiceError')
 })
 
 test('only install opts into startup at login, even if restart finds it disabled', () => {

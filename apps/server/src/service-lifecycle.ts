@@ -226,6 +226,13 @@ const changeConfirmedService = Effect.fnUntraced(function* (
 
   const ready = yield* waitForServer(manager, database, pid)
 
+  if (target.upgradeBuild && ready.desktopBuild !== target.upgradeBuild) {
+    return yield* new ServiceError({
+      message:
+        'The restarted service does not match this version of Harness. Reopen Harness to try again.',
+    })
+  }
+
   return describe(ready.pid, ready.url)
 })
 
