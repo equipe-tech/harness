@@ -16,6 +16,7 @@ const Message = UiSchema.TaggedEnum({
 
 const Events = UiSchema.TaggedEnum({ Submitted: Draft.fields })
 const submit = () => Message.SubmittedDraft()
+const tail = document.body.hasAttribute('data-long') ? '\nrow'.repeat(60) : ''
 
 const Fixture = Html.component({
   name: 'ChipEditorFixture',
@@ -25,7 +26,7 @@ const Fixture = Html.component({
 }).make({
   init: () => ({
     message: {
-      text: 'Check @src/a.ts 678',
+      text: `Check @src/a.ts 678${tail}`,
       mentions: [{ start: 6, end: 15, target: ChipTarget.File({ path: 'src/a.ts' }) }],
     },
     caret: null,
@@ -44,6 +45,7 @@ const Fixture = Html.component({
       context: undefined,
       raised: [
         chipEditor(h, {
+          autofocusKey: 'draft',
           message: model.message,
           placeholder: '',
           readOnly: false,
@@ -59,7 +61,9 @@ const Fixture = Html.component({
 })
 
 Effect.gen(function* () {
-  yield* BrowserHost.mountEffect(Fixture, {}, document.body, {
+  const container = document.querySelector('main') ?? document.body
+
+  yield* BrowserHost.mountEffect(Fixture, {}, container, {
     onEmit: (detail) => document.dispatchEvent(new CustomEvent('submitted', { detail })),
   })
 

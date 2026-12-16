@@ -25,6 +25,31 @@ beforeAll(async () => {
   css = encodeURIComponent(tokens + styles)
 })
 
+test('reveals a restored draft without taking focus or scrolling its parent', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 740 })
+
+  await page.navigate(`data:text/html,<!doctype html><style>${css}</style><body data-long>
+    <input><section style="height:160px;overflow:auto"><div style="height:320px"></div><main></main></section>`)
+
+  await page.evaluate(`(() => {
+    document.querySelector('input').focus()
+    document.querySelector('section').scrollTop = 80
+  })()`)
+
+  await page.evaluate(`(() => { ${fixture} })()`)
+
+  const restored = await page.evaluate(`(() => {
+    const field = document.querySelector('[role=textbox]')
+    return {
+      atEnd: field.scrollTop > 0 && field.scrollTop + field.clientHeight >= field.scrollHeight - 1,
+      focused: document.activeElement.tagName,
+      parentScroll: document.querySelector('section').scrollTop
+    }
+  })()`)
+
+  expect(restored).toEqual({ atEnd: true, focused: 'INPUT', parentScroll: 80 })
+})
+
 test('keeps the edited line visible across wrapping, blank lines and history', async () => {
   await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 740 })
 
