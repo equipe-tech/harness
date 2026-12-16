@@ -215,7 +215,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChangedBackgroundImage: { image: Schema.NullOr(Schema.instanceOf(Blob)) },
   ReceivedDesktopUpdate: { state: DesktopUpdateState, initial: Schema.Boolean },
   RequestedDesktopUpdate: { action: UpdateAction },
-  SettledUpdateCheck: { accepted: Schema.Boolean },
+  SettledUpdateCheck: {},
   SettledUpdateInstall: {
     version: Schema.String,
     result: Schema.NullOr(DesktopUpdateInstallResult),

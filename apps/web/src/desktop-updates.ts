@@ -21,7 +21,7 @@ declare global {
 
 export const DesktopUpdate = Schema.Struct({
   state: DesktopUpdateState,
-  pending: Schema.NullOr(Schema.Literals(['Check', 'Install'])),
+  pending: Schema.NullOr(Schema.Literals(['Check', 'Install', 'Restart'])),
   announced: Schema.Array(Schema.String),
 })
 

@@ -99,7 +99,7 @@ test('keeps the pushed state, installs the requested version, and reverts when c
     .toExist()
     .click(HtmlLocator.role('button', { name: 'Restart to update' }))
     .expectExact(announced, installing)
-    .expect(HtmlLocator.role('button', { name: 'Restarting…' }))
+    .expect(HtmlLocator.role('button', { name: 'Confirming…' }))
     .toBeDisabled()
     .resolve(InstallDesktopUpdate, 'Cancelled')
     .click(HtmlLocator.role('button', { name: 'Close Settings' }))
@@ -108,4 +108,26 @@ test('keeps the pushed state, installs the requested version, and reverts when c
     .keepPending(installing)
     .childEmit(UpdatePill, install)
     .expectExact(announced, installing)
+})
+
+test('shows a restart only after the native confirmation accepts it', () => {
+  globalThis.harnessDesktop = {
+    updates: {
+      read: () => Promise.resolve(ready),
+      check: () => Promise.resolve(),
+      install: () => Promise.resolve('Installing'),
+      subscribe: () => () => undefined,
+    },
+  }
+
+  workspace()
+    .subscription('desktop-updates', received(ready))
+    .click(HtmlLocator.role('button', { name: 'Settings' }))
+    .click(HtmlLocator.role('button', { name: 'Updates' }))
+    .click(HtmlLocator.role('button', { name: 'Restart to update' }))
+    .expect(HtmlLocator.role('button', { name: 'Confirming…' }))
+    .toBeDisabled()
+    .resolve(InstallDesktopUpdate, 'Installing')
+    .expect(HtmlLocator.role('button', { name: 'Restarting…' }))
+    .toBeDisabled()
 })

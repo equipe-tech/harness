@@ -22,7 +22,10 @@ const idle: DesktopUpdateState = {
 
 const ready: DesktopUpdateState = { ...idle, status: 'Ready', version: '1.4.0' }
 
-const pill = (state: DesktopUpdateState, pending: 'Check' | 'Install' | null = null) => {
+const pill = (
+  state: DesktopUpdateState,
+  pending: 'Check' | 'Install' | 'Restart' | null = null,
+) => {
   const shown = updatePill({ state, pending, announced: [] })
 
   return shown && { label: shown.label, action: shown.action }
@@ -62,7 +65,8 @@ test('shows the sidebar pill only when an update needs the user', () => {
 })
 
 test('keeps a started action pending until the state push confirms it', () => {
-  expect(pill(ready, 'Install')).toEqual({ label: 'Restarting…', action: null })
+  expect(pill(ready, 'Install')).toEqual({ label: 'Confirming…', action: null })
+  expect(pill(ready, 'Restart')).toEqual({ label: 'Restarting…', action: null })
 
   expect(pill({ ...idle, status: 'Current' }, 'Check')).toEqual({
     label: 'Checking…',
@@ -73,6 +77,7 @@ test('keeps a started action pending until the state push confirms it', () => {
   expect(pendingAfter('Check', { ...idle, status: 'Current' })).toBeNull()
   expect(pendingAfter('Install', ready)).toBe('Install')
   expect(pendingAfter('Install', { ...ready, failure: 'Install' })).toBeNull()
+  expect(pendingAfter('Restart', { ...ready, failure: 'Install' })).toBeNull()
 })
 
 test('announces each ready version once and folds it into a failed install notice', () => {
@@ -86,6 +91,10 @@ test('announces each ready version once and folds it into a failed install notic
 
   expect(failed.notices.map(({ title }) => title)).toEqual(['Harness 1.4.0 did not install.'])
   expect(updateNotices(ready, failed.announced).notices).toEqual([])
+
+  const newer = updateNotices({ ...ready, version: '1.5.0', notApplied: '1.4.0' }, failed.announced)
+
+  expect(newer.notices.map(({ title }) => title)).toEqual(['Harness 1.5.0 is ready'])
 })
 
 test('splits plain release notes into paragraphs and bullet lists', () => {

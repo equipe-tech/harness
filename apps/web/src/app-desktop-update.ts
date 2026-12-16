@@ -75,9 +75,7 @@ const requested = AppDef.update('RequestedDesktopUpdate', ($, { action }) => {
   if (action._tag === 'Check') {
     return canCheck(update)
       ? $.evolve(pending(update, 'Check')).run(
-          CheckDesktopUpdate.make().pipe(
-            Command.map((accepted) => AppMessage.SettledUpdateCheck({ accepted })),
-          ),
+          CheckDesktopUpdate.make().pipe(Command.map(() => AppMessage.SettledUpdateCheck())),
         )
       : $.model
   }
@@ -93,10 +91,10 @@ const requested = AppDef.update('RequestedDesktopUpdate', ($, { action }) => {
     : $.model
 })
 
-const settledCheck = AppDef.update('SettledUpdateCheck', ($, { accepted }) => {
+const settledCheck = AppDef.update('SettledUpdateCheck', ($) => {
   const update = $.model.desktopUpdate
 
-  if (update?.pending !== 'Check' || (accepted && update.state.status === 'Checking')) {
+  if (update?.pending !== 'Check') {
     return $.model
   }
 
@@ -106,15 +104,13 @@ const settledCheck = AppDef.update('SettledUpdateCheck', ($, { accepted }) => {
 const settledInstall = AppDef.update('SettledUpdateInstall', ($, { version, result }) => {
   const update = $.model.desktopUpdate
 
-  if (
-    update?.pending !== 'Install' ||
-    update.state.version !== version ||
-    result === 'Installing'
-  ) {
+  if (update?.pending !== 'Install' || update.state.version !== version) {
     return $.model
   }
 
-  return $.evolve({ desktopUpdate: { ...update, pending: null } })
+  return $.evolve({
+    desktopUpdate: { ...update, pending: result === 'Installing' ? 'Restart' : null },
+  })
 })
 
 export const openedUpdateToast = AppDef.update('OpenedAlert', ($, { key }) =>

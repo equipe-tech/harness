@@ -35,6 +35,13 @@ const pendingPill = ({ state, pending }: DesktopUpdate): UpdatePill | null => {
   switch (pending) {
     case 'Install':
       return {
+        label: 'Confirming…',
+        description: `Confirm the restart to install ${named(state.version)}`,
+        action: null,
+        percent: null,
+      }
+    case 'Restart':
+      return {
         label: 'Restarting…',
         description: `Restarting to install ${named(state.version)}`,
         action: null,
@@ -159,6 +166,11 @@ export const updateStatus = (update: DesktopUpdate): UpdateStatus => {
   switch (update.pending) {
     case 'Install':
       return {
+        line: `Confirm the restart to install ${named(update.state.version)}.`,
+        button: { label: 'Confirming…', action: null },
+      }
+    case 'Restart':
+      return {
         line: `Restarting to install ${named(update.state.version)}…`,
         button: { label: 'Restarting…', action: null },
       }
@@ -215,27 +227,29 @@ type UpdateNotice = {
   readonly type: 'update' | 'update-warning'
 }
 
+const readyNotice = (version: string): UpdateNotice => ({
+  key: readyKey(version),
+  title: `Harness ${version} is ready`,
+  type: 'update',
+})
+
+const failedNotice = (version: string): UpdateNotice => ({
+  key: `update:not-applied:${version}`,
+  title: `Harness ${version} did not install.`,
+  description: 'Open Updates to try again.',
+  type: 'update-warning',
+})
+
 const freshNotices = ({ status, version, notApplied }: DesktopUpdateState) => {
-  const ready = status === 'Ready' && version !== null ? readyKey(version) : null
+  const failed = notApplied === null ? [] : [failedNotice(notApplied)]
 
-  if (notApplied !== null) {
-    const notice: UpdateNotice = {
-      key: `update:not-applied:${notApplied}`,
-      title: `Harness ${notApplied} did not install.`,
-      description: 'Open Updates to try again.',
-      type: 'update-warning',
-    }
-
-    return { notices: [notice], quiet: ready === null || version !== notApplied ? [] : [ready] }
+  if (status !== 'Ready' || version === null) {
+    return { notices: failed, quiet: [] }
   }
 
-  return {
-    notices:
-      ready === null
-        ? []
-        : [{ key: ready, title: `Harness ${version} is ready`, type: 'update' } as const],
-    quiet: [],
-  }
+  return version === notApplied
+    ? { notices: failed, quiet: [readyKey(version)] }
+    : { notices: [...failed, readyNotice(version)], quiet: [] }
 }
 
 export const updateNotices = (state: DesktopUpdateState, announced: ReadonlyArray<string>) => {
@@ -258,6 +272,7 @@ export const pendingAfter = (pending: DesktopUpdate['pending'], state: DesktopUp
     case 'Check':
       return state.status === 'Idle' || state.status === 'Checking' ? pending : null
     case 'Install':
+    case 'Restart':
       return state.status === 'Ready' && state.failure !== 'Install' ? pending : null
     case null:
       return null

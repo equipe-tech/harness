@@ -18,7 +18,10 @@ const ready: DesktopUpdateState = {
 
 test('requests the shown install once and stays busy until the state changes', () => {
   const restart = HtmlLocator.role('button', { name: 'Harness 1.4.0 is ready. Restart to update' })
-  const restarting = HtmlLocator.role('button', { name: 'Restarting to install Harness 1.4.0' })
+
+  const confirming = HtmlLocator.role('button', {
+    name: 'Confirm the restart to install Harness 1.4.0',
+  })
 
   HtmlScene.start(UpdatePill, { update: { state: ready, pending: null, announced: [] } })
     .expect(HtmlLocator.role('button', { name: "What's new in Harness 1.4.0" }))
@@ -26,6 +29,6 @@ test('requests the shown install once and stays busy until the state changes', (
     .click(restart)
     .emitted({ _tag: 'Requested', action: { _tag: 'Install', version: '1.4.0' } })
     .props({ update: { state: ready, pending: 'Install', announced: [] } })
-    .click(restarting)
+    .click(confirming)
     .check(({ emitted }) => expect(emitted).toEqual([]))
 })
