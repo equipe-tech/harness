@@ -271,12 +271,10 @@ test('does not report completion if the terminal event cannot be committed', asy
     ThreadStore,
     Effect.map(ThreadStore, (store) => ({
       ...store,
-      append: (threadId, event) =>
-        event._tag === 'CellEnded'
-          ? Effect.fail(
-              new ThreadStoreError({ operation: 'append', cause: 'Refused terminal event.' }),
-            )
-          : store.append(threadId, event),
+      commitCell: () =>
+        Effect.fail(
+          new ThreadStoreError({ operation: 'append', cause: 'Refused terminal event.' }),
+        ),
     })),
   ).pipe(Layer.provide(ThreadStore.sqlite(':memory:')))
 

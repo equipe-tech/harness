@@ -268,6 +268,7 @@ test('discards writes on exceptions, termination and a cancellation already comm
       expect(result.state).toEqual({ _tag: 'Interrupted', reason: 'Terminated' })
 
       const pending = yield* suspended('store("cancel", 3); await tools.hold({})')
+      const readOnly = yield* suspended('await tools.hold({}); "discard this result"')
 
       yield* store.append(owner.threadId, { _tag: 'RunCancelled', runId: owner.runId })
 
@@ -276,6 +277,19 @@ test('discards writes on exceptions, termination and a cancellation already comm
       const cancelled = yield* cells.observe(owner, pending.id, wait)
 
       expect(cancelled.state._tag).toBe('Interrupted')
+
+      yield* readOnly.release
+
+      expect((yield* cells.observe(owner, readOnly.id, wait)).state).toEqual({
+        _tag: 'Interrupted',
+        reason: 'Interrupted',
+      })
+
+      expect((yield* store.read(owner.threadId)).at(-1)).toMatchObject({
+        _tag: 'CellEnded',
+        cellId: readOnly.id,
+        status: 'Interrupted',
+      })
 
       const read = yield* execute(
         '["error","terminate","cancel"].every(key => load(key) === undefined)',
@@ -369,6 +383,8 @@ test('rolls back writes with a refused CellEnded and recovers without replaying 
         })
 
         const error = yield* Effect.flip(cells.observe(owner, id, wait))
+
+        expect(yield* cells.hasRun(owner)).toBe(false)
 
         yield* database.writer.sql`DROP TRIGGER reject_cell`
 
