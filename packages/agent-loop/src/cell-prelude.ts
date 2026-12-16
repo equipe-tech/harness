@@ -142,7 +142,9 @@ export const prelude = `(invoke, print, catalog, lookup, access, suspend) => {
   Object.defineProperties(globalThis, {
     tools: { value: Object.freeze(tools) },
     text: { value: text },
-    ...(suspend ? { suspend: {value: suspend} } : {
+    ...(suspend ? {
+      suspend: { value: () => ({ then: resolve => resolve(suspend()) }) },
+    } : {
       api: { value: api },
       yield_control: { value: () => flush(false, true) },
       image: { value: image },

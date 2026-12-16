@@ -7,7 +7,8 @@ import { Context, Deferred, Effect, Layer, Option, Result } from 'effect'
 import { AttachmentStore } from './attachment-store.ts'
 import { playCell } from './cell-playback.ts'
 import type { CellStart } from './cell-playback.ts'
-import type { WorkerMessage } from './cell-protocol.ts'
+import type { CellTool, WorkerMessage } from './cell-protocol.ts'
+import { checkpointReads } from './cell-recovery.ts'
 import { CellStream, compileCellRuntime } from './cell-runtime.ts'
 import type { CellValues } from './cell-values.ts'
 import { ThreadStore } from './thread-store.ts'
@@ -193,6 +194,11 @@ export class CodeModeCells extends Context.Service<
   CodeModeCells,
   {
     readonly start: (input: CellStart) => Effect.Effect<CellId, ToolFailure>
+    readonly checkpoint: (
+      owner: CellOwner,
+      cellId: CellId,
+      tools: ReadonlyArray<CellTool>,
+    ) => Effect.Effect<ReturnType<typeof checkpointReads>, ToolFailure>
     readonly observe: (
       owner: CellOwner,
       cellId: CellId,
@@ -403,6 +409,16 @@ export class CodeModeCells extends Context.Service<
 
       return CodeModeCells.of({
         start,
+        checkpoint: ({ threadId, runId }, cellId, tools) =>
+          store.read(threadId).pipe(
+            Effect.map((history) => checkpointReads(history, runId, cellId, tools)),
+            Effect.mapError(
+              () =>
+                new ToolFailure({
+                  message: 'Could not read the checkpoint journal. No live tools ran.',
+                }),
+            ),
+          ),
         observe,
         hasRun: (owner) =>
           Effect.sync(
