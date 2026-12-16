@@ -7,7 +7,7 @@ import type {
   ThreadSummary,
   Workspace,
 } from '@harness/contracts/workspace-rpc'
-import type { WireWorkspace } from '@harness/contracts/workspace-sync'
+import { WireWorkspace } from '@harness/contracts/workspace-sync'
 import { Deferred, Effect, Fiber, Layer, Logger, Queue, Redacted, Schema, Stream } from 'effect'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 import { Socket } from 'effect/socket'
@@ -223,6 +223,7 @@ test('keeps equal messages by reference without hiding an edited reply', () => {
 })
 
 const workspacePeer = Effect.gen(function* () {
+  const encode = Schema.encodeSync(WireWorkspace)
   const resumes: Array<string | undefined> = []
   const ended = yield* Queue.unbounded<void>()
 
@@ -270,7 +271,7 @@ const workspacePeer = Effect.gen(function* () {
                       JSON.stringify({
                         _tag: 'Chunk',
                         requestId: message.id,
-                        values: [snapshot],
+                        values: [encode(snapshot)],
                       }),
                     ),
               )
@@ -591,30 +592,82 @@ test('applies only a delta based on the held list and keeps that list until a re
     Effect.runPromise,
   ))
 
+const reconnectWorkspace = Effect.gen(function* () {
+  const peer = yield* workspacePeer
+  const send = yield* peer.subscribe
+  const checkpoint = { epoch: 'a'.repeat(32), sequence: 7 }
+  const cursor = { checkpoint, epoch: 'live', sequence: 2, fingerprint: 'held' }
+
+  yield* send({ threads: [row], preview: false, sync: { _tag: 'Snapshot', cursor } })
+
+  yield* Queue.take(peer.updates)
+
+  yield* send(new Socket.SocketError({ reason: new Socket.SocketCloseError({ code: 1006 }) }))
+
+  expect(yield* Queue.take(peer.updates)).toEqual({
+    threads: [row],
+    preview: false,
+    reconnecting: true,
+    reconnectGeneration: 1,
+  })
+
+  yield* peer.ended
+
+  yield* TestClock.adjust('1 second')
+
+  const resume = yield* peer.subscribe
+
+  expect(peer.resumes).toEqual([undefined, JSON.stringify(cursor)])
+
+  return { ...peer, resume, cursor }
+})
+
+test('a verified resume delta publishes the recovered list without a reset', async () => {
+  const events: Array<unknown> = []
+
+  await Effect.gen(function* () {
+    const { updates, resumes, ended, resume, cursor: from } = yield* reconnectWorkspace
+    const added = { ...row, id: ThreadId.make('added'), title: 'Added' }
+    const checkpoint = { ...from.checkpoint, sequence: 10 }
+    const cursor = { ...from, checkpoint, sequence: 3, fingerprint: 'recovered' }
+
+    yield* resume({
+      threads: [added],
+      preview: false,
+      sync: {
+        _tag: 'Delta',
+        from,
+        cursor,
+        indices: [0],
+        removals: [ThreadId.make('offline')],
+        proof: 'dbe982e8bdd270e28bb78fcb47aa139809880e8493290715dc92da68b14e0b30',
+      },
+    })
+
+    expect(yield* Effect.race(Queue.take(updates), ended)).toEqual({
+      threads: [added, row],
+      preview: false,
+      reconnectGeneration: 1,
+    })
+
+    expect(events.at(-1)).toMatchObject({ event: 'workspace.recovered' })
+
+    yield* TestClock.adjust('2 seconds')
+
+    expect(resumes).toEqual([undefined, JSON.stringify(from)])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([TestClock.layer(), workspaceLogs(events)]),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
 test('a wrong recovery checksum forces a fresh subscription without reporting success or blanking the list', async () => {
   const events: Array<unknown> = []
 
   await Effect.gen(function* () {
-    const { updates, subscribe, resumes, ended } = yield* workspacePeer
-    const send = yield* subscribe
-    const checkpoint = { epoch: 'a'.repeat(32), sequence: 7 }
-    const cursor = { checkpoint, epoch: 'live', sequence: 2, fingerprint: 'held' }
-
-    yield* send({ threads: [row], preview: false, sync: { _tag: 'Snapshot', cursor } })
-
-    yield* Queue.take(updates)
-
-    yield* send(new Socket.SocketError({ reason: new Socket.SocketCloseError({ code: 1006 }) }))
-
-    expect((yield* Queue.take(updates)).threads).toEqual([row])
-
-    yield* ended
-
-    yield* TestClock.adjust('1 second')
-
-    const resume = yield* subscribe
-
-    expect(resumes).toEqual([undefined, JSON.stringify(cursor)])
+    const { updates, subscribe, resumes, ended, resume, cursor } = yield* reconnectWorkspace
 
     yield* resume({
       threads: [],
