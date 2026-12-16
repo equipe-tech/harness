@@ -60,10 +60,13 @@ export const prelude = `(invoke, print, catalog, access) => {
   let head = '';
   let tail = '';
   let pending = false;
-  const flush = final => {
-    if (pending && print(head, suffix(tail), final)) {
+  let canYield = true;
+  const flush = (final, yielding) => {
+    if (yielding && !canYield) return;
+    if ((pending || yielding) && print(pending ? head : undefined, suffix(tail), final, yielding)) {
       head = tail = '';
       pending = false;
+      if (yielding) canYield = false;
     }
   };
   const append = value => {
@@ -81,6 +84,7 @@ export const prelude = `(invoke, print, catalog, access) => {
     if (pending) append('\\n');
     append(line);
     pending = true;
+    canYield = true;
     live -= line.length + 128;
     if (live >= 0) flush();
   };
@@ -97,6 +101,7 @@ export const prelude = `(invoke, print, catalog, access) => {
   for (const { name, help } of parse(catalog)) {
     docs[name] = help;
     tools[name] = async (args) => {
+      canYield = true;
       const error = new ScriptError();
       const response = parse(await invoke(name, stringify(args ?? {}), error.stack, flush));
       if (response._tag === 'Failure') {
@@ -112,6 +117,7 @@ export const prelude = `(invoke, print, catalog, access) => {
     tools: { value: Object.freeze(tools) },
     api: { value: api },
     text: { value: text },
+    yield_control: { value: () => flush(false, true) },
     ...(access ? { store: { value: store }, load: { value: load } } : {}),
   });
   return {

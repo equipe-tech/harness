@@ -5,7 +5,7 @@ import { Deferred, Effect, Fiber, Layer } from 'effect'
 
 import { signal, thread } from './agent-loop.fixture.ts'
 import { workerFlag } from './cell-protocol.ts'
-import type { HostMessage } from './cell-protocol.ts'
+import type { HostMessage, WorkerMessage } from './cell-protocol.ts'
 import { CellWorkerFactory } from './cell-runtime.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
 import { ThreadStore, ThreadStoreError } from './thread-store.ts'
@@ -197,24 +197,166 @@ test('yields a cell with a pending nested call and collects it later', async () 
   expect(next).toEqual({ cellId, state: { _tag: 'Completed', value: '17' }, output: 'after' })
 })
 
-test('collects buffered prints when a terminating wait interrupts synchronous computation', async () => {
-  class BusyWorker extends Worker {
-    override postMessage(message: HostMessage) {
-      if (message._tag === 'Start') {
-        Atomics.store(new Int32Array(message.interrupt), 0, workerFlag.outputPending)
-      }
+const stepGate = () => {
+  const entered = Deferred.makeUnsafe<void>()
+  const release = Deferred.makeUnsafe<void>()
 
-      super.postMessage(message)
+  return {
+    entered: Deferred.await(entered),
+    release: signal(release),
+    run: signal(entered).pipe(
+      Effect.andThen(Deferred.await(release)),
+      Effect.as({ _tag: 'Completed', content: 42 } as const),
+    ),
+  }
+}
+
+test('cuts output at an early yield and wakes only an active wait for the next yield', async () => {
+  const { first, second, last, cellId } = await withCells(
+    Effect.gen(function* () {
+      const cells = yield* CodeModeCells
+      const early = stepGate()
+      const idle = stepGate()
+      const final = stepGate()
+      const gates = [early, idle, final]
+
+      const cellId = yield* cells.start({
+        ...start(`
+          text("one");
+          yield_control();
+          text("two");
+          await tools.step({});
+          text("between waits");
+          yield_control();
+          await tools.step({});
+          const last = tools.step({});
+          text("three");
+          await yield_control();
+          const result = await last;
+          yield_control();
+          text("four");
+          result
+        `),
+        tools: [{ name: 'step', help: '' }],
+        invoke: (_, { id }) => gates[id - 1]?.run ?? Effect.die('Unexpected step'),
+      })
+
+      yield* early.entered
+
+      const first = yield* cells.observe(owner, cellId, observationOptions)
+
+      yield* early.release
+
+      yield* idle.entered
+
+      const second = yield* cells.observe(owner, cellId, {
+        ...observationOptions,
+        yieldRequested: idle.release.pipe(Effect.andThen(Effect.never)),
+      })
+
+      yield* final.entered
+
+      const last = yield* cells.observe(owner, cellId, {
+        ...observationOptions,
+        yieldRequested: final.release.pipe(Effect.andThen(Effect.never)),
+      })
+
+      return { first, second, last, cellId }
+    }),
+  )
+
+  expect(first).toEqual({ cellId, state: { _tag: 'Yielded' }, output: 'one' })
+
+  expect(second).toEqual({
+    cellId,
+    state: { _tag: 'Yielded' },
+    output: 'two\nbetween waits\nthree',
+  })
+
+  expect(last).toEqual({ cellId, state: { _tag: 'Completed', value: '42' }, output: 'four' })
+})
+
+class WithheldPrintWorker extends Worker {
+  override postMessage(message: HostMessage) {
+    if (message._tag === 'Start') {
+      Atomics.store(new Int32Array(message.interrupt), 0, workerFlag.outputPending)
+    }
+
+    super.postMessage(message)
+  }
+}
+
+test('keeps an in-flight yield payload without waking a later wait with its old signal', async () => {
+  const delayed = Deferred.makeUnsafe<() => void>()
+
+  class DelayedWorker extends WithheldPrintWorker {
+    constructor(url: URL) {
+      super(url)
+
+      this.addEventListener('message', (event: MessageEvent<WorkerMessage>) => {
+        if (event.data._tag === 'Yield' && !Deferred.isDoneUnsafe(delayed)) {
+          event.stopImmediatePropagation()
+
+          Deferred.doneUnsafe(
+            delayed,
+            Effect.succeed(() => {
+              this.dispatchEvent(new MessageEvent('message', { data: event.data }))
+            }),
+          )
+        }
+      })
     }
   }
 
+  const { first, next } = await withCells(
+    Effect.gen(function* () {
+      const cells = yield* CodeModeCells
+      const release = yield* Deferred.make<void>()
+
+      const cellId = yield* cells.start({
+        ...start('text("late"); yield_control(); await tools.step({}); text("final"); 23'),
+        tools: [{ name: 'step', help: '' }],
+        invoke: () => Deferred.await(release).pipe(Effect.as({ _tag: 'Completed', content: null })),
+      })
+
+      const deliver = yield* Deferred.await(delayed)
+
+      const first = yield* cells.observe(owner, cellId, {
+        ...observationOptions,
+        yieldRequested: Effect.void,
+      })
+
+      const next = yield* cells.observe(owner, cellId, {
+        ...observationOptions,
+        yieldRequested: Effect.sync(deliver).pipe(
+          Effect.andThen(signal(release)),
+          Effect.andThen(Effect.never),
+        ),
+      })
+
+      return { first, next }
+    }).pipe(Effect.provideService(CellWorkerFactory, (url) => new DelayedWorker(url))),
+  )
+
+  expect(first).toMatchObject({ state: { _tag: 'Yielded' }, output: '' })
+  expect(next).toMatchObject({ state: { _tag: 'Completed', value: '23' }, output: 'late\nfinal' })
+})
+
+test('collects buffered prints when a terminating wait interrupts synchronous computation', async () => {
   const stopped = await withCells(
     Effect.gen(function* () {
       const cells = yield* CodeModeCells
       const entered = yield* Deferred.make<void>()
 
       const cellId = yield* cells.start({
-        ...start('text("x".repeat(1048500)); text("latest"); tools.enter({}); while (true) {}'),
+        ...start(`
+          text("first");
+          yield_control();
+          text("x".repeat(1048500));
+          text("latest");
+          tools.enter({});
+          while (true) {}
+        `),
         tools: [{ name: 'enter', help: '' }],
         invoke: () => signal(entered).pipe(Effect.andThen(Effect.never)),
       })
@@ -222,11 +364,11 @@ test('collects buffered prints when a terminating wait interrupts synchronous co
       yield* Deferred.await(entered)
 
       return yield* cells.observe(owner, cellId, { ...observationOptions, terminate: true })
-    }).pipe(Effect.provideService(CellWorkerFactory, (url) => new BusyWorker(url))),
+    }).pipe(Effect.provideService(CellWorkerFactory, (url) => new WithheldPrintWorker(url))),
   )
 
   expect(stopped.state).toEqual({ _tag: 'Interrupted', reason: 'Terminated' })
-  expect(stopped.output).toMatch(/^x{1048500}\nlatest$/)
+  expect(stopped.output).toMatch(/^first\nx{1048500}\nlatest$/)
   expect(stopped.truncated).toBeUndefined()
 })
 

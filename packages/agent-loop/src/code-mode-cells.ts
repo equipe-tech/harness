@@ -3,11 +3,10 @@ import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { CellWorkerShutdown } from '@harness/contracts/thread-event'
 import { Context, Deferred, Effect, Layer, Result } from 'effect'
 
-import { CellOutput } from './cell-output.ts'
 import { playCell } from './cell-playback.ts'
 import type { CellStart } from './cell-playback.ts'
 import type { WorkerMessage } from './cell-protocol.ts'
-import { compileCellRuntime } from './cell-runtime.ts'
+import { CellStream, compileCellRuntime } from './cell-runtime.ts'
 import type { CellValues } from './cell-values.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
@@ -36,7 +35,7 @@ export type Playback =
 export type Cell = CellOwner & {
   readonly replayOf?: CellId
   readonly id: CellId
-  readonly output: CellOutput
+  readonly output: CellStream
   readonly stop: Deferred.Deferred<Closure>
   readonly done: Deferred.Deferred<void, ToolFailure>
   readonly calls: Set<Deferred.Deferred<void>>
@@ -230,7 +229,7 @@ export class CodeModeCells extends Context.Service<
               threadId,
               runId,
               state: { _tag: 'Running' },
-              output: new CellOutput(),
+              output: new CellStream(),
               stop: Deferred.makeUnsafe(),
               done: Deferred.makeUnsafe(),
               calls: new Set(),
@@ -293,21 +292,24 @@ export class CodeModeCells extends Context.Service<
 
               yield* finished
             } else {
-              yield* finished.pipe(
-                Effect.raceFirst(options.yieldRequested),
-                Effect.timeoutOption(options.yieldTimeMs),
-              )
+              yield* Effect.raceAllFirst([
+                finished,
+                cell.output.awaitYield(),
+                options.yieldRequested,
+              ]).pipe(Effect.timeoutOption(options.yieldTimeMs))
             }
 
             if (cell.state._tag === 'Running') {
               cell.state = { _tag: 'Yielded' }
             }
 
-            if (cell.state._tag !== 'Yielded') {
+            const delivery = cell.state._tag === 'Yielded' ? 'Yielded' : 'Collected'
+
+            if (delivery === 'Collected') {
               remove(cell)
             }
 
-            const printed = cell.output.drain()
+            const printed = cell.output.drain(delivery)
 
             return {
               cellId,
@@ -320,6 +322,8 @@ export class CodeModeCells extends Context.Service<
             Effect.tapError(() => Effect.sync(() => remove(cell))),
             Effect.ensuring(
               Effect.sync(() => {
+                cell.output.endObservation()
+
                 cell.observing = false
               }),
             ),

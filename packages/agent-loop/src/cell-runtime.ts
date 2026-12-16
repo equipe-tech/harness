@@ -1,9 +1,10 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import type { CellWorkerShutdown } from '@harness/contracts/thread-event'
-import { Context, Deferred, Effect, Option, Queue, Schema } from 'effect'
+import type { CellDelivery, CellWorkerShutdown } from '@harness/contracts/thread-event'
+import { Context, Deferred, Effect, Latch, Option, Queue, Schema } from 'effect'
 
-import type { CellOutput } from './cell-output.ts'
-import { HostMessage, workerFlag, WorkerMessage } from './cell-protocol.ts'
+import { CellOutput } from './cell-output.ts'
+import type { RetainedText } from './cell-output.ts'
+import { HostMessage, observerSlot, workerFlag, WorkerMessage } from './cell-protocol.ts'
 import { ToolFailure } from './tool-registry.ts'
 
 declare const HARNESS_BUNDLED: boolean
@@ -23,7 +24,7 @@ export const CellWorkerFactory = Context.Reference<(url: URL) => Worker>(
   { defaultValue: () => (url) => new Worker(url, { smol: true }) },
 )
 
-type CellMessage = Exclude<WorkerMessage, { readonly _tag: 'Stopped' | 'Output' }>
+type CellMessage = Exclude<WorkerMessage, { readonly _tag: 'Stopped' | 'Output' | 'Yield' }>
 
 const workerError = (message: string): CellMessage => ({ _tag: 'Error', message })
 
@@ -33,11 +34,88 @@ export const compileCellRuntime = Effect.tryPromise({
   catch: () => new ToolFailure({ message: 'Could not load the JavaScript runtime.' }),
 })
 
+export class CellStream {
+  readonly flag = new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT))
+  private readonly yielded = Latch.makeUnsafe()
+  private pending = new CellOutput()
+  private checkpoint: CellOutput | undefined
+  private generation = 0
+  private observer: number | undefined = this.arm()
+
+  private arm() {
+    const id = ++this.generation
+
+    Atomics.store(this.flag, observerSlot, id)
+
+    return id
+  }
+
+  awaitYield(): Effect.Effect<void> {
+    this.observer ??= this.arm()
+
+    return this.yielded.await
+  }
+
+  append(batch: RetainedText): void {
+    this.pending.append(batch)
+  }
+
+  publish({ observer, output }: Extract<WorkerMessage, { _tag: 'Yield' }>): void {
+    if (output) {
+      this.append(output)
+    }
+
+    if (observer === this.observer) {
+      this.checkpoint = this.pending
+      this.pending = new CellOutput()
+
+      this.yielded.openUnsafe()
+    }
+  }
+
+  private merge() {
+    if (this.checkpoint) {
+      const rest = this.pending.drain('')
+
+      if (rest) {
+        this.checkpoint.append(rest)
+      }
+
+      this.pending = this.checkpoint
+      this.checkpoint = undefined
+    }
+  }
+
+  drain(status: CellDelivery['status']): RetainedText | undefined {
+    if (status === 'Yielded' && this.checkpoint) {
+      const first = this.checkpoint
+
+      this.checkpoint = undefined
+
+      return first.drain()
+    }
+
+    this.merge()
+
+    return this.pending.drain()
+  }
+
+  endObservation(): void {
+    Atomics.store(this.flag, observerSlot, 0)
+
+    this.observer = undefined
+
+    this.yielded.closeUnsafe()
+
+    this.merge()
+  }
+}
+
 export const openCellWorker = (
   start: Omit<Extract<HostMessage, { _tag: 'Start' }>, '_tag' | 'interrupt'>,
   workers: Map<ThreadId, Set<Worker>>,
   threadId: ThreadId,
-  output: Pick<CellOutput, 'append'>,
+  output: CellStream,
   recordShutdown?: (outcome: CellWorkerShutdown) => void,
 ) =>
   Effect.gen(function* () {
@@ -46,8 +124,7 @@ export const openCellWorker = (
     const stopped = yield* Deferred.make<void>()
     const closed = yield* Deferred.make<void>()
     const listeners = new AbortController()
-    const interrupt = new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT)
-    const flag = new Int32Array(interrupt)
+    const { flag } = output
     let flushed = false
 
     const worker = yield* Effect.acquireRelease(
@@ -111,6 +188,8 @@ export const openCellWorker = (
 
                 instance.postMessage(HostMessage.make({ _tag: 'Flush' }))
               }
+            } else if (message._tag === 'Yield') {
+              output.publish(message)
             } else if (message._tag === 'Stopped') {
               flushed = true
 
@@ -173,7 +252,7 @@ export const openCellWorker = (
 
     const send = (message: HostMessage) => Effect.sync(() => worker.postMessage(message))
 
-    yield* send({ _tag: 'Start', interrupt, ...start })
+    yield* send({ _tag: 'Start', interrupt: flag.buffer, ...start })
 
     return { receive: Queue.take(inbox), send }
   })

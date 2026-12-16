@@ -1,10 +1,10 @@
 import { Option, Schema } from 'effect'
 import { EvalFlags, JSException, QuickJS } from 'quickjs-wasi'
-import type { Deferred, JSValueHandle } from 'quickjs-wasi'
+import type { Deferred, HostFunction, JSValueHandle } from 'quickjs-wasi'
 
-import { retainCellText } from './cell-output.ts'
+import { guestOutput, retainCellText } from './cell-output.ts'
 import { prelude } from './cell-prelude.ts'
-import { cellTransportLimit, HostMessage, workerFlag } from './cell-protocol.ts'
+import { cellTransportLimit, HostMessage, observerSlot, workerFlag } from './cell-protocol.ts'
 import type { WorkerMessage } from './cell-protocol.ts'
 import { cellKeyLimit, stageCellValues } from './cell-values.ts'
 import type { CellValues } from './cell-values.ts'
@@ -105,27 +105,6 @@ const cellStorage = (vm: QuickJS, snapshot: CellValues) => {
   return { access, writes: staged.writes, [Symbol.dispose]: () => lastRead?.dispose() }
 }
 
-const outputPart = (value: JSValueHandle) => {
-  const text = value.toString()
-
-  if (text !== '<null>') {
-    return text
-  }
-
-  using length = value.getProp('length')
-
-  return length.toNumber() === text.length ? text : undefined
-}
-
-const guestOutput = (head: JSValueHandle, tail?: JSValueHandle) => {
-  const prefix = outputPart(head)
-  const suffix = tail ? outputPart(tail) : ''
-
-  return prefix === undefined || suffix === undefined
-    ? ({ text: '[Cell output incomplete: conversion failed.]', truncated: true } as const)
-    : retainCellText(prefix + suffix, tail ? '' : undefined)
-}
-
 const makeBridge = (vm: QuickJS, flag: Int32Array) => {
   const pending = new Map<number, Deferred>()
   let issued = 0
@@ -170,7 +149,21 @@ const makeBridge = (vm: QuickJS, flag: Int32Array) => {
     return deferred.handle
   }
 
-  const print = (head: JSValueHandle, tail: JSValueHandle, final: JSValueHandle) => {
+  const print: HostFunction = (head, tail, final, yielding) => {
+    if (yielding.toBoolean()) {
+      const observer = Atomics.exchange(flag, observerSlot, 0)
+
+      if (observer === 0) {
+        return vm.false
+      }
+
+      const output = head.isUndefined ? {} : { output: guestOutput(head, tail) }
+
+      send({ _tag: 'Yield', observer, ...output })
+
+      return vm.true
+    }
+
     if (
       !final.toBoolean() &&
       Atomics.compareExchange(flag, 0, workerFlag.ready, workerFlag.outputPending) !==
