@@ -3,7 +3,11 @@ import { join } from 'node:path'
 
 import { localDatabase } from '@harness/server/local-connection'
 import { withLocalServer } from '@harness/server/local-server'
-import { checkServiceInstall, localService } from '@harness/server/service-lifecycle'
+import {
+  checkServiceInstall,
+  desktopServiceUpgrade,
+  localService,
+} from '@harness/server/service-lifecycle'
 import { Effect, Queue, Redacted, Schema, Stream } from 'effect'
 
 import { attach } from './attach.ts'
@@ -44,7 +48,11 @@ export const connectDesktop = <E>(
     )
 
     const serve = Effect.gen(function* () {
-      yield* Queue.take(requests).pipe(Effect.repeat({ until: (action) => action === 'connect' }))
+      const waitForConnect = Queue.take(requests).pipe(
+        Effect.repeat({ until: (action) => action === 'connect' }),
+      )
+
+      yield* waitForConnect
 
       let error: string | undefined
 
@@ -52,19 +60,37 @@ export const connectDesktop = <E>(
         Effect.gen(function* () {
           const owned = owner !== undefined
 
+          const inspection = yield* Effect.result(
+            owned ? Effect.succeed(undefined) : desktopServiceUpgrade({ entry, socket }),
+          )
+
+          if (inspection._tag === 'Failure') {
+            yield* send(JSON.stringify({ inspectionFailed: true }))
+
+            yield* waitForConnect
+
+            return { action: 'connect' as const, socket, upgradeBuild: undefined }
+          }
+
+          const upgradeBuild = inspection.success
+          const upgrade = upgradeBuild !== undefined
+
           while (true) {
-            yield* send(JSON.stringify({ link: Redacted.value(link), socket, owned, error }), owner)
+            yield* send(
+              JSON.stringify({ link: Redacted.value(link), socket, owned, upgrade, error }),
+              owner,
+            )
 
             const action = yield* nextRequest(requests, owned)
 
             if (action !== 'install') {
-              return { action, socket }
+              return { action, socket, upgradeBuild }
             }
 
             const check = yield* Effect.result(checkServiceInstall)
 
             if (check._tag === 'Success') {
-              return { action, socket }
+              return { action, socket, upgradeBuild }
             }
 
             error = describeFailure(check.failure)
@@ -82,17 +108,27 @@ export const connectDesktop = <E>(
       )
 
       while (true) {
-        const { action, socket } = yield* connect
+        const { action, socket, upgradeBuild } = yield* connect
 
         error =
           action === 'connect'
             ? undefined
-            : yield* localService(action, { entry, socket }).pipe(
+            : yield* localService(action, {
+                entry,
+                socket,
+                ...(upgradeBuild && { upgradeBuild }),
+              }).pipe(
                 Effect.match({
                   onSuccess: () => undefined,
                   onFailure: describeFailure,
                 }),
               )
+
+        if (upgradeBuild && error) {
+          yield* send(JSON.stringify({ upgradeFailure: error }))
+
+          return yield* Effect.never
+        }
       }
     })
 

@@ -25,6 +25,25 @@ const prompts = {
   },
 }
 
+export const confirmServiceUpgrade = async (action: 'connect' | 'restart') => {
+  const retry = action === 'connect'
+
+  const { response } = await dialog.showMessageBox({
+    type: 'warning',
+    message: retry
+      ? 'Could not verify the background service.'
+      : 'Restart the background service to use the updated Harness?',
+    detail: retry
+      ? 'Try again to check the service without interrupting active runs.'
+      : 'Restarting interrupts active runs for all clients. Quit Harness to leave the service running and reopen it when your runs finish.',
+    buttons: ['Quit Harness', retry ? 'Try again' : 'Restart service'],
+    defaultId: 0,
+    cancelId: 0,
+  })
+
+  return response === 1
+}
+
 export const confirmService = async (window: BrowserWindow, action: Action) => {
   const { button, message, detail } = prompts[action]
 

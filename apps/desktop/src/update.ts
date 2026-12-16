@@ -29,7 +29,7 @@ const runs = (count: number) => `${count} active ${count === 1 ? 'run' : 'runs'}
 
 const restartDetail = (owned: boolean, activeRuns: number | null) => {
   if (!owned) {
-    return 'Runs continue on the background server while Harness restarts.'
+    return 'Runs continue while Harness restarts. If the background service needs an update, Harness will ask before interrupting runs.'
   }
 
   const stops =

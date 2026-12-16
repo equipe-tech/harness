@@ -11,6 +11,7 @@ export const ServerState = Schema.Struct({
   pid: Schema.Int,
   url: Schema.NonEmptyString,
   socket: Schema.NonEmptyString,
+  desktopBuild: Schema.optionalKey(Schema.NonEmptyString),
 })
 
 export type ServerState = typeof ServerState.Type

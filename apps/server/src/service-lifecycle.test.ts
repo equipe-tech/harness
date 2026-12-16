@@ -5,7 +5,7 @@ import { BunServices } from '@effect/platform-bun'
 import { ConfigProvider, Deferred, Effect, Fiber, FileSystem, Option } from 'effect'
 
 import { readServerState } from './local-connection.ts'
-import { manageService } from './service-lifecycle.ts'
+import { manageService, needsServiceUpgrade } from './service-lifecycle.ts'
 import type { ServiceOperation } from './service-lifecycle.ts'
 import { userService } from './service-manager.ts'
 
@@ -57,6 +57,7 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
   const manager = {
     ...agent,
     ready: Effect.void,
+    matchesProgram: () => Effect.succeed(true),
     enable: Effect.sync(() => {
       enabled = true
     }),
@@ -96,6 +97,16 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
   const other = { ...manager, inspect: Effect.succeed({ loaded: false, pid: 0 }) }
   const conflict = yield* Effect.flip(run('restart', other))
   const afterConflict = child?.pid
+  const installed = Option.getOrThrow(yield* readServerState(database))
+
+  const mismatch = yield* manageService(
+    'restart',
+    database,
+    { ...manager, resume: Effect.andThen(manager.stop, manager.start) },
+    { entry, socket: installed.socket, upgradeBuild: 'expected-build' },
+  ).pipe(Effect.flip)
+
+  const replacement = Option.getOrThrow(yield* readServerState(database))
 
   enabled = false
 
@@ -111,6 +122,45 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
 
   const owner = Option.getOrThrow(yield* readServerState(database))
   const target = { entry, socket: owner.socket }
+
+  const upgrade = (service = manager, connection = target) =>
+    needsServiceUpgrade(database, service, connection, 'new-build')
+
+  const legacy = yield* upgrade()
+  const differentOwner = yield* upgrade(other)
+
+  const differentProgram = yield* upgrade({
+    ...manager,
+    matchesProgram: () => Effect.succeed(false),
+  })
+
+  const differentEntry = yield* upgrade(manager, { ...target, entry: '/another/server.js' })
+  const previousSocket = yield* upgrade(manager, { ...target, socket: '/previous/server.sock' })
+  const state = `${database}.server.json`
+
+  const publish = (desktopBuild: string) =>
+    fs.writeFileString(state, JSON.stringify({ ...owner, desktopBuild }))
+
+  yield* publish('old-build')
+
+  const outdated = yield* upgrade()
+
+  const changed = yield* manageService(
+    'restart',
+    database,
+    {
+      ...manager,
+      matchesProgram: () => Effect.succeed(false),
+      resume: Effect.die('Restarted a different program'),
+    },
+    { ...target, upgradeBuild: 'new-build' },
+  ).pipe(Effect.flip)
+
+  const preserved = Option.getOrThrow(yield* readServerState(database)).pid === owner.pid
+
+  yield* publish('new-build')
+
+  const current = yield* upgrade()
   let first = true
 
   const replacing = {
@@ -166,9 +216,22 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
 
   return {
     file,
+    upgrades: {
+      legacy,
+      differentOwner,
+      differentProgram,
+      differentEntry,
+      previousSocket,
+      outdated,
+      current,
+    },
+    refusedUpgrade: changed._tag,
+    preserved,
     replaced: replaced._tag,
     blocked,
     installedAtLogin,
+    mismatch: mismatch._tag,
+    replacement: replacement.pid,
     restartedAtLogin: enabled,
     original,
     publishedPid,
@@ -193,6 +256,23 @@ beforeAll(async () => {
   )
 })
 
+test('only a legacy or outdated service from this installation needs a restart before pairing', () => {
+  expect(observed.upgrades).toEqual({
+    legacy: true,
+    outdated: true,
+    current: false,
+    differentOwner: false,
+    differentProgram: false,
+    differentEntry: false,
+    previousSocket: false,
+  })
+})
+
+test('an upgrade refuses a changed launch command without stopping the approved socket owner', () => {
+  expect(observed.refusedUpgrade).toBe('ServiceError')
+  expect(observed.preserved).toBe(true)
+})
+
 test('install reuses its server and restart refuses a different owner', () => {
   expect(observed.original).toBeGreaterThan(0)
   expect(observed.original).toBe(observed.publishedPid)
@@ -200,6 +280,12 @@ test('install reuses its server and restart refuses a different owner', () => {
   expect(observed.conflict).toBe('ServiceError')
   expect(observed.afterConflict).toBe(observed.original)
   expect(observed.restarted).not.toBe(observed.original)
+  expect(observed.restarted).not.toBe(observed.replacement)
+})
+
+test('a new service PID without the approved build cannot complete an upgrade', () => {
+  expect(observed.replacement).not.toBe(observed.original)
+  expect(observed.mismatch).toBe('ServiceError')
 })
 
 test('only install opts into startup at login, even if restart finds it disabled', () => {

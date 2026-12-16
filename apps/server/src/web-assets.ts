@@ -1,4 +1,4 @@
-import { Effect } from 'effect'
+import { Data, Effect, FileSystem, Option } from 'effect'
 
 declare const HARNESS_BUNDLED: boolean
 
@@ -19,21 +19,51 @@ const browserBundle = (entry: 'main' | 'dither-worker', options: Pick<Bun.BuildC
 export const buildBrowserClient = (options: Pick<Bun.BuildConfig, 'outdir'> = {}) =>
   Promise.all([browserBundle('main', options), browserBundle('dither-worker', options)])
 
-export const browserClient = Effect.promise(async () => {
-  if (bundled) {
-    const scripts = new Map<string, Blob>()
-    const files = new Bun.Glob('**/*.js')
-
-    for await (const path of files.scan({ cwd: Bun.fileURLToPath(web) })) {
-      scripts.set(`./${path}`, Bun.file(new URL(path, web)))
-    }
-
-    return scripts
-  }
-
+const developmentScripts = Effect.promise(async () => {
   const bundles = await buildBrowserClient()
 
   return new Map(
     bundles.flatMap(({ outputs }) => outputs.map((file) => [file.path, file] as const)),
   )
 })
+
+class WebAssetsChanged extends Data.TaggedError('WebAssetsChanged') {}
+
+export const browserAssets = (directory = bundled ? web : undefined) =>
+  Effect.gen(function* () {
+    if (!directory) {
+      return {
+        scripts: yield* Effect.cached(developmentScripts),
+        file: (path: string) => Bun.file(new URL(path, web)),
+      }
+    }
+
+    const fs = yield* FileSystem.FileSystem
+    const root = Bun.fileURLToPath(directory)
+    const assets = new Map<string, Blob>()
+    const before = yield* fs.stat(root)
+
+    const paths = yield* Effect.try({
+      try: () => [...new Bun.Glob('**/*').scanSync({ cwd: root })],
+      catch: () => new WebAssetsChanged(),
+    })
+
+    for (const path of paths) {
+      const file = Bun.fileURLToPath(new URL(path, directory))
+      const bytes = yield* fs.readFile(file)
+
+      assets.set(`./${path}`, new Blob([bytes], { type: Bun.file(file).type }))
+    }
+
+    const after = yield* fs.stat(root)
+
+    if (
+      before.dev !== after.dev ||
+      !Option.isSome(before.ino) ||
+      !Option.contains(after.ino, before.ino.value)
+    ) {
+      return yield* new WebAssetsChanged()
+    }
+
+    return { scripts: Effect.succeed(assets), file: (path: string) => assets.get(`./${path}`) }
+  })

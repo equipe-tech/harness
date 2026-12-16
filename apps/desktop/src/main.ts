@@ -5,21 +5,12 @@ import { app, autoUpdater, BrowserWindow, dialog, shell } from 'electron'
 
 import { destination, pairingUrl, previewFrame, serviceAction } from './navigation.ts'
 import { desktopMessages, launchRuntime } from './packaged-runtime.ts'
-import { confirmService } from './service-confirmation.ts'
+import { confirmService, confirmServiceUpgrade } from './service-confirmation.ts'
 import { watchWorkspace } from './smoke.ts'
+import { startupReply } from './startup-reply.ts'
+import type { Connection } from './startup-reply.ts'
 import { startUpdates } from './update.ts'
 import { bindWorkspace } from './workspace-proxy.ts'
-
-const readConnection = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.Struct({
-      link: Schema.String,
-      socket: Schema.NonEmptyString,
-      owned: Schema.Boolean,
-      error: Schema.optionalKey(Schema.String),
-    }),
-  ),
-)
 
 type Workspace = {
   readonly origin: string
@@ -268,7 +259,7 @@ const openWindow = () => {
 
   window.once('ready-to-show', () => window.show())
 
-  const connect = async (connection: ReturnType<typeof readConnection>) => {
+  const connect = async (connection: Connection) => {
     const link = pairingUrl(connection.link)
 
     if (!link) {
@@ -304,21 +295,39 @@ const openWindow = () => {
     navigated()
   }
 
-  return async (line: string) => {
-    const connection = readConnection(line)
+  return startupReply({
+    quit: () => shutdown(false),
+    reportFailure: (message) => {
+      clearTimeout(startup)
 
-    await connect(connection)
+      dialog.showErrorBox('Could not restart the Harness service', message)
+    },
+    confirm: (action) => {
+      clearTimeout(startup)
 
-    pending = false
+      return confirmServiceUpgrade(action)
+    },
+    request: (action) => {
+      if (canInteract()) {
+        startup = setTimeout(fail, 45_000)
 
-    if (!window.isDestroyed()) {
-      window.setProgressBar(-1)
-
-      if (connection.error) {
-        dialog.showErrorBox('Could not change the Harness service', connection.error)
+        request(action)
       }
-    }
-  }
+    },
+    connect: async (connection) => {
+      await connect(connection)
+
+      pending = false
+
+      if (!window.isDestroyed()) {
+        window.setProgressBar(-1)
+
+        if (connection.error) {
+          dialog.showErrorBox('Could not change the Harness service', connection.error)
+        }
+      }
+    },
+  })
 }
 
 app.on('window-all-closed', () => app.quit())

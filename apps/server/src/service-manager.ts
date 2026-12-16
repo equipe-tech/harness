@@ -2,7 +2,7 @@ import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 
 import type { ServerStatus } from '@harness/contracts/server-status'
-import { Config, Data, Effect, FileSystem, Stream } from 'effect'
+import { Config, Data, Effect, Equivalence, FileSystem, Schema, Stream } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
 export class ServiceError extends Data.TaggedError('ServiceError')<{ readonly message: string }> {}
@@ -16,7 +16,9 @@ type Launch = {
   readonly port: number
 }
 
-const argumentsFor = ({ executable, entry }: Launch) => [
+type Program = Pick<Launch, 'executable' | 'entry'>
+
+const argumentsFor = ({ executable, entry }: Program) => [
   executable,
   '--no-env-file',
   '--no-install',
@@ -24,6 +26,52 @@ const argumentsFor = ({ executable, entry }: Launch) => [
   'server',
   '--quiet',
 ]
+
+const decodeExecStart = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      data: Schema.Tuple([
+        Schema.TupleWithRest(Schema.Tuple([Schema.NonEmptyString, Schema.Array(Schema.String)]), [
+          Schema.Unknown,
+        ]),
+      ]),
+    }),
+  ),
+)
+
+const invalidProgram = () =>
+  new ServiceError({ message: 'Could not verify the loaded Harness service command.' })
+
+export const matchesLoadedProgram = Effect.fnUntraced(function* (
+  platform: 'darwin' | 'linux',
+  output: string | undefined,
+  program: Program,
+) {
+  const expected = argumentsFor(program)
+
+  if (!output) {
+    return yield* invalidProgram()
+  }
+
+  if (platform === 'darwin') {
+    const executable = output.match(/^\tprogram = (.+)$/mu)?.[1]
+    const args = output.match(/^\targuments = \{\n((?:\t\t.*\n)+)\t\}$/mu)?.[1]
+
+    if (!executable || !args) {
+      return yield* invalidProgram()
+    }
+
+    return (
+      executable === program.executable && args === expected.map((arg) => `\t\t${arg}\n`).join('')
+    )
+  }
+
+  const {
+    data: [[executable, args]],
+  } = yield* decodeExecStart(output).pipe(Effect.mapError(invalidProgram))
+
+  return executable === program.executable && Equivalence.Array(Equivalence.String)(args, expected)
+})
 
 const environment = ({ home, path, database, port }: Launch) => ({
   HOME: home,
@@ -34,12 +82,15 @@ const environment = ({ home, path, database, port }: Launch) => ({
 
 const plistString = (value: string) => `<string>${Bun.escapeHTML(value)}</string>`
 
+const launchArguments = (program: Program) =>
+  `<array>${argumentsFor(program).map(plistString).join('')}</array>`
+
 const launchAgent = (label: string, launch: Launch) => `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
 <dict>
 <key>Label</key>${plistString(label)}
 <key>ProgramArguments</key>
-<array>${argumentsFor(launch).map(plistString).join('')}</array>
+${launchArguments(launch)}
 <key>EnvironmentVariables</key>
 <dict>${Object.entries(environment(launch))
   .map(([key, value]) => `<key>${key}</key>${plistString(value)}`)
@@ -52,12 +103,15 @@ const launchAgent = (label: string, launch: Launch) => `<?xml version="1.0" enco
 
 const unitString = (value: string) => JSON.stringify(value.replaceAll('%', '%%'))
 
+const execStart = (program: Program) =>
+  `ExecStart=:${argumentsFor(program).map(unitString).join(' ')}`
+
 const systemdUnit = (launch: Launch) => `[Unit]
 Description=Harness local server
 
 [Service]
 Type=exec
-ExecStart=:${argumentsFor(launch).map(unitString).join(' ')}
+${execStart(launch)}
 ${Object.entries(environment(launch))
   .map(([key, value]) => `Environment=${unitString(`${key}=${value}`)}`)
   .join('\n')}
@@ -126,7 +180,9 @@ export const userService = (
 
     const bootout = Effect.asVoid(invoke('/bin/launchctl', ['bootout', '--wait', target]))
 
-    const inspect = invoke('/bin/launchctl', ['print', target], 113).pipe(
+    const description = invoke('/bin/launchctl', ['print', target], 113)
+
+    const inspect = description.pipe(
       Effect.map((output) => ({
         loaded: output !== undefined,
         pid: Number(output?.match(/^\s*pid = (\d+)$/mu)?.[1] ?? 0),
@@ -137,6 +193,9 @@ export const userService = (
       file,
       home,
       render: (launch: Launch) => launchAgent(label, launch),
+      program: launchArguments,
+      matchesProgram: (program: Program) =>
+        Effect.flatMap(description, (output) => matchesLoadedProgram('darwin', output, program)),
       inspect,
       ready: Effect.asVoid(invoke('/bin/launchctl', ['print-disabled', domain])),
       enable: Effect.void,
@@ -164,6 +223,17 @@ export const userService = (
     file,
     home,
     render: systemdUnit,
+    program: execStart,
+    matchesProgram: (program: Program) =>
+      invoke('/usr/bin/busctl', [
+        '--user',
+        '--json=short',
+        'get-property',
+        'org.freedesktop.systemd1',
+        `/org/freedesktop/systemd1/unit/harness_2d${id}_2eservice`,
+        'org.freedesktop.systemd1.Service',
+        'ExecStart',
+      ]).pipe(Effect.flatMap((output) => matchesLoadedProgram('linux', output, program))),
     ready: Effect.asVoid(systemctl('show', '--property=Version', '--value')),
     enable: Effect.asVoid(systemctl('enable', name)),
     enabled: systemctl('show', '--property=UnitFileState', '--value', name).pipe(
@@ -190,7 +260,7 @@ export const userService = (
   }
 }
 
-export const registration = (database: string) =>
+export const registration = (database: string, purpose: 'Manage' | 'InspectUpgrade' = 'Manage') =>
   Effect.gen(function* () {
     const platform = process.platform
     const uid = process.getuid?.()
@@ -198,7 +268,7 @@ export const registration = (database: string) =>
     if (
       (platform !== 'linux' && platform !== 'darwin') ||
       uid === undefined ||
-      (platform === 'linux' && systemctlPath === null)
+      (platform === 'linux' && systemctlPath === null && purpose === 'Manage')
     ) {
       return yield* new ServiceError({
         message: 'User services require macOS or Linux with systemd.',
