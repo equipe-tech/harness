@@ -22,6 +22,7 @@ const seedCatalog = Effect.gen(function* () {
     CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT) WITHOUT ROWID;
     CREATE TABLE thread_starts (id TEXT PRIMARY KEY, request TEXT) WITHOUT ROWID;
     CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT) WITHOUT ROWID;
+    CREATE TABLE unrelated (value TEXT);
   `)
 
   return filename
@@ -74,7 +75,6 @@ test('external commits invalidate both sides of moves, but rollbacks and unrelat
       expect(cursor.sequence).toBe(0)
 
       db.exec(`
-        CREATE TABLE unrelated (value TEXT);
         INSERT INTO unrelated VALUES ('other');
         BEGIN;
         INSERT INTO threads VALUES ('rollback', NULL);
@@ -431,6 +431,51 @@ test('event opens on the same workers repair a deleted cursor without a schema c
         { kind: 'Thread', id: 'missed' },
       ])
     }).pipe(Effect.provide(threadDatabaseWorkers(filename)))
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))
+
+test('restoring identical trigger SQL cannot hide an untracked write from a prior cursor', () =>
+  Effect.gen(function* () {
+    const filename = yield* seedCatalog
+
+    const previous = yield* open(filename, (read, db) =>
+      Effect.gen(function* () {
+        const cursor = yield* baseline(read)
+
+        const trigger = db
+          .query<{ sql: string }, []>(
+            "SELECT sql FROM sqlite_schema WHERE name = 'workspace_change_threads_insert'",
+          )
+          .get()
+
+        if (!trigger) {
+          return yield* Effect.die('Missing thread trigger')
+        }
+
+        db.exec(
+          "DROP TRIGGER workspace_change_threads_insert; INSERT INTO threads VALUES ('missed', NULL)",
+        )
+
+        db.exec(trigger.sql)
+
+        expect(yield* read(cursor)).toBeNull()
+
+        return cursor
+      }),
+    )
+
+    yield* open(filename, (read) =>
+      Effect.gen(function* () {
+        const current = yield* baseline(read)
+
+        expect(current.epoch).not.toBe(previous.epoch)
+        expect(yield* read(previous)).toEqual({ cursor: current, changes: null })
+      }),
+    )
   }).pipe(
     Effect.scoped,
     Effect.provide(BunFileSystem.layer),
