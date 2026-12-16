@@ -45,6 +45,7 @@ for (const path of [
   'assets/geist-mono.woff2',
   'assets/OFL-Geist.txt',
   'assets/grain.svg',
+  'assets/favicon.svg',
 ]) {
   await Bun.write(join(client, path), Bun.file(new URL(path, web)))
 }

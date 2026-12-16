@@ -214,7 +214,7 @@ test('serves the browser client without a separate build step', async () => {
   expect(missing.headers.get('cache-control')).toBe('no-store')
 })
 
-test.each(['/geist.woff2', '/geist-mono.woff2', '/grain.svg'])(
+test.each(['/geist.woff2', '/geist-mono.woff2', '/grain.svg', '/favicon.svg'])(
   'requires revalidation before reusing %s across builds',
   async (path) => {
     const asset = await fetch(new URL(path, url))

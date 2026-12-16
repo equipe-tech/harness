@@ -67,6 +67,7 @@ const revalidatedAssets = new Set([
   '/geist.woff2',
   '/geist-mono.woff2',
   '/grain.svg',
+  '/favicon.svg',
 ])
 
 const responseHeaders = (method: string, path: string, status: number) => {
@@ -172,6 +173,7 @@ const pages = (sessions: BrowserSessions | undefined, client: typeof browserClie
     HttpRouter.add('GET', '/geist.woff2', fileResponse('assets/geist.woff2')),
     HttpRouter.add('GET', '/geist-mono.woff2', fileResponse('assets/geist-mono.woff2')),
     HttpRouter.add('GET', '/grain.svg', fileResponse('assets/grain.svg')),
+    HttpRouter.add('GET', '/favicon.svg', fileResponse('assets/favicon.svg')),
   )
 
 const requestGuard = (url: URL, authorize: Authorize) =>
