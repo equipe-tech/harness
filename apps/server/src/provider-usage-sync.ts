@@ -65,9 +65,13 @@ const record = Effect.fnUntraced(function* (
       }),
     ).pipe(Effect.result)
 
+    yield* Effect.annotateCurrentSpan('ledger', saved._tag === 'Success' ? 'Saved' : 'Failed')
+
     if (saved._tag === 'Success') {
       return report.health
     }
+  } else {
+    yield* Effect.annotateCurrentSpan('ledger', ledger ? 'NoWindows' : 'Missing')
   }
 
   return { ...report.health, status: 'Unavailable' as const }
@@ -88,27 +92,32 @@ const accountChecks = Effect.fnUntraced(function* (
         let strikes = 0
         let revoked = false
 
-        const check = Effect.fnUntraced(function* (label: string) {
-          if (revoked) {
-            return yield* unavailable()
-          }
+        const check = Effect.fnUntraced(
+          function* (label: string) {
+            if (revoked) {
+              return yield* unavailable()
+            }
 
-          const account = { provider, id, label }
-          const started = yield* Clock.currentTimeMillis
-          const report = yield* probe(account)
+            const account = { provider, id, label }
+            const started = yield* Clock.currentTimeMillis
+            const report = yield* probe(account)
 
-          if (revoked) {
-            return yield* unavailable()
-          }
+            if (revoked) {
+              return yield* unavailable()
+            }
 
-          const health = yield* record(ledger, account, report, started)
+            const health = yield* record(ledger, account, report, started)
 
-          latest = checkResult(health, latest, strikes)
+            yield* Effect.annotateCurrentSpan('status', health.status)
 
-          strikes = health.status === 'RateLimited' ? Math.min(4, strikes + 1) : 0
+            latest = checkResult(health, latest, strikes)
 
-          return latest
-        })
+            strikes = health.status === 'RateLimited' ? Math.min(4, strikes + 1) : 0
+
+            return latest
+          },
+          Effect.withSpan('ProviderUsage.check', { attributes: { provider } }),
+        )
 
         const pending = yield* Cache.make({
           capacity: 1,

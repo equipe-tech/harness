@@ -146,7 +146,7 @@ test('probes only the selected config with two non-prompt control requests and n
   expect(report).toEqual({
     windows: [
       { window: 'five_hour', usedPercent: 1, resetsAt: 1_798_761_600_000, observedAt: 0 },
-      { window: 'seven_day', usedPercent: 63, resetsAt: 1_798_761_600_123, observedAt: 0 },
+      { window: 'seven_day', usedPercent: 62, resetsAt: 1_798_761_600_123, observedAt: 0 },
       { window: 'seven_day_fable', usedPercent: 100, resetsAt: 1_798_761_600_000, observedAt: 0 },
     ],
     health: {
@@ -162,8 +162,9 @@ test('probes only the selected config with two non-prompt control requests and n
   })
 })
 
-test('rejects stale cached identity before launch and rejects mismatched initialize before get_usage', () => {
-  expect(results.before.requests).toBe('')
+test('rejects a stale cached identity or a mismatched initialize before get_usage', () => {
+  expect(results.before.requests).toContain('initialize')
+  expect(results.before.requests).not.toContain('get_usage')
   expect(results.before.report.health.status).toBe('SignedOut')
   expect(results.wrong.requests).not.toContain('get_usage')
   expect(results.wrong.report.health.status).toBe('SignedOut')

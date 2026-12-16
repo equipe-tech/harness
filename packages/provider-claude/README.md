@@ -32,7 +32,7 @@ bun packages/provider-claude/scripts/accounts.ts remove <email or key>
 
 ## Subscription usage
 
-`probeUsage(account)` checks the CLI version and verifies the sign-in in the selected configuration directory before and after the probe. It starts a separate stream-json process with hooks, tools, MCP servers, and session persistence disabled. It sends only `initialize` and `get_usage`, with `skip_behaviors` to avoid scanning transcripts. It never sends a prompt or uses a parked session. The entire check has a 15-second deadline.
+`probeUsage(account)` reuses a compatible CLI version for ten minutes and the account list for 30 seconds. It starts a separate stream-json process with hooks, tools, MCP servers, and session persistence disabled. It sends only `initialize` and `get_usage`, with `skip_behaviors` to avoid scanning transcripts. The `initialize` reply must name the selected email and organization before `get_usage` is sent. After a report with account data, the probe reads the sign-in once more and discards the report if the account changed. It never sends a prompt or uses a parked session. Plan windows prefer `utilization_precise`, so they round like live observations. The entire check has a 15-second deadline, and the `ClaudeUsage.probe` span records the failing stage.
 
 The probe reports plan windows, including model-specific weekly limits, and the intersection of CLI effort levels with the active model catalog. If the sign-in changes, the provider discards the report. Failed probes return a health status without CLI error text. During a model request, the provider still reads `unifiedWindows` and fills a missing window from the top-level rate limit without replacing a valid unified observation.
 

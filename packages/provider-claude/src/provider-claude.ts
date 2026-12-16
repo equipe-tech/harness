@@ -343,6 +343,8 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
     })
   })
 
+  const probeUsage = yield* makeUsageProbe(spawner, command, accounts)
+
   return ModelProvider.of({
     models: claudeModels,
     usageAccounts: Effect.gen(function* () {
@@ -362,7 +364,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
 
       return { accounts: listed.map(publicAccount), issues }
     }),
-    probeUsage: makeUsageProbe(spawner, command, accounts),
+    probeUsage,
     accounts: () => Effect.map(accounts.list, (list) => list.map(publicAccount)),
     accountControls: [makeClaudeAccountControl(spawner, fs, command, accountsRoot, accounts)],
     stream: (request) => Stream.unwrap(serve(request)),

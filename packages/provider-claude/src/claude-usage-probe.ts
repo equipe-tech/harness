@@ -1,6 +1,6 @@
 import type { ProviderAccount } from '@harness/agent-loop/model-provider'
 import type { AccountHealth, ProviderProbe } from '@harness/contracts/provider-account'
-import { Clock, Effect, Queue, Stream } from 'effect'
+import { Clock, Effect, Exit, Queue, Stream } from 'effect'
 import type { ChildProcessSpawner } from 'effect/process'
 import { ChildProcess } from 'effect/process'
 
@@ -12,11 +12,20 @@ import type { ClaudeLaunch } from './claude-process.ts'
 import { controlFailure, initializeUsage, usageReport } from './claude-usage.ts'
 import { decodeLine, initializeLine, usageLine } from './cli-protocol.ts'
 
-const failed = (status: AccountHealth['status'], version?: string): Effect.Effect<ProviderProbe> =>
-  Effect.map(Clock.currentTimeMillis, (checkedAt) => ({
-    windows: [],
-    health: { status, checkedAt, ...(version && { version }) },
-  }))
+type Stage = 'cli' | 'account' | 'initialize' | 'usage' | 'process' | 'deadline'
+
+const failed = (
+  stage: Stage,
+  status: AccountHealth['status'],
+  version?: string,
+): Effect.Effect<ProviderProbe> =>
+  Effect.annotateCurrentSpan({ stage, status }).pipe(
+    Effect.andThen(Clock.currentTimeMillis),
+    Effect.map((checkedAt) => ({
+      windows: [],
+      health: { status, checkedAt, ...(version && { version }) },
+    })),
+  )
 
 const query = Effect.fnUntraced(function* (
   spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],
@@ -69,59 +78,87 @@ const query = Effect.fnUntraced(function* (
   const start = yield* request(initializeLine)
 
   if (start.subtype !== 'success') {
-    return yield* failed(controlFailure(start.error), version)
+    return yield* failed('initialize', controlFailure(start.error), version)
   }
 
   const initialized = initializeUsage(start.response, account)
 
   if (initialized.status !== 'Ready') {
-    return yield* failed(initialized.status, version)
+    return yield* failed('initialize', initialized.status, version)
   }
 
   const usage = yield* request(usageLine)
 
-  return usage.subtype === 'success'
-    ? usageReport(usage.response, initialized, version, yield* Clock.currentTimeMillis)
-    : yield* failed(controlFailure(usage.error), version)
+  if (usage.subtype !== 'success') {
+    return yield* failed('usage', controlFailure(usage.error), version)
+  }
+
+  const report = usageReport(usage.response, initialized, version, yield* Clock.currentTimeMillis)
+
+  yield* Effect.annotateCurrentSpan({
+    stage: 'usage',
+    status: report.health.status,
+    windows: report.windows.length,
+  })
+
+  return report
 }, Effect.scoped)
 
-export const makeUsageProbe = (
+export const makeUsageProbe = Effect.fnUntraced(function* (
   spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],
   command: ClaudeLaunch,
   accounts: Effect.Success<ReturnType<typeof makeClaudeAccounts>>,
-) =>
-  Effect.fnUntraced(
+) {
+  const cli = yield* detectCli(spawner, command).pipe(
+    Effect.cachedWithTTL((exit) =>
+      Exit.isSuccess(exit) && exit.value.compatible ? '10 minutes' : 0,
+    ),
+  )
+
+  return Effect.fnUntraced(
     function* (requested: ProviderAccount) {
       if (requested.provider !== 'Claude') {
-        return yield* failed('Unsupported')
+        return yield* failed('account', 'Unsupported')
       }
 
-      const { compatible, version } = yield* detectCli(spawner, command)
+      const { compatible, version } = yield* cli
 
       if (!compatible || !version) {
-        return yield* failed('Incompatible', version)
+        return yield* failed('cli', 'Incompatible', version)
       }
 
       const { accounts: listed, incomplete } = yield* accounts.inspect
       const account = listed.find(({ id }) => id === requested.id)
 
       if (!account) {
-        return yield* failed(incomplete ? 'Unavailable' : 'SignedOut', version)
-      }
-
-      if (!(yield* accounts.signedInAs(account))) {
-        return yield* failed('SignedOut', version)
+        return yield* failed('account', incomplete ? 'Unavailable' : 'SignedOut', version)
       }
 
       const report = yield* query(spawner, command, account, version).pipe(
-        Effect.catch(() => failed('Unavailable', version)),
+        Effect.catch(() => failed('process', 'Unavailable', version)),
       )
 
-      return (yield* accounts.signedInAs(account)) ? report : yield* failed('SignedOut', version)
+      if (report.health.models === undefined) {
+        return report
+      }
+
+      const signedIn = yield* accounts.signedInAs(account).pipe(Effect.result)
+
+      if (signedIn._tag === 'Success' && signedIn.success) {
+        return report
+      }
+
+      return yield* failed(
+        'account',
+        signedIn._tag === 'Success' ? 'SignedOut' : 'Unavailable',
+        version,
+      )
     },
     (effect) =>
       effect.pipe(
         Effect.timeout('15 seconds'),
-        Effect.catch(() => failed('Unavailable')),
+        Effect.catch(() => failed('deadline', 'Unavailable')),
+        Effect.withSpan('ClaudeUsage.probe'),
       ),
   )
+})
