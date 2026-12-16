@@ -14,10 +14,12 @@ import type {
   WorkerInit,
   WorkerRequest,
   WorkerResponse,
+  WorkspaceSnapshotData,
 } from './database-protocol.ts'
 import {
   makeWorkerQueryCache,
   readTaskProgressWorker,
+  readWorkspaceCheckpoint,
   readWorkspaceSnapshotWorker,
 } from './database-worker-queries.ts'
 import { makeProjectionVersion } from './projection-revisions.ts'
@@ -267,6 +269,53 @@ let openError: SerializedSqlError | null = null
 const queryCache = makeWorkerQueryCache()
 let projectionVersion: ReturnType<typeof makeProjectionVersion>
 
+const withinProjectionBudget = (
+  result:
+    | Pick<Extract<WorkerResponse, { _tag: 'WorkspaceSnapshot' }>, '_tag' | 'value'>
+    | Pick<Extract<WorkerResponse, { _tag: 'TaskProgress' }>, '_tag' | 'value'>,
+) => {
+  if (!result.value) {
+    return false
+  }
+
+  let remaining = result._tag === 'WorkspaceSnapshot' ? 8 * 1024 * 1024 : 1024 * 1024
+
+  const groups =
+    result._tag === 'WorkspaceSnapshot' ? [result.value.rows, result.value.starts] : [result.value]
+
+  for (const group of groups) {
+    remaining -= 256 * group.length
+
+    for (const row of group) {
+      for (const value of Object.values(row)) {
+        if (typeof value === 'string') {
+          remaining -= 2 * value.length
+        } else if (ArrayBuffer.isView(value)) {
+          remaining -= value.byteLength
+        }
+      }
+
+      if (remaining < 0) {
+        return false
+      }
+    }
+  }
+
+  return true
+}
+
+const workspaceResponse = (
+  id: number,
+  value: WorkspaceSnapshotData | null,
+  stamp: string | null,
+  revision: string | undefined,
+): WorkerResponse => ({
+  id,
+  _tag: 'WorkspaceSnapshot',
+  stamp,
+  value: stamp && revision && value?.checkpoint ? { ...value, revision } : value,
+})
+
 const readProjection = (
   db: Database,
   request: Extract<WorkerRequest, { readonly _tag: 'WorkspaceSnapshot' | 'TaskProgress' }>,
@@ -283,7 +332,7 @@ const readProjection = (
   }
 
   const projection = request._tag === 'WorkspaceSnapshot' ? 'workspace' : 'tasks'
-  const stamp = projectionVersion(projection)
+  const { stamp, revision } = projectionVersion(projection)
 
   if (request.stamp === stamp) {
     return { id, _tag: 'Unchanged' }
@@ -294,7 +343,12 @@ const readProjection = (
       ? { _tag: request._tag, value: readWorkspaceSnapshotWorker(db, queryCache) }
       : { _tag: request._tag, value: readTaskProgressWorker(db, queryCache, null) }
 
-  return { ...result, id, stamp: projectionVersion(projection) === stamp ? stamp : null }
+  const reusable =
+    withinProjectionBudget(result) && projectionVersion(projection).stamp === stamp ? stamp : null
+
+  return result._tag === 'WorkspaceSnapshot'
+    ? workspaceResponse(id, result.value, reusable, revision)
+    : { ...result, id, stamp: reusable }
 }
 
 const dispatchRequest = async (request: WorkerRequest): Promise<WorkerResponse> => {
@@ -354,7 +408,9 @@ const handleInbound = async (message: WorkerInbound) => {
     try {
       activeDb = await openDatabase(message)
 
-      projectionVersion = makeProjectionVersion(activeDb)
+      projectionVersion = makeProjectionVersion(activeDb, (db) =>
+        readWorkspaceCheckpoint(db, queryCache),
+      )
     } catch (error) {
       openError = serializeSqlError(error, 'connect')
     }

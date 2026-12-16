@@ -3,6 +3,7 @@ import { basename } from 'node:path'
 import { ThreadId } from '@harness/contracts/ids'
 import { CreateThread, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { threadSummaryTitle } from '@harness/contracts/workspace-sync'
 import { Schema } from 'effect'
 
 import { modelProvider } from './workspace-meters.ts'
@@ -33,20 +34,21 @@ export const ThreadStart = Schema.Struct({
 
 const summaryFields = (
   sources: MeterSources,
-  row: Pick<typeof ThreadRow.Type, 'id' | 'project' | 'projectName' | 'model' | 'title'>,
+  row: Pick<typeof ThreadRow.Type, 'id' | 'project' | 'projectName' | 'model'>,
+  title: string,
 ) => ({
   id: row.id,
   project: row.project,
   projectName: row.projectName ?? (basename(row.project) || row.project),
   provider: modelProvider(sources, row.model),
-  title: row.title?.trim().split('\n', 1)[0]?.slice(0, 120) || 'Untitled thread',
+  title,
 })
 
 export const startingSummary = (
   sources: MeterSources,
   { id, request, projectName, failure, startedAt }: typeof ThreadStart.Type,
 ): ThreadSummary => ({
-  ...summaryFields(sources, { id, projectName, ...request, title: request.text }),
+  ...summaryFields(sources, { id, projectName, ...request }, threadSummaryTitle(request.text)),
   starting: true,
   alert: null,
   status: failure === null ? 'Running' : 'Failed',
@@ -55,12 +57,15 @@ export const startingSummary = (
 
 export type SummaryStatus = Required<Pick<ThreadDetail, 'status' | 'runStartedAt' | 'alert'>>
 
-export const toSummary = (
+type SummaryRow = typeof ThreadRow.Type & Pick<ThreadSummary, 'lastActivityAt'>
+
+export const toProjectedSummary = (
   sources: MeterSources,
-  row: typeof ThreadRow.Type & Pick<ThreadSummary, 'lastActivityAt'>,
+  row: SummaryRow,
   { status, runStartedAt, alert }: SummaryStatus,
+  derivedTitle: string | null = null,
 ): ThreadSummary => ({
-  ...summaryFields(sources, row),
+  ...summaryFields(sources, row, row.title ?? threadSummaryTitle(derivedTitle)),
   status,
   alert: row.coordinator === null && row.archivedAt === null ? alert : null,
   lastActivityAt: row.lastActivityAt,
@@ -69,3 +74,6 @@ export const toSummary = (
   ...(row.archivedAt !== null && { archivedAt: row.archivedAt }),
   ...(row.pinnedAt !== null && { pinnedAt: row.pinnedAt }),
 })
+
+export const toSummary = (sources: MeterSources, row: SummaryRow, status: SummaryStatus) =>
+  toProjectedSummary(sources, { ...row, title: threadSummaryTitle(row.title) }, status)

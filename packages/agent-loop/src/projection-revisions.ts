@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite'
 
+import type { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
@@ -77,7 +78,40 @@ type Stamp = { readonly data: number; readonly schema: number }
 
 type Revisions = { readonly workspace: number; readonly tasks: number }
 
-export const makeProjectionVersion = (db: Database) => {
+type ProjectionVersion = Stamp & {
+  readonly covered: ReturnType<typeof coverage>['covered']
+  readonly revisions: Revisions | null
+  readonly cursor: WorkspaceCheckpoint | undefined
+}
+
+const projectionStamp = (projection: keyof Revisions, version: ProjectionVersion) => {
+  const { schema, data, covered, revisions, cursor } = version
+  const counter = revisions?.[projection]
+
+  if (
+    covered[projection] &&
+    counter !== undefined &&
+    Number.isSafeInteger(counter) &&
+    counter >= 0
+  ) {
+    const revision = `${schema}:revision:${counter}`
+
+    if (projection === 'tasks') {
+      return { stamp: revision }
+    }
+
+    if (cursor) {
+      return { stamp: `${revision}:${cursor.epoch}:${cursor.sequence}`, revision }
+    }
+  }
+
+  return { stamp: `${schema}:data:${data}` }
+}
+
+export const makeProjectionVersion = (
+  db: Database,
+  checkpoint: (db: Database) => WorkspaceCheckpoint | undefined,
+) => {
   const stamp = db.query<Stamp, []>(
     'SELECT data_version AS data, schema_version AS schema FROM pragma_data_version, pragma_schema_version',
   )
@@ -107,7 +141,12 @@ export const makeProjectionVersion = (db: Database) => {
               .get()
           : null
 
-      return { ...current, covered, revisions }
+      return {
+        ...current,
+        covered,
+        revisions,
+        cursor: covered.workspace ? checkpoint(db) : undefined,
+      }
     },
   )
 
@@ -120,10 +159,6 @@ export const makeProjectionVersion = (db: Database) => {
       previous = refresh(previous?.schema, previous?.covered)
     }
 
-    const revision = previous.revisions?.[projection]
-
-    return previous.covered[projection] && Number.isSafeInteger(revision)
-      ? `${previous.schema}:revision:${revision}`
-      : `${previous.schema}:data:${previous.data}`
+    return projectionStamp(projection, previous)
   }
 }

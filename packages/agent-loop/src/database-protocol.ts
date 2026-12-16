@@ -1,5 +1,6 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
+import { threadSummaryTitle } from '@harness/contracts/workspace-sync'
 import type { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
 import { classifySqliteError, ConnectionError, SqlError } from 'effect/sql/SqlError'
 
@@ -40,7 +41,11 @@ export type WorkspaceThreadRow = {
   readonly runStartedAt: number | null
 }
 
+export const workspaceListRow = (row: WorkspaceThreadRow): WorkspaceThreadRow =>
+  typeof row.title === 'string' ? { ...row, title: threadSummaryTitle(row.title) } : row
+
 export type WorkspaceSnapshotData = {
+  readonly revision?: string
   readonly checkpoint?: WorkspaceCheckpoint
   readonly starts: ReadonlyArray<WorkspaceStartRow>
   readonly rows: ReadonlyArray<WorkspaceThreadRow>
