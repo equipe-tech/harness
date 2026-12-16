@@ -112,45 +112,50 @@ export const usageList = <M>(
     view: (list) =>
       h.div.children(
         list.list(h.ul.class('picker-list usage-cards').attr('aria-label', 'Plan usage')).children(
-          cards.map(({ id, account, name, provider, heading, label, windows, unavailable }) =>
-            list.item({ element: h.li.class('settings-rows usage-card'), id }).children(
-              h.div.class('usage-heading').children(
-                ids.length > 1 &&
-                  list
-                    .handle({ element: h.button, id })
-                    .class(
-                      buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }),
-                      'picker-handle',
-                    )
-                    .attrs({ 'aria-label': `Reorder ${name}`, title: 'Drag to reorder' })
-                    .children(icon(h, 'grip')),
-                h.h3
-                  .class('settings-section-title provider-title')
-                  .attr('title', label)
-                  .children(providerIcon(h, provider), heading),
-              ),
-              windows.length > 0
-                ? h.ul
-                    .class('usage-windows')
-                    .children(
-                      windows.map((window) =>
-                        windowRow(
-                          h,
-                          name,
-                          window,
-                          now,
-                          selected.includes(window.id),
-                          actions.toggled(window.id),
+          cards.map(
+            ({ id, account, name, provider, heading, number, label, windows, unavailable }) =>
+              list.item({ element: h.li.class('settings-rows usage-card'), id }).children(
+                h.div.class('usage-heading').children(
+                  ids.length > 1 &&
+                    list
+                      .handle({ element: h.button, id })
+                      .class(
+                        buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }),
+                        'picker-handle',
+                      )
+                      .attrs({ 'aria-label': `Reorder ${name}`, title: 'Drag to reorder' })
+                      .children(icon(h, 'grip')),
+                  h.h3
+                    .class('settings-section-title provider-title')
+                    .attr('title', label)
+                    .children(providerIcon(h, provider), heading),
+                ),
+                windows.length > 0
+                  ? h.ul
+                      .class('usage-windows')
+                      .children(
+                        windows.map((window) =>
+                          windowRow(
+                            h,
+                            name,
+                            window,
+                            now,
+                            selected.includes(window.id),
+                            actions.toggled(window.id),
+                          ),
                         ),
+                      )
+                  : h.p
+                      .class('settings-row-detail')
+                      .children(
+                        unavailable ? 'Usage is unavailable right now' : 'No usage reported yet',
                       ),
-                    )
-                : h.p
-                    .class('settings-row-detail')
-                    .children(
-                      unavailable ? 'Usage is unavailable right now' : 'No usage reported yet',
-                    ),
-              h.p.class('account-origin').children(accountOrigin(account, now)),
-            ),
+                h.p
+                  .class('account-origin')
+                  .children(
+                    [number && label, accountOrigin(account, now)].filter(Boolean).join(' · '),
+                  ),
+              ),
           ),
         ),
         list

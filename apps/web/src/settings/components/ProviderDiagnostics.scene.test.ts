@@ -64,6 +64,8 @@ test('Usage keeps provider issues visible with no accounts and details out of th
     .toExist()
     .expect(Locator.text('Team'))
     .toBeAbsent()
+    .expect(Locator.text('Work · Codex CLI'))
+    .toBeAbsent()
     .props({ ...props, surface: 'Summary' })
     .expect(HtmlLocator.role('button', { name: 'Usage: Codex · 5-hour window · 43% used' }))
     .toExist()
@@ -71,4 +73,21 @@ test('Usage keeps provider issues visible with no accounts and details out of th
     .toBeAbsent()
     .expect(Locator.text('1.2.3'))
     .toBeAbsent()
+})
+
+test('Usage names each account when one provider has numbered cards', () => {
+  const accounts = [...usage.accounts, { ...usage.accounts[0], id: 'home', label: 'Home' }]
+
+  HtmlScene.start(UsagePage, {
+    surface: 'Settings',
+    sidebarVisible: true,
+    preferences: defaultUsage,
+    saved: true,
+    now: 200,
+  })
+    .loaded('usage', { ...usage, accounts })
+    .expect(Locator.text('Work · Codex CLI · checked'))
+    .toExist()
+    .expect(Locator.text('Home · Codex CLI · checked'))
+    .toExist()
 })
