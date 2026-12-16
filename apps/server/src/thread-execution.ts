@@ -34,6 +34,8 @@ import {
   Layer,
   Option,
   Queue,
+  RcMap,
+  Semaphore,
   Stream,
 } from 'effect'
 import type { Cause } from 'effect'
@@ -150,6 +152,7 @@ export const threadExecutionLayer = <E>(
       const fs = yield* FileSystem.FileSystem
 
       const attempts = new Map<ThreadId, Attempt>()
+      const ownerTurns = yield* RcMap.make({ lookup: (_id: ThreadId) => Semaphore.make(1) })
       const pauses = makePausedRunHolds<Attempt>()
       const owners = new Map<ThreadId, RunOwner>()
       const wakes = new Set<ThreadId>()
@@ -304,7 +307,9 @@ export const threadExecutionLayer = <E>(
       const start = (current: Attempt): Effect.Effect<void> => {
         const id = threadOf(current)
 
-        return withThreadLock(database, id, own(current)).pipe(
+        return RcMap.get(ownerTurns, id).pipe(
+          Effect.flatMap((turn) => turn.withPermit(withThreadLock(database, id, own(current)))),
+          Effect.scoped,
           Effect.provideService(FileSystem.FileSystem, fs),
           Effect.onExit((exit) =>
             Effect.gen(function* () {
