@@ -135,7 +135,7 @@ test('rejects non-JSON values and oversize UTF-8 keys and values without changin
         const cyclic = {};
         cyclic.self = cyclic;
         const invalid = [
-          undefined, NaN, { n: Infinity }, 1n, Symbol(), cyclic, [undefined], Array(2),
+          () => 1, NaN, { n: Infinity }, 1n, Symbol(), cyclic, [undefined], Array(2),
           { run() {} }, new Map(), new Date(), { get x() { return 1 } }, { toJSON() { return 1 } },
           "é".repeat(131071) + "!"
         ];
@@ -162,6 +162,68 @@ test('rejects non-JSON values and oversize UTF-8 keys and values without changin
         _tag: 'Completed',
         value: '[17,true]',
       })
+    }),
+  ))
+
+test('commits explicit deletions in order without confusing null, missing arguments or failed cells', () =>
+  run(
+    Effect.gen(function* () {
+      const cells = yield* CodeModeCells
+
+      yield* execute('store("drop", 1); store("keep", null)')
+
+      const pending = yield* suspended(`
+        await tools.hold({});
+        store("drop", undefined);
+        store("missing", undefined);
+        [load("drop") === undefined, load("keep") === null]
+      `)
+
+      expect((yield* execute('store("keep")')).state._tag).toBe('Failed')
+      expect((yield* execute('store("keep", undefined); throw Error()')).state._tag).toBe('Failed')
+
+      const concurrent = yield* execute(`
+        store("missing", 3);
+        store("other", 4);
+        [load("drop"), load("keep") === null]
+      `)
+
+      expect(concurrent.state).toEqual({ _tag: 'Completed', value: '[1,true]' })
+
+      yield* pending.release
+
+      expect((yield* cells.observe(owner, pending.id, wait)).state).toEqual({
+        _tag: 'Completed',
+        value: '[true,true]',
+      })
+
+      const result = yield* execute(`
+        [load("drop") === undefined, load("missing") === undefined, load("other"), load("keep") === null]
+      `)
+
+      expect(result.state).toEqual({ _tag: 'Completed', value: '[true,true,4,true]' })
+    }),
+  ))
+
+test('reclaims the key budget inside a cell and persists a full replacement', () =>
+  run(
+    Effect.gen(function* () {
+      yield* execute('for (let i=0; i<1024; i++) store("a"+i,i)')
+
+      const replaced = yield* execute(`
+        for (let i=0; i<1024; i++) {
+          store("a"+i,undefined);
+          store("b"+i,i);
+        }
+        store("b0", undefined);
+        store("b0", null);
+      `)
+
+      expect(replaced.state).toEqual({ _tag: 'Completed' })
+
+      const result = yield* execute('[load("a0")===undefined,load("b0")===null,load("b1023")]')
+
+      expect(result.state).toEqual({ _tag: 'Completed', value: '[true,true,1023]' })
     }),
   ))
 

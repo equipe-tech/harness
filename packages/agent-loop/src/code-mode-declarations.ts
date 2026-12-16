@@ -149,7 +149,7 @@ export const cellCatalog = (tools: ReadonlyArray<ToolDefinition>) => {
     'Await tools.name(args); failures reject. Use Promise.all for independent calls. Only text(value) and the last expression produce output.',
     'After 10000 ms use wait with the returned cell ID, not a new exec. Optional first line: // @exec: {"yield_time_ms":1000,"max_output_tokens":2000}',
     'api() lists work tools. Use api("name") for help, field notes and examples.',
-    'store(key, json) stages thread data (256 KiB/value, 1 MiB total), committed only on success. load(key) returns a fresh copy or undefined. Keys are nonempty strings.',
+    'store(key, json) stages thread data; undefined deletes. Commit on success (256 KiB/value, 1 MiB total). load(key) returns a copy or undefined. Nonempty string keys.',
   ].join('\n')
 
   let description = header
