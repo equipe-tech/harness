@@ -14,7 +14,7 @@ const image = (key: string) =>
 test('keeps the attachment limit beside the text limit when both apply', () => {
   expect(
     runNotice(
-      { status: 'Idle' },
+      {},
       {
         message: { text: 'a'.repeat(threadInputLength), mentions: [] },
         error: null,

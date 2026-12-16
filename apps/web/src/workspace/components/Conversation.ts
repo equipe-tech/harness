@@ -13,7 +13,7 @@ import { conversationPages, visibleStep } from '../conversation-pages.ts'
 import type { ConversationEntry } from '../conversation-pages.ts'
 import { limitPause, quotaPaused } from '../quota-pause.ts'
 import { retryWait, runActivity } from '../run-activity.ts'
-import { runStopText } from '../run-stop.ts'
+import { unrecordedStopText } from '../run-stop.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { cancelTimelineGlide } from '../timeline-glide.ts'
 import { turnScrollTop } from '../timeline-scroll.ts'
@@ -27,6 +27,8 @@ import { HistoryWindow } from './HistoryWindow.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
 import { messageTime } from './MessageTime.ts'
 import { ModelContinued } from './ModelContinued.ts'
+import { runStopView, unrecordedStopView } from './RunStop.ts'
+import type { StopRetry } from './RunStop.ts'
 import { usageSummary } from './UsageMeter.ts'
 import { PromptFolds, userMessage } from './UserMessage.ts'
 import { WorkBlock, WorkViews } from './WorkBlock.ts'
@@ -192,23 +194,6 @@ const messageView = <M>(
   )
 }
 
-const runStopView = <M>(
-  h: Html.H<M>,
-  entry: Extract<ConversationEntry, { _tag: 'RunStopped' }>,
-) => {
-  const pause = limitPause(entry)
-
-  return h.p
-    .key(String(entry.sequence))
-    .class('run-stop')
-    .attrs({ 'data-cause': entry.cause, 'data-reason': entry.reason })
-    .children(
-      pause
-        ? ['Paused at ', messageTime(h, pause.at), ' · Usage limit reached']
-        : runStopText(entry),
-    )
-}
-
 const runContinueView = <M>(
   h: Html.H<M>,
   entry: Extract<ConversationEntry, { _tag: 'RunContinued' }>,
@@ -236,6 +221,7 @@ const entryView = <M>(
   entry: ConversationEntry,
   display: WorkDisplay,
   first: Message | undefined,
+  retry: StopRetry<M> | undefined,
 ) => {
   switch (entry._tag) {
     case 'ZenNotice':
@@ -257,7 +243,7 @@ const entryView = <M>(
         .class('workspace-notice')
         .children(attachmentWithholdingNotice(entry.names))
     case 'RunStopped':
-      return runStopView(h, entry)
+      return runStopView(h, entry, retry)
     case 'BackgroundFinished':
       return h.p
         .key(String(entry.sequence))
@@ -282,6 +268,7 @@ const entriesView = <M>(
   entries: ReadonlyArray<ConversationEntry>,
   first: Message | undefined,
   display: WorkDisplay,
+  retry: StopRetry<M> | undefined,
 ) =>
   entries.flatMap((entry) => {
     if (
@@ -292,7 +279,7 @@ const entriesView = <M>(
       return []
     }
 
-    const row = entryView(h, thread, workers, entry, display, first)
+    const row = entryView(h, thread, workers, entry, display, first, retry)
 
     if (entry === first && first.sentAt !== null) {
       return [messageTime(h, first.sentAt).key('started').class('timeline-time'), row]
@@ -333,6 +320,7 @@ const pageList = <M>(
   { items, keys, candidates }: Pages['history'],
   first: Message | undefined,
   kind: 'History' | 'Latest',
+  retry: StopRetry<M> | undefined,
 ) => {
   const pageView = ({ key, turn, continued, rows }: Pages['history']['items'][number]) =>
     h.div
@@ -342,7 +330,7 @@ const pageList = <M>(
         'data-turn': turn === undefined || continued ? undefined : String(turn),
         'data-continued': turn !== undefined && continued ? String(turn) : undefined,
       })
-      .children(entriesView(h, thread, workers, rows, first, display))
+      .children(entriesView(h, thread, workers, rows, first, display, retry))
 
   if (items.length <= 16) {
     return items.map(pageView)
@@ -371,37 +359,51 @@ const pageList = <M>(
 
 type Pending = { readonly text: string }
 
+const tailView = <M>(
+  h: Html.H<M>,
+  thread: ThreadDetail,
+  display: WorkDisplay,
+  notice: string | undefined,
+  stopped: string | undefined,
+  retry: StopRetry<M> | undefined,
+) => [
+  display === 'Zen'
+    ? notice !== undefined && h.p.key('run-notice').class('workspace-notice').children(notice)
+    : [streamingView(h, thread), workingView(h, thread)],
+  stopped !== undefined && unrecordedStopView(h, stopped, retry),
+]
+
 const contentView = <M>(
   h: Html.H<M>,
   thread: ThreadDetail,
   workers: Workers,
   display: WorkDisplay,
   pending: Pending | undefined,
+  retry: StopRetry<M> | undefined,
 ) => {
   const content = h.div.class('timeline-content')
   const { first, history, latest, sequence } = conversationPages(thread, display)
   const notice = display === 'Zen' ? zenTailNotice(thread) : undefined
+  const stopped = unrecordedStopText(thread)
 
-  if (pending === undefined && notice === undefined && emptyThread(thread)) {
+  if (pending === undefined && (notice ?? stopped) === undefined && emptyThread(thread)) {
     return content.children(h.p.class('workspace-notice').children('No messages in this thread.'))
   }
 
   const tail = [
-    display === 'Zen'
-      ? notice !== undefined && h.p.key('run-notice').class('workspace-notice').children(notice)
-      : [streamingView(h, thread), workingView(h, thread)],
+    ...tailView(h, thread, display, notice, stopped, retry),
     pending !== undefined && pendingBubble(h, pending.text),
   ].flat()
 
   return content.children(
-    pageList(h, thread, workers, display, history, first, 'History'),
+    pageList(h, thread, workers, display, history, first, 'History', retry),
     sequence === undefined
       ? tail
       : h.div
           .key(`turn-${sequence}`)
           .class('turn turn-latest')
           .attr('data-turn', String(sequence))
-          .children(pageList(h, thread, workers, display, latest, first, 'Latest'), tail),
+          .children(pageList(h, thread, workers, display, latest, first, 'Latest', retry), tail),
   )
 }
 
@@ -413,8 +415,9 @@ export const conversation = <M>(
   workDisplay: WorkDisplay,
   label = 'Conversation timeline',
   pending?: Pending,
+  retry?: StopRetry<M>,
 ) => {
-  const content = contentView(h, thread, workers, workDisplay, pending)
+  const content = contentView(h, thread, workers, workDisplay, pending, retry)
 
   const messages = PromptFolds(h, {
     key: thread.id,

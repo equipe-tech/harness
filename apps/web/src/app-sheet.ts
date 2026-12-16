@@ -1,4 +1,3 @@
-import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
@@ -16,6 +15,7 @@ import { retainedEditor } from './app-retained-thread.ts'
 import { threadStartup } from './app-startup.ts'
 import { AppMessage, foreground, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel, Stop } from './app-state.ts'
+import { stopRetry, submitDraft } from './app-stop-retry.ts'
 import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
 import type { Preferences } from './settings/preferences.ts'
 import { pickedImages } from './workspace/attachment-draft.ts'
@@ -342,8 +342,13 @@ const threadView = (
 
   const display = state.preferences.workDisplay
 
+  const retry = stopRetry(data, state, {
+    editable: images !== undefined,
+    pending: pending !== undefined,
+  })
+
   return [
-    conversation(h, data, markRead, workers, display, undefined, pending),
+    conversation(h, data, markRead, workers, display, undefined, pending, retry),
     hasMultipleTurns(data.timeline) && h.lazy(turnNavigator, data.timeline, data.id, display),
     area.onMount(InsetTimeline({ pending: pending?.inputId ?? null })),
   ]
@@ -471,8 +476,7 @@ const renderDraft = (
     drawer: threadDrawer(draft, context, mentionable, state.preferences.skillsInSlashMenu),
     modelMenu: state.modelMenu === id,
     changedModelMenu: (open: boolean) => AppMessage.ChangedModelMenu({ id, open }),
-    submit: () =>
-      AppMessage.SubmittedDraft({ id: thread.id, newInputId: InputId.make(crypto.randomUUID()) }),
+    submit: submitDraft(id),
     stop: runId === undefined ? undefined : () => AppMessage.RequestedStop({ id, runId }),
     keys: {
       escape: escapeMessage(state, thread),

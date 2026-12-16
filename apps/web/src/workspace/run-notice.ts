@@ -6,7 +6,6 @@ import { threadChangeFailureText } from './components/ThreadArchive.ts'
 import { settingsFailureText } from './components/ThreadModelMenu.ts'
 import type { SettingsFailure } from './components/ThreadModelMenu.ts'
 import { withLengthNotice } from './message-draft.ts'
-import { quotaPaused } from './quota-pause.ts'
 import type { ThreadDraft } from './thread-draft.ts'
 
 type Reason = WorkspaceError['reason']
@@ -52,10 +51,7 @@ type DraftState = Pick<ThreadDraft, 'message' | 'error' | 'uploadErrors' | 'imag
 
 type StopState = { readonly runId: RunId | null; readonly error: Reason | null }
 
-type NoticeThread = Pick<
-  ThreadDetail,
-  'status' | 'runId' | 'failure' | 'quotaResume' | 'archivedAt' | 'coordinator'
->
+type NoticeThread = Pick<ThreadDetail, 'runId'>
 
 const stateNotice = (thread: NoticeThread, draft: DraftState, stop: StopState) => {
   if (stop.error !== null && stop.runId === thread.runId) {
@@ -68,17 +64,7 @@ const stateNotice = (thread: NoticeThread, draft: DraftState, stop: StopState) =
     return uploadFailure
   }
 
-  if (draft.error !== null) {
-    return draftError[draft.error]
-  }
-
-  if (thread.failure?.reason === 'RunActivityUnavailable') {
-    return thread.failure.message
-  }
-
-  return thread.status === 'Failed' && !quotaPaused(thread)
-    ? 'The run stopped before it finished.'
-    : limitNotice(draft)
+  return draft.error === null ? limitNotice(draft) : draftError[draft.error]
 }
 
 export const outboxNotice = (draft: ThreadDraft, navigation: number) => {

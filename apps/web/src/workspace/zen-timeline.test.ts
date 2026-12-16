@@ -108,24 +108,9 @@ test('keeps the pending worker prompt visible without duplicating the coordinato
 
   expect(zenWorkNotices([question], waiting)).toEqual([])
 
-  expect(zenTailNotice({ ...waiting, timeline: [] })).toBeUndefined()
+  expect(zenTailNotice(waiting)).toBeUndefined()
 
-  expect(zenTailNotice({ ...waiting, coordinator: ThreadId.make('parent'), timeline: [] })).toBe(
+  expect(zenTailNotice({ ...waiting, coordinator: ThreadId.make('parent') })).toBe(
     'Waiting for the coordinator: Color? Red Blue',
   )
-})
-
-test('reports an unobserved run only when the current turn lacks a stop notice', () => {
-  const failed = { status: 'Failed' } as const
-
-  expect(
-    zenTailNotice({
-      ...failed,
-      timeline: [{ ...text(1, 'Assistant', 'Still looking.'), final: true }],
-    }),
-  ).toBe('The run stopped before it finished.')
-
-  expect(
-    zenTailNotice({ ...failed, timeline: [{ _tag: 'RunStopped', sequence: 2, cause: 'Failed' }] }),
-  ).toBeUndefined()
 })

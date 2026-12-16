@@ -258,6 +258,30 @@ test('offers Continue again only after the thread shows a new stop', () => {
     .toBeDisabled(false)
 })
 
+test('shows an interrupted run in the timeline and retries it there from an empty draft', () => {
+  const retry = HtmlLocator.role('button', { name: 'Retry' })
+
+  const view = scene({
+    ...thread,
+    status: 'Failed',
+    stopSequence: 2,
+    timeline: [{ _tag: 'Message', sequence: 1, role: 'User', text: 'Fix it.', sentAt: null }],
+  })
+
+  view
+    .expect(Locator.className('run-stop'))
+    .toHaveText('The run stopped before it finished.Retry')
+    .mounted(ChipEditor, typed('Try again.'))
+    .expect(retry)
+    .toBeAbsent()
+    .mounted(ChipEditor, typed(''))
+    .click(retry)
+    .resolve(SaveDraft, Component.noop)
+    .expectExact(SendThreadInput)
+
+  expect(view.pending.at(-1)?.command.args).toMatchObject({ id, text: '', continuation: true })
+})
+
 test('offers only Continue for a paused run and holds it until /stop succeeds', () => {
   const view = scene({
     ...thread,

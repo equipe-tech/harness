@@ -1,4 +1,7 @@
-import type { TimelineEntry } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail, TimelineEntry } from '@harness/contracts/workspace-rpc'
+
+import { quotaPaused } from './quota-pause.ts'
+import { turnsOf } from './turns.ts'
 
 type RunStopped = Extract<TimelineEntry, { _tag: 'RunStopped' }>
 
@@ -33,3 +36,25 @@ export const runStopReasons: Record<NonNullable<RunStopped['reason']>, string> =
 
 export const runStopText = ({ cause, reason }: RunStopped) =>
   reason === undefined ? causes[cause] : `${causes[cause]} ${runStopReasons[reason]}`
+
+type StoppedThread = Pick<
+  ThreadDetail,
+  'status' | 'failure' | 'timeline' | 'quotaResume' | 'archivedAt' | 'coordinator'
+>
+
+export const unrecordedStopText = (thread: StoppedThread) => {
+  const { lead, turns } = turnsOf(thread.timeline)
+  const entries = turns.at(-1) ?? lead
+
+  if (
+    thread.status !== 'Failed' ||
+    quotaPaused(thread) ||
+    entries.some((entry) => entry._tag === 'RunStopped')
+  ) {
+    return undefined
+  }
+
+  return thread.failure?.reason === 'RunActivityUnavailable'
+    ? 'Could not check whether the run is still active.'
+    : 'The run stopped before it finished.'
+}
