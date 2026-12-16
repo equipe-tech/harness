@@ -109,18 +109,72 @@ export const fieldSurface = <T>(node: HTMLElement, chips: ChipNodes<T>): FieldSu
     }
   }
 
+  const caretRect = (target: Node, offset: number) => {
+    const range = document.createRange()
+
+    range.setStart(target, offset)
+
+    if (target.textContent?.[offset] === '\n') {
+      range.setEnd(target, offset + 1)
+    }
+
+    const rect = [...range.getClientRects()].at(-1)
+
+    if (rect !== undefined || target.nextSibling === null) {
+      return rect
+    }
+
+    range.selectNode(target.nextSibling)
+
+    return range.getBoundingClientRect()
+  }
+
+  const revealCaret = (focus: number, target: Node, offset: number) => {
+    const { clientHeight, scrollHeight } = node
+
+    if (scrollHeight <= clientHeight) {
+      return
+    }
+
+    if (focus === length) {
+      node.scrollTop = scrollHeight - clientHeight
+
+      return
+    }
+
+    const caret = caretRect(target, offset)
+
+    if (caret === undefined) {
+      return
+    }
+
+    const top = node.getBoundingClientRect().top + node.clientTop
+    const bottom = top + clientHeight
+
+    if (caret.top < top) {
+      node.scrollTop -= Math.ceil(top - caret.top)
+    } else if (caret.bottom > bottom) {
+      node.scrollTop += Math.ceil(caret.bottom - bottom)
+    }
+  }
+
   const place = (selection: Selection) => {
     const [anchor, focus] =
       selection.direction === 'backward'
         ? [selection.end, selection.start]
         : [selection.start, selection.end]
 
-    const [anchorNode, anchorOffset] = domPoint(anchor)
     const [focusNode, focusOffset] = domPoint(focus)
 
-    document.getSelection()?.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
+    if (document.activeElement === node) {
+      const [anchorNode, anchorOffset] = domPoint(anchor)
+
+      document.getSelection()?.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
+    }
 
     mark(selection)
+
+    revealCaret(focus, focusNode, focusOffset)
   }
 
   const paint = (value: ChipText<T>, selection: Selection) => {
@@ -139,11 +193,7 @@ export const fieldSurface = <T>(node: HTMLElement, chips: ChipNodes<T>): FieldSu
 
     node.toggleAttribute('data-empty', value.text === '')
 
-    if (document.activeElement === node) {
-      place(selection)
-    } else {
-      mark(selection)
-    }
+    place(selection)
   }
 
   const childOf = (target: Node) => {

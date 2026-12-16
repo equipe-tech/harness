@@ -1,6 +1,7 @@
 import { beforeAll, expect, test } from 'bun:test'
 
 let fixture: string
+let css: string
 
 beforeAll(async () => {
   const build = await Bun.build({
@@ -16,6 +17,62 @@ beforeAll(async () => {
   }
 
   fixture = await bundle.text()
+
+  const tokens = await Bun.file(new URL('../../tokens.css', import.meta.url)).text()
+
+  const styles = await Bun.file(new URL('../../styles.css', import.meta.url)).text()
+
+  css = encodeURIComponent(tokens + styles)
+})
+
+test('keeps the edited line visible across wrapping, blank lines and history', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 740 })
+
+  await page.navigate(`data:text/html,<!doctype html><style>${css}</style><body>`)
+
+  await page.evaluate(`(() => { ${fixture} })()`)
+
+  const visibility = await page.evaluate(`(() => {
+    const field = document.querySelector('[role=textbox]')
+    const selection = getSelection()
+    const edit = (inputType, data) => field.dispatchEvent(new InputEvent('beforeinput', {
+      inputType, data, bubbles: true, cancelable: true
+    }))
+    const visible = rect => {
+      const box = field.getBoundingClientRect()
+      return rect.height > 0 && rect.top >= box.top + 12 && rect.bottom <= box.bottom - 8
+    }
+    const caretVisible = () => visible(selection.getRangeAt(0).getBoundingClientRect())
+    field.focus()
+    selection.selectAllChildren(field)
+    const clipboardData = new DataTransfer()
+    clipboardData.setData('text/plain', 'wrapped text '.repeat(100))
+    field.dispatchEvent(new ClipboardEvent('paste', { clipboardData, cancelable: true }))
+    const pasted = caretVisible()
+    edit('insertLineBreak')
+    const blank = visible(field.lastChild.getBoundingClientRect())
+    edit('insertText', 'x')
+    const typed = caretVisible()
+    selection.collapse(field.firstChild, 100)
+    document.dispatchEvent(new Event('selectionchange'))
+    edit('insertLineBreak')
+    const middle = caretVisible()
+    field.scrollTop = field.scrollHeight
+    edit('historyUndo')
+    const undone = caretVisible()
+    field.scrollTop = field.scrollHeight
+    edit('historyRedo')
+    return { pasted, blank, typed, middle, undone, redone: caretVisible() }
+  })()`)
+
+  expect(visibility).toEqual({
+    pasted: true,
+    blank: true,
+    typed: true,
+    middle: true,
+    undone: true,
+    redone: true,
+  })
 })
 
 test.each([
