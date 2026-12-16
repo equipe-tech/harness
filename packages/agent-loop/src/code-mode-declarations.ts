@@ -147,8 +147,8 @@ export const cellCatalog = (tools: ReadonlyArray<ToolDefinition>) => {
   const header = [
     'Fresh isolated JavaScript. Raw source or JSON code, no fences, imports or timers.',
     'Await tools.name(args); failures reject. Promise.all for independent calls. Output: text(value) and last expression.',
-    'yield_control() sends output now; code continues. On yield (default 10000 ms), wait with the cell ID. Optional first line: // @exec: {"yield_time_ms":1000,"max_output_tokens":2000}',
-    'api() lists work tools. Use api("name") for help, field notes and examples.',
+    'yield_control() requests a yield only while observed; no queue. Print or call a tool to rearm. On yield (10s), wait with ID. First line: // @exec: {"yield_time_ms":1000,"max_output_tokens":2000}',
+    'api() lists names; api("name") for help, fields and examples.',
     'store(key, json) stages thread data; undefined deletes. Commit on success (256 KiB/value, 1 MiB total). load(key) returns a copy or undefined. Nonempty string keys.',
   ].join('\n')
 

@@ -211,6 +211,89 @@ const stepGate = () => {
   }
 }
 
+test('delivers a reserved yield before collecting a terminal result that is already committed', async () => {
+  const finished = Deferred.makeUnsafe<void>()
+
+  const observedStore = Layer.effect(
+    ThreadStore,
+    Effect.map(ThreadStore, (store) => ({
+      ...store,
+      commitCell: (...args: Parameters<typeof store.commitCell>) =>
+        Effect.withFiber((fiber) => {
+          fiber.addObserver(() => Deferred.doneUnsafe(finished, Effect.void))
+
+          return store.commitCell(...args)
+        }),
+    })),
+  ).pipe(Layer.provide(ThreadStore.sqlite(':memory:')))
+
+  const observed = await withCells(
+    Effect.gen(function* () {
+      const cells = yield* CodeModeCells
+      const id = yield* cells.start(start('text("before"); yield_control(); text("after"); 42'))
+
+      yield* Deferred.await(finished)
+
+      const first = yield* cells.observe(owner, id, observationOptions)
+
+      return [first, yield* cells.observe(owner, id, observationOptions)]
+    }),
+    observedStore,
+  )
+
+  expect(observed).toMatchObject([
+    { state: { _tag: 'Yielded' }, output: 'before' },
+    { state: { _tag: 'Completed', value: '42' }, output: 'after' },
+  ])
+})
+
+test('only accepted nested calls rearm an empty yield before their replies arrive', async () => {
+  const observed = await withCells(
+    Effect.gen(function* () {
+      const cells = yield* CodeModeCells
+      const first = stepGate()
+      const second = stepGate()
+
+      const id = yield* cells.start({
+        ...start(`
+        const a = tools.step({});
+        yield_control();
+        await a;
+        const b = tools.step({});
+        yield_control();
+        await b;
+        try { await tools.step({ impossible: 1n }) } catch {}
+        yield_control();
+        42
+      `),
+        tools: [{ name: 'step', help: '' }],
+        invoke: (_, { id }) => (id === 1 ? first.run : second.run),
+      })
+
+      const advance = (gate: ReturnType<typeof stepGate>) =>
+        cells.observe(owner, id, {
+          ...observationOptions,
+          yieldRequested: gate.release.pipe(Effect.andThen(Effect.never)),
+        })
+
+      yield* first.entered
+
+      yield* cells.observe(owner, id, observationOptions)
+
+      const middle = yield* advance(first)
+
+      yield* second.entered
+
+      return [middle, yield* advance(second)]
+    }),
+  )
+
+  expect(observed).toMatchObject([
+    { state: { _tag: 'Yielded' }, output: '' },
+    { state: { _tag: 'Completed', value: '42' }, output: '' },
+  ])
+})
+
 test('cuts output at an early yield and wakes only an active wait for the next yield', async () => {
   const { first, second, last, cellId } = await withCells(
     Effect.gen(function* () {

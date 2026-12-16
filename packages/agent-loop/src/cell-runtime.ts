@@ -73,6 +73,10 @@ export class CellStream {
     }
   }
 
+  get hasCheckpoint(): boolean {
+    return this.checkpoint !== undefined
+  }
+
   private merge() {
     if (this.checkpoint) {
       const rest = this.pending.drain('')

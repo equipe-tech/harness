@@ -101,9 +101,10 @@ export const prelude = `(invoke, print, catalog, access) => {
   for (const { name, help } of parse(catalog)) {
     docs[name] = help;
     tools[name] = async (args) => {
-      canYield = true;
       const error = new ScriptError();
-      const response = parse(await invoke(name, stringify(args ?? {}), error.stack, flush));
+      const pending = invoke(name, stringify(args ?? {}), error.stack, flush);
+      canYield = true;
+      const response = parse(await pending);
       if (response._tag === 'Failure') {
         error.message = response.message;
         throw error;

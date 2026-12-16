@@ -26,7 +26,7 @@ type Terminal =
     }
   | { readonly _tag: 'Interrupted'; readonly reason: Closure | 'TimedOut' }
 
-type CellState = { readonly _tag: 'Running' } | { readonly _tag: 'Yielded' } | Terminal
+type CellState = { readonly _tag: 'Running' } | Terminal
 
 export type Playback =
   | Exclude<Terminal, { _tag: 'Completed' }>
@@ -47,7 +47,7 @@ export type Cell = CellOwner & {
 export type CellObservation = {
   readonly replayOf?: CellId
   readonly cellId: CellId
-  readonly state: Exclude<CellState, { _tag: 'Running' }>
+  readonly state: Terminal | { readonly _tag: 'Yielded' }
   readonly output: string
   readonly truncated?: true
 }
@@ -62,6 +62,11 @@ const interrupted = (reason: Closure | 'TimedOut') => ({ _tag: 'Interrupted', re
 
 const sameOwner = (cell: CellOwner, owner: CellOwner) =>
   cell.threadId === owner.threadId && cell.runId === owner.runId
+
+const observedState = (cell: Cell, options: ObservationOptions): CellObservation['state'] =>
+  cell.state._tag === 'Running' || (!options.terminate && cell.output.hasCheckpoint)
+    ? { _tag: 'Yielded' }
+    : cell.state
 
 const journalFailure = () => new ToolFailure({ message: 'Could not record the JavaScript cell.' })
 
@@ -299,11 +304,9 @@ export class CodeModeCells extends Context.Service<
               ]).pipe(Effect.timeoutOption(options.yieldTimeMs))
             }
 
-            if (cell.state._tag === 'Running') {
-              cell.state = { _tag: 'Yielded' }
-            }
+            const state = observedState(cell, options)
 
-            const delivery = cell.state._tag === 'Yielded' ? 'Yielded' : 'Collected'
+            const delivery = state._tag === 'Yielded' ? 'Yielded' : 'Collected'
 
             if (delivery === 'Collected') {
               remove(cell)
@@ -313,7 +316,7 @@ export class CodeModeCells extends Context.Service<
 
             return {
               cellId,
-              state: cell.state,
+              state,
               ...(cell.replayOf && { replayOf: cell.replayOf }),
               output: printed?.text ?? '',
               ...(printed?.truncated && { truncated: printed.truncated }),
