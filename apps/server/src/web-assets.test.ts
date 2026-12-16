@@ -3,9 +3,60 @@ import { mkdtemp, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { Effect } from 'effect'
+import { BunFileSystem } from '@effect/platform-bun'
+import { Effect, FileSystem } from 'effect'
 
 import { browserAssets } from './web-assets.ts'
+
+const load = (directory: URL) =>
+  Effect.runPromise(browserAssets(directory).pipe(Effect.provide(BunFileSystem.layer)))
+
+test('the server rejects an installation replaced between asset reads', async () => {
+  const captured = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const home = yield* fs.makeTempDirectoryScoped()
+    const web = join(home, 'web')
+    const next = join(home, 'next')
+
+    for (const directory of [web, next]) {
+      yield* fs.makeDirectory(directory)
+
+      yield* fs.writeFileString(join(directory, 'main.js'), directory)
+
+      yield* fs.writeFileString(join(directory, 'index.html'), directory)
+    }
+
+    let replaced = false
+
+    return yield* browserAssets(Bun.pathToFileURL(`${web}/`)).pipe(
+      Effect.updateService(FileSystem.FileSystem, (files) => ({
+        ...files,
+        readFile: (path) =>
+          Effect.gen(function* () {
+            const bytes = yield* files.readFile(path)
+
+            if (!replaced) {
+              replaced = true
+
+              yield* files.rename(web, join(home, 'previous'))
+
+              yield* files.rename(next, web)
+            }
+
+            return bytes
+          }),
+      })),
+      Effect.flip,
+    )
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+
+  expect(captured._tag).toBe('WebAssetsChanged')
+})
 
 test('a running service keeps one complete web build when an update replaces the app', async () => {
   const home = await mkdtemp(join(tmpdir(), 'harness-assets-'))
@@ -20,7 +71,7 @@ test('a running service keeps one complete web build when an update replaces the
 
     await Bun.write(join(web, 'src/styles.css'), 'body { color: red }')
 
-    const running = await Effect.runPromise(browserAssets(directory))
+    const running = await load(directory)
 
     const scripts = await Effect.runPromise(running.scripts)
 
@@ -40,7 +91,7 @@ test('a running service keeps one complete web build when an update replaces the
 
     expect(await running.file('src/styles.css')?.text()).toBe('body { color: red }')
 
-    const restarted = await Effect.runPromise(browserAssets(directory))
+    const restarted = await load(directory)
 
     const updated = await Effect.runPromise(restarted.scripts)
 

@@ -1,4 +1,4 @@
-import { Effect } from 'effect'
+import { Data, Effect, FileSystem, Option } from 'effect'
 
 declare const HARNESS_BUNDLED: boolean
 
@@ -27,6 +27,8 @@ const developmentScripts = Effect.promise(async () => {
   )
 })
 
+class WebAssetsChanged extends Data.TaggedError('WebAssetsChanged') {}
+
 export const browserAssets = (directory = bundled ? web : undefined) =>
   Effect.gen(function* () {
     if (!directory) {
@@ -36,18 +38,32 @@ export const browserAssets = (directory = bundled ? web : undefined) =>
       }
     }
 
-    const assets = yield* Effect.promise(async () => {
-      const files = new Bun.Glob('**/*')
-      const snapshot = new Map<string, Blob>()
+    const fs = yield* FileSystem.FileSystem
+    const root = Bun.fileURLToPath(directory)
+    const assets = new Map<string, Blob>()
+    const before = yield* fs.stat(root)
 
-      for await (const path of files.scan({ cwd: Bun.fileURLToPath(directory) })) {
-        const file = Bun.file(new URL(path, directory))
-
-        snapshot.set(`./${path}`, new Blob([await file.bytes()], { type: file.type }))
-      }
-
-      return snapshot
+    const paths = yield* Effect.try({
+      try: () => [...new Bun.Glob('**/*').scanSync({ cwd: root })],
+      catch: () => new WebAssetsChanged(),
     })
+
+    for (const path of paths) {
+      const file = Bun.fileURLToPath(new URL(path, directory))
+      const bytes = yield* fs.readFile(file)
+
+      assets.set(`./${path}`, new Blob([bytes], { type: Bun.file(file).type }))
+    }
+
+    const after = yield* fs.stat(root)
+
+    if (
+      before.dev !== after.dev ||
+      !Option.isSome(before.ino) ||
+      !Option.contains(after.ino, before.ino.value)
+    ) {
+      return yield* new WebAssetsChanged()
+    }
 
     return { scripts: Effect.succeed(assets), file: (path: string) => assets.get(`./${path}`) }
   })
