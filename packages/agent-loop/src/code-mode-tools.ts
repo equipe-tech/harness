@@ -33,41 +33,29 @@ NEWLINE: /\r?\n/
 SOURCE: /[\s\S]+/
 `
 
-const yieldTime = Schema.optionalKey(
-  SafeNatural.annotate({
-    description: 'Milliseconds to wait before yielding again. Defaults to 10000.',
-  }),
-)
-
-const maxTokens = Schema.optionalKey(
-  Schema.NullOr(SafeNatural).annotate({
-    description: 'Output token budget for this observation. Defaults to 10000.',
-  }),
-)
+const maxTokens = Schema.optionalKey(Schema.NullOr(SafeNatural))
 
 const observationTime = (yieldMs: number | null | undefined) =>
   Math.min(yieldMs ?? defaultYieldMs, observationLimitMs)
 
 const ExecInput = Schema.Struct({
-  code: Schema.NonEmptyString.check(Schema.isMaxLength(cellTransportLimit)).annotate({
-    description: 'JavaScript source without Markdown fences.',
-  }),
+  code: Schema.NonEmptyString.check(Schema.isMaxLength(cellTransportLimit)),
 })
 
 const WaitInput = Schema.Struct({
-  cell_id: CellId.annotate({ description: 'Cell ID returned by exec or wait.' }),
-  yield_time_ms: yieldTime,
+  cell_id: CellId,
+  yield_time_ms: Schema.optionalKey(SafeNatural),
   max_tokens: maxTokens,
   resume: Schema.optionalKey(
-    Schema.Boolean.annotate({ description: 'Continue a durable suspension without live tools.' }),
+    Schema.Boolean.annotate({ description: 'Resume a durable checkpoint offline.' }),
   ),
   replay_code: Schema.optionalKey(
     Schema.NonEmptyString.check(Schema.isMaxLength(cellTransportLimit)).annotate({
-      description: 'After restart only: JS over recorded reads without live tools.',
+      description: 'After restart: JS over saved reads, no live tools.',
     }),
   ),
   terminate: Schema.optionalKey(
-    Schema.Boolean.annotate({ description: 'Stop the cell and cancel its pending tool calls.' }),
+    Schema.Boolean.annotate({ description: 'Stop cell and cancel pending calls.' }),
   ),
 })
 
@@ -200,7 +188,7 @@ const present = (
 const wait = compileTool({
   name: waitToolName,
   description:
-    'Wait for new output and completion or the same ID on yield (yield_control() or 10000 ms). After restart, check recorded outcomes here before retrying.',
+    'Collect new output or yield the same cell_id. Default wait: 10s; preview: 10000 tokens. After restart, inspect outcomes here before retrying.',
   inputSchema: WaitInput,
   lockMode: 'none',
   yieldOnStop: true,
