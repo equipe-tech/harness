@@ -7,7 +7,7 @@ import { askTool } from './ask-tool.ts'
 import { waitToolName } from './cell-collection.ts'
 import type { InvokeCellTool } from './cell-playback.ts'
 import { cellTransportLimit } from './cell-protocol.ts'
-import { restartReceipts } from './cell-recovery.ts'
+import { checkpointReads, durableTools, restartReceipts } from './cell-recovery.ts'
 import type { CellObservation, CellOwner, CodeModeCells } from './code-mode-cells.ts'
 import { accessor, cellCatalog } from './code-mode-declarations.ts'
 import type { ModelCapability } from './model-provider.ts'
@@ -58,6 +58,9 @@ const WaitInput = Schema.Struct({
   cell_id: CellId.annotate({ description: 'Cell ID returned by exec or wait.' }),
   yield_time_ms: yieldTime,
   max_tokens: maxTokens,
+  resume: Schema.optionalKey(
+    Schema.Boolean.annotate({ description: 'Continue a durable suspension without live tools.' }),
+  ),
   replay_code: Schema.optionalKey(
     Schema.NonEmptyString.check(Schema.isMaxLength(cellTransportLimit)).annotate({
       description: 'After restart only: JS over recorded reads without live tools.',
@@ -73,6 +76,7 @@ const decodeOptions = Schema.decodeUnknownOption(
     Schema.Struct({
       yield_time_ms: Schema.optionalKey(Schema.NullOr(SafeNatural)),
       max_output_tokens: maxTokens,
+      durable: Schema.optionalKey(Schema.Boolean),
     }),
   ),
   { onExcessProperty: 'error' },
@@ -89,7 +93,12 @@ const parseSource = (code: string) => {
   }
 
   if (!pragma) {
-    return Effect.succeed({ source, yieldTimeMs: defaultYieldMs, maxTokens: undefined })
+    return Effect.succeed({
+      source,
+      yieldTimeMs: defaultYieldMs,
+      maxTokens: undefined,
+      durable: false,
+    })
   }
 
   return Option.match(decodeOptions(pragma[1]), {
@@ -97,17 +106,23 @@ const parseSource = (code: string) => {
       Effect.fail(
         new ToolFailure({
           message:
-            'The first-line @exec options accept only yield_time_ms and max_output_tokens as non-negative safe integers or null.',
+            'First-line @exec accepts boolean durable and non-negative safe integers or null for yield_time_ms and max_output_tokens.',
         }),
       ),
-    onSome: ({ yield_time_ms, max_output_tokens }) =>
+    onSome: ({ yield_time_ms, max_output_tokens, durable = false }) =>
       Effect.succeed({
         source,
         yieldTimeMs: observationTime(yield_time_ms),
         maxTokens: max_output_tokens,
+        durable,
       }),
   })
 }
+
+const completionHeading = (cellId: CellId, checkpoint?: string) =>
+  checkpoint
+    ? `Script suspended. Resume with wait({cell_id:"${cellId}",resume:true}). No live tools after suspension.`
+    : 'Script completed.'
 
 const present = (
   render: ToolOutputSpill['Service']['render'],
@@ -144,7 +159,7 @@ const present = (
     case 'Yielded':
       return lines(`Script running with cell ID ${cellId}`, output)
     case 'Completed':
-      return lines('Script completed.', output, state.value)
+      return lines(completionHeading(cellId, state.checkpoint), output, state.value)
     case 'Interrupted': {
       const reasons = {
         Cancelled: 'the run was cancelled',
@@ -221,7 +236,15 @@ export const codeModeCatalog = (
       ? `Use exec with await ${accessor(name)}(args). For details, call api(${JSON.stringify(name)}) inside exec.`
       : undefined
 
-  return { worker, coordinator, cellTools: catalog, exec, workTools, directCallError }
+  return {
+    worker,
+    coordinator,
+    cellTools: catalog,
+    readTools: durableTools(catalog),
+    exec,
+    workTools,
+    directCallError,
+  }
 }
 
 export const codeModeTools = (
@@ -253,14 +276,15 @@ export const codeModeTools = (
   return [
     catalog.exec.bind(({ code }, context, stop) =>
       Effect.gen(function* () {
-        const { source, yieldTimeMs, maxTokens } = yield* parseSource(code)
+        const { source, yieldTimeMs, maxTokens, durable } = yield* parseSource(code)
 
         const start = () =>
           cells.start({
             ...owner,
             toolCallId: context.toolCallId,
             source,
-            tools: catalog.cellTools,
+            tools: durable ? catalog.readTools : catalog.cellTools,
+            ...(durable && { durable: true as const }),
             invoke,
           })
 
@@ -271,54 +295,93 @@ export const codeModeTools = (
         return yield* present(render, context, stop, observation, maxTokens)
       }),
     ),
-    wait.bind(({ cell_id, yield_time_ms, max_tokens, terminate, replay_code }, context, stop) =>
-      Effect.gen(function* () {
-        const receipts = lookup(cell_id)
+    wait.bind(
+      ({ cell_id, yield_time_ms, max_tokens, terminate, replay_code, resume }, context, stop) =>
+        Effect.gen(function* () {
+          const receipts = lookup(cell_id)
 
-        const start = () =>
-          Effect.gen(function* () {
-            if (replay_code !== undefined) {
-              if (terminate || !replay_code.trim()) {
+          const resumeCell = () =>
+            Effect.gen(function* () {
+              const checkpoint = checkpointReads(history, owner.runId, cell_id, catalog.readTools)
+
+              if (
+                terminate ||
+                replay_code !== undefined ||
+                !checkpoint ||
+                !Schema.is(ExecInput)(checkpoint.args)
+              ) {
                 return yield* new ToolFailure({
-                  message: 'Provide a historical script without terminate.',
+                  message:
+                    'Expected a durable suspension in this run without terminate or replay_code. No live tools ran.',
                 })
               }
 
-              const mode = yield* receipts.replay
+              const { source, durable } = yield* parseSource(checkpoint.args.code)
+
+              if (!durable) {
+                return yield* new ToolFailure({
+                  message: 'The durable script changed. No live tools ran.',
+                })
+              }
 
               return yield* cells.start({
                 ...owner,
                 toolCallId: context.toolCallId,
-                source: replay_code,
-                ...mode,
+                source,
+                tools: catalog.readTools,
+                replay: checkpoint.replay,
+                checkpoint: checkpoint.checkpoint,
               })
-            }
+            })
 
-            if (receipts.report !== undefined) {
-              const message = yield* render(context, {
-                prefix:
-                  'prefix' in receipts ? receipts.prefix : `Cell ${cell_id} recovery report.\n`,
-                body: receipts.report,
-                maxTokens: max_tokens ?? defaultMaxTokens,
-                truncated: false,
-              })
+          const start = () =>
+            Effect.gen(function* () {
+              if (resume) {
+                return yield* resumeCell()
+              }
 
-              return yield* new ToolFailure({ message })
-            }
+              if (replay_code !== undefined) {
+                if (terminate || !replay_code.trim()) {
+                  return yield* new ToolFailure({
+                    message: 'Provide a historical script without terminate.',
+                  })
+                }
 
-            return cell_id
+                const mode = yield* receipts.replay
+
+                return yield* cells.start({
+                  ...owner,
+                  toolCallId: context.toolCallId,
+                  source: replay_code,
+                  ...mode,
+                })
+              }
+
+              if (receipts.report !== undefined) {
+                const message = yield* render(context, {
+                  prefix:
+                    'prefix' in receipts ? receipts.prefix : `Cell ${cell_id} recovery report.\n`,
+                  body: receipts.report,
+                  maxTokens: max_tokens ?? defaultMaxTokens,
+                  truncated: false,
+                })
+
+                return yield* new ToolFailure({ message })
+              }
+
+              return cell_id
+            })
+
+          const observedId = yield* stop ? stop.commit(start) : start()
+
+          const observation = yield* cells.observe(owner, observedId, {
+            yieldRequested: stop?.requested.pipe(Effect.asVoid) ?? Effect.never,
+            yieldTimeMs: observationTime(yield_time_ms),
+            terminate: terminate === true,
           })
 
-        const observedId = yield* stop ? stop.commit(start) : start()
-
-        const observation = yield* cells.observe(owner, observedId, {
-          yieldRequested: stop?.requested.pipe(Effect.asVoid) ?? Effect.never,
-          yieldTimeMs: observationTime(yield_time_ms),
-          terminate: terminate === true,
-        })
-
-        return yield* present(render, context, stop, observation, max_tokens)
-      }),
+          return yield* present(render, context, stop, observation, max_tokens)
+        }),
     ),
   ]
 }

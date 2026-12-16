@@ -8,6 +8,7 @@ import { guestOutput, retainCellText } from './cell-output.ts'
 import { prelude } from './cell-prelude.ts'
 import { cellTransportLimit, HostMessage, observerSlot, workerFlag } from './cell-protocol.ts'
 import type { WorkerMessage } from './cell-protocol.ts'
+import { fixedEnvironment, suspension } from './cell-suspension.ts'
 import { cellKeyLimit, stageCellValues } from './cell-values.ts'
 import type { CellValues } from './cell-values.ts'
 
@@ -107,7 +108,11 @@ const cellStorage = (vm: QuickJS, snapshot: CellValues) => {
   return { access, writes: staged.writes, [Symbol.dispose]: () => lastRead?.dispose() }
 }
 
-const makeBridge = (vm: QuickJS, flag: Int32Array) => {
+const makeBridge = (
+  vm: QuickJS,
+  flag: Int32Array,
+  session: ReturnType<typeof suspension> | undefined,
+) => {
   const pending = new Map<number, Deferred>()
   let issued = 0
 
@@ -135,18 +140,25 @@ const makeBridge = (vm: QuickJS, flag: Int32Array) => {
 
     vm.callFunction(flush, vm.undefined).dispose()
 
-    const deferred = vm.newPromise()
-    const id = ++issued
+    const id = issued + 1
 
-    pending.set(id, deferred)
-
-    send({
+    const call = {
       _tag: 'Call',
       id,
       name: name.toString(),
       arguments: argsValue,
       line: lineIn(stack.toString()) ?? 1,
-    })
+    } as const
+
+    session?.call(call, pending.size)
+
+    issued = id
+
+    const deferred = vm.newPromise()
+
+    pending.set(id, deferred)
+
+    send(call)
 
     return deferred.handle
   }
@@ -154,6 +166,10 @@ const makeBridge = (vm: QuickJS, flag: Int32Array) => {
   const emitImage = imageBridge(vm, send)
 
   const print: HostFunction = (head, tail, final, yielding) => {
+    if (session?.suppressOutput()) {
+      return vm.true
+    }
+
     if (!tail) {
       return emitImage(head)
     }
@@ -193,6 +209,8 @@ const makeBridge = (vm: QuickJS, flag: Int32Array) => {
     const deferred = pending.get(message.id)
 
     if (deferred) {
+      session?.receive(message)
+
       pending.delete(message.id)
 
       using value = vm.newString(JSON.stringify(message.result))
@@ -211,7 +229,14 @@ const terminalMessage = (
   render: JSValueHandle,
   result: Awaited<ReturnType<QuickJS['resolvePromise']>> | void,
   writes: ReadonlyMap<string, string | null>,
+  session: ReturnType<typeof suspension> | undefined,
 ): WorkerMessage => {
+  const checkpoint = session?.finish(result)
+
+  if (checkpoint) {
+    return checkpoint
+  }
+
   if (result === undefined) {
     return formatError('The cell is waiting on a promise with no pending tool calls.')
   }
@@ -241,6 +266,86 @@ const terminalMessage = (
   return { _tag: 'Done', ...changes }
 }
 
+const evaluate = async (
+  vm: QuickJS,
+  source: string,
+  flag: Int32Array,
+  flush: JSValueHandle,
+  interrupted: () => boolean,
+  receive: (message: HostMessage) => void,
+  pending: ReadonlyMap<number, Deferred>,
+  session: ReturnType<typeof suspension> | undefined,
+) => {
+  using script = vm.evalCode(source, filename, EvalFlags.ASYNC | EvalFlags.STRICT)
+
+  const settled = vm.resolvePromise(script)
+  const idle = Promise.withResolvers<void>()
+
+  const flushSuspended = () => {
+    const previous = Atomics.compareExchange(
+      flag,
+      0,
+      workerFlag.outputPending,
+      workerFlag.flushRequested,
+    )
+
+    if (previous === workerFlag.ready) {
+      vm.callFunction(flush, vm.undefined).dispose()
+    }
+  }
+
+  const runJobs = () => {
+    vm.executePendingJobs()
+
+    if (pending.size === 0) {
+      if (session && script.promiseState === 0) {
+        vm.callFunction(flush, vm.undefined, vm.true).dispose()
+
+        session.reach()
+      }
+
+      idle.resolve()
+    } else if (script.promiseState === 0) {
+      flushSuspended()
+    }
+  }
+
+  listen((message) => {
+    if (message._tag === 'Cancel' || interrupted()) {
+      idle.resolve()
+
+      return
+    }
+
+    try {
+      if (message._tag === 'Flush') {
+        flushSuspended()
+      } else {
+        receive(message)
+
+        runJobs()
+      }
+    } catch (error) {
+      idle.reject(error)
+    }
+  })
+
+  runJobs()
+
+  return await Promise.race([settled, idle.promise])
+}
+
+const guestError = (error: unknown) =>
+  error instanceof JSException
+    ? formatError(error.message, error.stack)
+    : formatError(error instanceof Error ? error.message : 'JavaScript cell failed.')
+
+const startGuest = async (
+  wasm: WebAssembly.Module,
+  interruptHandler: () => boolean,
+  durable: boolean,
+) => await QuickJS.create({ wasm, memoryLimit, interruptHandler, ...(durable && fixedEnvironment) })
+
 const runCell = async ({
   wasm,
   interrupt,
@@ -248,24 +353,26 @@ const runCell = async ({
   tools,
   snapshot = [],
   historical,
+  durability,
 }: Extract<HostMessage, { _tag: 'Start' }>) => {
   const flag = new Int32Array(interrupt)
 
   const interrupted = () => Atomics.load(flag, 0) === workerFlag.interrupted
 
-  const vm = await QuickJS.create({
-    wasm,
-    memoryLimit,
-    interruptHandler: interrupted,
-  })
+  const vm = await startGuest(wasm, interrupted, !!durability)
 
-  const { invoke, print, receive, pending } = makeBridge(vm, flag)
+  const names = JSON.stringify(tools.map(({ name }) => name))
+  const session = durability ? suspension(vm, durability, source, names) : undefined
+  const { invoke, print, receive, pending } = makeBridge(vm, flag, session)
 
   try {
     using install = vm.evalCode(prelude, 'cell-prelude.js')
     using call = vm.newFunction('invoke', invoke)
     using output = vm.newFunction('print', print)
-    using catalog = vm.newString(JSON.stringify(tools.map(({ name }) => name)))
+    using catalog = vm.newString(names)
+
+    using suspend = session && vm.newFunction('suspend', () => session.suspend(pending.size))
+
     using discovery = cellDiscovery(vm, tools)
     using lookup = vm.newFunction('lookup', discovery.lookup)
     using storage = cellStorage(vm, snapshot)
@@ -278,7 +385,8 @@ const runCell = async ({
       output,
       catalog,
       lookup,
-      historical ? vm.undefined : access,
+      historical || session ? vm.undefined : access,
+      suspend ?? vm.undefined,
     )
 
     using render = bridge.getProp('render')
@@ -286,64 +394,11 @@ const runCell = async ({
     let terminal: WorkerMessage
 
     try {
-      using script = vm.evalCode(source, filename, EvalFlags.ASYNC | EvalFlags.STRICT)
+      const result = await evaluate(vm, source, flag, flush, interrupted, receive, pending, session)
 
-      const settled = vm.resolvePromise(script)
-      const idle = Promise.withResolvers<void>()
-
-      const flushSuspended = () => {
-        const previous = Atomics.compareExchange(
-          flag,
-          0,
-          workerFlag.outputPending,
-          workerFlag.flushRequested,
-        )
-
-        if (previous === workerFlag.ready) {
-          vm.callFunction(flush, vm.undefined).dispose()
-        }
-      }
-
-      const runJobs = () => {
-        vm.executePendingJobs()
-
-        if (pending.size === 0) {
-          idle.resolve()
-        } else if (script.promiseState === 0) {
-          flushSuspended()
-        }
-      }
-
-      listen((message) => {
-        if (message._tag === 'Cancel' || interrupted()) {
-          idle.resolve()
-
-          return
-        }
-
-        try {
-          if (message._tag === 'Flush') {
-            flushSuspended()
-          } else {
-            receive(message)
-
-            runJobs()
-          }
-        } catch (error) {
-          idle.reject(error)
-        }
-      })
-
-      runJobs()
-
-      const result = await Promise.race([settled, idle.promise])
-
-      terminal = terminalMessage(vm, render, result, storage.writes)
+      terminal = terminalMessage(vm, render, result, storage.writes, session)
     } catch (error) {
-      terminal =
-        error instanceof JSException
-          ? formatError(error.message, error.stack)
-          : formatError(error instanceof Error ? error.message : 'JavaScript cell failed.')
+      terminal = guestError(error)
     }
 
     vm.callFunction(flush, vm.undefined, vm.true).dispose()
@@ -353,6 +408,8 @@ const runCell = async ({
     for (const deferred of pending.values()) {
       deferred.handle.dispose()
     }
+
+    session?.[Symbol.dispose]()
 
     vm.dispose()
   }

@@ -177,6 +177,7 @@ export const ThreadEventData = Schema.Union([
     cellId: CellId,
     status: Schema.Literals(['Completed', 'Failed', 'Interrupted', 'InterruptedByRestart']),
     workerShutdown: Schema.optionalKey(CellWorkerShutdown),
+    checkpoint: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u))),
     replayOf: Schema.optionalKey(CellId),
   }),
   Schema.TaggedStruct('CellOutputLost', {

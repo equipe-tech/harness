@@ -31,6 +31,14 @@ export const HostMessage = Schema.TaggedUnion({
     tools: Schema.Array(SharedTool),
     snapshot: Schema.optionalKey(CellValues),
     historical: Schema.optionalKey(Schema.Literal(true)),
+    durability: Schema.optionalKey(
+      Schema.Struct({
+        runtime: Schema.NonEmptyString,
+        resume: Schema.optionalKey(
+          Schema.Struct({ digest: Schema.NonEmptyString, reads: Schema.Natural }),
+        ),
+      }),
+    ),
   },
   Result: {
     id: Sequence,
@@ -58,6 +66,7 @@ export const WorkerMessage = Schema.TaggedUnion({
     value: Schema.optionalKey(Schema.String),
     truncated,
     writes: Schema.optionalKey(CellWrites),
+    checkpoint: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u))),
   },
   Error: { message: Schema.String, line: Schema.optionalKey(ScriptLine), truncated },
   Stopped: {},

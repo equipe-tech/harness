@@ -3,7 +3,7 @@ import { cellImageByteLimit } from '@harness/contracts/thread-event'
 import { outputCapacity } from './bounded-output.ts'
 import { cellKeyLimit, cellValueLimit } from './cell-values.ts'
 
-export const prelude = `(invoke, print, catalog, lookup, access) => {
+export const prelude = `(invoke, print, catalog, lookup, access, suspend) => {
   const stringify = JSON.stringify;
   const parse = JSON.parse;
   const ScriptError = Error;
@@ -137,10 +137,12 @@ export const prelude = `(invoke, print, catalog, lookup, access) => {
   delete globalThis.SharedArrayBuffer;
   Object.defineProperties(globalThis, {
     tools: { value: Object.freeze(tools) },
-    api: { value: api },
     text: { value: text },
-    yield_control: { value: () => flush(false, true) },
-    image: { value: image },
+    ...(suspend ? { suspend: {value: suspend} } : {
+      api: { value: api },
+      yield_control: { value: () => flush(false, true) },
+      image: { value: image },
+    }),
     ...(access ? { store: { value: store }, load: { value: load } } : {}),
   });
   return {

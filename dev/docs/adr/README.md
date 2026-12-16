@@ -81,6 +81,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0071](0071-commit-cell-values-with-success.md) | Commit cell values with success | Accepted |
 | [0072](0072-recover-reads-without-repeating-effects.md) | Recover reads without repeating effects | Accepted |
 | [0073](0073-deliver-images-with-cell-results.md) | Deliver images with cell results | Accepted |
+| [0074](0074-suspend-read-only-cells.md) | Suspend read-only cells | Accepted |
 
 ## When to write an ADR
 

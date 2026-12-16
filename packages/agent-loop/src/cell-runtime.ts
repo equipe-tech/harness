@@ -35,8 +35,14 @@ type CellMessage = Exclude<
 const workerError = (message: string): CellMessage => ({ _tag: 'Error', message })
 
 export const compileCellRuntime = Effect.tryPromise({
-  try: async () =>
-    WebAssembly.compile(await Bun.file(new URL(import.meta.resolve(runtime.wasm))).arrayBuffer()),
+  try: async () => {
+    const bytes = await Bun.file(new URL(import.meta.resolve(runtime.wasm))).arrayBuffer()
+
+    return {
+      wasm: await WebAssembly.compile(bytes),
+      fingerprint: new Bun.CryptoHasher('sha256').update(bytes).digest('hex'),
+    }
+  },
   catch: () => new ToolFailure({ message: 'Could not load the JavaScript runtime.' }),
 })
 

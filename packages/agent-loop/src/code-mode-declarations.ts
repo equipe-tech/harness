@@ -135,6 +135,7 @@ const header = (count: number) =>
       ? [
           'Await tools.name(args); failures reject. Promise.all for independent calls.',
           'api() lists names. api("name"): full help. api({query,namespace?,limit?}): ranked signatures.',
+          'With @exec {"durable":true}: sequential read/files/search and text only. await suspend() once; resume for offline JS.',
         ]
       : ['No work tools installed.']),
     'store(key, json) commits on success; undefined deletes (256 KiB/value, 1 MiB/thread). load(key): copy or undefined. Nonempty string keys.',

@@ -10,6 +10,7 @@ import { recallToolName } from './thread-recall.ts'
 import { ToolFailure } from './tool-registry.ts'
 
 type ReadReceipt = {
+  readonly line?: number
   readonly name: string
   readonly args: Schema.Json
   readonly outcome: Extract<ToolOutcome, { _tag: 'Completed' }>
@@ -26,6 +27,11 @@ type Entry = {
 }
 
 const safe = new Set(['read', 'files', 'search'])
+
+export const durableRead = (name: string) => safe.has(name)
+
+export const durableTools = (tools: ReadonlyArray<CellTool>) =>
+  tools.filter((tool) => durableRead(tool.name))
 
 const unavailable = (report?: string) => ({
   report,
@@ -94,7 +100,7 @@ const journal = (
     )
   })
 
-  return valid ? { entries, replayOf: start.replayOf } : undefined
+  return valid ? { entries, start, replayOf: start.replayOf } : undefined
 }
 
 const readReceipt = (
@@ -103,13 +109,90 @@ const readReceipt = (
   outcome: ToolOutcome,
   tools: ReadonlyArray<CellTool>,
 ): ReadReceipt | undefined =>
-  safe.has(name) &&
+  durableRead(name) &&
   tools.some((tool) => tool.name === name) &&
   outcome._tag === 'Completed' &&
   typeof outcome.content === 'string' &&
   Buffer.byteLength(JSON.stringify(outcome.content)) <= cellTransportLimit
     ? { name, args, outcome }
     : undefined
+
+const checkpointOwner = (
+  history: ReadonlyArray<ThreadEvent>,
+  start: Extract<ThreadEvent, { _tag: 'CellStarted' }>,
+) => {
+  const [owner, duplicate] = history
+    .filter((event) => event._tag === 'ItemCompleted')
+    .filter(
+      (event) =>
+        event.runId === start.runId &&
+        event.item._tag === 'ToolCall' &&
+        event.item.toolCallId === start.toolCallId,
+    )
+
+  if (
+    duplicate ||
+    owner?.item._tag !== 'ToolCall' ||
+    owner.item.name !== 'exec' ||
+    owner.sequence >= start.sequence
+  ) {
+    return undefined
+  }
+
+  return owner.item.arguments
+}
+
+const sequentialReads = (
+  source: NonNullable<ReturnType<typeof journal>>,
+  tools: ReadonlyArray<CellTool>,
+) => {
+  const reads: Array<ReadReceipt> = []
+  let previous = source.start.sequence
+
+  for (const { call, result } of source.entries.values()) {
+    if (!call.nested || !result || call.sequence <= previous || result.sequence <= call.sequence) {
+      return undefined
+    }
+
+    const receipt = readReceipt(call.nested.name, call.nested.arguments, result.outcome, tools)
+
+    if (!receipt) {
+      return undefined
+    }
+
+    reads.push({ ...receipt, line: call.nested.line })
+
+    previous = result.sequence
+  }
+
+  return reads
+}
+
+export const checkpointReads = (
+  history: ReadonlyArray<ThreadEvent>,
+  runId: RunId,
+  cellId: CellId,
+  tools: ReadonlyArray<CellTool>,
+) => {
+  const [end, extra] = history
+    .filter((event) => event._tag === 'CellEnded')
+    .filter((event) => event.cellId === cellId && event.runId === runId)
+
+  if (!end?.checkpoint || extra || end.status !== 'Completed' || end.replayOf) {
+    return undefined
+  }
+
+  const source = journal(history, end)
+
+  if (!source || source.replayOf) {
+    return undefined
+  }
+
+  const args = checkpointOwner(history, source.start)
+  const reads = sequentialReads(source, tools)
+
+  return args && reads ? { args, checkpoint: end.checkpoint, replay: { cellId, reads } } : undefined
+}
 
 export const restartReceipts = (
   history: ReadonlyArray<ThreadEvent>,
@@ -172,6 +255,12 @@ const readJournal = (
 
   if (!source || !end) {
     return unavailable('Ambiguous receipts. Inspect history and external state before retrying.')
+  }
+
+  if (end.checkpoint && end.status === 'Completed') {
+    return unavailable(
+      'A durable checkpoint was saved. Use wait with resume:true to replay its reads and continue without live tools.',
+    )
   }
 
   if (source.replayOf) {

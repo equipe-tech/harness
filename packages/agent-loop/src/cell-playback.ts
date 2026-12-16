@@ -4,8 +4,10 @@ import { Deferred, Effect, Equal, Scope } from 'effect'
 
 import { cellTransportLimit } from './cell-protocol.ts'
 import type { CellTool, WorkerMessage } from './cell-protocol.ts'
+import { durableRead } from './cell-recovery.ts'
 import type { ReadReplay } from './cell-recovery.ts'
 import { openCellWorker } from './cell-runtime.ts'
+import type { compileCellRuntime } from './cell-runtime.ts'
 import type { CellValues } from './cell-values.ts'
 import type { Cell, CellOwner, Playback } from './code-mode-cells.ts'
 import type { ToolOutcomeProjection } from './tool-pipeline.ts'
@@ -17,7 +19,10 @@ export type CellStart = CellOwner & {
   readonly toolCallId: ToolCallId
   readonly source: string
   readonly tools: ReadonlyArray<CellTool>
-} & ({ readonly invoke: InvokeCellTool } | { readonly replay: ReadReplay })
+} & (
+    | { readonly invoke: InvokeCellTool; readonly durable?: true }
+    | { readonly replay: ReadReplay; readonly checkpoint?: string }
+  )
 
 export type InvokeCellTool = (
   cellId: CellId,
@@ -53,7 +58,12 @@ const playback = ({ reads }: ReadReplay) => {
   const next = (message: Call) => {
     const read = reads[consumed]
 
-    if (!read || read.name !== message.name || !Equal.equals(read.args, message.arguments)) {
+    if (
+      !read ||
+      read.name !== message.name ||
+      (read.line !== undefined && read.line !== message.line) ||
+      !Equal.equals(read.args, message.arguments)
+    ) {
       return undefined
     }
 
@@ -113,6 +123,12 @@ const cellCalls = (cell: Cell, input: CellStart, scope: Scope.Scope) => {
       return
     }
 
+    if (input.durable && !durableRead(message.name)) {
+      return yield* new ToolFailure({
+        message: 'Only recorded read tools are available in durable cells.',
+      })
+    }
+
     if (!reserve(message.arguments)) {
       yield* sendResult(
         nestedFailure('Nested tool call not run: arguments exceed the cell journal budget.'),
@@ -146,17 +162,31 @@ const cellCalls = (cell: Cell, input: CellStart, scope: Scope.Scope) => {
   return { call, replay }
 }
 
+const cellMode = (input: CellStart, snapshot: CellValues, runtime: string) => {
+  if ('invoke' in input) {
+    return input.durable ? { durability: { runtime } } : { snapshot }
+  }
+
+  const resume = input.checkpoint
+    ? { digest: input.checkpoint, reads: input.replay.reads.length }
+    : undefined
+
+  return { historical: true as const, ...(resume && { durability: { runtime, resume } }) }
+}
+
+const allowCheckpoint = (input: CellStart) => 'invoke' in input && input.durable
+
 export const playCell = (
   cell: Cell,
   input: CellStart,
   snapshot: CellValues,
-  wasm: WebAssembly.Module,
+  { wasm, fingerprint }: Effect.Success<typeof compileCellRuntime>,
   workers: Map<ThreadId, Set<Worker>>,
 ): Effect.Effect<Playback, ToolFailure> =>
   Effect.scopedWith((scope) =>
     Effect.gen(function* () {
       const { source, tools } = input
-      const mode = 'replay' in input ? { historical: true as const } : { snapshot }
+      const mode = cellMode(input, snapshot, fingerprint)
 
       const worker = yield* Scope.provide(scope)(
         openCellWorker(
@@ -185,6 +215,10 @@ export const playCell = (
             break
           }
           case 'Done':
+            if (message.checkpoint && (!allowCheckpoint(input) || message.writes)) {
+              return { _tag: 'Failed', message: 'Unexpected cell checkpoint.' }
+            }
+
             if (replay && !replay.complete(message)) {
               return {
                 _tag: 'Failed',
