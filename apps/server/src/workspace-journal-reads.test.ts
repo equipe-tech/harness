@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 
+import { ReaderPriority } from '@harness/agent-loop/thread-database'
 import { Deferred, Effect, Fiber } from 'effect'
 
 import { makeWorkspaceJournalReads } from './workspace-journal-reads.ts'
@@ -11,11 +12,11 @@ test('concurrent resumes share only identical journal intervals and excess reads
     const batch = { cursor: to, changes: [{ kind: 'Thread', id: 'one' }] } as const
     const started = yield* Deferred.make<void>()
     const release = yield* Deferred.make<void>()
-    let transactions = 0
+    const transactions: Array<string> = []
 
     const read = yield* makeWorkspaceJournalReads(() =>
       Effect.gen(function* () {
-        transactions++
+        transactions.push(yield* ReaderPriority)
 
         yield* Deferred.succeed(started, undefined)
 
@@ -39,8 +40,8 @@ test('concurrent resumes share only identical journal intervals and excess reads
     yield* Deferred.succeed(release, undefined)
 
     expect(yield* Fiber.join(second)).toEqual(batch)
-    expect(transactions).toBe(1)
+    expect(transactions).toEqual(['Workspace'])
 
     expect(yield* read(from, to)).toEqual(batch)
-    expect(transactions).toBe(2)
+    expect(transactions).toEqual(['Workspace', 'Workspace'])
   }).pipe(Effect.scoped, Effect.timeout('10 seconds'), Effect.runPromise))

@@ -1,11 +1,14 @@
 import {
+  cancelledRun,
   cancelSavedInput,
   cancelSavedRun,
   inputRun,
+  ownedCancellation,
   withdrawSavedInput,
 } from '@harness/agent-loop/run-cancellation'
-import { projectThreadRun } from '@harness/agent-loop/thread-status'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
+import type { CancelledRun } from '@harness/agent-loop/run-cancellation'
+import { isReaderAdmissionFailure, ThreadStore } from '@harness/agent-loop/thread-store'
+import type { ThreadStoreError } from '@harness/agent-loop/thread-store'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -13,35 +16,20 @@ import { readStoredThread, withThreadLock } from '@harness/thread-runtime/thread
 import { Effect, FileSystem, Option, Queue } from 'effect'
 import type { Cause } from 'effect'
 
-import { unavailable } from './workspace-unavailable.ts'
+type OwnerOperation = Effect.Effect<void, ThreadStoreError | WorkspaceError>
 
 export type RunOwner = {
-  readonly cancel: (runId: RunId) => Effect.Effect<void, WorkspaceError>
-  readonly cancelInput: (inputId: InputId) => Effect.Effect<void, WorkspaceError>
-  readonly withdrawInput: (inputId: InputId) => Effect.Effect<void, WorkspaceError>
-}
-
-export type CancelledRun = {
-  readonly runId: RunId
-  readonly events: ReadonlyArray<ThreadEvent>
+  readonly cancel: (runId: RunId) => OwnerOperation
+  readonly cancelInput: (inputId: InputId) => OwnerOperation
+  readonly withdrawInput: (inputId: InputId) => OwnerOperation
 }
 
 type Target = (events: ReadonlyArray<ThreadEvent>) => RunId | undefined
 
-const cancelledRun = (id: ThreadId, target: Target) =>
-  Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
-    Effect.map((events) => {
-      const runId = target(events)
-
-      if (runId === undefined || projectThreadRun(events).lastRunId !== runId) {
-        return Option.none<CancelledRun>()
-      }
-
-      return events.some((event) => event._tag === 'RunCancelled' && event.runId === runId)
-        ? Option.some({ runId, events })
-        : Option.none()
-    }),
-  )
+const cancellationError = (error: unknown) =>
+  error instanceof WorkspaceError
+    ? error
+    : new WorkspaceError({ reason: isReaderAdmissionFailure(error) ? 'Busy' : 'Unavailable' })
 
 export const makeThreadCancellation = <A>(options: {
   readonly database: string
@@ -53,11 +41,11 @@ export const makeThreadCancellation = <A>(options: {
 }) => {
   const { database, fs } = options
 
-  const cancelSaved = <R>(id: ThreadId, cancel: Effect.Effect<R, unknown, ThreadStore>) =>
+  const cancelSaved = <R>(id: ThreadId, cancel: Effect.Effect<R, ThreadStoreError, ThreadStore>) =>
     withThreadLock(
       database,
       id,
-      cancel.pipe(Effect.provide(ThreadStore.sqlite(database)), Effect.mapError(unavailable)),
+      cancel.pipe(Effect.provide(ThreadStore.sqlite(database)), Effect.mapError(cancellationError)),
     ).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.catchTag('ThreadLockError', ({ reason }) =>
@@ -67,39 +55,42 @@ export const makeThreadCancellation = <A>(options: {
 
   const cancelIn = (
     id: ThreadId,
-    saved: Effect.Effect<void, unknown, ThreadStore>,
-    owned: (owner: RunOwner) => Effect.Effect<void, WorkspaceError>,
+    saved: Effect.Effect<Option.Option<CancelledRun>, ThreadStoreError, ThreadStore>,
+    owned: (owner: RunOwner) => OwnerOperation,
     target?: Target,
   ) =>
     Effect.uninterruptible(
       Effect.gen(function* () {
-        const found = yield* readStoredThread(database, id).pipe(Effect.mapError(unavailable))
+        const found = yield* readStoredThread(database, id).pipe(Effect.mapError(cancellationError))
 
         if (Option.isNone(found)) {
           return yield* new WorkspaceError({ reason: 'NotFound' })
         }
 
         const owner = options.owner(id)
-        const outcome = target ? cancelledRun(id, target) : Effect.succeedNone
 
         if (owner === undefined) {
           if (options.isRunning(id)) {
             return yield* new WorkspaceError({ reason: 'Busy' })
           }
 
-          const result = yield* cancelSaved(id, Effect.andThen(saved, outcome))
+          const result = yield* cancelSaved(id, saved)
 
           options.ownershipChanged(id)
 
           return result
         }
 
-        yield* owned(owner)
+        let result = yield* ownedCancellation(owned(owner)).pipe(Effect.mapError(cancellationError))
 
-        const result = yield* outcome.pipe(
-          Effect.provide(ThreadStore.sqlite(database)),
-          Effect.mapError(unavailable),
-        )
+        if (target && Option.isNone(result)) {
+          const events = yield* ThreadStore.use((store) => store.read(id)).pipe(
+            Effect.provide(ThreadStore.sqlite(database)),
+            Effect.mapError(cancellationError),
+          )
+
+          result = cancelledRun(events, target(events))
+        }
 
         const inbox = options.pausedInbox(id)
 
@@ -127,8 +118,8 @@ export const makeThreadCancellation = <A>(options: {
         (events) => Option.getOrUndefined(inputRun(events, inputId)),
       ),
     withdrawInput: (id: ThreadId, inputId: InputId) =>
-      cancelIn(id, withdrawSavedInput(id, inputId), (owner) => owner.withdrawInput(inputId)).pipe(
-        Effect.asVoid,
-      ),
+      cancelIn(id, Effect.as(withdrawSavedInput(id, inputId), Option.none()), (owner) =>
+        owner.withdrawInput(inputId),
+      ).pipe(Effect.asVoid),
   }
 }

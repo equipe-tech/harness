@@ -91,7 +91,7 @@ test('a slow subscriber receives both edits from its own base after skipping the
 
 test.each([
   { pressure: 'count', versions: 9, title: 'before' },
-  { pressure: 'bytes', versions: 2, title: 'x'.repeat(4 * 1024 * 1024) },
+  { pressure: 'bytes', versions: 3, title: 'x'.repeat(4 * 1024 * 1024) },
 ])(
   'resets only the lagging base under $pressure pressure and resumes deltas from its replacement',
   ({ versions, title }) =>

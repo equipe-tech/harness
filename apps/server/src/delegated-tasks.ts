@@ -1,3 +1,4 @@
+import type { CancelledRun } from '@harness/agent-loop/run-cancellation'
 import {
   projectCallReply,
   projectStaleWork,
@@ -14,6 +15,7 @@ import {
 } from '@harness/agent-loop/thread-status'
 import type { OpenTask, WorkerCall } from '@harness/agent-loop/thread-status'
 import {
+  isReaderAdmissionFailure,
   onTaskCommit,
   readOpenTaskRuns,
   readTaskProgress,
@@ -28,7 +30,6 @@ import { Clock, Effect, Option, Queue, RcMap, Semaphore } from 'effect'
 import type { Layer } from 'effect'
 
 import { storedThread } from './thread-attempt.ts'
-import type { CancelledRun } from './thread-cancellation.ts'
 import { pace } from './thread-changes.ts'
 
 type Cancellation = Effect.Effect<Option.Option<CancelledRun>, WorkspaceError>
@@ -221,11 +222,11 @@ export const makeDelegatedTasks = <E>(
         } satisfies Watch
       })
 
-    const stopWorker = (worker: ThreadId, stop: WorkerStop) =>
+    const stopWorker = (worker: ThreadId, stop: WorkerStop, history?: ReadonlyArray<ThreadEvent>) =>
       Effect.gen(function* () {
         const events = yield* read(worker)
 
-        const live = projectOpenTasks(yield* read(stop.coordinator)).flatMap((task) =>
+        const live = projectOpenTasks(history ?? (yield* read(stop.coordinator))).flatMap((task) =>
           task.task.worker === worker ? taskInputs(task) : [],
         )
 
@@ -234,7 +235,9 @@ export const makeDelegatedTasks = <E>(
         stopping.delete(worker)
       }).pipe(
         Effect.catchIf(
-          (error) => error._tag === 'WorkspaceError' && error.reason === 'Busy',
+          (error) =>
+            (error._tag === 'WorkspaceError' && error.reason === 'Busy') ||
+            isReaderAdmissionFailure(error),
           () => Effect.sync(() => stopping.set(worker, stop)),
         ),
         Effect.catch((error) =>
@@ -253,7 +256,7 @@ export const makeDelegatedTasks = <E>(
 
       return Effect.forEach(
         workers,
-        (worker) => stopWorker(worker, { coordinator, reason: 'Closed' }),
+        (worker) => stopWorker(worker, { coordinator, reason: 'Closed' }, events),
         {
           concurrency: 'unbounded',
           discard: true,
@@ -354,9 +357,9 @@ export const makeDelegatedTasks = <E>(
 
         for (const id of watched.keys()) {
           if (!ids.has(id)) {
-            watched.delete(id)
-
             yield* stopCancelledTasks(id)
+
+            watched.delete(id)
           }
         }
 
