@@ -4,13 +4,13 @@ import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect, Exit, Fiber, Scope, Stream } from 'effect'
+import { Deferred, Effect, Exit, Fiber, Queue, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { run, runTimed, serve, threadProject } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
-import { makeWorkspaceWatch } from './workspace-watch.ts'
+import { makeWorkspaceFeed, makeWorkspaceWatch } from './workspace-watch.ts'
 
 const thread: ThreadSummary = {
   id: ThreadId.make('listed-thread'),
@@ -122,6 +122,47 @@ test('refreshes a list when a durable hint arrives during its first read', async
     next: [{ threads: [{ ...thread, status: 'Done' }], preview: false }],
   })
 })
+
+test('a resume during a legacy read waits for a paced read without repeating the same list', () =>
+  Effect.gen(function* () {
+    const reads = yield* Queue.unbounded<Deferred.Deferred<Workspace>>()
+
+    const readWorkspace = () =>
+      Effect.gen(function* () {
+        const result = yield* Deferred.make<Workspace>()
+
+        yield* Queue.offer(reads, result)
+
+        return yield* Deferred.await(result)
+      })
+
+    const feed = yield* makeWorkspaceFeed({ readWorkspace }, makeThreadChanges())
+    const legacy = yield* Stream.toPull(feed.watch)
+    const initial = yield* Effect.forkChild(legacy, { startImmediately: true })
+    const first = yield* Queue.take(reads)
+    const fresh = yield* Stream.toPull(feed.fresh)
+    const resumed = yield* Effect.forkChild(fresh, { startImmediately: true })
+    const snapshot = { threads: [thread], preview: false }
+
+    yield* Deferred.succeed(first, snapshot)
+
+    expect(yield* Fiber.join(initial)).toEqual([snapshot])
+    expect(yield* Queue.size(reads)).toBe(0)
+
+    yield* TestClock.adjust('250 millis')
+
+    const second = yield* Queue.take(reads)
+
+    expect(resumed.pollUnsafe()).toBeUndefined()
+
+    yield* Deferred.succeed(second, snapshot)
+
+    expect(yield* Fiber.join(resumed)).toEqual([snapshot])
+
+    const duplicate = yield* Effect.forkChild(legacy, { startImmediately: true })
+
+    expect(duplicate.pollUnsafe()).toBeUndefined()
+  }).pipe(runTimed, Effect.runPromise))
 
 test('keeps a read acknowledgment while a refresh has captured Done but still shows Running', async () => {
   const result = await Effect.gen(function* () {
