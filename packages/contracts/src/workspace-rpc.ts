@@ -52,23 +52,14 @@ import { ServerStatus } from './server-status.ts'
 import { GetThreadAlertPreviews } from './thread-alert-preview.ts'
 import { ArchiveThread, UnarchiveThread } from './thread-archive.ts'
 import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
-import { RecordedAt, RunFailure, ThreadEvent, ThreadSequence } from './thread-event.ts'
+import { RecordedAt, ThreadEvent, ThreadSequence } from './thread-event.ts'
 import { CreateThread, SubmitThreadInput } from './thread-input.ts'
 import { RunUsage, ThreadMeters } from './thread-meters.ts'
 import { ThreadLocation, ThreadTitle } from './thread-organization.ts'
 import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
 import { TimelineEntry, ToolKind } from './thread-timeline.ts'
 import { WorkspaceError } from './workspace-error.ts'
-
-const ThreadStatus = Schema.Literals(['Running', 'Waiting', 'Failed', 'Done', 'Idle'])
-
-const ThreadFailure = Schema.Struct({
-  ...RunFailure.fields,
-  reason: Schema.Union([
-    RunFailure.fields.reason,
-    Schema.Literals(['RunInterrupted', 'RunActivityUnavailable']),
-  ]),
-})
+import { ThreadFailure, ThreadSummary, WireWorkspace } from './workspace-sync.ts'
 
 const PendingQuestion = Schema.Struct({
   runId: RunId,
@@ -82,38 +73,7 @@ export { ThreadAlertPreview, ThreadAlertPreviewKeys } from './thread-alert-previ
 
 export type { ThreadAlertPreviewKey } from './thread-alert-preview.ts'
 
-const ThreadAlert = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal('Done'), sequence: ThreadSequence }),
-  Schema.Struct({
-    kind: Schema.Literal('Waiting'),
-    sequence: ThreadSequence,
-    count: Schema.Int.check(Schema.isGreaterThan(0)),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal('Failed'),
-    sequence: ThreadSequence,
-    reason: ThreadFailure.fields.reason,
-    paused: Schema.Boolean,
-  }),
-])
-
-export const ThreadSummary = Schema.Struct({
-  id: ThreadId,
-  starting: Schema.optionalKey(Schema.Literal(true)),
-  project: Schema.NonEmptyString,
-  projectName: Schema.NonEmptyString,
-  title: Schema.NonEmptyString,
-  provider: ProviderName,
-  status: ThreadStatus,
-  alert: Schema.optionalKey(Schema.NullOr(ThreadAlert)),
-  lastActivityAt: RecordedAt,
-  runStartedAt: Schema.optionalKey(RecordedAt),
-  coordinator: Schema.optionalKey(ThreadId),
-  archivedAt: Schema.optionalKey(Schema.Natural),
-  pinnedAt: Schema.optionalKey(Schema.Natural),
-})
-
-export type ThreadSummary = typeof ThreadSummary.Type
+export { ThreadSummary, Workspace } from './workspace-sync.ts'
 
 export type { TimelineEntry, WorkStep } from './thread-timeline.ts'
 
@@ -164,13 +124,7 @@ export const ThreadFrame = Schema.TaggedUnion({
 
 export type ThreadFrame = typeof ThreadFrame.Type
 
-export const Workspace = Schema.Struct({
-  threads: Schema.Array(ThreadSummary),
-  preview: Schema.Boolean,
-  archiveRevision: Schema.optionalKey(Schema.Natural),
-})
-
-export type Workspace = typeof Workspace.Type
+export const workspaceSyncHeader = 'x-harness-workspace-sync'
 
 export { WorkspaceError } from './workspace-error.ts'
 
@@ -461,7 +415,7 @@ export const WorkspaceRpc = RpcGroup.make(
 export const WorkspaceLiveRpc = RpcGroup.make(
   WatchBackgroundCommands,
   WatchBackgroundLog,
-  Rpc.make('WatchWorkspace', { success: Workspace, error: WorkspaceError, stream: true }),
+  Rpc.make('WatchWorkspace', { success: WireWorkspace, error: WorkspaceError, stream: true }),
   Rpc.make('WatchThread', {
     payload: { id: ThreadId },
     success: ThreadFrame,

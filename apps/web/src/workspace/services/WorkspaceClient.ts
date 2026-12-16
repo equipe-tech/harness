@@ -15,8 +15,11 @@ import {
   WorkspaceUploadRpc,
   workspacePingTimeout,
   workspaceRpcPath,
+  workspaceSyncHeader,
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
+import { applyWorkspaceFrame } from '@harness/contracts/workspace-sync'
+import type { WireWorkspace, WorkspaceState } from '@harness/contracts/workspace-sync'
 import {
   Clock,
   Context,
@@ -93,44 +96,9 @@ export const WatchedWorkspace = Schema.Struct({
 const watchedSnapshot = <A extends Workspace | ThreadDetail>(snapshot: A, generation?: number) =>
   generation ? { ...snapshot, reconnectGeneration: generation } : snapshot
 
-type WorkspaceTraffic = {
-  fullSnapshots: number
-  receivedRows: number
-  reusedRows: number
-}
-
-const workspaceSnapshot = (
-  previous: Workspace | undefined,
-  next: Workspace,
-  traffic: WorkspaceTraffic,
-) => {
-  traffic.fullSnapshots++
-
-  traffic.receivedRows += next.threads.length
-
-  if (previous === undefined) {
-    return next
-  }
-
-  const rows = new Map(previous.threads.map((row) => [row.id, row]))
-
-  return {
-    ...next,
-    threads: next.threads.map((row) => {
-      const current = rows.get(row.id)
-
-      if (current !== undefined && Equal.equals(current, row)) {
-        traffic.reusedRows++
-
-        return current
-      }
-
-      return row
-    }),
-  }
-}
-
-const observeWorkspace = (open: OpenWatch, traffic: WorkspaceTraffic) => {
+const observeWorkspace = (open: OpenWatch) => {
+  const traffic = { fullSnapshots: 0, deltas: 0, receivedRows: 0 }
+  let held: WorkspaceState | undefined
   let connectedAt: bigint | undefined
   let disconnectedAt: bigint | undefined
   let timedOut = false
@@ -157,10 +125,10 @@ const observeWorkspace = (open: OpenWatch, traffic: WorkspaceTraffic) => {
 
       traffic.receivedRows = 0
 
-      traffic.reusedRows = 0
+      traffic.deltas = 0
     })
 
-  const recovered = Effect.fnUntraced(function* (snapshot: Workspace) {
+  const recovered = Effect.fnUntraced(function* (snapshot: WireWorkspace) {
     if (outage === undefined) {
       return
     }
@@ -175,15 +143,19 @@ const observeWorkspace = (open: OpenWatch, traffic: WorkspaceTraffic) => {
   })
 
   return open((client, headers) =>
-    client.WatchWorkspace(undefined, { headers }).pipe(
-      Stream.tapError((error) => {
-        if (error._tag === 'WorkspaceError') {
-          return error.reason === 'Unavailable' ? disconnected(error.reason) : Effect.void
-        }
+    client
+      .WatchWorkspace(undefined, {
+        headers: Headers.set(Headers.fromInput(headers), workspaceSyncHeader, '1'),
+      })
+      .pipe(
+        Stream.tapError((error) => {
+          if (error._tag === 'WorkspaceError') {
+            return error.reason === 'Unavailable' ? disconnected(error.reason) : Effect.void
+          }
 
-        return disconnected(timedOut ? 'PingTimeout' : error.reason._tag)
-      }),
-    ),
+          return disconnected(timedOut ? 'PingTimeout' : error.reason._tag)
+        }),
+      ),
   ).pipe(
     Stream.provideService(
       WorkspacePingTimeout,
@@ -203,19 +175,44 @@ const observeWorkspace = (open: OpenWatch, traffic: WorkspaceTraffic) => {
         disconnectedAt = now
       }),
     }),
-    Stream.onFirst(recovered),
+    Stream.mapEffect((frame) =>
+      Effect.gen(function* () {
+        traffic.receivedRows += frame.threads.length
+
+        const state = applyWorkspaceFrame(held, frame)
+
+        if (!state) {
+          held = held === undefined ? undefined : { ...held, cursor: undefined }
+
+          yield* disconnected('InvalidFrame')
+
+          return yield* new WorkspaceError({ reason: 'Unavailable' })
+        }
+
+        held = state
+
+        if (frame.sync?._tag === 'Delta') {
+          traffic.deltas++
+        } else if (frame.sync?._tag !== 'Synchronized') {
+          traffic.fullSnapshots++
+        }
+
+        yield* recovered(frame)
+
+        return state.workspace
+      }),
+    ),
     Stream.onEnd(disconnected('StreamEnded')),
   )
 }
 
 const workspaceSnapshots = (open: OpenWatch) =>
   Stream.suspend(() => {
-    const traffic = { fullSnapshots: 0, receivedRows: 0, reusedRows: 0 }
     let latest: typeof WatchedWorkspace.Type | undefined
 
-    return observeWorkspace(open, traffic).pipe(
+    return observeWorkspace(open).pipe(
       Stream.map((next) => {
-        latest = workspaceSnapshot(latest, next, traffic)
+        latest = next
 
         return latest
       }),

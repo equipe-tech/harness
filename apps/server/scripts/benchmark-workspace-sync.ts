@@ -4,14 +4,18 @@ import { BunFileSystem } from '@effect/platform-bun'
 import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
-import { Workspace } from '@harness/contracts/workspace-rpc'
+import type { Workspace } from '@harness/contracts/workspace-rpc'
+import { applyWorkspaceFrame, WireWorkspace } from '@harness/contracts/workspace-sync'
+import type { WorkspaceState } from '@harness/contracts/workspace-sync'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Clock, Console, Effect, Equal, FileSystem, Number, Schema, Stream } from 'effect'
 
 import { makeThreadChanges } from '../src/thread-changes.ts'
+import { workspaceFrames } from '../src/workspace-stream.ts'
 import { makeWorkspaceWatch } from '../src/workspace-watch.ts'
 import { localWorkspace, WorkspaceReader } from '../src/workspace.ts'
 
+const incremental = Bun.argv.includes('--incremental')
 const smoke = Bun.argv.includes('--smoke')
 const updates = smoke ? 3 : 100
 const recoveries = smoke ? 2 : 20
@@ -32,7 +36,7 @@ const seed = Effect.fnUntraced(function* (threads: number) {
   }
 })
 
-const codec = Schema.fromJsonString(Workspace)
+const codec = Schema.fromJsonString(WireWorkspace)
 const encode = Schema.encodeSync(codec)
 const decode = Schema.decodeSync(codec)
 const encoder = new TextEncoder()
@@ -40,17 +44,21 @@ const decoder = new TextDecoder()
 
 type Frame = typeof codec.Type
 
-const measureFrame = (frame: Frame, start: number) => {
+const measureFrame = (frame: Frame, start: number, previous: WorkspaceState | undefined) => {
   const observed = performance.now()
   const bytes = encoder.encode(encode(frame))
   const serialized = performance.now()
-  const workspace = decode(decoder.decode(bytes))
+  const state = applyWorkspaceFrame(previous, decode(decoder.decode(bytes)))
   const decoded = performance.now()
 
+  if (!state) {
+    throw new Error('Invalid workspace frame')
+  }
+
   return {
-    workspace,
+    state,
     sample: {
-      fullSnapshots: 1,
+      fullSnapshots: !frame.sync || frame.sync._tag === 'Snapshot' ? 1 : 0,
       transmittedThreads: frame.threads.length,
       bytes: bytes.byteLength,
       observedMs: observed - start,
@@ -109,7 +117,7 @@ const measure = Effect.fnUntraced(function* (threads: number) {
   const reader = yield* WorkspaceReader
   const changes = makeThreadChanges(yield* Clock.currentTimeMillis)
   const watch = yield* makeWorkspaceWatch(reader, changes)
-  let previous: Workspace | undefined
+  let previous: WorkspaceState | undefined
 
   const record = (frames: ReadonlyArray<Frame>, start: number, title?: string): Sample => {
     const [frame] = frames
@@ -118,8 +126,10 @@ const measure = Effect.fnUntraced(function* (threads: number) {
       throw new Error('Expected one workspace frame per pull')
     }
 
-    const { workspace, sample } = measureFrame(frame, start)
-    const changed = changedThreads(previous, workspace)
+    const { state, sample } = measureFrame(frame, start, previous)
+
+    const { workspace } = state
+    const changed = changedThreads(previous?.workspace, workspace)
     const row = workspace.threads.find(({ id }) => id === target)
 
     if (
@@ -131,7 +141,7 @@ const measure = Effect.fnUntraced(function* (threads: number) {
       throw new Error('Unexpected workspace after subscription or rename')
     }
 
-    previous = workspace
+    previous = state
 
     return { ...sample, changedThreads: changed }
   }
@@ -148,7 +158,7 @@ const measure = Effect.fnUntraced(function* (threads: number) {
 
   const subscribe = Effect.fnUntraced(function* (title?: string) {
     const start = performance.now()
-    const pull = yield* Stream.toPull(watch)
+    const pull = yield* Stream.toPull(incremental ? workspaceFrames(watch) : watch)
 
     return { pull, first: record(yield* pull, start, title) }
   })
@@ -180,7 +190,7 @@ const measure = Effect.fnUntraced(function* (threads: number) {
 
   yield* Console.log(
     JSON.stringify({
-      protocol: 'legacy',
+      protocol: incremental ? 'incremental' : 'legacy',
       threads,
       ...initialAndUpdates,
       recovery: summarize(recovery),
