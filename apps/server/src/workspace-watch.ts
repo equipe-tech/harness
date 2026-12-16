@@ -4,6 +4,7 @@ import { Effect, Equal, Stream } from 'effect'
 
 import { pace, watchChanges } from './thread-changes.ts'
 import type { ThreadChanges } from './thread-changes.ts'
+import { makeWorkspaceBases } from './workspace-bases.ts'
 import type { WorkspaceReader } from './workspace.ts'
 
 type Delivery = {
@@ -96,13 +97,25 @@ export const makeWorkspaceFeed = Effect.fnUntraced(function* (
   const shared = yield* deliveries(() => requested, reader, changes)
 
   const subscribe = (ticket: number) =>
-    shared.pipe(
-      Stream.dropWhile((item) => !item.workspace.preview && item.ticket < ticket),
-      Stream.changesWith((left, right) => left.revision === right.revision),
-      Stream.map(({ workspace }) => workspace),
-    )
+    Stream.suspend(() => {
+      let revision = 0
+
+      return shared.pipe(
+        Stream.filter((item) => {
+          if ((!item.workspace.preview && item.ticket < ticket) || item.revision === revision) {
+            return false
+          }
+
+          revision = item.revision
+
+          return true
+        }),
+        Stream.map(({ workspace }) => workspace),
+      )
+    })
 
   return {
+    acquireBase: makeWorkspaceBases(),
     watch: subscribe(0),
     fresh: Stream.suspend(() => {
       const ticket = ++requested

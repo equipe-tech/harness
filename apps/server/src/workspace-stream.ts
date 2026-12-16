@@ -167,22 +167,27 @@ export const workspaceFrames = (
   journal: Journal | undefined,
   header?: string,
 ) =>
-  Stream.suspend(() => {
-    const from = journal && resumeCursor(header)
-    let previous: WorkspaceState | undefined
+  Stream.unwrap(
+    Effect.map(feed.acquireBase, (advance) => {
+      const from = journal && resumeCursor(header)
+      let cursor: WorkspaceCursor | undefined
 
-    return (header ? feed.fresh : feed.watch).pipe(
-      Stream.mapEffect((workspace) =>
-        Effect.gen(function* () {
-          const recovered =
-            !previous && journal && from ? yield* replay(journal, from, workspace) : undefined
+      return (header ? feed.fresh : feed.watch).pipe(
+        Stream.mapEffect((workspace) =>
+          Effect.gen(function* () {
+            const base = advance(workspace)
+            const previous = base && { workspace: base, cursor }
 
-          const frame = recovered ?? liveFrame(previous, workspace, journal)
+            const recovered =
+              !cursor && journal && from ? yield* replay(journal, from, workspace) : undefined
 
-          previous = { workspace, cursor: frame.sync?.cursor }
+            const frame = recovered ?? liveFrame(previous, workspace, journal)
 
-          return frame
-        }),
-      ),
-    )
-  })
+            cursor = frame.sync?.cursor
+
+            return frame
+          }),
+        ),
+      )
+    }),
+  )

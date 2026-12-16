@@ -5,6 +5,7 @@ import { workspaceProof } from '@harness/contracts/workspace-sync'
 import type { Workspace, WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
 import { Deferred, Effect, Fiber, Stream } from 'effect'
 
+import { makeWorkspaceBases } from './workspace-bases.ts'
 import { makeWorkspaceProofs } from './workspace-proofs.ts'
 import { workspaceFrames } from './workspace-stream.ts'
 
@@ -52,7 +53,11 @@ test('resumes share a pending and completed digest only for the exact projected 
     }
 
     const resume = Effect.fnUntraced(function* (snapshot: Workspace, sequence: number) {
-      const feed = { watch: Stream.empty, fresh: Stream.make(snapshot) }
+      const feed = {
+        watch: Stream.empty,
+        fresh: Stream.make(snapshot),
+        acquireBase: makeWorkspaceBases(),
+      }
 
       const header = JSON.stringify({
         epoch: 'watch',
