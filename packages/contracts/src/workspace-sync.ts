@@ -205,10 +205,31 @@ const insertThreads = (
   return threads
 }
 
+const removeThreads = (
+  retained: Map<ThreadId, ThreadSummary>,
+  removals: ReadonlyArray<ThreadId>,
+  allowAbsent: boolean,
+) => {
+  const seen = new Set(removals)
+
+  if (seen.size !== removals.length) {
+    return
+  }
+
+  for (const id of removals) {
+    if (!retained.delete(id) && !allowAbsent) {
+      return
+    }
+  }
+
+  return seen
+}
+
 const reconcileThreads = (
   before: Workspace['threads'],
   threads: Workspace['threads'],
   delta: typeof WorkspaceSync.cases.Delta.Type | undefined,
+  allowAbsentRemovals: boolean,
 ): Workspace['threads'] | undefined => {
   const retained = new Map(before.map((row) => [row.id, row]))
 
@@ -217,12 +238,10 @@ const reconcileThreads = (
   }
 
   const removals = delta === undefined ? [] : delta.removals
-  const seen = new Set(removals)
+  const seen = removeThreads(retained, removals, allowAbsentRemovals)
 
-  for (const id of removals) {
-    if (!retained.delete(id)) {
-      return
-    }
+  if (!seen) {
+    return
   }
 
   const upserts: Array<ThreadSummary> = []
@@ -263,22 +282,27 @@ const acceptsSync = (held: WorkspaceCursor | undefined, sync: typeof WorkspaceSy
     : sameCursor(held, sync.from) && follows(sync.from, sync.cursor)
 }
 
-const frameThreads = (before: Workspace['threads'], { sync, threads }: WireWorkspace) => {
+const frameThreads = (
+  before: Workspace['threads'],
+  { sync, threads }: WireWorkspace,
+  allowAbsentRemovals: boolean,
+) => {
   switch (sync?._tag) {
     case 'Synchronized':
       return threads.length === 0 ? before : undefined
     case 'Delta':
       return threads.length === 0 && sync.removals.length === 0 && sync.indices.length === 0
         ? before
-        : reconcileThreads(before, threads, sync)
+        : reconcileThreads(before, threads, sync, allowAbsentRemovals)
     default:
-      return reconcileThreads(before, threads, undefined)
+      return reconcileThreads(before, threads, undefined, false)
   }
 }
 
-export const applyWorkspaceFrame = (
+const reconstructWorkspace = (
   previous: WorkspaceState | undefined,
   frame: WireWorkspace,
+  allowAbsentRemovals: boolean,
 ): WorkspaceState | undefined => {
   if (!isFrame(frame)) {
     return
@@ -290,12 +314,15 @@ export const applyWorkspaceFrame = (
     return
   }
 
-  const threads = frameThreads(previous?.workspace.threads ?? [], frame)
+  const threads = frameThreads(previous?.workspace.threads ?? [], frame, allowAbsentRemovals)
 
   return threads === undefined
     ? undefined
     : { workspace: { ...workspace, threads }, cursor: sync?.cursor }
 }
+
+export const applyWorkspaceFrame = (previous: WorkspaceState | undefined, frame: WireWorkspace) =>
+  reconstructWorkspace(previous, frame, false)
 
 const fields = Object.keys(ThreadSummary.fields)
 const encoder = new TextEncoder()
@@ -310,21 +337,21 @@ export const confirmWorkspaceFrame = Effect.fnUntraced(function* (
   frame: WireWorkspace,
   resuming: boolean,
 ) {
-  const applied = applyWorkspaceFrame(held, frame)
-
-  if (!applied || !frame.sync || frame.sync._tag === 'Snapshot') {
-    return applied
+  if (!frame.sync || frame.sync._tag === 'Snapshot') {
+    return applyWorkspaceFrame(held, frame)
   }
 
   const { proof } = frame.sync
 
   if (proof === undefined) {
-    return resuming ? undefined : applied
+    return resuming ? undefined : applyWorkspaceFrame(held, frame)
   }
 
   if (!resuming || !globalThis.crypto?.subtle) {
     return undefined
   }
 
-  return (yield* workspaceProof(applied.workspace)) === proof ? applied : undefined
+  const applied = reconstructWorkspace(held, frame, true)
+
+  return applied && (yield* workspaceProof(applied.workspace)) === proof ? applied : undefined
 })

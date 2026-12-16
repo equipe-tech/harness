@@ -1,9 +1,14 @@
 import { expect, test } from 'bun:test'
 
-import { Schema } from 'effect'
+import { Effect, Schema } from 'effect'
 
 import { ThreadId } from './ids.ts'
-import { applyWorkspaceFrame, makeWorkspaceFrame, WireWorkspace } from './workspace-sync.ts'
+import {
+  applyWorkspaceFrame,
+  confirmWorkspaceFrame,
+  makeWorkspaceFrame,
+  WireWorkspace,
+} from './workspace-sync.ts'
 import type { ThreadSummary } from './workspace-sync.ts'
 
 const thread = (id: string): ThreadSummary => ({
@@ -148,6 +153,33 @@ test.each([
 
 const delta = { _tag: 'Delta', from, cursor, removals: [b.id], indices: [0, 2] } as const
 const update = { preview: false, threads: [d, e], sync: delta }
+
+test('only a verified resume can remove a thread created and deleted while offline', () =>
+  Effect.gen(function* () {
+    const offline = ThreadId.make('offline')
+    const sync = { ...delta, removals: [b.id, offline] }
+    const live = { ...update, sync }
+    const proof = 'a8c3043e17139f1f927bba7174d191d815f8ba89ad96630ca310b49d825fbc96'
+    const resume = { ...update, sync: { ...sync, proof } }
+
+    expect(yield* confirmWorkspaceFrame(held, resume, true)).toEqual({
+      workspace: { preview: false, threads: [d, a, e, c] },
+      cursor,
+    })
+
+    expect(applyWorkspaceFrame(held, resume)).toBeUndefined()
+    expect(yield* confirmWorkspaceFrame(held, live, false)).toBeUndefined()
+    expect(yield* confirmWorkspaceFrame(held, live, true)).toBeUndefined()
+    expect(yield* confirmWorkspaceFrame(held, resume, false)).toBeUndefined()
+
+    const stale = { ...resume, threads: [d, { ...e, title: 'Stale' }] }
+    const duplicate = { ...resume, sync: { ...resume.sync, removals: [b.id, offline, offline] } }
+    const conflict = { ...resume, sync: { ...resume.sync, removals: [b.id, e.id] } }
+
+    expect(yield* confirmWorkspaceFrame(held, stale, true)).toBeUndefined()
+    expect(yield* confirmWorkspaceFrame(held, duplicate, true)).toBeUndefined()
+    expect(yield* confirmWorkspaceFrame(held, conflict, true)).toBeUndefined()
+  }).pipe(Effect.timeout('30 seconds'), Effect.runPromise))
 
 test('rejects orphaned, mismatched and replayed deltas', () => {
   expect(applyWorkspaceFrame(undefined, update)).toBeUndefined()
