@@ -1,4 +1,8 @@
-import { rotatedTraceFile, serverTraceFile } from '@harness/contracts/server-trace'
+import {
+  recoveryTraceFile,
+  rotatedTraceFile,
+  serverTraceFile,
+} from '@harness/contracts/server-trace'
 import { localDatabase } from '@harness/server/local-connection'
 import { Clock, Console, Data, Duration, Effect, FileSystem, Option, Schema } from 'effect'
 import { Command, Flag } from 'effect/cli'
@@ -52,6 +56,15 @@ export const traceCommand = Command.make(
     Effect.gen(function* () {
       const file = serverTraceFile(yield* localDatabase)
       const lines = yield* readTraceGeneration(file)
+
+      const recoveries = yield* readTraceGeneration(recoveryTraceFile(file)).pipe(
+        Effect.catch((error) =>
+          Console.warn(`Could not read browser recovery reports: ${error.message}.`).pipe(
+            Effect.as([]),
+          ),
+        ),
+      )
+
       const now = yield* Clock.currentTimeMillis
 
       yield* Console.log(
@@ -59,6 +72,7 @@ export const traceCommand = Command.make(
           file,
           lines,
           Option.map(since, (window) => now - Duration.toMillis(window)),
+          recoveries,
         ),
       )
     }).pipe(

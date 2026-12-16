@@ -1,6 +1,7 @@
 import {
   commandProcessSpan,
   historyWriteSpan,
+  recoveryTraceFile,
   rotatedTraceFile,
   TraceLine,
   workspaceRecoverySpan,
@@ -23,7 +24,7 @@ import {
 import { appendPrivateFile } from './private-file.ts'
 
 const rotationBytes = 20 * 1024 * 1024
-const queueCapacity = 10_000
+const recoveryRotationBytes = 1024 * 1024
 const shortSpanMs = 10
 
 const encodeLine = Schema.encodeSync(TraceLine)
@@ -121,29 +122,20 @@ export type ServerTrace = {
   readonly forgetThreads: (threads: ReadonlyArray<string>) => Effect.Effect<void>
 }
 
-export const makeServerTrace = Effect.fnUntraced(function* (
+const makeTraceWriter = Effect.fnUntraced(function* (
   file: string,
-  rotateAt = rotationBytes,
+  rotateAt: number,
+  queueCapacity: number,
 ) {
   const fs = yield* FileSystem.FileSystem
   const queue = yield* Queue.bounded<TraceEntry, Cause.Done>(queueCapacity)
-  const open = new Set<Tracer.Span>()
   const forgotten = new Set<string>()
-  let latestVitals: VitalsRecord | undefined
   let failing = false
 
   let size = yield* fs.stat(file).pipe(
     Effect.map((info) => Number(info.size)),
     Effect.orElseSucceed(() => 0),
   )
-
-  const write = (record: TraceRecord) => {
-    if (record._tag === 'Vitals') {
-      latestVitals = record
-    }
-
-    Queue.offerUnsafe(queue, record)
-  }
 
   const append = Effect.fnUntraced(function* (text: string) {
     const bytes = Buffer.byteLength(text)
@@ -268,6 +260,33 @@ export const makeServerTrace = Effect.fnUntraced(function* (
     Queue.end(queue).pipe(Effect.andThen(Fiber.await(writer)), Effect.asVoid),
   )
 
+  return {
+    write: (record: TraceRecord) => Queue.offerUnsafe(queue, record),
+    forgetThreads,
+  }
+})
+
+export const makeServerTrace = Effect.fnUntraced(function* (
+  file: string,
+  rotateAt: number = rotationBytes,
+) {
+  const diagnostics = yield* makeTraceWriter(file, rotateAt, 10_000)
+  const recoveries = yield* makeTraceWriter(recoveryTraceFile(file), recoveryRotationBytes, 64)
+  const open = new Set<Tracer.Span>()
+  let latestVitals: VitalsRecord | undefined
+
+  const write = (record: TraceRecord) => {
+    if (record._tag === 'Vitals') {
+      latestVitals = record
+    } else if (record.name === workspaceRecoverySpan) {
+      recoveries.write(record)
+
+      return
+    }
+
+    diagnostics.write(record)
+  }
+
   const ended = (span: RecordedSpan) => {
     open.delete(span)
 
@@ -289,6 +308,6 @@ export const makeServerTrace = Effect.fnUntraced(function* (
     write,
     latestVitals: () => latestVitals,
     openSpans: () => open.values(),
-    forgetThreads,
+    forgetThreads: diagnostics.forgetThreads,
   } satisfies ServerTrace
 })

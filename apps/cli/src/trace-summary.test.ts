@@ -277,3 +277,35 @@ test('totals tokens by model and thread, with cache writes beyond prompt growth'
     '  thread-b  1          4.0k    4.0k        25.0%  0',
   ])
 })
+
+test('separate browser reports cannot stretch the server write window or inject diagnostics', () => {
+  const report = { cause: 'PingTimeout', outcome: 'Snapshot', recoveryMs: 123 }
+
+  const reports = [
+    span('Browser.workspaceRecovery', start - 1, 1, report),
+    span('Browser.workspaceRecovery', start + 90_000, 0, report),
+    span('ThreadStore.write', start + 95_000, 1, { eventCount: 900 }),
+  ].map((record) => JSON.stringify(record))
+
+  const summary = summarizeTrace(
+    'trace',
+    [JSON.stringify(span('ThreadStore.write', start, 1000, { eventCount: 3 }))],
+    Option.some(start),
+    reports,
+  )
+
+  expect(summary).toContain('Committed events    3 (3.00 events/s)')
+  expect(summary).toContain('to 2026-12-10T10:53:21.000Z: 1 records')
+
+  const alone = summarizeTrace('trace', [], Option.some(start), reports)
+
+  for (const text of [summary, alone]) {
+    expect(
+      text
+        .split('\n')
+        .find((line) => line.includes('PingTimeout'))
+        ?.trim()
+        .split(/\s{2,}/u),
+    ).toEqual(['PingTimeout', 'Snapshot', '1', 'n/a', '123 ms', '123 ms', '123 ms'])
+  }
+})

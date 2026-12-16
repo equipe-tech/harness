@@ -2,6 +2,8 @@ import { Schema } from 'effect'
 
 export const serverTraceFile = (database: string) => `${database}.trace.ndjson`
 
+export const recoveryTraceFile = (file: string) => `${file}.recoveries`
+
 export const rotatedTraceFile = (file: string) => `${file}.1`
 
 export const commandProcessSpan = 'Command.process'

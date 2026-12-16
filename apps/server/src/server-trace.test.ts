@@ -146,6 +146,14 @@ test('only authenticated bounded recovery reports become fast server spans', asy
         ])
       }
 
+      for (let i = 0; i < 18; i++) {
+        expect(yield* post({ ...report, recoveryMs: i })).toMatchObject([
+          { exit: { _tag: 'Success' } },
+        ])
+      }
+
+      yield* TestClock.adjust('1 minute')
+
       expect(yield* post(report)).toMatchObject([{ exit: { _tag: 'Success' } }])
     }).pipe(
       Effect.scoped,
@@ -153,15 +161,24 @@ test('only authenticated bounded recovery reports become fast server spans', asy
       Effect.runPromise,
     )
 
-    const spans = (await readTrace(file)).filter(
-      (record): record is Extract<TraceRecord, { _tag: 'Span' }> =>
-        record._tag === 'Span' && record.name === 'Browser.workspaceRecovery',
-    )
+    const recoveries = `${file}.recoveries`
 
-    expect(spans).toMatchObject([{ durationMs: 0, status: 'Ok' }])
-    expect(spans[0]?.attributes).toEqual(report)
+    const spans = (await readTrace(recoveries)).filter((record) => record._tag === 'Span')
 
-    expect(await readFile(file, 'utf8')).not.toContain('private')
+    expect(spans.map((span) => span.attributes['recoveryMs'])).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 3210,
+    ])
+
+    expect(spans.at(-1)).toMatchObject({
+      name: 'Browser.workspaceRecovery',
+      durationMs: 0,
+      status: 'Ok',
+      attributes: report,
+    })
+
+    expect(await readFile(recoveries, 'utf8')).not.toContain('private')
+
+    expect(existsSync(file)).toBe(false)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
@@ -463,6 +480,45 @@ test('a full diagnostic queue cannot drop a deletion or retain later command tex
 
     expect(text.includes('echo deleted')).toBe(false)
     expect(text.includes('echo kept')).toBe(true)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('recovery bursts have their own queue and rotation independent of server diagnostics', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'harness-recovery-'))
+
+  const file = join(directory, 'trace.ndjson')
+  const reports = `${file}.recoveries`
+
+  try {
+    await writeFile(reports, 'x'.repeat(1024 * 1024), { mode: 0o600 })
+
+    await Effect.gen(function* () {
+      const { write } = yield* makeServerTrace(file, 300)
+
+      const report = {
+        ...call('browser', 1),
+        name: 'Browser.workspaceRecovery',
+        attributes: { cause: 'PingTimeout', outcome: 'Snapshot', recoveryMs: 23 },
+      } as const
+
+      for (let i = 0; i < 10_001; i++) {
+        write(report)
+      }
+
+      write(call('kept', 2))
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+    expect((await readTrace(file)).length).toBe(1)
+
+    expect(await readTrace(file)).toEqual([call('kept', 2)])
+
+    expect(existsSync(`${file}.1`)).toBe(false)
+
+    expect((await readFile(`${reports}.1`, 'utf8')).length).toBe(1024 * 1024)
+
+    expect((await readTrace(reports)).length).toBe(64)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

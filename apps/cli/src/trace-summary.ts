@@ -220,6 +220,7 @@ export const summarizeTrace = (
   file: string,
   lines: ReadonlyArray<string>,
   since: Option.Option<number>,
+  recoveryLines: ReadonlyArray<string> = [],
 ) => {
   const content = lines.filter((line) => line.trim() !== '')
   const decoded = content.flatMap((line) => Option.toArray(decodeLine(line)))
@@ -239,8 +240,17 @@ export const summarizeTrace = (
   const unreadable =
     skipped === 0 ? '' : `, ${skipped} unreadable ${skipped === 1 ? 'line' : 'lines'} skipped`
 
+  const reports = recoveryLines
+    .flatMap((line) => Option.toArray(decodeLine(line)))
+    .filter(
+      (record): record is SpanRecord =>
+        record._tag === 'Span' &&
+        record.name === workspaceRecoverySpan &&
+        record.startedAt >= cutoff,
+    )
+
   if (records.length === 0) {
-    return `No trace records in ${file}${unreadable}.`
+    return [`No trace records in ${file}${unreadable}.`, ...workspaceRecoveries(reports)].join('\n')
   }
 
   const start = Math.max(cutoff, min(records.map(recordTime)))
@@ -256,7 +266,10 @@ export const summarizeTrace = (
     header,
     '',
     ...spanTable(spans.filter(({ name }) => name !== workspaceRecoverySpan)),
-    ...workspaceRecoveries(spans.filter(({ name }) => name === workspaceRecoverySpan)),
+    ...workspaceRecoveries([
+      ...spans.filter(({ name }) => name === workspaceRecoverySpan),
+      ...reports,
+    ]),
     '',
     'Tokens by model',
     ...table(tokens.models.header, tokens.models.rows),
