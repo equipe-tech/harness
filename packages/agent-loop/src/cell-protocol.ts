@@ -1,6 +1,8 @@
 import { ScriptLine } from '@harness/contracts/thread-event'
 import { Schema } from 'effect'
 
+import { CellValues } from './cell-values.ts'
+
 export const cellTransportLimit = 4 * 1024 * 1024 + 1024
 
 const CallId = Schema.Int.check(Schema.isGreaterThan(0))
@@ -15,6 +17,7 @@ export const HostMessage = Schema.TaggedUnion({
     interrupt: Schema.instanceOf(SharedArrayBuffer),
     source: Schema.String,
     tools: Schema.Array(CellTool),
+    snapshot: Schema.optionalKey(CellValues),
   },
   Result: {
     id: CallId,
@@ -31,7 +34,11 @@ const truncated = Schema.optionalKey(Schema.Literal(true))
 export const WorkerMessage = Schema.TaggedUnion({
   Call: { id: CallId, name: Schema.NonEmptyString, arguments: Schema.Json, line: ScriptLine },
   Output: { text: Schema.String, truncated },
-  Done: { value: Schema.optionalKey(Schema.String), truncated },
+  Done: {
+    value: Schema.optionalKey(Schema.String),
+    truncated,
+    writes: Schema.optionalKey(CellValues),
+  },
   Error: { message: Schema.String, line: Schema.optionalKey(ScriptLine), truncated },
   Stopped: {},
 })

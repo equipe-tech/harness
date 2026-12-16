@@ -69,3 +69,5 @@ Self-extending capabilities, such as the Eta `esmrunandkeep` tool, need a separa
 - Codex yield defaults: [`codex-rs/code-mode-protocol/src/runtime.rs` at `d67d903`](https://github.com/openai/codex/blob/d67d903b613126ac331b3e2ed27e9fb0b8d12fcd/codex-rs/code-mode-protocol/src/runtime.rs).
 - pi code mode extension: [`packages/coding-agent/src/extensions/codemode` at `d1b37c4`](https://github.com/earendil-works/pi/tree/d1b37c4a9e473203244dec74d1beb49cf35bf85a/packages/coding-agent/src/extensions/codemode).
 - Eta realm: [`packages/eta-harness/src/realm` at `c179359`](https://github.com/0xfe-project/eta/tree/c1793598b1920ab13b96bb31e4e6f4fb7a7936b5/packages/eta-harness/src/realm).
+
+2026-12-16: [ADR-0071](0071-commit-cell-values-with-success.md) implements the previously deferred explicit thread storage. A fresh cell can read committed JSON values, not the heap or pending writes of another cell.

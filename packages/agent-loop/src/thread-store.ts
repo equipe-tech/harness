@@ -8,6 +8,8 @@ import { SqlClient, SqlSchema } from 'effect/sql'
 import type { Statement } from 'effect/sql'
 import { isSqlError } from 'effect/sql/SqlError'
 
+import { cellStorageReady, installCellStorage, storedCells } from './cell-persistence.ts'
+import type { CellPersistence } from './cell-persistence.ts'
 import { eventWriter } from './event-writer.ts'
 import {
   eventIndexes,
@@ -52,6 +54,8 @@ export const isReaderAdmissionFailure = (error: unknown) => {
   )
 }
 
+const appendError = (cause: unknown) => new ThreadStoreError({ operation: 'append', cause })
+
 const EventPayload = Schema.fromJsonString(StoredThreadEventData)
 
 const EventRow = Schema.Struct({
@@ -62,7 +66,7 @@ const EventRow = Schema.Struct({
 
 export class ThreadStore extends Context.Service<
   ThreadStore,
-  {
+  CellPersistence & {
     readonly append: (
       threadId: ThreadId,
       event: ThreadEventData,
@@ -226,7 +230,8 @@ const needsEventMigration = Effect.fnUntraced(function* (reader: SqlClient.SqlCl
 
   return (
     (yield* taskProjectionState(reader)) !== 'Ready' ||
-    (yield* workspaceStateStatus(reader)) !== 'Ready'
+    (yield* workspaceStateStatus(reader)) !== 'Ready' ||
+    !(yield* cellStorageReady(reader))
   )
 })
 
@@ -325,6 +330,8 @@ const eventDatabase = (filename: string) =>
                 yield* installOpenTaskRuns(sql)
 
                 yield* installWorkspaceState(sql)
+
+                yield* installCellStorage(sql)
 
                 if (database) {
                   yield* installProjectionRevisions(sql)
@@ -468,7 +475,7 @@ const sqliteStore = (filename: string) =>
           : sql.withTransaction(Effect.forEach(events, (event) => write(threadId, event)))
 
         return append.pipe(
-          Effect.mapError((cause) => new ThreadStoreError({ operation: 'append', cause })),
+          Effect.mapError(appendError),
           Effect.withSpan(historyWriteSpan, {
             attributes: { threadId, eventCount: events.length },
           }),
@@ -476,6 +483,7 @@ const sqliteStore = (filename: string) =>
       }
 
       return ThreadStore.of({
+        ...storedCells(database?.writer.sql ?? sql, appendError, database?.notifyHistory),
         append: (threadId, event) =>
           commit(threadId, [event]).pipe(Effect.map((saved) => Arr.getUnsafe(saved, 0))),
         appendBatch: commit,

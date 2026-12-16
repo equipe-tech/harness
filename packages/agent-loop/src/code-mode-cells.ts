@@ -8,7 +8,9 @@ import { CellOutput } from './cell-output.ts'
 import { cellTransportLimit } from './cell-protocol.ts'
 import type { CellTool, WorkerMessage } from './cell-protocol.ts'
 import { compileCellRuntime, openCellWorker } from './cell-runtime.ts'
+import type { CellValues } from './cell-values.ts'
 import { ThreadStore } from './thread-store.ts'
+import type { ThreadStoreError } from './thread-store.ts'
 import type { ToolOutcomeProjection } from './tool-pipeline.ts'
 import { ToolFailure } from './tool-registry.ts'
 
@@ -41,6 +43,8 @@ type Terminal =
 
 type CellState = { readonly _tag: 'Running' } | { readonly _tag: 'Yielded' } | Terminal
 
+type Playback = Exclude<Terminal, { _tag: 'Completed' }> | Extract<WorkerMessage, { _tag: 'Done' }>
+
 type Cell = CellOwner & {
   readonly id: CellId
   readonly output: CellOutput
@@ -65,7 +69,7 @@ type ObservationOptions = {
   readonly terminate?: boolean
 }
 
-const interrupted = (reason: Closure | 'TimedOut'): Terminal => ({ _tag: 'Interrupted', reason })
+const interrupted = (reason: Closure | 'TimedOut') => ({ _tag: 'Interrupted', reason }) as const
 
 const cellJournalLimit = 8 * 1024 * 1024
 const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value))
@@ -97,13 +101,14 @@ const journalFailure = () => new ToolFailure({ message: 'Could not record the Ja
 const playCell = (
   cell: Cell,
   { source, tools, invoke }: Start,
+  snapshot: CellValues,
   wasm: WebAssembly.Module,
   workers: Map<ThreadId, Set<Worker>>,
-): Effect.Effect<Terminal, ToolFailure> =>
+): Effect.Effect<Playback, ToolFailure> =>
   Effect.scopedWith((scope) =>
     Effect.gen(function* () {
       const worker = yield* Scope.provide(scope)(
-        openCellWorker({ wasm, source, tools }, workers, cell.threadId, (outcome) => {
+        openCellWorker({ wasm, source, tools, snapshot }, workers, cell.threadId, (outcome) => {
           cell.workerShutdown = outcome
         }),
       )
@@ -179,13 +184,55 @@ const playCell = (
 
             break
           case 'Done':
-            return { ...message, _tag: 'Completed' }
+            return message
           case 'Error':
             return { ...message, _tag: 'Failed' }
         }
       }
     }),
   )
+
+const finishCell = Effect.fnUntraced(function* (
+  store: ThreadStore['Service'],
+  cell: Cell,
+  result: Playback,
+): Effect.fn.Return<Terminal, ThreadStoreError> {
+  const event = {
+    _tag: 'CellEnded',
+    runId: cell.runId,
+    cellId: cell.id,
+    ...(cell.workerShutdown && { workerShutdown: cell.workerShutdown }),
+  } as const
+
+  const stopped = () => Deferred.isDoneUnsafe(cell.stop)
+
+  const state = stopped() ? interrupted(yield* Deferred.await(cell.stop)) : result
+
+  if (state._tag !== 'Done') {
+    yield* store.append(cell.threadId, { ...event, status: state._tag })
+
+    return state
+  }
+
+  const { writes, ...output } = state
+  const completed = { ...event, status: 'Completed' } as const
+
+  if (writes) {
+    const saved = yield* store.commitCell(cell.threadId, completed, writes, stopped)
+
+    if (saved.status === 'Failed') {
+      return { _tag: 'Failed', message: 'Concurrent writes exceeded the thread storage limit.' }
+    }
+
+    if (saved.status !== 'Completed') {
+      return interrupted(stopped() ? yield* Deferred.await(cell.stop) : 'Interrupted')
+    }
+  } else {
+    yield* store.append(cell.threadId, completed)
+  }
+
+  return { ...output, _tag: 'Completed' }
+})
 
 const settleCalls = (cell: Cell): Effect.Effect<void> =>
   Effect.suspend(() => {
@@ -254,11 +301,11 @@ export class CodeModeCells extends Context.Service<
         }
       }
 
-      const drive = (cell: Cell, input: Start) =>
+      const drive = (cell: Cell, input: Start, snapshot: CellValues) =>
         Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
             const execute = runtime.pipe(
-              Effect.flatMap((wasm) => playCell(cell, input, wasm, workers)),
+              Effect.flatMap((wasm) => playCell(cell, input, snapshot, wasm, workers)),
               Effect.raceFirst(
                 Deferred.await(cell.stop).pipe(
                   Effect.tap((reason) =>
@@ -279,23 +326,13 @@ export class CodeModeCells extends Context.Service<
             const exit = yield* Effect.exit(restore(execute))
             const state = exit._tag === 'Success' ? exit.value : interrupted('Interrupted')
 
-            const persisted = yield* Effect.result(
-              store
-                .append(cell.threadId, {
-                  _tag: 'CellEnded',
-                  runId: cell.runId,
-                  cellId: cell.id,
-                  status: state._tag,
-                  ...(cell.workerShutdown && { workerShutdown: cell.workerShutdown }),
-                })
-                .pipe(Effect.mapError(journalFailure)),
-            )
-
-            cell.state = state
+            const persisted = yield* Effect.result(finishCell(store, cell, state))
 
             if (Result.isFailure(persisted)) {
-              yield* Deferred.fail(cell.done, persisted.failure)
+              yield* Deferred.fail(cell.done, journalFailure())
             } else {
+              cell.state = persisted.success
+
               yield* Deferred.succeed(cell.done, undefined)
             }
           }),
@@ -331,8 +368,8 @@ export class CodeModeCells extends Context.Service<
 
             threads.set(threadId, cells)
 
-            yield* store
-              .append(threadId, { _tag: 'CellStarted', runId, cellId: id, toolCallId })
+            const { snapshot } = yield* store
+              .startCell(threadId, { _tag: 'CellStarted', runId, cellId: id, toolCallId })
               .pipe(
                 Effect.mapError(journalFailure),
                 Effect.tapError((error) =>
@@ -344,7 +381,7 @@ export class CodeModeCells extends Context.Service<
                 ),
               )
 
-            yield* Effect.forkIn(Effect.interruptible(drive(cell, input)), scope, {
+            yield* Effect.forkIn(Effect.interruptible(drive(cell, input, snapshot)), scope, {
               startImmediately: true,
             })
 

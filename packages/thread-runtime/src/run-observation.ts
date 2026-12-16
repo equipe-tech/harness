@@ -47,15 +47,26 @@ export const observeRun = Layer.effectContext(
     const committed = (threadId: ThreadId, event: ThreadEvent) =>
       Effect.sync(() => observe({ _tag: 'EventAppended', threadId, event }))
 
+    const append = <A extends ThreadEvent, E>(threadId: ThreadId, write: Effect.Effect<A, E>) =>
+      appends.withPermit(
+        write.pipe(
+          Effect.tap((event) => committed(threadId, event)),
+          Effect.uninterruptible,
+        ),
+      )
+
     return Context.make(ThreadStore, {
       read: store.read,
-      append: (threadId, data) =>
+      append: (threadId, data) => append(threadId, store.append(threadId, data)),
+      startCell: (threadId, data) =>
         appends.withPermit(
-          store.append(threadId, data).pipe(
-            Effect.tap((event) => committed(threadId, event)),
+          store.startCell(threadId, data).pipe(
+            Effect.tap(({ event }) => committed(threadId, event)),
             Effect.uninterruptible,
           ),
         ),
+      commitCell: (threadId, data, writes, stopped) =>
+        append(threadId, store.commitCell(threadId, data, writes, stopped)),
       appendBatch: (threadId, events) =>
         appends.withPermit(
           store
