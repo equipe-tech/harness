@@ -84,20 +84,25 @@ const stringBridge = (
     return previous
   }
 
-  const write = (
+  const access = (
     storage: ReturnType<typeof stageCellValues>,
     name: string,
-    value: JSValueHandle,
+    value?: JSValueHandle,
   ) => {
-    if (!value.isNull && !value.isString) {
+    const json = value?.isString ? value.toString() : null
+    const bytes = Buffer.byteLength(name)
+
+    remaining -= 128 + bytes + Buffer.byteLength(json ?? '')
+
+    if (remaining < 0 || bytes > cellKeyLimit) {
       return vm.false
     }
 
-    const json = value.isNull ? null : value.toString()
+    if (!value) {
+      return deliver(storage.get(name))
+    }
 
-    remaining -= Buffer.byteLength(json ?? '')
-
-    return remaining >= 0 && storage.put(name, json) ? vm.true : vm.false
+    return storage.put(name, json) ? vm.true : vm.false
   }
 
   const invoke: HostFunction = (key, argument) => {
@@ -106,21 +111,18 @@ const stringBridge = (
     }
 
     const name = key.toString()
-    const bytes = Buffer.byteLength(name)
 
-    remaining -= 128 + bytes
+    if ('storage' in channel) {
+      if (argument && !argument.isNull && !argument.isString) {
+        return vm.false
+      }
 
-    if ('lookup' in channel) {
-      return remaining > 0 ? deliver(channel.lookup(name, argument.toBoolean())) : vm.false
+      return access(channel.storage, name, argument)
     }
 
-    if (remaining < 0 || bytes > cellKeyLimit) {
-      return vm.false
-    }
+    remaining -= 128 + Buffer.byteLength(name)
 
-    const { storage } = channel
-
-    return argument ? write(storage, name, argument) : deliver(storage.get(name))
+    return remaining > 0 ? deliver(channel.lookup(name, argument.toBoolean())) : vm.false
   }
 
   return { invoke, [Symbol.dispose]: () => previous?.dispose() }
