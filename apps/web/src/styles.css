@@ -6433,6 +6433,7 @@ textarea:focus-visible {
         var(--window-controls-inset) + var(--control-height-sm) + var(--space-2)
       );
       gap: 0.7cap;
+      container: rail-header / inline-size;
       border-inline-end: var(--edge-hairline-width) solid var(--edge-default);
       color: var(--ink-text);
       font-weight: var(--type-weight-semibold);
@@ -6443,6 +6444,11 @@ textarea:focus-visible {
       inline-size: 1.7cap;
       block-size: 1.7cap;
       flex: none;
+    }
+    @container rail-header (max-width: 76px) {
+      .desktop-rail-name {
+        display: none;
+      }
     }
     .shell:not(.shell-rail-collapsed):has(> .sidebar) .toggle-rail {
       position: fixed;

@@ -404,7 +404,9 @@ export const AppNoDeps = AppDef.make({
       .onMount(RailWidth({ width: model.rail.width }))
       .children(
         AsyncResult.isSuccess(workspace) &&
-          h.div.class('desktop-rail-header').children(brandMark(h), 'Harness'),
+          h.div
+            .class('desktop-rail-header')
+            .children(brandMark(h), h.span.class('desktop-rail-name').children('Harness')),
         navigation(h, { workspace, thread, projects: h.queries.projects }, state),
         showsSidebarOverlay(model) && sidebarScrim(h),
         AsyncResult.isSuccess(workspace) && railResizer(h, model.rail),
