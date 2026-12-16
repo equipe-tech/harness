@@ -55,7 +55,8 @@ export const connectDesktop = <E>(
       const exchange = (link: Redacted.Redacted<string>, socket: string, owner?: URL) =>
         Effect.gen(function* () {
           const owned = owner !== undefined
-          const upgrade = !owned && (yield* desktopServiceUpgrade({ entry, socket }))
+          const upgradeBuild = owned ? undefined : yield* desktopServiceUpgrade({ entry, socket })
+          const upgrade = upgradeBuild !== undefined
 
           while (true) {
             yield* send(
@@ -66,13 +67,13 @@ export const connectDesktop = <E>(
             const action = yield* nextRequest(requests, owned)
 
             if (action !== 'install') {
-              return { action, socket }
+              return { action, socket, upgradeBuild }
             }
 
             const check = yield* Effect.result(checkServiceInstall)
 
             if (check._tag === 'Success') {
-              return { action, socket }
+              return { action, socket, upgradeBuild }
             }
 
             error = describeFailure(check.failure)
@@ -90,12 +91,16 @@ export const connectDesktop = <E>(
       )
 
       while (true) {
-        const { action, socket } = yield* connect
+        const { action, socket, upgradeBuild } = yield* connect
 
         error =
           action === 'connect'
             ? undefined
-            : yield* localService(action, { entry, socket }).pipe(
+            : yield* localService(action, {
+                entry,
+                socket,
+                ...(upgradeBuild && { upgradeBuild }),
+              }).pipe(
                 Effect.match({
                   onSuccess: () => undefined,
                   onFailure: describeFailure,

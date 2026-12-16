@@ -77,7 +77,11 @@ const waitForServer = (manager: Manager, database: string, previous: number) =>
 
 const describe = (pid: number, url: URL) => `Harness service running at ${url} (pid ${pid}).`
 
-type DesktopTarget = { readonly entry: string; readonly socket: string }
+type DesktopTarget = {
+  readonly entry: string
+  readonly socket: string
+  readonly upgradeBuild?: string
+}
 
 const inspectService = Effect.fnUntraced(function* (
   database: string,
@@ -134,13 +138,16 @@ export const needsServiceUpgrade = Effect.fnUntraced(function* (
 export const desktopServiceUpgrade = (target: DesktopTarget) =>
   Effect.gen(function* () {
     if (!desktopBuild) {
-      return false
+      return undefined
     }
 
     const database = yield* localDatabase
+    const manager = yield* registration(database)
 
-    return yield* needsServiceUpgrade(database, yield* registration(database), target, desktopBuild)
-  }).pipe(Effect.orElseSucceed(() => false))
+    return (yield* needsServiceUpgrade(database, manager, target, desktopBuild))
+      ? desktopBuild
+      : undefined
+  }).pipe(Effect.orElseSucceed(() => undefined))
 
 const notInstalled = (action: ServiceOperation) =>
   action === 'restart'
@@ -169,7 +176,7 @@ const perform = Effect.fnUntraced(function* (
   yield* prepareChange(action, manager)
 
   if (target && action !== 'install') {
-    return yield* changeConfirmedService(action, database, manager, target.socket, current.pid)
+    return yield* changeConfirmedService(action, database, manager, target, current.pid)
   }
 
   if (action !== 'uninstall') {
@@ -189,10 +196,19 @@ const changeConfirmedService = Effect.fnUntraced(function* (
   action: 'uninstall' | 'restart',
   database: string,
   manager: Manager,
-  socket: string,
+  target: DesktopTarget,
   pid: number,
 ) {
-  const loaded = yield* stopConfirmedService(database, manager, socket, pid)
+  if (
+    target.upgradeBuild &&
+    !(yield* needsServiceUpgrade(database, manager, target, target.upgradeBuild))
+  ) {
+    return yield* new ServiceError({
+      message: 'The service changed. Reopen Harness and try again.',
+    })
+  }
+
+  const loaded = yield* stopConfirmedService(database, manager, target.socket, pid)
 
   if (action === 'uninstall') {
     if (loaded) {

@@ -135,6 +135,19 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
 
   const outdated = yield* upgrade()
 
+  const changed = yield* manageService(
+    'restart',
+    database,
+    {
+      ...manager,
+      matchesProgram: () => Effect.succeed(false),
+      resume: Effect.die('Restarted a different program'),
+    },
+    { ...target, upgradeBuild: 'new-build' },
+  ).pipe(Effect.flip)
+
+  const preserved = Option.getOrThrow(yield* readServerState(database)).pid === owner.pid
+
   yield* publish('new-build')
 
   const current = yield* upgrade()
@@ -202,6 +215,8 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
       outdated,
       current,
     },
+    refusedUpgrade: changed._tag,
+    preserved,
     replaced: replaced._tag,
     blocked,
     installedAtLogin,
@@ -239,6 +254,11 @@ test('only a legacy or outdated service from this installation needs a restart b
     differentEntry: false,
     previousSocket: false,
   })
+})
+
+test('an upgrade refuses a changed launch command without stopping the approved socket owner', () => {
+  expect(observed.refusedUpgrade).toBe('ServiceError')
+  expect(observed.preserved).toBe(true)
 })
 
 test('install reuses its server and restart refuses a different owner', () => {
