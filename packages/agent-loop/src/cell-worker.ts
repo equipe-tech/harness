@@ -16,9 +16,8 @@ const decodeHost = Schema.decodeUnknownOption(HostMessage)
 const decodeArguments = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))
 
 declare const self: {
-  onmessage: (event: MessageEvent<unknown>) => void
+  onmessage: ((event: MessageEvent<unknown>) => void) | null
   postMessage: (message: WorkerMessage) => void
-  close: () => void
 }
 
 if (Bun.isMainThread) {
@@ -30,7 +29,7 @@ const send = (message: WorkerMessage) => self.postMessage(message)
 const stop = () => {
   send({ _tag: 'Stopped' })
 
-  self.close()
+  self.onmessage = null
 }
 
 const memoryLimit = 32 * 1024 * 1024
@@ -422,7 +421,7 @@ const listen = (receive: (message: HostMessage) => void) => {
     if (Option.isNone(message)) {
       send(formatError('Invalid cell worker message.'))
 
-      self.close()
+      self.onmessage = null
     } else {
       receive(message.value)
     }
@@ -434,7 +433,7 @@ listen((message) => {
     void runCell(message).then(stop, () => {
       send(formatError('Could not run the JavaScript cell.'))
 
-      self.close()
+      self.onmessage = null
     })
   } else if (message._tag === 'Cancel') {
     stop()
