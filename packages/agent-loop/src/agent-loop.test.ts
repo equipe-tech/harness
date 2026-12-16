@@ -53,16 +53,19 @@ test('estimates and sends one built-in ask even when the work registry declares 
 })
 
 test('bounds the UTF-8 index without removing omitted tools from discovery or execution', async () => {
-  const name = '📘'.repeat(700)
+  const name = '📘'.repeat(325)
 
   const tools = [name, 'read'].map((key) =>
-    testTool(key, { lockMode: 'none', run: () => Effect.succeed(17) }),
+    testTool(key, { lockMode: 'none', run: () => Effect.succeed(key === name ? 17 : 42) }),
   )
 
   const provider = scriptedProvider([
     () =>
       Stream.make(
-        exec('lookup', 'const [name] = api(); [api(name).includes(name), await tools[name]({})]'),
+        exec(
+          'lookup',
+          'const name = "📘".repeat(325); [api().includes(name), api(name).includes(name), await tools[name]({})]',
+        ),
         responseEnded('ToolUse'),
       ),
     stop,
@@ -74,7 +77,7 @@ test('bounds the UTF-8 index without removing omitted tools from discovery or ex
     Effect.gen(function* () {
       const loop = yield* AgentLoop
 
-      yield* loop.submit(thread, 'Run the first tool.', 'Interrupt')
+      yield* loop.submit(thread, 'Run the book tool.', 'Interrupt')
 
       yield* loop.run(thread)
     }),
@@ -88,7 +91,7 @@ test('bounds the UTF-8 index without removing omitted tools from discovery or ex
 
   expect(provider.requestAt(1).messages.at(-1)).toMatchObject({
     _tag: 'ToolResult',
-    outcome: { _tag: 'Completed', content: 'Script completed.\n[true,17]' },
+    outcome: { _tag: 'Completed', content: 'Script completed.\n[true,true,17]' },
   })
 })
 

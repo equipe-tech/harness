@@ -1,0 +1,161 @@
+import { expect, test } from 'bun:test'
+import { dirname, join } from 'node:path'
+
+import { AgentLoop } from '@harness/agent-loop/agent-loop'
+import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
+import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { RunObserver } from '@harness/thread-runtime/run-observation'
+import {
+  harnessRuntimeLayer,
+  ThreadCatalog,
+  threadCatalogLayer,
+  withThreadLock,
+  workToolServices,
+} from '@harness/thread-runtime/thread-runtime'
+import { Context, Effect, Layer, Option, Stream } from 'effect'
+
+import {
+  exec,
+  responseEnded,
+  scriptedProvider,
+  stop,
+} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { run, threadProject } from './scenario.test-utils.ts'
+import { ThreadDeletion, threadDeletionLayer } from './thread-deletion.ts'
+import { ThreadExecution } from './thread-execution.ts'
+import { worktreeReclaimLayer } from './worktree-reclaim.ts'
+
+const settings = { model: 'stub', thinking: 'low', speed: 'standard', systemPrompt: '' } as const
+
+const deletionFor = (database: string) =>
+  Layer.build(
+    threadDeletionLayer(database).pipe(
+      Layer.provide([ThreadExecution.readOnly, worktreeReclaimLayer()]),
+      Layer.provide(threadCatalogLayer(database)),
+    ),
+  ).pipe(Effect.map(Context.get(ThreadDeletion)))
+
+const outputPath = (content: unknown) => {
+  const path = typeof content === 'string' && /Full output: ([^\n]+)\]$/.exec(content)?.[1]
+
+  if (!path) {
+    throw new Error('Expected a spill file')
+  }
+
+  return path
+}
+
+const render = (database: string, threadId: ThreadId) =>
+  Effect.flatMap(ToolOutputSpill, (output) =>
+    output.render(
+      { threadId, runId: RunId.make('run'), toolCallId: ToolCallId.make('observe') },
+      { prefix: '', body: 'private', maxTokens: 0, truncated: false },
+    ),
+  ).pipe(Effect.provide(ToolOutputSpill.forDatabase(database)))
+
+const spillCell = (database: string, cwd: string, id: ThreadId) =>
+  Effect.gen(function* () {
+    const provider = scriptedProvider([
+      () =>
+        Stream.make(
+          exec('observe', '// @exec: {"max_output_tokens":0}\n"private"'),
+          responseEnded('ToolUse'),
+        ),
+      stop,
+    ])
+
+    const runtime = harnessRuntimeLayer(database, cwd, settings).pipe(
+      Layer.provide([provider.layer, workToolServices(database), RunObserver.silent]),
+    )
+
+    yield* AgentLoop.use((loop) =>
+      loop.submit(id, 'Run', 'Interrupt').pipe(Effect.andThen(loop.run(id))),
+    ).pipe(Effect.provide(runtime), Effect.scoped)
+
+    const result = provider.requestAt(1).messages.findLast((item) => item._tag === 'ToolResult')
+
+    return outputPath(result?.outcome._tag === 'Completed' && result.outcome.content)
+  })
+
+test('deletes released coordinator and worker spills under both locks without touching other threads or databases', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, cwd, directory, fs, id } = yield* threadProject
+      const catalog = Context.get(yield* Layer.build(threadCatalogLayer(database)), ThreadCatalog)
+      const worker = ThreadId.make('../worker')
+      const other = yield* catalog.create({ cwd, ...settings })
+      const sibling = join(directory, 'other.sqlite')
+
+      yield* catalog.prepareWorker(worker, id)
+
+      yield* ThreadCatalog.use((threads) =>
+        threads.create({ cwd, ...settings, startId: worker }),
+      ).pipe(Effect.provide(threadCatalogLayer(sibling)))
+
+      const alias = join(directory, 'alias.sqlite')
+
+      yield* fs.symlink(database, alias)
+
+      const coordinatorPath = yield* spillCell(database, cwd, id)
+      const workerPath = outputPath(yield* render(alias, worker))
+      const unrelated = outputPath(yield* render(database, other))
+      const foreign = outputPath(yield* render(sibling, worker))
+      const deletion = yield* deletionFor(database)
+      const impact = yield* deletion.impact(id)
+      const remove = deletion.remove(id, impact)
+
+      expect((yield* withThreadLock(database, worker, Effect.flip(remove))).reason).toBe('Busy')
+      expect(yield* fs.readFileString(coordinatorPath)).toBe('Script completed.\nprivate')
+      expect(yield* fs.readFileString(workerPath)).toBe('private')
+      expect((yield* fs.lstat(workerPath)).mode & 0o777).toBe(0o600)
+      expect((yield* fs.lstat(dirname(workerPath))).mode & 0o777).toBe(0o700)
+
+      yield* fs.symlink(dirname(foreign), join(dirname(workerPath), 'link'))
+
+      expect(yield* remove).toEqual({ _tag: 'None' })
+      expect(yield* fs.exists(dirname(coordinatorPath))).toBe(false)
+      expect(yield* fs.exists(dirname(workerPath))).toBe(false)
+      expect(yield* fs.readFileString(unrelated)).toBe('private')
+      expect(yield* fs.readFileString(foreign)).toBe('private')
+    }),
+  ))
+
+test('refuses a redirected spill directory and retains the deletion for retry after partial cleanup', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, cwd, directory, fs, id } = yield* threadProject
+      const catalog = Context.get(yield* Layer.build(threadCatalogLayer(database)), ThreadCatalog)
+      const worker = ThreadId.make('worker')
+
+      yield* catalog.prepareWorker(worker, id)
+
+      const first = yield* spillCell(database, cwd, id)
+      const second = outputPath(yield* render(database, worker))
+      const saved = join(directory, 'saved')
+      const target = join(directory, 'target')
+      const deletion = yield* deletionFor(database)
+      const impact = yield* deletion.impact(id)
+
+      yield* fs.makeDirectory(target, { mode: 0o700 })
+
+      yield* fs.rename(dirname(second), saved)
+
+      yield* fs.symlink(target, dirname(second))
+
+      expect(yield* render(database, worker)).toContain('Could not save')
+      expect((yield* Effect.flip(deletion.remove(id, impact))).reason).toBe('Unavailable')
+      expect(yield* fs.readDirectory(target)).toEqual([])
+      expect(yield* fs.exists(first)).toBe(false)
+      expect(yield* deletion.impact(id)).toEqual(impact)
+
+      yield* fs.remove(dirname(second))
+
+      yield* fs.rename(saved, dirname(second))
+
+      const reopened = yield* deletionFor(database)
+
+      expect(yield* reopened.remove(id, impact)).toEqual({ _tag: 'None' })
+      expect(yield* fs.exists(second)).toBe(false)
+      expect(yield* catalog.find(worker)).toEqual(Option.none())
+    }),
+  ))
