@@ -141,6 +141,10 @@ export default {
       },
     },
     {
+      files: ['apps/desktop/src/update-install-record.ts'],
+      rules: { 'no-restricted-imports': runtimeImports('!node:fs') },
+    },
+    {
       files: [
         'apps/desktop/src/packaged-runtime.ts',
         'apps/server/src/git-checkout.ts',

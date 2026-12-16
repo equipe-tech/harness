@@ -1,3 +1,7 @@
+import type {
+  DesktopUpdateInstallResult,
+  DesktopUpdateState,
+} from '@harness/contracts/desktop-update'
 import { Option, Schema, SemVer } from 'effect'
 
 const parseVersion = Schema.decodeUnknownOption(Schema.SemVerFromString)
@@ -15,66 +19,181 @@ export const isStableUpgrade = (current: string, offered: string) => {
   )
 }
 
-type UpdateHost = {
-  readonly download: () => Promise<string | undefined>
-  readonly confirm: (version: string) => Promise<boolean>
-  readonly install: () => void
-  readonly report: (status: 'current' | 'failed') => void
+type Offer = {
+  readonly version: string
+  readonly releaseNotes: string | null
+  readonly releaseUrl: string | null
 }
 
-export const stableUpdates = (host: UpdateHost) => {
-  let ready: string | undefined
+type UpdateHost = {
+  readonly find: () => Promise<Offer | undefined>
+  readonly download: () => Promise<void>
+  readonly confirm: (version: string, activeRuns: number | null) => Promise<boolean>
+  readonly install: (version: string) => void
+  readonly report: (status: 'current' | 'failed') => void
+  readonly publish: (state: DesktopUpdateState) => void
+}
+
+type CheckOrigin = 'Automatic' | 'Menu' | 'Window'
+
+type InstallResult = typeof DesktopUpdateInstallResult.Type
+
+export const stableUpdates = (
+  host: UpdateHost,
+  currentVersion: string,
+  notApplied: string | null,
+) => {
+  let state: DesktopUpdateState = {
+    currentVersion,
+    status: 'Idle',
+    version: null,
+    percent: null,
+    releaseNotes: null,
+    releaseUrl: null,
+    failure: null,
+    notApplied,
+  }
+
   let pending = false
+  let confirming = false
   let installing = false
   let closed = false
 
-  const offer = async (manual: boolean) => {
-    ready ??= await host.download()
+  const set = (next: Partial<DesktopUpdateState>) => {
+    state = { ...state, ...next }
 
-    if (closed) {
-      return
-    }
-
-    if (ready) {
-      if ((await host.confirm(ready)) && !closed) {
-        installing = true
-
-        host.install()
-      }
-    } else if (manual) {
-      host.report('current')
+    if (!closed) {
+      host.publish(state)
     }
   }
 
-  const check = async (manual: boolean) => {
-    if (pending || installing || closed || (!manual && ready)) {
-      return
+  const failed = () => {
+    if (!installing || closed) {
+      return false
     }
 
+    installing = false
+
+    set({ status: 'Ready', failure: 'Install' })
+
+    host.report('failed')
+
+    return true
+  }
+
+  const offer = async (activeRuns: number | null): Promise<InstallResult> => {
+    const { version } = state
+
+    if (state.status !== 'Ready' || version === null || confirming || installing || closed) {
+      return 'Unavailable'
+    }
+
+    confirming = true
+
+    try {
+      if (!(await host.confirm(version, activeRuns)) || closed || state.version !== version) {
+        return 'Cancelled'
+      }
+    } finally {
+      confirming = false
+    }
+
+    installing = true
+
+    set({ failure: null, notApplied: null })
+
+    try {
+      host.install(version)
+    } catch {
+      failed()
+    }
+
+    return 'Installing'
+  }
+
+  const fetch = async (origin: CheckOrigin) => {
+    const previous = state
+
+    set({ status: 'Checking', failure: null })
+
+    let found: Offer | undefined
+
+    try {
+      found = await host.find()
+    } catch {
+      if (origin === 'Automatic') {
+        set(previous)
+      } else {
+        set({ status: 'Failed', failure: 'Check' })
+      }
+
+      return false
+    }
+
+    if (!found) {
+      set({ status: 'Current', version: null, percent: null, releaseNotes: null, releaseUrl: null })
+
+      return true
+    }
+
+    set({ status: 'Downloading', percent: null, ...found })
+
+    try {
+      await host.download()
+    } catch {
+      set({ status: 'Failed', failure: 'Download', percent: null })
+
+      return false
+    }
+
+    set({ status: 'Ready', percent: null })
+
+    return true
+  }
+
+  const current = () => state
+
+  const refresh = async (origin: CheckOrigin) => {
     pending = true
 
     try {
-      await offer(manual)
-    } catch {
-      if (!closed && (manual || installing)) {
-        host.report('failed')
-      }
+      const fetched = await fetch(origin)
 
-      installing = false
+      if (origin === 'Menu' && !closed && current().status !== 'Ready') {
+        host.report(fetched ? 'current' : 'failed')
+      }
     } finally {
       pending = false
     }
   }
 
-  return {
-    check,
-    failed: () => {
-      if (installing && !closed) {
-        installing = false
+  const check = async (origin: CheckOrigin) => {
+    if (pending || installing || closed) {
+      return
+    }
 
-        host.report('failed')
+    if (state.status !== 'Ready') {
+      await refresh(origin)
+    }
+
+    if (origin === 'Menu' && current().status === 'Ready') {
+      await offer(null)
+    }
+  }
+
+  return {
+    state: current,
+    check,
+    install: (version: string, activeRuns: number | null) =>
+      version === state.version ? offer(activeRuns) : Promise.resolve<InstallResult>('Unavailable'),
+    progress: (percent: number) => {
+      const rounded = Math.min(100, Math.max(0, Math.floor(percent)))
+
+      if (state.status === 'Downloading' && rounded !== state.percent) {
+        set({ percent: rounded })
       }
     },
+    failed,
     close: () => {
       closed = true
     },

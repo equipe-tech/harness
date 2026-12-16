@@ -34,6 +34,7 @@
       "name": "@harness/desktop",
       "dependencies": {
         "@effect/platform-bun": "catalog:",
+        "@harness/contracts": "workspace:*",
         "@harness/server": "workspace:*",
         "effect": "catalog:",
       },

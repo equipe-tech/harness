@@ -6,6 +6,7 @@ import { Command, Component, Subscription } from 'effect/ui'
 
 import { viewedCoordinator } from './app-attention.ts'
 import { AppDef } from './app-definition.ts'
+import { dismissedUpdateToast, openedUpdateToast } from './app-desktop-update.ts'
 import { listedThread } from './app-queries.ts'
 import { openedSettings } from './app-settings.ts'
 import { openThread } from './app-sheet.ts'
@@ -13,6 +14,7 @@ import type { WorkspaceResult } from './app-sheet.ts'
 import { AppMessage, foreground } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { pickedThread } from './app-thread-navigation.ts'
+import { isUpdateToast } from './desktop-update-status.ts'
 import { AnnounceThread } from './settings/announce-thread.ts'
 import type { Preferences } from './settings/preferences.ts'
 import type { QuotaNotice } from './settings/quota-alerts.ts'
@@ -160,7 +162,13 @@ const observed = AppDef.update('ObservedThreads', ($) => {
   }).run(...fresh.map(({ command }) => command))
 })
 
-const dismissed = AppDef.update('DismissedAlert', ($, { key }) => {
+const dismissed = AppDef.update('DismissedAlert', ($, message) => {
+  const { key } = message
+
+  if (isUpdateToast(key)) {
+    return dismissedUpdateToast($, message)
+  }
+
   if (!$.model.openAlerts.some((open) => open.key === key)) {
     return $.model
   }
@@ -170,7 +178,13 @@ const dismissed = AppDef.update('DismissedAlert', ($, { key }) => {
   )
 })
 
-const opened = AppDef.update('OpenedAlert', ($, { key }) => {
+const opened = AppDef.update('OpenedAlert', ($, message) => {
+  const { key } = message
+
+  if (isUpdateToast(key)) {
+    return openedUpdateToast($, message)
+  }
+
   if (key.startsWith('quota:')) {
     return $.evolve({ ...openedSettings($.model), settings: 'Usage' }).run(
       CloseQuota.make({ key }).pipe(Command.asNoop),

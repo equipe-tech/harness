@@ -1,3 +1,4 @@
+import { DesktopUpdateInstallResult, DesktopUpdateState } from '@harness/contracts/desktop-update'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { InputAttachment } from '@harness/contracts/input-attachment'
 import {
@@ -10,6 +11,8 @@ import {
 import { Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 
+import { UpdateAction } from './desktop-update-status.ts'
+import { DesktopUpdate } from './desktop-updates.ts'
 import { ProjectSource } from './projects/project-sources.ts'
 import { OpenAlert } from './settings/announce-thread.ts'
 import { NotificationPreferences, Preferences } from './settings/preferences.ts'
@@ -210,6 +213,13 @@ export const AppMessage = UiSchema.TaggedEnum({
   ObservedThreads: {},
   ChangedAttention: { count: Schema.Natural },
   ChangedBackgroundImage: { image: Schema.NullOr(Schema.instanceOf(Blob)) },
+  ReceivedDesktopUpdate: { state: DesktopUpdateState, initial: Schema.Boolean },
+  RequestedDesktopUpdate: { action: UpdateAction },
+  SettledUpdateCheck: { accepted: Schema.Boolean },
+  SettledUpdateInstall: {
+    version: Schema.String,
+    result: Schema.NullOr(DesktopUpdateInstallResult),
+  },
 })
 
 export const Stop = Schema.Struct({
@@ -291,6 +301,7 @@ export const AppModel = Schema.Struct({
   openAlerts: Schema.Array(OpenAlert),
   threadStatuses: Schema.NullOr(ThreadStatuses),
   backgroundImage: Schema.NullOr(Schema.instanceOf(Blob)),
+  desktopUpdate: Schema.NullOr(DesktopUpdate),
 })
 
 export type AppModel = typeof AppModel.Type
@@ -382,4 +393,5 @@ export const initialModel = (
   openAlerts: [],
   threadStatuses: null,
   backgroundImage,
+  desktopUpdate: null,
 })

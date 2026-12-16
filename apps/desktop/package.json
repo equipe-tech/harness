@@ -5,13 +5,14 @@
   "main": "dist/main.js",
   "scripts": {
     "build": "install-electron && bun run build:main",
-    "build:main": "bun build src/main.ts --target node --external electron --outdir dist",
+    "build:main": "bun build src/main.ts --target node --external electron --outdir dist && bun build src/preload.ts --target node --format cjs --external electron --outfile dist/preload.cjs",
     "bundle": "bun run build:main && bun scripts/bundle-server.ts",
     "package": "bun scripts/package-desktop.ts",
     "smoke": "bun run build && bun scripts/smoke.ts"
   },
   "dependencies": {
     "@effect/platform-bun": "catalog:",
+    "@harness/contracts": "workspace:*",
     "@harness/server": "workspace:*",
     "effect": "catalog:"
   },

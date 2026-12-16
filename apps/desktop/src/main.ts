@@ -1,3 +1,5 @@
+import { join } from 'node:path'
+
 import { Config, Effect, Schema } from 'effect'
 import { app, autoUpdater, BrowserWindow, dialog, shell } from 'electron'
 
@@ -75,6 +77,8 @@ function waitForServer(event: Electron.Event) {
 
 const fail = () => void shutdown(true)
 
+const updates = app.isPackaged && !smoke
+
 const controls = !smoke && !Effect.runSync(Config.String('APPIMAGE').pipe(Config.withDefault('')))
 
 const request = (action = 'connect') => {
@@ -99,7 +103,12 @@ const openWindow = () => {
       titleBarOverlay: true,
       trafficLightPosition: { x: 18, y: 18 },
     }),
-    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      ...(updates && { preload: join(app.getAppPath(), 'preload.cjs') }),
+    },
   })
 
   const contents = window.webContents
@@ -117,10 +126,6 @@ const openWindow = () => {
     }
 
     clearTimeout(startup)
-  }
-
-  if (app.isPackaged) {
-    startUpdates(window, smoke)
   }
 
   contents.once('render-process-gone', fail)
@@ -141,6 +146,10 @@ const openWindow = () => {
     active === undefined ? 'Blocked' : destination(active.origin, url)
 
   const trusted = (url: string) => targetOf(url) === 'Workspace'
+
+  if (app.isPackaged) {
+    startUpdates({ window, smoke, owned: () => active?.owned ?? true, trusted })
+  }
 
   window.once('closed', () => active?.close())
 

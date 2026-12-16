@@ -21,6 +21,7 @@ import {
   uploadImages,
 } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
+import { desktopUpdateUpdates } from './app-desktop-update.ts'
 import { content, navigation } from './app-navigation.ts'
 import { notificationUpdates } from './app-notifications.ts'
 import {
@@ -40,7 +41,12 @@ import {
 } from './app-projects.ts'
 import { deletionThread, selectedId, startingThread, titledWorkspace } from './app-queries.ts'
 import { changedDraft, savedDraftUpdates } from './app-saved-drafts.ts'
-import { openedSettings, savedPreferences, settingsLayer } from './app-settings.ts'
+import {
+  openedSettings,
+  pickedSettingsArea,
+  savedPreferences,
+  settingsLayer,
+} from './app-settings.ts'
 import { railResizer, shellClass, sidebarScrim, workerDock } from './app-shell.ts'
 import { AppMessage, idleStop, initialModel } from './app-state.ts'
 import { appSubscriptions } from './app-subscriptions.ts'
@@ -344,13 +350,7 @@ export const AppNoDeps = AppDef.make({
     ChangedSidebarOverlay: ($, { overlaid }) => $.evolve({ overlaidSidebar: overlaid }),
     OpenedSettings: ($) => $.evolve(openedSettings($.model)),
     OpenedServerSettings: ($) => $.evolve({ ...openedSettings($.model), settings: 'Server' }),
-    PickedSettingsArea: ($, { area }) =>
-      $.evolve({
-        ...($.model.settings === null && openedSettings($.model)),
-        settings: area,
-        settingsProject: null,
-        panelOpen: false,
-      }),
+    PickedSettingsArea: ($, { area }) => $.evolve(pickedSettingsArea($.model, area)),
     ChangedUsageDialog: ($, { open }) => $.evolve({ usageDialogOpen: open }),
     ClosedSettings: ($) => $.evolve({ settings: null, panelOpen: false }),
     ChangedPreferences: ($, { preferences }) =>
@@ -376,6 +376,7 @@ export const AppNoDeps = AppDef.make({
     SettledPreferences: ($, { saved }) =>
       $.evolve({ preferencesSaved: saved, pendingPreferenceSaves: (count) => count - 1 }),
     ...notificationUpdates,
+    ...desktopUpdateUpdates,
     ChangedAttention: changedAttention,
     ChangedBackgroundImage: ($, { image }) => $.evolve({ backgroundImage: image }),
     ReleasedPointer: ($, { pointer }) =>

@@ -21,7 +21,7 @@ Get authorization for the version, source commit and publication. The workflow m
 
 - Confirm the expected tag and commit on [Releases](https://github.com/equipe-tech/harness/releases/latest). Download the assets to an empty directory. Check `sha256sum --check SHA256SUMS` or `shasum -a 256 -c SHA256SUMS`.
 - Check the six installer links and SHA256SUMS in the [README](../../../README.md#desktop) against the release. Verify Developer ID and notarization on macOS and both Linux formats on clean machines.
-- From the previous stable app, use **Help > Check for Updates**. Confirm **Later** keeps the session open, then choose **Restart and Update** when all runs can stop. Check the installed version, saved workspace and provider access. Test installation alone for the first release.
+- From the previous stable app, wait for the sidebar to show **Restart to update**, or use **Settings > Updates > Check for updates**. Confirm the release notes match the release. Choose **Restart to update**, confirm **Later** keeps the session open, then repeat and choose **Restart and Update** when all runs can stop. Check the installed version, saved workspace and provider access. If the app reopens on the old version, it shows that the update did not install. Test installation alone for the first release.
 
 ## Back out
 

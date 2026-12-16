@@ -9,6 +9,11 @@ import type { H } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { navigated } from './app-thread-navigation.ts'
+import {
+  AnnounceDesktopUpdate,
+  CheckDesktopUpdate,
+  InstallDesktopUpdate,
+} from './desktop-updates.ts'
 import { GetProviderUsage } from './queries/GetProviderUsage.ts'
 import { AnnounceThread } from './settings/announce-thread.ts'
 import { AppearancePage } from './settings/components/AppearancePage.ts'
@@ -21,6 +26,7 @@ import { ProvidersPage } from './settings/components/ProvidersPage.ts'
 import { ServerPage } from './settings/components/ServerPage.ts'
 import { settingsMenu } from './settings/components/SettingsMenu.ts'
 import { threadsPage } from './settings/components/ThreadsPage.ts'
+import { updatesPage } from './settings/components/UpdatesPage.ts'
 import { UsagePage } from './settings/components/UsagePage.ts'
 import { ApplyTheme, SavePreferences, savePreferences } from './settings/preferences.ts'
 import type { Preferences } from './settings/preferences.ts'
@@ -50,6 +56,9 @@ export const settingsLayer = Layer.mergeAll(
   AnnounceQuota.layer,
   CloseQuota.layer,
   QuotaPolling.layer,
+  CheckDesktopUpdate.layer,
+  InstallDesktopUpdate.layer,
+  AnnounceDesktopUpdate.layer,
 )
 
 export const openedSettings = ({ chatStart, creating }: AppModel) =>
@@ -64,6 +73,13 @@ export const openedSettings = ({ chatStart, creating }: AppModel) =>
     threadOptions: false,
     rail: shownRail,
   }) as const
+
+export const pickedSettingsArea = (model: AppModel, area: SettingsArea) => ({
+  ...(model.settings === null && openedSettings(model)),
+  settings: area,
+  settingsProject: null,
+  panelOpen: false,
+})
 
 export const savedPreferences = (previous: Preferences, next: Preferences) => [
   savePreferences(previous, next).pipe(
@@ -108,7 +124,7 @@ export const quotaAlertSubscription = (
 }
 
 export const appSettingsMenu = (h: H, area: SettingsArea, state: AppModel) =>
-  settingsMenu(h, area, state.panelOpen, {
+  settingsMenu(h, area, state.panelOpen, state.desktopUpdate === null ? ['Updates'] : [], {
     closed: AppMessage.ClosedSettings(),
     picked: (picked) => AppMessage.PickedSettingsArea({ area: picked }),
     closedSidebar: AppMessage.ClosedSidebar(),
@@ -152,7 +168,7 @@ const serverPage = (h: H, workspace: WorkspaceResult) =>
 
 const workspacePage = (
   h: H,
-  area: 'Projects' | 'Threads' | 'Usage' | 'Server',
+  area: 'Projects' | 'Threads' | 'Usage' | 'Server' | 'Updates',
   workspace: WorkspaceResult,
   state: AppModel,
   live: boolean,
@@ -167,6 +183,10 @@ const workspacePage = (
       return appUsage(h, state, 'Settings')
     case 'Server':
       return serverPage(h, workspace)
+    case 'Updates':
+      return updatesPage(h, state.desktopUpdate, (action) =>
+        AppMessage.RequestedDesktopUpdate({ action }),
+      )
     case 'Threads':
       return threadsPage(
         h,
