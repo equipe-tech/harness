@@ -7,22 +7,10 @@ import { destination, pairingUrl, previewFrame, serviceAction } from './navigati
 import { desktopMessages, launchRuntime } from './packaged-runtime.ts'
 import { confirmService, confirmServiceUpgrade } from './service-confirmation.ts'
 import { watchWorkspace } from './smoke.ts'
+import { startupReply } from './startup-reply.ts'
+import type { Connection } from './startup-reply.ts'
 import { startUpdates } from './update.ts'
 import { bindWorkspace } from './workspace-proxy.ts'
-
-const Connection = Schema.Struct({
-  link: Schema.String,
-  socket: Schema.NonEmptyString,
-  owned: Schema.Boolean,
-  upgrade: Schema.Boolean,
-  error: Schema.optionalKey(Schema.String),
-})
-
-const readConnection = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.Union([Schema.Struct({ upgradeFailure: Schema.NonEmptyString }), Connection]),
-  ),
-)
 
 type Workspace = {
   readonly origin: string
@@ -271,7 +259,7 @@ const openWindow = () => {
 
   window.once('ready-to-show', () => window.show())
 
-  const connect = async (connection: typeof Connection.Type) => {
+  const connect = async (connection: Connection) => {
     const link = pairingUrl(connection.link)
 
     if (!link) {
@@ -307,45 +295,39 @@ const openWindow = () => {
     navigated()
   }
 
-  return async (line: string) => {
-    const connection = readConnection(line)
-
-    if ('upgradeFailure' in connection) {
+  return startupReply({
+    quit: () => shutdown(false),
+    reportFailure: (message) => {
       clearTimeout(startup)
 
-      dialog.showErrorBox('Could not restart the Harness service', connection.upgradeFailure)
-
-      return shutdown(false)
-    }
-
-    if (connection.upgrade) {
+      dialog.showErrorBox('Could not restart the Harness service', message)
+    },
+    confirmUpgrade: () => {
       clearTimeout(startup)
 
-      if (!(await confirmServiceUpgrade())) {
-        return shutdown(false)
-      }
-
+      return confirmServiceUpgrade()
+    },
+    restart: () => {
       if (canInteract()) {
         startup = setTimeout(fail, 45_000)
 
         request('restart')
       }
+    },
+    connect: async (connection) => {
+      await connect(connection)
 
-      return
-    }
+      pending = false
 
-    await connect(connection)
+      if (!window.isDestroyed()) {
+        window.setProgressBar(-1)
 
-    pending = false
-
-    if (!window.isDestroyed()) {
-      window.setProgressBar(-1)
-
-      if (connection.error) {
-        dialog.showErrorBox('Could not change the Harness service', connection.error)
+        if (connection.error) {
+          dialog.showErrorBox('Could not change the Harness service', connection.error)
+        }
       }
-    }
-  }
+    },
+  })
 }
 
 app.on('window-all-closed', () => app.quit())
