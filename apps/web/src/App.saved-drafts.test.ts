@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { InputId, ThreadId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { AttachmentId } from '@harness/contracts/input-attachment'
 import { WorkspaceError, WorktreeOutcome } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema } from 'effect'
@@ -12,6 +12,7 @@ import {
   imageAttachment,
   imageUpload,
 } from '../../../packages/agent-loop/src/attachment.fixture.ts'
+import { SteerThreadRun } from './app-draft-outbox.ts'
 import { threadDetail } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
@@ -495,4 +496,44 @@ test('waits for the submission to be saved behind an earlier autosave before sen
   story.fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
 
   expect([story.model.drafts[id]?.message, story.model.unsavedDrafts]).toEqual([message, []])
+})
+
+const steering = {
+  ...stopped,
+  status: 'Running' as const,
+  runId: RunId.make('steered'),
+  imageInput: true,
+}
+
+const openSteering = (initialDrafts: ReadonlyArray<SavedDraft> = []) =>
+  Story.start(AppNoDeps, { selected: id, initialDrafts })
+    .loaded('workspace', { preview: false, threads: [steering] })
+    .loaded('thread', steering)
+
+test('keeps an image-only steer saved before its receipt and retries it for its run after reload', async () => {
+  const inputId = InputId.make('image-steer')
+  const { runId } = steering
+
+  const original = openSteering()
+    .send(AppMessage.AddedImages({ id, images: [image('original')] }))
+    .resolve(UploadImage, imageAttachment)
+    .send(AppMessage.SubmittedDraft({ id, runId, newInputId: inputId }))
+
+  const initialDrafts = await pendingSave(original).pipe(
+    Effect.andThen(loadSavedDrafts),
+    Effect.provide(draftStore),
+    Effect.runPromise,
+  )
+
+  const reloaded = openSteering(initialDrafts)
+    .send(AppMessage.RetryQueuedDraft({ id, inputId }))
+    .expectExact(SteerThreadRun)
+
+  expect(reloaded.pending[0]?.command.args).toEqual({
+    id,
+    runId,
+    inputId,
+    text: '',
+    attachmentIds: [imageAttachment.id],
+  })
 })
