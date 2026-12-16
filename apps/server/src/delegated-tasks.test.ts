@@ -2373,3 +2373,54 @@ test('a confirmed idle worker monitor backs off but a new local task bypasses th
       }).pipe(Effect.scoped, Effect.provide(threadDatabaseWorkers(database)))
     }).pipe(Effect.provide(TestClock.layer())),
   ))
+
+const commitExternalDelegation = (database: string, coordinator: ThreadId) => {
+  using external = new Database(database)
+
+  external.transaction(() => {
+    for (const [index, event] of parked.entries()) {
+      external.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
+        coordinator,
+        index + 1,
+        JSON.stringify(event),
+        index + 1,
+      ])
+    }
+  })()
+}
+
+test('a real reader notice submits an external delegation before the idle safety deadline', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id, events } = yield* project
+
+      yield* events(id)
+
+      yield* Effect.gen(function* () {
+        const storage = yield* serverDatabase(database)
+
+        if (!storage) {
+          return yield* Effect.die('Missing database workers')
+        }
+
+        const notices = yield* Queue.unbounded<void>()
+
+        yield* storage.monitor('tasks', () => Queue.offerUnsafe(notices, undefined))
+
+        yield* Queue.take(notices)
+
+        const submitted = yield* watchIdle(database)
+
+        yield* TestClock.adjust('5 seconds')
+
+        expect(yield* nextMaintenance).toBe(65_000)
+
+        commitExternalDelegation(database, id)
+
+        yield* Queue.take(notices)
+
+        expect(yield* Queue.take(submitted)).toBe(worker)
+        expect(yield* nextMaintenance).toBe(6000)
+      }).pipe(Effect.scoped, Effect.provide(threadDatabaseWorkers(database)))
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
