@@ -260,7 +260,7 @@ export const userService = (
   }
 }
 
-export const registration = (database: string) =>
+export const registration = (database: string, purpose: 'Manage' | 'InspectUpgrade' = 'Manage') =>
   Effect.gen(function* () {
     const platform = process.platform
     const uid = process.getuid?.()
@@ -268,7 +268,7 @@ export const registration = (database: string) =>
     if (
       (platform !== 'linux' && platform !== 'darwin') ||
       uid === undefined ||
-      (platform === 'linux' && systemctlPath === null)
+      (platform === 'linux' && systemctlPath === null && purpose === 'Manage')
     ) {
       return yield* new ServiceError({
         message: 'User services require macOS or Linux with systemd.',

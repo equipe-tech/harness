@@ -12,14 +12,18 @@ export type Connection = typeof Connection.Type
 
 const readReply = Schema.decodeUnknownSync(
   Schema.fromJsonString(
-    Schema.Union([Schema.Struct({ upgradeFailure: Schema.NonEmptyString }), Connection]),
+    Schema.Union([
+      Schema.Struct({ upgradeFailure: Schema.NonEmptyString }),
+      Schema.Struct({ inspectionFailed: Schema.Literal(true) }),
+      Connection,
+    ]),
   ),
 )
 
 type Startup = {
   readonly connect: (connection: Connection) => Promise<void>
-  readonly confirmUpgrade: () => Promise<boolean>
-  readonly restart: () => void
+  readonly confirm: (action: 'restart' | 'connect') => Promise<boolean>
+  readonly request: (action: 'restart' | 'connect') => void
   readonly quit: () => Promise<void>
   readonly reportFailure: (message: string) => void
 }
@@ -33,13 +37,15 @@ export const startupReply = (startup: Startup) => async (line: string) => {
     return startup.quit()
   }
 
-  if (!reply.upgrade) {
+  if ('link' in reply && !reply.upgrade) {
     return startup.connect(reply)
   }
 
-  if (!(await startup.confirmUpgrade())) {
+  const action = 'inspectionFailed' in reply ? 'connect' : 'restart'
+
+  if (!(await startup.confirm(action))) {
     return startup.quit()
   }
 
-  startup.restart()
+  startup.request(action)
 }

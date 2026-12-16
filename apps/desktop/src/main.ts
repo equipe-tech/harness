@@ -302,16 +302,16 @@ const openWindow = () => {
 
       dialog.showErrorBox('Could not restart the Harness service', message)
     },
-    confirmUpgrade: () => {
+    confirm: (action) => {
       clearTimeout(startup)
 
-      return confirmServiceUpgrade()
+      return confirmServiceUpgrade(action)
     },
-    restart: () => {
+    request: (action) => {
       if (canInteract()) {
         startup = setTimeout(fail, 45_000)
 
-        request('restart')
+        request(action)
       }
     },
     connect: async (connection) => {

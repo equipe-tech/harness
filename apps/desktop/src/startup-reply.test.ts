@@ -13,12 +13,12 @@ const setup = () => {
     quit: async () => {
       events.push('quit')
     },
-    confirmUpgrade: () => {
-      events.push('confirm')
+    confirm: (action) => {
+      events.push(`confirm ${action}`)
 
       return decision.promise
     },
-    restart: () => events.push('restart'),
+    request: (action) => events.push(action),
     reportFailure: () => events.push('error'),
   })
 
@@ -31,13 +31,13 @@ test('declining a pending upgrade quits without restarting or opening the old pa
   const { events, decision, reply } = setup()
   const pending = reply(offer)
 
-  expect(events).toEqual(['confirm'])
+  expect(events).toEqual(['confirm restart'])
 
   decision.resolve(false)
 
   await pending
 
-  expect(events).toEqual(['confirm', 'quit'])
+  expect(events).toEqual(['confirm restart', 'quit'])
 })
 
 test('a failed replacement ends the confirmed upgrade without a second prompt', async () => {
@@ -49,5 +49,25 @@ test('a failed replacement ends the confirmed upgrade without a second prompt', 
 
   await reply(JSON.stringify({ upgradeFailure: 'mismatch' }))
 
-  expect(events).toEqual(['confirm', 'restart', 'error', 'quit'])
+  expect(events).toEqual(['confirm restart', 'restart', 'error', 'quit'])
+})
+
+test('retrying an inspection requests a fresh connection without authorizing a restart', async () => {
+  const { events, decision, reply } = setup()
+
+  decision.resolve(true)
+
+  await reply(JSON.stringify({ inspectionFailed: true }))
+
+  expect(events).toEqual(['confirm connect', 'connect'])
+})
+
+test('quitting after a failed inspection neither pairs nor changes the service', async () => {
+  const { events, decision, reply } = setup()
+
+  decision.resolve(false)
+
+  await reply(JSON.stringify({ inspectionFailed: true }))
+
+  expect(events).toEqual(['confirm connect', 'quit'])
 })

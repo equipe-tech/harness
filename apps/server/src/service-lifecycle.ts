@@ -113,7 +113,11 @@ export const needsServiceUpgrade = Effect.fnUntraced(function* (
 ) {
   const owner = Option.getOrUndefined(yield* readServerState(database))
 
-  if (!owner || owner.socket !== target.socket || owner.desktopBuild === build) {
+  if (!owner) {
+    return yield* new ServiceError({ message: 'Could not verify the active Harness server.' })
+  }
+
+  if (owner.socket !== target.socket || owner.desktopBuild === build) {
     return false
   }
 
@@ -142,12 +146,12 @@ export const desktopServiceUpgrade = (target: DesktopTarget) =>
     }
 
     const database = yield* localDatabase
-    const manager = yield* registration(database)
+    const manager = yield* registration(database, 'InspectUpgrade')
 
     return (yield* needsServiceUpgrade(database, manager, target, desktopBuild))
       ? desktopBuild
       : undefined
-  }).pipe(Effect.orElseSucceed(() => undefined))
+  }).pipe(Effect.timeout('15 seconds'))
 
 const notInstalled = (action: ServiceOperation) =>
   action === 'restart'

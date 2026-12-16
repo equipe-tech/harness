@@ -48,14 +48,31 @@ export const connectDesktop = <E>(
     )
 
     const serve = Effect.gen(function* () {
-      yield* Queue.take(requests).pipe(Effect.repeat({ until: (action) => action === 'connect' }))
+      const waitForConnect = Queue.take(requests).pipe(
+        Effect.repeat({ until: (action) => action === 'connect' }),
+      )
+
+      yield* waitForConnect
 
       let error: string | undefined
 
       const exchange = (link: Redacted.Redacted<string>, socket: string, owner?: URL) =>
         Effect.gen(function* () {
           const owned = owner !== undefined
-          const upgradeBuild = owned ? undefined : yield* desktopServiceUpgrade({ entry, socket })
+
+          const inspection = yield* Effect.result(
+            owned ? Effect.succeed(undefined) : desktopServiceUpgrade({ entry, socket }),
+          )
+
+          if (inspection._tag === 'Failure') {
+            yield* send(JSON.stringify({ inspectionFailed: true }))
+
+            yield* waitForConnect
+
+            return { action: 'connect' as const, socket, upgradeBuild: undefined }
+          }
+
+          const upgradeBuild = inspection.success
           const upgrade = upgradeBuild !== undefined
 
           while (true) {
