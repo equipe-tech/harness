@@ -3,7 +3,7 @@ import type { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
-export const pendingActions = <M>(h: Html.H<M>, retry: M, cancel: M | undefined) => [
+export const pendingActions = <M>(h: Html.H<M>, retry: M | undefined, cancel: M | undefined) => [
   cancel !== undefined &&
     h.button
       .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
@@ -14,11 +14,12 @@ export const pendingActions = <M>(h: Html.H<M>, retry: M, cancel: M | undefined)
       })
       .on('click', cancel)
       .children(icon(h, 'close')),
-  h.button
-    .class(buttonClass({ variant: 'secondary', size: 'xs' }))
-    .attr('type', 'button')
-    .on('click', retry)
-    .children('Retry pending message'),
+  retry !== undefined &&
+    h.button
+      .class(buttonClass({ variant: 'secondary', size: 'xs' }))
+      .attr('type', 'button')
+      .on('click', retry)
+      .children('Retry pending message'),
 ]
 
 export const cancellationAction = <M>(h: Html.H<M>, retry: M | undefined) =>

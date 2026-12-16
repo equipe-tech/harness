@@ -7,6 +7,8 @@ import { Effect, Option, Queue, Stream } from 'effect'
 
 import { unavailable } from './workspace-unavailable.ts'
 
+type TextOutput = Extract<RunOutput, { _tag: 'TextDelta' | 'TextClosed' }>
+
 type Signal = RunOutput | { readonly _tag: 'OwnershipChanged' }
 
 type ItemIndex = number | undefined
@@ -24,6 +26,16 @@ export type ThreadTail = {
   readonly sequence: number | undefined
   readonly uncommitted: ResponseText | undefined
 }
+
+type Interrupted = {
+  readonly runId: RunId
+  readonly responseId: ResponseId | undefined
+  readonly pending: boolean
+}
+
+type ObservedTail = ThreadTail & { readonly interrupted: Interrupted | undefined }
+
+const empty: ObservedTail = { sequence: undefined, uncommitted: undefined, interrupted: undefined }
 
 const draftText = (uncommitted: ResponseText | undefined) =>
   uncommitted?.drafts.map(({ text }) => text).join('') ?? ''
@@ -66,23 +78,55 @@ const afterItem = (uncommitted: ResponseText, item: TurnItem) => {
   return { ...uncommitted, drafts, closing }
 }
 
-const afterEvent = (uncommitted: ResponseText, event: ThreadEvent) => {
-  switch (event._tag) {
-    case 'RunCancelled':
-    case 'RunEnded':
-    case 'RunPaused':
-      return event.runId === uncommitted.runId ? undefined : uncommitted
-    case 'ResponseEnded':
-    case 'ResponseRetryScheduled':
-      return event.responseId === uncommitted.responseId ? undefined : uncommitted
-    case 'ItemCompleted':
-      return event.responseId === uncommitted.responseId
-        ? afterItem(uncommitted, event.item)
-        : uncommitted
-    default:
-      return uncommitted
+const inputRun = (event: ThreadEvent): RunId | undefined => {
+  if (event._tag === 'InputQueued' && event.delivery === 'Interrupt') {
+    return event.steerRunId
+  }
+
+  return event._tag === 'InputAccepted' ? event.runId : undefined
+}
+
+const blockingInput = (events: ReadonlyArray<ThreadEvent>, observed: number | undefined) => {
+  const input = events.findLast((event) => inputRun(event) !== undefined)
+
+  if (
+    input &&
+    (input._tag === 'InputQueued' || (observed !== undefined && input.sequence > observed))
+  ) {
+    return input
   }
 }
+
+const interruption = (tail: ObservedTail, event: ThreadEvent) => {
+  const runId = inputRun(event)
+
+  if (runId === undefined) {
+    return tail.interrupted
+  }
+
+  const previous = tail.uncommitted?.runId === runId ? tail.uncommitted : tail.interrupted
+  const responseId = previous?.runId === runId ? previous.responseId : undefined
+
+  return { runId, responseId, pending: event._tag === 'InputQueued' }
+}
+
+const afterEvent = (uncommitted: ResponseText, event: ThreadEvent) => {
+  if ('responseId' in event && event.responseId === uncommitted.responseId) {
+    return event._tag === 'ItemCompleted' ? afterItem(uncommitted, event.item) : undefined
+  }
+
+  const runId =
+    event._tag === 'RunCancelled' || event._tag === 'RunEnded' || event._tag === 'RunPaused'
+      ? event.runId
+      : inputRun(event)
+
+  return runId === uncommitted.runId ? undefined : uncommitted
+}
+
+const pendingSteer = (tail: ThreadTail, detailSequence: number, input: ThreadEvent | undefined) =>
+  input?._tag === 'InputQueued' &&
+  inputRun(input) === tail.uncommitted?.runId &&
+  (tail.sequence ?? 0) <= detailSequence
 
 const textBase = (tail: ThreadTail, detailSequence: number, events: ReadonlyArray<ThreadEvent>) => {
   if (tail.sequence !== undefined) {
@@ -101,8 +145,10 @@ export const unseenTextEvents = (
   detailSequence: number,
   events: ReadonlyArray<ThreadEvent>,
 ) => {
-  if (tail === undefined || draftText(tail.uncommitted) === '') {
-    return []
+  const input = blockingInput(events, tail?.sequence)
+
+  if (!tail?.uncommitted?.drafts.length || pendingSteer(tail, detailSequence, input)) {
+    return input ? [input] : []
   }
 
   const base = textBase(tail, detailSequence, events)
@@ -115,12 +161,15 @@ export const streamingText = (
   detailSequence: number,
   events: ReadonlyArray<ThreadEvent>,
 ) => {
-  if (tail === undefined || draftText(tail.uncommitted) === '') {
+  if (
+    !tail?.uncommitted?.drafts.length ||
+    pendingSteer(tail, detailSequence, blockingInput(events, tail.sequence))
+  ) {
     return ''
   }
 
   const base = textBase(tail, detailSequence, events)
-  let uncommitted = tail.uncommitted
+  let uncommitted: ResponseText | undefined = tail.uncommitted
 
   for (const event of events) {
     if (uncommitted === undefined) {
@@ -135,32 +184,23 @@ export const streamingText = (
   return draftText(uncommitted)
 }
 
-const responseText = (
-  tail: ThreadTail | undefined,
-  { runId, responseId }: Pick<ResponseText, 'runId' | 'responseId'>,
-): ResponseText =>
-  tail?.uncommitted?.responseId === responseId
+const responseText = (tail: ThreadTail, { runId, responseId }: TextOutput): ResponseText =>
+  tail.uncommitted?.responseId === responseId
     ? tail.uncommitted
     : { runId, responseId, drafts: [], closing: [] }
 
-const afterOutput = (
-  tail: ThreadTail | undefined,
-  output: Extract<RunOutput, { _tag: 'TextDelta' | 'TextClosed' }>,
-): ThreadTail => {
+const afterOutput = (tail: ObservedTail, output: TextOutput): ObservedTail => {
   const current = responseText(tail, output)
   const itemIndex = output.itemIndex
 
   if (output._tag === 'TextClosed') {
-    return {
-      sequence: tail?.sequence,
-      uncommitted: { ...current, closing: [...current.closing, itemIndex] },
-    }
+    return { ...tail, uncommitted: { ...current, closing: [...current.closing, itemIndex] } }
   }
 
   const open = current.drafts.some((draft) => draft.itemIndex === itemIndex)
 
   if (output.text === '' || (!open && current.drafts.length >= maxDrafts)) {
-    return tail ?? { sequence: undefined, uncommitted: undefined }
+    return tail
   }
 
   const drafts = open
@@ -169,7 +209,7 @@ const afterOutput = (
       )
     : [...current.drafts, { itemIndex, text: output.text }]
 
-  return { sequence: tail?.sequence, uncommitted: { ...current, drafts } }
+  return { ...tail, uncommitted: { ...current, drafts } }
 }
 
 const appended = (event: ThreadEvent): ThreadOutput => ({ _tag: 'EventAppended', event })
@@ -200,9 +240,26 @@ const firstStreamed = (saved: ReadonlyArray<ThreadEvent>, signals: ReadonlyArray
   return Math.min(observed?.event.sequence ?? Infinity, committed?.sequence ?? Infinity)
 }
 
-const makeCursor = (after: number) => {
+const makeCursor = (after: number, observedThrough: number | undefined) => {
   let sequence = after
+  let observed = observedThrough
   let saved: ReadonlyArray<ThreadEvent> = []
+  let blocked: ThreadEvent | undefined
+
+  const superseded = (runId: RunId) => blocked !== undefined && inputRun(blocked) === runId
+
+  const advance = (event: ThreadEvent) => {
+    observed = event.sequence
+
+    if (
+      blocked &&
+      event._tag === 'InputAccepted' &&
+      event.sequence >= blocked.sequence &&
+      superseded(event.runId)
+    ) {
+      blocked = undefined
+    }
+  }
 
   const emit = (output: Array<ThreadOutput>, event: ThreadEvent) => {
     if (event.sequence > sequence) {
@@ -223,17 +280,22 @@ const makeCursor = (after: number) => {
 
   return {
     load: (events: ReadonlyArray<ThreadEvent>) => {
+      blocked = blockingInput(events, observed)
+
       saved = events.filter((event) => event.sequence > sequence)
     },
     open: (output: Array<ThreadOutput>, tail: ThreadTail | undefined) => {
-      const [draft, ...others] = tail?.uncommitted?.drafts ?? []
+      if (!tail?.uncommitted || tail.uncommitted.drafts.length !== 1) {
+        return
+      }
 
-      if (tail?.uncommitted && draft?.text && others.length === 0) {
-        const { runId, responseId } = tail.uncommitted
+      const { runId, responseId, drafts } = tail.uncommitted
+      const text = drafts[0]?.text
 
+      if (text && !superseded(runId)) {
         emitSavedBefore(output, (tail.sequence ?? 0) + 1)
 
-        output.push({ _tag: 'TextDelta', runId, responseId, text: draft.text })
+        output.push({ _tag: 'TextDelta', runId, responseId, text })
       }
     },
     merge: (signals: ReadonlyArray<Signal>, coveredCount: number) => {
@@ -242,7 +304,7 @@ const makeCursor = (after: number) => {
       emitSavedBefore(output, firstStreamed(saved, signals))
 
       for (const [index, signal] of signals.entries()) {
-        if (signal._tag === 'TextDelta') {
+        if (signal._tag === 'TextDelta' && !superseded(signal.runId)) {
           const { runId, responseId, text } = signal
 
           output.push({ _tag: 'TextDelta', runId, responseId, text })
@@ -252,6 +314,8 @@ const makeCursor = (after: number) => {
           if (signal.event.sequence > sequence + 1) {
             return index < coveredCount ? undefined : { output, rest: signals.slice(index) }
           }
+
+          advance(signal.event)
 
           emit(output, signal.event)
         }
@@ -266,7 +330,7 @@ const makeCursor = (after: number) => {
 
 export const makeThreadOutputs = () => {
   const followers = new Map<ThreadId, Set<Queue.Queue<Signal>>>()
-  const tails = new Map<ThreadId, ThreadTail>()
+  const tails = new Map<ThreadId, ObservedTail>()
 
   const signal = (id: ThreadId, value: Signal) => {
     for (const queue of followers.get(id) ?? []) {
@@ -274,23 +338,50 @@ export const makeThreadOutputs = () => {
     }
   }
 
+  const observeText = (output: TextOutput, tail: ObservedTail) => {
+    const id = output.threadId
+    const blocked = tail.interrupted
+
+    if (
+      blocked?.runId === output.runId &&
+      (blocked.pending || blocked.responseId === output.responseId)
+    ) {
+      if (blocked.responseId === undefined) {
+        tails.set(id, { ...tail, interrupted: { ...blocked, responseId: output.responseId } })
+      }
+
+      return
+    }
+
+    tails.set(id, afterOutput(tail, output))
+
+    if (output._tag === 'TextDelta') {
+      signal(id, output)
+    }
+  }
+
   const observe = (output: RunOutput) => {
     const id = output.threadId
-    const tail = tails.get(id)
+    const tail = tails.get(id) ?? empty
 
     if (output._tag !== 'EventAppended') {
-      tails.set(id, afterOutput(tail, output))
-    } else {
-      const { event } = output
+      return observeText(output, tail)
+    }
 
-      if (event._tag === 'RunEnded' || event._tag === 'RunCancelled') {
-        tails.delete(id)
-      } else {
-        tails.set(id, {
-          sequence: event.sequence,
-          uncommitted: tail?.uncommitted && afterEvent(tail.uncommitted, event),
-        })
-      }
+    const { event } = output
+
+    if (tail.sequence !== undefined && event.sequence <= tail.sequence) {
+      return
+    }
+
+    if (event._tag === 'RunEnded' || event._tag === 'RunCancelled') {
+      tails.delete(id)
+    } else {
+      tails.set(id, {
+        sequence: event.sequence,
+        uncommitted: tail.uncommitted && afterEvent(tail.uncommitted, event),
+        interrupted: interruption(tail, event),
+      })
     }
 
     signal(id, output)
@@ -325,7 +416,7 @@ export const makeThreadOutputs = () => {
     Stream.unwrap(
       Effect.gen(function* () {
         const { queue, tail } = yield* join(options.id)
-        const cursor = makeCursor(options.after)
+        const cursor = makeCursor(options.after, tail?.sequence)
         let pending: ReadonlyArray<Signal> = []
         let opening = true
         let reload = true

@@ -64,6 +64,14 @@ Harness uses the original working directory even if you resume from another dire
 
 Press Ctrl-C once to cancel the run. Press Ctrl-C again to exit without waiting for the server. A run that you do not cancel continues on the server after the CLI exits. A prompt can have at most 10,000 characters.
 
+To correct a running coordinator from a second terminal:
+
+```sh
+harness --thread THREAD_ID --steer "Only review the mobile changes."
+```
+
+The command accepts `--attach` but no settings changes. It exits when the server confirms the message was queued for that run. It does not wait for an answer or cancel the work. If the run ends or asks a question first, check the thread before sending again.
+
 ## Run the server in the background
 
 Click the connection indicator beside **Settings** or go to **Settings > Workspace > Server** to check the current server, startup at login, active runs, uptime, CPU and memory. Expand **Diagnostics** for the port, heap, event loop lag, disk space and child processes. The first vitals sample takes about 30 seconds. The page refreshes every five seconds while open.
@@ -115,7 +123,7 @@ Run `bun run dev` or `harness server` instead to open your local threads. Both s
 
 Set `HARNESS_PORT` to change the listening port, or to `0` to let the system choose one. Set `HARNESS_DATABASE` to use a different SQLite file. By default, the server uses `~/.harness/threads.sqlite`. Set the same `HARNESS_DATABASE` for the CLI so that it finds that server.
 
-Select an existing thread to send a message with its saved settings. Press Enter to send and Shift+Enter for a new line. Leave the server running to keep the run active after closing or refreshing the browser. Select Stop to cancel a running thread or an open run that failed.
+Select an existing thread to send a message with its saved settings. Press Enter to send and Shift+Enter for a new line. During a run, typing a message or attaching an image replaces Stop with Send. Press Enter to send a correction without cancelling tools or workers. Clear the draft to bring Stop back. Leave the server running to keep the run active after closing or refreshing the browser. Select Stop to cancel a running thread or an open run that failed.
 
 Select New chat to start a thread. Choose the project, branch, and machine below the message field:
 

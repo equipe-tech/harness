@@ -10,7 +10,7 @@ import type { StopRetry } from './workspace/components/RunStop.ts'
 import { runContinuation } from './workspace/run-continuation.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 
-export const submitDraft = (id: ThreadId) => () =>
+const submitDraft = (id: ThreadId) => () =>
   AppMessage.SubmittedDraft({ id, newInputId: InputId.make(crypto.randomUUID()) })
 
 export const stopRetry = (
@@ -24,10 +24,13 @@ export const stopRetry = (
     return undefined
   }
 
-  const continuation = runContinuation(thread, draft, {
-    saving: changingThread(state, thread.id) || pending,
-    stopping: stopBlocksRun(state.stops[thread.id] ?? idleStop, thread.runId),
-  })
+  const continuation = runContinuation(
+    thread,
+    draft,
+    changingThread(state, thread.id) ||
+      pending ||
+      stopBlocksRun(state.stops[thread.id] ?? idleStop, thread.runId),
+  )
 
   return (
     continuation && {

@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 
 import { Checkout } from './checkout.ts'
-import { InputId, ThreadId, ToolCallId } from './ids.ts'
+import { InputId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import { attachmentCountLimit, AttachmentId } from './input-attachment.ts'
 import { SubmittedMention } from './mention.ts'
 import { QuestionReply } from './question.ts'
@@ -48,7 +48,7 @@ const continuationContent = Schema.makeFilter((input: ContinuableInput) =>
     : hasInputContent(input.text, input.attachmentIds?.length ?? 0) || missingContent,
 )
 
-export const SubmitThreadInput = Schema.Struct({
+const messageFields = {
   id: ThreadId,
   inputId: InputId.check(Schema.isMaxLength(100)),
   text: Schema.String.check(Schema.isMaxLength(threadInputLength)),
@@ -56,6 +56,14 @@ export const SubmitThreadInput = Schema.Struct({
     Schema.Array(AttachmentId).check(Schema.isMaxLength(attachmentCountLimit)),
   ),
   mentions: Schema.optionalKey(Schema.Array(SubmittedMention)),
+}
+
+export const SteerThreadRun = Schema.Struct({ ...messageFields, runId: RunId }).check(inputContent)
+
+export type SteerThreadRun = typeof SteerThreadRun.Type
+
+export const SubmitThreadInput = Schema.Struct({
+  ...messageFields,
   answer: Schema.optionalKey(Schema.Struct({ toolCallId: ToolCallId, reply: QuestionReply })),
   continuation: Schema.optionalKey(Schema.Literal(true)),
 }).check(continuationContent)

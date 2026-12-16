@@ -22,6 +22,7 @@ import {
 } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
 import { desktopUpdateUpdates } from './app-desktop-update.ts'
+import { SteerThreadRun } from './app-draft-outbox.ts'
 import { content, navigation } from './app-navigation.ts'
 import { notificationUpdates } from './app-notifications.ts'
 import {
@@ -445,6 +446,7 @@ export const App = AppNoDeps.pipe(
       ListSkills.layer,
       CreateThread.layer,
       SendThreadInput.layer,
+      SteerThreadRun.layer,
       CancelThreadRun.layer,
       UploadImage.layer,
       ArchiveThread.layer,

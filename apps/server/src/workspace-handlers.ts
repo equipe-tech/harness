@@ -152,6 +152,10 @@ export const workspaceHandlers = (live: boolean, port: number) =>
 
               return inputId
             }),
+          SteerThreadRun: (request) =>
+            creation
+              .ensureReady(request.id)
+              .pipe(Effect.andThen(execution.steer(request)), Effect.tap(changed(request.id))),
           CancelThreadRun: ({ id, runId }) =>
             execution.cancel(id, runId).pipe(Effect.tap(changed(id))),
           SetQuotaResume: execution.setQuotaResume,

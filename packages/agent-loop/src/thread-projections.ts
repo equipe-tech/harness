@@ -8,13 +8,16 @@ import type { TurnItem } from '@harness/contracts/turn-item'
 import { Option } from 'effect'
 
 import { callKey, collectableCells, uncollectedCells } from './cell-collection.ts'
+import type { PendingInput } from './input-queue.ts'
 import { continuationNote, retainedSessions, runNote } from './run-notes.ts'
 import type { RetainedSessions } from './run-notes.ts'
 import { projectPendingCalls, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 import { modelToolHistory, toolProgress } from './tool-history.ts'
 import type { ModelToolHistory } from './tool-history.ts'
 
-export type PendingInput = Extract<ThreadEvent, { _tag: 'InputQueued' }>
+export { isQueuedInput, pendingInput, submittedInput } from './input-queue.ts'
+
+export type { PendingInput } from './input-queue.ts'
 
 export type ResponseItem = Extract<TurnItem, { _tag: 'AssistantText' | 'Reasoning' | 'ToolCall' }>
 
@@ -265,45 +268,6 @@ export const contextMessages = ({
     onNone: () => messages,
     onSome: (text): ReadonlyArray<ModelMessage> => [{ _tag: 'RunNote', text }, ...messages],
   })
-}
-
-export const submittedInput = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) =>
-  events.find(
-    (event): event is Extract<ThreadEvent, { _tag: 'InputQueued' | 'QuestionAnswered' }> =>
-      (event._tag === 'InputQueued' || event._tag === 'QuestionAnswered') &&
-      event.inputId === inputId,
-  )
-
-export const isQueuedInput = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) =>
-  events.findLast(
-    (event) =>
-      (event._tag === 'InputQueued' ||
-        event._tag === 'InputAccepted' ||
-        event._tag === 'InputWithdrawn') &&
-      event.inputId === inputId,
-  )?._tag === 'InputQueued'
-
-export const pendingInput = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<PendingInput> => {
-  const queued = new Map<PendingInput['inputId'], PendingInput>()
-  let accountChange = 0
-
-  for (const event of events) {
-    if (event._tag === 'ProviderAccountChanged') {
-      accountChange = event.sequence
-    }
-
-    if (event._tag === 'InputQueued') {
-      queued.set(event.inputId, event)
-    }
-
-    if (event._tag === 'InputAccepted' || event._tag === 'InputWithdrawn') {
-      queued.delete(event.inputId)
-    }
-  }
-
-  const pending = [...queued.values()]
-
-  return pending.some(({ sequence }) => sequence > accountChange) ? pending : []
 }
 
 export const projectAttachmentWithholdings = (events: ReadonlyArray<ThreadEvent>) => {

@@ -40,9 +40,9 @@ import {
   withOtherProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
+import type { RunOwner } from './run-owner.ts'
 import { pollUntil, run, serve, threadProject } from './scenario.test-utils.ts'
 import { makeThreadCancellation } from './thread-cancellation.ts'
-import type { RunOwner } from './thread-cancellation.ts'
 import { projectWork } from './timeline.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
@@ -395,6 +395,104 @@ const savedTask = (
   })
 
 const taskResult = (request: ModelRequest) => request.messages.at(-1)
+
+test('holds a targeted interrupt until the worker replies and accepts it once in the coordinator run', async () => {
+  const entered = Deferred.makeUnsafe<void>()
+  const release = Deferred.makeUnsafe<void>()
+  const continued = Deferred.makeUnsafe<ModelRequest>()
+  const inputId = InputId.make('coordinator-correction')
+
+  const provider = scriptedProvider([
+    () =>
+      Stream.fromEffectDrain(signal(entered).pipe(Effect.andThen(Deferred.await(release)))).pipe(
+        Stream.concat(Stream.make(assistantText('Summary.'), responseEnded())),
+      ),
+    capture(continued),
+  ])
+
+  const result = await run(
+    Effect.gen(function* () {
+      const { database, id, events } = yield* savedTask(accepted)
+      const execution = yield* serve(database, provider)
+      const request = { id, inputId, runId, text: 'Focus on setup.' }
+
+      yield* Deferred.await(entered)
+
+      const denied = yield* Effect.flip(
+        execution.steer({ ...request, id: worker, runId: workerRun }),
+      )
+
+      yield* execution.steer(request)
+
+      const repeated = yield* execution.steer(request)
+      const waiting = yield* events(id)
+
+      yield* signal(release)
+
+      return {
+        waiting,
+        denied,
+        repeated,
+        next: yield* Deferred.await(continued),
+        history: yield* events(id),
+      }
+    }),
+  )
+
+  expect(result.denied.reason).toBe('WorkerThread')
+  expect(result.repeated).toBe(inputId)
+
+  expect(result.waiting.slice(parked.length)).toMatchObject([
+    { _tag: 'InputQueued', inputId, steerRunId: runId },
+  ])
+
+  expect(result.next.runId).toBe(runId)
+
+  expect(result.next.messages.slice(-2)).toMatchObject([
+    { _tag: 'ToolResult', toolCallId, outcome: { _tag: 'Completed' } },
+    { _tag: 'UserMessage', text: 'Focus on setup.' },
+  ])
+
+  expect(
+    result.history.filter((event) => event._tag === 'InputAccepted' && event.inputId === inputId),
+  ).toMatchObject([{ runId }])
+
+  expect(provider.requests).toHaveLength(2)
+})
+
+test('Stop withdraws feedback waiting on a worker instead of transferring it to another run', async () => {
+  const entered = Deferred.makeUnsafe<void>()
+  const provider = scriptedProvider([() => hold(entered)])
+  const inputId = InputId.make('pending-correction')
+
+  const result = await run(
+    Effect.gen(function* () {
+      const { database, id, events } = yield* savedTask(accepted)
+      const execution = yield* serve(database, provider)
+      const request = { id, inputId, runId, text: 'Do not change the title.' }
+
+      yield* Deferred.await(entered)
+
+      yield* execution.steer(request)
+
+      yield* execution.cancel(id, runId)
+
+      return { rejected: yield* Effect.flip(execution.steer(request)), history: yield* events(id) }
+    }),
+  )
+
+  expect(result.rejected.reason).toBe('RunChanged')
+
+  expect(result.history.slice(parked.length)).toMatchObject([
+    { _tag: 'InputQueued', inputId, steerRunId: runId },
+    { _tag: 'InputWithdrawn', inputId },
+    { _tag: 'TaskFinished', toolCallId },
+    { _tag: 'ToolCallFinished', toolCallId, outcome: { _tag: 'Cancelled' } },
+    { _tag: 'RunCancelled', runId },
+  ])
+
+  expect(provider.requests).toHaveLength(1)
+})
 
 test('continues a saved worker run without submitting its task again', async () => {
   const continued = Deferred.makeUnsafe<ModelRequest>()
@@ -1088,7 +1186,10 @@ const saturateOnCommit = Effect.fnUntraced(function* (database: string, id: Thre
   return Effect.flip(storage.reader.reserve)
 })
 
-const cancellationFor = (database: string, owner: (id: ThreadId) => RunOwner | undefined) =>
+const cancellationFor = (
+  database: string,
+  owner: (id: ThreadId) => Omit<RunOwner, 'steer'> | undefined,
+) =>
   Effect.map(FileSystem.FileSystem, (fs) =>
     makeThreadCancellation({
       database,
@@ -1101,7 +1202,10 @@ const cancellationFor = (database: string, owner: (id: ThreadId) => RunOwner | u
   )
 
 const cancellationOwners: ReadonlyArray<
-  readonly [string, (loop: AgentLoop['Service'], id: ThreadId) => RunOwner | undefined]
+  readonly [
+    string,
+    (loop: AgentLoop['Service'], id: ThreadId) => Omit<RunOwner, 'steer'> | undefined,
+  ]
 > = [
   ['saved', () => undefined],
   [

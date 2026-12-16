@@ -16,13 +16,9 @@ import { readStoredThread, withThreadLock } from '@harness/thread-runtime/thread
 import { Effect, FileSystem, Option, Queue } from 'effect'
 import type { Cause } from 'effect'
 
-type OwnerOperation = Effect.Effect<void, ThreadStoreError | WorkspaceError>
+import type { RunOwner } from './run-owner.ts'
 
-export type RunOwner = {
-  readonly cancel: (runId: RunId) => OwnerOperation
-  readonly cancelInput: (inputId: InputId) => OwnerOperation
-  readonly withdrawInput: (inputId: InputId) => OwnerOperation
-}
+type CancellationOwner = Omit<RunOwner, 'steer'>
 
 type Target = (events: ReadonlyArray<ThreadEvent>) => RunId | undefined
 
@@ -34,7 +30,7 @@ const cancellationError = (error: unknown) =>
 export const makeThreadCancellation = <A>(options: {
   readonly database: string
   readonly fs: FileSystem.FileSystem
-  readonly owner: (id: ThreadId) => RunOwner | undefined
+  readonly owner: (id: ThreadId) => CancellationOwner | undefined
   readonly isRunning: (id: ThreadId) => boolean
   readonly pausedInbox: (id: ThreadId) => Queue.Queue<A, Cause.Done> | undefined
   readonly ownershipChanged: (id: ThreadId) => void
@@ -56,7 +52,7 @@ export const makeThreadCancellation = <A>(options: {
   const cancelIn = (
     id: ThreadId,
     saved: Effect.Effect<Option.Option<CancelledRun>, ThreadStoreError, ThreadStore>,
-    owned: (owner: RunOwner) => OwnerOperation,
+    owned: (owner: CancellationOwner) => Effect.Effect<void, ThreadStoreError>,
     target?: Target,
   ) =>
     Effect.uninterruptible(

@@ -190,8 +190,8 @@ _Avoid_: Subdirectory context, nested prompt
 A recorded decision to send earlier attachments by name after a provider rejects an image. It does not delete the attachment or affect new uploads.
 
 **Interrupt**:
-The default delivery of user input to a running thread. It stops the response at once, and the next model request carries the input. During a compaction, the input waits for the compaction to finish.
-_Avoid_: Steer, preempt
+The delivery of feedback to a specific running coordinator. It stops the current response or retry wait, not the run. The next model request in that run carries the input. During compaction or a wait for workers, the input waits. The CLI calls this operation `--steer`.
+_Avoid_: Cancel, preempt
 
 **Follow-up**:
 A delivery of input that waits until the run would end.

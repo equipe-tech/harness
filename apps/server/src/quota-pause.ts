@@ -18,7 +18,10 @@ export const heldPause = (events: ReadonlyArray<ThreadEvent>) => {
 
   const held = pendingInput(events)
 
-  return held.every(({ sequence, continuation }) => sequence > pause.sequence && !continuation)
+  return held.every(
+    ({ sequence, continuation, steerRunId }) =>
+      !continuation && (sequence > pause.sequence || steerRunId === pause.runId),
+  )
     ? { pause, held }
     : undefined
 }

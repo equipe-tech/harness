@@ -54,7 +54,7 @@ import { GetThreadAlertPreviews } from './thread-alert-preview.ts'
 import { ArchiveThread, UnarchiveThread } from './thread-archive.ts'
 import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
 import { RecordedAt, ThreadEvent, ThreadSequence } from './thread-event.ts'
-import { CreateThread, SubmitThreadInput } from './thread-input.ts'
+import { CreateThread, SteerThreadRun, SubmitThreadInput } from './thread-input.ts'
 import { RunUsage, ThreadMeters } from './thread-meters.ts'
 import { ThreadLocation, ThreadTitle } from './thread-organization.ts'
 import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
@@ -136,6 +136,7 @@ export { ThreadDeletion, WorktreeLoss, WorktreeOutcome } from './thread-deletion
 export {
   CreateThread,
   hasInputContent,
+  SteerThreadRun,
   SubmitThreadInput,
   threadInputLength,
 } from './thread-input.ts'
@@ -268,6 +269,11 @@ export const WorkspaceRpc = RpcGroup.make(
   }),
   Rpc.make('SubmitThreadInput', {
     payload: SubmitThreadInput,
+    success: InputId,
+    error: WorkspaceError,
+  }),
+  Rpc.make('SteerThreadRun', {
+    payload: SteerThreadRun,
     success: InputId,
     error: WorkspaceError,
   }),

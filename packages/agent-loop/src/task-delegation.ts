@@ -6,6 +6,7 @@ import type { ThreadSettings } from '@harness/contracts/thread-settings'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Context, Effect, Layer, Option, Result, Schema, SchemaIssue } from 'effect'
 
+import { withdrawRunInterrupts } from './input-queue.ts'
 import { speeds, thinkingLevels } from './model-provider.ts'
 import type { ModelCapability } from './model-provider.ts'
 import { isQueuedInput, submittedInput } from './thread-projections.ts'
@@ -446,6 +447,7 @@ export const recordRunEnd = (
 ) =>
   Effect.flatMap(store.read(threadId), (events) =>
     store.appendBatch(threadId, [
+      ...withdrawRunInterrupts(events, runId),
       ...closeOpenTasks(events, runId),
       failure ? { _tag: 'RunEnded', runId, failure } : { _tag: 'RunEnded', runId },
     ]),

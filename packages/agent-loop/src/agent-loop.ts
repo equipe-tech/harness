@@ -3,7 +3,19 @@ import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { AttachmentId } from '@harness/contracts/input-attachment'
 import type { Mention } from '@harness/contracts/mention'
 import type { Delivery, ResponseDecision, ThreadEvent } from '@harness/contracts/thread-event'
-import { Context, Deferred, Effect, Layer, Option, PubSub, RcMap, Stream } from 'effect'
+import type { SteerThreadRun } from '@harness/contracts/workspace-rpc'
+import {
+  Cause,
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  PubSub,
+  RcMap,
+  Stream,
+} from 'effect'
 
 import { AttachmentStore } from './attachment-store.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
@@ -15,7 +27,7 @@ import { firstRequest, recoverResponse } from './response-recovery.ts'
 import type { RequestStart } from './response-recovery.ts'
 import { retriesAfter } from './response-retry.ts'
 import { makeAccountChoice } from './run-account.ts'
-import { claimInput, recordRunCancellation, recoverRun, withdrawInput } from './run-cancellation.ts'
+import { makeRunCancellation, recoverRun, withdrawInput } from './run-cancellation.ts'
 import { endOnFailure, recordOpenRunPause } from './run-failure.ts'
 import { makeModelRequest } from './run-request.ts'
 import { makeResponseRunner, responseFailure } from './run-response.ts'
@@ -36,7 +48,7 @@ import {
 import type { ThreadControl } from './thread-control.ts'
 import { commitThreadInput, continuationInput } from './thread-input.ts'
 import type { InputRejection, QuestionAnswerInput } from './thread-input.ts'
-import { activeRun, pendingInput, replayDecision, restartedCells } from './thread-projections.ts'
+import { pendingInput, replayDecision, restartedCells } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
 import { projectPendingCalls, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
@@ -59,6 +71,10 @@ export class AgentLoop extends Context.Service<
       account?: string,
       answer?: QuestionAnswerInput,
       mentions?: ReadonlyArray<Mention>,
+    ) => Effect.Effect<InputId, ThreadStoreError | InputRejection>
+    readonly steer: (
+      request: SteerThreadRun,
+      mentions: ReadonlyArray<Mention>,
     ) => Effect.Effect<InputId, ThreadStoreError | InputRejection>
     readonly requestContinuation: (
       threadId: ThreadId,
@@ -129,9 +145,6 @@ export class AgentLoop extends Context.Service<
         quota.observe,
         delegation?.taskLimit,
       )
-
-      const recover = (threadId: ThreadId, events: ReadonlyArray<ThreadEvent>) =>
-        recoverRun(store, threadId, events)
 
       const runThread = (threadId: ThreadId, control: ThreadControl) => {
         const { gate } = control
@@ -256,7 +269,7 @@ export class AgentLoop extends Context.Service<
               const { runId, failure } = projectThreadRun(events)
               const paused = pausedRuns.get(threadId)
               const resumed = paused?.id === runId ? paused : undefined
-              const recovered = resumed ? [] : yield* recover(threadId, events)
+              const recovered = resumed ? [] : yield* recoverRun(store, threadId, events)
 
               const history = yield* withReplies([...events, ...recovered])
 
@@ -346,12 +359,17 @@ export class AgentLoop extends Context.Service<
             phase = yield* advance(streaming, settled)
           }
         }).pipe(
-          Effect.tapError((error) =>
-            Effect.uninterruptible(gate.withPermit(recordOpenRunPause(store, threadId, error))),
-          ),
-          Effect.ensuring(
+          Effect.onExit((exit) =>
             gate.withPermit(
               Effect.gen(function* () {
+                if (Exit.isFailure(exit)) {
+                  const error = Cause.findErrorOption(exit.cause)
+
+                  if (Option.isSome(error)) {
+                    yield* recordOpenRunPause(store, threadId, error.value)
+                  }
+                }
+
                 if (control.phase._tag !== 'Idle') {
                   const { run } = control.phase
 
@@ -374,73 +392,6 @@ export class AgentLoop extends Context.Service<
         )
       }
 
-      const cancelIdle = (threadId: ThreadId, requested: RunId | undefined) =>
-        Effect.gen(function* () {
-          const events = yield* store.read(threadId)
-          const runId = Option.getOrUndefined(activeRun(events))
-
-          if (runId === undefined || (requested !== undefined && runId !== requested)) {
-            return
-          }
-
-          const paused = pausedRuns.get(threadId)
-
-          if (paused?.id !== runId) {
-            yield* recover(threadId, events)
-          }
-
-          yield* recordRunCancellation(store, threadId, runId, events)
-
-          pausedRuns.delete(threadId)
-
-          if (paused?.id === runId) {
-            yield* Deferred.succeed(paused.cancel, undefined)
-          }
-
-          yield* cells.closeRun({ threadId, runId }, 'Cancelled')
-        })
-
-      const cancel = (threadId: ThreadId, requested?: RunId) =>
-        Effect.scoped(
-          Effect.gen(function* () {
-            const control = yield* RcMap.get(threads, threadId)
-
-            const target = yield* control.gate.withPermit(
-              Effect.uninterruptible(
-                Effect.gen(function* () {
-                  const phase = control.phase
-
-                  if (phase._tag === 'Idle') {
-                    yield* cancelIdle(threadId, requested)
-
-                    return Option.none()
-                  }
-
-                  if (requested !== undefined && phase.run.id !== requested) {
-                    return Option.none()
-                  }
-
-                  if (phase._tag !== 'Ended' && !Deferred.isDoneUnsafe(phase.run.cancel)) {
-                    const events = yield* store.read(threadId)
-
-                    yield* recordRunCancellation(store, threadId, phase.run.id, events)
-
-                    yield* Deferred.succeed(phase.run.cancel, undefined)
-
-                    yield* Deferred.succeed(phase.stop, undefined)
-                  }
-
-                  return Option.some(phase.run.done)
-                }),
-              ),
-            )
-
-            if (Option.isSome(target)) {
-              yield* Deferred.await(target.value)
-            }
-          }),
-        )
-
       const guarded = <A, E>(
         threadId: ThreadId,
         use: (control: ThreadControl) => Effect.Effect<A, E>,
@@ -453,7 +404,7 @@ export class AgentLoop extends Context.Service<
 
       const commit = (threadId: ThreadId, submission: Parameters<typeof commitThreadInput>[2]) =>
         guarded(threadId, (control) =>
-          commitThreadInput(store, threadId, submission, imageInput, attachments).pipe(
+          commitThreadInput(store, threadId, submission, imageInput, attachments, control).pipe(
             Effect.tap(({ interrupt }) => (interrupt ? interruptResponse(control) : Effect.void)),
             Effect.map(({ inputId }) => inputId),
           ),
@@ -473,16 +424,17 @@ export class AgentLoop extends Context.Service<
           commit(threadId, { text, delivery, inputId, attachmentIds, mentions, account, answer }),
         requestContinuation: (threadId, inputId, model) =>
           commit(threadId, continuationInput(inputId, model)),
-        cancel,
-        cancelInput: (threadId, inputId) =>
-          guarded(threadId, () => claimInput(store, threadId, inputId)).pipe(
-            Effect.flatMap(
-              Option.match({
-                onNone: () => Effect.void,
-                onSome: (runId) => cancel(threadId, runId),
-              }),
-            ),
-          ),
+        steer: ({ id, inputId, text, runId, attachmentIds = [] }, mentions) =>
+          commit(id, {
+            text,
+            delivery: 'Interrupt',
+            steerRunId: runId,
+            inputId,
+            attachmentIds,
+            mentions,
+            account: undefined,
+          }),
+        ...makeRunCancellation(store, threads, cells, pausedRuns),
         withdrawInput: (threadId, inputId) =>
           guarded(threadId, () => withdrawInput(store, threadId, inputId)),
         run: (threadId) =>

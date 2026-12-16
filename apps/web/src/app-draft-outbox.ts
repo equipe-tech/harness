@@ -1,15 +1,14 @@
-import type { ThreadId } from '@harness/contracts/ids'
-import type {
-  SubmitThreadInput,
-  ThreadDetail,
-  ThreadSummary,
-} from '@harness/contracts/workspace-rpc'
-import { Stream } from 'effect'
+import { InputId } from '@harness/contracts/ids'
+import type { RunId, ThreadId } from '@harness/contracts/ids'
+import { SteerThreadRun as SteerInput, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { Effect, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Subscription } from 'effect/ui'
 
 import { activeComposer } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
+import { currentSteerView } from './app-draft-actions.ts'
 import { listedThread } from './app-queries.ts'
 import { composerThread } from './app-sheet.ts'
 import type { WorkspaceResult } from './app-sheet.ts'
@@ -18,11 +17,25 @@ import type { AppModel } from './app-state.ts'
 import { changingThread } from './app-thread-delivery.ts'
 import { SendThreadInput } from './workspace/components/Composer.ts'
 import { unchangedDraft } from './workspace/draft-submission.ts'
-import { echoedInput, queuedRetry } from './workspace/thread-draft.ts'
-import type { ThreadDraft } from './workspace/thread-draft.ts'
+import { WorkspaceClient, workspaceFailure } from './workspace/services/WorkspaceClient.ts'
+import { acceptsDraft, echoedInput, isContinuation, targetRun } from './workspace/thread-draft.ts'
+import type { DraftInput, ThreadDraft } from './workspace/thread-draft.ts'
 import { isArchived, isWorker } from './workspace/thread-summary.ts'
 
 type Update = Parameters<typeof activeComposer>[0]
+
+export class SteerThreadRun extends Command.Service<SteerThreadRun>()('workspace/SteerThreadRun', {
+  args: SteerInput.fields,
+  success: InputId,
+  error: WorkspaceError,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      WorkspaceClient,
+      (client) => (input) => client.SteerThreadRun(input).pipe(Effect.mapError(workspaceFailure)),
+    ),
+  )
+}
 
 const disconnected = (workspace: WorkspaceResult) =>
   AsyncResult.isSuccess(workspace) && workspace.value.reconnecting === true
@@ -30,9 +43,9 @@ const disconnected = (workspace: WorkspaceResult) =>
 export const submissionOutbox = (
   { model, queries }: Update,
   detail: ThreadDetail | undefined,
-  input: SubmitThreadInput,
+  input: DraftInput,
 ): ThreadDraft['outbox'] =>
-  detail && !input.continuation
+  detail && !isContinuation(input)
     ? {
         navigation: model.manualNavigation,
         sequence: detail.sequence,
@@ -125,43 +138,51 @@ const disconnectedDraft = AppDef.update('DisconnectedDraft', ($, { id, inputId }
     : $.model
 })
 
-export const sendInput = (input: SubmitThreadInput) => {
+export const sendInput = (input: DraftInput) => {
   const { id, inputId } = input
 
-  return SendThreadInput.make(input).pipe(
-    Command.match({
-      onSuccess: (receipt) =>
-        receipt === inputId
-          ? AppMessage.AcceptedDraft({ id, inputId })
-          : AppMessage.RejectedDraft({ id, inputId, reason: 'Unavailable' }),
-      onFailure: ({ reason }) => AppMessage.RejectedDraft({ id, inputId, reason }),
-    }),
-  )
+  const result = Command.match({
+    onSuccess: (receipt: InputId) =>
+      receipt === inputId
+        ? AppMessage.AcceptedDraft({ id, inputId })
+        : AppMessage.RejectedDraft({ id, inputId, reason: 'Unavailable' }),
+    onFailure: ({ reason }: WorkspaceError) => AppMessage.RejectedDraft({ id, inputId, reason }),
+  })
+
+  return 'runId' in input
+    ? SteerThreadRun.make(input).pipe(result)
+    : SendThreadInput.make(input).pipe(result)
 }
 
-const canResume = (row: ThreadSummary) =>
+const canResume = (row: ThreadSummary, input: DraftInput) =>
   !row.starting &&
   !isWorker(row) &&
   !isArchived(row) &&
-  row.status !== 'Running' &&
+  ('runId' in input ? row.status === 'Running' : row.status !== 'Running') &&
   row.status !== 'Waiting'
 
-const resumeTarget = ({ queries, model }: Update, id: ThreadId, sequence: number) => {
-  const { workspace, thread } = queries
-  const detail = composerThread(workspace, thread, { ...model, selected: id })
+const resumeTarget = (
+  $: Update,
+  draft: ThreadDraft,
+  input: DraftInput,
+  outbox: NonNullable<ReturnType<typeof automatic>>,
+) => {
+  const { id } = input
+  const { workspace, thread } = $.queries
   const summary = listedThread(workspace, id)
 
-  return detail?.sequence === sequence &&
-    canResume(detail) &&
+  return outbox.navigation === $.model.manualNavigation &&
+    AsyncResult.isSuccess(thread) &&
+    thread.value.sequence === outbox.sequence &&
+    !isArchived(thread.value) &&
     summary !== undefined &&
-    canResume(summary) &&
-    !changingThread(model, id) &&
-    !stopBlocksRun(model.stops[id] ?? idleStop, detail.runId)
-    ? detail
+    canResume(summary, input) &&
+    deliveryTarget($, draft, id, targetRun(input))
+    ? input
     : undefined
 }
 
-export const retryOutbox = ($: Update, draft: ThreadDraft, input: SubmitThreadInput) =>
+export const retryOutbox = ($: Update, draft: ThreadDraft, input: DraftInput) =>
   unchangedDraft(draft, input)
     ? $.evolve({
         drafts: (drafts) => ({
@@ -170,18 +191,6 @@ export const retryOutbox = ($: Update, draft: ThreadDraft, input: SubmitThreadIn
         }),
       }).run(sendInput(input))
     : $.model
-
-const resumeInput = ($: Update, draft: ThreadDraft, id: ThreadId) => {
-  const outbox = automatic(draft.outbox)
-
-  if (outbox?.navigation !== $.model.manualNavigation || !activeComposer($, id)) {
-    return undefined
-  }
-
-  const detail = resumeTarget($, id, outbox.sequence)
-
-  return detail && queuedRetry(draft, detail, false)
-}
 
 const reconnectedDraft = AppDef.update('ReconnectedDraft', ($, { id, inputId }) => {
   const draft = $.model.drafts[id]
@@ -196,7 +205,7 @@ const reconnectedDraft = AppDef.update('ReconnectedDraft', ($, { id, inputId }) 
     return $.model
   }
 
-  const input = resumeInput($, draft, id)
+  const input = resumeTarget($, draft, draft.submission.input, outbox)
 
   return input
     ? retryOutbox($, draft, input)
@@ -205,7 +214,22 @@ const reconnectedDraft = AppDef.update('ReconnectedDraft', ($, { id, inputId }) 
       })
 })
 
-export const deliveryTarget = ($: Update, draft: ThreadDraft, id: ThreadId) => {
+const initialSubmission = (
+  workspace: WorkspaceResult,
+  draft: ThreadDraft,
+  runId: RunId | undefined,
+) =>
+  AsyncResult.isInitial(workspace) &&
+  runId === undefined &&
+  draft.outbox === null &&
+  draft.awaitingEcho === null
+
+export const deliveryTarget = (
+  $: Update,
+  draft: ThreadDraft,
+  id: ThreadId,
+  runId: RunId | undefined,
+) => {
   if (!activeComposer($, id) || changingThread($.model, id)) {
     return false
   }
@@ -213,15 +237,15 @@ export const deliveryTarget = ($: Update, draft: ThreadDraft, id: ThreadId) => {
   const { workspace, thread } = $.queries
   const detail = composerThread(workspace, thread, { ...$.model, selected: id })
 
-  if (AsyncResult.isInitial(workspace)) {
-    return draft.outbox === null
+  if (detail === undefined) {
+    return initialSubmission(workspace, draft, runId)
   }
 
   return (
-    detail !== undefined &&
     !thread.waiting &&
-    !isWorker(detail) &&
-    detail.status !== 'Running' &&
+    currentSteerView(detail, workspace, draft) &&
+    acceptsDraft(detail, runId) &&
+    !stopBlocksRun($.model.stops[id] ?? idleStop, detail.runId) &&
     echoedInput(detail, draft) === undefined
   )
 }
@@ -229,7 +253,7 @@ export const deliveryTarget = ($: Update, draft: ThreadDraft, id: ThreadId) => {
 const heldAfterSave = (
   $: Update,
   draft: ThreadDraft,
-  input: SubmitThreadInput,
+  input: DraftInput,
   pending: boolean,
 ): ThreadDraft['outbox'] | undefined => {
   const current = automatic(draft.outbox)
@@ -240,7 +264,7 @@ const heldAfterSave = (
 
   if (
     (pending && current?.navigation !== $.model.manualNavigation) ||
-    !deliveryTarget($, draft, input.id)
+    !deliveryTarget($, draft, input.id, targetRun(input))
   ) {
     return draft.outbox && 'Manual'
   }
