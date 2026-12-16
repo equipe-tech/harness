@@ -29,6 +29,19 @@ Get authorization for the version, source commit and publication. The workflow m
 
 An installed client rejects downgrades. Publish a corrected higher patch from a reviewed revert on `next`. If a release must be withdrawn, obtain explicit authorization, restore the last good release as latest, and verify the download links. Never overwrite a tag or reuse a published version. Withdrawal cannot recall an already downloaded installer.
 
+## Recover a blank desktop window
+
+Without a linked CLI, substitute `bun --no-env-file apps/cli/src/main.ts` for `harness` from the checkout.
+
+1. Open a shell as the same user who runs the affected desktop.
+2. Export the desktop's `HARNESS_DATABASE` path. If the desktop uses the default database, unset `HARNESS_DATABASE` instead.
+3. Run `harness service status`.
+4. Verify the registration path and PID against the affected desktop's launchd agent or systemd user unit. If either differs or is unknown, stop here.
+5. Wait for active runs on that service to finish. A restart interrupts runs for all clients.
+6. Run `harness service restart` in the same shell.
+7. Confirm that `harness service status` reports a new PID for the same registration.
+8. Reopen Harness.
+
 ## If it fails
 
 | Symptom | Action |
@@ -36,5 +49,5 @@ An installed client rejects downgrades. Publish a corrected higher patch from a 
 | Bun revision mismatch | Start a fresh run so every runner uses the same Bun revision. |
 | Native smoke or signing failure | Inspect the failed job. Fix permissions, runner support, credentials or package contents. Do not bypass the check. |
 | macOS loads the workspace page but not the editor | [Diagnose startup](../TOOLING.md#diagnose-a-macos-startup-failure). A WebSocket that closes after its first reply can indicate a failed workspace read. Check the SQLite version used by Bun on that runner. |
-| Blank window after upgrading a desktop with a background service | Wait for active runs to finish. Run `harness service restart` and reopen Harness. From a checkout without a linked CLI, run `bun --no-env-file apps/cli/src/main.ts service restart`. |
+| Blank window after upgrading a desktop with a background service | [Verify the affected service](#recover-a-blank-desktop-window) before restarting it. |
 | Stale tags or incomplete draft | Inspect current tags and drafts. With authorization, discard only an unpublished failed draft for that exact commit. Start a fresh run. |
