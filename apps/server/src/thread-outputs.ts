@@ -111,7 +111,11 @@ const interruption = (tail: ObservedTail, event: ThreadEvent) => {
 }
 
 const afterEvent = (uncommitted: ResponseText, event: ThreadEvent) => {
-  if ('responseId' in event && event.responseId === uncommitted.responseId) {
+  if (
+    'responseId' in event &&
+    event._tag !== 'ResponseStarted' &&
+    event.responseId === uncommitted.responseId
+  ) {
     return event._tag === 'ItemCompleted' ? afterItem(uncommitted, event.item) : undefined
   }
 
@@ -235,7 +239,10 @@ const firstStreamed = (saved: ReadonlyArray<ThreadEvent>, signals: ReadonlyArray
     signals.flatMap((signal) => (signal._tag === 'TextDelta' ? [signal.responseId] : [])),
   )
 
-  const committed = saved.find((event) => 'responseId' in event && streaming.has(event.responseId))
+  const committed = saved.find(
+    (event) =>
+      'responseId' in event && event._tag !== 'ResponseStarted' && streaming.has(event.responseId),
+  )
 
   return Math.min(observed?.event.sequence ?? Infinity, committed?.sequence ?? Infinity)
 }

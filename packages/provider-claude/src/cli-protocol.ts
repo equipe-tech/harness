@@ -3,6 +3,7 @@ import type { ImageMediaType } from '@harness/contracts/input-attachment'
 import { Clock, Effect, Option, Schema } from 'effect'
 
 const TokenCount = Schema.optionalKey(Schema.NullOr(Schema.Natural))
+const StopReason = Schema.optionalKey(Schema.NullOr(Schema.String))
 
 const Usage = Schema.Struct({
   input_tokens: TokenCount,
@@ -39,7 +40,7 @@ const ApiEvent = Schema.Struct({
       thinking: Schema.optionalKey(Schema.String),
       signature: Schema.optionalKey(Schema.String),
       partial_json: Schema.optionalKey(Schema.String),
-      stop_reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      stop_reason: StopReason,
     }),
   ),
   usage: Schema.optionalKey(Schema.NullOr(Usage)),
@@ -87,6 +88,7 @@ const KnownMessage = Schema.Union([
     type: Schema.Literal('result'),
     subtype: Schema.String,
     is_error: Schema.optionalKey(Schema.Boolean),
+    stop_reason: StopReason,
     result: Schema.optionalKey(Schema.NullOr(Schema.String)),
     api_error: Schema.optionalKey(Schema.NullOr(Schema.String)),
     api_error_type: Schema.optionalKey(Schema.NullOr(Schema.String)),

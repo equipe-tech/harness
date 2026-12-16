@@ -6,6 +6,7 @@ import type { ThreadSettings } from '@harness/contracts/thread-settings'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Context, Effect, Layer, Option, Result, Schema, SchemaIssue } from 'effect'
 
+import { projectFinalAnswer } from './final-answer.ts'
 import { withdrawRunInterrupts } from './input-queue.ts'
 import { speeds, thinkingLevels } from './model-provider.ts'
 import type { ModelCapability } from './model-provider.ts'
@@ -234,29 +235,6 @@ const isReplyEvent = (event: ThreadEvent): event is ReplyEvent =>
   event._tag === 'RunCancelled' ||
   event._tag === 'RunPaused'
 
-const lastAssistantText = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
-  const last = events.findLast(
-    (event) =>
-      event._tag === 'ItemCompleted' &&
-      event.runId === runId &&
-      event.item._tag === 'AssistantText',
-  )
-
-  if (last?._tag !== 'ItemCompleted') {
-    return undefined
-  }
-
-  return events
-    .flatMap((event) =>
-      event._tag === 'ItemCompleted' &&
-      event.responseId === last.responseId &&
-      event.item._tag === 'AssistantText'
-        ? [event.item.text]
-        : [],
-    )
-    .join('\n\n')
-}
-
 const questionBlock = ({ question, field, options }: Question) => {
   if (field === 'YesNo') {
     return `${question}\n\nAnswer yes or no.`
@@ -297,14 +275,14 @@ const stopOutcome = (
     return { _tag: 'Failed', message: `Worker ${worker} failed: ${stop.failure.message}` }
   }
 
-  const text = lastAssistantText(events, stop.runId)
+  const answer = projectFinalAnswer(events, events.indexOf(stop))
 
   return {
     _tag: 'Completed',
     content:
-      text === undefined
+      answer.length === 0
         ? `Worker ${worker} finished without a final message.`
-        : `Worker ${worker} finished:\n\n${text}`,
+        : `Worker ${worker} finished:\n\n${answer.map(({ text }) => text).join('\n\n')}`,
   }
 }
 
@@ -353,7 +331,7 @@ export const projectWorkerReply = (
 
   return Option.some({
     _tag: 'Stopped',
-    outcome: stopOutcome(worker, later.slice(0, later.indexOf(reply)), reply),
+    outcome: stopOutcome(worker, later, reply),
   })
 }
 

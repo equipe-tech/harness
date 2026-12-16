@@ -1,14 +1,15 @@
 import { ThreadId } from '@harness/contracts/ids'
 import type { ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
-import type { ResponseDecision, ThreadEventData } from '@harness/contracts/thread-event'
+import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Clock, Deferred, Duration, Effect, Fiber, Option, PubSub, Result, Stream } from 'effect'
-import type { Scope, TxReentrantLock } from 'effect'
+import type { Scope, Semaphore, TxReentrantLock } from 'effect'
 
 import { askTool, decodeAsk } from './ask-tool.ts'
 import { ProviderError, selectModelSettings } from './model-provider.ts'
 import type { ModelProvider, ModelRequest, ProviderEvent } from './model-provider.ts'
 import { traceModelResponse } from './model-response-span.ts'
 import type { QuotaLedger } from './quota-ledger.ts'
+import { requiresStop, responseEndEvent, responseStarted } from './response-lifecycle.ts'
 import {
   decodeTask,
   decodeWorkerMessage,
@@ -51,8 +52,6 @@ export type Streaming = {
 
 type ToolFiber = Fiber.Fiber<void, ThreadStoreError>
 
-type ResponseEnded = Extract<ProviderEvent, { _tag: 'ResponseEnded' }>
-
 type RunWait = Extract<
   ThreadEventData,
   { _tag: 'QuestionAsked' | 'TaskDelegated' | 'WorkerMessaged' }
@@ -65,55 +64,6 @@ const unsettledWait = {
   TaskDelegated: 'The response did not finish delegating the task.',
   WorkerMessaged: 'The response did not finish sending the message.',
 } as const
-
-const responseDecision = (toolsRan: boolean, end?: ResponseEnded): ResponseDecision => {
-  if (toolsRan || end?.unfinished) {
-    return 'Continue'
-  }
-
-  return end?.stopReason === 'Length' ? 'OutputLimitReached' : 'End'
-}
-
-const responseEndEvent = (request: ModelRequest, end: ResponseEnded, toolsRan: boolean) =>
-  ({
-    _tag: 'ResponseEnded',
-    runId: request.runId,
-    responseId: request.responseId,
-    decision: responseDecision(toolsRan, end),
-    model: request.model,
-    usage: end.usage,
-    ...(end.timing && { timing: end.timing }),
-    promptCharacters: promptCharacters(request),
-  }) satisfies ThreadEventData
-
-export const responseFailure = ({
-  response,
-  ended,
-  interrupted,
-}: {
-  readonly response: Result.Result<void, ProviderError | ThreadStoreError>
-  readonly ended: Option.Option<ReturnType<typeof responseEndEvent>>
-  readonly interrupted: boolean
-}) => {
-  if (Result.isFailure(response)) {
-    return response.failure
-  }
-
-  if (Option.isNone(ended) && !interrupted) {
-    return new ProviderError({
-      reason: 'MissingResponseEnd',
-      message: 'The provider stream ended without a response end.',
-    })
-  }
-
-  return undefined
-}
-
-export const promptCharacters = ({
-  systemPrompt,
-  tools,
-}: Pick<ModelRequest, 'systemPrompt' | 'tools'>) =>
-  systemPrompt.length + JSON.stringify(tools).length
 
 export const makeResponseRunner = (
   store: typeof ThreadStore.Service,
@@ -183,7 +133,11 @@ export const makeResponseRunner = (
       )
     })
 
-  const streamResponse = (phase: Streaming, settle: Effect.Effect<void>) =>
+  const streamResponse = (
+    phase: Streaming,
+    gate: Semaphore.Semaphore,
+    settle: Effect.Effect<void>,
+  ) =>
     Effect.scopedWith((toolScope) =>
       Effect.gen(function* () {
         const tools: Array<ToolFiber> = []
@@ -378,11 +332,21 @@ export const makeResponseRunner = (
               case 'ResponseEnded': {
                 const end = responseEndEvent(request, event, toolsRan)
 
-                if (waits.length === 0) {
-                  yield* store.append(request.threadId, end)
-                }
+                yield* gate.withPermit(
+                  Effect.uninterruptible(
+                    Effect.gen(function* () {
+                      if (Deferred.isDoneUnsafe(stop)) {
+                        return
+                      }
 
-                ended = Option.some(end)
+                      if (waits.length === 0) {
+                        yield* store.append(request.threadId, end)
+                      }
+
+                      ended = Option.some(end)
+                    }),
+                  ),
+                )
 
                 return false
               }
@@ -394,6 +358,23 @@ export const makeResponseRunner = (
         if (remaining > 0) {
           yield* Effect.raceFirst(Effect.sleep(Duration.millis(remaining)), Deferred.await(stop))
         }
+
+        const started = yield* gate.withPermit(
+          Effect.uninterruptible(
+            Effect.gen(function* () {
+              if (Deferred.isDoneUnsafe(stop)) {
+                return false
+              }
+
+              yield* store.append(
+                request.threadId,
+                responseStarted(request, provider.models, phase.retries),
+              )
+
+              return true
+            }),
+          ),
+        )
 
         const response = yield* traceModelResponse(provider.models, request, (observe) =>
           Stream.suspend(() =>
@@ -414,7 +395,8 @@ export const makeResponseRunner = (
         return {
           response,
           ended,
-          decision: Option.isSome(ended) ? ended.value.decision : responseDecision(toolsRan),
+          started,
+          decision: Option.isSome(ended) ? ended.value.decision : ('Continue' as const),
           produced,
           toolsRan,
           interrupted,
@@ -434,7 +416,7 @@ export const makeResponseRunner = (
     pendingWorkers.size > 0 &&
     !Deferred.isDoneUnsafe(stop) &&
     Result.isSuccess(response) &&
-    Option.exists(ended, (event) => event.decision !== 'Continue')
+    Option.exists(ended, (event) => event.decision !== 'Continue' && !requiresStop(event.decision))
 
   const settleWaits = Effect.fnUntraced(function* (
     phase: Streaming,
@@ -459,7 +441,12 @@ export const makeResponseRunner = (
     const stopped = Deferred.isDoneUnsafe(stop)
     let failure: ProviderError | undefined
 
-    if (Option.isSome(end) && Result.isSuccess(response) && !stopped) {
+    if (
+      Option.isSome(end) &&
+      end.value.decision === 'Continue' &&
+      Result.isSuccess(response) &&
+      !stopped
+    ) {
       const released = yield* Effect.result(releaseSession(request))
 
       if (Result.isSuccess(released)) {
@@ -474,7 +461,7 @@ export const makeResponseRunner = (
     }
 
     yield* store.appendBatch(request.threadId, [
-      ...Option.toArray(end),
+      ...(Deferred.isDoneUnsafe(phase.run.cancel) ? [] : Option.toArray(end)),
       ...waits.map(({ _tag, runId, toolCallId }): ThreadEventData => ({
         _tag: 'ToolCallFinished',
         runId,

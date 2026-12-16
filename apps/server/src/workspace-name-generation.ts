@@ -79,7 +79,10 @@ const readName = Effect.fnUntraced(function* <E>(
 
           return streamed <= responseLimit
         case 'ItemClosed':
-          if (event.item._tag === 'AssistantText') {
+          if (
+            event.item._tag === 'AssistantText' &&
+            (event.item.phase === undefined || event.item.phase === 'FinalAnswer')
+          ) {
             if (output !== undefined || event.item.text.length > responseLimit) {
               return false
             }
@@ -89,7 +92,7 @@ const readName = Effect.fnUntraced(function* <E>(
 
           return event.item._tag !== 'ToolCall'
         case 'ResponseEnded':
-          complete = event.stopReason === 'Stop' && !event.unfinished
+          complete = event.outcome._tag === 'Completed' || event.outcome._tag === 'StopSequence'
 
           return false
         default:

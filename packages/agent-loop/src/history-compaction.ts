@@ -7,7 +7,7 @@ import type { FileOperations } from './history-summary.ts'
 import type { ModelCapability } from './model-provider.ts'
 import { projectRequestInput, withheldThrough } from './request-attachments.ts'
 import type { ModelImageInput } from './request-attachments.ts'
-import { promptCharacters } from './run-response.ts'
+import { promptCharacters } from './response-lifecycle.ts'
 import {
   contextMessages,
   entryMessages,

@@ -109,8 +109,14 @@ _Avoid_: Chat, session, conversation
 The model, thinking level, and speed saved for a thread. They stay fixed until the run ends or is cancelled.
 
 **Run**:
-One pass of the agent loop in a thread, from an input to the model's final response.
+One execution of the agent loop in a thread. It can span many model requests and ends in success, failure, or cancellation.
 _Avoid_: Turn, request
+
+**Response outcome**:
+The provider's report of how one model request ended. The agent loop records its decision separately. Neither the end of a response nor a final message on its own ends a run.
+
+**Message phase**:
+An optional classification of assistant text as commentary, a partial answer, or a final answer. It describes the message, not the run.
 
 **Run pause**:
 A recorded error that stops the agent loop without ending its run. The same run can continue later.

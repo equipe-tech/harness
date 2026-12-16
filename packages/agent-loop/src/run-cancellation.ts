@@ -5,6 +5,7 @@ import { Context, Deferred, Effect, Option, RcMap, Ref } from 'effect'
 
 import type { CodeModeCells } from './code-mode-cells.ts'
 import { withdrawRunInterrupts } from './input-queue.ts'
+import { interruptOpenResponse } from './response-lifecycle.ts'
 import type { Run } from './run-response.ts'
 import { closeOpenTasks } from './task-delegation.ts'
 import type { ThreadControl } from './thread-control.ts'
@@ -55,8 +56,13 @@ export const recoverRun = (
   threadId: ThreadId,
   events: ReadonlyArray<ThreadEvent>,
 ) =>
-  Effect.forEach([...recoveryEvents(events), ...recoverCells(events)], (event) =>
-    store.append(threadId, event),
+  Effect.forEach(
+    [
+      ...interruptOpenResponse(events, Option.getOrUndefined(activeRun(events)), 'Restart'),
+      ...recoveryEvents(events),
+      ...recoverCells(events),
+    ],
+    (event) => store.append(threadId, event),
   )
 
 const recordRunCancellation = (
@@ -67,7 +73,11 @@ const recordRunCancellation = (
 ) => {
   const question = projectPendingQuestion(events)
 
-  const waits = [...withdrawRunInterrupts(events, runId), ...closeOpenTasks(events, runId)]
+  const waits = [
+    ...interruptOpenResponse(events, runId, 'Cancellation'),
+    ...withdrawRunInterrupts(events, runId),
+    ...closeOpenTasks(events, runId),
+  ]
 
   if (question?.runId === runId) {
     waits.push({
@@ -190,11 +200,9 @@ export const makeRunCancellation = (
 
     const paused = pausedRuns.get(threadId)
 
-    if (paused?.id !== runId) {
-      yield* recoverRun(store, threadId, events)
-    }
+    const recovered = paused?.id === runId ? [] : yield* recoverRun(store, threadId, events)
 
-    yield* recordRunCancellation(store, threadId, runId, events)
+    yield* recordRunCancellation(store, threadId, runId, [...events, ...recovered])
 
     pausedRuns.delete(threadId)
 

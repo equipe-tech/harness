@@ -46,6 +46,7 @@ import type { CheckoutAccess } from './checkout-access.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
 import { makeExecutionCount } from './execution-count.ts'
 import { makePausedRunHolds } from './paused-run-holds.ts'
+import { isAttemptMarker } from './quota-pause.ts'
 import { makeQuotaResumes } from './quota-resume.ts'
 import type { QuotaSources } from './quota-resume.ts'
 import { makeRunOwners } from './run-owner.ts'
@@ -173,7 +174,7 @@ export const threadExecutionLayer = <E>(
 
         outputs.observe(output)
 
-        if (output._tag === 'EventAppended') {
+        if (output._tag === 'EventAppended' && !isAttemptMarker(output.event)) {
           confirmProgress(attempts.get(output.threadId), output.event)
         }
 

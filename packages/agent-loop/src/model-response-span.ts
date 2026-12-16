@@ -10,7 +10,7 @@ const endAttributes = (ended: ResponseEnded | undefined) =>
     ? { outcome: 'Unfinished' }
     : {
         outcome: 'Ended',
-        stopReason: ended.stopReason,
+        stopReason: ended.outcome._tag,
         inputTokens: ended.usage.input,
         outputTokens: ended.usage.output,
         cacheReadTokens: ended.usage.cacheRead,

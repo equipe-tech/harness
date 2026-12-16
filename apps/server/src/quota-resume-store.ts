@@ -87,7 +87,9 @@ export const makeQuotaResumeStore = Effect.fnUntraced(function* (database: strin
         AND json_extract(payload, '$._tag') = 'RunPaused'
     ) AND NOT EXISTS (
       SELECT 1 FROM thread_events WHERE thread_id = ${id} AND sequence > ${stopSequence}
-        AND (json_extract(payload, '$._tag') NOT IN ('InputQueued', 'InputWithdrawn')
+        AND (json_extract(payload, '$._tag') NOT IN ('InputQueued', 'InputWithdrawn', 'ResponseStarted')
+          AND NOT (json_extract(payload, '$._tag') = 'ResponseInterrupted'
+            AND json_extract(payload, '$.reason') = 'Restart')
           OR json_extract(payload, '$.continuation') IS NOT NULL)
     )
   `

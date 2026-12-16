@@ -15,6 +15,7 @@ import {
   signal,
   stop,
   thread,
+  toolCall,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
 import { ThreadStore } from './thread-store.ts'
@@ -95,6 +96,43 @@ test('restarts the same run with an interrupt accepted after a committed End', a
   ])
 })
 
+test.each([
+  ['DeadlineExpired', 'DeadlineExpired'],
+  ['Refusal', 'Refusal'],
+  ['Interrupted', 'ProviderInterrupted'],
+  ['Unknown', 'UnknownOutcome'],
+] as const)(
+  'closes %s without another model request even after a tool',
+  async (outcome, reason) => {
+    const provider = scriptedProvider([
+      () =>
+        Stream.make(toolCall('ask', 'question', { questions: [{ question: 'Proceed?' }] }), {
+          _tag: 'ResponseEnded',
+          outcome: { _tag: outcome },
+          usage: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+        }),
+    ])
+
+    const { events, result } = await runWithLoop(
+      provider.layer,
+      [],
+      AgentLoop.use((loop) => loop.submit(thread, 'begin', 'Interrupt')).pipe(
+        Effect.andThen(runAndRead),
+      ),
+    )
+
+    expect(provider.requests).toHaveLength(1)
+    expect(result).toMatchObject({ _tag: 'Failure', failure: { reason } })
+
+    expect(events.filter((event) => event._tag === 'ResponseEnded')).toMatchObject([
+      { outcome: { _tag: outcome }, decision: reason, usage: { input: 1, output: 2 } },
+    ])
+
+    expect(events.some((event) => event._tag === 'QuestionAsked')).toBe(false)
+    expect(events.at(-1)).toMatchObject({ _tag: 'RunEnded', failure: { reason } })
+  },
+)
+
 const liveLimit = async () => {
   const started = Deferred.makeUnsafe<void>()
   const release = Deferred.makeUnsafe<void>()
@@ -104,7 +142,7 @@ const liveLimit = async () => {
   const provider = scriptedProvider([
     () =>
       Stream.fromEffectDrain(waiting).pipe(
-        Stream.concat(Stream.make(assistantText('partial'), responseEnded('Length'))),
+        Stream.concat(Stream.make(assistantText('partial'), responseEnded('OutputLimit'))),
       ),
     stop,
   ])
@@ -163,10 +201,11 @@ test.each([
       { _tag: 'UserMessage', text: 'next input' },
     ])
 
-    expect(events.slice(-5)).toMatchObject([
+    expect(events.slice(-6)).toMatchObject([
       { _tag: 'ResponseEnded', runId: truncated, decision: 'OutputLimitReached' },
       { _tag: 'RunEnded', runId: truncated, failure: { reason: 'OutputLimitReached' } },
       { _tag: 'InputAccepted', runId: next.runId, inputId: followUp },
+      { _tag: 'ResponseStarted', runId: next.runId },
       { _tag: 'ResponseEnded', runId: next.runId, decision: 'End' },
       { _tag: 'RunEnded', runId: next.runId },
     ])

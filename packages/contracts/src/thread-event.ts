@@ -4,6 +4,7 @@ import { BackgroundCommand } from './background-command.ts'
 import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import { InputAttachments } from './input-attachment.ts'
 import { Mentions } from './mention.ts'
+import { ProviderName } from './provider-account.ts'
 import { legacyQuestion, QuestionReply, Questions } from './question.ts'
 import { ThreadSettings } from './thread-settings.ts'
 import { ToolOutcome, TurnItem } from './turn-item.ts'
@@ -40,7 +41,31 @@ const ResponseTiming = Schema.Struct({
 
 export type ResponseTiming = typeof ResponseTiming.Type
 
-const ResponseDecision = Schema.Literals(['Continue', 'End', 'OutputLimitReached'])
+export const ResponseReasonCode = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]{0,63}$/))
+
+const ResponseOutcome = Schema.TaggedUnion({
+  Completed: {},
+  ToolUse: {},
+  Unfinished: {},
+  OutputLimit: {},
+  StopSequence: {},
+  DeadlineExpired: {},
+  Interrupted: {},
+  Refusal: {},
+  Unknown: { reason: Schema.optionalKey(ResponseReasonCode) },
+})
+
+export type ResponseOutcome = typeof ResponseOutcome.Type
+
+const ResponseFailure = Schema.Literals([
+  'OutputLimitReached',
+  'DeadlineExpired',
+  'ProviderInterrupted',
+  'Refusal',
+  'UnknownOutcome',
+])
+
+const ResponseDecision = Schema.Literals(['Continue', 'End', ...ResponseFailure.literals])
 
 export type ResponseDecision = typeof ResponseDecision.Type
 
@@ -75,7 +100,7 @@ export const ProviderFailureReason = Schema.Literals([
   'BillingRestricted',
   'AccountChanged',
   'UsageLimitReached',
-  'OutputLimitReached',
+  ...ResponseFailure.literals,
   'InvalidRequest',
   'ContextOverflow',
   'InvalidResponse',
@@ -134,7 +159,25 @@ export const ThreadEventData = Schema.Union([
   Schema.TaggedStruct('InputAccepted', { inputId: InputId, runId: RunId }),
   Schema.TaggedStruct('InputWithdrawn', { inputId: InputId }),
   Schema.TaggedStruct('ItemCompleted', { runId: RunId, responseId: ResponseId, item: TurnItem }),
+  Schema.TaggedStruct('ResponseStarted', {
+    runId: RunId,
+    responseId: ResponseId,
+    provider: Schema.optionalKey(ProviderName),
+    ...ThreadSettings.fields,
+    attempt: Schema.Int.check(Schema.isGreaterThan(0)),
+  }),
+  Schema.TaggedStruct('ResponseFailed', {
+    runId: RunId,
+    responseId: ResponseId,
+    reason: ProviderFailureReason,
+  }),
+  Schema.TaggedStruct('ResponseInterrupted', {
+    runId: RunId,
+    responseId: ResponseId,
+    reason: Schema.Literals(['Steering', 'Cancellation', 'Restart']),
+  }),
   Schema.TaggedStruct('ResponseEnded', {
+    outcome: Schema.optionalKey(ResponseOutcome),
     runId: RunId,
     responseId: ResponseId,
     decision: Schema.optionalKey(ResponseDecision),

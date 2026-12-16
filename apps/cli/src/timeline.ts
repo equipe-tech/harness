@@ -66,6 +66,9 @@ const eventLine = (now: () => number) =>
       InputAccepted: () => 'Input accepted.',
       InputWithdrawn: () => 'Input withdrawn.',
       ItemCompleted: ({ item }) => itemLine(item),
+      ResponseStarted: () => undefined,
+      ResponseFailed: () => undefined,
+      ResponseInterrupted: () => undefined,
       ResponseEnded: () => undefined,
       ResponseRetryScheduled: ({ reason, attempt, retryAt }) =>
         `Model request failed (${reason}). Retry ${attempt} in ${Math.max(0, Math.ceil((retryAt - now()) / 1000))}s.`,
@@ -215,6 +218,8 @@ export const makeTimeline = (
         discardStreamed(runId)
       },
       InputWithdrawn: ({ inputId }) => queuedSteers.delete(inputId),
+      ResponseFailed: ({ runId, responseId }) => discardStreamed(runId, responseId),
+      ResponseInterrupted: ({ runId, responseId }) => discardStreamed(runId, responseId),
       ResponseEnded: ({ responseId }) => {
         if (streamed?.responseId === responseId) {
           streamed = undefined

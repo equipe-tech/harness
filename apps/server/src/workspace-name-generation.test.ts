@@ -166,9 +166,19 @@ test.each([
     'oversized streamed output',
     [{ _tag: 'TextDelta', text: 'x'.repeat(1025) }, candidate, responseEnded()],
   ],
+  [
+    'commentary instead of an answer',
+    [
+      {
+        _tag: 'ItemClosed',
+        item: { _tag: 'AssistantText', text: '{"name":"title"}', phase: 'Commentary' },
+      },
+      responseEnded(),
+    ],
+  ],
   ['missing stop', [candidate]],
-  ['unfinished response', [candidate, responseEnded('Stop', true)]],
-  ['token cutoff', [candidate, responseEnded('Length')]],
+  ['unfinished response', [candidate, responseEnded('Unfinished')]],
+  ['token cutoff', [candidate, responseEnded('OutputLimit')]],
   ['tool request', [candidate, toolCall('exec'), responseEnded()]],
 ] as const)('returns null for %s', async (_reason, events) => {
   const provider = scriptedProvider([() => Stream.fromIterable(events)])

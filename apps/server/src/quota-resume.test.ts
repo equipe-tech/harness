@@ -100,7 +100,7 @@ test('recovers one opt-in after restart and resumes the bound run without anothe
     }).pipe(Effect.provide(TestClock.layer())),
   ))
 
-test('restores an interrupted claim until the bound run commits its first event', () =>
+test('restores a claim after a started response is interrupted before any confirmed work', () =>
   run(
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()
@@ -134,7 +134,9 @@ test('restores an interrupted claim until the bound run commits its first event'
 
           yield* Deferred.await(entered)
 
-          expect(yield* events).toEqual(before)
+          expect((yield* events).slice(before.length)).toMatchObject([
+            { _tag: 'ResponseStarted', runId, responseId: provider.requestAt(0).responseId },
+          ])
 
           expect(yield* jobs).toEqual([{ thread_id: target.id }])
 
@@ -155,7 +157,16 @@ test('restores an interrupted claim until the bound run commits its first event'
 
       yield* Deferred.await(committed)
 
-      expect((yield* events).at(-1)).toMatchObject({ _tag: 'ItemCompleted', runId: 'limited' })
+      expect((yield* events).slice(before.length + 1)).toMatchObject([
+        {
+          _tag: 'ResponseInterrupted',
+          reason: 'Restart',
+          responseId: provider.requestAt(0).responseId,
+        },
+        { _tag: 'ResponseStarted', runId, responseId: provider.requestAt(1).responseId },
+        { _tag: 'ItemCompleted', runId: 'limited' },
+      ])
+
       expect(provider.requests).toHaveLength(2)
       expect(provider.requestAt(1)).toMatchObject({ runId: 'limited', account: { value: 'work' } })
       expect(yield* TestClock.withLive(pollUntil(jobs, (rows) => rows.length === 0))).toEqual([])
@@ -165,14 +176,7 @@ test('restores an interrupted claim until the bound run commits its first event'
 test('retries a claimed schedule when storage rejects all progress', () =>
   run(
     Effect.gen(function* () {
-      const entered = yield* Deferred.make<void>()
-
-      const provider = scriptedProvider([
-        () => Stream.unwrap(Deferred.succeed(entered, undefined).pipe(Effect.as(answer()))),
-        answer,
-      ])
-
-      const { start, seed, request, database, detail, events } = yield* fixture(recover, provider)
+      const { start, seed, request, database, detail, events, provider } = yield* fixture(recover)
 
       yield* seed
 
@@ -187,7 +191,16 @@ test('retries a claimed schedule when storage rejects all progress', () =>
 
       yield* TestClock.setTime(2000)
 
-      yield* Deferred.await(entered)
+      yield* TestClock.testClockWith((clock) =>
+        TestClock.withLive(
+          pollUntil(
+            Effect.sync(() => clock.stateUnsafe().sleeps.some(([at]) => at === 62_000)),
+            Boolean,
+          ),
+        ),
+      )
+
+      expect(provider.requests).toHaveLength(0)
 
       const paused = yield* TestClock.withLive(
         pollUntil(detail, (thread) => thread.quotaResume !== undefined),
@@ -201,8 +214,8 @@ test('retries a claimed schedule when storage rejects all progress', () =>
 
       yield* TestClock.withLive(pollUntil(events, (history) => history.at(-1)?._tag === 'RunEnded'))
 
-      expect(provider.requests).toHaveLength(2)
-      expect(provider.requestAt(1).runId).toBe(runId)
+      expect(provider.requests).toHaveLength(1)
+      expect(provider.requestAt(0).runId).toBe(runId)
     }).pipe(Effect.provide(TestClock.layer())),
   ))
 

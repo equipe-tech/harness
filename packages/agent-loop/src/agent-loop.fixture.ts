@@ -2,6 +2,7 @@ import { appendFile } from 'node:fs/promises'
 
 import { BunServices } from '@effect/platform-bun'
 import { ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { ResponseOutcome } from '@harness/contracts/thread-event'
 import { Deferred, Effect, Layer, Schema, Stream } from 'effect'
 import type { Scope } from 'effect'
 
@@ -159,12 +160,10 @@ export const assistantText = (text: string): ProviderEvent => ({
 })
 
 export const responseEnded = (
-  stopReason: 'Stop' | 'ToolUse' | 'Length' = 'Stop',
-  unfinished = false,
+  outcome: Exclude<ResponseOutcome['_tag'], 'Unknown'> = 'Completed',
 ): ProviderEvent => ({
   _tag: 'ResponseEnded',
-  stopReason,
-  unfinished,
+  outcome: { _tag: outcome },
   usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 })
 

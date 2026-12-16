@@ -1,5 +1,6 @@
+import { projectFinalAnswer } from '@harness/agent-loop/final-answer'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
-import type { ResponseId, RunId } from '@harness/contracts/ids'
+import type { RunId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 
@@ -9,9 +10,6 @@ type Item = Extract<ThreadEvent, { _tag: 'ItemCompleted' }>
 
 type Run = {
   retriedFirst?: boolean
-  ended?: ResponseId
-  final?: ResponseId
-  lastText?: number
   readonly responses: Array<Response>
 }
 
@@ -56,51 +54,44 @@ const totals = ({ responses, retriedFirst }: Run): ThreadDetail['runUsage'] => {
   }
 }
 
-const responseEvent = (event: ThreadEvent) =>
-  event._tag === 'ResponseEnded' ||
-  event._tag === 'ItemCompleted' ||
-  event._tag === 'ResponseRetryScheduled' ||
-  event._tag === 'RunEnded'
-
 const collectRuns = (history: ReadonlyArray<ThreadEvent>) => {
   const runs = new Map<RunId, Run>()
+  const finalParts = new Map<number, 'Part' | 'Last'>()
 
-  for (const event of history.values().filter(responseEvent)) {
-    const run: Run = runs.get(event.runId) ?? { responses: [] }
+  for (const [index, event] of history.entries()) {
+    if (event._tag === 'RunEnded') {
+      const parts = projectFinalAnswer(history, index)
 
-    if (event._tag === 'ResponseEnded') {
-      run.responses.push(event)
-
-      run.ended = event.responseId
-    } else if (event._tag === 'RunEnded') {
-      if (run.ended && event.failure === undefined) {
-        run.final = run.ended
-      }
-    } else {
-      delete run.ended
-
-      if (event._tag === 'ResponseRetryScheduled') {
-        run.retriedFirst ??= run.responses.length === 0
-      } else if (event.item._tag === 'AssistantText') {
-        run.lastText = event.sequence
+      for (const [position, { sequence }] of parts.entries()) {
+        finalParts.set(sequence, position === parts.length - 1 ? 'Last' : 'Part')
       }
     }
 
-    runs.set(event.runId, run)
+    if (event._tag === 'ResponseEnded' || event._tag === 'ResponseRetryScheduled') {
+      const run: Run = runs.get(event.runId) ?? { responses: [] }
+
+      if (event._tag === 'ResponseEnded') {
+        run.responses.push(event)
+      } else {
+        run.retriedFirst ??= run.responses.length === 0
+      }
+
+      runs.set(event.runId, run)
+    }
   }
 
-  return runs
+  return { runs, finalParts }
 }
 
 export const projectResponses = (history: ReadonlyArray<ThreadEvent>) => {
   const { lastRunId } = projectThreadRun(history)
-  const runs = collectRuns(history)
+  const { runs, finalParts } = collectRuns(history)
   const usage = new Map(Array.from(runs, ([id, run]) => [id, totals(run)]))
 
-  const answer = ({ runId, responseId, sequence }: Item) => {
-    const run = runs.get(runId)
+  const answer = ({ runId, sequence }: Item) => {
+    const part = finalParts.get(sequence)
 
-    if (run?.final !== responseId) {
+    if (!part) {
       return {}
     }
 
@@ -108,7 +99,7 @@ export const projectResponses = (history: ReadonlyArray<ThreadEvent>) => {
 
     return {
       final: true as const,
-      ...(runUsage && sequence === run.lastText && { runUsage }),
+      ...(runUsage && part === 'Last' && { runUsage }),
     }
   }
 

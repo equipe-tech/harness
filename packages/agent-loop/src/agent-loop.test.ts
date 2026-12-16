@@ -155,6 +155,10 @@ test('interrupts a response without discarding closed items or stopping started 
     ['description', 'inputSchema', 'name'],
   ])
 
+  expect(beforeRelease.filter((event) => event._tag === 'ResponseInterrupted')).toMatchObject([
+    { runId: initial.runId, responseId: initial.responseId, reason: 'Steering' },
+  ])
+
   expect(published).toEqual([
     {
       threadId: thread,
@@ -238,8 +242,7 @@ test('commits the usage of each ended response with its model and prompt size', 
     () =>
       Stream.make(assistantText('done'), {
         _tag: 'ResponseEnded',
-        stopReason: 'Stop',
-        unfinished: false,
+        outcome: { _tag: 'Completed' },
         usage,
       }),
   ])
@@ -264,7 +267,8 @@ test('commits the usage of each ended response with its model and prompt size', 
   expect(events.filter((event) => event._tag === 'ResponseEnded')).toEqual([
     {
       _tag: 'ResponseEnded',
-      sequence: 4,
+      outcome: { _tag: 'Completed' },
+      sequence: 5,
       recordedAt: expect.any(Number),
       runId: request.runId,
       responseId: request.responseId,
@@ -405,7 +409,7 @@ test('holds follow-up input until the previous run ends', async () => {
           Effect.andThen(Deferred.await(release)),
           Effect.as(assistantText('first response')),
         ),
-      ).pipe(Stream.concat(Stream.make(responseEnded('Stop', true)))),
+      ).pipe(Stream.concat(Stream.make(responseEnded('Unfinished')))),
     stop,
     stop,
   ])
@@ -609,6 +613,8 @@ test('cancels a run left open by a provider failure', async () => {
   expect(beforeCancel.map((event) => event._tag)).toEqual([
     'InputQueued',
     'InputAccepted',
+    'ResponseStarted',
+    'ResponseFailed',
     'RunPaused',
   ])
 
@@ -675,7 +681,7 @@ test('ends a truncated response as a failure and keeps its partial answer for ex
   const usage = { input: 12, output: 1024, cacheRead: 0, cacheWrite: 0 }
 
   const provider = scriptedProvider([
-    () => Stream.make(assistantText('partial'), { ...responseEnded('Length'), usage }),
+    () => Stream.make(assistantText('partial'), { ...responseEnded('OutputLimit'), usage }),
     stop,
   ])
 
@@ -707,6 +713,7 @@ test('ends a truncated response as a failure and keeps its partial answer for ex
   })
 
   expect(failed.slice(2)).toMatchObject([
+    { _tag: 'ResponseStarted', attempt: 1 },
     { _tag: 'ItemCompleted', item: { _tag: 'AssistantText', text: 'partial' } },
     { _tag: 'ResponseEnded', decision: 'OutputLimitReached', usage },
     { _tag: 'RunEnded', failure: { reason: 'OutputLimitReached' } },
@@ -724,6 +731,7 @@ test('ends a truncated response as a failure and keeps its partial answer for ex
   expect(events.slice(failed.length)).toMatchObject([
     { _tag: 'InputQueued', continuation: true },
     { _tag: 'InputAccepted', runId: resumed.runId },
+    { _tag: 'ResponseStarted', runId: resumed.runId },
     { _tag: 'ResponseEnded', decision: 'End' },
     { _tag: 'RunEnded', runId: resumed.runId },
   ])
@@ -737,7 +745,7 @@ test('discards an open item at the output limit and runs closed tool calls', asy
       Stream.make(
         toolCall('exec', 'cell', readCell),
         { _tag: 'TextDelta', text: 'truncated' } satisfies ProviderEvent,
-        responseEnded('Length'),
+        responseEnded('OutputLimit'),
       ),
     stop,
   ])

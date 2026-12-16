@@ -140,7 +140,6 @@ test('concurrent retries recover one queued input and echo it before the provide
       const send = rpc.SubmitThreadInput(retry(id))
       const receipts = yield* Effect.all([send, send], { concurrency: 'unbounded' })
       const detail = yield* rpc.GetThread({ id })
-      const history = yield* store.read(id)
 
       expect(detail.timeline).toMatchObject([
         { _tag: 'Message', role: 'User', inputId: 'lost-receipt', text: 'Resume the review.' },
@@ -148,13 +147,19 @@ test('concurrent retries recover one queued input and echo it before the provide
 
       yield* Deferred.await(entered)
 
-      return { changed, receipts, history, requests }
+      return { changed, receipts, history: yield* store.read(id), requests }
     }),
   )
 
   expect(result.changed.reason).toBe('InvalidInput')
   expect(result.receipts).toEqual([InputId.make('lost-receipt'), InputId.make('lost-receipt')])
-  expect(result.history.map(({ _tag }) => _tag)).toEqual(['InputQueued', 'InputAccepted'])
+
+  expect(result.history.map(({ _tag }) => _tag)).toEqual([
+    'InputQueued',
+    'InputAccepted',
+    'ResponseStarted',
+  ])
+
   expect(result.requests).toHaveLength(1)
 })
 
@@ -308,6 +313,7 @@ test('a queued follow-up survives cancellation of the older run that never accep
   expect(history.slice(3)).toMatchObject([
     { _tag: 'RunCancelled', runId: 'older' },
     { _tag: 'InputAccepted', inputId: 'lost-receipt' },
+    { _tag: 'ResponseStarted', attempt: 1 },
   ])
 })
 

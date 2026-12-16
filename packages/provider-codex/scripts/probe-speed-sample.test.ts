@@ -7,6 +7,7 @@ import { FetchHttpClient } from 'effect/http'
 import {
   execute,
   frame,
+  item,
   message,
   request,
   sse,
@@ -120,6 +121,14 @@ test('excludes a response with extra whitespace', async () => {
   const measured = await execute(measure([text(output), message(output) + end(0)]))
 
   expect(measured).toMatchObject({ sample: null, reading: { outputMatches: false } })
+})
+
+test('excludes a refusal even when its text matches the speed sample exactly', async () => {
+  const refused = item({ type: 'message', content: [{ type: 'refusal', refusal: answer }] })
+
+  const measured = await execute(measure([text(answer), refused + end(0)]))
+
+  expect(measured).toMatchObject({ sample: null, reading: { outputMatches: true } })
 })
 
 test('reports a failed non-streaming response to the billing observer', async () => {

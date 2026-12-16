@@ -196,7 +196,12 @@ const failedResults = [
   ['malformed stream', { terminal_reason: 'api_error', api_error_status: null }, 'StreamFailed'],
   [
     'dead proxy',
-    { terminal_reason: 'api_error', api_error_status: null, api_error: 'connection_failed' },
+    {
+      terminal_reason: 'api_error',
+      api_error_status: null,
+      api_error: 'connection_failed',
+      stop_reason: 'end_turn',
+    },
     'TransportFailed',
   ],
   ['older CLI without reason fields', {}, 'StreamFailed'],
@@ -264,6 +269,29 @@ const replay = async (frames: ReadonlyArray<Schema.Json>) => {
 }
 
 const api = (event: Schema.Json) => ({ type: 'stream_event', event })
+
+test('does not infer model completion from CLI success alone', async () => {
+  const { events } = await replay([{ type: 'result', subtype: 'success' }])
+
+  expect(events).toMatchObject([{ _tag: 'ResponseEnded', outcome: { _tag: 'Unknown' } }])
+})
+
+test('uses the result stop reason only when there is no streamed outcome', async () => {
+  const result = { type: 'result', subtype: 'success', stop_reason: 'refusal' }
+
+  const fallback = await replay([result])
+
+  const streamed = await replay([
+    api({ type: 'message_delta', delta: { stop_reason: 'max_tokens' } }),
+    result,
+  ])
+
+  expect(fallback.events).toMatchObject([{ _tag: 'ResponseEnded', outcome: { _tag: 'Refusal' } }])
+
+  expect(streamed.events).toMatchObject([
+    { _tag: 'ResponseEnded', outcome: { _tag: 'OutputLimit' } },
+  ])
+})
 
 test('times thinking from the first nonempty delta through message stop, not the later CLI result', async () => {
   const { events } = await replay([

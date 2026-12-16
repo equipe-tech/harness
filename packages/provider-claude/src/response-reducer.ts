@@ -2,11 +2,12 @@ import { responseTiming } from '@harness/agent-loop/model-provider'
 import type { ProviderEvent } from '@harness/agent-loop/model-provider'
 import type { ResponseItem } from '@harness/agent-loop/thread-projections'
 import { ToolCallId } from '@harness/contracts/ids'
-import type { ModelUsage } from '@harness/contracts/thread-event'
-import { Option } from 'effect'
+import { ResponseReasonCode } from '@harness/contracts/thread-event'
+import type { ModelUsage, ResponseOutcome } from '@harness/contracts/thread-event'
+import { Option, Schema } from 'effect'
 
 import { decodeToolArguments } from './cli-protocol.ts'
-import type { ApiEvent, WireUsage } from './cli-protocol.ts'
+import type { ApiEvent, CliResult, WireUsage } from './cli-protocol.ts'
 
 type Draft =
   | { readonly _tag: 'AssistantText'; readonly text: string }
@@ -26,8 +27,7 @@ type ResponseState = {
   readonly firstDeltaAt?: bigint
   readonly model: string | undefined
   readonly drafts: ReadonlyMap<number, Draft>
-  readonly stopReason: ResponseEnd['stopReason']
-  readonly stopped: boolean
+  readonly outcome?: ResponseOutcome
   readonly usage: ModelUsage
 }
 
@@ -60,8 +60,6 @@ export const startResponse = (startedAt: bigint, model?: string): ResponseState 
   startedAt,
   model,
   drafts: new Map(),
-  stopReason: 'Stop',
-  stopped: false,
   usage: noUsage,
 })
 
@@ -203,43 +201,55 @@ const blockTransition = (state: ResponseState, event: ApiEvent, index: number): 
   return { state }
 }
 
-const stopReason = (reason: string | null | undefined, previous: ResponseEnd['stopReason']) => {
+const responseOutcome = (reason: string | null | undefined): ResponseOutcome => {
   switch (reason) {
-    case 'tool_use':
-      return 'ToolUse'
-    case 'max_tokens':
-      return 'Length'
     case 'end_turn':
+      return { _tag: 'Completed' }
+    case 'tool_use':
+      return { _tag: 'ToolUse' }
+    case 'max_tokens':
+      return { _tag: 'OutputLimit' }
     case 'stop_sequence':
-      return 'Stop'
+      return { _tag: 'StopSequence' }
+    case 'pause_turn':
+      return { _tag: 'Unfinished' }
+    case 'refusal':
+      return { _tag: 'Refusal' }
     default:
-      return previous
+      return Schema.is(ResponseReasonCode)(reason)
+        ? { _tag: 'Unknown', reason }
+        : { _tag: 'Unknown' }
   }
 }
 
-export const endResponse = (
+const endResponse = (
   state: ResponseState,
   receivedAt: bigint,
+  outcome: ResponseOutcome,
   usage = state.usage,
 ): ResponseEnd => ({
   _tag: 'ResponseEnded',
-  stopReason: state.stopReason,
-  unfinished: false,
+  outcome,
   usage,
   ...responseTiming(state.startedAt, state.firstDeltaAt, receivedAt),
 })
 
+export const endFromResult = (state: ResponseState, result: CliResult): ResponseEnd =>
+  endResponse(
+    state,
+    result.receivedAt,
+    state.outcome ?? responseOutcome(result.stop_reason),
+    readUsage(result.usage),
+  )
+
 const messageDelta = (state: ResponseState, event: ApiEvent): Transition => {
   const reason = event.delta?.stop_reason
 
-  const next = {
-    ...state,
-    stopReason: stopReason(reason, state.stopReason),
-    stopped: state.stopped || typeof reason === 'string',
-    usage: readUsage(event.usage, state.usage),
-  }
+  const next = { ...state, usage: readUsage(event.usage, state.usage) }
 
-  return typeof reason === 'string' ? { state: next, confirms: true } : { state: next }
+  return reason
+    ? { state: { ...next, outcome: responseOutcome(reason) }, confirms: true }
+    : { state: next }
 }
 
 export const reduceEvent = (state: ResponseState, event: ApiEvent): Transition => {
@@ -254,8 +264,8 @@ export const reduceEvent = (state: ResponseState, event: ApiEvent): Transition =
     case 'message_delta':
       return messageDelta(state, event)
     case 'message_stop':
-      return state.stopped
-        ? { state, event: endResponse(state, event.receivedAt) }
+      return state.outcome
+        ? { state, event: endResponse(state, event.receivedAt, state.outcome) }
         : { state, cut: true }
     default:
       if (event.index !== undefined) {

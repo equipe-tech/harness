@@ -9,6 +9,7 @@ import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contr
 import { legacyQuestion } from '@harness/contracts/question'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect, FileSystem } from 'effect'
+import type { Schema } from 'effect'
 
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
@@ -151,6 +152,82 @@ test('previews only the current form or committed final answer of a listed coord
 
       expect(yield* reader.GetThreadAlertPreviews({ keys: [legacy] })).toEqual([
         { ...legacy, text: 'Previously saved answer' },
+      ])
+
+      const phased = (value: string, phase: 'Commentary' | 'PartialAnswer' | 'FinalAnswer') => ({
+        ...text(final, value),
+        item: { _tag: 'AssistantText', text: value, phase },
+      })
+
+      const seed = (name: string, events: ReadonlyArray<Schema.Json>) => {
+        const id = ThreadId.make(name)
+
+        db.run("INSERT INTO threads (id, cwd, model, thinking) VALUES (?, '/d', 'stub', 'low')", [
+          id,
+        ])
+
+        for (const [index, event] of [accepted, ...events, ended].entries()) {
+          db.run('INSERT INTO thread_events (thread_id, sequence, payload) VALUES (?, ?, ?)', [
+            id,
+            index + 1,
+            JSON.stringify(event),
+          ])
+        }
+
+        return { id, sequence: events.length + 2, kind: 'Done' } as const
+      }
+
+      const explicit = seed('explicit', [
+        phased('Older attempt', 'FinalAnswer'),
+        { _tag: 'ResponseStarted', runId, responseId: final },
+        text(final, 'Unphased'),
+        phased('Checking', 'Commentary'),
+        phased('Draft', 'PartialAnswer'),
+        phased('~~~js\nprivate\n~~~', 'FinalAnswer'),
+        phased('Published', 'FinalAnswer'),
+        { ...response(final, 'End'), outcome: { _tag: 'Completed' } },
+      ])
+
+      const draft = seed('draft', [
+        phased('Checking', 'Commentary'),
+        phased('Draft', 'PartialAnswer'),
+        response(final, 'End'),
+      ])
+
+      const interrupted = seed('interrupted', [
+        text(final, 'Previous'),
+        response(final, 'End'),
+        { _tag: 'ResponseInterrupted', runId, responseId: progress },
+      ])
+
+      const failed = seed('failed', [
+        text(final, 'Previous'),
+        response(final, 'End'),
+        { _tag: 'ResponseFailed', runId, responseId: progress },
+      ])
+
+      const limited = seed('limited', [
+        text(final, 'Cut short'),
+        { ...response(final), outcome: { _tag: 'OutputLimit' } },
+      ])
+
+      const tool = seed('tool', [
+        text(final, 'Before tool'),
+        { ...text(final, ''), item: { _tag: 'ToolCall', toolCallId, name: 'read', arguments: {} } },
+        response(final),
+      ])
+
+      expect(
+        yield* reader.GetThreadAlertPreviews({
+          keys: [explicit, draft, interrupted, failed, limited, tool],
+        }),
+      ).toEqual([
+        { ...explicit, text: 'Published' },
+        { ...draft, text: null },
+        { ...interrupted, text: null },
+        { ...failed, text: null },
+        { ...limited, text: null },
+        { ...tool, text: null },
       ])
     }).pipe(
       Effect.provide(ThreadStore.sqlite(filename)),

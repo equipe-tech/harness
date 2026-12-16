@@ -446,10 +446,8 @@ export const replayDecision = (
     (event) =>
       'runId' in event &&
       event.runId === runId &&
-      (event._tag === 'ResponseEnded' ||
+      ('responseId' in event ||
         event._tag === 'InputAccepted' ||
-        event._tag === 'ItemCompleted' ||
-        event._tag === 'ResponseRetryScheduled' ||
         (event._tag === 'RunPaused' && event.reason !== 'ThreadStoreFailed')),
   )
 

@@ -242,6 +242,9 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
           calls.set(callKey({ runId: event.runId, toolCallId: item.toolCallId }), item)
         }
       },
+      ResponseStarted: () => {},
+      ResponseFailed: () => {},
+      ResponseInterrupted: () => {},
       ResponseEnded: () => {},
       ResponseRetryScheduled: (event) => {
         const { sequence, reason, attempt, retryAt } = event

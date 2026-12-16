@@ -579,7 +579,7 @@ test('does not launch a command whose working directory resolves after an interr
               }),
               end('ToolUse'),
             )
-          : Stream.make(end('Stop')),
+          : Stream.make(end('Completed')),
       Layer.succeed(ToolWorkingDirectory, {
         forThread: () =>
           Deferred.succeed(resolving, undefined).pipe(
@@ -667,7 +667,7 @@ test.each(['resolves its working directory', 'checks its workdir'] as const)(
           )
         }
 
-        return Stream.make(end('Stop'))
+        return Stream.make(end('Completed'))
       }
 
       const layer = loopLayer(
@@ -798,7 +798,7 @@ const collectAfter = (
         )
       }
 
-      return Stream.make(end('Stop'))
+      return Stream.make(end('Completed'))
     }
 
     const program = Effect.gen(function* () {

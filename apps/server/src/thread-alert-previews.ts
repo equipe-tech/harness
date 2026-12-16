@@ -1,3 +1,4 @@
+import { finalResponseOutcomes, responseBoundaries } from '@harness/agent-loop/final-answer'
 import { lifecycleEvent } from '@harness/agent-loop/thread-store'
 import { ThreadAlertPreview, ThreadAlertPreviewKeys } from '@harness/contracts/workspace-rpc'
 import type { SqlClient, Statement } from 'effect/sql'
@@ -7,22 +8,27 @@ const finalResponse = (sql: SqlClient.SqlClient) => {
   const boundary = sql`
     SELECT sequence FROM thread_events
     WHERE thread_id = cause.thread_id AND sequence < response.sequence
-      AND json_extract(payload, '$._tag') IN (
-        'InputAccepted', 'ResponseEnded', 'ResponseRetryScheduled', 'RunEnded', 'RunCancelled', 'RunPaused'
-      )
+      AND json_extract(payload, '$._tag') IN ${sql.in(responseBoundaries)}
     ORDER BY sequence DESC LIMIT 1
   `
 
   const assistantText = sql`
-    SELECT group_concat(json_extract(item.payload, '$.item.text'), char(10) ORDER BY item.sequence)
+    SELECT COALESCE(
+      group_concat(json_extract(item.payload, '$.item.text'), char(10) ORDER BY item.sequence)
+        FILTER (WHERE json_extract(item.payload, '$.item.phase') = 'FinalAnswer'),
+      group_concat(json_extract(item.payload, '$.item.text'), char(10) ORDER BY item.sequence)
+        FILTER (WHERE json_type(item.payload, '$.item.phase') IS NULL)
+    )
     FROM thread_events item
     WHERE item.thread_id = cause.thread_id AND item.sequence < response.sequence
       AND item.sequence > COALESCE((${boundary}), 0)
       AND json_extract(item.payload, '$._tag') = 'ItemCompleted'
       AND json_extract(item.payload, '$.runId') = json_extract(cause.payload, '$.runId')
       AND json_extract(item.payload, '$.responseId') = json_extract(response.payload, '$.responseId')
-      AND json_extract(item.payload, '$.item._tag') = 'AssistantText'
-      AND json_type(item.payload, '$.item.text') = 'text'
+      AND (json_extract(item.payload, '$.item._tag') = 'ToolCall'
+        OR (json_extract(item.payload, '$.item._tag') = 'AssistantText'
+          AND json_type(item.payload, '$.item.text') = 'text'))
+    HAVING count(*) FILTER (WHERE json_extract(item.payload, '$.item._tag') = 'ToolCall') = 0
   `
 
   return sql`
@@ -30,13 +36,12 @@ const finalResponse = (sql: SqlClient.SqlClient) => {
       AND json_extract(response.payload, '$.runId') = json_extract(cause.payload, '$.runId')
       AND (json_type(response.payload, '$.decision') IS NULL
         OR json_extract(response.payload, '$.decision') = 'End')
+      AND (json_type(response.payload, '$.outcome') IS NULL
+        OR json_extract(response.payload, '$.outcome._tag') IN ${sql.in(finalResponseOutcomes)})
       THEN (${assistantText}) END
     FROM thread_events response
     WHERE response.thread_id = cause.thread_id AND response.sequence < cause.sequence
-      AND json_extract(response.payload, '$._tag') IN (
-        'ResponseEnded', 'ItemCompleted', 'ResponseRetryScheduled', 'InputAccepted',
-        'RunEnded', 'RunCancelled', 'RunPaused'
-      )
+      AND json_extract(response.payload, '$._tag') IN ${sql.in([...responseBoundaries, 'ItemCompleted'])}
     ORDER BY response.sequence DESC LIMIT 1
   `
 }

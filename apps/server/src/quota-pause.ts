@@ -3,10 +3,15 @@ import { projectPendingQuestion } from '@harness/agent-loop/thread-status'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Option } from 'effect'
 
-const heldTags = new Set<ThreadEvent['_tag']>(['InputQueued', 'InputWithdrawn'])
+export const isAttemptMarker = (event: ThreadEvent) =>
+  event._tag === 'ResponseStarted' ||
+  (event._tag === 'ResponseInterrupted' && event.reason === 'Restart')
 
 export const heldPause = (events: ReadonlyArray<ThreadEvent>) => {
-  const pause = events.findLast(({ _tag }) => !heldTags.has(_tag))
+  const pause = events.findLast(
+    (event) =>
+      event._tag !== 'InputQueued' && event._tag !== 'InputWithdrawn' && !isAttemptMarker(event),
+  )
 
   if (
     pause?._tag !== 'RunPaused' ||

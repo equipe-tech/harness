@@ -33,7 +33,12 @@ const keptReasoning = response('cut-thinking', {
   signature: { model, value: 'kept-signature' },
 })
 
-const keptText = response('cut-text', { _tag: 'AssistantText', text: '17 is prime.' })
+const keptText = response('cut-text', {
+  _tag: 'AssistantText',
+  text: '17 is prime.',
+  phase: 'PartialAnswer',
+})
+
 const retryAnswer = response('retry', { _tag: 'AssistantText', text: 'The answer is 17.' })
 
 const nextPrompt = {

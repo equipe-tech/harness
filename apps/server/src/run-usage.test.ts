@@ -23,15 +23,51 @@ const response = {
   usage: { input: 80, cacheRead: 200, cacheWrite: 20, cacheWriteOneHour: 5, output: 100 },
 } as const
 
-const text = (value: string): ThreadEventData => ({
-  _tag: 'ItemCompleted',
-  runId,
-  responseId,
-  item: { _tag: 'AssistantText', text: value },
-})
+const text = (value: string) =>
+  ({
+    _tag: 'ItemCompleted',
+    runId,
+    responseId,
+    item: { _tag: 'AssistantText', text: value },
+  }) as const
 
 const project = (events: ReadonlyArray<ThreadEventData>) =>
   projectWork(events.map((event, i) => ({ ...event, sequence: i + 1, recordedAt: i * 60_000 })))
+
+test('marks only final parts for Zen and attaches usage to the last one, not trailing commentary', () => {
+  const phased = (value: string, phase: 'Commentary' | 'PartialAnswer' | 'FinalAnswer') => {
+    const event = text(value)
+
+    return { ...event, item: { ...event.item, phase } }
+  }
+
+  const { timeline } = project([
+    accept(runId),
+    text('Unphased'),
+    phased('Draft', 'PartialAnswer'),
+    phased('First', 'FinalAnswer'),
+    phased('Second', 'FinalAnswer'),
+    phased('Aside', 'Commentary'),
+    { ...response, decision: 'End' },
+    { _tag: 'RunEnded', runId },
+  ])
+
+  expect(
+    timeline.flatMap((entry) =>
+      entry._tag === 'Message' ? [[entry.text, entry.final, entry.runUsage]] : [],
+    ),
+  ).toEqual([
+    ['Unphased', undefined, undefined],
+    ['Draft', undefined, undefined],
+    ['First', true, undefined],
+    [
+      'Second',
+      true,
+      { inputTokens: 300, outputTokens: 100, cacheReadTokens: 200, cacheWriteTokens: 20 },
+    ],
+    ['Aside', undefined, undefined],
+  ])
+})
 
 test('does not attribute retry latency to the first request or discard latency on later retries', () => {
   const retry = {
