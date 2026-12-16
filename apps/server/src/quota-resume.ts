@@ -11,12 +11,12 @@ import type {
 import { threadRunIsLive } from '@harness/thread-runtime/thread-runtime'
 import { Array, Clock, Deferred, Effect, FileSystem, Option } from 'effect'
 
-import { heldPause, quotaPause } from './quota-pause.ts'
+import type { ContinuationClaim } from './continuation-claim.ts'
+import { heldPause, isAttemptMarker, quotaPause } from './quota-pause.ts'
 import { makeQuotaResumeStore } from './quota-resume-store.ts'
 import type { ResumeJob } from './quota-resume-store.ts'
 import { makeScheduledWakes } from './scheduled-wakes.ts'
 import { clientInputRejection, savedEvents, storedThread } from './thread-attempt.ts'
-import type { ContinuationClaim } from './thread-attempt.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import type { MeterSources } from './workspace-meters.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -183,7 +183,11 @@ const setup = Effect.fnUntraced(function* (
       Effect.suspend(() =>
         execution.busy(job.id)
           ? Effect.fail(new WorkspaceError({ reason: 'Busy' }))
-          : execution.continuation(job.id, { runId: job.runId, acquire }),
+          : execution.continuation(job.id, {
+              runId: job.runId,
+              acquire,
+              progress: (event) => !isAttemptMarker(event),
+            }),
       ),
     )
 

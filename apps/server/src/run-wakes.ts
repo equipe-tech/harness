@@ -7,9 +7,9 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
+import type { ContinuationClaim } from './continuation-claim.ts'
 import { makeScheduledWakes } from './scheduled-wakes.ts'
 import { savedEvents } from './thread-attempt.ts'
-import type { ContinuationClaim } from './thread-attempt.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 type Execution = {
@@ -76,7 +76,11 @@ export const makeRunWakes = Effect.fnUntraced(function* (database: string, execu
       Effect.suspend(() =>
         execution.busy(wake.id)
           ? Effect.fail(new WorkspaceError({ reason: 'Busy' }))
-          : execution.continuation(wake.id, { runId: wake.runId, acquire: Effect.asVoid(acquire) }),
+          : execution.continuation(wake.id, {
+              runId: wake.runId,
+              acquire: Effect.asVoid(acquire),
+              progress: () => true,
+            }),
       ),
     )
 
