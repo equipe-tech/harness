@@ -166,21 +166,21 @@ const makeBridge = (vm: QuickJS) => {
   const drain = () => {
     vm.executePendingJobs()
 
+    flush()
+
     return pending.size === 0
   }
 
   return { invoke, print, receive, drain, pending, flush }
 }
 
-const sendResult = (
+const terminalMessage = (
   vm: QuickJS,
   render: JSValueHandle,
   result: Awaited<ReturnType<QuickJS['resolvePromise']>> | void,
-) => {
+): WorkerMessage => {
   if (result === undefined) {
-    send(formatError('The cell is waiting on a promise with no pending tool calls.'))
-
-    return
+    return formatError('The cell is waiting on a promise with no pending tool calls.')
   }
 
   if ('error' in result) {
@@ -188,14 +188,10 @@ const sendResult = (
     using message = error.getProp('message')
     using stack = error.getProp('stack')
 
-    send(
-      formatError(
-        message.isString ? message.toString() : error.toString(),
-        stack.isString ? stack.toString() : undefined,
-      ),
+    return formatError(
+      message.isString ? message.toString() : error.toString(),
+      stack.isString ? stack.toString() : undefined,
     )
-
-    return
   }
 
   using completion = result.value
@@ -204,10 +200,10 @@ const sendResult = (
   if (value.isString) {
     const { text, ...retention } = retainCellText(value.toString())
 
-    send({ _tag: 'Done', value: text, ...retention })
-  } else {
-    send({ _tag: 'Done' })
+    return { _tag: 'Done', value: text, ...retention }
   }
+
+  return { _tag: 'Done' }
 }
 
 const runCell = async ({
@@ -255,9 +251,11 @@ const runCell = async ({
 
     const result = await Promise.race([settled, idle.promise])
 
+    const terminal = terminalMessage(vm, render, result)
+
     flush()
 
-    sendResult(vm, render, result)
+    send(terminal)
   } catch (error) {
     flush()
 

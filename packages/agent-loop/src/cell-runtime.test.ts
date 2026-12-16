@@ -71,3 +71,51 @@ test('keeps live workers in one thread from blocking another thread', async () =
 
   expect(result).toEqual({ _tag: 'Done', value: '42' })
 })
+
+test('delivers buffered prints at suspension and again after rendering the final value', async () => {
+  const result = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const wasm = yield* compileCellRuntime
+
+        const source = `
+          const pending = tools.hold({});
+          text("x".repeat(1048500));
+          text("before");
+          await pending;
+          ({ toJSON() { text("rendered"); return 7 } })
+        `
+
+        const worker = yield* openCellWorker({ wasm, source, tools: ['hold'] }, new Map(), thread)
+        const first = yield* worker.receive
+
+        if (first._tag !== 'Call') {
+          return yield* Effect.die('Expected the pending call.')
+        }
+
+        yield* worker.send({
+          _tag: 'Result',
+          id: first.id,
+          result: { _tag: 'Success', value: null },
+        })
+
+        const output: Array<string> = []
+
+        while (true) {
+          const message = yield* worker.receive
+
+          if (message._tag !== 'Output') {
+            return { message, output }
+          }
+
+          output.push(message.text.slice(-8))
+        }
+      }),
+    ).pipe(hangGuard),
+  )
+
+  expect(result).toEqual({
+    message: { _tag: 'Done', value: '7' },
+    output: ['x\nbefore', 'rendered'],
+  })
+})
