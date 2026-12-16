@@ -79,7 +79,7 @@ test('fits all server tools in the Claude exec description', async () => {
   expect(workerDescription).not.toContain('rename_branch')
   expect(workerDescription).toContain('tools.read(')
 
-  expect(Buffer.byteLength(description)).toBeLessThanOrEqual(4096)
+  expect(Buffer.byteLength(description)).toBeLessThanOrEqual(2500)
 })
 
 test('describes every registered tool by keys of its own input schema', async () => {

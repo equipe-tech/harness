@@ -108,6 +108,8 @@ const fieldNotes = (schema: Schema.Json, prefix = ''): ReadonlyArray<string> => 
   })
 }
 
+const descriptionBudget = 2500
+
 export const cellCatalog = (tools: ReadonlyArray<ToolDefinition>) => {
   const entries = tools.map((tool) => ({
     tool,
@@ -126,20 +128,40 @@ export const cellCatalog = (tools: ReadonlyArray<ToolDefinition>) => {
     }
   }
 
-  const description = [
+  const header = [
     'Fresh isolated JavaScript. Send raw source or JSON code, no fences. No imports or timers.',
     'Await tools.name(args); failures reject. Use Promise.all for independent calls. Only text(value) and the last expression produce output.',
     'After 10000 ms use wait with the returned cell ID, not a new exec. Optional first line: // @exec: {"yield_time_ms":1000,"max_output_tokens":2000}',
     'api() lists work tools. Use api("name") for help, field notes and examples.',
-    ...Array.from(aliases, ([shape, name]) => `type ${name} = ${shape}`),
-    ...entries.map(({ tool, args, result }) => {
-      const line = declaration(tool.name, args, aliases.get(result) ?? result)
-
-      return line.length <= 256
-        ? line
-        : `${accessor(tool.name)}(...) - see api(${JSON.stringify(tool.name)})`
-    }),
   ].join('\n')
+
+  let description = header
+
+  const include = (line: string) => {
+    if (Buffer.byteLength(description) + 1 + Buffer.byteLength(line) > descriptionBudget) {
+      return false
+    }
+
+    description += '\n' + line
+
+    return true
+  }
+
+  const included = new Map<string, string>()
+
+  for (const [shape, name] of aliases) {
+    if (include(`type ${name} = ${shape}`)) {
+      included.set(shape, name)
+    }
+  }
+
+  for (const { tool, args, result } of entries) {
+    const line = declaration(tool.name, args, included.get(result) ?? result)
+
+    if (line.length > 256 || !include(line)) {
+      include(`${accessor(tool.name)}(...) - see api(${JSON.stringify(tool.name)})`)
+    }
+  }
 
   const catalog = entries.map(({ tool, args, result }) => ({
     name: tool.name,
