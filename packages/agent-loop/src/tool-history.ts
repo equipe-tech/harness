@@ -23,6 +23,7 @@ export const toolProgress = (
 
 export type ModelToolResult = {
   readonly outcome: ToolOutcome
+  readonly deliveredAt?: number
   readonly attachments?: NonNullable<CellDelivery['images']>
 }
 
@@ -85,7 +86,10 @@ export const modelToolHistory = (events: ReadonlyArray<ThreadEvent>): ModelToolH
     if (event?._tag === 'ToolCallFinished') {
       const attachments = event.cellDelivery?.images
 
-      return { outcome: event.outcome, ...(attachments && { attachments }) }
+      return {
+        outcome: event.outcome,
+        ...(attachments && { attachments, deliveredAt: event.sequence }),
+      }
     }
 
     const call = pending.get(key)
