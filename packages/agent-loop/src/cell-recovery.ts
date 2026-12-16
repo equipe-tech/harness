@@ -1,13 +1,12 @@
-import type { CellId, RunId, ToolCallId } from '@harness/contracts/ids'
+import type { CellId, RunId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
-import { Effect } from 'effect'
+import { Function as Fn } from 'effect'
 import type { Schema } from 'effect'
 
 import { cellTransportLimit } from './cell-protocol.ts'
 import type { CellTool } from './cell-protocol.ts'
 import { recallToolName } from './thread-recall.ts'
-import { ToolFailure } from './tool-registry.ts'
 
 type ReadReceipt = {
   readonly line?: number
@@ -21,9 +20,14 @@ export type ReadReplay = {
   readonly reads: ReadonlyArray<ReadReceipt>
 }
 
-type Entry = {
-  readonly call: Extract<ThreadEvent, { _tag: 'ToolCallStarted' }>
-  result?: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>
+type Call = Extract<ThreadEvent, { _tag: 'ToolCallStarted' }>
+
+type Result = Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>
+
+type Receipt = {
+  readonly started: number
+  readonly nested: NonNullable<Call['nested']>
+  readonly result: Result
 }
 
 const safe = new Set(['read', 'files', 'search'])
@@ -33,80 +37,94 @@ export const durableRead = (name: string) => safe.has(name)
 export const durableTools = (tools: ReadonlyArray<CellTool>) =>
   tools.filter((tool) => durableRead(tool.name))
 
-const unavailable = (report?: string) => ({
-  report,
-  replay: Effect.fail(
-    new ToolFailure({
-      message: 'No eligible interrupted reads for this run. No live tools ran.',
-    }),
-  ),
-})
-
-type NestedEvent = Extract<ThreadEvent, { _tag: 'ToolCallStarted' | 'ToolCallFinished' }>
-
-const accept = (entries: Map<ToolCallId, Entry>, event: NestedEvent) => {
-  const entry = entries.get(event.toolCallId)
-
-  if (event._tag === 'ToolCallStarted' && !entry) {
-    entries.set(event.toolCallId, { call: event })
-
-    return true
-  }
-
-  if (
-    event._tag === 'ToolCallFinished' &&
-    entry &&
-    !entry.result &&
-    event.outcome._tag !== 'NotRunAfterRestart' &&
-    event.nested?.line === entry.call.nested?.line
-  ) {
-    entry.result = event
-
-    return true
-  }
-
-  return false
+type Recovery = {
+  readonly report: string
+  readonly prefix?: string
+  readonly historical?: { readonly tools: ReadonlyArray<CellTool>; readonly replay: ReadReplay }
 }
 
-const journal = (
-  history: ReadonlyArray<ThreadEvent>,
-  end: Extract<ThreadEvent, { _tag: 'CellEnded' }>,
-) => {
-  const { runId, cellId } = end
+type Start = Extract<ThreadEvent, { _tag: 'CellStarted' }>
 
-  const starts = history
-    .filter((event) => event._tag === 'CellStarted')
-    .filter((event) => event.runId === runId && event.cellId === cellId)
+type End = Extract<ThreadEvent, { _tag: 'CellEnded' }>
 
-  const [start] = starts
+type Marker = End | Extract<ThreadEvent, { _tag: 'CellOutputLost' }>
 
-  if (starts.length !== 1 || !start || end.sequence <= start.sequence) {
+const completedPair = ([call, result, extra]: ReadonlyArray<Call | Result>): Receipt | undefined =>
+  call?._tag === 'ToolCallStarted' &&
+  call.nested &&
+  result?._tag === 'ToolCallFinished' &&
+  !extra &&
+  result.outcome._tag !== 'NotRunAfterRestart' &&
+  result.nested?.line === call.nested.line
+    ? { started: call.sequence, nested: call.nested, result }
+    : undefined
+
+const receipts = (calls: ReadonlyArray<Call | Result>, start: number, end: number) => {
+  const entries: Array<Receipt> = []
+
+  for (const pair of Map.groupBy(calls, (event) => event.toolCallId).values()) {
+    const receipt = completedPair(pair)
+
+    if (
+      !receipt ||
+      receipt.started <= start ||
+      receipt.started >= receipt.result.sequence ||
+      receipt.result.sequence >= end
+    ) {
+      return undefined
+    }
+
+    entries.push(receipt)
+  }
+
+  return entries
+}
+
+const journal = (history: ReadonlyArray<ThreadEvent>, runId: RunId, cellId: CellId) => {
+  const events = history.filter(
+    (event): event is Start | Marker | Call | Result =>
+      'runId' in event &&
+      event.runId === runId &&
+      (event._tag === 'ToolCallStarted' || event._tag === 'ToolCallFinished'
+        ? event.nested?.cellId === cellId
+        : 'cellId' in event && event.cellId === cellId),
+  )
+
+  const [start, duplicate] = events.filter((event) => event._tag === 'CellStarted')
+
+  const [end, lost, extra] = events.filter(
+    (event) => event._tag === 'CellEnded' || event._tag === 'CellOutputLost',
+  )
+
+  if (
+    !start ||
+    duplicate ||
+    end?._tag !== 'CellEnded' ||
+    extra ||
+    start.sequence >= end.sequence ||
+    (lost && !validLoss(end, lost))
+  ) {
     return undefined
   }
 
-  const entries = new Map<ToolCallId, Entry>()
+  const calls = events.filter(
+    (event) => event._tag === 'ToolCallStarted' || event._tag === 'ToolCallFinished',
+  )
 
-  const valid = history.every((event) => {
-    if (
-      (event._tag !== 'ToolCallStarted' && event._tag !== 'ToolCallFinished') ||
-      event.runId !== runId ||
-      event.nested?.cellId !== cellId
-    ) {
-      return true
-    }
+  const entries = receipts(calls, start.sequence, end.sequence)
 
-    return (
-      start.sequence < event.sequence && event.sequence < end.sequence && accept(entries, event)
-    )
-  })
-
-  return valid ? { entries, start, replayOf: start.replayOf } : undefined
+  return entries && { start, end, lost, entries }
 }
 
+const validLoss = (end: End, lost: Marker) =>
+  end.sequence < lost.sequence &&
+  end.status !== 'InterruptedByRestart' &&
+  (lost._tag === 'CellOutputLost'
+    ? lost.status === end.status
+    : lost.status === 'InterruptedByRestart')
+
 const readReceipt = (
-  name: string,
-  args: Schema.Json,
-  outcome: ToolOutcome,
+  { nested: { name, arguments: args }, result: { outcome } }: Receipt,
   tools: ReadonlyArray<CellTool>,
 ): ReadReceipt | undefined =>
   durableRead(name) &&
@@ -117,18 +135,14 @@ const readReceipt = (
     ? { name, args, outcome }
     : undefined
 
-const checkpointOwner = (
-  history: ReadonlyArray<ThreadEvent>,
-  start: Extract<ThreadEvent, { _tag: 'CellStarted' }>,
-) => {
-  const [owner, duplicate] = history
-    .filter((event) => event._tag === 'ItemCompleted')
-    .filter(
-      (event) =>
-        event.runId === start.runId &&
-        event.item._tag === 'ToolCall' &&
-        event.item.toolCallId === start.toolCallId,
-    )
+const checkpointOwner = (history: ReadonlyArray<ThreadEvent>, start: Start) => {
+  const [owner, duplicate] = history.filter(
+    (event): event is Extract<ThreadEvent, { _tag: 'ItemCompleted' }> =>
+      event._tag === 'ItemCompleted' &&
+      event.runId === start.runId &&
+      event.item._tag === 'ToolCall' &&
+      event.item.toolCallId === start.toolCallId,
+  )
 
   if (
     duplicate ||
@@ -142,27 +156,20 @@ const checkpointOwner = (
   return owner.item.arguments
 }
 
-const sequentialReads = (
-  source: NonNullable<ReturnType<typeof journal>>,
-  tools: ReadonlyArray<CellTool>,
-) => {
+const sequentialReads = (entries: ReadonlyArray<Receipt>, tools: ReadonlyArray<CellTool>) => {
   const reads: Array<ReadReceipt> = []
-  let previous = source.start.sequence
+  let previous = 0
 
-  for (const { call, result } of source.entries.values()) {
-    if (!call.nested || !result || call.sequence <= previous || result.sequence <= call.sequence) {
+  for (const entry of entries) {
+    const read = readReceipt(entry, tools)
+
+    if (!read || entry.started <= previous) {
       return undefined
     }
 
-    const receipt = readReceipt(call.nested.name, call.nested.arguments, result.outcome, tools)
+    reads.push({ ...read, line: entry.nested.line })
 
-    if (!receipt) {
-      return undefined
-    }
-
-    reads.push({ ...receipt, line: call.nested.line })
-
-    previous = result.sequence
+    previous = entry.result.sequence
   }
 
   return reads
@@ -174,103 +181,77 @@ export const checkpointReads = (
   cellId: CellId,
   tools: ReadonlyArray<CellTool>,
 ) => {
-  const [end, extra] = history
-    .filter((event) => event._tag === 'CellEnded')
-    .filter((event) => event.cellId === cellId && event.runId === runId)
+  const source = journal(history, runId, cellId)
 
-  if (!end?.checkpoint || extra || end.status !== 'Completed' || end.replayOf) {
+  if (
+    !source ||
+    source.start.replayOf ||
+    source.end.replayOf ||
+    source.lost?._tag === 'CellEnded'
+  ) {
     return undefined
   }
 
-  const source = journal(history, end)
+  const { start, end, entries } = source
 
-  if (!source || source.replayOf) {
+  if (!end.checkpoint || end.status !== 'Completed') {
     return undefined
   }
 
-  const args = checkpointOwner(history, source.start)
-  const reads = sequentialReads(source, tools)
+  const args = checkpointOwner(history, start)
+  const reads = sequentialReads(entries, tools)
 
   return args && reads ? { args, checkpoint: end.checkpoint, replay: { cellId, reads } } : undefined
 }
 
+const restartMarkers = Fn.memoize((events: ReadonlyArray<ThreadEvent>) =>
+  Map.groupBy(
+    events.filter(
+      (event): event is Marker =>
+        event._tag === 'CellOutputLost' ||
+        (event._tag === 'CellEnded' && event.status === 'InterruptedByRestart'),
+    ),
+    ({ cellId }) => cellId,
+  ),
+)
+
 export const restartReceipts = (
-  history: ReadonlyArray<ThreadEvent>,
-  runId: RunId,
-  tools: ReadonlyArray<CellTool>,
-) => {
-  const lost = new Set<CellId>()
-
-  for (const event of history) {
-    if (
-      (event._tag === 'CellOutputLost' ||
-        (event._tag === 'CellEnded' && event.status === 'InterruptedByRestart')) &&
-      event.runId === runId
-    ) {
-      lost.add(event.cellId)
-    }
-  }
-
-  const missing = unavailable()
-
-  return (cellId: CellId) =>
-    lost.has(cellId) ? readJournal(history, runId, cellId, tools) : missing
-}
-
-type End = Extract<ThreadEvent, { _tag: 'CellEnded' | 'CellOutputLost' }>
-
-const originalEnd = ([end, lost, extra]: ReadonlyArray<End>) => {
-  if (!end || end._tag !== 'CellEnded' || extra) {
-    return undefined
-  }
-
-  if (lost) {
-    if (end.status === 'InterruptedByRestart') {
-      return undefined
-    }
-
-    return lost.status === (lost._tag === 'CellEnded' ? 'InterruptedByRestart' : end.status)
-      ? end
-      : undefined
-  }
-
-  return end.status === 'InterruptedByRestart' ? end : undefined
-}
-
-const readJournal = (
   history: ReadonlyArray<ThreadEvent>,
   runId: RunId,
   cellId: CellId,
   tools: ReadonlyArray<CellTool>,
-) => {
-  const ends = history.filter(
-    (event): event is Extract<ThreadEvent, { _tag: 'CellEnded' | 'CellOutputLost' }> =>
-      (event._tag === 'CellEnded' || event._tag === 'CellOutputLost') &&
-      event.runId === runId &&
-      event.cellId === cellId,
-  )
+): Recovery | undefined => {
+  const markers = restartMarkers(history).get(cellId)
 
-  const end = originalEnd(ends)
-  const source = end && journal(history, end)
-
-  if (!source || !end) {
-    return unavailable('Ambiguous receipts. Inspect history and external state before retrying.')
+  if (!markers?.some((event) => event.runId === runId)) {
+    return undefined
   }
+
+  const source = journal(history, runId, cellId)
+
+  if (!source) {
+    return { report: 'Ambiguous receipts. Inspect history and external state before retrying.' }
+  }
+
+  const { start, end, entries } = source
 
   if (end.checkpoint && end.status === 'Completed') {
-    return unavailable(
-      'A durable checkpoint was saved. Use wait with resume:true to replay its reads and continue without live tools.',
-    )
+    return {
+      report:
+        'A durable checkpoint was saved. Use wait with resume:true to replay its reads and continue without live tools.',
+    }
   }
 
-  if (source.replayOf) {
-    return unavailable(
-      `Historical cell only. No live tools ran. Use wait on source cell ${source.replayOf}.`,
-    )
+  const replayOf = start.replayOf ?? end.replayOf
+
+  if (replayOf) {
+    return {
+      report: `Historical cell only. No live tools ran. Use wait on source cell ${replayOf}.`,
+    }
   }
 
   return {
-    ...recordedReads(source.entries, end, tools),
+    ...recordedReads(entries, end, tools),
     prefix:
       end.status === 'InterruptedByRestart'
         ? `Restart interrupted cell ${cellId}. The cell was not replayed.\n`
@@ -282,8 +263,8 @@ const reportPointer = (name: string, sequence: number) =>
   name === recallToolName ? '(not recallable)' : `[${sequence}]`
 
 const recordedReads = (
-  entries: ReadonlyMap<ToolCallId, Entry>,
-  end: Extract<ThreadEvent, { _tag: 'CellEnded' }>,
+  entries: ReadonlyArray<Receipt>,
+  end: End,
   tools: ReadonlyArray<CellTool>,
 ) => {
   const { cellId, status } = end
@@ -299,17 +280,15 @@ const recordedReads = (
     'Inspect external state before retrying changes or commands. Brackets are result sequences for recall.',
   ]
 
-  for (const { call, result } of entries.values()) {
-    const nested = call.nested
+  for (const entry of entries) {
+    const {
+      nested: { name, line },
+      result,
+    } = entry
 
-    if (!nested || !result) {
-      return unavailable('Incomplete receipts. Inspect history and external state before retrying.')
-    }
-
-    const { name, line, arguments: args } = nested
     const { outcome } = result
 
-    const eligible = interrupted ? readReceipt(name, args, outcome, tools) : undefined
+    const eligible = interrupted ? readReceipt(entry, tools) : undefined
 
     if (eligible) {
       reads.push(eligible)
@@ -326,7 +305,7 @@ const recordedReads = (
   }
 
   if (reads.length === 0) {
-    return unavailable(report.join('\n'))
+    return { report: report.join('\n') }
   }
 
   report.push(
@@ -336,9 +315,9 @@ const recordedReads = (
 
   return {
     report: report.join('\n'),
-    replay: Effect.succeed({
+    historical: {
       replay: { cellId, reads },
       tools: tools.filter((tool) => reads.some((read) => read.name === tool.name)),
-    }),
+    },
   }
 }

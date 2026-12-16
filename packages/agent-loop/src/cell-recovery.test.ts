@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test'
 
 import { CellId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
-import { Effect } from 'effect'
 
 import { checkpointReads, restartReceipts } from './cell-recovery.ts'
 import { runNote } from './run-notes.ts'
@@ -59,30 +58,27 @@ test('pairs concurrent reads in start order and excludes commands even when they
     end,
   ])
 
-  const recovered = restartReceipts(events, runId, tools)(cellId)
-  const mode = Effect.runSync(recovered.replay)
+  const recovered = restartReceipts(events, runId, cellId, tools)
+  const mode = recovered?.historical
 
-  expect(mode.tools.map(({ name }) => name)).toEqual(['read', 'search'])
+  expect(mode?.tools.map(({ name }) => name)).toEqual(['read', 'search'])
 
-  expect(mode.replay.reads).toEqual([
+  expect(mode?.replay.reads).toEqual([
     { name: 'read', args: { id: 2 }, outcome: { _tag: 'Completed', content: 'old' } },
     { name: 'search', args: { id: 3 }, outcome: { _tag: 'Completed', content: 'match' } },
   ])
 
-  expect(recovered.report).toContain('[6] line 4 exec_command: Completed')
-  expect(recovered.report).not.toContain('private output')
+  expect(recovered?.report).toContain('[6] line 4 exec_command: Completed')
+  expect(recovered?.report).not.toContain('private output')
 
-  const other = restartReceipts(events, RunId.make('new'), tools)(cellId)
+  const other = restartReceipts(events, RunId.make('new'), cellId, tools)
 
-  expect(other.report).toBeUndefined()
-  expect(Effect.runSync(Effect.isFailure(other.replay))).toBe(true)
+  expect(other).toBeUndefined()
 })
 
 test('refuses ambiguous or already committed history instead of replaying a partial journal', () => {
   const refused = (events: ReadonlyArray<ThreadEventData>) =>
-    Effect.runSync(
-      Effect.isFailure(restartReceipts(sequenced(events), runId, tools)(cellId).replay),
-    )
+    restartReceipts(sequenced(events), runId, cellId, tools)?.historical === undefined
 
   expect(refused([start, read.started, read.finished, search.started, end])).toBe(true)
   expect(refused([start, read.started, read.finished, read.finished, end])).toBe(true)
@@ -121,11 +117,11 @@ test('refuses ambiguous or already committed history instead of replaying a part
     end,
   ])
 
-  const result = restartReceipts(committed, runId, tools)(cellId)
+  const result = restartReceipts(committed, runId, cellId, tools)
 
-  expect(result.report).toContain('already ended (Completed)')
-  expect(result.report).toContain('[5] line 4 exec_command: Completed')
-  expect(Effect.runSync(Effect.isFailure(result.replay))).toBe(true)
+  expect(result?.report).toContain('already ended (Completed)')
+  expect(result?.report).toContain('[5] line 4 exec_command: Completed')
+  expect(result?.historical).toBeUndefined()
 })
 
 test('tracks what the model collected even if the cell ended while the yield was spilling', () => {
@@ -152,10 +148,10 @@ test('tracks what the model collected even if the cell ended while the yield was
     'Cell lost ended (Failed).',
   )
 
-  const report = restartReceipts(recovered, runId, tools)(cellId)
+  const report = restartReceipts(recovered, runId, cellId, tools)
 
-  expect(report.report).toContain('already ended (Failed)')
-  expect(Effect.runSync(Effect.isFailure(report.replay))).toBe(true)
+  expect(report?.report).toContain('already ended (Failed)')
+  expect(report?.historical).toBeUndefined()
 
   const after = sequenced([
     ...before,
@@ -181,23 +177,24 @@ test('retains the source after a second restart without offering a replay of a r
 
   expect(runNote(lost, new Map())?.message.text).toContain('No live tools ran.')
 
-  const result = restartReceipts(history, runId, tools)(cellId)
+  const result = restartReceipts(history, runId, cellId, tools)
 
-  expect(result.report).toContain('Use wait on source cell source.')
-  expect(Effect.runSync(Effect.isFailure(result.replay))).toBe(true)
+  expect(result?.report).toContain('Use wait on source cell source.')
+  expect(result?.historical).toBeUndefined()
 })
 
 test('reports recall outcomes without publishing an unusable recall sequence', () => {
   const recall = receipt('recall', 6, 'old result')
 
-  const lookup = restartReceipts(
+  const result = restartReceipts(
     sequenced([start, recall.started, recall.finished, end]),
     runId,
+    cellId,
     tools,
   )
 
-  expect(lookup(cellId).report).toContain('(not recallable) line 6 recall: Completed')
-  expect(lookup(cellId).report).not.toContain('[3]')
+  expect(result?.report).toContain('(not recallable) line 6 recall: Completed')
+  expect(result?.report).not.toContain('[3]')
 })
 
 test('recovers the original checkpoint and its reads when restart loses the uncollected output', () => {
@@ -223,6 +220,13 @@ test('recovers the original checkpoint and its reads when restart loses the unco
   const lost = recoverCells(sequenced(before))
 
   expect(lost).toEqual([{ _tag: 'CellOutputLost', runId, cellId, status: 'Completed' }])
+
+  const contradictory = sequenced([
+    ...before,
+    { _tag: 'CellOutputLost', runId, cellId, status: 'Failed' },
+  ])
+
+  expect(checkpointReads(contradictory, runId, cellId, tools)).toBeUndefined()
 
   expect(checkpointReads(sequenced([...before, ...lost]), runId, cellId, tools)).toEqual({
     args,

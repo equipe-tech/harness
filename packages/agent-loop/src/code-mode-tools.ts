@@ -46,9 +46,7 @@ const WaitInput = Schema.Struct({
   yield_time_ms: Schema.optionalKey(SafeNatural),
   max_tokens: maxTokens,
   resume: Schema.optionalKey(Schema.Boolean),
-  replay_code: Schema.optionalKey(
-    Schema.NonEmptyString.check(Schema.isMaxLength(cellTransportLimit)),
-  ),
+  replay_code: Schema.optionalKey(ExecInput.fields.code),
   terminate: Schema.optionalKey(Schema.Boolean),
 })
 
@@ -63,6 +61,8 @@ const decodeOptions = Schema.decodeUnknownOption(
   { onExcessProperty: 'error' },
 )
 
+const defaultOptions = decodeOptions('{}')
+
 const parseSource = (code: string) => {
   const pragma = /^[^\S\r\n]*\/\/ @exec:([^\r\n]*)(?:\r?\n|$)/.exec(code)
   const source = pragma ? '\n' + code.slice(pragma[0].length) : code
@@ -73,16 +73,7 @@ const parseSource = (code: string) => {
     )
   }
 
-  if (!pragma) {
-    return Effect.succeed({
-      source,
-      yieldTimeMs: defaultYieldMs,
-      maxTokens: undefined,
-      durable: false,
-    })
-  }
-
-  return Option.match(decodeOptions(pragma[1]), {
+  return Option.match(pragma ? decodeOptions(pragma[1]) : defaultOptions, {
     onNone: () =>
       Effect.fail(
         new ToolFailure({
@@ -246,8 +237,6 @@ export const codeModeTools = (
     project: ToolOutcomeProjection,
   ) => Effect.Effect<ToolOutcome, unknown>,
 ): ReadonlyArray<Tool> => {
-  const lookup = restartReceipts(history, owner.runId, catalog.cellTools)
-
   const invoke: InvokeCellTool = (cellId, call, project) =>
     dispatch(
       {
@@ -260,6 +249,101 @@ export const codeModeTools = (
     ).pipe(
       Effect.mapError(() => new ToolFailure({ message: 'Could not record the nested tool call.' })),
     )
+
+  const observe = Effect.fnUntraced(function* (
+    context: ToolCallIdentity,
+    stop: ToolStop | undefined,
+    start: () => Effect.Effect<CellId, ToolFailure>,
+    yieldTimeMs: number,
+    maxTokens: number | null | undefined,
+    terminate?: boolean,
+  ) {
+    const id = yield* stop ? stop.commit(start) : start()
+
+    const observation = yield* cells.observe(owner, id, {
+      yieldRequested: stop?.requested.pipe(Effect.asVoid) ?? Effect.never,
+      yieldTimeMs,
+      terminate: terminate === true,
+    })
+
+    return yield* present(render, context, stop, observation, maxTokens)
+  })
+
+  const resumeCell = Effect.fnUntraced(function* (
+    { cell_id, terminate, replay_code }: typeof WaitInput.Type,
+    toolCallId: ToolCallId,
+  ) {
+    const checkpoint =
+      terminate || replay_code !== undefined
+        ? undefined
+        : yield* cells.checkpoint(owner, cell_id, catalog.readTools)
+
+    if (!checkpoint || !Schema.is(ExecInput)(checkpoint.args)) {
+      return yield* new ToolFailure({
+        message:
+          'Expected a durable suspension in this run without terminate or replay_code. No live tools ran.',
+      })
+    }
+
+    const { source, durable } = yield* parseSource(checkpoint.args.code)
+
+    if (!durable) {
+      return yield* new ToolFailure({ message: 'The durable script changed. No live tools ran.' })
+    }
+
+    return yield* cells.start({
+      ...owner,
+      toolCallId,
+      source,
+      tools: catalog.readTools,
+      replay: checkpoint.replay,
+      checkpoint: checkpoint.checkpoint,
+    })
+  })
+
+  const waitFor = Effect.fnUntraced(function* (
+    input: typeof WaitInput.Type,
+    context: ToolCallIdentity,
+  ) {
+    if (input.resume) {
+      return yield* resumeCell(input, context.toolCallId)
+    }
+
+    const { cell_id, replay_code, terminate, max_tokens } = input
+    const receipts = restartReceipts(history, owner.runId, cell_id, catalog.readTools)
+
+    if (replay_code !== undefined) {
+      if (terminate || !replay_code.trim()) {
+        return yield* new ToolFailure({ message: 'Provide a historical script without terminate.' })
+      }
+
+      if (!receipts?.historical) {
+        return yield* new ToolFailure({
+          message: 'No eligible interrupted reads for this run. No live tools ran.',
+        })
+      }
+
+      return yield* cells.start({
+        ...owner,
+        toolCallId: context.toolCallId,
+        source: replay_code,
+        ...receipts.historical,
+      })
+    }
+
+    if (!receipts) {
+      return cell_id
+    }
+
+    const message = yield* render(context, {
+      prefix: receipts.prefix ?? `Cell ${cell_id} recovery report.\n`,
+      body: receipts.report,
+      maxTokens: max_tokens ?? defaultMaxTokens,
+      truncated: false,
+    })
+
+    return yield* new ToolFailure({ message })
+  })
 
   return [
     catalog.exec.bind(({ code }, context, stop) =>
@@ -276,100 +360,18 @@ export const codeModeTools = (
             invoke,
           })
 
-        const cellId = yield* stop ? stop.commit(start) : start()
-        const yieldRequested = stop?.requested.pipe(Effect.asVoid) ?? Effect.never
-        const observation = yield* cells.observe(owner, cellId, { yieldTimeMs, yieldRequested })
-
-        return yield* present(render, context, stop, observation, maxTokens)
+        return yield* observe(context, stop, start, yieldTimeMs, maxTokens)
       }),
     ),
-    wait.bind(
-      ({ cell_id, yield_time_ms, max_tokens, terminate, replay_code, resume }, context, stop) =>
-        Effect.gen(function* () {
-          const receipts = lookup(cell_id)
-
-          const resumeCell = () =>
-            Effect.gen(function* () {
-              const checkpoint = yield* cells.checkpoint(owner, cell_id, catalog.readTools)
-
-              if (
-                terminate ||
-                replay_code !== undefined ||
-                !checkpoint ||
-                !Schema.is(ExecInput)(checkpoint.args)
-              ) {
-                return yield* new ToolFailure({
-                  message:
-                    'Expected a durable suspension in this run without terminate or replay_code. No live tools ran.',
-                })
-              }
-
-              const { source, durable } = yield* parseSource(checkpoint.args.code)
-
-              if (!durable) {
-                return yield* new ToolFailure({
-                  message: 'The durable script changed. No live tools ran.',
-                })
-              }
-
-              return yield* cells.start({
-                ...owner,
-                toolCallId: context.toolCallId,
-                source,
-                tools: catalog.readTools,
-                replay: checkpoint.replay,
-                checkpoint: checkpoint.checkpoint,
-              })
-            })
-
-          const start = () =>
-            Effect.gen(function* () {
-              if (resume) {
-                return yield* resumeCell()
-              }
-
-              if (replay_code !== undefined) {
-                if (terminate || !replay_code.trim()) {
-                  return yield* new ToolFailure({
-                    message: 'Provide a historical script without terminate.',
-                  })
-                }
-
-                const mode = yield* receipts.replay
-
-                return yield* cells.start({
-                  ...owner,
-                  toolCallId: context.toolCallId,
-                  source: replay_code,
-                  ...mode,
-                })
-              }
-
-              if (receipts.report !== undefined) {
-                const message = yield* render(context, {
-                  prefix:
-                    'prefix' in receipts ? receipts.prefix : `Cell ${cell_id} recovery report.\n`,
-                  body: receipts.report,
-                  maxTokens: max_tokens ?? defaultMaxTokens,
-                  truncated: false,
-                })
-
-                return yield* new ToolFailure({ message })
-              }
-
-              return cell_id
-            })
-
-          const observedId = yield* stop ? stop.commit(start) : start()
-
-          const observation = yield* cells.observe(owner, observedId, {
-            yieldRequested: stop?.requested.pipe(Effect.asVoid) ?? Effect.never,
-            yieldTimeMs: observationTime(yield_time_ms),
-            terminate: terminate === true,
-          })
-
-          return yield* present(render, context, stop, observation, max_tokens)
-        }),
+    wait.bind((input, context, stop) =>
+      observe(
+        context,
+        stop,
+        () => waitFor(input, context),
+        observationTime(input.yield_time_ms),
+        input.max_tokens,
+        input.terminate,
+      ),
     ),
   ]
 }
