@@ -27,7 +27,7 @@ import type { MessageDraft } from '../message-draft.ts'
 import { modelLabel } from '../model-menu.ts'
 import { quotaPaused } from '../quota-pause.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
-import { chipEditor } from './ChipEditor.ts'
+import { chipEditor, imageDropZone } from './ChipEditor.ts'
 import type { FieldKeys } from './ChipEditor.ts'
 import { composerDrawer, fieldDrawer } from './ComposerDrawer.ts'
 import type { Drawer } from './ComposerDrawer.ts'
@@ -209,7 +209,7 @@ export const imageDropArea = <M, R, Node extends HTMLElement, Tag extends 'main'
   drop: ImageDrop<M>,
 ) => {
   const { images } = drop
-  const listening = area.on('dragleave', () => drop.draggedOut)
+  const listening = area.attr(imageDropZone, '').on('dragleave', () => drop.draggedOut)
 
   if (images === undefined || !images.accepting) {
     return { area: listening, overlay: null }
@@ -218,7 +218,7 @@ export const imageDropArea = <M, R, Node extends HTMLElement, Tag extends 'main'
   return {
     area: listening
       .dropTarget({ accepts: ['Files'], dropEffect: 'copy' })
-      .on('drop', ({ files }) => images.add(files))
+      .on('drop', () => drop.draggedOut)
       .on('dragenter', () => drop.draggedIn),
     overlay: drop.dragging && imageDropOverlay(h),
   }

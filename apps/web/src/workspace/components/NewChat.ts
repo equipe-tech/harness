@@ -368,7 +368,7 @@ const updateChat = NewChatDef.update({
   AddedImages: ($, { images }) => {
     const { draft, uploads } = addedImages($.model, images)
 
-    return $.evolve({ ...draft, draggingFiles: false }).run(...uploadImages(uploads))
+    return $.evolve(draft).run(...uploadImages(uploads))
   },
   UploadedImage: ($, { key, attachment }) => $.evolve(uploadedChipImage($.model, key, attachment)),
   FailedImage: ($, { key, reason }) =>

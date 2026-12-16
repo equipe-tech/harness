@@ -1,3 +1,10 @@
+import {
+  arrows,
+  characterDeletions,
+  deletions,
+  isModified,
+  lineBreaks,
+} from './chip-field-input.ts'
 import { fieldSurface, ordered } from './chip-field-surface.ts'
 import type { ChipNodes } from './chip-field-surface.ts'
 import {
@@ -21,6 +28,7 @@ type FieldCaret = TextRange | null
 export type FocusCaret = 'End' | 'Kept'
 
 type FieldOptions<T> = {
+  readonly zone: HTMLElement
   readonly same: (first: ChipText<T>, second: ChipText<T>) => boolean
   readonly chips: ChipNodes<T>
   readonly fileChips: (files: ReadonlyArray<File>) => ReadonlyArray<ChipLabel<T>>
@@ -45,25 +53,6 @@ const filesOf = (transfer: DataTransfer | null) => [...(transfer?.files ?? [])]
 
 const collapsed = (range: TextRange) => range.start === range.end
 
-const deletions = new Map<string, -1 | 1>([
-  ['deleteContentBackward', -1],
-  ['deleteContentForward', 1],
-  ['deleteWordBackward', -1],
-  ['deleteWordForward', 1],
-  ['deleteSoftLineBackward', -1],
-  ['deleteSoftLineForward', 1],
-  ['deleteHardLineBackward', -1],
-  ['deleteHardLineForward', 1],
-  ['deleteEntireSoftLine', -1],
-  ['deleteContent', -1],
-])
-
-const characterDeletions = new Set(['deleteContentBackward', 'deleteContentForward'])
-
-const lineBreaks = new Set(['insertLineBreak', 'insertParagraph'])
-
-const isModified = (event: KeyboardEvent) => event.metaKey || event.ctrlKey
-
 const sameCaret = (first: FieldCaret | undefined, second: FieldCaret) =>
   first === second ||
   (first !== undefined &&
@@ -71,11 +60,6 @@ const sameCaret = (first: FieldCaret | undefined, second: FieldCaret) =>
     second !== null &&
     first.start === second.start &&
     first.end === second.end)
-
-const arrows = new Map<string, -1 | 1>([
-  ['ArrowLeft', -1],
-  ['ArrowRight', 1],
-])
 
 export const attachChipField = <T>(
   node: HTMLElement,
@@ -335,40 +319,44 @@ export const attachChipField = <T>(
     }
   }
 
-  const pointOffset = (x: number, y: number) => {
-    if (typeof document.caretPositionFromPoint === 'function') {
-      const position = document.caretPositionFromPoint(x, y)
+  const dropFiles = (files: ReadonlyArray<File>) => {
+    const at = selection
 
-      return position === null ? undefined : surface.offsetOf(position.offsetNode, position.offset)
+    if (flags.acceptsFiles) {
+      node.focus({ preventScroll: true })
+
+      insertFiles(files, at)
     }
-
-    const range =
-      typeof document.caretRangeFromPoint === 'function' ? document.caretRangeFromPoint(x, y) : null
-
-    return range === null ? undefined : surface.offsetOf(range.startContainer, range.startOffset)
   }
 
-  const dropOffset = (event: DragEvent) =>
-    caretAt(pointOffset(event.clientX, event.clientY) ?? value.text.length)
-
-  const onDrop = (event: DragEvent) => {
-    event.preventDefault()
-
-    const files = filesOf(event.dataTransfer)
+  const dropText = (event: DragEvent) => {
     const text = event.dataTransfer?.getData('text/plain') ?? ''
 
-    if (flags.readOnly || (files.length === 0 && text === '')) {
+    if (text !== '') {
+      const at = caretAt(surface.offsetAt(event.clientX, event.clientY) ?? value.text.length)
+
+      node.focus({ preventScroll: true })
+
+      commit(at, plain(text), 'Other')
+    }
+  }
+
+  const onDrop = (event: DragEvent) => {
+    const files = filesOf(event.dataTransfer)
+    const inField = event.composedPath().includes(node)
+
+    if (files.length > 0 || inField) {
+      event.preventDefault()
+    }
+
+    if (flags.readOnly) {
       return
     }
 
-    const at = dropOffset(event)
-
-    node.focus()
-
     if (files.length > 0) {
-      insertFiles(files, at)
-    } else {
-      commit(at, plain(text), 'Other')
+      dropFiles(files)
+    } else if (inField) {
+      dropText(event)
     }
   }
 
@@ -440,7 +428,7 @@ export const attachChipField = <T>(
 
   node.addEventListener('paste', onPaste, { signal })
 
-  node.addEventListener('drop', onDrop, { signal })
+  options.zone.addEventListener('drop', onDrop, { signal })
 
   node.addEventListener('dragover', (event) => event.preventDefault(), { signal })
 

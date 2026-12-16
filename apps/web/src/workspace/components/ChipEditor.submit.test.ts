@@ -174,6 +174,52 @@ test('keeps the edited line visible across wrapping, blank lines and history', a
   })
 })
 
+test.each(['h1', '[role=textbox]'])(
+  'places an image dropped on %s at the text caret, not under the pointer',
+  async (target) => {
+    using server = Bun.serve({
+      port: 0,
+      fetch: () =>
+        new Response('<!doctype html><title>Chip editor</title><body data-drop>', {
+          headers: { 'content-type': 'text/html' },
+        }),
+    })
+
+    await using page = new Bun.WebView({ backend: 'chrome', width: 360 })
+
+    await page.navigate(server.url.href)
+
+    await page.evaluate(`(() => { ${fixture} })()`)
+
+    const submission = await page.evaluate(`new Promise((resolve) => {
+      document.addEventListener('submitted', ({ detail }) => resolve({
+        text: detail.message.text,
+        mentions: detail.message.mentions.map(({ start, end, target }) => [start, end, target._tag])
+      }), { once: true })
+      const field = document.querySelector('[role=textbox]')
+      field.focus()
+      getSelection().collapse(field.firstChild, 3)
+      document.dispatchEvent(new Event('selectionchange'))
+      field.blur()
+      const box = field.getBoundingClientRect()
+      const dataTransfer = new DataTransfer()
+      dataTransfer.items.add(new File(['image'], 'shot.png', { type: 'image/png' }))
+      document.querySelector('${target}').dispatchEvent(new DragEvent('drop', {
+        dataTransfer, bubbles: true, cancelable: true, clientX: box.right - 2, clientY: box.bottom - 2
+      }))
+      document.querySelector('button[type=submit]').click()
+    })`)
+
+    expect(submission).toEqual({
+      text: 'Che shot.png ck @src/a.ts 678',
+      mentions: [
+        [4, 12, 'Image'],
+        [16, 25, 'File'],
+      ],
+    })
+  },
+)
+
 test.each([
   {
     action: 'Enter',

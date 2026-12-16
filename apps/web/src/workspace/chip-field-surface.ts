@@ -18,6 +18,7 @@ type FieldSurface<T> = {
   readonly place: (selection: Selection, reveal?: boolean) => void
   readonly mark: (selection: Selection) => void
   readonly offsetOf: (container: Node | null, offset: number) => number | undefined
+  readonly offsetAt: (x: number, y: number) => number | undefined
   readonly readSelection: () => Selection | undefined
   readonly read: () => ChipText<T>
   readonly release: () => void
@@ -236,6 +237,19 @@ export const fieldSurface = <T>(node: HTMLElement, chips: ChipNodes<T>): FieldSu
     return anchor === undefined || focus === undefined ? undefined : ordered(anchor, focus)
   }
 
+  const offsetAt = (x: number, y: number) => {
+    if (typeof document.caretPositionFromPoint === 'function') {
+      const position = document.caretPositionFromPoint(x, y)
+
+      return position === null ? undefined : offsetOf(position.offsetNode, position.offset)
+    }
+
+    const range =
+      typeof document.caretRangeFromPoint === 'function' ? document.caretRangeFromPoint(x, y) : null
+
+    return range === null ? undefined : offsetOf(range.startContainer, range.startOffset)
+  }
+
   const readNode = (child: Node, read: Reading<T>, last: boolean) => {
     const chip = painted.get(child)
 
@@ -284,6 +298,7 @@ export const fieldSurface = <T>(node: HTMLElement, chips: ChipNodes<T>): FieldSu
     place,
     mark,
     offsetOf,
+    offsetAt,
     readSelection,
     read,
     release: () => releaseChips(new Set()),

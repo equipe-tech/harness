@@ -506,40 +506,25 @@ test('brings Stop back for an open run after the only image of a blank reply is 
   expect(view.pending.at(-1)?.command.args).toEqual({ id, runId })
 })
 
-test('drops an image anywhere over the open thread and removes it once uploaded', () => {
-  const image = png('shot.png')
-  const second = png('second.png')
+test('leaves an image dropped anywhere over the open thread to the editor', () => {
   const title = HtmlLocator.role('heading', { name: thread.title })
-  const remove = HtmlLocator.role('button', { name: 'Remove shot.png' })
 
   imageScene()
     .fire(title, 'dragenter')
     .expect(Locator.text('Drop images to attach'))
     .toExist()
-    .drop(title, { files: [image] })
+    .drop(title, { files: [png('shot.png')] })
     .expect(Locator.text('Drop images to attach'))
     .toBeAbsent()
-    .expectMount(PreviewImage({ file: image }))
-    .expectExact(UploadImage)
-    .expect(remove)
-    .toBeAbsent()
-    .keepPending(UploadImage)
-    .drop(title, { files: [second] })
-    .expectMount(PreviewImage({ file: second }))
-    .expectExact(UploadImage, UploadImage)
-    .resolve(UploadImage, imageAttachment)
-    .resolve(UploadImage, uploaded(second.name, 'c'))
-    .click(remove)
-    .expect(HtmlLocator.role('img', { name: 'shot.png' }))
-    .toBeAbsent()
+    .expectNone()
 })
 
-test('keeps a dropped image in the next draft until the current run ends', () => {
+test('keeps an attached image in the next draft until the current run ends', () => {
   const image = png(imageAttachment.name)
 
   const view = scene({ ...thread, status: 'Running', runId, imageInput: true })
     .expectMount(editor(emptyMessage, false, true))
-    .drop(HtmlLocator.role('heading', { name: thread.title }), { files: [image] })
+    .change(add, { files: [image] })
     .expectMount(PreviewImage({ file: image }))
     .expectExact(UploadImage)
     .resolve(UploadImage, imageAttachment)

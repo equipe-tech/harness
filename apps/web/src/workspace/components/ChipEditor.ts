@@ -74,6 +74,8 @@ const FieldChange = Schema.TaggedUnion({
 
 export type FieldChange = typeof FieldChange.Type
 
+export const imageDropZone = 'data-image-drop'
+
 const messageField = Html.customElement({
   tag: 'message-field',
   events: { 'field-change': FieldChange },
@@ -112,6 +114,7 @@ export const ChipEditor = Mount.makeStream(
                   value,
                   { readOnly, acceptsFiles: acceptsImages },
                   {
+                    zone: node.closest<HTMLElement>(`[${imageDropZone}]`) ?? node,
                     same: sameMessage,
                     chips: chipNodes(node.ownerDocument),
                     fileChips,
