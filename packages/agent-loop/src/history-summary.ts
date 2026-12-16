@@ -203,7 +203,7 @@ const toolExcerpts = (
   const call = calls.get(key)
 
   if (ownResults.has(key)) {
-    return []
+    return event.cellDelivery?.images?.length ? [resultExcerpt(event, call, undefined)] : []
   }
 
   const files =

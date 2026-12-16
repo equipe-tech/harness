@@ -241,11 +241,11 @@ test('bounds images across waits and reports unavailable storage without printin
 
   expect(first.state).toEqual({ _tag: 'Yielded' })
   expect(first.output).toContain('["TypeError","TypeError","TypeError"]')
-  expect(first.output).toContain('cell-image-1.png')
-  expect(first.output).not.toContain('cell-image-2.png')
+  expect(first.imageNotices).toContain('cell-image-1.png')
+  expect(first.imageNotices).not.toContain('cell-image-2.png')
   expect(next.output).toContain('["RangeError","accepted"]')
 
-  expect(next.output.match(/cell-image-\d.png/g)).toEqual([
+  expect(next.imageNotices?.match(/cell-image-\d.png/g)).toEqual([
     'cell-image-2.png',
     'cell-image-3.png',
     'cell-image-4.png',

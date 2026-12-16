@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Option } from 'effect'
+import { Option, Result } from 'effect'
 
 import { imageAttachment } from './attachment.fixture.ts'
 import { estimateContext } from './history-compaction.ts'
@@ -9,6 +9,7 @@ import { compileSummary } from './history-summary.ts'
 import { projectRequestInput } from './request-attachments.ts'
 import { sequenced } from './thread-events.test-utils.ts'
 import { contextMessages, modelContext } from './thread-projections.ts'
+import { recallEvents } from './thread-recall.ts'
 
 test('shares the newest-first budget across user input and failed cell output, including repeats', () => {
   const runId = RunId.make('run')
@@ -194,4 +195,93 @@ test('adds a note that names the stored skill path after the text', () => {
       },
     },
   ])
+})
+
+test('spends the shared image budget in delivery order without reordering sibling results', () => {
+  const runId = RunId.make('run')
+  const responseId = ResponseId.make('siblings')
+  const first = ToolCallId.make('first')
+  const second = ToolCallId.make('second')
+
+  const call = (toolCallId: ToolCallId) =>
+    ({
+      _tag: 'ItemCompleted',
+      runId,
+      responseId,
+      item: { _tag: 'ToolCall', name: 'exec', toolCallId, arguments: {} },
+    }) as const
+
+  const finished = (toolCallId: ToolCallId) =>
+    ({
+      _tag: 'ToolCallFinished',
+      runId,
+      toolCallId,
+      outcome: { _tag: 'Completed', content: 'done' },
+      cellDelivery: {
+        cellId: CellId.make('cell-' + toolCallId),
+        status: 'Collected',
+        images: [imageAttachment],
+      },
+    }) as const
+
+  const events = sequenced([call(first), call(second), finished(second), finished(first)])
+  const context = modelContext(events)
+  const model = { imageInput: true, imageRequestByteLimit: 68 } as const
+  const results = contextMessages(projectRequestInput(context, model)).slice(1)
+
+  expect(results).toMatchObject([
+    { toolCallId: 'first', attachments: [imageAttachment], outcome: { content: 'done' } },
+    {
+      toolCallId: 'second',
+      attachments: [],
+      outcome: {
+        content: 'done\n\n[Image not sent: "calibration.png" (request image budget reached).]',
+      },
+    },
+  ])
+})
+
+test('retains fresh image names but no recursive text when a cell also calls recall', () => {
+  const runId = RunId.make('run')
+  const cellId = CellId.make('cell')
+  const toolCallId = ToolCallId.make('exec')
+
+  const events = sequenced([
+    {
+      _tag: 'ItemCompleted',
+      runId,
+      responseId: ResponseId.make('response'),
+      item: { _tag: 'ToolCall', name: 'exec', toolCallId, arguments: { code: 'secret-arguments' } },
+    },
+    { _tag: 'CellStarted', runId, toolCallId, cellId },
+    {
+      _tag: 'ToolCallStarted',
+      runId,
+      toolCallId: ToolCallId.make('recall'),
+      nested: { line: 1, name: 'recall', cellId, arguments: {} },
+    },
+    {
+      _tag: 'ToolCallFinished',
+      runId,
+      toolCallId,
+      outcome: { _tag: 'Completed', content: 'secret-result' },
+      cellDelivery: { cellId, status: 'Collected', images: [imageAttachment] },
+    },
+  ])
+
+  const recalled = Result.getOrThrow(recallEvents(events, { sequence: 4 }))
+
+  const { summary } = compileSummary({
+    events,
+    from: 1,
+    until: 5,
+    stored: { excerpts: [], dropped: 0 },
+    budget: 2000,
+    fileOperations: () => [],
+  })
+
+  expect(recalled).toContain('Image: "calibration.png"')
+  expect(summary).toContain('Image: "calibration.png"')
+  expect(recalled).not.toContain('secret-')
+  expect(summary).not.toContain('secret-')
 })
