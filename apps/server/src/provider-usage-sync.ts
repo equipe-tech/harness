@@ -50,6 +50,8 @@ const record = Effect.fnUntraced(function* (
   started: number,
 ) {
   if (report.health.status !== 'Ready') {
+    yield* Effect.annotateCurrentSpan('ledger', 'Skipped')
+
     return report.health
   }
 
@@ -65,7 +67,7 @@ const record = Effect.fnUntraced(function* (
       }),
     ).pipe(Effect.result)
 
-    yield* Effect.annotateCurrentSpan('ledger', saved._tag === 'Success' ? 'Saved' : 'Failed')
+    yield* Effect.annotateCurrentSpan('ledger', saved._tag === 'Success' ? 'Completed' : 'Failed')
 
     if (saved._tag === 'Success') {
       return report.health
