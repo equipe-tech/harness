@@ -3,6 +3,7 @@ import {
   historyWriteSpan,
   rotatedTraceFile,
   TraceLine,
+  workspaceRecoverySpan,
 } from '@harness/contracts/server-trace'
 import type { SpanAttribute, SpanRecord, TraceRecord } from '@harness/contracts/server-trace'
 import {
@@ -89,7 +90,8 @@ const spanRecord = (span: RecordedSpan): Option.Option<SpanRecord> => {
     durationMs < shortSpanMs &&
     span.events.length === 0 &&
     span.name !== commandProcessSpan &&
-    span.name !== historyWriteSpan
+    span.name !== historyWriteSpan &&
+    span.name !== workspaceRecoverySpan
   ) {
     return Option.none()
   }

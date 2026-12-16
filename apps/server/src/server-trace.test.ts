@@ -11,10 +11,12 @@ import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { TraceLine } from '@harness/contracts/server-trace'
 import type { TraceRecord } from '@harness/contracts/server-trace'
 import { CommandSessions } from '@harness/tools/command-sessions'
-import { Effect, Layer, Schema } from 'effect'
+import { Effect, Layer, Redacted, Schema } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import { previewProjectFolders, previewWorkspace } from './preview-workspace.ts'
 import { makeServerTrace } from './server-trace.ts'
+import { serveWorkspace } from './server.ts'
 
 const decodeLine = Schema.decodeUnknownSync(TraceLine)
 
@@ -80,6 +82,89 @@ test('records ended spans with the parent span id of the enclosing span', async 
   expect(outer).not.toHaveProperty('parentSpanId')
 
   expect(inner?.parentSpanId).toBe(outer?.spanId ?? 'missing outer span')
+})
+
+test('only authenticated bounded recovery reports become fast server spans', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'harness-recovery-'))
+
+  const file = join(directory, 'trace.ndjson')
+
+  const report = {
+    cause: 'PingTimeout',
+    outcome: 'Synchronized',
+    connectedMs: 604_800_000,
+    recoveryMs: 3210,
+  }
+
+  try {
+    await Effect.gen(function* () {
+      const { tracer } = yield* makeServerTrace(file)
+
+      const { url } = yield* serveWorkspace({
+        port: 0,
+        token: Redacted.make('private-token'),
+        workspace: previewWorkspace,
+        folders: previewProjectFolders,
+      }).pipe(Effect.withTracer(tracer))
+
+      const post = (payload: unknown, token = 'private-token') =>
+        Effect.promise(async () => {
+          const response = await fetch(new URL('/rpc/', url), {
+            method: 'POST',
+            headers: {
+              Origin: url.origin,
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              _tag: 'Request',
+              tag: 'ReportWorkspaceRecovery',
+              id: '1',
+              headers: [],
+              payload,
+            }),
+          })
+
+          return response.ok ? response.json() : response.status
+        })
+
+      expect(yield* post(report, 'wrong')).toBe(401)
+
+      for (const invalid of [
+        { cause: 'private reason' },
+        { outcome: 'private outcome' },
+        { threadId: 'private-id' },
+        { connectedMs: 604_800_001 },
+        { recoveryMs: -1 },
+        { recoveryMs: 0.5 },
+        { recoveryMs: '10' },
+        { recoveryMs: null },
+        { recoveryMs: 604_800_001 },
+      ]) {
+        expect(yield* post({ ...report, ...invalid })).toMatchObject([
+          { exit: { _tag: 'Failure' } },
+        ])
+      }
+
+      expect(yield* post(report)).toMatchObject([{ exit: { _tag: 'Success' } }])
+    }).pipe(
+      Effect.scoped,
+      Effect.provide([BunServices.layer, TestClock.layer()]),
+      Effect.runPromise,
+    )
+
+    const spans = (await readTrace(file)).filter(
+      (record): record is Extract<TraceRecord, { _tag: 'Span' }> =>
+        record._tag === 'Span' && record.name === 'Browser.workspaceRecovery',
+    )
+
+    expect(spans).toMatchObject([{ durationMs: 0, status: 'Ok' }])
+    expect(spans[0]?.attributes).toEqual(report)
+
+    expect(await readFile(file, 'utf8')).not.toContain('private')
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 })
 
 test('records every command process, and fails one that exits nonzero', async () => {

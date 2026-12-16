@@ -1,5 +1,6 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ProviderName, ProviderUsage } from '@harness/contracts/provider-account'
+import { workspaceRecoverySpan } from '@harness/contracts/server-trace'
 import {
   threadMetadataHeader,
   WorkspaceError,
@@ -95,6 +96,13 @@ export const workspaceHandlers = (live: boolean, port: number) =>
 
         return {
           GetServerStatus: () => status.read(port),
+          ReportWorkspaceRecovery: ({ cause, outcome, recoveryMs, connectedMs }) =>
+            Effect.void.pipe(
+              Effect.withSpan(workspaceRecoverySpan, {
+                root: true,
+                attributes: { cause, outcome, recoveryMs, connectedMs },
+              }),
+            ),
           GetThread: reader.GetThread,
           GetThreadAlertPreviews: reader.GetThreadAlertPreviews,
           DeleteBackgroundCommand: (request) =>

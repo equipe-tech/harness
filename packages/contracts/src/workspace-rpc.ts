@@ -49,6 +49,7 @@ import { Quota } from './provider-quota.ts'
 import { Questions } from './question.ts'
 import { ContinueWithModel, QuotaPause, SetQuotaResume } from './quota-resume.ts'
 import { ServerStatus } from './server-status.ts'
+import { WorkspaceRecovery } from './server-trace.ts'
 import { GetThreadAlertPreviews } from './thread-alert-preview.ts'
 import { ArchiveThread, UnarchiveThread } from './thread-archive.ts'
 import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
@@ -233,6 +234,10 @@ export const WorkspaceRpc = RpcGroup.make(
   DeleteBackgroundCommand,
   GetThreadAlertPreviews,
   StopBackgroundCommands,
+  Rpc.make('ReportWorkspaceRecovery', {
+    payload: WorkspaceRecovery,
+    error: WorkspaceError,
+  }).annotate(Rpc.ParseOptions, { onExcessProperty: 'error' }),
   Rpc.make('GetThread', {
     payload: { id: ThreadId },
     success: ThreadDetail,

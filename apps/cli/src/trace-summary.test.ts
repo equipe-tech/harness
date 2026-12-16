@@ -146,6 +146,49 @@ test('summarizes spans, command processes, and vitals within the window', () => 
   )
 })
 
+test('groups only valid browser reports by receipt, never treating server spans as outage time', () => {
+  const report = {
+    cause: 'SocketCloseError',
+    outcome: 'Delta',
+    recoveryMs: 4300,
+    connectedMs: 13_000,
+  }
+
+  const records = [
+    span('Browser.workspaceRecovery', start - 1, 50, report),
+    span('Browser.workspaceRecovery', start, 0.1, report),
+    span('Browser.workspaceRecovery', start + 1, 2, { ...report, recoveryMs: 7900 }),
+    span('Browser.workspaceRecovery', start + 2, 1, { ...report, cause: 'private reason' }),
+    span('Browser.workspaceRecovery', start + 3, 1, { ...report, recoveryMs: -1 }),
+    span('Browser.workspaceRecovery', start + 4, 1, { ...report, outcome: 'private outcome' }),
+    span('Browser.workspaceRecovery', start + 5, 1, {
+      cause: 'StreamEnded',
+      outcome: 'Snapshot',
+      recoveryMs: 604_800_000,
+    }),
+  ]
+
+  const summary = summarizeTrace(
+    'trace',
+    records.map((record) => JSON.stringify(record)),
+    Option.some(start),
+  )
+
+  expect(summary).toContain('to 2026-12-10T10:53:20.006Z: 6 records')
+  expect(summary).not.toContain('Browser.workspaceRecovery')
+  expect(summary).not.toContain('private')
+
+  expect(
+    summary
+      .split('\n')
+      .slice(7, 9)
+      .map((line) => line.split(/\s{2,}/u).slice(1)),
+  ).toEqual([
+    ['SocketCloseError', 'Delta', '2', '13000 ms', '4300 ms', '7900 ms', '7900 ms'],
+    ['StreamEnded', 'Snapshot', '1', 'n/a', '>=7 days', '>=7 days', '>=7 days'],
+  ])
+})
+
 test('counts committed events over the observed window and takes p95 per successful write', () => {
   const records = [
     span('ThreadStore.write', start - 1000, 1, { eventCount: 900 }),

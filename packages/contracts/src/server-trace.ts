@@ -10,6 +10,33 @@ export const historyWriteSpan = 'ThreadStore.write'
 
 export const serverStallSpan = 'Server.stall'
 
+export const workspaceRecoverySpan = 'Browser.workspaceRecovery'
+
+export const workspaceDurationLimitMs = 604_800_000
+
+const WorkspaceDuration = Schema.Natural.check(Schema.isLessThanOrEqualTo(workspaceDurationLimitMs))
+
+export const WorkspaceRecovery = Schema.Struct({
+  cause: Schema.Literals([
+    'PingTimeout',
+    'SocketCloseError',
+    'SocketOpenError',
+    'SocketReadError',
+    'SocketWriteError',
+    'SocketUpgradeError',
+    'RpcClientDefect',
+    'Unavailable',
+    'StreamEnded',
+    'InvalidFrame',
+    'Other',
+  ]),
+  outcome: Schema.Literals(['Snapshot', 'Delta', 'Synchronized']),
+  connectedMs: Schema.optionalKey(WorkspaceDuration),
+  recoveryMs: WorkspaceDuration,
+})
+
+export type WorkspaceRecovery = typeof WorkspaceRecovery.Type
+
 export const modelResponseSpan = 'Model.response'
 
 const SpanAttribute = Schema.Union([Schema.String, Schema.Number, Schema.Boolean])

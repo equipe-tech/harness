@@ -19,7 +19,7 @@ import {
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
 import { confirmWorkspaceFrame, workspaceResumeHeader } from '@harness/contracts/workspace-sync'
-import type { WireWorkspace, WorkspaceState } from '@harness/contracts/workspace-sync'
+import type { WorkspaceState } from '@harness/contracts/workspace-sync'
 import {
   Clock,
   Context,
@@ -34,6 +34,9 @@ import {
 } from 'effect'
 import { Headers } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
+
+import { disconnectCause, workspaceRecovered } from './workspace-recovery.ts'
+import type { WorkspaceOutage } from './workspace-recovery.ts'
 
 const protocol = (url: string) =>
   RpcClient.layerProtocolHttp({ url }).pipe(Layer.provide(RpcSerialization.layerJson))
@@ -108,9 +111,9 @@ const observeWorkspace = (open: OpenWatch) => {
   let connectedAt: bigint | undefined
   let disconnectedAt: bigint | undefined
   let timedOut = false
-  let outage: { readonly start: bigint; readonly cause: string } | undefined
+  let outage: WorkspaceOutage | undefined
 
-  const disconnected = (cause: string) =>
+  const disconnected = (cause: WorkspaceOutage['cause']) =>
     Effect.gen(function* () {
       if (outage !== undefined) {
         return
@@ -121,7 +124,7 @@ const observeWorkspace = (open: OpenWatch) => {
       const connectedMs =
         connectedAt === undefined ? undefined : Duration.toMillis(start - connectedAt)
 
-      outage = { start, cause }
+      outage = { start, cause, connectedMs, hadWorkspace: held !== undefined }
 
       yield* Effect.logInfo({ event: 'workspace.disconnected', cause, connectedMs }).pipe(
         Effect.annotateLogs({ ...traffic }),
@@ -133,20 +136,6 @@ const observeWorkspace = (open: OpenWatch) => {
 
       traffic.deltas = 0
     })
-
-  const recovered = Effect.fnUntraced(function* (snapshot: WireWorkspace) {
-    if (outage === undefined) {
-      return
-    }
-
-    const durationMs = Duration.toMillis((yield* Clock.monotonicTimeNanos) - outage.start)
-
-    yield* Effect.logInfo({ event: 'workspace.recovered', cause: outage.cause, durationMs }).pipe(
-      Effect.annotateLogs({ recoveryRows: snapshot.threads.length }),
-    )
-
-    outage = undefined
-  })
 
   return open((client, headers) => {
     const base = Headers.set(Headers.fromInput(headers), workspaceSyncHeader, '1')
@@ -171,7 +160,7 @@ const observeWorkspace = (open: OpenWatch) => {
             forgetCursor()
           }
 
-          return disconnected(timedOut ? 'PingTimeout' : error.reason._tag)
+          return disconnected(timedOut ? 'PingTimeout' : disconnectCause(error.reason._tag))
         }),
       )
   }).pipe(
@@ -217,7 +206,11 @@ const observeWorkspace = (open: OpenWatch) => {
           traffic.fullSnapshots++
         }
 
-        yield* recovered(frame)
+        if (outage !== undefined) {
+          yield* workspaceRecovered(outage, frame)
+
+          outage = undefined
+        }
 
         return state.workspace
       }),
