@@ -5,14 +5,14 @@ import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import type { Workspace } from '@harness/contracts/workspace-rpc'
-import { applyWorkspaceFrame, WireWorkspace } from '@harness/contracts/workspace-sync'
+import { confirmWorkspaceFrame, WireWorkspace } from '@harness/contracts/workspace-sync'
 import type { WorkspaceState } from '@harness/contracts/workspace-sync'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Clock, Console, Effect, Equal, FileSystem, Number, Schema, Stream } from 'effect'
 
 import { makeThreadChanges } from '../src/thread-changes.ts'
 import { workspaceFrames } from '../src/workspace-stream.ts'
-import { makeWorkspaceWatch } from '../src/workspace-watch.ts'
+import { makeWorkspaceFeed } from '../src/workspace-watch.ts'
 import { localWorkspace, WorkspaceReader } from '../src/workspace.ts'
 
 const incremental = Bun.argv.includes('--incremental')
@@ -44,11 +44,16 @@ const decoder = new TextDecoder()
 
 type Frame = typeof codec.Type
 
-const measureFrame = (frame: Frame, start: number, previous: WorkspaceState | undefined) => {
+const measureFrame = Effect.fnUntraced(function* (
+  frame: Frame,
+  start: number,
+  previous: WorkspaceState | undefined,
+  resuming: boolean,
+) {
   const observed = performance.now()
   const bytes = encoder.encode(encode(frame))
   const serialized = performance.now()
-  const state = applyWorkspaceFrame(previous, decode(decoder.decode(bytes)))
+  const state = yield* confirmWorkspaceFrame(previous, decode(decoder.decode(bytes)), resuming)
   const decoded = performance.now()
 
   if (!state) {
@@ -67,7 +72,7 @@ const measureFrame = (frame: Frame, start: number, previous: WorkspaceState | un
       throughDecodeMs: decoded - start,
     },
   }
-}
+})
 
 const changedThreads = (previous: Workspace | undefined, next: Workspace) => {
   const rows = new Map(previous?.threads.map((row) => [row.id, row]))
@@ -84,7 +89,9 @@ const changedThreads = (previous: Workspace | undefined, next: Workspace) => {
   return changed + rows.size
 }
 
-type Sample = ReturnType<typeof measureFrame>['sample'] & { readonly changedThreads: number }
+type Sample = Effect.Success<ReturnType<typeof measureFrame>>['sample'] & {
+  readonly changedThreads: number
+}
 
 const percentiles = (values: Array<number>) => {
   const sorted = values.toSorted((a, b) => a - b)
@@ -116,17 +123,25 @@ const measure = Effect.fnUntraced(function* (threads: number) {
   const catalog = yield* ThreadCatalog
   const reader = yield* WorkspaceReader
   const changes = makeThreadChanges(yield* Clock.currentTimeMillis)
-  const watch = yield* makeWorkspaceWatch(reader, changes)
+  const watch = yield* makeWorkspaceFeed(reader, changes)
   let previous: WorkspaceState | undefined
 
-  const record = (frames: ReadonlyArray<Frame>, start: number, title?: string): Sample => {
+  const expectedChanges = (title: string | undefined) =>
+    previous === undefined ? threads : title === undefined ? 0 : 1
+
+  const record = Effect.fnUntraced(function* (
+    frames: ReadonlyArray<Frame>,
+    start: number,
+    title: string | undefined,
+    resuming: boolean,
+  ): Effect.fn.Return<Sample> {
     const [frame] = frames
 
     if (frame === undefined || frames.length !== 1) {
       throw new Error('Expected one workspace frame per pull')
     }
 
-    const { state, sample } = measureFrame(frame, start, previous)
+    const { state, sample } = yield* measureFrame(frame, start, previous, resuming)
 
     const { workspace } = state
     const changed = changedThreads(previous?.workspace, workspace)
@@ -134,7 +149,7 @@ const measure = Effect.fnUntraced(function* (threads: number) {
 
     if (
       workspace.threads.length !== threads ||
-      changed !== (previous === undefined ? threads : 1) ||
+      changed !== expectedChanges(title) ||
       row === undefined ||
       (title !== undefined && row.title !== title)
     ) {
@@ -144,7 +159,7 @@ const measure = Effect.fnUntraced(function* (threads: number) {
     previous = state
 
     return { ...sample, changedThreads: changed }
-  }
+  })
 
   const rename = Effect.fnUntraced(function* (index: number) {
     const title = `Revision ${String(index).padStart(3, '0')} ✓`
@@ -158,9 +173,15 @@ const measure = Effect.fnUntraced(function* (threads: number) {
 
   const subscribe = Effect.fnUntraced(function* (title?: string) {
     const start = performance.now()
-    const pull = yield* Stream.toPull(incremental ? workspaceFrames(watch) : watch)
 
-    return { pull, first: record(yield* pull, start, title) }
+    const header =
+      incremental && previous?.cursor?.checkpoint ? JSON.stringify(previous.cursor) : undefined
+
+    const pull = yield* Stream.toPull(
+      incremental ? workspaceFrames(watch, reader.journal, header) : watch.watch,
+    )
+
+    return { pull, first: yield* record(yield* pull, start, title, header !== undefined) }
   })
 
   const initialAndUpdates = yield* Effect.gen(function* () {
@@ -173,7 +194,7 @@ const measure = Effect.fnUntraced(function* (threads: number) {
 
       changes.publish(target, 'Interactive')
 
-      samples.push(record(yield* pull, published, title))
+      samples.push(yield* record(yield* pull, published, title, false))
     }
 
     return { initial: first, updates: summarize(samples) }
@@ -188,12 +209,21 @@ const measure = Effect.fnUntraced(function* (threads: number) {
     recovery.push(first)
   }
 
+  const unchanged: Array<Sample> = []
+
+  for (let index = 0; index < recoveries; index++) {
+    const { first } = yield* subscribe().pipe(Effect.scoped)
+
+    unchanged.push(first)
+  }
+
   yield* Console.log(
     JSON.stringify({
       protocol: incremental ? 'incremental' : 'legacy',
       threads,
       ...initialAndUpdates,
       recovery: summarize(recovery),
+      unchanged: summarize(unchanged),
     }),
   )
 })

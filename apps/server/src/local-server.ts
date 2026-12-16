@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
 import {
   accessTokenFile,
   ServerState,
@@ -167,6 +168,9 @@ const serve = Effect.fnUntraced(function* (
 
   const catalogContext = yield* Layer.build(threadCatalogLayer(database))
   const catalog = Layer.succeedContext(catalogContext)
+
+  yield* Layer.build(ThreadStore.sqlite(database))
+
   const namingContext = yield* Layer.build(ProjectNamingStore.sqlite(database))
   const naming = Layer.succeedContext(namingContext)
 

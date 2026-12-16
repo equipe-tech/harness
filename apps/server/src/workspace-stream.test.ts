@@ -10,7 +10,7 @@ import { runTimed } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { workspaceStream } from './workspace-rpc.fixture.ts'
 import { workspaceFrames } from './workspace-stream.ts'
-import { makeWorkspaceWatch } from './workspace-watch.ts'
+import { makeWorkspaceFeed } from './workspace-watch.ts'
 
 test('only an opted-in socket receives a single replacement row after a thread rename', () =>
   Effect.gen(function* () {
@@ -61,8 +61,8 @@ test('a slow subscriber receives both edits from its own base after skipping the
     }))
 
     const readWorkspace = () => Effect.sync(() => ({ threads, preview: false }))
-    const watch = yield* makeWorkspaceWatch({ readWorkspace }, changes)
-    const frames = workspaceFrames(watch)
+    const watch = yield* makeWorkspaceFeed({ readWorkspace }, changes)
+    const frames = workspaceFrames(watch, undefined)
     const fast = yield* Stream.toPull(frames)
     const slow = yield* Stream.toPull(frames)
     const [first] = yield* fast

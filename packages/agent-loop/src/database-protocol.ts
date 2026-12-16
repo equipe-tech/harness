@@ -1,5 +1,6 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
+import type { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
 import { classifySqliteError, ConnectionError, SqlError } from 'effect/sql/SqlError'
 
 export type TaskProgressRow = {
@@ -40,6 +41,7 @@ export type WorkspaceThreadRow = {
 }
 
 export type WorkspaceSnapshotData = {
+  readonly checkpoint?: WorkspaceCheckpoint
   readonly starts: ReadonlyArray<WorkspaceStartRow>
   readonly rows: ReadonlyArray<WorkspaceThreadRow>
 }

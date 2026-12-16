@@ -15,6 +15,8 @@ import type {
   ThreadDetail,
   Workspace,
 } from '@harness/contracts/workspace-rpc'
+import { workspaceProof } from '@harness/contracts/workspace-sync'
+import type { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
 import {
   ThreadCatalog,
   threadCatalogLayer,
@@ -32,6 +34,7 @@ import { resumeDetail } from './quota-resume-store.ts'
 import { savedTables } from './saved-columns.ts'
 import { readSentAttachment } from './sent-attachment.ts'
 import { projectWork, projectWorkers } from './timeline.ts'
+import { makeWorkspaceJournalReads } from './workspace-journal-reads.ts'
 import {
   contextMeter,
   makeQuotaReader,
@@ -40,6 +43,7 @@ import {
   noMeterSources,
 } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
+import { makeWorkspaceProofs } from './workspace-proofs.ts'
 import {
   decodeLifecycle,
   projectWorkspaceSnapshot,
@@ -94,6 +98,11 @@ type LocalReader = WorkspaceSnapshots<FileSystem.FileSystem> & {
 export class WorkspaceReader extends Context.Service<
   WorkspaceReader,
   WorkspaceSnapshots & {
+    readonly journal?: {
+      readonly checkpoint: (workspace: Workspace) => WorkspaceCheckpoint | undefined
+      readonly proof: Effect.Success<ReturnType<typeof makeWorkspaceProofs>>
+      readonly read: Effect.Success<ReturnType<typeof makeWorkspaceJournalReads>>
+    }
     readonly background?: ReturnType<typeof backgroundWatch>
     readonly GetThread: (request: {
       readonly id: ThreadId
@@ -372,6 +381,7 @@ export const localWorkspace = (
         : threadDatabaseReader(filename)
 
       const settled = new WeakMap<WorkspaceSnapshotData, Workspace>()
+      const checkpoints = new WeakMap<Workspace['threads'], WorkspaceCheckpoint>()
 
       const persistentReader = database
         ? yield* makeReader(filename, sources, probeActivity).pipe(
@@ -427,6 +437,10 @@ export const localWorkspace = (
             (ids) => read((reader) => reader.summarizeActive(ids)),
           )
 
+          if (snapshot.checkpoint) {
+            checkpoints.set(workspace.threads, snapshot.checkpoint)
+          }
+
           if (cacheable) {
             settled.set(snapshot, workspace)
           }
@@ -438,6 +452,13 @@ export const localWorkspace = (
       const readThread = (id: ThreadId) => read((reader) => reader.readThread(id))
 
       return WorkspaceReader.of({
+        ...(database && {
+          journal: {
+            checkpoint: (workspace) => checkpoints.get(workspace.threads),
+            proof: yield* makeWorkspaceProofs(workspaceProof),
+            read: yield* makeWorkspaceJournalReads(database.workspaceChanges),
+          },
+        }),
         GetQuotas: (accounts) => localProviderUsage(filename, sqlite, Effect.succeed(accounts)),
         GetUsage: sources.usage ?? (() => localProviderUsage(filename, sqlite, sources.accounts)),
         revision: (id) => read((reader) => reader.revision(id)),

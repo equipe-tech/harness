@@ -1,4 +1,5 @@
-import { Schema, TextDiff } from 'effect'
+import { Effect, Schema, TextDiff } from 'effect'
+import { Digest } from 'effect/crypto'
 
 import { ThreadId } from './ids.ts'
 import { ProviderName } from './provider-account.ts'
@@ -55,7 +56,17 @@ export const Workspace = Schema.Struct({
 
 export type Workspace = typeof Workspace.Type
 
+export const WorkspaceCheckpoint = Schema.Struct({
+  epoch: Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/)),
+  sequence: Schema.Natural,
+})
+
+export type WorkspaceCheckpoint = typeof WorkspaceCheckpoint.Type
+
+export const workspaceResumeHeader = 'x-harness-workspace-resume'
+
 export const WorkspaceCursor = Schema.Struct({
+  checkpoint: Schema.optionalKey(WorkspaceCheckpoint),
   epoch: Schema.NonEmptyString.check(Schema.isTrimmed()),
   sequence: Schema.Natural,
   fingerprint: Schema.NonEmptyString.check(Schema.isTrimmed()),
@@ -63,15 +74,18 @@ export const WorkspaceCursor = Schema.Struct({
 
 export type WorkspaceCursor = typeof WorkspaceCursor.Type
 
+const proof = Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)))
+
 const WorkspaceSync = Schema.TaggedUnion({
   Snapshot: { cursor: WorkspaceCursor },
   Delta: {
+    proof,
     from: WorkspaceCursor,
     cursor: WorkspaceCursor,
     removals: Schema.Array(ThreadId),
     indices: Schema.Array(Schema.Natural),
   },
-  Synchronized: { cursor: WorkspaceCursor },
+  Synchronized: { cursor: WorkspaceCursor, proof },
 })
 
 export const WireWorkspace = Schema.Struct({
@@ -98,7 +112,7 @@ const follows = (from: WorkspaceCursor, cursor: WorkspaceCursor) =>
 
 const maxChanges = 64
 
-const fitsDeltaBudget = (upserts: number, removals: number, total: number) =>
+export const fitsDeltaBudget = (upserts: number, removals: number, total: number) =>
   upserts + removals <= maxChanges && upserts * 2 <= total && removals <= total
 
 const threadDelta = (before: Workspace['threads'], after: Workspace['threads']) => {
@@ -215,10 +229,31 @@ const insertThreads = (
   return threads
 }
 
+const removeThreads = (
+  retained: Map<ThreadId, ThreadSummary>,
+  removals: ReadonlyArray<ThreadId>,
+  allowAbsent: boolean,
+) => {
+  const seen = new Set(removals)
+
+  if (seen.size !== removals.length) {
+    return
+  }
+
+  for (const id of removals) {
+    if (!retained.delete(id) && !allowAbsent) {
+      return
+    }
+  }
+
+  return seen
+}
+
 const reconcileThreads = (
   before: Workspace['threads'],
   threads: Workspace['threads'],
   delta: typeof WorkspaceSync.cases.Delta.Type | undefined,
+  allowAbsentRemovals: boolean,
 ): Workspace['threads'] | undefined => {
   const retained = new Map(before.map((row) => [row.id, row]))
 
@@ -227,12 +262,10 @@ const reconcileThreads = (
   }
 
   const removals = delta === undefined ? [] : delta.removals
-  const seen = new Set(removals)
+  const seen = removeThreads(retained, removals, allowAbsentRemovals)
 
-  for (const id of removals) {
-    if (!retained.delete(id)) {
-      return
-    }
+  if (!seen) {
+    return
   }
 
   const upserts: Array<ThreadSummary> = []
@@ -273,22 +306,27 @@ const acceptsSync = (held: WorkspaceCursor | undefined, sync: typeof WorkspaceSy
     : sameCursor(held, sync.from) && follows(sync.from, sync.cursor)
 }
 
-const frameThreads = (before: Workspace['threads'], { sync, threads }: WireWorkspace) => {
+const frameThreads = (
+  before: Workspace['threads'],
+  { sync, threads }: WireWorkspace,
+  allowAbsentRemovals: boolean,
+) => {
   switch (sync?._tag) {
     case 'Synchronized':
       return threads.length === 0 ? before : undefined
     case 'Delta':
       return threads.length === 0 && sync.removals.length === 0 && sync.indices.length === 0
         ? before
-        : reconcileThreads(before, threads, sync)
+        : reconcileThreads(before, threads, sync, allowAbsentRemovals)
     default:
-      return reconcileThreads(before, threads, undefined)
+      return reconcileThreads(before, threads, undefined, false)
   }
 }
 
-export const applyWorkspaceFrame = (
+const reconstructWorkspace = (
   previous: WorkspaceState | undefined,
   frame: WireWorkspace,
+  allowAbsentRemovals: boolean,
 ): WorkspaceState | undefined => {
   if (!isFrame(frame)) {
     return
@@ -300,9 +338,48 @@ export const applyWorkspaceFrame = (
     return
   }
 
-  const threads = frameThreads(previous?.workspace.threads ?? [], frame)
+  const threads = frameThreads(previous?.workspace.threads ?? [], frame, allowAbsentRemovals)
 
   return threads === undefined
     ? undefined
     : { workspace: { ...workspace, threads }, cursor: sync?.cursor }
 }
+
+export const applyWorkspaceFrame = (previous: WorkspaceState | undefined, frame: WireWorkspace) =>
+  reconstructWorkspace(previous, frame, false)
+
+const fields = [
+  ...Object.keys(ThreadSummary.fields),
+  ...ThreadAlert.members.flatMap((alert) => Object.keys(alert.fields)),
+]
+
+const encoder = new TextEncoder()
+
+export const workspaceProof = (workspace: Workspace) =>
+  Digest.Digest.use((digest) =>
+    digest.digestHex(Digest.sha256, encoder.encode(JSON.stringify(workspace.threads, fields))),
+  ).pipe(Effect.provide(Digest.layerWebCrypto))
+
+export const confirmWorkspaceFrame = Effect.fnUntraced(function* (
+  held: WorkspaceState | undefined,
+  frame: WireWorkspace,
+  resuming: boolean,
+) {
+  if (!frame.sync || frame.sync._tag === 'Snapshot') {
+    return applyWorkspaceFrame(held, frame)
+  }
+
+  const { proof } = frame.sync
+
+  if (proof === undefined) {
+    return resuming ? undefined : applyWorkspaceFrame(held, frame)
+  }
+
+  if (!resuming || !globalThis.crypto?.subtle) {
+    return undefined
+  }
+
+  const applied = reconstructWorkspace(held, frame, true)
+
+  return applied && (yield* workspaceProof(applied.workspace)) === proof ? applied : undefined
+})

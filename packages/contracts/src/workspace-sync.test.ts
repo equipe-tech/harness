@@ -1,9 +1,14 @@
 import { expect, test } from 'bun:test'
 
-import { Schema } from 'effect'
+import { Effect, Schema } from 'effect'
 
 import { ThreadId } from './ids.ts'
-import { applyWorkspaceFrame, makeWorkspaceFrame, WireWorkspace } from './workspace-sync.ts'
+import {
+  applyWorkspaceFrame,
+  confirmWorkspaceFrame,
+  makeWorkspaceFrame,
+  WireWorkspace,
+} from './workspace-sync.ts'
 import type { ThreadSummary } from './workspace-sync.ts'
 
 const thread = (id: string): ThreadSummary => ({
@@ -149,6 +154,33 @@ test.each([
 const delta = { _tag: 'Delta', from, cursor, removals: [b.id], indices: [0, 2] } as const
 const update = { preview: false, threads: [d, e], sync: delta }
 
+test('only a verified resume can remove a thread created and deleted while offline', () =>
+  Effect.gen(function* () {
+    const offline = ThreadId.make('offline')
+    const sync = { ...delta, removals: [b.id, offline] }
+    const live = { ...update, sync }
+    const proof = 'a8c3043e17139f1f927bba7174d191d815f8ba89ad96630ca310b49d825fbc96'
+    const resume = { ...update, sync: { ...sync, proof } }
+
+    expect(yield* confirmWorkspaceFrame(held, resume, true)).toEqual({
+      workspace: { preview: false, threads: [d, a, e, c] },
+      cursor,
+    })
+
+    expect(applyWorkspaceFrame(held, resume)).toBeUndefined()
+    expect(yield* confirmWorkspaceFrame(held, live, false)).toBeUndefined()
+    expect(yield* confirmWorkspaceFrame(held, live, true)).toBeUndefined()
+    expect(yield* confirmWorkspaceFrame(held, resume, false)).toBeUndefined()
+
+    const stale = { ...resume, threads: [d, { ...e, title: 'Stale' }] }
+    const duplicate = { ...resume, sync: { ...resume.sync, removals: [b.id, offline, offline] } }
+    const conflict = { ...resume, sync: { ...resume.sync, removals: [b.id, e.id] } }
+
+    expect(yield* confirmWorkspaceFrame(held, stale, true)).toBeUndefined()
+    expect(yield* confirmWorkspaceFrame(held, duplicate, true)).toBeUndefined()
+    expect(yield* confirmWorkspaceFrame(held, conflict, true)).toBeUndefined()
+  }).pipe(Effect.timeout('30 seconds'), Effect.runPromise))
+
 test('rejects orphaned, mismatched and replayed deltas', () => {
   expect(applyWorkspaceFrame(undefined, update)).toBeUndefined()
   expect(applyWorkspaceFrame({ workspace, cursor: undefined }, update)).toBeUndefined()
@@ -196,3 +228,26 @@ test('rejects repeated ids and incomplete upserts rather than accepting a partia
   expect(applyWorkspaceFrame(held, { ...workspace, threads: [a, a] })).toBeUndefined()
   expect(Schema.is(WireWorkspace)({ ...update, threads: [d, { id: e.id }] })).toBe(false)
 })
+
+test('a resume proof distinguishes a changed alert even when the row status stays the same', () =>
+  Effect.gen(function* () {
+    const sync = {
+      _tag: 'Synchronized',
+      cursor: from,
+      proof: '41c6f368877c60bf6eff9ebc63ec4120119d2c940aba357ac3507e1ee14c07e8',
+    } as const
+
+    const frame = { threads: [], preview: false, sync }
+
+    const previous = (count: number) =>
+      ({
+        cursor: from,
+        workspace: {
+          preview: false,
+          threads: [{ ...a, status: 'Waiting', alert: { count, sequence: 7, kind: 'Waiting' } }],
+        },
+      }) as const
+
+    expect(yield* confirmWorkspaceFrame(previous(2), frame, true)).toEqual(previous(2))
+    expect(yield* confirmWorkspaceFrame(previous(1), frame, true)).toBeUndefined()
+  }).pipe(Effect.runPromise))
