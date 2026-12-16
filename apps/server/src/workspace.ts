@@ -13,6 +13,7 @@ import type {
   ThreadDetail,
   Workspace,
 } from '@harness/contracts/workspace-rpc'
+import { workspaceProof } from '@harness/contracts/workspace-sync'
 import type { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
 import {
   ThreadCatalog,
@@ -40,6 +41,7 @@ import {
   noMeterSources,
 } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
+import { makeWorkspaceProofs } from './workspace-proofs.ts'
 import {
   decodeLifecycle,
   projectWorkspaceSnapshot,
@@ -93,6 +95,7 @@ export class WorkspaceReader extends Context.Service<
   WorkspaceSnapshots & {
     readonly journal?: {
       readonly checkpoint: (workspace: Workspace) => WorkspaceCheckpoint | undefined
+      readonly proof: Effect.Success<ReturnType<typeof makeWorkspaceProofs>>
       readonly read: Effect.Success<ReturnType<typeof makeWorkspaceJournalReads>>
     }
     readonly background?: ReturnType<typeof backgroundWatch>
@@ -443,6 +446,7 @@ export const localWorkspace = (
         ...(database && {
           journal: {
             checkpoint: (workspace) => checkpoints.get(workspace.threads),
+            proof: yield* makeWorkspaceProofs(workspaceProof),
             read: yield* makeWorkspaceJournalReads(database.workspaceChanges),
           },
         }),

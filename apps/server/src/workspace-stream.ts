@@ -4,7 +4,6 @@ import {
   fitsDeltaBudget,
   makeWorkspaceFrame,
   WorkspaceCursor,
-  workspaceProof,
 } from '@harness/contracts/workspace-sync'
 import type {
   ThreadSummary,
@@ -64,11 +63,11 @@ const changedRows = (
     : undefined
 }
 
-const replay = Effect.fnUntraced(function* (
+const planReplay = Effect.fnUntraced(function* (
   journal: Journal,
   from: WorkspaceCursor,
   workspace: Workspace,
-): Effect.fn.Return<WireWorkspace | undefined> {
+) {
   const checkpoint = journal.checkpoint(workspace)
 
   if (!checkpoint || checkpoint.epoch !== from.checkpoint?.epoch) {
@@ -88,18 +87,40 @@ const replay = Effect.fnUntraced(function* (
   }
 
   if (batch.changes.length === 0) {
-    return {
-      ...workspace,
-      threads: [],
-      sync: { _tag: 'Synchronized', cursor: from, proof: yield* workspaceProof(workspace) },
-    }
+    return { _tag: 'Synchronized' } as const
   }
 
   const rows = changedRows(workspace, batch.changes)
 
-  if (!rows) {
+  return rows && ({ _tag: 'Delta', rows, checkpoint } as const)
+})
+
+const replay = Effect.fnUntraced(function* (
+  journal: Journal,
+  from: WorkspaceCursor,
+  workspace: Workspace,
+): Effect.fn.Return<WireWorkspace | undefined> {
+  const plan = yield* planReplay(journal, from, workspace)
+
+  if (!plan) {
     return
   }
+
+  const proof = yield* journal.proof(workspace)
+
+  if (Option.isNone(proof)) {
+    return
+  }
+
+  if (plan._tag === 'Synchronized') {
+    return {
+      ...workspace,
+      threads: [],
+      sync: { _tag: 'Synchronized', cursor: from, proof: proof.value },
+    }
+  }
+
+  const { rows, checkpoint } = plan
 
   const cursor = {
     epoch: from.epoch,
@@ -117,7 +138,7 @@ const replay = Effect.fnUntraced(function* (
       from,
       indices: rows.indices,
       removals: rows.removals,
-      proof: yield* workspaceProof(workspace),
+      proof: proof.value,
     },
   }
 })
