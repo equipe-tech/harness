@@ -1,8 +1,9 @@
 import { appendFile } from 'node:fs/promises'
 
 import { BunServices } from '@effect/platform-bun'
-import { ThreadId, ToolCallId } from '@harness/contracts/ids'
-import type { ResponseOutcome } from '@harness/contracts/thread-event'
+import { InputId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { RunId } from '@harness/contracts/ids'
+import type { ResponseOutcome, ThreadEventData } from '@harness/contracts/thread-event'
 import { Deferred, Effect, Layer, Schema, Stream } from 'effect'
 import type { Scope } from 'effect'
 
@@ -19,6 +20,11 @@ import { defineTool, ToolFailure, ToolRegistry, ToolWorkingDirectory } from './t
 import type { Tool, ToolLockMode } from './tool-registry.ts'
 
 export const thread = ThreadId.make('thread')
+
+export const acceptedRun = (runId: RunId, ...events: ReadonlyArray<ThreadEventData>) =>
+  [{ _tag: 'InputAccepted', inputId: InputId.make('input'), runId } as const, ...events].map(
+    (event, index) => ({ ...event, sequence: index + 1, recordedAt: null }),
+  )
 
 type Script = (request: ModelRequest) => Stream.Stream<ProviderEvent, ProviderError>
 

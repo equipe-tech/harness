@@ -10,6 +10,7 @@ import type { ModelProvider, ModelRequest, ProviderEvent } from './model-provide
 import { traceModelResponse } from './model-response-span.ts'
 import type { QuotaLedger } from './quota-ledger.ts'
 import { requiresStop, responseEndEvent, responseStarted } from './response-lifecycle.ts'
+import { longestRetryWait } from './response-retry.ts'
 import {
   decodeTask,
   decodeWorkerMessage,
@@ -353,7 +354,7 @@ export const makeResponseRunner = (
             }
           })
 
-        const remaining = startAt - (yield* Clock.currentTimeMillis)
+        const remaining = Math.min(startAt - (yield* Clock.currentTimeMillis), longestRetryWait)
 
         if (remaining > 0) {
           yield* Effect.raceFirst(Effect.sleep(Duration.millis(remaining)), Deferred.await(stop))
@@ -396,7 +397,6 @@ export const makeResponseRunner = (
           response,
           ended,
           started,
-          decision: Option.isSome(ended) ? ended.value.decision : ('Continue' as const),
           produced,
           toolsRan,
           interrupted,

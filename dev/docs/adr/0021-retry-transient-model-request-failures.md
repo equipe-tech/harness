@@ -98,6 +98,8 @@ The steps, the budget, and the limit for a requested wait are tuning choices in 
 
 2026-12-05: [ADR-0024](0024-record-event-times-and-run-pauses.md) records `RunPaused` when `run` returns an error that leaves a run open. A billing restriction or account change records the failure on `RunEnded`. Neither changes retry scheduling.
 
+2026-12-16: [ADR-0076](0076-resume-scheduled-retries-and-decide-run-completion-from-history.md) replaces item 9. The loop reads the count and the planned time from the run history, so a restart keeps both, and the server continues a run whose retry was pending at its planned time.
+
 ## References
 
 - [ADR-0009](0009-own-the-agent-loop-and-call-providers-as-models.md), [ADR-0012](0012-run-the-agent-loop-item-by-item.md), and [ADR-0013](0013-compact-the-history-without-a-model-request.md).

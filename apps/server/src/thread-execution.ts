@@ -50,6 +50,7 @@ import { isAttemptMarker } from './quota-pause.ts'
 import { makeQuotaResumes } from './quota-resume.ts'
 import type { QuotaSources } from './quota-resume.ts'
 import { makeRunOwners } from './run-owner.ts'
+import { makeRunWakes } from './run-wakes.ts'
 import { threadAttachments } from './thread-attachments.ts'
 import {
   attemptReads,
@@ -426,6 +427,8 @@ export const threadExecutionLayer = <E>(
       })
 
       const submitFromClient = clientSubmission(database, quotaResumes.holds, submit)
+
+      yield* makeRunWakes(database, { busy: (id) => attempts.has(id), continuation })
 
       const command = Effect.provideService(ReaderPriority, 'Command')
       const cancel = Effect.provideService(ReaderPriority, 'Cancel')

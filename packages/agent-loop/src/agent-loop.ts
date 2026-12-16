@@ -2,7 +2,7 @@ import { RunId } from '@harness/contracts/ids'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { AttachmentId } from '@harness/contracts/input-attachment'
 import type { Mention } from '@harness/contracts/mention'
-import type { Delivery, ResponseDecision, ThreadEvent } from '@harness/contracts/thread-event'
+import type { Delivery, ThreadEvent } from '@harness/contracts/thread-event'
 import type { SteerThreadRun } from '@harness/contracts/workspace-rpc'
 import {
   Cause,
@@ -23,22 +23,19 @@ import { codeModeTools, modelToolDefinitions, parkingToolNames } from './code-mo
 import { instructionLoader } from './directory-instructions.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import { QuotaLedger } from './quota-ledger.ts'
-import { closeResponse, decisionFailure, requiresStop } from './response-lifecycle.ts'
+import { closeResponse } from './response-lifecycle.ts'
 import { firstRequest, recoverResponse } from './response-recovery.ts'
 import type { RequestStart } from './response-recovery.ts'
-import { retriesAfter } from './response-retry.ts'
+import { retryStart } from './response-retry.ts'
 import { makeAccountChoice } from './run-account.ts'
 import { makeRunCancellation, recoverRun, withdrawInput } from './run-cancellation.ts'
+import { completeRun } from './run-completion.ts'
+import type { RunCompletion } from './run-completion.ts'
 import { endOnFailure, recordOpenRunPause } from './run-failure.ts'
 import { makeModelRequest } from './run-request.ts'
 import { makeResponseRunner } from './run-response.ts'
 import type { Run, Streaming, TextDelta } from './run-response.ts'
-import {
-  collectWorkerReplies,
-  recordRunEnd,
-  taskContinuation,
-  TaskDelegation,
-} from './task-delegation.ts'
+import { collectWorkerReplies, recordRunEnd, TaskDelegation } from './task-delegation.ts'
 import {
   idle,
   interruptResponse,
@@ -49,9 +46,9 @@ import {
 import type { ThreadControl } from './thread-control.ts'
 import { commitThreadInput, continuationInput } from './thread-input.ts'
 import type { InputRejection, QuestionAnswerInput } from './thread-input.ts'
-import { pendingInput, replayDecision, restartedCells } from './thread-projections.ts'
+import { pendingInput, restartedCells } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
-import { projectPendingCalls, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
+import { projectPendingCalls, projectThreadRun } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
@@ -59,9 +56,6 @@ import { makeToolPipeline } from './tool-pipeline.ts'
 import { registryFileOperations, ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
 
 type AgentLoopError = ProviderError | ThreadStoreError
-
-const recoveryTasks = (history: ReadonlyArray<ThreadEvent>, decision: ResponseDecision) =>
-  requiresStop(decision) ? 'Idle' : taskContinuation(history)
 
 export class AgentLoop extends Context.Service<
   AgentLoop,
@@ -231,17 +225,24 @@ export class AgentLoop extends Context.Service<
         const proceed = Effect.fnUntraced(function* (
           run: Run,
           history: ReadonlyArray<ThreadEvent>,
-          decision: ResponseDecision,
-          retries: number,
+          completion: RunCompletion,
         ) {
-          const pending = pendingInput(history)
-          const interrupts = pending.filter(({ delivery }) => delivery === 'Interrupt')
+          if (completion._tag === 'Request') {
+            const { input } = completion
+            const start = retryStart(history, run.id, input.length > 0)
 
-          if (interrupts.length > 0 || decision === 'Continue') {
-            return yield* openResponse(run, history, interrupts, { ...firstRequest, retries })
+            return yield* openResponse(run, history, input, { ...firstRequest, ...start })
           }
 
-          const failure = decisionFailure(decision)
+          if (completion._tag === 'Wait') {
+            yield* cells.closeRun({ threadId, runId: run.id }, 'Interrupted')
+
+            control.phase = idle
+
+            return idle
+          }
+
+          const { failure } = completion
 
           yield* cells.closeRun({ threadId, runId: run.id }, 'RunEnded')
 
@@ -253,7 +254,7 @@ export class AgentLoop extends Context.Service<
             deferredFailure = new ProviderError(failure)
           }
 
-          if (pending.length > 0) {
+          if (pendingInput(history).length > 0) {
             return yield* startRun(yield* store.read(threadId))
           }
 
@@ -275,16 +276,14 @@ export class AgentLoop extends Context.Service<
                 return yield* startRun(history)
               }
 
-              const recorded = replayDecision(history, runId)
-              const tasks = recoveryTasks(history, recorded)
+              const completion = completeRun(history, runId, failure !== undefined)
 
-              if (projectPendingQuestion(history, runId) || (tasks === 'Waiting' && !failure)) {
+              if (completion._tag === 'Wait') {
                 return idle
               }
 
               const run = resumed ? { ...resumed, done } : yield* makeRun(runId, history, done)
-              const decision = tasks === 'Idle' ? recorded : 'Continue'
-              const phase = yield* proceed(run, history, decision, 0)
+              const phase = yield* proceed(run, history, completion)
 
               pausedRuns.delete(threadId)
 
@@ -303,7 +302,7 @@ export class AgentLoop extends Context.Service<
             Effect.uninterruptible(
               Effect.gen(function* () {
                 const { run } = phase
-                const { ended, produced, decision } = settled
+                const { produced } = settled
                 const { failure, event } = closeResponse(phase.request, settled)
 
                 if (failure?._tag === 'ThreadStoreError') {
@@ -341,7 +340,7 @@ export class AgentLoop extends Context.Service<
                 const saved = yield* store.read(threadId)
                 const history = phase.pendingWorkers.size > 0 ? yield* withReplies(saved) : saved
 
-                return yield* proceed(run, history, decision, retriesAfter(ended, phase.retries))
+                return yield* proceed(run, history, completeRun(history, run.id, false))
               }),
             ),
           )

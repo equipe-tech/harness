@@ -1,8 +1,36 @@
 import { expect, test } from 'bun:test'
 
+import { ResponseId, RunId } from '@harness/contracts/ids'
 import { Duration, Option } from 'effect'
 
-import { planRetry } from './response-retry.ts'
+import { acceptedRun } from './agent-loop.fixture.ts'
+import { planRetry, retryStart } from './response-retry.ts'
+
+const runId = RunId.make('retrying')
+const responseId = ResponseId.make('failed')
+
+const scheduled = (attempt: number, retryAt: number) =>
+  ({
+    _tag: 'ResponseRetryScheduled',
+    runId,
+    responseId,
+    reason: 'StreamFailed',
+    attempt,
+    retryAt,
+  }) as const
+
+const started = (attempt: number) =>
+  ({
+    _tag: 'ResponseStarted',
+    runId,
+    responseId,
+    model: 'stub',
+    thinking: 'low',
+    speed: 'fast',
+    attempt,
+  }) as const
+
+const failed = { _tag: 'ResponseFailed', runId, responseId, reason: 'StreamFailed' } as const
 
 const waits = (random: number) =>
   [0, 1, 2].map((retries) =>
@@ -61,4 +89,37 @@ test('plans no retry when the provider requests more than 60 seconds', () => {
   })
 
   expect(retry).toEqual(Option.none())
+})
+
+test('resumes a saved retry with its count and planned time unless input ends the wait', () => {
+  const saved = acceptedRun(
+    runId,
+    started(1),
+    failed,
+    scheduled(1, 1000),
+    started(2),
+    failed,
+    scheduled(2, 9000),
+  )
+
+  expect(retryStart(saved, runId, false)).toEqual({ retries: 2, startAt: 9000 })
+  expect(retryStart(saved, runId, true)).toEqual({ retries: 2, startAt: 0 })
+})
+
+test('keeps the count of a retry that started before the restart but not its wait', () => {
+  expect(retryStart(acceptedRun(runId, scheduled(2, 9000), started(3)), runId, false)).toEqual({
+    retries: 2,
+    startAt: 0,
+  })
+})
+
+test('starts a new count after the run pauses', () => {
+  const paused = acceptedRun(runId, scheduled(3, 9000), started(4), failed, {
+    _tag: 'RunPaused',
+    runId,
+    reason: 'StreamFailed',
+    message: 'Failed.',
+  })
+
+  expect(retryStart(paused, runId, false)).toEqual({ retries: 0, startAt: 0 })
 })
