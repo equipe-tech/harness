@@ -181,6 +181,7 @@ export const readOpenWorkers = (filename: string) =>
 
 const makeThreadCatalog = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
+  const output = yield* ToolOutputSpill
 
   yield* migrateThreadCatalog(sql)
 
@@ -292,7 +293,7 @@ const makeThreadCatalog = Effect.gen(function* () {
     updateSettings: (id, next) => settings.update(id, next).pipe(Effect.mapError(onSettingsError)),
     archives: storedThreadArchives(sql),
     branches,
-    deletions: storedThreadDeletions(sql),
+    deletions: storedThreadDeletions(sql, output.purge),
     organization: storedThreadOrganization(sql),
   })
 })
@@ -308,6 +309,7 @@ export const threadCatalogLayer = (filename: string) =>
       yield* fs.chmod(directory, 0o700)
 
       return Layer.effect(ThreadCatalog, makeThreadCatalog).pipe(
+        Layer.provide(ToolOutputSpill.forDatabase(filename)),
         Layer.provide(threadDatabaseWriter(filename)),
       )
     }),
@@ -492,7 +494,7 @@ export const harnessRuntimeLayer = (
       Layer.succeed(ModelSettings, configuration),
       ToolWorkingDirectory.layer(cwd),
       DirectoryInstructions.layer.pipe(Layer.provide(BunServices.layer)),
-      ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
+      ToolOutputSpill.forDatabase(filename).pipe(Layer.provide(BunServices.layer)),
     ]),
     Layer.provideMerge(observeRun.pipe(Layer.provide(ThreadStore.sqlite(filename)))),
   )

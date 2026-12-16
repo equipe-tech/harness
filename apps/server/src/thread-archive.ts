@@ -32,6 +32,17 @@ type CatalogWriteError = {
 
 type CatalogWrite<A> = Effect.Effect<A, CatalogWriteError | ThreadLockError, FileSystem.FileSystem>
 
+export const withWorkerLocks = <A>(
+  database: string,
+  id: ThreadId,
+  members: ReadonlyArray<ThreadId>,
+  write: CatalogWrite<A>,
+) =>
+  members.reduceRight<CatalogWrite<A>>(
+    (locked, member) => (member === id ? locked : withThreadLock(database, member, locked)),
+    write,
+  )
+
 export const lockedCatalogWrite = <A>(database: string, id: ThreadId, write: CatalogWrite<A>) =>
   Effect.gen(function* () {
     const catalog = yield* ThreadCatalog
@@ -83,10 +94,7 @@ export const threadArchiveLayer = (database: string) =>
           const members = yield* catalog.archives.withWorkers(id)
           const at = yield* Clock.currentTimeMillis
 
-          yield* members.reduceRight<CatalogWrite<void>>(
-            (write, member) => (member === id ? write : withThreadLock(database, member, write)),
-            catalog.archives.archive(id, at),
-          )
+          yield* withWorkerLocks(database, id, members, catalog.archives.archive(id, at))
         })
 
       const commitArchive = (id: ThreadId) =>
