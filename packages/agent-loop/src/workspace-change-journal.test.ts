@@ -22,6 +22,7 @@ const seedCatalog = Effect.gen(function* () {
     CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT) WITHOUT ROWID;
     CREATE TABLE thread_starts (id TEXT PRIMARY KEY, request TEXT) WITHOUT ROWID;
     CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT) WITHOUT ROWID;
+    CREATE TABLE unrelated (value TEXT);
   `)
 
   return filename
@@ -74,7 +75,6 @@ test('external commits invalidate both sides of moves, but rollbacks and unrelat
       expect(cursor.sequence).toBe(0)
 
       db.exec(`
-        CREATE TABLE unrelated (value TEXT);
         INSERT INTO unrelated VALUES ('other');
         BEGIN;
         INSERT INTO threads VALUES ('rollback', NULL);
@@ -314,6 +314,166 @@ test('losing a source or the event projection makes an apparently current journa
         db.exec('DROP TRIGGER thread_workspace_state_insert_other')
 
         expect(yield* read(repaired)).toBeNull()
+      }),
+    )
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))
+
+test('non-text source keys allow catalog writes but force a snapshot for the affected interval', () =>
+  withJournal((read, db) =>
+    Effect.gen(function* () {
+      const cursor = yield* baseline(read)
+
+      db.exec(`
+        INSERT INTO threads VALUES ('parent', NULL), (X'FF', NULL);
+        UPDATE threads SET title = 'restored';
+        UPDATE threads SET id = 'child' WHERE typeof(id) = 'blob';
+      `)
+
+      expect(db.query("SELECT count(*) AS n FROM threads WHERE title = 'restored'").get()).toEqual({
+        n: 2,
+      })
+
+      const current = { ...cursor, sequence: 6 }
+
+      expect(yield* read(cursor)).toEqual({ cursor: current, changes: null })
+      expect(yield* read({ ...cursor, sequence: 4 })).toEqual({ cursor: current, changes: null })
+
+      db.exec("UPDATE threads SET title = 'again' WHERE id = 'child'")
+
+      expect((yield* read(current))?.changes).toEqual([{ kind: 'Thread', id: 'child' }])
+    }),
+  ))
+
+test('a substituted event trigger disables replay until migration rebuilds the projection and resets the epoch', () =>
+  Effect.gen(function* () {
+    const filename = yield* seedCatalog
+
+    const previous = yield* open(filename, (read, db) =>
+      Effect.gen(function* () {
+        const cursor = yield* baseline(read)
+
+        db.exec(`
+          DROP TRIGGER thread_workspace_state_insert_other;
+          CREATE TRIGGER thread_workspace_state_insert_other AFTER INSERT ON thread_events BEGIN SELECT 1; END;
+          INSERT INTO thread_events VALUES ('lost', 1, '{"_tag":"InputQueued"}', 17);
+        `)
+
+        expect(yield* read(cursor)).toBeNull()
+
+        return cursor
+      }),
+    )
+
+    yield* open(filename, (read, db) =>
+      Effect.gen(function* () {
+        const repaired = yield* baseline(read)
+
+        expect(repaired.epoch).not.toBe(previous.epoch)
+        expect(yield* read(previous)).toEqual({ cursor: repaired, changes: null })
+
+        expect(
+          db
+            .query("SELECT last_activity_at FROM thread_workspace_state WHERE thread_id = 'lost'")
+            .get(),
+        ).toEqual({ last_activity_at: 17 })
+      }),
+    )
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))
+
+test('event opens on the same workers repair a deleted cursor without a schema change', () =>
+  Effect.gen(function* () {
+    const filename = yield* seedCatalog
+
+    yield* Effect.gen(function* () {
+      const database = yield* serverDatabase(filename)
+
+      if (!database) {
+        return yield* Effect.die('Missing server database')
+      }
+
+      const reopen = Effect.void.pipe(Effect.provide(ThreadStore.sqlite(filename)))
+
+      yield* reopen
+
+      const previous = yield* baseline(database.workspaceChanges)
+      using external = new Database(filename)
+
+      external.exec(
+        "DELETE FROM workspace_change_cursor; INSERT INTO threads VALUES ('missed', NULL)",
+      )
+
+      expect(yield* database.workspaceChanges(previous)).toBeNull()
+
+      yield* reopen
+
+      const repaired = yield* baseline(database.workspaceChanges)
+
+      expect(repaired.epoch).not.toBe(previous.epoch)
+
+      expect(yield* database.workspaceChanges(previous)).toEqual({
+        cursor: repaired,
+        changes: null,
+      })
+
+      external.exec("UPDATE threads SET title = 'tracked'")
+
+      expect((yield* database.workspaceChanges(repaired))?.changes).toEqual([
+        { kind: 'Thread', id: 'missed' },
+      ])
+    }).pipe(Effect.provide(threadDatabaseWorkers(filename)))
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))
+
+test('restoring identical trigger SQL cannot hide an untracked write from a prior cursor', () =>
+  Effect.gen(function* () {
+    const filename = yield* seedCatalog
+
+    const previous = yield* open(filename, (read, db) =>
+      Effect.gen(function* () {
+        const cursor = yield* baseline(read)
+
+        const trigger = db
+          .query<{ sql: string }, []>(
+            "SELECT sql FROM sqlite_schema WHERE name = 'workspace_change_threads_insert'",
+          )
+          .get()
+
+        if (!trigger) {
+          return yield* Effect.die('Missing thread trigger')
+        }
+
+        db.exec(
+          "DROP TRIGGER workspace_change_threads_insert; INSERT INTO threads VALUES ('missed', NULL)",
+        )
+
+        db.exec(trigger.sql)
+
+        expect(yield* read(cursor)).toBeNull()
+
+        return cursor
+      }),
+    )
+
+    yield* open(filename, (read) =>
+      Effect.gen(function* () {
+        const current = yield* baseline(read)
+
+        expect(current.epoch).not.toBe(previous.epoch)
+        expect(yield* read(previous)).toEqual({ cursor: current, changes: null })
       }),
     )
   }).pipe(
