@@ -1,19 +1,20 @@
 import type { CellId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
-import { Deferred, Effect, Equal, Scope } from 'effect'
+import { Deferred, Effect, Equal, FiberSet } from 'effect'
 
 import { cellTransportLimit } from './cell-protocol.ts'
 import type { CellTool, WorkerMessage } from './cell-protocol.ts'
 import { durableRead } from './cell-recovery.ts'
 import type { ReadReplay } from './cell-recovery.ts'
-import { openCellWorker } from './cell-runtime.ts'
-import type { compileCellRuntime } from './cell-runtime.ts'
+import { compileCellRuntime, openCellWorker } from './cell-runtime.ts'
 import type { CellValues } from './cell-values.ts'
 import type { Cell, CellOwner, Playback } from './code-mode-cells.ts'
 import type { ToolOutcomeProjection } from './tool-pipeline.ts'
 import { ToolFailure } from './tool-registry.ts'
 
 type Call = Extract<WorkerMessage, { _tag: 'Call' }>
+
+type WorkerPort = Effect.Success<ReturnType<typeof openCellWorker>>
 
 export type CellStart = CellOwner & {
   readonly toolCallId: ToolCallId
@@ -52,36 +53,8 @@ const nestedResult = (outcome: ToolOutcome) => {
   }
 }
 
-const playback = ({ reads }: ReadReplay) => {
+const cellCalls = (cell: Cell, input: CellStart, worker: WorkerPort, calls: FiberSet.FiberSet) => {
   let consumed = 0
-
-  const next = (message: Call) => {
-    const read = reads[consumed]
-
-    if (
-      !read ||
-      read.name !== message.name ||
-      (read.line !== undefined && read.line !== message.line) ||
-      !Equal.equals(read.args, message.arguments)
-    ) {
-      return undefined
-    }
-
-    consumed++
-
-    return nestedResult(read.outcome)
-  }
-
-  return {
-    next,
-    complete: (message: Extract<WorkerMessage, { _tag: 'Done' }>) =>
-      !message.writes && consumed === reads.length,
-  }
-}
-
-const cellCalls = (cell: Cell, input: CellStart, scope: Scope.Scope) => {
-  const replay = 'replay' in input ? playback(input.replay) : undefined
-
   let remaining = cellJournalLimit
 
   const reserve = (value: unknown) => {
@@ -107,20 +80,25 @@ const cellCalls = (cell: Cell, input: CellStart, scope: Scope.Scope) => {
           },
     )
 
-  const call = Effect.fnUntraced(function* (
-    message: Call,
-    sendResult: (result: ReturnType<typeof nestedResult>) => Effect.Effect<void>,
-  ) {
-    if (!('invoke' in input)) {
-      const result = replay?.next(message)
+  const call = Effect.fnUntraced(function* (message: Call) {
+    const sendResult = (result: ReturnType<typeof nestedResult>) =>
+      worker.send({ _tag: 'Result', id: message.id, result })
 
-      if (!result) {
+    if ('replay' in input) {
+      const read = input.replay.reads[consumed]
+
+      if (
+        !read ||
+        read.name !== message.name ||
+        (read.line !== undefined && read.line !== message.line) ||
+        !Equal.equals(read.args, message.arguments)
+      ) {
         return yield* new ToolFailure({ message: 'Read does not match the next receipt.' })
       }
 
-      yield* sendResult(result)
+      consumed++
 
-      return
+      return yield* sendResult(nestedResult(read.outcome))
     }
 
     if (input.durable && !durableRead(message.name)) {
@@ -130,36 +108,36 @@ const cellCalls = (cell: Cell, input: CellStart, scope: Scope.Scope) => {
     }
 
     if (!reserve(message.arguments)) {
-      yield* sendResult(
+      return yield* sendResult(
         nestedFailure('Nested tool call not run: arguments exceed the cell journal budget.'),
       )
-
-      return
     }
 
-    const settled = Deferred.makeUnsafe<void>()
-
-    cell.calls.add(settled)
-
-    yield* Effect.forkIn(
+    yield* FiberSet.run(
+      calls,
       input.invoke(cell.id, message, project).pipe(
         Effect.catchTag('ToolFailure', ({ message }) =>
           Effect.succeed({ _tag: 'Failed', message } as const),
         ),
         Effect.map(nestedResult),
         Effect.flatMap(sendResult),
-        Effect.ensuring(
-          Deferred.succeed(settled, undefined).pipe(
-            Effect.andThen(Effect.sync(() => cell.calls.delete(settled))),
-          ),
-        ),
       ),
-      scope,
-      { startImmediately: true },
     )
   })
 
-  return { call, replay }
+  const complete = (message: Extract<WorkerMessage, { _tag: 'Done' }>): Playback => {
+    if (message.checkpoint && (!('invoke' in input) || !input.durable || message.writes)) {
+      return { _tag: 'Failed', message: 'Unexpected cell checkpoint.' }
+    }
+
+    if ('replay' in input && (message.writes || consumed !== input.replay.reads.length)) {
+      return { _tag: 'Failed', message: 'Expected all recorded reads and no writes.' }
+    }
+
+    return message
+  }
+
+  return { call, complete }
 }
 
 const cellMode = (input: CellStart, snapshot: CellValues, runtime: string) => {
@@ -174,62 +152,78 @@ const cellMode = (input: CellStart, snapshot: CellValues, runtime: string) => {
   return { historical: true as const, ...(resume && { durability: { runtime, resume } }) }
 }
 
-const allowCheckpoint = (input: CellStart) => 'invoke' in input && input.durable
+const dispatch = Effect.fnUntraced(function* (
+  cell: Cell,
+  input: CellStart,
+  worker: WorkerPort,
+  calls: FiberSet.FiberSet,
+): Effect.fn.Return<Playback, ToolFailure> {
+  const { call, complete } = cellCalls(cell, input, worker, calls)
+
+  while (true) {
+    const message = yield* worker.receive
+
+    if (Deferred.isDoneUnsafe(cell.stop)) {
+      return { _tag: 'Interrupted', reason: yield* Deferred.await(cell.stop) }
+    }
+
+    switch (message._tag) {
+      case 'Call':
+        yield* call(message)
+
+        break
+      case 'Done':
+        return complete(message)
+      case 'Error':
+        return { ...message, _tag: 'Failed' }
+    }
+  }
+})
 
 export const playCell = (
   cell: Cell,
   input: CellStart,
   snapshot: CellValues,
-  { wasm, fingerprint }: Effect.Success<typeof compileCellRuntime>,
   workers: Map<ThreadId, Set<Worker>>,
 ): Effect.Effect<Playback, ToolFailure> =>
-  Effect.scopedWith((scope) =>
+  Effect.scoped(
     Effect.gen(function* () {
+      const stopped = Deferred.await(cell.stop)
+
+      const runtime = yield* Effect.raceFirst(stopped, compileCellRuntime)
+
+      if (typeof runtime === 'string') {
+        return { _tag: 'Interrupted', reason: runtime }
+      }
+
+      const { wasm, fingerprint } = runtime
       const { source, tools } = input
       const mode = cellMode(input, snapshot, fingerprint)
 
-      const worker = yield* Scope.provide(scope)(
-        openCellWorker(
-          { wasm, source, tools, ...mode },
-          workers,
-          cell.threadId,
-          cell.output,
-          (outcome) => {
-            cell.workerShutdown = outcome
-          },
-        ),
+      const worker = yield* openCellWorker(
+        { wasm, source, tools, ...mode },
+        workers,
+        cell.threadId,
+        cell.output,
+        (outcome) => {
+          cell.workerShutdown = outcome
+        },
       )
 
-      const { call, replay } = cellCalls(cell, input, scope)
+      const calls = yield* FiberSet.make()
 
-      while (true) {
-        const message = yield* worker.receive
+      const result = yield* Effect.raceFirst(stopped, dispatch(cell, input, worker, calls))
 
-        switch (message._tag) {
-          case 'Call': {
-            const sendResult = (result: ReturnType<typeof nestedResult>) =>
-              worker.send({ _tag: 'Result', id: message.id, result })
-
-            yield* call(message, sendResult)
-
-            break
-          }
-          case 'Done':
-            if (message.checkpoint && (!allowCheckpoint(input) || message.writes)) {
-              return { _tag: 'Failed', message: 'Unexpected cell checkpoint.' }
-            }
-
-            if (replay && !replay.complete(message)) {
-              return {
-                _tag: 'Failed',
-                message: 'Expected all recorded reads and no writes.',
-              }
-            }
-
-            return message
-          case 'Error':
-            return { ...message, _tag: 'Failed' }
-        }
+      if (typeof result !== 'string' && !Deferred.isDoneUnsafe(cell.stop)) {
+        return result
       }
+
+      const reason = yield* stopped
+
+      if (reason === 'Cancelled') {
+        yield* FiberSet.awaitEmpty(calls)
+      }
+
+      return { _tag: 'Interrupted', reason }
     }),
   )

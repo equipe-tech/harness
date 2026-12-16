@@ -1,7 +1,18 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { AttachmentUpload } from '@harness/contracts/input-attachment'
 import type { CellDelivery, CellWorkerShutdown } from '@harness/contracts/thread-event'
-import { Context, Deferred, Effect, Function as Fn, Latch, Option, Queue, Schema } from 'effect'
+import {
+  Context,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Function as Fn,
+  Latch,
+  Option,
+  Queue,
+  Schema,
+} from 'effect'
 
 import { cellImageBudget } from './cell-image.ts'
 import { CellOutput } from './cell-output.ts'
@@ -44,7 +55,10 @@ export const compileCellRuntime = Effect.tryPromise({
     }
   },
   catch: () => new ToolFailure({ message: 'Could not load the JavaScript runtime.' }),
-})
+}).pipe(
+  Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : 0)),
+  Effect.runSync,
+)
 
 export class CellStream {
   readonly flag = new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT))
@@ -175,7 +189,7 @@ export const openCellWorker = (
     const inbox = yield* Queue.unbounded<CellMessage>()
     const stopped = yield* Deferred.make<void>()
     const closed = yield* Deferred.make<void>()
-    const listeners = new AbortController()
+    const signal = yield* Effect.abortSignal
     const { flag } = output
     let flushed = false
 
@@ -205,7 +219,7 @@ export const openCellWorker = (
 
             Deferred.doneUnsafe(stopped, Effect.void)
           },
-          { once: true, signal: listeners.signal },
+          { once: true, signal },
         )
 
         instance.addEventListener(
@@ -215,7 +229,7 @@ export const openCellWorker = (
 
             Queue.offerUnsafe(inbox, workerError('The JavaScript cell worker failed.'))
           },
-          { signal: listeners.signal },
+          { signal },
         )
 
         instance.addEventListener(
@@ -254,7 +268,7 @@ export const openCellWorker = (
               Queue.offerUnsafe(inbox, message)
             }
           },
-          { signal: listeners.signal },
+          { signal },
         )
 
         return instance
@@ -287,8 +301,6 @@ export const openCellWorker = (
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => {
-              listeners.abort()
-
               if (!flushed) {
                 output.append({
                   text: '[Cell output incomplete: worker did not flush.]',
