@@ -43,7 +43,7 @@ const readRetryingThreads = (database: string) =>
       Result: Schema.Struct({ id: ThreadId }),
       execute: () => sql`
         SELECT t.id FROM threads t
-        WHERE t.archived_at IS NULL AND (
+        WHERE t.archived_at IS NULL AND t.coordinator IS NULL AND (
           SELECT ${tag} FROM thread_events
           WHERE thread_id = t.id AND ${tag} IN ${sql.in(retryBoundaries)}
           ORDER BY sequence DESC LIMIT 1
