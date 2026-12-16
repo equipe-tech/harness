@@ -19,7 +19,12 @@ import {
   workerProgressIndex,
 } from './open-task-runs.ts'
 import { installProjectionRevisions, projectionRevisionsReady } from './projection-revisions.ts'
-import { serverDatabase, threadDatabaseReader, threadDatabaseWriter } from './thread-database.ts'
+import {
+  ReaderPriority,
+  serverDatabase,
+  threadDatabaseReader,
+  threadDatabaseWriter,
+} from './thread-database.ts'
 import { runLifecycleTags } from './thread-status.ts'
 import {
   installWorkspaceState,
@@ -173,7 +178,10 @@ const readTaskEvents = (filename: string, threads: ReadonlyArray<ThreadId> | nul
 
       return yield* taskProgress(sql, threads, yield* migrateTaskProjection(filename))
     }).pipe(Effect.provide(threadDatabaseReader(filename)))
-  }).pipe(Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })))
+  }).pipe(
+    Effect.provideService(ReaderPriority, threads === null ? 'Maintenance' : 'Tasks'),
+    Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })),
+  )
 
 export const onTaskCommit = (filename: string, notify: () => void) =>
   Effect.flatMap(serverDatabase(filename), (database) =>

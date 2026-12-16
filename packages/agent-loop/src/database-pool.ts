@@ -16,6 +16,7 @@ import type {
   WorkspaceSnapshotData,
 } from './database-protocol.ts'
 import { coalesceQueuedRead } from './queued-database-read.ts'
+import { makeReaderAdmission, ReaderPriority } from './reader-admission.ts'
 
 declare const HARNESS_BUNDLED: boolean
 
@@ -151,9 +152,20 @@ const acquire = Effect.fnUntraced(function* (
 
       pending.set(id, { reply, timer })
 
-      worker.postMessage(makeRequest(id))
+      const request = makeRequest(id)
 
-      return Deferred.await(reply).pipe(Effect.uninterruptible)
+      worker.postMessage(request)
+
+      return Deferred.await(reply).pipe(
+        Effect.withSpan(
+          'database.worker.reply',
+          {
+            attributes: { role: readonly ? 'reader' : 'writer', operation: request._tag },
+          },
+          { captureStackTrace: false },
+        ),
+        Effect.uninterruptible,
+      )
     })
 
   const rows = (text: string, params: ReadonlyArray<unknown>) =>
@@ -274,12 +286,17 @@ export const databasePool = Effect.fnUntraced(function* (
   startWorker: StartDatabaseWorker = (url) => new Worker(url),
   committed?: (request: Parameters<WorkerLease['append']>[0]) => void,
 ) {
+  const size = readonly ? 2 : 1
+
   const pool = yield* Pool.make({
-    size: readonly ? 2 : 1,
+    size,
     acquire: acquire(filename, readonly, startWorker),
   })
 
-  const lease = checkout(pool)
+  const lease = readonly
+    ? Effect.andThen(makeReaderAdmission(size), checkout(pool))
+    : checkout(pool)
+
   const connections = new WeakMap<SqlConnection.Connection, WorkerLease>()
 
   const acquirer: Effect.Effect<SqlConnection.Connection, SqlError, Scope.Scope> = Effect.map(
@@ -309,20 +326,25 @@ export const databasePool = Effect.fnUntraced(function* (
     },
   })
 
-  const read = <A>(dispatch: (worker: WorkerLease) => Effect.Effect<A, SqlError>) =>
+  const read = <A>(
+    priority: 'Workspace' | 'Maintenance',
+    dispatch: (worker: WorkerLease) => Effect.Effect<A, SqlError>,
+  ) =>
     readonly
-      ? coalesceQueuedRead(lease, dispatch)
+      ? coalesceQueuedRead(Effect.provideService(lease, ReaderPriority, priority), dispatch)
       : Effect.succeed(Effect.scoped(Effect.flatMap(lease, dispatch)))
 
-  const snapshot = yield* read((worker) => worker.workspaceSnapshot())
-  const openTasks = yield* read((worker) => worker.taskProgress(null))
+  const snapshot = yield* read('Workspace', (worker) => worker.workspaceSnapshot())
+  const openTasks = yield* read('Maintenance', (worker) => worker.taskProgress(null))
 
   return {
     sql,
     taskProgress: (threads: ReadonlyArray<ThreadId> | null) =>
       threads === null
         ? openTasks
-        : Effect.scoped(Effect.flatMap(lease, (worker) => worker.taskProgress(threads))),
+        : Effect.scoped(Effect.flatMap(lease, (worker) => worker.taskProgress(threads))).pipe(
+            Effect.provideService(ReaderPriority, 'Tasks'),
+          ),
     append: (input: Parameters<WorkerLease['append']>[0]) =>
       Effect.scoped(
         Effect.flatMap(lease, (worker) =>
