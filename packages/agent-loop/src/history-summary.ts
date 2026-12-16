@@ -128,6 +128,10 @@ const yieldedCells = (events: ReadonlyArray<ThreadEvent>) => {
     } else if (event._tag === 'ToolCallFinished' && !event.nested) {
       const key = callKey(event.runId, event.toolCallId)
 
+      if (event.cellDelivery?.status === 'Yielded') {
+        yielded.set(key, event.cellDelivery.cellId)
+      }
+
       for (const [cellId, owner] of running) {
         if (owner === key) {
           yielded.set(key, cellId)

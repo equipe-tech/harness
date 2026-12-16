@@ -1,4 +1,5 @@
 import type { RunId, ThreadId } from '@harness/contracts/ids'
+import type { CellDelivery } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Cause, Deferred, Effect, Exit, Option, TxReentrantLock } from 'effect'
 import type { Schema } from 'effect'
@@ -59,6 +60,7 @@ export const makeToolPipeline = (
     call: ToolInvocation,
     stop: Deferred.Deferred<void>,
     onDiscard: (discard: Effect.Effect<void>) => void,
+    deliverCell: (delivery: CellDelivery) => void,
   ) {
     const { threadId, runId, toolCallId } = identity
     const cancelled: ToolOutcome = { _tag: 'Cancelled' }
@@ -94,6 +96,7 @@ export const makeToolPipeline = (
     const control: ToolStop | undefined = tool.value.yieldOnStop
       ? {
           requested,
+          deliverCell,
           commit: <A, E>(
             start: () => Effect.Effect<A, E>,
             discard?: (value: A) => Effect.Effect<void>,
@@ -179,6 +182,7 @@ export const makeToolPipeline = (
         const topLevel = { threadId, runId, toolCallId }
         const identity = nested ? { ...topLevel, nested } : topLevel
         let discard = Effect.void
+        let cellDelivery: CellDelivery | undefined
 
         if (nested) {
           yield* store.append(threadId, {
@@ -192,9 +196,18 @@ export const makeToolPipeline = (
         return yield* Effect.gen(function* () {
           const exit = yield* Effect.exit(
             restore(
-              runTool(identity, run, call, stop, (release) => {
-                discard = release
-              }),
+              runTool(
+                identity,
+                run,
+                call,
+                stop,
+                (release) => {
+                  discard = release
+                },
+                (delivery) => {
+                  cellDelivery = delivery
+                },
+              ),
             ),
           )
 
@@ -206,7 +219,13 @@ export const makeToolPipeline = (
               ? yield* project(exit.value, identity)
               : exit.value
 
-          const finished = { _tag: 'ToolCallFinished', runId, toolCallId, outcome } as const
+          const finished = {
+            _tag: 'ToolCallFinished',
+            runId,
+            toolCallId,
+            outcome,
+            ...(cellDelivery && Exit.isSuccess(exit) && { cellDelivery }),
+          } as const
 
           yield* Effect.annotateCurrentSpan('outcome', outcome._tag)
 

@@ -130,8 +130,7 @@ const prelude = `(invoke, print, catalog, access) => {
     tools: { value: Object.freeze(tools) },
     api: { value: api },
     text: { value: (value) => print(render(value) ?? 'undefined') },
-    store: { value: store },
-    load: { value: load },
+    ...(access ? { store: { value: store }, load: { value: load } } : {}),
   });
   return result => render(result.value);
 }`
@@ -326,6 +325,7 @@ const runCell = async ({
   source,
   tools,
   snapshot = [],
+  historical,
 }: Extract<HostMessage, { _tag: 'Start' }>) => {
   const flag = new Int32Array(interrupt)
 
@@ -344,7 +344,16 @@ const runCell = async ({
     using catalog = vm.newString(JSON.stringify(tools))
     using storage = cellStorage(vm, snapshot)
     using access = vm.newFunction('access', storage.access)
-    using render = vm.callFunction(install, vm.undefined, call, output, catalog, access)
+
+    using render = vm.callFunction(
+      install,
+      vm.undefined,
+      call,
+      output,
+      catalog,
+      historical ? vm.undefined : access,
+    )
+
     using script = vm.evalCode(source, filename, EvalFlags.ASYNC | EvalFlags.STRICT)
 
     const settled = vm.resolvePromise(script)

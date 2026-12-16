@@ -1,33 +1,19 @@
 import { CellId } from '@harness/contracts/ids'
-import type { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { CellWorkerShutdown } from '@harness/contracts/thread-event'
-import type { ToolOutcome } from '@harness/contracts/turn-item'
-import { Context, Deferred, Effect, Layer, Result, Scope } from 'effect'
+import { Context, Deferred, Effect, Layer, Result } from 'effect'
 
 import { CellOutput } from './cell-output.ts'
-import { cellTransportLimit } from './cell-protocol.ts'
-import type { CellTool, WorkerMessage } from './cell-protocol.ts'
-import { compileCellRuntime, openCellWorker } from './cell-runtime.ts'
+import { playCell } from './cell-playback.ts'
+import type { CellStart } from './cell-playback.ts'
+import type { WorkerMessage } from './cell-protocol.ts'
+import { compileCellRuntime } from './cell-runtime.ts'
 import type { CellValues } from './cell-values.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
-import type { ToolOutcomeProjection } from './tool-pipeline.ts'
 import { ToolFailure } from './tool-registry.ts'
 
 export type CellOwner = { readonly threadId: ThreadId; readonly runId: RunId }
-
-type Call = Extract<WorkerMessage, { _tag: 'Call' }>
-
-type Start = CellOwner & {
-  readonly toolCallId: ToolCallId
-  readonly source: string
-  readonly tools: ReadonlyArray<CellTool>
-  readonly invoke: (
-    cellId: CellId,
-    call: Call,
-    project: ToolOutcomeProjection,
-  ) => Effect.Effect<ToolOutcome, ToolFailure>
-}
 
 type Closure = 'Cancelled' | 'RunEnded' | 'Terminated' | 'Interrupted'
 
@@ -43,9 +29,12 @@ type Terminal =
 
 type CellState = { readonly _tag: 'Running' } | { readonly _tag: 'Yielded' } | Terminal
 
-type Playback = Exclude<Terminal, { _tag: 'Completed' }> | Extract<WorkerMessage, { _tag: 'Done' }>
+export type Playback =
+  | Exclude<Terminal, { _tag: 'Completed' }>
+  | Extract<WorkerMessage, { _tag: 'Done' }>
 
-type Cell = CellOwner & {
+export type Cell = CellOwner & {
+  readonly replayOf?: CellId
   readonly id: CellId
   readonly output: CellOutput
   readonly stop: Deferred.Deferred<Closure>
@@ -57,6 +46,7 @@ type Cell = CellOwner & {
 }
 
 export type CellObservation = {
+  readonly replayOf?: CellId
   readonly cellId: CellId
   readonly state: Exclude<CellState, { _tag: 'Running' }>
   readonly output: string
@@ -71,126 +61,10 @@ type ObservationOptions = {
 
 const interrupted = (reason: Closure | 'TimedOut') => ({ _tag: 'Interrupted', reason }) as const
 
-const cellJournalLimit = 8 * 1024 * 1024
-const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value))
-const nestedFailure = (message: string) => ({ _tag: 'Failure', message }) as const
-
-const oversizedResult =
-  'The nested tool result exceeded the cell transport limit. Its actions may have run.'
-
-const nestedResult = (outcome: ToolOutcome) => {
-  switch (outcome._tag) {
-    case 'Completed':
-      return jsonBytes(outcome.content) <= cellTransportLimit
-        ? ({ _tag: 'Success', value: outcome.content } as const)
-        : nestedFailure(oversizedResult)
-    case 'Failed':
-      return nestedFailure(
-        jsonBytes(outcome.message) <= cellTransportLimit ? outcome.message : oversizedResult,
-      )
-    default:
-      return nestedFailure('The nested tool call was interrupted.')
-  }
-}
-
 const sameOwner = (cell: CellOwner, owner: CellOwner) =>
   cell.threadId === owner.threadId && cell.runId === owner.runId
 
 const journalFailure = () => new ToolFailure({ message: 'Could not record the JavaScript cell.' })
-
-const playCell = (
-  cell: Cell,
-  { source, tools, invoke }: Start,
-  snapshot: CellValues,
-  wasm: WebAssembly.Module,
-  workers: Map<ThreadId, Set<Worker>>,
-): Effect.Effect<Playback, ToolFailure> =>
-  Effect.scopedWith((scope) =>
-    Effect.gen(function* () {
-      const worker = yield* Scope.provide(scope)(
-        openCellWorker({ wasm, source, tools, snapshot }, workers, cell.threadId, (outcome) => {
-          cell.workerShutdown = outcome
-        }),
-      )
-
-      let remaining = cellJournalLimit
-
-      const reserve = (value: unknown) => {
-        const size = jsonBytes(value)
-
-        if (size > remaining) {
-          return false
-        }
-
-        remaining -= size
-
-        return true
-      }
-
-      const project: ToolOutcomeProjection = (outcome) =>
-        Effect.sync(() =>
-          reserve(outcome)
-            ? outcome
-            : {
-                _tag: 'Failed',
-                message:
-                  'The nested tool result exceeded the cell journal budget. Its actions may have run.',
-              },
-        )
-
-      while (true) {
-        const message = yield* worker.receive
-
-        switch (message._tag) {
-          case 'Call': {
-            const sendResult = (result: ReturnType<typeof nestedResult>) =>
-              worker.send({ _tag: 'Result', id: message.id, result })
-
-            if (!reserve(message.arguments)) {
-              yield* sendResult(
-                nestedFailure(
-                  'Nested tool call not run: arguments exceed the cell journal budget.',
-                ),
-              )
-
-              break
-            }
-
-            const settled = Deferred.makeUnsafe<void>()
-
-            cell.calls.add(settled)
-
-            yield* Effect.forkIn(
-              invoke(cell.id, message, project).pipe(
-                Effect.catchTag('ToolFailure', ({ message }) =>
-                  Effect.succeed({ _tag: 'Failed', message } as const),
-                ),
-                Effect.map(nestedResult),
-                Effect.flatMap(sendResult),
-                Effect.ensuring(
-                  Deferred.succeed(settled, undefined).pipe(
-                    Effect.andThen(Effect.sync(() => cell.calls.delete(settled))),
-                  ),
-                ),
-              ),
-              scope,
-              { startImmediately: true },
-            )
-
-            break
-          }
-          case 'Output':
-            cell.output.append(message)
-
-            break
-          case 'Done':
-            return message
-          case 'Error':
-            return { ...message, _tag: 'Failed' }
-        }
-      }
-    }),
-  )
 
 const finishCell = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
@@ -267,7 +141,7 @@ const sharedCellRuntime: Effect.Effect<WebAssembly.Module, ToolFailure> = Effect
 export class CodeModeCells extends Context.Service<
   CodeModeCells,
   {
-    readonly start: (input: Start) => Effect.Effect<CellId, ToolFailure>
+    readonly start: (input: CellStart) => Effect.Effect<CellId, ToolFailure>
     readonly observe: (
       owner: CellOwner,
       cellId: CellId,
@@ -301,7 +175,7 @@ export class CodeModeCells extends Context.Service<
         }
       }
 
-      const drive = (cell: Cell, input: Start, snapshot: CellValues) =>
+      const drive = (cell: Cell, input: CellStart, snapshot: CellValues) =>
         Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
             const execute = runtime.pipe(
@@ -338,7 +212,7 @@ export class CodeModeCells extends Context.Service<
           }),
         )
 
-      const start = (input: Start) =>
+      const start = (input: CellStart) =>
         Effect.uninterruptible(
           Effect.gen(function* () {
             const { threadId, runId, toolCallId } = input
@@ -352,7 +226,10 @@ export class CodeModeCells extends Context.Service<
 
             const id = CellId.make(crypto.randomUUID())
 
+            const replay = 'replay' in input ? { replayOf: input.replay.cellId } : {}
+
             const cell: Cell = {
+              ...replay,
               id,
               threadId,
               runId,
@@ -368,18 +245,23 @@ export class CodeModeCells extends Context.Service<
 
             threads.set(threadId, cells)
 
-            const { snapshot } = yield* store
-              .startCell(threadId, { _tag: 'CellStarted', runId, cellId: id, toolCallId })
-              .pipe(
-                Effect.mapError(journalFailure),
-                Effect.tapError((error) =>
-                  Effect.gen(function* () {
-                    remove(cell)
+            const event = { _tag: 'CellStarted', runId, cellId: id, toolCallId, ...replay } as const
 
-                    yield* Deferred.fail(cell.done, error)
-                  }),
-                ),
-              )
+            const started: Effect.Effect<{ snapshot: CellValues }, ThreadStoreError> =
+              'replay' in input
+                ? store.append(threadId, event).pipe(Effect.as({ snapshot: [] }))
+                : store.startCell(threadId, event)
+
+            const { snapshot } = yield* started.pipe(
+              Effect.mapError(journalFailure),
+              Effect.tapError((error) =>
+                Effect.gen(function* () {
+                  remove(cell)
+
+                  yield* Deferred.fail(cell.done, error)
+                }),
+              ),
+            )
 
             yield* Effect.forkIn(Effect.interruptible(drive(cell, input, snapshot)), scope, {
               startImmediately: true,
@@ -434,6 +316,7 @@ export class CodeModeCells extends Context.Service<
             return {
               cellId,
               state: cell.state,
+              ...(cell.replayOf && { replayOf: cell.replayOf }),
               output: printed?.text ?? '',
               ...(printed?.truncated && { truncated: printed.truncated }),
             }

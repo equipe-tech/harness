@@ -1,4 +1,5 @@
 import type { CellId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { CellDelivery } from '@harness/contracts/thread-event'
 import { Context, Data, Effect, Layer, Option, Schema, SchemaIssue } from 'effect'
 
 export type ToolOutput = Schema.Json
@@ -42,6 +43,7 @@ export class ToolStopped extends Data.TaggedError('ToolStopped')<{
 }> {}
 
 export type ToolStop = {
+  readonly deliverCell?: (delivery: CellDelivery) => void
   readonly requested: Effect.Effect<ToolStopReason>
   readonly commit: <A, E>(
     start: () => Effect.Effect<A, E>,

@@ -36,7 +36,7 @@ import {
 import type { ThreadControl } from './thread-control.ts'
 import { commitThreadInput, continuationInput } from './thread-input.ts'
 import type { InputRejection, QuestionAnswerInput } from './thread-input.ts'
-import { activeRun, pendingInput, replayDecision, restartedCells } from './thread-projections.ts'
+import { activeRun, pendingInput, replayDecision } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
 import { projectPendingCalls, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
@@ -161,10 +161,8 @@ export class AgentLoop extends Context.Service<
             const stop = Deferred.makeUnsafe<void>()
             const owner = { threadId, runId: run.id }
 
-            const restarted = restartedCells(history, run.id)
-
             const modelTools = ToolRegistry.make(
-              codeModeTools(cells, owner, restarted, catalog, output.render, (call, project) =>
+              codeModeTools(cells, owner, history, catalog, output.render, (call, project) =>
                 nested(threadId, run, call, project, pendingInterrupt(control, run)),
               ),
             )

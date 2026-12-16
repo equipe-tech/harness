@@ -1,10 +1,13 @@
 import { CellId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Effect, Option, Schema } from 'effect'
 
 import { askTool } from './ask-tool.ts'
 import { waitToolName } from './cell-collection.ts'
+import type { InvokeCellTool } from './cell-playback.ts'
 import { cellTransportLimit } from './cell-protocol.ts'
+import { restartReceipts } from './cell-recovery.ts'
 import type { CellObservation, CellOwner, CodeModeCells } from './code-mode-cells.ts'
 import { cellCatalog } from './code-mode-declarations.ts'
 import type { ModelCapability } from './model-provider.ts'
@@ -12,7 +15,7 @@ import { delegateTool, delegateToolName, messageWorkerTool } from './task-delega
 import type { ToolOutputSpill } from './tool-output.ts'
 import type { ToolInvocation, ToolOutcomeProjection } from './tool-pipeline.ts'
 import { compileTool, ToolFailure, ToolRegistry } from './tool-registry.ts'
-import type { Tool, ToolCallIdentity, ToolDefinition } from './tool-registry.ts'
+import type { Tool, ToolCallIdentity, ToolDefinition, ToolStop } from './tool-registry.ts'
 
 const defaultYieldMs = 10_000
 const defaultMaxTokens = 10_000
@@ -55,6 +58,11 @@ const WaitInput = Schema.Struct({
   cell_id: CellId.annotate({ description: 'Cell ID returned by exec or wait.' }),
   yield_time_ms: yieldTime,
   max_tokens: maxTokens,
+  replay_code: Schema.optionalKey(
+    Schema.NonEmptyString.check(Schema.isMaxLength(cellTransportLimit)).annotate({
+      description: 'After restart only: JS over recorded reads without live tools.',
+    }),
+  ),
   terminate: Schema.optionalKey(
     Schema.Boolean.annotate({ description: 'Stop the cell and cancel its pending tool calls.' }),
   ),
@@ -104,18 +112,28 @@ const parseSource = (code: string) => {
 const present = (
   render: ToolOutputSpill['Service']['render'],
   identity: ToolCallIdentity,
-  { cellId, state, output, truncated }: CellObservation,
+  stop: ToolStop | undefined,
+  { cellId, state, output, truncated, replayOf }: CellObservation,
   maxTokens?: number | null,
 ) => {
+  const delivered = Effect.sync(() =>
+    stop?.deliverCell?.({ cellId, status: state._tag === 'Yielded' ? 'Yielded' : 'Collected' }),
+  )
+
+  const origin = replayOf ? ` Historical reads from cell ${replayOf}; no live tools ran.` : ''
+
   const lines = (heading: string, ...parts: ReadonlyArray<string | undefined>) => {
     const body = parts.filter(Boolean).join('\n')
 
     return render(identity, {
-      prefix: body ? heading + '\n' : heading,
+      prefix:
+        heading +
+        (state._tag === 'Yielded' && origin ? '\n' + origin.trim() : origin) +
+        (body ? '\n' : ''),
       body,
       maxTokens: maxTokens ?? defaultMaxTokens,
       truncated: truncated === true || ('truncated' in state && state.truncated === true),
-    })
+    }).pipe(Effect.tap(delivered))
   }
 
   switch (state._tag) {
@@ -133,7 +151,7 @@ const present = (
       }
 
       return lines(
-        `Script stopped (cell ID ${cellId}) because ${reasons[state.reason]}. Its tools may have partly run.`,
+        `Script stopped (cell ID ${cellId}) because ${reasons[state.reason]}.${replayOf ? '' : ' Its tools may have partly run.'}`,
         output,
       )
     }
@@ -141,11 +159,14 @@ const present = (
       const location = state.line === undefined ? '' : ` on line ${state.line}`
 
       return render(identity, {
-        prefix: `Script failed${location}: `,
+        prefix: `Script failed${location}:${origin} `,
         body: [state.message, output].filter(Boolean).join('\n'),
         maxTokens: maxTokens ?? defaultMaxTokens,
         truncated: truncated === true || state.truncated === true,
-      }).pipe(Effect.flatMap((message) => new ToolFailure({ message })))
+      }).pipe(
+        Effect.tap(delivered),
+        Effect.flatMap((message) => new ToolFailure({ message })),
+      )
     }
   }
 }
@@ -153,7 +174,7 @@ const present = (
 const wait = compileTool({
   name: waitToolName,
   description:
-    'Wait for a yielded exec cell. Pass its cell_id. Returns new output and completion, or yields the same ID again after 10000 ms by default. Set terminate to stop the cell and cancel its pending calls.',
+    'Wait for a yielded cell. Returns new output and completion or yields the same ID after 10000 ms. After restart, check recorded outcomes here before retrying.',
   inputSchema: WaitInput,
   lockMode: 'none',
   yieldOnStop: true,
@@ -197,7 +218,7 @@ export const codeModeCatalog = (
 export const codeModeTools = (
   cells: typeof CodeModeCells.Service,
   owner: CellOwner,
-  restarted: ReadonlySet<CellId>,
+  history: ReadonlyArray<ThreadEvent>,
   catalog: ReturnType<typeof codeModeCatalog>,
   render: ToolOutputSpill['Service']['render'],
   dispatch: (
@@ -205,11 +226,7 @@ export const codeModeTools = (
     project: ToolOutcomeProjection,
   ) => Effect.Effect<ToolOutcome, unknown>,
 ): ReadonlyArray<Tool> => {
-  const invoke: Parameters<typeof CodeModeCells.Service.start>[0]['invoke'] = (
-    cellId,
-    call,
-    project,
-  ) =>
+  const invoke: InvokeCellTool = (cellId, call, project) =>
     dispatch(
       {
         toolCallId: ToolCallId.make(crypto.randomUUID()),
@@ -240,28 +257,55 @@ export const codeModeTools = (
         const yieldRequested = stop?.requested.pipe(Effect.asVoid) ?? Effect.never
         const observation = yield* cells.observe(owner, cellId, { yieldTimeMs, yieldRequested })
 
-        return yield* present(render, context, observation, maxTokens)
+        return yield* present(render, context, stop, observation, maxTokens)
       }),
     ),
-    wait.bind(({ cell_id, yield_time_ms, max_tokens, terminate }, context, stop) =>
+    wait.bind(({ cell_id, yield_time_ms, max_tokens, terminate, replay_code }, context, stop) =>
       Effect.gen(function* () {
-        if (stop) {
-          yield* stop.commit(() => Effect.void)
-        }
+        const receipts = restartReceipts(history, owner.runId, cell_id, catalog.cellTools)
 
-        if (restarted.has(cell_id)) {
-          return yield* new ToolFailure({
-            message: `Restart interrupted cell ${cell_id}. Work may have partly run; the cell was not replayed.`,
+        const start = () =>
+          Effect.gen(function* () {
+            if (replay_code !== undefined) {
+              if (terminate || !replay_code.trim()) {
+                return yield* new ToolFailure({
+                  message: 'Provide a historical script without terminate.',
+                })
+              }
+
+              const mode = yield* receipts.replay
+
+              return yield* cells.start({
+                ...owner,
+                toolCallId: context.toolCallId,
+                source: replay_code,
+                ...mode,
+              })
+            }
+
+            if (receipts.report !== undefined) {
+              const message = yield* render(context, {
+                prefix: `Restart interrupted cell ${cell_id}. The cell was not replayed.\n`,
+                body: receipts.report,
+                maxTokens: max_tokens ?? defaultMaxTokens,
+                truncated: false,
+              })
+
+              return yield* new ToolFailure({ message })
+            }
+
+            return cell_id
           })
-        }
 
-        const observation = yield* cells.observe(owner, cell_id, {
+        const observedId = yield* stop ? stop.commit(start) : start()
+
+        const observation = yield* cells.observe(owner, observedId, {
           yieldRequested: stop?.requested.pipe(Effect.asVoid) ?? Effect.never,
           yieldTimeMs: observationTime(yield_time_ms),
           terminate: terminate === true,
         })
 
-        return yield* present(render, context, observation, max_tokens)
+        return yield* present(render, context, stop, observation, max_tokens)
       }),
     ),
   ]

@@ -80,7 +80,9 @@ export const runNote = (
       runId: event.runId,
       message: {
         _tag: 'RunNote',
-        text: `Restart interrupted cell ${event.cellId}. Its tools may have partly run. The cell was not replayed.`,
+        text: event.replayOf
+          ? `Restart interrupted historical cell ${event.cellId}. No live tools ran. Use wait on the source cell ${event.replayOf} for recorded outcomes.`
+          : `Restart interrupted cell ${event.cellId}. Its tools may have partly run. The cell was not replayed. Use wait for recorded outcomes before retrying.`,
       },
     }
   }
