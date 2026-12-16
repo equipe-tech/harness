@@ -108,9 +108,15 @@ const playCell = (
   Effect.scopedWith((scope) =>
     Effect.gen(function* () {
       const worker = yield* Scope.provide(scope)(
-        openCellWorker({ wasm, source, tools, snapshot }, workers, cell.threadId, (outcome) => {
-          cell.workerShutdown = outcome
-        }),
+        openCellWorker(
+          { wasm, source, tools, snapshot },
+          workers,
+          cell.threadId,
+          cell.output,
+          (outcome) => {
+            cell.workerShutdown = outcome
+          },
+        ),
       )
 
       let remaining = cellJournalLimit
@@ -179,10 +185,6 @@ const playCell = (
 
             break
           }
-          case 'Output':
-            cell.output.append(message)
-
-            break
           case 'Done':
             return message
           case 'Error':

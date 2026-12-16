@@ -1,3 +1,4 @@
+import type { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ThreadId } from '@harness/contracts/ids'
 import { WorktreeLoss } from '@harness/contracts/workspace-rpc'
 import { Data, Effect, Schema } from 'effect'
@@ -22,7 +23,10 @@ const Member = Schema.Struct({ id: ThreadId, sequence: Schema.Natural })
 
 const sameMembers = Schema.toEquivalence(Schema.Array(Member))
 
-export const storedThreadDeletions = (sql: SqlClient.SqlClient) => {
+export const storedThreadDeletions = (
+  sql: SqlClient.SqlClient,
+  purge: ToolOutputSpill['Service']['purge'],
+) => {
   const { ensureEditable } = storedThreadSettings(sql)
 
   const pendingDiscards = SqlSchema.findAll({
@@ -82,6 +86,8 @@ export const storedThreadDeletions = (sql: SqlClient.SqlClient) => {
                 return yield* new ThreadDeletionChanged()
               }
 
+              yield* purge(id)
+
               return [id]
             }
 
@@ -103,6 +109,8 @@ export const storedThreadDeletions = (sql: SqlClient.SqlClient) => {
                   losses = excluded.losses, revision = excluded.revision
               `
             }
+
+            yield* Effect.forEach(removed, purge, { discard: true })
 
             return removed
           }),
