@@ -197,6 +197,64 @@ test('yields a cell with a pending nested call and collects it later', async () 
   expect(next).toEqual({ cellId, state: { _tag: 'Completed', value: '17' }, output: 'after' })
 })
 
+test('bounds images across waits and reports unavailable storage without printing the data', async () => {
+  const { first, next } = await withCells(
+    Effect.gen(function* () {
+      const cells = yield* CodeModeCells
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+
+      const cellId = yield* cells.start({
+        ...start(`
+          const png = new Uint8Array(2 * 1024 * 1024).subarray(32);
+          png.set([137,80,78,71,13,10,26,10]);
+          const check = value => {
+            try { image(value); return 'accepted' }
+            catch (error) { return error.name }
+          };
+          text([check("data:image/jpeg;base64,iVBORw0KGgo="), check("iVBORw0KGgo!"), check("file.png")]);
+          image(png);
+          yield_control();
+          text([check(png.subarray(0, 33)), check(png.subarray(0, 8))]);
+          image("data:image/png;base64,iVBORw0KGgo=");
+          await tools.hold({});
+          image("iVBORw0KGgo=");
+          check("iVBORw0KGgo=")
+        `),
+        tools: [{ name: 'hold', help: '' }],
+        invoke: () =>
+          signal(entered).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as({ _tag: 'Completed', content: null }),
+          ),
+      })
+
+      yield* Deferred.await(entered)
+
+      const first = yield* cells.observe(owner, cellId, observationOptions)
+
+      yield* signal(release)
+
+      return { first, next: yield* cells.observe(owner, cellId, observationOptions) }
+    }),
+  )
+
+  expect(first.state).toEqual({ _tag: 'Yielded' })
+  expect(first.output).toContain('["TypeError","TypeError","TypeError"]')
+  expect(first.output).toContain('cell-image-1.png')
+  expect(first.output).not.toContain('cell-image-2.png')
+  expect(next.output).toContain('["RangeError","accepted"]')
+
+  expect(next.output.match(/cell-image-\d.png/g)).toEqual([
+    'cell-image-2.png',
+    'cell-image-3.png',
+    'cell-image-4.png',
+  ])
+
+  expect(next.state).toEqual({ _tag: 'Completed', value: 'RangeError' })
+  expect(JSON.stringify([first, next])).not.toContain('iVBORw0KGgo')
+})
+
 const stepGate = () => {
   const entered = Deferred.makeUnsafe<void>()
   const release = Deferred.makeUnsafe<void>()

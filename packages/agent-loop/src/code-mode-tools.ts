@@ -113,11 +113,15 @@ const present = (
   render: ToolOutputSpill['Service']['render'],
   identity: ToolCallIdentity,
   stop: ToolStop | undefined,
-  { cellId, state, output, truncated, replayOf }: CellObservation,
+  { cellId, state, output, images, truncated, replayOf }: CellObservation,
   maxTokens?: number | null,
 ) => {
   const delivered = Effect.sync(() =>
-    stop?.deliverCell?.({ cellId, status: state._tag === 'Yielded' ? 'Yielded' : 'Collected' }),
+    stop?.deliverCell?.({
+      cellId,
+      status: state._tag === 'Yielded' ? 'Yielded' : 'Collected',
+      ...(images && { images }),
+    }),
   )
 
   const origin = replayOf ? ` Historical reads from cell ${replayOf}; no live tools ran.` : ''

@@ -1,5 +1,6 @@
 import type { ModelRequest, RequestImages, Speed } from '@harness/agent-loop/model-provider'
 import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-projections'
+import type { InputAttachment } from '@harness/contracts/input-attachment'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import type { Schema } from 'effect'
 
@@ -73,6 +74,22 @@ const responseInput = (item: ResponseItem, model: string): ReadonlyArray<Schema.
   }
 }
 
+const inputContent = (
+  text: string,
+  attachments: ReadonlyArray<InputAttachment> | undefined,
+  images: RequestImages,
+): Schema.Json =>
+  attachments?.length
+    ? [
+        ...(/\S/u.test(text) ? [{ type: 'input_text', text }] : []),
+        ...attachments.map((attachment) => ({
+          type: 'input_image',
+          image_url: `data:${attachment.mediaType};base64,${images(attachment)}`,
+          detail: 'auto',
+        })),
+      ]
+    : text
+
 const messageInput = (
   message: ModelMessage,
   model: string,
@@ -80,22 +97,7 @@ const messageInput = (
 ): ReadonlyArray<Schema.Json> => {
   switch (message._tag) {
     case 'UserMessage':
-      return [
-        {
-          role: 'user',
-          content:
-            message.attachments.length === 0
-              ? message.text
-              : [
-                  ...(/\S/u.test(message.text) ? [{ type: 'input_text', text: message.text }] : []),
-                  ...message.attachments.map((attachment) => ({
-                    type: 'input_image',
-                    image_url: `data:${attachment.mediaType};base64,${images(attachment)}`,
-                    detail: 'auto',
-                  })),
-                ],
-        },
-      ]
+      return [{ role: 'user', content: inputContent(message.text, message.attachments, images) }]
     case 'RunNote':
       return [{ role: 'user', content: message.text }]
     case 'ModelResponse':
@@ -105,7 +107,7 @@ const messageInput = (
         {
           type: message.format === 'freeform' ? 'custom_tool_call_output' : 'function_call_output',
           call_id: message.toolCallId,
-          output: outcomeText(message.outcome),
+          output: inputContent(outcomeText(message.outcome), message.attachments, images),
         },
       ]
   }

@@ -3,7 +3,7 @@ import type { SummaryExcerpt, ThreadEvent } from '@harness/contracts/thread-even
 import type { Schema } from 'effect'
 
 import { callKey } from './cell-collection.ts'
-import { clipExcerpt, inputText, outcomeStatus } from './event-text.ts'
+import { cellImageNames, clipExcerpt, inputText, outcomeStatus } from './event-text.ts'
 import { continuationNote, retainedSessions, runNote } from './run-notes.ts'
 import type { PendingInput } from './thread-projections.ts'
 import { recallResults } from './thread-recall.ts'
@@ -180,7 +180,7 @@ type Sources = ReturnType<typeof indexEvents> & {
 }
 
 const resultExcerpt = (
-  { sequence, outcome }: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,
+  { sequence, outcome, cellDelivery }: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,
   call: ToolCall | undefined,
   cellId: CellId | undefined,
 ): SummaryExcerpt => {
@@ -190,6 +190,7 @@ const resultExcerpt = (
     text: [
       `${call?.name ?? 'tool'}: ${outcomeStatus(outcome)}`,
       ...(cellId ? [`with yielded cell ${cellId}`] : []),
+      ...cellImageNames(cellDelivery),
     ].join(' '),
   }
 }

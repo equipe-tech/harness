@@ -2,6 +2,7 @@ import { Option, Schema } from 'effect'
 import { EvalFlags, JSException, QuickJS } from 'quickjs-wasi'
 import type { Deferred, HostFunction, JSValueHandle } from 'quickjs-wasi'
 
+import { imageBridge } from './cell-image.ts'
 import { guestOutput, retainCellText } from './cell-output.ts'
 import { prelude } from './cell-prelude.ts'
 import { cellTransportLimit, HostMessage, observerSlot, workerFlag } from './cell-protocol.ts'
@@ -149,7 +150,13 @@ const makeBridge = (vm: QuickJS, flag: Int32Array) => {
     return deferred.handle
   }
 
+  const emitImage = imageBridge(vm, send)
+
   const print: HostFunction = (head, tail, final, yielding) => {
+    if (!tail) {
+      return emitImage(head)
+    }
+
     if (yielding.toBoolean()) {
       const observer = Atomics.exchange(flag, observerSlot, 0)
 

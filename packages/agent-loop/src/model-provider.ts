@@ -12,6 +12,7 @@ import type { Duration, Option } from 'effect'
 
 import type { ReadAttachment } from './attachment-store.ts'
 import type { QuotaObservation } from './quota-ledger.ts'
+import { messageImages } from './request-attachments.ts'
 import type { ModelImageInput } from './request-attachments.ts'
 import type { ModelMessage, ResponseItem } from './thread-projections.ts'
 import type { ToolDefinition } from './tool-registry.ts'
@@ -186,27 +187,19 @@ export class ModelProvider extends Context.Service<ModelProvider, ModelProviderS
 export type RequestImages = (attachment: InputAttachment) => string
 
 export const hasRequestImages = (messages: ReadonlyArray<ModelMessage>) =>
-  messages.some((message) => message._tag === 'UserMessage' && message.attachments.length > 0)
+  messages.some((message) => messageImages(message).length > 0)
 
 export const readRequestImages = Effect.fnUntraced(function* (
   request: ModelRequest,
   encode: ReadonlyArray<ModelMessage> = request.messages,
 ) {
-  const needed = new Set(
-    encode.flatMap((message) =>
-      message._tag === 'UserMessage' ? message.attachments.map(({ sha256 }) => sha256) : [],
-    ),
-  )
+  const needed = new Set(encode.flatMap(messageImages).map(({ sha256 }) => sha256))
 
   const checked = new Set<string>()
   const images = new Map<string, string>()
 
   for (const message of request.messages) {
-    if (message._tag !== 'UserMessage') {
-      continue
-    }
-
-    for (const attachment of message.attachments) {
+    for (const attachment of messageImages(message)) {
       if (checked.has(attachment.sha256)) {
         continue
       }

@@ -79,6 +79,11 @@ if (process.env.STUB_PROBE) {
 
 const Schema = await import('effect/Schema')
 
+const McpContent = Schema.Union([
+  Schema.Struct({ type: Schema.Literal('text'), text: Schema.String }),
+  Schema.Struct({ type: Schema.Literal('image'), mimeType: Schema.String, data: Schema.String }),
+])
+
 const decode = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -96,9 +101,7 @@ const decode = Schema.decodeUnknownOption(
                 Schema.Struct({
                   result: Schema.optionalKey(
                     Schema.Struct({
-                      content: Schema.optionalKey(
-                        Schema.Array(Schema.Struct({ text: Schema.String })),
-                      ),
+                      content: Schema.optionalKey(Schema.Array(McpContent)),
                       tools: Schema.optionalKey(
                         Schema.Array(
                           Schema.Struct({
@@ -574,11 +577,16 @@ type ControlBody = NonNullable<Frame['response']>['response']
 const acceptToolReply = (id: string, response: ControlBody) => {
   const body = response?.mcp_response?.result
 
-  const item = body?.content?.[0]
+  const content = body?.content ?? []
+  const [item] = content
 
-  record({ toolReply: id })
+  record({ toolReply: id, content })
 
-  responses.push({ id, value: item?.text ?? '', failed: body?.isError ?? false })
+  responses.push({
+    id,
+    value: item?.type === 'text' ? item.text : '',
+    failed: body?.isError ?? false,
+  })
 
   advanceTools()
 }

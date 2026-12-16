@@ -1,3 +1,5 @@
+import { cellImageByteLimit } from '@harness/contracts/thread-event'
+
 import { outputCapacity } from './bounded-output.ts'
 import { cellKeyLimit, cellValueLimit } from './cell-values.ts'
 
@@ -54,6 +56,22 @@ export const prelude = `(invoke, print, catalog, access) => {
   };
   const render = value => typeof value === 'string' ? value : stringify(value);
   const slice = Function.call.bind(String.prototype.slice);
+  const typed = getPrototypeOf(Uint8Array.prototype);
+  const kind = Function.call.bind(getOwnPropertyDescriptor(typed, Symbol.toStringTag).get);
+  const byteLength = Function.call.bind(getOwnPropertyDescriptor(typed, 'byteLength').get);
+  const image = value => {
+    const string = typeof value === 'string';
+    if (!string && (kind(value) !== 'Uint8Array' || !byteLength(value))) {
+      throw new InvalidValue('Expected base64 or Uint8Array.');
+    }
+    if (string ? value.length > ${Math.ceil(cellImageByteLimit / 3) * 4 + 32} : byteLength(value) > ${cellImageByteLimit}) {
+      throw new Limit('Cell image too large.');
+    }
+    const accepted = print(value);
+    if (accepted === false) throw new InvalidValue('Expected a PNG, JPEG, GIF or WebP image.');
+    if (!accepted) throw new Limit('Cell image output limit exceeded.');
+    canYield = true;
+  };
   const half = ${outputCapacity / 2};
   const suffix = value => slice(value, -half - 1);
   let live = 2 * half;
@@ -118,6 +136,7 @@ export const prelude = `(invoke, print, catalog, access) => {
     api: { value: api },
     text: { value: text },
     yield_control: { value: () => flush(false, true) },
+    image: { value: image },
     ...(access ? { store: { value: store }, load: { value: load } } : {}),
   });
   return {

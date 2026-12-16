@@ -3,7 +3,14 @@ import { Option, Result } from 'effect'
 import type { Schema } from 'effect'
 
 import { callKey, waitedCell } from './cell-collection.ts'
-import { clipExcerpt, inputText, jsonText, outcomeOutput, outcomeStatus } from './event-text.ts'
+import {
+  cellImageNames,
+  clipExcerpt,
+  inputText,
+  jsonText,
+  outcomeOutput,
+  outcomeStatus,
+} from './event-text.ts'
 import { continuationNote, retainedSessions, runNote } from './run-notes.ts'
 import type { RetainedSessions } from './run-notes.ts'
 import { ToolFailure } from './tool-registry.ts'
@@ -72,13 +79,14 @@ const snippetLimit = 700
 const failure = (message: string) => Result.fail(new ToolFailure({ message }))
 
 const resultText = (
-  { outcome }: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,
+  { outcome, cellDelivery }: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,
   call: ToolCall | undefined,
 ) =>
   [
     ...(call ? [`Arguments:\n${jsonText(call.arguments)}`] : []),
     `Outcome: ${outcomeStatus(outcome)}`,
     outcomeOutput(outcome),
+    ...cellImageNames(cellDelivery),
   ]
     .filter((part) => part !== '')
     .join('\n\n')

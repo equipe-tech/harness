@@ -8,10 +8,11 @@ import type {
   PromptCacheTtl,
   Text,
   UserBlock,
+  UserContent,
 } from './cli-protocol.ts'
 import { replayToolName, toolResult } from './mcp-inband.ts'
 import type { ToolAliases } from './mcp-inband.ts'
-import type { UserMessage } from './session-plan.ts'
+import type { ToolResult, UserMessage } from './session-plan.ts'
 
 type ReplayFrame =
   | { readonly _tag: 'User'; readonly content: Array<UserBlock> }
@@ -22,8 +23,11 @@ export const textBlock = (text: string): Text => ({ type: 'text', text })
 const hasText = (message: UserMessage) =>
   message.attachments.length === 0 || /\S/u.test(message.text)
 
-const imageBlocks = (message: UserMessage, images: RequestImages): ReadonlyArray<UserBlock> =>
-  message.attachments.map((attachment) => ({
+const imageBlocks = (
+  message: UserMessage | ToolResult,
+  images: RequestImages,
+): ReadonlyArray<UserContent> =>
+  (message.attachments ?? []).map((attachment) => ({
     type: 'image',
     source: { type: 'base64', media_type: attachment.mediaType, data: images(attachment) },
   }))
@@ -32,6 +36,20 @@ export const userBlocks = (message: UserMessage, images: RequestImages) => [
   ...(hasText(message) ? [textBlock(message.text)] : []),
   ...imageBlocks(message, images),
 ]
+
+const resultBlock = (
+  message: ToolResult,
+  tool_use_id: string,
+  images: RequestImages,
+): UserBlock => {
+  const { text, isError } = toolResult(message.outcome)
+  const blocks = imageBlocks(message, images)
+
+  const content =
+    blocks.length || (text && !isError) ? [...(text ? [textBlock(text)] : []), ...blocks] : text
+
+  return { type: 'tool_result', tool_use_id, content, ...(isError && { is_error: true }) }
+}
 
 const isNonThinkingContent = (block: UserBlock | AssistantBlock) =>
   block.type !== 'thinking' && (block.type !== 'text' || block.text.trim() !== '')
@@ -83,7 +101,12 @@ const formatMessage = (message: ModelMessage): string => {
     case 'RunNote':
       return `RUN NOTE: ${message.text}`
     case 'ToolResult':
-      return `TOOL RESULT (${message.toolCallId}, ${message.outcome._tag}): ${toolResult(message.outcome).text}`
+      return [
+        `TOOL RESULT (${message.toolCallId}, ${message.outcome._tag}): ${toolResult(message.outcome).text}`,
+        ...(message.attachments ?? []).map(
+          ({ name }) => `[Image not sent: ${JSON.stringify(name)} (unstructured tool history).]`,
+        ),
+      ].join('\n')
     case 'ModelResponse':
       return `ASSISTANT:\n${message.items.map(formatItem).join('\n')}`
   }
@@ -268,13 +291,7 @@ export const structuredHistory = (
           return false
         }
 
-        const { text, isError } = toolResult(message.outcome)
-
-        appendUser([
-          isError
-            ? { type: 'tool_result', tool_use_id, content: text, is_error: true }
-            : { type: 'tool_result', tool_use_id, content: text ? [textBlock(text)] : text },
-        ])
+        appendUser([resultBlock(message, tool_use_id, images)])
 
         return true
       }

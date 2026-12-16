@@ -225,7 +225,13 @@ export const importHistory = Effect.fnUntraced(function* (
         process,
         exchange,
         checkBilling,
-        frame.content.some(({ type }) => type === 'image'),
+        frame.content.some(
+          (block) =>
+            block.type === 'image' ||
+            (block.type === 'tool_result' &&
+              typeof block.content !== 'string' &&
+              block.content.some(({ type }) => type === 'image')),
+        ),
       ))
     ) {
       return { _tag: 'Rejected' } as const

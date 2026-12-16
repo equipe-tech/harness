@@ -7,16 +7,21 @@ import { AttachmentStore } from '@harness/agent-loop/attachment-store'
 import { estimateContext } from '@harness/agent-loop/history-compaction'
 import { ModelProvider, ModelSettings } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
+import { projectAttachmentWithholdings } from '@harness/agent-loop/thread-projections'
+import { recallEvents } from '@harness/agent-loop/thread-recall'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
-import { Effect, FileSystem, Layer } from 'effect'
+import type { Tool } from '@harness/agent-loop/tool-registry'
+import { Effect, FileSystem, Layer, Result } from 'effect'
 import type { Schema } from 'effect'
 
-import { imageBase64, imageUpload } from '../../agent-loop/src/attachment.fixture.ts'
+import { testTool } from '../../agent-loop/src/agent-loop.fixture.ts'
+import { imageBase64, imageSha256, imageUpload } from '../../agent-loop/src/attachment.fixture.ts'
 import {
   backendLayer,
   execute,
+  item,
   message,
   request,
   requestJson,
@@ -27,6 +32,7 @@ import {
 const withAttachments = <A, E>(
   provider: Layer.Layer<ModelProvider>,
   run: Effect.Effect<A, E, AgentLoop | AttachmentStore | ThreadStore | ModelProvider>,
+  tools: ReadonlyArray<Tool> = [],
 ) =>
   execute(
     Effect.gen(function* () {
@@ -40,7 +46,7 @@ const withAttachments = <A, E>(
           provider,
           AttachmentStore.sqlite(database),
           ThreadStore.sqlite(database),
-          ToolRegistry.layer([]),
+          ToolRegistry.layer(tools),
           ToolWorkingDirectory.layer(directory),
           ToolOutputSpill.layer(),
           Layer.succeed(ModelSettings, request),
@@ -50,6 +56,93 @@ const withAttachments = <A, E>(
       return yield* run.pipe(Effect.provide(services))
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
   )
+
+test('replays cell images only as Codex tool outputs and withholds rejected but not later images', async () => {
+  const requests: Array<Schema.Json> = []
+  const code = 'text("caption"); image(await tools.snapshot({}))'
+
+  const provider = backendLayer((incoming) =>
+    Effect.gen(function* () {
+      requests.push(yield* requestJson(incoming))
+
+      switch (requests.length) {
+        case 1:
+          return sse(
+            item({ type: 'custom_tool_call', name: 'exec', call_id: 'first', input: code }) +
+              terminal,
+          )
+        case 2:
+          return Response.json({ error: { message: 'Invalid image data.' } }, { status: 400 })
+        case 3:
+          return sse(
+            item({
+              type: 'function_call',
+              name: 'exec',
+              call_id: 'later',
+              arguments: JSON.stringify({ code }),
+            }) + terminal,
+          )
+        default:
+          return sse(message('Done.') + terminal)
+      }
+    }),
+  )
+
+  const events = await withAttachments(
+    provider,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(request.threadId, 'Inspect the screenshot.', 'Interrupt')
+
+      yield* loop.run(request.threadId)
+
+      return yield* store.read(request.threadId)
+    }),
+    [testTool('snapshot', { lockMode: 'none', run: () => Effect.succeed(imageBase64) })],
+  )
+
+  const deliveries = events.flatMap((event) =>
+    event._tag === 'ToolCallFinished' && event.cellDelivery ? [event] : [],
+  )
+
+  const output = [
+    { type: 'input_text', text: 'Script completed.\ncaption' },
+    { type: 'input_image', detail: 'auto', image_url: `data:image/png;base64,${imageBase64}` },
+  ]
+
+  expect(deliveries).toMatchObject([{ toolCallId: 'first' }, { toolCallId: 'later' }])
+
+  expect(deliveries[0]?.cellDelivery).toMatchObject({
+    status: 'Collected',
+    images: [{ name: 'cell-image-1.png', size: 68, mediaType: 'image/png', sha256: imageSha256 }],
+  })
+
+  expect(JSON.stringify(deliveries)).not.toContain(imageBase64)
+
+  const recalled = Result.getOrThrow(
+    recallEvents(events, { sequence: deliveries[0]?.sequence ?? 0 }),
+  )
+
+  expect(recalled).toContain('cell-image-1.png')
+  expect(recalled).not.toContain(imageBase64)
+  expect([...projectAttachmentWithholdings(events).values()]).toEqual([['cell-image-1.png']])
+  expect(requests).toHaveLength(4)
+
+  expect(requests[1]).toMatchObject({
+    input: expect.arrayContaining([{ type: 'custom_tool_call_output', call_id: 'first', output }]),
+  })
+
+  expect(JSON.stringify(requests[2])).toContain('cell-image-1.png')
+  expect(JSON.stringify(requests[2])).not.toContain(imageBase64)
+
+  expect(requests[3]).toMatchObject({
+    input: expect.arrayContaining([{ type: 'function_call_output', call_id: 'later', output }]),
+  })
+
+  expect(JSON.stringify(requests[3]).split(imageBase64)).toHaveLength(2)
+})
 
 test.each([400, 413] as const)(
   'withholds Codex images after HTTP %d and only repeats once',

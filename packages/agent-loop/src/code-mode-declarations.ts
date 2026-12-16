@@ -145,11 +145,12 @@ export const cellCatalog = (tools: ReadonlyArray<ToolDefinition>) => {
   }
 
   const header = [
-    'Fresh isolated JavaScript. Raw source or JSON code, no fences, imports or timers.',
-    'Await tools.name(args); failures reject. Promise.all for independent calls. Output: text(value) and last expression.',
-    'yield_control() sends output now; code continues. On yield (default 10000 ms), wait with the cell ID. Optional first line: // @exec: {"yield_time_ms":1000,"max_output_tokens":2000}',
-    'api() lists work tools. Use api("name") for help, field notes and examples.',
-    'store(key, json) stages thread data; undefined deletes. Commit on success (256 KiB/value, 1 MiB total). load(key) returns a copy or undefined. Nonempty string keys.',
+    'Fresh isolated JS. Raw source or JSON code; no fences, imports or timers.',
+    'Await tools.name(args); failures reject. Promise.all for independent calls.',
+    'Output: text(value), last expression, image(base64 or Uint8Array). Up to 4 PNG/JPEG/GIF/WebP, 2 MiB total.',
+    'yield_control() sends output and continues. On yield (default 10s), wait with cell ID. Optional first line: // @exec: {"yield_time_ms":1000,"max_output_tokens":2000}',
+    'api() lists tools. api("name"): help, fields and examples.',
+    'store(key, json) commits on success; undefined deletes (256 KiB/value, 1 MiB/thread). load(key): copy or undefined. Nonempty string keys.',
   ].join('\n')
 
   let description = header

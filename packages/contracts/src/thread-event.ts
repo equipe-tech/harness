@@ -2,7 +2,7 @@ import { Schema, SchemaTransformation, Tuple } from 'effect'
 
 import { BackgroundCommand } from './background-command.ts'
 import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
-import { InputAttachments } from './input-attachment.ts'
+import { attachmentCountLimit, InputAttachment, InputAttachments } from './input-attachment.ts'
 import { Mentions } from './mention.ts'
 import { legacyQuestion, QuestionReply, Questions } from './question.ts'
 import { ThreadSettings } from './thread-settings.ts'
@@ -23,9 +23,19 @@ export const NestedToolCall = Schema.Struct({
 
 export type NestedToolCall = typeof NestedToolCall.Type
 
+export const cellImageByteLimit = 2 * 1024 * 1024
+
+const CellImages = Schema.Array(InputAttachment).check(
+  Schema.isMaxLength(attachmentCountLimit),
+  Schema.makeFilter(
+    (images) => images.reduce((sum, image) => sum + image.size, 0) <= cellImageByteLimit,
+  ),
+)
+
 const CellDelivery = Schema.Struct({
   cellId: CellId,
   status: Schema.Literals(['Yielded', 'Collected']),
+  images: Schema.optionalKey(CellImages),
 })
 
 export type CellDelivery = typeof CellDelivery.Type

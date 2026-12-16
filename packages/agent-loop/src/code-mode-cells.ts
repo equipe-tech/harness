@@ -1,8 +1,11 @@
 import { CellId } from '@harness/contracts/ids'
 import type { RunId, ThreadId } from '@harness/contracts/ids'
-import type { CellWorkerShutdown } from '@harness/contracts/thread-event'
-import { Context, Deferred, Effect, Layer, Result } from 'effect'
+import type { InputAttachment } from '@harness/contracts/input-attachment'
+import type { CellDelivery, CellWorkerShutdown } from '@harness/contracts/thread-event'
+import { Context, Deferred, Effect, Layer, Option, Result } from 'effect'
 
+import { AttachmentStore } from './attachment-store.ts'
+import { retainCellText } from './cell-output.ts'
 import { playCell } from './cell-playback.ts'
 import type { CellStart } from './cell-playback.ts'
 import type { WorkerMessage } from './cell-protocol.ts'
@@ -49,6 +52,7 @@ export type CellObservation = {
   readonly cellId: CellId
   readonly state: Exclude<CellState, { _tag: 'Running' }>
   readonly output: string
+  readonly images?: ReadonlyArray<InputAttachment>
   readonly truncated?: true
 }
 
@@ -64,6 +68,40 @@ const sameOwner = (cell: CellOwner, owner: CellOwner) =>
   cell.threadId === owner.threadId && cell.runId === owner.runId
 
 const journalFailure = () => new ToolFailure({ message: 'Could not record the JavaScript cell.' })
+
+const observedText = (printed: ReturnType<CellStream['drain']>, omitted: ReadonlyArray<string>) => {
+  const retained = omitted.length
+    ? retainCellText([printed?.text, ...omitted].filter(Boolean).join('\n'))
+    : printed
+
+  return {
+    output: retained?.text ?? '',
+    ...((printed?.truncated || retained?.truncated) && { truncated: true as const }),
+  }
+}
+
+const collectOutput = Effect.fnUntraced(function* (
+  output: CellStream,
+  status: CellDelivery['status'],
+  store: AttachmentStore['Service'] | undefined,
+) {
+  const selected = output.drainImages(status)
+  const printed = output.drain(status)
+  const images: Array<InputAttachment> = []
+  const omitted: Array<string> = []
+
+  for (const image of selected) {
+    const saved = store && (yield* Effect.result(store.upload(image)))
+
+    if (saved && Result.isSuccess(saved)) {
+      images.push(saved.success)
+    } else {
+      omitted.push(`[Image not sent: ${image.name} (could not save image).]`)
+    }
+  }
+
+  return { ...observedText(printed, omitted), ...(images.length > 0 && { images }) }
+})
 
 const finishCell = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
@@ -153,6 +191,7 @@ export class CodeModeCells extends Context.Service<
     CodeModeCells,
     Effect.gen(function* () {
       const store = yield* ThreadStore
+      const attachments = Option.getOrUndefined(yield* Effect.serviceOption(AttachmentStore))
       const scope = yield* Effect.scope
 
       const runtime = sharedCellRuntime
@@ -309,14 +348,11 @@ export class CodeModeCells extends Context.Service<
               remove(cell)
             }
 
-            const printed = cell.output.drain(delivery)
-
             return {
               cellId,
               state: cell.state,
               ...(cell.replayOf && { replayOf: cell.replayOf }),
-              output: printed?.text ?? '',
-              ...(printed?.truncated && { truncated: printed.truncated }),
+              ...(yield* collectOutput(cell.output, delivery, attachments)),
             }
           }).pipe(
             Effect.tapError(() => Effect.sync(() => remove(cell))),

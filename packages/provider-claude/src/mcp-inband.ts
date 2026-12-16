@@ -1,5 +1,6 @@
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import type { ToolDefinition } from '@harness/agent-loop/tool-registry'
+import type { ImageMediaType } from '@harness/contracts/input-attachment'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Effect, Option } from 'effect'
 import type { Schema } from 'effect'
@@ -99,8 +100,15 @@ export const toolResult = (outcome: ToolOutcome) => {
   }
 }
 
-export const toolReply = (address: Address, text: string, isError: boolean) => {
-  const result = { content: [{ type: 'text', text }] }
+export const toolReply = (
+  address: Address,
+  text: string,
+  isError: boolean,
+  images: ReadonlyArray<{ readonly mimeType: ImageMediaType; readonly data: string }> = [],
+) => {
+  const result = {
+    content: [{ type: 'text', text }, ...images.map((image) => ({ type: 'image', ...image }))],
+  }
 
   return rpcReply(address, isError ? { ...result, isError: true } : result)
 }
