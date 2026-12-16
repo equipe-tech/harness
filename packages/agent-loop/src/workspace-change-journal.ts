@@ -26,7 +26,8 @@ const tables = [
     name: 'workspace_change_cursor',
     sql: `CREATE TABLE workspace_change_cursor (
       singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-      sources TEXT NOT NULL, epoch TEXT NOT NULL, sequence INTEGER NOT NULL
+      sources TEXT NOT NULL, epoch TEXT NOT NULL, sequence INTEGER NOT NULL,
+      schema_cookie INTEGER NOT NULL
     ) STRICT`,
   },
   {
@@ -63,6 +64,8 @@ const rotate = {
     END`,
 }
 
+const journalKey = (key: string) => `CASE WHEN typeof(${key}) = 'text' THEN ${key} ELSE '' END`
+
 const triggers = sources.flatMap(({ table, key, kind }) =>
   ['insert', 'update', 'delete'].map((action) => {
     const name = `workspace_change_${table}_${action}`
@@ -72,7 +75,7 @@ const triggers = sources.flatMap(({ table, key, kind }) =>
 
     const previous =
       action === 'update'
-        ? `INSERT INTO workspace_changes SELECT sequence - 1, '${kind}', OLD.${key}
+        ? `INSERT INTO workspace_changes SELECT sequence - 1, '${kind}', ${journalKey(`OLD.${key}`)}
            FROM workspace_change_cursor WHERE ${moved};`
         : ''
 
@@ -83,7 +86,7 @@ const triggers = sources.flatMap(({ table, key, kind }) =>
         BEGIN
           UPDATE workspace_change_cursor SET sequence = sequence + ${increment};
           ${previous}
-          INSERT INTO workspace_changes SELECT sequence, '${kind}', ${row}.${key} FROM workspace_change_cursor;
+          INSERT INTO workspace_changes SELECT sequence, '${kind}', ${journalKey(`${row}.${key}`)} FROM workspace_change_cursor;
         END`,
     }
   }),
@@ -93,6 +96,7 @@ const readCursor = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, signat
   const [cursor] = yield* sql`
     SELECT epoch, sequence FROM workspace_change_cursor
     WHERE singleton = 1 AND sources = ${signature}
+      AND schema_cookie = (SELECT schema_version FROM pragma_schema_version)
       AND NOT EXISTS (SELECT 1 FROM workspace_changes WHERE sequence > workspace_change_cursor.sequence)
   `
 
@@ -144,11 +148,14 @@ export const installWorkspaceJournal = Effect.fnUntraced(function* (sql: SqlClie
     yield* sql.unsafe(table.sql)
   }
 
-  yield* sql`INSERT INTO workspace_change_cursor VALUES (1, ${signature}, ${sql.literal(randomEpoch)}, 0)`
-
   for (const trigger of required) {
     yield* sql.unsafe(trigger.sql)
   }
+
+  yield* sql`
+    INSERT INTO workspace_change_cursor
+    SELECT 1, ${signature}, ${sql.literal(randomEpoch)}, 0, schema_version FROM pragma_schema_version
+  `
 })
 
 const readChanges = Effect.fnUntraced(function* (

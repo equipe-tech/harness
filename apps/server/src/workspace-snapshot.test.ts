@@ -3,10 +3,10 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
+import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
-import { threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Effect, FileSystem } from 'effect'
 
 import { noMeterSources } from './workspace-meters.ts'
@@ -251,3 +251,52 @@ test('renaming a project during active resolution keeps one consistent snapshot 
     ],
   })
 })
+
+test('adding the catalog on live event workers requires a new journal epoch before project replay', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+
+    yield* Effect.gen(function* () {
+      const database = yield* serverDatabase(filename)
+      const reopen = Effect.void.pipe(Effect.provide(ThreadStore.sqlite(filename)))
+
+      yield* reopen
+
+      const before = database && (yield* database.workspaceChanges())
+
+      if (!before || !database) {
+        return yield* Effect.die('Missing initial journal')
+      }
+
+      yield* ThreadCatalog.use((catalog) =>
+        Effect.gen(function* () {
+          yield* catalog.addProject('/early')
+
+          expect(yield* database.workspaceChanges(before.cursor)).toBeNull()
+
+          yield* reopen
+
+          const repaired = yield* database.workspaceChanges(before.cursor)
+
+          if (!repaired) {
+            return yield* Effect.die('Missing repaired journal')
+          }
+
+          expect(repaired.cursor.epoch).not.toBe(before.cursor.epoch)
+          expect(repaired.changes).toBeNull()
+
+          yield* catalog.addProject('/next')
+
+          expect((yield* database.workspaceChanges(repaired.cursor))?.changes).toEqual([
+            { kind: 'Project', id: '/next' },
+          ])
+        }),
+      ).pipe(Effect.provide(threadCatalogLayer(filename)))
+    }).pipe(Effect.provide(threadDatabaseWorkers(filename)))
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))
