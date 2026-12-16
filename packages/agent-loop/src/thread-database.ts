@@ -11,6 +11,7 @@ import { databasePool } from './database-pool.ts'
 import type { StartDatabaseWorker } from './database-pool.ts'
 import type { TaskProgressRow } from './database-protocol.ts'
 import { decodeTaskProgress } from './open-task-runs.ts'
+import { workspaceChanges, workspaceJournalReady } from './workspace-change-journal.ts'
 
 export type {
   WorkspaceSnapshotData,
@@ -116,7 +117,9 @@ const openServerDatabase = Effect.fnUntraced(function* (
     taskProgress: (threads: ReadonlyArray<ThreadId> | null) =>
       Effect.flatMap(reader.taskProgress(threads), decodeOptionalTaskProgress),
     workspaceSnapshot: reader.workspaceSnapshot,
-    isEventSchemaReady: (version: number | undefined) => verifiedSchemaVersion === version,
+    workspaceChanges: workspaceChanges(reader.sql),
+    isEventSchemaReady: (version: number | undefined) =>
+      verifiedSchemaVersion === version ? workspaceJournalReady(reader.sql) : Effect.succeed(false),
     markEventSchemaReady: (version: number) => {
       verifiedSchemaVersion = version
     },

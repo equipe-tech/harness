@@ -26,6 +26,7 @@ import {
   workspaceStateStatus,
   workspaceStateTriggers,
 } from './thread-workspace-state.ts'
+import { installWorkspaceJournal, workspaceJournalReady } from './workspace-change-journal.ts'
 
 export { workspaceStateTriggers }
 
@@ -217,7 +218,7 @@ const eventDatabase = (filename: string) =>
       const database = yield* serverDatabase(filename)
       const reader = database?.reader ?? sql
 
-      if (database && database.isEventSchemaReady(yield* readSchemaVersion(reader))) {
+      if (database && (yield* database.isEventSchemaReady(yield* readSchemaVersion(reader)))) {
         return reader
       }
 
@@ -230,7 +231,8 @@ const eventDatabase = (filename: string) =>
               Effect.gen(function* () {
                 if (
                   (yield* needsEventMigration(reader)) ||
-                  !(yield* projectionRevisionsReady(reader))
+                  !(yield* projectionRevisionsReady(reader)) ||
+                  !(yield* workspaceJournalReady(reader))
                 ) {
                   return undefined
                 }
@@ -306,6 +308,8 @@ const eventDatabase = (filename: string) =>
 
                 if (database) {
                   yield* installProjectionRevisions(sql)
+
+                  yield* installWorkspaceJournal(sql)
                 }
 
                 return (yield* readSchemaVersion(sql)) ?? null
