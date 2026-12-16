@@ -3,8 +3,8 @@ import { EvalFlags, JSException, QuickJS } from 'quickjs-wasi'
 import type { Deferred, JSValueHandle } from 'quickjs-wasi'
 
 import { outputCapacity } from './bounded-output.ts'
-import { CellOutput, retainCellText } from './cell-output.ts'
-import { cellTransportLimit, HostMessage } from './cell-protocol.ts'
+import { retainCellText } from './cell-output.ts'
+import { cellTransportLimit, HostMessage, workerFlag } from './cell-protocol.ts'
 import type { WorkerMessage } from './cell-protocol.ts'
 
 const decodeHost = Schema.decodeUnknownOption(HostMessage)
@@ -54,6 +54,37 @@ const prelude = `(invoke, print, catalog) => {
   const parse = JSON.parse;
   const ScriptError = Error;
   const render = value => typeof value === 'string' ? value : stringify(value);
+  const slice = Function.call.bind(String.prototype.slice);
+  const half = ${outputCapacity / 2};
+  const suffix = value => slice(value, -half - 1);
+  let live = 2 * half;
+  let head = '';
+  let tail = '';
+  let pending = false;
+  const flush = final => {
+    if (pending && print(head, suffix(tail), final)) {
+      head = tail = '';
+      pending = false;
+    }
+  };
+  const append = value => {
+    const space = half - head.length;
+    if (space > 0) head += slice(value, 0, space);
+    if (value.length > space + half) {
+      tail = suffix(value);
+    } else if (value.length > space) {
+      tail += slice(value, space);
+      if (tail.length > 2 * half) tail = suffix(tail);
+    }
+  };
+  const text = value => {
+    const line = render(value) ?? 'undefined';
+    if (pending) append('\\n');
+    append(line);
+    pending = true;
+    live -= line.length + 128;
+    if (live >= 0) flush();
+  };
   const tools = Object.create(null);
   const docs = Object.create(null);
   const keys = Object.keys;
@@ -68,7 +99,7 @@ const prelude = `(invoke, print, catalog) => {
     docs[name] = help;
     tools[name] = async (args) => {
       const error = new ScriptError();
-      const response = parse(await invoke(name, stringify(args ?? {}), error.stack));
+      const response = parse(await invoke(name, stringify(args ?? {}), error.stack, flush));
       if (response._tag === 'Failure') {
         error.message = response.message;
         throw error;
@@ -81,26 +112,48 @@ const prelude = `(invoke, print, catalog) => {
   Object.defineProperties(globalThis, {
     tools: { value: Object.freeze(tools) },
     api: { value: api },
-    text: { value: (value) => print(render(value) ?? 'undefined') },
+    text: { value: text },
   });
-  return result => render(result.value);
+  return {
+    flush,
+    render(result) {
+      const value = render(result.value);
+      return value && value.length > 2 * half ? slice(value, 0, half) + suffix(value) : value;
+    }
+  };
 }`
 
-const makeBridge = (vm: QuickJS) => {
-  const pending = new Map<number, Deferred>()
-  let issued = 0
-  const buffered = new CellOutput()
-  let liveBudget = outputCapacity
+const outputPart = (value: JSValueHandle) => {
+  const text = value.toString()
 
-  const flush = () => {
-    const output = buffered.drain('')
-
-    if (output) {
-      send({ _tag: 'Output', ...output })
-    }
+  if (text !== '<null>') {
+    return text
   }
 
-  const invoke = (name: JSValueHandle, args: JSValueHandle, stack: JSValueHandle) => {
+  using length = value.getProp('length')
+
+  return length.toNumber() === text.length ? text : undefined
+}
+
+const guestOutput = (head: JSValueHandle, tail?: JSValueHandle) => {
+  const prefix = outputPart(head)
+  const suffix = tail ? outputPart(tail) : ''
+
+  return prefix === undefined || suffix === undefined
+    ? ({ text: '[Cell output incomplete: conversion failed.]', truncated: true } as const)
+    : retainCellText(prefix + suffix, tail ? '' : undefined)
+}
+
+const makeBridge = (vm: QuickJS, flag: Int32Array) => {
+  const pending = new Map<number, Deferred>()
+  let issued = 0
+
+  const invoke = (
+    name: JSValueHandle,
+    args: JSValueHandle,
+    stack: JSValueHandle,
+    flush: JSValueHandle,
+  ) => {
     if (!name.isString || !args.isString || !stack.isString) {
       throw new Error('Nested tool arguments must be JSON values.')
     }
@@ -116,12 +169,13 @@ const makeBridge = (vm: QuickJS) => {
     }
 
     const argsValue = decodeArguments(json)
+
+    vm.callFunction(flush, vm.undefined).dispose()
+
     const deferred = vm.newPromise()
     const id = ++issued
 
     pending.set(id, deferred)
-
-    flush()
 
     send({
       _tag: 'Call',
@@ -134,29 +188,21 @@ const makeBridge = (vm: QuickJS) => {
     return deferred.handle
   }
 
-  const print = (value?: JSValueHandle) => {
-    if (value?.isString) {
-      const text = value.toString()
-
-      liveBudget -= Buffer.byteLength(text) + 128
-
-      if (liveBudget >= 0) {
-        send({ _tag: 'Output', text })
-      } else {
-        buffered.append({ text })
-      }
+  const print = (head: JSValueHandle, tail: JSValueHandle, final: JSValueHandle) => {
+    if (
+      !final.toBoolean() &&
+      Atomics.compareExchange(flag, 0, workerFlag.ready, workerFlag.outputPending) !==
+        workerFlag.ready
+    ) {
+      return vm.false
     }
 
-    return vm.undefined
+    send({ _tag: 'Output', ...guestOutput(head, tail) })
+
+    return vm.true
   }
 
   const receive = (message: HostMessage) => {
-    if (message._tag === 'Cancel') {
-      stop()
-
-      return
-    }
-
     if (message._tag !== 'Result') {
       throw new Error('Unexpected cell worker message.')
     }
@@ -174,15 +220,7 @@ const makeBridge = (vm: QuickJS) => {
     }
   }
 
-  const drain = () => {
-    vm.executePendingJobs()
-
-    flush()
-
-    return pending.size === 0
-  }
-
-  return { invoke, print, receive, drain, pending, flush }
+  return { invoke, print, receive, pending }
 }
 
 const terminalMessage = (
@@ -209,7 +247,7 @@ const terminalMessage = (
   using value = vm.callFunction(render, vm.undefined, completion)
 
   if (value.isString) {
-    const { text, ...retention } = retainCellText(value.toString())
+    const { text, ...retention } = guestOutput(value)
 
     return { _tag: 'Done', value: text, ...retention }
   }
@@ -225,56 +263,90 @@ const runCell = async ({
 }: Extract<HostMessage, { _tag: 'Start' }>) => {
   const flag = new Int32Array(interrupt)
 
+  const interrupted = () => Atomics.load(flag, 0) === workerFlag.interrupted
+
   const vm = await QuickJS.create({
     wasm,
     memoryLimit,
-    interruptHandler: () => Atomics.load(flag, 0) !== 0,
+    interruptHandler: interrupted,
   })
 
-  const { invoke, print, receive, drain, pending, flush } = makeBridge(vm)
+  const { invoke, print, receive, pending } = makeBridge(vm, flag)
 
   try {
     using install = vm.evalCode(prelude, 'cell-prelude.js')
     using call = vm.newFunction('invoke', invoke)
     using output = vm.newFunction('print', print)
     using catalog = vm.newString(JSON.stringify(tools))
-    using render = vm.callFunction(install, vm.undefined, call, output, catalog)
-    using script = vm.evalCode(source, filename, EvalFlags.ASYNC | EvalFlags.STRICT)
+    using bridge = vm.callFunction(install, vm.undefined, call, output, catalog)
+    using render = bridge.getProp('render')
+    using flush = bridge.getProp('flush')
+    let terminal: WorkerMessage
 
-    const settled = vm.resolvePromise(script)
-    const idle = Promise.withResolvers<void>()
+    try {
+      using script = vm.evalCode(source, filename, EvalFlags.ASYNC | EvalFlags.STRICT)
 
-    listen((message) => {
-      try {
-        receive(message)
+      const settled = vm.resolvePromise(script)
+      const idle = Promise.withResolvers<void>()
 
-        if (drain()) {
-          idle.resolve()
+      const flushSuspended = () => {
+        const previous = Atomics.compareExchange(
+          flag,
+          0,
+          workerFlag.outputPending,
+          workerFlag.flushRequested,
+        )
+
+        if (previous === workerFlag.ready) {
+          vm.callFunction(flush, vm.undefined).dispose()
         }
-      } catch (error) {
-        idle.reject(error)
       }
-    })
 
-    if (drain()) {
-      idle.resolve()
+      const runJobs = () => {
+        vm.executePendingJobs()
+
+        if (pending.size === 0) {
+          idle.resolve()
+        } else if (script.promiseState === 0) {
+          flushSuspended()
+        }
+      }
+
+      listen((message) => {
+        if (message._tag === 'Cancel' || interrupted()) {
+          idle.resolve()
+
+          return
+        }
+
+        try {
+          if (message._tag === 'Flush') {
+            flushSuspended()
+          } else {
+            receive(message)
+
+            runJobs()
+          }
+        } catch (error) {
+          idle.reject(error)
+        }
+      })
+
+      runJobs()
+
+      const result = await Promise.race([settled, idle.promise])
+
+      terminal = terminalMessage(vm, render, result)
+    } catch (error) {
+      terminal =
+        error instanceof JSException
+          ? formatError(error.message, error.stack)
+          : formatError(error instanceof Error ? error.message : 'JavaScript cell failed.')
     }
 
-    const result = await Promise.race([settled, idle.promise])
-
-    const terminal = terminalMessage(vm, render, result)
-
-    flush()
+    vm.callFunction(flush, vm.undefined, vm.true).dispose()
 
     send(terminal)
-  } catch (error) {
-    flush()
-
-    if (error instanceof JSException) {
-      send(formatError(error.message, error.stack))
-    } else {
-      send(formatError(error instanceof Error ? error.message : 'JavaScript cell failed.'))
-    }
   } finally {
     for (const deferred of pending.values()) {
       deferred.handle.dispose()
@@ -300,9 +372,11 @@ const listen = (receive: (message: HostMessage) => void) => {
 
 listen((message) => {
   if (message._tag === 'Start') {
-    void runCell(message)
-      .catch(() => send(formatError('Could not start the JavaScript runtime.')))
-      .finally(stop)
+    void runCell(message).then(stop, () => {
+      send(formatError('Could not run the JavaScript cell.'))
+
+      self.close()
+    })
   } else if (message._tag === 'Cancel') {
     stop()
   }

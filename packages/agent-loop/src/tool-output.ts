@@ -1,6 +1,8 @@
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
-import { Context, Effect, FileSystem, Layer, Result } from 'effect'
+import type { ThreadId } from '@harness/contracts/ids'
+import { Context, Data, Effect, FileSystem, Layer, Option, Result } from 'effect'
+import type { PlatformError } from 'effect'
 
 import { bytesPerToken, outputPreview } from './bounded-output.ts'
 import type { ToolOutcomeProjection } from './tool-pipeline.ts'
@@ -9,6 +11,18 @@ import type { ToolCallIdentity } from './tool-registry.ts'
 export const toolOutputLimit = 50 * 1024
 
 const hash = (value: string) => new Bun.CryptoHasher('sha256').update(value).digest('hex')
+
+class UnsafeSpillDirectory extends Data.TaggedError('UnsafeSpillDirectory') {}
+
+const checkDirectory = (info: FileSystem.File.Info) => {
+  const user = process.getuid?.()
+
+  return info.type === 'Directory' &&
+    (info.mode & 0o077) === 0 &&
+    (user === undefined || Option.getOrUndefined(info.uid) === user)
+    ? Effect.void
+    : Effect.fail(new UnsafeSpillDirectory())
+}
 
 const fileName = ({ runId, toolCallId }: ToolCallIdentity) => {
   const label = toolCallId.replaceAll(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48)
@@ -36,11 +50,13 @@ export class ToolOutputSpill extends Context.Service<
   {
     readonly project: ToolOutcomeProjection
     readonly render: (identity: ToolCallIdentity, output: TextOutput) => Effect.Effect<string>
+    readonly purge: (
+      id: ThreadId,
+    ) => Effect.Effect<void, PlatformError.PlatformError | UnsafeSpillDirectory>
   }
 >()('@harness/agent-loop/ToolOutputSpill') {
   static readonly layer = (parent?: string) =>
-    Layer.effect(
-      ToolOutputSpill,
+    ToolOutputSpill.make(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem
 
@@ -48,13 +64,75 @@ export class ToolOutputSpill extends Context.Service<
           fs.makeTempDirectory({ directory: parent, prefix: 'harness-tool-output-' }),
         )
 
+        return (id: ThreadId) => root.pipe(Effect.map((path) => join(path, hash(id))))
+      }),
+    )
+
+  static readonly forDatabase = (filename: string) => {
+    if (filename === ':memory:' || filename === '') {
+      return ToolOutputSpill.layer()
+    }
+
+    return ToolOutputSpill.make(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const database = yield* fs.realPath(filename)
+
+        return (id: ThreadId) => {
+          const key = hash(JSON.stringify([basename(database), id]))
+
+          return Effect.succeed(join(dirname(database), `harness-tool-output-${key}`))
+        }
+      }),
+    )
+  }
+
+  private static readonly make = <E>(
+    directories: Effect.Effect<
+      (id: ThreadId) => Effect.Effect<string, PlatformError.PlatformError>,
+      E,
+      FileSystem.FileSystem
+    >,
+  ) =>
+    Layer.effect(
+      ToolOutputSpill,
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+
+        const directoryFor = yield* directories
+
+        const purge = Effect.fnUntraced(function* (id: ThreadId) {
+          const directory = yield* directoryFor(id)
+
+          const info = yield* fs.lstat(directory).pipe(
+            Effect.catchIf(
+              (error) => error.reason._tag === 'NotFound',
+              () => Effect.succeed(undefined),
+            ),
+          )
+
+          if (info !== undefined) {
+            yield* checkDirectory(info)
+
+            yield* Effect.uninterruptible(fs.remove(directory, { recursive: true }))
+          }
+        })
+
         const save = Effect.fnUntraced(function* (identity: ToolCallIdentity, bytes: Uint8Array) {
-          const directory = join(yield* root, hash(identity.threadId))
+          const directory = yield* directoryFor(identity.threadId)
           const path = join(directory, fileName(identity))
 
-          yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 })
+          yield* fs.makeDirectory(directory, { mode: 0o700 }).pipe(
+            Effect.catchIf(
+              (error) => error.reason._tag === 'AlreadyExists',
+              () => fs.lstat(directory).pipe(Effect.flatMap(checkDirectory)),
+            ),
+          )
 
-          yield* fs.writeFile(path, bytes, { mode: 0o600, flag: 'wx' })
+          yield* fs.open(path, { mode: 0o600, flag: 'wx', noFollow: true }).pipe(
+            Effect.flatMap((file) => file.writeAll(bytes)),
+            Effect.scoped,
+          )
 
           return path
         })
@@ -72,7 +150,7 @@ export class ToolOutputSpill extends Context.Service<
           }
 
           const bytes = Buffer.from(prefix + body)
-          const saved = yield* Effect.result(save(identity, bytes))
+          const saved = yield* Effect.result(Effect.uninterruptible(save(identity, bytes)))
           const notice = spillNotice(Result.getOrUndefined(saved), truncated)
           const gap = budget === 0 ? '' : '…'
           const space = available - Buffer.byteLength(notice) - Buffer.byteLength(gap)
@@ -106,7 +184,7 @@ export class ToolOutputSpill extends Context.Service<
             : { _tag: 'Failed', message: preview }
         })
 
-        return { project, render }
+        return { project, render, purge }
       }),
     )
 }
