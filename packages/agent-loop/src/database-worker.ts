@@ -6,7 +6,7 @@ import { StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Schema } from 'effect'
 
-import { serializeSqlError } from './database-protocol.ts'
+import { projectionIntervalMs, serializeSqlError } from './database-protocol.ts'
 import type {
   AppendReceipt,
   SerializedSqlError,
@@ -431,7 +431,7 @@ const handleInbound = async (message: WorkerInbound) => {
         self.postMessage(notice),
       )
 
-      monitoring = setInterval(probe, 5000)
+      monitoring = setInterval(probe, projectionIntervalMs)
     }
 
     return

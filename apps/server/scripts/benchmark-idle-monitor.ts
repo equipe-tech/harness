@@ -124,7 +124,7 @@ const benchmark = Effect.gen(function* () {
   )
 
   if (monitor.length !== 2 || !monitor[0] || monitor[1]) {
-    return yield* Effect.die('Expected one shared monitor with scoped release')
+    return yield* Effect.die('Expected one monitor enable command followed by one disable command')
   }
 
   yield* Console.log(JSON.stringify({ ...result, reads, monitor }))

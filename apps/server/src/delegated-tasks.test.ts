@@ -2373,3 +2373,133 @@ test('a confirmed idle worker monitor backs off but a new local task bypasses th
       }).pipe(Effect.scoped, Effect.provide(threadDatabaseWorkers(database)))
     }).pipe(Effect.provide(TestClock.layer())),
   ))
+
+const commitExternalDelegation = (database: string, coordinator: ThreadId) => {
+  using external = new Database(database)
+
+  external.transaction(() => {
+    for (const [index, event] of parked.entries()) {
+      external.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
+        coordinator,
+        index + 1,
+        JSON.stringify(event),
+        index + 1,
+      ])
+    }
+  })()
+}
+
+test('a real reader notice submits an external delegation before the idle safety deadline', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id, events } = yield* project
+
+      yield* events(id)
+
+      yield* Effect.gen(function* () {
+        const storage = yield* serverDatabase(database)
+
+        if (!storage) {
+          return yield* Effect.die('Missing database workers')
+        }
+
+        const notices = yield* Queue.unbounded<void>()
+
+        yield* storage.monitor('tasks', () => Queue.offerUnsafe(notices, undefined))
+
+        yield* Queue.take(notices)
+
+        const submitted = yield* watchIdle(database)
+
+        yield* TestClock.adjust('5 seconds')
+
+        expect(yield* nextMaintenance).toBe(65_000)
+
+        commitExternalDelegation(database, id)
+
+        yield* Queue.take(notices)
+
+        expect(yield* Queue.take(submitted)).toBe(worker)
+        expect(yield* nextMaintenance).toBe(6000)
+      }).pipe(Effect.scoped, Effect.provide(threadDatabaseWorkers(database)))
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('an outstanding request on the monitor reader cannot stall an external delegation', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id, events } = yield* project
+
+      yield* events(id)
+
+      const blocked = yield* Deferred.make<Worker>()
+
+      class Reader extends Worker {
+        override postMessage(message: {
+          readonly _tag: string
+          readonly enabled: boolean
+          readonly text: string
+        }) {
+          if (message._tag === 'Monitor') {
+            this.monitoring = message.enabled
+          }
+
+          if (this.monitoring && message._tag === 'Query' && message.text === 'SELECT 42') {
+            Deferred.doneUnsafe(blocked, Effect.succeed(this))
+
+            return
+          }
+
+          super.postMessage(message)
+        }
+
+        monitoring = false
+      }
+
+      yield* Effect.gen(function* () {
+        const storage = yield* serverDatabase(database)
+
+        if (!storage) {
+          return yield* Effect.die('Missing database workers')
+        }
+
+        const submitted = yield* watchIdle(database)
+
+        yield* TestClock.adjust('5 seconds')
+
+        expect(yield* nextMaintenance).toBe(65_000)
+
+        yield* Effect.all([storage.reader`SELECT 42`, storage.reader`SELECT 42`], {
+          concurrency: 'unbounded',
+        }).pipe(Effect.ignore, Effect.forkScoped)
+
+        const busy = yield* Deferred.await(blocked)
+
+        yield* Effect.addFinalizer(() => Effect.sync(() => busy.terminate()))
+
+        commitExternalDelegation(database, id)
+
+        expect(yield* Queue.take(submitted)).toBe(worker)
+        expect(yield* nextMaintenance).toBe(6000)
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          threadDatabaseWorkers(database, (url, readonly) => {
+            if (!readonly) {
+              return new Worker(url)
+            }
+
+            const reader = new Reader(url)
+
+            reader.addEventListener('message', (event: MessageEvent<{ readonly _tag: string }>) => {
+              if (event.data._tag === 'ProjectionChanged') {
+                event.stopImmediatePropagation()
+              }
+            })
+
+            return reader
+          }),
+        ),
+      )
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))

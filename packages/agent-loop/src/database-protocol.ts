@@ -96,6 +96,8 @@ export type WorkerInbound =
   | WorkerRequest
   | { readonly _tag: 'Monitor'; readonly enabled: boolean }
 
+export const projectionIntervalMs = 5000
+
 export type ProjectionNotice = {
   readonly _tag: 'ProjectionChanged'
   readonly workspace: boolean
