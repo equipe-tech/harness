@@ -3,6 +3,13 @@ import { Schema } from 'effect'
 
 export const cellTransportLimit = 4 * 1024 * 1024 + 1024
 
+export const workerFlag = {
+  interrupted: -1,
+  ready: 0,
+  outputPending: 1,
+  flushRequested: 2,
+} as const
+
 const CallId = Schema.Int.check(Schema.isGreaterThan(0))
 
 export const HostMessage = Schema.TaggedUnion({
@@ -19,6 +26,7 @@ export const HostMessage = Schema.TaggedUnion({
       Failure: { message: Schema.String },
     }),
   },
+  Flush: {},
   Cancel: {},
 })
 

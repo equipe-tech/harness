@@ -197,33 +197,45 @@ test('spills the unabridged observation even when its token budget is zero', asy
   }
 })
 
-test('marks the retained file as incomplete after the worker drops the middle of a large print', async () => {
-  const parent = await mkdtemp(join(tmpdir(), 'harness-spill-test-'))
-
-  try {
-    const [first] = await dumpOutputs(
-      parent,
-      () => Effect.die('unexpected call'),
-      'text("first"); text("📘".repeat(300000)); text("later"); "last"',
-    )
-
-    const content = first?.outcome._tag === 'Completed' ? first.outcome.content : undefined
-    const preview = Schema.decodeUnknownSync(Schema.String)(content)
-    const path = /\[Output truncated\. Retained output: ([^\n]+)\]$/.exec(preview)?.[1]
-
-    if (!path) {
-      throw new Error('Expected a partial output file.')
-    }
-
-    expect(preview).toMatch(/^Script completed\.\nfirst\n📘+…📘+\nlater\nlast\n\[/u)
-
-    expect(await readFile(path, 'utf8')).toMatch(
+test.each([
+  {
+    name: 'a large print',
+    code: 'text("first"); text("📘".repeat(300000)); text("later"); "last"',
+    previewPattern: /^Script completed\.\nfirst\n📘+…📘+\nlater\nlast\n\[/u,
+    filePattern:
       /^Script completed\.\nfirst\n📘+\n\[Cell output omitted at the retention limit\.\]\n📘+\nlater\nlast$/u,
-    )
-  } finally {
-    await rm(parent, { recursive: true, force: true })
-  }
-})
+  },
+  {
+    name: 'a large final value without prints',
+    code: '"first" + "x".repeat(1048576) + "last"',
+    previewPattern: /^Script completed\.\nfirstx+…x+last\n\[/,
+    filePattern:
+      /^Script completed\.\nfirstx+\n\[Cell output omitted at the retention limit\.\]\nx+last$/,
+  },
+])(
+  'marks the retained file as incomplete after clipping $name',
+  async ({ code, previewPattern, filePattern }) => {
+    const parent = await mkdtemp(join(tmpdir(), 'harness-spill-test-'))
+
+    try {
+      const [first] = await dumpOutputs(parent, () => Effect.die('unexpected call'), code)
+
+      const content = first?.outcome._tag === 'Completed' ? first.outcome.content : undefined
+      const preview = Schema.decodeUnknownSync(Schema.String)(content)
+      const path = /\[Output truncated\. Retained output: ([^\n]+)\]$/.exec(preview)?.[1]
+
+      if (!path) {
+        throw new Error('Expected a partial output file.')
+      }
+
+      expect(preview).toMatch(previewPattern)
+
+      expect(await readFile(path, 'utf8')).toMatch(filePattern)
+    } finally {
+      await rm(parent, { recursive: true, force: true })
+    }
+  },
+)
 
 test('reports a successful preview when the full output cannot be saved', async () => {
   const parent = await mkdtemp(join(tmpdir(), 'harness-spill-test-'))

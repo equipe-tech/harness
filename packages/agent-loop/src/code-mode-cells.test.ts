@@ -4,6 +4,9 @@ import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Fiber, Layer } from 'effect'
 
 import { signal, thread } from './agent-loop.fixture.ts'
+import { workerFlag } from './cell-protocol.ts'
+import type { HostMessage } from './cell-protocol.ts'
+import { CellWorkerFactory } from './cell-runtime.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
 import { ThreadStore, ThreadStoreError } from './thread-store.ts'
 
@@ -65,6 +68,26 @@ test('rejects allocations above the cell heap limit', async () => {
   )
 
   expect(observation.state).toMatchObject({ _tag: 'Failed', message: 'out of memory' })
+})
+
+test('distinguishes a literal null placeholder from a failed large output conversion', async () => {
+  const observed = await withCells(
+    Effect.gen(function* () {
+      const cells = yield* CodeModeCells
+
+      const cellId = yield* cells.start(
+        start('text("<null>"); const large = "ø".repeat(31 * 1024 * 1024); text(large); "<null>"'),
+      )
+
+      return yield* cells.observe(owner, cellId, observationOptions)
+    }),
+  )
+
+  expect(observed).toMatchObject({
+    state: { _tag: 'Completed', value: '<null>' },
+    output: '<null>\n[Cell output incomplete: conversion failed.]',
+    truncated: true,
+  })
 })
 
 test('reports the script line when JavaScript throws', async () => {
@@ -136,7 +159,12 @@ test('yields a cell with a pending nested call and collects it later', async () 
       const release = yield* Deferred.make<void>()
 
       const cellId = yield* cells.start({
-        ...start('text("before");\nawait tools.hold({})'),
+        ...start(`
+          text("before" + "x".repeat(1048576) + "end");
+          const result = await tools.hold({});
+          text("after");
+          result
+        `),
         tools: ['hold'],
         invoke: () =>
           signal(entered).pipe(
@@ -157,8 +185,84 @@ test('yields a cell with a pending nested call and collects it later', async () 
     }),
   )
 
-  expect(first).toEqual({ cellId, state: { _tag: 'Yielded' }, output: 'before' })
-  expect(next).toEqual({ cellId, state: { _tag: 'Completed', value: '17' }, output: '' })
+  expect(first).toEqual({
+    cellId,
+    state: { _tag: 'Yielded' },
+    output: expect.stringMatching(
+      /^beforex+\n\[Cell output omitted at the retention limit\.\]\nx+end$/,
+    ),
+    truncated: true,
+  })
+
+  expect(next).toEqual({ cellId, state: { _tag: 'Completed', value: '17' }, output: 'after' })
+})
+
+test('collects buffered prints when a terminating wait interrupts synchronous computation', async () => {
+  class BusyWorker extends Worker {
+    override postMessage(message: HostMessage) {
+      if (message._tag === 'Start') {
+        Atomics.store(new Int32Array(message.interrupt), 0, workerFlag.outputPending)
+      }
+
+      super.postMessage(message)
+    }
+  }
+
+  const stopped = await withCells(
+    Effect.gen(function* () {
+      const cells = yield* CodeModeCells
+      const entered = yield* Deferred.make<void>()
+
+      const cellId = yield* cells.start({
+        ...start('text("x".repeat(1048500)); text("latest"); tools.enter({}); while (true) {}'),
+        tools: ['enter'],
+        invoke: () => signal(entered).pipe(Effect.andThen(Effect.never)),
+      })
+
+      yield* Deferred.await(entered)
+
+      return yield* cells.observe(owner, cellId, { ...observationOptions, terminate: true })
+    }).pipe(Effect.provideService(CellWorkerFactory, (url) => new BusyWorker(url))),
+  )
+
+  expect(stopped.state).toEqual({ _tag: 'Interrupted', reason: 'Terminated' })
+  expect(stopped.output).toMatch(/^x{1048500}\nlatest$/)
+  expect(stopped.truncated).toBeUndefined()
+})
+
+test('reports incomplete output if the worker closes without acknowledging a flush', async () => {
+  class AbruptWorker extends Worker {
+    override postMessage(message: HostMessage) {
+      if (message._tag === 'Start') {
+        super.postMessage(message)
+      } else if (message._tag === 'Cancel') {
+        super.terminate()
+      }
+    }
+  }
+
+  const stopped = await withCells(
+    Effect.gen(function* () {
+      const cells = yield* CodeModeCells
+      const entered = yield* Deferred.make<void>()
+
+      const cellId = yield* cells.start({
+        ...start('text("first"); await tools.enter({})'),
+        tools: ['enter'],
+        invoke: () => signal(entered).pipe(Effect.andThen(Effect.never)),
+      })
+
+      yield* Deferred.await(entered)
+
+      return yield* cells.observe(owner, cellId, { ...observationOptions, terminate: true })
+    }).pipe(Effect.provideService(CellWorkerFactory, (url) => new AbruptWorker(url))),
+  )
+
+  expect(stopped).toMatchObject({
+    state: { _tag: 'Interrupted', reason: 'Terminated' },
+    output: 'first\n[Cell output incomplete: worker did not flush.]',
+    truncated: true,
+  })
 })
 
 test('waits for nested cleanup when terminating, even with zero yield time', async () => {

@@ -103,7 +103,7 @@ const playCell = (
   Effect.scopedWith((scope) =>
     Effect.gen(function* () {
       const worker = yield* Scope.provide(scope)(
-        openCellWorker({ wasm, source, tools }, workers, cell.threadId, (outcome) => {
+        openCellWorker({ wasm, source, tools }, workers, cell.threadId, cell.output, (outcome) => {
           cell.workerShutdown = outcome
         }),
       )
@@ -174,10 +174,6 @@ const playCell = (
 
             break
           }
-          case 'Output':
-            cell.output.append(message)
-
-            break
           case 'Done':
             return { ...message, _tag: 'Completed' }
           case 'Error':
