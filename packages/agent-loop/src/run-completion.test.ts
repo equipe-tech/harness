@@ -76,3 +76,22 @@ test('a recovered run that parked for its worker calls waits for a reply', () =>
     _tag: 'Wait',
   })
 })
+
+test('a refused response ends the run even when a worker question is ready', () => {
+  const saved = acceptedRun(
+    runId,
+    ...parked.slice(0, 5),
+    { ...ended('refused'), decision: 'Refusal' },
+    {
+      _tag: 'TaskAsked',
+      runId,
+      toolCallId: ToolCallId.make('files'),
+      questions: [{ question: 'Which folder?', field: 'ShortText', options: [] }],
+    },
+  )
+
+  expect(completeRun(saved, runId, false)).toEqual({
+    _tag: 'End',
+    failure: { reason: 'Refusal', message: 'The provider refused the request.' },
+  })
+})
