@@ -31,15 +31,12 @@ const restartDetail = (owned: boolean, activeRuns: number | null) => {
     return 'Runs continue on the background server while Harness restarts.'
   }
 
-  if (activeRuns === null) {
-    return 'Restarting stops runs on the server started by this window. Choose Later to finish your work first.'
-  }
+  const stops =
+    'Restarting stops runs on the server started by this window. Choose Later to finish your work first.'
 
-  if (activeRuns === 0) {
-    return 'No runs are active on the server started by this window.'
-  }
-
-  return `Restarting stops ${runs(activeRuns)} on the server started by this window. Choose Later to let them finish.`
+  return activeRuns !== null && activeRuns > 0
+    ? `The workspace reports ${runs(activeRuns)}. ${stops}`
+    : stops
 }
 
 const refuse = () =>
@@ -84,18 +81,17 @@ export const startUpdates = ({ window, smoke, owned, trusted }: UpdateWindow) =>
       },
       confirm: async (version, activeRuns) => {
         const ownsRuns = owned()
-        const busy = ownsRuns && activeRuns !== null && activeRuns > 0
 
         const { response } = await dialog.showMessageBox(window, {
-          type: busy ? 'warning' : 'info',
+          type: ownsRuns ? 'warning' : 'info',
           message: `Restart to install Harness ${version}?`,
           detail: restartDetail(ownsRuns, activeRuns),
           buttons: ['Restart and Update', 'Later'],
-          defaultId: busy ? 1 : 0,
+          defaultId: ownsRuns ? 1 : 0,
           cancelId: 1,
         })
 
-        return response === 0
+        return response === 0 && owned() === ownsRuns
       },
       install: (version) => {
         installs.record(version)
