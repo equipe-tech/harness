@@ -9,11 +9,10 @@ import { prelude } from './cell-prelude.ts'
 import { cellTransportLimit, HostMessage, observerSlot, workerFlag } from './cell-protocol.ts'
 import type { WorkerMessage } from './cell-protocol.ts'
 import { fixedEnvironment, suspension } from './cell-suspension.ts'
-import { cellKeyLimit, stageCellValues } from './cell-values.ts'
+import { cellKeyLimit, decodeCellJson, stageCellValues } from './cell-values.ts'
 import type { CellValues } from './cell-values.ts'
 
 const decodeHost = Schema.decodeUnknownOption(HostMessage)
-const decodeArguments = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))
 
 declare const self: {
   onmessage: ((event: MessageEvent<unknown>) => void) | null
@@ -135,7 +134,10 @@ const makeBridge = (
       throw new Error('Nested tool arguments exceed the cell transport limit.')
     }
 
-    const argsValue = decodeArguments(json)
+    const argsValue = Option.getOrThrowWith(
+      decodeCellJson(json),
+      () => new Error('Nested tool arguments must be JSON values.'),
+    )
 
     vm.callFunction(flush, vm.undefined).dispose()
 
@@ -220,14 +222,24 @@ const makeBridge = (
     }
   }
 
-  return { invoke, print, receive, pending }
+  return {
+    invoke,
+    print,
+    receive,
+    pending,
+    [Symbol.dispose]() {
+      for (const deferred of pending.values()) {
+        deferred.handle.dispose()
+      }
+    },
+  }
 }
 
 const terminalMessage = (
   vm: QuickJS,
   render: JSValueHandle,
   result: Awaited<ReturnType<QuickJS['resolvePromise']>> | void,
-  writes: ReadonlyMap<string, string | null>,
+  writes: ReadonlyMap<string, string | null> | undefined,
   session: ReturnType<typeof suspension> | undefined,
 ): WorkerMessage => {
   const checkpoint = session?.finish(result)
@@ -254,7 +266,7 @@ const terminalMessage = (
   using completion = result.value
   using value = vm.callFunction(render, vm.undefined, completion)
 
-  const changes = writes.size === 0 ? {} : { writes: Array.from(writes) }
+  const changes = writes?.size ? { writes: Array.from(writes) } : {}
 
   if (value.isString) {
     const { text, ...retention } = guestOutput(value)
@@ -271,8 +283,7 @@ const evaluate = async (
   flag: Int32Array,
   flush: JSValueHandle,
   interrupted: () => boolean,
-  receive: (message: HostMessage) => void,
-  pending: ReadonlyMap<number, Deferred>,
+  { receive, pending }: ReturnType<typeof makeBridge>,
   session: ReturnType<typeof suspension> | undefined,
 ) => {
   using script = vm.evalCode(source, filename, EvalFlags.ASYNC | EvalFlags.STRICT)
@@ -339,12 +350,6 @@ const guestError = (error: unknown) =>
     ? formatError(error.message, error.stack)
     : formatError(error instanceof Error ? error.message : 'JavaScript cell failed.')
 
-const startGuest = async (
-  wasm: WebAssembly.Module,
-  interruptHandler: () => boolean,
-  durable: boolean,
-) => await QuickJS.create({ wasm, memoryLimit, interruptHandler, ...(durable && fixedEnvironment) })
-
 const runCell = async ({
   wasm,
   interrupt,
@@ -358,60 +363,52 @@ const runCell = async ({
 
   const interrupted = () => Atomics.load(flag, 0) === workerFlag.interrupted
 
-  const vm = await startGuest(wasm, interrupted, !!durability)
+  using vm = await QuickJS.create({
+    wasm,
+    memoryLimit,
+    interruptHandler: interrupted,
+    ...(durability && fixedEnvironment),
+  })
 
   const names = JSON.stringify(tools.map(({ name }) => name))
-  const session = durability ? suspension(vm, durability, source, names) : undefined
-  const { invoke, print, receive, pending } = makeBridge(vm, flag, session)
+  using session = durability ? suspension(vm, durability, source, names) : undefined
+  using port = makeBridge(vm, flag, session)
+
+  using discovery = session ? undefined : cellDiscovery(vm, tools)
+  using storage = historical || session ? undefined : cellStorage(vm, snapshot)
+
+  using bridge = vm.withScope((scope) =>
+    scope.escape(
+      vm.callFunction(
+        vm.evalCode(prelude, 'cell-prelude.js'),
+        vm.undefined,
+        vm.newFunction('invoke', port.invoke),
+        vm.newFunction('print', port.print),
+        vm.newString(names),
+        discovery ? vm.newFunction('lookup', discovery.lookup) : vm.undefined,
+        storage ? vm.newFunction('access', storage.access) : vm.undefined,
+        session
+          ? vm.newFunction('suspend', () => session.suspend(port.pending.size))
+          : vm.undefined,
+      ),
+    ),
+  )
+
+  using render = bridge.getProp('render')
+  using flush = bridge.getProp('flush')
+  let terminal: WorkerMessage
 
   try {
-    using install = vm.evalCode(prelude, 'cell-prelude.js')
-    using call = vm.newFunction('invoke', invoke)
-    using output = vm.newFunction('print', print)
-    using catalog = vm.newString(names)
+    const result = await evaluate(vm, source, flag, flush, interrupted, port, session)
 
-    using suspend = session && vm.newFunction('suspend', () => session.suspend(pending.size))
-
-    using discovery = cellDiscovery(vm, tools)
-    using lookup = vm.newFunction('lookup', discovery.lookup)
-    using storage = cellStorage(vm, snapshot)
-    using access = vm.newFunction('access', storage.access)
-
-    using bridge = vm.callFunction(
-      install,
-      vm.undefined,
-      call,
-      output,
-      catalog,
-      lookup,
-      historical || session ? vm.undefined : access,
-      suspend ?? vm.undefined,
-    )
-
-    using render = bridge.getProp('render')
-    using flush = bridge.getProp('flush')
-    let terminal: WorkerMessage
-
-    try {
-      const result = await evaluate(vm, source, flag, flush, interrupted, receive, pending, session)
-
-      terminal = terminalMessage(vm, render, result, storage.writes, session)
-    } catch (error) {
-      terminal = guestError(error)
-    }
-
-    vm.callFunction(flush, vm.undefined, vm.true).dispose()
-
-    send(terminal)
-  } finally {
-    for (const deferred of pending.values()) {
-      deferred.handle.dispose()
-    }
-
-    session?.[Symbol.dispose]()
-
-    vm.dispose()
+    terminal = terminalMessage(vm, render, result, storage?.writes, session)
+  } catch (error) {
+    terminal = guestError(error)
   }
+
+  vm.callFunction(flush, vm.undefined, vm.true).dispose()
+
+  send(terminal)
 }
 
 const listen = (receive: (message: HostMessage) => void) => {

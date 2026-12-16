@@ -1,5 +1,5 @@
+import { cellImageByteLimit, CheckpointDigest, ScriptCall } from '@harness/contracts/cell-script'
 import { ImageMediaType } from '@harness/contracts/input-attachment'
-import { cellImageByteLimit, ScriptLine } from '@harness/contracts/thread-event'
 import { Schema } from 'effect'
 
 import { CellValues, CellWrites } from './cell-values.ts'
@@ -55,7 +55,7 @@ const truncated = Schema.optionalKey(Schema.Literal(true))
 const printed = { text: Schema.String, truncated }
 
 export const WorkerMessage = Schema.TaggedUnion({
-  Call: { id: Sequence, name: Schema.NonEmptyString, arguments: Schema.Json, line: ScriptLine },
+  Call: { id: Sequence, ...ScriptCall.fields },
   Output: printed,
   Yield: { observer: Sequence, output: Schema.optionalKey(Schema.Struct(printed)) },
   Image: {
@@ -66,9 +66,9 @@ export const WorkerMessage = Schema.TaggedUnion({
     value: Schema.optionalKey(Schema.String),
     truncated,
     writes: Schema.optionalKey(CellWrites),
-    checkpoint: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u))),
+    checkpoint: Schema.optionalKey(CheckpointDigest),
   },
-  Error: { message: Schema.String, line: Schema.optionalKey(ScriptLine), truncated },
+  Error: { message: Schema.String, line: Schema.optionalKey(ScriptCall.fields.line), truncated },
   Stopped: {},
 })
 

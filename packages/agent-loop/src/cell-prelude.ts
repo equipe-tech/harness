@@ -1,4 +1,4 @@
-import { cellImageByteLimit } from '@harness/contracts/thread-event'
+import { cellImageByteLimit } from '@harness/contracts/cell-script'
 
 import { outputCapacity } from './bounded-output.ts'
 import { cellKeyLimit, cellValueLimit } from './cell-values.ts'

@@ -1,6 +1,7 @@
 import { Schema, SchemaTransformation, Tuple } from 'effect'
 
 import { BackgroundCommand } from './background-command.ts'
+import { cellImageByteLimit, CheckpointDigest, ScriptCall } from './cell-script.ts'
 import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import { attachmentCountLimit, InputAttachment, InputAttachments } from './input-attachment.ts'
 import { Mentions } from './mention.ts'
@@ -12,18 +13,9 @@ export const Delivery = Schema.Literals(['Interrupt', 'FollowUp'])
 
 export type Delivery = typeof Delivery.Type
 
-export const ScriptLine = Schema.Int.check(Schema.isGreaterThan(0))
-
-export const NestedToolCall = Schema.Struct({
-  cellId: CellId,
-  line: ScriptLine,
-  name: Schema.NonEmptyString,
-  arguments: Schema.Json,
-})
+export const NestedToolCall = Schema.Struct({ cellId: CellId, ...ScriptCall.fields })
 
 export type NestedToolCall = typeof NestedToolCall.Type
-
-export const cellImageByteLimit = 2 * 1024 * 1024
 
 const CellImages = Schema.Array(InputAttachment).check(
   Schema.isMaxLength(attachmentCountLimit),
@@ -177,7 +169,7 @@ export const ThreadEventData = Schema.Union([
     cellId: CellId,
     status: Schema.Literals(['Completed', 'Failed', 'Interrupted', 'InterruptedByRestart']),
     workerShutdown: Schema.optionalKey(CellWorkerShutdown),
-    checkpoint: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u))),
+    checkpoint: Schema.optionalKey(CheckpointDigest),
     replayOf: Schema.optionalKey(CellId),
   }),
   Schema.TaggedStruct('CellOutputLost', {
@@ -196,7 +188,7 @@ export const ThreadEventData = Schema.Union([
     toolCallId: ToolCallId,
     outcome: ToolOutcome,
     cellDelivery: Schema.optionalKey(CellDelivery),
-    nested: Schema.optionalKey(Schema.Struct({ cellId: CellId, line: ScriptLine })),
+    nested: Schema.optionalKey(Schema.Struct({ cellId: CellId, line: ScriptCall.fields.line })),
   }),
   Schema.TaggedStruct('CommandSessionOpened', {
     runId: RunId,

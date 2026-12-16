@@ -93,8 +93,9 @@ const search = (tools: Catalog, { query, namespace, limit = 6 }: typeof ToolSear
     .map(({ result }) => result)
 }
 
+const byName = Fn.memoize((tools: Catalog) => new Map(tools.map((tool) => [tool.name, tool])))
+
 export const cellDiscovery = (vm: QuickJS, tools: Catalog) => {
-  const byName = new Map(tools.map((tool) => [tool.name, tool]))
   let remaining = 8 * 1024 * 1024
   let searches = 32
   let previous: JSValueHandle | undefined
@@ -126,7 +127,7 @@ export const cellDiscovery = (vm: QuickJS, tools: Catalog) => {
       return deliver(JSON.stringify(search(tools, request.value)))
     }
 
-    const tool = byName.get(key)
+    const tool = byName(tools).get(key)
 
     if (!tool) {
       return vm.undefined
