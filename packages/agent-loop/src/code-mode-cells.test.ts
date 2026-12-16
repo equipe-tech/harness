@@ -702,6 +702,7 @@ test('keeps uncollected cells in one thread from blocking another thread', async
 
 test('drains accepted calls without dispatching new ones when the worker finishes during cancellation', async () => {
   const closed = Deferred.makeUnsafe<void>()
+  const messages: Array<WorkerMessage | 'closed'> = []
 
   const observed = await withCells(
     Effect.gen(function* () {
@@ -746,12 +747,21 @@ test('drains accepted calls without dispatching new ones when the worker finishe
       Effect.provideService(CellWorkerFactory, (url) => {
         const worker = new Worker(url, { smol: true })
 
-        worker.addEventListener('close', () => Deferred.doneUnsafe(closed, Effect.void))
+        worker.addEventListener('message', ({ data }: MessageEvent<WorkerMessage>) =>
+          messages.push(data),
+        )
+
+        worker.addEventListener('close', () => {
+          messages.push('closed')
+
+          Deferred.doneUnsafe(closed, Effect.void)
+        })
 
         return worker
       }),
     ),
   )
 
+  expect(messages.slice(-3)).toEqual([{ _tag: 'Done', value: '42' }, { _tag: 'Stopped' }, 'closed'])
   expect(observed).toEqual(['hold', 'gate', 'settled'])
 })
