@@ -679,6 +679,20 @@ const recoverCrashedCell = async () => {
           responseEnded('ToolUse'),
         )
       },
+      () =>
+        Stream.make(
+          toolCall('wait', 'pause-replay', {
+            cell_id: original,
+            replay_code: 'await tools.read({path:"before.txt"}); for (;;) {}',
+            yield_time_ms: 0,
+          }),
+          responseEnded('ToolUse'),
+        ),
+      ({ messages }) =>
+        Stream.make(
+          toolCall('wait', 'stop-replay', { cell_id: handle(messages), terminate: true }),
+          responseEnded('ToolUse'),
+        ),
       stop,
     ])
 
@@ -825,10 +839,49 @@ describe('after a cell host crash', () => {
 
     expect(
       events.filter((event) => event._tag === 'CellStarted' && event.replayOf === cellId),
-    ).toHaveLength(4)
+    ).toHaveLength(5)
 
     expect(events.filter((event) => event._tag === 'ToolCallStarted' && event.nested)).toHaveLength(
       2,
     )
+  })
+
+  test('collects failed historical results and terminates a yielded replay by its own handle', () => {
+    const { events, provider } = recovered
+    const source = handle(provider.requestAt(0).messages)
+    const replay = handle(provider.requestAt(3).messages)
+
+    expect(replay).not.toBe(source)
+
+    const started = events.find(
+      (event) => event._tag === 'CellStarted' && event.toolCallId === 'different',
+    )
+
+    if (started?._tag !== 'CellStarted') {
+      throw new Error('Missing failed historical cell.')
+    }
+
+    expect(started).toMatchObject({ replayOf: source })
+
+    const result = (id: string) =>
+      events.find((event) => event._tag === 'ToolCallFinished' && event.toolCallId === id)
+
+    expect(result('different')).toMatchObject({
+      outcome: { _tag: 'Failed' },
+      cellDelivery: { cellId: started.cellId, status: 'Collected' },
+    })
+
+    expect(result('pause-replay')).toMatchObject({
+      cellDelivery: { cellId: replay, status: 'Yielded' },
+    })
+
+    expect(
+      events.find((event) => event._tag === 'CellEnded' && event.cellId === replay),
+    ).toMatchObject({ status: 'Interrupted' })
+
+    expect(result('stop-replay')).toMatchObject({
+      outcome: { _tag: 'Completed', content: expect.stringContaining('no live tools ran.') },
+      cellDelivery: { cellId: replay, status: 'Collected' },
+    })
   })
 })
