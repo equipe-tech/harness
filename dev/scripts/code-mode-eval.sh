@@ -32,7 +32,7 @@ evaluate() {
     return 1
   fi
 
-  cp "$driver"/{code-mode-eval,code-mode-wire,code-mode-events,source-files}.ts dev/scripts/ || return 1
+  cp "$driver"/{code-mode-eval,code-mode-wire,code-mode-events,code-mode-tasks,source-files}.ts dev/scripts/ || return 1
 
   env -i HOME="$root/home" TMPDIR="$root/tmp" PATH=/usr/bin:/bin LC_ALL=C \
     "$bun" --no-install --no-env-file dev/scripts/code-mode-eval.ts "$variant" "$commit" "$format"
