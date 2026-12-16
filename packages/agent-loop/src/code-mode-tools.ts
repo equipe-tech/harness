@@ -7,7 +7,7 @@ import { askTool } from './ask-tool.ts'
 import { waitToolName } from './cell-collection.ts'
 import type { InvokeCellTool } from './cell-playback.ts'
 import { cellTransportLimit } from './cell-protocol.ts'
-import { checkpointReads, durableTools, restartReceipts } from './cell-recovery.ts'
+import { durableTools, restartReceipts } from './cell-recovery.ts'
 import type { CellObservation, CellOwner, CodeModeCells } from './code-mode-cells.ts'
 import { accessor, cellCatalog } from './code-mode-declarations.ts'
 import type { ModelCapability } from './model-provider.ts'
@@ -309,7 +309,7 @@ export const codeModeTools = (
 
           const resumeCell = () =>
             Effect.gen(function* () {
-              const checkpoint = checkpointReads(history, owner.runId, cell_id, catalog.readTools)
+              const checkpoint = yield* cells.checkpoint(owner, cell_id, catalog.readTools)
 
               if (
                 terminate ||
