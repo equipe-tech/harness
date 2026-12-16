@@ -32,6 +32,7 @@ const query = Effect.fnUntraced(function* (
   command: ClaudeLaunch,
   account: ClaudeAccount,
   version: string,
+  signedIn: Effect.Effect<boolean, unknown>,
 ) {
   const input = yield* Queue.bounded<string>(2)
 
@@ -85,6 +86,10 @@ const query = Effect.fnUntraced(function* (
 
   if (initialized.status !== 'Ready') {
     return yield* failed('initialize', initialized.status, version)
+  }
+
+  if (!initialized.verified && !(yield* signedIn)) {
+    return yield* failed('initialize', 'SignedOut', version)
   }
 
   const usage = yield* request(usageLine)
@@ -155,11 +160,13 @@ export const makeUsageProbe = Effect.fnUntraced(function* (
         return yield* failed('account', incomplete ? 'Unavailable' : 'SignedOut', version)
       }
 
-      const report = yield* query(spawner, command, account, version).pipe(
+      const signedIn = accounts.signedInAs(account)
+
+      const report = yield* query(spawner, command, account, version, signedIn).pipe(
         Effect.catch(() => failed('process', 'Unavailable', version)),
       )
 
-      return yield* confirmOwner(accounts.signedInAs(account), report, version)
+      return yield* confirmOwner(signedIn, report, version)
     },
     (effect) =>
       effect.pipe(

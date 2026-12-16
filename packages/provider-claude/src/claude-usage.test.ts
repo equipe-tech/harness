@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { accountKey } from './claude-accounts.ts'
 import { controlFailure, initializeUsage, usageReport } from './claude-usage.ts'
 
-const initialized = { status: 'Ready', plan: 'secret', models: [] } as const
+const initialized = { status: 'Ready', verified: true, plan: 'secret', models: [] } as const
 
 test('rejects plan and model data for the same email in a different organization', () => {
   const email = 'member@example.com'
@@ -26,6 +26,7 @@ test('rejects plan and model data for the same email in a different organization
 
   expect(initialize('selected')).toEqual({
     status: 'Ready',
+    verified: true,
     plan: 'team',
     models: [{ id: 'claude-opus-5-5', thinkingLevels: ['high'] }],
   })

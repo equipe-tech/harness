@@ -82,7 +82,11 @@ for await (const line of createInterface({ input: process.stdin })) {
         ? 'other@example.com'
         : readFileSync(`${directory}/stub-email`, 'utf8').trim()
 
-    reply({ request_id, subtype: 'success', response: { models, account: { email } } })
+    const organization = mode === 'org' ? 'Other Org' : 'Stub Org'
+
+    const account = mode === 'unnamed' ? { email } : { email, organization }
+
+    reply({ request_id, subtype: 'success', response: { models, account } })
   } else if (mode === 'limited') {
     reply({ request_id, subtype: 'error', error: 'HTTP 429 secret' })
   } else if (mode === 'broken') {
