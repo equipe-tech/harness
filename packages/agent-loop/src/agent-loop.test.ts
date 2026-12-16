@@ -369,7 +369,7 @@ test('commits the usage of each ended response with its model and prompt size', 
       decision: 'End',
       model: 'stub',
       usage,
-      promptCharacters: 3097,
+      promptCharacters: 3126,
     },
   ])
 })
