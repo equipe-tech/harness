@@ -154,6 +154,8 @@ test('groups only valid browser reports by receipt, never treating server spans 
     connectedMs: 13_000,
   }
 
+  const snapshot = { cause: 'SocketCloseError', outcome: 'Snapshot', recoveryMs: 2100 }
+
   const records = [
     span('Browser.workspaceRecovery', start - 1, 50, report),
     span('Browser.workspaceRecovery', start, 0.1, report),
@@ -166,6 +168,12 @@ test('groups only valid browser reports by receipt, never treating server spans 
       outcome: 'Snapshot',
       recoveryMs: 604_800_000,
     }),
+    span('Browser.workspaceRecovery', start + 6, 1, snapshot),
+    span('Browser.workspaceRecovery', start + 7, 1, { ...snapshot, connectedMs: 9000 }),
+    span('Browser.workspaceRecovery', start + 8, 1, { ...snapshot, connectedMs: 0 }),
+    span('Browser.workspaceRecovery', start + 9, 1, snapshot),
+    span('Browser.workspaceRecovery', start + 10, 1, { ...snapshot, connectedMs: 3000 }),
+    span('Browser.workspaceRecovery', start + 11, 1, { ...snapshot, connectedMs: 6000 }),
   ]
 
   const summary = summarizeTrace(
@@ -174,18 +182,19 @@ test('groups only valid browser reports by receipt, never treating server spans 
     Option.some(start),
   )
 
-  expect(summary).toContain('to 2026-12-10T10:53:20.006Z: 6 records')
+  expect(summary).toContain('to 2026-12-10T10:53:20.012Z: 12 records')
   expect(summary).not.toContain('Browser.workspaceRecovery')
   expect(summary).not.toContain('private')
 
   expect(
     summary
       .split('\n')
-      .slice(7, 9)
+      .slice(7, 10)
       .map((line) => line.split(/\s{2,}/u).slice(1)),
   ).toEqual([
     ['SocketCloseError', 'Delta', '2', '13000 ms', '4300 ms', '7900 ms', '7900 ms'],
     ['StreamEnded', 'Snapshot', '1', 'n/a', '>=7 days', '>=7 days', '>=7 days'],
+    ['SocketCloseError', 'Snapshot', '6', '3000 ms', '2100 ms', '2100 ms', '2100 ms'],
   ])
 })
 
