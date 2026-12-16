@@ -158,6 +158,7 @@ const observeWorkspace = (open: OpenWatch) => {
 
     return client
       .WatchWorkspace(undefined, {
+        streamBufferSize: 0,
         headers: resume ? Headers.set(base, workspaceResumeHeader, resume) : base,
       })
       .pipe(
@@ -351,7 +352,10 @@ const threadSnapshots = (
     return open((client, headers) =>
       client.WatchThread(
         { id },
-        { headers: Headers.set(Headers.fromInput(headers), threadMetadataHeader, '1') },
+        {
+          streamBufferSize: 0,
+          headers: Headers.set(Headers.fromInput(headers), threadMetadataHeader, '1'),
+        },
       ),
     ).pipe(
       Stream.map((frame) => {

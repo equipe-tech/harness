@@ -5,11 +5,7 @@ import {
   makeWorkspaceFrame,
   WorkspaceCursor,
 } from '@harness/contracts/workspace-sync'
-import type {
-  ThreadSummary,
-  WireWorkspace,
-  WorkspaceState,
-} from '@harness/contracts/workspace-sync'
+import type { ThreadSummary, WireWorkspace, threadDelta } from '@harness/contracts/workspace-sync'
 import { Effect, Option, Schema, Stream } from 'effect'
 
 import type { makeWorkspaceFeed } from './workspace-watch.ts'
@@ -144,12 +140,13 @@ const replay = Effect.fnUntraced(function* (
 })
 
 const liveFrame = (
-  previous: WorkspaceState | undefined,
+  before: WorkspaceCursor | undefined,
+  base: Workspace | undefined,
+  delta: ReturnType<typeof threadDelta>,
   workspace: Workspace,
   journal: Journal | undefined,
 ) => {
   const checkpoint = journal?.checkpoint(workspace)
-  const before = previous?.cursor
   const continued = before && before.sequence < Number.MAX_SAFE_INTEGER
 
   const cursor: WorkspaceCursor = {
@@ -159,7 +156,17 @@ const liveFrame = (
     ...(checkpoint && { checkpoint }),
   }
 
-  return makeWorkspaceFrame(previous, workspace, cursor)
+  if (continued && delta) {
+    const { threads, indices, removals } = delta
+
+    return {
+      ...workspace,
+      threads,
+      sync: { _tag: 'Delta', from: before, cursor, indices, removals },
+    } satisfies WireWorkspace
+  }
+
+  return makeWorkspaceFrame(base && { workspace: base, cursor: before }, workspace, cursor)
 }
 
 export const workspaceFrames = (
@@ -167,22 +174,28 @@ export const workspaceFrames = (
   journal: Journal | undefined,
   header?: string,
 ) =>
-  Stream.suspend(() => {
-    const from = journal && resumeCursor(header)
-    let previous: WorkspaceState | undefined
+  Stream.unwrap(
+    Effect.map(feed.acquireBase, (advance) => {
+      const from = journal && resumeCursor(header)
+      let cursor: WorkspaceCursor | undefined
 
-    return (header ? feed.fresh : feed.watch).pipe(
-      Stream.mapEffect((workspace) =>
-        Effect.gen(function* () {
-          const recovered =
-            !previous && journal && from ? yield* replay(journal, from, workspace) : undefined
+      return (header ? feed.fresh : feed.watch).pipe(
+        Stream.mapEffect((workspace) =>
+          Effect.gen(function* () {
+            const { base, delta } = advance(workspace)
 
-          const frame = recovered ?? liveFrame(previous, workspace, journal)
+            const recovered =
+              !cursor && journal && from ? yield* replay(journal, from, workspace) : undefined
 
-          previous = { workspace, cursor: frame.sync?.cursor }
+            const frame =
+              recovered ??
+              liveFrame(base || delta ? cursor : undefined, base, delta, workspace, journal)
 
-          return frame
-        }),
-      ),
-    )
-  })
+            cursor = frame.sync?.cursor
+
+            return frame
+          }),
+        ),
+      )
+    }),
+  )

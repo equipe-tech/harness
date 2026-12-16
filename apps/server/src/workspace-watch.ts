@@ -4,6 +4,7 @@ import { Effect, Equal, Stream } from 'effect'
 
 import { pace, watchChanges } from './thread-changes.ts'
 import type { ThreadChanges } from './thread-changes.ts'
+import { makeWorkspaceBases } from './workspace-bases.ts'
 import type { WorkspaceReader } from './workspace.ts'
 
 type Delivery = {
@@ -14,6 +15,7 @@ type Delivery = {
 
 const deliveries = (
   requested: () => number,
+  publish: ReturnType<typeof makeWorkspaceBases>['publish'],
   reader: Pick<WorkspaceReader['Service'], 'readWorkspace'>,
   changes: ThreadChanges,
 ) =>
@@ -75,11 +77,15 @@ const deliveries = (
 
         sent = archiveRevision === 0 ? snapshot : { ...snapshot, archiveRevision }
 
-        if (!Equal.equals(previous, sent)) {
+        const changed = !Equal.equals(previous, sent)
+
+        if (changed) {
           revision++
         } else if (ticket === delivered) {
           return
         }
+
+        publish(sent, changed)
 
         delivered = ticket
 
@@ -93,16 +99,29 @@ export const makeWorkspaceFeed = Effect.fnUntraced(function* (
   changes: ThreadChanges,
 ) {
   let requested = 0
-  const shared = yield* deliveries(() => requested, reader, changes)
+  const { publish, acquireBase } = makeWorkspaceBases()
+  const shared = yield* deliveries(() => requested, publish, reader, changes)
 
   const subscribe = (ticket: number) =>
-    shared.pipe(
-      Stream.dropWhile((item) => !item.workspace.preview && item.ticket < ticket),
-      Stream.changesWith((left, right) => left.revision === right.revision),
-      Stream.map(({ workspace }) => workspace),
-    )
+    Stream.suspend(() => {
+      let revision = 0
+
+      return shared.pipe(
+        Stream.filter((item) => {
+          if ((!item.workspace.preview && item.ticket < ticket) || item.revision === revision) {
+            return false
+          }
+
+          revision = item.revision
+
+          return true
+        }),
+        Stream.map(({ workspace }) => workspace),
+      )
+    })
 
   return {
+    acquireBase,
     watch: subscribe(0),
     fresh: Stream.suspend(() => {
       const ticket = ++requested

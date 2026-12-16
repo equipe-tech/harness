@@ -93,6 +93,10 @@ Each JSON line covers one disposable SQLite workspace (500 or 2,000 idle threads
 
 In the browser, `workspace.disconnected` log annotations count `fullSnapshots`, `receivedRows` and applied `deltas` since subscription or the previous outage. `workspace.recovered` reports `recoveryRows` on the first fresh list. These counts exclude the locally retained list and require no payload logging or reserialization.
 
+### Measure slow workspace consumers
+
+Use a disposable base checkout with its own installed dependencies. From the head root, copy only the probe with `cp apps/server/scripts/benchmark-workspace-pressure.ts "$BASE/apps/server/scripts/benchmark-workspace-pressure.ts"`, where `BASE` is the absolute path to that checkout. Run `bun apps/server/scripts/benchmark-workspace-pressure.ts` from each checkout's root against its own code and dependencies. The probe opens ten loopback WebSockets using the browser watch service and a disposable three-thread server. After the initial lists, one client consumes every rename and nine stop pulling. The probe makes 24 sequential renames, waiting for the active client to observe each title before starting the next. It then resumes the nine consumers together. Each value in `deliveries` counts the updates that client had to consume to match the active client's final workspace. A reconnect or failure to converge fails the probe. This measures buffered work, not heap size, browser paint or network latency.
+
 ## Verify
 
 The summary names a window that covers the time of the problem, and the record count is above zero. A server that ran at least 30 seconds has at least one vitals sample.

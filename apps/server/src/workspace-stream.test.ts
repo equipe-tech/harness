@@ -4,6 +4,7 @@ import { BunServices } from '@effect/platform-bun'
 import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Effect, Redacted, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
 
 import { access, setup } from './attachments.fixture.ts'
 import { runTimed } from './scenario.test-utils.ts'
@@ -87,3 +88,77 @@ test('a slow subscriber receives both edits from its own base after skipping the
     expect(latest.sync).toMatchObject({ _tag: 'Delta', from: base.sync?.cursor, indices: [0, 1] })
     expect(latest.threads.map((row) => row.title)).toEqual(['A', 'B'])
   }).pipe(runTimed, Effect.runPromise))
+
+test.each([
+  { pressure: 'count', versions: 9, title: 'before' },
+  { pressure: 'bytes', versions: 3, title: 'x'.repeat(4 * 1024 * 1024) },
+])(
+  'resets only the lagging base under $pressure pressure and resumes deltas from its replacement',
+  ({ versions, title }) =>
+    Effect.gen(function* () {
+      const changes = makeThreadChanges()
+
+      const initial: ThreadSummary = {
+        id: ThreadId.make('a'),
+        project: '/project',
+        projectName: 'Project',
+        provider: 'Codex',
+        title,
+        status: 'Idle',
+        lastActivityAt: null,
+      }
+
+      const fixed = { ...initial, id: ThreadId.make('b'), title: 'fixed' }
+      let current = initial
+
+      const feed = yield* makeWorkspaceFeed(
+        {
+          readWorkspace: () => Effect.succeed({ threads: [current, fixed], preview: false }),
+        },
+        changes,
+      )
+
+      const frames = workspaceFrames(feed, undefined)
+      const fast = yield* Stream.toPull(frames)
+      const slow = yield* Stream.toPull(frames)
+
+      yield* fast
+
+      yield* slow
+
+      const advance = Effect.fnUntraced(function* (index: number) {
+        current = { ...initial, title: String(index) }
+
+        changes.publishWorkspace()
+
+        yield* TestClock.adjust('250 millis')
+
+        const [delta] = yield* fast
+
+        expect(delta.sync?._tag).toBe('Delta')
+        expect(delta.threads.map((row) => row.title)).toEqual([String(index)])
+      })
+
+      for (let index = 1; index < versions; index++) {
+        yield* advance(index)
+
+        if (index < versions - 1) {
+          const paused = yield* Stream.toPull(frames)
+
+          yield* paused
+        }
+      }
+
+      const [reset] = yield* slow
+
+      expect(reset.sync?._tag).toBe('Snapshot')
+      expect(reset.threads).toEqual([current, fixed])
+
+      yield* advance(versions)
+
+      const [next] = yield* slow
+
+      expect(next.sync).toMatchObject({ _tag: 'Delta', from: reset.sync?.cursor })
+      expect(next.threads).toEqual([current])
+    }).pipe(runTimed, Effect.runPromise),
+)
