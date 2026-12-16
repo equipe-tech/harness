@@ -129,12 +129,19 @@ test('counts standalone discovery cells but not mixed responses as lookup rounds
 
   respond('lookup', ["api('exec_command').trim()", 'text(api());'])
 
+  respond('ranked', [
+    `text(api({query:'file, name',limit:2,namespace:"work"}));`,
+    'api({namespace:"forge"})',
+  ])
+
+  respond('not lookup', ['api({query:"x"}); await tools.read({})', 'api({query:tools.query()})'])
+
   respond('mixed', ['api("read")', 'text("api()")', 'api(); await tools.files({})'])
 
   expect(eventMetrics(events)).toMatchObject({
-    discoveryCells: 3,
-    discoveryOnlyResponses: 1,
-    discoveryBytes: 12,
+    discoveryCells: 5,
+    discoveryOnlyResponses: 2,
+    discoveryBytes: 20,
   })
 })
 

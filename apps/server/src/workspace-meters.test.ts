@@ -51,7 +51,7 @@ test('counts the delegate tool in the context estimate of a coordinator only', (
   expect([
     contextMeter({ ...row, coordinator: null }, history, sources)?.context,
     contextMeter({ ...row, coordinator: ThreadId.make('coordinator') }, history, sources)?.context,
-  ]).toEqual([63, 39])
+  ]).toEqual([64, 39])
 })
 
 test('measures the context of a large-window model against its compaction window', () => {

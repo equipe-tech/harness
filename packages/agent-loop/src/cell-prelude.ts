@@ -111,6 +111,9 @@ export const prelude = `(invoke, print, catalog, lookup, access, suspend) => {
   const api = request => {
     if (request === undefined) return keys(tools);
     const ranked = typeof request !== 'string';
+    if (!ranked && tools[request] === undefined) {
+      throw new ScriptError('Unknown tool. Use api() for the available names.');
+    }
     const key = ranked ? stringify(request) : request;
     if (typeof key !== 'string' || (ranked && key.length > 4096)) throw new InvalidValue('Invalid tool search.');
     const answer = lookup(key, ranked);
@@ -123,9 +126,10 @@ export const prelude = `(invoke, print, catalog, lookup, access, suspend) => {
   };
   for (const name of parse(catalog)) {
     tools[name] = async (args) => {
-      canYield = true;
       const error = new ScriptError();
-      const response = parse(await invoke(name, stringify(args ?? {}), error.stack, flush));
+      const pending = invoke(name, stringify(args ?? {}), error.stack, flush);
+      canYield = true;
+      const response = parse(await pending);
       if (response._tag === 'Failure') {
         error.message = response.message;
         throw error;
