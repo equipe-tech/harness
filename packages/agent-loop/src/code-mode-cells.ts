@@ -5,7 +5,6 @@ import type { CellDelivery, CellWorkerShutdown } from '@harness/contracts/thread
 import { Context, Deferred, Effect, Layer, Option, Result } from 'effect'
 
 import { AttachmentStore } from './attachment-store.ts'
-import { retainCellText } from './cell-output.ts'
 import { playCell } from './cell-playback.ts'
 import type { CellStart } from './cell-playback.ts'
 import type { WorkerMessage } from './cell-protocol.ts'
@@ -52,6 +51,7 @@ export type CellObservation = {
   readonly cellId: CellId
   readonly state: Terminal | { readonly _tag: 'Yielded' }
   readonly output: string
+  readonly imageNotices?: string
   readonly images?: ReadonlyArray<InputAttachment>
   readonly truncated?: true
 }
@@ -74,16 +74,10 @@ const observedState = (cell: Cell, options: ObservationOptions): CellObservation
 
 const journalFailure = () => new ToolFailure({ message: 'Could not record the JavaScript cell.' })
 
-const observedText = (printed: ReturnType<CellStream['drain']>, omitted: ReadonlyArray<string>) => {
-  const retained = omitted.length
-    ? retainCellText([printed?.text, ...omitted].filter(Boolean).join('\n'))
-    : printed
-
-  return {
-    output: retained?.text ?? '',
-    ...((printed?.truncated || retained?.truncated) && { truncated: true as const }),
-  }
-}
+const printedOutput = (printed: ReturnType<CellStream['drain']>) => ({
+  output: printed?.text ?? '',
+  ...(printed?.truncated && { truncated: printed.truncated }),
+})
 
 const collectOutput = Effect.fnUntraced(function* (
   output: CellStream,
@@ -92,11 +86,14 @@ const collectOutput = Effect.fnUntraced(function* (
 ) {
   const selected = output.drainImages(status)
   const printed = output.drain(status)
+
+  output.endObservation()
+
   const images: Array<InputAttachment> = []
   const omitted: Array<string> = []
 
   for (const image of selected) {
-    const saved = store && (yield* Effect.result(store.upload(image)))
+    const saved = store && (yield* Effect.result(store.saveCellImage(image)))
 
     if (saved && Result.isSuccess(saved)) {
       images.push(saved.success)
@@ -105,7 +102,11 @@ const collectOutput = Effect.fnUntraced(function* (
     }
   }
 
-  return { ...observedText(printed, omitted), ...(images.length > 0 && { images }) }
+  return {
+    ...printedOutput(printed),
+    ...(omitted.length > 0 && { imageNotices: omitted.join('\n') }),
+    ...(images.length > 0 && { images }),
+  }
 })
 
 const finishCell = Effect.fnUntraced(function* (

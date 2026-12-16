@@ -148,7 +148,7 @@ export const cellCatalog = (tools: ReadonlyArray<ToolDefinition>) => {
     'Isolated JS. Raw JS or JSON {code}; no fences, imports or timers.',
     'Await tools.name(args); failures reject. Promise.all for independent calls.',
     'Output: text(value), last expression, image(base64 or Uint8Array). Up to 4 PNG/JPEG/GIF/WebP, 2 MiB total.',
-    'yield_control() requests a yield only while observed; no queue. Print or call a tool to rearm. On yield (10s), wait with ID. First line: // @exec: {"yield_time_ms":1000,"max_output_tokens":2000}',
+    'yield_control() requests a yield only while observed; no queue. Text, image, or call to rearm. On yield (10s), wait with ID. First line: // @exec: {"yield_time_ms":1000,"max_output_tokens":2000}',
     'api(): names. api("name"): full help.',
     'store(key, json) commits on success; undefined deletes (256 KiB/value, 1 MiB/thread). load(key): copy or undefined. Nonempty string keys.',
   ].join('\n')

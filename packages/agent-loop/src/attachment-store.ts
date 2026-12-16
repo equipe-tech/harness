@@ -30,6 +30,9 @@ export class AttachmentStore extends Context.Service<
   AttachmentStore,
   {
     readonly upload: (input: AttachmentUpload) => Effect.Effect<InputAttachment, AttachmentError>
+    readonly saveCellImage: (
+      input: AttachmentUpload,
+    ) => Effect.Effect<InputAttachment, AttachmentError>
     readonly find: (id: AttachmentId) => Effect.Effect<InputAttachment, AttachmentError>
     readonly read: ReadAttachment
   }
@@ -273,11 +276,10 @@ const storeLayer = (filename: string) =>
           yield* fs.rename(temporary, path)
         }).pipe(Effect.scoped, Effect.mapError(unavailable))
 
-      const upload = Effect.fnUntraced(function* ({
-        name,
-        mediaType: declared,
-        bytes,
-      }: AttachmentUpload) {
+      const save = Effect.fnUntraced(function* (
+        origin: 'Input' | 'Cell',
+        { name, mediaType: declared, bytes }: AttachmentUpload,
+      ) {
         if (bytes.length > attachmentSizeLimit) {
           return yield* new AttachmentError({ reason: 'AttachmentTooLarge' })
         }
@@ -290,33 +292,47 @@ const storeLayer = (filename: string) =>
 
         const hash = sha256(bytes)
 
-        const id = AttachmentId.make(
-          new Bun.CryptoHasher('sha256').update(JSON.stringify([name, hash])).digest('hex'),
-        )
+        const identity = origin === 'Input' ? [name, hash] : [origin, name, hash]
 
-        yield* initializeUploads
+        const id = AttachmentId.make(
+          new Bun.CryptoHasher('sha256').update(JSON.stringify(identity)).digest('hex'),
+        )
 
         yield* publish(hash, bytes)
 
+        return { id, sha256: hash, name, mediaType, size: bytes.length }
+      })
+
+      const upload = Effect.fnUntraced(function* (input: AttachmentUpload) {
+        const image = yield* save('Input', input)
+
+        yield* initializeUploads
+
         yield* sql`
           INSERT INTO attachment_uploads (id, sha256, name, media_type, size)
-          VALUES (${id}, ${hash}, ${name}, ${mediaType}, ${bytes.length})
+          VALUES (${image.id}, ${image.sha256}, ${image.name}, ${image.mediaType}, ${image.size})
           ON CONFLICT (id) DO NOTHING
         `.pipe(Effect.mapError(unavailable))
 
-        return { id, sha256: hash, name, mediaType, size: bytes.length }
+        return image
       })
 
       const read: ReadAttachment = ({ sha256: hash, size }) =>
         verifiedBytes(join(directory, hash), size, hash)
 
-      return AttachmentStore.of({ upload, find, read })
+      return AttachmentStore.of({
+        upload,
+        saveCellImage: (input) => save('Cell', input),
+        find,
+        read,
+      })
     }),
   ).pipe(
     Layer.provide(threadDatabaseWriter(filename)),
     Layer.catch(() =>
       Layer.succeed(AttachmentStore, {
         upload: () => unavailable(),
+        saveCellImage: () => unavailable(),
         find: () => unavailable(),
         read: () => unavailable(),
       }),

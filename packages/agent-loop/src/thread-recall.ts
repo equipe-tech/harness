@@ -116,15 +116,13 @@ const resultEvent = (
   const key = callKey(event.runId, event.toolCallId, event.nested?.cellId)
   const call = calls.get(key)
 
-  return ownResults.has(key)
-    ? []
-    : [
-        {
-          sequence: event.sequence,
-          label: `tool result of ${call?.name ?? 'tool'}`,
-          text: resultText(event, call),
-        },
-      ]
+  const text = ownResults.has(key)
+    ? cellImageNames(event.cellDelivery).join('\n')
+    : resultText(event, call)
+
+  return text
+    ? [{ sequence: event.sequence, label: `tool result of ${call?.name ?? 'tool'}`, text }]
+    : []
 }
 
 const recallableEvent = (event: ThreadEvent, sources: Sources): ReadonlyArray<RecallableEvent> => {

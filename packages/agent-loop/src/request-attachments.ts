@@ -76,6 +76,34 @@ const withOmissions = (outcome: ToolOutcome, notes: ReadonlyArray<string>): Tool
     : outcome
 }
 
+const deliveries = (context: ModelContext, through: Withheld) => {
+  const groups: Array<{ sequence: number; message: ModelMessage; withheld: boolean }> = []
+
+  for (const entry of [...context.held, ...context.tail]) {
+    if (entry._tag === 'Message') {
+      if (messageImages(entry.message).length) {
+        groups.push({
+          sequence: entry.sequence,
+          message: entry.message,
+          withheld: entry.sequence <= through.input,
+        })
+      }
+
+      continue
+    }
+
+    for (const message of entry.results) {
+      if (message.attachments?.length) {
+        const sequence = message.deliveredAt ?? entry.sequence
+
+        groups.push({ sequence, message, withheld: sequence <= through.cell })
+      }
+    }
+  }
+
+  return groups.reverse().sort((a, b) => b.sequence - a.sequence)
+}
+
 export const projectRequestInput = (
   context: ModelContext,
   model: ModelImageInput,
@@ -111,25 +139,32 @@ export const projectRequestInput = (
     return { attachments: attachments.reverse(), omitted: omitted.reverse() }
   }
 
+  const images = new Map<ModelMessage, ReturnType<typeof select>>()
+
+  for (const { message, withheld } of deliveries(context, through)) {
+    images.set(message, select(messageImages(message), withheld))
+  }
+
   const project = (entry: HistoryEntry): HistoryEntry => {
     if (entry._tag === 'Response') {
-      if (!entry.results.some((result) => result.attachments?.length)) {
+      if (!entry.results.some((result) => images.has(result))) {
         return entry
       }
 
-      const results = entry.results.toReversed().map((result) => {
-        if (!result.attachments?.length) {
-          return result
-        }
+      const results = entry.results.map((result) => {
+        const selection = images.get(result)
+        const { deliveredAt: _sequence, ...projected } = result
 
-        const { attachments, omitted } = select(result.attachments, entry.sequence <= through.cell)
-
-        return omitted.length
-          ? { ...result, attachments, outcome: withOmissions(result.outcome, omitted) }
-          : result
+        return selection?.omitted.length
+          ? {
+              ...projected,
+              attachments: selection.attachments,
+              outcome: withOmissions(result.outcome, selection.omitted),
+            }
+          : projected
       })
 
-      return { ...entry, results: results.reverse() }
+      return { ...entry, results }
     }
 
     const { message } = entry
@@ -142,13 +177,13 @@ export const projectRequestInput = (
     }
 
     const text = withMentionNotes(message.text, message.mentions)
-    const { attachments, omitted } = select(message.attachments, entry.sequence <= through.input)
+    const { attachments, omitted } = images.get(message) ?? { attachments: [], omitted: [] }
 
     return { ...entry, message: { ...message, attachments, text: appendNotes(text, omitted) } }
   }
 
-  const tail = context.tail.toReversed().map(project).reverse()
-  const held = context.held.toReversed().map(project).reverse()
+  const tail = context.tail.map(project)
+  const held = context.held.map(project)
 
   return { ...context, held, tail }
 }
