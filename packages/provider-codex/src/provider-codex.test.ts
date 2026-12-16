@@ -1178,7 +1178,7 @@ test.each([
   ['deadline_expired', { _tag: 'DeadlineExpired' }],
   ['content_filter', { _tag: 'Refusal' }],
   ['refusal', { _tag: 'Refusal' }],
-  ['stop_sequence', { _tag: 'StopSequence' }],
+  ['stop_sequence', { _tag: 'Unknown', reason: 'stop_sequence' }],
   ['invalid_recipient', { _tag: 'Unknown', reason: 'invalid_recipient' }],
   ['private provider details', { _tag: 'Unknown' }],
   ['private-provider-value', { _tag: 'Unknown' }],

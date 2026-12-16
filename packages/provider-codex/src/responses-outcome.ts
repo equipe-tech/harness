@@ -49,8 +49,6 @@ const explicitOutcome = (code: string | null | undefined): ResponseOutcome | und
   switch (code) {
     case 'max_output_tokens':
       return { _tag: 'OutputLimit' }
-    case 'stop_sequence':
-      return { _tag: 'StopSequence' }
     case 'cancelled':
     case 'interrupted':
       return { _tag: 'Interrupted' }
