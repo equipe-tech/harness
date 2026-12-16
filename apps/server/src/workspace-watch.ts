@@ -15,6 +15,7 @@ type Delivery = {
 
 const deliveries = (
   requested: () => number,
+  publish: ReturnType<typeof makeWorkspaceBases>['publish'],
   reader: Pick<WorkspaceReader['Service'], 'readWorkspace'>,
   changes: ThreadChanges,
 ) =>
@@ -76,11 +77,15 @@ const deliveries = (
 
         sent = archiveRevision === 0 ? snapshot : { ...snapshot, archiveRevision }
 
-        if (!Equal.equals(previous, sent)) {
+        const changed = !Equal.equals(previous, sent)
+
+        if (changed) {
           revision++
         } else if (ticket === delivered) {
           return
         }
+
+        publish(sent, changed)
 
         delivered = ticket
 
@@ -94,7 +99,8 @@ export const makeWorkspaceFeed = Effect.fnUntraced(function* (
   changes: ThreadChanges,
 ) {
   let requested = 0
-  const shared = yield* deliveries(() => requested, reader, changes)
+  const { publish, acquireBase } = makeWorkspaceBases()
+  const shared = yield* deliveries(() => requested, publish, reader, changes)
 
   const subscribe = (ticket: number) =>
     Stream.suspend(() => {
@@ -115,7 +121,7 @@ export const makeWorkspaceFeed = Effect.fnUntraced(function* (
     })
 
   return {
-    acquireBase: makeWorkspaceBases(),
+    acquireBase,
     watch: subscribe(0),
     fresh: Stream.suspend(() => {
       const ticket = ++requested

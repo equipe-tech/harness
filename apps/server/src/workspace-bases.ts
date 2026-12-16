@@ -1,3 +1,4 @@
+import { threadDelta } from '@harness/contracts/workspace-sync'
 import type { Workspace } from '@harness/contracts/workspace-sync'
 import { Effect } from 'effect'
 
@@ -12,55 +13,60 @@ type Base = {
   bytes: number
 }
 
+const newBase = (): Base => ({ workspace: undefined, readers: 0, bytes: 0 })
+
 export const makeWorkspaceBases = () => {
-  const lists = new Map<Workspace, Base>()
-  let latest: Base | undefined
+  const lists = new Set<Base>()
+  const published = new WeakMap<Workspace, Base>()
+  let current = newBase()
+  let handoff = new WeakMap<Base, ReturnType<typeof threadDelta>>()
   let retainedBytes = 0
 
-  const forget = (workspace: Workspace, base: Base) => {
-    lists.delete(workspace)
+  const forget = (base: Base) => {
+    lists.delete(base)
 
     retainedBytes -= base.bytes
 
+    base.bytes = 0
     base.workspace = undefined
   }
 
-  const retain = (workspace: Workspace) => {
-    const existing = lists.get(workspace)
+  const publish = (workspace: Workspace, changed: boolean) => {
+    if (changed) {
+      handoff = new WeakMap()
 
-    if (existing) {
-      existing.readers++
+      if (current.workspace) {
+        current.bytes = workspaceWeight(current.workspace, maxBytes)
 
-      return existing
-    }
-
-    if (latest?.workspace) {
-      latest.bytes = workspaceWeight(latest.workspace, maxBytes)
-
-      retainedBytes += latest.bytes
-    }
-
-    for (const [old, entry] of lists) {
-      if (lists.size < maxLists && retainedBytes <= maxBytes) {
-        break
+        retainedBytes += current.bytes
       }
 
-      forget(old, entry)
+      for (const entry of lists) {
+        if (lists.size < maxLists && retainedBytes <= maxBytes) {
+          break
+        }
+
+        if (entry === current && entry.workspace) {
+          handoff.set(entry, threadDelta(entry.workspace.threads, workspace.threads))
+        }
+
+        forget(entry)
+      }
+
+      current = newBase()
     }
 
-    latest = { workspace, readers: 1, bytes: 0 }
-
-    lists.set(workspace, latest)
-
-    return latest
+    published.set(workspace, current)
   }
 
-  return Effect.gen(function* () {
+  const acquireBase = Effect.gen(function* () {
     let held: Base | undefined
 
     const release = () => {
-      if (held?.workspace && --held.readers === 0) {
-        forget(held.workspace, held)
+      if (held && --held.readers === 0) {
+        forget(held)
+
+        handoff.delete(held)
       }
 
       held = undefined
@@ -69,13 +75,25 @@ export const makeWorkspaceBases = () => {
     yield* Effect.addFinalizer(() => Effect.sync(release))
 
     return (workspace: Workspace) => {
-      const previous = held?.workspace
+      const next = published.get(workspace)
+      const base = held?.workspace
+      const delta = held && next === current ? handoff.get(held) : undefined
 
       release()
 
-      held = retain(workspace)
+      if (next && (next === current || next.workspace)) {
+        next.readers++
 
-      return previous
+        next.workspace ??= workspace
+
+        lists.add(next)
+
+        held = next
+      }
+
+      return { base, delta }
     }
   })
+
+  return { publish, acquireBase }
 }
