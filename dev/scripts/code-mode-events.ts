@@ -1,6 +1,5 @@
 import { Array as Arr, Option, Schema } from 'effect'
 
-import { ToolSearch } from '../../packages/agent-loop/src/cell-discovery.ts'
 import type { ResponseId, ToolCallId } from '../../packages/contracts/src/ids.ts'
 import type { ThreadEvent } from '../../packages/contracts/src/thread-event.ts'
 
@@ -8,11 +7,15 @@ export const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(va
 
 const execSource = Schema.is(Schema.Struct({ code: Schema.String }))
 
-const decodeSearch = Schema.decodeUnknownSync(ToolSearch, { onExcessProperty: 'error' })
+const searchLiteral = Option.liftThrowable((source: string) => {
+  const request: unknown = Bun.JSON5.parse(source)
 
-const searchLiteral = Option.liftThrowable((source: string) =>
-  decodeSearch(Bun.JSON5.parse(source)),
-)
+  return (
+    typeof request === 'object' &&
+    request !== null &&
+    ('query' in request || 'namespace' in request)
+  )
+})
 
 const standaloneLookup = (code: string) => {
   const source = code.trim().replace(/;$/u, '').trimEnd()
@@ -26,7 +29,7 @@ const standaloneLookup = (code: string) => {
 
   const options = /^api\s*\(\s*(\{[\s\S]*\})\s*\)$/u.exec(expression)?.[1]
 
-  return !!options && options.length <= 4096 && Option.isSome(searchLiteral(options))
+  return !!options && options.length <= 4096 && Option.contains(searchLiteral(options), true)
 }
 
 const discoveryMetrics = (events: ReadonlyArray<ThreadEvent>) => {

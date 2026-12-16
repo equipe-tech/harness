@@ -10,7 +10,7 @@ const Term = Schema.NonEmptyString.check(
   Schema.makeFilter((term) => term.trim().length > 0),
 )
 
-export const ToolSearch = Schema.Struct({
+const ToolSearch = Schema.Struct({
   query: Schema.optionalKey(Term),
   namespace: Schema.optionalKey(Term),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 12 }))),

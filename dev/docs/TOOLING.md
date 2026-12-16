@@ -91,7 +91,7 @@ To isolate one forced lookup, run `bash dev/scripts/code-mode-eval.sh --json com
 
 The [event counters](../scripts/code-mode-events.ts) work on scripted and recorded runs. `api` is local to the cell and has no event. These are conservative source-based proxies, not counts of executed API calls:
 
-- `discoveryCells` counts started `exec` cells whose entire source is `api()`, `api("name")` or `api({query: "files", limit: 3})`. The first two accept `.trim()`. All accept a `text(...)` wrapper or a trailing semicolon. Ranked requests must be literal JSON5 objects with valid search options, not expressions. It misses aliases, comments, pragmas and lookups mixed with other code.
+- `discoveryCells` counts started `exec` cells whose entire source is `api()`, `api("name")` or `api({query: "files", limit: 3})`. The first two accept `.trim()`. All accept a `text(...)` wrapper or a trailing semicolon. Ranked requests must be literal JSON5 objects containing `query` or `namespace`, not expressions. This classifies an attempt, not whether the runtime accepted the options. It misses aliases, comments, pragmas and lookups mixed with other code.
 - `discoveryOnlyResponses` counts ended responses with at least one such call and no other tool calls. Two parallel lookups in one response count once. This does not establish how many requests the model would have made without discovery.
 - `discoveryBytes` sums UTF-8 JSON bytes of successful direct results from those cells, including status text, not subsequent waits or replay.
 
