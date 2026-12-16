@@ -235,12 +235,13 @@ const search = <M>(
   )
 }
 
-export const sidebar = <M, R>(
+export const sidebar = <M, R, U>(
   h: Html.H<M>,
   shown: Workspace,
   state: SidebarState,
   actions: Actions<M>,
   usage: View.Content<M, R>,
+  update: View.Content<M, U> | false,
 ) => {
   const { live, archived } = sidebarLists(shown, state.archives)
   const workspace = { threads: live, preview: shown.preview }
@@ -302,6 +303,7 @@ export const sidebar = <M, R>(
       h.div.class('sidebar-footer').children(
         archiveNotice(h, state.archiveNotice, actions.requestedArchiveUndo),
         usage,
+        update,
         h.div.class('sidebar-settings').children(
           h.button
             .class('shortcut')

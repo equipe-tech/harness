@@ -6371,6 +6371,103 @@ textarea:focus-visible {
   border-radius: 0;
 }
 
+.sidebar-update {
+  display: flex;
+  align-items: center;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+.sidebar-update-pill {
+  flex: 1;
+  min-width: 0;
+  font-weight: var(--type-weight-medium);
+}
+.sidebar-update-pill > .shortcut-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-update-pill[aria-disabled='true'] {
+  color: var(--ink-text-muted);
+  cursor: default;
+}
+.sidebar-update[data-status='Downloading'] .sidebar-update-pill {
+  color: var(--ink-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.update-ring {
+  flex: none;
+  width: var(--control-icon);
+  height: var(--control-icon);
+  border-radius: var(--rounded-full);
+  background: conic-gradient(
+    var(--ink-text) var(--update-progress, 0%),
+    var(--control-field) var(--update-progress, 0%)
+  );
+  mask: radial-gradient(circle, transparent calc(50% - 2px), var(--ink-text) calc(50% - 1.5px));
+}
+.menu.update-notes {
+  gap: var(--space-2);
+  width: min(320px, calc(100vw - 2 * var(--space-2)));
+  padding: var(--space-4);
+  overflow-y: auto;
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.update-notes-title {
+  margin: 0;
+  font-size: inherit;
+  font-weight: var(--type-weight-medium);
+}
+.release-notes {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.release-notes :is(p, ul) {
+  margin: 0;
+}
+.release-notes ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-inline-start: var(--space-4);
+}
+.release-link {
+  margin-inline-start: calc(var(--space-2) * -1);
+}
+.update-download {
+  gap: var(--space-3);
+}
+.update-progress {
+  flex: 1;
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--rounded-full);
+  background: var(--control-field);
+}
+.update-progress-fill {
+  width: var(--update-progress, 0%);
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ink-text-muted);
+}
+.update-percent {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .update-progress-fill {
+    transition: width 200ms var(--ease-out);
+  }
+}
+
 @container not style(--window-controls-inset: 0px) {
   .shell,
   .access {

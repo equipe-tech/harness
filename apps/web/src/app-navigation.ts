@@ -12,6 +12,7 @@ import type { AppModel } from './app-state.ts'
 import type { ProjectSource } from './projects/project-sources.ts'
 import { sidebar } from './workspace/components/Sidebar.ts'
 import type { SidebarView } from './workspace/components/Sidebar.ts'
+import { UpdatePill } from './workspace/components/UpdatePill.ts'
 import type { ThreadAction } from './workspace/thread-organization.ts'
 
 const sidebarActions = (preview: boolean) => ({
@@ -64,6 +65,13 @@ type Projects = AsyncResult.AsyncResult<NewChat, WorkspaceError>
 const settingsArea = (workspace: WorkspaceResult, state: AppModel) =>
   AsyncResult.isSuccess(workspace) ? state.settings : null
 
+const updatePill = (h: H, { desktopUpdate }: AppModel) =>
+  desktopUpdate !== null &&
+  UpdatePill(h, {
+    props: { update: desktopUpdate },
+    onEmit: { Requested: ({ action }) => AppMessage.RequestedDesktopUpdate({ action }) },
+  })
+
 export const navigation = (
   h: H,
   { workspace, thread, projects }: Queries & { readonly projects: Projects },
@@ -88,6 +96,7 @@ export const navigation = (
       },
       workspace.value.preview ? previewActions : liveActions,
       appUsage(h, state, state.usageDialogOpen ? 'Dialog' : 'Summary'),
+      updatePill(h, state),
     )
   )
 }

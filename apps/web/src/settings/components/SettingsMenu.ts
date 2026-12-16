@@ -15,6 +15,7 @@ export const settingsMenu = <M>(
   h: Html.H<M>,
   area: SettingsArea,
   panelOpen: boolean,
+  hidden: ReadonlyArray<SettingsArea>,
   actions: SettingsMenuActions<M>,
 ) =>
   h.aside
@@ -41,17 +42,19 @@ export const settingsMenu = <M>(
               .class('settings-group')
               .children(
                 h.h2.class('settings-group-label').children(label),
-                areas.map((item) =>
-                  h.button
-                    .key(item)
-                    .class('settings-item')
-                    .attrs({
-                      type: 'button',
-                      'aria-current': item === area ? 'page' : undefined,
-                    })
-                    .on('click', actions.picked(item))
-                    .children(item),
-                ),
+                areas
+                  .filter((item) => !hidden.includes(item))
+                  .map((item) =>
+                    h.button
+                      .key(item)
+                      .class('settings-item')
+                      .attrs({
+                        type: 'button',
+                        'aria-current': item === area ? 'page' : undefined,
+                      })
+                      .on('click', actions.picked(item))
+                      .children(item),
+                  ),
               ),
           ),
         ),

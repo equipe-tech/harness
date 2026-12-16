@@ -15,6 +15,10 @@ const notification = <M>(h: Html.H<M>, type: string | undefined) => {
       return { mark: threadStatus(h, 'Failed'), action: 'Open thread' }
     case 'info':
       return { mark: icon(h, 'bolt'), action: 'View usage' }
+    case 'update':
+      return { mark: icon(h, 'importFile'), action: 'Restart' }
+    case 'update-warning':
+      return { mark: icon(h, 'alert'), action: 'View update' }
     default:
       return { mark: icon(h, 'alert'), action: undefined }
   }

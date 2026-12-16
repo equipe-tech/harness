@@ -29,6 +29,8 @@ Use Electron as a desktop host for the existing web app. Keep Bun as the server 
 
 The first desktop launch downloads Chromium with Electron. Browser-only development and tests do not need the Electron binary. The desktop profile keeps preferences separate from the user's browser. Quitting interrupts runs on a desktop-owned server. Users who want runs to outlive the window can start the server separately.
 
+**2026-12-15:** [ADR-0070](0070-show-desktop-updates-through-a-preload-bridge.md) amends item 3. Packaged windows load a sandboxed preload that exposes only the desktop update bridge. Workspace data still uses the browser session and RPC surfaces.
+
 ## References
 
 - [ADR-0001](0001-build-on-effect-and-effect-ui.md), [ADR-0003](0003-run-agents-through-one-local-server.md), and [ADR-0042](0042-pair-the-browser-with-a-one-time-link.md).

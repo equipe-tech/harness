@@ -52,7 +52,7 @@ const config: Configuration = {
   directories: { output: out },
   npmRebuild: false,
   compression: 'normal',
-  files: ['main.js'],
+  files: ['main.js', 'preload.cjs'],
   extraResources: [
     { from: server, to: 'server' },
     { from: runtime, to: 'runtime' },
@@ -126,6 +126,8 @@ await stageSearch()
 await $`chmod 755 ${join(runtime, 'rg')} ${join(runtime, 'bun')}`
 
 await Bun.write(join(project, 'main.js'), Bun.file(join(dist, 'main.js')))
+
+await Bun.write(join(project, 'preload.cjs'), Bun.file(join(dist, 'preload.cjs')))
 
 await Bun.write(
   join(project, 'package.json'),
