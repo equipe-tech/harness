@@ -317,7 +317,7 @@ test('exits the Bun worker cleanly after sending the result and stop receipt', a
   const worker = new Worker(new URL('./cell-worker.ts', import.meta.url), { smol: true })
   const messages: Array<WorkerMessage> = []
   const errors: Array<string> = []
-  const closed = Promise.withResolvers<number>()
+  const closed = Deferred.makeUnsafe<number>()
 
   worker.addEventListener('message', ({ data }: MessageEvent<WorkerMessage>) => messages.push(data))
 
@@ -327,7 +327,9 @@ test('exits the Bun worker cleanly after sending the result and stop receipt', a
     errors.push(event.message)
   })
 
-  worker.addEventListener('close', (event) => closed.resolve(event.code))
+  worker.addEventListener('close', (event) =>
+    Deferred.doneUnsafe(closed, Effect.succeed(event.code)),
+  )
 
   try {
     worker.postMessage({
@@ -338,7 +340,7 @@ test('exits the Bun worker cleanly after sending the result and stop receipt', a
       source: '6 * 7',
     } satisfies HostMessage)
 
-    expect(await closed.promise).toBe(0)
+    expect(await Effect.runPromise(Deferred.await(closed).pipe(hangGuard))).toBe(0)
 
     expect(errors).toEqual([])
     expect(messages).toEqual([{ _tag: 'Done', value: '42' }, { _tag: 'Stopped' }])
