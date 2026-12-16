@@ -1,9 +1,10 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
+import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
-import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
+import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { projectPendingCalls } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
@@ -14,12 +15,24 @@ import {
   threadCatalogLayer,
   withThreadLock,
 } from '@harness/thread-runtime/thread-runtime'
-import { Deferred, Effect, Exit, Fiber, FileSystem, Option, Queue, Scheduler, Stream } from 'effect'
+import {
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  FiberSet,
+  FileSystem,
+  Option,
+  Queue,
+  Scheduler,
+  Stream,
+} from 'effect'
 import { TestClock } from 'effect/testing'
 
 import {
   assistantText,
   hold,
+  loopLayer,
   responseEnded,
   scriptedProvider,
   signal,
@@ -29,6 +42,7 @@ import {
 import { makeDelegatedTasks } from './delegated-tasks.ts'
 import { pollUntil, run, serve, threadProject } from './scenario.test-utils.ts'
 import { makeThreadCancellation } from './thread-cancellation.ts'
+import type { RunOwner } from './thread-cancellation.ts'
 import { projectWork } from './timeline.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
@@ -1055,6 +1069,99 @@ const cancelledCoordinator: ReadonlyArray<ThreadEventData> = [
   { _tag: 'RunCancelled', runId },
 ]
 
+const saturateOnCommit = Effect.fnUntraced(function* (database: string, id: ThreadId) {
+  const storage = yield* serverDatabase(database)
+
+  if (!storage) {
+    return yield* Effect.die('Missing database workers')
+  }
+
+  const start = yield* FiberSet.makeRuntime()
+  const hold = storage.reader.reserve.pipe(Effect.andThen(Effect.never), Effect.scoped)
+
+  yield* storage.subscribeHistory(id, () => {
+    for (let i = 0; i < 66; i++) {
+      start(hold)
+    }
+  })
+
+  return Effect.flip(storage.reader.reserve)
+})
+
+const cancellationFor = (database: string, owner: (id: ThreadId) => RunOwner | undefined) =>
+  Effect.map(FileSystem.FileSystem, (fs) =>
+    makeThreadCancellation({
+      database,
+      fs,
+      owner,
+      pausedInbox: () => undefined,
+      isRunning: () => false,
+      ownershipChanged: () => undefined,
+    }),
+  )
+
+const cancellationOwners: ReadonlyArray<
+  readonly [string, (loop: AgentLoop['Service'], id: ThreadId) => RunOwner | undefined]
+> = [
+  ['saved', () => undefined],
+  [
+    'owned',
+    (loop, id) => ({
+      cancel: (run) => loop.cancel(id, run),
+      cancelInput: (input) => loop.cancelInput(id, input),
+      withdrawInput: (input) => loop.withdrawInput(id, input),
+    }),
+  ],
+]
+
+test.each(cancellationOwners)(
+  'returns a committed %s coordinator stop and retries its worker when history admission fills',
+  (_kind, owner) =>
+    run(
+      Effect.gen(function* () {
+        const { database, id, events } = yield* savedTask(pausedWorker)
+
+        yield* Effect.gen(function* () {
+          const loop = yield* AgentLoop
+          const cancellation = yield* cancellationFor(database, (thread) => owner(loop, thread))
+
+          const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+            submit: () => Effect.succeed(taskInput),
+            resume: () => Effect.void,
+            cancel: cancellation.cancelRun,
+            cancelInput: cancellation.cancelInput,
+            withdrawInput: cancellation.withdrawInput,
+            isRunning: () => false,
+          })
+
+          yield* Effect.gen(function* () {
+            const rejected = yield* saturateOnCommit(database, id)
+
+            yield* tasks.cancel(id, runId)
+
+            expect((yield* rejected).reason._tag).toBe('LockTimeoutError')
+          }).pipe(Effect.scoped)
+
+          expect((yield* events(id)).at(-1)).toMatchObject({ _tag: 'RunCancelled', runId })
+          expect((yield* events(worker)).at(-1)).toMatchObject({ _tag: 'RunPaused' })
+
+          yield* Effect.forkScoped(tasks.watch)
+
+          yield* nextMaintenance
+
+          expect((yield* events(worker)).at(-1)).toMatchObject({
+            _tag: 'RunCancelled',
+            runId: workerRun,
+          })
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(loopLayer(scriptedProvider([]).layer, [], database)),
+          Effect.provide(threadDatabaseWorkers(database)),
+        )
+      }).pipe(Effect.provide(TestClock.layer())),
+    ),
+)
+
 test('waits for a busy worker stop to succeed before going idle with no open tasks', () =>
   run(
     Effect.gen(function* () {
@@ -1549,14 +1656,7 @@ test('stops a worker that accepts the task just before cancellation withdraws it
     Effect.gen(function* () {
       const { database, id, events } = yield* savedTask(accepted.slice(0, 1))
 
-      const cancellation = makeThreadCancellation({
-        database,
-        fs: yield* FileSystem.FileSystem,
-        owner: () => undefined,
-        pausedInbox: () => undefined,
-        isRunning: () => false,
-        ownershipChanged: () => undefined,
-      })
+      const cancellation = yield* cancellationFor(database, () => undefined)
 
       const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
         submit: () => Effect.succeed(taskInput),

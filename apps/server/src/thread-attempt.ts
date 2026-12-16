@@ -1,6 +1,7 @@
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { inputRun } from '@harness/agent-loop/run-cancellation'
+import { ThreadReadPolicy } from '@harness/agent-loop/thread-database'
 import { matchInput, sameAnswer, sameAttachmentIds } from '@harness/agent-loop/thread-input'
 import type { Submission } from '@harness/agent-loop/thread-input'
 import { pendingInput, submittedInput } from '@harness/agent-loop/thread-projections'
@@ -30,6 +31,7 @@ export type Attempt =
       readonly request: SubmitThreadInput
       readonly account: string | undefined
       readonly mentions: ReadonlyArray<Mention> | undefined
+      readonly priority?: 'Command'
       readonly model?: string | undefined
       readonly hold?: Effect.Effect<boolean, WorkspaceError> | undefined
       readonly accepted: Deferred.Deferred<InputId, WorkspaceError>
@@ -68,6 +70,19 @@ export const makeContinuations = (
 
 export const threadOf = (attempt: Attempt) =>
   attempt._tag === 'Input' ? attempt.request.id : attempt.id
+
+export const attemptReads = (attempt: Attempt) =>
+  Effect.provideService(ThreadReadPolicy, () => {
+    if (attempt._tag === 'Continuation') {
+      return Deferred.isDoneUnsafe(attempt.started) ? 'Wait' : 'Reject'
+    }
+
+    if (Deferred.isDoneUnsafe(attempt.accepted)) {
+      return 'Wait'
+    }
+
+    return attempt.priority ?? 'Reject'
+  })
 
 export const isAnswered = (attempt: Attempt) =>
   attempt._tag === 'Input' ? Deferred.isDone(attempt.accepted) : Deferred.isDone(attempt.started)
@@ -161,7 +176,10 @@ export const clientInputRejection = (
   return thread.value.archivedAt === null ? undefined : new WorkspaceError({ reason: 'Archived' })
 }
 
-export type InputOptions = Pick<Extract<Attempt, { readonly _tag: 'Input' }>, 'model' | 'hold'>
+export type InputOptions = Pick<
+  Extract<Attempt, { readonly _tag: 'Input' }>,
+  'model' | 'hold' | 'priority'
+>
 
 export const clientSubmission =
   <A>(
@@ -185,7 +203,10 @@ export const clientSubmission =
 
         const immediate = request.continuation === true || request.answer !== undefined
 
-        return submit(request, undefined, mentions, immediate ? {} : { hold: holds(request.id) })
+        return submit(request, undefined, mentions, {
+          priority: 'Command',
+          hold: immediate ? undefined : holds(request.id),
+        })
       }),
     )
 

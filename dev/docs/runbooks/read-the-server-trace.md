@@ -43,7 +43,7 @@ Use this when Harness or the machine feels slow, a disk fills, or tests fail in 
 
 Distinguish a stalled server loop from a lost connection. A long SQLite span overlapping a stall is a lead, not proof of the disconnect reason. For an awake, active server, target zero `Server.stall` records and zero unplanned reconnects over 30 minutes of comparable work. Count reconnects at the client, not from the stall count. A missing client observation or a trace that rotated before the window started is inconclusive.
 
-In the browser console, filter for `workspace.disconnected` and `workspace.recovered`. The cause distinguishes a ping timeout, a socket error, an ended subscription and a typed unavailable reply. Recovery measures from detected failure to the first replacement list, not from the start of a physical outage. The thread detail can arrive separately. On the server, `db.worker.role` identifies reader or writer SQL spans. A long worker span is not by itself a server stall.
+In the browser console, filter for `workspace.disconnected` and `workspace.recovered`. The cause distinguishes a ping timeout, a socket error, an ended subscription and a typed unavailable reply. Recovery measures from detected failure to the first replacement list, not from the start of a physical outage. The thread detail can arrive separately. On the server, `db.worker.role` identifies reader or writer SQL spans. A long worker span is not by itself a server stall. Compare `database.reader.wait` (waiting for admission, with priority and queue depth for that class) against `database.worker.reply` (waiting for a posted request, with role and operation). The latter includes worker execution, reply transfer and event loop scheduling, not just SQLite time. Successful spans shorter than 10 ms are normally omitted. Do not infer full-population percentiles from this trace.
 
 From the checkout, run the following without a live server or provider account:
 
@@ -92,6 +92,12 @@ Each JSON line covers one disposable SQLite workspace (500 or 2,000 idle threads
 - Compare nearest-rank p50/p95/p99 and max on the same machine, Bun version and load. Smoke checks correctness, not tails. Compare legacy and `--incremental` on the same checkout. The probe counts the wire frame before reconciling it with the held list. The `recovery` and `unchanged` phases include cursor validation and checksum verification for incremental recovery. Expect one replacement per offline rename and zero transmitted rows on an unchanged resume. Compare both bytes and latency: proofs can increase time on local connections even when no rows cross the socket.
 
 In the browser, `workspace.disconnected` log annotations count `fullSnapshots`, `receivedRows` and applied `deltas` since subscription or the previous outage. `workspace.recovered` reports `recoveryRows` on the first fresh list. These counts exclude the locally retained list and require no payload logging or reserialization.
+
+### Measure reader contention
+
+Run `bun apps/server/scripts/benchmark-reader-admission.ts` on each checkout with the same Bun version and machine load. Copy just the script to a base without the probe. It creates a disposable SQLite database, pins one reader and holds the other until 32 filtered task queries of 128 IDs and one single-thread SQL lookup have queued. It repeats the burst 50 times and validates every reply.
+
+Compare `tasksAhead` (task requests posted before the lookup), `waitMs` (from starting to release the second reader to posting the lookup), `roundTripMs` (lookup dispatch through consumption), and `totalMs` (release through the entire burst). This isolates admission policy. It does not measure browser feedback, a full thread open or end-to-end command latency.
 
 ### Measure slow workspace consumers
 

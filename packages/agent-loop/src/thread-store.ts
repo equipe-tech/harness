@@ -6,6 +6,7 @@ import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contract
 import { Array as Arr, Context, Data, Effect, Layer, Predicate, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 import type { Statement } from 'effect/sql'
+import { isSqlError } from 'effect/sql/SqlError'
 
 import { eventWriter } from './event-writer.ts'
 import {
@@ -19,7 +20,12 @@ import {
   workerProgressIndex,
 } from './open-task-runs.ts'
 import { installProjectionRevisions, projectionRevisionsReady } from './projection-revisions.ts'
-import { serverDatabase, threadDatabaseReader, threadDatabaseWriter } from './thread-database.ts'
+import {
+  ReaderPriority,
+  serverDatabase,
+  threadDatabaseReader,
+  threadDatabaseWriter,
+} from './thread-database.ts'
 import { runLifecycleTags } from './thread-status.ts'
 import {
   installWorkspaceState,
@@ -34,6 +40,17 @@ export class ThreadStoreError extends Data.TaggedError('ThreadStoreError')<{
   readonly operation: 'open' | 'append' | 'read'
   readonly cause: unknown
 }> {}
+
+export const isReaderAdmissionFailure = (error: unknown) => {
+  const cause =
+    error instanceof ThreadStoreError && error.operation !== 'append' ? error.cause : error
+
+  return (
+    isSqlError(cause) &&
+    cause.reason._tag === 'LockTimeoutError' &&
+    cause.reason.operation === 'acquire'
+  )
+}
 
 const EventPayload = Schema.fromJsonString(StoredThreadEventData)
 
@@ -173,7 +190,10 @@ const readTaskEvents = (filename: string, threads: ReadonlyArray<ThreadId> | nul
 
       return yield* taskProgress(sql, threads, yield* migrateTaskProjection(filename))
     }).pipe(Effect.provide(threadDatabaseReader(filename)))
-  }).pipe(Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })))
+  }).pipe(
+    Effect.provideService(ReaderPriority, threads === null ? 'Maintenance' : 'Tasks'),
+    Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })),
+  )
 
 export const onTaskCommit = (filename: string, notify: () => void) =>
   Effect.flatMap(serverDatabase(filename), (database) =>

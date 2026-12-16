@@ -2,7 +2,7 @@ import { homedir } from 'node:os'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
-import { serverDatabase } from '@harness/agent-loop/thread-database'
+import { ReaderPriority, serverDatabase } from '@harness/agent-loop/thread-database'
 import { activeRun } from '@harness/agent-loop/thread-projections'
 import { runIsObserved } from '@harness/agent-loop/thread-status'
 import type { Tool } from '@harness/agent-loop/tool-registry'
@@ -36,16 +36,17 @@ import {
   Option,
   Queue,
   Stream,
-  SubscriptionRef,
 } from 'effect'
 
 import { makeBackgroundCompletions } from './background-completions.ts'
 import type { CheckoutAccess } from './checkout-access.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
+import { makeExecutionCount } from './execution-count.ts'
 import { makeQuotaResumes } from './quota-resume.ts'
 import type { QuotaSources } from './quota-resume.ts'
 import { threadAttachments } from './thread-attachments.ts'
 import {
+  attemptReads,
   cancelledBy,
   clientInputRejection,
   clientSubmission,
@@ -157,14 +158,7 @@ export const threadExecutionLayer = <E>(
       const changes = makeThreadChanges(yield* Clock.currentTimeMillis, storage?.subscribeHistory)
       const observeTitle = yield* makeTitleObserver(changes, titleOnHandoff)
       const attempt = runAttempt(database, fs, home)
-      const executions = yield* SubscriptionRef.make(0)
-
-      const counted = <A, E, R>(execution: Effect.Effect<A, E, R>) =>
-        Effect.acquireUseRelease(
-          SubscriptionRef.update(executions, (count) => count + 1),
-          () => execution,
-          () => SubscriptionRef.update(executions, (count) => count - 1),
-        )
+      const { counted, activeRuns, working } = yield* makeExecutionCount
 
       const observe: RunObserver['Service'] = (output) => {
         if (output._tag === 'InputHandoff') {
@@ -256,11 +250,9 @@ export const threadExecutionLayer = <E>(
           let current = first
 
           owners.set(id, {
-            cancel: (runId) => loop.cancel(id, runId).pipe(Effect.mapError(unavailable)),
-            cancelInput: (inputId) =>
-              loop.cancelInput(id, inputId).pipe(Effect.mapError(unavailable)),
-            withdrawInput: (inputId) =>
-              loop.withdrawInput(id, inputId).pipe(Effect.mapError(unavailable)),
+            cancel: (runId) => loop.cancel(id, runId),
+            cancelInput: (inputId) => loop.cancelInput(id, inputId),
+            withdrawInput: (inputId) => loop.withdrawInput(id, inputId),
           })
 
           while (true) {
@@ -271,6 +263,7 @@ export const threadExecutionLayer = <E>(
                 Effect.provideContext(context),
                 Effect.exit,
                 Effect.flatMap((exit) => settle(current, exit, inbox, current !== first)),
+                attemptReads(current),
                 counted,
               ),
             ).pipe(
@@ -342,6 +335,8 @@ export const threadExecutionLayer = <E>(
           ),
           Effect.exit,
           Effect.interruptible,
+          attemptReads(current),
+          Effect.provideService(ReaderPriority, 'Thread'),
           Effect.forkIn(scope),
           Effect.asVoid,
         )
@@ -388,14 +383,13 @@ export const threadExecutionLayer = <E>(
 
             const accepted = Deferred.makeUnsafe<InputId, WorkspaceError>()
 
+            if (Option.isSome(saved) && saved.value.resume === 'Answer') {
+              Deferred.doneUnsafe(accepted, Effect.succeed(saved.value.inputId))
+            }
+
             yield* schedule({ _tag: 'Input', request, account, mentions, ...options, accepted })
 
-            const inputId =
-              Option.isSome(saved) && saved.value.resume === 'Answer'
-                ? saved.value.inputId
-                : yield* restore(Deferred.await(accepted))
-
-            return { inputId, started: true }
+            return { inputId: yield* restore(Deferred.await(accepted)), started: true }
           }),
         )
 
@@ -466,6 +460,9 @@ export const threadExecutionLayer = <E>(
 
       const submitFromClient = clientSubmission(database, quotaResumes.holds, submit)
 
+      const command = Effect.provideService(ReaderPriority, 'Command')
+      const cancel = Effect.provideService(ReaderPriority, 'Cancel')
+
       return ThreadExecution.of({
         ...threadAttachments(database, fs),
         checkout: environment.checkout,
@@ -474,25 +471,23 @@ export const threadExecutionLayer = <E>(
         tail: outputs.tail,
         acceptedInput: (request) =>
           savedReceipt(database, request).pipe(
+            command,
             Effect.map((receipt) => Option.isSome(receipt) && receipt.value.resume === undefined),
           ),
         submit: (request, mentions) =>
-          Effect.map(submitFromClient(request, mentions), ({ inputId }) => inputId),
+          command(Effect.map(submitFromClient(request, mentions), ({ inputId }) => inputId)),
         submitReply: (request, reopen) =>
-          submitReply(database, request, reopen, submitFromClient(request)),
-        cancel: tasks.cancel,
+          command(submitReply(database, request, reopen, submitFromClient(request))),
+        cancel: (id, runId) => cancel(tasks.cancel(id, runId)),
         setQuotaResume: quotaResumes.set,
         continueWithModel: quotaResumes.continueWith,
-        cancelInput: tasks.cancelInput,
+        cancelInput: (id, inputId) => cancel(tasks.cancelInput(id, inputId)),
         follow,
         updateSettings,
         closeCommandSessions: environment.closeCommandSessions,
         withIdleCheckout: environment.withIdleCheckout,
-        activeRuns: SubscriptionRef.get(executions),
-        working: SubscriptionRef.changes(executions).pipe(
-          Stream.map((count) => count > 0),
-          Stream.changes,
-        ),
+        activeRuns,
+        working,
       })
     }),
   )

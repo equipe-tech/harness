@@ -1,5 +1,9 @@
 import { BunFileSystem } from '@effect/platform-bun'
-import { serverDatabase, threadDatabaseReader } from '@harness/agent-loop/thread-database'
+import {
+  ReaderPriority,
+  serverDatabase,
+  threadDatabaseReader,
+} from '@harness/agent-loop/thread-database'
 import type { WorkspaceSnapshotData } from '@harness/agent-loop/thread-database'
 import { projectStopSequence, projectThreadStatus } from '@harness/agent-loop/thread-status'
 import type { ThreadId } from '@harness/contracts/ids'
@@ -462,7 +466,8 @@ export const localWorkspace = (
         GetQuotas: (accounts) => localProviderUsage(filename, sqlite, Effect.succeed(accounts)),
         GetUsage: sources.usage ?? (() => localProviderUsage(filename, sqlite, sources.accounts)),
         revision: (id) => read((reader) => reader.revision(id)),
-        readWorkspace,
+        readWorkspace: () =>
+          readWorkspace().pipe(Effect.provideService(ReaderPriority, 'Workspace')),
         readThread,
         GetThread: ({ id }) => Effect.map(readThread(id), ({ detail }) => detail),
         GetThreadAlertPreviews: (request) =>

@@ -3,7 +3,7 @@ import type { Scope } from 'effect'
 import type { SqlError } from 'effect/sql/SqlError'
 
 export const coalesceQueuedRead = Effect.fnUntraced(function* <Worker, A>(
-  lease: Effect.Effect<Worker, never, Scope.Scope>,
+  lease: Effect.Effect<Worker, SqlError, Scope.Scope>,
   dispatch: (worker: Worker) => Effect.Effect<A, SqlError>,
 ) {
   const read: Effect.Effect<A, SqlError> = Effect.gen(function* () {
