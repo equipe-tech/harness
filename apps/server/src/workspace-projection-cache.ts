@@ -41,6 +41,7 @@ const matchProjection = (entry: Projection, snapshot: WorkspaceSnapshotData) => 
 
 type WorkspaceProjectionCache = {
   readonly project: (snapshot: WorkspaceSnapshotData) => Effect.Effect<Workspace, WorkspaceError>
+  readonly isSettled: (workspace: Workspace) => boolean
   readonly checkpoint: (workspace: Workspace) => WorkspaceCheckpoint | undefined
 }
 
@@ -50,6 +51,7 @@ export const makeWorkspaceProjectionCache = (
   maxBytes: number,
 ): WorkspaceProjectionCache => {
   const settled = new Set<Projection>()
+  const inactive = new WeakSet<Workspace>()
   const checkpoints = new WeakMap<Workspace['threads'], WorkspaceCheckpoint>()
   let retainedBytes = 0
 
@@ -112,11 +114,18 @@ export const makeWorkspaceProjectionCache = (
       checkpoints.set(workspace.threads, snapshot.checkpoint)
     }
 
-    return cacheable ? (lookup(snapshot) ?? retain(snapshot, workspace)) : workspace
+    if (!cacheable) {
+      return workspace
+    }
+
+    inactive.add(workspace)
+
+    return lookup(snapshot) ?? retain(snapshot, workspace)
   })
 
   return {
     project,
+    isSettled: (workspace) => inactive.has(workspace),
     checkpoint: (workspace) => checkpoints.get(workspace.threads),
   }
 }

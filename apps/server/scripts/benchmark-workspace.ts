@@ -293,7 +293,15 @@ const measureIdle = Effect.fnUntraced(function* (ipc: Map<string, number>) {
       return snapshot
     }).pipe(Effect.ensuring(settled.open))
 
-  const watch = yield* makeWorkspaceWatch({ readWorkspace }, makeThreadChanges())
+  if (!reader.idle) {
+    return yield* Effect.die('Missing idle workspace monitor')
+  }
+
+  const watch = yield* makeWorkspaceWatch(
+    { readWorkspace, idle: { isSettled: reader.idle.isSettled, subscribe: () => Effect.void } },
+    makeThreadChanges(),
+  )
+
   const pull = yield* Stream.toPull(watch)
 
   yield* pull

@@ -7,6 +7,7 @@ import {
   taskInputs,
   workerInput,
 } from '@harness/agent-loop/task-delegation'
+import { serverDatabase } from '@harness/agent-loop/thread-database'
 import { submittedInput } from '@harness/agent-loop/thread-projections'
 import {
   projectOpenTasks,
@@ -71,6 +72,7 @@ export const makeDelegatedTasks = <E>(
   execution: TaskExecution,
 ) =>
   Effect.gen(function* () {
+    const storage = yield* serverDatabase(database)
     const store = ThreadStore.sqlite(database)
     const turns = yield* RcMap.make({ lookup: (_id: ThreadId) => Semaphore.make(1) })
     const wakes = yield* Queue.sliding<void>(1)
@@ -411,11 +413,17 @@ export const makeDelegatedTasks = <E>(
     )
 
     const watch = Effect.gen(function* () {
+      if (storage) {
+        yield* storage.monitor('tasks', notify)
+      }
+
       yield* stopAllWorkWithoutTask
 
       const clock = yield* Clock.Clock
       const retry = pace(clock, 1_000_000_000n)
       const idlePoll = pace(clock, 5_000_000_000n)
+      const safety = pace(clock, 60_000_000_000n)
+      let confirmedIdle = false
       let idle = true
       let reason: WatchReason = 'Wake'
 
@@ -426,9 +434,14 @@ export const makeDelegatedTasks = <E>(
 
         idlePoll.mark()
 
+        safety.mark()
+
         idle = yield* reconcile(reason)
 
-        const remaining: bigint = (idle ? idlePoll : retry).remaining()
+        const poll = storage && confirmedIdle ? safety : idlePoll
+        const remaining: bigint = (idle ? poll : retry).remaining()
+
+        confirmedIdle = idle
 
         const notified =
           remaining > 0n &&
@@ -436,7 +449,7 @@ export const makeDelegatedTasks = <E>(
 
         reason = notified ? 'Wake' : 'Tick'
       }
-    })
+    }).pipe(Effect.scoped)
 
     const cancel = (id: ThreadId, commit: Cancellation) =>
       Effect.gen(function* () {

@@ -8,6 +8,7 @@ import type { SqlError } from 'effect/sql/SqlError'
 import { deserializeSqlError, lostWorkerError } from './database-protocol.ts'
 import type {
   AppendReceipt,
+  ProjectionNotice,
   TaskProgressRow,
   WorkerInit,
   WorkerRequest,
@@ -15,6 +16,7 @@ import type {
   WorkerSuccess,
   WorkspaceSnapshotData,
 } from './database-protocol.ts'
+import { makeProjectionMonitor } from './projection-monitor.ts'
 import { coalesceQueuedRead } from './queued-database-read.ts'
 import { makeReaderAdmission, ReaderPriority } from './reader-admission.ts'
 
@@ -68,18 +70,31 @@ const acquire = Effect.fnUntraced(function* (
   filename: string,
   readonly: boolean,
   startWorker: StartDatabaseWorker,
+  monitor: ReturnType<typeof makeProjectionMonitor> | undefined,
 ) {
   const worker = startWorker(entry, readonly)
   const pending = new Map<number, PendingRequest>()
   let closed = false
   let nextId = 1
 
-  const stop = () => {
+  const init: WorkerInit = { _tag: 'Init', filename, readonly }
+
+  worker.postMessage(init)
+
+  const detach = monitor?.attach(worker, () => pending.size > 0)
+
+  const stop = (reason: 'Closed' | 'Retired') => {
     if (closed) {
       return
     }
 
     closed = true
+
+    if (reason === 'Retired') {
+      worker.terminate()
+    }
+
+    detach?.()
 
     const failure = Effect.fail(lostWorkerError())
 
@@ -92,12 +107,21 @@ const acquire = Effect.fnUntraced(function* (
     pending.clear()
   }
 
-  worker.addEventListener('close', stop, { once: true })
+  const retire = () => stop('Retired')
 
-  worker.addEventListener('error', stop, { once: true })
+  worker.addEventListener('close', () => stop('Closed'), { once: true })
 
-  worker.addEventListener('message', (event: MessageEvent<WorkerResponse>) => {
+  worker.addEventListener('error', retire, { once: true })
+
+  worker.addEventListener('message', (event: MessageEvent<WorkerResponse | ProjectionNotice>) => {
     const response = event.data
+
+    if (response._tag === 'ProjectionChanged') {
+      monitor?.changed(worker, response)
+
+      return
+    }
+
     const item = pending.get(response.id)
 
     if (item === undefined) {
@@ -112,7 +136,7 @@ const acquire = Effect.fnUntraced(function* (
       const error = deserializeSqlError(response.error)
 
       if (error.reason._tag === 'ConnectionError') {
-        stop()
+        retire()
       }
 
       Deferred.doneUnsafe(item.reply, Effect.fail(error))
@@ -123,17 +147,7 @@ const acquire = Effect.fnUntraced(function* (
     Deferred.doneUnsafe(item.reply, Effect.succeed(response))
   })
 
-  yield* Effect.addFinalizer(() =>
-    Effect.sync(() => {
-      stop()
-
-      worker.terminate()
-    }),
-  )
-
-  const init: WorkerInit = { _tag: 'Init', filename, readonly }
-
-  worker.postMessage(init)
+  yield* Effect.addFinalizer(() => Effect.sync(retire))
 
   const send = (
     makeRequest: (id: number) => WorkerRequest,
@@ -148,7 +162,7 @@ const acquire = Effect.fnUntraced(function* (
       nextId += 1
 
       const reply = Deferred.makeUnsafe<WorkerSuccess, SqlError>()
-      const timer = setTimeout(stop, requestTimeoutMs)
+      const timer = setTimeout(retire, requestTimeoutMs)
 
       pending.set(id, { reply, timer })
 
@@ -286,11 +300,12 @@ export const databasePool = Effect.fnUntraced(function* (
   startWorker: StartDatabaseWorker = (url) => new Worker(url),
   committed?: (request: Parameters<WorkerLease['append']>[0]) => void,
 ) {
+  const monitor = makeProjectionMonitor()
   const size = readonly ? 2 : 1
 
   const pool = yield* Pool.make({
     size,
-    acquire: acquire(filename, readonly, startWorker),
+    acquire: acquire(filename, readonly, startWorker, readonly ? monitor : undefined),
   })
 
   const lease = readonly
@@ -339,6 +354,7 @@ export const databasePool = Effect.fnUntraced(function* (
 
   return {
     sql,
+    monitor: monitor.subscribe,
     taskProgress: (threads: ReadonlyArray<ThreadId> | null) =>
       threads === null
         ? openTasks

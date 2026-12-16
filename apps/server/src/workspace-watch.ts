@@ -7,6 +7,8 @@ import type { ThreadChanges } from './thread-changes.ts'
 import { makeWorkspaceBases } from './workspace-bases.ts'
 import type { WorkspaceReader } from './workspace.ts'
 
+type Reader = Pick<WorkspaceReader['Service'], 'readWorkspace' | 'idle'>
+
 type Delivery = {
   readonly workspace: Workspace
   readonly ticket: number
@@ -16,7 +18,7 @@ type Delivery = {
 const deliveries = (
   requested: () => number,
   publish: ReturnType<typeof makeWorkspaceBases>['publish'],
-  reader: Pick<WorkspaceReader['Service'], 'readWorkspace'>,
+  reader: Reader,
   changes: ThreadChanges,
 ) =>
   Stream.suspend(() => {
@@ -34,68 +36,86 @@ const deliveries = (
     const unread = (id: ThreadId) =>
       sent === undefined || sent.threads.some((row) => row.id === id && row.status === 'Done')
 
-    return watchChanges(changes.subscribeWorkspace(unread), '5 seconds', (inbox, clock) => {
-      const reads = pace(clock, 250_000_000n)
-      let bypasses = 0
-
-      const take = inbox.takeAfter((pending) =>
-        bypasses < 2 && (pending.has('Interactive') || pending.has('Read'))
-          ? 0n
-          : reads.remaining(),
+    const subscription = changes
+      .subscribeWorkspace(unread)
+      .pipe(
+        Effect.tap((inbox) => reader.idle?.subscribe(() => inbox.wake('Durable')) ?? Effect.void),
       )
 
-      return Effect.gen(function* (): Effect.fn.Return<Delivery | undefined, WorkspaceError> {
-        if (sent?.preview) {
-          return yield* Effect.never
-        }
+    let quietTicks = 0
 
-        if (sent !== undefined) {
-          yield* take
+    const shouldCheck = () =>
+      !previousSnapshot || !reader.idle?.isSettled(previousSnapshot) || ++quietTicks >= 12
 
-          bypasses = reads.remaining() > 0n ? bypasses + 1 : 0
-        }
+    return watchChanges(
+      subscription,
+      '5 seconds',
+      (inbox, clock) => {
+        const reads = pace(clock, 250_000_000n)
+        let bypasses = 0
 
-        const previous = sent
+        const take = inbox.takeAfter((pending) =>
+          bypasses < 2 && (pending.has('Interactive') || pending.has('Read'))
+            ? 0n
+            : reads.remaining(),
+        )
 
-        sent = undefined
+        return Effect.gen(function* (): Effect.fn.Return<Delivery | undefined, WorkspaceError> {
+          if (sent?.preview) {
+            return yield* Effect.never
+          }
 
-        reads.mark()
+          if (sent !== undefined) {
+            yield* take
 
-        const ticket = requested()
-        const archiveRevision = changes.archiveRevision()
-        const snapshot = yield* reader.readWorkspace()
+            bypasses = reads.remaining() > 0n ? bypasses + 1 : 0
+          }
 
-        if (cached(snapshot, archiveRevision, ticket)) {
-          sent = previous
+          const previous = sent
 
-          return
-        }
+          sent = undefined
 
-        previousSnapshot = snapshot
+          reads.mark()
 
-        previousArchiveRevision = archiveRevision
+          quietTicks = 0
 
-        sent = archiveRevision === 0 ? snapshot : { ...snapshot, archiveRevision }
+          const ticket = requested()
+          const archiveRevision = changes.archiveRevision()
+          const snapshot = yield* reader.readWorkspace()
 
-        const changed = !Equal.equals(previous, sent)
+          if (cached(snapshot, archiveRevision, ticket)) {
+            sent = previous
 
-        if (changed) {
-          revision++
-        } else if (ticket === delivered) {
-          return
-        }
+            return
+          }
 
-        publish(sent, changed)
+          previousSnapshot = snapshot
 
-        delivered = ticket
+          previousArchiveRevision = archiveRevision
 
-        return { workspace: sent, ticket, revision }
-      })
-    })
+          sent = archiveRevision === 0 ? snapshot : { ...snapshot, archiveRevision }
+
+          const changed = !Equal.equals(previous, sent)
+
+          if (changed) {
+            revision++
+          } else if (ticket === delivered) {
+            return
+          }
+
+          publish(sent, changed)
+
+          delivered = ticket
+
+          return { workspace: sent, ticket, revision }
+        })
+      },
+      shouldCheck,
+    )
   }).pipe(Stream.share({ capacity: 1, strategy: 'sliding', replay: 1 }))
 
 export const makeWorkspaceFeed = Effect.fnUntraced(function* (
-  reader: Pick<WorkspaceReader['Service'], 'readWorkspace'>,
+  reader: Reader,
   changes: ThreadChanges,
 ) {
   let requested = 0
@@ -133,7 +153,5 @@ export const makeWorkspaceFeed = Effect.fnUntraced(function* (
   }
 })
 
-export const makeWorkspaceWatch = (
-  reader: Pick<WorkspaceReader['Service'], 'readWorkspace'>,
-  changes: ThreadChanges,
-) => Effect.map(makeWorkspaceFeed(reader, changes), ({ watch }) => watch)
+export const makeWorkspaceWatch = (reader: Reader, changes: ThreadChanges) =>
+  Effect.map(makeWorkspaceFeed(reader, changes), ({ watch }) => watch)
