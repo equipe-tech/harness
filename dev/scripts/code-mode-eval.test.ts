@@ -103,7 +103,7 @@ test('counts standalone discovery cells but not mixed responses as lookup rounds
           ...prefix,
           sequence: sequence + 1,
           _tag: 'CellStarted',
-          cellId: CellId.make(toolCallId),
+          cellId: CellId.make(`cell-${toolCallId}`),
           toolCallId,
         },
         {

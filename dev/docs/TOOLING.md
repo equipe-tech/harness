@@ -102,7 +102,7 @@ The [fixture generator](../scripts/code-mode-tasks.ts) and [scorer](../scripts/c
 ### Collect and grade a pair
 
 1. Before collection, fix two trusted builds by full commit, a provider, model, thinking level, speed, system instructions, environment, task list, repetition count and budget. Alternate which build goes first. Use the same generator for both. Keep every attempt, including failures. Run a separate comparison per model.
-2. Only collect with explicit authorization for live usage and a hard spending limit. Use a fresh disposable VM per attempt. Tools [run with the server's permissions](adr/0019-run-tools-without-approvals-or-a-sandbox.md). Keep repositories, host mounts, credentials, personal data and the grading material out of reach. Restrict network access and isolate provider access from agent commands. If you cannot ensure that separation, do not collect.
+2. Only collect with explicit authorization for live usage and a hard spending limit. Use a fresh disposable VM per attempt. Tools [run with the server's permissions](adr/0019-run-tools-without-approvals-or-a-sandbox.md). Keep repositories, host mounts, credentials, personal data and the grading material out of reach. Restrict network access. Use an OS-enforced boundary that keeps provider access and the trusted recorder outside the permissions of the agent's tools. The tools must not be able to write the recording, its SQLite sidecars or their parent directory. A separate path or environment variable is not isolation. The ordinary local server alone does not provide this boundary. If you cannot enforce it, do not collect or use the recording for grading or scoring.
 3. Before starting the agent, prepare one synthetic project outside any repository. Run the following from the tooling root. The generator requires a new directory and prints the exact prompt. Choose `edit`, `command` or `orders`; the invalid-argument control is scripted only.
 
 ```bash
@@ -142,7 +142,7 @@ Outside the project, prepare a private JSON manifest. Replace the example commit
 bun --no-install --no-env-file dev/scripts/code-mode-trials.ts < /private/pairs.json
 ```
 
-The scorer opens only the supplied local databases read-only. It requires one non-worker thread per database, unique thread IDs, the exact task prompt, matching saved settings and matching response models. It applies the single-run checks below and rejects paused or delegated work. Commits, initial files, provider identity and grades are operator evidence, not inferred from events.
+The scorer opens only the supplied local databases read-only. It requires one non-worker thread per database, unique thread IDs, the exact task prompt, matching saved settings and matching response models. It applies the single-run checks below and rejects paused or delegated work and persisted restart recovery markers. Discard any known restart even without a marker. Tool metrics end at the same terminal event as elapsed time, excluding any later cancellation cleanup. Commits, initial files, provider identity and grades are operator evidence, not inferred from events.
 
 Read pass counts first. A pass needs an independent `pass` grade, a clean run end, a started cell and a completed nested call. `scores` retains each side's grade, status and metrics in input order. Per task, `meanDelta` averages candidate minus baseline for each metric only where both passed. It is `null` without a joint success. Report the pair and joint-success counts with any delta. A single pair is not evidence of a reliable improvement.
 

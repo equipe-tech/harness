@@ -42,7 +42,7 @@ export const prelude = `(invoke, print, catalog, access) => {
   };
   const store = function (key, value) {
     checkKey(key);
-    if (arguments.length !== 2) throw new InvalidValue('Expected store(key, value).');
+    if (arguments.length < 2) throw new InvalidValue('Expected store(key, value).');
     const json = value === undefined ? null : stringify(copyJson(value, { left: ${cellValueLimit} }, 0));
     if ((json !== null && json.length > ${cellValueLimit}) || !access(key, json)) throw new Limit('Cell storage limit exceeded.');
   };
