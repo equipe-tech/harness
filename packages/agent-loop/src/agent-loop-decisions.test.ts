@@ -218,3 +218,27 @@ test.each([
     })
   },
 )
+
+test('fails a tool-use stop without a closed call instead of ending with its text', async () => {
+  const provider = scriptedProvider([
+    () => Stream.make(assistantText('I will run the tests next.'), responseEnded('ToolUse')),
+    stop,
+  ])
+
+  const { events, result } = await runWithLoop(
+    provider.layer,
+    [],
+    AgentLoop.use((loop) => loop.submit(thread, 'begin', 'Interrupt')).pipe(
+      Effect.andThen(runAndRead),
+    ),
+  )
+
+  expect(provider.requests).toHaveLength(1)
+  expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'UnknownOutcome' } })
+
+  expect(events.filter((event) => event._tag === 'ResponseEnded')).toMatchObject([
+    { outcome: { _tag: 'ToolUse' }, decision: 'UnknownOutcome' },
+  ])
+
+  expect(events.at(-1)).toMatchObject({ _tag: 'RunEnded', failure: { reason: 'UnknownOutcome' } })
+})
