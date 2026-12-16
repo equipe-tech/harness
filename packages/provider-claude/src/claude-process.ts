@@ -70,6 +70,17 @@ export const detectCli = Effect.fnUntraced(
     ),
 )
 
+export const cachedCli = Effect.fnUntraced(function* (
+  spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],
+  command: ClaudeLaunch,
+) {
+  return yield* detectCli(spawner, command).pipe(
+    Effect.cachedWithTTL((exit) =>
+      Exit.isSuccess(exit) && exit.value.compatible ? '10 minutes' : 0,
+    ),
+  )
+})
+
 export const checkCli = Effect.fnUntraced(function* (
   spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],
   command: ClaudeLaunch,

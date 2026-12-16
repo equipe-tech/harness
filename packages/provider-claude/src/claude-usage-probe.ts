@@ -1,14 +1,13 @@
 import type { ProviderAccount } from '@harness/agent-loop/model-provider'
 import type { AccountHealth, ProviderProbe } from '@harness/contracts/provider-account'
-import { Clock, Effect, Exit, Queue, Stream } from 'effect'
+import { Clock, Effect, Queue, Stream } from 'effect'
 import type { ChildProcessSpawner } from 'effect/process'
 import { ChildProcess } from 'effect/process'
 
 import { accountEnvironment } from './claude-accounts.ts'
 import type { ClaudeAccount, makeClaudeAccounts } from './claude-accounts.ts'
 import { usageArguments } from './claude-launch.ts'
-import { detectCli } from './claude-process.ts'
-import type { ClaudeLaunch } from './claude-process.ts'
+import type { ClaudeLaunch, detectCli } from './claude-process.ts'
 import { controlFailure, initializeUsage, usageReport } from './claude-usage.ts'
 import { decodeLine, initializeLine, usageLine } from './cli-protocol.ts'
 
@@ -112,6 +111,18 @@ const query = Effect.fnUntraced(function* (
 const attributed = ({ health }: ProviderProbe) =>
   health.models !== undefined || health.status === 'RateLimited'
 
+const selectAccount = (
+  accounts: Effect.Success<ReturnType<typeof makeClaudeAccounts>>,
+  id: string,
+): Effect.Effect<ClaudeAccount | 'Unavailable' | 'SignedOut'> =>
+  accounts.inspect.pipe(
+    Effect.map(
+      ({ accounts: listed, incomplete }) =>
+        listed.find((account) => account.id === id) ?? (incomplete ? 'Unavailable' : 'SignedOut'),
+    ),
+    Effect.orElseSucceed(() => 'Unavailable' as const),
+  )
+
 const confirmOwner = Effect.fnUntraced(function* (
   signedIn: Effect.Effect<boolean, unknown>,
   report: ProviderProbe,
@@ -130,34 +141,34 @@ const confirmOwner = Effect.fnUntraced(function* (
   return yield* failed('account', current._tag === 'Success' ? 'SignedOut' : 'Unavailable', version)
 })
 
-export const makeUsageProbe = Effect.fnUntraced(function* (
+export const makeUsageProbe = (
   spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],
   command: ClaudeLaunch,
   accounts: Effect.Success<ReturnType<typeof makeClaudeAccounts>>,
-) {
-  const cli = yield* detectCli(spawner, command).pipe(
-    Effect.cachedWithTTL((exit) =>
-      Exit.isSuccess(exit) && exit.value.compatible ? '10 minutes' : 0,
-    ),
-  )
-
-  return Effect.fnUntraced(
+  cli: ReturnType<typeof detectCli>,
+) =>
+  Effect.fnUntraced(
     function* (requested: ProviderAccount) {
       if (requested.provider !== 'Claude') {
         return yield* failed('account', 'Unsupported')
       }
 
-      const { compatible, version } = yield* cli
+      const detected = yield* Effect.result(cli)
+
+      if (detected._tag === 'Failure') {
+        return yield* failed('cli', 'Unavailable')
+      }
+
+      const { compatible, version } = detected.success
 
       if (!compatible || !version) {
         return yield* failed('cli', 'Incompatible', version)
       }
 
-      const { accounts: listed, incomplete } = yield* accounts.inspect
-      const account = listed.find(({ id }) => id === requested.id)
+      const account = yield* selectAccount(accounts, requested.id)
 
-      if (!account) {
-        return yield* failed('account', incomplete ? 'Unavailable' : 'SignedOut', version)
+      if (typeof account === 'string') {
+        return yield* failed('account', account, version)
       }
 
       const signedIn = accounts.signedInAs(account)
@@ -175,4 +186,3 @@ export const makeUsageProbe = Effect.fnUntraced(function* (
         Effect.withSpan('ClaudeUsage.probe'),
       ),
   )
-})
