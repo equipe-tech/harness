@@ -184,7 +184,7 @@ test('commits explicit deletions in order without confusing null, missing argume
 
       const concurrent = yield* execute(`
         store("missing", 3);
-        store("other", 4);
+        ["zero", "other"].forEach(store);
         [load("drop"), load("keep") === null]
       `)
 
@@ -201,7 +201,7 @@ test('commits explicit deletions in order without confusing null, missing argume
         [load("drop") === undefined, load("missing") === undefined, load("other"), load("keep") === null]
       `)
 
-      expect(result.state).toEqual({ _tag: 'Completed', value: '[true,true,4,true]' })
+      expect(result.state).toEqual({ _tag: 'Completed', value: '[true,true,1,true]' })
     }),
   ))
 
