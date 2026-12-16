@@ -13,7 +13,7 @@ import type { TaskProgressRow } from './database-protocol.ts'
 import { decodeTaskProgress } from './open-task-runs.ts'
 import { workspaceChanges, workspaceJournalReady } from './workspace-change-journal.ts'
 
-export { ReaderPriority } from './reader-admission.ts'
+export { ReaderPriority, ThreadReadPolicy } from './reader-admission.ts'
 
 export type {
   WorkspaceSnapshotData,

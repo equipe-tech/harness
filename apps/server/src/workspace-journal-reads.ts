@@ -1,3 +1,4 @@
+import { ReaderPriority } from '@harness/agent-loop/thread-database'
 import type { serverDatabase } from '@harness/agent-loop/thread-database'
 import type { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
 import { Cache, Data, Effect, Option, Semaphore } from 'effect'
@@ -19,6 +20,7 @@ export const makeWorkspaceJournalReads = Effect.fnUntraced(function* (read: Read
     lookup: ({ epoch, after }: Interval) =>
       Effect.yieldNow.pipe(
         Effect.andThen(read({ epoch, sequence: after })),
+        Effect.provideService(ReaderPriority, 'Workspace'),
         permit.withPermitsIfAvailable(1),
         Effect.map(Option.getOrNull),
       ),

@@ -11,6 +11,7 @@ import type { SqlError } from 'effect/sql/SqlError'
 import { databasePool } from './database-pool.ts'
 import type { WorkerResponse } from './database-protocol.ts'
 import { coalesceQueuedRead } from './queued-database-read.ts'
+import { makeReaderAdmission, ReaderPriority } from './reader-admission.ts'
 import { ThreadStore } from './thread-store.ts'
 
 const start = Effect.forkChild({ startImmediately: true })
@@ -214,3 +215,32 @@ test('shares a ready reader across a concurrent burst without reusing a settled 
 
     expect(yield* read).toBe(2)
   }).pipe(Effect.runPromise))
+
+test('a rejected workspace group dispatches nothing and a later caller gets a fresh lease', () =>
+  Effect.gen(function* () {
+    const acquire = makeReaderAdmission(1).pipe(Effect.provideService(ReaderPriority, 'Workspace'))
+    let reads = 0
+    const read = yield* coalesceQueuedRead(acquire, () => Effect.sync(() => ++reads))
+
+    const waiting = yield* Effect.gen(function* () {
+      yield* acquire
+
+      const queued = yield* Effect.replicateEffect(start(Effect.scoped(acquire)), 64)
+      const group = yield* Effect.replicateEffect(start(Effect.flip(read)), 3)
+      const errors = yield* Fiber.joinAll(group)
+
+      expect(errors.map((error) => error.reason._tag)).toEqual([
+        'LockTimeoutError',
+        'LockTimeoutError',
+        'LockTimeoutError',
+      ])
+
+      expect(reads).toBe(0)
+
+      return queued
+    }).pipe(Effect.scoped)
+
+    yield* Fiber.joinAll(waiting)
+
+    expect(yield* read).toBe(1)
+  }).pipe(Effect.timeout('10 seconds'), Effect.runPromise))

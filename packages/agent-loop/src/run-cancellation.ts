@@ -1,12 +1,50 @@
 import { RunId } from '@harness/contracts/ids'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
-import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Effect, Option } from 'effect'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import { Context, Effect, Option, Ref } from 'effect'
 
 import { closeOpenTasks } from './task-delegation.ts'
 import { activeRun, isQueuedInput, recoverCells, recoveryEvents } from './thread-projections.ts'
-import { projectPendingQuestion } from './thread-status.ts'
+import { projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
+
+export type CancelledRun = {
+  readonly runId: RunId
+  readonly events: ReadonlyArray<ThreadEvent>
+}
+
+class OwnedCancellation extends Context.Service<
+  OwnedCancellation,
+  Ref.Ref<Option.Option<CancelledRun>>
+>()('@harness/agent-loop/OwnedCancellation') {}
+
+export const ownedCancellation = <E>(cancel: Effect.Effect<void, E>) =>
+  Effect.gen(function* () {
+    const receipt = yield* Ref.make(Option.none<CancelledRun>())
+
+    yield* Effect.provideService(cancel, OwnedCancellation, receipt)
+
+    return yield* Ref.get(receipt)
+  })
+
+const commitCancellation = (
+  store: ThreadStore['Service'],
+  threadId: ThreadId,
+  runId: RunId,
+  events: ReadonlyArray<ThreadEvent>,
+  before: ReadonlyArray<ThreadEventData>,
+) =>
+  Effect.gen(function* () {
+    const saved = yield* store.appendBatch(threadId, [...before, { _tag: 'RunCancelled', runId }])
+    const result = { runId, events: [...events, ...saved] }
+    const receipt = yield* Effect.serviceOption(OwnedCancellation)
+
+    if (Option.isSome(receipt)) {
+      yield* Ref.set(receipt.value, Option.some(result))
+    }
+
+    return result
+  })
 
 export const recoverRun = (
   store: ThreadStore['Service'],
@@ -36,23 +74,39 @@ export const recordRunCancellation = (
     })
   }
 
-  return store
-    .appendBatch(threadId, [...waits, { _tag: 'RunCancelled', runId }])
-    .pipe(Effect.asVoid)
+  return commitCancellation(store, threadId, runId, events, waits)
 }
+
+export const cancelledRun = (events: ReadonlyArray<ThreadEvent>, runId: RunId | undefined) =>
+  runId !== undefined &&
+  projectThreadRun(events).lastRunId === runId &&
+  events.some((event) => event._tag === 'RunCancelled' && event.runId === runId)
+    ? Option.some({ runId, events })
+    : Option.none<CancelledRun>()
+
+const cancelFromHistory = (
+  store: ThreadStore['Service'],
+  threadId: ThreadId,
+  runId: RunId,
+  events: ReadonlyArray<ThreadEvent>,
+) =>
+  Effect.gen(function* () {
+    if (Option.getOrUndefined(activeRun(events)) !== runId) {
+      return cancelledRun(events, runId)
+    }
+
+    const recovered = yield* recoverRun(store, threadId, events)
+
+    return Option.some(
+      yield* recordRunCancellation(store, threadId, runId, [...events, ...recovered]),
+    )
+  })
 
 export const cancelSavedRun = (threadId: ThreadId, runId: RunId) =>
   Effect.gen(function* () {
     const store = yield* ThreadStore
-    const events = yield* store.read(threadId)
 
-    if (Option.getOrUndefined(activeRun(events)) !== runId) {
-      return
-    }
-
-    yield* recoverRun(store, threadId, events)
-
-    yield* recordRunCancellation(store, threadId, runId, events)
+    return yield* cancelFromHistory(store, threadId, runId, yield* store.read(threadId))
   })
 
 export const inputRun = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) =>
@@ -78,32 +132,40 @@ export const withdrawInput = (
 export const withdrawSavedInput = (threadId: ThreadId, inputId: InputId) =>
   Effect.flatMap(ThreadStore, (store) => withdrawInput(store, threadId, inputId))
 
-export const claimInput = (store: ThreadStore['Service'], threadId: ThreadId, inputId: InputId) =>
+const claim = (store: ThreadStore['Service'], threadId: ThreadId, inputId: InputId) =>
   Effect.gen(function* () {
     const events = yield* store.read(threadId)
     const joined = inputRun(events, inputId)
 
     if (Option.isSome(joined) || !isQueuedInput(events, inputId)) {
-      return joined
+      return { joined, events }
     }
 
     const open = activeRun(events)
     const runId = Option.getOrElse(open, () => RunId.make(crypto.randomUUID()))
 
-    yield* store.appendBatch(threadId, [
-      { _tag: 'InputAccepted', inputId, runId },
-      ...(Option.isNone(open) ? [{ _tag: 'RunCancelled', runId } as const] : []),
-    ])
+    const accepted = { _tag: 'InputAccepted', inputId, runId } as const
 
-    return open
+    if (Option.isNone(open)) {
+      const result = yield* commitCancellation(store, threadId, runId, events, [accepted])
+
+      return { joined: open, events: result.events }
+    }
+
+    const saved = yield* store.appendBatch(threadId, [accepted])
+
+    return { joined: open, events: [...events, ...saved] }
   })
+
+export const claimInput = (store: ThreadStore['Service'], threadId: ThreadId, inputId: InputId) =>
+  Effect.map(claim(store, threadId, inputId), ({ joined }) => joined)
 
 export const cancelSavedInput = (threadId: ThreadId, inputId: InputId) =>
   Effect.gen(function* () {
     const store = yield* ThreadStore
-    const joined = yield* claimInput(store, threadId, inputId)
+    const { joined, events } = yield* claim(store, threadId, inputId)
 
-    if (Option.isSome(joined)) {
-      yield* cancelSavedRun(threadId, joined.value)
-    }
+    return Option.isSome(joined)
+      ? yield* cancelFromHistory(store, threadId, joined.value, events)
+      : cancelledRun(events, Option.getOrUndefined(inputRun(events, inputId)))
   })

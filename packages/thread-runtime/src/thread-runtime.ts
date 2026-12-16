@@ -447,7 +447,11 @@ const closeLostSessionsBeforeRun = Layer.effect(
   AgentLoop,
   Effect.gen(function* () {
     const loop = yield* AgentLoop
-    const services = yield* Effect.context<ThreadStore | CommandSessions>()
+
+    const services = Context.pick(
+      ThreadStore,
+      CommandSessions,
+    )(yield* Effect.context<ThreadStore | CommandSessions>())
 
     return AgentLoop.of({
       ...loop,

@@ -46,6 +46,7 @@ import { makeQuotaResumes } from './quota-resume.ts'
 import type { QuotaSources } from './quota-resume.ts'
 import { threadAttachments } from './thread-attachments.ts'
 import {
+  attemptReads,
   cancelledBy,
   clientInputRejection,
   clientSubmission,
@@ -249,11 +250,9 @@ export const threadExecutionLayer = <E>(
           let current = first
 
           owners.set(id, {
-            cancel: (runId) => loop.cancel(id, runId).pipe(Effect.mapError(unavailable)),
-            cancelInput: (inputId) =>
-              loop.cancelInput(id, inputId).pipe(Effect.mapError(unavailable)),
-            withdrawInput: (inputId) =>
-              loop.withdrawInput(id, inputId).pipe(Effect.mapError(unavailable)),
+            cancel: (runId) => loop.cancel(id, runId),
+            cancelInput: (inputId) => loop.cancelInput(id, inputId),
+            withdrawInput: (inputId) => loop.withdrawInput(id, inputId),
           })
 
           while (true) {
@@ -264,6 +263,7 @@ export const threadExecutionLayer = <E>(
                 Effect.provideContext(context),
                 Effect.exit,
                 Effect.flatMap((exit) => settle(current, exit, inbox, current !== first)),
+                attemptReads(current),
                 counted,
               ),
             ).pipe(
@@ -335,6 +335,7 @@ export const threadExecutionLayer = <E>(
           ),
           Effect.exit,
           Effect.interruptible,
+          attemptReads(current),
           Effect.provideService(ReaderPriority, 'Thread'),
           Effect.forkIn(scope),
           Effect.asVoid,
@@ -382,14 +383,13 @@ export const threadExecutionLayer = <E>(
 
             const accepted = Deferred.makeUnsafe<InputId, WorkspaceError>()
 
+            if (Option.isSome(saved) && saved.value.resume === 'Answer') {
+              Deferred.doneUnsafe(accepted, Effect.succeed(saved.value.inputId))
+            }
+
             yield* schedule({ _tag: 'Input', request, account, mentions, ...options, accepted })
 
-            const inputId =
-              Option.isSome(saved) && saved.value.resume === 'Answer'
-                ? saved.value.inputId
-                : yield* restore(Deferred.await(accepted))
-
-            return { inputId, started: true }
+            return { inputId: yield* restore(Deferred.await(accepted)), started: true }
           }),
         )
 
@@ -461,6 +461,7 @@ export const threadExecutionLayer = <E>(
       const submitFromClient = clientSubmission(database, quotaResumes.holds, submit)
 
       const command = Effect.provideService(ReaderPriority, 'Command')
+      const cancel = Effect.provideService(ReaderPriority, 'Cancel')
 
       return ThreadExecution.of({
         ...threadAttachments(database, fs),
@@ -477,10 +478,10 @@ export const threadExecutionLayer = <E>(
           command(Effect.map(submitFromClient(request, mentions), ({ inputId }) => inputId)),
         submitReply: (request, reopen) =>
           command(submitReply(database, request, reopen, submitFromClient(request))),
-        cancel: (id, runId) => command(tasks.cancel(id, runId)),
+        cancel: (id, runId) => cancel(tasks.cancel(id, runId)),
         setQuotaResume: quotaResumes.set,
         continueWithModel: quotaResumes.continueWith,
-        cancelInput: (id, inputId) => command(tasks.cancelInput(id, inputId)),
+        cancelInput: (id, inputId) => cancel(tasks.cancelInput(id, inputId)),
         follow,
         updateSettings,
         closeCommandSessions: environment.closeCommandSessions,

@@ -3,10 +3,11 @@ import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { ThreadId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, FileSystem } from 'effect'
+import { Deferred, Effect, Exit, Fiber, FileSystem, Scheduler, Scope } from 'effect'
 import { Reactivity } from 'effect/reactivity'
 
 import { databasePool } from './database-pool.ts'
+import type { WorkerResponse } from './database-protocol.ts'
 import { makeReaderAdmission, ReaderPriority } from './reader-admission.ts'
 
 const start = Effect.forkChild({ startImmediately: true })
@@ -129,3 +130,99 @@ test('a saturated class rejects excess work, cancellation frees its slot and oth
 
     yield* Effect.scoped(acquire)
   }).pipe(Effect.timeout('10 seconds'), Effect.runPromise))
+
+test('interrupting a selected waiter passes the released permit to its successor', () =>
+  Effect.gen(function* () {
+    const acquire = makeReaderAdmission(1)
+    const owner = yield* Scope.make()
+
+    yield* Scope.provide(acquire, owner)
+
+    const read = Effect.scoped(acquire)
+    let pause = false
+    const scheduler = new Scheduler.MixedScheduler()
+
+    scheduler.shouldYield = () => {
+      const result = pause
+
+      pause = false
+
+      return result
+    }
+
+    const selected = yield* start(read.pipe(Effect.provideService(Scheduler.Scheduler, scheduler)))
+    const next = yield* start(read)
+
+    pause = true
+
+    yield* Scope.close(owner, Exit.void)
+
+    expect(pause).toBe(false)
+    expect(next.pollUnsafe()).toBeUndefined()
+
+    yield* Fiber.interrupt(selected)
+
+    expect(Exit.isFailure(yield* Fiber.await(selected))).toBe(true)
+
+    expect(next.pollUnsafe()?._tag).toBe('Success')
+  }).pipe(Effect.timeout('10 seconds'), Effect.runPromise))
+
+test('a dead leased reader releases its permit to the queued command before tasks', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'replacement.sqlite')
+    const writer = yield* databasePool(filename, false)
+
+    yield* writer.sql`CREATE TABLE probe (id INTEGER PRIMARY KEY)`
+
+    const busy = yield* Deferred.make<Worker>()
+    let armed = true
+
+    const pool = yield* databasePool(filename, true, (url) => {
+      const worker = new Worker(url)
+
+      worker.addEventListener('message', (event: MessageEvent<WorkerResponse>) => {
+        if (armed && event.data._tag === 'Query') {
+          armed = false
+
+          event.stopImmediatePropagation()
+
+          Deferred.doneUnsafe(busy, Effect.succeed(worker))
+        }
+      })
+
+      return worker
+    })
+
+    yield* pool.sql.reserve
+
+    const blocked = yield* start(Effect.flip(pool.sql`SELECT 1`))
+
+    const lost = yield* Deferred.await(busy)
+
+    const order: Array<string> = []
+
+    const read = (name: 'Tasks' | 'Command') =>
+      pool.sql`SELECT 2 AS value`.pipe(
+        Effect.provideService(ReaderPriority, name),
+        Effect.tap(() => Effect.sync(() => order.push(name))),
+        start,
+      )
+
+    const task = yield* read('Tasks')
+    const command = yield* read('Command')
+
+    lost.terminate()
+
+    expect((yield* Fiber.join(blocked)).reason._tag).toBe('ConnectionError')
+    expect(yield* Fiber.join(command)).toEqual([{ value: 2 }])
+
+    yield* Fiber.join(task)
+
+    expect(order).toEqual(['Command', 'Tasks'])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([BunFileSystem.layer, Reactivity.layer]),
+    Effect.timeout('15 seconds'),
+    Effect.runPromise,
+  ))
