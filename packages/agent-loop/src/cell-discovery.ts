@@ -1,5 +1,4 @@
 import { Function as Fn, Option, Schema } from 'effect'
-import type { JSValueHandle, QuickJS } from 'quickjs-wasi'
 
 import type { HostMessage } from './cell-protocol.ts'
 
@@ -95,60 +94,20 @@ const search = (tools: Catalog, { query, namespace, limit = 6 }: typeof ToolSear
 
 const byName = Fn.memoize((tools: Catalog) => new Map(tools.map((tool) => [tool.name, tool])))
 
-export const cellDiscovery = (vm: QuickJS, tools: Catalog) => {
-  let remaining = 8 * 1024 * 1024
+export const cellDiscovery = (tools: Catalog) => {
   let searches = 32
-  let previous: JSValueHandle | undefined
 
-  const lookup = (argument: JSValueHandle, ranked: JSValueHandle) => {
-    if (remaining <= 0 || !argument.isString) {
-      return vm.false
+  return (key: string, ranked: boolean) => {
+    if (!ranked) {
+      return byName(tools).get(key)?.help
     }
 
-    const key = argument.toString()
-
-    remaining -= 128 + Buffer.byteLength(key)
-
-    if (remaining <= 0) {
-      return vm.false
+    if (--searches < 0) {
+      return false
     }
 
-    if (ranked.toBoolean()) {
-      if (--searches < 0) {
-        return vm.false
-      }
+    const request = decodeSearch(key)
 
-      const request = decodeSearch(key)
-
-      if (Option.isNone(request)) {
-        return vm.undefined
-      }
-
-      return deliver(JSON.stringify(search(tools, request.value)))
-    }
-
-    const tool = byName(tools).get(key)
-
-    if (!tool) {
-      return vm.undefined
-    }
-
-    return deliver(tool.help)
+    return Option.isSome(request) ? JSON.stringify(search(tools, request.value)) : undefined
   }
-
-  const deliver = (value: string | SharedArrayBuffer) => {
-    remaining -= typeof value === 'string' ? Buffer.byteLength(value) : value.byteLength
-
-    if (remaining < 0) {
-      return vm.false
-    }
-
-    previous?.dispose()
-
-    previous = vm.newString(typeof value === 'string' ? value : Buffer.from(value).toString('utf8'))
-
-    return previous
-  }
-
-  return { lookup, [Symbol.dispose]: () => previous?.dispose() }
 }
