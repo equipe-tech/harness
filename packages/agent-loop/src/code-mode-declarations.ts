@@ -164,19 +164,17 @@ export const cellCatalog = (tools: ReadonlyArray<ToolDefinition>) => {
     return true
   }
 
-  const included = new Map<string, string>()
-
-  for (const [shape, name] of aliases) {
-    if (include(`type ${name} = ${shape}`)) {
-      included.set(shape, name)
-    }
-  }
+  const included = new Set<string>()
 
   for (const { tool, args, result } of entries) {
-    const line = declaration(tool.name, args, included.get(result) ?? result)
+    const alias = aliases.get(result)
+    const line = declaration(tool.name, args, alias ?? result)
+    const definition = alias && !included.has(alias) ? `type ${alias} = ${result}\n` : ''
 
-    if (line.length > 256 || !include(line)) {
+    if (line.length > 256 || !include(definition + line)) {
       include(`${accessor(tool.name)}(...) - see api(${JSON.stringify(tool.name)})`)
+    } else if (alias) {
+      included.add(alias)
     }
   }
 

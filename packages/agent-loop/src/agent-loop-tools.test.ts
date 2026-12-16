@@ -27,6 +27,24 @@ import { ToolOutputSpill } from './tool-output.ts'
 import { defineTool, ToolFailure } from './tool-registry.ts'
 import type { Tool, ToolLockMode } from './tool-registry.ts'
 
+test('reserves room for a visible signature before indexing a shared result type', () => {
+  const shape = { type: 'object', properties: { ['x'.repeat(2017)]: { type: 'string' } } }
+
+  const { description } = cellCatalog(
+    ['batch', 'scan', 'read'].map((name) => ({
+      name,
+      description: 'Look up records.',
+      inputSchema: { type: 'string' },
+      outputSchema: name === 'read' ? { type: 'string' } : shape,
+    })),
+  )
+
+  expect(description).not.toContain('type Result')
+  expect(description).toContain('tools.batch(...)')
+  expect(description).toContain('tools.scan(...)')
+  expect(description).toContain('tools.read(args: string): Promise<string>')
+})
+
 test('keeps field help inside referenced input objects and array items', () => {
   const entry = Schema.Struct({
     path: Schema.String.annotate({ description: 'Absolute only.' }),
