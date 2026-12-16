@@ -10,6 +10,7 @@ import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/threa
 import { Effect, FileSystem } from 'effect'
 
 import { noMeterSources } from './workspace-meters.ts'
+import { makeWorkspaceProjectionCache } from './workspace-projection-cache.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 test('worker-backed workspace list refreshes the derived title when queued input arrives out of order', async () => {
@@ -55,10 +56,20 @@ test('worker-backed workspace list refreshes the derived title when queued input
     return yield* Effect.gen(function* () {
       yield* ThreadStore
 
+      const database = yield* serverDatabase(filename)
+
+      if (!database) {
+        return yield* Effect.die('Missing database')
+      }
+
+      yield* database.reader.reserve
+
       const reader = yield* WorkspaceReader
       const before = yield* reader.readWorkspace()
 
       using external = new Database(filename)
+
+      const text = `  Restored initial prompt  \n${'x'.repeat(4_194_304)}`
 
       external.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
         threadId,
@@ -66,7 +77,7 @@ test('worker-backed workspace list refreshes the derived title when queued input
         JSON.stringify({
           _tag: 'InputQueued',
           inputId: 'in-1',
-          text: 'Restored initial prompt',
+          text,
           delivery: 'Interrupt',
           attachments: [],
           mentions: [],
@@ -74,15 +85,22 @@ test('worker-backed workspace list refreshes the derived title when queued input
         100,
       ])
 
+      const snapshot = yield* database.workspaceSnapshot()
       const after = yield* reader.readWorkspace()
+      const again = yield* database.workspaceSnapshot()
       const detail = yield* reader.GetThread({ id: threadId })
 
       return {
+        retained: snapshot === again,
+        snapshotTitle: snapshot?.rows[0]?.title,
+        checkpoint: snapshot?.checkpoint?.sequence,
+        fullText: detail.timeline.some((item) => item._tag === 'Message' && item.text === text),
         beforeTitle: before.threads[0]?.title,
         afterListTitle: after.threads[0]?.title,
         afterDetailTitle: detail.title,
       }
     }).pipe(
+      Effect.scoped,
       Effect.provide(ThreadStore.sqlite(filename)),
       Effect.provide(localWorkspace(filename)),
       Effect.provide(threadDatabaseWorkers(filename)),
@@ -95,9 +113,13 @@ test('worker-backed workspace list refreshes the derived title when queued input
   )
 
   expect(observed).toEqual({
+    retained: true,
+    snapshotTitle: 'Restored initial prompt  ',
+    checkpoint: 1,
+    fullText: true,
     beforeTitle: 'Untitled thread',
-    afterListTitle: 'Restored initial prompt',
-    afterDetailTitle: 'Restored initial prompt',
+    afterListTitle: 'Restored initial prompt  ',
+    afterDetailTitle: 'Restored initial prompt  ',
   })
 })
 
@@ -293,6 +315,113 @@ test('adding the catalog on live event workers requires a new journal epoch befo
           ])
         }),
       ).pipe(Effect.provide(threadCatalogLayer(filename)))
+    }).pipe(Effect.provide(threadDatabaseWorkers(filename)))
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))
+
+test('readers share settled summaries but reject reused revision and checkpoint values after restart', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+    using external = new Database(filename)
+
+    external.exec(`
+      CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, title TEXT);
+      INSERT INTO threads VALUES ('one', '/repo', 'stub', 'medium', 'Original');
+    `)
+
+    const { project, checkpoint } = makeWorkspaceProjectionCache(
+      noMeterSources,
+      () => Effect.succeed(new Map()),
+      1024,
+    )
+
+    const read = Effect.gen(function* () {
+      const database = yield* serverDatabase(filename)
+      const snapshot = database && (yield* database.workspaceSnapshot())
+
+      if (!snapshot) {
+        return yield* Effect.die('Missing snapshot')
+      }
+
+      return snapshot
+    })
+
+    const { second, hot } = yield* Effect.gen(function* () {
+      const database = yield* serverDatabase(filename)
+
+      if (!database) {
+        return yield* Effect.die('Missing database')
+      }
+
+      const first = yield* read
+      const hot = yield* project(first)
+
+      yield* database.reader.reserve
+
+      const second = yield* read
+
+      expect(second).not.toBe(first)
+      expect(yield* project(second)).toBe(hot)
+      expect(yield* project(first)).toBe(hot)
+
+      external.exec(
+        "UPDATE threads SET title = 'Changed'; UPDATE thread_projection_revisions SET workspace = 0",
+      )
+
+      const changed = yield* project(yield* read)
+
+      expect(changed.threads[0]?.title).toBe('Changed')
+      expect(checkpoint(changed)?.sequence).toBe(1)
+
+      external.run('UPDATE threads SET title = ?', [`  ${'長'.repeat(200)}`])
+
+      external.exec(`
+        UPDATE thread_projection_revisions SET workspace = 0;
+        DELETE FROM workspace_changes;
+        UPDATE workspace_change_cursor SET sequence = 0;
+      `)
+
+      return { second, hot }
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(ThreadStore.sqlite(filename)),
+      Effect.provide(threadDatabaseWorkers(filename)),
+    )
+
+    yield* Effect.gen(function* () {
+      const restarted = yield* read
+
+      expect(restarted.revision).toBe(second.revision)
+      expect(restarted.checkpoint).toEqual(checkpoint(hot))
+      expect(restarted.rows[0]?.title).toBe('長'.repeat(120))
+      expect((yield* project(restarted)).threads[0]?.title).toBe('長'.repeat(120))
+
+      external.run("UPDATE workspace_change_cursor SET epoch = 'broken'")
+
+      const unjournaled = yield* read
+
+      expect(unjournaled.checkpoint).toBeUndefined()
+      expect(unjournaled.revision).toBeUndefined()
+
+      external.run("UPDATE workspace_change_cursor SET epoch = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'")
+
+      external.run('UPDATE thread_projection_revisions SET workspace = -1')
+
+      expect((yield* read).revision).toBeUndefined()
+
+      external.exec(
+        'UPDATE thread_projection_revisions SET workspace = 0; DROP TRIGGER projection_threads_update',
+      )
+
+      const fallback = yield* read
+
+      expect(fallback.revision).toBeUndefined()
+      expect(yield* project(fallback)).not.toBe(yield* project(restarted))
     }).pipe(Effect.provide(threadDatabaseWorkers(filename)))
   }).pipe(
     Effect.scoped,

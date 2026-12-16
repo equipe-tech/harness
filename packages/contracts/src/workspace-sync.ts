@@ -4,6 +4,10 @@ import { Digest } from 'effect/crypto'
 import { ThreadId } from './ids.ts'
 import { ProviderName } from './provider-account.ts'
 import { RecordedAt, RunFailure, ThreadSequence } from './thread-event.ts'
+import { threadTitleLimit } from './thread-organization.ts'
+
+export const threadSummaryTitle = (title: string | null) =>
+  title?.trim().split('\n', 1)[0]?.slice(0, threadTitleLimit) || 'Untitled thread'
 
 const ThreadStatus = Schema.Literals(['Running', 'Waiting', 'Failed', 'Done', 'Idle'])
 

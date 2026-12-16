@@ -1,3 +1,4 @@
+import { workspaceListRow } from '@harness/agent-loop/thread-database'
 import type {
   WorkspaceSnapshotData,
   WorkspaceStartRow,
@@ -332,7 +333,7 @@ export const workspaceThreadRows = (sql: SqlClient.SqlClient) => {
         const starts = tables.starts ? yield* queries.projectedStarts() : []
         const rows = tables.threads ? yield* queries.projectedRows() : []
 
-        return { starts, rows }
+        return { starts, rows: rows.map(workspaceListRow) }
       }),
     ),
     listByIds: (ids: ReadonlyArray<ThreadId>) =>

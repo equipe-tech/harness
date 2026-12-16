@@ -4,6 +4,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
 import { Schema } from 'effect'
 
+import { workspaceListRow } from './database-protocol.ts'
 import type {
   TaskProgressRow,
   WorkspaceSnapshotData,
@@ -310,6 +311,9 @@ const readCheckpoint = (db: Database) => {
   return rows.length === 1 && isCheckpoint(rows[0]) ? rows[0] : undefined
 }
 
+export const readWorkspaceCheckpoint = (db: Database, cache: WorkerQueryCache) =>
+  resolveWorkspaceCache(db, cache).tables.journal ? readCheckpoint(db) : undefined
+
 export const readWorkspaceSnapshotWorker = (
   db: Database,
   cache: WorkerQueryCache,
@@ -335,7 +339,7 @@ export const readWorkspaceSnapshotWorker = (
 
     db.run('COMMIT')
 
-    return { starts, rows, ...(checkpoint && { checkpoint }) }
+    return { starts, rows: rows.map(workspaceListRow), ...(checkpoint && { checkpoint }) }
   } catch (error) {
     if (db.inTransaction) {
       db.run('ROLLBACK')

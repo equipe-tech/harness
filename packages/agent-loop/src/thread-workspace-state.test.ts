@@ -403,3 +403,54 @@ test('large workspace payloads are delivered intact without retaining them as th
     Effect.timeout('15 seconds'),
     Effect.runPromise,
   ))
+
+test('unfiltered open tasks above one MiB arrive intact without reuse until the result shrinks', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'tasks.sqlite')
+
+    yield* Effect.gen(function* () {
+      const database = yield* serverDatabase(filename)
+
+      if (!database) {
+        return yield* Effect.die('Missing database')
+      }
+
+      yield* database.reader.reserve
+
+      using external = new Database(filename)
+      const large = ThreadId.make('z'.repeat(540_000))
+
+      external.run(
+        `INSERT INTO thread_events VALUES
+        ('one', 1, '{"_tag":"TaskAsked"}', 1),
+        (?, 2, '{"_tag":"TaskAsked"}', 2)`,
+        [large],
+      )
+
+      const read = database.taskProgress(null)
+      const first = yield* read
+      const next = yield* read
+      const one = { threadId: ThreadId.make('one'), sequence: 1 }
+
+      expect(first).toEqual([one, { threadId: large, sequence: 2 }])
+      expect(next).toEqual(first)
+      expect(next === first).toBe(false)
+
+      external.run('DELETE FROM thread_events WHERE sequence = 2')
+
+      const smaller = yield* read
+
+      expect(smaller).toEqual([one])
+      expect(yield* read).toBe(smaller)
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(ThreadStore.sqlite(filename)),
+      Effect.provide(threadDatabaseWorkers(filename)),
+    )
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))

@@ -8,7 +8,12 @@ import { Effect, Order, Schema } from 'effect'
 
 import type { MeterSources } from './workspace-meters.ts'
 import { EventRow } from './workspace-thread-rows.ts'
-import { startingSummary, ThreadRow, ThreadStart, toSummary } from './workspace-thread-summary.ts'
+import {
+  startingSummary,
+  ThreadRow,
+  ThreadStart,
+  toProjectedSummary,
+} from './workspace-thread-summary.ts'
 import type { SummaryStatus } from './workspace-thread-summary.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
@@ -128,7 +133,7 @@ const settledSummary = (sources: MeterSources, row: ProjectedThreadRow): ThreadS
     row.runStartedAt,
   )
 
-  return toSummary(sources, row, status)
+  return toProjectedSummary(sources, row, status)
 }
 
 const activeSummary = (
@@ -137,15 +142,12 @@ const activeSummary = (
   activity: ActiveThreadActivity | undefined,
 ): ThreadSummary =>
   activity === undefined
-    ? toSummary(sources, row, { status: 'Failed', alert: null, runStartedAt: null })
-    : toSummary(
+    ? toProjectedSummary(sources, row, { status: 'Failed', alert: null, runStartedAt: null })
+    : toProjectedSummary(
         sources,
-        {
-          ...row,
-          title: row.title ?? activity.derivedTitle,
-          lastActivityAt: activity.lastActivityAt,
-        },
+        { ...row, lastActivityAt: activity.lastActivityAt },
         activity,
+        activity.derivedTitle,
       )
 
 const assembleSummaries = (

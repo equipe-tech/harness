@@ -1,7 +1,7 @@
 import type { WorkspaceSnapshotData } from '@harness/agent-loop/thread-database'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { Workspace, WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
-import { Effect } from 'effect'
+import { Effect, Equal } from 'effect'
 
 import type { MeterSources } from './workspace-meters.ts'
 import { projectWorkspaceSnapshot } from './workspace-snapshot.ts'
@@ -11,7 +11,32 @@ const maxProjections = 2
 
 type Projection = {
   readonly bytes: number
+  source: WeakRef<WorkspaceSnapshotData>
   readonly bySnapshot: WeakMap<WorkspaceSnapshotData, Workspace>
+}
+
+const matchProjection = (entry: Projection, snapshot: WorkspaceSnapshotData) => {
+  const cached = entry.bySnapshot.get(snapshot)
+
+  if (cached || !snapshot.revision || !snapshot.checkpoint) {
+    return cached
+  }
+
+  const source = entry.source.deref()
+
+  if (source?.revision !== snapshot.revision || !Equal.equals(source, snapshot)) {
+    return
+  }
+
+  const workspace = entry.bySnapshot.get(source)
+
+  if (workspace) {
+    entry.bySnapshot.set(snapshot, workspace)
+
+    entry.source = new WeakRef(snapshot)
+  }
+
+  return workspace
 }
 
 type WorkspaceProjectionCache = {
@@ -30,7 +55,7 @@ export const makeWorkspaceProjectionCache = (
 
   const lookup = (snapshot: WorkspaceSnapshotData) => {
     for (const entry of settled) {
-      const workspace = entry.bySnapshot.get(snapshot)
+      const workspace = matchProjection(entry, snapshot)
 
       if (workspace) {
         settled.delete(entry)
@@ -59,7 +84,11 @@ export const makeWorkspaceProjectionCache = (
       retainedBytes -= oldest.bytes
     }
 
-    settled.add({ bytes, bySnapshot: new WeakMap([[snapshot, workspace]]) })
+    settled.add({
+      bytes,
+      source: new WeakRef(snapshot),
+      bySnapshot: new WeakMap([[snapshot, workspace]]),
+    })
 
     retainedBytes += bytes
 

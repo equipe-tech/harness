@@ -64,7 +64,16 @@ test('evicts by combined string weight even when both reader projections fit by 
   const after = Effect.runSync(project(second))
 
   expect(Effect.runSync(project(second))).toBe(after)
-  expect(Effect.runSync(project(first))).not.toBe(before)
+
+  const survivor = Effect.runSync(project(first))
+
+  expect(survivor).not.toBe(before)
+
+  const small = snapshot(row)
+  const added = Effect.runSync(project(small))
+
+  expect(Effect.runSync(project(first))).toBe(survivor)
+  expect(Effect.runSync(project(small))).toBe(added)
 })
 
 test('returns oversize lists with their checkpoint without retaining them or displacing a hot list', () => {
@@ -111,4 +120,29 @@ test('resolves activity again for the same snapshot when a live run loses its ow
   current.set(id, { ...activity, status: 'Failed' })
 
   expect(Effect.runSync(project(active)).threads[0]?.status).toBe('Failed')
+})
+
+test('shares only matching revisions and checkpoints and otherwise uses snapshot identity', () => {
+  const { project, checkpoint } = settled()
+  const original = { ...snapshot(row), revision: '1:revision:2' }
+  const hot = Effect.runSync(project(original))
+  const changed = { ...original, checkpoint: { epoch: 'a'.repeat(32), sequence: 13 } }
+  const advanced = Effect.runSync(project(changed))
+
+  expect(advanced).not.toBe(hot)
+  expect(checkpoint(advanced)).toEqual(changed.checkpoint)
+  expect(Effect.runSync(project(structuredClone(original)))).toBe(hot)
+  expect(Effect.runSync(project({ ...original, revision: '1:revision:3' }))).not.toBe(hot)
+
+  const local = snapshot(row)
+  const cached = Effect.runSync(project(local))
+
+  expect(Effect.runSync(project(snapshot(row)))).not.toBe(cached)
+  expect(Effect.runSync(project(local))).toBe(cached)
+
+  const unjournaled = { rows: [row], starts: [], revision: '1:revision:2' }
+  const separate = Effect.runSync(project(unjournaled))
+
+  expect(checkpoint(separate)).toBeUndefined()
+  expect(Effect.runSync(project({ ...unjournaled }))).not.toBe(separate)
 })
