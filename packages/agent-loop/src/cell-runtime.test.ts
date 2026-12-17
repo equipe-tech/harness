@@ -310,3 +310,41 @@ test('retains both UTF-8 ends when collecting across an undelivered yield', () =
   expect(text).toContain('\n[Cell output omitted at the retention limit.]\n')
   expect(text).not.toContain('�')
 })
+
+test('exits the Bun worker cleanly after sending the result and stop receipt', async () => {
+  const { wasm } = await Effect.runPromise(compileCellRuntime)
+
+  const worker = new Worker(new URL('./cell-worker.ts', import.meta.url), { smol: true })
+  const messages: Array<WorkerMessage> = []
+  const errors: Array<string> = []
+  const closed = Deferred.makeUnsafe<number>()
+
+  worker.addEventListener('message', ({ data }: MessageEvent<WorkerMessage>) => messages.push(data))
+
+  worker.addEventListener('error', (event) => {
+    event.preventDefault()
+
+    errors.push(event.message)
+  })
+
+  worker.addEventListener('close', (event) =>
+    Deferred.doneUnsafe(closed, Effect.succeed(event.code)),
+  )
+
+  try {
+    worker.postMessage({
+      _tag: 'Start',
+      wasm,
+      interrupt: new CellStream().flag.buffer,
+      tools: [],
+      source: '6 * 7',
+    } satisfies HostMessage)
+
+    expect(await Effect.runPromise(Deferred.await(closed).pipe(hangGuard))).toBe(0)
+
+    expect(errors).toEqual([])
+    expect(messages).toEqual([{ _tag: 'Done', value: '42' }, { _tag: 'Stopped' }])
+  } finally {
+    worker.terminate()
+  }
+})
