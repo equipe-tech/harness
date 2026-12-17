@@ -49,7 +49,7 @@ const formatError = (message: string, stack?: string): WorkerMessage => {
   return line === undefined ? error : { ...error, line }
 }
 
-const prelude = `(invoke, print, names) => {
+const prelude = `(invoke, print, catalog) => {
   const stringify = JSON.stringify;
   const parse = JSON.parse;
   const ScriptError = Error;
@@ -86,7 +86,17 @@ const prelude = `(invoke, print, names) => {
     if (live >= 0) flush();
   };
   const tools = Object.create(null);
-  for (const name of parse(names)) {
+  const docs = Object.create(null);
+  const keys = Object.keys;
+  const api = name => {
+    if (name === undefined) return keys(docs);
+    if (typeof name !== 'string' || docs[name] === undefined) {
+      throw new ScriptError('Unknown tool. Use api() for the available names.');
+    }
+    return docs[name];
+  };
+  for (const { name, help } of parse(catalog)) {
+    docs[name] = help;
     tools[name] = async (args) => {
       const error = new ScriptError();
       const response = parse(await invoke(name, stringify(args ?? {}), error.stack, flush));
@@ -101,6 +111,7 @@ const prelude = `(invoke, print, names) => {
   delete globalThis.SharedArrayBuffer;
   Object.defineProperties(globalThis, {
     tools: { value: Object.freeze(tools) },
+    api: { value: api },
     text: { value: text },
   });
   return {
@@ -266,8 +277,8 @@ const runCell = async ({
     using install = vm.evalCode(prelude, 'cell-prelude.js')
     using call = vm.newFunction('invoke', invoke)
     using output = vm.newFunction('print', print)
-    using names = vm.newString(JSON.stringify(tools))
-    using bridge = vm.callFunction(install, vm.undefined, call, output, names)
+    using catalog = vm.newString(JSON.stringify(tools))
+    using bridge = vm.callFunction(install, vm.undefined, call, output, catalog)
     using render = bridge.getProp('render')
     using flush = bridge.getProp('flush')
     let terminal: WorkerMessage

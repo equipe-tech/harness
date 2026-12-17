@@ -116,7 +116,7 @@ test('reports the script line when a nested tool rejects', async () => {
 
       const cellId = yield* cells.start({
         ...start('text("before");\nawait tools.check({});'),
-        tools: ['check'],
+        tools: [{ name: 'check', help: '' }],
         invoke: () => Effect.succeed({ _tag: 'Failed', message: 'invalid argument' }),
       })
 
@@ -137,7 +137,7 @@ test('reports an oversized host result without sending its value to QuickJS', as
 
       const cellId = yield* cells.start({
         ...start('await tools.read({})'),
-        tools: ['read'],
+        tools: [{ name: 'read', help: '' }],
         invoke: () => Effect.succeed({ _tag: 'Completed', content: '😃'.repeat(1_200_000) }),
       })
 
@@ -165,7 +165,7 @@ test('yields a cell with a pending nested call and collects it later', async () 
           text("after");
           result
         `),
-        tools: ['hold'],
+        tools: [{ name: 'hold', help: '' }],
         invoke: () =>
           signal(entered).pipe(
             Effect.andThen(Deferred.await(release)),
@@ -215,7 +215,7 @@ test('collects buffered prints when a terminating wait interrupts synchronous co
 
       const cellId = yield* cells.start({
         ...start('text("x".repeat(1048500)); text("latest"); tools.enter({}); while (true) {}'),
-        tools: ['enter'],
+        tools: [{ name: 'enter', help: '' }],
         invoke: () => signal(entered).pipe(Effect.andThen(Effect.never)),
       })
 
@@ -248,7 +248,7 @@ test('reports incomplete output if the worker closes without acknowledging a flu
 
       const cellId = yield* cells.start({
         ...start('text("first"); await tools.enter({})'),
-        tools: ['enter'],
+        tools: [{ name: 'enter', help: '' }],
         invoke: () => signal(entered).pipe(Effect.andThen(Effect.never)),
       })
 
@@ -277,7 +277,7 @@ test('waits for nested cleanup when terminating, even with zero yield time', asy
 
         const cellId = yield* cells.start({
           ...start('await tools.hold({})'),
-          tools: ['hold'],
+          tools: [{ name: 'hold', help: '' }],
           invoke: () =>
             signal(entered).pipe(
               Effect.andThen(Effect.never),
@@ -335,7 +335,7 @@ test('lets in-flight nested calls settle before a cancel closes their cell', asy
 
       yield* cells.start({
         ...start('await tools.hold({})'),
-        tools: ['hold'],
+        tools: [{ name: 'hold', help: '' }],
         invoke: () =>
           signal(entered).pipe(
             Effect.andThen(Deferred.await(release)),

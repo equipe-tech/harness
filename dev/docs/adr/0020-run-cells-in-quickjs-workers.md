@@ -59,3 +59,5 @@ Thread store values through `store` and `load`, and tool convenience helpers fro
 - [`@earendil-works/pi-codemode` 1.8.0](https://www.npmjs.com/package/@earendil-works/pi-codemode/v/1.8.0), MIT. The prototype used the public APIs; production copies no source from pi.
 - [`quickjs-wasi` 3.6.2](https://www.npmjs.com/package/quickjs-wasi/v/3.6.2), MIT. The package runs QuickJS-NG in WebAssembly.
 - [Node.js `vm` security warning](https://nodejs.org/api/vm.html).
+
+2026-12-16: The work tool catalog now sends the model an index of signatures. A cell can inspect the full declaration and field notes with `api(name)`. This lookup runs entirely in the guest and does not extend the host bridge. Only a script's explicit output reaches the model, as in [ADR-0014](0014-work-through-code-mode.md).

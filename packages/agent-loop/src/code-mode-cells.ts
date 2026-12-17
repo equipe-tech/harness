@@ -6,7 +6,7 @@ import { Context, Deferred, Effect, Layer, Result, Scope } from 'effect'
 
 import { CellOutput } from './cell-output.ts'
 import { cellTransportLimit } from './cell-protocol.ts'
-import type { WorkerMessage } from './cell-protocol.ts'
+import type { CellTool, WorkerMessage } from './cell-protocol.ts'
 import { compileCellRuntime, openCellWorker } from './cell-runtime.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ToolOutcomeProjection } from './tool-pipeline.ts'
@@ -19,7 +19,7 @@ type Call = Extract<WorkerMessage, { _tag: 'Call' }>
 type Start = CellOwner & {
   readonly toolCallId: ToolCallId
   readonly source: string
-  readonly tools: ReadonlyArray<string>
+  readonly tools: ReadonlyArray<CellTool>
   readonly invoke: (
     cellId: CellId,
     call: Call,

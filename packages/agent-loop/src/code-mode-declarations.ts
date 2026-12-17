@@ -8,11 +8,10 @@ const array = (value: Schema.Json | undefined): value is Schema.JsonArray => Arr
 const object = (value: Schema.Json | undefined): Schema.JsonObject | undefined =>
   typeof value === 'object' && value !== null && !array(value) ? value : undefined
 
-const describe = (
-  value: Schema.Json,
-  definitions?: Readonly<Record<string, Schema.Json>>,
-  depth = 0,
-): string => {
+const referenced = (ref: string, definitions?: Schema.JsonObject) =>
+  ref.startsWith('#/$defs/') ? (definitions?.[ref.slice(8)] ?? null) : null
+
+const describe = (value: Schema.Json, definitions?: Schema.JsonObject, depth = 0): string => {
   const schema = object(value)
 
   if (!schema) {
@@ -22,11 +21,7 @@ const describe = (
   const { type, properties, required, items, anyOf, enum: values, const: literal, $ref } = schema
 
   if (typeof $ref === 'string') {
-    return describe(
-      depth < 8 ? (definitions?.[$ref.slice(8)] ?? null) : null,
-      definitions,
-      depth + 1,
-    )
+    return describe(depth < 8 ? referenced($ref, definitions) : null, definitions, depth + 1)
   }
 
   if (literal !== undefined) {
@@ -84,19 +79,57 @@ const describeType = (
 
 const signature = (schema: Schema.Json) => describe(schema, object(object(schema)?.$defs))
 
-const declaration = (
-  { name, description, inputSchema, scriptInputKey }: ToolDefinition,
-  result: string,
-) => {
-  const accessor = isIdentifier(name) ? `.${name}` : `[${JSON.stringify(name)}]`
-  const args = (scriptInputKey ? 'string | ' : '') + signature(inputSchema)
+const accessor = (name: string) =>
+  isIdentifier(name) ? `tools.${name}` : `tools[${JSON.stringify(name)}]`
 
-  return `tools${accessor}(args: ${args}): Promise<${result}>\n${description}`
+const declaration = (name: string, args: string, result: string) =>
+  `${accessor(name)}(args: ${args}): Promise<${result}>`
+
+const fieldNotes = (schema: Schema.Json) => {
+  const definitions = object(object(schema)?.$defs)
+  const notes = new Set<string>()
+
+  const visit = (value: Schema.Json, path: string, depth: number): void => {
+    const node = object(value)
+
+    if (!node || depth > 8) {
+      return
+    }
+
+    if (path && typeof node.description === 'string') {
+      notes.add(`${path}: ${node.description}`)
+    }
+
+    const descend = (entry: Schema.Json) => visit(entry, path, depth + 1)
+
+    if (typeof node.$ref === 'string') {
+      descend(referenced(node.$ref, definitions))
+    }
+
+    if (array(node.anyOf)) {
+      node.anyOf.forEach(descend)
+    }
+
+    if (node.items) {
+      visit(node.items, path + '[]', depth + 1)
+    }
+
+    Object.entries(object(node.properties) ?? {}).forEach(([name, field]) => {
+      visit(field, path ? path + '.' + name : name, depth + 1)
+    })
+  }
+
+  visit(schema, '', 0)
+
+  return notes
 }
 
-export const execDescription = (tools: ReadonlyArray<ToolDefinition>): string => {
+const descriptionBudget = 2500
+
+export const cellCatalog = (tools: ReadonlyArray<ToolDefinition>) => {
   const entries = tools.map((tool) => ({
     tool,
+    args: (tool.scriptInputKey ? 'string | ' : '') + signature(tool.inputSchema),
     result: tool.outputSchema === undefined ? 'unknown' : signature(tool.outputSchema),
   }))
 
@@ -111,11 +144,47 @@ export const execDescription = (tools: ReadonlyArray<ToolDefinition>): string =>
     }
   }
 
-  return [
+  const header = [
     'Fresh isolated JavaScript. Send raw source or JSON code, no fences. No imports or timers.',
     'Await tools.name(args); failures reject. Use Promise.all for independent calls. Only text(value) and the last expression produce output.',
     'After 10000 ms use wait with the returned cell ID, not a new exec. Optional first line: // @exec: {"yield_time_ms":1000,"max_output_tokens":2000}',
-    ...Array.from(aliases, ([shape, name]) => `type ${name} = ${shape}`),
-    ...entries.map(({ tool, result }) => declaration(tool, aliases.get(result) ?? result)),
+    'api() lists work tools. Use api("name") for help, field notes and examples.',
   ].join('\n')
+
+  let description = header
+
+  const include = (line: string) => {
+    if (Buffer.byteLength(description) + 1 + Buffer.byteLength(line) > descriptionBudget) {
+      return false
+    }
+
+    description += '\n' + line
+
+    return true
+  }
+
+  const included = new Set<string>()
+
+  for (const { tool, args, result } of entries) {
+    const alias = aliases.get(result)
+    const line = declaration(tool.name, args, alias ?? result)
+    const definition = alias && !included.has(alias) ? `type ${alias} = ${result}\n` : ''
+
+    if (line.length > 256 || !include(definition + line)) {
+      include(`${accessor(tool.name)}(...) - see api(${JSON.stringify(tool.name)})`)
+    } else if (alias) {
+      included.add(alias)
+    }
+  }
+
+  const catalog = entries.map(({ tool, args, result }) => ({
+    name: tool.name,
+    help: [
+      declaration(tool.name, args, result),
+      tool.description,
+      ...fieldNotes(tool.inputSchema),
+    ].join('\n'),
+  }))
+
+  return { description, catalog }
 }

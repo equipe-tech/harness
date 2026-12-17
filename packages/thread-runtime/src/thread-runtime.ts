@@ -3,10 +3,8 @@ import { dirname, join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { AttachmentStore } from '@harness/agent-loop/attachment-store'
-import { codeModeCatalog } from '@harness/agent-loop/code-mode-tools'
 import { DirectoryInstructions } from '@harness/agent-loop/directory-instructions'
 import { ModelSettings } from '@harness/agent-loop/model-provider'
-import type { ModelCapability } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import {
   canonicalDatabase,
@@ -16,19 +14,18 @@ import {
 import { runLifecycleTags } from '@harness/agent-loop/thread-status'
 import { lifecycleEvent, ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
-import { ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
-import type { Tool } from '@harness/agent-loop/tool-registry'
+import { ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { ThreadSettings } from '@harness/contracts/thread-settings'
 import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
 import { closeLostCommandSessions } from '@harness/tools/command-session-closure'
 import { CommandSessions } from '@harness/tools/command-sessions'
-import { FileMutationLocks } from '@harness/tools/file-mutation-locks'
-import { makeWorkToolsLayer, workToolsLayer } from '@harness/tools/work-tools'
 import { Context, Data, Effect, FileSystem, Layer, Option, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { observeRun } from './run-observation.ts'
+import { workTools } from './runtime-tools.ts'
+import type { RuntimeLoop } from './runtime-tools.ts'
 import { storedProjects } from './saved-projects.ts'
 import type { ProjectHasFailedStart, SavedProject } from './saved-projects.ts'
 import { storedThreadArchives } from './thread-archives.ts'
@@ -403,45 +400,9 @@ export const threadRunIsLive = (filename: string, threadId: ThreadId) =>
     Effect.flatMap((path) => SqliteFileLock.isActive(path)),
   )
 
-const patchLocks = (filename: string) =>
-  Layer.unwrap(
-    canonicalDatabase(filename).pipe(
-      Effect.map((database) =>
-        FileMutationLocks.layerDirectory(join(dirname(database), 'patch-locks')),
-      ),
-    ),
-  )
+export { runtimeToolDefinitions, workToolServices } from './runtime-tools.ts'
 
-export const workToolServices = (filename: string, commands = CommandSessions.layer) =>
-  Layer.mergeAll(patchLocks(filename), commands).pipe(Layer.provide(BunServices.layer))
-
-const workTools = (renameBranch?: Tool) =>
-  (renameBranch ? makeWorkToolsLayer(renameBranch) : workToolsLayer).pipe(
-    Layer.provide(BunServices.layer),
-  )
-
-export const runtimeToolDefinitions = (
-  filename: string,
-  models: ReadonlyArray<ModelCapability>,
-  renameBranch?: Tool,
-) => {
-  const registry = workTools(renameBranch)
-
-  return Effect.map(ToolRegistry, ({ definitions }) => {
-    const catalog = codeModeCatalog(definitions, models)
-
-    return {
-      coordinator: catalog.coordinator,
-      worker: catalog.worker,
-      loop: AgentLoop.layerWithCatalog(catalog).pipe(Layer.provide(registry)),
-    }
-  }).pipe(
-    Effect.provide(registry),
-    Effect.provide([ThreadStore.sqlite(filename), workToolServices(filename)]),
-  )
-}
-
-export type RuntimeLoop = Effect.Success<ReturnType<typeof runtimeToolDefinitions>>['loop']
+export type { RuntimeLoop } from './runtime-tools.ts'
 
 export const runtimeConfiguration = (
   thread: Omit<typeof ModelSettings.Service, 'preferredAccount'> & {

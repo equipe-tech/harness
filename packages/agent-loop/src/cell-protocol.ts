@@ -12,12 +12,16 @@ export const workerFlag = {
 
 const CallId = Schema.Int.check(Schema.isGreaterThan(0))
 
+const CellTool = Schema.Struct({ name: Schema.NonEmptyString, help: Schema.String })
+
+export type CellTool = typeof CellTool.Type
+
 export const HostMessage = Schema.TaggedUnion({
   Start: {
     wasm: Schema.instanceOf(WebAssembly.Module),
     interrupt: Schema.instanceOf(SharedArrayBuffer),
     source: Schema.String,
-    tools: Schema.Array(Schema.NonEmptyString),
+    tools: Schema.Array(CellTool),
   },
   Result: {
     id: CallId,

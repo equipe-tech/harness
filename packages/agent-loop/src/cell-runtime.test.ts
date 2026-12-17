@@ -21,7 +21,11 @@ test('closes the worker and frees its slot after interrupting a busy QuickJS cel
       yield* Effect.scoped(
         Effect.gen(function* () {
           const worker = yield* openCellWorker(
-            { wasm, source: 'tools.enter({}); while (true) {}', tools: ['enter'] },
+            {
+              wasm,
+              source: 'tools.enter({}); while (true) {}',
+              tools: [{ name: 'enter', help: '' }],
+            },
             workers,
             thread,
             new CellOutput(),
@@ -50,7 +54,12 @@ test('keeps live workers in one thread from blocking another thread', async () =
       Effect.gen(function* () {
         const wasm = yield* compileCellRuntime
         const open = Scope.provide(scope)
-        const pending = { wasm, source: 'await tools.hold({})', tools: ['hold'] }
+
+        const pending = {
+          wasm,
+          source: 'await tools.hold({})',
+          tools: [{ name: 'hold', help: '' }],
+        }
 
         for (let i = 0; i < 8; i++) {
           yield* open(openCellWorker(pending, workers, thread, new CellOutput()))
@@ -100,15 +109,20 @@ test('delivers buffered prints at suspension and again after rendering the final
         const suspended = yield* Deferred.make<void>()
         const output: Array<string> = []
 
-        const worker = yield* openCellWorker({ wasm, source, tools: ['hold'] }, new Map(), thread, {
-          append: ({ text }) => {
-            output.push(text.slice(-8))
+        const worker = yield* openCellWorker(
+          { wasm, source, tools: [{ name: 'hold', help: '' }] },
+          new Map(),
+          thread,
+          {
+            append: ({ text }) => {
+              output.push(text.slice(-8))
 
-            if (output.length === 2) {
-              Deferred.doneUnsafe(suspended, Effect.void)
-            }
+              if (output.length === 2) {
+                Deferred.doneUnsafe(suspended, Effect.void)
+              }
+            },
           },
-        })
+        )
 
         const first = yield* worker.receive
 
@@ -170,16 +184,21 @@ test('coalesces huge prints while credit is held without delaying calls or compl
           42
         `
 
-        const worker = yield* openCellWorker({ wasm, source, tools: ['hold'] }, new Map(), thread, {
-          append: (batch) => {
-            batches.push({
-              bytes: Buffer.byteLength(batch.text),
-              truncated: batch.truncated === true,
-            })
+        const worker = yield* openCellWorker(
+          { wasm, source, tools: [{ name: 'hold', help: '' }] },
+          new Map(),
+          thread,
+          {
+            append: (batch) => {
+              batches.push({
+                bytes: Buffer.byteLength(batch.text),
+                truncated: batch.truncated === true,
+              })
 
-            output.append(batch)
+              output.append(batch)
+            },
           },
-        })
+        )
 
         const calls: Array<number> = []
 

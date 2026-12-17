@@ -5,6 +5,7 @@ import { Deferred, Effect, Fiber, Layer, Stream } from 'effect'
 
 import {
   assistantText,
+  exec,
   handle,
   hold,
   loopLayer,
@@ -49,6 +50,49 @@ test('estimates and sends one built-in ask even when the work registry declares 
   expect(request.tools.map(({ name }) => name)).toEqual(['exec', 'wait', 'ask'])
   expect(estimation).toEqual(request.tools)
   expect(estimation[0]?.description).not.toContain('tools.ask(')
+})
+
+test('bounds the UTF-8 index without removing omitted tools from discovery or execution', async () => {
+  const name = '📘'.repeat(325)
+
+  const tools = [name, 'read'].map((key) =>
+    testTool(key, { lockMode: 'none', run: () => Effect.succeed(key === name ? 17 : 42) }),
+  )
+
+  const provider = scriptedProvider([
+    () =>
+      Stream.make(
+        exec(
+          'lookup',
+          'const name = "📘".repeat(325); [api().includes(name), api(name).includes(name), await tools[name]({})]',
+        ),
+        responseEnded('ToolUse'),
+      ),
+    stop,
+  ])
+
+  await runWithLoop(
+    provider.layer,
+    tools,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+
+      yield* loop.submit(thread, 'Run the book tool.', 'Interrupt')
+
+      yield* loop.run(thread)
+    }),
+  )
+
+  const description = provider.requestAt(0).tools[0]?.description ?? ''
+
+  expect(Buffer.byteLength(description)).toBeLessThanOrEqual(2500)
+  expect(description).not.toContain('📘')
+  expect(description).toContain('tools.read(')
+
+  expect(provider.requestAt(1).messages.at(-1)).toMatchObject({
+    _tag: 'ToolResult',
+    outcome: { _tag: 'Completed', content: 'Script completed.\n[true,true,17]' },
+  })
 })
 
 test('interrupts a response without discarding closed items or stopping started tools', async () => {
@@ -146,7 +190,7 @@ test('interrupts a response without discarding closed items or stopping started 
   })
 
   expect(initial.tools[0]?.description).toContain(
-    'tools.read(args: Record<string, unknown>): Promise<unknown>\nRun read',
+    'tools.read(args: Record<string, unknown>): Promise<unknown>',
   )
 
   expect(initial.tools.map((tool) => Object.keys(tool).sort())).toEqual([
@@ -271,7 +315,7 @@ test('commits the usage of each ended response with its model and prompt size', 
       decision: 'End',
       model: 'stub',
       usage,
-      promptCharacters: 2861,
+      promptCharacters: 2940,
     },
   ])
 })
