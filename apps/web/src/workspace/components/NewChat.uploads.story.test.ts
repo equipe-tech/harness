@@ -2,13 +2,16 @@ import { expect, test } from 'bun:test'
 
 import { InputId } from '@harness/contracts/ids'
 import { AttachmentId } from '@harness/contracts/input-attachment'
-import { Story } from 'effect/ui/testing'
+import { Effect } from 'effect'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator, Story } from 'effect/ui/testing'
 
 import { imageAttachment } from '../../../../../packages/agent-loop/src/attachment.fixture.ts'
 import { noModelPreferences } from '../../settings/model-preferences.ts'
 import { DraftImage, ImageKey } from '../attachment-draft.ts'
 import { blankNewChatDraft } from '../new-chat-draft.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
+import { ChipEditor } from './ChipEditor.ts'
 import { UploadImage } from './Composer.ts'
 import { CreateThread, NewChatEvents, NewChatNoDeps } from './NewChat.ts'
 
@@ -72,4 +75,62 @@ test('restoring New chat resumes only the unfinished image and sends both attach
     inputId: 'send',
     attachmentIds: [imageAttachment.id, attachment.id],
   })
+})
+
+test('New chat accepts image drops over its header', () => {
+  Effect.runSync(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scene = yield* HtmlScene.make(
+          NewChatNoDeps,
+          {
+            project: null,
+            live: true,
+            skillsInSlashMenu: true,
+            models: noModelPreferences,
+          },
+          { slots: (h) => ({ header: h.h1.children('New chat') }) },
+        )
+
+        const title = HtmlLocator.role('heading', { name: 'New chat' })
+
+        scene
+          .loaded('newChat', {
+            quotas: {},
+            host: 'fixture',
+            projects: [{ name: 'fixture', path: '/fixture' }],
+            models: [
+              {
+                id: 'sol',
+                name: 'Sol',
+                provider: 'Codex',
+                thinkingLevels: ['low'],
+                speeds: ['standard'],
+                contextWindow: 500_000,
+                imageInput: true,
+              },
+            ],
+            accounts: [],
+            model: 'sol',
+            thinking: 'low',
+            speed: 'standard',
+          })
+          .loaded('checkout', { project: '/fixture', current: null, branches: [], worktrees: [] })
+          .expectMount(
+            ChipEditor({
+              value: { text: '', mentions: [] },
+              readOnly: false,
+              acceptsImages: true,
+              autofocus: true,
+            }),
+          )
+          .fire(title, 'dragenter')
+          .expect(Locator.text('Drop images to attach'))
+          .toExist()
+          .drop(title, { files: [new File(['image'], 'header.png', { type: 'image/png' })] })
+          .expect(Locator.text('Drop images to attach'))
+          .toBeAbsent()
+      }),
+    ),
+  )
 })

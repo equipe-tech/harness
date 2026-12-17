@@ -1,16 +1,22 @@
+import {
+  arrows,
+  characterDeletions,
+  deletions,
+  isModified,
+  lineBreaks,
+} from './chip-field-input.ts'
 import { fieldSurface, ordered } from './chip-field-surface.ts'
 import type { ChipNodes } from './chip-field-surface.ts'
 import {
   applyEdit,
   caretAt,
   editBetween,
-  insertedChips,
   mappedSelection,
   nextStop,
   restoredChips,
   snappedSelection,
 } from './chip-text.ts'
-import type { ChipLabel, ChipText, Edited, Selection, TextRange } from './chip-text.ts'
+import type { ChipText, Edited, Selection, TextRange } from './chip-text.ts'
 import { emptyHistory, recorded, redone, undone } from './edit-history.ts'
 import type { EditHistory, EditKind } from './edit-history.ts'
 
@@ -20,12 +26,17 @@ type FieldCaret = TextRange | null
 
 export type FocusCaret = 'End' | 'Kept'
 
-type FieldOptions<T> = {
+type FieldOptions<T, R> = {
+  readonly zone: HTMLElement
   readonly same: (first: ChipText<T>, second: ChipText<T>) => boolean
   readonly chips: ChipNodes<T>
-  readonly fileChips: (files: ReadonlyArray<File>) => ReadonlyArray<ChipLabel<T>>
+  readonly fileEdit: (
+    value: ChipText<T>,
+    at: TextRange,
+    files: ReadonlyArray<File>,
+  ) => { edited: Edited<T>; rejected: ReadonlyArray<R> }
   readonly renewed: (target: T, acceptsFiles: boolean) => T | undefined
-  readonly changed: (value: ChipText<T>, caret: FieldCaret) => void
+  readonly changed: (value: ChipText<T>, caret: FieldCaret, rejected: ReadonlyArray<R>) => void
   readonly moved: (caret: FieldCaret) => void
 }
 
@@ -45,25 +56,6 @@ const filesOf = (transfer: DataTransfer | null) => [...(transfer?.files ?? [])]
 
 const collapsed = (range: TextRange) => range.start === range.end
 
-const deletions = new Map<string, -1 | 1>([
-  ['deleteContentBackward', -1],
-  ['deleteContentForward', 1],
-  ['deleteWordBackward', -1],
-  ['deleteWordForward', 1],
-  ['deleteSoftLineBackward', -1],
-  ['deleteSoftLineForward', 1],
-  ['deleteHardLineBackward', -1],
-  ['deleteHardLineForward', 1],
-  ['deleteEntireSoftLine', -1],
-  ['deleteContent', -1],
-])
-
-const characterDeletions = new Set(['deleteContentBackward', 'deleteContentForward'])
-
-const lineBreaks = new Set(['insertLineBreak', 'insertParagraph'])
-
-const isModified = (event: KeyboardEvent) => event.metaKey || event.ctrlKey
-
 const sameCaret = (first: FieldCaret | undefined, second: FieldCaret) =>
   first === second ||
   (first !== undefined &&
@@ -72,16 +64,11 @@ const sameCaret = (first: FieldCaret | undefined, second: FieldCaret) =>
     first.start === second.start &&
     first.end === second.end)
 
-const arrows = new Map<string, -1 | 1>([
-  ['ArrowLeft', -1],
-  ['ArrowRight', 1],
-])
-
-export const attachChipField = <T>(
+export const attachChipField = <T, R>(
   node: HTMLElement,
   initial: ChipText<T>,
   initialFlags: FieldFlags,
-  options: FieldOptions<T>,
+  options: FieldOptions<T, R>,
 ): ChipField<T> => {
   const document = node.ownerDocument
   const surface = fieldSurface(node, options.chips)
@@ -131,15 +118,15 @@ export const attachChipField = <T>(
 
   const report = () => tell(caretNow())
 
-  const emit = () => {
+  const emit = (rejected: ReadonlyArray<R> = []) => {
     sent = [...sent, value]
 
     reported = caretNow()
 
-    options.changed(value, reported)
+    options.changed(value, reported, rejected)
   }
 
-  const commitEdit = (edited: Edited<T>, kind: EditKind) => {
+  const commitEdit = (edited: Edited<T>, kind: EditKind, rejected: ReadonlyArray<R> = []) => {
     if (flags.readOnly || options.same(edited.value, value)) {
       paint()
 
@@ -150,7 +137,7 @@ export const attachChipField = <T>(
 
     show({ value: edited.value, selection: caretAt(edited.caret) })
 
-    emit()
+    emit(rejected)
   }
 
   const commit = (range: TextRange, insert: ChipText<T> | undefined, kind: EditKind) =>
@@ -315,7 +302,13 @@ export const attachChipField = <T>(
 
   const insertFiles = (files: ReadonlyArray<File>, at: TextRange) => {
     if (flags.acceptsFiles && files.length > 0) {
-      commitEdit(insertedChips(value, at, options.fileChips(files)), 'Other')
+      const { edited, rejected } = options.fileEdit(value, at, files)
+
+      if (edited.value === value) {
+        options.changed(value, caretNow(), rejected)
+      } else {
+        commitEdit(edited, 'Other', rejected)
+      }
     }
   }
 
@@ -335,40 +328,44 @@ export const attachChipField = <T>(
     }
   }
 
-  const pointOffset = (x: number, y: number) => {
-    if (typeof document.caretPositionFromPoint === 'function') {
-      const position = document.caretPositionFromPoint(x, y)
+  const dropFiles = (files: ReadonlyArray<File>) => {
+    const at = caretAt(selection.direction === 'backward' ? selection.start : selection.end)
 
-      return position === null ? undefined : surface.offsetOf(position.offsetNode, position.offset)
+    if (flags.acceptsFiles) {
+      node.focus({ preventScroll: true })
+
+      insertFiles(files, at)
     }
-
-    const range =
-      typeof document.caretRangeFromPoint === 'function' ? document.caretRangeFromPoint(x, y) : null
-
-    return range === null ? undefined : surface.offsetOf(range.startContainer, range.startOffset)
   }
 
-  const dropOffset = (event: DragEvent) =>
-    caretAt(pointOffset(event.clientX, event.clientY) ?? value.text.length)
-
-  const onDrop = (event: DragEvent) => {
-    event.preventDefault()
-
-    const files = filesOf(event.dataTransfer)
+  const dropText = (event: DragEvent) => {
     const text = event.dataTransfer?.getData('text/plain') ?? ''
 
-    if (flags.readOnly || (files.length === 0 && text === '')) {
+    if (text !== '') {
+      const at = caretAt(surface.offsetAt(event.clientX, event.clientY) ?? value.text.length)
+
+      node.focus({ preventScroll: true })
+
+      commit(at, plain(text), 'Other')
+    }
+  }
+
+  const onDrop = (event: DragEvent) => {
+    const files = filesOf(event.dataTransfer)
+    const inField = event.composedPath().includes(node)
+
+    if (files.length > 0 || inField) {
+      event.preventDefault()
+    }
+
+    if (flags.readOnly) {
       return
     }
 
-    const at = dropOffset(event)
-
-    node.focus()
-
     if (files.length > 0) {
-      insertFiles(files, at)
-    } else {
-      commit(at, plain(text), 'Other')
+      dropFiles(files)
+    } else if (inField) {
+      dropText(event)
     }
   }
 
@@ -440,7 +437,7 @@ export const attachChipField = <T>(
 
   node.addEventListener('paste', onPaste, { signal })
 
-  node.addEventListener('drop', onDrop, { signal })
+  options.zone.addEventListener('drop', onDrop, { signal })
 
   node.addEventListener('dragover', (event) => event.preventDefault(), { signal })
 

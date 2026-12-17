@@ -9,12 +9,16 @@ import {
   ImageKey,
   removedImage,
   uploadedImage,
+  uploadFailureText,
 } from './attachment-draft.ts'
+import { caretAt } from './chip-text.ts'
 import { Trigger, withoutTriggerText } from './composer-trigger.ts'
 import {
   editedChips,
+  insertedImages,
   renewedChip,
   submittedMentions,
+  unchippedCount,
   uploadedChipImage,
   withChipsOfImages,
 } from './image-chips.ts'
@@ -208,4 +212,59 @@ test('sends a skill chip by name and source without a path', () => {
   expect(submittedMentions({ ...blankDraft, message })).toEqual([
     { start: 4, end: 12, target: { _tag: 'Skill', name: 'testing', source: 'Project' } },
   ])
+})
+
+test('only previews and uploads validated files within the remaining attachment slots', () => {
+  const draft = addedImages(blankDraft, [picked('picker'), chart, picked('third')]).draft
+  const current = { ...draft, message: withChart }
+
+  const { edited, rejected } = insertedImages(
+    withChart,
+    caretAt(0),
+    [
+      new File(['text'], 'notes.txt', { type: 'text/plain' }),
+      new File([new Uint8Array(5_242_881)], 'huge.png', { type: 'image/png' }),
+      picked('ok').file,
+      picked('extra').file,
+    ],
+    unchippedCount(withChart, current.images),
+  )
+
+  expect(edited.value.text).toBe('ok.png Compare chart.png now')
+  expect(rejected).toEqual(['InvalidAttachmentType', 'AttachmentTooLarge', 'TooManyAttachments'])
+
+  const result = editedChips(current, edited.value, rejected)
+
+  expect(result.uploads.map(({ file }) => file.name)).toEqual(['ok.png'])
+
+  expect(uploadFailureText(result.draft.uploadErrors)).toBe(
+    'Attach a PNG, JPEG, GIF, or WebP image. An image exceeds the attachment size limit. Remove an attachment before adding more images.',
+  )
+})
+
+test('reports an image that cannot fit even when no edit reaches the field', () => {
+  const message = { text: 'x'.repeat(9999), mentions: [] }
+  const { edited, rejected } = insertedImages(message, caretAt(9999), [picked('shot').file], 0)
+  const result = editedChips({ ...blankDraft, message }, edited.value, rejected)
+
+  expect(edited.value).toBe(message)
+  expect(result.uploads).toEqual([])
+
+  expect(uploadFailureText(result.draft.uploadErrors)).toBe(
+    'An image name did not fit. Shorten the message or use the attachment picker.',
+  )
+})
+
+test('a name that cannot fit does not consume the final slot or hide a later shorter name', () => {
+  const message = { text: 'x'.repeat(9993), mentions: [] }
+
+  const { edited, rejected } = insertedImages(
+    message,
+    caretAt(9993),
+    [picked('too-long').file, picked('a').file],
+    3,
+  )
+
+  expect(edited.value.text.slice(9993)).toBe(' a.png ')
+  expect(rejected).toEqual(['ImageNameTooLong'])
 })

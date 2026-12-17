@@ -21,13 +21,13 @@ import { icon } from '#components/Icon'
 import { threadStatus } from '#components/ThreadStatus'
 
 import { attachmentIds, isFull, isUploading } from '../attachment-draft.ts'
-import type { DraftImage, ImageKey } from '../attachment-draft.ts'
+import type { DraftImage, FileRejection, ImageKey } from '../attachment-draft.ts'
 import type { Caret } from '../composer-trigger.ts'
 import type { MessageDraft } from '../message-draft.ts'
 import { modelLabel } from '../model-menu.ts'
 import { quotaPaused } from '../quota-pause.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
-import { chipEditor } from './ChipEditor.ts'
+import { chipEditor, imageDropZone } from './ChipEditor.ts'
 import type { FieldKeys } from './ChipEditor.ts'
 import { composerDrawer, fieldDrawer } from './ComposerDrawer.ts'
 import type { Drawer } from './ComposerDrawer.ts'
@@ -123,7 +123,7 @@ export const contextLabel = <M>(h: Html.H<M>, name: IconName, label: string, det
 
 export type ImageControls<M> = {
   readonly images: ReadonlyArray<DraftImage>
-  readonly uploadErrors: ReadonlyArray<WorkspaceError['reason']>
+  readonly uploadErrors: ReadonlyArray<WorkspaceError['reason'] | FileRejection>
   readonly sending: boolean
   readonly accepting: boolean
   readonly add: (files: ReadonlyArray<File>) => M
@@ -134,7 +134,7 @@ export type ImageControls<M> = {
 
 export const fieldDrop = <M>(controls: ImageControls<M>) =>
   controls.accepting
-    ? { draggedIn: controls.draggedIn, draggedOut: controls.draggedOut }
+    ? { draggedIn: controls.draggedIn, draggedOut: controls.draggedOut, images: controls.images }
     : undefined
 
 const pickerKey = <M>(controls: ImageControls<M> | undefined) =>
@@ -209,7 +209,7 @@ export const imageDropArea = <M, R, Node extends HTMLElement, Tag extends 'main'
   drop: ImageDrop<M>,
 ) => {
   const { images } = drop
-  const listening = area.on('dragleave', () => drop.draggedOut)
+  const listening = area.attr(imageDropZone, '').on('dragleave', () => drop.draggedOut)
 
   if (images === undefined || !images.accepting) {
     return { area: listening, overlay: null }
@@ -218,7 +218,7 @@ export const imageDropArea = <M, R, Node extends HTMLElement, Tag extends 'main'
   return {
     area: listening
       .dropTarget({ accepts: ['Files'], dropEffect: 'copy' })
-      .on('drop', ({ files }) => images.add(files))
+      .on('drop', () => drop.draggedOut)
       .on('dragenter', () => drop.draggedIn),
     overlay: drop.dragging && imageDropOverlay(h),
   }
@@ -344,7 +344,7 @@ type Controls<M> = {
   readonly stopping: boolean
   readonly picker: ReadonlyArray<string> | null
   readonly notice: string | undefined
-  readonly edit: (message: MessageDraft, caret: Caret) => M
+  readonly edit: (message: MessageDraft, caret: Caret, rejected: ReadonlyArray<FileRejection>) => M
   readonly moved: (caret: Caret) => M
   readonly drawer: Drawer<M> | undefined
   readonly modelMenu: boolean

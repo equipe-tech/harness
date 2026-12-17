@@ -16,6 +16,7 @@ import type { ModelPreferences } from '../settings/model-preferences.ts'
 import {
   attachmentDraftFields,
   attachmentFailureCopy,
+  FileRejections,
   hasSendableContent,
   ImageKey,
   isUploading,
@@ -47,7 +48,7 @@ const Reason = WorkspaceError.fields.reason
 export const isWorktreeName = Schema.is(WorktreeName)
 
 export const NewChatMessage = UiSchema.TaggedEnum({
-  EditedDraft: { message: MessageDraft, caret: Caret },
+  EditedDraft: { message: MessageDraft, caret: Caret, rejected: FileRejections },
   MovedCaret: { caret: Caret },
   HighlightedDrawerRow: { row: Schema.NullOr(Schema.String), trigger: Trigger.cases.Open },
   ClosedDrawer: { trigger: Trigger.cases.Open },

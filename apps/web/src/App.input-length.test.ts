@@ -6,7 +6,6 @@ import { HtmlLocator } from 'effect/ui/html/testing'
 
 import { threadScene } from './app-scene.test-utils.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
-import type { FieldChange } from './workspace/components/ChipEditor.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
 
 const id = ThreadId.make('thread-length')
@@ -42,8 +41,8 @@ const workspace: Workspace = {
   preview: false,
 }
 
-const filled = (length: number): FieldChange => ({
-  _tag: 'Edited',
+const filled = (length: number) => ({
+  _tag: 'Edited' as const,
   message: { text: 'a'.repeat(length), mentions: [] },
   caret: { start: length, end: length },
 })
@@ -65,4 +64,19 @@ test('warns in the thread composer at the 10,000 character limit after the run f
     .mounted(ChipEditor, filled(9999))
     .expect(notice)
     .toHaveText('The run stopped before it finished.')
+})
+
+test('shows file rejections even when the dropped batch leaves the message unchanged', () => {
+  const before = filled(9999)
+
+  threadScene(workspace)({ ...failed, imageInput: true })
+    .mounted(ChipEditor, before)
+    .mounted(ChipEditor, {
+      ...before,
+      rejected: ['InvalidAttachmentType', 'ImageNameTooLong'],
+    })
+    .expect(notice)
+    .toHaveText(
+      'Attach a PNG, JPEG, GIF, or WebP image. An image name did not fit. Shorten the message or use the attachment picker.',
+    )
 })

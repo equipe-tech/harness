@@ -454,25 +454,3 @@ test('uses a fresh input ID when an automatic branch gets an explicit name', () 
     { inputId: 'named', checkout: { _tag: 'NewWorktree', base: 'main', name: 'feature/Login' } },
   ])
 })
-
-test('ends the drag over the new chat when the images drop', () => {
-  const story = Story.start(NewChatNoDeps, {
-    project: null,
-    live: true,
-    skillsInSlashMenu: true,
-    models: noModelPreferences,
-  })
-    .loaded('newChat', choices)
-    .loaded('checkout', checkout)
-    .send(NewChatMessage.DraggedFilesIn())
-    .send(
-      NewChatMessage.AddedImages({
-        images: [
-          { key: ImageKey.make('dropped'), file: new File(['d'], 'd.png', { type: 'image/png' }) },
-        ],
-      }),
-    )
-    .keepPending(UploadImage)
-
-  expect(story.model.draggingFiles).toBe(false)
-})

@@ -18,6 +18,7 @@ import { AppMessage, foreground, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel, Stop } from './app-state.ts'
 import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
 import type { Preferences } from './settings/preferences.ts'
+import type { FileRejection } from './workspace/attachment-draft.ts'
 import { pickedImages } from './workspace/attachment-draft.ts'
 import { composer, imageDropArea } from './workspace/components/Composer.ts'
 import type { ImageControls } from './workspace/components/Composer.ts'
@@ -358,8 +359,12 @@ const homeSheet = (h: H, state: AppModel, listed: string | undefined) => {
     image === null ? home : home.attr('data-backdrop', '').onMount(paintBackdrop(background, image))
   ).children(
     backdrop(h, background, image),
-    sheetHeader(h, state, { title: 'New chat', summary: undefined, detail: undefined }),
-    newChat(h, state, listed),
+    newChat(
+      h,
+      state,
+      listed,
+      sheetHeader(h, state, { title: 'New chat', summary: undefined, detail: undefined }),
+    ),
   )
 }
 
@@ -466,7 +471,8 @@ const renderDraft = (
     notice:
       outboxNotice(draft, state.manualNavigation) ??
       composerNotice(thread, draft, stop, save.failure, archive.error),
-    edit: (message: MessageDraft, caret: Caret) => AppMessage.EditedDraft({ id, message, caret }),
+    edit: (message: MessageDraft, caret: Caret, rejected: ReadonlyArray<FileRejection>) =>
+      AppMessage.EditedDraft({ id, message, caret, rejected }),
     moved: (caret: Caret) => AppMessage.MovedCaret({ id, caret }),
     drawer: threadDrawer(draft, context, mentionable, state.preferences.skillsInSlashMenu),
     modelMenu: state.modelMenu === id,

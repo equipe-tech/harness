@@ -5,7 +5,7 @@ import { BrowserHost, Html } from 'effect/ui/html'
 import { withoutChips } from '../chip-text.ts'
 import { Caret } from '../composer-trigger.ts'
 import { ChipTarget, MessageDraft } from '../message-draft.ts'
-import { chipEditor } from './ChipEditor.ts'
+import { chipEditor, imageDropZone } from './ChipEditor.ts'
 import { composerFrame, sendButton } from './Composer.ts'
 
 const Draft = Schema.Struct({ message: MessageDraft, caret: Caret })
@@ -14,11 +14,14 @@ const Message = UiSchema.TaggedEnum({
   EditedDraft: Draft.fields,
   RemovedMention: {},
   SubmittedDraft: {},
+  Dragged: {},
 })
 
 const Events = UiSchema.TaggedEnum({ Submitted: Draft.fields })
 const submit = () => Message.SubmittedDraft()
 const tail = document.body.hasAttribute('data-long') ? '\nrow'.repeat(60) : ''
+const zone = document.body.hasAttribute('data-drop')
+const drop = { draggedIn: Message.Dragged(), draggedOut: Message.Dragged() }
 
 const Fixture = Html.component({
   name: 'ChipEditorFixture',
@@ -37,9 +40,10 @@ const Fixture = Html.component({
     EditedDraft: (_, { message, caret }) => ({ message, caret }),
     RemovedMention: ($) => $.evolve({ message: withoutChips($.model.message, () => true) }),
     SubmittedDraft: ($) => $.emit(Events.Submitted($.model)),
+    Dragged: ($) => $.model,
   },
-  view: (h, model) =>
-    composerFrame(h, {
+  view: (h, model) => {
+    const frame = composerFrame(h, {
       label: 'Test',
       live: true,
       notice: undefined,
@@ -55,7 +59,7 @@ const Fixture = Html.component({
           edit: (message, caret) => Message.EditedDraft({ message, caret }),
           moved: undefined,
           submit,
-          drop: undefined,
+          drop: zone ? drop : undefined,
           drawer: undefined,
         }),
         h.button
@@ -64,7 +68,10 @@ const Fixture = Html.component({
           .children('Remove mention'),
         sendButton(h, { sending: false, disabled: false }),
       ],
-    }),
+    })
+
+    return zone ? h.div.attr(imageDropZone, '').children(h.h1.children('Zone'), frame) : frame
+  },
 })
 
 Effect.gen(function* () {

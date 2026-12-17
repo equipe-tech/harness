@@ -4,13 +4,14 @@ import { Html } from 'effect/ui/html'
 
 import { iconElement, providerIconElement } from '#components/Icon'
 
-import { pickedImages } from '../attachment-draft.ts'
+import type { DraftImage, FileRejection } from '../attachment-draft.ts'
+import { FileRejections } from '../attachment-draft.ts'
 import type { ChipNodes } from '../chip-field-surface.ts'
 import { attachChipField } from '../chip-field.ts'
 import { attachComposerFocus } from '../composer-focus.ts'
 import { Caret } from '../composer-trigger.ts'
 import { fileName } from '../file-mentions.ts'
-import { renewedChip } from '../image-chips.ts'
+import { insertedImages, renewedChip, unchippedCount } from '../image-chips.ts'
 import { ChipTarget, MessageDraft, sameMessage } from '../message-draft.ts'
 import type { FieldDrawer } from './ComposerDrawer.ts'
 import { mentionChipClass, mentionThumbnailClass } from './MentionChip.ts'
@@ -68,19 +69,18 @@ const chipNodes = (document: Document): ChipNodes<ChipTarget> => ({
 })
 
 const FieldChange = Schema.TaggedUnion({
-  Edited: { message: ShownMessage, caret: Caret },
+  Edited: { message: ShownMessage, caret: Caret, rejected: FileRejections },
   Moved: { caret: Caret },
 })
 
 export type FieldChange = typeof FieldChange.Type
 
+export const imageDropZone = 'data-image-drop'
+
 const messageField = Html.customElement({
   tag: 'message-field',
   events: { 'field-change': FieldChange },
 })
-
-const fileChips = (files: ReadonlyArray<File>) =>
-  pickedImages(files).map((image) => ({ label: image.file.name, target: ChipTarget.Image(image) }))
 
 export const ChipEditor = Mount.makeStream(
   'ChipEditor',
@@ -89,13 +89,16 @@ export const ChipEditor = Mount.makeStream(
       value: ShownMessage,
       readOnly: Schema.Boolean,
       acceptsImages: Schema.Boolean,
+      unchipped: Schema.optionalKey(Schema.Int),
       autofocus: Schema.optionalKey(Schema.Boolean),
     },
   },
-  (node: HTMLElement, { value, readOnly, acceptsImages, autofocus }, changes) =>
+  (node: HTMLElement, { value, readOnly, acceptsImages, autofocus, unchipped }, changes) =>
     typeof MutationObserver === 'undefined'
       ? Stream.never
       : Stream.callback<FieldChange>((queue) => {
+          let extra = unchipped ?? 0
+
           const publish = (detail: FieldChange) => {
             const event = new CustomEvent('field-change', { detail, cancelable: true })
 
@@ -107,16 +110,18 @@ export const ChipEditor = Mount.makeStream(
           return Effect.gen(function* () {
             const field = yield* Effect.acquireRelease(
               Effect.sync(() =>
-                attachChipField(
+                attachChipField<ChipTarget, FileRejection>(
                   node,
                   value,
                   { readOnly, acceptsFiles: acceptsImages },
                   {
+                    zone: node.closest<HTMLElement>(`[${imageDropZone}]`) ?? node,
                     same: sameMessage,
                     chips: chipNodes(node.ownerDocument),
-                    fileChips,
+                    fileEdit: (message, at, files) => insertedImages(message, at, files, extra),
                     renewed: renewedChip,
-                    changed: (message, caret) => publish({ _tag: 'Edited', message, caret }),
+                    changed: (message, caret, rejected) =>
+                      publish({ _tag: 'Edited', message, caret, rejected }),
                     moved: (caret) => publish({ _tag: 'Moved', caret }),
                   },
                 ),
@@ -133,6 +138,8 @@ export const ChipEditor = Mount.makeStream(
 
             yield* Stream.runForEach(changes, (next) =>
               Effect.sync(() => {
+                extra = next.unchipped ?? 0
+
                 field.receive(next.value, {
                   readOnly: next.readOnly,
                   acceptsFiles: next.acceptsImages,
@@ -145,7 +152,11 @@ export const ChipEditor = Mount.makeStream(
         }),
 )
 
-type Drop<M> = { readonly draggedIn: M; readonly draggedOut: M }
+type Drop<M> = {
+  readonly images?: ReadonlyArray<DraftImage>
+  readonly draggedIn: M
+  readonly draggedOut: M
+}
 
 export type FieldKeys<M> = {
   readonly escape: M | undefined
@@ -157,7 +168,9 @@ type Field<M> = {
   readonly message: MessageDraft
   readonly placeholder: string
   readonly readOnly: boolean
-  readonly edit: ((message: MessageDraft, caret: Caret) => M) | undefined
+  readonly edit:
+    | ((message: MessageDraft, caret: Caret, rejected: ReadonlyArray<FileRejection>) => M)
+    | undefined
   readonly moved: ((caret: Caret) => M) | undefined
   readonly submit: (() => M) | undefined
   readonly drop: Drop<M> | undefined
@@ -168,7 +181,7 @@ type Field<M> = {
 
 const changeMessage = <M>(field: Field<M>, change: FieldChange) =>
   change._tag === 'Edited'
-    ? field.edit?.(change.message, change.caret)
+    ? field.edit?.(change.message, change.caret, change.rejected ?? [])
     : field.moved?.(change.caret)
 
 const isPlain = ({ shift, alt, ctrl, meta, repeat }: Html.KeyPayload) =>
@@ -191,6 +204,7 @@ const pressedKey = <M>(field: Field<M>, press: Html.KeyPayload) =>
 export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
   const { autofocusKey } = field
   const host = messageField(h)
+  const unchipped = unchippedCount(field.message, field.drop?.images)
 
   const editor = (autofocusKey === undefined ? host : host.key(autofocusKey))
     .class('message-field')
@@ -214,6 +228,7 @@ export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
         value: field.message,
         readOnly: field.readOnly,
         acceptsImages: field.drop !== undefined,
+        ...(unchipped > 0 && { unchipped }),
         ...(autofocusKey !== undefined && { autofocus: true }),
       }).pipe(Mount.map((change) => changeMessage(field, change) ?? Component.noop)),
     )
