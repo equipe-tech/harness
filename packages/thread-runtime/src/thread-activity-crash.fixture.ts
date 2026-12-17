@@ -14,7 +14,7 @@ await Effect.flatMap(SqliteFileLock, (lock) =>
       database.exec('PRAGMA cache_size = 1; UPDATE saved SET value = randomblob(65536);')
     }).pipe(
       Effect.andThen(Effect.promise(() => Bun.write(Bun.stdout, 'ready\n'))),
-      Effect.andThen(Effect.never),
+      Effect.andThen(Effect.promise(() => Bun.stdin.text())),
     ),
   ),
 ).pipe(

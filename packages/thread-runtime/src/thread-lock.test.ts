@@ -84,7 +84,7 @@ const observeCrash = () =>
               new URL('./thread-activity-crash.fixture.ts', import.meta.url).pathname,
               filename,
             ],
-            { stdout: 'pipe', stderr: 'inherit' },
+            { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' },
           ),
         ),
         (child) => Effect.sync(() => child.kill()),
