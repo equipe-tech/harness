@@ -7,7 +7,8 @@ import { Context, Deferred, Effect, Layer, Option, Result } from 'effect'
 import { AttachmentStore } from './attachment-store.ts'
 import { playCell } from './cell-playback.ts'
 import type { CellStart } from './cell-playback.ts'
-import type { WorkerMessage } from './cell-protocol.ts'
+import type { CellTool, WorkerMessage } from './cell-protocol.ts'
+import { checkpointReads } from './cell-recovery.ts'
 import { CellStream, compileCellRuntime } from './cell-runtime.ts'
 import type { CellValues } from './cell-values.ts'
 import { ThreadStore } from './thread-store.ts'
@@ -19,7 +20,12 @@ export type CellOwner = { readonly threadId: ThreadId; readonly runId: RunId }
 type Closure = 'Cancelled' | 'RunEnded' | 'Terminated' | 'Interrupted'
 
 type Terminal =
-  | { readonly _tag: 'Completed'; readonly value?: string; readonly truncated?: true }
+  | {
+      readonly _tag: 'Completed'
+      readonly value?: string
+      readonly truncated?: true
+      readonly checkpoint?: string
+    }
   | {
       readonly _tag: 'Failed'
       readonly message: string
@@ -132,7 +138,12 @@ const finishCell = Effect.fnUntraced(function* (
   }
 
   const { writes, ...output } = state
-  const completed = { ...event, status: 'Completed' } as const
+
+  const completed = {
+    ...event,
+    status: 'Completed',
+    ...(output.checkpoint && { checkpoint: output.checkpoint }),
+  } as const
 
   const saved = yield* store.commitCell(cell.threadId, completed, writes ?? [], stopped)
 
@@ -158,9 +169,11 @@ const settleCalls = (cell: Cell): Effect.Effect<void> =>
         )
   })
 
-let compiledRuntimePromise: Promise<WebAssembly.Module> | null = null
+type Runtime = Effect.Success<typeof compileCellRuntime>
 
-const sharedCellRuntime: Effect.Effect<WebAssembly.Module, ToolFailure> = Effect.suspend(() => {
+let compiledRuntimePromise: Promise<Runtime> | null = null
+
+const sharedCellRuntime: Effect.Effect<Runtime, ToolFailure> = Effect.suspend(() => {
   const current =
     compiledRuntimePromise ??
     Effect.runPromise(compileCellRuntime).catch((error: unknown) => {
@@ -181,6 +194,11 @@ export class CodeModeCells extends Context.Service<
   CodeModeCells,
   {
     readonly start: (input: CellStart) => Effect.Effect<CellId, ToolFailure>
+    readonly checkpoint: (
+      owner: CellOwner,
+      cellId: CellId,
+      tools: ReadonlyArray<CellTool>,
+    ) => Effect.Effect<ReturnType<typeof checkpointReads>, ToolFailure>
     readonly observe: (
       owner: CellOwner,
       cellId: CellId,
@@ -219,7 +237,7 @@ export class CodeModeCells extends Context.Service<
         Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
             const execute = runtime.pipe(
-              Effect.flatMap((wasm) => playCell(cell, input, snapshot, wasm, workers)),
+              Effect.flatMap((compiled) => playCell(cell, input, snapshot, compiled, workers)),
               Effect.raceFirst(
                 Deferred.await(cell.stop).pipe(
                   Effect.tap((reason) =>
@@ -288,7 +306,7 @@ export class CodeModeCells extends Context.Service<
             const event = { _tag: 'CellStarted', runId, cellId: id, toolCallId, ...replay } as const
 
             const started: Effect.Effect<{ snapshot: CellValues }, ThreadStoreError> =
-              'replay' in input
+              'replay' in input || input.durable
                 ? store.append(threadId, event).pipe(Effect.as({ snapshot: [] }))
                 : store.startCell(threadId, event)
 
@@ -391,6 +409,16 @@ export class CodeModeCells extends Context.Service<
 
       return CodeModeCells.of({
         start,
+        checkpoint: ({ threadId, runId }, cellId, tools) =>
+          store.read(threadId).pipe(
+            Effect.map((history) => checkpointReads(history, runId, cellId, tools)),
+            Effect.mapError(
+              () =>
+                new ToolFailure({
+                  message: 'Could not read the checkpoint journal. No live tools ran.',
+                }),
+            ),
+          ),
         observe,
         hasRun: (owner) =>
           Effect.sync(

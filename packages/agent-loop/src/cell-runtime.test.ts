@@ -22,7 +22,7 @@ test('closes the worker and frees its slot after interrupting a busy QuickJS cel
 
   const occupied = await Effect.runPromise(
     Effect.gen(function* () {
-      const wasm = yield* compileCellRuntime
+      const { wasm } = yield* compileCellRuntime
 
       yield* Effect.scoped(
         Effect.gen(function* () {
@@ -58,7 +58,7 @@ test('keeps live workers in one thread from blocking another thread', async () =
   const { saturated, result } = await Effect.runPromise(
     Effect.scopedWith((scope) =>
       Effect.gen(function* () {
-        const wasm = yield* compileCellRuntime
+        const { wasm } = yield* compileCellRuntime
         const open = Scope.provide(scope)
 
         const pending = {
@@ -101,7 +101,7 @@ test('delivers buffered prints at suspension and again after rendering the final
   const result = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const wasm = yield* compileCellRuntime
+        const { wasm } = yield* compileCellRuntime
 
         const source = `
           const pending = tools.hold({});
@@ -177,7 +177,7 @@ test('flushes one yield through held print credit without flooding the host or l
   const result = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const wasm = yield* compileCellRuntime
+        const { wasm } = yield* compileCellRuntime
 
         const source = `
           text("first");
@@ -235,7 +235,7 @@ test('coalesces huge prints while credit is held without delaying calls or compl
   const result = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const wasm = yield* compileCellRuntime
+        const { wasm } = yield* compileCellRuntime
 
         const source = `
           const large = "ø".repeat(12582912);

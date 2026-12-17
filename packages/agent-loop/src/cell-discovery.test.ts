@@ -10,7 +10,7 @@ const discover = (source: string, tools: ReadonlyArray<CellTool>) =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const wasm = yield* compileCellRuntime
+        const { wasm } = yield* compileCellRuntime
 
         const worker = yield* openCellWorker(
           { wasm, source, tools },

@@ -36,6 +36,10 @@ _Avoid_: Code interpreter, sandbox
 One script run in code mode, which can outlive one model request and continue through `wait`.
 _Avoid_: Snippet, job
 
+**Cell checkpoint**:
+A point where a read-only script releases its worker so the same run can later continue computing from recorded reads.
+_Avoid_: VM snapshot, saved worker
+
 **Cell image**:
 An image that a script explicitly outputs to the model as part of an `exec` or `wait` result.
 _Avoid_: Input attachment
