@@ -877,7 +877,7 @@ textarea:focus-visible {
   height: var(--title-bar);
   padding-inline: var(--space-6);
 }
-.sheet-home > .sheet-header {
+.sheet-home .sheet-header {
   display: none;
 }
 .desktop-rail-header,
@@ -3995,6 +3995,9 @@ textarea:focus-visible {
   }
 }
 
+.new-chat-sheet {
+  display: contents;
+}
 .new-chat {
   position: relative;
   grid-row: 2 / -1;
@@ -5749,7 +5752,7 @@ textarea:focus-visible {
   .shell-rail-collapsed > .rail-resizer:not(:hover, :focus-visible, [data-resizing]) .resizer-grip {
     background: transparent;
   }
-  .shell-rail-collapsed .sheet-home > .sheet-header {
+  .shell-rail-collapsed .sheet-home .sheet-header {
     display: flex;
   }
 }
@@ -5865,7 +5868,7 @@ textarea:focus-visible {
     display: none;
   }
   .sheet-header,
-  .sheet-home > .sheet-header {
+  .sheet-home .sheet-header {
     display: grid;
     grid-template-columns: auto auto minmax(0, 1fr) auto auto auto;
     gap: 0;
@@ -6483,7 +6486,7 @@ textarea:focus-visible {
     outline: none;
   }
   .sheet-header,
-  .sheet-home > .sheet-header,
+  .sheet-home .sheet-header,
   .worker-tabs {
     min-height: var(--title-bar);
     app-region: drag;
@@ -6556,7 +6559,7 @@ textarea:focus-visible {
       padding-inline-start: var(--window-controls-inset);
     }
     .sheet-header,
-    .sheet-home > .sheet-header {
+    .sheet-home .sheet-header {
       display: flex;
       padding-inline: var(--space-3);
     }
@@ -6614,7 +6617,7 @@ textarea:focus-visible {
       isolation: isolate;
     }
     .sheet-header,
-    .sheet-home > .sheet-header {
+    .sheet-home .sheet-header {
       grid-template-rows: var(--title-bar) auto;
       padding-block: 0;
       padding-inline-start: var(--window-controls-inset);

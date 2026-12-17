@@ -123,6 +123,7 @@ export class CreateThread extends Command.Service<CreateThread>()('workspace/Cre
 
 const NewChatDef = Html.component({
   name: 'NewChat',
+  slots: ['header'],
   props: Schema.Struct({
     project: Schema.NullOr(Schema.String),
     draft: Schema.optionalKey(Schema.NullOr(NewChatDraft)),
@@ -297,14 +298,14 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
 
   const drawer = newChatDrawer(model, h.queries.files, h.queries.skills, h.props.skillsInSlashMenu)
 
-  const { area, overlay } = imageDropArea(h, h.div.class('new-chat'), {
+  const { area, overlay } = imageDropArea(h, h.div.class('new-chat-sheet'), {
     images,
     dragging: model.draggingFiles,
     draggedIn: NewChatMessage.DraggedFilesIn(),
     draggedOut: NewChatMessage.DraggedFilesOut(),
   })
 
-  return area.children(
+  const composer = h.div.class('new-chat').children(
     composerFrame(h, {
       drawer,
       label: 'New chat',
@@ -340,9 +341,10 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
         }),
       ],
     }),
-    overlay,
     ...projectSources(h, model),
   )
+
+  return area.children(h.slots.header, composer, overlay)
 })
 
 const updateChat = NewChatDef.update({
@@ -447,20 +449,25 @@ export const NewChatNoDeps = NewChatDef.make({
     if (model.sending && model.submitted) {
       const { text } = submittedMessage(model.submitted, model.images)
 
-      return startingConversation(h, text, preparation(model.submitted))
+      return h.div
+        .class('new-chat-sheet')
+        .children(h.slots.header, startingConversation(h, text, preparation(model.submitted)))
     }
 
     const { newChat } = h.queries
 
     if (!AsyncResult.isSuccess(newChat)) {
-      return h.div
-        .class('workspace-notice')
-        .attr('role', AsyncResult.isFailure(newChat) ? 'alert' : 'status')
-        .children(
-          AsyncResult.isFailure(newChat)
-            ? 'Could not load projects and models. Refresh to try again.'
-            : 'Loading projects…',
-        )
+      return h.div.class('new-chat-sheet').children(
+        h.slots.header,
+        h.div
+          .class('workspace-notice')
+          .attr('role', AsyncResult.isFailure(newChat) ? 'alert' : 'status')
+          .children(
+            AsyncResult.isFailure(newChat)
+              ? 'Could not load projects and models. Refresh to try again.'
+              : 'Loading projects…',
+          ),
+      )
     }
 
     return newChatView(h, model, chatChoices(newChat.value, h.props.models, h.queries.usage))

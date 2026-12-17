@@ -358,8 +358,12 @@ const homeSheet = (h: H, state: AppModel, listed: string | undefined) => {
     image === null ? home : home.attr('data-backdrop', '').onMount(paintBackdrop(background, image))
   ).children(
     backdrop(h, background, image),
-    sheetHeader(h, state, { title: 'New chat', summary: undefined, detail: undefined }),
-    newChat(h, state, listed),
+    newChat(
+      h,
+      state,
+      listed,
+      sheetHeader(h, state, { title: 'New chat', summary: undefined, detail: undefined }),
+    ),
   )
 }
 
