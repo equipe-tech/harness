@@ -1,4 +1,7 @@
 import { expect, test } from 'bun:test'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Duration, Effect, Fiber, Layer, Stream } from 'effect'
@@ -6,7 +9,9 @@ import { TestClock } from 'effect/testing'
 
 import {
   assistantText,
+  hold,
   loopLayer,
+  loopScenario,
   responseEnded,
   runWithLoop,
   scriptedProvider,
@@ -509,4 +514,79 @@ test('retries without a wait when interrupt input arrived before the failure set
     mentions: [],
     text: 'a correction',
   })
+})
+
+test('keeps the count of retries of a run across a restart', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'agent-loop-retry-'))
+
+  const database = join(directory, 'thread.sqlite')
+  const interrupted = Deferred.makeUnsafe<void>()
+
+  const before = scriptedProvider([
+    () => rateLimitedWithoutWait,
+    () => rateLimitedWithoutWait,
+    () => hold(interrupted),
+  ])
+
+  const after = scriptedProvider([() => rateLimitedWithoutWait, () => rateLimitedWithoutWait, stop])
+
+  try {
+    await Effect.runPromise(
+      loopScenario(
+        before.layer,
+        [],
+        Effect.gen(function* () {
+          const loop = yield* AgentLoop
+
+          yield* loop.submit(thread, 'answer this', 'Interrupt')
+
+          const running = yield* loop.run(thread).pipe(Effect.forkChild)
+
+          yield* Deferred.await(interrupted)
+
+          yield* Fiber.interrupt(running)
+        }),
+        database,
+      ).pipe(Effect.timeout('30 seconds')),
+    )
+
+    const { failure, events } = await Effect.runPromise(
+      loopScenario(
+        after.layer,
+        [],
+        Effect.gen(function* () {
+          const loop = yield* AgentLoop
+          const store = yield* ThreadStore
+          const failure = yield* Effect.flip(loop.run(thread))
+
+          return { failure, events: yield* store.read(thread) }
+        }),
+        database,
+      ).pipe(Effect.timeout('30 seconds')),
+    )
+
+    expect(failure).toMatchObject({ _tag: 'ProviderError', reason: 'RateLimited' })
+    expect(after.requests).toHaveLength(2)
+
+    expect(
+      events.flatMap((event) =>
+        event._tag === 'ResponseRetryScheduled' || event._tag === 'ResponseStarted'
+          ? [[event._tag, event.attempt]]
+          : [],
+      ),
+    ).toEqual([
+      ['ResponseStarted', 1],
+      ['ResponseRetryScheduled', 1],
+      ['ResponseStarted', 2],
+      ['ResponseRetryScheduled', 2],
+      ['ResponseStarted', 3],
+      ['ResponseStarted', 3],
+      ['ResponseRetryScheduled', 3],
+      ['ResponseStarted', 4],
+    ])
+
+    expect(events.at(-1)).toMatchObject({ _tag: 'RunPaused', reason: 'RateLimited' })
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 })

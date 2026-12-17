@@ -9,13 +9,14 @@ import type {
   SubmitThreadInput,
 } from '@harness/contracts/workspace-rpc'
 import { threadRunIsLive } from '@harness/thread-runtime/thread-runtime'
-import { Array, Clock, Deferred, Effect, FiberMap, FileSystem, Option, Schedule } from 'effect'
+import { Array, Clock, Deferred, Effect, FileSystem, Option } from 'effect'
 
-import { heldPause, quotaPause } from './quota-pause.ts'
+import type { ContinuationClaim } from './continuation-claim.ts'
+import { heldPause, isAttemptMarker, quotaPause } from './quota-pause.ts'
 import { makeQuotaResumeStore } from './quota-resume-store.ts'
 import type { ResumeJob } from './quota-resume-store.ts'
+import { makeScheduledWakes } from './scheduled-wakes.ts'
 import { clientInputRejection, savedEvents, storedThread } from './thread-attempt.ts'
-import type { ContinuationClaim } from './thread-attempt.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import type { MeterSources } from './workspace-meters.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -48,7 +49,6 @@ type Execution = {
 }
 
 const stale = () => new WorkspaceError({ reason: 'InvalidInput' })
-const backoff = Schedule.min([Schedule.exponential('1 minute'), Schedule.spaced('15 minutes')])
 
 const currentPause = Effect.fnUntraced(function* (
   database: string,
@@ -116,18 +116,6 @@ const freshBlockers = (job: ResumeJob, quota: ReturnType<typeof matchingQuota>, 
   return confirmed ? required : undefined
 }
 
-const waitUntil = Effect.fnUntraced(function* (reset: number) {
-  while (true) {
-    const remaining = reset - (yield* Clock.currentTimeMillis)
-
-    if (remaining <= 0) {
-      return
-    }
-
-    yield* Effect.sleep(Math.min(remaining, 3_600_000))
-  }
-})
-
 const setup = Effect.fnUntraced(function* (
   database: string,
   sources: QuotaSources,
@@ -135,7 +123,7 @@ const setup = Effect.fnUntraced(function* (
 ) {
   const store = yield* makeQuotaResumeStore(database)
   const fs = yield* FileSystem.FileSystem
-  const timers = yield* FiberMap.make<string>()
+  const wakes = yield* makeScheduledWakes
   const changed = (id: ThreadId) => Effect.sync(() => execution.changes.publish(id, 'Interactive'))
 
   const live = (id: ThreadId) =>
@@ -195,7 +183,11 @@ const setup = Effect.fnUntraced(function* (
       Effect.suspend(() =>
         execution.busy(job.id)
           ? Effect.fail(new WorkspaceError({ reason: 'Busy' }))
-          : execution.continuation(job.id, { runId: job.runId, acquire }),
+          : execution.continuation(job.id, {
+              runId: job.runId,
+              acquire,
+              progress: (event) => !isAttemptMarker(event),
+            }),
       ),
     )
 
@@ -205,29 +197,12 @@ const setup = Effect.fnUntraced(function* (
   })
 
   const watch = (job: ResumeJob) =>
-    FiberMap.run(
-      timers,
-      job.token,
-      Effect.gen(function* () {
-        let current: ResumeJob | undefined = job
-
-        while (current !== undefined) {
-          const pending: ResumeJob = current
-
-          yield* waitUntil(pending.resetsAt)
-
-          current = yield* attempt(pending).pipe(
-            Effect.retry({
-              schedule: backoff,
-              while: ({ reason }) => reason === 'Busy' || reason === 'Unavailable',
-            }),
-            Effect.catch(() => store.remove(pending).pipe(Effect.ignore, Effect.as(undefined))),
-          )
-        }
-
-        yield* changed(job.id)
-      }),
-    )
+    wakes.arm(job.token, job, {
+      dueAt: ({ resetsAt }) => resetsAt,
+      fire: attempt,
+      abandon: (pending) => Effect.ignore(store.remove(pending)),
+      settled: changed(job.id),
+    })
 
   yield* Effect.forEach(store.saved, ({ job }) => watch(job), { discard: true })
 
@@ -263,7 +238,7 @@ const setup = Effect.fnUntraced(function* (
     yield* store.discard(id)
 
     if (job) {
-      yield* FiberMap.remove(timers, job.token)
+      yield* wakes.disarm(job.token)
     }
 
     if (execution.busy(id) || (yield* live(id))) {
@@ -291,7 +266,7 @@ const setup = Effect.fnUntraced(function* (
     if (change._tag === 'Cancel') {
       yield* store.cancel(request, change.token, live(id))
 
-      yield* FiberMap.remove(timers, change.token)
+      yield* wakes.disarm(change.token)
 
       const events = yield* savedEvents(database, id).pipe(Effect.mapError(unavailable))
 

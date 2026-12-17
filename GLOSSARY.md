@@ -208,8 +208,12 @@ A request that ends a run and cancels its running tool calls.
 _Avoid_: Abort, interrupt, stop
 
 **Retry**:
-A new model request that the agent loop sends in a run after a transient provider failure.
+A new model request that the agent loop sends in a run after a transient provider failure. Its count and planned time survive a restart.
 _Avoid_: Replay, resend
+
+**Scheduled wake**:
+A saved time at which the server continues an open run, such as a pending retry or a scheduled usage limit resume. It survives a restart and does nothing once the run no longer matches it.
+_Avoid_: Timer, cron, job
 
 **Approval request**:
 A question from the agent loop that only a user can answer, such as permission to run a tool call.

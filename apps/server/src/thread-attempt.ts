@@ -6,7 +6,7 @@ import { matchInput, sameAnswer, sameAttachmentIds } from '@harness/agent-loop/t
 import type { InputRejection, Submission } from '@harness/agent-loop/thread-input'
 import { pendingInput, submittedInput } from '@harness/agent-loop/thread-projections'
 import { readInputReceiptEvents, ThreadStore } from '@harness/agent-loop/thread-store'
-import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import type { InputId, ThreadId } from '@harness/contracts/ids'
 import { sameMentions } from '@harness/contracts/mention'
 import type { Mention } from '@harness/contracts/mention'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
@@ -17,13 +17,10 @@ import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Option } from 'effect'
 import type { Cause, FileSystem } from 'effect'
 
+import { confirmClaim } from './continuation-claim.ts'
+import type { ContinuationClaim } from './continuation-claim.ts'
 import { resolveSkillMentions } from './skills.ts'
 import { attachmentRejection } from './thread-attachments.ts'
-
-export type ContinuationClaim = {
-  readonly runId: RunId
-  readonly acquire: Effect.Effect<void, WorkspaceError>
-}
 
 export type Attempt =
   | {
@@ -92,24 +89,9 @@ export const reject = (attempt: Attempt, error: WorkspaceError) =>
     ? Deferred.fail(attempt.accepted, error)
     : Deferred.fail(attempt.started, error)
 
-const invalidInput = () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))
-
-const continued = (event: ThreadEvent, claim: ContinuationClaim) =>
-  'runId' in event &&
-  event.runId === claim.runId &&
-  event._tag !== 'RunCancelled' &&
-  event._tag !== 'RunPaused'
-
 export const confirmProgress = (attempt: Attempt | undefined, event: ThreadEvent) => {
-  if (
-    attempt?._tag === 'Continuation' &&
-    attempt.claim &&
-    !Deferred.isDoneUnsafe(attempt.started)
-  ) {
-    Deferred.doneUnsafe(
-      attempt.started,
-      continued(event, attempt.claim) ? Effect.void : invalidInput(),
-    )
+  if (attempt?._tag === 'Continuation') {
+    confirmClaim(attempt.claim, attempt.started, event)
   } else if (
     attempt?._tag === 'Input' &&
     event._tag === 'InputAccepted' &&

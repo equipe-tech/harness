@@ -11,6 +11,7 @@
     "./history-compaction": "./src/history-compaction.ts",
     "./model-provider": "./src/model-provider.ts",
     "./quota-ledger": "./src/quota-ledger.ts",
+    "./response-retry": "./src/response-retry.ts",
     "./run-cancellation": "./src/run-cancellation.ts",
     "./task-delegation": "./src/task-delegation.ts",
     "./thread-database": "./src/thread-database.ts",

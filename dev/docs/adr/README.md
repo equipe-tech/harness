@@ -79,6 +79,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0069](0069-share-thread-alerts-across-notification-channels.md) | Share thread alerts across notification channels | Accepted |
 | [0070](0070-show-desktop-updates-through-a-preload-bridge.md) | Show desktop updates through a preload bridge | Accepted |
 | [0075](0075-record-model-attempts-and-response-outcomes.md) | Record model attempts and response outcomes | Accepted |
+| [0076](0076-resume-scheduled-retries-and-decide-run-completion-from-history.md) | Resume scheduled retries and decide run completion from history | Accepted |
 
 ## When to write an ADR
 
