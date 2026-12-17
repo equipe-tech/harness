@@ -24,51 +24,32 @@ const observationLimitMs = 300_000
 const SafeNatural = Schema.Natural.check(Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER))
 
 const grammar = String.raw`
-start: pragma_source | plain_source
+start: pragma_source | SOURCE
 pragma_source: PRAGMA_LINE NEWLINE SOURCE
-plain_source: SOURCE
 
 PRAGMA_LINE: /[ \t]*\/\/ @exec:[^\r\n]*/
 NEWLINE: /\r?\n/
 SOURCE: /[\s\S]+/
 `
 
-const yieldTime = Schema.optionalKey(
-  SafeNatural.annotate({
-    description: 'Milliseconds to wait before yielding again. Defaults to 10000.',
-  }),
-)
-
-const maxTokens = Schema.optionalKey(
-  Schema.NullOr(SafeNatural).annotate({
-    description: 'Output token budget for this observation. Defaults to 10000.',
-  }),
-)
+const maxTokens = Schema.optionalKey(Schema.NullOr(SafeNatural))
 
 const observationTime = (yieldMs: number | null | undefined) =>
   Math.min(yieldMs ?? defaultYieldMs, observationLimitMs)
 
 const ExecInput = Schema.Struct({
-  code: Schema.NonEmptyString.check(Schema.isMaxLength(cellTransportLimit)).annotate({
-    description: 'JavaScript source without Markdown fences.',
-  }),
+  code: Schema.NonEmptyString.check(Schema.isMaxLength(cellTransportLimit)),
 })
 
 const WaitInput = Schema.Struct({
-  cell_id: CellId.annotate({ description: 'Cell ID returned by exec or wait.' }),
-  yield_time_ms: yieldTime,
+  cell_id: CellId,
+  yield_time_ms: Schema.optionalKey(SafeNatural),
   max_tokens: maxTokens,
-  resume: Schema.optionalKey(
-    Schema.Boolean.annotate({ description: 'Continue a durable suspension without live tools.' }),
-  ),
+  resume: Schema.optionalKey(Schema.Boolean),
   replay_code: Schema.optionalKey(
-    Schema.NonEmptyString.check(Schema.isMaxLength(cellTransportLimit)).annotate({
-      description: 'After restart only: JS over recorded reads without live tools.',
-    }),
+    Schema.NonEmptyString.check(Schema.isMaxLength(cellTransportLimit)),
   ),
-  terminate: Schema.optionalKey(
-    Schema.Boolean.annotate({ description: 'Stop the cell and cancel its pending tool calls.' }),
-  ),
+  terminate: Schema.optionalKey(Schema.Boolean),
 })
 
 const decodeOptions = Schema.decodeUnknownOption(
@@ -200,7 +181,7 @@ const present = (
 const wait = compileTool({
   name: waitToolName,
   description:
-    'Wait for new output and completion or the same ID on yield (yield_control() or 10000 ms). After restart, check recorded outcomes here before retrying.',
+    'New output or same ID on yield (default 10s, 10000 tokens). terminate stops the cell and pending calls, returning remaining output. Offline: resume suspension or replay_code over saved reads after restart. Check outcomes before retrying.',
   inputSchema: WaitInput,
   lockMode: 'none',
   yieldOnStop: true,

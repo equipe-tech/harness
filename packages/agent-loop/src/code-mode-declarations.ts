@@ -128,13 +128,13 @@ const descriptionBudget = 2500
 
 const header = (count: number) =>
   [
-    'Fresh isolated JS. Raw source or JSON code; no fences, imports or timers.',
-    'Output: text(value), last expression, image(base64 or Uint8Array). Up to 4 PNG/JPEG/GIF/WebP, 2 MiB total.',
-    'yield_control() requests a yield only while observed; no queue. Text, image, or call to rearm. On yield (10s), wait with ID. First line: // @exec: {"yield_time_ms":1000,"max_output_tokens":2000}',
+    'Fresh isolated JS: raw or JSON code. No fences, imports or timers.',
+    'Output: last expression, text(x), image(base64 or Uint8Array). Max 4 PNG/JPEG/GIF/WebP, 2 MiB total.',
+    'yield_control() requests a yield only while observed. Text, image or call to rearm. On yield, wait with ID. Optional first line: // @exec: {"yield_time_ms":1000,"max_output_tokens":2000}',
     ...(count > 0
       ? [
-          'Await tools.name(args); failures reject. Promise.all for independent calls.',
-          'api() lists names. api("name"): full help. api({query,namespace?,limit?}): ranked signatures.',
+          'Await tools.name(args); errors reject. Parallel: Promise.all.',
+          'api(): names; api("name"): help; api({query,namespace?,limit?}): ranked signatures.',
           '// @exec: {"durable":true} allows sequential read/files/search and text only. await suspend() once; resume offline.',
         ]
       : ['No work tools installed.']),
