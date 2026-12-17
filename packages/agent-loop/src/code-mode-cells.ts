@@ -9,7 +9,7 @@ import { playCell } from './cell-playback.ts'
 import type { CellStart } from './cell-playback.ts'
 import type { CellTool, WorkerMessage } from './cell-protocol.ts'
 import { checkpointReads } from './cell-recovery.ts'
-import { CellStream, compileCellRuntime } from './cell-runtime.ts'
+import { CellStream } from './cell-runtime.ts'
 import type { CellValues } from './cell-values.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
@@ -34,8 +34,6 @@ type Terminal =
     }
   | { readonly _tag: 'Interrupted'; readonly reason: Closure | 'TimedOut' }
 
-type CellState = { readonly _tag: 'Running' } | Terminal
-
 export type Playback =
   | Exclude<Terminal, { _tag: 'Completed' }>
   | Extract<WorkerMessage, { _tag: 'Done' }>
@@ -45,10 +43,8 @@ export type Cell = CellOwner & {
   readonly id: CellId
   readonly output: CellStream
   readonly stop: Deferred.Deferred<Closure>
-  readonly done: Deferred.Deferred<void, ToolFailure>
-  readonly calls: Set<Deferred.Deferred<void>>
+  readonly done: Deferred.Deferred<Terminal, ToolFailure>
   observing: boolean
-  state: CellState
   workerShutdown?: CellWorkerShutdown
 }
 
@@ -72,11 +68,6 @@ const interrupted = (reason: Closure | 'TimedOut') => ({ _tag: 'Interrupted', re
 
 const sameOwner = (cell: CellOwner, owner: CellOwner) =>
   cell.threadId === owner.threadId && cell.runId === owner.runId
-
-const observedState = (cell: Cell, options: ObservationOptions): CellObservation['state'] =>
-  cell.state._tag === 'Running' || (!options.terminate && cell.output.hasCheckpoint)
-    ? { _tag: 'Yielded' }
-    : cell.state
 
 const journalFailure = () => new ToolFailure({ message: 'Could not record the JavaScript cell.' })
 
@@ -158,38 +149,6 @@ const finishCell = Effect.fnUntraced(function* (
   return { ...output, _tag: 'Completed' }
 })
 
-const settleCalls = (cell: Cell): Effect.Effect<void> =>
-  Effect.suspend(() => {
-    const pending = [...cell.calls]
-
-    return pending.length === 0
-      ? Effect.void
-      : Effect.forEach(pending, Deferred.await, { discard: true }).pipe(
-          Effect.andThen(settleCalls(cell)),
-        )
-  })
-
-type Runtime = Effect.Success<typeof compileCellRuntime>
-
-let compiledRuntimePromise: Promise<Runtime> | null = null
-
-const sharedCellRuntime: Effect.Effect<Runtime, ToolFailure> = Effect.suspend(() => {
-  const current =
-    compiledRuntimePromise ??
-    Effect.runPromise(compileCellRuntime).catch((error: unknown) => {
-      compiledRuntimePromise = null
-
-      throw error
-    })
-
-  compiledRuntimePromise = current
-
-  return Effect.tryPromise({
-    try: () => current,
-    catch: () => new ToolFailure({ message: 'Could not initialize the JavaScript cell runtime.' }),
-  })
-})
-
 export class CodeModeCells extends Context.Service<
   CodeModeCells,
   {
@@ -218,8 +177,6 @@ export class CodeModeCells extends Context.Service<
       const attachments = Option.getOrUndefined(yield* Effect.serviceOption(AttachmentStore))
       const scope = yield* Effect.scope
 
-      const runtime = sharedCellRuntime
-
       const threads = new Map<ThreadId, Map<CellId, Cell>>()
       const workers = new Map<ThreadId, Set<Worker>>()
 
@@ -236,16 +193,7 @@ export class CodeModeCells extends Context.Service<
       const drive = (cell: Cell, input: CellStart, snapshot: CellValues) =>
         Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
-            const execute = runtime.pipe(
-              Effect.flatMap((compiled) => playCell(cell, input, snapshot, compiled, workers)),
-              Effect.raceFirst(
-                Deferred.await(cell.stop).pipe(
-                  Effect.tap((reason) =>
-                    reason === 'Cancelled' ? settleCalls(cell) : Effect.void,
-                  ),
-                  Effect.map(interrupted),
-                ),
-              ),
+            const execute = playCell(cell, input, snapshot, workers).pipe(
               Effect.timeoutOrElse({
                 duration: '5 minutes',
                 orElse: () => Effect.succeed(interrupted('TimedOut')),
@@ -258,15 +206,10 @@ export class CodeModeCells extends Context.Service<
             const exit = yield* Effect.exit(restore(execute))
             const state = exit._tag === 'Success' ? exit.value : interrupted('Interrupted')
 
-            const persisted = yield* Effect.result(finishCell(store, cell, state))
-
-            if (Result.isFailure(persisted)) {
-              yield* Deferred.fail(cell.done, journalFailure())
-            } else {
-              cell.state = persisted.success
-
-              yield* Deferred.succeed(cell.done, undefined)
-            }
+            yield* finishCell(store, cell, state).pipe(
+              Effect.mapError(journalFailure),
+              Deferred.into(cell.done),
+            )
           }),
         )
 
@@ -291,11 +234,9 @@ export class CodeModeCells extends Context.Service<
               id,
               threadId,
               runId,
-              state: { _tag: 'Running' },
               output: new CellStream(),
               stop: Deferred.makeUnsafe(),
               done: Deferred.makeUnsafe(),
-              calls: new Set(),
               observing: false,
             }
 
@@ -321,7 +262,7 @@ export class CodeModeCells extends Context.Service<
               ),
             )
 
-            yield* Effect.forkIn(Effect.interruptible(drive(cell, input, snapshot)), scope, {
+            yield* Effect.forkIn(drive(cell, input, snapshot), scope, {
               startImmediately: true,
             })
 
@@ -352,8 +293,6 @@ export class CodeModeCells extends Context.Service<
 
             if (options.terminate) {
               yield* Deferred.succeed(cell.stop, 'Terminated')
-
-              yield* finished
             } else {
               yield* Effect.raceAllFirst([
                 finished,
@@ -362,7 +301,10 @@ export class CodeModeCells extends Context.Service<
               ]).pipe(Effect.timeoutOption(options.yieldTimeMs))
             }
 
-            const state = observedState(cell, options)
+            const state =
+              !options.terminate && (!Deferred.isDoneUnsafe(cell.done) || cell.output.hasCheckpoint)
+                ? ({ _tag: 'Yielded' } as const)
+                : yield* finished
 
             const delivery = state._tag === 'Yielded' ? 'Yielded' : 'Collected'
 

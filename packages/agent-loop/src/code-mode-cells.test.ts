@@ -699,3 +699,69 @@ test('keeps uncollected cells in one thread from blocking another thread', async
   expect(saturated).toMatchObject({ _tag: 'Failure', failure: { _tag: 'ToolFailure' } })
   expect(observed.state).toEqual({ _tag: 'Completed', value: '42' })
 })
+
+test('drains accepted calls without dispatching new ones when the worker finishes during cancellation', async () => {
+  const closed = Deferred.makeUnsafe<void>()
+  const messages: Array<WorkerMessage | 'closed'> = []
+
+  const observed = await withCells(
+    Effect.gen(function* () {
+      const cells = yield* CodeModeCells
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const events: Array<string> = []
+
+      yield* cells.start({
+        ...start('tools.hold({}); await tools.gate({}); tools.late({}); 42'),
+        tools: ['hold', 'gate', 'late'].map((name) => ({ name, help: '' })),
+        invoke: (_, { name }) =>
+          Effect.gen(function* () {
+            events.push(name)
+
+            if (name === 'hold') {
+              yield* Deferred.await(closed)
+
+              events.push('settled')
+            } else if (name === 'gate') {
+              yield* signal(entered)
+
+              yield* Deferred.await(release)
+            }
+
+            return { _tag: 'Completed', content: 1 } as const
+          }),
+      })
+
+      yield* Deferred.await(entered)
+
+      const closing = yield* Effect.forkChild(cells.closeRun(owner, 'Cancelled'), {
+        startImmediately: true,
+      })
+
+      yield* signal(release)
+
+      yield* Fiber.join(closing)
+
+      return events
+    }).pipe(
+      Effect.provideService(CellWorkerFactory, (url) => {
+        const worker = new Worker(url, { smol: true })
+
+        worker.addEventListener('message', ({ data }: MessageEvent<WorkerMessage>) =>
+          messages.push(data),
+        )
+
+        worker.addEventListener('close', () => {
+          messages.push('closed')
+
+          Deferred.doneUnsafe(closed, Effect.void)
+        })
+
+        return worker
+      }),
+    ),
+  )
+
+  expect(messages.slice(-3)).toEqual([{ _tag: 'Done', value: '42' }, { _tag: 'Stopped' }, 'closed'])
+  expect(observed).toEqual(['hold', 'gate', 'settled'])
+})
