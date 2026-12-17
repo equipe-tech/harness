@@ -161,7 +161,7 @@ export class AgentLoop extends Context.Service<
             const stop = Deferred.makeUnsafe<void>()
             const owner = { threadId, runId: run.id }
 
-            const modelTools = ToolRegistry.make(
+            const direct = ToolRegistry.make(
               codeModeTools(cells, owner, history, catalog, output.render, (call, project) =>
                 nested(threadId, run, call, project, pendingInterrupt(control, run)),
               ),
@@ -185,7 +185,7 @@ export class AgentLoop extends Context.Service<
               ),
               stop,
               ...attempt,
-              executeCall: makeToolPipeline(store, modelTools, directories),
+              executeCall: makeToolPipeline(store, direct, directories, catalog.directCallError),
             }
 
             control.phase = phase

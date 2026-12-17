@@ -1,4 +1,4 @@
-import { Array as Arr, Schema } from 'effect'
+import { Array as Arr, Option, Schema } from 'effect'
 
 import type { ResponseId, ToolCallId } from '../../packages/contracts/src/ids.ts'
 import type { ThreadEvent } from '../../packages/contracts/src/thread-event.ts'
@@ -7,13 +7,29 @@ export const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(va
 
 const execSource = Schema.is(Schema.Struct({ code: Schema.String }))
 
+const searchLiteral = Option.liftThrowable((source: string) => {
+  const request: unknown = Bun.JSON5.parse(source)
+
+  return (
+    typeof request === 'object' &&
+    request !== null &&
+    ('query' in request || 'namespace' in request)
+  )
+})
+
 const standaloneLookup = (code: string) => {
   const source = code.trim().replace(/;$/u, '').trimEnd()
   const printed = /^text\s*\(([\s\S]*)\)$/u.exec(source)
 
-  return /^api\s*\(\s*(?:(['"`])[\w.-]+\1\s*)?\)(?:\.trim\(\))?$/u.test(
-    printed?.[1]?.trim() ?? source,
-  )
+  const expression = printed?.[1]?.trim() ?? source
+
+  if (/^api\s*\(\s*(?:(['"`])[\w.-]+\1\s*)?\)(?:\.trim\(\))?$/u.test(expression)) {
+    return true
+  }
+
+  const options = /^api\s*\(\s*(\{[\s\S]*\})\s*\)$/u.exec(expression)?.[1]
+
+  return !!options && options.length <= 4096 && Option.contains(searchLiteral(options), true)
 }
 
 const discoveryMetrics = (events: ReadonlyArray<ThreadEvent>) => {

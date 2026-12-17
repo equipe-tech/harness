@@ -9,7 +9,7 @@ import type { InvokeCellTool } from './cell-playback.ts'
 import { cellTransportLimit } from './cell-protocol.ts'
 import { restartReceipts } from './cell-recovery.ts'
 import type { CellObservation, CellOwner, CodeModeCells } from './code-mode-cells.ts'
-import { cellCatalog } from './code-mode-declarations.ts'
+import { accessor, cellCatalog } from './code-mode-declarations.ts'
 import type { ModelCapability } from './model-provider.ts'
 import { delegateTool, delegateToolName, messageWorkerTool } from './task-delegation.ts'
 import type { ToolOutputSpill } from './tool-output.ts'
@@ -223,7 +223,12 @@ export const codeModeCatalog = (
       get: (name) => (names.has(name) ? registry.get(name) : Option.none()),
     })
 
-  return { worker, coordinator, cellTools: catalog, exec, workTools }
+  const directCallError = (name: string) =>
+    names.has(name)
+      ? `Use exec with await ${accessor(name)}(args). For details, call api(${JSON.stringify(name)}) inside exec.`
+      : undefined
+
+  return { worker, coordinator, cellTools: catalog, exec, workTools, directCallError }
 }
 
 export const codeModeTools = (

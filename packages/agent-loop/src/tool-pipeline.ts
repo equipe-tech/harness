@@ -53,6 +53,7 @@ export const makeToolPipeline = (
   store: typeof ThreadStore.Service,
   registry: typeof ToolRegistry.Service,
   directories: typeof ToolWorkingDirectory.Service,
+  unavailable?: (name: string) => string | undefined,
 ) => {
   const runTool = Effect.fnUntraced(function* (
     identity: ToolCallIdentity,
@@ -74,7 +75,10 @@ export const makeToolPipeline = (
     const tool = registry.get(call.name)
 
     if (Option.isNone(tool)) {
-      return { _tag: 'Failed', message: `Unknown tool: ${call.name}` } satisfies ToolOutcome
+      return {
+        _tag: 'Failed',
+        message: unavailable?.(call.name) ?? `Unknown tool: ${call.name}`,
+      } satisfies ToolOutcome
     }
 
     const stopReason = () =>

@@ -809,7 +809,10 @@ test('resumes a run saved with direct tool calls through code mode only', async 
     {
       _tag: 'ToolResult',
       toolCallId: ToolCallId.make('direct'),
-      outcome: { _tag: 'Failed', message: 'Unknown tool: read' },
+      outcome: {
+        _tag: 'Failed',
+        message: 'Use exec with await tools.read(args). For details, call api("read") inside exec.',
+      },
     },
     {
       _tag: 'ToolResult',

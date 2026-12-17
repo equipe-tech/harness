@@ -2,6 +2,7 @@ import { Option, Schema } from 'effect'
 import { EvalFlags, JSException, QuickJS } from 'quickjs-wasi'
 import type { Deferred, HostFunction, JSValueHandle } from 'quickjs-wasi'
 
+import { cellDiscovery } from './cell-discovery.ts'
 import { imageBridge } from './cell-image.ts'
 import { guestOutput, retainCellText } from './cell-output.ts'
 import { prelude } from './cell-prelude.ts'
@@ -264,7 +265,9 @@ const runCell = async ({
     using install = vm.evalCode(prelude, 'cell-prelude.js')
     using call = vm.newFunction('invoke', invoke)
     using output = vm.newFunction('print', print)
-    using catalog = vm.newString(JSON.stringify(tools))
+    using catalog = vm.newString(JSON.stringify(tools.map(({ name }) => name)))
+    using discovery = cellDiscovery(vm, tools)
+    using lookup = vm.newFunction('lookup', discovery.lookup)
     using storage = cellStorage(vm, snapshot)
     using access = vm.newFunction('access', storage.access)
 
@@ -274,6 +277,7 @@ const runCell = async ({
       call,
       output,
       catalog,
+      lookup,
       historical ? vm.undefined : access,
     )
 

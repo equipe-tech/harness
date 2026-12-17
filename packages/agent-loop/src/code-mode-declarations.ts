@@ -79,7 +79,7 @@ const describeType = (
 
 const signature = (schema: Schema.Json) => describe(schema, object(object(schema)?.$defs))
 
-const accessor = (name: string) =>
+export const accessor = (name: string) =>
   isIdentifier(name) ? `tools.${name}` : `tools[${JSON.stringify(name)}]`
 
 const declaration = (name: string, args: string, result: string) =>
@@ -126,6 +126,20 @@ const fieldNotes = (schema: Schema.Json) => {
 
 const descriptionBudget = 2500
 
+const header = (count: number) =>
+  [
+    'Fresh isolated JS. Raw source or JSON code; no fences, imports or timers.',
+    'Output: text(value), last expression, image(base64 or Uint8Array). Up to 4 PNG/JPEG/GIF/WebP, 2 MiB total.',
+    'yield_control() requests a yield only while observed; no queue. Text, image, or call to rearm. On yield (10s), wait with ID. First line: // @exec: {"yield_time_ms":1000,"max_output_tokens":2000}',
+    ...(count > 0
+      ? [
+          'Await tools.name(args); failures reject. Promise.all for independent calls.',
+          'api() lists names. api("name"): full help. api({query,namespace?,limit?}): ranked signatures.',
+        ]
+      : ['No work tools installed.']),
+    'store(key, json) commits on success; undefined deletes (256 KiB/value, 1 MiB/thread). load(key): copy or undefined. Nonempty string keys.',
+  ].join('\n')
+
 export const cellCatalog = (tools: ReadonlyArray<ToolDefinition>) => {
   const entries = tools.map((tool) => ({
     tool,
@@ -144,16 +158,7 @@ export const cellCatalog = (tools: ReadonlyArray<ToolDefinition>) => {
     }
   }
 
-  const header = [
-    'Isolated JS. Raw JS or JSON {code}; no fences, imports or timers.',
-    'Await tools.name(args); failures reject. Promise.all for independent calls.',
-    'Output: text(value), last expression, image(base64 or Uint8Array). Up to 4 PNG/JPEG/GIF/WebP, 2 MiB total.',
-    'yield_control() requests a yield only while observed; no queue. Text, image, or call to rearm. On yield (10s), wait with ID. First line: // @exec: {"yield_time_ms":1000,"max_output_tokens":2000}',
-    'api(): names. api("name"): full help.',
-    'store(key, json) commits on success; undefined deletes (256 KiB/value, 1 MiB/thread). load(key): copy or undefined. Nonempty string keys.',
-  ].join('\n')
-
-  let description = header
+  let description = header(tools.length)
 
   const include = (line: string) => {
     if (Buffer.byteLength(description) + 1 + Buffer.byteLength(line) > descriptionBudget) {

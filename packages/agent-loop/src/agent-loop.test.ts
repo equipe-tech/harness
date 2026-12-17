@@ -52,6 +52,60 @@ test('estimates and sends one built-in ask even when the work registry declares 
   expect(estimation[0]?.description).not.toContain('tools.ask(')
 })
 
+test('discovers namespaced tools without executing them or exposing direct controls', async () => {
+  const names = ['mcp__forge__issues', 'mcp__forge__labels', 'track.issues', 'ask', 'constructor']
+
+  const tools = names.map((key) =>
+    testTool(key, { lockMode: 'none', run: () => Effect.die('Discovery must not dispatch') }),
+  )
+
+  const provider = scriptedProvider([
+    () =>
+      Stream.make(
+        exec(
+          'find',
+          `
+          const search = options => api(options).map(hit => hit.name);
+          [
+            search({query:"ISSUES", namespace:"forge"}),
+            search({query:"issues track", limit:1}),
+            search({namespace:"track"}),
+            search({query:"forge",limit:1}),
+            search({query:"ask"}),
+            api("constructor").includes("tools.constructor("),
+            [{}, {query:"issues",limit:0}, {query:"x",namespace:1}].every(o => {
+              try { api(o); return false } catch { return true }
+            })
+          ]
+        `,
+        ),
+        responseEnded('ToolUse'),
+      ),
+    stop,
+  ])
+
+  await runWithLoop(
+    provider.layer,
+    tools,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+
+      yield* loop.submit(thread, 'Find issues.', 'Interrupt')
+
+      yield* loop.run(thread)
+    }),
+  )
+
+  expect(provider.requestAt(1).messages.at(-1)).toMatchObject({
+    _tag: 'ToolResult',
+    outcome: {
+      _tag: 'Completed',
+      content:
+        'Script completed.\n[["mcp__forge__issues"],["track.issues"],["track.issues"],["mcp__forge__issues"],[],true,true]',
+    },
+  })
+})
+
 test('bounds the UTF-8 index without removing omitted tools from discovery or execution', async () => {
   const name = '📘'.repeat(325)
 
@@ -315,7 +369,7 @@ test('commits the usage of each ended response with its model and prompt size', 
       decision: 'End',
       model: 'stub',
       usage,
-      promptCharacters: 3210,
+      promptCharacters: 3126,
     },
   ])
 })
