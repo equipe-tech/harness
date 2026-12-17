@@ -35,17 +35,25 @@ const reaches = (bounds: Bounds, area: Bounds) =>
   overlap(bounds.x, bounds.width, area.x, area.width) >= titleBar.reachable &&
   overlap(bounds.y, titleBar.height, area.y, area.height) > 0
 
+const within = (start: number, length: number, areaStart: number, areaLength: number) =>
+  Math.min(Math.max(start, areaStart), areaStart + areaLength - length)
+
+const fitted = (bounds: Bounds, area: Bounds) => {
+  const width = Math.round(Math.min(bounds.width, area.width))
+  const height = Math.round(Math.min(bounds.height, area.height))
+
+  return {
+    x: Math.round(within(bounds.x, width, area.x, area.width)),
+    y: Math.round(within(bounds.y, height, area.y, area.height)),
+    width,
+    height,
+  }
+}
+
 const placedBounds = (bounds: Bounds, workAreas: ReadonlyArray<Bounds>) => {
   const area = workAreas.find((candidate) => reaches(bounds, candidate))
 
-  return area === undefined
-    ? null
-    : {
-        x: Math.round(bounds.x),
-        y: Math.round(bounds.y),
-        width: Math.round(Math.min(bounds.width, area.width)),
-        height: Math.round(Math.min(bounds.height, area.height)),
-      }
+  return area === undefined ? null : fitted(bounds, area)
 }
 
 const warn = (message: string, error: unknown) => Effect.runSync(Effect.logWarning(message, error))
@@ -75,6 +83,13 @@ const windowStateFile = (directory: string) => {
   }
 }
 
+type ClosingWindow = Pick<
+  BrowserWindow,
+  'isVisible' | 'isMinimized' | 'getNormalBounds' | 'isMaximized' | 'isFullScreen'
+>
+
+type ShownWindow = Pick<BrowserWindow, 'maximize' | 'show' | 'setFullScreen'>
+
 const defaultBounds = { width: 1280, height: 840 }
 
 export const windowPlacement = (directory: string | null, workAreas: ReadonlyArray<Bounds>) => {
@@ -83,18 +98,16 @@ export const windowPlacement = (directory: string | null, workAreas: ReadonlyArr
 
   return {
     bounds: (saved && placedBounds(saved.bounds, workAreas)) ?? defaultBounds,
-    track: (window: BrowserWindow) =>
-      file &&
-      window.on('close', () => {
-        if (window.isVisible() || window.isMinimized()) {
-          file.write({
-            bounds: window.getNormalBounds(),
-            maximized: window.isMaximized(),
-            fullScreen: window.isFullScreen(),
-          })
-        }
-      }),
-    show: (window: BrowserWindow) => {
+    capture: (window: ClosingWindow) => {
+      if (file && (window.isVisible() || window.isMinimized())) {
+        file.write({
+          bounds: window.getNormalBounds(),
+          maximized: window.isMaximized(),
+          fullScreen: window.isFullScreen(),
+        })
+      }
+    },
+    show: (window: ShownWindow) => {
       if (saved?.maximized) {
         window.maximize()
       }

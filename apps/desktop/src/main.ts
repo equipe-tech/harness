@@ -112,7 +112,7 @@ const openWindow = () => {
   let pending = true
   let quitting = false
 
-  placement.track(window)
+  window.on('close', () => placement.capture(window))
 
   if (controls) {
     contents.setUserAgent(`${contents.getUserAgent()} HarnessServiceControls`)
