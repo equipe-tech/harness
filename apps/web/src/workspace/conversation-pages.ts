@@ -38,23 +38,15 @@ const mayHaveControls = (entry: ConversationEntry) =>
 
 const groupPages = (items: ReadonlyArray<Page>) => {
   const candidates = items.flatMap(({ rows }, index) => (rows.some(mayHaveControls) ? [index] : []))
-  const stops = new Map<number, number>()
+  const index = items.findLastIndex(({ rows }) => rows.some((row) => row._tag === 'RunStopped'))
+  const last = items[index]?.rows.findLast((row) => row._tag === 'RunStopped')
 
-  for (const [index, { rows }] of items.entries()) {
-    for (const row of rows) {
-      if (row._tag === 'RunStopped') {
-        stops.set(row.sequence, index)
-      }
-    }
-  }
-
-  const withRetry = Function.memoize((stop: number) => {
-    const index = stops.get(stop)
-
-    return index === undefined || candidates.includes(index)
+  const active =
+    index < 0 || candidates.includes(index)
       ? candidates
       : [...candidates, index].sort((a, b) => a - b)
-  })
+
+  const withRetry = (stop: number) => (last?.sequence === stop ? active : candidates)
 
   return { items, keys: items.map(({ key }) => key), candidates, withRetry }
 }
