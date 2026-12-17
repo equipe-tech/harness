@@ -59,9 +59,9 @@ export const uploadImages = (id: ThreadId, uploads: ReadonlyArray<PickedImage>) 
     ),
   )
 
-export const editedDraft = AppDef.update('EditedDraft', ($, { id, message, caret }) => {
+export const editedDraft = AppDef.update('EditedDraft', ($, { id, message, caret, rejected }) => {
   const current = $.model.drafts[id] ?? blankDraft
-  const { draft, uploads, attempted } = editedChips(current, message)
+  const { draft, uploads, attempted } = editedChips(current, message, rejected)
   const trigger = nextTrigger(current.trigger, message, caret)
 
   return $.evolve({

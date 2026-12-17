@@ -33,9 +33,16 @@ export const DraftImage = UiSchema.TaggedEnum({
 
 export type DraftImage = typeof DraftImage.Type
 
+const noRoom = Schema.Literal('ImageNameTooLong')
+const FileRejection = Schema.Union([AttachmentRejection, noRoom])
+
+export type FileRejection = typeof FileRejection.Type
+
+export const FileRejections = Schema.optionalKey(Schema.Array(FileRejection))
+
 export const attachmentDraftFields = {
   images: Schema.Array(DraftImage),
-  uploadErrors: Schema.Array(WorkspaceError.fields.reason),
+  uploadErrors: Schema.Array(Schema.Union([WorkspaceError.fields.reason, noRoom])),
 }
 
 export const emptyAttachments = { images: [], uploadErrors: [] }
@@ -52,12 +59,16 @@ export const attachmentFailureCopy: Record<AttachmentRejection, string> = {
   QuestionAttachmentsUnsupported: 'Answer the pending question without attachments.',
 }
 
-const uploadFailureCopy = (reason: Reason) =>
-  Schema.is(AttachmentRejection)(reason)
-    ? attachmentFailureCopy[reason]
-    : 'Could not upload the images. Select them again to retry.'
+type UploadError = Reason | FileRejection
 
-export const uploadFailureText = (reasons: ReadonlyArray<Reason>) =>
+const uploadFailureCopy = (reason: UploadError) =>
+  reason === 'ImageNameTooLong'
+    ? 'An image name did not fit. Shorten the message or use the attachment picker.'
+    : Schema.is(AttachmentRejection)(reason)
+      ? attachmentFailureCopy[reason]
+      : 'Could not upload the images. Select them again to retry.'
+
+export const uploadFailureText = (reasons: ReadonlyArray<UploadError>) =>
   reasons.length === 0 ? undefined : Array.dedupe(reasons.map(uploadFailureCopy)).join(' ')
 
 type AttachmentDraft = Pick<ThreadDraft, 'images' | 'uploadErrors' | 'sending' | 'error'>
@@ -79,7 +90,7 @@ export const attachmentIds = (draft: Pick<AttachmentDraft, 'images'>) =>
 export const limitNotice = (draft: Pick<AttachmentDraft, 'images'>) =>
   isFull(draft) ? attachmentFailureCopy.TooManyAttachments : undefined
 
-const rejection = (file: File, count: number): AttachmentRejection | undefined => {
+export const imageRejection = (file: File, count: number): AttachmentRejection | undefined => {
   if (file.type !== '' && !Schema.is(ImageMediaType)(file.type)) {
     return 'InvalidAttachmentType'
   }
@@ -105,16 +116,17 @@ const withImages = <D extends AttachmentDraft>(draft: D, images: ReadonlyArray<D
 export const addedImages = <D extends AttachmentDraft>(
   draft: D,
   picked: ReadonlyArray<PickedImage>,
+  rejectedFiles: ReadonlyArray<FileRejection> = [],
 ) => {
-  if (draft.sending || picked.length === 0) {
+  if (draft.sending || (picked.length === 0 && rejectedFiles.length === 0)) {
     return { draft, uploads: [] }
   }
 
   const uploads: Array<PickedImage> = []
-  const rejections: Array<AttachmentRejection> = []
+  const rejections = [...rejectedFiles]
 
   for (const image of picked) {
-    const rejected = rejection(image.file, draft.images.length + uploads.length)
+    const rejected = imageRejection(image.file, draft.images.length + uploads.length)
 
     if (rejected === undefined) {
       uploads.push(image)

@@ -19,7 +19,7 @@ import { NotificationPreferences, Preferences } from './settings/preferences.ts'
 import { QuotaNotice } from './settings/quota-alerts.ts'
 import { SettingsArea } from './settings/settings-area.ts'
 import { ThreadStatuses } from './settings/thread-alerts.ts'
-import { ImageKey, PickedImages } from './workspace/attachment-draft.ts'
+import { FileRejections, ImageKey, PickedImages } from './workspace/attachment-draft.ts'
 import { CommandRemoval, CommandSnapshot, CommandTarget } from './workspace/background-commands.ts'
 import type { CommandList } from './workspace/background-commands.ts'
 import { SidebarView } from './workspace/components/Sidebar.ts'
@@ -96,7 +96,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ToggledSidebar: {},
   ClosedSidebar: {},
   PressedEscape: {},
-  EditedDraft: { id: ThreadId, message: MessageDraft, caret: Caret },
+  EditedDraft: { id: ThreadId, message: MessageDraft, caret: Caret, rejected: FileRejections },
   MovedCaret: { id: ThreadId, caret: Caret },
   SteppedPromptHistory: { id: ThreadId, step: HistoryStep },
   HighlightedDrawerRow: {

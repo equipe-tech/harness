@@ -11,13 +11,12 @@ import {
   applyEdit,
   caretAt,
   editBetween,
-  insertedChips,
   mappedSelection,
   nextStop,
   restoredChips,
   snappedSelection,
 } from './chip-text.ts'
-import type { ChipLabel, ChipText, Edited, Selection, TextRange } from './chip-text.ts'
+import type { ChipText, Edited, Selection, TextRange } from './chip-text.ts'
 import { emptyHistory, recorded, redone, undone } from './edit-history.ts'
 import type { EditHistory, EditKind } from './edit-history.ts'
 
@@ -27,13 +26,17 @@ type FieldCaret = TextRange | null
 
 export type FocusCaret = 'End' | 'Kept'
 
-type FieldOptions<T> = {
+type FieldOptions<T, R> = {
   readonly zone: HTMLElement
   readonly same: (first: ChipText<T>, second: ChipText<T>) => boolean
   readonly chips: ChipNodes<T>
-  readonly fileChips: (files: ReadonlyArray<File>) => ReadonlyArray<ChipLabel<T>>
+  readonly fileEdit: (
+    value: ChipText<T>,
+    at: TextRange,
+    files: ReadonlyArray<File>,
+  ) => { edited: Edited<T>; rejected: ReadonlyArray<R> }
   readonly renewed: (target: T, acceptsFiles: boolean) => T | undefined
-  readonly changed: (value: ChipText<T>, caret: FieldCaret) => void
+  readonly changed: (value: ChipText<T>, caret: FieldCaret, rejected: ReadonlyArray<R>) => void
   readonly moved: (caret: FieldCaret) => void
 }
 
@@ -61,11 +64,11 @@ const sameCaret = (first: FieldCaret | undefined, second: FieldCaret) =>
     first.start === second.start &&
     first.end === second.end)
 
-export const attachChipField = <T>(
+export const attachChipField = <T, R>(
   node: HTMLElement,
   initial: ChipText<T>,
   initialFlags: FieldFlags,
-  options: FieldOptions<T>,
+  options: FieldOptions<T, R>,
 ): ChipField<T> => {
   const document = node.ownerDocument
   const surface = fieldSurface(node, options.chips)
@@ -115,15 +118,15 @@ export const attachChipField = <T>(
 
   const report = () => tell(caretNow())
 
-  const emit = () => {
+  const emit = (rejected: ReadonlyArray<R> = []) => {
     sent = [...sent, value]
 
     reported = caretNow()
 
-    options.changed(value, reported)
+    options.changed(value, reported, rejected)
   }
 
-  const commitEdit = (edited: Edited<T>, kind: EditKind) => {
+  const commitEdit = (edited: Edited<T>, kind: EditKind, rejected: ReadonlyArray<R> = []) => {
     if (flags.readOnly || options.same(edited.value, value)) {
       paint()
 
@@ -134,7 +137,7 @@ export const attachChipField = <T>(
 
     show({ value: edited.value, selection: caretAt(edited.caret) })
 
-    emit()
+    emit(rejected)
   }
 
   const commit = (range: TextRange, insert: ChipText<T> | undefined, kind: EditKind) =>
@@ -299,7 +302,13 @@ export const attachChipField = <T>(
 
   const insertFiles = (files: ReadonlyArray<File>, at: TextRange) => {
     if (flags.acceptsFiles && files.length > 0) {
-      commitEdit(insertedChips(value, at, options.fileChips(files)), 'Other')
+      const { edited, rejected } = options.fileEdit(value, at, files)
+
+      if (edited.value === value) {
+        options.changed(value, caretNow(), rejected)
+      } else {
+        commitEdit(edited, 'Other', rejected)
+      }
     }
   }
 

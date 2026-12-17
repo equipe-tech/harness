@@ -2,9 +2,17 @@ import type { InputAttachment } from '@harness/contracts/input-attachment'
 import { mentionsFit } from '@harness/contracts/mention'
 import type { SubmittedMention } from '@harness/contracts/mention'
 
-import { addedImages, ImageKey, removedImage, uploadedImage } from './attachment-draft.ts'
-import type { PickedImage } from './attachment-draft.ts'
-import { editBetween, withoutChips } from './chip-text.ts'
+import {
+  addedImages,
+  ImageKey,
+  imageRejection,
+  pickedImages,
+  removedImage,
+  uploadedImage,
+} from './attachment-draft.ts'
+import type { DraftImage, FileRejection, PickedImage } from './attachment-draft.ts'
+import { editBetween, insertedChips, withoutChips } from './chip-text.ts'
+import type { ChipLabel, TextRange } from './chip-text.ts'
 import { movedTrigger } from './composer-trigger.ts'
 import { ChipTarget } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
@@ -41,7 +49,52 @@ export const withChipsOfImages = <D extends ChipDraft>(draft: D): D => {
     : { ...draft, message, trigger: movedTrigger(draft.trigger, draft.message, message) }
 }
 
-export const editedChips = <D extends ChipDraft>(draft: D, message: MessageDraft) => {
+export const unchippedCount = (message: MessageDraft, images: ReadonlyArray<DraftImage> = []) =>
+  images.filter(
+    ({ key }) => !message.mentions.some(({ target }) => isImage(target) && target.key === key),
+  ).length
+
+export const insertedImages = (
+  message: MessageDraft,
+  at: TextRange,
+  files: ReadonlyArray<File>,
+  unchipped: number,
+) => {
+  const kept = message.mentions.filter(({ start, end }) => end <= at.start || start >= at.end)
+  const count = unchipped + new Set(chipKeys({ ...message, mentions: kept })).size
+  const rejected: Array<FileRejection> = []
+  const chips: Array<ChipLabel<ChipTarget>> = []
+  let edited = { value: message, caret: at.end }
+
+  for (const image of pickedImages(files)) {
+    const reason = imageRejection(image.file, count + chips.length)
+
+    if (reason !== undefined) {
+      rejected.push(reason)
+
+      continue
+    }
+
+    const chip = { label: image.file.name, target: ChipTarget.Image(image) }
+    const next = insertedChips(message, at, [...chips, chip])
+
+    if (next.value.mentions.some(({ target }) => target === chip.target)) {
+      chips.push(chip)
+
+      edited = next
+    } else {
+      rejected.push('ImageNameTooLong')
+    }
+  }
+
+  return { edited, rejected }
+}
+
+export const editedChips = <D extends ChipDraft>(
+  draft: D,
+  message: MessageDraft,
+  rejected: ReadonlyArray<FileRejection> = [],
+) => {
   const kept = new Set(chipKeys(message))
 
   const trimmed = chipKeys(draft.message)
@@ -54,15 +107,13 @@ export const editedChips = <D extends ChipDraft>(draft: D, message: MessageDraft
     .filter(({ key }) => !present.has(key))
     .map(({ key, file }) => ({ key, file }))
 
-  const { draft: added, uploads } = addedImages(trimmed, arrived)
+  const { draft: added, uploads } = addedImages(trimmed, arrived, rejected)
   const { insert } = editBetween(draft.message, message)
 
-  const onlyRejected =
-    arrived.length > 0 &&
-    uploads.length === 0 &&
-    withoutChips(insert, () => true).text.trim() === ''
+  const attempted = arrived.length > 0 || rejected.length > 0
 
-  const attempted = arrived.length > 0
+  const onlyRejected =
+    attempted && uploads.length === 0 && withoutChips(insert, () => true).text.trim() === ''
 
   return onlyRejected
     ? { draft: { ...draft, uploadErrors: added.uploadErrors }, uploads, attempted }

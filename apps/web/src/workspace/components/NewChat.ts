@@ -318,7 +318,8 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
           message: model.message,
           placeholder: 'Ask anything · @ files · / commands · $ skills',
           readOnly: model.sending,
-          edit: (message, caret) => NewChatMessage.EditedDraft({ message, caret }),
+          edit: (message, caret, rejected) =>
+            NewChatMessage.EditedDraft({ message, caret, rejected }),
           moved: (caret) => NewChatMessage.MovedCaret({ caret }),
           submit,
           drop: fieldDrop(images),
@@ -348,8 +349,8 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
 })
 
 const updateChat = NewChatDef.update({
-  EditedDraft: ($, { message, caret }) => {
-    const { draft, uploads } = editedChips($.model, message)
+  EditedDraft: ($, { message, caret, rejected }) => {
+    const { draft, uploads } = editedChips($.model, message, rejected)
 
     return $.evolve({ ...draft, trigger: nextTrigger($.model.trigger, message, caret) }).run(
       ...uploadImages(uploads),
