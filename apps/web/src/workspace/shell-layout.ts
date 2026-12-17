@@ -1,7 +1,8 @@
-import { Effect, Option, Schema } from 'effect'
+import { Effect, Option, Schema, Struct } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { Command } from 'effect/ui'
 
+import { withStorageLock } from '../settings/storage-lock.ts'
 import { openRail, railLimits } from './sidebar-rail.ts'
 import type { SidebarRail } from './sidebar-rail.ts'
 import { clampWidth } from './width-drag.ts'
@@ -20,60 +21,53 @@ type Shell = { readonly rail: SidebarRail; readonly workerPanel: WorkerPanel }
 
 const shellLayoutKey = 'harness/shell-layout'
 
-export const loadShellLayout = Effect.map(KeyValueStore.KeyValueStore, (store) =>
+const defaultLayout: ShellLayout = {
+  sidebarWidth: openRail.width,
+  sidebarCollapsed: openRail.collapsed,
+  panelWidth: closedWorkerPanel.width,
+}
+
+const layoutStore = Effect.map(KeyValueStore.KeyValueStore, (store) =>
   KeyValueStore.toSchemaStore(store, ShellLayout),
-).pipe(
+)
+
+export const loadShellLayout = layoutStore.pipe(
   Effect.flatMap((store) => store.get(shellLayoutKey)),
   Effect.map(Option.getOrNull),
   Effect.orElseSucceed(() => null),
 )
 
-export const restoredShell = (layout: ShellLayout | null): Shell =>
-  layout === null
-    ? { rail: openRail, workerPanel: closedWorkerPanel }
-    : {
-        rail: {
-          ...openRail,
-          width: clampWidth(railLimits, layout.sidebarWidth),
-          collapsed: layout.sidebarCollapsed,
-        },
-        workerPanel: {
-          ...closedWorkerPanel,
-          width: clampWidth(panelWidthLimits, layout.panelWidth),
-        },
-      }
+export const restoredShell = (layout: ShellLayout | null): Shell => {
+  const { sidebarWidth, sidebarCollapsed, panelWidth } = layout ?? defaultLayout
 
-const shellLayout = ({ rail, workerPanel }: Shell): ShellLayout => ({
-  sidebarWidth: rail.width,
-  sidebarCollapsed: rail.collapsed,
-  panelWidth: workerPanel.width,
-})
-
-const resizing = ({ rail, workerPanel }: Shell) =>
-  rail.resize !== null || workerPanel.resize !== null
-
-const sameLayout = (before: ShellLayout, after: ShellLayout) =>
-  before.sidebarWidth === after.sidebarWidth &&
-  before.sidebarCollapsed === after.sidebarCollapsed &&
-  before.panelWidth === after.panelWidth
+  return {
+    rail: { ...openRail, width: clampWidth(railLimits, sidebarWidth), collapsed: sidebarCollapsed },
+    workerPanel: { ...closedWorkerPanel, width: clampWidth(panelWidthLimits, panelWidth) },
+  }
+}
 
 export class SaveShellLayout extends Command.Service<SaveShellLayout>()(
   'workspace/SaveShellLayout',
-  { args: ShellLayout.fields, mode: 'switch' },
+  { args: Struct.map(ShellLayout.fields, Schema.optionalKey), mode: 'queue' },
 ) {
   static readonly layer = this.toLayer(
-    Effect.map(KeyValueStore.KeyValueStore, (store) => {
-      const layouts = KeyValueStore.toSchemaStore(store, ShellLayout)
-
-      return (layout) =>
-        layouts
-          .set(shellLayoutKey, layout)
-          .pipe(Effect.ignore({ log: 'Warn', message: 'Could not save the shell layout' }))
-    }),
+    Effect.map(
+      layoutStore,
+      (layouts) => (change) =>
+        layouts.get(shellLayoutKey).pipe(
+          Effect.map(Option.getOrElse(() => defaultLayout)),
+          Effect.orElseSucceed(() => defaultLayout),
+          Effect.flatMap((saved) => layouts.set(shellLayoutKey, { ...saved, ...change })),
+          Effect.mapError(() => 'Unsaved' as const),
+          withStorageLock(shellLayoutKey),
+          Effect.ignore({ log: 'Warn', message: 'Could not save the shell layout' }),
+        ),
+    ),
   )
 }
 
-export const shellLayoutSaves = (before: Shell, after: Shell) =>
-  resizing(after) || (!resizing(before) && sameLayout(shellLayout(before), shellLayout(after)))
-    ? []
-    : [SaveShellLayout.make(shellLayout(after)).pipe(Command.asNoop)]
+export const savedRail = ({ width, collapsed }: SidebarRail) =>
+  SaveShellLayout.make({ sidebarWidth: width, sidebarCollapsed: collapsed }).pipe(Command.asNoop)
+
+export const savedPanelWidth = ({ width }: WorkerPanel) =>
+  SaveShellLayout.make({ panelWidth: width }).pipe(Command.asNoop)

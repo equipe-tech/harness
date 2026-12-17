@@ -313,12 +313,6 @@ export const AppNoDeps = AppDef.make({
           view: panel.view === 'Worker' ? 'Overview' : panel.view,
         }),
       }),
-    ToggledWorkerPanelSize: ($) =>
-      $.evolve({
-        workerPanel: (panel) => ({ ...panel, resize: null, maximized: !panel.maximized }),
-      }),
-    ClosedWorkerPanel: ($) =>
-      $.evolve({ workerPanel: (panel) => ({ ...closedPanel(panel), tray: panel.tray }) }),
     ...shellLayoutUpdates,
     ChangedPanelOverlay: ($, { overlaid }) => $.evolve({ overlaidPanel: overlaid }),
     ChangedSidebarOverlay: ($, { overlaid }) => $.evolve({ overlaidSidebar: overlaid }),
