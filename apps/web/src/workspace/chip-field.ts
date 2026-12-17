@@ -320,7 +320,7 @@ export const attachChipField = <T>(
   }
 
   const dropFiles = (files: ReadonlyArray<File>) => {
-    const at = selection
+    const at = caretAt(selection.direction === 'backward' ? selection.start : selection.end)
 
     if (flags.acceptsFiles) {
       node.focus({ preventScroll: true })

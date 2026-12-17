@@ -193,12 +193,13 @@ test.each(['h1', '[role=textbox]'])(
 
     const submission = await page.evaluate(`new Promise((resolve) => {
       document.addEventListener('submitted', ({ detail }) => resolve({
+        focused,
         text: detail.message.text,
         mentions: detail.message.mentions.map(({ start, end, target }) => [start, end, target._tag])
       }), { once: true })
       const field = document.querySelector('[role=textbox]')
       field.focus()
-      getSelection().collapse(field.firstChild, 3)
+      getSelection().setBaseAndExtent(field.firstChild, '${target}' === 'h1' ? 5 : 1, field.firstChild, 3)
       document.dispatchEvent(new Event('selectionchange'))
       field.blur()
       const box = field.getBoundingClientRect()
@@ -207,10 +208,12 @@ test.each(['h1', '[role=textbox]'])(
       document.querySelector('${target}').dispatchEvent(new DragEvent('drop', {
         dataTransfer, bubbles: true, cancelable: true, clientX: box.right - 2, clientY: box.bottom - 2
       }))
+      const focused = document.activeElement === field
       document.querySelector('button[type=submit]').click()
     })`)
 
     expect(submission).toEqual({
+      focused: true,
       text: 'Che shot.png ck @src/a.ts 678',
       mentions: [
         [4, 12, 'Image'],
