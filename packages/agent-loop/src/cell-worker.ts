@@ -10,7 +10,6 @@ import { cellTransportLimit, HostMessage, observerSlot, workerFlag } from './cel
 import type { WorkerMessage } from './cell-protocol.ts'
 import { fixedEnvironment, suspension } from './cell-suspension.ts'
 import { cellKeyLimit, decodeCellJson, stageCellValues } from './cell-values.ts'
-import type { CellValues } from './cell-values.ts'
 
 const decodeHost = Schema.decodeUnknownOption(HostMessage)
 
@@ -52,58 +51,81 @@ const formatError = (message: string, stack?: string): WorkerMessage => {
   return line === undefined ? error : { ...error, line }
 }
 
-const cellStorage = (vm: QuickJS, snapshot: CellValues) => {
-  const staged = stageCellValues(snapshot)
+const stringBridge = (
+  vm: QuickJS,
+  channel:
+    | { readonly lookup: ReturnType<typeof cellDiscovery> }
+    | { readonly storage: ReturnType<typeof stageCellValues> },
+) => {
   let remaining = 8 * 1024 * 1024
-  let lastRead: JSValueHandle | undefined
+  let previous: JSValueHandle | undefined
 
-  const charge = (name: string, json?: string) => {
-    const keyBytes = Buffer.byteLength(name)
-
-    remaining -= keyBytes + Buffer.byteLength(json ?? '') + 128
-
-    return keyBytes <= cellKeyLimit && remaining >= 0
-  }
-
-  const write = (name: string, value: JSValueHandle) => {
-    if (value.isNull) {
-      return charge(name) && staged.put(name, null) ? vm.true : vm.false
+  const deliver = (result: string | SharedArrayBuffer | undefined | false) => {
+    if (result === undefined) {
+      return vm.undefined
     }
 
-    const json = value.isString ? value.toString() : undefined
+    if (result === false) {
+      return vm.false
+    }
 
-    return json && charge(name, json) && staged.put(name, json) ? vm.true : vm.false
+    remaining -= typeof result === 'string' ? Buffer.byteLength(result) : result.byteLength
+
+    if (remaining < 0) {
+      return vm.false
+    }
+
+    previous?.dispose()
+
+    previous = vm.newString(
+      typeof result === 'string' ? result : Buffer.from(result).toString('utf8'),
+    )
+
+    return previous
   }
 
-  const access = (key: JSValueHandle, value?: JSValueHandle) => {
-    if (!key.isString || remaining <= 0) {
+  const access = (
+    storage: ReturnType<typeof stageCellValues>,
+    name: string,
+    value?: JSValueHandle,
+  ) => {
+    const json = value?.isString ? value.toString() : null
+    const bytes = Buffer.byteLength(name)
+
+    remaining -= 128 + bytes + Buffer.byteLength(json ?? '')
+
+    if (remaining < 0 || bytes > cellKeyLimit) {
+      return vm.false
+    }
+
+    if (!value) {
+      return deliver(storage.get(name))
+    }
+
+    return storage.put(name, json) ? vm.true : vm.false
+  }
+
+  const invoke: HostFunction = (key, argument) => {
+    if (remaining <= 0 || !key.isString) {
       return vm.false
     }
 
     const name = key.toString()
 
-    if (value) {
-      return write(name, value)
+    if ('storage' in channel) {
+      if (argument && !argument.isNull && !argument.isString) {
+        return vm.false
+      }
+
+      return access(channel.storage, name, argument)
     }
 
-    const json = staged.get(name)
+    remaining -= 128 + Buffer.byteLength(name)
 
-    if (!charge(name, json)) {
-      return vm.false
-    }
-
-    if (json === undefined) {
-      return vm.undefined
-    }
-
-    lastRead?.dispose()
-
-    lastRead = vm.newString(json)
-
-    return lastRead
+    return remaining > 0 ? deliver(channel.lookup(name, argument.toBoolean())) : vm.false
   }
 
-  return { access, writes: staged.writes, [Symbol.dispose]: () => lastRead?.dispose() }
+  return { invoke, [Symbol.dispose]: () => previous?.dispose() }
 }
 
 const makeBridge = (
@@ -374,8 +396,9 @@ const runCell = async ({
   using session = durability ? suspension(vm, durability, source, names) : undefined
   using port = makeBridge(vm, flag, session)
 
-  using discovery = session ? undefined : cellDiscovery(vm, tools)
-  using storage = historical || session ? undefined : cellStorage(vm, snapshot)
+  using discovery = session ? undefined : stringBridge(vm, { lookup: cellDiscovery(tools) })
+  const staged = historical || session ? undefined : stageCellValues(snapshot)
+  using storage = staged && stringBridge(vm, { storage: staged })
 
   using bridge = vm.withScope((scope) =>
     scope.escape(
@@ -385,8 +408,8 @@ const runCell = async ({
         vm.newFunction('invoke', port.invoke),
         vm.newFunction('print', port.print),
         vm.newString(names),
-        discovery ? vm.newFunction('lookup', discovery.lookup) : vm.undefined,
-        storage ? vm.newFunction('access', storage.access) : vm.undefined,
+        discovery ? vm.newFunction('lookup', discovery.invoke) : vm.undefined,
+        storage ? vm.newFunction('access', storage.invoke) : vm.undefined,
         session
           ? vm.newFunction('suspend', () => session.suspend(port.pending.size))
           : vm.undefined,
@@ -401,7 +424,7 @@ const runCell = async ({
   try {
     const result = await evaluate(vm, source, flag, flush, interrupted, port, session)
 
-    terminal = terminalMessage(vm, render, result, storage?.writes, session)
+    terminal = terminalMessage(vm, render, result, staged?.writes, session)
   } catch (error) {
     terminal = guestError(error)
   }
