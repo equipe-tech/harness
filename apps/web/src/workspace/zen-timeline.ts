@@ -1,6 +1,7 @@
 import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
 
-import { isUserMessage, turnsOf } from './turns.ts'
+import { unrecordedStopText } from './run-stop.ts'
+import { isUserMessage } from './turns.ts'
 import { retryText } from './work-summary.ts'
 
 type Notice = {
@@ -8,7 +9,7 @@ type Notice = {
   readonly text: string
 }
 
-type ZenThread = Pick<ThreadDetail, 'status' | 'coordinator' | 'pendingQuestion' | 'failure'>
+type ZenThread = Pick<ThreadDetail, 'coordinator' | 'pendingQuestion'>
 
 const notice = (sequence: number, text: string): Notice => ({ sequence, text })
 
@@ -62,34 +63,22 @@ const zenLatestSequence = (thread: Pick<ThreadDetail, 'timeline' | 'pendingQuest
     ),
   )
 
-const zenRunNotice = (entries: ReadonlyArray<TimelineEntry>, thread: ZenThread) => {
-  if (thread.coordinator !== undefined && thread.pendingQuestion !== undefined) {
-    const text = thread.pendingQuestion.questions
-      .map(({ question, options }) => [question, ...options.map(({ label }) => label)].join(' '))
-      .join(' · ')
-
-    return `Waiting for the coordinator: ${text}`
+export const zenTailNotice = (thread: ZenThread) => {
+  if (thread.coordinator === undefined || thread.pendingQuestion === undefined) {
+    return undefined
   }
 
-  if (thread.status === 'Failed' && !entries.some((entry) => entry._tag === 'RunStopped')) {
-    return thread.failure?.reason === 'RunActivityUnavailable'
-      ? 'Could not check whether the run is active.'
-      : 'The run stopped before it finished.'
-  }
+  const text = thread.pendingQuestion.questions
+    .map(({ question, options }) => [question, ...options.map(({ label }) => label)].join(' '))
+    .join(' · ')
 
-  return undefined
+  return `Waiting for the coordinator: ${text}`
 }
 
-type ZenTail = ZenThread & Pick<ThreadDetail, 'timeline'>
-
-export const zenTailNotice = (thread: ZenTail) => {
-  const { lead, turns } = turnsOf(zenTranscript(thread.timeline))
-
-  return zenRunNotice(turns.at(-1) ?? lead, thread)
-}
+type ZenTail = ZenThread & Parameters<typeof unrecordedStopText>[0]
 
 export const zenProgress = (thread: ZenTail) => ({
   sequence: zenLatestSequence(thread),
   streamed: 0,
-  notice: zenTailNotice(thread) ?? null,
+  notice: zenTailNotice(thread) ?? unrecordedStopText(thread) ?? null,
 })

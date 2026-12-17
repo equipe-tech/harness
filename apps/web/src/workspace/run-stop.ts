@@ -1,4 +1,8 @@
-import type { TimelineEntry } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail, TimelineEntry } from '@harness/contracts/workspace-rpc'
+import { Function } from 'effect'
+
+import { quotaPaused } from './quota-pause.ts'
+import { latestTurn } from './turns.ts'
 
 type RunStopped = Extract<TimelineEntry, { _tag: 'RunStopped' }>
 
@@ -33,3 +37,38 @@ export const runStopReasons: Record<NonNullable<RunStopped['reason']>, string> =
 
 export const runStopText = ({ cause, reason }: RunStopped) =>
   reason === undefined ? causes[cause] : `${causes[cause]} ${runStopReasons[reason]}`
+
+type StoppedThread = Pick<
+  ThreadDetail,
+  'status' | 'stopSequence' | 'failure' | 'timeline' | 'quotaResume' | 'archivedAt' | 'coordinator'
+>
+
+const latestStop = Function.memoize((timeline: ThreadDetail['timeline']) => ({
+  stop: timeline.findLast((entry) => entry._tag === 'RunStopped'),
+  turn: latestTurn(timeline),
+}))
+
+export const recordedStop = (thread: StoppedThread) => {
+  const { stop, turn } = latestStop(thread.timeline)
+
+  if (stop === undefined) {
+    return undefined
+  }
+
+  const matches =
+    thread.stopSequence === undefined
+      ? stop.sequence >= turn
+      : stop.sequence === thread.stopSequence
+
+  return matches ? stop : undefined
+}
+
+export const unrecordedStopText = (thread: StoppedThread) => {
+  if (thread.status !== 'Failed' || quotaPaused(thread) || recordedStop(thread)) {
+    return undefined
+  }
+
+  return thread.failure?.reason === 'RunActivityUnavailable'
+    ? 'Could not check whether the run is still active.'
+    : 'The run stopped before it finished.'
+}

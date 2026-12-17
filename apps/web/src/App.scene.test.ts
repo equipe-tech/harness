@@ -258,6 +258,40 @@ test('offers Continue again only after the thread shows a new stop', () => {
     .toBeDisabled(false)
 })
 
+test('shows an interrupted run in the timeline and retries it there from an empty draft', () => {
+  const retry = HtmlLocator.role('button', { name: 'Retry' })
+  const image = png('chart.png')
+
+  const view = scene({
+    ...thread,
+    status: 'Failed',
+    stopSequence: 2,
+    imageInput: true,
+    timeline: [{ _tag: 'Message', sequence: 1, role: 'User', text: 'Fix it.', sentAt: null }],
+  })
+
+  view
+    .expect(Locator.className('run-stop'))
+    .toHaveText('The run stopped before it finished.Retry')
+    .mounted(ChipEditor, typed('Try again.'))
+    .expect(retry)
+    .toBeAbsent()
+    .mounted(ChipEditor, typed(''))
+    .change(add, { files: [image] })
+    .expectMount(PreviewImage({ file: image }))
+    .expect(retry)
+    .toBeAbsent()
+    .resolve(UploadImage, uploaded('chart.png', 'e'))
+    .expect(retry)
+    .toBeAbsent()
+    .click(HtmlLocator.role('button', { name: 'Remove chart.png' }))
+    .click(retry)
+    .resolve(SaveDraft, Component.noop)
+    .expectExact(SendThreadInput)
+
+  expect(view.pending.at(-1)?.command.args).toMatchObject({ id, text: '', continuation: true })
+})
+
 test('offers only Continue for a paused run and holds it until /stop succeeds', () => {
   const view = scene({
     ...thread,
@@ -815,3 +849,49 @@ test('renders each streamed draft once as Markdown and leaves one reply after it
     .expect(Locator.and(replies, Locator.attr('aria-busy', 'true')))
     .toBeAbsent()
 })
+
+for (const limited of [false, true]) {
+  test(`continues only the latest cancellation after a ${limited ? 'usage limit' : 'stream'} pause`, () => {
+    const pause = {
+      _tag: 'RunStopped',
+      sequence: 2,
+      cause: 'Paused',
+      reason: limited ? 'UsageLimitReached' : 'StreamFailed',
+      at: 1000,
+    } as const
+
+    const cancellation = { _tag: 'RunStopped', sequence: 3, cause: 'Cancelled' } as const
+
+    const view = scene({
+      ...thread,
+      status: 'Failed',
+      runId,
+      stopSequence: 2,
+      timeline: [pause],
+      ...(limited && { quotaResume: { account: 'work', runId, stopSequence: 2 } }),
+    }).loaded('thread', {
+      ...thread,
+      stopSequence: 3,
+      timeline: limited ? [pause] : [pause, cancellation],
+    })
+
+    const row = Locator.className('run-stop')
+
+    view
+      .expectMount(editor(emptyMessage, false))
+      .expect(Locator.inside(row, Locator.tag('button')))
+      .toHaveCount(1)
+      .expect(Locator.inside(row, Locator.text('Run cancelled.')))
+      .toExist()
+      .click(
+        Locator.inside(
+          Locator.attr('data-cause', 'Cancelled'),
+          HtmlLocator.role('button', { name: 'Continue' }),
+        ),
+      )
+      .resolve(SaveDraft, Component.noop)
+      .expectExact(SendThreadInput)
+
+    expect(view.pending.at(-1)?.command.args).toMatchObject({ id, text: '', continuation: true })
+  })
+}

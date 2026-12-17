@@ -55,15 +55,13 @@ test('warns in the thread composer at the 10,000 character limit after the run f
       ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false, autofocus: true }),
     )
     .expect(notice)
-    .toHaveText('The run stopped before it finished.')
+    .toBeAbsent()
     .mounted(ChipEditor, filled(10_000))
     .expect(notice)
-    .toHaveText(
-      'The run stopped before it finished. Messages are limited to 10,000 characters. Text beyond that is not added.',
-    )
+    .toHaveText('Messages are limited to 10,000 characters. Text beyond that is not added.')
     .mounted(ChipEditor, filled(9999))
     .expect(notice)
-    .toHaveText('The run stopped before it finished.')
+    .toBeAbsent()
 })
 
 test('shows file rejections even when the dropped batch leaves the message unchanged', () => {

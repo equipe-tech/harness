@@ -2773,10 +2773,42 @@ textarea:focus-visible {
 .background-finished[data-failed],
 .run-stop[data-cause='Paused'],
 .run-stop[data-cause='Failed'] {
+  --run-stop-rule: var(--status-failed);
   color: var(--status-failed);
 }
 .run-stop[data-cause='Paused'][data-reason='UsageLimitReached'] {
+  --run-stop-rule: color-mix(in oklch, var(--ink-text-faint) 45%, transparent);
   color: var(--ink-text-muted);
+}
+.run-stop {
+  display: flex;
+  align-self: stretch;
+  align-items: center;
+  gap: var(--space-3);
+}
+.run-stop::before,
+.run-stop::after {
+  content: '';
+  flex: 1 1 var(--space-6);
+  min-width: var(--space-6);
+  border-block-start: var(--edge-hairline-width) solid
+    var(--run-stop-rule, color-mix(in oklch, var(--ink-text-faint) 45%, transparent));
+}
+.run-stop-text {
+  min-width: 0;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.run-stop-retry {
+  position: relative;
+  color: var(--ink-text);
+}
+.run-stop-retry::before {
+  content: '';
+  position: absolute;
+  inset-block: var(--space-1);
+  inset-inline-start: calc(var(--space-1-5) * -1);
+  border-inline-start: var(--edge-hairline-width) solid var(--edge-default);
 }
 .working-line {
   display: flex;

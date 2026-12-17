@@ -1,4 +1,3 @@
-import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
@@ -16,6 +15,7 @@ import { retainedEditor } from './app-retained-thread.ts'
 import { threadStartup } from './app-startup.ts'
 import { AppMessage, foreground, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel, Stop } from './app-state.ts'
+import { stopRetry, submitDraft } from './app-stop-retry.ts'
 import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
 import type { Preferences } from './settings/preferences.ts'
 import type { FileRejection } from './workspace/attachment-draft.ts'
@@ -41,6 +41,7 @@ import { steppedPrompt } from './workspace/prompt-history.ts'
 import type { HistoryStep } from './workspace/prompt-history.ts'
 import { runContinuation } from './workspace/run-continuation.ts'
 import { composerNotice, outboxNotice, runNotice } from './workspace/run-notice.ts'
+import { unrecordedStopText } from './workspace/run-stop.ts'
 import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
 import {
   acceptsImages,
@@ -145,7 +146,11 @@ export const openThread = (thread: ThreadResult, selected: ThreadId | null) =>
 const visibleProgress = (thread: ThreadDetail, display: Preferences['workDisplay']) =>
   display === 'Zen'
     ? zenProgress(thread)
-    : { sequence: thread.sequence, streamed: thread.streaming?.length ?? 0, notice: null }
+    : {
+        sequence: thread.sequence,
+        streamed: thread.streaming?.length ?? 0,
+        notice: unrecordedStopText(thread) ?? null,
+      }
 
 const composerSlots = (
   h: H,
@@ -343,8 +348,13 @@ const threadView = (
 
   const display = state.preferences.workDisplay
 
+  const retry = stopRetry(data, state, {
+    editable: images !== undefined,
+    pending: pending !== undefined,
+  })
+
   return [
-    conversation(h, data, markRead, workers, display, undefined, pending),
+    conversation(h, data, markRead, workers, display, undefined, pending, retry),
     hasMultipleTurns(data.timeline) && h.lazy(turnNavigator, data.timeline, data.id, display),
     area.onMount(InsetTimeline({ pending: pending?.inputId ?? null })),
   ]
@@ -477,8 +487,7 @@ const renderDraft = (
     drawer: threadDrawer(draft, context, mentionable, state.preferences.skillsInSlashMenu),
     modelMenu: state.modelMenu === id,
     changedModelMenu: (open: boolean) => AppMessage.ChangedModelMenu({ id, open }),
-    submit: () =>
-      AppMessage.SubmittedDraft({ id: thread.id, newInputId: InputId.make(crypto.randomUUID()) }),
+    submit: submitDraft(id),
     stop: runId === undefined ? undefined : () => AppMessage.RequestedStop({ id, runId }),
     keys: {
       escape: escapeMessage(state, thread),
