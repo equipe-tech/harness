@@ -124,7 +124,7 @@ export const recoverResponse = (
           through: accepted.sequence,
         })
 
-        return yield* openResponse(phase.run, [...history, withheld], [], {
+        return yield* openResponse(phase.run, [...history, withheld], interruptInput(history), {
           ...firstRequest,
           compactedForOverflow: phase.compactedForOverflow,
           withheldForRejection: true,

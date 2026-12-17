@@ -65,25 +65,19 @@ const questionTarget = ({ questions }: Tagged<'QuestionAsked' | 'TaskAsked'>) =>
       .join(' · '),
   )
 
-const heldMessages = (history: ReadonlyArray<ThreadEvent>): ReadonlyArray<TimelineEntry> =>
-  (heldPause(history)?.held ?? []).map(
-    ({ sequence, inputId, text, attachments, mentions, recordedAt }) => ({
-      _tag: 'Message',
-      sequence,
-      role: 'User',
-      inputId,
-      text,
-      ...(attachments.length > 0 && { attachments }),
-      ...(mentions.length > 0 && { mentions }),
-      sentAt: recordedAt,
-      queued: true,
-    }),
-  )
+const userMessage = ({ inputId, text, attachments, mentions }: Tagged<'InputQueued'>) => ({
+  role: 'User' as const,
+  inputId,
+  text,
+  ...(attachments.length > 0 && { attachments }),
+  ...(mentions.length > 0 && { mentions }),
+})
 
 const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
-  const entries: Array<Exclude<TimelineEntry, Work> | WorkDraft> = []
+  const entries: Array<Exclude<TimelineEntry, Work> | WorkDraft | Tagged<'InputQueued'>> = []
   const { answer, runUsage } = projectResponses(history)
   const withheld = projectAttachmentWithholdings(history)
+  const held = new Set(heldPause(history)?.held)
   const queued = new Map<InputId, Tagged<'InputQueued'>>()
   const calls = new Map<string, Call>()
   const asked = new Map<string, ReadonlyArray<string>>()
@@ -197,9 +191,15 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
     Match.tagsExhaustive({
       InputQueued: (event) => {
         queued.set(event.inputId, event)
+
+        if (held.has(event) || (event.delivery === 'Interrupt' && event.steerRunId !== undefined)) {
+          entries.push(event)
+        }
       },
       InputAccepted: (event) => {
         const input = queued.get(event.inputId)
+
+        queued.delete(event.inputId)
 
         if (input?.continuation) {
           pushEntry(
@@ -212,20 +212,8 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
             },
             event.recordedAt,
           )
-
-          queued.delete(event.inputId)
         } else if (input) {
-          const { text, attachments, mentions } = input
-
-          pushMessage(event, {
-            role: 'User',
-            inputId: event.inputId,
-            text,
-            ...(attachments.length > 0 && { attachments }),
-            ...(mentions.length > 0 && { mentions }),
-          })
-
-          queued.delete(event.inputId)
+          pushMessage(event, userMessage(input))
         }
       },
       InputWithdrawn: (event) => {
@@ -391,7 +379,9 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
         limitPause = event.reason === 'UsageLimitReached' ? event : undefined
       },
       RunCancelled: (event) => {
-        if (limitPause?.runId === event.runId && entries.at(-1)?.sequence === limitPause.sequence) {
+        const last = entries.findLast((entry) => entry._tag !== 'InputQueued')
+
+        if (limitPause?.runId === event.runId && last?.sequence === limitPause.sequence) {
           stopRun(event)
         } else {
           pushStop(event, { cause: 'Cancelled' })
@@ -411,6 +401,14 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
     step._tag !== 'Tool' || (!collectors.has(step) && (!hidden.has(step) || endedBadly(step)))
 
   const finish = (entry: (typeof entries)[number]): ReadonlyArray<TimelineEntry> => {
+    if (entry._tag === 'InputQueued') {
+      const { sequence, recordedAt: sentAt } = entry
+
+      return queued.get(entry.inputId) === entry
+        ? [{ _tag: 'Message', sequence, sentAt, queued: true, ...userMessage(entry) }]
+        : []
+    }
+
     if (entry._tag !== 'Work') {
       return [entry]
     }
@@ -433,7 +431,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
     apply,
     stopRun,
     result: () => ({
-      timeline: [...entries.flatMap(finish), ...heldMessages(history)],
+      timeline: entries.flatMap(finish),
       runningTools: runningTools(),
       ...(runUsage && { runUsage }),
     }),

@@ -484,6 +484,12 @@ test('holds a message sent while a resume is scheduled until the bound run conti
 
       yield* execution.setQuotaResume(request)
 
+      const rejected = yield* Effect.flip(
+        execution.steer({ id: target.id, runId, inputId: later, text: 'Then check.' }),
+      )
+
+      expect(rejected.reason).toBe('RunChanged')
+
       yield* execution.submit({
         id: target.id,
         inputId: later,

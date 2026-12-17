@@ -9,8 +9,10 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { imageAttachment } from '../../../packages/agent-loop/src/attachment.fixture.ts'
+import { SteerThreadRun } from './app-draft-outbox.ts'
 import { sent, threadScene } from './app-scene.test-utils.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
+import { defaultPreferences } from './settings/preferences.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import type { FieldChange } from './workspace/components/ChipEditor.ts'
 import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
@@ -160,25 +162,74 @@ test('focuses the reply field of a live thread and leaves a preview thread unfoc
   )
 })
 
-test('replaces Send with Stop while the thread runs', () => {
+test('swaps Stop for steering while drafting and returns to Stop during delivery', () => {
   const view = scene({ ...thread, status: 'Running', runId })
+  const steer = HtmlLocator.role('button', { name: 'Steer run' })
+  const stop = HtmlLocator.role('button', { name: 'Stop run' })
 
   view
-    .expect(HtmlLocator.role('button', { name: 'Send message' }))
-    .toHaveCount(0)
-    .mounted(ChipEditor, typed('Queue this.'))
-    .keydown(draft, 'Enter')
+    .expect(stop)
+    .toBeDisabled(false)
+    .expect(steer)
+    .toBeAbsent()
+    .mounted(ChipEditor, typed('Wait'))
+    .expect(stop)
+    .toBeAbsent()
+    .expect(steer)
+    .toBeDisabled(false)
+    .mounted(ChipEditor, typed('  '))
+    .expect(steer)
+    .toBeAbsent()
+    .expect(stop)
+    .toBeDisabled(false)
+    .mounted(ChipEditor, typed('Use the other branch.'))
+    .click(steer)
+    .expect(HtmlLocator.role('button', { name: 'Sending message' }))
+    .toBeAbsent()
+    .resolve(SaveDraft, Component.noop)
+    .expectExact(SteerThreadRun)
 
-  expect(view.defaultPrevented).toBe(true)
+  expect(view.pending[0]?.command.args).toEqual({
+    id,
+    runId,
+    inputId: expect.any(String),
+    text: 'Use the other branch.',
+  })
 
-  view
-    .expectNone()
-    .click(HtmlLocator.role('button', { name: 'Stop run' }))
-    .expectExact(CancelThreadRun)
+  view.keepPending(SteerThreadRun).click(stop).expectExact(SteerThreadRun, CancelThreadRun)
 
   expect(view.pending.at(-1)?.command.args).toEqual({ id, runId })
 
   view.expect(HtmlLocator.role('button', { name: 'Stopping run' })).toBeDisabled()
+})
+
+test('reports a rejected steer beside the question and restores the draft after the answer', () => {
+  const message = { text: 'Wait for the reviewer', mentions: [] }
+
+  scene({ ...thread, status: 'Running', runId })
+    .mounted(ChipEditor, typed(message.text))
+    .keydown(draft, 'Enter')
+    .resolve(SaveDraft, Component.noop)
+    .keepPending(SteerThreadRun)
+    .loaded('thread', {
+      ...thread,
+      status: 'Waiting',
+      runId,
+      pendingQuestion: {
+        runId,
+        toolCallId: ToolCallId.make('ask-before-steer'),
+        questions: [{ question: 'Which branch?', field: 'ShortText', options: [] }],
+      },
+    })
+    .fail(SteerThreadRun, new WorkspaceError({ reason: 'RunChanged' }))
+    .resolve(SaveDraft, Component.noop)
+    .expect(HtmlLocator.role('alert'))
+    .toHaveText(/run changed.*draft was kept/iu)
+    .expect(draft)
+    .toBeAbsent()
+    .loaded('thread', { ...thread, status: 'Running', runId })
+    .expectMount(editor(message, false))
+    .expectNone()
 })
 
 test('replaces the running composer with the pending question', () => {
@@ -353,7 +404,7 @@ test('leaves continuation of a usage limit pause to the band and keeps the reply
 })
 
 test('shows the latest Stop failure only while its run is open', () => {
-  const view = scene(thread)
+  const view = threadScene(workspace, { ...defaultPreferences, escapeStopsRun: true })(thread)
     .mounted(ChipEditor, typed('Start the run.'))
     .keydown(draft, 'Enter')
     .resolve(SaveDraft, Component.noop)
@@ -362,7 +413,7 @@ test('shows the latest Stop failure only while its run is open', () => {
     .expect(HtmlLocator.role('alert'))
     .toHaveText('Could not confirm the send. Try again to check the same message.')
     .loaded('thread', { ...thread, status: 'Running', runId })
-    .click(HtmlLocator.role('button', { name: 'Stop run' }))
+    .keydown(draft, 'Escape')
     .expectExact(CancelThreadRun)
     .fail(CancelThreadRun, new WorkspaceError({ reason: 'Busy' }))
     .expect(HtmlLocator.role('alert'))
@@ -519,6 +570,31 @@ test('keeps Stop for an open run until an image without text uploads, then sends
   })
 })
 
+test('switches a running reply from Stop to steering on attachment and back on removal', () => {
+  const image = png('chart.png')
+  const steer = HtmlLocator.role('button', { name: 'Steer run' })
+  const stop = HtmlLocator.role('button', { name: 'Stop run' })
+
+  scene({ ...thread, status: 'Running', runId, imageInput: true })
+    .expectMount(editor(emptyMessage, false, true))
+    .change(add, { files: [image] })
+    .expectMount(PreviewImage({ file: image }))
+    .expect(steer)
+    .toBeDisabled()
+    .expect(stop)
+    .toBeAbsent()
+    .resolve(UploadImage, uploaded(image.name, 'e'))
+    .expect(steer)
+    .toBeDisabled(false)
+    .expect(stop)
+    .toBeAbsent()
+    .click(HtmlLocator.role('button', { name: 'Remove chart.png' }))
+    .expect(steer)
+    .toBeAbsent()
+    .expect(stop)
+    .toBeDisabled(false)
+})
+
 test('brings Stop back for an open run after the only image of a blank reply is removed', () => {
   const image = png('chart.png')
   const send = HtmlLocator.role('button', { name: 'Send message' })
@@ -553,7 +629,7 @@ test('leaves an image dropped anywhere over the open thread to the editor', () =
     .expectNone()
 })
 
-test('keeps an attached image in the next draft until the current run ends', () => {
+test('submits an image-only steer on Enter once the upload completes', () => {
   const image = png(imageAttachment.name)
 
   const view = scene({ ...thread, status: 'Running', runId, imageInput: true })
@@ -561,16 +637,21 @@ test('keeps an attached image in the next draft until the current run ends', () 
     .change(add, { files: [image] })
     .expectMount(PreviewImage({ file: image }))
     .expectExact(UploadImage)
+    .keepPending(UploadImage)
+    .keydown(draft, 'Enter')
+    .expectExact(UploadImage)
     .resolve(UploadImage, imageAttachment)
     .keydown(draft, 'Enter')
-    .expectNone()
-    .loaded('thread', { ...thread, status: 'Done', imageInput: true })
-    .keydown(draft, 'Enter')
-    .resolve(SaveDraft, Component.noop)
-    .expectExact(SendThreadInput)
 
-  expect(view.pending.at(-1)?.command.args).toMatchObject({
+  expect(view.defaultPrevented).toBe(true)
+
+  view.resolve(SaveDraft, Component.noop).expectExact(SteerThreadRun)
+
+  expect(view.pending.at(-1)?.command.args).toEqual({
     id,
+    runId,
+    inputId: expect.any(String),
+    text: '',
     attachmentIds: [imageAttachment.id],
   })
 })

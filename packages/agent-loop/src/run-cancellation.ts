@@ -1,9 +1,13 @@
 import { RunId } from '@harness/contracts/ids'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import { Context, Effect, Option, Ref } from 'effect'
+import { Context, Deferred, Effect, Option, RcMap, Ref } from 'effect'
 
+import type { CodeModeCells } from './code-mode-cells.ts'
+import { withdrawRunInterrupts } from './input-queue.ts'
+import type { Run } from './run-response.ts'
 import { closeOpenTasks } from './task-delegation.ts'
+import type { ThreadControl } from './thread-control.ts'
 import { activeRun, isQueuedInput, recoverCells, recoveryEvents } from './thread-projections.ts'
 import { projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
@@ -55,7 +59,7 @@ export const recoverRun = (
     store.append(threadId, event),
   )
 
-export const recordRunCancellation = (
+const recordRunCancellation = (
   store: ThreadStore['Service'],
   threadId: ThreadId,
   runId: RunId,
@@ -63,7 +67,7 @@ export const recordRunCancellation = (
 ) => {
   const question = projectPendingQuestion(events)
 
-  const waits = [...closeOpenTasks(events, runId)]
+  const waits = [...withdrawRunInterrupts(events, runId), ...closeOpenTasks(events, runId)]
 
   if (question?.runId === runId) {
     waits.push({
@@ -157,7 +161,7 @@ const claim = (store: ThreadStore['Service'], threadId: ThreadId, inputId: Input
     return { joined: open, events: [...events, ...saved] }
   })
 
-export const claimInput = (store: ThreadStore['Service'], threadId: ThreadId, inputId: InputId) =>
+const claimInput = (store: ThreadStore['Service'], threadId: ThreadId, inputId: InputId) =>
   Effect.map(claim(store, threadId, inputId), ({ joined }) => joined)
 
 export const cancelSavedInput = (threadId: ThreadId, inputId: InputId) =>
@@ -169,3 +173,100 @@ export const cancelSavedInput = (threadId: ThreadId, inputId: InputId) =>
       ? yield* cancelFromHistory(store, threadId, joined.value, events)
       : cancelledRun(events, Option.getOrUndefined(inputRun(events, inputId)))
   })
+
+export const makeRunCancellation = (
+  store: ThreadStore['Service'],
+  threads: RcMap.RcMap<ThreadId, ThreadControl>,
+  cells: CodeModeCells['Service'],
+  pausedRuns: Map<ThreadId, Run>,
+) => {
+  const cancelIdle = Effect.fnUntraced(function* (threadId: ThreadId, requested?: RunId) {
+    const events = yield* store.read(threadId)
+    const runId = Option.getOrUndefined(activeRun(events))
+
+    if (runId === undefined || (requested !== undefined && runId !== requested)) {
+      return
+    }
+
+    const paused = pausedRuns.get(threadId)
+
+    if (paused?.id !== runId) {
+      yield* recoverRun(store, threadId, events)
+    }
+
+    yield* recordRunCancellation(store, threadId, runId, events)
+
+    pausedRuns.delete(threadId)
+
+    if (paused?.id === runId) {
+      yield* Deferred.succeed(paused.cancel, undefined)
+    }
+
+    yield* cells.closeRun({ threadId, runId }, 'Cancelled')
+  })
+
+  const stop = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    control: ThreadControl,
+    requested?: RunId,
+  ) {
+    const phase = control.phase
+
+    if (phase._tag === 'Idle') {
+      yield* cancelIdle(threadId, requested)
+
+      return
+    }
+
+    if (requested !== undefined && phase.run.id !== requested) {
+      return
+    }
+
+    if (phase._tag !== 'Ended' && !Deferred.isDoneUnsafe(phase.run.cancel)) {
+      const events = yield* store.read(threadId)
+
+      yield* recordRunCancellation(store, threadId, phase.run.id, events)
+
+      yield* Deferred.succeed(phase.run.cancel, undefined)
+
+      yield* Deferred.succeed(phase.stop, undefined)
+    }
+
+    return phase.run.done
+  })
+
+  const cancelTarget = (
+    threadId: ThreadId,
+    target: { runId: RunId | undefined } | { inputId: InputId },
+  ) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const control = yield* RcMap.get(threads, threadId)
+
+        const done = yield* control.gate.withPermit(
+          Effect.uninterruptible(
+            Effect.gen(function* () {
+              if ('runId' in target) {
+                return yield* stop(threadId, control, target.runId)
+              }
+
+              const joined = yield* claimInput(store, threadId, target.inputId)
+
+              return Option.isSome(joined)
+                ? yield* stop(threadId, control, joined.value)
+                : undefined
+            }),
+          ),
+        )
+
+        if (done) {
+          yield* Deferred.await(done)
+        }
+      }),
+    )
+
+  return {
+    cancel: (threadId: ThreadId, runId?: RunId) => cancelTarget(threadId, { runId }),
+    cancelInput: (threadId: ThreadId, inputId: InputId) => cancelTarget(threadId, { inputId }),
+  }
+}

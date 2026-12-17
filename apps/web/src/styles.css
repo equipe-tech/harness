@@ -3344,6 +3344,12 @@ textarea:focus-visible {
   gap: var(--space-1);
   padding: 0 var(--space-2) var(--space-2) calc(var(--rounded-xl) - var(--rounded-md));
 }
+.composer-toolbar:has(.composer-actions > .button-xs) {
+  flex-wrap: wrap;
+}
+.composer-toolbar:has(.composer-actions > .button-xs) :is(.model-label, .model-selector) {
+  max-width: calc(100% - var(--control-height-xs) - var(--space-1));
+}
 .add-attachment {
   position: relative;
 }
@@ -3477,7 +3483,7 @@ textarea:focus-visible {
 }
 .composer-actions {
   flex: none;
-  gap: var(--space-1);
+  gap: var(--space-2);
   margin-inline-start: auto;
 }
 .composer-actions > .metric {

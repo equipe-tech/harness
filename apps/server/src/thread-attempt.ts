@@ -3,7 +3,7 @@ import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { inputRun } from '@harness/agent-loop/run-cancellation'
 import { ThreadReadPolicy } from '@harness/agent-loop/thread-database'
 import { matchInput, sameAnswer, sameAttachmentIds } from '@harness/agent-loop/thread-input'
-import type { Submission } from '@harness/agent-loop/thread-input'
+import type { InputRejection, Submission } from '@harness/agent-loop/thread-input'
 import { pendingInput, submittedInput } from '@harness/agent-loop/thread-projections'
 import { readInputReceiptEvents, ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
@@ -11,7 +11,7 @@ import { sameMentions } from '@harness/contracts/mention'
 import type { Mention } from '@harness/contracts/mention'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
+import type { SteerThreadRun, SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import { readStoredThread } from '@harness/thread-runtime/thread-runtime'
 import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Option } from 'effect'
@@ -176,7 +176,7 @@ export const clientInputRejection = (
   return thread.value.archivedAt === null ? undefined : new WorkspaceError({ reason: 'Archived' })
 }
 
-export type InputOptions = Pick<
+type InputOptions = Pick<
   Extract<Attempt, { readonly _tag: 'Input' }>,
   'model' | 'hold' | 'priority'
 >
@@ -240,7 +240,7 @@ type Receipt = {
   readonly resume: 'Queued' | 'Answer' | undefined
 }
 
-export const needsAttempt = (saved: Receipt, thread: SavedThread, current: Attempt | undefined) =>
+const needsAttempt = (saved: Receipt, thread: SavedThread, current: Attempt | undefined) =>
   saved.resume === 'Queued'
     ? thread.coordinator === null
     : saved.resume === 'Answer' && current === undefined
@@ -250,7 +250,7 @@ const receiptResume = (
   last: ThreadEvent | undefined,
 ): Receipt['resume'] => {
   if (prior._tag === 'InputQueued') {
-    return last?._tag === 'InputAccepted' ? undefined : 'Queued'
+    return last?._tag === 'InputAccepted' || prior.steerRunId !== undefined ? undefined : 'Queued'
   }
 
   return last?._tag === 'ToolCallFinished' && last.sequence === prior.sequence + 1
@@ -258,7 +258,7 @@ const receiptResume = (
     : undefined
 }
 
-export const savedReceipt = (database: string, request: SubmitThreadInput) =>
+export const savedReceipt = (database: string, request: SubmitThreadInput | SteerThreadRun) =>
   Effect.gen(function* () {
     const events = yield* readInputReceiptEvents(database, request.id, request.inputId).pipe(
       Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })),
@@ -274,21 +274,71 @@ export const savedReceipt = (database: string, request: SubmitThreadInput) =>
       text: request.text,
       attachmentIds: request.attachmentIds ?? [],
       mentions: request.mentions ?? [],
-      answer: request.answer,
-      continuation: request.continuation,
+      ...('runId' in request
+        ? { steerRunId: request.runId }
+        : { answer: request.answer, continuation: request.continuation }),
     }
 
     const last = events.at(-1)
 
-    if (
-      !matchInput(prior, submission) ||
-      (prior._tag === 'InputQueued' && last?._tag === 'InputWithdrawn')
-    ) {
+    if (!matchInput(prior, submission)) {
       return yield* new WorkspaceError({ reason: 'InvalidInput' })
+    }
+
+    if (last?._tag === 'InputWithdrawn') {
+      return yield* new WorkspaceError({
+        reason: 'runId' in request ? 'RunChanged' : 'InvalidInput',
+      })
     }
 
     return Option.some<Receipt>({ inputId: prior.inputId, resume: receiptResume(prior, last) })
   })
+
+export const makeThreadSubmission =
+  (
+    database: string,
+    attempts: ReadonlyMap<ThreadId, Attempt>,
+    schedule: (next: Attempt) => Effect.Effect<void>,
+  ) =>
+  (
+    request: SubmitThreadInput,
+    account?: string,
+    mentions?: ReadonlyArray<Mention>,
+    options: InputOptions = {},
+  ) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const thread = yield* storedThread(database, request.id)
+
+        if (Option.isNone(thread)) {
+          return yield* new WorkspaceError({ reason: 'NotFound' })
+        }
+
+        const saved = yield* savedReceipt(database, request)
+
+        const current = attempts.get(request.id)
+
+        if (Option.isSome(saved) && !needsAttempt(saved.value, thread.value, current)) {
+          return { inputId: saved.value.inputId, started: false }
+        }
+
+        if (current) {
+          const inputId = yield* restore(joinAttempt(current, request))
+
+          return { inputId, started: false }
+        }
+
+        const accepted = Deferred.makeUnsafe<InputId, WorkspaceError>()
+
+        if (Option.isSome(saved) && saved.value.resume === 'Answer') {
+          Deferred.doneUnsafe(accepted, Effect.succeed(saved.value.inputId))
+        }
+
+        yield* schedule({ _tag: 'Input', request, account, mentions, ...options, accepted })
+
+        return { inputId: yield* restore(Deferred.await(accepted)), started: true }
+      }),
+    )
 
 export const submitReply = (
   database: string,
@@ -326,6 +376,17 @@ const attemptMentions = (
     ? resolveSkillMentions(fs, thread.cwd, home, request.mentions ?? [])
     : Effect.succeed(mentions)
 
+export const inputRejection = (error: InputRejection) => {
+  switch (error._tag) {
+    case 'AttachmentError':
+      return attachmentRejection(error)
+    case 'RunChanged':
+      return new WorkspaceError({ reason: 'RunChanged' })
+    default:
+      return new WorkspaceError({ reason: 'InvalidInput' })
+  }
+}
+
 const submitInput = (
   loop: AgentLoop['Service'],
   request: SubmitThreadInput,
@@ -352,13 +413,7 @@ const submitInput = (
         mentions,
       )
   ).pipe(
-    Effect.catchTags({
-      InputIdConflict: invalidInput,
-      AnswerRejected: invalidInput,
-      InvalidMentions: invalidInput,
-      ContinuationRejected: invalidInput,
-      AttachmentError: (error) => Effect.fail(attachmentRejection(error)),
-    }),
+    Effect.mapError((error) => (error._tag === 'ThreadStoreError' ? error : inputRejection(error))),
   )
 
 const resumeQueuedInput = Effect.fnUntraced(function* (

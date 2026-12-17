@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
+import { InputId, ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
+import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { RunObserver } from '@harness/thread-runtime/run-observation'
 import type { RunOutput } from '@harness/thread-runtime/run-observation'
 import { harnessRuntimeLayer, workToolServices } from '@harness/thread-runtime/thread-runtime'
@@ -87,10 +88,7 @@ test('prints the seconds that remain before a scheduled retry', () => {
   ])
 })
 
-const retriedResponse = (streamDeltas: boolean) => {
-  const runId = RunId.make('run')
-  const failed = ResponseId.make('failed')
-  const retried = ResponseId.make('retried')
+const recordTimeline = (streamDeltas: boolean) => {
   const output: Array<readonly ['stdout' | 'stderr', string]> = []
 
   const render = makeTimeline(
@@ -102,50 +100,51 @@ const retriedResponse = (streamDeltas: boolean) => {
     { streamDeltas },
   )
 
+  let sequence = 0
+
+  const append = (event: ThreadEventData) =>
+    render({ _tag: 'EventAppended', event: { ...event, sequence: ++sequence, recordedAt: null } })
+
+  return { render, append, output }
+}
+
+const retriedResponse = (streamDeltas: boolean) => {
+  const runId = RunId.make('run')
+  const failed = ResponseId.make('failed')
+  const retried = ResponseId.make('retried')
+  const { render, append, output } = recordTimeline(streamDeltas)
+
   render({ _tag: 'TextDelta', runId, responseId: failed, text: 'Committed.\n' })
 
-  render({
-    _tag: 'EventAppended',
-    event: {
-      _tag: 'ItemCompleted',
-      sequence: 1,
-      recordedAt: null,
-      runId,
-      responseId: failed,
-      item: { _tag: 'AssistantText', text: 'Committed.\n' },
-    },
+  append({
+    _tag: 'ItemCompleted',
+    runId,
+    responseId: failed,
+    item: { _tag: 'AssistantText', text: 'Committed.\n' },
   })
 
   render({ _tag: 'TextDelta', runId, responseId: failed, text: 'A database is' })
 
-  render({
-    _tag: 'EventAppended',
-    event: {
-      _tag: 'ResponseRetryScheduled',
-      sequence: 2,
-      recordedAt: null,
-      runId,
-      responseId: failed,
-      reason: 'TransportFailed',
-      attempt: 1,
-      retryAt: 2000,
-    },
+  append({
+    _tag: 'ResponseRetryScheduled',
+    runId,
+    responseId: failed,
+    reason: 'TransportFailed',
+    attempt: 1,
+    retryAt: 2000,
   })
 
   render({ _tag: 'TextDelta', runId, responseId: retried, text: 'A write-ahead log' })
 
+  render({ _tag: 'TextDelta', runId, responseId: failed, text: 'late' })
+
   render({ _tag: 'TextDelta', runId, responseId: retried, text: ' keeps it.\n' })
 
-  render({
-    _tag: 'EventAppended',
-    event: {
-      _tag: 'ItemCompleted',
-      sequence: 3,
-      recordedAt: null,
-      runId,
-      responseId: retried,
-      item: { _tag: 'AssistantText', text: 'A write-ahead log keeps it.\n' },
-    },
+  append({
+    _tag: 'ItemCompleted',
+    runId,
+    responseId: retried,
+    item: { _tag: 'AssistantText', text: 'A write-ahead log keeps it.\n' },
   })
 
   return output
@@ -215,6 +214,143 @@ test('marks the streamed text of a response discarded for a retry', () => {
     ['stderr', 'Model request failed (TransportFailed). Retry 1 in 2s.'],
     ['stdout', 'A write-ahead log'],
     ['stdout', ' keeps it.\n'],
+  ])
+})
+
+const interrupted = {
+  _tag: 'TextDelta',
+  runId: RunId.make('active'),
+  responseId: ResponseId.make('interrupted'),
+  text: 'Partial',
+} as const
+
+const replacement = { ...interrupted, responseId: ResponseId.make('next'), text: 'Revised.' }
+
+const feedback = {
+  _tag: 'InputQueued',
+  inputId: InputId.make('feedback'),
+  delivery: 'Interrupt',
+  text: 'Revise this.',
+  attachments: [],
+  mentions: [],
+} as const
+
+const steer = { ...feedback, steerRunId: interrupted.runId }
+
+const accepted = {
+  _tag: 'InputAccepted',
+  inputId: feedback.inputId,
+  runId: interrupted.runId,
+} as const
+
+test('discards a partial response on acceptance in the same run and ignores late deltas', () => {
+  const { render, append, output } = recordTimeline(true)
+
+  render(interrupted)
+
+  append(accepted)
+
+  render(replacement)
+
+  render({ ...interrupted, text: 'late' })
+
+  append({
+    _tag: 'ItemCompleted',
+    runId: replacement.runId,
+    responseId: replacement.responseId,
+    item: { _tag: 'AssistantText', text: replacement.text },
+  })
+
+  expect(output).toEqual([
+    ['stdout', 'Partial'],
+    ['stderr', 'Discarded the uncommitted text above.'],
+    ['stderr', 'Input accepted.'],
+    ['stdout', 'Revised.'],
+  ])
+})
+
+test('discards at the targeted interrupt before acceptance and never revives the old response', () => {
+  const { render, append, output } = recordTimeline(true)
+
+  render(interrupted)
+
+  append(steer)
+
+  expect(output).toEqual([
+    ['stdout', 'Partial'],
+    ['stderr', 'Discarded the uncommitted text above.'],
+  ])
+
+  render({ ...interrupted, text: 'late' })
+
+  append(accepted)
+
+  render(replacement)
+
+  render({ ...interrupted, text: 'still late' })
+
+  expect(output.slice(2)).toEqual([
+    ['stderr', 'Input accepted.'],
+    ['stdout', 'Revised.'],
+  ])
+})
+
+test('suppresses even the first delta if it arrives between the steer and its acceptance', () => {
+  const { render, append, output } = recordTimeline(true)
+  const withdrawn = InputId.make('withdrawn')
+
+  append(steer)
+
+  append({ ...steer, inputId: withdrawn })
+
+  append({ _tag: 'InputWithdrawn', inputId: withdrawn })
+
+  render(interrupted)
+
+  append(accepted)
+
+  render({ ...interrupted, text: 'late' })
+
+  render(replacement)
+
+  expect(output).toEqual([
+    ['stderr', 'Input withdrawn.'],
+    ['stderr', 'Input accepted.'],
+    ['stdout', 'Revised.'],
+  ])
+})
+
+test('keeps the draft for ordinary queues, follow-ups and input for a different run', () => {
+  const { render, append, output } = recordTimeline(true)
+  const other = RunId.make('other')
+
+  render(interrupted)
+
+  append({ ...feedback, inputId: InputId.make('ordinary') })
+
+  append({ ...steer, inputId: InputId.make('follow-up'), delivery: 'FollowUp' })
+
+  const otherInput = InputId.make('other-input')
+
+  append({ ...feedback, inputId: otherInput, steerRunId: other })
+
+  append({ ...accepted, inputId: otherInput, runId: other })
+
+  render({ ...interrupted, text: ' answer.' })
+
+  append({
+    _tag: 'ItemCompleted',
+    runId: interrupted.runId,
+    responseId: interrupted.responseId,
+    item: { _tag: 'AssistantText', text: 'Partial answer.' },
+  })
+
+  append(steer)
+
+  expect(output).toEqual([
+    ['stdout', 'Partial'],
+    ['stderr', 'Input accepted.'],
+    ['stdout', ' answer.'],
   ])
 })
 

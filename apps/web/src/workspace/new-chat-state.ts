@@ -120,6 +120,7 @@ export const failureCopy = {
   NotFound: 'This project or worktree is no longer available.',
   Unauthorized: 'Unlock Harness again to start a chat.',
   Busy: 'This thread is already running.',
+  RunChanged: 'The run changed. Review the thread before sending again.',
   InvalidSettings: 'The model, branch, project folder, or an AGENTS.md file is unavailable.',
   InvalidAccount: 'This account is no longer connected. Choose another account.',
   InvalidInput: 'This message or folder could not be accepted.',

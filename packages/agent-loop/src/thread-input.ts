@@ -1,18 +1,25 @@
 import { InputId } from '@harness/contracts/ids'
-import type { ThreadId } from '@harness/contracts/ids'
+import type { RunId, ThreadId } from '@harness/contracts/ids'
 import { attachmentCountLimit } from '@harness/contracts/input-attachment'
 import type { AttachmentId } from '@harness/contracts/input-attachment'
 import { mentionsFit, sameMentions } from '@harness/contracts/mention'
 import type { Mention, SubmittedMention } from '@harness/contracts/mention'
 import { fitsQuestions, QuestionReply, replyText } from '@harness/contracts/question'
-import type { Delivery } from '@harness/contracts/thread-event'
+import type { Delivery, ThreadEvent } from '@harness/contracts/thread-event'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
-import { Data, Effect, Schema } from 'effect'
+import { Data, Deferred, Effect, Schema } from 'effect'
 
 import { AttachmentError } from './attachment-store.ts'
 import type { AttachmentStore } from './attachment-store.ts'
-import { submittedInput } from './thread-projections.ts'
-import { delegatedWorkers, projectPendingQuestion } from './thread-status.ts'
+import { submittedInput } from './input-queue.ts'
+import type { PendingInput } from './input-queue.ts'
+import type { ThreadControl } from './thread-control.ts'
+import {
+  delegatedWorkers,
+  projectPendingQuestion,
+  projectThreadRun,
+  runIsObserved,
+} from './thread-status.ts'
 import type { PendingQuestion } from './thread-status.ts'
 import type { ThreadStore } from './thread-store.ts'
 
@@ -28,16 +35,20 @@ export class InvalidMentions extends Data.TaggedError('InvalidMentions') {}
 
 class ContinuationRejected extends Data.TaggedError('ContinuationRejected') {}
 
+class RunChanged extends Data.TaggedError('RunChanged') {}
+
 export type InputRejection =
   | InputIdConflict
   | AnswerRejected
   | AttachmentError
   | InvalidMentions
   | ContinuationRejected
+  | RunChanged
 
 export type QuestionAnswerInput = NonNullable<SubmitThreadInput['answer']>
 
 export type Submission = {
+  readonly steerRunId?: RunId | undefined
   readonly text: string
   readonly attachmentIds: ReadonlyArray<AttachmentId>
   readonly mentions: ReadonlyArray<SubmittedMention>
@@ -68,18 +79,29 @@ const savedAnswer = (
     ? { toolCallId: prior.toolCallId, reply: prior.reply }
     : undefined
 
+const sameDelivery = (
+  queued: PendingInput | undefined,
+  { steerRunId, continuation = false }: Submission,
+) => queued?.steerRunId === steerRunId && (queued?.continuation === true) === continuation
+
 export const matchInput = (
   prior: NonNullable<ReturnType<typeof submittedInput>>,
-  { text, attachmentIds, mentions, answer, continuation = false }: Submission,
-) =>
-  prior.text === text &&
-  (prior._tag === 'InputQueued' && prior.continuation === true) === continuation &&
-  sameAttachmentIds(
-    prior._tag === 'InputQueued' ? prior.attachments.map(({ id }) => id) : [],
-    attachmentIds,
-  ) &&
-  sameMentions(prior._tag === 'InputQueued' ? prior.mentions : [], mentions) &&
-  sameAnswer(savedAnswer(prior), answer)
+  submission: Submission,
+) => {
+  const queued = prior._tag === 'InputQueued' ? prior : undefined
+  const { text, attachmentIds, mentions, answer } = submission
+
+  return (
+    prior.text === text &&
+    sameDelivery(queued, submission) &&
+    sameAttachmentIds(
+      queued?.attachments.map(({ id }) => id),
+      attachmentIds,
+    ) &&
+    sameMentions(queued?.mentions ?? [], mentions) &&
+    sameAnswer(savedAnswer(prior), answer)
+  )
+}
 
 const validateInputAttachments = Effect.fnUntraced(function* (count: number, imageInput: boolean) {
   if (count > attachmentCountLimit) {
@@ -187,50 +209,101 @@ export const continuationInput = (inputId: InputId, model?: string) => ({
   model,
 })
 
+type LoopInput = Submission & {
+  readonly mentions: ReadonlyArray<Mention>
+  readonly inputId: InputId | undefined
+  readonly delivery: Delivery
+  readonly account: string | undefined
+}
+
+const acceptsInterrupt = (
+  events: ReadonlyArray<ThreadEvent>,
+  { phase }: ThreadControl,
+  runId: RunId,
+) => {
+  const run = projectThreadRun(events)
+
+  if (run.runId !== runId || projectPendingQuestion(events, runId)) {
+    return false
+  }
+
+  if (phase._tag === 'Idle') {
+    return runIsObserved(events, false, run)
+  }
+
+  return 'stop' in phase && phase.run.id === runId && !Deferred.isDoneUnsafe(phase.run.cancel)
+}
+
+const queueContinuation = Effect.fnUntraced(function* (
+  store: ThreadStore['Service'],
+  threadId: ThreadId,
+  inputId: InputId,
+  { delivery, model }: LoopInput,
+  question: PendingQuestion | undefined,
+) {
+  if (question !== undefined) {
+    return yield* new ContinuationRejected()
+  }
+
+  yield* store.append(threadId, {
+    _tag: 'InputQueued',
+    inputId,
+    text: '',
+    delivery,
+    attachments: [],
+    mentions: [],
+    continuation: true,
+    ...(model && { model }),
+  })
+
+  return { inputId, interrupt: delivery === 'Interrupt' }
+})
+
+const repeatedInput = (
+  prior: NonNullable<ReturnType<typeof submittedInput>>,
+  submission: LoopInput,
+  inputId: InputId,
+  events: ReadonlyArray<ThreadEvent>,
+) => {
+  if (!matchInput(prior, submission)) {
+    return Effect.fail(new InputIdConflict({ inputId }))
+  }
+
+  if (
+    submission.steerRunId &&
+    events.some((event) => event._tag === 'InputWithdrawn' && event.inputId === inputId)
+  ) {
+    return Effect.fail(new RunChanged())
+  }
+
+  return Effect.succeed({ inputId, interrupt: false })
+}
+
 export const commitThreadInput = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   threadId: ThreadId,
-  submission: Submission & {
-    readonly mentions: ReadonlyArray<Mention>
-    readonly inputId: InputId | undefined
-    readonly delivery: Delivery
-    readonly account: string | undefined
-  },
+  submission: LoopInput,
   imageInput: boolean,
   attachmentStore: AttachmentStore['Service'] | undefined,
+  control: ThreadControl,
 ) {
-  const { text, delivery, mentions, account } = submission
+  const { text, delivery, mentions, account, steerRunId } = submission
   const inputId = submission.inputId ?? InputId.make(crypto.randomUUID())
   const events = yield* store.read(threadId)
   const prior = submittedInput(events, inputId)
 
   if (prior) {
-    if (!matchInput(prior, submission)) {
-      return yield* new InputIdConflict({ inputId })
-    }
+    return yield* repeatedInput(prior, submission, inputId, events)
+  }
 
-    return { inputId, interrupt: false }
+  if (steerRunId !== undefined && !acceptsInterrupt(events, control, steerRunId)) {
+    return yield* new RunChanged()
   }
 
   const question = projectPendingQuestion(events)
 
   if (submission.continuation === true) {
-    if (question !== undefined) {
-      return yield* new ContinuationRejected()
-    }
-
-    yield* store.append(threadId, {
-      _tag: 'InputQueued',
-      inputId,
-      text: '',
-      delivery,
-      attachments: [],
-      mentions: [],
-      continuation: true,
-      ...(submission.model && { model: submission.model }),
-    })
-
-    return { inputId, interrupt: delivery === 'Interrupt' }
+    return yield* queueContinuation(store, threadId, inputId, submission, question)
   }
 
   if (question !== undefined || submission.answer !== undefined) {
@@ -253,6 +326,7 @@ export const commitThreadInput = Effect.fnUntraced(function* (
     delivery,
     attachments,
     mentions,
+    ...(steerRunId !== undefined && { steerRunId }),
     ...(account !== undefined && { account }),
   })
 

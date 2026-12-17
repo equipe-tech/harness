@@ -1,23 +1,35 @@
 import { expect, test } from 'bun:test'
 
-import { InputId, ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
+import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadOutput } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Fiber, Stream } from 'effect'
 
-import { makeThreadOutputs } from './thread-outputs.ts'
+import { makeThreadOutputs, streamingText, unseenTextEvents } from './thread-outputs.ts'
 
 const id = ThreadId.make('thread')
 const runId = RunId.make('run')
 const responseId = ResponseId.make('response')
 
-const accepted = (sequence: number): ThreadEvent => ({
+const accepted = (sequence: number, inputId = InputId.make(`input-${sequence}`)): ThreadEvent => ({
   _tag: 'InputAccepted',
-  inputId: InputId.make(`input-${sequence}`),
+  inputId,
   runId,
   sequence,
   recordedAt: null,
 })
+
+const steer = {
+  _tag: 'InputQueued',
+  inputId: InputId.make('correction'),
+  delivery: 'Interrupt',
+  steerRunId: runId,
+  text: 'Check the other file.',
+  attachments: [],
+  mentions: [],
+  sequence: 2,
+  recordedAt: null,
+} as const
 
 const text = (sequence: number, value: string): ThreadEvent => ({
   _tag: 'ItemCompleted',
@@ -71,15 +83,16 @@ const scenario = (after: number) => {
     })
 
   return {
+    outputs,
     saved,
     commit,
     follow,
-    delta: (value: string, itemIndex?: number) =>
+    delta: (value: string, itemIndex?: number, response = responseId) =>
       outputs.observe({
         _tag: 'TextDelta',
         threadId: id,
         runId,
-        responseId,
+        responseId: response,
         itemIndex,
         text: value,
       }),
@@ -92,6 +105,207 @@ const scenario = (after: number) => {
     },
   }
 }
+
+test('a steer discards the draft and ignores late text and closes even after the next response starts', async () => {
+  const thread = scenario(1)
+
+  const labels = await Effect.gen(function* () {
+    thread.commit(accepted(1))
+
+    thread.delta('Abandoned', 0)
+
+    thread.commit(steer)
+
+    const following = yield* thread.follow()
+
+    thread.delta('Late', 0)
+
+    thread.closeText(0)
+
+    thread.commit(accepted(3, steer.inputId))
+
+    thread.delta('Fresh', 0, ResponseId.make('replacement'))
+
+    thread.delta('Stale', 0)
+
+    thread.closeText(0)
+
+    const rejoined = yield* thread.follow()
+
+    thread.commit(ended(4))
+
+    thread.end()
+
+    return [yield* following, yield* rejoined]
+  }).pipe(Effect.timeout('30 seconds'), Effect.runPromise)
+
+  expect(labels).toEqual([
+    [2, 3, 'Fresh', 4],
+    [2, 3, 'Fresh', 4],
+  ])
+})
+
+test('a follower past a saved steer cannot replay the old draft while its observer catches up', async () => {
+  const thread = scenario(2)
+
+  const labels = await Effect.gen(function* () {
+    thread.commit(accepted(1))
+
+    thread.delta('Old')
+
+    thread.saved.push(steer)
+
+    const following = yield* thread.follow()
+
+    thread.delta('Late')
+
+    thread.outputs.observe({ _tag: 'EventAppended', threadId: id, event: steer })
+
+    thread.commit(accepted(3, steer.inputId))
+
+    thread.delta('New', 0, ResponseId.make('next'))
+
+    thread.end()
+
+    return yield* following
+  }).pipe(Effect.timeout('30 seconds'), Effect.runPromise)
+
+  expect(labels).toEqual([3, 'New'])
+})
+
+test('a saved steer in an observation gap still suppresses the draft until acceptance', async () => {
+  const thread = scenario(1)
+
+  const result = await Effect.gen(function* () {
+    thread.commit(accepted(1))
+
+    thread.delta('Old')
+
+    thread.saved.push(steer)
+
+    thread.commit({
+      _tag: 'TaskFinished',
+      runId,
+      toolCallId: ToolCallId.make('review'),
+      sequence: 3,
+      recordedAt: null,
+    })
+
+    const tail = thread.outputs.tail(id)
+    const draft = streamingText(tail, 3, unseenTextEvents(tail, 3, thread.saved))
+    const following = yield* thread.follow()
+
+    thread.delta('Late')
+
+    thread.commit(accepted(4, steer.inputId))
+
+    thread.delta('Fresh', 0, ResponseId.make('fresh'))
+
+    thread.end()
+
+    return { draft, labels: yield* following }
+  }).pipe(Effect.timeout('30 seconds'), Effect.runPromise)
+
+  expect(result).toEqual({ draft: '', labels: [2, 3, 4, 'Fresh'] })
+})
+
+test('a saved steer hides a draft on reconnect and on text-only updates before any observed event', () => {
+  const thread = scenario(0)
+  const history = [accepted(1), steer]
+  const early = unseenTextEvents(thread.outputs.tail(id), 2, history)
+
+  thread.delta('Old')
+
+  const tail = thread.outputs.tail(id)
+
+  expect(streamingText(tail, 2, early)).toBe('')
+  expect(streamingText(tail, 2, unseenTextEvents(tail, 2, history))).toBe('')
+
+  const resumed = scenario(0)
+
+  resumed.commit(accepted(1))
+
+  resumed.delta('In progress')
+
+  const behind = resumed.outputs.tail(id)
+  const unseen = unseenTextEvents(behind, 2, history)
+
+  expect(streamingText(behind, 2, unseen)).toBe('')
+
+  resumed.delta(' tail')
+
+  expect(streamingText(resumed.outputs.tail(id), 2, unseen)).toBe('')
+})
+
+test('acceptance discards missed interruptions without a delayed queue event erasing the replacement', () => {
+  const thread = scenario(0)
+  const { outputs } = thread
+
+  thread.commit(accepted(1))
+
+  thread.delta('Interrupted')
+
+  thread.saved.push(steer)
+
+  thread.commit(accepted(3, steer.inputId))
+
+  expect(streamingText(outputs.tail(id), 3, [])).toBe('')
+
+  thread.delta('Current', 1, ResponseId.make('current'))
+
+  outputs.observe({ _tag: 'EventAppended', threadId: id, event: steer })
+
+  thread.closeText(0)
+
+  expect(streamingText(outputs.tail(id), 3, [])).toBe('Current')
+})
+
+test('a late close identifies the interrupted response when it had not streamed any text', () => {
+  const thread = scenario(0)
+
+  thread.commit(accepted(1))
+
+  thread.commit(steer)
+
+  thread.closeText(0)
+
+  thread.delta('Late')
+
+  expect(streamingText(thread.outputs.tail(id), 2, [])).toBe('')
+
+  thread.commit(accepted(3, steer.inputId))
+
+  thread.delta('New', 0, ResponseId.make('new'))
+
+  thread.closeText(0)
+
+  expect(streamingText(thread.outputs.tail(id), 3, [])).toBe('New')
+})
+
+test('only a directed interrupt discards text from the matching run and thread', () => {
+  const thread = scenario(0)
+  const other = ThreadId.make('other')
+  const { outputs } = thread
+
+  thread.commit(accepted(1))
+
+  thread.delta('Here')
+
+  outputs.observe({ _tag: 'TextDelta', threadId: other, runId, responseId, text: 'There' })
+
+  thread.commit({ ...steer, delivery: 'FollowUp' })
+
+  const unrelated = { ...steer, sequence: 3, steerRunId: RunId.make('different') }
+
+  thread.commit(unrelated)
+
+  expect(streamingText(outputs.tail(id), 3, [])).toBe('Here')
+
+  thread.commit({ ...steer, sequence: 4 })
+
+  expect(streamingText(outputs.tail(id), 4, [])).toBe('')
+  expect(streamingText(outputs.tail(other), 0, [])).toBe('There')
+})
 
 test('a late follower receives the uncommitted text once, after the events committed before it', async () => {
   const thread = scenario(1)

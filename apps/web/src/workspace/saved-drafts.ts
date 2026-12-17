@@ -1,7 +1,7 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { mentionsFit } from '@harness/contracts/mention'
 import { ThreadSequence } from '@harness/contracts/thread-event'
-import { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
+import { SteerThreadRun, SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import { Array as Arr, Clock, Effect, Option, Order, Schema, Struct } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { Command } from 'effect/ui'
@@ -11,8 +11,8 @@ import { unchangedDraft } from './draft-submission.ts'
 import { ChipTarget } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
 import { blankNewChatDraft, NewChatDraft, newChatTarget } from './new-chat-draft.ts'
-import { blankDraft } from './thread-draft.ts'
-import type { ThreadDraft } from './thread-draft.ts'
+import { blankDraft, isContinuation } from './thread-draft.ts'
+import type { DraftInput, ThreadDraft } from './thread-draft.ts'
 
 const SavedMention = Schema.Struct({
   start: Schema.Int,
@@ -30,6 +30,7 @@ type SavedMessage = typeof SavedMessage.Type
 const draftFields = {
   message: SavedMessage,
   submitted: Schema.optionalKey(SubmitThreadInput),
+  steer: Schema.optionalKey(SteerThreadRun),
   pending: Schema.optionalKey(Schema.Literal(true)),
   queued: Schema.optionalKey(Schema.Literal(true)),
   imageNames: Schema.optionalKey(Schema.String),
@@ -150,6 +151,9 @@ const pendingSubmission = (
   }),
 })
 
+const savedInput = (input: DraftInput) =>
+  'runId' in input ? { steer: input } : { submitted: input }
+
 export const savedDraft = (
   thread: ThreadId,
   { message, submission, sending, awaitingEcho, outbox, images }: ThreadDraft,
@@ -161,7 +165,7 @@ export const savedDraft = (
 
     return {
       ...draft,
-      submitted,
+      ...savedInput(submitted),
       queued: true,
       ...(submitted.text.trim() === '' && { imageNames: awaitingEcho.text }),
     }
@@ -173,7 +177,7 @@ export const savedDraft = (
 
   return {
     ...draft,
-    submitted: submission.input,
+    ...savedInput(submission.input),
     ...(outbox !== null && pendingSubmission(submission, images)),
     ...(submission.stopSequence !== null && { stopSequence: submission.stopSequence }),
   }
@@ -208,25 +212,25 @@ export const loadSavedDrafts = Effect.gen(function* () {
   return kept.map(({ savedAt: _savedAt, ...draft }): SavedDraft => draft)
 })
 
-const canRetryRestored = (draft: ThreadDraft, input: SubmitThreadInput) =>
-  !input.continuation && unchangedDraft(draft, input)
+const canRetryRestored = (draft: ThreadDraft, input: DraftInput) =>
+  !isContinuation(input) && unchangedDraft(draft, input)
 
-const restoredDraft = ({
-  thread,
-  message,
-  submitted,
-  stopSequence,
-  queued,
-  pending,
-  imageNames,
-}: SavedDraft): ThreadDraft => {
+const savedRequest = ({ thread, submitted, steer }: SavedDraft) => {
+  const input = steer ?? submitted
+
+  return input?.id === thread && !(steer && submitted) ? input : undefined
+}
+
+const restoredDraft = (saved: SavedDraft): ThreadDraft => {
+  const { message, stopSequence, queued, pending, imageNames } = saved
   const draft = { ...blankDraft, message }
+  const submitted = savedRequest(saved)
 
-  if (submitted?.id !== thread) {
+  if (!submitted) {
     return draft
   }
 
-  if (queued && !submitted.continuation) {
+  if (queued && !isContinuation(submitted)) {
     return {
       ...draft,
       awaitingEcho: {
@@ -268,7 +272,7 @@ export class SaveDraft extends Command.Service<SaveDraft>()('workspace/SaveDraft
       const drafts = storedDrafts(store)
 
       return ({ thread, ...draft }) =>
-        (draft.message.text.trim() === '' && draft.submitted === undefined
+        (draft.message.text.trim() === '' && !draft.submitted && !draft.steer
           ? drafts.remove(thread)
           : Effect.flatMap(Clock.currentTimeMillis, (savedAt) =>
               drafts.set(thread, { ...draft, savedAt }),

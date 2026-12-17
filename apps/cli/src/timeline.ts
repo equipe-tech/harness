@@ -1,4 +1,4 @@
-import type { ResponseId, RunId } from '@harness/contracts/ids'
+import type { InputId, ResponseId, RunId } from '@harness/contracts/ids'
 import type { NestedToolCall, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome, TurnItem } from '@harness/contracts/turn-item'
 import type { ThreadOutput } from '@harness/contracts/workspace-rpc'
@@ -110,31 +110,39 @@ type TimelineOptions = {
   readonly streamDeltas: boolean
 }
 
+type TextDelta = Extract<ThreadOutput, { _tag: 'TextDelta' }>
+
 export const makeTimeline = (
   writer: TimelineWriter,
   now: () => number,
   { streamDeltas }: TimelineOptions,
 ): ((entry: ThreadOutput) => void) => {
   const describe = eventLine(now)
-  let streamed: { readonly responseId: ResponseId; readonly text: string } | undefined
+  const discardedResponses = new Set<ResponseId>()
+  const queuedSteers = new Map<InputId, RunId>()
+  let streamed: TextDelta | undefined
   let cancelledRun: RunId | undefined
 
   let answer:
     | Pick<Extract<ThreadEvent, { _tag: 'QuestionAnswered' }>, 'runId' | 'toolCallId'>
     | undefined
 
-  const renderDelta = ({
-    responseId,
-    runId,
-    text,
-  }: Extract<ThreadOutput, { _tag: 'TextDelta' }>) => {
-    if (!streamDeltas || !text || runId === cancelledRun) {
+  const renderDelta = (delta: TextDelta) => {
+    const { responseId, runId, text } = delta
+
+    if (!streamDeltas || !text || runId === cancelledRun || discardedResponses.has(responseId)) {
+      return
+    }
+
+    if (queuedSteers.size > 0 && queuedSteers.values().some((target) => target === runId)) {
+      discardedResponses.add(responseId)
+
       return
     }
 
     const previous = streamed?.responseId === responseId ? streamed.text : ''
 
-    streamed = { responseId, text: previous + text }
+    streamed = { ...delta, text: previous + text }
 
     writer.text(text)
   }
@@ -147,17 +155,19 @@ export const makeTimeline = (
     }
   }
 
-  const discardStreamed = (
-    event: Extract<ThreadEvent, { _tag: 'ResponseRetryScheduled' | 'RunCancelled' }>,
-  ) => {
-    const retrying = event._tag === 'ResponseRetryScheduled'
-
-    if (!streamed || (retrying && streamed.responseId !== event.responseId)) {
+  const discardStreamed = (runId: RunId, retriedResponse?: ResponseId) => {
+    if (
+      !streamed ||
+      streamed.runId !== runId ||
+      (retriedResponse !== undefined && streamed.responseId !== retriedResponse)
+    ) {
       return
     }
 
+    discardedResponses.add(streamed.responseId)
+
     if (streamed.text) {
-      const suffix = retrying ? ' The retry writes a new response.' : ''
+      const suffix = retriedResponse === undefined ? '' : ' The retry writes a new response.'
 
       writer.line(`Discarded the uncommitted text above.${suffix}`)
     }
@@ -190,6 +200,36 @@ export const makeTimeline = (
     }
   }
 
+  const updateResponse = Match.type<ThreadEvent>().pipe(
+    Match.tags({
+      InputQueued: ({ delivery, inputId, steerRunId }) => {
+        if (delivery === 'Interrupt' && steerRunId !== undefined) {
+          queuedSteers.set(inputId, steerRunId)
+
+          discardStreamed(steerRunId)
+        }
+      },
+      InputAccepted: ({ inputId, runId }) => {
+        queuedSteers.delete(inputId)
+
+        discardStreamed(runId)
+      },
+      InputWithdrawn: ({ inputId }) => queuedSteers.delete(inputId),
+      ResponseEnded: ({ responseId }) => {
+        if (streamed?.responseId === responseId) {
+          streamed = undefined
+        }
+      },
+      RunCancelled: ({ runId }) => {
+        cancelledRun = runId
+
+        discardStreamed(runId)
+      },
+      ResponseRetryScheduled: ({ runId, responseId }) => discardStreamed(runId, responseId),
+    }),
+    Match.orElse(() => undefined),
+  )
+
   return (entry) => {
     if (entry._tag === 'TextDelta') {
       return renderDelta(entry)
@@ -197,32 +237,11 @@ export const makeTimeline = (
 
     const { event } = entry
 
-    switch (event._tag) {
-      case 'ItemCompleted':
-        if (event.item._tag === 'AssistantText') {
-          return renderCommittedText(event.responseId, event.item.text)
-        }
-
-        break
-      case 'ResponseEnded':
-        if (streamed?.responseId === event.responseId) {
-          streamed = undefined
-        }
-
-        break
-      case 'RunCancelled':
-        cancelledRun = event.runId
-
-        discardStreamed(event)
-
-        break
-      case 'ResponseRetryScheduled':
-        discardStreamed(event)
-
-        break
-      default:
-        break
+    if (event._tag === 'ItemCompleted' && event.item._tag === 'AssistantText') {
+      return renderCommittedText(event.responseId, event.item.text)
     }
+
+    updateResponse(event)
 
     renderEventLine(event)
   }

@@ -6,6 +6,7 @@ import { threadChangeFailureText } from './components/ThreadArchive.ts'
 import { settingsFailureText } from './components/ThreadModelMenu.ts'
 import type { SettingsFailure } from './components/ThreadModelMenu.ts'
 import { withLengthNotice } from './message-draft.ts'
+import { staleSteer } from './thread-draft.ts'
 import type { ThreadDraft } from './thread-draft.ts'
 
 type Reason = WorkspaceError['reason']
@@ -16,7 +17,8 @@ const draftError: Record<NonNullable<ThreadDraft['error']>, string> = {
   Unavailable: 'Could not confirm the send. Try again to check the same message.',
   NotFound: 'This thread no longer exists.',
   Unauthorized: 'Unlock Harness again to send a message.',
-  Busy: 'This thread is already running.',
+  Busy: 'This thread is busy. Try again in a moment.',
+  RunChanged: 'Message not sent. The run changed or needs an answer. Your draft was kept.',
   InvalidSettings: 'This thread’s model settings or working directory are unavailable.',
   InvalidAccount: 'This thread’s account is no longer connected.',
   InvalidInput: 'This message could not be accepted.',
@@ -35,6 +37,7 @@ const stopError: Record<Reason, string> = {
   NotFound: 'This thread no longer exists.',
   Unauthorized: 'Unlock Harness again to stop the run.',
   Busy: 'Another process is changing this run. Try again in a moment.',
+  RunChanged: 'That run is no longer active.',
   InvalidSettings: 'This thread’s model settings or working directory are unavailable.',
   InvalidAccount: 'Could not stop the run. Try again.',
   InvalidInput: 'Could not stop the run. Try again.',
@@ -67,8 +70,15 @@ const stateNotice = (thread: NoticeThread, draft: DraftState, stop: StopState) =
   return draft.error === null ? limitNotice(draft) : draftError[draft.error]
 }
 
-export const outboxNotice = (draft: ThreadDraft, navigation: number) => {
+export const outboxNotice = (draft: ThreadDraft, navigation: number, thread: ThreadDetail) => {
   const { outbox, sending, message, submission } = draft
+
+  if (staleSteer(thread, draft)) {
+    return withLengthNotice(
+      'The run changed. This message cannot be retried. Cancel the pending retry to keep editing.',
+      message,
+    )
+  }
 
   if (submission?.cancellation) {
     return withLengthNotice(

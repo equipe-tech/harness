@@ -123,7 +123,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   RemovedImage: { id: ThreadId, key: ImageKey },
   DraggedFilesIn: {},
   DraggedFilesOut: {},
-  SubmittedDraft: { id: ThreadId, newInputId: InputId },
+  SubmittedDraft: { id: ThreadId, runId: Schema.optionalKey(RunId), newInputId: InputId },
   SavedSubmission: { id: ThreadId, inputId: InputId, pending: Schema.Boolean },
   AcceptedDraft: { id: ThreadId, inputId: InputId },
   EchoedDraft: { id: ThreadId, inputId: InputId },

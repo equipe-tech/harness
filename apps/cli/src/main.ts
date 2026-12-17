@@ -24,7 +24,8 @@ import {
 } from './server-client.ts'
 import { serverCommand } from './server-command.ts'
 import { serviceCommand } from './service-command.ts'
-import { CommandError, reportError } from './terminal-output.ts'
+import { terminalInline } from './terminal-inline.ts'
+import { CommandError, reportError, writeStatus } from './terminal-output.ts'
 import { followThread } from './thread-session.ts'
 import type { ThreadSession } from './thread-session.ts'
 import { traceCommand } from './trace-command.ts'
@@ -34,6 +35,7 @@ type SettingsFlags = { readonly [K in keyof ThreadSettings]: Option.Option<Threa
 type ThreadArguments = SettingsFlags & {
   readonly account: Option.Option<string>
   readonly prompt: Option.Option<string>
+  readonly steer: boolean
   readonly thread: Option.Option<string>
   readonly attach: ReadonlyArray<string>
 }
@@ -45,6 +47,12 @@ const parameters = {
     Flag.withDescription('Attach an image by path. Repeat to attach more images.'),
   ),
   thread: Flag.String('thread').pipe(Flag.optional, Flag.withDescription('Resume a thread by id.')),
+  steer: Flag.Boolean('steer').pipe(
+    Flag.withOptionalValue('true'),
+    Flag.withoutNegation,
+    Flag.withDefault(false),
+    Flag.withDescription('Queue feedback for a running --thread and exit without following it.'),
+  ),
   model: Flag.String('model').pipe(Flag.optional, Flag.withDescription('Model ID.')),
   thinking: Flag.String('thinking').pipe(Flag.optional, Flag.withDescription('Thinking level.')),
   speed: Flag.String('speed').pipe(Flag.optional, Flag.withDescription('Model speed.')),
@@ -111,8 +119,8 @@ const selectSettings = (
     })),
   )
 
-const changesSettings = ({ model, thinking, speed }: SettingsFlags) =>
-  [model, thinking, speed].some(Option.isSome)
+const changesSettings = ({ model, thinking, speed, account }: ThreadArguments) =>
+  [model, thinking, speed, account].some(Option.isSome)
 
 const interruptSignal = Effect.acquireRelease(
   Effect.sync(() => {
@@ -167,7 +175,7 @@ const namedSettings = ({ model, thinking, speed }: SettingsFlags) => ({
 })
 
 const requestSettings = Effect.fnUntraced(function* (detail: ThreadDetail, flags: ThreadArguments) {
-  if (!changesSettings(flags) && Option.isNone(flags.account)) {
+  if (!changesSettings(flags)) {
     return { imageInput: detail.imageInput === true, save: Effect.void }
   }
 
@@ -186,14 +194,10 @@ const requestSettings = Effect.fnUntraced(function* (detail: ThreadDetail, flags
   }
 })
 
-const resumeThread = Effect.fnUntraced(function* (
-  args: ThreadArguments,
-  thread: string,
-  text: Option.Option<string>,
-) {
+const getThread = Effect.fnUntraced(function* (thread: string) {
   const server = yield* ServerClient
 
-  const id = yield* Schema.decodeUnknownEffect(ThreadId)(thread).pipe(
+  const id = yield* Schema.decodeEffect(ThreadId)(thread).pipe(
     Effect.mapError(() => new CommandError({ message: '--thread must not be empty.' })),
   )
 
@@ -204,6 +208,61 @@ const resumeThread = Effect.fnUntraced(function* (
         Effect.fail(new CommandError({ message: `No thread found for ${JSON.stringify(id)}.` })),
     ),
   )
+
+  return { id, detail }
+})
+
+const steerThread = Effect.fnUntraced(function* (
+  thread: string,
+  text: string,
+  paths: ReadonlyArray<string>,
+) {
+  const { id, detail } = yield* getThread(thread)
+  const { runId } = detail
+
+  if (detail.coordinator !== undefined) {
+    return yield* new WorkspaceError({ reason: 'WorkerThread' })
+  }
+
+  if (
+    detail.id !== id ||
+    detail.status !== 'Running' ||
+    runId === undefined ||
+    detail.pendingQuestion
+  ) {
+    return yield* new CommandError({
+      message: '--steer requires a running thread with no pending question.',
+    })
+  }
+
+  const server = yield* ServerClient
+  const attachmentIds = yield* uploadPaths(paths, detail.imageInput === true)
+  const inputId = InputId.make(crypto.randomUUID())
+
+  const receipt = yield* server.SteerThreadRun({ id, runId, inputId, text, attachmentIds }).pipe(
+    Effect.mapError((error) =>
+      error._tag === 'WorkspaceError' && error.reason === 'Busy'
+        ? new CommandError({
+            message: 'The thread is busy. Check the active run before sending feedback again.',
+          })
+        : error,
+    ),
+  )
+
+  if (receipt !== inputId) {
+    return yield* new CommandError({ message: 'The Harness server did not confirm this input.' })
+  }
+
+  writeStatus(`Feedback queued for run ${terminalInline(runId)} in thread ${terminalInline(id)}.`)
+})
+
+const resumeThread = Effect.fnUntraced(function* (
+  args: ThreadArguments,
+  thread: string,
+  text: Option.Option<string>,
+) {
+  const server = yield* ServerClient
+  const { id, detail } = yield* getThread(thread)
 
   return yield* Effect.gen(function* () {
     if (args.attach.length > 0 && detail.pendingQuestion) {
@@ -229,7 +288,7 @@ const resumeThread = Effect.fnUntraced(function* (
   }).pipe(explainThreadErrors(detail.cwd))
 })
 
-type ThreadRequest =
+type SessionRequest =
   | { readonly _tag: 'Follow'; readonly thread: string }
   | { readonly _tag: 'Submit'; readonly thread: Option.Option<string>; readonly text: string }
 
@@ -242,8 +301,28 @@ const validRequest = Effect.fnUntraced(function* (args: ThreadArguments) {
     })
   }
 
-  if (hasInputContent(text, args.attach.length)) {
-    return { _tag: 'Submit', thread: args.thread, text } satisfies ThreadRequest
+  const hasContent = hasInputContent(text, args.attach.length)
+
+  if (args.steer) {
+    if (Option.isNone(args.thread)) {
+      return yield* new CommandError({ message: '--steer requires --thread <id>.' })
+    }
+
+    if (changesSettings(args)) {
+      return yield* new CommandError({
+        message: 'Cannot use --model, --thinking, --speed, or --account with --steer.',
+      })
+    }
+
+    if (!hasContent) {
+      return yield* new CommandError({ message: '--steer requires a prompt or --attach.' })
+    }
+
+    return { _tag: 'Steer', thread: args.thread.value, text } as const
+  }
+
+  if (hasContent) {
+    return { _tag: 'Submit', thread: args.thread, text } satisfies SessionRequest
   }
 
   if (Option.isSome(args.prompt)) {
@@ -254,10 +333,10 @@ const validRequest = Effect.fnUntraced(function* (args: ThreadArguments) {
     return yield* new CommandError({ message: 'Supply a prompt or --thread <id>.' })
   }
 
-  return { _tag: 'Follow', thread: args.thread.value } satisfies ThreadRequest
+  return { _tag: 'Follow', thread: args.thread.value } satisfies SessionRequest
 })
 
-const openThread = (args: ThreadArguments, request: ThreadRequest) => {
+const openThread = (args: ThreadArguments, request: SessionRequest) => {
   if (request._tag === 'Follow') {
     return resumeThread(args, request.thread, Option.none())
   }
@@ -271,6 +350,13 @@ const openThread = (args: ThreadArguments, request: ThreadRequest) => {
 const run = Command.make('harness', parameters, (args) =>
   Effect.gen(function* () {
     const request = yield* validRequest(args)
+
+    if (request._tag === 'Steer') {
+      return yield* steerThread(request.thread, request.text, args.attach).pipe(
+        Effect.provide(ServerClient.layer),
+      )
+    }
+
     const { signal } = yield* interruptSignal
 
     yield* Effect.gen(function* () {

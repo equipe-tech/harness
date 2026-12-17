@@ -27,7 +27,11 @@ import type { StoredThread } from '@harness/thread-runtime/thread-runtime'
 import { ConfigProvider, Effect, Schema } from 'effect'
 import type { Option } from 'effect'
 
-import { imageBase64, imageUpload } from '../../../packages/agent-loop/src/attachment.fixture.ts'
+import {
+  imageAttachment,
+  imageBase64,
+  imageUpload,
+} from '../../../packages/agent-loop/src/attachment.fixture.ts'
 import { ServerClient } from './server-client.ts'
 
 const entrypoint = fileURLToPath(new URL('./main.ts', import.meta.url))
@@ -539,6 +543,9 @@ describe('a pending question', () => {
   let waiting: ReadonlyArray<ThreadEvent>
   let blocked: Awaited<ReturnType<typeof result>>
   let refusedImage: Awaited<ReturnType<typeof result>>
+  let refusedFeedback: Awaited<ReturnType<typeof result>>
+  let refusedSteerImage: Awaited<ReturnType<typeof result>>
+  let afterSteer: ReadonlyArray<ThreadEvent>
   let attachmentDirectoryExists: boolean
   let afterBlocked: ReadonlyArray<ThreadEvent>
   let answered: ReadonlyArray<ThreadEvent>
@@ -583,6 +590,14 @@ describe('a pending question', () => {
 
       refusedImage = await result(start(state, other, ['--thread', id, '--attach', image, 'green']))
 
+      refusedFeedback = await result(start(state, other, ['--thread', id, '--steer', 'blue']))
+
+      refusedSteerImage = await result(
+        start(state, other, ['--thread', id, '--steer', '--attach', image]),
+      )
+
+      afterSteer = await readHistory(database, id)
+
       attachmentDirectoryExists = existsSync(`${database}.attachments`)
 
       resumed = await result(start(state, other, ['--thread', id, 'green']))
@@ -599,6 +614,15 @@ describe('a pending question', () => {
     expect(refusedImage.code).toBe(1)
     expect(refusedImage.err).toContain('Answer the pending question without attachments.')
     expect(attachmentDirectoryExists).toBe(false)
+  })
+
+  test('refuses steering without answering the question or uploading an image', () => {
+    const rejection = { code: 1, out: '', err: expect.stringContaining('--steer') }
+
+    expect(refusedFeedback).toMatchObject(rejection)
+    expect(refusedSteerImage).toMatchObject(rejection)
+    expect(attachmentDirectoryExists).toBe(false)
+    expect(afterSteer).toEqual(waiting)
   })
 
   test('leaves the question unanswered when the server cannot publish run activity', () => {
@@ -988,17 +1012,34 @@ describe('an interrupt before the recovered input has a run', () => {
 
 describe('open run recovery', () => {
   const state = join(home, 'open-recovery')
+  let refused: Awaited<ReturnType<typeof result>>
+  let uploaded: boolean
   let recovered: Awaited<ReturnType<typeof result>>
   let history: ReadonlyArray<ThreadEvent>
 
   beforeAll(async () => {
     const { id, store } = await seedOpenRun(state, 'claude-opus-5-5')
 
-    recovered = await withServer(state, {}, () => result(start(state, other, ['--thread', id])))
+    recovered = await withServer(state, {}, async () => {
+      const image = join(state, imageUpload.name)
+
+      await writeFile(image, imageUpload.bytes)
+
+      refused = await result(start(state, other, ['--thread', id, '--steer', '--attach', image]))
+
+      uploaded = existsSync(join(state, '.harness', 'threads.sqlite.attachments'))
+
+      return result(start(state, other, ['--thread', id]))
+    })
 
     history = await Effect.runPromise(
       ThreadStore.use((service) => service.read(id)).pipe(Effect.provide(store)),
     )
+  })
+
+  test('does not upload or recover an inactive run for --steer even when it has a run ID', () => {
+    expect(refused).toMatchObject({ code: 1, out: '', err: expect.stringContaining('--steer') })
+    expect(uploaded).toBe(false)
   })
 
   test('resumes the same open run without queuing new input', () => {
@@ -1017,6 +1058,91 @@ describe('open run recovery', () => {
     ])
 
     expect(history.at(-1)).toMatchObject({ _tag: 'RunEnded', runId: 'open-run' })
+  })
+})
+
+describe('invalid steering requests', () => {
+  const state = join(home, 'no-server')
+  const target = ['--thread', 'target', '--steer']
+  let refused: ReadonlyArray<Awaited<ReturnType<typeof result>>>
+
+  beforeAll(async () => {
+    const invalid = [
+      ['--steer', 'feedback'],
+      target,
+      [...target, '   '],
+      [...target, '--account', 'auto', 'feedback'],
+      [...target, '--model', 'claude-opus-5-5', 'feedback'],
+      [...target, '--thinking', 'low', 'feedback'],
+      [...target, '--speed', 'standard', 'feedback'],
+    ]
+
+    refused = await Promise.all(invalid.map((args) => result(start(state, cwd, args))))
+  })
+
+  test('requires a thread and content and rejects settings before connecting', () => {
+    for (const reply of refused) {
+      expect(reply).toMatchObject({
+        code: 1,
+        out: '',
+        err: expect.stringMatching(/^Error: .*--steer/u),
+      })
+    }
+  })
+})
+
+describe.each([
+  { name: 'text', args: ['yes'], text: 'yes', attachments: [] },
+  { name: 'image', args: ['--attach', imageUpload.name], text: '', attachments: [imageAttachment] },
+])('steering with $name', ({ name, args, text, attachments }) => {
+  const state = join(home, `steer-${name}`)
+  const database = join(state, '.harness', 'threads.sqlite')
+  let receipt: Awaited<ReturnType<typeof result>>
+  let history: ReadonlyArray<ThreadEvent>
+  let threadId: ThreadId
+  let runId: RunId
+
+  beforeAll(async () => {
+    const { id, child, server, ending } = await startStreamingThread(state)
+
+    try {
+      const active = (await readHistory(database, id)).find(
+        (event) => event._tag === 'InputAccepted',
+      )
+
+      if (!active) {
+        throw new Error('The streaming thread has no active run.')
+      }
+
+      threadId = id
+
+      runId = active.runId
+
+      await writeFile(join(state, imageUpload.name), imageUpload.bytes)
+
+      receipt = await result(start(state, state, ['--thread', id, '--steer', ...args]))
+
+      history = await readHistory(database, id)
+    } finally {
+      stop(child)
+
+      await Promise.all([ending, server.close()])
+    }
+  })
+
+  test('reports only the queue receipt and targets the existing run', () => {
+    expect(receipt).toEqual({
+      code: 0,
+      out: '',
+      err: `Feedback queued for run ${runId} in thread ${threadId}.\n`,
+    })
+
+    expect(history.some((event) => event._tag === 'RunCancelled')).toBe(false)
+
+    expect(history.filter((event) => event._tag === 'InputQueued')).toMatchObject([
+      { text: 'hang' },
+      { delivery: 'Interrupt', steerRunId: runId, text, attachments },
+    ])
   })
 })
 

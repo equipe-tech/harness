@@ -68,6 +68,80 @@ const assistantText = (id: ResponseId, text: string): ThreadEventData => ({
   item: { _tag: 'AssistantText', text },
 })
 
+test('shows pending steers in sequence while waiting for a worker, then removes withdrawn and accepted copies', () => {
+  const worker = ThreadId.make('reviewer')
+
+  const steer = {
+    _tag: 'InputQueued',
+    inputId: InputId.make('review'),
+    delivery: 'Interrupt',
+    steerRunId: runId,
+    text: '@reviewer check the total.',
+    attachments: [],
+    mentions: [{ start: 0, end: 9, target: { _tag: 'Worker', thread: worker } }],
+  } as const
+
+  const later = { ...steer, inputId: InputId.make('later'), text: 'Round once.', mentions: [] }
+
+  const waiting: ReadonlyArray<ThreadEventData> = [
+    ...input,
+    call('review', 'delegate', { task: 'Review.' }),
+    responseEnd(responseId),
+    {
+      _tag: 'TaskDelegated',
+      runId,
+      toolCallId: ToolCallId.make('review'),
+      worker,
+      task: 'Review.',
+    },
+    steer,
+    { ...later, inputId: InputId.make('next-run'), delivery: 'FollowUp' },
+    {
+      _tag: 'CommandSessionClosed',
+      runId,
+      sessionId: 1,
+      reason: 'Exited',
+      background: { name: 'Checks', completion: 'notify', status: 'completed', finishedAt: 750 },
+    },
+    later,
+  ]
+
+  expect(projectWork(history(waiting)).timeline.slice(1)).toMatchObject([
+    { _tag: 'Work', sequence: 5, open: true },
+    {
+      _tag: 'Message',
+      sequence: 6,
+      role: 'User',
+      inputId: 'review',
+      text: '@reviewer check the total.',
+      mentions: [{ start: 0, end: 9, target: { _tag: 'Worker', thread: 'reviewer' } }],
+      sentAt: 600,
+      queued: true,
+    },
+    { _tag: 'BackgroundFinished', sequence: 8 },
+    { _tag: 'Message', sequence: 9, role: 'User', inputId: 'later', sentAt: 900, queued: true },
+  ])
+
+  const settled = history([
+    ...waiting,
+    { _tag: 'InputWithdrawn', inputId: steer.inputId },
+    { _tag: 'InputAccepted', inputId: later.inputId, runId },
+  ])
+
+  expect(projectWork(settled).timeline.slice(1)).toEqual([
+    expect.objectContaining({ _tag: 'Work', sequence: 5, open: false }),
+    expect.objectContaining({ _tag: 'BackgroundFinished', sequence: 8 }),
+    {
+      _tag: 'Message',
+      sequence: 11,
+      role: 'User',
+      inputId: 'later',
+      text: 'Round once.',
+      sentAt: 1100,
+    },
+  ])
+})
+
 test('marks every text item of the last response only after its own run succeeds', () => {
   const answer = ResponseId.make('answer')
   const otherRun = RunId.make('other-run')

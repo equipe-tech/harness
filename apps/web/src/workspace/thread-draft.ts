@@ -1,7 +1,7 @@
 import { InputId } from '@harness/contracts/ids'
-import type { ThreadId } from '@harness/contracts/ids'
+import type { RunId, ThreadId } from '@harness/contracts/ids'
 import { ThreadSequence } from '@harness/contracts/thread-event'
-import { SubmitThreadInput, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { SteerThreadRun, SubmitThreadInput, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
@@ -14,6 +14,7 @@ import {
 import { closedTrigger, Trigger } from './composer-trigger.ts'
 import { emptyMessage, MessageDraft } from './message-draft.ts'
 import { PromptRecall } from './prompt-history.ts'
+import { isArchived, isWorker } from './thread-summary.ts'
 import { isUserMessage } from './turns.ts'
 
 export const PendingMessage = Schema.Struct({ inputId: InputId, text: Schema.String })
@@ -26,8 +27,27 @@ export const submittedMessage = (
   text: text.trim() === '' ? images.map(({ file }) => file.name).join(', ') : text,
 })
 
+export const DraftInput = Schema.Union([SteerThreadRun, SubmitThreadInput]).annotate({
+  parseOptions: { onExcessProperty: 'error' },
+})
+
+export type DraftInput = typeof DraftInput.Type
+
+export const targetRun = (input: DraftInput) => ('runId' in input ? input.runId : undefined)
+
+export const isContinuation = (input: DraftInput) => 'continuation' in input && input.continuation
+
+export const acceptsDraft = (thread: ThreadDetail, runId: RunId | undefined) =>
+  !thread.starting &&
+  !isWorker(thread) &&
+  thread.status !== 'Waiting' &&
+  thread.pendingQuestion === undefined &&
+  (runId === undefined
+    ? thread.status !== 'Running'
+    : thread.status === 'Running' && thread.runId === runId && !isArchived(thread))
+
 const DraftSubmission = Schema.Struct({
-  input: SubmitThreadInput,
+  input: DraftInput,
   stopSequence: Schema.NullOr(ThreadSequence),
   restored: Schema.optionalKey(Schema.Literal(true)),
   imageNames: Schema.optionalKey(Schema.String),
@@ -42,7 +62,7 @@ const AwaitingEcho = Schema.Struct({
   ...PendingMessage.fields,
   retry: Schema.optionalKey(
     Schema.Struct({
-      input: SubmitThreadInput,
+      input: DraftInput,
       status: Schema.Literals(['Waiting', 'Ready', 'Retrying']),
     }),
   ),
@@ -91,23 +111,33 @@ export const updateDraft = (
   edit: (draft: ThreadDraft) => ThreadDraft,
 ) => ({ ...drafts, [id]: edit(drafts[id] ?? blankDraft) })
 
-export const echoedInput = (thread: ThreadDetail, draft: ThreadDraft) => {
+const expectedEcho = (thread: ThreadId, draft: ThreadDraft) => {
+  if (draft.awaitingEcho) {
+    return draft.awaitingEcho
+  }
+
   const input = draft.submission?.input
 
-  const inputId =
-    draft.awaitingEcho?.inputId ??
-    (input?.id === thread.id && !input.continuation ? input.inputId : undefined)
+  return input?.id === thread && !isContinuation(input) ? input : undefined
+}
+
+export const echoedInput = (thread: ThreadDetail, draft: ThreadDraft) => {
+  const inputId = expectedEcho(thread.id, draft)?.inputId
+  const input = draft.awaitingEcho?.retry?.input ?? draft.submission?.input
+  const canAnswer = input === undefined || targetRun(input) === undefined
 
   return inputId !== undefined &&
     thread.timeline.some(
-      (entry) => (isUserMessage(entry) || entry._tag === 'Answer') && entry.inputId === inputId,
+      (entry) =>
+        (isUserMessage(entry) || (canAnswer && entry._tag === 'Answer')) &&
+        entry.inputId === inputId,
     )
     ? inputId
     : undefined
 }
 
 const sendingMessage = ({ sending, submission, images, outbox }: ThreadDraft) => {
-  if ((!sending && outbox === null) || submission === null || submission.input.continuation) {
+  if ((!sending && outbox === null) || submission === null || isContinuation(submission.input)) {
     return undefined
   }
 
@@ -122,7 +152,7 @@ export const pendingMessage = (draft: ThreadDraft, thread: ThreadDetail | undefi
   return pending && thread && echoedInput(thread, draft) !== undefined ? undefined : pending
 }
 
-const retryInput = ({ outbox, sending, submission, awaitingEcho }: ThreadDraft) => {
+export const retryInput = ({ outbox, sending, submission, awaitingEcho }: ThreadDraft) => {
   if (outbox !== null && !sending) {
     return submission?.input
   }
@@ -130,16 +160,10 @@ const retryInput = ({ outbox, sending, submission, awaitingEcho }: ThreadDraft) 
   return awaitingEcho?.retry?.status === 'Ready' ? awaitingEcho.retry.input : undefined
 }
 
-export const queuedRetry = (draft: ThreadDraft, thread: ThreadDetail, saving: boolean) => {
+export const staleSteer = (thread: ThreadDetail, draft: ThreadDraft) => {
   const input = retryInput(draft)
 
-  return input?.id === thread.id &&
-    thread.status !== 'Running' &&
-    thread.coordinator === undefined &&
-    !saving &&
-    echoedInput(thread, draft) === undefined
-    ? input
-    : undefined
+  return input && 'runId' in input && !acceptsDraft(thread, input.runId)
 }
 
 export const acceptsImages = (thread: ThreadDetail, draft: ThreadDraft, saving: boolean) =>

@@ -2,13 +2,14 @@ import { expect, test } from 'bun:test'
 
 import type { BackgroundCommand, BackgroundLog } from '@harness/contracts/background-command'
 import type { InputId } from '@harness/contracts/ids'
-import { ThreadId } from '@harness/contracts/ids'
+import { RunId, ThreadId } from '@harness/contracts/ids'
 import type { AttachmentUpload, InputAttachment } from '@harness/contracts/input-attachment'
 import type { ProviderUsage } from '@harness/contracts/provider-account'
 import { WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
 import type {
   ArchiveResult,
   CreateThread,
+  SteerThreadRun,
   SubmitThreadInput,
   ThreadAlertPreview,
   ThreadAlertPreviewKey,
@@ -73,6 +74,7 @@ const workspaceRequests = RpcGroup.make(
       rpc._tag === 'PinThread' ||
       rpc._tag === 'UploadAttachment' ||
       rpc._tag === 'SubmitThreadInput' ||
+      rpc._tag === 'SteerThreadRun' ||
       rpc._tag === 'DeleteBackgroundCommand' ||
       rpc._tag === 'ArchiveThread' ||
       rpc._tag === 'CreateThread',
@@ -101,6 +103,7 @@ const app = (
     create = unavailable,
     upload,
     submit = unavailable,
+    steer,
     archive = unavailable,
     store = KeyValueStore.layerMemory,
   }: {
@@ -121,6 +124,7 @@ const app = (
     readonly create?: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError>
     readonly upload?: (request: AttachmentUpload) => Effect.Effect<InputAttachment, WorkspaceError>
     readonly submit?: (input: SubmitThreadInput) => Effect.Effect<InputId, WorkspaceError>
+    readonly steer?: (input: SteerThreadRun) => Effect.Effect<InputId, WorkspaceError>
     readonly archive?: (request: {
       readonly id: ThreadId
       readonly withRevision?: boolean
@@ -161,6 +165,7 @@ const app = (
         CreateThread: create,
         UploadAttachment: (request) => upload?.(request) ?? unavailable(),
         SubmitThreadInput: submit,
+        SteerThreadRun: (input) => steer?.(input) ?? unavailable(),
         DeleteBackgroundCommand: deleteCommand,
         ArchiveThread: archive,
       }),
@@ -1845,6 +1850,95 @@ const withEcho = (input: SubmitThreadInput): ThreadDetail => ({
       inputId: input.inputId,
     },
   ],
+})
+
+test('saves the targeted steer before RPC and settles a queued echo without losing the next edit', async () => {
+  await Effect.gen(function* () {
+    const runId = RunId.make('in-progress')
+    const thread = { ...snapshot, status: 'Running', runId } as const
+    const message = edited('Only review the first file').message
+    const next = edited('Keep this draft.')
+    const frames = yield* Queue.unbounded<ThreadDetail>()
+    const received = yield* Deferred.make<SteerThreadRun>()
+    const receipt = yield* Deferred.make<InputId>()
+    const pending = HtmlLocator.role('status', { name: 'Pending user message' })
+
+    yield* Queue.offer(frames, thread)
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        store: Layer.succeed(KeyValueStore.KeyValueStore, yield* KeyValueStore.KeyValueStore),
+        workspace: liveValue({ threads: [thread], preview: false }),
+        watchThread: () => Stream.fromQueue(frames),
+        steer: (input) =>
+          Deferred.succeed(received, input).pipe(Effect.andThen(Deferred.await(receipt))),
+      }),
+      { selected: id },
+    )
+
+    const button = HtmlLocator.role('button', { name: 'Steer run' })
+    const stop = HtmlLocator.role('button', { name: 'Stop run' })
+
+    yield* play.expect(stop).toBeDisabled(false)
+
+    yield* play.mounted(ChipEditor, edited(message.text))
+
+    yield* play.click(button)
+
+    const steer = yield* Deferred.await(received)
+
+    expect(steer).toEqual({ id, runId, inputId: expect.any(String), text: message.text })
+    expect(yield* loadSavedDrafts).toEqual([{ thread: id, message, steer, pending: true }])
+
+    yield* Deferred.succeed(receipt, steer.inputId)
+
+    yield* play.expect(pending).toHaveText(message.text)
+
+    yield* play.expect(stop).toBeDisabled(false)
+
+    yield* play.mounted(ChipEditor, next)
+
+    yield* play.expect(button).toBeDisabled()
+
+    yield* TestClock.adjust('500 millis')
+
+    expect(yield* loadSavedDrafts).toEqual([
+      { thread: id, message: next.message, steer, queued: true },
+    ])
+
+    yield* Queue.offer(frames, {
+      ...thread,
+      sequence: 13,
+      timeline: [
+        ...snapshot.timeline,
+        {
+          _tag: 'Message',
+          role: 'User',
+          sequence: 13,
+          sentAt: null,
+          inputId: steer.inputId,
+          text: message.text,
+          queued: true,
+        },
+      ],
+    })
+
+    yield* play.expect(pending).toBeAbsent()
+
+    yield* play.expect(Locator.text('Queued')).toExist()
+
+    yield* play.expect(button).toBeDisabled(false)
+
+    expect(yield* loadSavedDrafts).toEqual([{ thread: id, message: next.message }])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([
+      TestHost.layer().pipe(Layer.provideMerge(TestClock.layer())),
+      KeyValueStore.layerMemory,
+    ]),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
 })
 
 test('retries the original request once when the detail watch recovers before the list detects loss', async () => {

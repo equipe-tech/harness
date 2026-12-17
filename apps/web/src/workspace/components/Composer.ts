@@ -35,6 +35,7 @@ import { cancellationAction, pendingActions } from './PendingMessageActions.ts'
 import { PreviewImage } from './PreviewImage.ts'
 import { quotaResume } from './QuotaResume.ts'
 import type { QuotaControls } from './QuotaResume.ts'
+import { continueButton, stopButton } from './RunActions.ts'
 import { ThreadModelMenu } from './ThreadModelMenu.ts'
 import type { SettingsFailure } from './ThreadModelMenu.ts'
 
@@ -241,6 +242,7 @@ export const composerToolbar = <M, R = never>(
 type Send = {
   readonly sending: boolean
   readonly disabled: boolean
+  readonly steering?: boolean
 }
 
 export const sendButton = <M>(h: Html.H<M>, send: Send) =>
@@ -248,43 +250,12 @@ export const sendButton = <M>(h: Html.H<M>, send: Send) =>
     .class(buttonClass({ iconOnly: true }), 'send')
     .attrs({
       type: 'submit',
-      'aria-label': send.sending ? 'Sending message' : 'Send message',
+      'aria-label': send.sending ? 'Sending message' : send.steering ? 'Steer run' : 'Send message',
+      title: send.steering ? 'Steer the current run' : undefined,
       'aria-busy': `${send.sending}`,
     })
     .disabled(send.disabled)
     .children(icon(h, 'send'))
-
-type Stop<M> = {
-  readonly stopping: boolean
-  readonly primary: boolean
-  readonly stop: (() => M) | undefined
-}
-
-const stopButton = <M>(h: Html.H<M>, stop: Stop<M>) =>
-  h.button
-    .class(
-      buttonClass({ variant: stop.primary ? 'primary' : 'secondary', iconOnly: true }),
-      'send stop',
-    )
-    .attrs({
-      type: 'button',
-      'aria-label': stop.stopping ? 'Stopping run' : 'Stop run',
-      'aria-busy': `${stop.stopping}`,
-    })
-    .disabled(stop.stopping || stop.stop === undefined)
-    .on('click', () => stop.stop?.())
-    .children(icon(h, 'stop'))
-
-const continueButton = <M>(h: Html.H<M>, send: Send) =>
-  h.button
-    .class(buttonClass({ iconOnly: true }), 'send continue')
-    .attrs({
-      type: 'submit',
-      'aria-label': send.sending ? 'Continuing run' : 'Continue run',
-      'aria-busy': `${send.sending}`,
-    })
-    .disabled(send.disabled)
-    .children(icon(h, 'play'))
 
 type Frame<M, R, S> = {
   readonly resume?: View.Content<M, R> | undefined
@@ -377,24 +348,32 @@ const draftActions = <M>(h: Html.H<M>, controls: Controls<M>) => {
     !hasInputContent(controls.message.text, attachmentIds(controls.images).length) &&
     !controls.sending
 
-  const stop = stoppable
-    ? stopButton(h, { stopping: controls.stopping, primary: false, stop: controls.stop })
-    : undefined
+  const stop = stoppable ? stopButton(h, controls) : undefined
 
   return [stop ?? sendButton(h, { sending: controls.sending, disabled: controls.blocked })]
 }
 
 const composerActions = <M>(h: Html.H<M>, controls: Controls<M>, limited: boolean) => {
-  if (controls.running) {
-    return [stopButton(h, { stopping: controls.stopping, primary: true, stop: controls.stop })]
+  if (controls.retry !== undefined || controls.cancelRetry !== undefined) {
+    return [
+      controls.running && stopButton(h, controls),
+      ...pendingActions(h, controls.retry, controls.cancelRetry),
+    ]
   }
 
-  if (controls.retry !== undefined) {
-    return pendingActions(h, controls.retry, controls.cancelRetry)
+  const { sending, blocked: disabled, running: steering } = controls
+
+  if (
+    steering &&
+    (sending ||
+      controls.stopping ||
+      !hasInputContent(controls.message.text, controls.images.images.length))
+  ) {
+    return [stopButton(h, controls)]
   }
 
-  return limited
-    ? [sendButton(h, { sending: controls.sending, disabled: controls.blocked })]
+  return limited || steering
+    ? [sendButton(h, { sending, disabled, steering })]
     : draftActions(h, controls)
 }
 

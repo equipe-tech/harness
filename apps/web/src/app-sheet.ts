@@ -9,13 +9,14 @@ import { icon } from '#components/Icon'
 import { activitySlots } from './app-activity.ts'
 import { threadCommandContext, threadDrawer } from './app-commands.ts'
 import type { Mentionable, MentionSources } from './app-commands.ts'
+import { currentSteerView, threadDraftActions } from './app-draft-actions.ts'
 import { escapeMessage } from './app-escape.ts'
 import { newChat } from './app-new-chat.ts'
 import { retainedEditor } from './app-retained-thread.ts'
 import { threadStartup } from './app-startup.ts'
 import { AppMessage, foreground, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel, Stop } from './app-state.ts'
-import { stopRetry, submitDraft } from './app-stop-retry.ts'
+import { stopRetry } from './app-stop-retry.ts'
 import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
 import type { Preferences } from './settings/preferences.ts'
 import type { FileRejection } from './workspace/attachment-draft.ts'
@@ -39,17 +40,10 @@ import type { Caret } from './workspace/composer-trigger.ts'
 import type { MessageDraft } from './workspace/message-draft.ts'
 import { steppedPrompt } from './workspace/prompt-history.ts'
 import type { HistoryStep } from './workspace/prompt-history.ts'
-import { runContinuation } from './workspace/run-continuation.ts'
 import { composerNotice, outboxNotice, runNotice } from './workspace/run-notice.ts'
 import { unrecordedStopText } from './workspace/run-stop.ts'
 import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
-import {
-  acceptsImages,
-  blankDraft,
-  draftBlocked,
-  pendingMessage,
-  queuedRetry,
-} from './workspace/thread-draft.ts'
+import { acceptsImages, blankDraft, pendingMessage } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { archiveState } from './workspace/thread-summary.ts'
 import { hasMultipleTurns, turnPreviews } from './workspace/turns.ts'
@@ -177,10 +171,11 @@ const questionArea = (
   stop: typeof Stop.Type,
   slots: ReturnType<typeof composerSlots>,
   archive: ArchiveChange,
+  draft: ThreadDraft,
 ) => {
   const notice =
     archive.error === null
-      ? runNotice(thread, blankDraft, stop)
+      ? runNotice(thread, draft.error === 'RunChanged' ? draft : blankDraft, stop)
       : threadChangeFailureText(archive.error, 'archive')
 
   return h.section
@@ -286,14 +281,23 @@ const threadArea = (
   const stop = state.stops[data.id] ?? idleStop
 
   if (question !== undefined) {
-    return questionArea(h, data, question, live, stop, slots, archive)
+    return questionArea(
+      h,
+      data,
+      question,
+      live,
+      stop,
+      slots,
+      archive,
+      state.drafts[data.id] ?? blankDraft,
+    )
   }
 
   if (retained) {
     return retainedEditor(h, data, state)
   }
 
-  const controls = images && renderDraft(data, state, images, mentions, pending, summary)
+  const controls = images && renderDraft(data, state, images, mentions, pending, summary, workspace)
 
   return composer(h, data, controls, slots)
 }
@@ -434,18 +438,6 @@ const historyKey = (
     ? undefined
     : AppMessage.SteppedPromptHistory({ id: thread.id, step })
 
-const retryActions = (id: ThreadId, draft: ThreadDraft, retry: ReturnType<typeof queuedRetry>) => ({
-  retry: retry && AppMessage.RetryQueuedDraft({ id, inputId: retry.inputId }),
-  retryCancellation:
-    draft.submission?.cancellation === 'Failed'
-      ? AppMessage.CancelledDraftRetry({ id, inputId: draft.submission.input.inputId })
-      : undefined,
-  cancelRetry:
-    retry && draft.outbox !== null
-      ? AppMessage.CancelledDraftRetry({ id, inputId: retry.inputId })
-      : undefined,
-})
-
 const renderDraft = (
   thread: ThreadDetail,
   state: AppModel,
@@ -453,33 +445,30 @@ const renderDraft = (
   mentionable: Mentionable,
   pending: boolean,
   summary: ThreadSummary | undefined,
+  workspace: WorkspaceResult,
 ) => {
   const { id, runId } = thread
   const draft = state.drafts[id] ?? blankDraft
   const save = state.settingsSaves[id] ?? idleSettingsSave
-  const busy = save.saving || pending
-  const retry = queuedRetry(draft, thread, save.saving)
   const context = threadCommandContext(thread, state, summary)
   const { stop, archive } = context
   const stopping = stopBlocksRun(stop, runId)
+  const busy = save.saving || stopping || !currentSteerView(thread, workspace, draft)
 
   return {
     message: draft.message,
-    blocked: draftBlocked(draft, busy || thread.status === 'Running'),
-    continuation: runContinuation(thread, draft, { saving: busy, stopping }),
+    ...threadDraftActions(thread, draft, pending, busy),
     now: state.sidebarNow,
     quota: {
-      blocked: busy || stopping || draft.sending,
+      blocked: busy || pending || draft.sending,
       preferences: state.preferences.models,
       addAccount: AppMessage.PickedSettingsArea({ area: 'Providers' }),
     },
     sending: draft.sending,
-    running: thread.status === 'Running',
-    ...retryActions(id, draft, retry),
     stopping,
     picker: state.preferences.models.picker,
     notice:
-      outboxNotice(draft, state.manualNavigation) ??
+      outboxNotice(draft, state.manualNavigation, thread) ??
       composerNotice(thread, draft, stop, save.failure, archive.error),
     edit: (message: MessageDraft, caret: Caret, rejected: ReadonlyArray<FileRejection>) =>
       AppMessage.EditedDraft({ id, message, caret, rejected }),
@@ -487,8 +476,6 @@ const renderDraft = (
     drawer: threadDrawer(draft, context, mentionable, state.preferences.skillsInSlashMenu),
     modelMenu: state.modelMenu === id,
     changedModelMenu: (open: boolean) => AppMessage.ChangedModelMenu({ id, open }),
-    submit: submitDraft(id),
-    stop: runId === undefined ? undefined : () => AppMessage.RequestedStop({ id, runId }),
     keys: {
       escape: escapeMessage(state, thread),
       previous: historyKey(thread, draft, mentionable.workers, 'Previous'),

@@ -79,6 +79,7 @@ const reasons: Record<WorkspaceError['reason'], string> = {
   NotFound: 'The Harness server did not find the thread.',
   Unauthorized: 'The Harness server rejected the access token.',
   Busy: 'The thread is busy with another run.',
+  RunChanged: 'Cannot steer this run. It is no longer active or is waiting for an answer.',
   InvalidSettings: 'The Harness server rejected the thread settings.',
   InvalidAccount: 'The account is no longer connected to the provider of the model.',
   InvalidInput: 'The Harness server rejected the input.',

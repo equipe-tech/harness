@@ -110,6 +110,7 @@ export type CellWorkerShutdown = typeof CellWorkerShutdown.Type
 export const ThreadEventData = Schema.Union([
   Schema.TaggedStruct('InputQueued', {
     inputId: InputId,
+    steerRunId: Schema.optionalKey(RunId),
     text: Schema.String,
     delivery: Delivery,
     attachments: InputAttachments,
