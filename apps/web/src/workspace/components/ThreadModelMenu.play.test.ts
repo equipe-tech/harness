@@ -80,9 +80,9 @@ test('keeps the account controls of a thread model that is absent from the picke
       ],
     })
 
-    yield* play.expect(HtmlLocator.role('option', { name: /Astra.*65%/ })).toHaveCount(1)
-
     yield* play.expect(HtmlLocator.role('radio', { name: /work@example.com.*65%/ })).toHaveCount(1)
+
+    yield* play.expect(HtmlLocator.role('option', { name: /^Astra$/ })).toHaveCount(1)
 
     yield* play.click(HtmlLocator.role('radio', { name: 'personal@example.com' }))
   }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
