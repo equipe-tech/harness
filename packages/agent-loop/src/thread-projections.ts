@@ -12,7 +12,9 @@ import { continuationNote, retainedSessions, runNote } from './run-notes.ts'
 import type { RetainedSessions } from './run-notes.ts'
 import { projectPendingCalls, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 import { modelToolHistory, toolProgress } from './tool-history.ts'
-import type { ModelToolHistory } from './tool-history.ts'
+import type { ModelToolHistory, ModelToolResult } from './tool-history.ts'
+
+export { projectAttachmentWithholdings } from './request-attachments.ts'
 
 export type PendingInput = Extract<ThreadEvent, { _tag: 'InputQueued' }>
 
@@ -21,6 +23,7 @@ export type ResponseItem = Extract<TurnItem, { _tag: 'AssistantText' | 'Reasonin
 export type ModelMessage =
   | Extract<TurnItem, { _tag: 'UserMessage' }>
   | (Extract<TurnItem, { _tag: 'ToolResult' }> &
+      ModelToolResult &
       Pick<Extract<ResponseItem, { _tag: 'ToolCall' }>, 'format'>)
   | { readonly _tag: 'RunNote'; readonly text: string }
   | {
@@ -73,13 +76,13 @@ const responseEntry = (draft: ResponseDraft, tools: ModelToolHistory): HistoryEn
       continue
     }
 
-    const outcome = tools.outcome(callKey(draft.runId, item.toolCallId))
+    const result = tools.result(callKey(draft.runId, item.toolCallId))
 
-    if (outcome) {
+    if (result) {
       const message = {
         _tag: 'ToolResult',
         toolCallId: item.toolCallId,
-        outcome,
+        ...result,
       } as const
 
       results.push(item.format ? { ...message, format: item.format } : message)
@@ -304,40 +307,6 @@ export const pendingInput = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<
   const pending = [...queued.values()]
 
   return pending.some(({ sequence }) => sequence > accountChange) ? pending : []
-}
-
-export const projectAttachmentWithholdings = (events: ReadonlyArray<ThreadEvent>) => {
-  const pending = new Map<InputId, ReadonlyArray<string>>()
-  const accepted: Array<{ readonly sequence: number; readonly names: ReadonlyArray<string> }> = []
-  const withheld = new Map<number, ReadonlyArray<string>>()
-
-  for (const event of events) {
-    if (event._tag === 'InputQueued' && event.attachments.length > 0) {
-      pending.set(
-        event.inputId,
-        event.attachments.map(({ name }) => name),
-      )
-    }
-
-    if (event._tag === 'InputAccepted') {
-      const names = pending.get(event.inputId)
-
-      if (names) {
-        accepted.push({ sequence: event.sequence, names })
-
-        pending.delete(event.inputId)
-      }
-    }
-
-    if (event._tag === 'AttachmentsWithheld') {
-      const next = accepted.findIndex(({ sequence }) => sequence > event.through)
-      const skipped = accepted.splice(0, next < 0 ? accepted.length : next)
-
-      withheld.set(event.sequence, [...new Set(skipped.flatMap(({ names }) => names))])
-    }
-  }
-
-  return withheld
 }
 
 const parkedCalls = (events: ReadonlyArray<ThreadEvent>) => {

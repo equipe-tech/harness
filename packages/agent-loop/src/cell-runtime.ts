@@ -1,7 +1,9 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import type { AttachmentUpload } from '@harness/contracts/input-attachment'
 import type { CellDelivery, CellWorkerShutdown } from '@harness/contracts/thread-event'
 import { Context, Deferred, Effect, Latch, Option, Queue, Schema } from 'effect'
 
+import { cellImageBudget } from './cell-image.ts'
 import { CellOutput } from './cell-output.ts'
 import type { RetainedText } from './cell-output.ts'
 import { HostMessage, observerSlot, workerFlag, WorkerMessage } from './cell-protocol.ts'
@@ -24,7 +26,10 @@ export const CellWorkerFactory = Context.Reference<(url: URL) => Worker>(
   { defaultValue: () => (url) => new Worker(url, { smol: true }) },
 )
 
-type CellMessage = Exclude<WorkerMessage, { readonly _tag: 'Stopped' | 'Output' | 'Yield' }>
+type CellMessage = Exclude<
+  WorkerMessage,
+  { readonly _tag: 'Stopped' | 'Output' | 'Yield' | 'Image' }
+>
 
 const workerError = (message: string): CellMessage => ({ _tag: 'Error', message })
 
@@ -40,6 +45,9 @@ export class CellStream {
   private pending = new CellOutput()
   private checkpoint: CellOutput | undefined
   private generation = 0
+  private readonly images: Array<AttachmentUpload> = []
+  private readonly reserve = cellImageBudget()
+  private imageCut = 0
   private observer: number | undefined = this.arm()
 
   private arm() {
@@ -66,11 +74,32 @@ export class CellStream {
     }
 
     if (observer === this.observer) {
+      this.imageCut = this.images.length
       this.checkpoint = this.pending
       this.pending = new CellOutput()
 
       this.yielded.openUnsafe()
     }
+  }
+
+  appendImage({ mediaType, bytes }: Extract<WorkerMessage, { _tag: 'Image' }>): boolean {
+    const index = this.reserve(bytes.length)
+
+    if (!index) {
+      return false
+    }
+
+    const name = `cell-image-${index}.${mediaType.slice('image/'.length)}`
+
+    this.images.push({ name, mediaType, bytes })
+
+    return true
+  }
+
+  drainImages(status: CellDelivery['status']): ReadonlyArray<AttachmentUpload> {
+    const count = status === 'Yielded' && this.checkpoint ? this.imageCut : this.images.length
+
+    return this.images.splice(0, count)
   }
 
   get hasCheckpoint(): boolean {
@@ -194,6 +223,10 @@ export const openCellWorker = (
               }
             } else if (message._tag === 'Yield') {
               output.publish(message)
+            } else if (message._tag === 'Image') {
+              if (!output.appendImage(message)) {
+                Queue.offerUnsafe(inbox, workerError('Cell image output limit exceeded.'))
+              }
             } else if (message._tag === 'Stopped') {
               flushed = true
 

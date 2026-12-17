@@ -1,4 +1,4 @@
-import type { ThreadEvent } from '@harness/contracts/thread-event'
+import type { CellDelivery, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 
 import { callKey } from './cell-collection.ts'
@@ -21,8 +21,14 @@ export const toolProgress = (
   return calls
 }
 
+export type ModelToolResult = {
+  readonly outcome: ToolOutcome
+  readonly deliveredAt?: number
+  readonly attachments?: NonNullable<CellDelivery['images']>
+}
+
 export type ModelToolHistory = {
-  readonly outcome: (key: string) => ToolOutcome | undefined
+  readonly result: (key: string) => ModelToolResult | undefined
   readonly held: ReadonlySet<string>
   readonly notice: { readonly sequence: number; readonly text: string } | undefined
 }
@@ -74,20 +80,25 @@ export const modelToolHistory = (events: ReadonlyArray<ThreadEvent>): ModelToolH
   const pending = new Map<string, WorkerCall>()
   const runId = projectThreadRun(events).runId
 
-  const outcome = (key: string) => {
-    const result = progress.get(key)
+  const result = (key: string): ModelToolResult | undefined => {
+    const event = progress.get(key)
 
-    if (result?._tag === 'ToolCallFinished') {
-      return result.outcome
+    if (event?._tag === 'ToolCallFinished') {
+      const attachments = event.cellDelivery?.images
+
+      return {
+        outcome: event.outcome,
+        ...(attachments && { attachments, deliveredAt: event.sequence }),
+      }
     }
 
     const call = pending.get(key)
 
-    return call && working(call)
+    return call && { outcome: working(call) }
   }
 
   if (runId === undefined) {
-    return { outcome, held, notice: undefined }
+    return { result, held, notice: undefined }
   }
 
   const { open, closed } = projectRunTasks(events, runId)
@@ -114,5 +125,5 @@ export const modelToolHistory = (events: ReadonlyArray<ThreadEvent>): ModelToolH
     held.add(reply.key)
   }
 
-  return { outcome, held, notice: returnNotice(replies) }
+  return { result, held, notice: returnNotice(replies) }
 }

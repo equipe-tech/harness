@@ -1,5 +1,6 @@
 import type { InputAttachment } from '@harness/contracts/input-attachment'
 import type { Mention } from '@harness/contracts/mention'
+import type { CellDelivery } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Match } from 'effect'
 import type { Schema } from 'effect'
@@ -46,6 +47,9 @@ export const inputText = (
 
 export const jsonText = (value: Schema.Json) =>
   typeof value === 'string' ? value : JSON.stringify(value)
+
+export const cellImageNames = (delivery: CellDelivery | undefined) =>
+  delivery?.images?.map(({ name }) => `Image: ${JSON.stringify(name)}`) ?? []
 
 export const outcomeStatus = Match.type<ToolOutcome>().pipe(
   Match.tagsExhaustive({

@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test'
 
 import type { ResponseItem } from '@harness/agent-loop/thread-projections'
-import { ResponseId } from '@harness/contracts/ids'
+import { ResponseId, ToolCallId } from '@harness/contracts/ids'
 import { AttachmentId } from '@harness/contracts/input-attachment'
 
+import { imageAttachment } from '../../agent-loop/src/attachment.fixture.ts'
 import { labeledHistory, structuredHistory } from './history-import.ts'
 
 const model = 'claude-haiku-4-5-20251001'
@@ -155,6 +156,41 @@ test('separates the kept cut text from the retry answer exactly once on reimport
     ],
     last: { _tag: 'User', content: [{ type: 'text', text: 'And after that?' }] },
   })
+})
+
+test('imports images inside the tool result and omits them from unstructured replay', () => {
+  const toolCallId = ToolCallId.make('picture')
+  const call = response('cell', { _tag: 'ToolCall', toolCallId, name: 'exec', arguments: {} })
+
+  const result = {
+    _tag: 'ToolResult',
+    toolCallId,
+    outcome: { _tag: 'Failed', message: 'partial' },
+    attachments: [imageAttachment],
+  } as const
+
+  const messages = [prompt, call, result]
+  const history = structuredHistory(messages, model, new Map(), '1h', () => 'encoded-bytes')
+
+  expect(history?.last.content).toEqual([
+    {
+      type: 'tool_result',
+      tool_use_id: 'picture',
+      is_error: true,
+      content: [
+        { type: 'text', text: 'partial' },
+        {
+          type: 'image',
+          source: { type: 'base64', media_type: 'image/png', data: 'encoded-bytes' },
+        },
+      ],
+    },
+  ])
+
+  const fallback = labeledHistory(messages, () => 'encoded-bytes')
+
+  expect(JSON.stringify(fallback)).toContain('calibration.png')
+  expect(JSON.stringify(fallback)).not.toContain('encoded-bytes')
 })
 
 test('keeps the image next to its user message in labeled history', () => {

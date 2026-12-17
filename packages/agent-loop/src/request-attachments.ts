@@ -1,105 +1,189 @@
+import type { InputId } from '@harness/contracts/ids'
+import type { InputAttachment } from '@harness/contracts/input-attachment'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
+import type { ToolOutcome } from '@harness/contracts/turn-item'
 
-import { withMentionNotes } from './mention-notes.ts'
-import type { HistoryEntry, ModelContext } from './thread-projections.ts'
+import { jsonText } from './event-text.ts'
+import { appendNotes, withMentionNotes } from './mention-notes.ts'
+import type { HistoryEntry, ModelContext, ModelMessage } from './thread-projections.ts'
 
 export type ModelImageInput =
   | { readonly imageInput: false }
   | { readonly imageInput: true; readonly imageRequestByteLimit: number }
 
-export const withheldThrough = (events: ReadonlyArray<ThreadEvent>) =>
-  events.reduce(
-    (through, event) =>
-      event._tag === 'AttachmentsWithheld' ? Math.max(through, event.through) : through,
-    0,
-  )
+export const projectAttachmentWithholdings = (events: ReadonlyArray<ThreadEvent>) => {
+  const pending = new Map<InputId, ReadonlyArray<string>>()
+  const accepted: Array<{ readonly sequence: number; readonly names: ReadonlyArray<string> }> = []
+  const cellImages: Array<string> = []
+  const withheld = new Map<number, ReadonlyArray<string>>()
 
-const projectRequestAttachments = (
-  context: ModelContext,
-  model: ModelImageInput,
-  through: number,
-): ModelContext => {
-  let remaining = model.imageInput ? model.imageRequestByteLimit : 0
+  for (const event of events) {
+    if (event._tag === 'InputQueued' && event.attachments.length > 0) {
+      pending.set(
+        event.inputId,
+        event.attachments.map(({ name }) => name),
+      )
+    }
 
-  const project = (entries: ReadonlyArray<HistoryEntry>) =>
-    entries
-      .toReversed()
-      .map((entry) => {
-        if (
-          entry._tag !== 'Message' ||
-          entry.message._tag !== 'UserMessage' ||
-          !entry.message.attachments.length
-        ) {
-          return entry
-        }
+    if (event._tag === 'InputAccepted') {
+      const names = pending.get(event.inputId)
 
-        const { message } = entry
-        const omitted: Array<string> = []
+      if (names) {
+        accepted.push({ sequence: event.sequence, names })
 
-        const attachments = message.attachments
-          .toReversed()
-          .filter(({ name, size }) => {
-            if (model.imageInput && entry.sequence > through && size <= remaining) {
-              remaining -= size
+        pending.delete(event.inputId)
+      }
+    }
 
-              return true
-            }
+    if (event._tag === 'ToolCallFinished' && event.cellDelivery?.images) {
+      cellImages.push(...event.cellDelivery.images.map(({ name }) => name))
+    }
 
-            const reason = !model.imageInput
-              ? 'model does not accept images'
-              : entry.sequence <= through
-                ? 'provider rejected images'
-                : 'request image budget reached'
+    if (event._tag === 'AttachmentsWithheld') {
+      const last = accepted.findLastIndex(({ sequence }) => sequence <= event.through)
+      const skipped = accepted.splice(0, last + 1)
 
-            if (model.imageInput && entry.sequence > through) {
-              remaining = 0
-            }
+      const names = skipped.flatMap(({ names }) => names).concat(cellImages.splice(0))
 
-            omitted.push(`[Image not sent: ${JSON.stringify(name)} (${reason}).]`)
+      withheld.set(event.sequence, [...new Set(names)])
+    }
+  }
 
-            return false
-          })
-          .reverse()
-
-        return omitted.length
-          ? {
-              ...entry,
-              message: {
-                ...message,
-                attachments,
-                text: [message.text, ...omitted.reverse()]
-                  .filter((part) => /\S/u.test(part))
-                  .join('\n\n'),
-              },
-            }
-          : entry
-      })
-      .reverse()
-
-  const tail = project(context.tail)
-  const held = project(context.held)
-
-  return { ...context, held, tail }
+  return withheld
 }
 
-const withNotes = (entry: HistoryEntry): HistoryEntry =>
-  entry._tag === 'Message' && entry.message._tag === 'UserMessage'
-    ? {
-        ...entry,
-        message: {
-          ...entry.message,
-          text: withMentionNotes(entry.message.text, entry.message.mentions),
-        },
+type Withheld = { readonly input: number; readonly cell: number }
+
+export const withheldThrough = (events: ReadonlyArray<ThreadEvent>): Withheld =>
+  events.reduce<Withheld>(
+    (through, event) =>
+      event._tag === 'AttachmentsWithheld'
+        ? { input: Math.max(through.input, event.through), cell: event.sequence }
+        : through,
+    { input: 0, cell: 0 },
+  )
+
+export const messageImages = (message: ModelMessage): ReadonlyArray<InputAttachment> =>
+  'attachments' in message ? (message.attachments ?? []) : []
+
+const withOmissions = (outcome: ToolOutcome, notes: ReadonlyArray<string>): ToolOutcome => {
+  if (outcome._tag === 'Completed') {
+    return { ...outcome, content: appendNotes(jsonText(outcome.content), notes) }
+  }
+
+  return outcome._tag === 'Failed'
+    ? { ...outcome, message: appendNotes(outcome.message, notes) }
+    : outcome
+}
+
+const deliveries = (context: ModelContext, through: Withheld) => {
+  const groups: Array<{ sequence: number; message: ModelMessage; withheld: boolean }> = []
+
+  for (const entry of [...context.held, ...context.tail]) {
+    if (entry._tag === 'Message') {
+      if (messageImages(entry.message).length) {
+        groups.push({
+          sequence: entry.sequence,
+          message: entry.message,
+          withheld: entry.sequence <= through.input,
+        })
       }
-    : entry
+
+      continue
+    }
+
+    for (const message of entry.results) {
+      if (message.attachments?.length) {
+        const sequence = message.deliveredAt ?? entry.sequence
+
+        groups.push({ sequence, message, withheld: sequence <= through.cell })
+      }
+    }
+  }
+
+  return groups.reverse().sort((a, b) => b.sequence - a.sequence)
+}
 
 export const projectRequestInput = (
   context: ModelContext,
   model: ModelImageInput,
-  through: number,
-): ModelContext =>
-  projectRequestAttachments(
-    { ...context, held: context.held.map(withNotes), tail: context.tail.map(withNotes) },
-    model,
-    through,
-  )
+  through: Withheld = { input: 0, cell: 0 },
+): ModelContext => {
+  let remaining = model.imageInput ? model.imageRequestByteLimit : 0
+
+  const select = (images: ReadonlyArray<InputAttachment>, withheld: boolean) => {
+    const omitted: Array<string> = []
+
+    const attachments = images.toReversed().filter(({ name, size }) => {
+      if (model.imageInput && !withheld && size <= remaining) {
+        remaining -= size
+
+        return true
+      }
+
+      const reason = !model.imageInput
+        ? 'model does not accept images'
+        : withheld
+          ? 'provider rejected images'
+          : 'request image budget reached'
+
+      if (!withheld) {
+        remaining = 0
+      }
+
+      omitted.push(`[Image not sent: ${JSON.stringify(name)} (${reason}).]`)
+
+      return false
+    })
+
+    return { attachments: attachments.reverse(), omitted: omitted.reverse() }
+  }
+
+  const images = new Map<ModelMessage, ReturnType<typeof select>>()
+
+  for (const { message, withheld } of deliveries(context, through)) {
+    images.set(message, select(messageImages(message), withheld))
+  }
+
+  const project = (entry: HistoryEntry): HistoryEntry => {
+    if (entry._tag === 'Response') {
+      if (!entry.results.some((result) => images.has(result))) {
+        return entry
+      }
+
+      const results = entry.results.map((result) => {
+        const selection = images.get(result)
+        const { deliveredAt: _sequence, ...projected } = result
+
+        return selection?.omitted.length
+          ? {
+              ...projected,
+              attachments: selection.attachments,
+              outcome: withOmissions(result.outcome, selection.omitted),
+            }
+          : projected
+      })
+
+      return { ...entry, results }
+    }
+
+    const { message } = entry
+
+    if (
+      message._tag !== 'UserMessage' ||
+      (!message.attachments.length && !message.mentions.length)
+    ) {
+      return entry
+    }
+
+    const text = withMentionNotes(message.text, message.mentions)
+    const { attachments, omitted } = images.get(message) ?? { attachments: [], omitted: [] }
+
+    return { ...entry, message: { ...message, attachments, text: appendNotes(text, omitted) } }
+  }
+
+  const tail = context.tail.map(project)
+  const held = context.held.map(project)
+
+  return { ...context, held, tail }
+}

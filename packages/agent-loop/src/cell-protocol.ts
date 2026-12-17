@@ -1,4 +1,5 @@
-import { ScriptLine } from '@harness/contracts/thread-event'
+import { ImageMediaType } from '@harness/contracts/input-attachment'
+import { cellImageByteLimit, ScriptLine } from '@harness/contracts/thread-event'
 import { Schema } from 'effect'
 
 import { CellValues, CellWrites } from './cell-values.ts'
@@ -46,6 +47,10 @@ export const WorkerMessage = Schema.TaggedUnion({
   Call: { id: Sequence, name: Schema.NonEmptyString, arguments: Schema.Json, line: ScriptLine },
   Output: printed,
   Yield: { observer: Sequence, output: Schema.optionalKey(Schema.Struct(printed)) },
+  Image: {
+    mediaType: ImageMediaType,
+    bytes: Schema.Uint8Array.check(Schema.isMinLength(1), Schema.isMaxLength(cellImageByteLimit)),
+  },
   Done: {
     value: Schema.optionalKey(Schema.String),
     truncated,

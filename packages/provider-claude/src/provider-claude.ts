@@ -75,7 +75,7 @@ const resume = Effect.fnUntraced(function* (
     )
   }
 
-  yield* session.held.supply(input.results)
+  yield* session.held.supply(input.results, images)
 
   return { child, exchange, dispatch: { held: session.held } }
 })
@@ -213,7 +213,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
         ? request.messages
         : plan.input._tag === 'User'
           ? plan.input.messages
-          : [],
+          : plan.input.results,
     )
 
     const launch = Effect.fnUntraced(function* () {

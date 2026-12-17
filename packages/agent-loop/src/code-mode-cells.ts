@@ -1,8 +1,10 @@
 import { CellId } from '@harness/contracts/ids'
 import type { RunId, ThreadId } from '@harness/contracts/ids'
-import type { CellWorkerShutdown } from '@harness/contracts/thread-event'
-import { Context, Deferred, Effect, Layer, Result } from 'effect'
+import type { InputAttachment } from '@harness/contracts/input-attachment'
+import type { CellDelivery, CellWorkerShutdown } from '@harness/contracts/thread-event'
+import { Context, Deferred, Effect, Layer, Option, Result } from 'effect'
 
+import { AttachmentStore } from './attachment-store.ts'
 import { playCell } from './cell-playback.ts'
 import type { CellStart } from './cell-playback.ts'
 import type { WorkerMessage } from './cell-protocol.ts'
@@ -49,6 +51,8 @@ export type CellObservation = {
   readonly cellId: CellId
   readonly state: Terminal | { readonly _tag: 'Yielded' }
   readonly output: string
+  readonly imageNotices?: string
+  readonly images?: ReadonlyArray<InputAttachment>
   readonly truncated?: true
 }
 
@@ -69,6 +73,41 @@ const observedState = (cell: Cell, options: ObservationOptions): CellObservation
     : cell.state
 
 const journalFailure = () => new ToolFailure({ message: 'Could not record the JavaScript cell.' })
+
+const printedOutput = (printed: ReturnType<CellStream['drain']>) => ({
+  output: printed?.text ?? '',
+  ...(printed?.truncated && { truncated: printed.truncated }),
+})
+
+const collectOutput = Effect.fnUntraced(function* (
+  output: CellStream,
+  status: CellDelivery['status'],
+  store: AttachmentStore['Service'] | undefined,
+) {
+  const selected = output.drainImages(status)
+  const printed = output.drain(status)
+
+  output.endObservation()
+
+  const images: Array<InputAttachment> = []
+  const omitted: Array<string> = []
+
+  for (const image of selected) {
+    const saved = store && (yield* Effect.result(store.saveCellImage(image)))
+
+    if (saved && Result.isSuccess(saved)) {
+      images.push(saved.success)
+    } else {
+      omitted.push(`[Image not sent: ${image.name} (could not save image).]`)
+    }
+  }
+
+  return {
+    ...printedOutput(printed),
+    ...(omitted.length > 0 && { imageNotices: omitted.join('\n') }),
+    ...(images.length > 0 && { images }),
+  }
+})
 
 const finishCell = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
@@ -158,6 +197,7 @@ export class CodeModeCells extends Context.Service<
     CodeModeCells,
     Effect.gen(function* () {
       const store = yield* ThreadStore
+      const attachments = Option.getOrUndefined(yield* Effect.serviceOption(AttachmentStore))
       const scope = yield* Effect.scope
 
       const runtime = sharedCellRuntime
@@ -312,14 +352,11 @@ export class CodeModeCells extends Context.Service<
               remove(cell)
             }
 
-            const printed = cell.output.drain(delivery)
-
             return {
               cellId,
               state,
               ...(cell.replayOf && { replayOf: cell.replayOf }),
-              output: printed?.text ?? '',
-              ...(printed?.truncated && { truncated: printed.truncated }),
+              ...(yield* collectOutput(cell.output, delivery, attachments)),
             }
           }).pipe(
             Effect.tapError(() => Effect.sync(() => remove(cell))),

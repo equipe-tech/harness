@@ -109,18 +109,30 @@ const parseSource = (code: string) => {
   })
 }
 
+const failureHeading = (line: number | undefined, origin: string, notices: string) => {
+  const location = line === undefined ? '' : ` on line ${line}`
+
+  return `Script failed${location}:${origin}${notices}${notices ? '\n' : ' '}`
+}
+
 const present = (
   render: ToolOutputSpill['Service']['render'],
   identity: ToolCallIdentity,
   stop: ToolStop | undefined,
-  { cellId, state, output, truncated, replayOf }: CellObservation,
+  { cellId, state, output, images, imageNotices, truncated, replayOf }: CellObservation,
   maxTokens?: number | null,
 ) => {
   const delivered = Effect.sync(() =>
-    stop?.deliverCell?.({ cellId, status: state._tag === 'Yielded' ? 'Yielded' : 'Collected' }),
+    stop?.deliverCell?.({
+      cellId,
+      status: state._tag === 'Yielded' ? 'Yielded' : 'Collected',
+      ...(images && { images }),
+    }),
   )
 
   const origin = replayOf ? ` Historical reads from cell ${replayOf}; no live tools ran.` : ''
+
+  const notices = imageNotices ? '\n' + imageNotices : ''
 
   const lines = (heading: string, ...parts: ReadonlyArray<string | undefined>) => {
     const body = parts.filter(Boolean).join('\n')
@@ -129,6 +141,7 @@ const present = (
       prefix:
         heading +
         (state._tag === 'Yielded' && origin ? '\n' + origin.trim() : origin) +
+        notices +
         (body ? '\n' : ''),
       body,
       maxTokens: maxTokens ?? defaultMaxTokens,
@@ -156,10 +169,8 @@ const present = (
       )
     }
     case 'Failed': {
-      const location = state.line === undefined ? '' : ` on line ${state.line}`
-
       return render(identity, {
-        prefix: `Script failed${location}:${origin} `,
+        prefix: failureHeading(state.line, origin, notices),
         body: [state.message, output].filter(Boolean).join('\n'),
         maxTokens: maxTokens ?? defaultMaxTokens,
         truncated: truncated === true || state.truncated === true,

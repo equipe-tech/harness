@@ -613,6 +613,45 @@ const imageOnly: ModelMessage = {
 const withImages = (messages: ReadonlyArray<ModelMessage>) =>
   request(messages, { readAttachment: () => Effect.succeed(imageUpload.bytes) })
 
+test('answers a later serial MCP claim with image content only on its matching result', async () => {
+  const { log } = await withStubLog((path) =>
+    run(
+      Effect.gen(function* () {
+        const first = request([user('serial')])
+
+        yield* readEvents(first)
+
+        return yield* readEvents(
+          withImages([
+            ...first.messages,
+            assistant(first, [toolResponse(0), toolResponse(1)]),
+            {
+              _tag: 'ToolResult',
+              toolCallId: ToolCallId.make('toolu_1'),
+              outcome: { _tag: 'Completed', content: 'plot' },
+              attachments: [imageAttachment],
+            },
+            outcome(0, 'plain'),
+          ]),
+        )
+      }),
+      stubLayer({ env: { STUB_LOG: path } }),
+    ),
+  )
+
+  expect(log).toContain(
+    JSON.stringify({
+      toolReply: 'mcp-11',
+      content: [
+        { type: 'text', text: 'plot' },
+        { type: 'image', mimeType: 'image/png', data: imageBase64 },
+      ],
+    }),
+  )
+
+  expect(log.split(imageBase64)).toHaveLength(2)
+})
+
 const imageOnlyScenarios = Effect.gen(function* () {
   const fresh = withImages([imageOnly])
   const freshEvents = yield* readEvents(fresh)

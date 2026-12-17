@@ -295,7 +295,7 @@ export type Text = {
   readonly cache_control?: CacheControl
 }
 
-export type UserBlock =
+export type UserContent =
   | Text
   | {
       readonly type: 'image'
@@ -306,10 +306,13 @@ export type UserBlock =
       }
       readonly cache_control?: CacheControl
     }
+
+export type UserBlock =
+  | UserContent
   | {
       readonly type: 'tool_result'
       readonly tool_use_id: string
-      readonly content: string | ReadonlyArray<Text>
+      readonly content: string | ReadonlyArray<UserContent>
       readonly is_error?: true
       readonly cache_control?: CacheControl
     }

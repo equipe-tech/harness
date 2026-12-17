@@ -1,3 +1,4 @@
+import type { RequestImages } from '@harness/agent-loop/model-provider'
 import type { ResponseItem } from '@harness/agent-loop/thread-projections'
 import type { ToolCallId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
@@ -15,7 +16,7 @@ type ToolCall = Extract<ResponseItem, { _tag: 'ToolCall' }>
 type CallState =
   | { readonly _tag: 'Waiting' }
   | { readonly _tag: 'Claimed'; readonly call: McpCall }
-  | { readonly _tag: 'Supplied'; readonly result: ToolResult }
+  | { readonly _tag: 'Supplied'; readonly result: ToolResult; readonly images: RequestImages }
   | { readonly _tag: 'Answered' }
 
 type ExpectedCall = {
@@ -69,10 +70,16 @@ export const makeExchange = (process: ClaudeProcess, tools: ToolAliases) => {
     entry: ExpectedCall,
     claim: McpCall,
     result: ToolResult,
+    images: RequestImages,
   ) {
     const { text, isError } = toolResult(result.outcome)
 
-    lastReplyAt = yield* writeForResponse(process, toolReply(claim, text, isError))
+    const blocks = result.attachments?.map((image) => ({
+      mimeType: image.mediaType,
+      data: images(image),
+    }))
+
+    lastReplyAt = yield* writeForResponse(process, toolReply(claim, text, isError, blocks))
 
     entry.state = { _tag: 'Answered' }
   })
@@ -89,7 +96,7 @@ export const makeExchange = (process: ClaudeProcess, tools: ToolAliases) => {
     }
 
     if (entry.state._tag === 'Supplied') {
-      yield* answer(entry, action, entry.state.result)
+      yield* answer(entry, action, entry.state.result, entry.state.images)
     } else {
       entry.state = { _tag: 'Claimed', call: action }
     }
@@ -122,7 +129,10 @@ export const makeExchange = (process: ClaudeProcess, tools: ToolAliases) => {
     return false
   })
 
-  const supply = Effect.fnUntraced(function* (results: ReadonlyArray<ToolResult>) {
+  const supply = Effect.fnUntraced(function* (
+    results: ReadonlyArray<ToolResult>,
+    images: RequestImages,
+  ) {
     for (const result of results) {
       const entry = calls.get(result.toolCallId)
 
@@ -131,9 +141,9 @@ export const makeExchange = (process: ClaudeProcess, tools: ToolAliases) => {
       }
 
       if (entry.state._tag === 'Claimed') {
-        yield* answer(entry, entry.state.call, result)
+        yield* answer(entry, entry.state.call, result, images)
       } else {
-        entry.state = { _tag: 'Supplied', result }
+        entry.state = { _tag: 'Supplied', result, images }
       }
     }
   })

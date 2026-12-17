@@ -6,7 +6,7 @@ import { compileSummary } from './history-summary.ts'
 import type { FileOperations } from './history-summary.ts'
 import type { ModelCapability } from './model-provider.ts'
 import { promptCharacters } from './prompt-characters.ts'
-import { projectRequestInput, withheldThrough } from './request-attachments.ts'
+import { messageImages, projectRequestInput, withheldThrough } from './request-attachments.ts'
 import type { ModelImageInput } from './request-attachments.ts'
 import {
   contextMessages,
@@ -50,7 +50,11 @@ const messageCharacters = (message: ModelMessage): number => {
   }
 
   const length = JSON.stringify(
-    message._tag === 'UserMessage' ? { _tag: message._tag, text: message.text } : message,
+    message._tag === 'UserMessage'
+      ? { _tag: message._tag, text: message.text }
+      : message._tag === 'ToolResult' && message.attachments
+        ? { ...message, attachments: undefined }
+        : message,
   ).length
 
   messageLengthCache.set(message, length)
@@ -73,9 +77,7 @@ const requestSize = (messages: ReadonlyArray<ModelMessage>) => {
       characters += 1
     }
 
-    if (message._tag === 'UserMessage') {
-      images += message.attachments.length
-    }
+    images += messageImages(message).length
 
     characters += messageCharacters(message)
   }

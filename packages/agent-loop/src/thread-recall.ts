@@ -3,7 +3,14 @@ import { Option, Result } from 'effect'
 import type { Schema } from 'effect'
 
 import { callKey, waitedCell } from './cell-collection.ts'
-import { clipExcerpt, inputText, jsonText, outcomeOutput, outcomeStatus } from './event-text.ts'
+import {
+  cellImageNames,
+  clipExcerpt,
+  inputText,
+  jsonText,
+  outcomeOutput,
+  outcomeStatus,
+} from './event-text.ts'
 import { continuationNote, retainedSessions, runNote } from './run-notes.ts'
 import type { RetainedSessions } from './run-notes.ts'
 import { ToolFailure } from './tool-registry.ts'
@@ -72,13 +79,14 @@ const snippetLimit = 700
 const failure = (message: string) => Result.fail(new ToolFailure({ message }))
 
 const resultText = (
-  { outcome }: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,
+  { outcome, cellDelivery }: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,
   call: ToolCall | undefined,
 ) =>
   [
     ...(call ? [`Arguments:\n${jsonText(call.arguments)}`] : []),
     `Outcome: ${outcomeStatus(outcome)}`,
     outcomeOutput(outcome),
+    ...cellImageNames(cellDelivery),
   ]
     .filter((part) => part !== '')
     .join('\n\n')
@@ -108,15 +116,13 @@ const resultEvent = (
   const key = callKey(event.runId, event.toolCallId, event.nested?.cellId)
   const call = calls.get(key)
 
-  return ownResults.has(key)
-    ? []
-    : [
-        {
-          sequence: event.sequence,
-          label: `tool result of ${call?.name ?? 'tool'}`,
-          text: resultText(event, call),
-        },
-      ]
+  const text = ownResults.has(key)
+    ? cellImageNames(event.cellDelivery).join('\n')
+    : resultText(event, call)
+
+  return text
+    ? [{ sequence: event.sequence, label: `tool result of ${call?.name ?? 'tool'}`, text }]
+    : []
 }
 
 const recallableEvent = (event: ThreadEvent, sources: Sources): ReadonlyArray<RecallableEvent> => {
