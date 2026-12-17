@@ -2,11 +2,11 @@ import { Option, Schema } from 'effect'
 import { EvalFlags, JSException, QuickJS } from 'quickjs-wasi'
 import type { Deferred, JSValueHandle } from 'quickjs-wasi'
 
-import { outputCapacity } from './bounded-output.ts'
 import { retainCellText } from './cell-output.ts'
+import { prelude } from './cell-prelude.ts'
 import { cellTransportLimit, HostMessage, workerFlag } from './cell-protocol.ts'
 import type { WorkerMessage } from './cell-protocol.ts'
-import { cellKeyLimit, cellValueLimit, stageCellValues } from './cell-values.ts'
+import { cellKeyLimit, stageCellValues } from './cell-values.ts'
 import type { CellValues } from './cell-values.ts'
 
 const decodeHost = Schema.decodeUnknownOption(HostMessage)
@@ -51,127 +51,6 @@ const formatError = (message: string, stack?: string): WorkerMessage => {
   return line === undefined ? error : { ...error, line }
 }
 
-const prelude = `(invoke, print, catalog, access) => {
-  const stringify = JSON.stringify;
-  const parse = JSON.parse;
-  const ScriptError = Error;
-  const InvalidValue = TypeError;
-  const Limit = RangeError;
-  const isArray = Array.isArray;
-  const finite = Number.isFinite;
-  const { create, getPrototypeOf, getOwnPropertyDescriptor, hasOwn, setPrototypeOf, prototype } = Object;
-  const ownKeys = Reflect.ownKeys;
-  const copyJson = (value, budget, depth) => {
-    budget.left -= typeof value === 'string' ? value.length + 2 : 1;
-    if (budget.left < 0 || depth > 64) throw new Limit('Cell value exceeds the size or depth limit.');
-    if (value === null || typeof value === 'boolean' || typeof value === 'string' || finite(value)) return value;
-    if (typeof value !== 'object') throw new InvalidValue('Expected a JSON value.');
-    const array = isArray(value);
-    const proto = getPrototypeOf(value);
-    if (!array && proto !== null && proto !== prototype) throw new InvalidValue('Expected a plain JSON object.');
-    const names = ownKeys(value);
-    if (array && names.length !== value.length + 1) throw new InvalidValue('Expected a dense JSON array.');
-    const copy = array ? setPrototypeOf([], null) : create(null);
-    const length = array ? names.length - 1 : names.length;
-    for (let i = 0; i < length; i++) {
-      const key = array ? i : names[i];
-      const field = getOwnPropertyDescriptor(value, key);
-      if (typeof key === 'symbol' || !field || !field.enumerable || !hasOwn(field, 'value')) {
-        throw new InvalidValue('Expected a JSON data property.');
-      }
-      if (!array) budget.left -= key.length + 3;
-      copy[key] = copyJson(field.value, budget, depth + 1);
-    }
-    return copy;
-  };
-  const validKey = RegExp.prototype.test.bind(/^[^\\x00\\uD800-\\uDFFF]+$/u);
-  const checkKey = key => {
-    if (typeof key !== 'string' || !key.length || key.length > ${cellKeyLimit} || !validKey(key)) {
-      throw new InvalidValue('Expected a nonempty cell key of at most ${cellKeyLimit} bytes.');
-    }
-  };
-  const store = (key, value) => {
-    checkKey(key);
-    const json = stringify(copyJson(value, { left: ${cellValueLimit} }, 0));
-    if (json.length > ${cellValueLimit} || !access(key, json)) throw new Limit('Cell storage limit exceeded.');
-  };
-  const load = key => {
-    checkKey(key);
-    const json = access(key);
-    if (json === false) throw new Limit('Cell storage limit exceeded.');
-    return json === undefined ? undefined : parse(json);
-  };
-  const render = value => typeof value === 'string' ? value : stringify(value);
-  const slice = Function.call.bind(String.prototype.slice);
-  const half = ${outputCapacity / 2};
-  const suffix = value => slice(value, -half - 1);
-  let live = 2 * half;
-  let head = '';
-  let tail = '';
-  let pending = false;
-  const flush = final => {
-    if (pending && print(head, suffix(tail), final)) {
-      head = tail = '';
-      pending = false;
-    }
-  };
-  const append = value => {
-    const space = half - head.length;
-    if (space > 0) head += slice(value, 0, space);
-    if (value.length > space + half) {
-      tail = suffix(value);
-    } else if (value.length > space) {
-      tail += slice(value, space);
-      if (tail.length > 2 * half) tail = suffix(tail);
-    }
-  };
-  const text = value => {
-    const line = render(value) ?? 'undefined';
-    if (pending) append('\\n');
-    append(line);
-    pending = true;
-    live -= line.length + 128;
-    if (live >= 0) flush();
-  };
-  const tools = Object.create(null);
-  const docs = Object.create(null);
-  const keys = Object.keys;
-  const api = name => {
-    if (name === undefined) return keys(docs);
-    if (typeof name !== 'string' || docs[name] === undefined) {
-      throw new ScriptError('Unknown tool. Use api() for the available names.');
-    }
-    return docs[name];
-  };
-  for (const { name, help } of parse(catalog)) {
-    docs[name] = help;
-    tools[name] = async (args) => {
-      const error = new ScriptError();
-      const response = parse(await invoke(name, stringify(args ?? {}), error.stack, flush));
-      if (response._tag === 'Failure') {
-        error.message = response.message;
-        throw error;
-      }
-      return response.value;
-    };
-  }
-  delete globalThis.Atomics;
-  delete globalThis.SharedArrayBuffer;
-  Object.defineProperties(globalThis, {
-    tools: { value: Object.freeze(tools) },
-    api: { value: api },
-    text: { value: text },
-    ...(access ? { store: { value: store }, load: { value: load } } : {}),
-  });
-  return {
-    flush,
-    render(result) {
-      const value = render(result.value);
-      return value && value.length > 2 * half ? slice(value, 0, half) + suffix(value) : value;
-    }
-  };
-}`
-
 const cellStorage = (vm: QuickJS, snapshot: CellValues) => {
   const staged = stageCellValues(snapshot)
   let remaining = 8 * 1024 * 1024
@@ -186,6 +65,10 @@ const cellStorage = (vm: QuickJS, snapshot: CellValues) => {
   }
 
   const write = (name: string, value: JSValueHandle) => {
+    if (value.isNull) {
+      return charge(name) && staged.put(name, null) ? vm.true : vm.false
+    }
+
     const json = value.isString ? value.toString() : undefined
 
     return json && charge(name, json) && staged.put(name, json) ? vm.true : vm.false
@@ -326,7 +209,7 @@ const terminalMessage = (
   vm: QuickJS,
   render: JSValueHandle,
   result: Awaited<ReturnType<QuickJS['resolvePromise']>> | void,
-  writes: ReadonlyMap<string, string>,
+  writes: ReadonlyMap<string, string | null>,
 ): WorkerMessage => {
   if (result === undefined) {
     return formatError('The cell is waiting on a promise with no pending tool calls.')

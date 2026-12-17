@@ -6,6 +6,7 @@ import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
 import { CellValues, mergeCellValues } from './cell-values.ts'
+import type { CellWrites } from './cell-values.ts'
 import { eventWriter } from './event-writer.ts'
 import type { ThreadStoreError } from './thread-store.ts'
 
@@ -27,7 +28,7 @@ export interface CellPersistence {
   readonly commitCell: (
     threadId: ThreadId,
     completion: Completion,
-    writes: CellValues,
+    writes: CellWrites,
     stopped: () => boolean,
   ) => Effect.Effect<Extract<ThreadEvent, { _tag: 'CellEnded' }>, ThreadStoreError>
 }

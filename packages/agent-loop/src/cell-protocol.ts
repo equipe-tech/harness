@@ -1,7 +1,7 @@
 import { ScriptLine } from '@harness/contracts/thread-event'
 import { Schema } from 'effect'
 
-import { CellValues } from './cell-values.ts'
+import { CellValues, CellWrites } from './cell-values.ts'
 
 export const cellTransportLimit = 4 * 1024 * 1024 + 1024
 
@@ -46,7 +46,7 @@ export const WorkerMessage = Schema.TaggedUnion({
   Done: {
     value: Schema.optionalKey(Schema.String),
     truncated,
-    writes: Schema.optionalKey(CellValues),
+    writes: Schema.optionalKey(CellWrites),
   },
   Error: { message: Schema.String, line: Schema.optionalKey(ScriptLine), truncated },
   Stopped: {},
