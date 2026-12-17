@@ -58,6 +58,43 @@ To reproduce an order-dependent failure, rerun with the printed `--seed=<n>`.
 [`oxlint.config.ts`](../../oxlint.config.ts) owns lint rules and numeric limits. Never raise a limit for new code.
 No automated check covers Markdown links, anchors, or factual accuracy. The formatter ignores Markdown.
 
+## Offline code mode comparison
+
+From the repository root, give the [driver](../scripts/code-mode-eval.sh) one or more trusted local refs. Use `--json` for one JSON object per ref instead of tables. If a ref cannot be resolved, installed or evaluated, the driver reports `{variant, ref, success: false}` on its line, tries the remaining refs and exits nonzero. Diagnostics go to stderr.
+
+```bash
+bash dev/scripts/code-mode-eval.sh baseline=HEAD
+bash dev/scripts/code-mode-eval.sh --json baseline="$before" compact="$compact" discovery="$discovery" state="$state"
+```
+
+The driver archives each commit under `/tmp`, runs `bun install --frozen-lockfile --ignore-scripts` and copies the same [workloads](../scripts/code-mode-eval.ts) into each archive. Populate the Bun cache first for a disconnected run. The driver removes the archives on exit. The code from each ref runs with your permissions, without a sandbox.
+
+Each task uses a fresh SQLite database and project, the thread runtime without server-only tools, and real QuickJS cells. A scripted provider with no model profile checks each result in the next request. It makes no external requests and does not trigger history compaction. The driver exits nonzero for wrong results, unexpected validation counts or file contents, or missing APIs. Do not compare costs for failed tasks.
+
+- `baseline` and `compact` send identical scripts. The ref supplies the tool descriptions. Labels select a strategy, not a runtime feature flag.
+- `discovery` and `state` also request `api('exec_command')` in a separate cell before running the command. The lookup enters history and costs a request. The search and edit task needs no lookup.
+- Only `state` uses synchronous `store` and `load` across the three orders cells. Other strategies reread the same large input for each question.
+- `validation-control` deliberately submits one invalid read before recovering. It checks the counter, not a model's error rate.
+
+Input bytes sum the UTF-8 JSON sizes of `{systemPrompt, tools, messages}` on every request, including replay and the final stop request. Output bytes count each scripted tool call item once. Token estimates round each task total up at four bytes per token. These are not provider wire sizes, usage, billing or cache measurements.
+
+The [provider comparison](../scripts/code-mode-wire.ts) also measures each request through both local adapters. `codexRequestBytes` counts the serialized Responses body with free-form exec calls and matching custom tool outputs. `claudeReplayBytes` counts the system prompt, MCP listing and structured history as if every request had to import history into a fresh CLI process. Compare each measure across refs, not against the other provider. This does not measure live CLI reuse, model behavior or the providers' tokenizers.
+
+- Scripts count started cells. Failed cells include JavaScript errors and unhandled tool failures. Nested calls count journaled starts, including rejected calls. Validation errors count failed tool outcomes prefixed with `Invalid arguments for `.
+- Costly repeats count additional calls with identical tool name and JSON arguments among successful nested results of at least 8 KiB of JSON.
+- Elapsed milliseconds cover only the local `AgentLoop.run`, including first-use work, not setup or verification.
+- Production LOC counts nonblank TypeScript and TSX lines under app and package `src` directories, excluding declarations, tests and fixtures. Compare otherwise identical refs to attribute a delta.
+
+### Compare provider-reported usage
+
+To compare actual model behavior, use the same model, thinking level, speed, isolated fixture, input and completion rubric across refs. Start one fresh, text-only evaluation thread per trial. Run each trial in a disposable environment with its own database. Never point the comparison at a personal or production database.
+
+```bash
+bun dev/scripts/code-mode-recording.ts /path/to/trial.sqlite THREAD_ID
+```
+
+The [recording reader](../scripts/code-mode-recording.ts) opens the named database read-only and prints aggregate metrics, not prompts or tool output. It requires one fresh text prompt accepted by one run, responses from one model and a terminal run event. It rejects continuations, background inputs and question replies. Later session bookkeeping does not extend the measured run. Token totals come from committed response events. Input includes cache reads and writes, which are also reported separately. Requests count ended responses, not retries without usage. Elapsed time covers input queue to terminal event. Check the task result separately: a run can end normally with the wrong answer. Keep the trial label, commit and scored outcome alongside the output.
+
 ## Validation
 
 [CI](../../.github/workflows/ci.yml) runs on pull requests, merge groups, pushes to `next`, and manual dispatch.
