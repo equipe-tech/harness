@@ -174,7 +174,7 @@ const present = (
 const wait = compileTool({
   name: waitToolName,
   description:
-    'Wait for a yielded cell. Returns new output and completion or yields the same ID after 10000 ms. After restart, check recorded outcomes here before retrying.',
+    'Wait for new output and completion or the same ID on yield (yield_control() or 10000 ms). After restart, check recorded outcomes here before retrying.',
   inputSchema: WaitInput,
   lockMode: 'none',
   yieldOnStop: true,

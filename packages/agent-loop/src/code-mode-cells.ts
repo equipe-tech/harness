@@ -3,11 +3,10 @@ import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { CellWorkerShutdown } from '@harness/contracts/thread-event'
 import { Context, Deferred, Effect, Layer, Result } from 'effect'
 
-import { CellOutput } from './cell-output.ts'
 import { playCell } from './cell-playback.ts'
 import type { CellStart } from './cell-playback.ts'
 import type { WorkerMessage } from './cell-protocol.ts'
-import { compileCellRuntime } from './cell-runtime.ts'
+import { CellStream, compileCellRuntime } from './cell-runtime.ts'
 import type { CellValues } from './cell-values.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
@@ -27,7 +26,7 @@ type Terminal =
     }
   | { readonly _tag: 'Interrupted'; readonly reason: Closure | 'TimedOut' }
 
-type CellState = { readonly _tag: 'Running' } | { readonly _tag: 'Yielded' } | Terminal
+type CellState = { readonly _tag: 'Running' } | Terminal
 
 export type Playback =
   | Exclude<Terminal, { _tag: 'Completed' }>
@@ -36,7 +35,7 @@ export type Playback =
 export type Cell = CellOwner & {
   readonly replayOf?: CellId
   readonly id: CellId
-  readonly output: CellOutput
+  readonly output: CellStream
   readonly stop: Deferred.Deferred<Closure>
   readonly done: Deferred.Deferred<void, ToolFailure>
   readonly calls: Set<Deferred.Deferred<void>>
@@ -48,7 +47,7 @@ export type Cell = CellOwner & {
 export type CellObservation = {
   readonly replayOf?: CellId
   readonly cellId: CellId
-  readonly state: Exclude<CellState, { _tag: 'Running' }>
+  readonly state: Terminal | { readonly _tag: 'Yielded' }
   readonly output: string
   readonly truncated?: true
 }
@@ -63,6 +62,11 @@ const interrupted = (reason: Closure | 'TimedOut') => ({ _tag: 'Interrupted', re
 
 const sameOwner = (cell: CellOwner, owner: CellOwner) =>
   cell.threadId === owner.threadId && cell.runId === owner.runId
+
+const observedState = (cell: Cell, options: ObservationOptions): CellObservation['state'] =>
+  cell.state._tag === 'Running' || (!options.terminate && cell.output.hasCheckpoint)
+    ? { _tag: 'Yielded' }
+    : cell.state
 
 const journalFailure = () => new ToolFailure({ message: 'Could not record the JavaScript cell.' })
 
@@ -230,7 +234,7 @@ export class CodeModeCells extends Context.Service<
               threadId,
               runId,
               state: { _tag: 'Running' },
-              output: new CellOutput(),
+              output: new CellStream(),
               stop: Deferred.makeUnsafe(),
               done: Deferred.makeUnsafe(),
               calls: new Set(),
@@ -293,25 +297,26 @@ export class CodeModeCells extends Context.Service<
 
               yield* finished
             } else {
-              yield* finished.pipe(
-                Effect.raceFirst(options.yieldRequested),
-                Effect.timeoutOption(options.yieldTimeMs),
-              )
+              yield* Effect.raceAllFirst([
+                finished,
+                cell.output.awaitYield(),
+                options.yieldRequested,
+              ]).pipe(Effect.timeoutOption(options.yieldTimeMs))
             }
 
-            if (cell.state._tag === 'Running') {
-              cell.state = { _tag: 'Yielded' }
-            }
+            const state = observedState(cell, options)
 
-            if (cell.state._tag !== 'Yielded') {
+            const delivery = state._tag === 'Yielded' ? 'Yielded' : 'Collected'
+
+            if (delivery === 'Collected') {
               remove(cell)
             }
 
-            const printed = cell.output.drain()
+            const printed = cell.output.drain(delivery)
 
             return {
               cellId,
-              state: cell.state,
+              state,
               ...(cell.replayOf && { replayOf: cell.replayOf }),
               output: printed?.text ?? '',
               ...(printed?.truncated && { truncated: printed.truncated }),
@@ -320,6 +325,8 @@ export class CodeModeCells extends Context.Service<
             Effect.tapError(() => Effect.sync(() => remove(cell))),
             Effect.ensuring(
               Effect.sync(() => {
+                cell.output.endObservation()
+
                 cell.observing = false
               }),
             ),

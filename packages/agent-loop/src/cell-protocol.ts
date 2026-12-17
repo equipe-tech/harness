@@ -4,6 +4,7 @@ import { Schema } from 'effect'
 import { CellValues, CellWrites } from './cell-values.ts'
 
 export const cellTransportLimit = 4 * 1024 * 1024 + 1024
+export const observerSlot = 1
 
 export const workerFlag = {
   interrupted: -1,
@@ -12,7 +13,7 @@ export const workerFlag = {
   flushRequested: 2,
 } as const
 
-const CallId = Schema.Int.check(Schema.isGreaterThan(0))
+const Sequence = Schema.Int.check(Schema.isGreaterThan(0))
 
 const CellTool = Schema.Struct({ name: Schema.NonEmptyString, help: Schema.String })
 
@@ -28,7 +29,7 @@ export const HostMessage = Schema.TaggedUnion({
     historical: Schema.optionalKey(Schema.Literal(true)),
   },
   Result: {
-    id: CallId,
+    id: Sequence,
     result: Schema.TaggedUnion({
       Success: { value: Schema.Json },
       Failure: { message: Schema.String },
@@ -39,10 +40,12 @@ export const HostMessage = Schema.TaggedUnion({
 })
 
 const truncated = Schema.optionalKey(Schema.Literal(true))
+const printed = { text: Schema.String, truncated }
 
 export const WorkerMessage = Schema.TaggedUnion({
-  Call: { id: CallId, name: Schema.NonEmptyString, arguments: Schema.Json, line: ScriptLine },
-  Output: { text: Schema.String, truncated },
+  Call: { id: Sequence, name: Schema.NonEmptyString, arguments: Schema.Json, line: ScriptLine },
+  Output: printed,
+  Yield: { observer: Sequence, output: Schema.optionalKey(Schema.Struct(printed)) },
   Done: {
     value: Schema.optionalKey(Schema.String),
     truncated,

@@ -3,9 +3,15 @@ import { expect, test } from 'bun:test'
 import { ThreadId } from '@harness/contracts/ids'
 import { Deferred, Effect, Scope } from 'effect'
 
-import { CellOutput } from './cell-output.ts'
-import type { HostMessage } from './cell-protocol.ts'
-import { CellWorkerFactory, compileCellRuntime, openCellWorker } from './cell-runtime.ts'
+import type { RetainedText } from './cell-output.ts'
+import { workerFlag } from './cell-protocol.ts'
+import type { HostMessage, WorkerMessage } from './cell-protocol.ts'
+import {
+  CellStream,
+  CellWorkerFactory,
+  compileCellRuntime,
+  openCellWorker,
+} from './cell-runtime.ts'
 
 const hangGuard = Effect.timeout('30 seconds')
 
@@ -28,7 +34,7 @@ test('closes the worker and frees its slot after interrupting a busy QuickJS cel
             },
             workers,
             thread,
-            new CellOutput(),
+            new CellStream(),
           )
 
           const entered = yield* worker.receive
@@ -62,11 +68,11 @@ test('keeps live workers in one thread from blocking another thread', async () =
         }
 
         for (let i = 0; i < 8; i++) {
-          yield* open(openCellWorker(pending, workers, thread, new CellOutput()))
+          yield* open(openCellWorker(pending, workers, thread, new CellStream()))
         }
 
         const saturated = yield* Effect.result(
-          open(openCellWorker(pending, workers, thread, new CellOutput())),
+          open(openCellWorker(pending, workers, thread, new CellStream())),
         )
 
         const other = yield* open(
@@ -74,7 +80,7 @@ test('keeps live workers in one thread from blocking another thread', async () =
             { wasm, source: '6 * 7', tools: [] },
             workers,
             ThreadId.make('other'),
-            new CellOutput(),
+            new CellStream(),
           ),
         )
 
@@ -109,19 +115,21 @@ test('delivers buffered prints at suspension and again after rendering the final
         const suspended = yield* Deferred.make<void>()
         const output: Array<string> = []
 
+        class RecordingStream extends CellStream {
+          override append({ text }: RetainedText) {
+            output.push(text.slice(-8))
+
+            if (output.length === 2) {
+              Deferred.doneUnsafe(suspended, Effect.void)
+            }
+          }
+        }
+
         const worker = yield* openCellWorker(
           { wasm, source, tools: [{ name: 'hold', help: '' }] },
           new Map(),
           thread,
-          {
-            append: ({ text }) => {
-              output.push(text.slice(-8))
-
-              if (output.length === 2) {
-                Deferred.doneUnsafe(suspended, Effect.void)
-              }
-            },
-          },
+          new RecordingStream(),
         )
 
         const first = yield* worker.receive
@@ -151,6 +159,50 @@ test('delivers buffered prints at suspension and again after rendering the final
   })
 })
 
+test('flushes one yield through held print credit without flooding the host or losing later output', async () => {
+  class RecordingStream extends CellStream {
+    notices = 0
+
+    override publish(message: Extract<WorkerMessage, { _tag: 'Yield' }>) {
+      this.notices++
+
+      super.publish(message)
+    }
+  }
+
+  const output = new RecordingStream()
+
+  Atomics.store(output.flag, 0, workerFlag.outputPending)
+
+  const result = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const wasm = yield* compileCellRuntime
+
+        const source = `
+          text("first");
+          text("before");
+          yield_control();
+          for (let i = 0; i < 10000; i++) {
+            text("x");
+            yield_control();
+          }
+          17
+        `
+
+        const worker = yield* openCellWorker({ wasm, source, tools: [] }, new Map(), thread, output)
+
+        return yield* worker.receive
+      }),
+    ).pipe(hangGuard),
+  )
+
+  expect(result).toEqual({ _tag: 'Done', value: '17' })
+  expect(output.notices).toBe(1)
+  expect(output.drain('Yielded')).toEqual({ text: 'first\nbefore' })
+  expect(output.drain('Collected')).toEqual({ text: 'x\n'.repeat(9999) + 'x' })
+})
+
 test('coalesces huge prints while credit is held without delaying calls or completion', async () => {
   class WithheldCreditWorker extends Worker {
     override postMessage(message: HostMessage) {
@@ -166,7 +218,19 @@ test('coalesces huge prints while credit is held without delaying calls or compl
   }
 
   const batches: Array<{ bytes: number; truncated: boolean }> = []
-  const output = new CellOutput()
+
+  class RecordingStream extends CellStream {
+    override append(batch: RetainedText) {
+      batches.push({
+        bytes: Buffer.byteLength(batch.text),
+        truncated: batch.truncated === true,
+      })
+
+      super.append(batch)
+    }
+  }
+
+  const output = new RecordingStream()
 
   const result = await Effect.runPromise(
     Effect.scoped(
@@ -188,16 +252,7 @@ test('coalesces huge prints while credit is held without delaying calls or compl
           { wasm, source, tools: [{ name: 'hold', help: '' }] },
           new Map(),
           thread,
-          {
-            append: (batch) => {
-              batches.push({
-                bytes: Buffer.byteLength(batch.text),
-                truncated: batch.truncated === true,
-              })
-
-              output.append(batch)
-            },
-          },
+          output,
         )
 
         const calls: Array<number> = []
@@ -231,7 +286,27 @@ test('coalesces huge prints while credit is held without delaying calls or compl
     { bytes: 1_048_575, truncated: true },
   ])
 
-  expect(output.drain()?.text).toMatch(
+  expect(output.drain('Collected')?.text).toMatch(
     /^ø+\n\[Cell output omitted at the retention limit\.\]\nø+\nlast$/,
   )
+})
+
+test('retains both UTF-8 ends when collecting across an undelivered yield', () => {
+  const stream = new CellStream()
+
+  stream.append({ text: 'before-' + 'é'.repeat(300_000) })
+
+  stream.publish({ _tag: 'Yield', observer: 1 })
+
+  stream.append({ text: '猫'.repeat(200_000) + '-after' })
+
+  const retained = stream.drain('Collected')
+  const text = retained?.text ?? ''
+
+  expect(retained?.truncated).toBe(true)
+  expect(Buffer.byteLength(text)).toBeLessThanOrEqual(1_048_576)
+  expect(text.startsWith('before-é')).toBe(true)
+  expect(text.endsWith('猫-after')).toBe(true)
+  expect(text).toContain('\n[Cell output omitted at the retention limit.]\n')
+  expect(text).not.toContain('�')
 })

@@ -176,6 +176,73 @@ test('yields on input, preserves nested locks and events, and replays only cell 
   })
 })
 
+test('journals an explicit yield and collects only the rest of the same cell', async () => {
+  const entered = Deferred.makeUnsafe<void>()
+  const release = Deferred.makeUnsafe<void>()
+
+  const code = [
+    '// @exec: {"yield_time_ms":300000}',
+    'text("progress");',
+    'yield_control();',
+    'text("continued");',
+    'await tools.hold({})',
+  ].join('\n')
+
+  const provider = scriptedProvider([
+    () => Stream.make(toolCall('exec', 'start', { code }), responseEnded('ToolUse')),
+    ({ messages }) =>
+      Stream.fromEffect(
+        Deferred.await(entered).pipe(
+          Effect.andThen(signal(release)),
+          Effect.as(toolCall('wait', 'collect', { cell_id: handle(messages) })),
+        ),
+      ).pipe(Stream.concat(Stream.make(responseEnded('ToolUse')))),
+    stop,
+  ])
+
+  const hold = testTool('hold', {
+    lockMode: 'none',
+    run: () => signal(entered).pipe(Effect.andThen(Deferred.await(release)), Effect.as(17)),
+  })
+
+  const events = await withLoop(
+    provider,
+    [hold],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'Stream progress.', 'Interrupt')
+
+      yield* loop.run(thread)
+
+      return yield* store.read(thread)
+    }),
+  )
+
+  const cellId = handle(provider.requestAt(1).messages)
+  const results = events.filter((event) => event._tag === 'ToolCallFinished')
+
+  expect(results.filter((event) => !event.nested)).toMatchObject([
+    {
+      toolCallId: 'start',
+      cellDelivery: { cellId, status: 'Yielded' },
+      outcome: { _tag: 'Completed', content: `Script running with cell ID ${cellId}\nprogress` },
+    },
+    {
+      toolCallId: 'collect',
+      cellDelivery: { cellId, status: 'Collected' },
+      outcome: { _tag: 'Completed', content: 'Script completed.\ncontinued\n17' },
+    },
+  ])
+
+  expect(results.filter((event) => event.nested)).toMatchObject([{ nested: { cellId, line: 5 } }])
+
+  expect(events.filter((event) => event._tag === 'CellEnded')).toMatchObject([
+    { cellId, status: 'Completed' },
+  ])
+})
+
 test('yields a pending wait on interrupt input and returns the same cell ID', async () => {
   const waiting = Deferred.makeUnsafe<void>()
   const entered = Deferred.makeUnsafe<void>()
