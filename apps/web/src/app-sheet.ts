@@ -6,7 +6,7 @@ import type { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
-import { activitySlots } from './app-activity.ts'
+import { activitySlots, workerActions } from './app-activity.ts'
 import { threadCommandContext, threadDrawer } from './app-commands.ts'
 import type { Mentionable, MentionSources } from './app-commands.ts'
 import { escapeMessage } from './app-escape.ts'
@@ -34,7 +34,6 @@ import { threadOptions } from './workspace/components/ThreadOptions.ts'
 import { threadTitleBar } from './workspace/components/ThreadTitleBar.ts'
 import { TurnNavigator } from './workspace/components/TurnNavigator.ts'
 import { workersOpener } from './workspace/components/Workers.ts'
-import type { WorkerActions } from './workspace/components/Workers.ts'
 import type { Caret } from './workspace/composer-trigger.ts'
 import type { MessageDraft } from './workspace/message-draft.ts'
 import { steppedPrompt } from './workspace/prompt-history.ts'
@@ -56,24 +55,6 @@ import { hasMultipleTurns, turnPreviews } from './workspace/turns.ts'
 import { coversCoordinator, workersOf } from './workspace/worker-panel.ts'
 import { workspaceNotice } from './workspace/workspace-notice.ts'
 import { zenProgress, zenTranscript } from './workspace/zen-timeline.ts'
-
-export const workerActions: WorkerActions<typeof AppMessage.Type> = {
-  toggledTray: AppMessage.ToggledWorkerTray(),
-  openedWorker: (id) => AppMessage.OpenedWorker({ id }),
-  openedOverview: AppMessage.OpenedWorkerOverview(),
-  openedCommand: (target) => AppMessage.OpenedCommand({ target }),
-  closedCommand: AppMessage.ClosedCommandTab(),
-  deletedCommand: (id, target) => AppMessage.RequestedCommandDeletion({ id, target }),
-  retriedCommands: AppMessage.RetriedCommands(),
-  toggledCommands: AppMessage.ToggledCommandTray(),
-  closedTab: AppMessage.ClosedWorkerTab(),
-  closedPanel: AppMessage.ClosedWorkerPanel(),
-  toggledMaximized: AppMessage.ToggledWorkerPanelSize(),
-  startedResize: (x, pointer) => AppMessage.StartedPanelResize({ x, pointer }),
-  movedResize: (x, pointer) => AppMessage.MovedPanelResize({ x, pointer }),
-  cancelledResize: AppMessage.CancelledPanelResize(),
-  nudgedWidth: (steps) => AppMessage.NudgedPanelWidth({ steps }),
-}
 
 export type H = Html.H<typeof AppMessage.Type>
 
@@ -159,7 +140,7 @@ const composerSlots = (
   workers: ReadonlyArray<ThreadSummary>,
   live: boolean,
 ) => {
-  const { badge, commands, tray } = activitySlots(h, thread, workers, state, live, workerActions)
+  const { badge, commands, tray } = activitySlots(h, thread, workers, state, live)
 
   const jump = JumpToLatest(h, {
     key: `latest-${thread.id}`,
