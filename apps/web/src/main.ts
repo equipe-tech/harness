@@ -17,6 +17,7 @@ import { RememberThread } from './workspace/remember-thread.ts'
 import { loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
 import { workspaceRecoveryReports } from './workspace/services/workspace-recovery.ts'
 import { workspaceSocketProtocol, workspaceWatches } from './workspace/services/WorkspaceClient.ts'
+import { loadShellLayout } from './workspace/shell-layout.ts'
 import { ThreadHistory, threadHistoryChange, threadOfUrl } from './workspace/thread-history.ts'
 
 const rememberThread = RememberThread.toLayer((request) =>
@@ -98,6 +99,7 @@ if (container) {
     const initialPreferences = yield* loadPreferences
     const initialDrafts = yield* loadSavedDrafts
     const initialNewChatDraft = yield* loadNewChatDraft
+    const initialLayout = yield* loadShellLayout
 
     applyTheme(document.documentElement, initialPreferences)
 
@@ -109,6 +111,7 @@ if (container) {
         initialPreferences,
         initialDrafts,
         initialNewChatDraft,
+        initialLayout,
       },
       container,
     )

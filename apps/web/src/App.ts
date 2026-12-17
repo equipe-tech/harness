@@ -22,6 +22,7 @@ import {
 } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
 import { desktopUpdateUpdates } from './app-desktop-update.ts'
+import { shellLayoutUpdates } from './app-layout.ts'
 import { content, navigation } from './app-navigation.ts'
 import { notificationUpdates } from './app-notifications.ts'
 import {
@@ -80,30 +81,16 @@ import { uploadedChipImage, withChipsOfImages } from './workspace/image-chips.ts
 import { RememberThread } from './workspace/remember-thread.ts'
 import { restoredDrafts, SaveDraft, SaveNewChatDraft } from './workspace/saved-drafts.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
-import {
-  cancelledRailResize,
-  endedRailResize,
-  movedRailResize,
-  nudgedRail,
-  shownRail,
-  showsSidebarOverlay,
-  startedRailResize,
-  toggledRail,
-} from './workspace/sidebar-rail.ts'
+import { restoredShell, SaveShellLayout } from './workspace/shell-layout.ts'
+import { shownRail, showsSidebarOverlay } from './workspace/sidebar-rail.ts'
 import { deletingThread, startedThreadChange } from './workspace/thread-changes.ts'
 import { blankDraft, updateDraft } from './workspace/thread-draft.ts'
 import { threadOrganizationLayers } from './workspace/thread-organization.ts'
-import { ownsDrag } from './workspace/width-drag.ts'
 import {
-  cancelledResize,
   closedPanel,
-  endedResize,
-  movedResize,
-  nudgedWidth,
   closedCommandTab,
   openedOverview,
   openedWorker,
-  startedResize,
 } from './workspace/worker-panel.ts'
 
 export const AppNoDeps = AppDef.make({
@@ -114,6 +101,7 @@ export const AppNoDeps = AppDef.make({
       restoredDrafts($.props.initialDrafts ?? []),
       $.props.initialNewChatDraft,
     ),
+    ...restoredShell($.props.initialLayout ?? null),
     focused: $.props.initialFocus ?? true,
   }),
   update: {
@@ -331,20 +319,7 @@ export const AppNoDeps = AppDef.make({
       }),
     ClosedWorkerPanel: ($) =>
       $.evolve({ workerPanel: (panel) => ({ ...closedPanel(panel), tray: panel.tray }) }),
-    StartedPanelResize: ($, { x, pointer }) =>
-      $.evolve({ workerPanel: (panel) => startedResize(panel, x, pointer) }),
-    MovedPanelResize: ($, { x, pointer }) =>
-      $.evolve({ workerPanel: (panel) => movedResize(panel, x, pointer) }),
-    CancelledPanelResize: ($) => $.evolve({ workerPanel: cancelledResize }),
-    NudgedPanelWidth: ($, { steps }) =>
-      $.evolve({ workerPanel: (panel) => nudgedWidth(panel, steps) }),
-    ToggledRail: ($) => $.evolve({ rail: toggledRail }),
-    StartedRailResize: ($, { x, pointer }) =>
-      $.evolve({ rail: (rail) => startedRailResize(rail, x, pointer) }),
-    MovedRailResize: ($, { x, pointer }) =>
-      $.evolve({ rail: (rail) => movedRailResize(rail, x, pointer) }),
-    CancelledRailResize: ($) => $.evolve({ rail: cancelledRailResize }),
-    NudgedRailWidth: ($, { steps }) => $.evolve({ rail: (rail) => nudgedRail(rail, steps) }),
+    ...shellLayoutUpdates,
     ChangedPanelOverlay: ($, { overlaid }) => $.evolve({ overlaidPanel: overlaid }),
     ChangedSidebarOverlay: ($, { overlaid }) => $.evolve({ overlaidSidebar: overlaid }),
     OpenedSettings: ($) => $.evolve(openedSettings($.model)),
@@ -378,16 +353,6 @@ export const AppNoDeps = AppDef.make({
     ...desktopUpdateUpdates,
     ChangedAttention: changedAttention,
     ChangedBackgroundImage: ($, { image }) => $.evolve({ backgroundImage: image }),
-    ReleasedPointer: ($, { pointer }) =>
-      $.evolve({
-        workerPanel: (panel) => (ownsDrag(panel.resize, pointer) ? endedResize(panel) : panel),
-        rail: (rail) => (ownsDrag(rail.resize, pointer) ? endedRailResize(rail) : rail),
-      }),
-    CancelledPointer: ($, { pointer }) =>
-      $.evolve({
-        workerPanel: (panel) => (ownsDrag(panel.resize, pointer) ? cancelledResize(panel) : panel),
-        rail: (rail) => (ownsDrag(rail.resize, pointer) ? cancelledRailResize(rail) : rail),
-      }),
   },
   head: appHead,
   subscriptions: appSubscriptions,
@@ -453,6 +418,7 @@ export const App = AppNoDeps.pipe(
       DeleteThread.layer,
       RenameProject.layer,
       SaveDraft.layer,
+      SaveShellLayout.layer,
       SaveNewChatDraft.layer,
       ...threadOrganizationLayers,
       settingsLayer,

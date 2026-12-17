@@ -31,6 +31,8 @@ The first desktop launch downloads Chromium with Electron. Browser-only developm
 
 **2026-12-15:** [ADR-0070](0070-show-desktop-updates-through-a-preload-bridge.md) amends item 3. Packaged windows load a sandboxed preload that exposes only the desktop update bridge. Workspace data still uses the browser session and RPC surfaces.
 
+**2026-12-17:** The Electron process saves the window's normal bounds, maximized state, and full screen to `window-state.json` in the desktop profile when the window closes. The next window reuses those bounds only while a display still holds its title bar, and otherwise opens at the default size. See [window state](../../../apps/desktop/src/window-state.ts).
+
 ## References
 
 - [ADR-0001](0001-build-on-effect-and-effect-ui.md), [ADR-0003](0003-run-agents-through-one-local-server.md), and [ADR-0042](0042-pair-the-browser-with-a-one-time-link.md).

@@ -7,6 +7,7 @@ import { AppMessage, AppModel } from './app-state.ts'
 import { Preferences } from './settings/preferences.ts'
 import { NewChatDraft } from './workspace/new-chat-draft.ts'
 import { SavedDraft } from './workspace/saved-drafts.ts'
+import { ShellLayout } from './workspace/shell-layout.ts'
 
 export const AppDef = Html.component({
   name: 'App',
@@ -17,6 +18,7 @@ export const AppDef = Html.component({
     initialBackground: Schema.optionalKey(Schema.NullOr(Schema.instanceOf(Blob))),
     initialNewChatDraft: Schema.optionalKey(Schema.NullOr(NewChatDraft)),
     initialDrafts: Schema.optionalKey(Schema.Array(SavedDraft)),
+    initialLayout: Schema.optionalKey(Schema.NullOr(ShellLayout)),
   }),
   model: AppModel,
   message: AppMessage,

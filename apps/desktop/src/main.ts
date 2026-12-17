@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 
 import { Config, Effect, Schema } from 'effect'
-import { app, autoUpdater, BrowserWindow, dialog, shell } from 'electron'
+import { app, autoUpdater, BrowserWindow, dialog, screen, shell } from 'electron'
 
 import { destination, pairingUrl, previewFrame, serviceAction } from './navigation.ts'
 import { desktopMessages, launchRuntime } from './packaged-runtime.ts'
@@ -10,6 +10,7 @@ import { watchWorkspace } from './smoke.ts'
 import { startupReply } from './startup-reply.ts'
 import type { Connection } from './startup-reply.ts'
 import { startUpdates } from './update.ts'
+import { windowPlacement } from './window-state.ts'
 import { bindWorkspace } from './workspace-proxy.ts'
 
 type Workspace = {
@@ -81,10 +82,14 @@ const request = (action = 'connect') => {
 }
 
 const openWindow = () => {
+  const placement = windowPlacement(
+    smoke ? null : app.getPath('userData'),
+    screen.getAllDisplays().map(({ workArea }) => workArea),
+  )
+
   const window = new BrowserWindow({
     title: 'Harness',
-    width: 1280,
-    height: 840,
+    ...placement.bounds,
     minWidth: 480,
     minHeight: 400,
     show: false,
@@ -106,6 +111,8 @@ const openWindow = () => {
   let active: Workspace | undefined
   let pending = true
   let quitting = false
+
+  placement.track(window)
 
   if (controls) {
     contents.setUserAgent(`${contents.getUserAgent()} HarnessServiceControls`)
@@ -257,7 +264,7 @@ const openWindow = () => {
     window.once('ready-to-show', () => app.on('activate', restore))
   }
 
-  window.once('ready-to-show', () => window.show())
+  window.once('ready-to-show', () => placement.show(window))
 
   const connect = async (connection: Connection) => {
     const link = pairingUrl(connection.link)
