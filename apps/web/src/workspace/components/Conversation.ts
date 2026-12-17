@@ -364,6 +364,22 @@ const pageList = <M>(
 
 type Pending = { readonly text: string }
 
+const missingCancellation = <M>(
+  h: Html.H<M>,
+  thread: ThreadDetail,
+  retry: StopRetry<M> | undefined,
+) => {
+  if (thread.status !== 'Idle' || thread.stopSequence === undefined || recordedStop(thread)) {
+    return undefined
+  }
+
+  return runStopView(
+    h,
+    { _tag: 'RunStopped', sequence: thread.stopSequence, cause: 'Cancelled' },
+    retry,
+  )
+}
+
 const tailView = <M>(
   h: Html.H<M>,
   thread: ThreadDetail,
@@ -376,6 +392,7 @@ const tailView = <M>(
     ? notice !== undefined && h.p.key('run-notice').class('workspace-notice').children(notice)
     : [streamingView(h, thread), workingView(h, thread)],
   stopped !== undefined && unrecordedStopView(h, stopped, retry),
+  missingCancellation(h, thread, retry),
 ]
 
 const failureAnnouncement = (thread: ThreadDetail, fallback: string | undefined) => {
