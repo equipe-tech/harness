@@ -202,6 +202,7 @@ test('an acknowledged prompt survives a full thread queue and starts exactly onc
         expect((yield* store.read(id)).map((event) => event._tag)).toEqual([
           'InputQueued',
           'InputAccepted',
+          'ResponseStarted',
           'ItemCompleted',
           'ResponseEnded',
           'RunEnded',

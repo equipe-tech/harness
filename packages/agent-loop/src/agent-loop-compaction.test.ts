@@ -35,8 +35,7 @@ const summary = [
 
 const measuredEnd = (input: number): ProviderEvent => ({
   _tag: 'ResponseEnded',
-  stopReason: 'Stop',
-  unfinished: false,
+  outcome: { _tag: 'Completed' },
   usage: { input, output: 10, cacheRead: 0, cacheWrite: 0 },
 })
 
@@ -96,7 +95,7 @@ test('compacts before the model request that reaches the trigger', async () => {
 
   const { events } = await converse(provider, ['first request', 'second request', 'third request'])
 
-  expect(compactions(events)).toEqual([[13, 'Trigger', 7, summary]])
+  expect(compactions(events)).toEqual([[15, 'Trigger', 8, summary]])
   expect(provider.requestAt(2).messages).toEqual(compactedMessages(provider))
 })
 
@@ -115,7 +114,7 @@ test('compacts once after a context overflow and repeats the request', async () 
   ])
 
   expect(result?._tag).toBe('Success')
-  expect(compactions(events)).toEqual([[13, 'Overflow', 7, summary]])
+  expect(compactions(events)).toEqual([[17, 'Overflow', 8, summary]])
   expect(provider.requests).toHaveLength(4)
   expect(provider.requestAt(3).messages).toEqual(compactedMessages(provider))
 })
@@ -254,7 +253,7 @@ test('carries interrupt input that arrives during the overflowing request into t
   )
 
   expect(compactions(events).map(([, reason, firstKept]) => [reason, firstKept])).toEqual([
-    ['Overflow', 7],
+    ['Overflow', 8],
   ])
 
   expect(provider.requests).toHaveLength(4)

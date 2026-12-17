@@ -105,6 +105,10 @@ test('commits cancellation before tool results and keeps the run closed', async 
     return { events, reopened, cellId, runId: before.requestAt(0).runId, requests: after.requests }
   })
 
+  expect(observed.reopened.filter((event) => event._tag === 'ResponseInterrupted')).toMatchObject([
+    { runId: observed.runId, reason: 'Cancellation' },
+  ])
+
   expect(
     observed.events.filter(
       (event) => event._tag === 'RunCancelled' || event._tag === 'ToolCallFinished',
@@ -303,8 +307,9 @@ test('delivers input queued before restart exactly once', async () => {
   expect(observed.events).toMatchObject([
     { _tag: 'InputQueued', sequence: 1 },
     { _tag: 'InputAccepted', sequence: 2, inputId: observed.queued.inputId },
-    { _tag: 'ResponseEnded', sequence: 3 },
-    { _tag: 'RunEnded', sequence: 4 },
+    { _tag: 'ResponseStarted', sequence: 3 },
+    { _tag: 'ResponseEnded', sequence: 4 },
+    { _tag: 'RunEnded', sequence: 5 },
   ])
 
   expect(observed.requests.map((request) => request.messages)).toEqual([
@@ -313,9 +318,14 @@ test('delivers input queued before restart exactly once', async () => {
 })
 
 test.each([
-  { reason: 'Stop', boundary: { _tag: 'RunEnded' }, outcome: { _tag: 'Success' } },
   {
-    reason: 'Length',
+    reason: 'DeadlineExpired',
+    boundary: { _tag: 'RunEnded', failure: { reason: 'DeadlineExpired' } },
+    outcome: { _tag: 'Failure', failure: { reason: 'DeadlineExpired' } },
+  },
+  { reason: 'Completed', boundary: { _tag: 'RunEnded' }, outcome: { _tag: 'Success' } },
+  {
+    reason: 'OutputLimit',
     boundary: { _tag: 'RunEnded', failure: { reason: 'OutputLimitReached' } },
     outcome: { _tag: 'Failure', failure: { reason: 'OutputLimitReached' } },
   },
@@ -378,7 +388,7 @@ test.each([
 test('keeps queued follow-up input out of a resumed run', async () => {
   const observed = await withDatabase(function* (database) {
     const before = scriptedProvider([
-      () => Stream.make(responseEnded('Stop', true)),
+      () => Stream.make(responseEnded('Unfinished')),
       () =>
         Stream.fail(
           new ProviderError({ reason: 'ProviderUnavailable', message: 'Fixture stream failed.' }),
@@ -443,12 +453,17 @@ test('keeps queued follow-up input out of a resumed run', async () => {
 
   expect(events.filter((event) => event._tag !== 'InputQueued')).toMatchObject([
     { _tag: 'InputAccepted', inputId: queued.initial, runId: initialRun },
+    { _tag: 'ResponseStarted', runId: initialRun },
     { _tag: 'ResponseEnded', runId: initialRun, decision: 'Continue' },
+    { _tag: 'ResponseStarted', runId: initialRun },
+    { _tag: 'ResponseFailed', runId: initialRun, reason: 'ProviderUnavailable' },
     { _tag: 'RunPaused', runId: initialRun, reason: 'ProviderUnavailable' },
     { _tag: 'InputAccepted', inputId: queued.interrupt, runId: initialRun },
+    { _tag: 'ResponseStarted', runId: initialRun },
     { _tag: 'ResponseEnded', runId: initialRun },
     { _tag: 'RunEnded', runId: initialRun },
     { _tag: 'InputAccepted', inputId: queued.followUp, runId: next.runId },
+    { _tag: 'ResponseStarted', runId: next.runId },
     { _tag: 'ResponseEnded', runId: next.runId },
     { _tag: 'RunEnded', runId: next.runId },
   ])
@@ -676,12 +691,14 @@ describe('after a process crash', () => {
     ])
 
     expect(observed.recovered.slice(observed.beforeRestart.length)).toMatchObject([
+      { _tag: 'ResponseInterrupted', reason: 'Restart' },
       {
         _tag: 'ToolCallFinished',
         nested: { cellId, line: 3 },
         outcome: { _tag: 'InterruptedByRestart' },
       },
       { _tag: 'CellEnded', cellId, status: 'InterruptedByRestart' },
+      { _tag: 'ResponseStarted', attempt: 1 },
       { _tag: 'ResponseEnded' },
       { _tag: 'RunEnded' },
     ])

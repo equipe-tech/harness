@@ -206,6 +206,7 @@ test('a late follower keeps the open item text after a later item commits first'
   expect(followed).toEqual([
     'InputQueued',
     'InputAccepted',
+    'ResponseStarted',
     'ItemCompleted',
     'Done ',
     'later.',

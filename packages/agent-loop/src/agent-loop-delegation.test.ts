@@ -1397,7 +1397,22 @@ const replyCases: ReadonlyArray<ReplyCase> = [
   ['a message that the worker did not take', history(asked), message, Option.none()],
   [
     'a message that answered a question before the run ended',
-    history(said('Which one?'), asked, answered, said('Seven files.'), { _tag: 'RunEnded', runId }),
+    history(
+      said('Which one?'),
+      asked,
+      answered,
+      said('Seven files.'),
+      {
+        _tag: 'ResponseEnded',
+        runId,
+        responseId: ResponseId.make('Seven files.'),
+        model: 'stub',
+        decision: 'End',
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
+        promptCharacters: 10,
+      },
+      { _tag: 'RunEnded', runId },
+    ),
     message,
     stopped({ _tag: 'Completed', content: 'Worker worker finished:\n\nSeven files.' }),
   ],

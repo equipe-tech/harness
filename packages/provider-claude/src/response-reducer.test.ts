@@ -27,6 +27,33 @@ const transitions = (lines: ReadonlyArray<string>) => {
 const run = (lines: ReadonlyArray<string>) =>
   transitions(lines).flatMap(({ event }) => (event ? [event] : []))
 
+test.each([
+  ['max_tokens', { _tag: 'OutputLimit' }],
+  ['stop_sequence', { _tag: 'StopSequence' }],
+  ['pause_turn', { _tag: 'Unfinished' }],
+  ['refusal', { _tag: 'Refusal' }],
+  ['future_stop_2', { _tag: 'Unknown', reason: 'future_stop_2' }],
+  ['private detail: user@example.org', { _tag: 'Unknown' }],
+  ['x'.repeat(65), { _tag: 'Unknown' }],
+] as const)('keeps the outcome for %s across a usage-only delta', (stop_reason, outcome) => {
+  const events = run([
+    JSON.stringify({
+      type: 'stream_event',
+      event: { type: 'message_delta', delta: { stop_reason } },
+    }),
+    '{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":null},"usage":{"output_tokens":5}}}',
+    '{"type":"stream_event","event":{"type":"message_stop"}}',
+  ])
+
+  expect(events).toEqual([
+    {
+      _tag: 'ResponseEnded',
+      outcome,
+      usage: { input: 0, output: 5, cacheRead: 0, cacheWrite: 0 },
+    },
+  ])
+})
+
 test('rejects truncated arguments on tool block close without emitting a call', () => {
   const closed = transitions([
     '{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_truncated","name":"sample","input":{}}}}',
@@ -75,8 +102,7 @@ test('reconstructs fragmented tool arguments by block index and merges sampling 
     },
     {
       _tag: 'ResponseEnded',
-      stopReason: 'ToolUse',
-      unfinished: false,
+      outcome: { _tag: 'ToolUse' },
       timing: { timeToFirstTokenMs: 3, generationMs: 6 },
       usage: { input: 11, output: 14, cacheRead: 12, cacheWrite: 13, cacheWriteOneHour: 9 },
     },

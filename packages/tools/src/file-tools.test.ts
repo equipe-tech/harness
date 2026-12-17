@@ -57,7 +57,7 @@ const replay = (history: Array<ModelRequest>) => {
           _tag: 'ItemClosed',
           item: { _tag: 'AssistantText', text: 'Updated.' },
         } satisfies ProviderEvent,
-        end('Stop'),
+        end('Completed'),
       ),
   ]
 
@@ -219,7 +219,7 @@ const searchReplay = (requests: Array<ModelRequest>) => {
 
       requests.push(request)
 
-      return calls ? Stream.make(...calls, end('ToolUse')) : Stream.make(end('Stop'))
+      return calls ? Stream.make(...calls, end('ToolUse')) : Stream.make(end('Completed'))
     },
   })
 }

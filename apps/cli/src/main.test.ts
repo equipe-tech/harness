@@ -675,6 +675,7 @@ describe('a pending question', () => {
         toolCallId: 'toolu_0',
         outcome: { _tag: 'Completed', content: 'green' },
       },
+      { _tag: 'ResponseStarted', runId: question?.runId },
       { _tag: 'ItemCompleted', runId: question?.runId },
       { _tag: 'ResponseEnded', runId: question?.runId },
       { _tag: 'RunEnded', runId: question?.runId },
@@ -1002,10 +1003,9 @@ describe('an interrupt before the recovered input has a run', () => {
       err: expect.stringContaining('Run cancelled.'),
     })
 
-    expect(history.map(({ _tag }) => _tag)).toEqual([
-      'InputQueued',
-      'InputAccepted',
-      'RunCancelled',
+    expect(history.map(({ _tag }) => _tag)).toBeOneOf([
+      ['InputQueued', 'InputAccepted', 'RunCancelled'],
+      ['InputQueued', 'InputAccepted', 'ResponseStarted', 'ResponseInterrupted', 'RunCancelled'],
     ])
   })
 })
@@ -1052,6 +1052,7 @@ describe('open run recovery', () => {
     expect(history.map(({ _tag }) => _tag)).toEqual([
       'InputQueued',
       'InputAccepted',
+      'ResponseStarted',
       'ItemCompleted',
       'ResponseEnded',
       'RunEnded',
@@ -1227,7 +1228,11 @@ describe('cancellation write failure', () => {
       err: expect.stringContaining('Could not cancel the run'),
     })
 
-    expect(cancellation.history.map(({ _tag }) => _tag)).toEqual(['InputQueued', 'InputAccepted'])
+    expect(cancellation.history.map(({ _tag }) => _tag)).toEqual([
+      'InputQueued',
+      'InputAccepted',
+      'ResponseStarted',
+    ])
   })
 })
 

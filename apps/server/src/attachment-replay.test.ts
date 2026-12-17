@@ -75,7 +75,7 @@ test('continues a thread after its provider rejects a truncated PNG', async () =
   expect(observed.first?.status).toBe('Done')
 
   expect(observed.first?.timeline.filter(({ _tag }) => _tag === 'AttachmentsWithheld')).toEqual([
-    { _tag: 'AttachmentsWithheld', sequence: 3, names: ['broken.png'] },
+    { _tag: 'AttachmentsWithheld', sequence: 5, names: ['broken.png'] },
   ])
 
   expect(observed.requests.map((request) => request.flatMap(({ names }) => names))).toEqual([

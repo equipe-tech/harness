@@ -560,3 +560,24 @@ test('marks streamed text discarded and ignores late deltas for the cancelled ru
     ['stderr', 'Run cancelled.'],
   ])
 })
+
+test('discards a cancelled draft without announcing a retry', () => {
+  const { render, append, output } = recordTimeline(true)
+
+  render(interrupted)
+
+  append({
+    _tag: 'ResponseInterrupted',
+    runId: interrupted.runId,
+    responseId: interrupted.responseId,
+    reason: 'Cancellation',
+  })
+
+  append({ _tag: 'RunCancelled', runId: interrupted.runId })
+
+  expect(output).toEqual([
+    ['stdout', 'Partial'],
+    ['stderr', 'Discarded the uncommitted text above.'],
+    ['stderr', 'Run cancelled.'],
+  ])
+})

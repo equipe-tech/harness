@@ -48,7 +48,7 @@ const loopLayer = (
         models: [],
         stream: (request) =>
           request.messages.some((message) => message._tag === 'ToolResult')
-            ? Stream.make(end('Stop'))
+            ? Stream.make(end('Completed'))
             : script(request),
       }),
       Layer.succeed(ModelSettings, {

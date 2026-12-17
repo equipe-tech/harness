@@ -23,6 +23,7 @@ import { codeModeTools, modelToolDefinitions, parkingToolNames } from './code-mo
 import { instructionLoader } from './directory-instructions.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import { QuotaLedger } from './quota-ledger.ts'
+import { closeResponse, decisionFailure, requiresStop } from './response-lifecycle.ts'
 import { firstRequest, recoverResponse } from './response-recovery.ts'
 import type { RequestStart } from './response-recovery.ts'
 import { retriesAfter } from './response-retry.ts'
@@ -30,7 +31,7 @@ import { makeAccountChoice } from './run-account.ts'
 import { makeRunCancellation, recoverRun, withdrawInput } from './run-cancellation.ts'
 import { endOnFailure, recordOpenRunPause } from './run-failure.ts'
 import { makeModelRequest } from './run-request.ts'
-import { makeResponseRunner, responseFailure } from './run-response.ts'
+import { makeResponseRunner } from './run-response.ts'
 import type { Run, Streaming, TextDelta } from './run-response.ts'
 import {
   collectWorkerReplies,
@@ -58,6 +59,9 @@ import { makeToolPipeline } from './tool-pipeline.ts'
 import { registryFileOperations, ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
 
 type AgentLoopError = ProviderError | ThreadStoreError
+
+const recoveryTasks = (history: ReadonlyArray<ThreadEvent>, decision: ResponseDecision) =>
+  requiresStop(decision) ? 'Idle' : taskContinuation(history)
 
 export class AgentLoop extends Context.Service<
   AgentLoop,
@@ -149,7 +153,7 @@ export class AgentLoop extends Context.Service<
       const runThread = (threadId: ThreadId, control: ThreadControl) => {
         const { gate } = control
         const done = Deferred.makeUnsafe<void>()
-        let deferredOutputLimit: ProviderError | undefined
+        let deferredFailure: ProviderError | undefined
 
         const withReplies = (history: ReadonlyArray<ThreadEvent>) =>
           collectWorkerReplies(store, threadId, history, output.project)
@@ -237,13 +241,7 @@ export class AgentLoop extends Context.Service<
             return yield* openResponse(run, history, interrupts, { ...firstRequest, retries })
           }
 
-          const failure =
-            decision === 'OutputLimitReached'
-              ? {
-                  reason: decision,
-                  message: 'The answer is incomplete because the model reached its output limit.',
-                }
-              : undefined
+          const failure = decisionFailure(decision)
 
           yield* cells.closeRun({ threadId, runId: run.id }, 'RunEnded')
 
@@ -252,14 +250,14 @@ export class AgentLoop extends Context.Service<
           control.phase = idle
 
           if (failure) {
-            deferredOutputLimit = new ProviderError(failure)
+            deferredFailure = new ProviderError(failure)
           }
 
           if (pending.length > 0) {
             return yield* startRun(yield* store.read(threadId))
           }
 
-          return deferredOutputLimit ? yield* deferredOutputLimit : idle
+          return deferredFailure ? yield* deferredFailure : idle
         })
 
         const start = gate.withPermit(
@@ -277,14 +275,15 @@ export class AgentLoop extends Context.Service<
                 return yield* startRun(history)
               }
 
-              const tasks = taskContinuation(history)
+              const recorded = replayDecision(history, runId)
+              const tasks = recoveryTasks(history, recorded)
 
               if (projectPendingQuestion(history, runId) || (tasks === 'Waiting' && !failure)) {
                 return idle
               }
 
               const run = resumed ? { ...resumed, done } : yield* makeRun(runId, history, done)
-              const decision = tasks === 'Idle' ? replayDecision(history, runId) : 'Continue'
+              const decision = tasks === 'Idle' ? recorded : 'Continue'
               const phase = yield* proceed(run, history, decision, 0)
 
               pausedRuns.delete(threadId)
@@ -305,10 +304,14 @@ export class AgentLoop extends Context.Service<
               Effect.gen(function* () {
                 const { run } = phase
                 const { ended, produced, decision } = settled
-                const failure = responseFailure(settled)
+                const { failure, event } = closeResponse(phase.request, settled)
 
                 if (failure?._tag === 'ThreadStoreError') {
                   return yield* failure
+                }
+
+                if (event && !Deferred.isDoneUnsafe(run.cancel)) {
+                  yield* store.append(threadId, event)
                 }
 
                 const parked = yield* settleWaits(
@@ -351,6 +354,7 @@ export class AgentLoop extends Context.Service<
 
             const settled = yield* streamResponse(
               streaming,
+              gate,
               Effect.sync(() => {
                 control.phase = { _tag: 'Settling', run: streaming.run, stop: streaming.stop }
               }),

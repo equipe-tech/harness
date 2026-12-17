@@ -437,17 +437,17 @@ describe('responses and tool handoffs', () => {
       { _tag: 'TextDelta', text: 'Hello', itemIndex: 1 },
       { _tag: 'TextDelta', text: ' there', itemIndex: 1 },
       text('Hello there', 1),
-      { _tag: 'ResponseEnded', stopReason: 'Stop', unfinished: false, usage },
+      { _tag: 'ResponseEnded', outcome: { _tag: 'Completed' }, usage },
     ])
   })
 
   test('answers a held MCP invocation on the same process without usage credit opt-in', () => {
     expect(held).toMatchObject([
       { _tag: 'ItemClosed', item: toolResponse(0) },
-      { _tag: 'ResponseEnded', stopReason: 'ToolUse', usage },
+      { _tag: 'ResponseEnded', outcome: { _tag: 'ToolUse' }, usage },
       { _tag: 'TextDelta', text: '[{"id":"mcp-10","value":"held result","failed":false}]' },
       text('[{"id":"mcp-10","value":"held result","failed":false}]'),
-      { _tag: 'ResponseEnded', stopReason: 'Stop', usage },
+      { _tag: 'ResponseEnded', outcome: { _tag: 'Completed' }, usage },
     ])
   })
 
@@ -483,7 +483,7 @@ describe('responses and tool handoffs', () => {
   test('ends when the CLI skips the MCP claim for an unlisted tool', () => {
     expect(unclaimed).toMatchObject([
       { _tag: 'ItemClosed', item: { _tag: 'ToolCall', name: 'unlisted' } },
-      { _tag: 'ResponseEnded', stopReason: 'ToolUse' },
+      { _tag: 'ResponseEnded', outcome: { _tag: 'ToolUse' } },
     ])
   })
 
@@ -686,8 +686,7 @@ describe('usage credits', () => {
 
     expect(allowed.at(-1)).toEqual({
       _tag: 'ResponseEnded',
-      stopReason: 'ToolUse',
-      unfinished: false,
+      outcome: { _tag: 'ToolUse' },
       usage,
     })
   })

@@ -4,6 +4,7 @@ import type { ProviderIssue, ProviderProbe } from '@harness/contracts/provider-a
 import type {
   ModelUsage,
   ProviderFailureReason,
+  ResponseOutcome,
   ResponseTiming,
 } from '@harness/contracts/thread-event'
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
@@ -121,8 +122,7 @@ export type ProviderEvent =
     }
   | {
       readonly _tag: 'ResponseEnded'
-      readonly stopReason: 'Stop' | 'ToolUse' | 'Length'
-      readonly unfinished: boolean
+      readonly outcome: ResponseOutcome
       readonly usage: ModelUsage
       readonly timing?: ResponseTiming
     }

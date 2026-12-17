@@ -16,7 +16,10 @@ export type ToolOutcome = typeof ToolOutcome.Type
 
 export const TurnItem = Schema.TaggedUnion({
   UserMessage: { text: Schema.String, attachments: InputAttachments, mentions: Mentions },
-  AssistantText: { text: Schema.String },
+  AssistantText: {
+    text: Schema.String,
+    phase: Schema.optionalKey(Schema.Literals(['Commentary', 'PartialAnswer', 'FinalAnswer'])),
+  },
   Reasoning: {
     text: Schema.String,
     signature: Schema.optionalKey(

@@ -7,9 +7,8 @@ export const call = (name: string, id: string, args: Schema.Json): ProviderEvent
   item: { _tag: 'ToolCall', name, toolCallId: ToolCallId.make(id), arguments: args },
 })
 
-export const end = (stopReason: 'ToolUse' | 'Stop'): ProviderEvent => ({
+export const end = (outcome: 'ToolUse' | 'Completed'): ProviderEvent => ({
   _tag: 'ResponseEnded',
-  stopReason,
-  unfinished: false,
+  outcome: { _tag: outcome },
   usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 })

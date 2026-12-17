@@ -116,6 +116,22 @@ test('retries a failed response after its wait and continues from the closed ite
   const retry = provider.requestAt(1)
   const scheduledEvents = events.filter((event) => event._tag === 'ResponseRetryScheduled')
 
+  expect(events.filter((event) => event._tag === 'ResponseStarted')).toMatchObject([
+    {
+      responseId: failed.responseId,
+      provider: 'Codex',
+      model: 'stub',
+      thinking: 'low',
+      speed: 'fast',
+      attempt: 1,
+    },
+    { responseId: retry.responseId, attempt: 2 },
+  ])
+
+  expect(events.filter((event) => event._tag === 'ResponseFailed')).toMatchObject([
+    { responseId: failed.responseId, reason: 'StreamFailed' },
+  ])
+
   expect(beforeWaitEnds).toBe(1)
 
   expect(scheduledEvents).toMatchObject([
@@ -288,9 +304,17 @@ test('fails the run after three retries and leaves it open', async () => {
   expect(events.map((event) => event._tag)).toEqual([
     'InputQueued',
     'InputAccepted',
+    'ResponseStarted',
+    'ResponseFailed',
     'ResponseRetryScheduled',
+    'ResponseStarted',
+    'ResponseFailed',
     'ResponseRetryScheduled',
+    'ResponseStarted',
+    'ResponseFailed',
     'ResponseRetryScheduled',
+    'ResponseStarted',
+    'ResponseFailed',
     'RunPaused',
   ])
 
@@ -371,6 +395,8 @@ test('ends the wait and the run on a cancel', async () => {
   expect(events.map((event) => event._tag)).toEqual([
     'InputQueued',
     'InputAccepted',
+    'ResponseStarted',
+    'ResponseFailed',
     'ResponseRetryScheduled',
     'RunCancelled',
   ])

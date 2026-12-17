@@ -1,7 +1,9 @@
 import type { ModelRequest, RequestImages, Speed } from '@harness/agent-loop/model-provider'
 import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-projections'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
-import type { Schema } from 'effect'
+import { Schema } from 'effect'
+
+import { MessagePhase } from './responses-phase.ts'
 
 const outcomeText = (outcome: ToolOutcome): string => {
   switch (outcome._tag) {
@@ -18,10 +20,13 @@ const outcomeText = (outcome: ToolOutcome): string => {
   }
 }
 
-const assistantText = (text: string): Schema.Json => ({
-  role: 'assistant',
-  content: [{ type: 'output_text', text }],
-})
+const encodePhase = Schema.encodeSync(MessagePhase)
+
+const assistantText = (text: string, phase?: typeof MessagePhase.Type): Schema.Json => {
+  const message = { role: 'assistant', content: [{ type: 'output_text', text }] }
+
+  return phase === undefined ? message : { ...message, phase: encodePhase(phase) }
+}
 
 const freeformSource = (item: Extract<ResponseItem, { _tag: 'ToolCall' }>) => {
   const args = item.arguments
@@ -38,7 +43,7 @@ const freeformSource = (item: Extract<ResponseItem, { _tag: 'ToolCall' }>) => {
 const responseInput = (item: ResponseItem, model: string): ReadonlyArray<Schema.Json> => {
   switch (item._tag) {
     case 'AssistantText':
-      return item.text ? [assistantText(item.text)] : []
+      return item.text ? [assistantText(item.text, item.phase)] : []
     case 'Reasoning':
       if (item.signature?.model !== model) {
         return item.text ? [assistantText(item.text)] : []

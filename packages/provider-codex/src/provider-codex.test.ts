@@ -185,8 +185,7 @@ test('streams text, signed reasoning, multiple closed tool calls and one termina
       },
       {
         _tag: 'ResponseEnded',
-        stopReason: 'ToolUse',
-        unfinished: false,
+        outcome: { _tag: 'ToolUse' },
         usage: { input: 275, output: 71, cacheRead: 210, cacheWrite: 15 },
       },
     ],
@@ -202,11 +201,74 @@ test('completes a response without reported usage', async () => {
       { _tag: 'ItemClosed', item: { _tag: 'AssistantText', text: 'Done' } },
       {
         _tag: 'ResponseEnded',
-        stopReason: 'Stop',
+        outcome: { _tag: 'Completed' },
         usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       },
     ],
   })
+})
+
+test('replays known assistant phases and omits unrecognized or absent phases without dropping text', async () => {
+  const output = [
+    item({ type: 'message', phase: 'commentary', content: [{ type: 'output_text', text: 'A' }] }),
+    item({
+      type: 'message',
+      phase: 'partial_answer',
+      content: [{ type: 'output_text', text: 'B' }],
+    }),
+    item({ type: 'message', phase: 'future', content: [{ type: 'output_text', text: 'C' }] }),
+    item({ type: 'message', phase: null, content: [{ type: 'output_text', text: 'D' }] }),
+    message('E'),
+    item({ type: 'message', phase: 'final_answer', content: [{ type: 'output_text', text: 'F' }] }),
+    terminal,
+  ].join('')
+
+  const requests: Array<unknown> = []
+
+  const backend = backendLayer((incoming) =>
+    requestJson(incoming).pipe(
+      Effect.map((body) => {
+        requests.push(body)
+
+        return sse(requests.length === 1 ? output : terminal)
+      }),
+    ),
+  )
+
+  const history = await execute(
+    Effect.gen(function* () {
+      const provider = yield* ModelProvider
+      const events = yield* collect(provider)
+      const items = events.flatMap((event) => (event._tag === 'ItemClosed' ? [event.item] : []))
+
+      yield* collect(provider, {
+        ...request,
+        responseId: ResponseId.make('follow-up'),
+        messages: [{ _tag: 'ModelResponse', responseId: request.responseId, items }],
+      })
+
+      return items
+    }).pipe(Effect.provide(backend)),
+  )
+
+  expect(history).toEqual([
+    { _tag: 'AssistantText', phase: 'Commentary', text: 'A' },
+    { _tag: 'AssistantText', phase: 'PartialAnswer', text: 'B' },
+    { _tag: 'AssistantText', text: 'C' },
+    { _tag: 'AssistantText', text: 'D' },
+    { _tag: 'AssistantText', text: 'E' },
+    { _tag: 'AssistantText', phase: 'FinalAnswer', text: 'F' },
+  ])
+
+  expect(requests[1]).toHaveProperty('input', [
+    { role: 'developer', content: 'Test prompt' },
+    { role: 'assistant', phase: 'commentary', content: [{ type: 'output_text', text: 'A' }] },
+    { role: 'assistant', phase: 'partial_answer', content: [{ type: 'output_text', text: 'B' }] },
+    { role: 'assistant', content: [{ type: 'output_text', text: 'C' }] },
+    { role: 'assistant', content: [{ type: 'output_text', text: 'D' }] },
+    { role: 'assistant', content: [{ type: 'output_text', text: 'E' }] },
+    { role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text: 'F' }] },
+  ])
 })
 
 test.each([
@@ -841,6 +903,7 @@ test.each([
   ['billing_hard_limit_reached', 'UsageLimitReached'],
   ['rate_limit_exceeded', 'RateLimited'],
   ['context_length_exceeded', 'ContextOverflow'],
+  ['request_timeout', 'StreamFailed'],
 ] as const)('maps the stream failure %s to %s', async (code, reason) => {
   const data = frame('response.failed', { response: { error: { code } } })
 
@@ -1083,7 +1146,7 @@ test('keeps closed text but discards an incomplete tool call on an output limit'
     _tag: 'Success',
     success: [
       { _tag: 'ItemClosed', item: { _tag: 'AssistantText', text: 'The first two results are' } },
-      { _tag: 'ResponseEnded', stopReason: 'Length', unfinished: false },
+      { _tag: 'ResponseEnded', outcome: { _tag: 'OutputLimit' }, usage: { input: 21, output: 4 } },
     ],
   })
 })
@@ -1103,7 +1166,71 @@ test('does not emit an incomplete custom tool call even when its source is valid
 
   expect(await invoke(() => Effect.succeed(sse(partial + ended)))).toMatchObject({
     _tag: 'Success',
-    success: [{ _tag: 'ResponseEnded', stopReason: 'Length', unfinished: false }],
+    success: [{ _tag: 'ResponseEnded', outcome: { _tag: 'OutputLimit' } }],
+  })
+})
+
+test.each([
+  ['interrupted', { _tag: 'Interrupted' }],
+  ['cancelled', { _tag: 'Interrupted' }],
+  ['reasoning_deadline_exceeded', { _tag: 'DeadlineExpired' }],
+  ['deadline_exceeded', { _tag: 'DeadlineExpired' }],
+  ['deadline_expired', { _tag: 'DeadlineExpired' }],
+  ['content_filter', { _tag: 'Refusal' }],
+  ['refusal', { _tag: 'Refusal' }],
+  ['stop_sequence', { _tag: 'Unknown', reason: 'stop_sequence' }],
+  ['invalid_recipient', { _tag: 'Unknown', reason: 'invalid_recipient' }],
+  ['private provider details', { _tag: 'Unknown' }],
+  ['private-provider-value', { _tag: 'Unknown' }],
+  ['x'.repeat(65), { _tag: 'Unknown' }],
+  [null, { _tag: 'Unknown' }],
+] as const)('distinguishes incomplete reason %s from an output limit', async (reason, outcome) => {
+  const data = frame('response.incomplete', { response: { incomplete_details: { reason } } })
+
+  const events = Result.getOrThrow(await invoke(() => Effect.succeed(sse(data))))
+
+  expect(events).toEqual([
+    { _tag: 'ResponseEnded', outcome, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+  ])
+})
+
+test.each([
+  ['response.incomplete', { response: {} }, 'Unknown'],
+  ['response.done', { response: { status: 'incomplete', incomplete_details: {} } }, 'Unknown'],
+  ['response.done', { response: { incomplete_details: { reason: 'future' } } }, 'Unknown'],
+  ['response.done', { response: { status: 'cancelled' } }, 'Interrupted'],
+  ['response.cancelled', { response: {} }, 'Interrupted'],
+  ['response.interrupted', { response: {} }, 'Interrupted'],
+  ['response.failed', { response: { error: { code: 'deadline_exceeded' } } }, 'DeadlineExpired'],
+  [
+    'response.done',
+    { response: { status: 'failed', error: { type: 'content_filter' } } },
+    'Refusal',
+  ],
+  ['error', { code: 'content_policy_violation' }, 'Refusal'],
+] as const)('ends %s as %j with outcome %s', async (type, fields, tag) => {
+  const data = frame(type, fields)
+
+  expect(await invoke(() => Effect.succeed(sse(data)))).toMatchObject({
+    _tag: 'Success',
+    success: [{ _tag: 'ResponseEnded', outcome: { _tag: tag } }],
+  })
+})
+
+test('keeps closed refusal text and usage without treating a refusal as completion', async () => {
+  const data = [
+    frame('response.refusal.delta', { delta: 'No' }),
+    item({ type: 'message', phase: 'final_answer', content: [{ type: 'refusal', refusal: 'No' }] }),
+    terminal,
+  ].join('')
+
+  expect(await invoke(() => Effect.succeed(sse(data)))).toMatchObject({
+    _tag: 'Success',
+    success: [
+      { _tag: 'TextDelta', text: 'No' },
+      { _tag: 'ItemClosed', item: { _tag: 'AssistantText', text: 'No', phase: 'FinalAnswer' } },
+      { _tag: 'ResponseEnded', outcome: { _tag: 'Refusal' }, usage: { input: 275, output: 71 } },
+    ],
   })
 })
 
@@ -1171,7 +1298,7 @@ test('rejects an unfinished turn when replaying the request cannot advance it', 
 
   expect(saved).toMatchObject({
     _tag: 'Success',
-    success: [{ _tag: 'ItemClosed' }, { _tag: 'ResponseEnded', unfinished: true }],
+    success: [{ _tag: 'ItemClosed' }, { _tag: 'ResponseEnded', outcome: { _tag: 'Unfinished' } }],
   })
 })
 

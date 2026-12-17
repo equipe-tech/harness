@@ -27,8 +27,7 @@ text({exit_code: result.exit_code, output: result.output, truncated_tokens: resu
 
 const ended: ProviderEvent = {
   _tag: 'ResponseEnded',
-  stopReason: 'Stop',
-  unfinished: false,
+  outcome: { _tag: 'Completed' },
   usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 }
 

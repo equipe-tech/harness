@@ -310,6 +310,7 @@ test('starts a tool before its response ends', async () => {
   expect(committed).toEqual([
     'InputQueued',
     'InputAccepted',
+    'ResponseStarted',
     'ItemCompleted',
     'ToolCallStarted',
     'CellStarted',
@@ -319,6 +320,7 @@ test('starts a tool before its response ends', async () => {
   expect(events.map((event) => event._tag).filter((tag) => tag !== 'ResponseEnded')).toEqual([
     'InputQueued',
     'InputAccepted',
+    'ResponseStarted',
     'ItemCompleted',
     'ToolCallStarted',
     'CellStarted',
@@ -326,10 +328,13 @@ test('starts a tool before its response ends', async () => {
     'ToolCallFinished',
     'CellEnded',
     'ToolCallFinished',
+    'ResponseStarted',
     'RunEnded',
   ])
 
-  expect(events.map((event) => event.sequence)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+  expect(events.map((event) => event.sequence)).toEqual([
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+  ])
 
   expect(provider.requests).toHaveLength(2)
   expect(responseEnds(continuation)).toEqual([provider.requestAt(0).responseId])

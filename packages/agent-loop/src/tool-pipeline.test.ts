@@ -13,6 +13,7 @@ import {
   Option,
   PubSub,
   Schema,
+  Semaphore,
   Stream,
   TxReentrantLock,
 } from 'effect'
@@ -369,6 +370,7 @@ test('keeps provider EOF visible when a settling interrupt yields a tool', async
             tools: registry.definitions,
           },
         },
+        Semaphore.makeUnsafe(1),
         Deferred.succeed(stop, undefined).pipe(Effect.asVoid),
       )
 

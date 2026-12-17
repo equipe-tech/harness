@@ -542,3 +542,40 @@ test('a follower that joins after execution released the thread receives no aban
 
   expect(labels).toEqual([1])
 })
+
+test('keeps a live draft across its start marker and drops it at the failed attempt', () => {
+  const thread = scenario(0)
+
+  thread.delta('Working')
+
+  const tail = thread.outputs.tail(id)
+
+  const start: ThreadEvent = {
+    _tag: 'ResponseStarted',
+    runId,
+    responseId,
+    provider: 'Codex',
+    model: 'stub',
+    thinking: 'low',
+    speed: 'standard',
+    attempt: 1,
+    sequence: 1,
+    recordedAt: null,
+  }
+
+  expect(streamingText(tail, 1, [start])).toBe('Working')
+
+  expect(
+    streamingText(tail, 2, [
+      start,
+      {
+        _tag: 'ResponseFailed',
+        runId,
+        responseId,
+        reason: 'StreamFailed',
+        sequence: 2,
+        recordedAt: null,
+      },
+    ]),
+  ).toBe('')
+})

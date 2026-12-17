@@ -3,6 +3,7 @@ import { Effect } from 'effect'
 import type { Result } from 'effect'
 import { FetchHttpClient } from 'effect/http'
 
+import { isTerminalType } from '../src/responses-outcome.ts'
 import {
   billingName,
   collect,
@@ -31,13 +32,6 @@ const readRateLimitHeaders = (headers: Headers) =>
 
 export type RateLimitHeaders = ReturnType<typeof readRateLimitHeaders>
 
-const terminalTypes = new Set([
-  'response.completed',
-  'response.done',
-  'response.incomplete',
-  'response.failed',
-])
-
 const noDiagnostics = { reportedTier: null, reasoningTokens: null }
 
 const readDiagnostics = (response: unknown) => {
@@ -60,8 +54,7 @@ const speedSample = (
   { firstTextMs, generationMs }: { firstTextMs: number | null; generationMs: number | null },
 ): SpeedSample | null => {
   if (
-    end.stopReason !== 'Stop' ||
-    end.unfinished ||
+    end.outcome._tag !== 'Completed' ||
     end.usage.output === 0 ||
     firstTextMs === null ||
     generationMs === null ||
@@ -151,7 +144,7 @@ export const measureSpeed = Effect.fnUntraced(function* (
         firstText ??= { at: arrivedAt, elapsed: arrivedAt - sentAt }
       }
 
-      if (terminalTypes.has(type)) {
+      if (isTerminalType(type)) {
         terminal = { at: arrivedAt, diagnostics: readDiagnostics(response) }
       }
     },

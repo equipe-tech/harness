@@ -22,7 +22,7 @@ import type {
 } from './cli-protocol.ts'
 import { hasDifferentSigner, structuredHistory } from './history-import.ts'
 import type { ToolAliases } from './mcp-inband.ts'
-import { endResponse, readUsage, reduceEvent, startResponse } from './response-reducer.ts'
+import { endFromResult, reduceEvent, startResponse } from './response-reducer.ts'
 import type { ResponseEnd } from './response-reducer.ts'
 import type { ToolExchange } from './tool-exchange.ts'
 
@@ -413,7 +413,7 @@ export const streamEpisode = (
       )
     }
 
-    return finish(candidate ?? endResponse(response, result.receivedAt, readUsage(result.usage)))
+    return finish(candidate ?? endFromResult(response, result))
   }
 
   const handle = (
