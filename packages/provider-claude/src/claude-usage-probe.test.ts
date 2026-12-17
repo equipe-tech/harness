@@ -38,6 +38,7 @@ const signInChanges = new Map<string, readonly [string, string]>([
   ['before', ['stub-email', 'other@example.com']],
   ['busy', ['stub-email', 'other@example.com']],
   ['unnamed', ['stub-org', 'moved']],
+  ['renamed', ['stub-org', 'moved']],
 ])
 
 const stubProvider = Effect.fnUntraced(function* (mode: string) {
@@ -150,6 +151,7 @@ const scenarios = Effect.all(
     wrong: scenario('wrong'),
     org: scenario('org'),
     unnamed: scenario('unnamed'),
+    renamed: scenario('renamed'),
     timeout: scenario('timeout'),
     old: scenario('old'),
     limited: scenario('limited'),
@@ -216,8 +218,8 @@ test('rejects a stale cached identity or a mismatched initialize before get_usag
   expect(results.wrong.report.health.status).toBe('SignedOut')
 })
 
-test('rejects another organization by name, or by sign-in when initialize names none, before get_usage', () => {
-  for (const { requests, report } of [results.org, results.unnamed]) {
+test('rejects another organization before get_usage unless initialize names its ID', () => {
+  for (const { requests, report } of [results.org, results.unnamed, results.renamed]) {
     expect(requests).toContain('initialize')
     expect(requests).not.toContain('get_usage')
     expect(report.health.status).toBe('SignedOut')

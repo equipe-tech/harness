@@ -80,11 +80,12 @@ const identity = (account: InitializedAccount, expected: ClaudeAccount) => {
     return 'Mismatch'
   }
 
-  if (account.organization === undefined || expected.organization === undefined) {
-    return 'Unverified'
-  }
+  const renamed =
+    account.organization !== undefined &&
+    expected.organization !== undefined &&
+    account.organization !== expected.organization
 
-  return account.organization === expected.organization ? 'Verified' : 'Mismatch'
+  return renamed ? 'Mismatch' : 'Unverified'
 }
 
 export const initializeUsage = (value: unknown, expected: ClaudeAccount) => {

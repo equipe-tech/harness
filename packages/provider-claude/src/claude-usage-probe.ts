@@ -1,6 +1,6 @@
 import type { ProviderAccount } from '@harness/agent-loop/model-provider'
 import type { AccountHealth, ProviderProbe } from '@harness/contracts/provider-account'
-import { Clock, Effect, Queue, Stream } from 'effect'
+import { Clock, Effect, Fiber, Queue, Stream } from 'effect'
 import type { ChildProcessSpawner } from 'effect/process'
 import { ChildProcess } from 'effect/process'
 
@@ -34,6 +34,8 @@ const query = Effect.fnUntraced(function* (
   signedIn: Effect.Effect<boolean, unknown>,
 ) {
   const input = yield* Queue.bounded<string>(2)
+
+  const owner = yield* Effect.forkScoped(signedIn)
 
   const child = yield* spawner.spawn(
     ChildProcess.make(command.command, [...command.args, ...usageArguments], {
@@ -87,7 +89,7 @@ const query = Effect.fnUntraced(function* (
     return yield* failed('initialize', initialized.status, version)
   }
 
-  if (!initialized.verified && !(yield* signedIn)) {
+  if (!initialized.verified && !(yield* Fiber.join(owner))) {
     return yield* failed('initialize', 'SignedOut', version)
   }
 
