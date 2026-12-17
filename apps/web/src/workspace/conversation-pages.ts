@@ -36,11 +36,28 @@ export const standaloneTool = ({ open, steps }: Extract<TimelineEntry, { _tag: '
 const mayHaveControls = (entry: ConversationEntry) =>
   entry._tag === 'Message' || (entry._tag === 'Work' && standaloneTool(entry) === undefined)
 
-const groupPages = (items: ReadonlyArray<Page>) => ({
-  items,
-  keys: items.map(({ key }) => key),
-  candidates: items.flatMap(({ rows }, index) => (rows.some(mayHaveControls) ? [index] : [])),
-})
+const groupPages = (items: ReadonlyArray<Page>) => {
+  const candidates = items.flatMap(({ rows }, index) => (rows.some(mayHaveControls) ? [index] : []))
+  const stops = new Map<number, number>()
+
+  for (const [index, { rows }] of items.entries()) {
+    for (const row of rows) {
+      if (row._tag === 'RunStopped') {
+        stops.set(row.sequence, index)
+      }
+    }
+  }
+
+  const withRetry = Function.memoize((stop: number) => {
+    const index = stops.get(stop)
+
+    return index === undefined || candidates.includes(index)
+      ? candidates
+      : [...candidates, index].sort((a, b) => a - b)
+  })
+
+  return { items, keys: items.map(({ key }) => key), candidates, withRetry }
+}
 
 const paginate = (
   timeline: ThreadDetail['timeline'],

@@ -317,7 +317,7 @@ const pageList = <M>(
   thread: ThreadDetail,
   workers: Workers,
   display: WorkDisplay,
-  { items, keys, candidates }: Pages['history'],
+  { items, keys, candidates, withRetry }: Pages['history'],
   first: Message | undefined,
   kind: 'History' | 'Latest',
   retry: StopRetry<M> | undefined,
@@ -338,7 +338,12 @@ const pageList = <M>(
 
   return HistoryWindow(h, {
     key: `${kind}-${thread.id}`,
-    props: { kind, count: items.length, keys, candidates },
+    props: {
+      kind,
+      count: items.length,
+      keys,
+      candidates: retry ? withRetry(retry.stop) : candidates,
+    },
     view: ({ list, indices }) =>
       list(h.div.class('turn').attrs({ role: 'list', 'data-history-window': kind })).children(
         indices.map((index) => {
