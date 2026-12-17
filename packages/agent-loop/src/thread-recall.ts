@@ -135,15 +135,13 @@ const recallableEvent = (event: ThreadEvent, sources: Sources): ReadonlyArray<Re
       return itemEvent(event)
     case 'ToolCallFinished':
       return resultEvent(event, sources)
-    case 'RunCancelled':
-    case 'CellEnded':
-    case 'CommandSessionClosed': {
+    case 'InstructionsLoaded':
+      return []
+    default: {
       const note = runNote(event, sources.sessions)
 
       return note ? [{ sequence, label: 'run note', text: note.message.text }] : []
     }
-    default:
-      return []
   }
 }
 

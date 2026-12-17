@@ -161,8 +161,7 @@ const prelude = `(invoke, print, catalog, access) => {
     tools: { value: Object.freeze(tools) },
     api: { value: api },
     text: { value: text },
-    store: { value: store },
-    load: { value: load },
+    ...(access ? { store: { value: store }, load: { value: load } } : {}),
   });
   return {
     flush,
@@ -364,6 +363,7 @@ const runCell = async ({
   source,
   tools,
   snapshot = [],
+  historical,
 }: Extract<HostMessage, { _tag: 'Start' }>) => {
   const flag = new Int32Array(interrupt)
 
@@ -384,7 +384,16 @@ const runCell = async ({
     using catalog = vm.newString(JSON.stringify(tools))
     using storage = cellStorage(vm, snapshot)
     using access = vm.newFunction('access', storage.access)
-    using bridge = vm.callFunction(install, vm.undefined, call, output, catalog, access)
+
+    using bridge = vm.callFunction(
+      install,
+      vm.undefined,
+      call,
+      output,
+      catalog,
+      historical ? vm.undefined : access,
+    )
+
     using render = bridge.getProp('render')
     using flush = bridge.getProp('flush')
     let terminal: WorkerMessage

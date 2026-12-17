@@ -25,6 +25,7 @@ export const HostMessage = Schema.TaggedUnion({
     source: Schema.String,
     tools: Schema.Array(CellTool),
     snapshot: Schema.optionalKey(CellValues),
+    historical: Schema.optionalKey(Schema.Literal(true)),
   },
   Result: {
     id: CallId,

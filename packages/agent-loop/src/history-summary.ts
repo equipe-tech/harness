@@ -128,6 +128,10 @@ const yieldedCells = (events: ReadonlyArray<ThreadEvent>) => {
     } else if (event._tag === 'ToolCallFinished' && !event.nested) {
       const key = callKey(event.runId, event.toolCallId)
 
+      if (event.cellDelivery?.status === 'Yielded') {
+        yielded.set(key, event.cellDelivery.cellId)
+      }
+
       for (const [cellId, owner] of running) {
         if (owner === key) {
           yielded.set(key, cellId)
@@ -237,15 +241,13 @@ const eventExcerpt = (event: ThreadEvent, sources: Sources): ReadonlyArray<Summa
         : []
     case 'ToolCallFinished':
       return toolExcerpts(event, sources)
-    case 'RunCancelled':
-    case 'CellEnded':
-    case 'CommandSessionClosed': {
+    case 'InstructionsLoaded':
+      return []
+    default: {
       const note = runNote(event, sources.sessions)
 
       return note ? [{ category: 'RunNote', source, text: note.message.text }] : []
     }
-    default:
-      return []
   }
 }
 

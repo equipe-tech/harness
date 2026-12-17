@@ -86,6 +86,22 @@ test('names a tool call without its arguments or output and follows the call to 
   ])
 })
 
+test('retains the handle when the cell ends while its yield is being delivered', () => {
+  const history = events.map((event) =>
+    event._tag === 'ToolCallFinished' && event.toolCallId === check
+      ? {
+          ...event,
+          cellDelivery: { cellId: checkCell, status: 'Yielded' as const },
+          outcome: { _tag: 'Completed' as const, content: 'partial' },
+        }
+      : event,
+  )
+
+  expect(compileSummary({ ...summarized, events: history, from: 7, until: 11 }).excerpts).toEqual([
+    { category: 'Result', source: 10, text: 'exec: completed with yielded cell cell-2' },
+  ])
+})
+
 test('clips a long request before its worker note so the note and the closing text both stay', () => {
   const request: ReadonlyArray<ThreadEvent> = (
     [

@@ -309,6 +309,42 @@ test('keeps a yielded cell running, then shows how the cell ended instead of its
   ])
 })
 
+test('distinguishes lost output from an interrupted execution and shows a failed historical wait', () => {
+  const source = CellId.make('source')
+  const replay = CellId.make('historical')
+
+  const events: ReadonlyArray<ThreadEventData> = [
+    ...input,
+    call('script', 'exec', '42'),
+    started('script'),
+    { _tag: 'CellStarted', runId, cellId, toolCallId: ToolCallId.make('script') },
+    { _tag: 'CellEnded', runId, cellId, status: 'Completed' },
+    finished('script', { _tag: 'Completed', content: 'partial' }),
+    { _tag: 'CellOutputLost', runId, cellId, status: 'Completed' },
+    call('source', 'exec', 'await tools.read({ path: "old" })'),
+    started('source'),
+    { _tag: 'CellStarted', runId, cellId: source, toolCallId: ToolCallId.make('source') },
+    { _tag: 'CellEnded', runId, cellId: source, status: 'InterruptedByRestart' },
+    call('again', 'wait', { cell_id: source, replay_code: 'throw Error()' }),
+    started('again'),
+    {
+      _tag: 'CellStarted',
+      runId,
+      cellId: replay,
+      replayOf: source,
+      toolCallId: ToolCallId.make('again'),
+    },
+    { _tag: 'CellEnded', runId, cellId: replay, status: 'Failed' },
+    finished('again', { _tag: 'Failed', message: 'Script failed.' }),
+  ]
+
+  expect(steps(events)).toEqual([
+    ['Script', 'Completed'],
+    ['Script', 'Interrupted'],
+    ['Script', 'Failed'],
+  ])
+})
+
 const directExit = (code: number) =>
   [
     'Chunk ID: 0a1b2c',

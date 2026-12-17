@@ -1,3 +1,4 @@
+import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import type { WorkStep } from '@harness/contracts/workspace-rpc'
 import { outlinePatch } from '@harness/tools/patch-outline'
@@ -12,6 +13,19 @@ export const clipTarget = (text: string) => {
 
   return line.length > targetLimit ? `${line.slice(0, targetLimit - 1)}…` : line
 }
+
+export const questionTarget = ({
+  questions,
+}: Extract<ThreadEvent, { _tag: 'QuestionAsked' | 'TaskAsked' }>) =>
+  clipTarget(
+    questions
+      .map(({ question, options }) =>
+        options.length === 0
+          ? question
+          : `${question} ${options.map(({ label }) => label).join(' / ')}`,
+      )
+      .join(' · '),
+  )
 
 type ToolDescription = Pick<ToolStep, 'kind' | 'target'> & Pick<Partial<ToolStep>, 'changes'>
 

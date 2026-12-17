@@ -128,6 +128,15 @@ test('yields on input, preserves nested locks and events, and replays only cell 
     .filter((event) => event._tag === 'ToolCallFinished')
     .filter(({ nested }) => nested !== undefined)
 
+  expect(
+    events.flatMap((event) =>
+      event._tag === 'ToolCallFinished' && event.cellDelivery ? [event.cellDelivery] : [],
+    ),
+  ).toMatchObject([
+    { cellId, status: 'Yielded' },
+    { cellId, status: 'Collected' },
+  ])
+
   expect(first.tools.map(({ name }) => name)).toEqual(['exec', 'wait', 'ask'])
   expect(first.tools[0]?.description).toContain('tools.change(args:')
 
@@ -642,14 +651,55 @@ const recoverCrashedCell = async () => {
 
     await child.exited
 
+    let original = ''
+
     const provider = scriptedProvider([
+      ({ messages }) => {
+        original = handle(messages)
+
+        return Stream.make(
+          toolCall('wait', 'collect', { cell_id: original }),
+          responseEnded('ToolUse'),
+        )
+      },
+      () => {
+        const replay = (id: string, replay_code: string) =>
+          toolCall('wait', id, { cell_id: original, replay_code })
+
+        return Stream.make(
+          replay(
+            'recover',
+            '[api(), typeof store, typeof load, await tools.read({path:"before.txt"})]',
+          ),
+          replay('different', 'await tools.read({path:"after.txt"}).catch(() => "wrong")'),
+          replay('unused', '42'),
+          replay('forbidden', 'await tools["write-marker"]({})'),
+          toolCall('wait', 'invalid', { cell_id: original, replay_code: '42', terminate: true }),
+          toolCall('wait', 'other', { cell_id: 'unknown', replay_code: '42' }),
+          responseEnded('ToolUse'),
+        )
+      },
+      () =>
+        Stream.make(
+          toolCall('wait', 'pause-replay', {
+            cell_id: original,
+            replay_code: 'await tools.read({path:"before.txt"}); for (;;) {}',
+            yield_time_ms: 0,
+          }),
+          responseEnded('ToolUse'),
+        ),
       ({ messages }) =>
         Stream.make(
-          toolCall('wait', 'collect', { cell_id: handle(messages) }),
+          toolCall('wait', 'stop-replay', { cell_id: handle(messages), terminate: true }),
           responseEnded('ToolUse'),
         ),
       stop,
     ])
+
+    const historical = testTool('read', {
+      lockMode: 'shared',
+      run: () => Effect.succeed('live data must not be read'),
+    })
 
     const nestedTool = testTool('write-marker', {
       lockMode: 'exclusive',
@@ -658,7 +708,7 @@ const recoverCrashedCell = async () => {
 
     const { beforeRecovery, events } = await withLoop(
       provider,
-      [nestedTool],
+      [nestedTool, historical],
       Effect.gen(function* () {
         const loop = yield* AgentLoop
         const store = yield* ThreadStore
@@ -701,7 +751,10 @@ describe('after a cell host crash', () => {
     expect(beforeRecovery.filter((event) => event._tag === 'CellEnded')).toEqual([])
 
     expect(
-      events.filter((event) => event._tag === 'CellStarted' || event._tag === 'CellEnded'),
+      events.filter(
+        (event) =>
+          (event._tag === 'CellStarted' || event._tag === 'CellEnded') && event.cellId === cellId,
+      ),
     ).toMatchObject([
       { _tag: 'CellStarted', cellId },
       { _tag: 'CellEnded', cellId, status: 'InterruptedByRestart' },
@@ -733,6 +786,102 @@ describe('after a cell host crash', () => {
         _tag: 'Failed',
         message: expect.stringContaining(`Restart interrupted cell ${cellId}.`),
       },
+    })
+  })
+
+  test('reconciles uncertain work and processes only the matching read receipt in a fresh cell', () => {
+    const { events, provider } = recovered
+    const cellId = handle(provider.requestAt(0).messages)
+
+    const report = provider.requestAt(1).messages.at(-1)
+
+    if (report?._tag !== 'ToolResult' || report.outcome._tag !== 'Failed') {
+      throw new Error('Expected a restart report.')
+    }
+
+    expect(report.outcome.message).toContain('line 2 read: Completed (recorded read)')
+    expect(report.outcome.message).toContain('line 3 write-marker: unknown after restart')
+    expect(report.outcome.message).not.toContain('recorded before crash')
+    expect(report.outcome.message).toContain('replay_code')
+
+    expect(provider.requestAt(2).messages.slice(-6)).toMatchObject([
+      {
+        toolCallId: 'recover',
+        outcome: {
+          _tag: 'Completed',
+          content: `Script completed. Historical reads from cell ${cellId}; no live tools ran.\n[["read"],"undefined","undefined","recorded before crash"]`,
+        },
+      },
+      {
+        toolCallId: 'different',
+        outcome: { _tag: 'Failed', message: expect.stringContaining('does not match') },
+      },
+      {
+        toolCallId: 'unused',
+        outcome: {
+          _tag: 'Failed',
+          message: expect.stringContaining('Expected all recorded reads'),
+        },
+      },
+      { toolCallId: 'forbidden', outcome: { _tag: 'Failed' } },
+      {
+        toolCallId: 'invalid',
+        outcome: { _tag: 'Failed', message: expect.stringContaining('without terminate') },
+      },
+      {
+        toolCallId: 'other',
+        outcome: {
+          _tag: 'Failed',
+          message: expect.stringContaining('No eligible interrupted reads'),
+        },
+      },
+    ])
+
+    expect(
+      events.filter((event) => event._tag === 'CellStarted' && event.replayOf === cellId),
+    ).toHaveLength(5)
+
+    expect(events.filter((event) => event._tag === 'ToolCallStarted' && event.nested)).toHaveLength(
+      2,
+    )
+  })
+
+  test('collects failed historical results and terminates a yielded replay by its own handle', () => {
+    const { events, provider } = recovered
+    const source = handle(provider.requestAt(0).messages)
+    const replay = handle(provider.requestAt(3).messages)
+
+    expect(replay).not.toBe(source)
+
+    const started = events.find(
+      (event) => event._tag === 'CellStarted' && event.toolCallId === 'different',
+    )
+
+    if (started?._tag !== 'CellStarted') {
+      throw new Error('Missing failed historical cell.')
+    }
+
+    expect(started).toMatchObject({ replayOf: source })
+
+    const result = (id: string) =>
+      events.find((event) => event._tag === 'ToolCallFinished' && event.toolCallId === id)
+
+    expect(result('different')).toMatchObject({
+      outcome: { _tag: 'Failed' },
+      cellDelivery: { cellId: started.cellId, status: 'Collected' },
+    })
+
+    expect(result('pause-replay')).toMatchObject({
+      cellDelivery: { cellId: replay, status: 'Yielded' },
+    })
+
+    expect(
+      events.find((event) => event._tag === 'CellEnded' && event.cellId === replay),
+    ).toMatchObject({ status: 'Interrupted' })
+
+    expect(result('stop-replay')).toMatchObject({
+      outcome: { _tag: 'Completed', content: expect.stringContaining('no live tools ran.') },
+      cellDelivery: { cellId: replay, status: 'Collected' },
     })
   })
 })

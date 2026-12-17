@@ -70,6 +70,8 @@ const eventLine = (now: () => number) =>
       ResponseRetryScheduled: ({ reason, attempt, retryAt }) =>
         `Model request failed (${reason}). Retry ${attempt} in ${Math.max(0, Math.ceil((retryAt - now()) / 1000))}s.`,
       CellStarted: ({ cellId }) => `Cell ${cellId.slice(0, 8)} started.`,
+      CellOutputLost: ({ cellId, status }) =>
+        `Cell ${cellId.slice(0, 8)} ${status}. Uncollected output lost on restart.`,
       CellEnded: ({ cellId, status }) => `Cell ${cellId.slice(0, 8)} ${status}.`,
       ToolCallStarted: ({ toolCallId, nested }) =>
         nested && `${nestedPrefix(nested)}${call(toolCallId, nested.name, nested.arguments)}`,

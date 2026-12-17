@@ -658,7 +658,7 @@ describe('after a process crash', () => {
           : [],
       ),
     ).toEqual([
-      [String(cellId), 2, 'checkpoint'],
+      [String(cellId), 2, 'read'],
       [String(cellId), 3, 'write-marker'],
     ])
 
@@ -697,7 +697,7 @@ describe('after a process crash', () => {
       },
       {
         _tag: 'RunNote',
-        text: `Restart interrupted cell ${cellId}. Its tools may have partly run. The cell was not replayed.`,
+        text: `Restart interrupted cell ${cellId}. Its tools may have partly run. The cell was not replayed. Use wait for recorded outcomes before retrying.`,
       },
     ])
   })

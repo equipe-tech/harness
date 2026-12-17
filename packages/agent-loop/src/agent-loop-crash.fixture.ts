@@ -26,7 +26,7 @@ const provider = scriptedProvider([
   () =>
     Stream.make(
       toolCall('exec', 'cell', {
-        code: '// @exec: {"yield_time_ms":0}\nawait tools.checkpoint({})\nawait tools["write-marker"]({})',
+        code: '// @exec: {"yield_time_ms":0}\nawait tools.read({path:"before.txt"})\nawait tools["write-marker"]({})',
       }),
       responseEnded('ToolUse'),
     ),
@@ -34,7 +34,7 @@ const provider = scriptedProvider([
 ])
 
 const tools = [
-  testTool('checkpoint', {
+  testTool('read', {
     lockMode: 'none',
     run: () => Effect.succeed('recorded before crash'),
   }),

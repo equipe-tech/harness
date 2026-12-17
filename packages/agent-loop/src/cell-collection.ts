@@ -21,9 +21,10 @@ export const waitedCell = ({
     : Option.none<string>()
 
 type CellHandle = {
+  readonly replayOf?: CellId
   readonly owner: string
   readonly runId: RunId
-  readonly ended: boolean
+  readonly ended: false | Extract<ThreadEvent, { _tag: 'CellOutputLost' }>['status']
 }
 
 type CellTracker = {
@@ -46,7 +47,7 @@ const endCell = (tracker: CellTracker, event: Extract<ThreadEvent, { _tag: 'Cell
   const cell = tracker.cells.get(event.cellId)
 
   if (cell && event.status !== 'InterruptedByRestart') {
-    tracker.cells.set(event.cellId, { ...cell, ended: true })
+    tracker.cells.set(event.cellId, { ...cell, ended: event.status })
   } else {
     tracker.cells.delete(event.cellId)
   }
@@ -69,6 +70,38 @@ const collectCells = (tracker: CellTracker, key: string) =>
     (cellId, cell) => cell.ended && (cell.owner === key || tracker.waits.get(key) === cellId),
   )
 
+const recordDelivery = (
+  tracker: CellTracker,
+  event: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,
+) => {
+  if (event.nested) {
+    return
+  }
+
+  const { cellDelivery, outcome } = event
+
+  if (cellDelivery) {
+    if (
+      cellDelivery.status === 'Collected' &&
+      tracker.cells.get(cellDelivery.cellId)?.runId === event.runId
+    ) {
+      tracker.cells.delete(cellDelivery.cellId)
+    }
+
+    return
+  }
+
+  if (
+    outcome._tag === 'Completed' &&
+    !(
+      typeof outcome.content === 'string' &&
+      outcome.content.startsWith('Script running with cell ID ')
+    )
+  ) {
+    collectCells(tracker, callKey(event.runId, event.toolCallId))
+  }
+}
+
 const trackCell = (tracker: CellTracker, event: ThreadEvent) => {
   switch (event._tag) {
     case 'CellStarted':
@@ -76,6 +109,7 @@ const trackCell = (tracker: CellTracker, event: ThreadEvent) => {
         owner: callKey(event.runId, event.toolCallId),
         runId: event.runId,
         ended: false,
+        ...(event.replayOf && { replayOf: event.replayOf }),
       })
 
       break
@@ -83,14 +117,16 @@ const trackCell = (tracker: CellTracker, event: ThreadEvent) => {
       endCell(tracker, event)
 
       break
+    case 'CellOutputLost':
+      tracker.cells.delete(event.cellId)
+
+      break
     case 'ItemCompleted':
       recordWait(tracker, event)
 
       break
     case 'ToolCallFinished':
-      if (!event.nested && event.outcome._tag === 'Completed') {
-        collectCells(tracker, callKey(event.runId, event.toolCallId))
-      }
+      recordDelivery(tracker, event)
 
       break
     case 'RunEnded':

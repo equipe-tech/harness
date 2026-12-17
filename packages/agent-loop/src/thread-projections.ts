@@ -404,20 +404,30 @@ export const recoveryEvents = (events: ReadonlyArray<ThreadEvent>): ReadonlyArra
 export const recoverCells = (
   events: ReadonlyArray<ThreadEvent>,
 ): ReadonlyArray<ThreadEventData> => {
-  const lost = new Map(Array.from(liveCells(events), ([cellId, { runId }]) => [cellId, runId]))
+  const recovered = Array.from(
+    liveCells(events),
+    ([cellId, { runId, replayOf }]): ThreadEventData => ({
+      _tag: 'CellEnded',
+      cellId,
+      runId,
+      status: 'InterruptedByRestart',
+      ...(replayOf && { replayOf }),
+    }),
+  )
 
-  for (const [cellId, { runId, ended }] of uncollectedCells(events)) {
+  for (const [cellId, { runId, ended, replayOf }] of uncollectedCells(events)) {
     if (ended) {
-      lost.set(cellId, runId)
+      recovered.push({
+        _tag: 'CellOutputLost',
+        cellId,
+        runId,
+        status: ended,
+        ...(replayOf && { replayOf }),
+      })
     }
   }
 
-  return Array.from(lost, ([cellId, runId]) => ({
-    _tag: 'CellEnded',
-    cellId,
-    runId,
-    status: 'InterruptedByRestart',
-  }))
+  return recovered
 }
 
 export const withAcceptedInput = (
@@ -438,15 +448,6 @@ export const withAcceptedInput = (
     })),
   ]
 }
-
-export const restartedCells = (events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
-  new Set(
-    events.flatMap((event) =>
-      event._tag === 'CellEnded' && event.runId === runId && event.status === 'InterruptedByRestart'
-        ? [event.cellId]
-        : [],
-    ),
-  )
 
 export const activeRun = (events: ReadonlyArray<ThreadEvent>): Option.Option<RunId> =>
   Option.fromUndefinedOr(projectThreadRun(events).runId)

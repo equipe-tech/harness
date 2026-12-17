@@ -8,7 +8,7 @@ import { Match, Option, Schema } from 'effect'
 
 import { heldPause } from './quota-pause.ts'
 import { projectResponses } from './run-usage.ts'
-import { clipTarget, describeToolCall, toolStatus } from './tool-step.ts'
+import { clipTarget, describeToolCall, questionTarget, toolStatus } from './tool-step.ts'
 
 type Work = Extract<TimelineEntry, { _tag: 'Work' }>
 
@@ -53,17 +53,6 @@ const callKey = ({ runId, toolCallId }: Pick<CallEvent, 'runId' | 'toolCallId'>)
 
 const stepKey = (event: CallEvent) =>
   `${event.runId}\0${event.toolCallId}\0${'nested' in event ? (event.nested?.cellId ?? '') : ''}`
-
-const questionTarget = ({ questions }: Tagged<'QuestionAsked' | 'TaskAsked'>) =>
-  clipTarget(
-    questions
-      .map(({ question, options }) =>
-        options.length === 0
-          ? question
-          : `${question} ${options.map(({ label }) => label).join(' / ')}`,
-      )
-      .join(' · '),
-  )
 
 const heldMessages = (history: ReadonlyArray<ThreadEvent>): ReadonlyArray<TimelineEntry> =>
   (heldPause(history)?.held ?? []).map(
@@ -264,13 +253,22 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
         const script = tools.get(`${event.runId}\0${event.toolCallId}\0`)
 
         if (script) {
+          collectors.delete(script)
+
+          hidden.delete(script)
+
           scripts.set(event.cellId, script)
 
           cells.set(script, 'Running')
         }
       },
+      CellOutputLost: () => {},
       CellEnded: (event) => {
         const script = scripts.get(event.cellId)
+
+        if (script && event.status === 'InterruptedByRestart' && cells.get(script) !== 'Running') {
+          return
+        }
 
         if (script) {
           cells.set(script, event.status)
@@ -443,6 +441,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
 const pauseCleanup = new Set<ThreadEvent['_tag']>([
   'CommandSessionClosed',
   'CellEnded',
+  'CellOutputLost',
   'ToolCallFinished',
   'InputWithdrawn',
 ])

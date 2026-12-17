@@ -23,6 +23,13 @@ export const NestedToolCall = Schema.Struct({
 
 export type NestedToolCall = typeof NestedToolCall.Type
 
+const CellDelivery = Schema.Struct({
+  cellId: CellId,
+  status: Schema.Literals(['Yielded', 'Collected']),
+})
+
+export type CellDelivery = typeof CellDelivery.Type
+
 export const ModelUsage = Schema.Struct({
   input: Schema.Natural,
   output: Schema.Natural,
@@ -149,12 +156,24 @@ export const ThreadEventData = Schema.Union([
     attempt: Schema.Int.check(Schema.isGreaterThan(0)),
     retryAt: Schema.Natural,
   }),
-  Schema.TaggedStruct('CellStarted', { runId: RunId, cellId: CellId, toolCallId: ToolCallId }),
+  Schema.TaggedStruct('CellStarted', {
+    runId: RunId,
+    cellId: CellId,
+    toolCallId: ToolCallId,
+    replayOf: Schema.optionalKey(CellId),
+  }),
   Schema.TaggedStruct('CellEnded', {
     runId: RunId,
     cellId: CellId,
     status: Schema.Literals(['Completed', 'Failed', 'Interrupted', 'InterruptedByRestart']),
     workerShutdown: Schema.optionalKey(CellWorkerShutdown),
+    replayOf: Schema.optionalKey(CellId),
+  }),
+  Schema.TaggedStruct('CellOutputLost', {
+    runId: RunId,
+    cellId: CellId,
+    status: Schema.Literals(['Completed', 'Failed', 'Interrupted']),
+    replayOf: Schema.optionalKey(CellId),
   }),
   Schema.TaggedStruct('ToolCallStarted', {
     runId: RunId,
@@ -165,6 +184,7 @@ export const ThreadEventData = Schema.Union([
     runId: RunId,
     toolCallId: ToolCallId,
     outcome: ToolOutcome,
+    cellDelivery: Schema.optionalKey(CellDelivery),
     nested: Schema.optionalKey(Schema.Struct({ cellId: CellId, line: ScriptLine })),
   }),
   Schema.TaggedStruct('CommandSessionOpened', {

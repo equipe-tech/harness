@@ -79,6 +79,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0069](0069-share-thread-alerts-across-notification-channels.md) | Share thread alerts across notification channels | Accepted |
 | [0070](0070-show-desktop-updates-through-a-preload-bridge.md) | Show desktop updates through a preload bridge | Accepted |
 | [0071](0071-commit-cell-values-with-success.md) | Commit cell values with success | Accepted |
+| [0072](0072-recover-reads-without-repeating-effects.md) | Recover reads without repeating effects | Accepted |
 
 ## When to write an ADR
 
