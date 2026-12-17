@@ -109,30 +109,31 @@ export const toolDefinition = <A, O>({
   return scriptInputKey === undefined ? formatted : { ...formatted, scriptInputKey }
 }
 
-export const defineTool = <A, O extends ToolOutput>({
-  name,
-  description,
-  inputSchema,
-  outputSchema,
-  lockMode,
-  yieldOnStop = false,
-  format,
-  scriptInputKey,
-  allowExtraArguments = false,
-  run,
-  fileOperations,
-}: DefinitionInput<A, O> & {
-  readonly outputSchema: Schema.Codec<O, O>
+type ToolSpec<A, O extends ToolOutput> = DefinitionInput<A, O> & {
   readonly lockMode: ToolLockMode | ((args: A) => ToolLockMode)
   readonly yieldOnStop?: boolean
   readonly allowExtraArguments?: boolean
-  readonly run: (
-    args: A,
-    context: ToolContext,
-    stop?: ToolStop,
-  ) => Effect.Effect<O, ToolFailure | ToolStopped>
   readonly fileOperations?: (args: A) => ReadonlyArray<FileOperation>
-}): Tool => {
+}
+
+type RunTool<A, O extends ToolOutput> = (
+  args: A,
+  context: ToolContext,
+  stop?: ToolStop,
+) => Effect.Effect<O, ToolFailure | ToolStopped>
+
+export const compileTool = <A, O extends ToolOutput = ToolOutput>(spec: ToolSpec<A, O>) => {
+  const {
+    name,
+    inputSchema,
+    lockMode,
+    yieldOnStop = false,
+    scriptInputKey,
+    allowExtraArguments,
+    fileOperations,
+  } = spec
+
+  const definition = toolDefinition(spec)
   const options = { onExcessProperty: allowExtraArguments ? 'ignore' : 'error' } as const
   const decode = Schema.decodeUnknownEffect(inputSchema, options)
   const decodeOption = Schema.decodeUnknownOption(inputSchema, options)
@@ -140,15 +141,8 @@ export const defineTool = <A, O extends ToolOutput>({
   const scriptInput = (input: Schema.Json, nested?: boolean) =>
     nested && scriptInputKey && typeof input === 'string' ? { [scriptInputKey]: input } : input
 
-  return {
-    definition: toolDefinition({
-      name,
-      description,
-      inputSchema,
-      outputSchema,
-      format,
-      scriptInputKey,
-    }),
+  const bind = (run: RunTool<A, O>): Tool => ({
+    definition,
     yieldOnStop,
     fileOperations: (input, nested) =>
       fileOperations
@@ -170,8 +164,17 @@ export const defineTool = <A, O extends ToolOutput>({
           run: (context, stop) => run(args, context, stop),
         })),
       ),
-  }
+  })
+
+  return { definition, bind }
 }
+
+export const defineTool = <A, O extends ToolOutput>(
+  spec: ToolSpec<A, O> & {
+    readonly outputSchema: Schema.Codec<O, O>
+    readonly run: RunTool<A, O>
+  },
+): Tool => compileTool(spec).bind(spec.run)
 
 export const registryFileOperations =
   (registry: Pick<ToolRegistry['Service'], 'get'>) =>

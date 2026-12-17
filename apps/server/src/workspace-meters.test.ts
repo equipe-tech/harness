@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { modelToolDefinitions } from '@harness/agent-loop/code-mode-tools'
+import { codeModeCatalog } from '@harness/agent-loop/code-mode-tools'
 import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect } from 'effect'
@@ -29,7 +29,7 @@ test('counts the delegate tool in the context estimate of a coordinator only', (
 
   const sources: MeterSources = {
     models,
-    tools: { coordinator: modelToolDefinitions([], models), worker: modelToolDefinitions([]) },
+    tools: codeModeCatalog([], models),
     accounts: Effect.succeed([]),
   }
 
@@ -51,7 +51,7 @@ test('counts the delegate tool in the context estimate of a coordinator only', (
   expect([
     contextMeter({ ...row, coordinator: null }, history, sources)?.context,
     contextMeter({ ...row, coordinator: ThreadId.make('coordinator') }, history, sources)?.context,
-  ]).toEqual([61, 37])
+  ]).toEqual([59, 35])
 })
 
 test('measures the context of a large-window model against its compaction window', () => {

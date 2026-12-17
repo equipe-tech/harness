@@ -8,7 +8,7 @@ import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, FileSystem, Layer, Schema } from 'effect'
 
 import { TraceRetention } from './server-trace.ts'
-import { coordinatorThread, lockedCatalogWrite } from './thread-archive.ts'
+import { coordinatorThread, lockedCatalogWrite, withWorkerLocks } from './thread-archive.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
@@ -90,7 +90,12 @@ export const threadDeletionLayer = (database: string) =>
           const removed = yield* lockedCatalogWrite(
             database,
             id,
-            catalog.deletions.remove(id, members, pending),
+            withWorkerLocks(
+              database,
+              id,
+              members.map((member) => member.id),
+              catalog.deletions.remove(id, members, pending),
+            ),
           ).pipe(
             Effect.provideService(FileSystem.FileSystem, fs),
             Effect.provideService(ThreadCatalog, catalog),

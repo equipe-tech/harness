@@ -246,7 +246,7 @@ const serve = Effect.fnUntraced(function* (
       catalog,
       homedir(),
       titleOnHandoff,
-      renameBranch,
+      tools.loop,
       { models, usage },
     ).pipe(
       Layer.tap((execution) =>

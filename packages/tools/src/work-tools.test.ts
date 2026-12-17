@@ -103,12 +103,14 @@ test('passes a command session between nested tools inside one cell', async () =
   expect(execDescription).toContain('tools.write_stdin(')
 
   const commandResult =
-    'Promise<{ wall_time_seconds: number; original_token_count: number; truncated_tokens: number; output: string; session_id?: number; exit_code?: number }>'
+    'type Result1 = { wall_time_seconds: number; original_token_count: number; truncated_tokens: number; output: string; session_id?: number; exit_code?: number }'
+
+  expect(execDescription.split(commandResult)).toHaveLength(2)
 
   for (const name of ['exec_command', 'write_stdin']) {
     const line = execDescription.split('\n').find((entry) => entry.startsWith(`tools.${name}(`))
 
-    expect(line?.endsWith(`): ${commandResult}`)).toBe(true)
+    expect(line?.endsWith('): Promise<Result1>')).toBe(true)
   }
 
   expect(execDescription).toMatch(

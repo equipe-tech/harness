@@ -4,18 +4,19 @@ import { Effect, Option, Schema } from 'effect'
 
 import { askTool } from './ask-tool.ts'
 import { waitToolName } from './cell-collection.ts'
-import { cellOutputLimit, cellTransportLimit, clipCellText } from './cell-protocol.ts'
+import { cellTransportLimit } from './cell-protocol.ts'
 import type { CellObservation, CellOwner, CodeModeCells } from './code-mode-cells.ts'
+import { execDescription } from './code-mode-declarations.ts'
 import type { ModelCapability } from './model-provider.ts'
 import { delegateTool, delegateToolName, messageWorkerTool } from './task-delegation.ts'
+import type { ToolOutputSpill } from './tool-output.ts'
 import type { ToolInvocation, ToolOutcomeProjection } from './tool-pipeline.ts'
-import { defineTool, toolDefinition, ToolFailure } from './tool-registry.ts'
-import type { Tool, ToolDefinition } from './tool-registry.ts'
+import { compileTool, ToolFailure, ToolRegistry } from './tool-registry.ts'
+import type { Tool, ToolCallIdentity, ToolDefinition } from './tool-registry.ts'
 
 const defaultYieldMs = 10_000
 const defaultMaxTokens = 10_000
 const observationLimitMs = 300_000
-const bytesPerToken = 4
 
 const SafeNatural = Schema.Natural.check(Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER))
 
@@ -100,141 +101,28 @@ const parseSource = (code: string) => {
   })
 }
 
-const JsonObject = Schema.Record(Schema.String, Schema.Json)
-const object = Schema.decodeUnknownOption(JsonObject)
-
-const JsonArray = Schema.decodeUnknownOption(Schema.Array(Schema.Json))
-
-const describe = (
-  value: Schema.Json,
-  definitions?: Readonly<Record<string, Schema.Json>>,
-  depth = 0,
-): string => {
-  const schema = object(value)
-
-  if (Option.isNone(schema)) {
-    return 'unknown'
-  }
-
-  const {
-    type,
-    properties,
-    required,
-    items,
-    anyOf,
-    enum: values,
-    const: literal,
-    $ref,
-  } = schema.value
-
-  if (typeof $ref === 'string') {
-    return describe(
-      depth < 8 ? (definitions?.[$ref.slice(8)] ?? null) : null,
-      definitions,
-      depth + 1,
-    )
-  }
-
-  if (literal !== undefined) {
-    return JSON.stringify(literal)
-  }
-
-  if (Array.isArray(values)) {
-    return values.map((entry) => JSON.stringify(entry)).join(' | ')
-  }
-
-  const options = Option.getOrUndefined(JsonArray(anyOf))
-
-  if (options) {
-    return options.map((entry) => describe(entry, definitions, depth + 1)).join(' | ')
-  }
-
-  return describeType(
-    type,
-    properties,
-    required,
-    (entry) => (depth < 8 ? describe(entry, definitions, depth + 1) : 'unknown'),
-    items,
-  )
-}
-
-const isIdentifier = (name: string) => /^[A-Za-z_$][\w$]*$/.test(name)
-
-const describeType = (
-  type: Schema.Json | undefined,
-  properties: Schema.Json | undefined,
-  required: Schema.Json | undefined,
-  describe: (entry: Schema.Json) => string,
-  items: Schema.Json | undefined,
+const present = (
+  render: ToolOutputSpill['Service']['render'],
+  identity: ToolCallIdentity,
+  { cellId, state, output, truncated }: CellObservation,
+  maxTokens?: number | null,
 ) => {
-  switch (type) {
-    case 'array':
-      return `Array<${describe(items ?? null)}>`
-    case 'object': {
-      const fields = Object.entries(Option.getOrElse(object(properties), () => ({})))
+  const lines = (heading: string, ...parts: ReadonlyArray<string | undefined>) => {
+    const body = parts.filter(Boolean).join('\n')
 
-      if (fields.length === 0) {
-        return 'Record<string, unknown>'
-      }
-
-      const keys = new Set(Array.isArray(required) ? required : [])
-
-      return `{ ${fields.map(([key, field]) => `${isIdentifier(key) ? key : JSON.stringify(key)}${keys.has(key) ? '' : '?'}: ${describe(field)}`).join('; ')} }`
-    }
-    case 'integer':
-      return 'number'
-    default:
-      return typeof type === 'string' && ['number', 'string', 'boolean', 'null'].includes(type)
-        ? type
-        : 'unknown'
-  }
-}
-
-const signature = (schema: Schema.Json) =>
-  describe(schema, Option.getOrUndefined(object(Option.getOrUndefined(object(schema))?.$defs)))
-
-const declaration = ({
-  name,
-  description,
-  inputSchema,
-  outputSchema,
-  scriptInputKey,
-}: ToolDefinition) => {
-  const accessor = isIdentifier(name) ? `.${name}` : `[${JSON.stringify(name)}]`
-
-  return [
-    `tools${accessor}(args: ${scriptInputKey ? 'string | ' : ''}${signature(inputSchema)}): Promise<${outputSchema === undefined ? 'unknown' : signature(outputSchema)}>`,
-    description,
-  ].join('\n')
-}
-
-const execDescription = (tools: ReadonlyArray<ToolDefinition>) =>
-  [
-    'Run JavaScript in a fresh isolated cell. Send raw source or use the JSON code field, without Markdown fences.',
-    'Await tools.name(args). Failures reject the promise. Use Promise.all for independent calls. Only text(value) and the last expression return output. There are no timers or imports.',
-    'After 10000 ms, an unfinished cell yields its ID. Use wait to collect it without rerunning the script. A first-line pragma such as // @exec: {"yield_time_ms": 1000, "max_output_tokens": 2000} sets the yield time and output budget.',
-    '\nAvailable tools:',
-    ...tools.map(declaration),
-  ].join('\n\n')
-
-const present = ({ cellId, state, output }: CellObservation, maxTokens?: number | null) => {
-  const lines = (heading: string, value?: string) => {
-    const body = [output, value].filter((entry) => entry !== undefined && entry !== '').join('\n')
-
-    const budget =
-      Math.min(maxTokens ?? defaultMaxTokens, cellOutputLimit / bytesPerToken) * bytesPerToken
-
-    const preview = clipCellText(body, budget)
-    const notice = preview.length < body.length ? '\n[Cell output truncated.]' : ''
-
-    return heading + (preview ? '\n' + preview : '') + notice
+    return render(identity, {
+      prefix: body ? heading + '\n' : heading,
+      body,
+      maxTokens: maxTokens ?? defaultMaxTokens,
+      truncated: truncated === true || ('truncated' in state && state.truncated === true),
+    })
   }
 
   switch (state._tag) {
     case 'Yielded':
-      return Effect.succeed(lines(`Script running with cell ID ${cellId}`))
+      return lines(`Script running with cell ID ${cellId}`, output)
     case 'Completed':
-      return Effect.succeed(lines('Script completed.', state.value))
+      return lines('Script completed.', output, state.value)
     case 'Interrupted': {
       const reasons = {
         Cancelled: 'the run was cancelled',
@@ -244,77 +132,73 @@ const present = ({ cellId, state, output }: CellObservation, maxTokens?: number 
         Interrupted: 'execution was interrupted',
       }
 
-      return Effect.succeed(
-        lines(
-          `Script stopped (cell ID ${cellId}) because ${reasons[state.reason]}. Its tools may have partly run.`,
-        ),
+      return lines(
+        `Script stopped (cell ID ${cellId}) because ${reasons[state.reason]}. Its tools may have partly run.`,
+        output,
       )
     }
     case 'Failed': {
       const location = state.line === undefined ? '' : ` on line ${state.line}`
 
-      return Effect.fail(
-        new ToolFailure({ message: lines(`Script failed${location}: ${state.message}`) }),
-      )
+      return render(identity, {
+        prefix: `Script failed${location}: `,
+        body: [state.message, output].filter(Boolean).join('\n'),
+        maxTokens: maxTokens ?? defaultMaxTokens,
+        truncated: truncated === true || state.truncated === true,
+      }).pipe(Effect.flatMap((message) => new ToolFailure({ message })))
     }
   }
 }
 
-const buildExecSpec = (definitions: ReadonlyArray<ToolDefinition>) => ({
-  name: 'exec',
-  description: execDescription(definitions),
-  inputSchema: ExecInput,
-  format: { type: 'grammar', syntax: 'lark', definition: grammar } as const,
-})
-
-const execSpecCache = new WeakMap<ReadonlyArray<ToolDefinition>, ReturnType<typeof buildExecSpec>>()
-
-const execSpec = (definitions: ReadonlyArray<ToolDefinition>) => {
-  const cached = execSpecCache.get(definitions)
-
-  if (cached !== undefined) {
-    return cached
-  }
-
-  const built = buildExecSpec(definitions)
-
-  execSpecCache.set(definitions, built)
-
-  return built
-}
-
-const waitSpec = {
+const wait = compileTool({
   name: waitToolName,
   description:
     'Wait for a yielded exec cell. Pass its cell_id. Returns new output and completion, or yields the same ID again after 10000 ms by default. Set terminate to stop the cell and cancel its pending calls.',
   inputSchema: WaitInput,
-}
+  lockMode: 'none',
+  yieldOnStop: true,
+  allowExtraArguments: true,
+})
 
-export const parkingToolNames: ReadonlySet<string> = new Set([
-  askTool.name,
-  delegateToolName,
-  messageWorkerTool.name,
-])
+const parkingToolNames = new Set([askTool.name, delegateToolName, messageWorkerTool.name])
 
-export const modelToolDefinitions = (
+export const codeModeCatalog = (
   definitions: ReadonlyArray<ToolDefinition>,
-  delegation?: ReadonlyArray<ModelCapability>,
-): ReadonlyArray<ToolDefinition> => {
+  models?: ReadonlyArray<ModelCapability>,
+) => {
   const work = definitions.filter(({ name }) => !parkingToolNames.has(name))
+  const names = work.map(({ name }) => name)
 
-  return [
-    toolDefinition(execSpec(work)),
-    toolDefinition(waitSpec),
-    askTool,
-    ...(delegation ? [delegateTool(delegation), messageWorkerTool] : []),
-  ]
+  const exec = compileTool({
+    name: 'exec',
+    description: execDescription(work),
+    inputSchema: ExecInput,
+    format: { type: 'grammar', syntax: 'lark', definition: grammar },
+    lockMode: 'none',
+    yieldOnStop: true,
+  })
+
+  const worker: ReadonlyArray<ToolDefinition> = [exec.definition, wait.definition, askTool]
+
+  const coordinator: ReadonlyArray<ToolDefinition> = models
+    ? [...worker, delegateTool(models), messageWorkerTool]
+    : worker
+
+  const workTools = (registry: ToolRegistry['Service']) =>
+    ToolRegistry.of({
+      definitions: work,
+      get: (name) => (names.includes(name) ? registry.get(name) : Option.none()),
+    })
+
+  return { worker, coordinator, names, exec, workTools }
 }
 
 export const codeModeTools = (
   cells: typeof CodeModeCells.Service,
   owner: CellOwner,
   restarted: ReadonlySet<CellId>,
-  definitions: ReadonlyArray<ToolDefinition>,
+  catalog: ReturnType<typeof codeModeCatalog>,
+  render: ToolOutputSpill['Service']['render'],
   dispatch: (
     call: ToolInvocation,
     project: ToolOutcomeProjection,
@@ -338,57 +222,46 @@ export const codeModeTools = (
     )
 
   return [
-    defineTool({
-      ...execSpec(definitions),
-      outputSchema: Schema.String,
-      lockMode: 'none',
-      yieldOnStop: true,
-      run: ({ code }, { toolCallId }, stop) =>
-        Effect.gen(function* () {
-          const { source, yieldTimeMs, maxTokens } = yield* parseSource(code)
+    catalog.exec.bind(({ code }, context, stop) =>
+      Effect.gen(function* () {
+        const { source, yieldTimeMs, maxTokens } = yield* parseSource(code)
 
-          const start = () =>
-            cells.start({
-              ...owner,
-              toolCallId,
-              source,
-              tools: definitions.map(({ name }) => name),
-              invoke,
-            })
-
-          const cellId = yield* stop ? stop.commit(start) : start()
-          const yieldRequested = stop?.requested.pipe(Effect.asVoid) ?? Effect.never
-          const observation = yield* cells.observe(owner, cellId, { yieldTimeMs, yieldRequested })
-
-          return yield* present(observation, maxTokens)
-        }),
-    }),
-    defineTool({
-      ...waitSpec,
-      outputSchema: Schema.String,
-      lockMode: 'none',
-      yieldOnStop: true,
-      allowExtraArguments: true,
-      run: ({ cell_id, yield_time_ms, max_tokens, terminate }, _context, stop) =>
-        Effect.gen(function* () {
-          if (stop) {
-            yield* stop.commit(() => Effect.void)
-          }
-
-          if (restarted.has(cell_id)) {
-            return yield* new ToolFailure({
-              message: `Restart interrupted cell ${cell_id}. Work may have partly run; the cell was not replayed.`,
-            })
-          }
-
-          const observation = yield* cells.observe(owner, cell_id, {
-            yieldRequested: stop?.requested.pipe(Effect.asVoid) ?? Effect.never,
-            yieldTimeMs: observationTime(yield_time_ms),
-            terminate: terminate === true,
+        const start = () =>
+          cells.start({
+            ...owner,
+            toolCallId: context.toolCallId,
+            source,
+            tools: catalog.names,
+            invoke,
           })
 
-          return yield* present(observation, max_tokens)
-        }),
-    }),
+        const cellId = yield* stop ? stop.commit(start) : start()
+        const yieldRequested = stop?.requested.pipe(Effect.asVoid) ?? Effect.never
+        const observation = yield* cells.observe(owner, cellId, { yieldTimeMs, yieldRequested })
+
+        return yield* present(render, context, observation, maxTokens)
+      }),
+    ),
+    wait.bind(({ cell_id, yield_time_ms, max_tokens, terminate }, context, stop) =>
+      Effect.gen(function* () {
+        if (stop) {
+          yield* stop.commit(() => Effect.void)
+        }
+
+        if (restarted.has(cell_id)) {
+          return yield* new ToolFailure({
+            message: `Restart interrupted cell ${cell_id}. Work may have partly run; the cell was not replayed.`,
+          })
+        }
+
+        const observation = yield* cells.observe(owner, cell_id, {
+          yieldRequested: stop?.requested.pipe(Effect.asVoid) ?? Effect.never,
+          yieldTimeMs: observationTime(yield_time_ms),
+          terminate: terminate === true,
+        })
+
+        return yield* present(render, context, observation, max_tokens)
+      }),
+    ),
   ]
 }

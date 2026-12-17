@@ -160,7 +160,7 @@ test('runs a tool before the Codex response ends and replays the committed resul
 
 test('advertises a grammar and replays a multiline Codex call with its custom output', async () => {
   const requests: Array<Schema.Json> = []
-  const source = '// @exec: {"max_output_tokens":2}\ntext("abcde😀hidden")\n'
+  const source = '// @exec: {"max_output_tokens":2}\ntext("abc😀hidden")\n'
 
   const provider = backendLayer((input) =>
     Effect.gen(function* () {
@@ -231,7 +231,9 @@ test('advertises a grammar and replays a multiline Codex call with its custom ou
       {
         type: 'custom_tool_call_output',
         call_id: 'call_script',
-        output: 'Script completed.\nabcde\n[Cell output truncated.]',
+        output: expect.stringMatching(
+          /^Script completed\.\nabc…dden\n\[Output truncated\. Full output: .+call_script-.+\.txt\]$/,
+        ),
       },
     ],
   })

@@ -8,6 +8,7 @@ import { askTool, decodeAsk } from './ask-tool.ts'
 import { ProviderError, selectModelSettings } from './model-provider.ts'
 import type { ModelProvider, ModelRequest, ProviderEvent } from './model-provider.ts'
 import { traceModelResponse } from './model-response-span.ts'
+import { promptCharacters } from './prompt-characters.ts'
 import type { QuotaLedger } from './quota-ledger.ts'
 import {
   decodeTask,
@@ -108,12 +109,6 @@ export const responseFailure = ({
 
   return undefined
 }
-
-export const promptCharacters = ({
-  systemPrompt,
-  tools,
-}: Pick<ModelRequest, 'systemPrompt' | 'tools'>) =>
-  systemPrompt.length + JSON.stringify(tools).length
 
 export const makeResponseRunner = (
   store: typeof ThreadStore.Service,

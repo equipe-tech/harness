@@ -18,7 +18,7 @@ import {
   toolCall,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
-import { modelToolDefinitions } from './code-mode-tools.ts'
+import { codeModeCatalog } from './code-mode-tools.ts'
 import { ProviderError } from './model-provider.ts'
 import type { ProviderEvent } from './model-provider.ts'
 import { ThreadStore } from './thread-store.ts'
@@ -44,7 +44,7 @@ test('estimates and sends one built-in ask even when the work registry declares 
   )
 
   const request = provider.requestAt(0)
-  const estimation = modelToolDefinitions(tools.map(({ definition }) => definition))
+  const estimation = codeModeCatalog(tools.map(({ definition }) => definition)).worker
 
   expect(request.tools.map(({ name }) => name)).toEqual(['exec', 'wait', 'ask'])
   expect(estimation).toEqual(request.tools)
@@ -271,7 +271,7 @@ test('commits the usage of each ended response with its model and prompt size', 
       decision: 'End',
       model: 'stub',
       usage,
-      promptCharacters: 3035,
+      promptCharacters: 2861,
     },
   ])
 })

@@ -1,6 +1,5 @@
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import { TaskDelegation } from '@harness/agent-loop/task-delegation'
-import type { Tool } from '@harness/agent-loop/tool-registry'
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { RunObserver } from '@harness/thread-runtime/run-observation'
@@ -9,7 +8,7 @@ import {
   runtimeConfiguration,
   workToolServices,
 } from '@harness/thread-runtime/thread-runtime'
-import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
+import type { RuntimeLoop, SavedThread } from '@harness/thread-runtime/thread-runtime'
 import { resolveStoredModelSettings } from '@harness/thread-runtime/thread-settings'
 import { CommandSessions } from '@harness/tools/command-sessions'
 import { Context, Duration, Effect, Exit, FileSystem, Layer, ScopedCache } from 'effect'
@@ -22,7 +21,7 @@ export const makeThreadEnvironment = <E>(
   database: string,
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
   observe: RunObserver['Service'],
-  renameBranch?: Tool,
+  runtimeLoop?: RuntimeLoop,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -61,7 +60,7 @@ export const makeThreadEnvironment = <E>(
         const settings = runtimeConfiguration({ ...thread, ...selection })
 
         const built = yield* Layer.build(
-          harnessRuntimeLayer(database, thread.cwd, settings, renameBranch).pipe(
+          harnessRuntimeLayer(database, thread.cwd, settings, runtimeLoop).pipe(
             Layer.provide([
               Layer.succeedContext(tools),
               Layer.succeedContext(provider),

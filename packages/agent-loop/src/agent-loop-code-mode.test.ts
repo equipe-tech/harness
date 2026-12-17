@@ -232,7 +232,12 @@ test('yields a pending wait on interrupt input and returns the same cell ID', as
   expect(requests.requestAt(3).messages.at(-1)).toMatchObject({
     _tag: 'ToolResult',
     toolCallId: 'last-wait',
-    outcome: { _tag: 'Completed', content: 'Script completed.\ncoll\n[Cell output truncated.]' },
+    outcome: {
+      _tag: 'Completed',
+      content: expect.stringMatching(
+        /^Script completed\.\nco…ed\n\[Output truncated\. Full output: .+last-wait-.+\.txt\]$/,
+      ),
+    },
   })
 })
 
