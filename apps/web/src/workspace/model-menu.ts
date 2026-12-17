@@ -270,12 +270,6 @@ export const modelMenu = <M>(h: Html.H<M>, menu: ModelMenu<M>) => {
 
   const modelOf = (value: string) => models.find(({ id }) => `model:${id}` === value)
 
-  const summaryOf = (model: ModelChoice) => {
-    const selected = chosen.choice?.provider === model.provider ? chosen.account : null
-
-    return availabilitySummary(menu.accounts, model, selected)
-  }
-
   return Combobox(h, {
     key: menu.key,
     props: {
@@ -340,7 +334,6 @@ export const modelMenu = <M>(h: Html.H<M>, menu: ModelMenu<M>) => {
                           .children(
                             model && providerIcon(h, model.provider),
                             h.span.class('truncate').children(label),
-                            model && accountHint(h, summaryOf(model)),
                             combobox
                               .itemIndicator({ element: h.span.class('menu-check'), value })
                               ?.children(icon(h, 'check')),
