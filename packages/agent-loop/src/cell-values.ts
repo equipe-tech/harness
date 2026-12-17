@@ -6,7 +6,7 @@ const threadLimit = 1024 * 1024
 const keyCountLimit = 1024
 const writeLimit = 2 * keyCountLimit
 
-const parseJson = Schema.decodeOption(Schema.fromJsonString(Schema.Json))
+export const decodeCellJson = Schema.decodeOption(Schema.fromJsonString(Schema.Json))
 
 const Key = Schema.NonEmptyString.check(
   Schema.makeFilter((key) => key.isWellFormed() && !key.includes('\0')),
@@ -15,7 +15,7 @@ const Key = Schema.NonEmptyString.check(
 
 const Value = Schema.String.check(
   Schema.makeFilter(
-    (json) => Buffer.byteLength(json) <= cellValueLimit && Option.isSome(parseJson(json)),
+    (json) => Buffer.byteLength(json) <= cellValueLimit && Option.isSome(decodeCellJson(json)),
   ),
 )
 
@@ -26,20 +26,21 @@ const totalBytes = (values: ReadonlyArray<readonly [string, string | null]>) =>
     0,
   )
 
+const withinThreadLimit = Schema.makeFilter(
+  (values: ReadonlyArray<readonly [string, string | null]>) =>
+    totalBytes(values) <= threadLimit && new Map(values).size === values.length,
+)
+
 export const CellValues = Schema.Array(Schema.Tuple([Key, Value])).check(
   Schema.isMaxLength(keyCountLimit),
-  Schema.makeFilter(
-    (values) => totalBytes(values) <= threadLimit && new Map(values).size === values.length,
-  ),
+  withinThreadLimit,
 )
 
 export type CellValues = typeof CellValues.Type
 
 export const CellWrites = Schema.Array(Schema.Tuple([Key, Schema.NullOr(Value)])).check(
   Schema.isMaxLength(writeLimit),
-  Schema.makeFilter(
-    (writes) => totalBytes(writes) <= threadLimit && new Map(writes).size === writes.length,
-  ),
+  withinThreadLimit,
 )
 
 export type CellWrites = typeof CellWrites.Type

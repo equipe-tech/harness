@@ -1,5 +1,5 @@
+import { cellImageByteLimit } from '@harness/contracts/cell-script'
 import { attachmentCountLimit, detectImageMediaType } from '@harness/contracts/input-attachment'
-import { cellImageByteLimit } from '@harness/contracts/thread-event'
 import { Result } from 'effect'
 import { Base64 } from 'effect/encoding'
 import type { JSValueHandle, QuickJS } from 'quickjs-wasi'
