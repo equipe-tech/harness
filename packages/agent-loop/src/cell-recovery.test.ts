@@ -239,3 +239,29 @@ test('recovers the original checkpoint and its reads when restart loses the unco
     },
   })
 })
+
+test('does not let a wait from a different run collect a lost result from a legacy journal', () => {
+  const later = RunId.make('other')
+  const wait = ToolCallId.make('wait')
+
+  const history = sequenced([
+    start,
+    { ...end, status: 'Completed' },
+    {
+      _tag: 'ItemCompleted',
+      runId: later,
+      responseId: ResponseId.make('response'),
+      item: { _tag: 'ToolCall', toolCallId: wait, name: 'wait', arguments: { cell_id: cellId } },
+    },
+    {
+      _tag: 'ToolCallFinished',
+      runId: later,
+      toolCallId: wait,
+      outcome: { _tag: 'Completed', content: 'Script completed.' },
+    },
+  ])
+
+  expect(recoverCells(history)).toEqual([
+    { _tag: 'CellOutputLost', runId, cellId, status: 'Completed' },
+  ])
+})
