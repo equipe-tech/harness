@@ -13,7 +13,7 @@ import { conversationPages, visibleStep } from '../conversation-pages.ts'
 import type { ConversationEntry } from '../conversation-pages.ts'
 import { limitPause, quotaPaused } from '../quota-pause.ts'
 import { retryWait, runActivity } from '../run-activity.ts'
-import { unrecordedStopText } from '../run-stop.ts'
+import { recordedStop, runStopText, unrecordedStopText } from '../run-stop.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { cancelTimelineGlide } from '../timeline-glide.ts'
 import { turnScrollTop } from '../timeline-scroll.ts'
@@ -373,6 +373,16 @@ const tailView = <M>(
   stopped !== undefined && unrecordedStopView(h, stopped, retry),
 ]
 
+const failureAnnouncement = (thread: ThreadDetail, fallback: string | undefined) => {
+  if (thread.status !== 'Failed' || quotaPaused(thread)) {
+    return undefined
+  }
+
+  const stop = recordedStop(thread)
+
+  return stop ? runStopText(stop) : fallback
+}
+
 const contentView = <M>(
   h: Html.H<M>,
   thread: ThreadDetail,
@@ -396,6 +406,11 @@ const contentView = <M>(
   ].flat()
 
   return content.children(
+    h.span
+      .key('failure-announcement')
+      .class('visually-hidden')
+      .attr('aria-live', 'assertive')
+      .children(failureAnnouncement(thread, stopped)),
     pageList(h, thread, workers, display, history, first, 'History', retry),
     sequence === undefined
       ? tail

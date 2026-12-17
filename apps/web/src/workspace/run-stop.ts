@@ -1,7 +1,8 @@
 import type { ThreadDetail, TimelineEntry } from '@harness/contracts/workspace-rpc'
+import { Function } from 'effect'
 
 import { quotaPaused } from './quota-pause.ts'
-import { turnsOf } from './turns.ts'
+import { latestTurn } from './turns.ts'
 
 type RunStopped = Extract<TimelineEntry, { _tag: 'RunStopped' }>
 
@@ -39,18 +40,31 @@ export const runStopText = ({ cause, reason }: RunStopped) =>
 
 type StoppedThread = Pick<
   ThreadDetail,
-  'status' | 'failure' | 'timeline' | 'quotaResume' | 'archivedAt' | 'coordinator'
+  'status' | 'stopSequence' | 'failure' | 'timeline' | 'quotaResume' | 'archivedAt' | 'coordinator'
 >
 
-export const unrecordedStopText = (thread: StoppedThread) => {
-  const { lead, turns } = turnsOf(thread.timeline)
-  const entries = turns.at(-1) ?? lead
+const latestStop = Function.memoize((timeline: ThreadDetail['timeline']) => ({
+  stop: timeline.findLast((entry) => entry._tag === 'RunStopped'),
+  turn: latestTurn(timeline),
+}))
 
-  if (
-    thread.status !== 'Failed' ||
-    quotaPaused(thread) ||
-    entries.some((entry) => entry._tag === 'RunStopped')
-  ) {
+export const recordedStop = (thread: StoppedThread) => {
+  const { stop, turn } = latestStop(thread.timeline)
+
+  if (stop === undefined) {
+    return undefined
+  }
+
+  const matches =
+    thread.stopSequence === undefined
+      ? stop.sequence >= turn
+      : stop.sequence === thread.stopSequence
+
+  return matches ? stop : undefined
+}
+
+export const unrecordedStopText = (thread: StoppedThread) => {
+  if (thread.status !== 'Failed' || quotaPaused(thread) || recordedStop(thread)) {
     return undefined
   }
 

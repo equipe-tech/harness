@@ -40,6 +40,7 @@ import { steppedPrompt } from './workspace/prompt-history.ts'
 import type { HistoryStep } from './workspace/prompt-history.ts'
 import { runContinuation } from './workspace/run-continuation.ts'
 import { composerNotice, outboxNotice, runNotice } from './workspace/run-notice.ts'
+import { unrecordedStopText } from './workspace/run-stop.ts'
 import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
 import {
   acceptsImages,
@@ -144,7 +145,11 @@ export const openThread = (thread: ThreadResult, selected: ThreadId | null) =>
 const visibleProgress = (thread: ThreadDetail, display: Preferences['workDisplay']) =>
   display === 'Zen'
     ? zenProgress(thread)
-    : { sequence: thread.sequence, streamed: thread.streaming?.length ?? 0, notice: null }
+    : {
+        sequence: thread.sequence,
+        streamed: thread.streaming?.length ?? 0,
+        notice: unrecordedStopText(thread) ?? null,
+      }
 
 const composerSlots = (
   h: H,
