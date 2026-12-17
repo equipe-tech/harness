@@ -141,7 +141,7 @@ export default {
       },
     },
     {
-      files: ['apps/desktop/src/update-install-record.ts'],
+      files: ['apps/desktop/src/update-install-record.ts', 'apps/desktop/src/window-state.ts'],
       rules: { 'no-restricted-imports': runtimeImports('!node:fs') },
     },
     {

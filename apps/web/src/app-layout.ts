@@ -1,0 +1,100 @@
+import { AppDef } from './app-definition.ts'
+import { savedPanelWidth, savedRail } from './workspace/shell-layout.ts'
+import {
+  cancelledRailResize,
+  endedRailResize,
+  movedRailResize,
+  nudgedRail,
+  startedRailResize,
+  toggledRail,
+} from './workspace/sidebar-rail.ts'
+import { ownsDrag } from './workspace/width-drag.ts'
+import {
+  cancelledResize,
+  closedPanel,
+  endedResize,
+  movedResize,
+  nudgedWidth,
+  startedResize,
+} from './workspace/worker-panel.ts'
+
+const releasedPointer = AppDef.update('ReleasedPointer', ($, { pointer }) => {
+  const { rail, workerPanel } = $.model
+  const railEnds = ownsDrag(rail.resize, pointer)
+  const panelEnds = ownsDrag(workerPanel.resize, pointer)
+
+  if (!railEnds && !panelEnds) {
+    return $.model
+  }
+
+  const nextRail = railEnds ? endedRailResize(rail) : rail
+  const nextPanel = panelEnds ? endedResize(workerPanel) : workerPanel
+
+  return $.evolve({ rail: nextRail, workerPanel: nextPanel }).run(
+    ...(railEnds ? [savedRail(nextRail)] : []),
+    ...(panelEnds ? [savedPanelWidth(nextPanel)] : []),
+  )
+})
+
+const toggledPanelSize = AppDef.update('ToggledWorkerPanelSize', ($) => {
+  const panel = $.model.workerPanel
+  const next = { ...panel, resize: null, maximized: !panel.maximized }
+
+  return panel.resize === null
+    ? $.evolve({ workerPanel: next })
+    : $.evolve({ workerPanel: next }).run(savedPanelWidth(next))
+})
+
+const closedWorkerPanel = AppDef.update('ClosedWorkerPanel', ($) => {
+  const panel = $.model.workerPanel
+  const next = { ...closedPanel(panel), tray: panel.tray }
+
+  return panel.resize === null
+    ? $.evolve({ workerPanel: next })
+    : $.evolve({ workerPanel: next }).run(savedPanelWidth(next))
+})
+
+export const shellLayoutUpdates = {
+  ToggledWorkerPanelSize: toggledPanelSize,
+  ClosedWorkerPanel: closedWorkerPanel,
+  StartedPanelResize: AppDef.update('StartedPanelResize', ($, { x, pointer }) =>
+    $.evolve({ workerPanel: (panel) => startedResize(panel, x, pointer) }),
+  ),
+  MovedPanelResize: AppDef.update('MovedPanelResize', ($, { x, pointer }) =>
+    $.evolve({ workerPanel: (panel) => movedResize(panel, x, pointer) }),
+  ),
+  CancelledPanelResize: AppDef.update('CancelledPanelResize', ($) =>
+    $.evolve({ workerPanel: cancelledResize }),
+  ),
+  NudgedPanelWidth: AppDef.update('NudgedPanelWidth', ($, { steps }) => {
+    const next = nudgedWidth($.model.workerPanel, steps)
+
+    return $.evolve({ workerPanel: next }).run(savedPanelWidth(next))
+  }),
+  ToggledRail: AppDef.update('ToggledRail', ($) => {
+    const next = toggledRail($.model.rail)
+
+    return $.evolve({ rail: next }).run(savedRail(next))
+  }),
+  StartedRailResize: AppDef.update('StartedRailResize', ($, { x, pointer }) =>
+    $.evolve({ rail: (rail) => startedRailResize(rail, x, pointer) }),
+  ),
+  MovedRailResize: AppDef.update('MovedRailResize', ($, { x, pointer }) =>
+    $.evolve({ rail: (rail) => movedRailResize(rail, x, pointer) }),
+  ),
+  CancelledRailResize: AppDef.update('CancelledRailResize', ($) =>
+    $.evolve({ rail: cancelledRailResize }),
+  ),
+  NudgedRailWidth: AppDef.update('NudgedRailWidth', ($, { steps }) => {
+    const next = nudgedRail($.model.rail, steps)
+
+    return $.evolve({ rail: next }).run(savedRail(next))
+  }),
+  ReleasedPointer: releasedPointer,
+  CancelledPointer: AppDef.update('CancelledPointer', ($, { pointer }) =>
+    $.evolve({
+      rail: (rail) => (ownsDrag(rail.resize, pointer) ? cancelledRailResize(rail) : rail),
+      workerPanel: (panel) => (ownsDrag(panel.resize, pointer) ? cancelledResize(panel) : panel),
+    }),
+  ),
+}

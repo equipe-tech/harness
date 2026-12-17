@@ -4,6 +4,7 @@ import { Command } from 'effect/ui'
 
 import { Background, defaultBackground } from './background.ts'
 import { ModelPreferences, noModelPreferences } from './model-preferences.ts'
+import { withStorageLock } from './storage-lock.ts'
 import { themeProperties, themeVariables } from './theme-colors.ts'
 import { defaultThemes, selectedTheme, ThemeLibrary } from './theme-library.ts'
 import { defaultUsage, UsagePreferences } from './usage-preferences.ts'
@@ -129,16 +130,7 @@ export const applyTheme = (
   }
 }
 
-const withPreferencesLock = (write: Effect.Effect<void, 'Unsaved'>) =>
-  typeof navigator === 'undefined' || !navigator.locks
-    ? write
-    : Effect.tryPromise({
-        try: (signal) =>
-          navigator.locks.request(preferencesKey, { signal }, () =>
-            Effect.runPromiseExit(write, { signal }),
-          ),
-        catch: () => 'Unsaved' as const,
-      }).pipe(Effect.flatten)
+const withPreferencesLock = withStorageLock(preferencesKey)
 
 export class SavePreferences extends Command.Service<SavePreferences>()(
   'settings/SavePreferences',
