@@ -2,7 +2,8 @@ import { AsyncResult } from 'effect/reactivity'
 
 import { resizer } from '#components/Resizer'
 
-import { canAcknowledge, openThread, workerActions } from './app-sheet.ts'
+import { workerActions } from './app-activity.ts'
+import { canAcknowledge, openThread } from './app-sheet.ts'
 import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage, commandListFor } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
