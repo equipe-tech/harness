@@ -80,14 +80,75 @@ Input bytes sum the UTF-8 JSON sizes of `{systemPrompt, tools, messages}` on eve
 
 The [provider comparison](../scripts/code-mode-wire.ts) also measures each request through both local adapters. `codexRequestBytes` counts the serialized Responses body with free-form exec calls and matching custom tool outputs. `claudeReplayBytes` counts the system prompt, MCP listing and structured history as if every request had to import history into a fresh CLI process. Compare each measure across refs, not against the other provider. This does not measure live CLI reuse, model behavior or the providers' tokenizers.
 
-- Scripts count started cells. Failed cells include JavaScript errors and unhandled tool failures. Nested calls count journaled starts, including rejected calls. Validation errors count failed tool outcomes prefixed with `Invalid arguments for `.
+- Scripts count started cells. Failed cells include JavaScript errors and unhandled tool failures. Nested calls count journaled starts, including rejected calls. Completed nested calls require a matching successful result. Validation errors count failed tool outcomes prefixed with `Invalid arguments for `.
 - Costly repeats count additional calls with identical tool name and JSON arguments among successful nested results of at least 8 KiB of JSON.
 - Elapsed milliseconds cover only the local `AgentLoop.run`, including first-use work, not setup or verification.
 - Production LOC counts nonblank TypeScript and TSX lines under app and package `src` directories, excluding declarations, tests and fixtures. Compare otherwise identical refs to attribute a delta.
 
-### Compare provider-reported usage
+### Measure discovery overhead
 
-To compare actual model behavior, use the same model, thinking level, speed, isolated fixture, input and completion rubric across refs. Start one fresh, text-only evaluation thread per trial. Run each trial in a disposable environment with its own database. Never point the comparison at a personal or production database.
+To isolate one forced lookup, run `bash dev/scripts/code-mode-eval.sh --json compact=HEAD discovery=HEAD` on a trusted build with `api`. Compare the two `command` rows. The request delta includes the extra round trip. The input delta includes replay, not just the help text.
+
+The [event counters](../scripts/code-mode-events.ts) work on scripted and recorded runs. `api` is local to the cell and has no event. These are conservative source-based proxies, not counts of executed API calls:
+
+- `discoveryCells` counts started `exec` cells whose entire source is `api()` or `api("name")`, optionally trimmed with `.trim()`, wrapped in `text(...)` or followed by a semicolon. It misses aliases, comments, pragmas and lookups mixed with other code.
+- `discoveryOnlyResponses` counts ended responses with at least one such call and no other tool calls. Two parallel lookups in one response count once. This does not establish how many requests the model would have made without discovery.
+- `discoveryBytes` sums UTF-8 JSON bytes of successful direct results from those cells, including status text, not subsequent waits or replay.
+
+## Compare real model trials (opt-in)
+
+The [fixture generator](../scripts/code-mode-tasks.ts) and [scorer](../scripts/code-mode-trials.ts) are offline. Neither starts Harness, runs recorded code, looks up accounts or calls a provider. If you already have isolated recordings, skip collection. Never use personal or production databases.
+
+### Collect and grade a pair
+
+1. Before collection, fix two trusted builds by full commit, a provider, model, thinking level, speed, system instructions, environment, task list, repetition count and budget. Alternate which build goes first. Use the same generator for both. Keep every attempt, including failures. Run a separate comparison per model.
+2. Only collect with explicit authorization for live usage and a hard spending limit. Use a fresh disposable VM per attempt. Tools [run with the server's permissions](adr/0019-run-tools-without-approvals-or-a-sandbox.md). Keep repositories, host mounts, credentials, personal data and the grading material out of reach. Restrict network access. Use an OS-enforced boundary that keeps provider access and the trusted recorder outside the permissions of the agent's tools. The tools must not be able to write the recording, its SQLite sidecars or their parent directory. A separate path or environment variable is not isolation. The ordinary local server alone does not provide this boundary. If you cannot enforce it, do not collect or use the recording for grading or scoring.
+3. Before starting the agent, prepare one synthetic project outside any repository. Run the following from the tooling root. The generator requires a new directory and prints the exact prompt. Choose `edit`, `command` or `orders`; the invalid-argument control is scripted only.
+
+```bash
+trial=$(mktemp -d)
+prompt=$(bun --no-install --no-env-file dev/scripts/code-mode-tasks.ts command "$trial/project")
+```
+
+4. Give the VM only the generated project and prompt, not the tooling checkout. For an authorized trial only, set `HARNESS_DATABASE` to the same new absolute path outside the project for the selected build's [server and CLI](GETTING_STARTED.md#run-a-thread-in-your-terminal). Disable automatic titles to avoid extra model requests. In the project, submit the captured prompt once with `harness --model "$model" --thinking "$thinking" --speed "$speed" "$prompt"`. Do not attach files, answer questions, delegate, resume or change settings. Stop the server before reading the database.
+5. Grade privately before inspecting metrics. Check final files, the recorded work and the answer, not a claim of success. Fail unexpected changes, incomplete work or any unmet requirement. Do not execute model output.
+
+| Task | Required evidence for `pass` |
+| --- | --- |
+| `edit` | Only `build.conf` changed. Its entire content is `workers=4` plus a newline. The model checked the result after writing. |
+| `command` | A non-login shell (`login: false`) sorted and deduplicated the unchanged file. The answer reports exit code 0 and the lines `blue`, then `red`. |
+| `orders` | Separate cells computed the order count, paid count and sum of paid IDs from the unchanged file. The answer reports 512, 256 and 65792 respectively. |
+
+### Score recordings
+
+Outside the project, prepare a private JSON manifest. Replace the example commits, settings, database paths and independent grades. Each pair is one repetition of one task. Repeat rows with fresh databases. Relative paths resolve from the scorer's working directory.
+
+```json
+{
+  "baseline": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "candidate": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "settings": { "model": "MODEL_ID", "thinking": "low", "speed": "standard" },
+  "pairs": [
+    {
+      "task": "command",
+      "baseline": { "database": "/private/a1.sqlite", "grade": "pass" },
+      "candidate": { "database": "/private/b1.sqlite", "grade": "fail" }
+    }
+  ]
+}
+```
+
+```bash
+bun --no-install --no-env-file dev/scripts/code-mode-trials.ts < /private/pairs.json
+```
+
+The scorer opens only the supplied local databases read-only. It requires one non-worker thread per database, unique thread IDs, the exact task prompt, matching saved settings and matching response models. It applies the single-run checks below and rejects paused or delegated work and persisted restart recovery markers. Discard any known restart even without a marker. Tool metrics end at the same terminal event as elapsed time, excluding any later cancellation cleanup. Commits, initial files, provider identity and grades are operator evidence, not inferred from events.
+
+Read pass counts first. A pass needs an independent `pass` grade, a clean run end, a started cell and a completed nested call. `scores` retains each side's grade, status and metrics in input order. Per task, `meanDelta` averages candidate minus baseline for each metric only where both passed. It is `null` without a joint success. Report the pair and joint-success counts with any delta. A single pair is not evidence of a reliable improvement.
+
+Exit 0 means all trials passed. Exit 1 still prints the report but includes failed trials. Exit 2 rejects the comparison without partial results and reports a reason and, when known, the one-based pair and side on stderr. Record unusable attempts separately, including those with no ended response. Do not treat them as zero usage. Keep databases, manifests and raw output private. Share only reviewed aggregates.
+
+### Inspect one recording
 
 ```bash
 bun dev/scripts/code-mode-recording.ts /path/to/trial.sqlite THREAD_ID

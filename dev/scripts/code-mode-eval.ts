@@ -30,6 +30,7 @@ import {
   workToolServices,
 } from '../../packages/thread-runtime/src/thread-runtime.ts'
 import { eventMetrics, jsonBytes } from './code-mode-events.ts'
+import { trialTasks } from './code-mode-tasks.ts'
 import { adapterBytes } from './code-mode-wire.ts'
 import { isTestFile, readSourceFiles } from './source-files.ts'
 
@@ -65,10 +66,7 @@ const workloads = (variant: typeof Variant.Type): ReadonlyArray<Task> => {
   return [
     {
       name: 'edit',
-      prompt: 'Find the workers setting, double it and verify the new value.',
-      file: 'build.conf',
-      initial: 'workers=2\n',
-      edited: 'workers=4\n',
+      ...trialTasks.edit,
       cells: [
         {
           code: `const hit = await tools.search({pattern:"^workers=", glob:"*.conf"});
@@ -83,10 +81,7 @@ await tools.apply_patch(["*** Begin Patch", "*** Update File: " + path, "@@", "-
     },
     {
       name: 'command',
-      prompt:
-        'Use a non-login shell to sort and deduplicate colors.txt. Return the exit code and output.',
-      file: 'colors.txt',
-      initial: 'red\nblue\nred\n',
+      ...trialTasks.command,
       cells: [
         ...(discover ? [lookup] : []),
         {
@@ -98,12 +93,7 @@ await tools.apply_patch(["*** Begin Patch", "*** Update File: " + path, "@@", "-
     },
     {
       name: 'orders',
-      prompt:
-        'In separate cells, report the order count, paid count and sum of paid IDs from orders.json.',
-      file: 'orders.json',
-      initial: JSON.stringify(
-        Array.from({ length: 512 }, (_, i) => ({ id: i + 1, paid: i % 2 === 1 })),
-      ),
+      ...trialTasks.orders,
       cells: [
         { code: `${first} rows.length`, expected: '512' },
         { code: `${next} rows.filter(r => r.paid).length`, expected: '256' },

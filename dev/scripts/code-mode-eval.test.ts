@@ -80,6 +80,64 @@ test('counts repeated results at 8192 UTF-8 bytes of JSON but not just below', (
   expect(eventMetrics(events).costlyRepeats).toBe(1)
 })
 
+test('counts standalone discovery cells but not mixed responses as lookup rounds', () => {
+  const events: Array<ThreadEvent> = []
+  const prefix = { runId, recordedAt: 0 }
+
+  const respond = (id: string, codes: ReadonlyArray<string>) => {
+    const responseId = ResponseId.make(id)
+
+    for (const code of codes) {
+      const sequence = events.length + 1
+      const toolCallId = ToolCallId.make(String(sequence))
+
+      events.push(
+        {
+          ...prefix,
+          sequence,
+          _tag: 'ItemCompleted',
+          responseId,
+          item: { _tag: 'ToolCall', toolCallId, name: 'exec', arguments: { code } },
+        },
+        {
+          ...prefix,
+          sequence: sequence + 1,
+          _tag: 'CellStarted',
+          cellId: CellId.make(`cell-${toolCallId}`),
+          toolCallId,
+        },
+        {
+          ...prefix,
+          sequence: sequence + 2,
+          _tag: 'ToolCallFinished',
+          toolCallId,
+          outcome: { _tag: 'Completed', content: 'é' },
+        },
+      )
+    }
+
+    events.push({
+      ...prefix,
+      sequence: events.length + 1,
+      _tag: 'ResponseEnded',
+      responseId,
+      model: 'stub',
+      promptCharacters: 20,
+      usage: { input: 10, cacheRead: 0, cacheWrite: 0, output: 7 },
+    })
+  }
+
+  respond('lookup', ["api('exec_command').trim()", 'text(api());'])
+
+  respond('mixed', ['api("read")', 'text("api()")', 'api(); await tools.files({})'])
+
+  expect(eventMetrics(events)).toMatchObject({
+    discoveryCells: 3,
+    discoveryOnlyResponses: 1,
+    discoveryBytes: 12,
+  })
+})
+
 test('measures a fresh text trial to its terminal event and refuses assisted or resumed runs', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'code-mode-trial-'))
 
