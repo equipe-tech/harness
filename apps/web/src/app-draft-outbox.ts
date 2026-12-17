@@ -15,9 +15,9 @@ import { composerThread } from './app-sheet.ts'
 import type { WorkspaceResult } from './app-sheet.ts'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { changingThread } from './app-thread-delivery.ts'
 import { SendThreadInput } from './workspace/components/Composer.ts'
 import { unchangedDraft } from './workspace/draft-submission.ts'
-import { deletingThread } from './workspace/thread-changes.ts'
 import { echoedInput, queuedRetry } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { isArchived, isWorker } from './workspace/thread-summary.ts'
@@ -145,13 +145,6 @@ const canResume = (row: ThreadSummary) =>
   !isArchived(row) &&
   row.status !== 'Running' &&
   row.status !== 'Waiting'
-
-const changingThread = (model: AppModel, id: ThreadId) =>
-  model.archives[id]?.sending ||
-  model.archives[id]?.target === 'Archived' ||
-  model.deletion?.id === id ||
-  deletingThread(model.threadChanges, id) ||
-  model.settingsSaves[id]?.saving === true
 
 const resumeTarget = ({ queries, model }: Update, id: ThreadId, sequence: number) => {
   const { workspace, thread } = queries

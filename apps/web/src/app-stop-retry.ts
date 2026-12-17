@@ -4,6 +4,7 @@ import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { changingThread } from './app-thread-delivery.ts'
 import { hasSendableContent } from './workspace/attachment-draft.ts'
 import type { StopRetry } from './workspace/components/RunStop.ts'
 import { runContinuation } from './workspace/run-continuation.ts'
@@ -14,7 +15,7 @@ export const submitDraft = (id: ThreadId) => () =>
 
 export const stopRetry = (
   thread: ThreadDetail,
-  state: Pick<AppModel, 'drafts' | 'settingsSaves' | 'stops'>,
+  state: AppModel,
   { editable, pending }: { readonly editable: boolean; readonly pending: boolean },
 ): StopRetry<typeof AppMessage.Type> | undefined => {
   const draft = state.drafts[thread.id] ?? blankDraft
@@ -24,7 +25,7 @@ export const stopRetry = (
   }
 
   const continuation = runContinuation(thread, draft, {
-    saving: state.settingsSaves[thread.id]?.saving === true || pending,
+    saving: changingThread(state, thread.id) || pending,
     stopping: stopBlocksRun(state.stops[thread.id] ?? idleStop, thread.runId),
   })
 
