@@ -36,6 +36,10 @@ _Avoid_: Code interpreter, sandbox
 One script run in code mode, which can outlive one model request and continue through `wait`.
 _Avoid_: Snippet, job
 
+**Stored cell value**:
+A named value that a successful cell leaves for later cells in the same thread.
+_Avoid_: Global variable, checkpoint
+
 **Nested tool call**:
 A tool call that a cell makes instead of the model.
 _Avoid_: Subcall, inner call

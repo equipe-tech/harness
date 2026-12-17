@@ -6,6 +6,8 @@ import { outputCapacity } from './bounded-output.ts'
 import { retainCellText } from './cell-output.ts'
 import { cellTransportLimit, HostMessage, workerFlag } from './cell-protocol.ts'
 import type { WorkerMessage } from './cell-protocol.ts'
+import { cellKeyLimit, cellValueLimit, stageCellValues } from './cell-values.ts'
+import type { CellValues } from './cell-values.ts'
 
 const decodeHost = Schema.decodeUnknownOption(HostMessage)
 const decodeArguments = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))
@@ -49,10 +51,56 @@ const formatError = (message: string, stack?: string): WorkerMessage => {
   return line === undefined ? error : { ...error, line }
 }
 
-const prelude = `(invoke, print, catalog) => {
+const prelude = `(invoke, print, catalog, access) => {
   const stringify = JSON.stringify;
   const parse = JSON.parse;
   const ScriptError = Error;
+  const InvalidValue = TypeError;
+  const Limit = RangeError;
+  const isArray = Array.isArray;
+  const finite = Number.isFinite;
+  const { create, getPrototypeOf, getOwnPropertyDescriptor, hasOwn, setPrototypeOf, prototype } = Object;
+  const ownKeys = Reflect.ownKeys;
+  const copyJson = (value, budget, depth) => {
+    budget.left -= typeof value === 'string' ? value.length + 2 : 1;
+    if (budget.left < 0 || depth > 64) throw new Limit('Cell value exceeds the size or depth limit.');
+    if (value === null || typeof value === 'boolean' || typeof value === 'string' || finite(value)) return value;
+    if (typeof value !== 'object') throw new InvalidValue('Expected a JSON value.');
+    const array = isArray(value);
+    const proto = getPrototypeOf(value);
+    if (!array && proto !== null && proto !== prototype) throw new InvalidValue('Expected a plain JSON object.');
+    const names = ownKeys(value);
+    if (array && names.length !== value.length + 1) throw new InvalidValue('Expected a dense JSON array.');
+    const copy = array ? setPrototypeOf([], null) : create(null);
+    const length = array ? names.length - 1 : names.length;
+    for (let i = 0; i < length; i++) {
+      const key = array ? i : names[i];
+      const field = getOwnPropertyDescriptor(value, key);
+      if (typeof key === 'symbol' || !field || !field.enumerable || !hasOwn(field, 'value')) {
+        throw new InvalidValue('Expected a JSON data property.');
+      }
+      if (!array) budget.left -= key.length + 3;
+      copy[key] = copyJson(field.value, budget, depth + 1);
+    }
+    return copy;
+  };
+  const validKey = RegExp.prototype.test.bind(/^[^\\x00\\uD800-\\uDFFF]+$/u);
+  const checkKey = key => {
+    if (typeof key !== 'string' || !key.length || key.length > ${cellKeyLimit} || !validKey(key)) {
+      throw new InvalidValue('Expected a nonempty cell key of at most ${cellKeyLimit} bytes.');
+    }
+  };
+  const store = (key, value) => {
+    checkKey(key);
+    const json = stringify(copyJson(value, { left: ${cellValueLimit} }, 0));
+    if (json.length > ${cellValueLimit} || !access(key, json)) throw new Limit('Cell storage limit exceeded.');
+  };
+  const load = key => {
+    checkKey(key);
+    const json = access(key);
+    if (json === false) throw new Limit('Cell storage limit exceeded.');
+    return json === undefined ? undefined : parse(json);
+  };
   const render = value => typeof value === 'string' ? value : stringify(value);
   const slice = Function.call.bind(String.prototype.slice);
   const half = ${outputCapacity / 2};
@@ -113,6 +161,8 @@ const prelude = `(invoke, print, catalog) => {
     tools: { value: Object.freeze(tools) },
     api: { value: api },
     text: { value: text },
+    store: { value: store },
+    load: { value: load },
   });
   return {
     flush,
@@ -122,6 +172,56 @@ const prelude = `(invoke, print, catalog) => {
     }
   };
 }`
+
+const cellStorage = (vm: QuickJS, snapshot: CellValues) => {
+  const staged = stageCellValues(snapshot)
+  let remaining = 8 * 1024 * 1024
+  let lastRead: JSValueHandle | undefined
+
+  const charge = (name: string, json?: string) => {
+    const keyBytes = Buffer.byteLength(name)
+
+    remaining -= keyBytes + Buffer.byteLength(json ?? '') + 128
+
+    return keyBytes <= cellKeyLimit && remaining >= 0
+  }
+
+  const write = (name: string, value: JSValueHandle) => {
+    const json = value.isString ? value.toString() : undefined
+
+    return json && charge(name, json) && staged.put(name, json) ? vm.true : vm.false
+  }
+
+  const access = (key: JSValueHandle, value?: JSValueHandle) => {
+    if (!key.isString || remaining <= 0) {
+      return vm.false
+    }
+
+    const name = key.toString()
+
+    if (value) {
+      return write(name, value)
+    }
+
+    const json = staged.get(name)
+
+    if (!charge(name, json)) {
+      return vm.false
+    }
+
+    if (json === undefined) {
+      return vm.undefined
+    }
+
+    lastRead?.dispose()
+
+    lastRead = vm.newString(json)
+
+    return lastRead
+  }
+
+  return { access, writes: staged.writes, [Symbol.dispose]: () => lastRead?.dispose() }
+}
 
 const outputPart = (value: JSValueHandle) => {
   const text = value.toString()
@@ -227,6 +327,7 @@ const terminalMessage = (
   vm: QuickJS,
   render: JSValueHandle,
   result: Awaited<ReturnType<QuickJS['resolvePromise']>> | void,
+  writes: ReadonlyMap<string, string>,
 ): WorkerMessage => {
   if (result === undefined) {
     return formatError('The cell is waiting on a promise with no pending tool calls.')
@@ -246,13 +347,15 @@ const terminalMessage = (
   using completion = result.value
   using value = vm.callFunction(render, vm.undefined, completion)
 
+  const changes = writes.size === 0 ? {} : { writes: Array.from(writes) }
+
   if (value.isString) {
     const { text, ...retention } = guestOutput(value)
 
-    return { _tag: 'Done', value: text, ...retention }
+    return { _tag: 'Done', value: text, ...retention, ...changes }
   }
 
-  return { _tag: 'Done' }
+  return { _tag: 'Done', ...changes }
 }
 
 const runCell = async ({
@@ -260,6 +363,7 @@ const runCell = async ({
   interrupt,
   source,
   tools,
+  snapshot = [],
 }: Extract<HostMessage, { _tag: 'Start' }>) => {
   const flag = new Int32Array(interrupt)
 
@@ -278,7 +382,9 @@ const runCell = async ({
     using call = vm.newFunction('invoke', invoke)
     using output = vm.newFunction('print', print)
     using catalog = vm.newString(JSON.stringify(tools))
-    using bridge = vm.callFunction(install, vm.undefined, call, output, catalog)
+    using storage = cellStorage(vm, snapshot)
+    using access = vm.newFunction('access', storage.access)
+    using bridge = vm.callFunction(install, vm.undefined, call, output, catalog, access)
     using render = bridge.getProp('render')
     using flush = bridge.getProp('flush')
     let terminal: WorkerMessage
@@ -336,7 +442,7 @@ const runCell = async ({
 
       const result = await Promise.race([settled, idle.promise])
 
-      terminal = terminalMessage(vm, render, result)
+      terminal = terminalMessage(vm, render, result, storage.writes)
     } catch (error) {
       terminal =
         error instanceof JSException

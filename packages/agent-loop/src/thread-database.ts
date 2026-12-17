@@ -78,6 +78,7 @@ const openServerDatabase = Effect.fnUntraced(function* (
   const tasks = 'open-task-runs'
   const history = 'thread-history'
   const thread = (id: ThreadId) => `${history}:${id}`
+  const historyKeys = (id: ThreadId) => [history, thread(id)]
 
   const subscribe = (key: string, notify: () => void) =>
     Effect.acquireRelease(
@@ -90,7 +91,7 @@ const openServerDatabase = Effect.fnUntraced(function* (
       return
     }
 
-    const keys = [history, thread(threadId)]
+    const keys = historyKeys(threadId)
 
     if (
       events.some(
@@ -129,6 +130,7 @@ const openServerDatabase = Effect.fnUntraced(function* (
       verifiedSchemaVersion = version
     },
     subscribeTasks: (notify: () => void) => subscribe(tasks, notify),
+    notifyHistory: (id: ThreadId) => changes.invalidateUnsafe(historyKeys(id)),
     subscribeHistory: (id: ThreadId | undefined, notify: () => void) =>
       subscribe(id === undefined ? history : thread(id), notify),
   }

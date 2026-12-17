@@ -3,11 +3,12 @@ import type { RunId } from '@harness/contracts/ids'
 import { historyWriteSpan } from '@harness/contracts/server-trace'
 import { RecordedAt, StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import { Array as Arr, Context, Data, Effect, Layer, Predicate, Schema } from 'effect'
+import { Array as Arr, Context, Effect, Layer, Predicate, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 import type { Statement } from 'effect/sql'
-import { isSqlError } from 'effect/sql/SqlError'
 
+import { cellStorageReady, installCellStorage, storedCells } from './cell-persistence.ts'
+import type { CellPersistence } from './cell-persistence.ts'
 import { eventWriter } from './event-writer.ts'
 import {
   eventIndexes,
@@ -27,6 +28,7 @@ import {
   threadDatabaseWriter,
 } from './thread-database.ts'
 import { runLifecycleTags } from './thread-status.ts'
+import { isReaderAdmissionFailure, ThreadStoreError } from './thread-store-error.ts'
 import {
   installWorkspaceState,
   workspaceStateStatus,
@@ -34,23 +36,9 @@ import {
 } from './thread-workspace-state.ts'
 import { installWorkspaceJournal, workspaceJournalReady } from './workspace-change-journal.ts'
 
-export { workspaceStateTriggers }
+export { isReaderAdmissionFailure, ThreadStoreError, workspaceStateTriggers }
 
-export class ThreadStoreError extends Data.TaggedError('ThreadStoreError')<{
-  readonly operation: 'open' | 'append' | 'read'
-  readonly cause: unknown
-}> {}
-
-export const isReaderAdmissionFailure = (error: unknown) => {
-  const cause =
-    error instanceof ThreadStoreError && error.operation !== 'append' ? error.cause : error
-
-  return (
-    isSqlError(cause) &&
-    cause.reason._tag === 'LockTimeoutError' &&
-    cause.reason.operation === 'acquire'
-  )
-}
+const appendError = (cause: unknown) => new ThreadStoreError({ operation: 'append', cause })
 
 const EventPayload = Schema.fromJsonString(StoredThreadEventData)
 
@@ -62,7 +50,7 @@ const EventRow = Schema.Struct({
 
 export class ThreadStore extends Context.Service<
   ThreadStore,
-  {
+  CellPersistence & {
     readonly append: (
       threadId: ThreadId,
       event: ThreadEventData,
@@ -226,7 +214,8 @@ const needsEventMigration = Effect.fnUntraced(function* (reader: SqlClient.SqlCl
 
   return (
     (yield* taskProjectionState(reader)) !== 'Ready' ||
-    (yield* workspaceStateStatus(reader)) !== 'Ready'
+    (yield* workspaceStateStatus(reader)) !== 'Ready' ||
+    !(yield* cellStorageReady(reader))
   )
 })
 
@@ -325,6 +314,8 @@ const eventDatabase = (filename: string) =>
                 yield* installOpenTaskRuns(sql)
 
                 yield* installWorkspaceState(sql)
+
+                yield* installCellStorage(sql)
 
                 if (database) {
                   yield* installProjectionRevisions(sql)
@@ -468,7 +459,7 @@ const sqliteStore = (filename: string) =>
           : sql.withTransaction(Effect.forEach(events, (event) => write(threadId, event)))
 
         return append.pipe(
-          Effect.mapError((cause) => new ThreadStoreError({ operation: 'append', cause })),
+          Effect.mapError(appendError),
           Effect.withSpan(historyWriteSpan, {
             attributes: { threadId, eventCount: events.length },
           }),
@@ -476,6 +467,7 @@ const sqliteStore = (filename: string) =>
       }
 
       return ThreadStore.of({
+        ...storedCells(database?.writer.sql ?? sql, appendError, database?.notifyHistory),
         append: (threadId, event) =>
           commit(threadId, [event]).pipe(Effect.map((saved) => Arr.getUnsafe(saved, 0))),
         appendBatch: commit,
