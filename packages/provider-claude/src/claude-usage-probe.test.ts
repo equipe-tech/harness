@@ -34,7 +34,14 @@ const holdResponse = (started: Deferred.Deferred<ChildProcessSpawner.ChildProces
     ),
   ).pipe(Layer.provideMerge(BunServices.layer))
 
-const scenario = Effect.fnUntraced(function* (mode: string) {
+const signInChanges = new Map<string, readonly [string, string]>([
+  ['before', ['stub-email', 'other@example.com']],
+  ['busy', ['stub-email', 'other@example.com']],
+  ['unnamed', ['stub-org', 'moved']],
+  ['renamed', ['stub-org', 'moved']],
+])
+
+const stubProvider = Effect.fnUntraced(function* (mode: string) {
   const fs = yield* FileSystem.FileSystem
   const root = yield* fs.makeTempDirectoryScoped()
   const directory = join(root, 'added')
@@ -71,20 +78,35 @@ const scenario = Effect.fnUntraced(function* (mode: string) {
     platform,
   )
 
+  return { fs, directory, log, version, started, layer }
+})
+
+const signedIn = Effect.gen(function* () {
+  const provider = yield* ModelProvider
+  const list = yield* provider.accounts?.() ?? Effect.succeed([])
+  const account = list.find(({ label }) => label === 'added@example.com')
+  const probe = provider.probeUsage
+
+  if (!account || !probe) {
+    return yield* Effect.die('Missing Claude account or usage probe')
+  }
+
+  return () => probe(account)
+})
+
+const scenario = Effect.fnUntraced(function* (mode: string) {
+  const { fs, directory, log, started, layer } = yield* stubProvider(mode)
+
   return yield* Effect.gen(function* () {
-    const provider = yield* ModelProvider
-    const list = yield* provider.accounts?.() ?? Effect.succeed([])
-    const account = list.find(({ label }) => label === 'added@example.com')
+    const probeUsage = yield* signedIn
 
-    if (!account || !provider.probeUsage) {
-      return yield* Effect.die('Missing Claude account or usage probe')
+    const change = signInChanges.get(mode)
+
+    if (change) {
+      yield* fs.writeFileString(join(directory, change[0]), change[1])
     }
 
-    if (mode === 'before') {
-      yield* fs.writeFileString(email, 'other@example.com')
-    }
-
-    const probe = yield* provider.probeUsage(account).pipe(Effect.forkChild)
+    const probe = yield* probeUsage().pipe(Effect.forkChild)
 
     const held = mode === 'timeout' ? yield* Deferred.await(started) : undefined
 
@@ -100,16 +122,42 @@ const scenario = Effect.fnUntraced(function* (mode: string) {
   }).pipe(Effect.provide(layer), Effect.provide(TestClock.layer()))
 }, Effect.scoped)
 
+const versionCache = Effect.gen(function* () {
+  const { fs, version, layer } = yield* stubProvider('ready')
+
+  return yield* Effect.gen(function* () {
+    const probeUsage = yield* signedIn
+    const first = yield* probeUsage()
+
+    yield* fs.writeFileString(version, '2.1.264')
+
+    yield* TestClock.adjust('9 minutes')
+
+    const cached = yield* probeUsage()
+
+    yield* TestClock.adjust('2 minutes')
+
+    const expired = yield* probeUsage()
+
+    return [first, cached, expired].map(({ health }) => [health.status, health.version])
+  }).pipe(Effect.provide(layer), Effect.provide(TestClock.layer()))
+}).pipe(Effect.scoped)
+
 const scenarios = Effect.all(
   {
     ready: scenario('ready'),
     changed: scenario('switch'),
     before: scenario('before'),
     wrong: scenario('wrong'),
+    org: scenario('org'),
+    unnamed: scenario('unnamed'),
+    renamed: scenario('renamed'),
     timeout: scenario('timeout'),
     old: scenario('old'),
     limited: scenario('limited'),
+    busy: scenario('busy'),
     broken: scenario('broken'),
+    cache: versionCache,
   },
   { concurrency: 3 },
 )
@@ -146,7 +194,7 @@ test('probes only the selected config with two non-prompt control requests and n
   expect(report).toEqual({
     windows: [
       { window: 'five_hour', usedPercent: 1, resetsAt: 1_798_761_600_000, observedAt: 0 },
-      { window: 'seven_day', usedPercent: 63, resetsAt: 1_798_761_600_123, observedAt: 0 },
+      { window: 'seven_day', usedPercent: 62, resetsAt: 1_798_761_600_123, observedAt: 0 },
       { window: 'seven_day_fable', usedPercent: 100, resetsAt: 1_798_761_600_000, observedAt: 0 },
     ],
     health: {
@@ -162,11 +210,20 @@ test('probes only the selected config with two non-prompt control requests and n
   })
 })
 
-test('rejects stale cached identity before launch and rejects mismatched initialize before get_usage', () => {
-  expect(results.before.requests).toBe('')
+test('rejects a stale cached identity or a mismatched initialize before get_usage', () => {
+  expect(results.before.requests).toContain('initialize')
+  expect(results.before.requests).not.toContain('get_usage')
   expect(results.before.report.health.status).toBe('SignedOut')
   expect(results.wrong.requests).not.toContain('get_usage')
   expect(results.wrong.report.health.status).toBe('SignedOut')
+})
+
+test('rejects another organization before get_usage unless initialize names its ID', () => {
+  for (const { requests, report } of [results.org, results.unnamed, results.renamed]) {
+    expect(requests).toContain('initialize')
+    expect(requests).not.toContain('get_usage')
+    expect(report.health.status).toBe('SignedOut')
+  }
 })
 
 test('discards every account-specific field when the config changes during get_usage', () => {
@@ -206,4 +263,19 @@ test('translates matched control failures and malformed output without exposing 
     windows: [],
     health: { status: 'Unavailable', version: '2.1.346', checkedAt: 0 },
   })
+})
+
+test('a rate limit from another sign-in never starts backoff for the requested account', () => {
+  expect(results.busy.report).toEqual({
+    windows: [],
+    health: { status: 'SignedOut', version: '2.1.346', checkedAt: 0 },
+  })
+})
+
+test('reuses a compatible CLI version for ten minutes, then rejects a downgraded CLI', () => {
+  expect(results.cache).toEqual([
+    ['Ready', '2.1.346'],
+    ['Ready', '2.1.346'],
+    ['Incompatible', '2.1.264'],
+  ])
 })

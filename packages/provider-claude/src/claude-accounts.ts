@@ -25,12 +25,14 @@ const accountDirectoryName = (now: number) =>
 export type ClaudeAccount = ProviderAccount & {
   readonly provider: 'Claude'
   readonly directory: string | undefined
+  readonly organization?: string
 }
 
 const AuthStatus = Schema.Struct({
   loggedIn: Schema.Boolean,
   email: Schema.optionalKey(Schema.NullOr(Schema.String)),
   orgId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  orgName: Schema.optionalKey(Schema.NullOr(Schema.String)),
 })
 
 const decodeStatus = Schema.decodeUnknownOption(Schema.fromJsonString(AuthStatus))
@@ -84,6 +86,7 @@ export const readAccount = Effect.fnUntraced(
       id: accountKey(status.email, status.orgId ?? undefined),
       label: status.email,
       directory,
+      ...(status.orgName && { organization: status.orgName }),
     })
   },
   (effect) =>

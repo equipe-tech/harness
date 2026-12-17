@@ -1,4 +1,4 @@
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
 import { Schema } from 'effect'
@@ -74,10 +74,19 @@ for await (const line of createInterface({ input: process.stdin })) {
 
   reply({ request_id: 'unrelated', subtype: 'error', error: '401 secret' })
 
-  if (request.subtype === 'initialize') {
-    const email = mode === 'wrong' ? 'other@example.com' : 'added@example.com'
+  if (request.subtype === 'initialize' && mode === 'busy') {
+    reply({ request_id, subtype: 'error', error: 'HTTP 429 secret' })
+  } else if (request.subtype === 'initialize') {
+    const email =
+      mode === 'wrong'
+        ? 'other@example.com'
+        : readFileSync(`${directory}/stub-email`, 'utf8').trim()
 
-    reply({ request_id, subtype: 'success', response: { models, account: { email } } })
+    const organization = mode === 'org' ? 'Other Org' : 'Stub Org'
+
+    const account = mode === 'unnamed' ? { email } : { email, organization }
+
+    reply({ request_id, subtype: 'success', response: { models, account } })
   } else if (mode === 'limited') {
     reply({ request_id, subtype: 'error', error: 'HTTP 429 secret' })
   } else if (mode === 'broken') {
@@ -95,7 +104,11 @@ for await (const line of createInterface({ input: process.stdin })) {
         rate_limits_available: true,
         rate_limits: {
           five_hour: { utilization: 0.4, resets_at: '2027-01-01T00:00:00Z' },
-          seven_day: { utilization: 62.7, resets_at: '2027-01-01T01:00:00.123+01:00' },
+          seven_day: {
+            utilization: 63,
+            utilization_precise: 62.4,
+            resets_at: '2027-01-01T01:00:00.123+01:00',
+          },
           model_scoped: [
             { display_name: 'Fable', utilization: 100, resets_at: '2027-01-01T00:00:00Z' },
           ],

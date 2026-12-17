@@ -1,4 +1,5 @@
 import type { AccountUsage, ProviderUsage } from '@harness/contracts/provider-account'
+import { Duration } from 'effect'
 
 import { quotaClock, quotaTimestamp } from './quota-window.ts'
 import type { resetFormat } from './quota-window.ts'
@@ -18,6 +19,12 @@ const checks: Record<Health['status'], string> = {
 
 const versionLabel = (version?: string) => version && `Version ${version}`
 
+const distant = Duration.toMillis(Duration.days(6))
+
+const originTime = (at: number, now: number | null, format?: ReturnType<typeof resetFormat>) =>
+  (now !== null && Math.abs(at - now) >= distant && quotaTimestamp(at, format?.full)) ||
+  quotaClock(at, now, format)
+
 const clients: Record<AccountUsage['provider'], string> = {
   Claude: 'Claude Code',
   Codex: 'Codex CLI',
@@ -36,14 +43,14 @@ const lastReading = ({ health, windows }: AccountUsage) => {
     health?.lastSuccessAt ?? (health?.status === 'Ready' ? health.checkedAt : undefined)
 
   if (success !== undefined) {
-    return { label: 'Last successful check', at: success }
+    return { verb: 'checked', at: success }
   }
 
   if (windows && windows.length > 0) {
-    return { label: 'Last observed', at: Math.max(...windows.map(({ observedAt }) => observedAt)) }
+    return { verb: 'observed', at: Math.max(...windows.map(({ observedAt }) => observedAt)) }
   }
 
-  return { label: 'Last check', at: health?.checkedAt }
+  return { verb: 'checked', at: health?.checkedAt }
 }
 
 export const accountOrigin = (
@@ -52,32 +59,14 @@ export const accountOrigin = (
   format?: ReturnType<typeof resetFormat>,
 ) => {
   const { health } = account
-  const { label, at } = lastReading(account)
+  const { verb, at } = lastReading(account)
   const status = health && health.status !== 'Ready' ? checks[health.status] : undefined
-  const verb = label === 'Last observed' ? 'observed' : 'checked'
 
   return [
     clientName(account.provider, health?.version),
     status,
-    at !== undefined && `${verb} ${quotaClock(at, now, format)}`,
-    health?.retryAt !== undefined && `retry ${quotaClock(health.retryAt, now, format)}`,
-  ]
-    .filter(Boolean)
-    .join(' · ')
-}
-
-export const accountDiagnostics = (account: AccountUsage, format?: Intl.DateTimeFormat) => {
-  const { health } = account
-  const { label, at } = lastReading(account)
-  const timestamp = at === undefined ? undefined : quotaTimestamp(at, format)
-  const retry = health?.retryAt === undefined ? undefined : quotaTimestamp(health.retryAt, format)
-
-  return [
-    health && checks[health.status],
-    health?.plan && `Plan: ${health.plan}`,
-    versionLabel(health?.version),
-    timestamp && `${label}: ${timestamp}`,
-    retry && `Retry at ${retry}`,
+    at !== undefined && `${verb} ${originTime(at, now, format)}`,
+    health?.retryAt !== undefined && `retry ${originTime(health.retryAt, now, format)}`,
   ]
     .filter(Boolean)
     .join(' · ')

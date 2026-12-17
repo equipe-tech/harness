@@ -13,6 +13,7 @@ const readInitialization = Schema.decodeUnknownOption(
       Schema.Struct({
         email: Schema.optionalKey(Schema.String),
         orgId: Schema.optionalKey(Schema.String),
+        organization: Schema.optionalKey(Schema.String),
         apiProvider: Schema.optionalKey(Schema.String),
         subscriptionType: Schema.optionalKey(Schema.Unknown),
       }),
@@ -62,6 +63,31 @@ const supportedModels = (rows: ReadonlyArray<unknown>): NonNullable<AccountHealt
 
 const isPlan = Schema.is(Schema.Literals(['pro', 'max', 'team', 'enterprise']))
 
+type InitializedAccount = {
+  readonly email?: string
+  readonly orgId?: string
+  readonly organization?: string
+}
+
+const identity = (account: InitializedAccount, expected: ClaudeAccount) => {
+  const email = account.email ?? expected.label
+
+  if (account.orgId !== undefined) {
+    return accountKey(email, account.orgId) === expected.id ? 'Verified' : 'Mismatch'
+  }
+
+  if (email.trim().toLowerCase() !== expected.label.trim().toLowerCase()) {
+    return 'Mismatch'
+  }
+
+  const renamed =
+    account.organization !== undefined &&
+    expected.organization !== undefined &&
+    account.organization !== expected.organization
+
+  return renamed ? 'Mismatch' : 'Unverified'
+}
+
 export const initializeUsage = (value: unknown, expected: ClaudeAccount) => {
   const initialized = Option.getOrUndefined(readInitialization(value))
 
@@ -75,19 +101,15 @@ export const initializeUsage = (value: unknown, expected: ClaudeAccount) => {
     return { status: 'Unsupported' } as const
   }
 
-  const email = account.email ?? expected.label
+  const matched = identity(account, expected)
 
-  const sameIdentity =
-    account.orgId === undefined
-      ? email.trim().toLowerCase() === expected.label.trim().toLowerCase()
-      : accountKey(email, account.orgId) === expected.id
-
-  if (!sameIdentity) {
+  if (matched === 'Mismatch') {
     return { status: 'SignedOut' } as const
   }
 
   return {
     status: 'Ready',
+    verified: matched === 'Verified',
     models: supportedModels(initialized.models),
     plan: account.subscriptionType,
   } as const

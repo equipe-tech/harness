@@ -26,7 +26,7 @@ import { defaultAccountsDirectory, makeClaudeAccounts, readAccount } from './cla
 import { billingError, importHistory, streamEpisode } from './claude-episode.ts'
 import { promptCacheTtl, supportsStructuredImport } from './claude-launch.ts'
 import { claudeModels } from './claude-models.ts'
-import { checkCli, detectCli, startProcess, writeForResponse } from './claude-process.ts'
+import { cachedCli, checkCli, startProcess, writeForResponse } from './claude-process.ts'
 import type { ClaudeCommand, ClaudeProcess } from './claude-process.ts'
 import { makeUsageProbe } from './claude-usage-probe.ts'
 import { invalidResponse, userLine } from './cli-protocol.ts'
@@ -343,6 +343,8 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
     })
   })
 
+  const cli = yield* cachedCli(spawner, command)
+
   return ModelProvider.of({
     models: claudeModels,
     usageAccounts: Effect.gen(function* () {
@@ -350,19 +352,23 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
       const issues: Array<ProviderIssue> = []
 
       if (incomplete || listed.length === 0) {
-        const cli = yield* detectCli(spawner, command).pipe(Effect.orElseSucceed(() => undefined))
+        const detected = yield* cli.pipe(Effect.orElseSucceed(() => undefined))
 
         issues.push({
           provider: 'Claude',
           status:
-            incomplete || !cli ? 'Unavailable' : cli.compatible ? 'SignedOut' : 'Incompatible',
-          ...(cli?.version && { version: cli.version }),
+            incomplete || !detected
+              ? 'Unavailable'
+              : detected.compatible
+                ? 'SignedOut'
+                : 'Incompatible',
+          ...(detected?.version && { version: detected.version }),
         })
       }
 
       return { accounts: listed.map(publicAccount), issues }
     }),
-    probeUsage: makeUsageProbe(spawner, command, accounts),
+    probeUsage: makeUsageProbe(spawner, command, accounts, cli),
     accounts: () => Effect.map(accounts.list, (list) => list.map(publicAccount)),
     accountControls: [makeClaudeAccountControl(spawner, fs, command, accountsRoot, accounts)],
     stream: (request) => Stream.unwrap(serve(request)),

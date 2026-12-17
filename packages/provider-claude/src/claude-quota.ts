@@ -74,12 +74,13 @@ const isoReset = Schema.String.check(
   Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/u),
 ).pipe(Schema.decodeTo(Schema.DateTimeUtcFromString))
 
+const planPercent = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 100 }))
+
 const readPlanWindow = Schema.decodeUnknownOption(
-  Schema.Struct({
-    utilization: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
-    resets_at: isoReset,
-  }),
+  Schema.Struct({ utilization: planPercent, resets_at: isoReset }),
 )
+
+const readPrecise = Schema.decodeUnknownOption(Schema.Struct({ utilization_precise: planPercent }))
 
 const readModel = Schema.decodeUnknownOption(Schema.Struct({ display_name: Schema.String }))
 const readScoped = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown))
@@ -101,11 +102,12 @@ export const planWindows = (limits: unknown, observedAt: number): ReadonlyArray<
     }
 
     const resetsAt = DateTime.toEpochMillis(value.resets_at)
+    const precise = Option.getOrUndefined(readPrecise(row))?.utilization_precise
 
     if (resetsAt > 0) {
       windows.set(window, {
         window,
-        usedPercent: roundQuotaPercent(value.utilization),
+        usedPercent: roundQuotaPercent(precise ?? value.utilization),
         resetsAt,
         observedAt,
       })

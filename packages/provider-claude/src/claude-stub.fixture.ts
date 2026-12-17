@@ -1,4 +1,4 @@
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
 import { getOrUndefined, isSome } from 'effect/Option'
@@ -63,9 +63,16 @@ if (process.argv.includes('auth') && process.argv.includes('status')) {
     ? readFileSync(`${directory}/stub-email`, 'utf8').trim()
     : (process.env.STUB_DEFAULT_EMAIL ?? '')
 
+  const orgId =
+    directory && existsSync(`${directory}/stub-org`)
+      ? readFileSync(`${directory}/stub-org`, 'utf8').trim()
+      : 'stub-org'
+
   await Bun.write(
     Bun.stdout,
-    JSON.stringify(email ? { loggedIn: true, email, orgId: 'stub-org' } : { loggedIn: false }),
+    JSON.stringify(
+      email ? { loggedIn: true, email, orgId, orgName: 'Stub Org' } : { loggedIn: false },
+    ),
   )
 
   process.exit(0)

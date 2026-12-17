@@ -2,10 +2,10 @@ import { expect, test } from 'bun:test'
 
 import type { AccountUsage } from '@harness/contracts/provider-account'
 
-import { accountDiagnostics } from './provider-diagnostics.ts'
+import { accountOrigin } from './provider-diagnostics.ts'
 import { resetFormat } from './quota-window.ts'
 
-const format = resetFormat('en-GB', 'UTC').clock
+const format = resetFormat('en-GB', 'UTC')
 
 const account: AccountUsage = {
   provider: 'Claude',
@@ -25,17 +25,23 @@ test('a failed check shows the last success, not the failed attempt or a quota o
     retryAt: 600_000,
   } as const
 
-  expect(accountDiagnostics({ ...account, health }, format)).toBe(
-    'Rate limited · Last successful check: 00:02 · Retry at 00:10',
+  expect(accountOrigin({ ...account, health }, 0, format)).toBe(
+    'Claude Code · Rate limited · checked 00:02 · retry 00:10',
+  )
+
+  const later = { ...health, retryAt: 8 * 86_400_000 }
+
+  expect(accountOrigin({ ...account, health: later }, 0, format)).toStartWith(
+    'Claude Code · Rate limited · checked 00:02 · retry 9 Jan 1970',
   )
 })
 
 test('without a successful check the latest observation is not evidence of sign-in', () => {
   const health = { status: 'SignedOut', checkedAt: 300_000 } as const
 
-  expect(accountDiagnostics({ ...account, health }, format)).toBe(
-    'Signed out · Last observed: 00:03',
+  expect(accountOrigin({ ...account, health }, 0, format)).toBe(
+    'Claude Code · Signed out · observed 00:03',
   )
 
-  expect(accountDiagnostics(account, format)).toBe('Last observed: 00:03')
+  expect(accountOrigin(account, 0, format)).toBe('Claude Code · observed 00:03')
 })
