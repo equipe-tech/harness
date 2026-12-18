@@ -165,6 +165,33 @@ Each checkpoint prints one JSON line averaged over the last 20 turns (`--window`
 
 A turn that pauses, fails a tool call, ends with a failure, overflows the window, sends a request count other than two, or returns different tool text stops the benchmark with the turn number. Compare checkouts from the same snapshot, on the same machine, Bun version and load, without other builds, and run each twice. Copy only the five `agent-loop` scripts and `apps/desktop/scripts/server-bundle.ts` to a base checkout. `event_triggers` lists the triggers of a resumed database. A newer snapshot carries the history revision triggers. Before you resume it on a checkout without the history cache, drop the `history_revision_*` triggers and the `thread_history_revisions` table from a copy. A snapshot checkpoint truncates the WAL, so compare WAL sizes only between runs that both use or both skip `--snapshot-dir`. To find the code that grows with the history, add `--cpu-prof-md` after `bun` on a resumed run. Keep the JSON and machine conditions in the issue or pull request, not the repository.
 
+### Compare model context projections
+
+Run this before you replace a projection that builds model requests. Prepare a base checkout with its own dependencies:
+
+```sh
+REFERENCE=/tmp/harness-projection-reference
+mkdir -p "$REFERENCE" && git archive <base commit> | tar -x -C "$REFERENCE"
+(cd "$REFERENCE" && bun install --frozen-lockfile)
+bun apps/server/scripts/compare-model-context.ts --reference "$REFERENCE" --synthetic all
+bun apps/server/scripts/compare-model-context.ts --reference "$REFERENCE" \
+  --snapshot "$SNAPSHOTS/agent-loop-code-mode-6400.sqlite" \
+  --snapshot "$SNAPSHOTS/agent-loop-simulated-1600.sqlite"
+bun apps/server/scripts/compare-model-context.ts --reference "$REFERENCE" \
+  --from ~/.harness/threads.sqlite --select 8
+```
+
+The [comparison](../../../apps/server/scripts/compare-model-context.ts) imports `packages/agent-loop/src` from two checkouts. `--candidate` defaults to the current checkout. Compare the reference with itself first, and it must report zero differences. Each history is decoded once with the candidate row schema, and both sides receive the same events, tool definitions and file operations. At each point, the tool runs the pure part of the model request: pending input, accepted input, the context, the token estimate, the context of the measured response, the `Trigger` and `Overflow` compaction decisions, the context after the planned compaction, attachment withholding, the account checks and the request messages. Explicit `undefined` properties count as differences.
+
+- `--snapshot` reads a database written by `benchmark-agent-loop.ts --snapshot-dir`. The tool refuses a snapshot that has a WAL file.
+- `--from` opens a server database read-only. Pass `--thread ID` or `--select N`. `--select` scans event tags once and picks threads that cover compactions, questions, workers, cancellations, interrupted cells, images and instructions, then prints the chosen threads with their counts.
+- `--synthetic` adds built-in histories for paths that real data rarely reaches: `coordinator-workers`, `queued-inputs`, `code-mode-cells` and `image-attachments`, or `all`. Fixed seeds make every run the same. The reference planner writes their stored compactions, and some stored cuts sit on a note between two items of one response. Without `--snapshot` or `--from`, the tool compares every synthetic history.
+- `--windows` defaults to 272000,128000,64000. Each window runs with image input off and on.
+- `--disorder N` moves N events of each history, each up to eight positions later, with a fixed seed before both sides read it. Stored histories are in sequence order, so use it to check code that skips work by assuming that order. Both sides must still agree, because the base projection keeps array order and filters by sequence.
+- Points sit before each `HistoryCompacted`, after events that change preserved state, at `--points` (60) `ResponseEnded` boundaries and at the end. `--state-points` (40) and `--compaction-points` (all) cap the first two kinds. Points that a synthetic history marks always run.
+
+Each history prints one JSON line, and the run ends with a summary line. `firstDifferences` gives the point, the window, the output, the path and both values. The process exits with 1 when any output differs. `coverage` counts the preserved paths that the run reached, using helpers from the reference checkout. Check it before you trust a clean result. Under `plannedCut`, `heldAcrossCut`, `queuedAcrossCompaction` and `responseAcrossCut` stay at zero by design, because a planned cut always falls on an entry boundary. `timings` gives the median and total per function for each side, and the sides alternate at each point. A reference compared with itself shows ratios between 0.99 and 1.01, and functions that take microseconds can show 1.4 from noise alone. The synthetic run takes about 10 seconds, and the snapshots and `--select 8` take about 80 seconds each. Keep the JSON in the pull request.
+
 ## Verify
 
 The summary names a window that covers the time of the problem, and the record count is above zero. A server that ran at least 30 seconds has at least one vitals sample.
