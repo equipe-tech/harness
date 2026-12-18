@@ -4,6 +4,8 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { TurnItem } from '@harness/contracts/turn-item'
 import { Option, Schema } from 'effect'
 
+import { copyOnWrite } from './copy-on-write-map.ts'
+
 export const callKey = (runId: RunId, toolCallId: ToolCallId, nested?: CellId) =>
   JSON.stringify([runId, toolCallId, nested])
 
@@ -19,6 +21,7 @@ export const waitedCell = (item: Extract<TurnItem, { _tag: 'ToolCall' }>) =>
 type CellHandle = {
   readonly replayOf?: CellId
   readonly owner: string
+  readonly toolCallId: ToolCallId
   readonly runId: RunId
   readonly ended: false | Extract<ThreadEvent, { _tag: 'CellOutputLost' }>['status']
 }
@@ -34,10 +37,27 @@ const legacyCollected = ({ outcome }: Delivery) =>
     outcome.content.startsWith('Script running with cell ID ')
   )
 
-export const cellInventory = (events: ReadonlyArray<ThreadEvent>) => {
-  const cells = new Map<CellId, CellHandle>()
-  const targets = new Map<string, CellId>()
-  const running = new Map<CellId, Start>()
+const collects = (cell: CellHandle | undefined, event: Delivery) => {
+  const explicit = event.cellDelivery
+
+  return (
+    cell?.runId === event.runId &&
+    (explicit ? explicit.status === 'Collected' : cell.ended !== false && legacyCollected(event))
+  )
+}
+
+export type CellBook = {
+  readonly cells: ReadonlyMap<CellId, CellHandle>
+  readonly targets: ReadonlyMap<string, CellId>
+  readonly running: ReadonlyMap<CellId, Start>
+}
+
+export const emptyCellBook: CellBook = { cells: new Map(), targets: new Map(), running: new Map() }
+
+export const cellDraft = (book: CellBook) => {
+  const cells = copyOnWrite(book.cells)
+  const targets = copyOnWrite(book.targets)
+  const running = copyOnWrite(book.running)
 
   const recordDelivery = (event: Delivery) => {
     if (event.nested) {
@@ -46,91 +66,105 @@ export const cellInventory = (events: ReadonlyArray<ThreadEvent>) => {
 
     const key = callKey(event.runId, event.toolCallId)
     const explicit = event.cellDelivery
-    const id = explicit?.cellId ?? targets.get(key)
+    const id = explicit?.cellId ?? targets.read().get(key)
 
-    targets.delete(key)
+    if (targets.read().has(key)) {
+      targets.write().delete(key)
+    }
 
     if (!id) {
       return
     }
 
-    const cell = cells.get(id)
-
-    if (
-      cell?.runId === event.runId &&
-      (explicit ? explicit.status === 'Collected' : cell.ended && legacyCollected(event))
-    ) {
-      cells.delete(id)
+    if (collects(cells.read().get(id), event)) {
+      cells.write().delete(id)
     }
   }
 
   const endCell = (event: Extract<ThreadEvent, { _tag: 'CellEnded' | 'CellOutputLost' }>) => {
-    if (event._tag === 'CellEnded' && running.get(event.cellId)?.runId === event.runId) {
-      running.delete(event.cellId)
+    if (event._tag === 'CellEnded' && running.read().get(event.cellId)?.runId === event.runId) {
+      running.write().delete(event.cellId)
     }
 
-    const cell = cells.get(event.cellId)
+    const cell = cells.read().get(event.cellId)
 
     if (cell?.runId !== event.runId) {
       return
     }
 
     if (event._tag === 'CellOutputLost' || event.status === 'InterruptedByRestart') {
-      cells.delete(event.cellId)
+      cells.write().delete(event.cellId)
     } else {
-      cells.set(event.cellId, { ...cell, ended: event.status })
+      cells.write().set(event.cellId, { ...cell, ended: event.status })
     }
   }
 
   const close = (runId: RunId) => {
-    for (const [id, cell] of cells) {
+    for (const [id, cell] of cells.read()) {
       if (cell.runId === runId) {
-        cells.delete(id)
+        cells.write().delete(id)
       }
     }
   }
 
-  events.forEach((event) => {
+  const start = (event: Start) => {
+    const { runId, cellId, toolCallId, replayOf } = event
+    const owner = callKey(runId, toolCallId)
+
+    running.write().set(cellId, event)
+
+    cells
+      .write()
+      .set(cellId, { owner, toolCallId, runId, ended: false, ...(replayOf && { replayOf }) })
+
+    targets.write().set(owner, cellId)
+  }
+
+  const advance = (event: ThreadEvent) => {
     switch (event._tag) {
-      case 'CellStarted': {
-        const { runId, cellId, toolCallId, replayOf } = event
-        const owner = callKey(runId, toolCallId)
-
-        running.set(cellId, event)
-
-        cells.set(cellId, { owner, runId, ended: false, ...(replayOf && { replayOf }) })
-
-        targets.set(owner, cellId)
-
-        break
-      }
+      case 'CellStarted':
+        return start(event)
       case 'CellEnded':
       case 'CellOutputLost':
-        endCell(event)
-
-        break
+        return endCell(event)
       case 'ItemCompleted': {
         const { item, runId } = event
 
         if (item._tag === 'ToolCall') {
-          Option.map(waitedCell(item), (id) => targets.set(callKey(runId, item.toolCallId), id))
+          Option.map(waitedCell(item), (id) =>
+            targets.write().set(callKey(runId, item.toolCallId), id),
+          )
         }
 
-        break
+        return undefined
       }
       case 'ToolCallFinished':
-        recordDelivery(event)
-
-        break
+        return recordDelivery(event)
       case 'RunEnded':
       case 'RunCancelled':
-        close(event.runId)
-
-        break
+        return close(event.runId)
       default:
-        break
+        return undefined
     }
+  }
+
+  const publish = (): CellBook => ({
+    cells: cells.read(),
+    targets: targets.read(),
+    running: running.read(),
   })
+
+  return { advance, publish }
+}
+
+export const cellInventory = (events: ReadonlyArray<ThreadEvent>) => {
+  const draft = cellDraft(emptyCellBook)
+
+  for (const event of events) {
+    draft.advance(event)
+  }
+
+  const { running, cells } = draft.publish()
 
   return { running, uncollected: cells }
 }

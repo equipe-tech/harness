@@ -5,9 +5,9 @@ import type { InstructionFile, ThreadEvent } from '@harness/contracts/thread-eve
 import { Array as Arr, Context, Effect, FileSystem, Layer, Option } from 'effect'
 
 import { callKey } from './cell-collection.ts'
-import { responseEntries } from './history-summary.ts'
+import { operationalState } from './history-lineage.ts'
+import { latestCompaction, windowStart } from './history-scan.ts'
 import type { FileOperations } from './history-summary.ts'
-import { latestCompaction } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 import type { ToolWorkingDirectory } from './tool-registry.ts'
 
@@ -145,34 +145,55 @@ const contextStart = (events: ReadonlyArray<ThreadEvent>) =>
     onSome: ({ firstKept }) => firstKept,
   })
 
-const touchedPaths = (
-  events: ReadonlyArray<ThreadEvent>,
-  from: number,
-  fileOperations: FileOperations,
-) => {
-  const { calls } = responseEntries(events)
+type CallDefinition = Parameters<FileOperations>[0]
 
-  const paths = events.flatMap((event) => {
-    if (
-      event._tag !== 'ToolCallFinished' ||
-      event.sequence < from ||
-      event.outcome._tag !== 'Completed'
-    ) {
-      return []
-    }
+const definedCall = (event: ThreadEvent): readonly [string, CallDefinition] | undefined => {
+  if (event._tag === 'ToolCallStarted' && event.nested) {
+    const { name, arguments: input, cellId } = event.nested
 
-    const call = calls.get(callKey(event.runId, event.toolCallId, event.nested?.cellId))
+    return [
+      callKey(event.runId, event.toolCallId, cellId),
+      { name, arguments: input, nested: true },
+    ]
+  }
 
-    return call ? fileOperations(call).map(({ path }) => path) : []
-  })
+  if (event._tag !== 'ItemCompleted' || event.item._tag !== 'ToolCall') {
+    return undefined
+  }
 
-  return [...new Set(paths)]
+  const { name, arguments: input, toolCallId } = event.item
+
+  return [callKey(event.runId, toolCallId), { name, arguments: input, nested: false }]
 }
 
-const deliveredInstructions = (events: ReadonlyArray<ThreadEvent>, from: number) => {
+const completedCall = (event: ThreadEvent, from: number) =>
+  event._tag === 'ToolCallFinished' && event.sequence >= from && event.outcome._tag === 'Completed'
+    ? callKey(event.runId, event.toolCallId, event.nested?.cellId)
+    : undefined
+
+const windowFacts = (events: ReadonlyArray<ThreadEvent>, from: number, start: number) => {
+  const definitions = new Map<string, CallDefinition>()
+  const completed: Array<string> = []
   const delivered = new Map<string, string>()
 
-  for (const event of events) {
+  for (let index = start; index < events.length; index += 1) {
+    const event = events[index]
+
+    if (event === undefined) {
+      continue
+    }
+
+    const defined = definedCall(event)
+    const key = completedCall(event, from)
+
+    if (defined !== undefined) {
+      definitions.set(...defined)
+    }
+
+    if (key !== undefined) {
+      completed.push(key)
+    }
+
     if (event._tag === 'InstructionsLoaded' && event.sequence >= from) {
       for (const { path, text } of event.files) {
         delivered.set(path, text)
@@ -180,7 +201,44 @@ const deliveredInstructions = (events: ReadonlyArray<ThreadEvent>, from: number)
     }
   }
 
-  return delivered
+  return { definitions, completed, delivered }
+}
+
+const defineEarlier = (
+  events: ReadonlyArray<ThreadEvent>,
+  start: number,
+  definitions: Map<string, CallDefinition>,
+  completed: ReadonlyArray<string>,
+) => {
+  const missing = new Set(completed.filter((key) => !definitions.has(key)))
+
+  for (let index = start - 1; index >= 0 && missing.size > 0; index -= 1) {
+    const event = events[index]
+    const defined = event === undefined ? undefined : definedCall(event)
+
+    if (defined !== undefined && missing.delete(defined[0])) {
+      definitions.set(...defined)
+    }
+  }
+}
+
+const instructionFacts = (
+  events: ReadonlyArray<ThreadEvent>,
+  from: number,
+  fileOperations: FileOperations,
+) => {
+  const start = operationalState(events)?.ordered === true ? windowStart(events, from) : 0
+  const { definitions, completed, delivered } = windowFacts(events, from, start)
+
+  defineEarlier(events, start, definitions, completed)
+
+  const paths = completed.flatMap((key) => {
+    const call = definitions.get(key)
+
+    return call ? fileOperations(call).map(({ path }) => path) : []
+  })
+
+  return { touched: [...new Set(paths)], delivered }
 }
 
 const loadWith =
@@ -192,8 +250,7 @@ const loadWith =
   ) =>
   (threadId: ThreadId, runId: RunId, events: ReadonlyArray<ThreadEvent>) =>
     Effect.gen(function* () {
-      const from = contextStart(events)
-      const touched = touchedPaths(events, from, fileOperations)
+      const { touched, delivered } = instructionFacts(events, contextStart(events), fileOperations)
 
       if (touched.length === 0) {
         return []
@@ -205,7 +262,6 @@ const loadWith =
         return []
       }
 
-      const delivered = deliveredInstructions(events, from)
       const found = yield* instructions.find(workingDirectory.value, touched)
 
       const files = withinEventLimit(

@@ -1,7 +1,7 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { RunId } from '@harness/contracts/ids'
 import { historyWriteSpan } from '@harness/contracts/server-trace'
-import { RecordedAt, StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
+import { RecordedAt } from '@harness/contracts/thread-event'
 import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Array as Arr, Context, Effect, Layer, Predicate, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
@@ -10,6 +10,7 @@ import type { Statement } from 'effect/sql'
 import { cellStorageReady, installCellStorage, storedCells } from './cell-persistence.ts'
 import type { CellPersistence } from './cell-persistence.ts'
 import { eventWriter } from './event-writer.ts'
+import { historyRevisionCoverage, installHistoryRevisions } from './history-revisions.ts'
 import {
   eventIndexes,
   installOpenTaskRuns,
@@ -21,6 +22,7 @@ import {
   workerProgressIndex,
 } from './open-task-runs.ts'
 import { installProjectionRevisions, projectionRevisionsReady } from './projection-revisions.ts'
+import { EventRow, readSavedHistory, toEvent } from './saved-thread-history.ts'
 import {
   ReaderPriority,
   serverDatabase,
@@ -38,15 +40,9 @@ import { installWorkspaceJournal, workspaceJournalReady } from './workspace-chan
 
 export { isReaderAdmissionFailure, ThreadStoreError, workspaceStateTriggers }
 
+export { readSavedHistory }
+
 const appendError = (cause: unknown) => new ThreadStoreError({ operation: 'append', cause })
-
-const EventPayload = Schema.fromJsonString(StoredThreadEventData)
-
-const EventRow = Schema.Struct({
-  sequence: ThreadSequence,
-  recordedAt: RecordedAt,
-  payload: EventPayload,
-})
 
 export class ThreadStore extends Context.Service<
   ThreadStore,
@@ -241,6 +237,7 @@ const eventDatabase = (filename: string) =>
                 if (
                   (yield* needsEventMigration(reader)) ||
                   !(yield* projectionRevisionsReady(reader)) ||
+                  !(yield* historyRevisionCoverage(reader)).ready ||
                   !(yield* workspaceJournalReady(reader))
                 ) {
                   return undefined
@@ -320,6 +317,8 @@ const eventDatabase = (filename: string) =>
                 if (database) {
                   yield* installProjectionRevisions(sql)
 
+                  yield* installHistoryRevisions(sql)
+
                   yield* installWorkspaceJournal(sql)
                 }
 
@@ -334,12 +333,6 @@ const eventDatabase = (filename: string) =>
       return reader
     }),
   ).pipe(Layer.provide(threadDatabaseWriter(filename)))
-
-const toEvent = ({ sequence, payload, recordedAt }: typeof EventRow.Type): ThreadEvent => ({
-  ...payload,
-  sequence,
-  recordedAt,
-})
 
 export const readInputReceiptEvents = (filename: string, threadId: ThreadId, inputId: InputId) =>
   Effect.gen(function* () {
@@ -431,15 +424,7 @@ const sqliteStore = (filename: string) =>
       const sql = yield* SqlClient.SqlClient
       const database = yield* serverDatabase(filename)
       const write = eventWriter(sql)
-
-      const select = SqlSchema.findAll({
-        Request: ThreadId,
-        Result: EventRow,
-        execute: (threadId) => sql`
-          SELECT sequence, payload, recorded_at AS recordedAt
-          FROM thread_events WHERE thread_id = ${threadId} ORDER BY sequence
-        `,
-      })
+      const saved = readSavedHistory(sql)
 
       const commit = (threadId: ThreadId, events: ReadonlyArray<ThreadEventData>) => {
         const append = database
@@ -472,8 +457,7 @@ const sqliteStore = (filename: string) =>
           commit(threadId, [event]).pipe(Effect.map((saved) => Arr.getUnsafe(saved, 0))),
         appendBatch: commit,
         read: (threadId) =>
-          select(threadId).pipe(
-            Effect.map((rows) => rows.map(toEvent)),
+          (database ? database.history.read(threadId) : saved(threadId)).pipe(
             Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })),
           ),
       })

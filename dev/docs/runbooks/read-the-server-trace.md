@@ -120,6 +120,108 @@ Compare `tasksAhead` (task requests posted before the lookup), `waitMs` (from st
 
 Use a disposable base checkout with its own installed dependencies. From the head root, copy only the probe with `cp apps/server/scripts/benchmark-workspace-pressure.ts "$BASE/apps/server/scripts/benchmark-workspace-pressure.ts"`, where `BASE` is the absolute path to that checkout. Run `bun apps/server/scripts/benchmark-workspace-pressure.ts` from each checkout's root against its own code and dependencies. The probe opens ten loopback WebSockets using the browser watch service and a disposable three-thread server. After the initial lists, one client consumes every rename and nine stop pulling. The probe makes 24 sequential renames, waiting for the active client to observe each title before starting the next. It then resumes the nine consumers together. Each value in `deliveries` counts the updates that client had to consume to match the active client's final workspace. A reconnect or failure to converge fails the probe. This measures buffered work, not heap size, browser paint or network latency.
 
+### Measure thread history reads
+
+Run from the repository root with no live server or provider:
+
+```sh
+bun apps/server/scripts/benchmark-thread-history.ts
+bun apps/server/scripts/benchmark-thread-history.ts --phases saturation,tabs
+bun apps/server/scripts/benchmark-thread-history.ts --phases reads,memory,agents --sizes 2000 \
+  --agents 2 --turns 5 --from ~/.harness/threads.sqlite --thread THREAD_ID --thread THREAD_ID
+```
+
+The [benchmark](../../../apps/server/scripts/benchmark-thread-history.ts) seeds a disposable WAL database with synthetic threads of about 1.7 KB per event. `--from` opens another database read-only and copies the named threads into the disposable one. `--phases` selects any of `reads`, `memory`, `agents`, `saturation`, `tabs` and `triggers`, and seeds only the threads they use. The benchmark uses the database workers, `ThreadStore`, the workspace reader and the thread watcher of the local server. Allow 1 GiB of free space.
+
+- `reads` uses three copies of each size (2,000, 8,000 and 16,000 events by default). It compares a full read without the cache through the same reader pool (`plainMs`) with the first cached read of each copy (`coldMs`), an unchanged read (`warmMs`), a read after one turn of 13 events in four commits (`afterTurnMs`) and a read after an external update (`afterExternalWriteMs`). `readThreadUnheldMs` measures the thread detail before any agent read, and `readThreadHeldMs` after the cache holds the history.
+- `memory` reports heap growth after a forced garbage collection as each size enters the cache. `memory-budget` reads every copy and shows the heap under the retention limit.
+- `agents` runs concurrent agents. Each turn commits 13 events in four batches, with six reads of its own thread and one read of the next agent's thread, as a coordinator reads a worker. Every seventh turn, an external connection edits an old event. `plain` reads without the cache, `cached` reads through the store, and `verified` also compares the cached and plain histories after every turn. Every mode compares all histories at the end, and any difference stops the benchmark.
+- `saturation` seeds nine agent threads and one interface thread of 4,500 events each (`--saturation-events`). Eight agent threads fit the retention limit, and nine do not. Each scenario starts a new cache, loads its agents, then runs six rounds (`--saturation-rounds`). A round reads the interface thread once, then appends to each agent thread and reads it. `agentReads.reused` counts agent reads that sent no full load. `peek` reads the interface thread as the thread detail does, `admit` reads it as an agent does, and `none` skips it. `below-budget-admitting` keeps seven agents and the interface thread within the limit. `at-budget-peeking` and `at-budget-admitting` add an eighth agent. `above-budget-agents` runs nine agents without the interface. `plainReadMs` and `plainCpuMsPerRead` measure a full read of one such thread without the cache, for comparison.
+- `tabs` watches one 8,000-event thread (`--tab-events`) from 1, 4 and 8 subscribers (`--tabs`) for five seconds (`--tab-seconds`). Every scenario starts from a separate copy of the same history. Each subscriber runs the thread watcher as a browser tab does. An agent commits one of the four batches of a turn every 100 ms and reads its history after each. `held` reads through the store, so the cache holds the thread. `unheld` reads without the cache, as the server did before it. `frameLagMs` counts one sample per commit per tab, from acknowledgment to the first detail that covers the commit. A single frame can cover several commits. A detail already visible at acknowledgment has zero remaining wait. The benchmark waits up to ten seconds for the final details and fails if a tab falls behind. `interfaceStatements` and `agentStatements` count full history reads (`full`), cache loads (`load`) and reads of new rows (`tail`) during the measured window.
+- `triggers` measures a commit of 13 events and the deletion of a 3,900-event thread on a raw connection with every production trigger, with and without the history revision triggers.
+
+Compare the same machine, Bun version and load. Run twice without other builds. Keep the JSON and machine conditions in the issue or pull request, not the repository. `heapUsed` after `Bun.gc(true)` measures retained objects. Each heap sample first reads a 20-event thread, because the last worker reply stays reachable until the next request. `rssMB` is the resident size after that collection. `peakRssMB` is the peak of the whole process so far, so it depends on the order of the phases. `cpuMs` includes the database worker threads.
+
+### Measure the agent loop as a thread grows
+
+Run from the repository root with no live server or provider:
+
+```sh
+bun apps/server/scripts/benchmark-agent-loop.ts --tool code-mode --snapshot-dir "$SNAPSHOTS"
+bun apps/server/scripts/benchmark-agent-loop.ts --tool simulated --snapshot-dir "$SNAPSHOTS"
+bun apps/server/scripts/benchmark-agent-loop.ts --tool code-mode \
+  --resume "$SNAPSHOTS/agent-loop-code-mode-3200.sqlite" --turns 41
+```
+
+The [benchmark](../../../apps/server/scripts/benchmark-agent-loop.ts) drives one thread through the agent loop as the local server does. It uses the database workers, the SQLite `ThreadStore`, the thread catalog, the thread environment of the server and the runtime tools in a temporary directory. Each turn takes the thread lock, builds the thread runtime and runs the server attempt for one prompt. A scripted Codex model answers in the process. It serializes each request with the Codex request builder and counts a quarter of the bytes as input tokens against a 200,000-token window, so compaction runs as it would with that window. Each turn sends a 200-byte prompt. The model calls `exec` to read a 1,200-byte project file, then answers in 300 bytes.
+
+- `--tool code-mode` runs the real `exec` tool, a QuickJS cell worker and the nested `read`.
+- `--tool simulated` keeps the `exec` definition, the tool pipeline and the result text, but returns the text without a cell or file access. It writes 9 events per turn instead of 13. Compare it with code mode to separate code mode cost from loop cost.
+- `--cell-worker bundled` starts every cell worker from a bundle built once per run in the run's temporary directory, with the `Bun.build` options of the desktop app from [server-bundle.ts](../../../apps/desktop/scripts/server-bundle.ts). The default `source` starts workers from `packages/agent-loop/src/cell-worker.ts`, as the dev server does. A worker loaded from source spends about 40 ms more in `tool_phases_ms["CellStarted>nested_start"]`, which hides the costs that grow with the thread. Use `bundled` to measure what desktop users see, and compare runs only with the same `cell_worker` value. With `--tool simulated` the flag changes nothing, because no cell starts.
+- `--turns` defaults to 6,400. `--checkpoints` defaults to 100, 200, 400, 800, 1,600, 3,200 and 6,400 turns, and the last turn always reports.
+- `--snapshot-dir` checkpoints the WAL and copies the database at each checkpoint. `--resume` continues a copy for `--turns` more turns, so another checkout can measure a long thread without building it. The first resumed turn reports separately as `resume_first_turn`.
+
+Each checkpoint prints one JSON line averaged over the last 20 turns (`--window`). `turn_ms` runs from submission to the end of the attempt. `cpu_ms_per_turn` includes the cell and database worker threads. `phases_ms` gives the time between consecutive marks in the order they happened, and the tool starts before the first response ends. `tool_phases_ms` splits the code mode call into cell start, nested read and cell end. `provider_ms_per_turn` is the scripted model's request serialization, which `turn_ms` includes. `compactions` and `events` count the whole thread. `heap_used_mb` and `rss_mb` follow `Bun.gc(true)`. `db_bytes` and `wal_bytes` are file sizes before any snapshot.
+
+`request_digest` chains a SHA-256 over the serialized body of every model request so far, and `digested_requests` counts them. Two checkouts resumed from the same snapshot must print the same digest at each checkpoint. A different digest means the requests changed, even when the timings look alike.
+
+To measure how one run grows, add `--calls-per-run`:
+
+```sh
+bun apps/server/scripts/benchmark-agent-loop.ts --tool simulated --turns 1 --calls-per-run 3200
+bun apps/server/scripts/benchmark-agent-loop.ts --tool code-mode --cell-worker bundled \
+  --resume "$SNAPSHOTS/agent-loop-code-mode-6400.sqlite" --turns 1 --calls-per-run 800
+```
+
+With `--calls-per-run N`, each turn is still one prompt and one run. The model calls `exec` N times in a row, then answers once, so a turn makes N+1 model requests. Each call reads the same 1,200-byte file, or returns the same text in simulated mode. The default of 1 keeps the short turns described above. About 400 calls fill a fresh thread to the compaction trigger, so a run of 800 or more calls compacts during the run.
+
+Each call checkpoint prints one `call_checkpoint` line, averaged over the last 20 calls of the run (`--window`). `--call-checkpoints` defaults to 50, 100, 200, 400, 800, 1,600 and 3,200 calls, capped at N, and the last call always reports. `call_ms` runs from the start of one model request to the start of the next. It covers the tool call response, the tool, its result and building the next request, including any compaction. `cpu_ms_per_call` covers the same interval and includes the worker threads. `phases_ms` splits the call at the response end, the tool start and finish and any `HistoryCompacted`. `max_input_tokens` is the estimate of the request that started each call. `run_events` and `run_compactions` count the current run, and `events` and `compactions` count the whole thread.
+
+The call checkpoint runs `Bun.gc(true)` between two calls, so `heap_used_mb` and `rss_mb` reflect the live state of the run. The pause is left out of both calls but stays in the turn's `turn_ms`. With N above 1, the turn line reports all calls as `request_1>request_{N+1}` and leaves `tool_phases_ms` empty. `calls_per_run` appears on every line. A run that pauses, fails a tool call, ends with a failure, overflows the window, misses a tool result or returns different tool text ends at the next request and stops the benchmark with the turn and call numbers. `--snapshot-dir` still saves after each turn and adds `-calls-N` to the file name. Compare call lines only between runs with the same `calls_per_run`, `cell_worker` and starting snapshot. Copy `agent-loop-call-metrics.ts` to a base checkout with the other `agent-loop` scripts.
+
+A turn that pauses, fails a tool call, ends with a failure, overflows the window, sends a request count other than two, or returns different tool text stops the benchmark with the turn number. Compare checkouts from the same snapshot, on the same machine, Bun version and load, without other builds, and run each twice. Copy `apps/server/scripts/benchmark-agent-loop.ts`, the five `apps/server/scripts/agent-loop-*.ts` files and `apps/desktop/scripts/server-bundle.ts` to a disposable base checkout. `event_triggers` lists the triggers active after the store opens and runs migrations. A newer snapshot carries the history revision triggers. Before you resume it on a checkout without the history cache, drop the `history_revision_*` triggers and the `thread_history_revisions` table from a copy. A snapshot checkpoint truncates the WAL, so compare WAL sizes only between runs that both use or both skip `--snapshot-dir`. To find the code that grows with the history, add `--cpu-prof-md` after `bun` on a resumed run. Keep the JSON and machine conditions in the issue or pull request, not the repository.
+
+### Compare model context projections
+
+Before changing a projection that builds model requests, compare two checkouts you trust. The tool imports and runs code from both. From the repository root, prepare a private copy of the base commit and check it against itself first.
+
+```sh
+(
+  set -eu
+  REFERENCE=$(mktemp -d)
+  git archive --output="$REFERENCE/base.tar" origin/next
+  tar -xf "$REFERENCE/base.tar" -C "$REFERENCE"
+  (cd "$REFERENCE" && bun install --frozen-lockfile --ignore-scripts)
+  bun apps/server/scripts/compare-model-context.ts --reference "$REFERENCE" --candidate "$REFERENCE" --synthetic all
+  bun apps/server/scripts/compare-model-context.ts --reference "$REFERENCE" --synthetic all
+  bun apps/server/scripts/compare-model-context.ts --reference "$REFERENCE" \
+    --snapshot "$SNAPSHOTS/agent-loop-code-mode-6400.sqlite" \
+    --snapshot "$SNAPSHOTS/agent-loop-simulated-1600.sqlite"
+  bun apps/server/scripts/compare-model-context.ts --reference "$REFERENCE" \
+    --from ~/.harness/threads.sqlite --select 8
+)
+```
+
+The [comparison](../../../apps/server/scripts/compare-model-context.ts) imports `packages/agent-loop/src` from two checkouts. `--candidate` defaults to the current checkout. The self-check must report zero differences. The checkout running the script supplies the row decoder, tool definitions and benchmark model, even when both targets predate the comparison tools. Both sides receive the same events, tool definitions and file operations. At each point, the tool runs the pure part of the model request: pending input, accepted input, the context, the token estimate, the context of the measured response, the `Trigger` and `Overflow` compaction decisions, the context after the planned compaction, attachment withholding, the account checks and the request messages. Explicit `undefined` properties count as differences. The comparison omits the redundant `toolCallId` of uncollected cell handles because the owner already identifies the call.
+
+- `--snapshot` reads a database written by `benchmark-agent-loop.ts --snapshot-dir`. The tool refuses a snapshot that has a WAL file.
+- `--from` opens a server database read-only. Pass `--thread ID` or `--select N`. `--select` scans event tags once and picks threads that cover compactions, questions, workers, cancellations, interrupted cells, images and instructions, then prints the chosen threads with their counts.
+- `--synthetic` adds built-in histories for paths that real data rarely reaches: `coordinator-workers`, `queued-inputs`, `code-mode-cells` and `image-attachments`, or `all`. Fixed seeds make every run the same. The reference planner writes their stored compactions, and some stored cuts sit on a note between two items of one response. Without `--snapshot` or `--from`, the tool compares every synthetic history.
+- `--windows` defaults to 272000,128000,64000. Each window runs with image input off and on.
+- `--disorder N` moves N events of each history, each up to eight positions later, with a fixed seed before both sides read it. Stored histories are in sequence order, so use it to check code that skips work by assuming that order. Both sides must still agree, because the base projection keeps array order and filters by sequence.
+- Points sit before each `HistoryCompacted`, after events that change preserved state, at `--points` (60) `ResponseEnded` boundaries and at the end. `--state-points` (40) and `--compaction-points` (all) cap the first two kinds. Points that a synthetic history marks always run.
+
+Each point also runs the operational projections that the agent loop and the server read: pending and queued input, submitted input, run bindings and accounts, recovery events and cells, the replay decision, the thread run, the pending question, run tasks, open tasks, pending worker calls, the latest response, delegated workers, task continuation, stopped tasks, closed tasks, stale work, the cell inventory, tool progress, retained sessions, withheld attachments and open command sessions. They run on the stored history, and again on the planned history when the point accepts input. Their fields start with `stored.` or `planned.`. Arguments come from the reference: the active run, the last run, one older run, a sample of queued input IDs and one unknown ID. The directory instruction loader runs on the planned history with fakes. Its `find` derives files from the touched paths and returns earlier delivered files, sometimes with new text. The tool compares the touched paths and the appended `InstructionsLoaded` data.
+
+If a checkout has `packages/agent-loop/src/history-lineage.ts`, the tool replays the history cache for that side. Each point extends the previous array with the new events and calls `followHistory(previous, next)`. Every `--reload-every` points (7, or 0 to disable), it copies every event and calls `followHistory(undefined, copy)`, as a revision change does. Both sides read the same arrays, and the summary shows `lineage` for each side.
+
+- `--input-ids N` (24) caps the queued IDs that `isQueuedInput` checks.
+- A function that a checkout does not export is skipped. The tool names it on stderr and in `summary.skipped`.
+
+`coverage.operations` counts the points that reached each operational path, the instruction loads that appended files, and the lineage loads, extensions and reloads. The base side runs `projectStaleWork` in quadratic time, so the snapshots take about 200 seconds and `--select 8` about 120 seconds.
+
+Each history prints one JSON line, and the run ends with a summary line. `firstDifferences` identifies the evaluation point, the applicable window and the output field. Use `--show N` to limit these entries. For private debugging, `--values show` includes object paths and excerpts from both values. The process exits with 1 when any output differs. `coverage` counts the preserved paths that the run reached, using helpers from the reference checkout. Check it before you trust a clean result. Under `plannedCut`, `heldAcrossCut`, `queuedAcrossCompaction` and `responseAcrossCut` stay at zero by design, because a planned cut always falls on an entry boundary. `timings` gives the median and total per function for each side, and the sides alternate at each point. A reference compared with itself shows ratios between 0.99 and 1.01, and functions that take microseconds can show 1.4 from noise alone. Share only reviewed aggregate counts and timings in the pull request. Raw reports can contain local paths, thread IDs and account details. Keep output from `--values show` private, including when the command fails.
+
 ## Verify
 
 The summary names a window that covers the time of the problem, and the record count is above zero. A server that ran at least 30 seconds has at least one vitals sample.

@@ -4,17 +4,12 @@ import { Option } from 'effect'
 
 import { compileSummary } from './history-summary.ts'
 import type { FileOperations } from './history-summary.ts'
+import { heldBeforeCut, latestCompaction, modelContext } from './model-context.ts'
 import type { ModelCapability } from './model-provider.ts'
 import { promptCharacters } from './prompt-characters.ts'
 import { messageImages, projectRequestInput, withheldThrough } from './request-attachments.ts'
 import type { ModelImageInput } from './request-attachments.ts'
-import {
-  contextMessages,
-  entryMessages,
-  heldBeforeCut,
-  latestCompaction,
-  modelContext,
-} from './thread-projections.ts'
+import { contextMessages, entryMessages } from './thread-projections.ts'
 import type { HistoryEntry, ModelMessage } from './thread-projections.ts'
 import type { ToolDefinition } from './tool-registry.ts'
 
@@ -85,6 +80,22 @@ const requestSize = (messages: ReadonlyArray<ModelMessage>) => {
   return { characters, imageTokens: images * inlineImageTokens }
 }
 
+const eventsBefore = (events: ReadonlyArray<ThreadEvent>, sequence: number) => {
+  let end = events.length
+
+  while (end > 0 && (events[end - 1]?.sequence ?? Number.NEGATIVE_INFINITY) >= sequence) {
+    end -= 1
+  }
+
+  for (let index = 0; index < end; index += 1) {
+    if ((events[index]?.sequence ?? Number.NEGATIVE_INFINITY) >= sequence) {
+      return events.filter((event) => event.sequence < sequence)
+    }
+  }
+
+  return end === events.length ? events : events.slice(0, end)
+}
+
 const measuredMessages = (
   events: ReadonlyArray<ThreadEvent>,
   measured: Extract<ThreadEvent, { _tag: 'ResponseEnded' }>,
@@ -96,7 +107,7 @@ const measuredMessages = (
   )
 
   const until = answered?.sequence ?? measured.sequence
-  const measuredEvents = events.filter(({ sequence }) => sequence < until)
+  const measuredEvents = eventsBefore(events, until)
 
   const context = projectRequestInput(
     modelContext(measuredEvents),

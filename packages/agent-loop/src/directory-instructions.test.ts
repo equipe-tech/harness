@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
+import { CellId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Deferred, Effect, Layer, Schema, Stream } from 'effect'
 
@@ -19,7 +20,8 @@ import {
   thread,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
-import { DirectoryInstructions } from './directory-instructions.ts'
+import { DirectoryInstructions, instructionLoader } from './directory-instructions.ts'
+import { followHistory } from './history-lineage.ts'
 import { ProviderError } from './model-provider.ts'
 import type { ModelCapability } from './model-provider.ts'
 import { ThreadStore } from './thread-store.ts'
@@ -372,4 +374,86 @@ test('sends instruction files beyond 64 KiB with the next request', async () => 
     ['packages/deep/AGENTS.md', 'packages/deep/a/AGENTS.md'],
     ['packages/deep/a/b/AGENTS.md'],
   ])
+})
+
+test('loads instructions when a file read starts before the cut and finishes at it', async () => {
+  const runId = RunId.make('run')
+  const toolCallId = ToolCallId.make('read')
+  const cellId = CellId.make('cell')
+  const file = 'packages/crossing/main.ts'
+
+  await mkdir(join(root, 'packages', 'crossing'))
+
+  await writeFile(join(root, 'packages', 'crossing', 'AGENTS.md'), 'Keep the ledger')
+
+  const started: ThreadEvent = {
+    _tag: 'ToolCallStarted',
+    runId,
+    toolCallId,
+    sequence: 1,
+    recordedAt: null,
+    nested: { cellId, line: 1, name: 'read', arguments: { path: file } },
+  }
+
+  const other: ThreadEvent = {
+    _tag: 'RunEnded',
+    runId: RunId.make('other'),
+    sequence: 2,
+    recordedAt: null,
+  }
+
+  const finished: ThreadEvent = {
+    _tag: 'ToolCallFinished',
+    runId,
+    toolCallId,
+    sequence: 3,
+    recordedAt: null,
+    nested: { cellId, line: 1 },
+    outcome: { _tag: 'Completed', content: 'ok' },
+  }
+
+  const cut: ThreadEvent = {
+    _tag: 'HistoryCompacted',
+    runId,
+    sequence: 4,
+    firstKept: 3,
+    reason: 'Trigger',
+    recordedAt: null,
+    summary: 'summary',
+    dropped: 0,
+    excerpts: [],
+  }
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore
+      const directory = yield* ToolWorkingDirectory
+
+      const load = yield* instructionLoader(store, directory, (call) =>
+        call.nested && call.name === 'read' ? [{ operation: 'Read', path: file }] : [],
+      )
+
+      for (const events of [
+        [started, other, finished, cut],
+        [started, finished, other, cut],
+      ]) {
+        followHistory(undefined, events)
+
+        expect(yield* load(thread, runId, events)).toMatchObject([
+          {
+            _tag: 'InstructionsLoaded',
+            files: [
+              { path: 'packages/crossing/AGENTS.md', text: 'Keep the ledger', changed: false },
+            ],
+          },
+        ])
+      }
+    }).pipe(
+      Effect.provide([
+        ThreadStore.sqlite(join(root, 'crossing.sqlite')),
+        ToolWorkingDirectory.layer(root),
+        DirectoryInstructions.layer.pipe(Layer.provide(BunServices.layer)),
+      ]),
+    ),
+  )
 })

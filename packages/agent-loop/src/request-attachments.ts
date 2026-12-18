@@ -4,6 +4,7 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 
 import { jsonText } from './event-text.ts'
+import { operationalState } from './history-lineage.ts'
 import { appendNotes, withMentionNotes } from './mention-notes.ts'
 import type { HistoryEntry, ModelContext, ModelMessage } from './thread-projections.ts'
 
@@ -55,6 +56,7 @@ export const projectAttachmentWithholdings = (events: ReadonlyArray<ThreadEvent>
 type Withheld = { readonly input: number; readonly cell: number }
 
 export const withheldThrough = (events: ReadonlyArray<ThreadEvent>): Withheld =>
+  operationalState(events)?.withheld ??
   events.reduce<Withheld>(
     (through, event) =>
       event._tag === 'AttachmentsWithheld'
