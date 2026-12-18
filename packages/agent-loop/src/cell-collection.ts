@@ -19,6 +19,7 @@ export const waitedCell = (item: Extract<TurnItem, { _tag: 'ToolCall' }>) =>
 type CellHandle = {
   readonly replayOf?: CellId
   readonly owner: string
+  readonly toolCallId: ToolCallId
   readonly runId: RunId
   readonly ended: false | Extract<ThreadEvent, { _tag: 'CellOutputLost' }>['status']
 }
@@ -98,7 +99,7 @@ export const cellInventory = (events: ReadonlyArray<ThreadEvent>) => {
 
         running.set(cellId, event)
 
-        cells.set(cellId, { owner, runId, ended: false, ...(replayOf && { replayOf }) })
+        cells.set(cellId, { owner, toolCallId, runId, ended: false, ...(replayOf && { replayOf }) })
 
         targets.set(owner, cellId)
 

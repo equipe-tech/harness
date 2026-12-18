@@ -8,11 +8,11 @@ import type { TurnItem } from '@harness/contracts/turn-item'
 import { Option } from 'effect'
 
 import { callKey, cellInventory } from './cell-collection.ts'
-import { continuationNote, retainedSessions, runNote } from './run-notes.ts'
-import type { RetainedSessions } from './run-notes.ts'
 import { projectPendingCalls, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
-import { modelToolHistory, toolProgress } from './tool-history.ts'
-import type { ModelToolHistory, ModelToolResult } from './tool-history.ts'
+import { toolProgress } from './tool-history.ts'
+import type { ModelToolResult } from './tool-history.ts'
+
+export { modelContext } from './model-context.ts'
 
 export { projectAttachmentWithholdings } from './request-attachments.ts'
 
@@ -47,11 +47,6 @@ export type HistoryEntry =
       readonly results: ReadonlyArray<Extract<ModelMessage, { _tag: 'ToolResult' }>>
     }
 
-type HistoryCut = Pick<
-  Extract<ThreadEventData, { _tag: 'HistoryCompacted' }>,
-  'firstKept' | 'summary' | 'runId'
->
-
 export type ModelContext = {
   readonly summary: Option.Option<string>
   readonly held: ReadonlyArray<HistoryEntry>
@@ -59,190 +54,6 @@ export type ModelContext = {
 }
 
 type FinishedCall = Extract<ThreadEventData, { _tag: 'ToolCallFinished' }>
-
-type ResponseDraft = {
-  readonly _tag: 'ResponseDraft'
-  readonly sequence: number
-  readonly runId: RunId
-  readonly responseId: ResponseId
-  readonly items: Array<ResponseItem>
-}
-
-const responseEntry = (draft: ResponseDraft, tools: ModelToolHistory): HistoryEntry => {
-  const results: Array<Extract<ModelMessage, { _tag: 'ToolResult' }>> = []
-
-  for (const item of draft.items) {
-    if (item._tag !== 'ToolCall') {
-      continue
-    }
-
-    const result = tools.result(callKey(draft.runId, item.toolCallId))
-
-    if (result) {
-      const message = {
-        _tag: 'ToolResult',
-        toolCallId: item.toolCallId,
-        ...result,
-      } as const
-
-      results.push(item.format ? { ...message, format: item.format } : message)
-    }
-  }
-
-  return {
-    _tag: 'Response',
-    sequence: draft.sequence,
-    runId: draft.runId,
-    response: { _tag: 'ModelResponse', responseId: draft.responseId, items: draft.items },
-    results,
-  }
-}
-
-const inputMessage = (
-  input: PendingInput,
-): Extract<ModelMessage, { _tag: 'UserMessage' | 'RunNote' }> =>
-  input.continuation
-    ? { _tag: 'RunNote', text: continuationNote(input) }
-    : {
-        _tag: 'UserMessage',
-        text: input.text,
-        attachments: input.attachments,
-        mentions: input.mentions,
-      }
-
-const historyNote = (
-  event: ThreadEvent,
-  sessions: RetainedSessions,
-  notice: ModelToolHistory['notice'],
-): ReturnType<typeof runNote> =>
-  event._tag === 'ToolCallFinished' && event.sequence === notice?.sequence
-    ? { runId: event.runId, message: { _tag: 'RunNote', text: notice.text } }
-    : runNote(event, sessions)
-
-const historyEntries = (
-  events: ReadonlyArray<ThreadEvent>,
-  tools: ModelToolHistory,
-): ReadonlyArray<HistoryEntry> => {
-  const inputs = new Map<PendingInput['inputId'], PendingInput>()
-  const responses = new Map<ResponseId, ResponseDraft>()
-  const history: Array<Extract<HistoryEntry, { _tag: 'Message' }> | ResponseDraft> = []
-  const sessions = retainedSessions(events)
-
-  for (const event of events) {
-    const { sequence } = event
-
-    if (event._tag === 'InputQueued') {
-      inputs.set(event.inputId, event)
-    }
-
-    if (event._tag === 'InputAccepted') {
-      const input = inputs.get(event.inputId)
-
-      if (input) {
-        history.push({
-          _tag: 'Message',
-          sequence,
-          runId: event.runId,
-          message: inputMessage(input),
-        })
-
-        inputs.delete(event.inputId)
-      }
-    }
-
-    const note = historyNote(event, sessions, tools.notice)
-
-    if (note) {
-      history.push({ _tag: 'Message', sequence, runId: note.runId, message: note.message })
-    }
-
-    if (event._tag !== 'ItemCompleted') {
-      continue
-    }
-
-    const { item, responseId, runId } = event
-
-    if (item._tag === 'UserMessage' || item._tag === 'ToolResult') {
-      continue
-    }
-
-    const response = responses.get(responseId)
-
-    if (response) {
-      response.items.push(item)
-    } else {
-      const draft: ResponseDraft = {
-        _tag: 'ResponseDraft',
-        sequence,
-        runId,
-        responseId,
-        items: [item],
-      }
-
-      responses.set(responseId, draft)
-
-      history.push(draft)
-    }
-  }
-
-  return history.map((entry) =>
-    entry._tag === 'ResponseDraft' ? responseEntry(entry, tools) : entry,
-  )
-}
-
-export const latestCompaction = (events: ReadonlyArray<ThreadEvent>) =>
-  Option.fromUndefinedOr(
-    events.findLast(
-      (event): event is Extract<ThreadEvent, { _tag: 'HistoryCompacted' }> =>
-        event._tag === 'HistoryCompacted',
-    ),
-  )
-
-export const heldBeforeCut = (
-  events: ReadonlyArray<ThreadEvent>,
-  compacting: RunId,
-  workers = modelToolHistory(events).held,
-) => {
-  const owners = new Set(workers)
-
-  for (const { owner } of cellInventory(events).uncollected.values()) {
-    owners.add(owner)
-  }
-
-  for (const event of events) {
-    if (event._tag === 'QuestionAnswered' && event.runId === compacting) {
-      owners.add(callKey(event.runId, event.toolCallId))
-    }
-  }
-
-  return (entry: HistoryEntry) =>
-    entry._tag === 'Response'
-      ? entry.response.items.some(
-          (item) => item._tag === 'ToolCall' && owners.has(callKey(entry.runId, item.toolCallId)),
-        )
-      : entry.message._tag === 'UserMessage' && entry.runId === compacting
-}
-
-export const modelContext = (
-  events: ReadonlyArray<ThreadEvent>,
-  cut: Option.Option<HistoryCut> = latestCompaction(events),
-): ModelContext => {
-  const tools = modelToolHistory(events)
-  const entries = historyEntries(events, tools)
-
-  if (Option.isNone(cut)) {
-    return { summary: Option.none(), held: [], tail: entries }
-  }
-
-  const { firstKept, summary, runId } = cut.value
-  const held = heldBeforeCut(events, runId, tools.held)
-
-  return {
-    summary: Option.some(summary),
-    held: entries.filter((entry) => entry.sequence < firstKept && held(entry)),
-    tail: entries.filter((entry) => entry.sequence >= firstKept),
-  }
-}
 
 export const entryMessages = (entry: HistoryEntry): ReadonlyArray<ModelMessage> =>
   entry._tag === 'Response' ? [entry.response, ...entry.results] : [entry.message]

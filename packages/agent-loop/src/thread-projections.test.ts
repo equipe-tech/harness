@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import type { ThreadEventData } from '@harness/contracts/thread-event'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Option } from 'effect'
 
 import { estimateContext, planCompaction } from './history-compaction.ts'
@@ -97,6 +97,17 @@ const questionResult = {
   toolCallId: count,
   outcome: { _tag: 'Completed', content: 'Worker files asks: Which folder?' },
 } as const
+
+const at = (sequence: number, event: ThreadEventData): ThreadEvent => ({
+  ...event,
+  sequence,
+  recordedAt: null,
+})
+
+const text = (responseId: ResponseId, value: string) =>
+  item(responseId, { _tag: 'AssistantText', text: value })
+
+const summary = { _tag: 'RunNote', text: 'summary' } as const
 
 const messages = (events: ReadonlyArray<ThreadEventData>) =>
   contextMessages(modelContext(sequenced(events)))
@@ -309,5 +320,131 @@ test('keeps the message that received a follow-up question until the worker is a
     { _tag: 'ToolResult', toolCallId: ask },
     { _tag: 'ModelResponse', responseId },
     { _tag: 'ToolResult', toolCallId: next },
+  ])
+})
+
+test('measures the sent request from the events before the measured response in any order', () => {
+  const opening = ResponseId.make('opening')
+  const measured = ResponseId.make('measured')
+  const late = ResponseId.make('late')
+
+  const estimate = estimateContext({
+    events: [
+      at(1, item(opening, { _tag: 'AssistantText', text: 'Opening' })),
+      at(3, item(measured, { _tag: 'AssistantText', text: 'Measured' })),
+      at(4, ended(measured, 1000)),
+      at(2, item(late, { _tag: 'AssistantText', text: 'y'.repeat(4000) })),
+    ],
+    model: { id: 'model', imageInput: false, contextWindow: 200_000 },
+    systemPrompt: '',
+    tools: [],
+  })
+
+  expect(estimate.tokens).toBe(1000)
+})
+
+test('keeps a response that a stored cut splits whole while the cut holds it', () => {
+  const asked = ResponseId.make('asked')
+  const ask = ToolCallId.make('ask')
+  const call = { _tag: 'ToolCall', toolCallId: ask, name: 'ask', arguments: { questions } } as const
+
+  expect(
+    messages([
+      text(asked, 'Asking first'),
+      item(asked, call),
+      ended(asked),
+      { _tag: 'QuestionAsked', runId, toolCallId: ask, questions },
+      {
+        _tag: 'QuestionAnswered',
+        runId,
+        toolCallId: ask,
+        inputId: InputId.make('user'),
+        text: 'lib',
+      },
+      completed(ask, 'lib'),
+      cutAt(2),
+    ]),
+  ).toEqual([
+    summary,
+    {
+      _tag: 'ModelResponse',
+      responseId: asked,
+      items: [{ _tag: 'AssistantText', text: 'Asking first' }, call],
+    },
+    { _tag: 'ToolResult', toolCallId: ask, outcome: { _tag: 'Completed', content: 'lib' } },
+  ])
+})
+
+test('drops every item of a response that a stored cut splits when nothing holds it', () => {
+  const split = ResponseId.make('split')
+  const kept = ResponseId.make('kept')
+
+  expect(
+    messages([
+      text(split, 'Split start'),
+      text(split, 'Split end'),
+      ended(split),
+      text(kept, 'Kept'),
+      ended(kept),
+      cutAt(2),
+    ]),
+  ).toEqual([
+    summary,
+    { _tag: 'ModelResponse', responseId: kept, items: [{ _tag: 'AssistantText', text: 'Kept' }] },
+  ])
+})
+
+test('names a command session that opened before the cut in the cancellation note', () => {
+  const running = ResponseId.make('running')
+
+  expect(
+    messages([
+      { _tag: 'CommandSessionOpened', runId, sessionId: 3 },
+      text(running, 'Running tests'),
+      ended(running),
+      cutAt(2),
+      { _tag: 'RunCancelled', runId },
+    ]),
+  ).toMatchObject([
+    summary,
+    { _tag: 'ModelResponse', responseId: running },
+    { _tag: 'RunNote', text: expect.stringContaining('command sessions 3 running') },
+  ])
+})
+
+test('holds a worker call whose unseen reply arrived before the cut', () => {
+  const batch = ResponseId.make('batch')
+  const check = ToolCallId.make('check')
+
+  const call = {
+    _tag: 'ToolCall',
+    toolCallId: check,
+    name: 'delegate',
+    arguments: { task: 'Check tests' },
+  } as const
+
+  expect(
+    messages([
+      item(batch, call),
+      ended(batch),
+      {
+        _tag: 'TaskDelegated',
+        runId,
+        toolCallId: check,
+        worker: ThreadId.make('tests'),
+        task: 'Check tests',
+      },
+      { _tag: 'TaskFinished', runId, toolCallId: check },
+      completed(check, 'Tests pass'),
+      cutAt(6),
+    ]),
+  ).toEqual([
+    summary,
+    { _tag: 'ModelResponse', responseId: batch, items: [call] },
+    {
+      _tag: 'ToolResult',
+      toolCallId: check,
+      outcome: { _tag: 'Completed', content: 'Tests pass' },
+    },
   ])
 })

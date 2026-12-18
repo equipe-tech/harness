@@ -7,7 +7,7 @@ import { Array as Arr, Context, Effect, FileSystem, Layer, Option } from 'effect
 import { callKey } from './cell-collection.ts'
 import { responseEntries } from './history-summary.ts'
 import type { FileOperations } from './history-summary.ts'
-import { latestCompaction } from './thread-projections.ts'
+import { latestCompaction } from './model-context.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 import type { ToolWorkingDirectory } from './tool-registry.ts'
 

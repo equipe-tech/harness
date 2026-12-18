@@ -94,7 +94,7 @@ type TaskEvent = Extract<
   { _tag: 'TaskDelegated' | 'WorkerMessaged' | 'TaskAsked' | 'TaskFinished' }
 >
 
-const isTaskEvent = (event: ThreadEvent): event is TaskEvent =>
+export const isTaskEvent = (event: ThreadEvent): event is TaskEvent =>
   event._tag === 'TaskDelegated' ||
   event._tag === 'WorkerMessaged' ||
   event._tag === 'TaskAsked' ||

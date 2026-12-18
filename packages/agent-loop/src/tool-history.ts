@@ -1,3 +1,4 @@
+import type { RunId, ToolCallId } from '@harness/contracts/ids'
 import type { CellDelivery, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 
@@ -7,19 +8,102 @@ import type { OpenTask, WorkerCall } from './thread-status.ts'
 
 type CallProgress = Extract<ThreadEvent, { _tag: 'ToolCallStarted' | 'ToolCallFinished' }>
 
+const isCallProgress = (event: ThreadEvent | undefined): event is CallProgress =>
+  event?._tag === 'ToolCallStarted' || event?._tag === 'ToolCallFinished'
+
 export const toolProgress = (
   events: ReadonlyArray<ThreadEvent>,
 ): ReadonlyMap<string, CallProgress> => {
   const calls = new Map<string, CallProgress>()
 
   for (const event of events) {
-    if (event._tag === 'ToolCallStarted' || event._tag === 'ToolCallFinished') {
+    if (isCallProgress(event)) {
       calls.set(callKey(event.runId, event.toolCallId, event.nested?.cellId), event)
     }
   }
 
   return calls
 }
+
+type CallReference = { readonly runId: RunId; readonly toolCallId: ToolCallId }
+
+type ProgressSearch = {
+  readonly wanted: Map<ToolCallId, Map<RunId, string>>
+  remaining: number
+}
+
+const searchFor = (
+  progress: Map<string, CallProgress | undefined>,
+  calls: Iterable<CallReference>,
+): ProgressSearch => {
+  const search: ProgressSearch = { wanted: new Map(), remaining: 0 }
+
+  for (const { runId, toolCallId } of calls) {
+    const key = callKey(runId, toolCallId)
+
+    if (progress.has(key)) {
+      continue
+    }
+
+    const runs = search.wanted.get(toolCallId) ?? new Map<RunId, string>()
+
+    progress.set(key, undefined)
+
+    runs.set(runId, key)
+
+    search.wanted.set(toolCallId, runs)
+
+    search.remaining += 1
+  }
+
+  return search
+}
+
+const searchBefore = (
+  events: ReadonlyArray<ThreadEvent>,
+  start: number,
+  progress: Map<string, CallProgress | undefined>,
+  search: ProgressSearch,
+) => {
+  for (let index = start - 1; index >= 0 && search.remaining > 0; index -= 1) {
+    const event = events[index]
+
+    if (!isCallProgress(event) || event.nested !== undefined) {
+      continue
+    }
+
+    const runs = search.wanted.get(event.toolCallId)
+    const key = runs?.get(event.runId)
+
+    if (key !== undefined) {
+      progress.set(key, event)
+
+      runs?.delete(event.runId)
+
+      search.remaining -= 1
+    }
+  }
+}
+
+export const callProgress = (events: ReadonlyArray<ThreadEvent>, start: number) => {
+  const progress = new Map<string, CallProgress | undefined>()
+
+  for (let index = start; index < events.length; index += 1) {
+    const event = events[index]
+
+    if (isCallProgress(event) && event.nested === undefined) {
+      progress.set(callKey(event.runId, event.toolCallId), event)
+    }
+  }
+
+  return {
+    resolve: (calls: Iterable<CallReference>) =>
+      searchBefore(events, start, progress, searchFor(progress, calls)),
+    get: (key: string) => progress.get(key),
+  }
+}
+
+type CallProgressIndex = ReturnType<typeof callProgress>
 
 export type ModelToolResult = {
   readonly outcome: ToolOutcome
@@ -29,7 +113,7 @@ export type ModelToolResult = {
 
 export type ModelToolHistory = {
   readonly result: (key: string) => ModelToolResult | undefined
-  readonly held: ReadonlySet<string>
+  readonly held: ReadonlyMap<string, ToolCallId>
   readonly notice: { readonly sequence: number; readonly text: string } | undefined
 }
 
@@ -40,7 +124,7 @@ const working = ({ worker }: WorkerCall): ToolOutcome => ({
 
 const unseenReplies = (
   tasks: ReadonlyArray<OpenTask>,
-  progress: ReadonlyMap<string, CallProgress>,
+  progress: Pick<CallProgressIndex, 'get'>,
   since: number,
 ) =>
   tasks.flatMap(({ calls }) => {
@@ -54,7 +138,14 @@ const unseenReplies = (
     const result = progress.get(key)
 
     return result?._tag === 'ToolCallFinished' && result.sequence > since
-      ? [{ key, sequence: result.sequence, late: call.sequence < since }]
+      ? [
+          {
+            key,
+            toolCallId: call.toolCallId,
+            sequence: result.sequence,
+            late: call.sequence < since,
+          },
+        ]
       : []
   })
 
@@ -74,9 +165,12 @@ const returnNotice = (replies: ReturnType<typeof unseenReplies>) => {
   }
 }
 
-export const modelToolHistory = (events: ReadonlyArray<ThreadEvent>): ModelToolHistory => {
-  const progress = toolProgress(events)
-  const held = new Set<string>()
+export const modelToolHistory = (
+  events: ReadonlyArray<ThreadEvent>,
+  taskEvents: ReadonlyArray<ThreadEvent>,
+  progress: CallProgressIndex,
+): ModelToolHistory => {
+  const held = new Map<string, ToolCallId>()
   const pending = new Map<string, WorkerCall>()
   const runId = projectThreadRun(events).runId
 
@@ -101,13 +195,13 @@ export const modelToolHistory = (events: ReadonlyArray<ThreadEvent>): ModelToolH
     return { result, held, notice: undefined }
   }
 
-  const { open, closed } = projectRunTasks(events, runId)
+  const { open, closed } = projectRunTasks(taskEvents, runId)
 
   for (const task of open) {
     const current = task.calls.at(-1)
 
     if (current) {
-      held.add(callKey(runId, current.toolCallId))
+      held.set(callKey(runId, current.toolCallId), current.toolCallId)
     }
 
     if (task.pending) {
@@ -115,14 +209,14 @@ export const modelToolHistory = (events: ReadonlyArray<ThreadEvent>): ModelToolH
     }
   }
 
-  const replies = unseenReplies(
-    [...open, ...closed],
-    progress,
-    latestResponseSequence(events, runId),
-  )
+  const tasks = [...open, ...closed]
+
+  progress.resolve(tasks.flatMap(({ calls }) => calls.slice(-1)))
+
+  const replies = unseenReplies(tasks, progress, latestResponseSequence(events, runId))
 
   for (const reply of replies) {
-    held.add(reply.key)
+    held.set(reply.key, reply.toolCallId)
   }
 
   return { result, held, notice: returnNotice(replies) }
