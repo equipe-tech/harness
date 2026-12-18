@@ -56,7 +56,7 @@ import {
 } from './workspace-snapshot.ts'
 import type { ActiveThreadActivity, ActiveThreadTarget } from './workspace-snapshot.ts'
 import { workspaceThreadRows } from './workspace-thread-rows.ts'
-import type { SavedRevision } from './workspace-thread-rows.ts'
+import type { EventRow, SavedRevision } from './workspace-thread-rows.ts'
 import { startingSummary, toSummary } from './workspace-thread-summary.ts'
 import type { ThreadRow, ThreadStart } from './workspace-thread-summary.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -167,10 +167,15 @@ type ThreadSettings = Pick<CreateThread, 'model' | 'thinking' | 'speed'> & {
   readonly account?: string | null
 }
 
+type CachedHistory = (
+  id: ThreadId,
+) => Effect.Effect<ReadonlyArray<ThreadEvent> | undefined, unknown>
+
 const makeReader = Effect.fnUntraced(function* (
   filename: string,
   sources: MeterSources,
   probeActivity: typeof threadRunIsLive,
+  cachedHistory?: CachedHistory,
 ) {
   const sql = yield* SqlClient.SqlClient
   const threads = workspaceThreadRows(sql)
@@ -187,6 +192,16 @@ const makeReader = Effect.fnUntraced(function* (
 
   const isLive = (id: ThreadId) =>
     probeActivity(filename, id).pipe(Effect.orElseSucceed(() => null))
+
+  const savedHistory = (
+    id: ThreadId,
+    events: (id: ThreadId) => Effect.Effect<ReadonlyArray<typeof EventRow.Type>, unknown>,
+  ) =>
+    Effect.gen(function* () {
+      const held = cachedHistory === undefined ? undefined : yield* cachedHistory(id)
+
+      return held ?? (yield* events(id)).map(toEvent)
+    }).pipe(Effect.mapError(unavailable))
 
   const statusOf = Effect.fnUntraced(function* (
     { id, readSequence }: Pick<typeof ThreadRow.Type, 'id' | 'readSequence'>,
@@ -285,10 +300,7 @@ const makeReader = Effect.fnUntraced(function* (
 
         const row = result.row.value
         const liveBefore = yield* isLive(id)
-
-        const history = result.events
-          ? (yield* result.events(id).pipe(Effect.mapError(unavailable))).map(toEvent)
-          : []
+        const history = result.events ? yield* savedHistory(id, result.events) : []
 
         const last = history.at(-1)
         const sequence = last?.sequence ?? 0
@@ -389,7 +401,7 @@ export const localWorkspace = (
         : threadDatabaseReader(filename)
 
       const persistentReader = database
-        ? yield* makeReader(filename, sources, probeActivity).pipe(
+        ? yield* makeReader(filename, sources, probeActivity, database.history.peek).pipe(
             Effect.provideService(SqlClient.SqlClient, database.reader),
           )
         : undefined

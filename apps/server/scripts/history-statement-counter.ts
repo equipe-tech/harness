@@ -1,0 +1,26 @@
+import { Effect } from 'effect'
+import type { Statement } from 'effect/sql'
+
+export const makeHistoryStatementCounter = () => {
+  const counts = { load: 0, tail: 0, full: 0 }
+
+  const transformer: Statement.Transformer = (statement) =>
+    Effect.sync(() => {
+      const [text, params] = statement.compile()
+      const query = text.replaceAll(/\s+/gu, ' ')
+
+      if (query.includes('CASE WHEN sequence >')) {
+        if (params.find((value) => typeof value === 'number') === 0) {
+          counts.load++
+        } else {
+          counts.tail++
+        }
+      } else if (query.includes('FROM thread_events WHERE thread_id = ? ORDER BY sequence')) {
+        counts.full++
+      }
+
+      return statement
+    })
+
+  return { counts, transformer, snapshot: () => ({ ...counts }) }
+}

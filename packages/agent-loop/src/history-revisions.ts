@@ -1,0 +1,62 @@
+import { Effect } from 'effect'
+import type { SqlClient } from 'effect/sql'
+
+const table = 'thread_history_revisions'
+
+const bump = (thread: string) => `INSERT INTO ${table} (thread_id, revision) VALUES (${thread}, 1)
+      ON CONFLICT (thread_id) DO UPDATE SET revision = revision + 1;`
+
+const triggers = [
+  {
+    name: 'history_revision_insert',
+    sql: `CREATE TRIGGER history_revision_insert BEFORE INSERT ON thread_events
+    WHEN NEW.sequence <= (SELECT MAX(sequence) FROM thread_events WHERE thread_id = NEW.thread_id)
+    BEGIN ${bump('NEW.thread_id')} END`,
+  },
+  {
+    name: 'history_revision_update',
+    sql: `CREATE TRIGGER history_revision_update AFTER UPDATE ON thread_events
+    BEGIN ${bump('OLD.thread_id')} ${bump('NEW.thread_id')} END`,
+  },
+  {
+    name: 'history_revision_delete',
+    sql: `CREATE TRIGGER history_revision_delete AFTER DELETE ON thread_events
+    BEGIN ${bump('OLD.thread_id')} END`,
+  },
+]
+
+type Definition = { readonly name: string; readonly sql: string; readonly schema: number }
+
+export const historyRevisionCoverage = (sql: SqlClient.SqlClient) =>
+  Effect.map(
+    sql.unsafe<Definition>(`
+      SELECT name, sql, (SELECT schema_version FROM pragma_schema_version) AS schema
+      FROM sqlite_schema
+      WHERE (type = 'table' AND name = '${table}')
+        OR (type = 'trigger' AND name GLOB 'history_revision_*')
+    `),
+    (definitions) => {
+      const existing = new Map(definitions.map(({ name, sql: text }) => [name, text]))
+      const missing = triggers.filter((entry) => existing.get(entry.name) !== entry.sql)
+
+      return {
+        ready: existing.has(table) && missing.length === 0,
+        schema: definitions[0]?.schema,
+        missing,
+      }
+    },
+  )
+
+export const installHistoryRevisions = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+  const { missing } = yield* historyRevisionCoverage(sql)
+
+  yield* sql`CREATE TABLE IF NOT EXISTS thread_history_revisions (
+    thread_id TEXT PRIMARY KEY, revision INTEGER NOT NULL
+  ) WITHOUT ROWID`
+
+  for (const entry of missing) {
+    yield* sql`DROP TRIGGER IF EXISTS ${sql(entry.name)}`
+
+    yield* sql.unsafe(entry.sql)
+  }
+})
