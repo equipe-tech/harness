@@ -5,12 +5,15 @@ import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { projectPrompt } from '@harness/thread-runtime/project-prompt'
+import type { RunObserver } from '@harness/thread-runtime/run-observation'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Cause, Console, Context, Effect, Exit, FileSystem, Layer } from 'effect'
 
 import { makeRenameBranch } from '../src/rename-branch.ts'
 import { makeThreadEnvironment } from '../src/thread-environment.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from '../src/worktree-reclaim.ts'
+import { makeCallTimeline } from './agent-loop-call-metrics.ts'
+import type { CallCheckpoint } from './agent-loop-call-metrics.ts'
 import {
   adoptSnapshot,
   databaseBytes,
@@ -63,15 +66,26 @@ const variant = choice<ToolVariant>('--tool', ['code-mode', 'simulated'])
 const cellWorker = choice<CellWorkerVariant>('--cell-worker', ['source', 'bundled'])
 const resume = flags.get('--resume')
 const turns = positive('--turns', resume === undefined ? 6400 : undefined)
+const callsPerRun = positive('--calls-per-run', 1)
 const windowSize = positive('--window', 20)
 const snapshotDirectory = flags.get('--snapshot-dir')
 const defaultCheckpoints = [100, 200, 400, 800, 1600, 3200, 6400]
+const defaultCallCheckpoints = [50, 100, 200, 400, 800, 1600, 3200]
 
 const checkpoints = new Set([
   ...(flags.get('--checkpoints')?.split(',').map(Number) ??
     (resume === undefined ? defaultCheckpoints : [])),
   turns,
 ])
+
+const callCheckpoints = new Set(
+  callsPerRun === 1
+    ? []
+    : [
+        ...(flags.get('--call-checkpoints')?.split(',').map(Number) ?? defaultCallCheckpoints),
+        callsPerRun,
+      ].filter((call) => call <= callsPerRun),
+)
 
 const threadId = ThreadId.make('0b3f7c1e-5a2d-4e8f-9c61-7d2a4b6e8f10')
 
@@ -84,32 +98,118 @@ const identity = {
   benchmark: 'agent-loop',
   variant,
   cell_worker: cellWorker,
+  calls_per_run: callsPerRun,
   commit: git('rev-parse', '--short', 'HEAD') || null,
   dirty: git('status', '--porcelain', '--untracked-files=no') !== '',
 }
 
 const megabytes = (bytes: number) => Math.round((bytes / 1_048_576) * 10) / 10
 
+const snapshotName = (turn: number) =>
+  callsPerRun === 1
+    ? `agent-loop-${variant}-${turn}.sqlite`
+    : `agent-loop-${variant}-${turn}-calls-${callsPerRun}.sqlite`
+
 const emit = <A extends object>(line: A) => Console.log(JSON.stringify({ ...identity, ...line }))
 
 let currentTurn = 0
+
+let currentRequest = 0
+
+const failedRequest = () =>
+  callsPerRun === 1 ? '' : `, model request ${currentRequest} of ${callsPerRun + 1}`
 
 type TurnTimeline = ReturnType<typeof makeTurnTimeline>
 
 type ScriptedModel = ReturnType<typeof makeScriptedModel>
 
-const measureTurn = (
-  services: TurnServices,
-  timeline: TurnTimeline,
-  model: ScriptedModel,
-  turn: number,
-) =>
+type CallTimeline = ReturnType<typeof makeCallTimeline>
+
+type Instruments = {
+  readonly timeline: TurnTimeline
+  readonly calls: CallTimeline | undefined
+  readonly model: ScriptedModel
+  readonly observe: RunObserver['Service']
+}
+
+type ThreadTotals = () => { readonly events: number; readonly compactions: number }
+
+let requestDigest: ScriptedModel['digest'] = () => ({ digested_requests: 0, request_digest: '' })
+
+const reportCall = (database: string, totals: ThreadTotals) => (line: CallCheckpoint) => {
+  Bun.gc(true)
+
+  const memory = process.memoryUsage()
+  const { events, compactions } = totals()
+
+  Effect.runSync(
+    emit({
+      phase: 'call_checkpoint',
+      turns: currentTurn,
+      ...line,
+      events: events + line.run_events,
+      compactions,
+      heap_used_mb: megabytes(memory.heapUsed),
+      rss_mb: megabytes(memory.rss),
+      ...databaseBytes(database),
+      ...requestDigest(),
+    }),
+  )
+}
+
+const makeInstruments = (database: string, totals: ThreadTotals): Instruments => {
+  const timeline = makeTurnTimeline()
+
+  const calls =
+    callsPerRun === 1
+      ? undefined
+      : makeCallTimeline({
+          calls: callsPerRun,
+          codeMode: variant === 'code-mode',
+          window: windowSize,
+          checkpoints: callCheckpoints,
+          report: reportCall(database, totals),
+        })
+
+  const model = makeScriptedModel(callsPerRun, {
+    request: (request) => {
+      currentRequest = request
+
+      timeline.mark(`request_${request}`)
+
+      calls?.request(request)
+    },
+    failed: () => timeline.failed() || calls?.failed() === true,
+  })
+
+  requestDigest = model.digest
+
+  const observe: RunObserver['Service'] =
+    calls === undefined
+      ? timeline.observe
+      : (output) => {
+          timeline.observe(output)
+
+          calls.observe(output)
+        }
+
+  return { timeline, calls, model, observe }
+}
+
+const measureTurn = (services: TurnServices, instruments: Instruments, turn: number) =>
   Effect.gen(function* () {
+    const { timeline, calls, model } = instruments
+
     currentTurn = turn
+
+    currentRequest = 0
 
     timeline.start()
 
     const modelTurn = model.start(turn)
+
+    calls?.start(modelTurn)
+
     const cpu = process.cpuUsage()
     const started = performance.now()
 
@@ -125,8 +225,10 @@ const measureTurn = (
     const { record, problems } = timeline.finish(
       modelTurn,
       { wallMs, cpuMs: (used.user + used.system) / 1000 },
-      variant === 'code-mode',
+      { codeMode: variant === 'code-mode', calls: callsPerRun },
     )
+
+    problems.push(...(calls?.problems() ?? []))
 
     if (modelTurn.toolResult !== execResult) {
       problems.push(`tool result differs: ${JSON.stringify(modelTurn.toolResult)}`)
@@ -152,14 +254,10 @@ const checkpoint = (
     Bun.gc(true)
 
     const memory = process.memoryUsage()
-    const files = yield* databaseBytes(database)
+    const files = databaseBytes(database)
 
     const snapshot = snapshotDirectory
-      ? yield* saveSnapshot(
-          database,
-          snapshotDirectory,
-          `agent-loop-${variant}-${progress.turn}.sqlite`,
-        )
+      ? yield* saveSnapshot(database, snapshotDirectory, snapshotName(progress.turn))
       : null
 
     yield* emit({
@@ -173,16 +271,12 @@ const checkpoint = (
       heap_used_mb: megabytes(memory.heapUsed),
       rss_mb: megabytes(memory.rss),
       ...files,
+      ...requestDigest(),
       snapshot,
     })
   })
 
-const turnServices = (
-  database: string,
-  home: string,
-  timeline: TurnTimeline,
-  model: ScriptedModel,
-) =>
+const turnServices = (database: string, home: string, { model, observe }: Instruments) =>
   Effect.gen(function* () {
     const catalog = yield* Layer.build(threadCatalogLayer(database))
     const threads = Context.get(catalog, ThreadCatalog)
@@ -199,12 +293,7 @@ const turnServices = (
     const services: TurnServices = {
       database,
       home,
-      environment: yield* makeThreadEnvironment(
-        database,
-        () => model.layer,
-        timeline.observe,
-        loop,
-      ),
+      environment: yield* makeThreadEnvironment(database, () => model.layer, observe, loop),
     }
 
     return { threads, services }
@@ -214,9 +303,14 @@ const benchmark = (database: string, project: string, home: string, saved: Saved
   Effect.gen(function* () {
     yield* Layer.build(ThreadStore.sqlite(database))
 
-    const timeline = makeTurnTimeline()
-    const model = makeScriptedModel(timeline.mark)
-    const { threads, services } = yield* turnServices(database, home, timeline, model)
+    let events = saved.events
+
+    const instruments = makeInstruments(database, () => ({
+      events,
+      compactions: saved.compactions + instruments.timeline.compactions(),
+    }))
+
+    const { threads, services } = yield* turnServices(database, home, instruments)
 
     if (saved.turns === 0) {
       yield* threads.create({
@@ -240,18 +334,17 @@ const benchmark = (database: string, project: string, home: string, saved: Saved
     })
 
     const records: Array<TurnRecord> = []
-    let events = saved.events
 
     for (let index = 1; index <= turns; index += 1) {
       const turn = saved.turns + index
-      const record = yield* measureTurn(services, timeline, model, turn)
+      const record = yield* measureTurn(services, instruments, turn)
 
       events += record.events
 
       records.push(record)
 
       if (checkpoints.has(index)) {
-        const compactions = saved.compactions + timeline.compactions()
+        const compactions = saved.compactions + instruments.timeline.compactions()
 
         yield* checkpoint(database, records, { turn, index, events }, compactions)
       }
@@ -294,7 +387,7 @@ const exit = await program.pipe(
 if (Exit.isFailure(exit)) {
   await Effect.runPromise(
     Console.error(
-      `Agent loop benchmark failed at turn ${currentTurn}:\n${Cause.pretty(exit.cause)}`,
+      `Agent loop benchmark failed at turn ${currentTurn}${failedRequest()}:\n${Cause.pretty(exit.cause)}`,
     ),
   )
 

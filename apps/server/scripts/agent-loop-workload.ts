@@ -67,7 +67,14 @@ export type ModelTurn = {
   maxInputTokens: number
   providerMs: number
   toolResult: string | undefined
+  readonly inputTokens: Array<number>
+  readonly providerTimes: Array<number>
   readonly failures: Array<string>
+}
+
+type ScriptedModelHooks = {
+  readonly request: (request: number) => void
+  readonly failed: () => boolean
 }
 
 const outcomeText = (outcome: ToolOutcome) => {
@@ -85,14 +92,20 @@ const usage = (input: number, output: string) => ({
   cacheWrite: 0,
 })
 
-const toolCallResponse = (turn: number, input: number) =>
+const toolCallId = (turn: number, call: number, calls: number) => {
+  const id = `call_${String(turn).padStart(8, '0')}`
+
+  return ToolCallId.make(calls === 1 ? id : `${id}_${String(call).padStart(5, '0')}`)
+}
+
+const toolCallResponse = (toolCallId: ToolCallId, input: number) =>
   Stream.make(
     {
       _tag: 'ItemClosed',
       item: {
         _tag: 'ToolCall',
         name: 'exec',
-        toolCallId: ToolCallId.make(`call_${String(turn).padStart(8, '0')}`),
+        toolCallId,
         arguments: { code: execCode },
         format: 'freeform',
       },
@@ -117,36 +130,77 @@ const answerResponse = (input: number) =>
     } as const,
   )
 
-const estimatedInputTokens = (request: ModelRequest) =>
-  Math.ceil(JSON.stringify(responsesRequest(request, () => '').body).length / 4)
+const requestBody = (request: ModelRequest) =>
+  JSON.stringify(responsesRequest(request, () => '').body)
 
-export const makeScriptedModel = (mark: (name: string) => void) => {
-  let current: ModelTurn = {
-    turn: 0,
-    requests: 0,
-    maxInputTokens: 0,
-    providerMs: 0,
-    toolResult: undefined,
-    failures: [],
+const emptyTurn = (turn: number): ModelTurn => ({
+  turn,
+  requests: 0,
+  maxInputTokens: 0,
+  providerMs: 0,
+  toolResult: undefined,
+  inputTokens: [],
+  providerTimes: [],
+  failures: [],
+})
+
+const previousResult = (request: ModelRequest, turn: ModelTurn, calls: number) => {
+  if (turn.requests === 1) {
+    return undefined
   }
+
+  const call = turn.requests - 1
+  const id = toolCallId(turn.turn, call, calls)
+
+  const result = request.messages.findLast(
+    (message) => message._tag === 'ToolResult' && message.toolCallId === id,
+  )
+
+  if (result === undefined || result._tag !== 'ToolResult') {
+    return `call ${call}: request ${turn.requests} has no result for ${id}`
+  }
+
+  const text = outcomeText(result.outcome)
+
+  turn.toolResult = text
+
+  return text === execResult
+    ? undefined
+    : `call ${call}: tool result differs: ${JSON.stringify(text)}`
+}
+
+export const makeScriptedModel = (calls: number, hooks: ScriptedModelHooks) => {
+  let current = emptyTurn(0)
+  let digested = 0
+  const digest = new Bun.CryptoHasher('sha256')
 
   const stream = (request: ModelRequest) => {
     const turn = current
-    const started = performance.now()
 
     turn.requests += 1
 
-    mark(`request_${turn.requests}`)
+    hooks.request(turn.requests)
 
-    const input = estimatedInputTokens(request)
-    const lastUser = request.messages.findLastIndex(({ _tag }) => _tag === 'UserMessage')
+    const started = performance.now()
+    const body = requestBody(request)
+    const input = Math.ceil(body.length / 4)
+    const problem = previousResult(request, turn, calls)
+    const spent = performance.now() - started
 
-    const result = request.messages
-      .slice(lastUser + 1)
-      .find((message) => message._tag === 'ToolResult')
+    digest.update(body)
+
+    digested += 1
 
     turn.maxInputTokens = Math.max(turn.maxInputTokens, input)
-    turn.providerMs += performance.now() - started
+    turn.providerMs += spent
+
+    turn.inputTokens.push(input)
+
+    turn.providerTimes.push(spent)
+
+    if (problem !== undefined) {
+      turn.failures.push(problem)
+    }
 
     if (input > benchmarkModel.contextWindow) {
       turn.failures.push(`request ${turn.requests} estimated ${input} input tokens`)
@@ -159,11 +213,9 @@ export const makeScriptedModel = (mark: (name: string) => void) => {
       )
     }
 
-    if (result === undefined || result._tag !== 'ToolResult') {
-      return toolCallResponse(turn.turn, input)
+    if (turn.requests <= calls && turn.failures.length === 0 && !hooks.failed()) {
+      return toolCallResponse(toolCallId(turn.turn, turn.requests, calls), input)
     }
-
-    turn.toolResult = outcomeText(result.outcome)
 
     return answerResponse(input)
   }
@@ -171,16 +223,13 @@ export const makeScriptedModel = (mark: (name: string) => void) => {
   return {
     layer: Layer.succeed(ModelProvider, ModelProvider.of({ models: [benchmarkModel], stream })),
     start: (turn: number) => {
-      current = {
-        turn,
-        requests: 0,
-        maxInputTokens: 0,
-        providerMs: 0,
-        toolResult: undefined,
-        failures: [],
-      }
+      current = emptyTurn(turn)
 
       return current
     },
+    digest: () => ({
+      digested_requests: digested,
+      request_digest: digest.copy().digest('hex').slice(0, 16),
+    }),
   }
 }

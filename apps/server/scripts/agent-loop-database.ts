@@ -87,18 +87,10 @@ export const adoptSnapshot = (
     return state
   })
 
-export const databaseBytes = (database: string) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-
-    const size = (path: string) =>
-      fs.stat(path).pipe(
-        Effect.map(({ size }) => Number(size)),
-        Effect.orElseSucceed(() => 0),
-      )
-
-    return { db_bytes: yield* size(database), wal_bytes: yield* size(`${database}-wal`) }
-  })
+export const databaseBytes = (database: string) => ({
+  db_bytes: Bun.file(database).size,
+  wal_bytes: Bun.file(`${database}-wal`).size,
+})
 
 export const saveSnapshot = (database: string, directory: string, name: string) =>
   Effect.gen(function* () {

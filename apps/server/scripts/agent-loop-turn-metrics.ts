@@ -3,7 +3,7 @@ import type { RunObserver } from '@harness/thread-runtime/run-observation'
 
 import type { ModelTurn } from './agent-loop-workload.ts'
 
-const loopMarks = [
+const shortRunMarks = [
   'submit',
   'runtime_ready',
   'InputQueued',
@@ -18,7 +18,22 @@ const loopMarks = [
   'returned',
 ]
 
-const toolMarks = [
+const loopMarks = (calls: number) =>
+  calls === 1
+    ? shortRunMarks
+    : [
+        'submit',
+        'runtime_ready',
+        'InputQueued',
+        'InputAccepted',
+        'request_1',
+        `request_${calls + 1}`,
+        `response_${calls + 1}`,
+        'RunEnded',
+        'returned',
+      ]
+
+export const toolMarks = [
   'tool_start',
   'CellStarted',
   'nested_start',
@@ -27,6 +42,8 @@ const toolMarks = [
   'tool_finished',
 ]
 
+export type Phases = ReadonlyArray<readonly [string, number]>
+
 export type TurnRecord = {
   readonly wallMs: number
   readonly cpuMs: number
@@ -34,14 +51,12 @@ export type TurnRecord = {
   readonly requests: number
   readonly maxInputTokens: number
   readonly events: number
-  readonly phases: ReadonlyArray<readonly [string, number]>
-  readonly toolPhases: ReadonlyArray<readonly [string, number]>
+  readonly phases: Phases
+  readonly toolPhases: Phases
 }
 
-const eventMark = (event: ThreadEvent, responses: number) => {
+export const eventMark = (event: ThreadEvent) => {
   switch (event._tag) {
-    case 'ResponseEnded':
-      return `response_${responses}`
     case 'ToolCallStarted':
       return event.nested ? 'nested_start' : 'tool_start'
     case 'ToolCallFinished':
@@ -51,9 +66,41 @@ const eventMark = (event: ThreadEvent, responses: number) => {
   }
 }
 
+export const markPhases = (
+  marks: ReadonlyMap<string, number>,
+  names: ReadonlyArray<string>,
+): Phases => {
+  const present = names
+    .flatMap((name) => {
+      const at = marks.get(name)
+
+      return at === undefined ? [] : [[name, at] as const]
+    })
+    .toSorted((left, right) => left[1] - right[1])
+
+  return present.slice(1).map(([name, at], index) => {
+    const [previous = '', before = at] = present[index] ?? []
+
+    return [`${previous}>${name}`, at - before] as const
+  })
+}
+
+const eventFailure = (event: ThreadEvent) => {
+  if (event._tag === 'RunPaused' || (event._tag === 'RunEnded' && event.failure)) {
+    return `${event._tag}: ${JSON.stringify(event)}`
+  }
+
+  if (event._tag === 'ToolCallFinished' && event.outcome._tag !== 'Completed') {
+    return `tool call ${event.toolCallId} ${JSON.stringify(event.outcome)}`
+  }
+
+  return undefined
+}
+
 export const makeTurnTimeline = () => {
   let marks = new Map<string, number>()
   let responses = 0
+  let calls = 0
   let events = 0
   let compactions = 0
   let failures: Array<string> = []
@@ -77,45 +124,34 @@ export const makeTurnTimeline = () => {
       responses += 1
     }
 
+    if (event._tag === 'ToolCallStarted' && !event.nested) {
+      calls += 1
+    }
+
     if (event._tag === 'HistoryCompacted') {
       compactions += 1
     }
 
-    if (event._tag === 'RunPaused' || (event._tag === 'RunEnded' && event.failure)) {
-      failures.push(`${event._tag}: ${JSON.stringify(event)}`)
+    const failure = eventFailure(event)
+
+    if (failure !== undefined) {
+      failures.push(`call ${calls}: ${failure}`)
     }
 
-    if (event._tag === 'ToolCallFinished' && event.outcome._tag !== 'Completed') {
-      failures.push(`tool call ${event.toolCallId} ${JSON.stringify(event.outcome)}`)
-    }
-
-    mark(eventMark(event, responses))
-  }
-
-  const phases = (names: ReadonlyArray<string>) => {
-    const present = names
-      .flatMap((name) => {
-        const at = marks.get(name)
-
-        return at === undefined ? [] : [[name, at] as const]
-      })
-      .toSorted((left, right) => left[1] - right[1])
-
-    return present.slice(1).map(([name, at], index) => {
-      const [previous = '', before = at] = present[index] ?? []
-
-      return [`${previous}>${name}`, at - before] as const
-    })
+    mark(event._tag === 'ResponseEnded' ? `response_${responses}` : eventMark(event))
   }
 
   return {
     mark,
     observe,
     compactions: () => compactions,
+    failed: () => failures.length > 0,
     start: () => {
       marks = new Map()
 
       responses = 0
+
+      calls = 0
 
       events = 0
 
@@ -124,17 +160,19 @@ export const makeTurnTimeline = () => {
     finish: (
       model: ModelTurn,
       measured: Pick<TurnRecord, 'wallMs' | 'cpuMs'>,
-      codeMode: boolean,
+      workload: { readonly codeMode: boolean; readonly calls: number },
     ) => {
-      const missing = [...loopMarks, ...(codeMode ? toolMarks : [])].filter(
-        (name) => !marks.has(name),
-      )
+      const { codeMode, calls: expected } = workload
+      const required = new Set([...loopMarks(expected), ...(codeMode ? toolMarks : [])])
+      const missing = [...required].filter((name) => !marks.has(name))
 
       const problems = [
         ...failures,
         ...model.failures,
         ...(missing.length > 0 ? [`missing ${missing.join(', ')}`] : []),
-        ...(model.requests === 2 ? [] : [`${model.requests} model requests instead of 2`]),
+        ...(model.requests === expected + 1
+          ? []
+          : [`${model.requests} model requests instead of ${expected + 1}`]),
       ]
 
       const record: TurnRecord = {
@@ -143,8 +181,8 @@ export const makeTurnTimeline = () => {
         requests: model.requests,
         maxInputTokens: model.maxInputTokens,
         events,
-        phases: phases(loopMarks),
-        toolPhases: codeMode ? phases(toolMarks) : [],
+        phases: markPhases(marks, loopMarks(expected)),
+        toolPhases: codeMode && expected === 1 ? markPhases(marks, toolMarks) : [],
       }
 
       return { record, problems }
@@ -152,12 +190,12 @@ export const makeTurnTimeline = () => {
   }
 }
 
-const round = (value: number, digits = 3) => Number(value.toFixed(digits))
+export const round = (value: number, digits = 3) => Number(value.toFixed(digits))
 
-const mean = (values: ReadonlyArray<number>) =>
+export const mean = (values: ReadonlyArray<number>) =>
   values.length === 0 ? 0 : values.reduce((sum, value) => sum + value, 0) / values.length
 
-const percentile = (values: ReadonlyArray<number>, fraction: number) => {
+export const percentile = (values: ReadonlyArray<number>, fraction: number) => {
   const sorted = values.toSorted((left, right) => left - right)
 
   return (
@@ -165,10 +203,7 @@ const percentile = (values: ReadonlyArray<number>, fraction: number) => {
   )
 }
 
-const phaseMeans = (
-  records: ReadonlyArray<TurnRecord>,
-  pick: (record: TurnRecord) => TurnRecord['phases'],
-) => {
+export const phaseMeans = <R>(records: ReadonlyArray<R>, pick: (record: R) => Phases) => {
   const totals = new Map<string, number>()
 
   for (const record of records) {

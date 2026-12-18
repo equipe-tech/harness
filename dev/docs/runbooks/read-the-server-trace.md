@@ -163,6 +163,22 @@ The [benchmark](../../../apps/server/scripts/benchmark-agent-loop.ts) drives one
 
 Each checkpoint prints one JSON line averaged over the last 20 turns (`--window`). `turn_ms` runs from submission to the end of the attempt. `cpu_ms_per_turn` includes the cell and database worker threads. `phases_ms` gives the time between consecutive marks in the order they happened, and the tool starts before the first response ends. `tool_phases_ms` splits the code mode call into cell start, nested read and cell end. `provider_ms_per_turn` is the scripted model's request serialization, which `turn_ms` includes. `compactions` and `events` count the whole thread. `heap_used_mb` and `rss_mb` follow `Bun.gc(true)`. `db_bytes` and `wal_bytes` are file sizes before any snapshot.
 
+`request_digest` chains a SHA-256 over the serialized body of every model request so far, and `digested_requests` counts them. Two checkouts resumed from the same snapshot must print the same digest at each checkpoint. A different digest means the requests changed, even when the timings look alike.
+
+To measure how one run grows, add `--calls-per-run`:
+
+```sh
+bun apps/server/scripts/benchmark-agent-loop.ts --tool simulated --turns 1 --calls-per-run 3200
+bun apps/server/scripts/benchmark-agent-loop.ts --tool code-mode --cell-worker bundled \
+  --resume "$SNAPSHOTS/agent-loop-code-mode-6400.sqlite" --turns 1 --calls-per-run 800
+```
+
+With `--calls-per-run N`, each turn is still one prompt and one run. The model calls `exec` N times in a row, then answers once, so a turn makes N+1 model requests. Each call reads the same 1,200-byte file, or returns the same text in simulated mode. The default of 1 keeps the short turns described above. About 400 calls fill a fresh thread to the compaction trigger, so a run of 800 or more calls compacts during the run.
+
+Each call checkpoint prints one `call_checkpoint` line, averaged over the last 20 calls of the run (`--window`). `--call-checkpoints` defaults to 50, 100, 200, 400, 800, 1,600 and 3,200 calls, capped at N, and the last call always reports. `call_ms` runs from the start of one model request to the start of the next. It covers the tool call response, the tool, its result and building the next request, including any compaction. `cpu_ms_per_call` covers the same interval and includes the worker threads. `phases_ms` splits the call at the response end, the tool start and finish and any `HistoryCompacted`. `max_input_tokens` is the estimate of the request that started each call. `run_events` and `run_compactions` count the current run, and `events` and `compactions` count the whole thread.
+
+The call checkpoint runs `Bun.gc(true)` between two calls, so `heap_used_mb` and `rss_mb` reflect the live state of the run. The pause is left out of both calls but stays in the turn's `turn_ms`. With N above 1, the turn line reports all calls as `request_1>request_{N+1}` and leaves `tool_phases_ms` empty. `calls_per_run` appears on every line. A run that pauses, fails a tool call, ends with a failure, overflows the window, misses a tool result or returns different tool text ends at the next request and stops the benchmark with the turn and call numbers. `--snapshot-dir` still saves after each turn and adds `-calls-N` to the file name. Compare call lines only between runs with the same `calls_per_run`, `cell_worker` and starting snapshot. Copy `agent-loop-call-metrics.ts` to a base checkout with the other `agent-loop` scripts.
+
 A turn that pauses, fails a tool call, ends with a failure, overflows the window, sends a request count other than two, or returns different tool text stops the benchmark with the turn number. Compare checkouts from the same snapshot, on the same machine, Bun version and load, without other builds, and run each twice. Copy only the five `agent-loop` scripts and `apps/desktop/scripts/server-bundle.ts` to a base checkout. `event_triggers` lists the triggers of a resumed database. A newer snapshot carries the history revision triggers. Before you resume it on a checkout without the history cache, drop the `history_revision_*` triggers and the `thread_history_revisions` table from a copy. A snapshot checkpoint truncates the WAL, so compare WAL sizes only between runs that both use or both skip `--snapshot-dir`. To find the code that grows with the history, add `--cpu-prof-md` after `bun` on a resumed run. Keep the JSON and machine conditions in the issue or pull request, not the repository.
 
 ### Compare model context projections
