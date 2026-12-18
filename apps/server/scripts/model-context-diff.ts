@@ -182,8 +182,11 @@ const firstDifference = (
   return Object.is(reference, candidate) ? undefined : leafDifference(path, reference, candidate)
 }
 
-export const makeDifferenceLog = <Site extends object>(shown: number) => {
-  const first: Array<Site & Difference & { readonly field: string }> = []
+export const makeDifferenceLog = <Site extends object>(
+  shown: number,
+  values: 'hide' | 'show' = 'hide',
+) => {
+  const first: Array<Site & { readonly field: string } & Partial<Difference>> = []
   let compared = 0
   let differences = 0
 
@@ -203,7 +206,7 @@ export const makeDifferenceLog = <Site extends object>(shown: number) => {
     differences += 1
 
     if (first.length < shown) {
-      first.push({ ...where, field, ...found })
+      first.push(values === 'show' ? { ...where, field, ...found } : { ...where, field })
     }
   }
 

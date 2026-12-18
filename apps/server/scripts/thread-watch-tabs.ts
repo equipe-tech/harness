@@ -8,6 +8,7 @@ import { makeThreadChanges } from '../src/thread-changes.ts'
 import { watchThread } from '../src/thread-watch.ts'
 import { WorkspaceReader } from '../src/workspace.ts'
 import { makeHistoryStatementCounter } from './history-statement-counter.ts'
+import { makeThreadFrameLag } from './thread-frame-lag.ts'
 import {
   distribution,
   elapsed,
@@ -45,8 +46,9 @@ export const measureTabs = Effect.fnUntraced(function* (
   const readThreadMs: Array<number> = []
   const agentReadMs: Array<number> = []
   const commitMs: Array<number> = []
-  const lagMs: Array<number> = []
-  const committedAt = new Map<number, number>()
+  const lag = makeThreadFrameLag(scenario.tabs)
+  const drained = yield* Deferred.make<void>()
+  let finishing = false
   const frames = Array.from({ length: scenario.tabs }, () => 0)
   let failures = 0
   let measuring = false
@@ -82,10 +84,12 @@ export const measureTabs = Effect.fnUntraced(function* (
 
           frames[index] = (frames[index] ?? 0) + 1
 
-          const at = frame._tag === 'Detail' ? committedAt.get(frame.thread.sequence) : undefined
+          if (frame._tag === 'Detail') {
+            lag.detail(index, frame.thread.sequence, performance.now())
 
-          if (at !== undefined) {
-            lagMs.push(performance.now() - at)
+            if (finishing && lag.caughtUp()) {
+              yield* Deferred.succeed(drained, undefined)
+            }
           }
         }),
       ),
@@ -114,7 +118,13 @@ export const measureTabs = Effect.fnUntraced(function* (
 
         commitMs.push(performance.now() - start)
 
-        committedAt.set(saved.at(-1)?.sequence ?? 0, performance.now())
+        const last = saved.at(-1)
+
+        if (last === undefined) {
+          return yield* Effect.die('Missing committed thread events')
+        }
+
+        lag.commit(last.sequence, performance.now())
 
         for (let count = 0; count < reads; count++) {
           agentReadMs.push(yield* elapsed(agentRead(id)))
@@ -128,6 +138,12 @@ export const measureTabs = Effect.fnUntraced(function* (
   yield* agent.pipe(
     Effect.provideService(Statement.CurrentTransformer, agentStatements.transformer),
   )
+
+  finishing = true
+
+  if (!lag.caughtUp()) {
+    yield* Deferred.await(drained).pipe(Effect.timeout('10 seconds'))
+  }
 
   const { wallMs, cpuMs } = usage()
   const interfaceCounts = interfaceStatements.snapshot()
@@ -149,7 +165,7 @@ export const measureTabs = Effect.fnUntraced(function* (
       readThreadCalls: readThreadMs.length,
       readThreadPerSecond: round(readThreadMs.length / (wallMs / 1000)),
       readThreadMs: distribution(readThreadMs),
-      frameLagMs: distribution(lagMs),
+      frameLagMs: distribution(lag.samples),
       agentReadMs: distribution(agentReadMs),
       commitMs: distribution(commitMs),
       agentStatements: agentStatements.snapshot(),

@@ -1,5 +1,6 @@
 import type { RunId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { Struct } from 'effect'
 
 import type { OperationFacts } from './model-context-operation-facts.ts'
 import type { OperationFunctions, OperationName } from './model-context-operations.ts'
@@ -229,7 +230,13 @@ const collectionChecks = [
     run: (cellInventory, { events }) => {
       const { running, uncollected } = cellInventory(events)
 
-      return { running: [...running], uncollected: [...uncollected] }
+      return {
+        running: [...running],
+        uncollected: Array.from(uncollected, ([id, cell]) => [
+          id,
+          Struct.omit(cell, ['toolCallId']),
+        ]),
+      }
     },
     covers: ({ running, uncollected }) => [
       ...flagWhen('runningCells', running.length > 0),

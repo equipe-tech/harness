@@ -9,14 +9,12 @@ export type SavedThreadState = {
   readonly turns: number
   readonly events: number
   readonly compactions: number
-  readonly triggers: ReadonlyArray<string>
 }
 
 export const emptyThreadState: SavedThreadState = {
   turns: 0,
   events: 0,
   compactions: 0,
-  triggers: [],
 }
 
 const readThreadState = (database: string, threadId: ThreadId): SavedThreadState => {
@@ -32,21 +30,25 @@ const readThreadState = (database: string, threadId: ThreadId): SavedThreadState
       )
       .get(threadId)
 
-    const triggers = db
-      .query<{ name: string }, []>(
-        "SELECT name FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'thread_events' ORDER BY name",
-      )
-      .all()
-
     return {
       turns: counts?.turns ?? 0,
       events: counts?.events ?? 0,
       compactions: counts?.compactions ?? 0,
-      triggers: triggers.map(({ name }) => name),
     }
   } finally {
     db.close()
   }
+}
+
+export const eventTriggers = (database: string) => {
+  using db = new Database(database, { readonly: true })
+
+  return db
+    .query<{ name: string }, []>(
+      "SELECT name FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'thread_events' ORDER BY name",
+    )
+    .all()
+    .map(({ name }) => name)
 }
 
 export const adoptSnapshot = (

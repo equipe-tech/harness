@@ -41,6 +41,7 @@ const known = new Set([
   '--compaction-points',
   '--warmup',
   '--show',
+  '--values',
   '--disorder',
   '--reload-every',
   '--input-ids',
@@ -95,9 +96,11 @@ if (referenceRoot === undefined) {
   throw new Error('--reference DIR is required')
 }
 
+const runnerRoot = resolve(import.meta.dir, '../../..')
+
 const roots = {
   reference: path(referenceRoot),
-  candidate: path(single('--candidate') ?? resolve(import.meta.dir, '../../..')),
+  candidate: path(single('--candidate') ?? runnerRoot),
 }
 
 const windows = (single('--windows') ?? '272000,128000,64000').split(',').map(Number)
@@ -119,6 +122,12 @@ const sampling: PointSampling = {
 
 const warmup = count('--warmup', 2)
 const shown = count('--show', 5)
+const values = single('--values') ?? 'hide'
+
+if (values !== 'show' && values !== 'hide') {
+  throw new Error('--values must be show or hide')
+}
+
 const disorder = count('--disorder', 0)
 const reloadEvery = count('--reload-every', 7)
 const inputIds = count('--input-ids', 24)
@@ -189,7 +198,7 @@ const compareHistory = (history: History, checkouts: Checkouts) => {
     configurations,
     imageRequestByteLimit: inputs.imageRequestByteLimit,
     coverage: makeCoverage(helpers),
-    differences: makeDifferenceLog<Site>(shown),
+    differences: makeDifferenceLog<Site>(shown, values),
     operational: makeOperationSession(operations, helpers, inputIds, toolSet, history.threadId),
   }
 
@@ -258,7 +267,7 @@ const loadCheckouts = async (): Promise<Checkouts> => {
     Promise.all([loadOperations(roots.reference), loadOperations(roots.candidate)]),
     Promise.all([loadLineage(roots.reference), loadLineage(roots.candidate)]),
     loadReferenceHelpers(roots.reference),
-    loadInputs(roots.candidate),
+    loadInputs(runnerRoot),
   ])
 
   return {

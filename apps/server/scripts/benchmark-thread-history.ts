@@ -49,8 +49,16 @@ const sourceThreads = Bun.argv.flatMap((value, index) =>
 const copies = ['a', 'b', 'c']
 const modes = ['plain', 'cached', 'verified'] as const
 const heapProbe = ThreadId.make('heap-probe')
-const tabThread = ThreadId.make('tabs-thread')
 const agentHistories: ReadonlyArray<AgentHistory> = ['unheld', 'held']
+
+const tabScenarios = tabCounts.flatMap((tabs, index) =>
+  agentHistories.map((history) => ({
+    id: ThreadId.make(`tabs-${index}-${history}`),
+    tabs,
+    history,
+    seconds: tabSeconds,
+  })),
+)
 
 type ThreadGroup = {
   readonly label: string
@@ -342,7 +350,11 @@ const phaseThreads = {
       agentIds(mode).map((id, index) => ({ id, payloads: historyOf(agentEvents, 50_000 + index) })),
     ),
   saturation: () => saturationThreads(saturationEvents),
-  tabs: () => [{ id: tabThread, payloads: historyOf(tabEvents, 90_000) }],
+  tabs: () => {
+    const payloads = historyOf(tabEvents, 90_000)
+
+    return tabScenarios.map(({ id }) => ({ id, payloads }))
+  },
 }
 
 const seededFor = (phase: keyof typeof phaseThreads) =>
@@ -402,10 +414,6 @@ const benchmark = Effect.gen(function* () {
       Effect.scoped,
     )
 
-  const tabScenarios = tabCounts.flatMap((tabs) =>
-    agentHistories.map((history) => ({ tabs, history, seconds: tabSeconds })),
-  )
-
   const runs: Record<(typeof allPhases)[number], Effect.Effect<unknown, unknown>> = {
     reads: server(Effect.forEach(groups, (group) => measureReads(filename, group))),
     memory: server(measureMemory(filename, groups)),
@@ -414,7 +422,7 @@ const benchmark = Effect.gen(function* () {
       server(measureSaturation(filename, name, saturated, saturationRounds, heapProbe)),
     ),
     tabs: Effect.forEach(tabScenarios, (scenario) =>
-      server(measureTabs(filename, tabThread, scenario, heapProbe)),
+      server(measureTabs(filename, scenario.id, scenario, heapProbe)),
     ),
     triggers: Effect.suspend(() =>
       Console.log(JSON.stringify({ phase: 'triggers', rounds: measureTriggers(filename) })),

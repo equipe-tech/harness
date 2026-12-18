@@ -18,6 +18,7 @@ import {
   adoptSnapshot,
   databaseBytes,
   emptyThreadState,
+  eventTriggers,
   saveSnapshot,
 } from './agent-loop-database.ts'
 import type { SavedThreadState } from './agent-loop-database.ts'
@@ -330,7 +331,7 @@ const benchmark = (database: string, project: string, home: string, saved: Saved
       resumed_from: resume ?? null,
       saved_turns: saved.turns,
       saved_events: saved.events,
-      event_triggers: saved.triggers,
+      event_triggers: eventTriggers(database),
     })
 
     const records: Array<TurnRecord> = []
