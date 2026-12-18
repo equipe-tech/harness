@@ -3,7 +3,7 @@ import type { CellDelivery, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 
 import { callKey } from './cell-collection.ts'
-import { latestResponseSequence, projectRunTasks, projectThreadRun } from './thread-status.ts'
+import { latestResponseSequence, projectThreadRun } from './thread-status.ts'
 import type { OpenTask, WorkerCall } from './thread-status.ts'
 
 type CallProgress = Extract<ThreadEvent, { _tag: 'ToolCallStarted' | 'ToolCallFinished' }>
@@ -167,7 +167,7 @@ const returnNotice = (replies: ReturnType<typeof unseenReplies>) => {
 
 export const modelToolHistory = (
   events: ReadonlyArray<ThreadEvent>,
-  taskEvents: ReadonlyArray<ThreadEvent>,
+  runTasks: { readonly open: ReadonlyArray<OpenTask>; readonly closed: ReadonlyArray<OpenTask> },
   progress: CallProgressIndex,
 ): ModelToolHistory => {
   const held = new Map<string, ToolCallId>()
@@ -195,7 +195,7 @@ export const modelToolHistory = (
     return { result, held, notice: undefined }
   }
 
-  const { open, closed } = projectRunTasks(taskEvents, runId)
+  const { open, closed } = runTasks
 
   for (const task of open) {
     const current = task.calls.at(-1)

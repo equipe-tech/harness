@@ -5,9 +5,12 @@ import type {
   ThreadEventData,
 } from '@harness/contracts/thread-event'
 import type { TurnItem } from '@harness/contracts/turn-item'
-import { Option } from 'effect'
+import { HashMap, Option } from 'effect'
 
+import { recoveredCalls } from './call-recovery.ts'
 import { callKey, cellInventory } from './cell-collection.ts'
+import { operationalState } from './history-lineage.ts'
+import type { OperationalState } from './operational-state.ts'
 import { projectPendingCalls, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 import { toolProgress } from './tool-history.ts'
 import type { ModelToolResult } from './tool-history.ts'
@@ -79,6 +82,7 @@ export const submittedInput = (events: ReadonlyArray<ThreadEvent>, inputId: Inpu
   )
 
 export const isQueuedInput = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) =>
+  operationalState(events)?.queued.has(inputId) ??
   events.findLast(
     (event) =>
       (event._tag === 'InputQueued' ||
@@ -87,7 +91,13 @@ export const isQueuedInput = (events: ReadonlyArray<ThreadEvent>, inputId: Input
       event.inputId === inputId,
   )?._tag === 'InputQueued'
 
-export const pendingInput = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<PendingInput> => {
+const queuedInput = (events: ReadonlyArray<ThreadEvent>) => {
+  const state = operationalState(events)
+
+  if (state !== undefined) {
+    return { queued: state.queued, accountChange: state.accountChange }
+  }
+
   const queued = new Map<PendingInput['inputId'], PendingInput>()
   let accountChange = 0
 
@@ -105,6 +115,11 @@ export const pendingInput = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<
     }
   }
 
+  return { queued, accountChange }
+}
+
+export const pendingInput = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<PendingInput> => {
+  const { queued, accountChange } = queuedInput(events)
   const pending = [...queued.values()]
 
   return pending.some(({ sequence }) => sequence > accountChange) ? pending : []
@@ -121,8 +136,19 @@ const parkedCalls = (events: ReadonlyArray<ThreadEvent>) => {
 }
 
 export const recoveryEvents = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<FinishedCall> => {
-  const calls = toolProgress(events)
+  const calls = operationalState(events)?.calls
   const parked = parkedCalls(events)
+
+  return calls === undefined || calls.irregular
+    ? scannedRecovery(events, parked)
+    : recoveredCalls(calls, parked)
+}
+
+const scannedRecovery = (
+  events: ReadonlyArray<ThreadEvent>,
+  parked: ReadonlySet<string>,
+): ReadonlyArray<FinishedCall> => {
+  const calls = toolProgress(events)
   const recovered: Array<FinishedCall> = []
 
   for (const event of events) {
@@ -174,7 +200,10 @@ export const recoveryEvents = (events: ReadonlyArray<ThreadEvent>): ReadonlyArra
 export const recoverCells = (
   events: ReadonlyArray<ThreadEvent>,
 ): ReadonlyArray<ThreadEventData> => {
-  const { running, uncollected } = cellInventory(events)
+  const book = operationalState(events)?.cells
+
+  const { running, uncollected } =
+    book === undefined ? cellInventory(events) : { running: book.running, uncollected: book.cells }
 
   const recovered = Array.from(
     running.values(),
@@ -229,12 +258,40 @@ export const runAccount = (
   runId: RunId,
 ): Option.Option<string> => Option.fromUndefinedOr(runBindings(events, runId).at(-1))
 
-export const runBindings = (events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
+export const runBindings = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
+  const state = operationalState(events)
+
+  return state === undefined
+    ? scannedBindings(events, runId)
+    : Option.getOrElse(HashMap.get(state.bindings, runId), (): ReadonlyArray<string> => [])
+}
+
+const scannedBindings = (events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
   events.flatMap((event) =>
     event._tag === 'ProviderAccountBound' && event.runId === runId ? [event.account] : [],
   )
 
+const knownAccount = (state: OperationalState, runId: RunId) => {
+  let required: { readonly index: number; readonly account: string } | undefined
+
+  for (const { event } of Option.getOrElse(HashMap.get(state.accepted, runId), () => [])) {
+    const queued = Option.getOrUndefined(HashMap.get(state.queuedAccounts, event.inputId))
+
+    if (queued !== undefined && (required === undefined || queued.index < required.index)) {
+      required = queued
+    }
+  }
+
+  return required?.account
+}
+
 export const requiredAccount = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
+  const state = operationalState(events)
+
+  return state === undefined ? scannedAccount(events, runId) : knownAccount(state, runId)
+}
+
+const scannedAccount = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
   const accepted = new Set(
     events.flatMap((event) =>
       event._tag === 'InputAccepted' && event.runId === runId ? [event.inputId] : [],

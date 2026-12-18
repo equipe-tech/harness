@@ -8,6 +8,7 @@ import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-eve
 import { Effect, FileSystem } from 'effect'
 
 import { threadDatabaseWorkers } from './thread-database.ts'
+import { pendingInput } from './thread-projections.ts'
 import { ThreadStore } from './thread-store.ts'
 
 const thread = ThreadId.make('cached-thread')
@@ -101,6 +102,20 @@ const externalWrites = (filename: string) =>
 
     const extended = yield* readLabels
 
+    const replaceAcceptance = (event: ThreadEventData) => {
+      external.run('UPDATE thread_events SET payload = ? WHERE thread_id = ? AND sequence = 2', [
+        JSON.stringify(event),
+        thread,
+      ])
+
+      return Effect.map(store.read(thread), (events) =>
+        pendingInput(events).map((input) => input.inputId),
+      )
+    }
+
+    const withdrawn = yield* replaceAcceptance({ _tag: 'RunCancelled', runId })
+    const accepted = yield* replaceAcceptance({ _tag: 'InputAccepted', inputId, runId })
+
     const rewrite = (text: string) =>
       external.run('UPDATE thread_events SET payload = ? WHERE thread_id = ? AND sequence = 3', [
         JSON.stringify(assistantText(text)),
@@ -117,7 +132,18 @@ const externalWrites = (filename: string) =>
 
     const uncovered = yield* readLabels
 
-    return { cold, appended, updated, replaced, rewritten, deleted, extended, drifted, uncovered }
+    return {
+      cold,
+      appended,
+      updated,
+      replaced,
+      rewritten,
+      deleted,
+      extended,
+      pending: { withdrawn, accepted },
+      drifted,
+      uncovered,
+    }
   })
 
 const upgradedDatabase = (filename: string) =>
@@ -214,6 +240,10 @@ test('an external update, replacement, deletion, or rewritten tail reaches the n
   ])
 
   expect(result.writes.deleted).toEqual(['1:InputQueued', '2:InputAccepted', '3:edited'])
+})
+
+test('a projection of a reloaded history follows an external rewrite of an earlier event', () => {
+  expect(result.writes.pending).toEqual({ withdrawn: [inputId], accepted: [] })
 })
 
 test('a history reloads after the schema loses a revision trigger and stays uncached', () => {

@@ -4,6 +4,7 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Clock, Effect, Predicate, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import { followHistory } from './history-lineage.ts'
 import { historyRevisionCoverage } from './history-revisions.ts'
 import { EventPayload, toEvent } from './saved-thread-history.ts'
 
@@ -38,6 +39,18 @@ const charactersOf = (rows: ReadonlyArray<object>) =>
         : 0),
     0,
   )
+
+const extend = (cached: ReadonlyArray<ThreadEvent>, added: ReadonlyArray<ThreadEvent>) => {
+  if (added.length === 0) {
+    return cached
+  }
+
+  const events = [...cached, ...added]
+
+  followHistory(cached, events)
+
+  return events
+}
 
 const continues = (
   cached: CachedHistory | undefined,
@@ -122,6 +135,8 @@ export const makeThreadHistoryCache = (sql: SqlClient.SqlClient) => {
   ) {
     const { version, events, characters } = tail
 
+    followHistory(undefined, events)
+
     if (version !== undefined && (yield* trusted(version.schema))) {
       remember(threadId, { ...version, events, characters, usedAt })
     } else {
@@ -141,7 +156,7 @@ export const makeThreadHistoryCache = (sql: SqlClient.SqlClient) => {
       return yield* reload(threadId, after === 0 ? tail : yield* select(threadId, 0), usedAt)
     }
 
-    const events = tail.events.length === 0 ? cached.events : [...cached.events, ...tail.events]
+    const events = extend(cached.events, tail.events)
 
     remember(threadId, {
       ...cached,
@@ -166,7 +181,7 @@ export const makeThreadHistoryCache = (sql: SqlClient.SqlClient) => {
       return undefined
     }
 
-    return tail.events.length === 0 ? cached.events : [...cached.events, ...tail.events]
+    return extend(cached.events, tail.events)
   })
 
   return { read, peek }

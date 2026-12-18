@@ -1,0 +1,181 @@
+import type { InputId, RunId } from '@harness/contracts/ids'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { HashMap, Option } from 'effect'
+
+import { callRecoveryDraft, emptyCallRecovery } from './call-recovery.ts'
+import type { CallRecovery } from './call-recovery.ts'
+import { cellDraft, emptyCellBook } from './cell-collection.ts'
+import type { CellBook } from './cell-collection.ts'
+import { copyOnWrite } from './copy-on-write-map.ts'
+import { advanceRunTasks, emptyRunTasks, isTaskEvent } from './run-tasks.ts'
+import type { RunTasks } from './run-tasks.ts'
+
+type QueuedInput = Extract<ThreadEvent, { _tag: 'InputQueued' }>
+
+type QuestionEvent = Extract<ThreadEvent, { _tag: 'QuestionAsked' | 'QuestionAnswered' }>
+
+type Answer = Extract<ThreadEvent, { _tag: 'QuestionAnswered' }>
+
+export type AcceptedInput = {
+  readonly index: number
+  readonly event: Extract<ThreadEvent, { _tag: 'InputAccepted' }>
+}
+
+type QueuedAccount = { readonly index: number; readonly account: string }
+
+export type OperationalState = {
+  readonly length: number
+  readonly ordered: boolean
+  readonly lastSequence: number
+  readonly queued: ReadonlyMap<InputId, QueuedInput>
+  readonly accountChange: number
+  readonly bindings: HashMap.HashMap<RunId, ReadonlyArray<string>>
+  readonly accepted: HashMap.HashMap<RunId, ReadonlyArray<AcceptedInput>>
+  readonly queuedAccounts: HashMap.HashMap<InputId, QueuedAccount>
+  readonly tasks: HashMap.HashMap<RunId, RunTasks>
+  readonly questions: HashMap.HashMap<RunId, QuestionEvent>
+  readonly answers: HashMap.HashMap<RunId, ReadonlyArray<Answer>>
+  readonly cells: CellBook
+  readonly calls: CallRecovery
+  readonly withheld: { readonly input: number; readonly cell: number }
+  readonly compaction: Extract<ThreadEvent, { _tag: 'HistoryCompacted' }> | undefined
+}
+
+export const emptyOperationalState: OperationalState = {
+  length: 0,
+  ordered: true,
+  lastSequence: Number.NEGATIVE_INFINITY,
+  queued: new Map(),
+  accountChange: 0,
+  bindings: HashMap.empty(),
+  accepted: HashMap.empty(),
+  queuedAccounts: HashMap.empty(),
+  tasks: HashMap.empty(),
+  questions: HashMap.empty(),
+  answers: HashMap.empty(),
+  cells: emptyCellBook,
+  calls: emptyCallRecovery,
+  withheld: { input: 0, cell: 0 },
+  compaction: undefined,
+}
+
+const appended = <K, V>(map: HashMap.HashMap<K, ReadonlyArray<V>>, key: K, value: V) =>
+  HashMap.set(map, key, [...Option.getOrElse(HashMap.get(map, key), () => []), value])
+
+export const runTasksOf = (state: OperationalState, runId: RunId | undefined) =>
+  runId === undefined
+    ? emptyRunTasks
+    : Option.getOrElse(HashMap.get(state.tasks, runId), () => emptyRunTasks)
+
+type Draft = {
+  -readonly [Key in keyof OperationalState]: OperationalState[Key]
+}
+
+const queue =
+  (draft: Draft, queued: ReturnType<typeof copyOnWrite<InputId, QueuedInput>>) =>
+  (event: QueuedInput, index: number) => {
+    queued.write().set(event.inputId, event)
+
+    if (event.account !== undefined && !HashMap.has(draft.queuedAccounts, event.inputId)) {
+      draft.queuedAccounts = HashMap.set(draft.queuedAccounts, event.inputId, {
+        index,
+        account: event.account,
+      })
+    }
+  }
+
+const inputSteps = (draft: Draft, queued: ReturnType<typeof copyOnWrite<InputId, QueuedInput>>) => {
+  const dequeue = (inputId: InputId) => {
+    if (queued.read().has(inputId)) {
+      queued.write().delete(inputId)
+    }
+  }
+
+  return {
+    queue: queue(draft, queued),
+    accept: (event: AcceptedInput['event'], index: number) => {
+      dequeue(event.inputId)
+
+      draft.accepted = appended(draft.accepted, event.runId, { index, event })
+    },
+    dequeue,
+  }
+}
+
+const recordRun = (draft: Draft, event: ThreadEvent, index: number) => {
+  if (isTaskEvent(event)) {
+    const before = runTasksOf(draft, event.runId)
+    const after = advanceRunTasks(before, event, index)
+
+    if (after !== before) {
+      draft.tasks = HashMap.set(draft.tasks, event.runId, after)
+    }
+  } else if (event._tag === 'QuestionAsked') {
+    draft.questions = HashMap.set(draft.questions, event.runId, event)
+  } else if (event._tag === 'QuestionAnswered') {
+    draft.questions = HashMap.set(draft.questions, event.runId, event)
+
+    draft.answers = appended(draft.answers, event.runId, event)
+  }
+}
+
+const recordAccount = (draft: Draft, event: ThreadEvent) => {
+  if (event._tag === 'ProviderAccountChanged') {
+    draft.accountChange = event.sequence
+  } else if (event._tag === 'ProviderAccountBound') {
+    draft.bindings = appended(draft.bindings, event.runId, event.account)
+  } else if (event._tag === 'AttachmentsWithheld') {
+    draft.withheld = {
+      input: Math.max(draft.withheld.input, event.through),
+      cell: event.sequence,
+    }
+  } else if (event._tag === 'HistoryCompacted') {
+    draft.compaction = event
+  }
+}
+
+export const extendOperationalState = (
+  state: OperationalState,
+  events: ReadonlyArray<ThreadEvent>,
+): OperationalState => {
+  const draft: Draft = { ...state }
+  const queued = copyOnWrite(state.queued)
+  const inputs = inputSteps(draft, queued)
+  const cells = cellDraft(state.cells)
+  const calls = callRecoveryDraft(state.calls)
+
+  for (let index = state.length; index < events.length; index += 1) {
+    const event = events[index]
+
+    if (event === undefined) {
+      continue
+    }
+
+    draft.ordered &&= event.sequence > draft.lastSequence
+    draft.lastSequence = event.sequence
+
+    if (event._tag === 'InputQueued') {
+      inputs.queue(event, index)
+    } else if (event._tag === 'InputAccepted') {
+      inputs.accept(event, index)
+    } else if (event._tag === 'InputWithdrawn') {
+      inputs.dequeue(event.inputId)
+    } else {
+      recordRun(draft, event, index)
+
+      recordAccount(draft, event)
+    }
+
+    cells.advance(event)
+
+    calls.advance(event, index)
+  }
+
+  return {
+    ...draft,
+    length: events.length,
+    queued: queued.read(),
+    cells: cells.publish(),
+    calls: calls.publish(),
+  }
+}
