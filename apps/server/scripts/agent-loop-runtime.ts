@@ -18,12 +18,41 @@ import type { RuntimeLoop } from '@harness/thread-runtime/thread-runtime'
 import { makeWorkToolsLayer } from '@harness/tools/work-tools'
 import { Deferred, Effect, FileSystem, Layer, Option } from 'effect'
 
+import { CellWorkerFactory } from '../../../packages/agent-loop/src/cell-runtime.ts'
+import { makeServerBundle } from '../../desktop/scripts/server-bundle.ts'
 import { attemptReads, runAttempt, storedThread } from '../src/thread-attempt.ts'
 import type { Attempt } from '../src/thread-attempt.ts'
 import type { makeThreadEnvironment } from '../src/thread-environment.ts'
 import { execCode } from './agent-loop-workload.ts'
 
 export type ToolVariant = 'code-mode' | 'simulated'
+
+export type CellWorkerVariant = 'source' | 'bundled'
+
+const bundledCellWorker = (directory: string) =>
+  Effect.gen(function* () {
+    const build = yield* Effect.promise(() => makeServerBundle(directory).cellWorker())
+    const [output] = build.outputs
+
+    if (!build.success || output === undefined) {
+      return yield* Effect.die(
+        new Error(`Could not bundle the cell worker: ${build.logs.join('\n')}`),
+      )
+    }
+
+    const bundle = Bun.pathToFileURL(output.path)
+
+    return () => new Worker(bundle, { smol: true })
+  })
+
+export const withCellWorker =
+  (variant: CellWorkerVariant, directory: string) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    variant === 'source'
+      ? effect
+      : Effect.flatMap(bundledCellWorker(directory), (factory) =>
+          Effect.provideService(effect, CellWorkerFactory, factory),
+        )
 
 type Catalog = ReturnType<typeof codeModeCatalog>
 

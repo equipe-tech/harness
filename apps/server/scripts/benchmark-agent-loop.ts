@@ -18,8 +18,8 @@ import {
   saveSnapshot,
 } from './agent-loop-database.ts'
 import type { SavedThreadState } from './agent-loop-database.ts'
-import { runTurn, toolLoop } from './agent-loop-runtime.ts'
-import type { ToolVariant, TurnServices } from './agent-loop-runtime.ts'
+import { runTurn, toolLoop, withCellWorker } from './agent-loop-runtime.ts'
+import type { CellWorkerVariant, ToolVariant, TurnServices } from './agent-loop-runtime.ts'
 import { firstTurn, makeTurnTimeline, summarizeWindow } from './agent-loop-turn-metrics.ts'
 import type { TurnRecord } from './agent-loop-turn-metrics.ts'
 import {
@@ -48,14 +48,19 @@ const positive = (name: string, fallback?: number) => {
   return value
 }
 
-const variants: ReadonlyArray<ToolVariant> = ['code-mode', 'simulated']
-const tool = flags.get('--tool') ?? 'code-mode'
-const variant = variants.find((name) => name === tool)
+const choice = <A extends string>(name: string, options: readonly [A, ...ReadonlyArray<A>]) => {
+  const text = flags.get(name) ?? options[0]
+  const value = options.find((option) => option === text)
 
-if (variant === undefined) {
-  throw new Error(`--tool must be one of ${variants.join(', ')}`)
+  if (value === undefined) {
+    throw new Error(`${name} must be one of ${options.join(', ')}`)
+  }
+
+  return value
 }
 
+const variant = choice<ToolVariant>('--tool', ['code-mode', 'simulated'])
+const cellWorker = choice<CellWorkerVariant>('--cell-worker', ['source', 'bundled'])
 const resume = flags.get('--resume')
 const turns = positive('--turns', resume === undefined ? 6400 : undefined)
 const windowSize = positive('--window', 20)
@@ -78,6 +83,7 @@ const git = (...args: ReadonlyArray<string>) =>
 const identity = {
   benchmark: 'agent-loop',
   variant,
+  cell_worker: cellWorker,
   commit: git('rev-parse', '--short', 'HEAD') || null,
   dirty: git('status', '--porcelain', '--untracked-files=no') !== '',
 }
@@ -274,6 +280,7 @@ const program = Effect.gen(function* () {
 
   yield* benchmark(database, project, home, saved).pipe(
     Effect.provide(threadDatabaseWorkers(database)),
+    withCellWorker(cellWorker, join(root, 'bundle')),
     Effect.scoped,
   )
 })
