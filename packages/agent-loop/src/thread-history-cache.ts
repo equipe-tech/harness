@@ -5,8 +5,9 @@ import { Clock, Effect, Predicate, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { followHistory } from './history-lineage.ts'
-import { historyRevisionCoverage } from './history-revisions.ts'
-import { EventPayload, toEvent } from './saved-thread-history.ts'
+import { historyRevisionCoverage, missingHistoryRevisions } from './history-revisions.ts'
+import { EventPayload, readSavedHistory, toEvent } from './saved-thread-history.ts'
+import { isReaderAdmissionFailure } from './thread-store-error.ts'
 
 export const retainedCharacters = 64 * 1024 * 1024
 const idleMillis = 5 * 60 * 1000
@@ -59,9 +60,20 @@ const continues = (
   cached !== undefined && version?.schema === cached.schema && version.revision === cached.revision
 
 export const makeThreadHistoryCache = (sql: SqlClient.SqlClient) => {
+  const saved = readSavedHistory(sql)
   const entries = new Map<ThreadId, CachedHistory>()
   let retained = 0
   let trustedSchema: number | undefined
+
+  const discard = () => {
+    entries.clear()
+
+    retained = 0
+
+    trustedSchema = undefined
+
+    return undefined
+  }
 
   const select = Effect.fnUntraced(function* (threadId: ThreadId, after: number) {
     const rows = yield* sql`
@@ -122,11 +134,14 @@ export const makeThreadHistoryCache = (sql: SqlClient.SqlClient) => {
   const trusted = (schema: number) =>
     schema === trustedSchema
       ? Effect.succeed(true)
-      : Effect.map(historyRevisionCoverage(sql), (coverage) => {
-          trustedSchema = coverage.ready ? coverage.schema : undefined
+      : historyRevisionCoverage(sql).pipe(
+          Effect.map((coverage) => {
+            trustedSchema = coverage.ready ? coverage.schema : undefined
 
-          return coverage.ready && coverage.schema === schema
-        })
+            return coverage.ready && coverage.schema === schema
+          }),
+          Effect.catchIf(isReaderAdmissionFailure, () => Effect.succeed(false)),
+        )
 
   const reload = Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -147,6 +162,8 @@ export const makeThreadHistoryCache = (sql: SqlClient.SqlClient) => {
   })
 
   const read = Effect.fnUntraced(function* (threadId: ThreadId) {
+    evict(yield* Clock.currentTimeMillis)
+
     const cached = entries.get(threadId)
     const after = cached?.events.at(-1)?.sequence ?? 0
     const tail = yield* select(threadId, after)
@@ -169,6 +186,8 @@ export const makeThreadHistoryCache = (sql: SqlClient.SqlClient) => {
   })
 
   const peek = Effect.fnUntraced(function* (threadId: ThreadId) {
+    evict(yield* Clock.currentTimeMillis)
+
     const cached = entries.get(threadId)
 
     if (cached === undefined) {
@@ -184,5 +203,16 @@ export const makeThreadHistoryCache = (sql: SqlClient.SqlClient) => {
     return extend(cached.events, tail.events)
   })
 
-  return { read, peek }
+  return {
+    read: (threadId: ThreadId) =>
+      read(threadId).pipe(
+        Effect.catchIf(missingHistoryRevisions, () => {
+          discard()
+
+          return saved(threadId)
+        }),
+      ),
+    peek: (threadId: ThreadId) =>
+      peek(threadId).pipe(Effect.catchIf(missingHistoryRevisions, () => Effect.sync(discard))),
+  }
 }

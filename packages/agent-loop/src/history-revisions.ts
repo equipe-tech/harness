@@ -1,7 +1,18 @@
-import { Effect } from 'effect'
+import { Effect, Predicate } from 'effect'
 import type { SqlClient } from 'effect/sql'
+import { isSqlError } from 'effect/sql/SqlError'
 
 const table = 'thread_history_revisions'
+
+export const missingHistoryRevisions = (error: unknown) => {
+  if (!isSqlError(error) || error.reason._tag !== 'UnknownError') {
+    return false
+  }
+
+  const { cause } = error.reason
+
+  return Predicate.hasProperty(cause, 'message') && cause.message === `no such table: ${table}`
+}
 
 const bump = (thread: string) => `INSERT INTO ${table} (thread_id, revision) VALUES (${thread}, 1)
       ON CONFLICT (thread_id) DO UPDATE SET revision = revision + 1;`

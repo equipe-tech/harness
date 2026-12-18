@@ -7,7 +7,7 @@ import { InputId, ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect, FileSystem } from 'effect'
 
-import { threadDatabaseWorkers } from './thread-database.ts'
+import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import { pendingInput } from './thread-projections.ts'
 import { ThreadStore } from './thread-store.ts'
 
@@ -149,6 +149,8 @@ const externalWrites = (filename: string) =>
 const upgradedDatabase = (filename: string) =>
   Effect.gen(function* () {
     const before = yield* readLabels
+    const server = yield* serverDatabase(filename)
+    const reused = server && (yield* server.history.peek(thread))?.map(label)
 
     using external = new Database(filename)
 
@@ -157,7 +159,18 @@ const upgradedDatabase = (filename: string) =>
       thread,
     ])
 
-    return { before, after: yield* readLabels }
+    const after = yield* readLabels
+
+    external.run('DELETE FROM thread_events WHERE thread_id = ? AND sequence = 2', [thread])
+
+    const gap = yield* readLabels
+
+    external.run('INSERT INTO thread_events VALUES (?, 2, ?, 1)', [
+      thread,
+      JSON.stringify({ _tag: 'InputAccepted', inputId, runId }),
+    ])
+
+    return { before, reused, after, gap, filled: yield* readLabels }
   })
 
 const restorePreviousRelease = (filename: string) => {
@@ -270,6 +283,13 @@ test('a database from the previous release gets history revisions before the fir
     '4:RunEnded',
   ])
 
+  expect(result.upgrade.reused).toEqual([
+    '1:InputQueued',
+    '2:InputAccepted',
+    '3:drifted again',
+    '4:RunEnded',
+  ])
+
   expect(result.upgrade.after).toEqual([
     '1:InputQueued',
     '2:InputAccepted',
@@ -277,3 +297,51 @@ test('a database from the previous release gets history revisions before the fir
     '4:RunEnded',
   ])
 })
+
+test('filling a gap behind a cached tail makes the inserted event visible', () => {
+  expect(result.upgrade.gap).toEqual(['1:InputQueued', '3:upgraded', '4:RunEnded'])
+
+  expect(result.upgrade.filled).toEqual([
+    '1:InputQueued',
+    '2:InputAccepted',
+    '3:upgraded',
+    '4:RunEnded',
+  ])
+})
+
+test('continues reading saved events when a live store loses its revision table', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+
+    yield* withServerStore(
+      filename,
+      Effect.gen(function* () {
+        const store = yield* ThreadStore
+        const server = yield* serverDatabase(filename)
+
+        if (server === undefined) {
+          return yield* Effect.die('Missing server database')
+        }
+
+        yield* store.append(thread, assistantText('before'))
+
+        expect(yield* readLabels).toEqual(['1:before'])
+
+        expect((yield* server.history.peek(thread))?.map(label)).toEqual(['1:before'])
+
+        restorePreviousRelease(filename)
+
+        using external = new Database(filename)
+
+        external.run('UPDATE thread_events SET payload = ? WHERE thread_id = ?', [
+          JSON.stringify(assistantText('after')),
+          thread,
+        ])
+
+        expect(yield* server.history.peek(thread)).toBeUndefined()
+        expect(yield* readLabels).toEqual(['1:after'])
+        expect(yield* server.history.peek(thread)).toBeUndefined()
+      }),
+    )
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
