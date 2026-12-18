@@ -11,6 +11,7 @@ import type {
 } from '@harness/agent-loop/thread-projections'
 import type {
   latestResponseSequence,
+  projectOpenTasks,
   projectRunTasks,
   projectThreadRun,
 } from '@harness/agent-loop/thread-status'
@@ -22,6 +23,7 @@ import type {
   projectRequestInput,
   withheldThrough,
 } from '../../../packages/agent-loop/src/request-attachments.ts'
+import type { taskInputs } from '../../../packages/agent-loop/src/task-delegation.ts'
 
 const hasExports = <M>(module: unknown, names: ReadonlyArray<keyof M & string>): module is M =>
   typeof module === 'object' && module !== null && names.every((name) => name in module)
@@ -94,7 +96,7 @@ type CellInventory = (events: ReadonlyArray<ThreadEvent>) => {
 }
 
 export const loadReferenceHelpers = async (root: string) => {
-  const [cells, status, prompt] = await Promise.all([
+  const [cells, status, prompt, delegation] = await Promise.all([
     rootModule<{ readonly cellInventory: CellInventory; readonly callKey: typeof callKey }>(
       root,
       `${source}/cell-collection.ts`,
@@ -103,10 +105,12 @@ export const loadReferenceHelpers = async (root: string) => {
     rootModule<{
       readonly projectThreadRun: typeof projectThreadRun
       readonly projectRunTasks: typeof projectRunTasks
+      readonly projectOpenTasks: typeof projectOpenTasks
       readonly latestResponseSequence: typeof latestResponseSequence
     }>(root, `${source}/thread-status.ts`, [
       'projectThreadRun',
       'projectRunTasks',
+      'projectOpenTasks',
       'latestResponseSequence',
     ]),
     rootModule<{ readonly promptCharacters: typeof promptCharacters }>(
@@ -114,6 +118,9 @@ export const loadReferenceHelpers = async (root: string) => {
       `${source}/prompt-characters.ts`,
       ['promptCharacters'],
     ),
+    rootModule<{ readonly taskInputs: typeof taskInputs }>(root, `${source}/task-delegation.ts`, [
+      'taskInputs',
+    ]),
   ])
 
   return {
@@ -121,8 +128,10 @@ export const loadReferenceHelpers = async (root: string) => {
     callKey: cells.callKey,
     projectThreadRun: status.projectThreadRun,
     projectRunTasks: status.projectRunTasks,
+    projectOpenTasks: status.projectOpenTasks,
     latestResponseSequence: status.latestResponseSequence,
     promptCharacters: prompt.promptCharacters,
+    taskInputs: delegation.taskInputs,
   }
 }
 

@@ -30,7 +30,7 @@ const touchesPreservedState = (event: ThreadEvent) =>
   preservedTags.has(event._tag) ||
   (event._tag === 'CellEnded' && event.status === 'InterruptedByRestart')
 
-const evenly = <A>(items: ReadonlyArray<A>, count: number): ReadonlyArray<A> => {
+export const evenly = <A>(items: ReadonlyArray<A>, count: number): ReadonlyArray<A> => {
   if (items.length <= count) {
     return items
   }

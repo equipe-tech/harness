@@ -17,6 +17,10 @@ import { loadImplementation, loadReferenceHelpers } from './model-context-implem
 import type { Implementation, ReferenceHelpers } from './model-context-implementation.ts'
 import { loadInputs } from './model-context-inputs.ts'
 import type { Inputs } from './model-context-inputs.ts'
+import { loadLineage, makeHistoryWalk } from './model-context-lineage.ts'
+import { makeOperationSession } from './model-context-operation-evaluation.ts'
+import { loadOperations, missingOperations } from './model-context-operations.ts'
+import type { Operations } from './model-context-operations.ts'
 import { evaluationPoints } from './model-context-points.ts'
 import type { PointSampling } from './model-context-points.ts'
 import { syntheticHistory, syntheticNames } from './model-context-synthetic.ts'
@@ -38,6 +42,8 @@ const known = new Set([
   '--warmup',
   '--show',
   '--disorder',
+  '--reload-every',
+  '--input-ids',
 ])
 
 const parseFlags = (argv: ReadonlyArray<string>) => {
@@ -114,6 +120,12 @@ const sampling: PointSampling = {
 const warmup = count('--warmup', 2)
 const shown = count('--show', 5)
 const disorder = count('--disorder', 0)
+const reloadEvery = count('--reload-every', 7)
+const inputIds = count('--input-ids', 24)
+
+if (!Number.isFinite(reloadEvery)) {
+  throw new Error('--reload-every needs a non-negative integer')
+}
 
 const emit = <Line>(line: Line) => process.stdout.write(`${JSON.stringify(line)}\n`)
 
@@ -151,12 +163,16 @@ const pointKinds = (points: ReturnType<typeof evaluationPoints>) =>
       .map(([kind, members]) => [kind, members.length]),
   )
 
-const compareHistory = (
-  history: History,
-  implementations: Pair<Implementation>,
-  helpers: ReferenceHelpers,
-  inputs: Inputs,
-) => {
+type Checkouts = {
+  readonly implementations: Pair<Implementation>
+  readonly operations: Pair<Operations>
+  readonly lineage: Pair<Awaited<ReturnType<typeof loadLineage>>>
+  readonly helpers: ReferenceHelpers
+  readonly inputs: Inputs
+}
+
+const compareHistory = (history: History, checkouts: Checkouts) => {
+  const { implementations, operations, lineage, helpers, inputs } = checkouts
   const started = performance.now()
   const points = evaluationPoints(history.events, sampling, history.marks)
 
@@ -164,23 +180,40 @@ const compareHistory = (
     `Comparing ${history.threadId} from ${history.database}: ${history.events.length} events, ${points.length} points\n`,
   )
 
+  const toolSet = inputs.toolSet(history.source, history.delegates)
+
   const session: Session = {
     implementations,
     history,
-    toolSet: inputs.toolSet(history.source, history.delegates),
+    toolSet,
     configurations,
     imageRequestByteLimit: inputs.imageRequestByteLimit,
     coverage: makeCoverage(helpers),
     differences: makeDifferenceLog<Site>(shown),
+    operational: makeOperationSession(operations, helpers, inputIds, toolSet, history.threadId),
   }
 
-  points.slice(0, warmup).forEach((point, ordinal) => evaluatePoint(session, point, ordinal, false))
+  const warm = makeHistoryWalk(history.events, lineage, reloadEvery)
 
+  points.slice(0, warmup).forEach((point, ordinal) => {
+    const { stored } = warm(point, ordinal, new Map())
+
+    evaluatePoint(session, point, ordinal, stored, false)
+  })
+
+  const walk = makeHistoryWalk(history.events, lineage, reloadEvery)
   const samples: Samples = new Map()
   let last: Samples | undefined
 
   points.forEach((point, ordinal) => {
-    last = evaluatePoint(session, point, ordinal, true)
+    const followed: Samples = new Map()
+    const { stored, step } = walk(point, ordinal, followed)
+
+    session.operational.coverage.recordLineage(step)
+
+    last = evaluatePoint(session, point, ordinal, stored, true)
+
+    mergeSamples(last, followed)
 
     mergeSamples(samples, last)
   })
@@ -197,7 +230,10 @@ const compareHistory = (
     features: historyFeatures(history.events),
     points: { total: points.length, ...pointKinds(points) },
     evaluations: points.length * configurations.length,
-    coverage: session.coverage.summary(),
+    coverage: {
+      ...session.coverage.summary(),
+      operations: session.operational.coverage.summary(),
+    },
     timings: summarizeSamples(samples, last),
     compared: differences.compared,
     differences: differences.differences,
@@ -214,15 +250,43 @@ const syntheticTargets = (stored: number) => {
   return [...new Set(named.flatMap((name) => (name === 'all' ? syntheticNames : [name])))]
 }
 
-const main = async () => {
-  const started = performance.now()
+const pair = <A>([reference, candidate]: readonly [A, A]): Pair<A> => ({ reference, candidate })
 
-  const [reference, candidate, helpers, inputs] = await Promise.all([
-    loadImplementation(roots.reference),
-    loadImplementation(roots.candidate),
+const loadCheckouts = async (): Promise<Checkouts> => {
+  const [implementations, operations, lineage, helpers, inputs] = await Promise.all([
+    Promise.all([loadImplementation(roots.reference), loadImplementation(roots.candidate)]),
+    Promise.all([loadOperations(roots.reference), loadOperations(roots.candidate)]),
+    Promise.all([loadLineage(roots.reference), loadLineage(roots.candidate)]),
     loadReferenceHelpers(roots.reference),
     loadInputs(roots.candidate),
   ])
+
+  return {
+    implementations: pair(implementations),
+    operations: pair(operations),
+    lineage: pair(lineage),
+    helpers,
+    inputs,
+  }
+}
+
+const skippedOperations = (operations: Pair<Operations>) =>
+  missingOperations(operations).map(({ name, side }) => {
+    const message = `${name} is missing from the ${side} checkout at ${roots[side]}, so its comparison is skipped`
+
+    process.stderr.write(`${message}\n`)
+
+    return message
+  })
+
+const main = async () => {
+  const started = performance.now()
+
+  const checkouts = await loadCheckouts()
+
+  const { helpers, inputs } = checkouts
+  const reference = checkouts.implementations.reference
+  const skipped = skippedOperations(checkouts.operations)
 
   const snapshots = await Promise.all(
     (flags.get('--snapshot') ?? []).map((file) => snapshotTargets(path(file))),
@@ -255,7 +319,7 @@ const main = async () => {
     const history = disorderHistory(loaded.history, disorder)
     const { generatedMs } = loaded
 
-    const { line, samples } = compareHistory(history, { reference, candidate }, helpers, inputs)
+    const { line, samples } = compareHistory(history, checkouts)
 
     emit(generatedMs === undefined ? line : { ...line, generatedMs })
 
@@ -283,6 +347,13 @@ const main = async () => {
       ),
       warmup,
       disorder,
+      reloadEvery,
+      inputIds: Number.isFinite(inputIds) ? inputIds : 'all',
+      lineage: {
+        reference: checkouts.lineage.reference !== undefined,
+        candidate: checkouts.lineage.candidate !== undefined,
+      },
+      skipped,
       ...totals,
     },
     coverage: mergeCoverage(coverages),

@@ -7,8 +7,10 @@ import type { DifferenceLog } from './model-context-diff.ts'
 import type { History } from './model-context-histories.ts'
 import type { Implementation } from './model-context-implementation.ts'
 import type { ToolSet } from './model-context-inputs.ts'
+import { evaluateOperations } from './model-context-operation-evaluation.ts'
+import type { OperationSession } from './model-context-operation-evaluation.ts'
 import type { Point } from './model-context-points.ts'
-import { addSample } from './model-context-timings.ts'
+import { addSample, pairMap } from './model-context-timings.ts'
 import type { Pair, Samples, Side } from './model-context-timings.ts'
 
 export type Configuration = { readonly window: number; readonly imageInput: boolean }
@@ -23,9 +25,13 @@ export type Session = {
   readonly imageRequestByteLimit: number
   readonly coverage: Coverage
   readonly differences: DifferenceLog<Site>
+  readonly operational: OperationSession
 }
 
-type Step = <A>(name: string, run: (implementation: Implementation, side: Side) => A) => Pair<A>
+export type Step = <A>(
+  name: string,
+  run: (implementation: Implementation, side: Side) => A,
+) => Pair<A>
 
 type Withheld = ReturnType<Implementation['attachments']['withheldThrough']>
 
@@ -41,11 +47,6 @@ type ResponseEnd = Extract<ThreadEvent, { readonly _tag: 'ResponseEnded' }>
 const syntheticRun = RunId.make('00000000-0000-4000-8000-00000000c0de')
 
 const unmeasuredModel = 'model-context-unmeasured'
-
-const pairMap = <A, B>(pair: Pair<A>, map: (value: A, side: Side) => B): Pair<B> => ({
-  reference: map(pair.reference, 'reference'),
-  candidate: map(pair.candidate, 'candidate'),
-})
 
 const makeStep =
   (implementations: Pair<Implementation>, first: Side, samples: Samples | undefined): Step =>
@@ -289,6 +290,7 @@ export const evaluatePoint = (
   session: Session,
   point: Point,
   ordinal: number,
+  stored: ReadonlyArray<ThreadEvent>,
   measured: boolean,
 ): Samples => {
   const samples: Samples = new Map()
@@ -299,13 +301,12 @@ export const evaluatePoint = (
     measured ? samples : undefined,
   )
 
-  const prefix = session.history.events.slice(0, point.length)
-  const pending = step('pendingInput', ({ projections }) => projections.pendingInput(prefix))
-  const active = step('projectThreadRun', ({ status }) => status.projectThreadRun(prefix).runId)
+  const pending = step('pendingInput', ({ projections }) => projections.pendingInput(stored))
+  const active = step('projectThreadRun', ({ status }) => status.projectThreadRun(stored).runId)
   const runId = pairMap(active, (id) => id ?? syntheticRun)
 
   const planned = step('withAcceptedInput', ({ projections }, side) =>
-    projections.withAcceptedInput(prefix, requestInput(pending[side], active[side]), runId[side]),
+    projections.withAcceptedInput(stored, requestInput(pending[side], active[side]), runId[side]),
   )
 
   const current = step('modelContext', ({ projections }, side) =>
@@ -334,7 +335,7 @@ export const evaluatePoint = (
     session.differences.compare(
       where,
       'acceptedInput',
-      pairMap(planned, (events) => events.slice(prefix.length)),
+      pairMap(planned, (events) => events.slice(stored.length)),
     )
 
     session.differences.compare(where, 'context', current)
@@ -355,6 +356,11 @@ export const evaluatePoint = (
       withheld: withheld.reference,
     })
   }
+
+  evaluateOperations(
+    { session: session.operational, step, differences: session.differences, where },
+    { where, ordinal, stored, planned, runId },
+  )
 
   const prepared = { planned, current, runId, withheld }
 

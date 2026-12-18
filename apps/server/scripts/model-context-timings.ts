@@ -4,6 +4,11 @@ export type Pair<A> = { readonly reference: A; readonly candidate: A }
 
 export type Samples = Map<string, Pair<Array<number>>>
 
+export const pairMap = <A, B>(pair: Pair<A>, map: (value: A, side: Side) => B): Pair<B> => ({
+  reference: map(pair.reference, 'reference'),
+  candidate: map(pair.candidate, 'candidate'),
+})
+
 export const addSample = (samples: Samples, name: string, side: Side, milliseconds: number) => {
   const pair = samples.get(name) ?? { reference: [], candidate: [] }
 
