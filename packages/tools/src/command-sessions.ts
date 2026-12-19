@@ -33,7 +33,7 @@ import type {
   Session,
   ThreadSessions,
 } from './command-session.ts'
-import { readVerifiedRipgrepPath } from './ripgrep-binary.ts'
+import { readVerifiedRipgrepPath, stageCommandRipgrep } from './ripgrep-binary.ts'
 
 type ExecCommand = CommandYieldOptions & {
   readonly cmd: string
@@ -137,9 +137,12 @@ export class CommandSessions extends Context.Service<
             }),
           )
 
-        const ripgrepDirectory = yield* readVerifiedRipgrepPath.pipe(
+        const ripgrep = Bun.isStandaloneExecutable
+          ? stageCommandRipgrep
+          : Effect.map(readVerifiedRipgrepPath, dirname)
+
+        const ripgrepDirectory = yield* ripgrep.pipe(
           Effect.option,
-          Effect.map(Option.map(dirname)),
           Effect.map(Option.getOrUndefined),
         )
 

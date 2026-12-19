@@ -17,7 +17,7 @@ Use one stable Bun release for development, CI and packaging. Support an opt-in 
 1. Pin the exact release in [package.json](../../../package.json) and match its TypeScript declarations. The [setup action](../../../.github/actions/setup/action.yml) reads the same pin.
 2. Keep the shared lint presets and `bun lint --type-aware --type-check` from ADR-0002. Add a local rule only for an observed defect that the presets miss.
 3. [Compile the CLI](../../../apps/cli/scripts/compile-native.ts) with its server command on the target platform. Include both workers as explicit entry points. Embed the QuickJS module, preview image and the [browser client](../../../apps/server/scripts/browser-client.ts) that the desktop build also stages.
-4. Keep ripgrep executable on disk next to the server under `runtime/`. [Verify its platform checksum](../../../packages/tools/src/ripgrep-binary.ts) when staging it and before use.
+4. Keep ripgrep executable on disk next to the server under `runtime/`. [Verify its platform checksum](../../../packages/tools/src/ripgrep-binary.ts) when staging it and before use. Add only a private copy of the verified binary to the native command environment so sibling files in `runtime/` stay off the shell search path.
 5. Keep the source entry points and desktop packaging available independently. The native server uses the same ownership lock, RPC endpoints, event log and per-cell isolation. A [service registration](../../../apps/server/src/service-manager.ts) from the native CLI starts the executable directly with `server --quiet`.
 
 ## Alternatives considered

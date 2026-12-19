@@ -1,4 +1,4 @@
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, isAbsolute, join } from 'node:path'
 
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import { Effect, FileSystem } from 'effect'
@@ -41,10 +41,10 @@ const verifyRipgrepBinary = Effect.fnUntraced(function* (path: string, checksum:
     })
   }
 
-  return path
+  return { path, bytes }
 })
 
-export const readVerifiedRipgrepPath = Effect.gen(function* () {
+const verifiedRipgrep = Effect.gen(function* () {
   const platform = `${process.platform}-${process.arch}`
   const checksum = checksums.get(platform)
 
@@ -72,4 +72,20 @@ export const readVerifiedRipgrepPath = Effect.gen(function* () {
   })
 
   return yield* verifyRipgrepBinary(rgPath, checksum)
+})
+
+export const readVerifiedRipgrepPath = Effect.map(verifiedRipgrep, ({ path }) => path)
+
+export const stageCommandRipgrep = Effect.gen(function* () {
+  const { bytes } = yield* verifiedRipgrep
+  const fs = yield* FileSystem.FileSystem
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-rg-' })
+
+  if (!isAbsolute(directory) || directory.includes(delimiter)) {
+    return yield* new ToolFailure({ message: 'Cannot put the ripgrep directory on PATH.' })
+  }
+
+  yield* fs.writeFile(join(directory, 'rg'), bytes, { flag: 'wx', mode: 0o700 })
+
+  return directory
 })
