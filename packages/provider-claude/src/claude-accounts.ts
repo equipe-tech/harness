@@ -5,6 +5,7 @@ import { ProviderError } from '@harness/agent-loop/model-provider'
 import type { ProviderAccount } from '@harness/agent-loop/model-provider'
 import {
   Array as Arr,
+  Cache,
   Clock,
   Effect,
   Exit,
@@ -225,14 +226,19 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
       return { accounts: Arr.getSomes(found), incomplete: incomplete || failures.length > 0 }
     })
 
-  const read = Effect.map(readAll(command.cwd), ({ accounts, incomplete }) => ({
-    accounts: Arr.dedupeWith(accounts, (a, b) => a.id === b.id),
-    incomplete,
-  }))
-
-  const [snapshot, invalidate] = yield* Effect.cachedInvalidateWithTTL(read, (exit) =>
-    Exit.isSuccess(exit) && !exit.value.incomplete ? statusTtl : 0,
+  const snapshots = yield* Cache.makeWith(
+    (cwd: string) =>
+      Effect.map(readAll(cwd), ({ accounts, incomplete }) => ({
+        accounts: Arr.dedupeWith(accounts, (a, b) => a.id === b.id),
+        incomplete,
+      })),
+    {
+      capacity: 128,
+      timeToLive: (exit) => (Exit.isSuccess(exit) && !exit.value.incomplete ? statusTtl : 0),
+    },
   )
+
+  const invalidate = Cache.invalidateAll(snapshots)
 
   const savedDefault = fs.readFileString(defaultAccountFile(root)).pipe(
     Effect.map((saved) => saved.trim()),
@@ -245,13 +251,6 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
 
       return chosen === undefined ? list : [chosen, ...list.filter((entry) => entry !== chosen)]
     })
-
-  const inspect = Effect.flatMap(snapshot, ({ accounts, incomplete }) =>
-    Effect.map(defaultFirst(accounts), (ordered) => ({ accounts: ordered, incomplete })),
-  )
-
-  const list = Effect.map(inspect, ({ accounts }) => accounts)
-  const fresh = Effect.andThen(invalidate, list)
 
   const signOutDirectory = (directory: string) =>
     Effect.gen(function* () {
@@ -302,7 +301,7 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
     changes
       .withPermit(
         Effect.gen(function* () {
-          const { accounts: current } = yield* read
+          const { accounts: current } = yield* readAll(command.cwd)
           const existing = current.find(({ id }) => id === added.id)
 
           if (existing !== undefined) {
@@ -359,6 +358,34 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
       .pipe(Effect.ensuring(invalidate))
 
   return (cwd: string) => {
+    const snapshot = Cache.get(snapshots, cwd)
+
+    const inspect = Effect.flatMap(snapshot, ({ accounts, incomplete }) =>
+      Effect.map(defaultFirst(accounts), (ordered) => ({ accounts: ordered, incomplete })),
+    )
+
+    const listed = Effect.map(inspect, ({ accounts }) => accounts)
+    const fresh = Effect.andThen(invalidate, listed)
+
+    const list = Effect.fnUntraced(function* (preferred?: string) {
+      if (preferred === undefined) {
+        return yield* listed
+      }
+
+      const missing = ({ accounts }: Effect.Success<typeof inspect>) =>
+        !accounts.some(({ id }) => id === preferred)
+
+      yield* Cache.invalidateWhen(snapshots, cwd, missing)
+
+      const current = yield* inspect
+
+      if (current.incomplete && missing(current)) {
+        return yield* unavailable('Could not verify the selected Claude account.')
+      }
+
+      return current.accounts
+    })
+
     const launch = { ...command, cwd }
     const verify = signInChecks(spawner, launch, launchChecks)
 
@@ -369,7 +396,8 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
 
     const find = (id: string) =>
       Effect.gen(function* () {
-        const listed = (yield* snapshot).accounts.find((account) => account.id === id)
+        const cached = Option.getOrUndefined(yield* Cache.getSuccess(snapshots, cwd))
+        const listed = cached?.accounts.find((account) => account.id === id)
 
         if (listed !== undefined) {
           const current = yield* verify(listed.directory).pipe(Effect.orElseSucceed(Option.none))
@@ -379,9 +407,19 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
           }
         }
 
-        const current = yield* readAll(cwd).pipe(Effect.ensuring(invalidate))
+        if (cached) {
+          yield* Cache.invalidateWhen(snapshots, cwd, (entry) => entry === cached)
+        }
 
-        return current.accounts.find((account) => account.id === id)
+        const current = yield* readAll(cwd)
+
+        const found = current.accounts.find((account) => account.id === id)
+
+        if (!found && current.incomplete) {
+          return yield* unavailable('Could not verify the selected Claude account.')
+        }
+
+        return found
       })
 
     return { inspect, list, fresh, find, verify, signedInAs, retain, abandon, signOut }

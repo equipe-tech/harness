@@ -1,5 +1,9 @@
 import { SqliteClient } from '@effect/sql-sqlite-bun'
-import type { ModelProvider, ProviderAccount } from '@harness/agent-loop/model-provider'
+import type {
+  ModelProvider,
+  ProviderAccount,
+  UsageAccount,
+} from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import type {
   AccountHealth,
@@ -14,6 +18,10 @@ import { localProviderUsage } from './provider-usage.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 class Account extends Data.Class<AccountTarget> {}
+
+class AccountProbe extends Context.Service<AccountProbe, Effect.Effect<ProviderProbe>>()(
+  '@harness/server/AccountProbe',
+) {}
 
 const interval = 5 * 60_000
 
@@ -79,10 +87,7 @@ const record = Effect.fnUntraced(function* (
   return { ...report.health, status: 'Unavailable' as const }
 })
 
-const accountChecks = Effect.fnUntraced(function* (
-  probe: NonNullable<ModelProvider['Service']['probeUsage']>,
-  ledger: QuotaLedger['Service'] | undefined,
-) {
+const accountChecks = Effect.fnUntraced(function* (ledger: QuotaLedger['Service'] | undefined) {
   const permits = yield* Semaphore.make(2)
 
   return yield* Cache.make({
@@ -102,7 +107,8 @@ const accountChecks = Effect.fnUntraced(function* (
 
             const account = { provider, id, label }
             const started = yield* Clock.currentTimeMillis
-            const report = yield* probe(account)
+            const probe = yield* AccountProbe
+            const report = yield* probe
 
             if (revoked) {
               return yield* unavailable()
@@ -124,10 +130,11 @@ const accountChecks = Effect.fnUntraced(function* (
         const pending = yield* Cache.make({
           capacity: 1,
           timeToLive: 0,
+          requireServicesAt: 'lookup',
           lookup: (label: string) => permits.withPermit(check(label)),
         })
 
-        const read = (label: string, force: boolean) =>
+        const read = (label: string, force: boolean, probe: Effect.Effect<ProviderProbe>) =>
           Effect.flatMap(Clock.currentTimeMillis, (now) => {
             if (
               latest &&
@@ -136,7 +143,7 @@ const accountChecks = Effect.fnUntraced(function* (
               return Effect.succeed(latest)
             }
 
-            return Cache.get(pending, label)
+            return Cache.get(pending, label).pipe(Effect.provideService(AccountProbe, probe))
           })
 
         return {
@@ -160,13 +167,9 @@ export const makeUsageSync = Effect.fnUntraced(function* (
     Effect.orElseSucceed(() => undefined),
   )
 
-  const checks = provider.probeUsage ? yield* accountChecks(provider.probeUsage, ledger) : undefined
+  const checks = yield* accountChecks(ledger)
 
   const invalidate = Effect.fnUntraced(function* ({ provider, account }: AccountTarget) {
-    if (!checks) {
-      return
-    }
-
     const key = new Account({ provider, account })
     const entry = yield* Cache.getOption(checks, key)
 
@@ -196,16 +199,21 @@ export const makeUsageSync = Effect.fnUntraced(function* (
 
     const listed = yield* Effect.forEach(
       selected,
-      (account) =>
-        checks
-          ? Cache.get(
-              checks,
-              new Account({ provider: account.provider, account: account.id }),
-            ).pipe(
-              Effect.flatMap(({ read }) => read(account.label, force)),
-              Effect.map((health) => ({ ...account, health })),
-            )
-          : Effect.succeed(account),
+      ({ probe, ...account }: UsageAccount) => {
+        const check = probe ?? provider.probeUsage?.(account)
+
+        if (!check) {
+          return Effect.succeed(account)
+        }
+
+        return Cache.get(
+          checks,
+          new Account({ provider: account.provider, account: account.id }),
+        ).pipe(
+          Effect.flatMap(({ read }) => read(account.label, force, check)),
+          Effect.map((health) => ({ ...account, health })),
+        )
+      },
       { concurrency: 'unbounded' },
     )
 

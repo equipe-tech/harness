@@ -1,10 +1,15 @@
 import { expect, test } from 'bun:test'
+import { join } from 'node:path'
 
+import { BunServices } from '@effect/platform-bun'
+import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import type { ProviderProbe } from '@harness/contracts/provider-account'
 import { Clock, Context, Deferred, Effect, Fiber, Layer, Stream } from 'effect'
+import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import { TestClock } from 'effect/testing'
 
+import { stubLayer } from '../../../packages/provider-claude/src/provider-claude.fixture.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { makeUsageSync } from './provider-usage-sync.ts'
 import { run, threadProject } from './scenario.test-utils.ts'
@@ -17,6 +22,66 @@ const ready = (checkedAt: number, usedPercent: number): ProviderProbe => ({
   health: { status: 'Ready', plan: 'max', checkedAt },
   windows: [{ window: 'five_hour', usedPercent, resetsAt: 9_000_000, observedAt: checkedAt }],
 })
+
+test('probes a verified Claude account without repeating a failed discovery in the same refresh', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, directory, fs } = yield* threadProject
+      const root = join(directory, 'accounts')
+      const added = join(root, 'added')
+      let failedChecks = 0
+
+      yield* fs.makeDirectory(added, { recursive: true })
+
+      yield* fs.writeFileString(join(added, 'stub-email'), 'added@example.com')
+
+      const platform = Layer.effect(
+        ChildProcessSpawner.ChildProcessSpawner,
+        Effect.map(ChildProcessSpawner.ChildProcessSpawner, (spawner) =>
+          ChildProcessSpawner.make((command) => {
+            if (
+              ChildProcess.isStandardCommand(command) &&
+              command.args.includes('status') &&
+              !command.options.env?.CLAUDE_CONFIG_DIR
+            ) {
+              failedChecks++
+            }
+
+            return spawner.spawn(command)
+          }),
+        ),
+      ).pipe(Layer.provideMerge(BunServices.layer))
+
+      const claude = stubLayer(
+        {
+          accountsDirectory: root,
+          env: {
+            CLAUDE_CONFIG_DIR: undefined,
+            STUB_AUTH_STATUS: 'unavailable',
+            STUB_PROBE: 'ready',
+            STUB_LOG: join(directory, 'log'),
+          },
+        },
+        platform,
+      )
+
+      const provider = Context.get(yield* Layer.build(modelRouterLayer([claude])), ModelProvider)
+      const { usage } = yield* makeUsageSync(database, provider)
+      const first = yield* usage()
+
+      expect(first.issues).toEqual([
+        { provider: 'Claude', status: 'Unavailable', version: '2.1.332' },
+      ])
+
+      expect(first.accounts[0]?.health?.status).toBe('Ready')
+      expect(first.accounts[0]).not.toHaveProperty('probe')
+      expect(failedChecks).toBe(1)
+
+      yield* usage(true)
+
+      expect(failedChecks).toBe(2)
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
 
 test('checks every login independently once in five minutes and bypasses freshness on demand', () =>
   run(

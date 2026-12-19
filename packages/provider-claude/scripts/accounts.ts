@@ -44,7 +44,7 @@ const runClaude = (args: ReadonlyArray<string>, directory: string) =>
   )
 
 const list = (accounts: ClaudeAccounts) =>
-  Effect.flatMap(accounts.list, (listed) =>
+  Effect.flatMap(accounts.list(), (listed) =>
     Console.log(
       listed.length === 0
         ? 'No Claude account is signed in.'
@@ -88,7 +88,7 @@ const failWith = (message: string) =>
 
 const remove = (accounts: ClaudeAccounts, target: string) =>
   Effect.gen(function* () {
-    const match = matchAccount(yield* accounts.list, target)
+    const match = matchAccount(yield* accounts.list(), target)
 
     if (match._tag === 'Missing') {
       return yield* failWith(`No connected Claude account matches ${target}.`)

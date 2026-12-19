@@ -29,7 +29,7 @@ export class ProjectFolders extends Context.Service<
   ProjectFolders,
   {
     readonly newChat: Effect.Effect<Omit<NewChat, 'quotas'>, WorkspaceError>
-    readonly threadOptions: (includeAccounts: boolean) => Effect.Effect<ThreadOptions>
+    readonly threadOptions: (includeAccounts: boolean, cwd?: string) => Effect.Effect<ThreadOptions>
     readonly ensureListed: (path: string) => Effect.Effect<void, WorkspaceError>
     readonly browse: (path: string) => Effect.Effect<ReadonlyArray<ProjectFolder>, WorkspaceError>
     readonly add: (path: string) => Effect.Effect<ProjectChoice, WorkspaceError>
@@ -78,7 +78,8 @@ const browseTarget = (input: string, home: string) => {
 
 export const localProjectFolders = (
   models: ReadonlyArray<ModelCapability>,
-  accounts: Effect.Effect<ReadonlyArray<ProviderAccount>> = Effect.succeed([]),
+  accounts: (cwd?: string) => Effect.Effect<ReadonlyArray<ProviderAccount>> = () =>
+    Effect.succeed([]),
   home = homedir(),
 ) =>
   Layer.effect(
@@ -91,8 +92,8 @@ export const localProjectFolders = (
       const ensureListed = (path: string) => listedProject(catalog, path)
       const choices = models.flatMap((model) => (model.retired ? [] : [modelChoice(model)]))
 
-      const threadOptions = (includeAccounts: boolean) =>
-        Effect.map(includeAccounts ? accounts : Effect.succeed([]), (connected) => ({
+      const threadOptions = (includeAccounts: boolean, cwd?: string) =>
+        Effect.map(includeAccounts ? accounts(cwd) : Effect.succeed([]), (connected) => ({
           ...newThreadDefaults,
           models: choices,
           accounts: connected.map(({ provider, id, label }) => ({ provider, id, label })),

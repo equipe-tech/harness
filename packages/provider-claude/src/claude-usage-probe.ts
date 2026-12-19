@@ -148,13 +148,9 @@ export const makeUsageProbe = (
   command: ClaudeLaunch,
   accounts: ClaudeAccounts,
   cli: ReturnType<typeof detectCli>,
-) =>
-  Effect.fnUntraced(
-    function* (requested: ProviderAccount) {
-      if (requested.provider !== 'Claude') {
-        return yield* failed('account', 'Unsupported')
-      }
-
+) => {
+  const probe = Effect.fnUntraced(
+    function* (selection: ReturnType<typeof selectAccount>) {
       const detected = yield* Effect.result(cli)
 
       if (detected._tag === 'Failure') {
@@ -167,7 +163,7 @@ export const makeUsageProbe = (
         return yield* failed('cli', 'Incompatible', version)
       }
 
-      const account = yield* selectAccount(accounts, requested.id)
+      const account = yield* selection
 
       if (typeof account === 'string') {
         return yield* failed('account', account, version)
@@ -188,3 +184,12 @@ export const makeUsageProbe = (
         Effect.withSpan('ClaudeUsage.probe'),
       ),
   )
+
+  return {
+    discovered: (account: ClaudeAccount) => probe(Effect.succeed(account)),
+    requested: (account: ProviderAccount) =>
+      account.provider === 'Claude'
+        ? probe(selectAccount(accounts, account.id))
+        : failed('account', 'Unsupported'),
+  }
+}

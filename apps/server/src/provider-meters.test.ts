@@ -218,7 +218,9 @@ test('New chat returns all unexpired ledger windows without checking provider us
         accounts,
         usage: () => Effect.die('Unexpected provider check'),
       }),
-      folders: localProjectFolders([], accounts).pipe(Layer.provide([catalog, BunServices.layer])),
+      folders: localProjectFolders([], () => accounts).pipe(
+        Layer.provide([catalog, BunServices.layer]),
+      ),
     })
 
     const client = yield* workspaceClient(server.url)
@@ -385,7 +387,7 @@ const quotaScenario = Effect.gen(function* () {
     port: 0,
     token: access,
     workspace: localWorkspace(database, catalog, { models, tools, accounts }),
-    folders: localProjectFolders(models, accounts).pipe(
+    folders: localProjectFolders(models, () => accounts).pipe(
       Layer.provide([catalog, BunServices.layer]),
     ),
   })

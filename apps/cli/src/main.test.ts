@@ -105,7 +105,12 @@ const threadFrom = (status: string) => {
   return ThreadId.make(id)
 }
 
-const seedThread = async (stateDirectory: string, model: string, directory = cwd) => {
+const seedThread = async (
+  stateDirectory: string,
+  model: string,
+  directory = cwd,
+  account?: string,
+) => {
   const database = join(stateDirectory, '.harness', 'threads.sqlite')
   const catalog = threadCatalogLayer(database)
   const store = ThreadStore.sqlite(database)
@@ -116,6 +121,7 @@ const seedThread = async (stateDirectory: string, model: string, directory = cwd
 
       return yield* threads.create({
         cwd: directory,
+        account,
         systemPrompt: 'Saved instructions.',
         model,
         thinking: 'medium',
@@ -386,6 +392,9 @@ beforeAll(async () => {
     writeFile(
       join(bin, 'claude'),
       `#!/bin/sh
+if [ "$PWD" = "$HOME" ] && [ -n "$STUB_HOME_EMAIL" ]; then
+  export STUB_DEFAULT_EMAIL="$STUB_HOME_EMAIL"
+fi
 previous=
 for argument in "$@"; do
   if [ "$previous" = '--system-prompt-file' ]; then
@@ -867,7 +876,11 @@ describe('account selection', () => {
 
     await withServer(
       state,
-      { STUB_DEFAULT_EMAIL: 'first@example.com', STUB_LOG: log },
+      {
+        STUB_HOME_EMAIL: 'home@example.com',
+        STUB_DEFAULT_EMAIL: 'first@example.com',
+        STUB_LOG: log,
+      },
       async () => {
         await disableAutomaticTitles(state)
 
@@ -925,6 +938,73 @@ describe('account selection', () => {
     ])
 
     expect(launches.map(({ configDirectory }) => configDirectory)).toEqual([second])
+  })
+})
+
+describe('project sign-in', () => {
+  const state = join(home, 'project-accounts')
+  const database = join(state, '.harness', 'threads.sqlite')
+  const second = join(state, '.harness', 'claude-accounts', 'second')
+  const first = 'bc1551d5f280886d2c32b6a466e71146'
+  const saved = '11829fd4ed0f5af8f61196d9b5eecec9'
+  const env = { STUB_HOME_EMAIL: 'home@example.com', STUB_DEFAULT_EMAIL: 'first@example.com' }
+  let id: ThreadId
+  let automatic: Awaited<ReturnType<typeof result>>
+  let resumed: Awaited<ReturnType<typeof result>>
+  let explicit: Awaited<ReturnType<typeof result>>
+  let failed: Awaited<ReturnType<typeof result>>
+  let unavailable: ThreadId
+
+  const bindings = async (thread: ThreadId) =>
+    (await readHistory(database, thread)).flatMap((event) =>
+      event._tag === 'ProviderAccountBound' ? [event.account] : [],
+    )
+
+  beforeAll(async () => {
+    await mkdir(second, { recursive: true })
+
+    await writeFile(join(second, 'stub-email'), '')
+
+    id = (await seedThread(state, 'claude-opus-5-5', cwd, saved)).id
+
+    unavailable = (await seedThread(state, 'claude-opus-5-5', cwd, 'unavailable')).id
+
+    await withServer(state, env, async () => {
+      await disableAutomaticTitles(state)
+
+      automatic = await result(start(state, cwd, ['--model', 'claude-opus-5-5', 'hi']))
+
+      await writeFile(join(second, 'stub-email'), 'second@example.com')
+
+      resumed = await result(start(state, other, ['--thread', id, 'continue']))
+
+      explicit = await result(
+        start(state, other, ['--thread', id, '--account', 'first@example.com', 'again']),
+      )
+
+      await mkdir(join(state, '.harness', 'claude-accounts', 'broken'))
+
+      failed = await result(start(state, other, ['--thread', unavailable, 'continue']))
+    })
+  })
+
+  test('binds the project account on automatic selection', async () => {
+    expect(automatic.code).toBe(0)
+
+    expect(await bindings(threadFrom(automatic.err))).toEqual([first])
+  })
+
+  test('rechecks a saved account after CLI sign-in and resolves a change from the saved directory', async () => {
+    expect(resumed.code).toBe(0)
+    expect(explicit.code).toBe(0)
+
+    expect(await bindings(id)).toEqual([saved, first])
+  })
+
+  test('never switches a saved account after incomplete discovery', async () => {
+    expect(failed.code).toBe(1)
+
+    expect(await bindings(unavailable)).toEqual(['unavailable'])
   })
 })
 

@@ -105,10 +105,19 @@ const makeInstallation = Effect.fnUntraced(function* (options: ClaudeOptions) {
   const accountsRoot = options.accountsDirectory ?? defaultAccountsDirectory
 
   const forDirectory = yield* makeClaudeAccounts(spawner, fs, command, accountsRoot)
+
+  const control = makeClaudeAccountControl(
+    spawner,
+    fs,
+    command,
+    accountsRoot,
+    forDirectory(command.cwd),
+  )
+
   const pool = options.sessionPool ?? makeClaudeSessionPool()
   const allowUsageCredits = options.allowUsageCredits ?? false
 
-  return { spawner, fs, command, accountsRoot, forDirectory, pool, allowUsageCredits }
+  return { spawner, fs, command, control, forDirectory, pool, allowUsageCredits }
 })
 
 const makeProvider = Effect.fnUntraced(function* (
@@ -116,7 +125,7 @@ const makeProvider = Effect.fnUntraced(function* (
   cwd: string,
   pool: ReturnType<typeof makeClaudeSessionPool>,
 ) {
-  const { spawner, fs, accountsRoot, forDirectory, allowUsageCredits } = installation
+  const { spawner, fs, control, forDirectory, allowUsageCredits } = installation
   const owner = yield* Effect.scope
   const command = { ...installation.command, cwd }
   const accounts = forDirectory(cwd)
@@ -362,6 +371,7 @@ const makeProvider = Effect.fnUntraced(function* (
   })
 
   const cli = yield* cachedCli(spawner, command)
+  const probeUsage = makeUsageProbe(spawner, command, accounts, cli)
 
   return ModelProvider.of({
     models: claudeModels,
@@ -384,13 +394,18 @@ const makeProvider = Effect.fnUntraced(function* (
         })
       }
 
-      return { accounts: listed.map(publicAccount), issues }
+      return {
+        accounts: listed.map((account) => ({
+          ...publicAccount(account),
+          probe: probeUsage.discovered(account),
+        })),
+        issues,
+      }
     }),
-    probeUsage: makeUsageProbe(spawner, command, accounts, cli),
-    accounts: () => Effect.map(accounts.list, (list) => list.map(publicAccount)),
-    accountControls: [
-      makeClaudeAccountControl(spawner, fs, installation.command, accountsRoot, accounts),
-    ],
+    probeUsage: probeUsage.requested,
+    accounts: (_, preferred) =>
+      Effect.map(accounts.list(preferred), (list) => list.map(publicAccount)),
+    accountControls: [control],
     stream: (request) => Stream.unwrap(serve(request)),
     discardToolExchange: ({ threadId }) => sessions.discardToolExchange(threadId),
     releaseSession: ({ threadId }) =>

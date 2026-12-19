@@ -173,6 +173,8 @@ const privateSocket = Effect.gen(function* () {
   return join(yield* fs.makeTempDirectoryScoped({ directory, prefix }), name)
 })
 
+const listAccounts = (source: ModelProvider['Service']) => source.accounts?.() ?? Effect.succeed([])
+
 const serve = Effect.fnUntraced(function* (
   database: string,
   trace: ServerTrace,
@@ -187,9 +189,15 @@ const serve = Effect.fnUntraced(function* (
   const { models } = provider
   const { usage, invalidate } = yield* makeUsageSync(database, provider)
 
-  const accounts = (provider.accounts?.() ?? Effect.succeed([])).pipe(
-    Effect.orElseSucceed(() => []),
-  )
+  const accounts = listAccounts(provider).pipe(Effect.orElseSucceed(() => []))
+
+  const accountsAt = (cwd?: string) =>
+    cwd === undefined
+      ? accounts
+      : Effect.flatMap(ModelProvider, listAccounts).pipe(
+          Effect.provide(providers(cwd)),
+          Effect.orElseSucceed(() => []),
+        )
 
   const catalogContext = yield* Layer.build(threadCatalogLayer(database))
   const catalog = Layer.succeedContext(catalogContext)
@@ -237,7 +245,7 @@ const serve = Effect.fnUntraced(function* (
     ]),
   )
 
-  const folders = localProjectFolders(models, accounts).pipe(
+  const folders = localProjectFolders(models, accountsAt).pipe(
     Layer.provide([catalog, BunServices.layer]),
   )
 

@@ -97,11 +97,13 @@ test('retains verified accounts and marks an incomplete lookup unavailable throu
     { provider: 'Claude', id: '6ac89bb9aacc5b7b3ef20059291457b6', label: 'added@example.com' },
   ] as const
 
-  expect(results.verified.usage).toEqual({ accounts, issues: [] })
+  const discovered = [{ ...accounts[0], probe: expect.anything() }]
+
+  expect(results.verified.usage).toEqual({ accounts: discovered, issues: [] })
   expect(results.partial.listed).toEqual(accounts)
 
   expect(results.partial.usage).toEqual({
-    accounts,
+    accounts: discovered,
     issues: [{ provider: 'Claude', status: 'Unavailable', version: '2.1.332' }],
   })
 
@@ -227,7 +229,7 @@ test('checks each directory once per burst and never joins a sign-in check alrea
     )
 
     const accounts = forDirectory(cwd)
-    const [one, other] = yield* accounts.list
+    const [one, other] = yield* accounts.list()
 
     if (!one || !other) {
       return yield* Effect.die('Expected both sign-ins')

@@ -27,7 +27,9 @@ test('model options only load connected accounts on request and keep the browser
       ])
 
       const folders = Context.get(
-        yield* Layer.build(localProjectFolders(models, accounts).pipe(Layer.provide(catalog))),
+        yield* Layer.build(
+          localProjectFolders(models, () => accounts).pipe(Layer.provide(catalog)),
+        ),
         ProjectFolders,
       )
 
@@ -111,7 +113,7 @@ test('skips vanished and replaced folders and fills their places with later matc
         }),
     })
 
-    const folders = localProjectFolders([], Effect.succeed([]), home).pipe(
+    const folders = localProjectFolders([], undefined, home).pipe(
       Layer.provide([threadCatalogLayer(join(home, 'threads.sqlite')), files]),
     )
 
@@ -173,7 +175,7 @@ test('falls back from a removed default folder to ~/Workspaces and then to the h
 
     yield* fs.makeDirectory(workspaces)
 
-    const folders = localProjectFolders([], Effect.succeed([]), home).pipe(
+    const folders = localProjectFolders([], undefined, home).pipe(
       Layer.provide([threadCatalogLayer(join(home, 'threads.sqlite')), BunServices.layer]),
     )
 

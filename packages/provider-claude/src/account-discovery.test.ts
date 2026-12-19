@@ -63,20 +63,29 @@ const installation = Effect.fnUntraced(function* (email = 'home@example.com') {
 const list = (provider: ModelProvider['Service']) =>
   provider.accounts?.() ?? Effect.die('Missing Claude account list')
 
-test('shares discovery across folders but verifies a bound request in the launching folder', () =>
+const projectAccount = {
+  provider: 'Claude',
+  id: 'fc22dad3c532dc5599c03b172635e926',
+  label: 'other@example.com',
+} as const
+
+test('shares a scan only within the working directory and rejects a foreign binding', () =>
   Effect.gen(function* () {
-    const { home, first, second, checks, launches, at } = yield* installation()
+    const { first, second, checks, launches, at } = yield* installation()
     const a = yield* at(first)
     const b = yield* at(second)
+    const naming = yield* at(second)
 
-    const [[account], other] = yield* Effect.all([list(a), list(b)], { concurrency: 2 })
+    const [account] = yield* list(a)
 
     if (!account) {
       return yield* Effect.die('Expected a Claude sign-in')
     }
 
-    expect(checks).toEqual([home])
-    expect(other).toEqual([account])
+    const both = yield* Effect.all([list(b), list(naming)], { concurrency: 2 })
+
+    expect(both).toEqual([[projectAccount], [projectAccount]])
+    expect(checks).toEqual([first, second])
 
     const bound = request([user('follow-up')], { account: Option.some(account.id) })
 
@@ -86,24 +95,42 @@ test('shares discovery across folders but verifies a bound request in the launch
 
     expect(launches).toEqual([first])
     expect(result._tag === 'Failure' && result.failure.reason).toBe('AccountChanged')
-    expect(checks).toEqual([home, first, second, second])
     expect(yield* list(a)).toEqual([account])
-    expect(checks.at(-1)).toBe(home)
+    expect(checks).toEqual([first, second, first, second])
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
+
+test('launches a project-only binding without evicting the home account list', () =>
+  Effect.gen(function* () {
+    const { home, second, checks, launches, at } = yield* installation()
+    const server = yield* at(home)
+    const project = yield* at(second)
+
+    const initial = yield* list(server)
+
+    expect(initial.map(({ label }) => label)).toEqual(['home@example.com'])
+
+    const bound = request([user('follow-up')], { account: Option.some(projectAccount.id) })
+
+    yield* Stream.runDrain(project.stream(bound))
+
+    expect(launches).toEqual([second])
+    expect(yield* list(server)).toEqual(initial)
+    expect(checks).toEqual([home, second])
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
 
 test('reuses a verified empty list and still binds a new local sign-in at launch', () =>
   Effect.gen(function* () {
-    const { home, first, second, checks, at } = yield* installation('')
+    const { first, second, checks, at } = yield* installation('')
     const a = yield* at(first)
     const b = yield* at(second)
 
     expect(yield* list(a)).toEqual([])
-    expect(yield* list(b)).toEqual([])
+    expect(yield* list(yield* at(first))).toEqual([])
 
     const [bound] = yield* Stream.runCollect(b.stream(request([user('follow-up')])))
 
-    expect(bound).toEqual({ _tag: 'AccountBound', account: 'fc22dad3c532dc5599c03b172635e926' })
-    expect(checks).toEqual([home, second])
+    expect(bound).toEqual({ _tag: 'AccountBound', account: projectAccount.id })
+    expect(checks).toEqual([first, second])
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
 
 test('retries incomplete discovery and refreshes other folders on expiry and sign-out', () =>
@@ -128,9 +155,11 @@ test('retries incomplete discovery and refreshes other folders on expiry and sig
 
     expect(yield* labels(a)).toEqual(['home@example.com', 'added@example.com'])
 
+    expect(yield* labels(b)).toEqual(['other@example.com', 'added@example.com'])
+
     yield* fs.writeFileString(email, 'replacement@example.com')
 
-    expect(yield* labels(b)).toEqual(['home@example.com', 'added@example.com'])
+    expect(yield* labels(b)).toEqual(['other@example.com', 'added@example.com'])
 
     yield* TestClock.adjust('30 seconds')
 
@@ -148,5 +177,5 @@ test('retries incomplete discovery and refreshes other folders on expiry and sig
 
     yield* control.signOut(replacement.id)
 
-    expect(yield* labels(b)).toEqual(['home@example.com'])
+    expect(yield* labels(b)).toEqual(['other@example.com'])
   }).pipe(Effect.scoped, Effect.provide([BunServices.layer, TestClock.layer()]), Effect.runPromise))
