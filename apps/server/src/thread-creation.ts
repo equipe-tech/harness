@@ -5,7 +5,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
-import { personalInstructions, projectPrompt } from '@harness/thread-runtime/project-prompt'
+import { makeProjectPrompt, personalInstructions } from '@harness/thread-runtime/project-prompt'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { resolveModelSettings, resolveThreadAccount } from '@harness/thread-runtime/thread-settings'
 import { Context, Effect, Fiber, FileSystem, Layer, Option } from 'effect'
@@ -91,6 +91,7 @@ export const threadCreationLayer = <E>(
       const catalog = yield* ThreadCatalog
       const execution = yield* ThreadExecution
       const reclaim = yield* WorktreeReclaim
+      const projectPrompt = yield* makeProjectPrompt
 
       const nameBranch = suggest && automaticBranchName(catalog, reclaim, execution, fs, suggest)
 
@@ -278,7 +279,12 @@ export const threadCreationLayer = <E>(
             return { id, mentions, cwd, startNaming }
           })
 
-          return yield* reclaim.exclusive(
+          const reserve =
+            request.checkout._tag === 'Current' || request.checkout._tag === 'Worktree'
+              ? reclaim.shared
+              : reclaim.exclusive
+
+          return yield* reserve(
             Effect.scoped(placed).pipe(Effect.tap(({ cwd }) => execution.checkout.use(cwd))),
           )
         }).pipe(Effect.provideService(FileSystem.FileSystem, fs))

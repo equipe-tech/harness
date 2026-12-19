@@ -13,6 +13,65 @@ import { localWorkspace, WorkspaceReader } from './workspace.ts'
 import { placement } from './worktree-placement.fixture.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
 
+test('current checkout starts can overlap but a waiting worktree change takes priority', async () => {
+  await run(
+    Effect.gen(function* () {
+      const inside = yield* Deferred.make<void>()
+      const proceed = yield* Deferred.make<void>()
+
+      const { creation, request, reclaim, execution } = yield* placement({
+        beforeCheckout: () =>
+          Deferred.succeed(inside, undefined).pipe(Effect.andThen(Deferred.await(proceed))),
+      })
+
+      const first = yield* creation
+        .create({ ...request, checkout: { _tag: 'Current' } })
+        .pipe(Effect.forkChild())
+
+      yield* Deferred.await(inside)
+
+      const order: Array<string> = []
+      const enter = (name: string) => Effect.sync(() => order.push(name))
+
+      const second = yield* reclaim
+        .shared(enter('second').pipe(Effect.andThen(Effect.never)))
+        .pipe(Effect.forkChild({ startImmediately: true }))
+
+      const overflow = yield* reclaim
+        .shared(enter('overflow'))
+        .pipe(Effect.forkChild({ startImmediately: true }))
+
+      expect(order).toEqual(['second'])
+
+      yield* Fiber.interrupt(overflow)
+
+      yield* Fiber.interrupt(second)
+
+      const change = yield* reclaim
+        .exclusive(enter('change'))
+        .pipe(Effect.forkChild({ startImmediately: true }))
+
+      const third = yield* reclaim
+        .shared(enter('third'))
+        .pipe(Effect.forkChild({ startImmediately: true }))
+
+      expect(order).toEqual(['second'])
+
+      yield* Deferred.succeed(proceed, undefined)
+
+      const id = yield* Fiber.join(first)
+
+      yield* Fiber.join(change)
+
+      yield* Fiber.join(third)
+
+      expect(order).toEqual(['second', 'change', 'third'])
+
+      yield* Stream.runDrain(execution.follow({ id, after: 0, resume: false }))
+    }),
+  )
+})
+
 test('opens a saved chat before checkout and submits once after the caller scope closes', async () => {
   await run(
     Effect.gen(function* () {

@@ -4,7 +4,7 @@ import { BunServices } from '@effect/platform-bun'
 import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
-import { projectPrompt } from '@harness/thread-runtime/project-prompt'
+import { makeProjectPrompt } from '@harness/thread-runtime/project-prompt'
 import type { RunObserver } from '@harness/thread-runtime/run-observation'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Cause, Console, Context, Effect, Exit, FileSystem, Layer } from 'effect'
@@ -355,6 +355,8 @@ const benchmark = (database: string, project: string, home: string, saved: Saved
     const { threads, services } = yield* turnServices(database, home, providers, observe)
 
     if (saved.turns === 0) {
+      const projectPrompt = yield* makeProjectPrompt
+
       yield* threads.create({
         startId: threadId,
         cwd: project,

@@ -1,6 +1,6 @@
-import { join, relative, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 
-import { Data, Effect, FileSystem } from 'effect'
+import { Config, Data, Effect, FileSystem, Option } from 'effect'
 
 class ProjectPromptError extends Data.TaggedError('ProjectPromptError')<{
   readonly file: string
@@ -14,17 +14,47 @@ class ProjectPromptError extends Data.TaggedError('ProjectPromptError')<{
 const basePrompt =
   'You are a coding assistant working in the current project. Follow the user request and project instructions. Verify changes and summarize what you did. Do not commit or publish without the user asking.'
 
-const gitRoot = (cwd: string) =>
+const mayHaveRepository = (fs: FileSystem.FileSystem, cwd: string) =>
+  Effect.gen(function* () {
+    for (let directory = cwd; ; directory = dirname(directory)) {
+      if (
+        (yield* fs.exists(join(directory, '.git'))) ||
+        (yield* fs.exists(join(directory, 'HEAD')))
+      ) {
+        return true
+      }
+
+      if (dirname(directory) === directory) {
+        return false
+      }
+    }
+  }).pipe(Effect.orElseSucceed(() => true))
+
+const gitCommandOutput = (command: Array<string>, cwd: string) =>
   Effect.tryPromise(async () => {
-    const git = Bun.spawn(['git', 'rev-parse', '--show-toplevel'], {
-      cwd,
-      stdout: 'pipe',
-      stderr: 'ignore',
-    })
+    const child = Bun.spawn(command, { cwd, stdout: 'pipe', stderr: 'ignore' })
 
-    const [code, output] = await Promise.all([git.exited, git.stdout.text()])
+    const [code, output] = await Promise.all([child.exited, child.stdout.text()])
 
-    return code === 0 ? output.replace(/\n$/u, '') : cwd
+    return code === 0 ? output.replace(/\n$/u, '') : undefined
+  })
+
+const appleGit = gitCommandOutput(['/usr/bin/xcrun', '--find', 'git'], '/').pipe(
+  Effect.map((path) => (path !== undefined && isAbsolute(path) ? path : 'git')),
+  Effect.orElseSucceed(() => 'git'),
+)
+
+const gitRoot = (cwd: string, systemGit: Effect.Effect<string>) =>
+  Effect.gen(function* () {
+    const shim = process.platform === 'darwin' && Bun.which('git', { cwd }) === '/usr/bin/git'
+    const binary = shim ? yield* systemGit : 'git'
+    const root = (path: string) => gitCommandOutput([path, 'rev-parse', '--show-toplevel'], cwd)
+
+    const output = yield* root(binary).pipe(
+      Effect.catch((error) => (binary === 'git' ? Effect.fail(error) : root('git'))),
+    )
+
+    return output ?? cwd
   }).pipe(Effect.orElseSucceed(() => cwd))
 
 const instructionsFile = (fs: FileSystem.FileSystem, file: string, heading: string) =>
@@ -42,11 +72,23 @@ export const personalInstructions = (home: string) =>
     instructionsFile(fs, join(home, '.agents', 'AGENTS.md'), '~/.agents/AGENTS.md'),
   )
 
-export const projectPrompt = (cwd: string, personal: string) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const real = yield* fs.realPath(cwd).pipe(Effect.orElseSucceed(() => cwd))
-    const root = yield* gitRoot(real)
+export const makeProjectPrompt = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const systemGit = yield* Effect.cached(appleGit)
+
+  const configured = yield* Config.all([
+    Config.option(Config.String('GIT_DIR')),
+    Config.option(Config.String('GIT_WORK_TREE')),
+  ]).pipe(
+    Effect.map((settings) => settings.some(Option.isSome)),
+    Effect.orElseSucceed(() => true),
+  )
+
+  return Effect.fnUntraced(function* (cwd: string, personal: string) {
+    const physical = yield* Effect.option(fs.realPath(cwd))
+    const real = Option.getOrElse(physical, () => cwd)
+    const checkGit = configured || Option.isNone(physical) || (yield* mayHaveRepository(fs, real))
+    const root = checkGit ? yield* gitRoot(real, systemGit) : real
     const directories = relative(root, real).split(sep).filter(Boolean)
 
     const paths = [
@@ -62,3 +104,4 @@ export const projectPrompt = (cwd: string, personal: string) =>
 
     return [basePrompt, personal, ...sections].filter(Boolean).join('\n\n')
   })
+})
