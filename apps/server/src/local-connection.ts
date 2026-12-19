@@ -1,12 +1,12 @@
 import { dirname } from 'node:path'
 
+import { canonicalDatabase } from '@harness/agent-loop/database-path'
 import {
   accessTokenFile,
   harnessDatabase,
   ServerState,
   serverStateFile,
 } from '@harness/contracts/server-state'
-import { canonicalDatabase } from '@harness/thread-runtime/thread-runtime'
 import { Data, Effect, Layer, Redacted, Schema } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http'
 

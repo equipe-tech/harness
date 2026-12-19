@@ -9,11 +9,8 @@ The root override keeps Electron and Bun on one set of `@types/node` declaration
 
 [`bunfig.toml`](../../bunfig.toml) configures the isolated linker and a seven-day minimum registry release age.
 The isolated linker resolves only declared dependencies, so an undeclared import fails to install or type check.
-The release age policy excludes these packages:
-
-- `effect`, `typescript`, and `bun-types`, which the repository adopts on release.
-- `@effect/sql-sqlite-bun`, which uses the same release as `effect`.
-- `@interfere/landmines` and `@nkzw/oxlint-config`, which the lint presets pin to releases younger than the window.
+The release age policy currently excludes `@types/bun` and its matching `bun-types` package so the declarations can move with the runtime.
+Keep `@types/bun` on the release pinned by `packageManager`.
 
 For a dependency update, review those exceptions and remove an entry once its pinned release passes the window.
 
@@ -41,6 +38,8 @@ Both checks read source text, so they follow the formatter's layout and compare 
 `bun run test` runs every `*.test.ts` file in parallel workers, isolates modules per file, and runs in random order.
 [`bunfig.toml`](../../bunfig.toml) loads [`dev/scripts/test-environment.ts`](../scripts/test-environment.ts), which removes `HARNESS_DATABASE` and `HARNESS_PORT` before each test file. A shell inside a Harness thread inherits both, and a spawned CLI or server would otherwise reach the live database and server instead of its temporary home.
 No suite retries a failed test.
+
+Run `bun run test:native` to build the optional [native executable](GETTING_STARTED.md#build-the-native-cli-and-server) and exercise the [CLI suite](../../apps/cli/src/main.test.ts) against it. The suite copies the executable and its runtime directory into a temporary directory with spaces in its name. The normal test command uses the source bundle.
 
 On a machine with a graphical session, run `bun run --cwd apps/desktop smoke` to exercise Electron with a disposable profile. The smoke check pairs through one private socket, stops that server, and launches again against another port. It checks that only the primary instance requests pairing and that neither TCP listener receives desktop traffic.
 
@@ -162,7 +161,7 @@ The [recording reader](../scripts/code-mode-recording.ts) opens the named databa
 The `Required validation` job runs `bun run verify` and `bun run test`.
 The `next` ruleset requires a pull request, `Required validation`, and `Secret scan`, and merges through the merge queue.
 Pull requests from forks run workflows only after a maintainer approves them.
-The [setup action](../../.github/actions/setup/action.yml) installs Bun canary and restores `node_modules` by the hash of `bun.lock` and `bunfig.toml`.
+The [setup action](../../.github/actions/setup/action.yml) installs the Bun release pinned in `package.json` and restores `node_modules` by the hash of `bun.lock` and `bunfig.toml`.
 On a miss, it installs with `bun install --frozen-lockfile --ignore-scripts` and saves the cache outside pull requests.
 
 ## Hooks and secret scanning

@@ -1,3 +1,5 @@
+import { dirname, join } from 'node:path'
+
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import { Effect, FileSystem } from 'effect'
 
@@ -48,6 +50,10 @@ export const readVerifiedRipgrepPath = Effect.gen(function* () {
 
   if (checksum === undefined) {
     return yield* new ToolFailure({ message: `Bundled ripgrep does not support ${platform}.` })
+  }
+
+  if (Bun.isStandaloneExecutable) {
+    return yield* verifyRipgrepBinary(join(dirname(process.execPath), 'runtime', 'rg'), checksum)
   }
 
   if (typeof HARNESS_BUNDLED === 'boolean' && HARNESS_BUNDLED) {

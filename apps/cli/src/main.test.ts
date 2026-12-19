@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import {
   chmod,
+  cp,
   lstat,
   mkdir,
   mkdtemp,
@@ -46,7 +47,11 @@ const cellWorker = fileURLToPath(
 
 const home = await realpath(await mkdtemp(join(tmpdir(), 'harness-cli-')))
 
-const binary = join(home, 'harness.js')
+const native = process.env.HARNESS_TEST_NATIVE === '1'
+const portable = join(home, 'Portable Harness')
+
+const command = native ? [join(portable, 'harness')] : [process.execPath, join(home, 'harness.js')]
+
 const project = join(home, 'project ')
 const neighboringProject = join(home, 'project')
 const cwd = join(project, 'subdir')
@@ -63,7 +68,7 @@ const start = (
   env: Readonly<Record<string, string>> = {},
 ) =>
   Bun.spawn({
-    cmd: [process.execPath, binary, ...args],
+    cmd: [...command, ...args],
     cwd: directory,
     detached: true,
     env: {
@@ -336,15 +341,27 @@ const observeCancellationFailure = async () => {
   }
 }
 
+const stageCli = async () => {
+  if (native) {
+    await cp(new URL('../dist/native/', import.meta.url), portable, { recursive: true })
+
+    return
+  }
+
+  await Promise.all([
+    Bun.build({ entrypoints: [entrypoint], outdir: home, target: 'bun', naming: 'harness.js' }),
+    writeFile(join(home, 'database-worker.ts'), `import ${JSON.stringify(databaseWorker)}\n`),
+    writeFile(join(home, 'cell-worker.ts'), `import ${JSON.stringify(cellWorker)}\n`),
+  ])
+}
+
 beforeAll(async () => {
   await Promise.all([
     mkdir(cwd, { recursive: true }),
     mkdir(neighboringProject),
     mkdir(other),
     mkdir(bin),
-    Bun.build({ entrypoints: [entrypoint], outdir: home, target: 'bun', naming: 'harness.js' }),
-    writeFile(join(home, 'database-worker.ts'), `import ${JSON.stringify(databaseWorker)}\n`),
-    writeFile(join(home, 'cell-worker.ts'), `import ${JSON.stringify(cellWorker)}\n`),
+    stageCli(),
   ])
 
   const git = Bun.spawnSync(['git', 'init', '-q', project])
@@ -690,7 +707,7 @@ describe('thread resume', () => {
 
     await writeFile(join(cwd, 'AGENTS.md'), 'Updated project instruction.')
 
-    await withServer(resumeHome, {}, async () => {
+    await withServer(resumeHome, { TMPDIR: cwd }, async () => {
       resumed = await result(start(resumeHome, other, ['--thread', id, 'exec-read']))
 
       resumedPrompt = await readFile(promptFile, 'utf8')

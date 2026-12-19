@@ -71,3 +71,15 @@ test('systemd treats database specifiers and executable arguments as literal pat
   expect(unit).toContain('ExecStart=:"/opt/Bun Runtime/bun"')
   expect(unit).toContain('"/home/me/$USER/main.ts" "server" "--quiet"')
 })
+
+test('native service commands start the quiet server directly on both platforms', () => {
+  const native = { executable: '/opt/Harness App/harness', entry: undefined }
+  const agent = userService('darwin', '/home/me', 1000, '/home/me/db', '/home/me/.config')
+  const unit = userService('linux', '/home/me', 1000, '/home/me/db', '/home/me/.config')
+
+  expect(agent.program(native)).toBe(
+    '<array><string>/opt/Harness App/harness</string><string>server</string><string>--quiet</string></array>',
+  )
+
+  expect(unit.program(native)).toBe('ExecStart=:"/opt/Harness App/harness" "server" "--quiet"')
+})

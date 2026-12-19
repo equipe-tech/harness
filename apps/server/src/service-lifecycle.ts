@@ -27,7 +27,7 @@ const installFile = Effect.fnUntraced(function* (
   const launch = {
     home: manager.home,
     executable: process.execPath,
-    entry,
+    entry: Bun.isStandaloneExecutable ? undefined : entry,
     path: path.split(delimiter).filter(isAbsolute).join(delimiter),
     database,
     port,

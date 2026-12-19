@@ -1,4 +1,4 @@
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
@@ -158,15 +158,28 @@ const loadSessionKey = Effect.fnUntraced(function* (database: string) {
   return created
 })
 
+const socketPathBytes = 103
+
+const privateSocket = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const root = tmpdir()
+  const prefix = 'harness-'
+  const name = 'server.sock'
+  const path = join(root, `${prefix}XXXXXX`, name)
+  const compatible = path.length <= socketPathBytes && /^\/[\w./~-]+$/u.test(path)
+  const directory = compatible || process.platform === 'win32' ? root : '/tmp'
+
+  return join(yield* fs.makeTempDirectoryScoped({ directory, prefix }), name)
+})
+
 const serve = Effect.fnUntraced(function* (
   database: string,
   trace: ServerTrace,
   mode: LaunchMode,
   key: Uint8Array,
 ) {
-  const fs = yield* FileSystem.FileSystem
   const port = yield* serverPort
-  const socket = join(yield* fs.makeTempDirectoryScoped({ prefix: 'harness-' }), 'server.sock')
+  const socket = yield* privateSocket
   const token = `${crypto.randomUUID()}${crypto.randomUUID()}`
   const provider = Context.get(yield* Layer.build(liveProviders(homedir())), ModelProvider)
   const { models } = provider

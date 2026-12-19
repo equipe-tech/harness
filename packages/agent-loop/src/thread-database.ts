@@ -1,18 +1,19 @@
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
-
 import { BunFileSystem } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import type { ThreadId } from '@harness/contracts/ids'
-import { Context, Effect, FileSystem, Layer, LayerMap, Option } from 'effect'
+import { Context, Effect, Layer, LayerMap, Option } from 'effect'
 import { Reactivity } from 'effect/reactivity'
 import { SqlClient } from 'effect/sql'
 
+import { canonicalDatabase } from './database-path.ts'
 import { databasePool } from './database-pool.ts'
 import type { StartDatabaseWorker } from './database-pool.ts'
 import type { TaskProgressRow } from './database-protocol.ts'
 import { decodeTaskProgress } from './open-task-runs.ts'
 import { makeThreadHistoryCache } from './thread-history-cache.ts'
 import { workspaceChanges, workspaceJournalReady } from './workspace-change-journal.ts'
+
+export { canonicalDatabase } from './database-path.ts'
 
 export { workspaceListRow } from './database-protocol.ts'
 
@@ -26,32 +27,6 @@ export type {
 
 const decodeOptionalTaskProgress = (result: ReadonlyArray<TaskProgressRow> | null) =>
   result === null ? Effect.succeed(null) : decodeTaskProgress(result)
-
-export const canonicalDatabase = (
-  filename: string,
-): Effect.Effect<string, never, FileSystem.FileSystem> =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const parent = dirname(filename)
-
-    return yield* fs.realPath(filename).pipe(
-      Effect.catchIf(
-        (error) => error.reason._tag === 'NotFound' && parent !== filename,
-        () =>
-          Effect.gen(function* () {
-            const directory = yield* canonicalDatabase(parent)
-
-            return yield* fs.readLink(filename).pipe(
-              Effect.flatMap((target) =>
-                canonicalDatabase(isAbsolute(target) ? target : `${directory}${sep}${target}`),
-              ),
-              Effect.orElseSucceed(() => join(directory, basename(filename))),
-            )
-          }),
-      ),
-      Effect.orElseSucceed(() => resolve(filename)),
-    )
-  })
 
 class ThreadDatabaseWriters extends LayerMap.Service<ThreadDatabaseWriters>()(
   '@harness/agent-loop/ThreadDatabaseWriters',

@@ -10,7 +10,7 @@ export class ServiceError extends Data.TaggedError('ServiceError')<{ readonly me
 type Launch = {
   readonly home: string
   readonly executable: string
-  readonly entry: string
+  readonly entry: string | undefined
   readonly path: string
   readonly database: string
   readonly port: number
@@ -20,9 +20,7 @@ type Program = Pick<Launch, 'executable' | 'entry'>
 
 const argumentsFor = ({ executable, entry }: Program) => [
   executable,
-  '--no-env-file',
-  '--no-install',
-  entry,
+  ...(entry === undefined ? [] : ['--no-env-file', '--no-install', entry]),
   'server',
   '--quiet',
 ]

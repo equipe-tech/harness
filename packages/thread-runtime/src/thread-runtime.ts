@@ -328,8 +328,6 @@ export class ThreadLockError extends Data.TaggedError('ThreadLockError')<{
   }
 }
 
-export { canonicalDatabase } from '@harness/agent-loop/thread-database'
-
 const threadLockPath = (filename: string, threadId: ThreadId) => {
   const key = new Bun.CryptoHasher('sha256').update(threadId).digest('hex')
 

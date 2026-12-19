@@ -2,10 +2,9 @@
 
 ## Prerequisites
 
-- Install Bun at the version declared in [package.json](../../package.json).
-  The repository pins a canary build because `bun lint`, `bun fmt`, and `bun check` ship only in canary builds.
-  Install that version with `npm install --global bun@<version>`. CI installs the current canary build.
-  The npm canary `1.4.5-canary.20261123.1` reports `1.4.6-canary.1` in `bun --version`.
+- Install the exact Bun release in the `packageManager` field of [package.json](../../package.json).
+  Use `npm install --global bun@<version>` or your version manager. Check the result with `bun --version`.
+  CI reads the same field.
 - Install Node from [.node-version](../../.node-version).
 - Install [hk](https://hk.jdx.dev) for Git hooks and [gitleaks](https://github.com/gitleaks/gitleaks) for the pre-push secret scan: `brew install hk gitleaks`.
 - Read [AGENTS.md](../../AGENTS.md) before changing the repository.
@@ -64,19 +63,32 @@ Harness uses the original working directory even if you resume from another dire
 
 Press Ctrl-C once to cancel the run. Press Ctrl-C again to exit without waiting for the server. A run that you do not cancel continues on the server after the CLI exits. A prompt can have at most 10,000 characters.
 
+## Build the native CLI and server
+
+For a local build with Bun's experimental ahead-of-time compiler, run these commands from the checkout root on the target machine.
+
+```sh
+bun run build:native
+apps/cli/dist/native/harness server --demo
+```
+
+The preview uses sample threads. Omit `--demo` to serve your local threads. Run `apps/cli/dist/native/harness` with the usual CLI arguments in a second terminal. Only one server can own that database at a time. Keep the entire `apps/cli/dist/native` directory together when moving the executable. It needs the adjacent `runtime/rg` for search. Pass environment variables directly to the process. The executable does not load a checkout's `.env` or `bunfig.toml`.
+
+Rebuild after changing the CLI, server, workers or browser client. Use `bun run dev` when iterating on source. Building the executable leaves the desktop app and existing service registrations unchanged.
+
 ## Run the server in the background
 
 Click the connection indicator beside **Settings** or go to **Settings > Workspace > Server** to check the current server, startup at login, active runs, uptime, CPU and memory. Expand **Diagnostics** for the port, heap, event loop lag, disk space and child processes. The first vitals sample takes about 30 seconds. The page refreshes every five seconds while open.
 
 To keep runs active after quitting the desktop app, wait for active runs to finish, then choose **Install service** and confirm in the native dialog. Installing, restarting or uninstalling from the desktop interrupts active runs and reloads the workspace. Uninstalling returns to a desktop-owned server. Keep the installing app in place. The browser, AppImage and servers started in a terminal show CLI instructions instead.
 
-For a terminal installation, use the [linked CLI](#run-a-thread-in-your-terminal) from a trusted checkout that will stay on disk. The desktop installer does not install the CLI or register a service.
+For a terminal installation, use the [linked CLI](#run-a-thread-in-your-terminal) from a trusted checkout or the [native CLI](#build-the-native-cli-and-server). Keep the installing files in place. The desktop installer does not install the CLI or register a service.
 
 1. Wait for active runs to finish. Quit the desktop app if it started the server (Command-Q on macOS), or stop the foreground server with Ctrl-C.
 2. Run `harness service install` as your normal user. This starts the server now and registers it for future logins. On macOS it uses a launchd agent in your graphical session. On Linux it requires a systemd user manager. To keep the Linux service running after logout, ask your administrator about user lingering.
 3. Run `harness service status` to check the server address, process ID, and registration path. Open the desktop app, run a prompt, or use `harness open` to sign in from a browser. The service does not print pairing links to logs.
 
-Use the same `HARNESS_DATABASE` for every command and client. Installation records the database, `HARNESS_PORT`, home directory, absolute entries in `PATH`, and paths to Bun and the CLI. The service uses the user manager's environment, not the rest of the installing shell's environment. Make sure Git and any provider tools are on the path before installation. Each database needs its own available port.
+Use the same `HARNESS_DATABASE` for every command and client. Installation records the database, `HARNESS_PORT`, home directory, absolute entries in `PATH`, and the paths to the installing program. A native installation runs the executable directly. A linked CLI installation needs Bun and the checkout. The user manager supplies the rest of the environment. Make sure Git and any provider tools are on the path before installation. Each database needs its own available port.
 
 - `harness service install` leaves an already running service alone. If another server owns the database, installation refuses to take over.
 - `harness service restart` restarts the server with its installed configuration. Reactivate or reopen the desktop app to reconnect to the new socket.

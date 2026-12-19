@@ -9,7 +9,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | # | Decision | Status |
 | --- | --- | --- |
 | [0001](0001-build-on-effect-and-effect-ui.md) | Build on Effect v4 and Effect UI | Accepted |
-| [0002](0002-use-bun-and-shared-oxlint-presets.md) | Use Bun and shared Oxlint presets for the toolchain | Accepted |
+| [0002](0002-use-bun-and-shared-oxlint-presets.md) | Use Bun and shared Oxlint presets for the toolchain | Superseded by [0077](0077-pin-stable-bun-and-compile-the-local-server.md) |
 | [0003](0003-run-agents-through-one-local-server.md) | Run agents through one local server | Accepted |
 | [0004](0004-drive-providers-through-structured-adapters.md) | Drive providers through structured adapters | Superseded by [0009](0009-own-the-agent-loop-and-call-providers-as-models.md) |
 | [0005](0005-expose-orchestration-through-a-cli-and-skill.md) | Expose orchestration through a CLI and a skill | Superseded by [0010](0010-give-agents-orchestration-as-native-tools.md) |
@@ -82,6 +82,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0072](0072-recover-reads-without-repeating-effects.md) | Recover reads without repeating effects | Accepted |
 | [0073](0073-deliver-images-with-cell-results.md) | Deliver images with cell results | Accepted |
 | [0074](0074-suspend-read-only-cells.md) | Suspend read-only cells | Accepted |
+| [0077](0077-pin-stable-bun-and-compile-the-local-server.md) | Pin stable Bun and compile the local server on demand | Accepted |
 
 ## When to write an ADR
 
