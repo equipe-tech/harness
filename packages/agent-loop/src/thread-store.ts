@@ -60,6 +60,10 @@ export class ThreadStore extends Context.Service<
     readonly read: (
       threadId: ThreadId,
     ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
+    readonly readForFollow: (
+      threadId: ThreadId,
+      after: number,
+    ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
     readonly readForRun: (
       threadId: ThreadId,
       inputId?: InputId,
@@ -458,6 +462,10 @@ const sqliteStore = (filename: string) =>
         appendBatch: commit,
         read: (threadId) =>
           (database ? database.history.read(threadId) : saved(threadId)).pipe(
+            Effect.mapError(readError),
+          ),
+        readForFollow: (threadId, after) =>
+          (database ? database.history.readForFollow(threadId, after) : saved(threadId)).pipe(
             Effect.mapError(readError),
           ),
         readForRun: (threadId, inputId) =>

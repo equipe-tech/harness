@@ -113,11 +113,31 @@ const scenario = (budget: number, firstKept = 12) =>
       insert(thread, index + 1, event),
     )
 
-    const cache = makeThreadHistoryCache(sql, budget)
+    const cache = yield* makeThreadHistoryCache(sql, budget)
     const read = () => cache.readForRun(thread)
 
     return { cache, read, insert, sql }
   })
+
+test('a follower crossing a compaction receives the missing events without displacing the active exchange', () =>
+  Effect.gen(function* () {
+    const { cache, read, insert } = yield* scenario(2500, 7)
+    const active = yield* read()
+
+    expect(yield* cache.readForFollow(thread, 6)).toBe(active)
+
+    expect((yield* cache.readForFollow(thread, 4)).map(({ sequence }) => sequence)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+    ])
+
+    yield* insert(thread, 13, { _tag: 'InputAccepted', inputId: queued, runId: current })
+
+    const recent = yield* cache.readForFollow(thread, 12)
+
+    expect(recent.map(({ sequence }) => sequence)).toEqual([6, 7, 8, 9, 10, 11, 12, 13])
+    expect(projectThreadRun(recent).runId).toBe(current)
+    expect(yield* read()).toBe(recent)
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('an oversized history keeps the active exchange hot and retrieves archived input on retry', () =>
   Effect.gen(function* () {
@@ -170,12 +190,12 @@ test('an oversized history keeps the active exchange hot and retrieves archived 
     yield* sql`UPDATE thread_events SET payload = json_set(payload, '$.text', 'Revised')
       WHERE thread_id = ${thread} AND sequence = 1`
 
-    const cold = makeThreadHistoryCache(sql, 2500)
+    const cold = yield* makeThreadHistoryCache(sql, 2500)
 
     expect(submittedInput(yield* cold.readForRun(thread, inputId), inputId)?.text).toBe('Revised')
     expect(submittedInput(yield* cache.readForRun(thread, inputId), inputId)?.text).toBe('Revised')
     expect(submittedInput(yield* read(), inputId)).toBeUndefined()
-  }).pipe(Effect.provide(memory), Effect.runPromise))
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('an old run can leave the active view and still recover its exchange on a late reference', () =>
   Effect.gen(function* () {
@@ -208,7 +228,7 @@ test('an old run can leave the active view and still recover its exchange on a l
     })
 
     expect(submittedInput(restored, inputId)?.text).toBe('Inspect')
-  }).pipe(Effect.provide(memory), Effect.runPromise))
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('a revision of an archived exchange forces the next run to recover the unfinished call', () =>
   Effect.gen(function* () {
@@ -227,7 +247,7 @@ test('a revision of an archived exchange forces the next run to recover the unfi
       ['current', 'read'],
       ['current', 'nested'],
     ])
-  }).pipe(Effect.provide(memory), Effect.runPromise))
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('makes space for another thread without evicting the first run or hiding late command closures', () =>
   Effect.gen(function* () {
@@ -262,7 +282,7 @@ test('makes space for another thread without evicting the first run or hiding la
     expect(yield* cache.peek(thread)).toBeUndefined()
     expect(yield* cache.peek(other)).toBe(small)
     expect((yield* cache.read(thread)).length).toBe(13)
-  }).pipe(Effect.provide(memory), Effect.runPromise))
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('a full history can join its retained prefix across advancing cuts without gaps', () =>
   Effect.gen(function* () {
@@ -307,7 +327,7 @@ test('a full history can join its retained prefix across advancing cuts without 
 
     expect(yield* cache.peek(thread)).toBe(complete)
     expect(yield* read()).toBe(latest)
-  }).pipe(Effect.provide(memory), Effect.runPromise))
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('a new cut that reaches back to an archived call restores the full exchange', () =>
   Effect.gen(function* () {
@@ -326,7 +346,7 @@ test('a new cut that reaches back to an archived call restores the full exchange
       toolCallId,
       outcome: { _tag: 'Completed', content: output },
     })
-  }).pipe(Effect.provide(memory), Effect.runPromise))
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('a response that continues across the cut stays attached to its original draft', () =>
   Effect.gen(function* () {
@@ -345,7 +365,7 @@ test('a response that continues across the cut stays attached to its original dr
 
     expect(messages.map((message) => message._tag)).toEqual(['RunNote', 'ModelResponse'])
     expect(messages[1]).toMatchObject({ responseId: 'active' })
-  }).pipe(Effect.provide(memory), Effect.runPromise))
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('a late usage measurement uses the prompt from before compaction', () =>
   Effect.gen(function* () {
@@ -372,7 +392,7 @@ test('a late usage measurement uses the prompt from before compaction', () =>
 
       expect(estimate.tokens).toBe(53)
     }
-  }).pipe(Effect.provide(memory), Effect.runPromise))
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('releases a collected cell journal only after the next cut and keeps the result available for recall', () =>
   Effect.gen(function* () {
@@ -437,7 +457,7 @@ test('releases a collected cell journal only after the next cut and keeps the re
     yield* read()
 
     expect((yield* read()).some(({ sequence }) => sequence === 13)).toBe(true)
-  }).pipe(Effect.provide(memory), Effect.runPromise))
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('a reused input ID cannot cause a new queue entry to disappear', () =>
   Effect.gen(function* () {
@@ -460,4 +480,4 @@ test('a reused input ID cannot cause a new queue entry to disappear', () =>
 
     expect(submittedInput(active, inputId)?.text).toBe('Inspect')
     expect(pendingInput(active).map(({ text }) => text)).toEqual(['Later', 'Amend'])
-  }).pipe(Effect.provide(memory), Effect.runPromise))
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))

@@ -9,7 +9,7 @@ import { LockTimeoutError, SqlError } from 'effect/sql/SqlError'
 import { TestClock } from 'effect/testing'
 
 import { installHistoryRevisions } from './history-revisions.ts'
-import { ReaderPriority } from './reader-admission.ts'
+import { ReaderPriority, ThreadReadPolicy } from './reader-admission.ts'
 import { makeThreadHistoryCache } from './thread-history-cache.ts'
 
 const thread = ThreadId.make('held')
@@ -31,10 +31,112 @@ const seeded = Effect.gen(function* () {
 
 const memory = SqliteClient.layer({ filename: ':memory:' })
 
+test('a follower waits for the same cold history and checks for commits after that snapshot', () =>
+  Effect.gen(function* () {
+    const sql = yield* seeded
+    const cache = yield* makeThreadHistoryCache(sql)
+    const reading = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+    const offsets: Array<unknown> = []
+
+    const start = (owner: boolean) =>
+      (owner ? cache.readForRun(thread) : cache.readForFollow(thread, 1)).pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) =>
+          Effect.gen(function* () {
+            const [query, values] = statement.compile()
+
+            if (query.includes('FROM thread_events')) {
+              offsets.push(values[0])
+
+              if (owner) {
+                yield* Deferred.succeed(reading, undefined)
+
+                yield* Deferred.await(release)
+              } else {
+                yield* sql`INSERT INTO thread_events VALUES ('held', 2,
+                  '{"_tag":"RunCancelled","runId":"other"}', 2)`.pipe(Effect.orDie)
+              }
+            }
+
+            return statement
+          }),
+        ),
+        Effect.forkChild({ startImmediately: true }),
+      )
+
+    const owner = yield* start(true)
+
+    yield* Deferred.await(reading)
+
+    const follower = yield* start(false)
+
+    yield* Deferred.succeed(release, undefined)
+
+    expect((yield* Fiber.join(owner)).map(({ sequence }) => sequence)).toEqual([1])
+    expect((yield* Fiber.join(follower)).map(({ sequence }) => sequence)).toEqual([1, 2])
+    expect(offsets).toEqual([0, 1])
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
+test('a cold follower lets cancellation, submission and a transaction read the same thread', () =>
+  Effect.gen(function* () {
+    const sql = yield* seeded
+    const entered: Array<string> = []
+
+    for (const kind of ['cancel', 'command', 'transaction']) {
+      const cache = yield* makeThreadHistoryCache(sql)
+      const reading = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+
+      const follower = yield* cache.readForFollow(thread, 0).pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) =>
+          Effect.gen(function* () {
+            if (statement.compile()[0].includes('FROM thread_events')) {
+              yield* Deferred.succeed(reading, undefined)
+
+              yield* Deferred.await(release)
+            }
+
+            return statement
+          }),
+        ),
+        Effect.forkChild({ startImmediately: true }),
+      )
+
+      yield* Deferred.await(reading)
+
+      const read = cache.readForRun(thread).pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          if (statement.compile()[0].includes('FROM thread_events')) {
+            entered.push(kind)
+          }
+
+          return Effect.succeed(statement)
+        }),
+      )
+
+      const urgent =
+        kind === 'cancel'
+          ? read.pipe(Effect.provideService(ReaderPriority, 'Cancel'))
+          : kind === 'command'
+            ? read.pipe(Effect.provideService(ThreadReadPolicy, () => 'Command'))
+            : sql.withTransaction(read)
+
+      const request = yield* urgent.pipe(Effect.forkChild({ startImmediately: true }))
+
+      yield* Fiber.interrupt(request)
+
+      yield* Deferred.succeed(release, undefined)
+
+      yield* Fiber.join(follower)
+    }
+
+    expect(entered).toEqual(['cancel', 'command', 'transaction'])
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
 test('a cold load rejects corrupt rows after the first batch and migrates a saved question on retry', () =>
   Effect.gen(function* () {
     const sql = yield* seeded
-    const cache = makeThreadHistoryCache(sql)
+    const cache = yield* makeThreadHistoryCache(sql)
 
     yield* sql`WITH RECURSIVE positions(n) AS (
       SELECT 2 UNION ALL SELECT n + 1 FROM positions WHERE n < 1025
@@ -64,7 +166,7 @@ test('a cold load rejects corrupt rows after the first batch and migrates a save
       recordedAt: 1025,
       sequence: 1025,
     })
-  }).pipe(Effect.provide(memory), Effect.runPromise))
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('returns decoded events uncached when only the coverage read loses admission', () =>
   Effect.gen(function* () {
@@ -86,7 +188,7 @@ test('returns decoded events uncached when only the coverage read loses admissio
       acquirer: Effect.suspend(() => (deny ? Effect.fail(busy) : database.reserve)),
     })
 
-    const cache = makeThreadHistoryCache(sql)
+    const cache = yield* makeThreadHistoryCache(sql)
 
     const read = (reject?: string) =>
       cache.read(thread).pipe(
@@ -105,11 +207,11 @@ test('returns decoded events uncached when only the coverage read loses admissio
     expect(denied._tag).toBe('SqlError')
     expect((yield* read()).length).toBe(1)
     expect((yield* cache.peek(thread))?.length).toBe(1)
-  }).pipe(Effect.provide([memory, Reactivity.layer]), Effect.runPromise))
+  }).pipe(Effect.scoped, Effect.provide([memory, Reactivity.layer]), Effect.runPromise))
 
 test('workspace peeks do not renew the five-minute deadline of a held history', () =>
   Effect.gen(function* () {
-    const cache = makeThreadHistoryCache(yield* seeded)
+    const cache = yield* makeThreadHistoryCache(yield* seeded)
 
     yield* cache.read(thread)
 
@@ -120,13 +222,13 @@ test('workspace peeks do not renew the five-minute deadline of a held history', 
     yield* TestClock.adjust('1 minute')
 
     expect(yield* cache.peek(thread)).toBeUndefined()
-  }).pipe(Effect.provide([memory, TestClock.layer()]), Effect.runPromise))
+  }).pipe(Effect.scoped, Effect.provide([memory, TestClock.layer()]), Effect.runPromise))
 
 test('histories displaced by another run can resume from the tail until a revision or expiry', () =>
   Effect.gen(function* () {
     const sql = yield* seeded
     const other = ThreadId.make('other')
-    const cache = makeThreadHistoryCache(sql, 8000)
+    const cache = yield* makeThreadHistoryCache(sql, 8000)
     const offsets: Array<unknown> = []
 
     const read = cache.readForRun(thread).pipe(
@@ -182,11 +284,11 @@ test('histories displaced by another run can resume from the tail until a revisi
     yield* read
 
     expect(offsets).toEqual([0, 1, 2, 0, 2, 0, 0])
-  }).pipe(Effect.provide([memory, TestClock.layer()]), Effect.runPromise))
+  }).pipe(Effect.scoped, Effect.provide([memory, TestClock.layer()]), Effect.runPromise))
 
 test('an empty read evicts idle histories even if the clock later moves back', () =>
   Effect.gen(function* () {
-    const cache = makeThreadHistoryCache(yield* seeded)
+    const cache = yield* makeThreadHistoryCache(yield* seeded)
 
     yield* cache.read(thread)
 
@@ -197,11 +299,11 @@ test('an empty read evicts idle histories even if the clock later moves back', (
     yield* TestClock.setTime(0)
 
     expect(yield* cache.peek(thread)).toBeUndefined()
-  }).pipe(Effect.provide([memory, TestClock.layer()]), Effect.runPromise))
+  }).pipe(Effect.scoped, Effect.provide([memory, TestClock.layer()]), Effect.runPromise))
 
 test('cold histories leave room for a warm thread and admit cancellation ahead of new loads', () =>
   Effect.gen(function* () {
-    const cache = makeThreadHistoryCache(yield* seeded)
+    const cache = yield* makeThreadHistoryCache(yield* seeded)
     const read = () => cache.readForRun(thread)
     const active = yield* read()
     const entered: Array<string> = []
@@ -246,4 +348,4 @@ test('cold histories leave room for a warm thread and admit cancellation ahead o
     yield* Fiber.joinAll([a, b, waiting])
 
     expect(entered).toEqual(['a', 'b', 'cancel', 'waiting'])
-  }).pipe(Effect.provide(memory), Effect.runPromise))
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))

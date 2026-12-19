@@ -424,7 +424,7 @@ export const threadExecutionLayer = <E>(
         outputs.follow({
           id,
           after,
-          events: savedEvents(database, id).pipe(Effect.mapError(unavailable)),
+          events: savedEvents(database, id, after).pipe(Effect.mapError(unavailable)),
           isOwned: (history) => runIsObserved(history, attempts.has(id)),
           start: Effect.gen(function* () {
             const found = yield* storedThread(database, id)

@@ -1,6 +1,6 @@
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Clock, Effect, Option, Schema } from 'effect'
+import { Clock, Effect, Option, RcMap, Schema, Semaphore } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { followHistory } from './history-lineage.ts'
@@ -13,7 +13,7 @@ import {
 } from './history-retention.ts'
 import type { CachedHistory } from './history-retention.ts'
 import { historyRevisionCoverage, missingHistoryRevisions } from './history-revisions.ts'
-import { makeReaderAdmission } from './reader-admission.ts'
+import { makeReaderAdmission, ReaderPriority, ThreadReadPolicy } from './reader-admission.ts'
 import { reduceRunHistory, reopensArchive } from './run-history.ts'
 import type { RunHistory } from './run-history.ts'
 import { readHistoryRows, readSavedHistory } from './saved-thread-history.ts'
@@ -27,11 +27,14 @@ const decodeVersion = Schema.decodeUnknownEffect(HistoryVersion)
 
 type HistoryVersion = typeof HistoryVersion.Type
 
-type RunRead = { readonly inputId: InputId | undefined }
+type RunRead = { readonly inputId: InputId | undefined } | { readonly after: number }
 
 const needsFullHistory = (archive: RunHistory['archive'], run: RunRead | undefined) =>
   archive !== undefined &&
-  (run === undefined || (run.inputId !== undefined && archive.inputs.has(run.inputId)))
+  (run === undefined ||
+    ('after' in run
+      ? run.after < archive.cut.firstKept - 1
+      : run.inputId !== undefined && archive.inputs.has(run.inputId)))
 
 const appendSizes = (prior: Uint32Array, added: Uint32Array) => {
   if (added.length === 0) {
@@ -92,7 +95,16 @@ const project = (entry: CachedHistory, keepPrefix: boolean) => {
 const continues = (cached: HistoryVersion, version: HistoryVersion | undefined) =>
   version?.schema === cached.schema && version.revision === cached.revision
 
-export const makeThreadHistoryCache = (sql: SqlClient.SqlClient, capacity = retainedCharacters) => {
+export const makeThreadHistoryCache = (sql: SqlClient.SqlClient, capacity = retainedCharacters) =>
+  Effect.map(RcMap.make({ lookup: (_id: ThreadId) => Semaphore.make(1) }), (loads) =>
+    historyReader(sql, capacity, loads),
+  )
+
+const historyReader = (
+  sql: SqlClient.SqlClient,
+  capacity: number,
+  loads: RcMap.RcMap<ThreadId, Semaphore.Semaphore>,
+) => {
   const saved = readSavedHistory(sql)
   const admit = makeReaderAdmission(2)
 
@@ -187,8 +199,6 @@ export const makeThreadHistoryCache = (sql: SqlClient.SqlClient, capacity = reta
   })
 
   const read = Effect.fnUntraced(function* (threadId: ThreadId, run?: RunRead) {
-    histories.expire(yield* Clock.currentTimeMillis)
-
     const held = histories.get(threadId)
 
     if (!held) {
@@ -245,8 +255,10 @@ export const makeThreadHistoryCache = (sql: SqlClient.SqlClient, capacity = reta
     return extend(completeEvents(cached), tail.events)
   })
 
-  const load = (threadId: ThreadId, run?: RunRead) =>
-    read(threadId, run).pipe(
+  const load = Effect.fnUntraced(function* (threadId: ThreadId, run?: RunRead) {
+    histories.expire(yield* Clock.currentTimeMillis)
+
+    const request = read(threadId, run).pipe(
       Effect.catchIf(missingHistoryRevisions, () => {
         discard()
 
@@ -254,8 +266,25 @@ export const makeThreadHistoryCache = (sql: SqlClient.SqlClient, capacity = reta
       }),
     )
 
+    if (
+      !run ||
+      histories.get(threadId) ||
+      (yield* ReaderPriority) !== 'Thread' ||
+      (yield* ThreadReadPolicy)() === 'Command' ||
+      Option.isSome(yield* Effect.serviceOption(sql.transactionService))
+    ) {
+      return yield* request
+    }
+
+    return yield* RcMap.get(loads, threadId).pipe(
+      Effect.flatMap((permit) => permit.withPermit(request)),
+      Effect.scoped,
+    )
+  })
+
   return {
     read: (threadId: ThreadId) => load(threadId),
+    readForFollow: (threadId: ThreadId, after: number) => load(threadId, { after }),
     readForRun: (threadId: ThreadId, inputId?: InputId) => load(threadId, { inputId }),
     peek: (threadId: ThreadId) =>
       peek(threadId).pipe(Effect.catchIf(missingHistoryRevisions, () => Effect.sync(discard))),

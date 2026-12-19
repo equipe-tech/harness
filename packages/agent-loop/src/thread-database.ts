@@ -96,7 +96,7 @@ const openServerDatabase = Effect.fnUntraced(function* (
     writer,
     reader: reader.sql,
     monitor: reader.monitor,
-    history: makeThreadHistoryCache(reader.sql),
+    history: yield* makeThreadHistoryCache(reader.sql),
     taskProgress: (threads: ReadonlyArray<ThreadId> | null) =>
       Effect.flatMap(reader.taskProgress(threads), decodeOptionalTaskProgress),
     workspaceSnapshot: reader.workspaceSnapshot,
