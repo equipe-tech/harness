@@ -88,6 +88,7 @@ export class ThreadCatalog extends Context.Service<
       origin: InputId,
     ) => Effect.Effect<Option.Option<ThreadId>, ThreadCatalogError>
     readonly addProject: (path: string) => Effect.Effect<string | null, ThreadCatalogError>
+    readonly hasProject: (path: string) => Effect.Effect<boolean, ThreadCatalogError>
     readonly projects: Effect.Effect<ReadonlyArray<string>, ThreadCatalogError>
     readonly savedProjects: Effect.Effect<ReadonlyArray<SavedProject>, ThreadCatalogError>
     readonly renameProject: (path: string, name: string) => Effect.Effect<void, ThreadCatalogError>
@@ -212,7 +213,7 @@ const makeThreadCatalog = Effect.gen(function* () {
   const { record, branches } = storedThreadBranches(sql)
 
   return ThreadCatalog.of({
-    starts: storedThreadStarts(sql, savedProjects.list),
+    starts: storedThreadStarts(sql, savedProjects.includes),
     create: ({ startId, project, origin, account, automaticBranch, ...thread }) => {
       const id = startId ?? ThreadId.make(crypto.randomUUID())
 
@@ -262,6 +263,7 @@ const makeThreadCatalog = Effect.gen(function* () {
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),
       ),
     projects: savedProjects.list.pipe(Effect.map((rows) => rows.map(({ path }) => path))),
+    hasProject: savedProjects.includes,
     savedProjects: savedProjects.list,
     renameProject: savedProjects.rename,
     removeProject: savedProjects.remove,

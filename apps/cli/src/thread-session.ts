@@ -244,7 +244,7 @@ export const followThread = Effect.fnUntraced(function* (
   const followed = yield* Fiber.await(following)
 
   const detail = Exit.isSuccess(followed)
-    ? yield* server.GetThread({ id }).pipe(Effect.orElseSucceed(() => undefined))
+    ? yield* server.GetThreadSession({ id }).pipe(Effect.orElseSucceed(() => undefined))
     : yield* reportLostThread(followed, cwd, writer)
 
   const asked = writeQuestion(detail, writer.line)

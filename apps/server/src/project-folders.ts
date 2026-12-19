@@ -13,6 +13,7 @@ import type {
   ProjectFolder,
   ProjectSummary,
   ProjectTarget,
+  ThreadOptions,
 } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { newThreadDefaults } from '@harness/thread-runtime/thread-settings'
@@ -28,6 +29,8 @@ export class ProjectFolders extends Context.Service<
   ProjectFolders,
   {
     readonly newChat: Effect.Effect<Omit<NewChat, 'quotas'>, WorkspaceError>
+    readonly threadOptions: (includeAccounts: boolean) => Effect.Effect<ThreadOptions>
+    readonly ensureListed: (path: string) => Effect.Effect<void, WorkspaceError>
     readonly browse: (path: string) => Effect.Effect<ReadonlyArray<ProjectFolder>, WorkspaceError>
     readonly add: (path: string) => Effect.Effect<ProjectChoice, WorkspaceError>
     readonly list: Effect.Effect<ReadonlyArray<ProjectSummary>, WorkspaceError>
@@ -47,6 +50,13 @@ export const projectChoice = (path: string, name: string | null = null): Project
   path,
   name: name ?? (basename(path) || path),
 })
+
+export const listedProject = (catalog: ThreadCatalog['Service'], project: string) =>
+  Effect.gen(function* () {
+    if (!(yield* catalog.hasProject(project).pipe(Effect.mapError(unavailable)))) {
+      return yield* new WorkspaceError({ reason: 'NotFound' })
+    }
+  })
 
 const modelChoice = (model: ModelCapability): ModelChoice => ({
   id: model.id,
@@ -78,6 +88,15 @@ export const localProjectFolders = (
       const catalog = yield* ThreadCatalog
       const projects = catalog.projects.pipe(Effect.mapError(unavailable))
       const saved = catalog.savedProjects.pipe(Effect.mapError(unavailable))
+      const ensureListed = (path: string) => listedProject(catalog, path)
+      const choices = models.flatMap((model) => (model.retired ? [] : [modelChoice(model)]))
+
+      const threadOptions = (includeAccounts: boolean) =>
+        Effect.map(includeAccounts ? accounts : Effect.succeed([]), (connected) => ({
+          ...newThreadDefaults,
+          models: choices,
+          accounts: connected.map(({ provider, id, label }) => ({ provider, id, label })),
+        }))
 
       const directory = (path: string) =>
         fs.stat(path).pipe(
@@ -149,15 +168,13 @@ export const localProjectFolders = (
       })
 
       return ProjectFolders.of({
-        newChat: Effect.all({ listed: saved, connected: accounts }).pipe(
-          Effect.map(({ listed, connected }) => ({
+        threadOptions,
+        ensureListed,
+        newChat: Effect.all({ listed: saved, options: threadOptions(true) }).pipe(
+          Effect.map(({ listed, options }) => ({
+            ...options,
             host: machineName(),
             projects: listed.map(({ path, name }) => projectChoice(path, name)),
-            models: models.flatMap((model) => (model.retired ? [] : [modelChoice(model)])),
-            accounts: connected.map(({ provider, id, label }) => ({ provider, id, label })),
-            model: newThreadDefaults.model,
-            thinking: newThreadDefaults.thinking,
-            speed: newThreadDefaults.speed,
           })),
         ),
         browse: (input) => local(browse(input)),
@@ -183,9 +200,7 @@ export const localProjectFolders = (
         ),
         rename: (path, name) =>
           Effect.gen(function* () {
-            if (!(yield* projects).includes(path)) {
-              return yield* new WorkspaceError({ reason: 'NotFound' })
-            }
+            yield* ensureListed(path)
 
             yield* catalog.renameProject(path, name).pipe(Effect.mapError(unavailable))
 
@@ -193,9 +208,7 @@ export const localProjectFolders = (
           }),
         remove: (path) =>
           Effect.gen(function* () {
-            if (!(yield* projects).includes(path)) {
-              return yield* new WorkspaceError({ reason: 'NotFound' })
-            }
+            yield* ensureListed(path)
 
             yield* catalog.removeProject(path, yield* Clock.currentTimeMillis).pipe(
               Effect.catchTags({
@@ -232,9 +245,7 @@ export const localProjectFolders = (
         checkout: (project) =>
           local(
             Effect.gen(function* () {
-              if (!(yield* projects).includes(project)) {
-                return yield* new WorkspaceError({ reason: 'NotFound' })
-              }
+              yield* ensureListed(project)
 
               const { git, branch } = yield* readCheckout(project)
 

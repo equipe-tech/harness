@@ -10,7 +10,7 @@ import {
   threadInputLength,
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
-import type { ModelChoice, ThreadDetail } from '@harness/contracts/workspace-rpc'
+import type { ModelChoice, ThreadSessionState } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Exit, Option, Schema } from 'effect'
 import { Argument, Command, Flag } from 'effect/cli'
 
@@ -56,6 +56,13 @@ const parameters = {
 
 const automaticAccount = 'auto'
 
+const usesAutomaticAccount = (value: string) => value.trim().toLowerCase() === automaticAccount
+
+const threadOptions = (server: ServerClient['Service'], account: Option.Option<string>) =>
+  server.GetThreadOptions({
+    includeAccounts: Option.exists(account, (value) => !usesAutomaticAccount(value)),
+  })
+
 const selectAccount = (
   accounts: ReadonlyArray<AccountChoice>,
   models: ReadonlyArray<ModelChoice>,
@@ -68,7 +75,7 @@ const selectAccount = (
 
   const wanted = flag.value.trim()
 
-  if (wanted.toLowerCase() === automaticAccount) {
+  if (usesAutomaticAccount(wanted)) {
     return Effect.succeed(null)
   }
 
@@ -140,7 +147,7 @@ const interruptSignal = Effect.acquireRelease(
 
 const createThread = Effect.fnUntraced(function* (args: ThreadArguments, text: string) {
   const server = yield* ServerClient
-  const chat = yield* server.GetNewChat()
+  const chat = yield* threadOptions(server, args.account)
   const { imageInput, ...settings } = yield* selectSettings(chat.models, chat, args)
   const account = yield* selectAccount(chat.accounts, chat.models, settings.model, args.account)
   const attachmentIds = yield* uploadPaths(args.attach, imageInput)
@@ -166,13 +173,16 @@ const namedSettings = ({ model, thinking, speed }: SettingsFlags) => ({
   ...Option.match(speed, { onNone: () => ({}), onSome: (value) => ({ speed: value }) }),
 })
 
-const requestSettings = Effect.fnUntraced(function* (detail: ThreadDetail, flags: ThreadArguments) {
+const requestSettings = Effect.fnUntraced(function* (
+  detail: ThreadSessionState,
+  flags: ThreadArguments,
+) {
   if (!changesSettings(flags) && Option.isNone(flags.account)) {
     return { imageInput: detail.imageInput === true, save: Effect.void }
   }
 
   const server = yield* ServerClient
-  const { models, accounts } = yield* server.GetNewChat()
+  const { models, accounts } = yield* threadOptions(server, flags.account)
   const { imageInput, model } = yield* selectSettings(models, detail, flags)
   const account = yield* selectAccount(accounts, models, model, flags.account)
 
@@ -197,7 +207,7 @@ const resumeThread = Effect.fnUntraced(function* (
     Effect.mapError(() => new CommandError({ message: '--thread must not be empty.' })),
   )
 
-  const detail = yield* server.GetThread({ id }).pipe(
+  const detail = yield* server.GetThreadSession({ id }).pipe(
     Effect.catchIf(
       (error) => error._tag === 'WorkspaceError' && error.reason === 'NotFound',
       () =>

@@ -12,7 +12,7 @@ const sameRequest = Schema.toEquivalence(CreateThread)
 
 export const storedThreadStarts = (
   sql: SqlClient.SqlClient,
-  projects: ReturnType<typeof storedProjects>['list'],
+  hasProject: ReturnType<typeof storedProjects>['includes'],
 ) => {
   const find = SqlSchema.findOneOption({
     Request: InputId,
@@ -59,7 +59,7 @@ export const storedThreadStarts = (
         return { _tag: 'Saved' as const, id: saved.id }
       }
 
-      if (!(yield* projects).some(({ path }) => path === request.project)) {
+      if (!(yield* hasProject(request.project))) {
         return { _tag: 'NotFound' as const }
       }
 

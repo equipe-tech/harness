@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
+import { ThreadId } from '@harness/contracts/ids'
 import { accessTokenFile, serverStateFile } from '@harness/contracts/server-state'
 import { ConfigProvider, Context, Effect, FileSystem, Layer } from 'effect'
 import type { Scope } from 'effect'
@@ -13,13 +14,16 @@ const listen = (
 ) =>
   Effect.gen(function* () {
     const authorizations: Array<string | null> = []
+    const calls: Array<unknown> = []
 
     const server = yield* Effect.acquireRelease(
       Effect.sync(() =>
         Bun.serve({
           ...target,
-          fetch: (request) => {
+          fetch: async (request) => {
             authorizations.push(request.headers.get('authorization'))
+
+            calls.push(await request.json())
 
             return new Response(null, { status: 500 })
           },
@@ -28,7 +32,7 @@ const listen = (
       (listener) => Effect.promise(() => listener.stop(true)),
     )
 
-    return { authorizations, url: server.url.href }
+    return { authorizations, calls, url: server.url.href }
   })
 
 const fixture = Effect.gen(function* () {
@@ -41,10 +45,14 @@ const fixture = Effect.gen(function* () {
   const server = yield* listen({ unix: socket })
   const loopback = yield* listen({ hostname: '127.0.0.1', port: 0 })
 
-  const publish = (url: string) =>
-    fs.writeFileString(stateFile, JSON.stringify({ pid: process.pid, url, socket }), {
-      mode: 0o600,
-    })
+  const publish = (url: string, threadSession?: boolean) =>
+    fs.writeFileString(
+      stateFile,
+      JSON.stringify({ pid: process.pid, url, socket, threadSession }),
+      {
+        mode: 0o600,
+      },
+    )
 
   yield* fs.writeFileString(accessTokenFile(database), 'fixture-token', { mode: 0o600 })
 
@@ -60,7 +68,16 @@ const fixture = Effect.gen(function* () {
 
   const requests = () => ({ socket: server.authorizations, loopback: loopback.authorizations })
 
-  return { fs, stateFile, socketDirectory, requests, publish, client }
+  return {
+    fs,
+    stateFile,
+    socketDirectory,
+    requests,
+    publish,
+    client,
+    advertiseSessions: publish(loopback.url, true),
+    calls: server.calls,
+  }
 })
 
 const run = <A, E>(program: Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>) =>
@@ -81,6 +98,37 @@ test('sends the access token through the private socket and nothing to the loopb
   )
 
   expect(requests).toEqual({ socket: ['Bearer fixture-token'], loopback: [] })
+})
+
+test('uses smaller reads only when the local server advertises thread sessions', async () => {
+  const calls = await run(
+    Effect.gen(function* () {
+      const { client, advertiseSessions, calls: seen } = yield* fixture
+
+      const read = Effect.gen(function* () {
+        const server = yield* client
+
+        yield* Effect.exit(server.GetThreadSession({ id: ThreadId.make('saved') }))
+
+        yield* Effect.exit(server.GetThreadOptions({ includeAccounts: false }))
+      })
+
+      yield* read
+
+      yield* advertiseSessions
+
+      yield* read
+
+      return seen
+    }),
+  )
+
+  expect(calls).toMatchObject([
+    { tag: 'GetThread', payload: { id: 'saved' } },
+    { tag: 'GetNewChat' },
+    { tag: 'GetThreadSession', payload: { id: 'saved' } },
+    { tag: 'GetThreadOptions', payload: { includeAccounts: false } },
+  ])
 })
 
 test('refuses a socket in a directory that another user can enter', async () => {

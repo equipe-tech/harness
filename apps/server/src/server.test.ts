@@ -255,7 +255,12 @@ test('reads saved thread history without pending input or tool outputs', async (
       keys: [{ id, kind: 'Done', sequence: 8 }],
     })
 
-    return { workspace, previews, thread: yield* client.GetThread({ id }) }
+    return {
+      workspace,
+      previews,
+      thread: yield* client.GetThread({ id }),
+      session: yield* client.GetThreadSession({ id }),
+    }
   }).pipe(Effect.scoped, Effect.runPromise)
 
   expect(result.workspace).toEqual({
@@ -285,6 +290,16 @@ test('reads saved thread history without pending input or tool outputs', async (
   })
 
   expect(result.previews).toEqual([{ id, kind: 'Done', sequence: 8, text: null }])
+
+  expect(result.session).toEqual({
+    id,
+    cwd: '/work/cases',
+    model: 'gpt-6.2-sol',
+    thinking: 'high',
+    speed: 'standard',
+    imageInput: false,
+    sequence: 8,
+  })
 
   expect(result.thread.timeline).toEqual([
     {

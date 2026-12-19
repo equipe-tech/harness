@@ -120,6 +120,7 @@ const publish = Effect.fnUntraced(function* (
       pid: process.pid,
       url: address.url.href,
       socket: address.socket,
+      threadSession: true,
       ...(desktopBuild && { desktopBuild }),
     }),
   )

@@ -116,6 +116,16 @@ test('opens a saved chat before checkout and submits once after the caller scope
 
       expect(detail.startup?.request).toEqual(input)
       expect(detail.cwd).toBeUndefined()
+
+      expect(yield* reader.GetThreadSession({ id })).toEqual({
+        id,
+        model: input.model,
+        thinking: input.thinking,
+        speed: input.speed,
+        imageInput: false,
+        sequence: 0,
+      })
+
       expect(yield* create).toBe(id)
 
       expect(

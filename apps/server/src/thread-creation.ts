@@ -18,6 +18,7 @@ import {
   readCheckout,
   switchBranch,
 } from './git-checkout.ts'
+import { listedProject } from './project-folders.ts'
 import { skillCatalog } from './skill-catalog.ts'
 import { skillMentionsBeforeCheckout } from './skills.ts'
 import { ThreadExecution } from './thread-execution.ts'
@@ -45,15 +46,6 @@ type CreatedThread = {
 }
 
 const rejected = (reason: WorkspaceError['reason']) => () => new WorkspaceError({ reason })
-
-export const listedProject = (catalog: ThreadCatalog['Service'], project: string) =>
-  Effect.gen(function* () {
-    const projects = yield* catalog.projects.pipe(Effect.mapError(rejected('Unavailable')))
-
-    if (!projects.includes(project)) {
-      return yield* new WorkspaceError({ reason: 'NotFound' })
-    }
-  })
 
 export const existingWorktree = (
   catalog: ThreadCatalog['Service'],

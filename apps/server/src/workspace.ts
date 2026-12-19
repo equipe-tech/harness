@@ -16,6 +16,7 @@ import type {
   ThreadAlertPreview,
   ThreadAlertPreviewKey,
   ThreadDetail,
+  ThreadSessionState,
   Workspace,
 } from '@harness/contracts/workspace-rpc'
 import { workspaceProof } from '@harness/contracts/workspace-sync'
@@ -25,7 +26,7 @@ import {
   threadCatalogLayer,
   threadRunIsLive,
 } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, Layer, Option, Order } from 'effect'
+import { Context, Effect, Layer, Option, Order, Semaphore } from 'effect'
 import type { FileSystem, Scope } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -57,6 +58,7 @@ import {
 import type { ActiveThreadActivity, ActiveThreadTarget } from './workspace-snapshot.ts'
 import { workspaceThreadRows } from './workspace-thread-rows.ts'
 import type { EventRow, SavedRevision } from './workspace-thread-rows.ts'
+import { sessionSettings, threadSessionReader } from './workspace-thread-session.ts'
 import { startingSummary, toSummary } from './workspace-thread-summary.ts'
 import type { ThreadRow, ThreadStart } from './workspace-thread-summary.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -79,6 +81,9 @@ type ThreadRead = {
 type WorkspaceSnapshots<R = never> = {
   readonly readWorkspace: () => Effect.Effect<Workspace, WorkspaceError, R>
   readonly readThread: (id: ThreadId) => Effect.Effect<ThreadRead, WorkspaceError, R>
+  readonly GetThreadSession: (request: {
+    readonly id: ThreadId
+  }) => Effect.Effect<ThreadSessionState, WorkspaceError, R>
   readonly revision: (id: ThreadId) => Effect.Effect<ThreadRevision, WorkspaceError, R>
   readonly GetThreadAlertPreviews: (request: {
     readonly keys: ReadonlyArray<ThreadAlertPreviewKey>
@@ -146,6 +151,7 @@ const emptyWorkspace: LocalReader = {
   readWorkspace: () => Effect.succeed({ threads: [], preview: false }),
   summarizeActive: () => Effect.succeed(new Map()),
   readThread: () => Effect.fail(notFound()),
+  GetThreadSession: () => Effect.fail(notFound()),
   revision: () => Effect.succeed(emptyRevision),
   GetThreadAlertPreviews: () => Effect.succeed([]),
   GetThreadAttachment: () => Effect.fail(notFound()),
@@ -181,13 +187,10 @@ const makeReader = Effect.fnUntraced(function* (
   const threads = workspaceThreadRows(sql)
   const quotaFor = makeQuotaReader(sql, sources)
 
-  const settings = ({ model, thinking, speed, account }: ThreadSettings) => ({
+  const settings = (row: ThreadSettings) => ({
     host: machineName(),
-    model,
-    imageInput: sources.models.some(({ id, imageInput }) => id === model && imageInput),
-    thinking,
-    speed,
-    ...(typeof account === 'string' && { account }),
+    ...sessionSettings(sources, row),
+    ...(typeof row.account === 'string' && { account: row.account }),
   })
 
   const isLive = (id: ThreadId) =>
@@ -276,6 +279,7 @@ const makeReader = Effect.fnUntraced(function* (
         }
       }),
     summarizeActive: summarizeIds,
+    GetThreadSession: threadSessionReader(sources, threads),
     GetThreadAlertPreviews: ({ keys }) => threads.previews(keys),
     readThread: (id) =>
       Effect.gen(function* () {
@@ -453,6 +457,7 @@ export const localWorkspace = (
       }
 
       const readThread = (id: ThreadId) => read((reader) => reader.readThread(id))
+      const sessionReads = yield* Semaphore.make(2)
 
       return WorkspaceReader.of({
         ...(database && {
@@ -473,6 +478,8 @@ export const localWorkspace = (
           readWorkspace().pipe(Effect.provideService(ReaderPriority, 'Workspace')),
         readThread,
         GetThread: ({ id }) => Effect.map(readThread(id), ({ detail }) => detail),
+        GetThreadSession: (request) =>
+          sessionReads.withPermit(read((reader) => reader.GetThreadSession(request))),
         GetThreadAlertPreviews: (request) =>
           read((reader) => reader.GetThreadAlertPreviews(request)),
         GetThreadAttachment: (request) => read((reader) => reader.GetThreadAttachment(request)),
