@@ -1,5 +1,4 @@
 import { readServerState } from '@harness/server/local-connection'
-import { runLocalServer, runQuietServer } from '@harness/server/local-server'
 import { Effect, Option } from 'effect'
 import { Command, Flag } from 'effect/cli'
 
@@ -20,16 +19,36 @@ const terminated = Effect.callback<void>((resume) => {
   })
 })
 
+const serve = Effect.fnUntraced(function* (demo: boolean, quiet: boolean) {
+  if (demo) {
+    const { runPreviewServer } = yield* Effect.promise(
+      () => import('@harness/server/preview-server'),
+    )
+
+    return yield* runPreviewServer(quiet)
+  }
+
+  const { runLocalServer, runQuietServer } = yield* Effect.promise(
+    () => import('@harness/server/local-server'),
+  )
+
+  return yield* quiet ? runQuietServer : runLocalServer
+})
+
 export const serverCommand = Command.make(
   'server',
   {
+    demo: Flag.Boolean('demo').pipe(
+      Flag.withDefault(false),
+      Flag.withDescription('Start a preview with sample threads.'),
+    ),
     quiet: Flag.Boolean('quiet').pipe(
       Flag.withDefault(false),
       Flag.withDescription('Do not print the server URL or pairing link.'),
     ),
   },
-  ({ quiet }) =>
-    (quiet ? runQuietServer : runLocalServer).pipe(
+  ({ demo, quiet }) =>
+    serve(demo, quiet).pipe(
       Effect.raceFirst(terminated),
       Effect.catchTag('ServerOwnershipError', (error) =>
         Effect.map(readServerState(error.database), (state) =>

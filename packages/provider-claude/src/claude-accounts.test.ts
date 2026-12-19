@@ -1,10 +1,13 @@
 import { beforeAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provider'
-import { Effect, FileSystem } from 'effect'
+import { Deferred, Effect, Fiber, FileSystem, Stream } from 'effect'
+import { ChildProcessSpawner } from 'effect/process'
 
+import { makeClaudeAccounts } from './claude-accounts.ts'
 import { stubLayer } from './provider-claude.fixture.ts'
 
 const inspect = Effect.fnUntraced(function* (
@@ -112,4 +115,112 @@ test('accepts an explicit signed-out status even when the CLI exits nonzero', ()
   })
 
   expect(results.signedOut.missing.health.status).toBe('SignedOut')
+})
+
+test('checks each directory once per burst and never joins a sign-in check already in flight', async () => {
+  const result = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const cwd = yield* fs.makeTempDirectoryScoped()
+    const root = join(cwd, 'accounts')
+    const email = join(root, 'other', 'stub-email')
+
+    yield* fs.makeDirectory(join(root, 'other'), { recursive: true })
+
+    yield* fs.writeFileString(email, 'other@example.com')
+
+    const platform = yield* ChildProcessSpawner.ChildProcessSpawner
+    const observed = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+    let checks = 0
+    let hold = false
+
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.gen(function* () {
+        checks++
+
+        const child = yield* platform.spawn(command)
+
+        if (!hold) {
+          return child
+        }
+
+        hold = false
+
+        return ChildProcessSpawner.makeHandle({
+          ...child,
+          stdout: child.stdout.pipe(
+            Stream.tap(() => Deferred.succeed(observed, undefined)),
+            Stream.tap(() => Deferred.await(release)),
+          ),
+        })
+      }),
+    )
+
+    const accounts = yield* makeClaudeAccounts(
+      spawner,
+      fs,
+      {
+        command: process.execPath,
+        args: [fileURLToPath(new URL('./claude-stub.fixture.ts', import.meta.url))],
+        env: { CLAUDE_CONFIG_DIR: undefined, STUB_DEFAULT_EMAIL: 'one@example.com' },
+        cwd,
+        cacheTtl: '1h',
+      },
+      root,
+    )
+
+    const [one, other] = yield* accounts.list
+
+    if (!one || !other) {
+      return yield* Effect.die('Expected both sign-ins')
+    }
+
+    checks = 0
+
+    const resolved = yield* Effect.forEach(
+      [one, other, other, one, other, one],
+      ({ id }) => accounts.find(id),
+      { concurrency: 'unbounded' },
+    )
+
+    const burst = checks
+
+    hold = true
+
+    const pending = yield* Effect.forkChild(accounts.find(other.id))
+
+    yield* Deferred.await(observed)
+
+    yield* fs.writeFileString(email, 'changed@example.com')
+
+    const current = yield* accounts.find(other.id)
+
+    yield* Deferred.succeed(release, undefined)
+
+    return {
+      burst,
+      labels: resolved.map((entry) => entry?.label),
+      current,
+      prior: (yield* Fiber.join(pending))?.label,
+    }
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunServices.layer),
+    Effect.timeout('10 seconds'),
+    Effect.runPromise,
+  )
+
+  expect(result).toEqual({
+    burst: 2,
+    labels: [
+      'one@example.com',
+      'other@example.com',
+      'other@example.com',
+      'one@example.com',
+      'other@example.com',
+      'one@example.com',
+    ],
+    prior: 'other@example.com',
+    current: undefined,
+  })
 })

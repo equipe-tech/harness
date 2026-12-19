@@ -5,7 +5,7 @@ import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
 import { ThreadId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, Layer, Option, Stream } from 'effect'
+import { Deferred, Effect, Fiber, FileSystem, Layer, Option, Stream } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import { TestClock } from 'effect/testing'
 
@@ -13,12 +13,15 @@ import { accountKey } from './claude-accounts.ts'
 import {
   assistant,
   definition,
+  outcome,
   readEvents,
   request,
   stubLayer,
+  toolResponse,
   user,
   withStubLog,
 } from './provider-claude.fixture.ts'
+import { makeClaudeSessionPool } from './provider-claude.ts'
 
 const next = (previous: ModelRequest, answer: string, patch: Partial<ModelRequest> = {}) =>
   request(
@@ -92,6 +95,7 @@ const observeChildren = () => {
 
   return {
     childAt: (index: number) => Effect.map(launchAt(index), ({ child }) => child),
+    platform,
     launchAt,
     provide,
     run,
@@ -285,14 +289,106 @@ const capacity = () => {
   )
 }
 
+test('limits idle processes across directories while preserving a tool handoff and recent turns', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const { childAt, platform } = observeChildren()
+    const sessionPool = makeClaudeSessionPool()
+
+    const directory = Effect.gen(function* () {
+      const cwd = yield* fs.makeTempDirectoryScoped()
+      const context = yield* Layer.build(stubLayer({ cwd, sessionPool }, platform))
+
+      return (input: ModelRequest) => Effect.provideContext(readTurn(input), context)
+    })
+
+    const held = request([user('tool')])
+    const tool = yield* Layer.build(stubLayer({ sessionPool }, platform))
+
+    yield* Effect.provideContext(readEvents(held), tool)
+
+    const first = yield* directory
+    const second = yield* directory
+    const third = yield* directory
+    const recent = at('recent')
+    const oldest = at('oldest')
+    const another = at('another')
+
+    yield* first(recent)
+
+    yield* first(oldest)
+
+    yield* first(another)
+
+    yield* Effect.forEach(['four', 'five', 'six'], (name) => second(at(name)))
+
+    yield* Effect.forEach(['seven', 'eight'], (name) => third(at(name)))
+
+    expect(yield* first(next(recent, 'turn 1'))).toBe('turn 2')
+
+    yield* third(at('nine'))
+
+    expect(yield* first(next(another, 'turn 1'))).toBe('turn 2')
+    expect(yield* first(next(oldest, 'turn 1'))).toBe('turn 1')
+
+    const evicted = yield* childAt(2)
+    const retained = yield* childAt(1)
+
+    expect(yield* evicted.isRunning).toBe(false)
+    expect(yield* retained.isRunning).toBe(true)
+
+    const follow = request([
+      ...held.messages,
+      assistant(held, [toolResponse(0)]),
+      outcome(0, 'held result'),
+    ])
+
+    expect(yield* Effect.provideContext(readTurn(follow), tool)).toBe(
+      '[{"id":"mcp-10","value":"held result","failed":false}]',
+    )
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
+
+const accountAfterVersion = (checked: Deferred.Deferred<void>) =>
+  Layer.effect(
+    ChildProcessSpawner.ChildProcessSpawner,
+    Effect.map(ChildProcessSpawner.ChildProcessSpawner, (spawner) => {
+      let firstAccount = true
+
+      return ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          if (ChildProcess.isStandardCommand(command)) {
+            if (command.args.includes('--version')) {
+              yield* Effect.addFinalizer(() => Deferred.succeed(checked, undefined))
+            }
+
+            if (firstAccount && command.args.includes('auth')) {
+              firstAccount = false
+
+              yield* Deferred.await(checked)
+            }
+          }
+
+          return yield* spawner.spawn(command)
+        }),
+      )
+    }),
+  ).pipe(Layer.provideMerge(BunServices.layer))
+
 const versionRetry = () =>
   withStubLog((path) => {
+    const checked = Deferred.makeUnsafe<void>()
     const versionFile = `${path}.version`
 
     return Effect.runPromise(
       Effect.gen(function* () {
         yield* Effect.promise(() => Bun.write(versionFile, '0.1.0'))
 
+        const missing = yield* readEvents(
+          request([user('follow-up')], { account: Option.some('removed-account') }),
+        ).pipe(Effect.flip)
+
+        const completed = yield* Deferred.isDone(checked)
+        const launched = yield* Effect.promise(() => Bun.file(path).exists())
         const before = yield* readEvents(at('version')).pipe(Effect.flip)
 
         yield* Effect.promise(() => Bun.write(versionFile, '2.1.332'))
@@ -301,9 +397,24 @@ const versionRetry = () =>
 
         yield* Effect.promise(() => Bun.write(versionFile, '0.1.0'))
 
-        return { before, after, cached: yield* readEvents(at('cached-version')) }
+        return {
+          missing,
+          completed,
+          launched,
+          before,
+          after,
+          cached: yield* readEvents(at('cached-version')),
+        }
       }).pipe(
-        Effect.provide(stubLayer({ env: { STUB_VERSION_FILE: versionFile, STUB_LOG: path } })),
+        Effect.provide(
+          stubLayer(
+            {
+              accountsDirectory: dirname(path),
+              env: { STUB_VERSION_FILE: versionFile, STUB_LOG: path },
+            },
+            accountAfterVersion(checked),
+          ),
+        ),
       ),
     )
   })
@@ -400,6 +511,12 @@ describe('CLI version', () => {
 
   beforeAll(async () => {
     version = (await versionRetry()).output
+  })
+
+  test('reports a missing account after the incompatible CLI check finishes without starting a session', () => {
+    expect(version.completed).toBe(true)
+    expect(version.missing.reason).toBe('AccountChanged')
+    expect(version.launched).toBe(false)
   })
 
   test('retries a failed CLI version check and retains a successful check', () => {

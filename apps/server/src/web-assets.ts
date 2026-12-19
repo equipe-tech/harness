@@ -29,7 +29,13 @@ const developmentScripts = Effect.promise(async () => {
 
 class WebAssetsChanged extends Data.TaggedError('WebAssetsChanged') {}
 
-export const browserAssets = (directory = bundled ? web : undefined) =>
+const packagedClient = Bun.isStandaloneExecutable
+  ? new URL('../dist/web/', import.meta.url)
+  : bundled
+    ? web
+    : undefined
+
+export const browserAssets = (directory = packagedClient) =>
   Effect.gen(function* () {
     if (!directory) {
       return {

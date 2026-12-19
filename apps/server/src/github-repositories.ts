@@ -155,11 +155,9 @@ export class GitHubRepositories extends Context.Service<
 
         const checkOrigin = ({ owner, name, path }: GitHubProjectOrigin) =>
           Effect.gen(function* () {
-            const paths = yield* catalog.projects.pipe(Effect.mapError(unavailable))
+            const listed = yield* catalog.hasProject(path).pipe(Effect.mapError(unavailable))
 
-            return (
-              paths.includes(path) && (yield* checkoutOrigin(path)) === repositoryKey(owner, name)
-            )
+            return listed && (yield* checkoutOrigin(path)) === repositoryKey(owner, name)
           })
 
         const addedRepositories = Effect.gen(function* () {

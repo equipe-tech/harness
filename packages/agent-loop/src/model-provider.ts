@@ -177,6 +177,9 @@ interface ModelProviderService {
   readonly releaseSession?: (
     request: Pick<ModelRequest, 'threadId' | 'model'>,
   ) => Effect.Effect<void, ProviderError>
+  readonly discardToolExchange?: (
+    request: Pick<ModelRequest, 'threadId' | 'model'>,
+  ) => Effect.Effect<void>
   readonly accountControls?: ReadonlyArray<ProviderAccountControl>
 }
 
@@ -310,6 +313,8 @@ const routeModels = Effect.fnUntraced(function* (providers: ReadonlyArray<ModelP
     accountControls: providers.flatMap((provider) => provider.accountControls ?? []),
     releaseSession: (request) =>
       routes.get(request.model)?.provider.releaseSession?.(request) ?? Effect.void,
+    discardToolExchange: (request) =>
+      routes.get(request.model)?.provider.discardToolExchange?.(request) ?? Effect.void,
     stream: (request) => {
       const route = routes.get(request.model)
 

@@ -5,7 +5,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDeletion, WorktreeOutcome } from '@harness/contracts/workspace-rpc'
 import type { PendingDiscard } from '@harness/thread-runtime/thread-deletions'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import { Context, Data, Effect, FileSystem, Layer, Option, Semaphore } from 'effect'
+import { Context, Data, Effect, FileSystem, Layer, Option, Scope, Semaphore } from 'effect'
 
 import {
   forgetAutomaticBranch,
@@ -35,6 +35,7 @@ type DiscardPlan = {
 export class WorktreeReclaim extends Context.Service<
   WorktreeReclaim,
   {
+    readonly shared: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
     readonly exclusive: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
     readonly linked: (project: string, path: string) => Effect.Effect<boolean>
     readonly reserved: (path: string) => Effect.Effect<boolean>
@@ -62,14 +63,28 @@ const managedProject = (
 
 const unavailableInspection: WorktreeInspection = { _tag: 'Unavailable' }
 
+const concurrentPlacements = 2
+
 export const worktreeReclaimLayer = (worktrees: (project: string) => string = worktreeRoot) =>
   Layer.effect(
     WorktreeReclaim,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const { archives, branches, deletions } = yield* ThreadCatalog
-      const changes = yield* Semaphore.make(1)
-      const exclusive = changes.withPermits(1)
+      const admission = yield* Semaphore.make(1)
+      const placements = yield* Semaphore.make(concurrentPlacements)
+
+      const reserve =
+        (permits: number) =>
+        <A, E, R>(work: Effect.Effect<A, E, R>) =>
+          Effect.scopedWith((scope) =>
+            Effect.andThen(
+              admission.withPermit(Scope.provide(placements.takeScoped(permits), scope)),
+              work,
+            ),
+          )
+
+      const exclusive = reserve(concurrentPlacements)
 
       const canonical = (project: string, path: string) =>
         Effect.gen(function* () {
@@ -326,6 +341,7 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
       }).pipe(Effect.ignore)
 
       return WorktreeReclaim.of({
+        shared: reserve(1),
         exclusive,
         linked,
         reserved,

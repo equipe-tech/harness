@@ -1,4 +1,4 @@
-import { Schema } from 'effect'
+import { Schema, Struct } from 'effect'
 import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
 import {
@@ -113,6 +113,23 @@ export const ThreadDetail = Schema.Struct({
 
 export type ThreadDetail = typeof ThreadDetail.Type
 
+const ThreadSessionState = ThreadDetail.mapFields(
+  Struct.pick([
+    'id',
+    'cwd',
+    'coordinator',
+    'model',
+    'thinking',
+    'speed',
+    'imageInput',
+    'sequence',
+    'runId',
+    'pendingQuestion',
+  ]),
+)
+
+export type ThreadSessionState = typeof ThreadSessionState.Type
+
 export { ContinueWithModel, matchingQuota, ResumeSchedule, SetQuotaResume } from './quota-resume.ts'
 
 export const threadMetadataHeader = 'x-harness-thread-metadata'
@@ -169,6 +186,13 @@ export const NewChat = Schema.Struct({
 })
 
 export type NewChat = typeof NewChat.Type
+
+const ThreadOptions = Schema.Struct({
+  ...Struct.pick(NewChat.fields, ['models', 'model', 'thinking', 'speed']),
+  accounts: Schema.Array(AccountChoice),
+})
+
+export type ThreadOptions = typeof ThreadOptions.Type
 
 export { Checkout, ProjectCheckout } from './checkout.ts'
 
@@ -243,6 +267,11 @@ export const WorkspaceRpc = RpcGroup.make(
     success: ThreadDetail,
     error: WorkspaceError,
   }),
+  Rpc.make('GetThreadSession', {
+    payload: { id: ThreadId },
+    success: ThreadSessionState,
+    error: WorkspaceError,
+  }),
   Rpc.make('MarkThreadRead', {
     payload: { id: ThreadId, sequence: Schema.Natural },
     error: WorkspaceError,
@@ -282,6 +311,11 @@ export const WorkspaceRpc = RpcGroup.make(
     error: WorkspaceError,
   }),
   Rpc.make('GetNewChat', { success: NewChat, error: WorkspaceError }),
+  Rpc.make('GetThreadOptions', {
+    payload: { includeAccounts: Schema.Boolean },
+    success: ThreadOptions,
+    error: WorkspaceError,
+  }),
   Rpc.make('GetProviderUsage', {
     payload: Schema.UndefinedOr(Schema.Struct({ force: Schema.Boolean })),
     success: ProviderUsage,

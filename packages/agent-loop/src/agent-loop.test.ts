@@ -20,7 +20,7 @@ import {
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
 import { codeModeCatalog } from './code-mode-tools.ts'
-import { ProviderError } from './model-provider.ts'
+import { ModelProvider, ProviderError } from './model-provider.ts'
 import type { ProviderEvent } from './model-provider.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { Tool } from './tool-registry.ts'
@@ -577,6 +577,16 @@ test('records cancellation once and tells the next model request', async () => {
     stop,
   ])
 
+  const released: Array<{ readonly threadId: string; readonly model: string }> = []
+
+  const observed = Layer.effect(
+    ModelProvider,
+    Effect.map(ModelProvider, (service) => ({
+      ...service,
+      discardToolExchange: (target) => Effect.sync(() => released.push(target)).pipe(Effect.asVoid),
+    })),
+  ).pipe(Layer.provide(provider.layer))
+
   const tools: Array<Tool> = [
     testTool('block', {
       lockMode: 'exclusive',
@@ -589,7 +599,7 @@ test('records cancellation once and tells the next model request', async () => {
   ]
 
   const { events, toolInterrupted } = await runWithLoop(
-    provider.layer,
+    observed,
     tools,
     Effect.gen(function* () {
       const loop = yield* AgentLoop
@@ -609,6 +619,8 @@ test('records cancellation once and tells the next model request', async () => {
 
       const events = yield* store.read(thread)
       const toolInterrupted = yield* Deferred.isDone(interrupted)
+
+      expect(released).toEqual([{ threadId: 'thread', model: 'stub' }])
 
       yield* loop.submit(thread, 'what happened?', 'FollowUp')
 

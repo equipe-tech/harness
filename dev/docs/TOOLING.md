@@ -9,11 +9,8 @@ The root override keeps Electron and Bun on one set of `@types/node` declaration
 
 [`bunfig.toml`](../../bunfig.toml) configures the isolated linker and a seven-day minimum registry release age.
 The isolated linker resolves only declared dependencies, so an undeclared import fails to install or type check.
-The release age policy excludes these packages:
-
-- `effect`, `typescript`, and `bun-types`, which the repository adopts on release.
-- `@effect/sql-sqlite-bun`, which uses the same release as `effect`.
-- `@interfere/landmines` and `@nkzw/oxlint-config`, which the lint presets pin to releases younger than the window.
+The release age policy currently excludes `@types/bun` and its matching `bun-types` package so the declarations can move with the runtime.
+Keep `@types/bun` on the release pinned by `packageManager`.
 
 For a dependency update, review those exceptions and remove an entry once its pinned release passes the window.
 
@@ -41,6 +38,8 @@ Both checks read source text, so they follow the formatter's layout and compare 
 `bun run test` runs every `*.test.ts` file in parallel workers, isolates modules per file, and runs in random order.
 [`bunfig.toml`](../../bunfig.toml) loads [`dev/scripts/test-environment.ts`](../scripts/test-environment.ts), which removes `HARNESS_DATABASE` and `HARNESS_PORT` before each test file. A shell inside a Harness thread inherits both, and a spawned CLI or server would otherwise reach the live database and server instead of its temporary home.
 No suite retries a failed test.
+
+Run `bun run test:native` to build the optional [native executable](GETTING_STARTED.md#build-the-native-cli-and-server) and exercise the [CLI suite](../../apps/cli/src/main.test.ts) against it. The suite copies the executable and its runtime directory into a temporary directory with spaces in its name. The normal test command uses the source bundle.
 
 On a machine with a graphical session, run `bun run --cwd apps/desktop smoke` to exercise Electron with a disposable profile. The smoke check pairs through one private socket, stops that server, and launches again against another port. It checks that only the primary instance requests pairing and that neither TCP listener receives desktop traffic.
 
@@ -94,6 +93,16 @@ The [event counters](../scripts/code-mode-events.ts) work on scripted and record
 - `discoveryCells` counts started `exec` cells whose entire source is `api()`, `api("name")` or `api({query: "files", limit: 3})`. The first two accept `.trim()`. All accept a `text(...)` wrapper or a trailing semicolon. Ranked requests must be literal JSON5 objects containing `query` or `namespace`, not expressions. This classifies an attempt, not whether the runtime accepted the options. It misses aliases, comments, pragmas and lookups mixed with other code.
 - `discoveryOnlyResponses` counts ended responses with at least one such call and no other tool calls. Two parallel lookups in one response count once. This does not establish how many requests the model would have made without discovery.
 - `discoveryBytes` sums UTF-8 JSON bytes of successful direct results from those cells, including status text, not subsequent waits or replay.
+
+### Resume an audit after compaction
+
+Run `bun dev/scripts/code-mode-continuity.ts` from the repository root. The [offline driver](../scripts/code-mode-continuity.ts) runs each strategy in a fresh temporary project with SQLite workers, a scripted provider and real Code Mode cells. It reads 20 logs, accepts a correction to the counting rule and records an unrelated task. It then closes the runtime, removes the logs and restarts with a smaller context window. The first resumed request must exclude the log contents and the compaction must cover the correction.
+
+Compare individual event reads with inclusive ranges at two page sizes. Each strategy must recover the source results from the thread, honor the correction, write the expected counts per file and return the same report to the provider. A mismatch fails the run. The first log places evidence beyond a search snippet.
+
+For a range, parse the JSON string and pass `next` back unchanged until it is absent. Append fragments with the same sequence before processing a record. A page contains up to 32 readable events and up to `limit` code points of text across those events. The default is 4,000 and the maximum is 8,000. The driver's `interval` function shows the complete loop.
+
+Each JSON line reports the resumed work. `elapsedMs` includes submission and the loop. `savedEventBytes` measures the JSON encoding of the new events. The adapter byte counts use the same definitions as the offline comparison. The provider follows a fixed script, so this checks the available evidence and the result of each strategy. Use real trials to measure how often a model chooses a strategy.
 
 ## Compare real model trials (opt-in)
 
@@ -162,7 +171,7 @@ The [recording reader](../scripts/code-mode-recording.ts) opens the named databa
 The `Required validation` job runs `bun run verify` and `bun run test`.
 The `next` ruleset requires a pull request, `Required validation`, and `Secret scan`, and merges through the merge queue.
 Pull requests from forks run workflows only after a maintainer approves them.
-The [setup action](../../.github/actions/setup/action.yml) installs Bun canary and restores `node_modules` by the hash of `bun.lock` and `bunfig.toml`.
+The [setup action](../../.github/actions/setup/action.yml) installs the Bun release pinned in `package.json` and restores `node_modules` by the hash of `bun.lock` and `bunfig.toml`.
 On a miss, it installs with `bun install --frozen-lockfile --ignore-scripts` and saves the cache outside pull requests.
 
 ## Hooks and secret scanning

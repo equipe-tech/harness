@@ -1,5 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { Deferred, Duration, Effect } from 'effect'
+import { Deferred, Duration, Effect, Semaphore } from 'effect'
 import type { Clock, Scope } from 'effect'
 
 import type { ClaudeProcess } from './claude-process.ts'
@@ -12,20 +12,43 @@ export type Parked = {
   readonly held: ToolExchange | undefined
 }
 
-type Entry = Parked & { readonly taken: Deferred.Deferred<void> }
+type Entry = Parked & {
+  readonly taken: Deferred.Deferred<void>
+  readonly retire: (background?: boolean) => Effect.Effect<void>
+}
 
-const maxParked = 4
+const maxIdlePerDirectory = 4
+const maxIdle = 8
 const idleTimeout = Duration.hours(1)
 
-export const makeSessionCache = (owner: Scope.Scope, clock: Clock.Clock) => {
-  const parked = new Map<ThreadId, Entry>()
+export const makeClaudeSessionPool = () => {
+  const idle = new Set<Entry>()
+  const closing = Semaphore.makeUnsafe(2)
+
+  return (owner: Scope.Scope, clock: Clock.Clock) => makeSessionCache(owner, clock, idle, closing)
+}
+
+const makeSessionCache = (
+  owner: Scope.Scope,
+  clock: Clock.Clock,
+  idle: Set<Entry>,
+  closing: Semaphore.Semaphore,
+) => {
+  const ready = new Map<ThreadId, Entry>()
+  const exchanges = new Map<ThreadId, Entry>()
   const retiring = new Map<ThreadId, Deferred.Deferred<void>>()
 
+  const parked = (id: ThreadId) => ready.get(id) ?? exchanges.get(id)
+
   const remove = (id: ThreadId) => {
-    const entry = parked.get(id)
+    const entry = parked(id)
 
     if (entry) {
-      parked.delete(id)
+      ready.delete(id)
+
+      exchanges.delete(id)
+
+      idle.delete(entry)
 
       Deferred.doneUnsafe(entry.taken, Effect.void)
     }
@@ -33,8 +56,8 @@ export const makeSessionCache = (owner: Scope.Scope, clock: Clock.Clock) => {
     return entry
   }
 
-  const retire = Effect.fnUntraced(function* (id: ThreadId, entry: Entry) {
-    if (parked.get(id) !== entry) {
+  const retire = Effect.fnUntraced(function* (id: ThreadId, entry: Entry, background = false) {
+    if (parked(id) !== entry) {
       return
     }
 
@@ -44,7 +67,7 @@ export const makeSessionCache = (owner: Scope.Scope, clock: Clock.Clock) => {
 
     remove(id)
 
-    yield* entry.process.retire.pipe(
+    const close = entry.process.retire.pipe(
       Effect.ensuring(
         Effect.sync(() => {
           retiring.delete(id)
@@ -53,26 +76,47 @@ export const makeSessionCache = (owner: Scope.Scope, clock: Clock.Clock) => {
         }),
       ),
     )
+
+    if (background && (yield* closing.takeIfAvailable(1))) {
+      yield* close.pipe(
+        Effect.ensuring(closing.release(1)),
+        Effect.uninterruptible,
+        Effect.forkIn(owner, { startImmediately: true }),
+      )
+    } else {
+      yield* close
+    }
   }, Effect.uninterruptible)
 
   const park = Effect.fnUntraced(function* (id: ThreadId, session: Parked) {
-    const entry = { ...session, taken: Deferred.makeUnsafe<void>() }
+    const entry: Entry = {
+      ...session,
+      taken: Deferred.makeUnsafe<void>(),
+      retire: (background) => retire(id, entry, background),
+    }
 
-    parked.set(id, entry)
+    if (session.held === undefined) {
+      ready.set(id, entry)
 
-    if (parked.size > maxParked) {
-      const oldest = parked.entries().next()
+      idle.add(entry)
 
-      if (!oldest.done) {
-        yield* retire(...oldest.value)
+      if (ready.size > maxIdlePerDirectory) {
+        yield* ready.values().next().value?.retire() ?? Effect.void
       }
+
+      if (idle.size > maxIdle) {
+        yield* idle.values().next().value?.retire(true) ?? Effect.void
+      }
+    } else {
+      exchanges.set(id, entry)
     }
 
     yield* Effect.raceFirst(
       clock.sleep(idleTimeout).pipe(Effect.as(true)),
       Deferred.await(entry.taken).pipe(Effect.as(false)),
     ).pipe(
-      Effect.flatMap((expired) => (expired ? retire(id, entry) : Effect.void)),
+      Effect.flatMap((expired) => (expired ? entry.retire() : Effect.void)),
+      Effect.ensuring(Effect.sync(() => idle.delete(entry))),
       Effect.forkIn(owner, { startImmediately: true }),
     )
   })
@@ -87,5 +131,8 @@ export const makeSessionCache = (owner: Scope.Scope, clock: Clock.Clock) => {
     return remove(id)
   })
 
-  return { park, take }
+  const discardToolExchange = (id: ThreadId) =>
+    Effect.suspend(() => exchanges.get(id)?.retire() ?? Effect.void)
+
+  return { park, take, discardToolExchange }
 }

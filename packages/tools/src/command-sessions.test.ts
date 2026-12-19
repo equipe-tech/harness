@@ -6,6 +6,34 @@ import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Context, Deferred, Effect, Exit, Fiber, FileSystem, Layer, Option } from 'effect'
 
 import { CommandSessions } from './command-sessions.ts'
+import { stageCommandRipgrep } from './ripgrep-binary.ts'
+
+test('native commands get only the verified rg in a private directory until the layer closes', async () => {
+  const result = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+
+    const directory = yield* Effect.gen(function* () {
+      const staged = yield* stageCommandRipgrep
+
+      expect((yield* fs.stat(staged)).mode & 0o777).toBe(0o700)
+      expect(yield* fs.readDirectory(staged)).toEqual(['rg'])
+
+      const rg = Bun.which('rg', { PATH: staged })
+
+      expect(rg).toBe(join(staged, 'rg'))
+
+      const version = yield* Effect.promise(() => Bun.$`${join(staged, 'rg')} --version`.text())
+
+      expect(version).toMatch(/^ripgrep \d+/)
+
+      return staged
+    }).pipe(Effect.scoped)
+
+    return yield* fs.exists(directory)
+  }).pipe(Effect.provide(BunServices.layer), Effect.runPromise)
+
+  expect(result).toBe(false)
+})
 
 test('holds launches until checkout work finishes and never starts an interrupted waiter', async () => {
   await Effect.runPromise(

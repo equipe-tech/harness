@@ -13,6 +13,7 @@ import {
   Duration,
   Effect,
   Exit,
+  Fiber,
   FileSystem,
   Layer,
   Option,
@@ -22,7 +23,7 @@ import { ChildProcessSpawner } from 'effect/process'
 
 import { makeClaudeAccountControl } from './claude-account-control.ts'
 import type { ClaudeAccount } from './claude-accounts.ts'
-import { defaultAccountsDirectory, makeClaudeAccounts, readAccount } from './claude-accounts.ts'
+import { defaultAccountsDirectory, makeClaudeAccounts } from './claude-accounts.ts'
 import { billingError, importHistory, streamEpisode } from './claude-episode.ts'
 import { promptCacheTtl, supportsStructuredImport } from './claude-launch.ts'
 import { claudeModels } from './claude-models.ts'
@@ -33,15 +34,18 @@ import { invalidResponse, userLine } from './cli-protocol.ts'
 import { labeledHistory, userBlocks } from './history-import.ts'
 import { makeToolAliases } from './mcp-inband.ts'
 import type { ToolAliases } from './mcp-inband.ts'
-import { makeSessionCache } from './session-cache.ts'
+import { makeClaudeSessionPool } from './session-cache.ts'
 import type { Parked } from './session-cache.ts'
 import { acknowledge, launchSignature, planRequest } from './session-plan.ts'
 import type { ClaudeSession, RequestPlan } from './session-plan.ts'
 import { makeExchange } from './tool-exchange.ts'
 
+export { makeClaudeSessionPool }
+
 export type ClaudeOptions = Partial<ClaudeCommand> & {
   readonly allowUsageCredits?: boolean
   readonly accountsDirectory?: string
+  readonly sessionPool?: ReturnType<typeof makeClaudeSessionPool>
 }
 
 const accountChanged = () =>
@@ -107,7 +111,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
 
   const accounts = yield* makeClaudeAccounts(spawner, fs, command, accountsRoot)
 
-  const sessions = makeSessionCache(owner, yield* Clock.Clock)
+  const sessions = (options.sessionPool ?? makeClaudeSessionPool())(owner, yield* Clock.Clock)
   const billingFailures = new Map<ThreadId, ProviderError>()
   const allowUsageCredits = options.allowUsageCredits ?? false
   const inFlight = new Set<ThreadId>()
@@ -154,7 +158,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
 
   const resolveAccount = Effect.fnUntraced(function* (requested: ModelRequest['account']) {
     if (Option.isNone(requested)) {
-      return yield* readAccount(spawner, command, undefined)
+      return yield* accounts.verify(undefined)
     }
 
     const account = yield* accounts.find(requested.value)
@@ -168,6 +172,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
 
   const serve = Effect.fnUntraced(function* (request: ModelRequest) {
     const { threadId } = request
+    const checking = yield* Effect.forkScoped(version)
     const resolved = yield* resolveAccount(request.account)
     const account = Option.getOrUndefined(resolved)
     const launchCommand = launchFor(account?.directory)
@@ -199,7 +204,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
 
     const checkRunBilling = checkBilling(threadId)
 
-    const installed = yield* version
+    const installed = yield* Fiber.join(checking)
     const signature = launchSignature(request, command.cwd, account)
 
     const state: ClaudeSession =
@@ -372,6 +377,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
     accounts: () => Effect.map(accounts.list, (list) => list.map(publicAccount)),
     accountControls: [makeClaudeAccountControl(spawner, fs, command, accountsRoot, accounts)],
     stream: (request) => Stream.unwrap(serve(request)),
+    discardToolExchange: ({ threadId }) => sessions.discardToolExchange(threadId),
     releaseSession: ({ threadId }) =>
       Effect.gen(function* () {
         const session = yield* sessions.take(threadId)

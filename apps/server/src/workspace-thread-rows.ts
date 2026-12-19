@@ -95,27 +95,33 @@ const threadQueries = (
     ? sql`thread_events INDEXED BY thread_events_lifecycle`
     : sql`thread_events`
 
-  const latestLifecycle = sql`
-    SELECT sequence FROM ${lifecycleTable} WHERE thread_id = t.id AND ${lifecycle}
-    ORDER BY sequence DESC LIMIT 1
-  `
+  const runLifecycle = (id: Statement.Fragment) => {
+    const latest = sql`
+      SELECT sequence FROM ${lifecycleTable} WHERE thread_id = ${id} AND ${lifecycle}
+      ORDER BY sequence DESC LIMIT 1
+    `
 
-  const previousRunEnd = sql`
-    SELECT sequence FROM ${lifecycleTable} WHERE thread_id = t.id AND sequence < (${latestLifecycle})
-      AND ${lifecycle} AND ${tag} IN ('RunEnded', 'RunCancelled')
-    ORDER BY sequence DESC LIMIT 1
-  `
+    const previousEnd = sql`
+      SELECT sequence FROM ${lifecycleTable} WHERE thread_id = ${id} AND sequence < (${latest})
+        AND ${lifecycle} AND ${tag} IN ('RunEnded', 'RunCancelled')
+      ORDER BY sequence DESC LIMIT 1
+    `
+
+    return tables.events
+      ? sql`(SELECT json_group_array(json_object('sequence', sequence, 'recordedAt', eventTime, 'data', payload))
+          FROM (
+            SELECT sequence, ${recordedAt} AS eventTime, payload FROM ${lifecycleTable}
+            WHERE thread_id = ${id} AND sequence > COALESCE((${previousEnd}), 0) AND ${lifecycle}
+            ORDER BY sequence
+          ))`
+      : sql`'[]'`
+  }
 
   const activityFields = tables.events
     ? sql`
     (SELECT CASE WHEN typeof(${recordedAt}) = 'integer' AND ${recordedAt} BETWEEN 0 AND ${Number.MAX_SAFE_INTEGER}
       THEN ${recordedAt} END FROM thread_events WHERE thread_id = t.id ORDER BY sequence DESC LIMIT 1) AS lastActivityAt,
-    (SELECT json_group_array(json_object('sequence', sequence, 'recordedAt', eventTime, 'data', payload))
-      FROM (
-        SELECT sequence, ${recordedAt} AS eventTime, payload FROM ${lifecycleTable}
-        WHERE thread_id = t.id AND sequence > COALESCE((${previousRunEnd}), 0) AND ${lifecycle}
-        ORDER BY sequence
-      )) AS lifecycle
+    ${runLifecycle(sql`t.id`)} AS lifecycle
   `
     : sql`NULL AS lastActivityAt, '[]' AS lifecycle`
 
@@ -179,27 +185,7 @@ const threadQueries = (
           THEN ${recordedAt} END FROM thread_events WHERE thread_id = ${id} ORDER BY sequence DESC LIMIT 1)`
       : sql`NULL`
 
-    const latest = sql`
-      SELECT sequence FROM ${lifecycleTable} WHERE thread_id = ${id} AND ${lifecycle}
-      ORDER BY sequence DESC LIMIT 1
-    `
-
-    const previousEnd = sql`
-      SELECT sequence FROM ${lifecycleTable} WHERE thread_id = ${id} AND sequence < (${latest})
-        AND ${lifecycle} AND ${tag} IN ('RunEnded', 'RunCancelled')
-      ORDER BY sequence DESC LIMIT 1
-    `
-
-    const events = tables.events
-      ? sql`(SELECT json_group_array(json_object('sequence', sequence, 'recordedAt', eventTime, 'data', payload))
-          FROM (
-            SELECT sequence, ${recordedAt} AS eventTime, payload FROM ${lifecycleTable}
-            WHERE thread_id = ${id} AND sequence > COALESCE((${previousEnd}), 0) AND ${lifecycle}
-            ORDER BY sequence
-          ))`
-      : sql`'[]'`
-
-    return sql`${derived} AS derivedTitle, ${lastTime} AS lastActivityAt, ${events} AS lifecycle`
+    return sql`${derived} AS derivedTitle, ${lastTime} AS lastActivityAt, ${runLifecycle(id)} AS lifecycle`
   }
 
   const listByIds = SqlSchema.findAll({
@@ -228,6 +214,24 @@ const threadQueries = (
     execute: (id) => sql`SELECT ${threadFields}, t.speed, ${account} AS account,
       ${columns.resume} AS resume,
       t.system_prompt AS systemPrompt FROM threads t WHERE t.id = ${id}`,
+  })
+
+  const session = SqlSchema.findOneOption({
+    Request: ThreadId,
+    Result: Schema.Struct({
+      cwd: ThreadRow.fields.cwd,
+      model: ThreadRow.fields.model,
+      thinking: ThreadRow.fields.thinking,
+      speed: SavedThread.fields.speed,
+      coordinator: ThreadRow.fields.coordinator,
+      sequence: Schema.Natural,
+      lifecycle: Schema.String,
+    }),
+    execute: (id) => sql`
+      SELECT t.cwd, t.model, t.thinking, t.speed, ${coordinator} AS coordinator,
+        ${lastSequence} AS sequence, ${runLifecycle(sql`t.id`)} AS lifecycle
+      FROM threads t WHERE t.id = ${id}
+    `,
   })
 
   const revision = SqlSchema.findOneOption({
@@ -266,6 +270,7 @@ const threadQueries = (
     findEventActivity,
     findActivity,
     find,
+    session,
     revision,
     events,
   }
@@ -345,6 +350,7 @@ export const workspaceThreadRows = (sql: SqlClient.SqlClient) => {
         }),
       ),
     find: (id: ThreadId) => lookup(id, (queries) => queries.find(id)),
+    session: (id: ThreadId) => lookup(id, (queries) => queries.session(id)),
     revision: (id: ThreadId) => lookup(id, (queries) => queries.revision(id)),
   }
 }

@@ -93,3 +93,5 @@ The Claude provider recognizes an overflow by the error text of the CLI. That te
 - pi compaction: [`packages/coding-agent/src/core/compaction` at `d1b37c4`](https://github.com/earendil-works/pi/tree/d1b37c4a9e473203244dec74d1beb49cf35bf85a/packages/coding-agent/src/core/compaction).
 
 2026-12-10: [ADR-0053](0053-cap-the-compaction-window.md) amends items 3, 6, and 11. The trigger, the retained tail, and the summary budget use the compaction window, the context window capped at 500,000 tokens.
+
+2026-12-18 - The [recall tool](../../../packages/tools/src/recall.ts) also accepts an inclusive range of sequences. It applies the visibility rules in item 13 and returns a cursor for the next slice of text.

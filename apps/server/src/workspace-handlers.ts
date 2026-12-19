@@ -96,15 +96,6 @@ export const workspaceHandlers = (live: boolean, port: number) =>
 
         const published = () => Effect.sync(() => execution.changes.publishWorkspace())
 
-        const inProject = (project: string) =>
-          folders.list.pipe(
-            Effect.flatMap((projects) =>
-              projects.some(({ path }) => path === project)
-                ? Effect.void
-                : Effect.fail(new WorkspaceError({ reason: 'NotFound' })),
-            ),
-          )
-
         return {
           GetServerStatus: () => status.read(port),
           ReportWorkspaceRecovery: ({ cause, outcome, recoveryMs, connectedMs }) =>
@@ -120,6 +111,8 @@ export const workspaceHandlers = (live: boolean, port: number) =>
               Effect.ignore,
             ),
           GetThread: reader.GetThread,
+          GetThreadSession: reader.GetThreadSession,
+          GetThreadOptions: ({ includeAccounts }) => folders.threadOptions(includeAccounts),
           GetThreadAlertPreviews: reader.GetThreadAlertPreviews,
           DeleteBackgroundCommand: (request) =>
             deleteBackgroundCommand(live ? execution.background : undefined, request),
@@ -196,17 +189,17 @@ export const workspaceHandlers = (live: boolean, port: number) =>
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           GetProjectDefaults: () => folders.defaults,
           GetProjectNamingSettings: ({ project }) =>
-            inProject(project).pipe(Effect.andThen(naming.get(project))),
+            folders.ensureListed(project).pipe(Effect.andThen(naming.get(project))),
           SetProjectNamingSettings: () =>
             Effect.fail(new WorkspaceError({ reason: live ? 'InvalidSettings' : 'ReadOnly' })),
           UpdateProjectNamingSetting: live
             ? ({ project, change }) =>
                 Effect.gen(function* () {
-                  yield* inProject(project)
+                  yield* folders.ensureListed(project)
 
                   const models =
                     change.field === 'namingModel' && change.value !== null
-                      ? (yield* folders.newChat).models
+                      ? (yield* folders.threadOptions(false)).models
                       : []
 
                   return yield* naming.update(project, change, models)

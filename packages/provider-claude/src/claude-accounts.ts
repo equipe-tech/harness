@@ -3,7 +3,17 @@ import { join } from 'node:path'
 
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import type { ProviderAccount } from '@harness/agent-loop/model-provider'
-import { Array as Arr, Clock, Effect, Option, Schema, Semaphore, Stream } from 'effect'
+import {
+  Array as Arr,
+  Clock,
+  Effect,
+  Option,
+  Request,
+  RequestResolver,
+  Schema,
+  Semaphore,
+  Stream,
+} from 'effect'
 import type { FileSystem } from 'effect'
 import type { ChildProcessSpawner } from 'effect/process'
 import { ChildProcess } from 'effect/process'
@@ -28,6 +38,12 @@ export type ClaudeAccount = ProviderAccount & {
   readonly organization?: string
 }
 
+interface VerifySignIn extends Request.Request<Option.Option<ClaudeAccount>, ProviderError> {
+  readonly directory: string | undefined
+}
+
+const verifySignIn = Request.of<VerifySignIn>()
+
 const AuthStatus = Schema.Struct({
   loggedIn: Schema.Boolean,
   email: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -38,6 +54,7 @@ const AuthStatus = Schema.Struct({
 const decodeStatus = Schema.decodeUnknownOption(Schema.fromJsonString(AuthStatus))
 
 const statusTtl = 30_000
+const probeLimit = 4
 
 export const accountKey = (email: string, organization: string | undefined) =>
   new Bun.CryptoHasher('sha256')
@@ -154,6 +171,27 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
 ) {
   const permits = yield* Semaphore.make(1)
   const changes = yield* Semaphore.make(1)
+  const probes = yield* Semaphore.make(probeLimit)
+
+  const collect = probes
+    .withPermitsIfAvailable(probeLimit)(Effect.void)
+    .pipe(
+      Effect.flatMap((idle) => (Option.isSome(idle) ? Effect.yieldNow : Effect.sleep('8 millis'))),
+    )
+
+  const checks = RequestResolver.makeGrouped<VerifySignIn, string | undefined>({
+    key: ({ request }) => request.directory,
+    resolver: Effect.fnUntraced(function* (entries, directory) {
+      const current = yield* probes.withPermit(readAccount(spawner, command, directory))
+
+      for (const entry of entries) {
+        yield* Request.succeed(entry, current)
+      }
+    }),
+  }).pipe(RequestResolver.setDelayEffect(collect))
+
+  const verify = (directory: string | undefined) =>
+    Effect.request(verifySignIn({ directory }), checks)
 
   const readAll = Effect.gen(function* () {
     const { directories, incomplete } = yield* accountDirectories(fs, root)
@@ -161,7 +199,7 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
     const [found, failures] = yield* Effect.partition(
       [undefined, ...directories],
       (directory) => readAccount(spawner, command, directory),
-      { concurrency: 4 },
+      { concurrency: probeLimit },
     )
 
     return { accounts: Arr.getSomes(found), incomplete: incomplete || failures.length > 0 }
@@ -220,13 +258,14 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
 
   const find = (id: string) =>
     Effect.gen(function* () {
-      const listed = (yield* list).find((account) => account.id === id)
+      const listed = (yield* cachedSnapshot(false)).accounts.find((account) => account.id === id)
 
-      if (
-        listed !== undefined &&
-        (yield* signedInAs(listed).pipe(Effect.orElseSucceed(() => false)))
-      ) {
-        return listed
+      if (listed !== undefined) {
+        const current = yield* verify(listed.directory).pipe(Effect.orElseSucceed(Option.none))
+
+        if (Option.isSome(current) && current.value.id === id) {
+          return current.value
+        }
       }
 
       return (yield* fresh).find((account) => account.id === id)
@@ -344,6 +383,7 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
     list,
     fresh,
     find,
+    verify,
     signedInAs,
     retain,
     abandon,

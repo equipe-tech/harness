@@ -1,4 +1,3 @@
-import { localService } from '@harness/server/service-lifecycle'
 import type { ServiceOperation } from '@harness/server/service-lifecycle'
 import { Console, Effect } from 'effect'
 import { Command } from 'effect/cli'
@@ -7,7 +6,8 @@ import { reportError } from './terminal-output.ts'
 
 const operation = (action: ServiceOperation, description: string) =>
   Command.make(action, {}, () =>
-    localService(action).pipe(
+    Effect.promise(() => import('@harness/server/service-lifecycle')).pipe(
+      Effect.flatMap(({ localService }) => localService(action)),
       Effect.flatMap(Console.log),
       Effect.catch((error) =>
         Effect.sync(() =>

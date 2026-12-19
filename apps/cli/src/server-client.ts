@@ -28,7 +28,7 @@ export const serverFileErrors = {
 }
 
 const connect = Effect.gen(function* () {
-  const { url, socket, authorization, http } = yield* localServer
+  const { url, socket, authorization, http, threadSession } = yield* localServer
 
   const protocol = (path: string) =>
     RpcClient.layerProtocolHttp({ url: new URL(path, url).href }).pipe(
@@ -55,6 +55,8 @@ const connect = Effect.gen(function* () {
   return {
     ...client,
     ...uploads,
+    GetThreadSession: threadSession ? client.GetThreadSession : client.GetThread,
+    GetThreadOptions: threadSession ? client.GetThreadOptions : () => client.GetNewChat(),
     FollowThread: (request: FollowThread) =>
       Stream.unwrap(
         Effect.map(RpcClient.make(WorkspaceLiveRpc), (rpc) =>

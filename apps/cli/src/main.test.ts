@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import {
   chmod,
+  cp,
   lstat,
   mkdir,
   mkdtemp,
@@ -46,7 +47,11 @@ const cellWorker = fileURLToPath(
 
 const home = await realpath(await mkdtemp(join(tmpdir(), 'harness-cli-')))
 
-const binary = join(home, 'harness.js')
+const native = process.env.HARNESS_TEST_NATIVE === '1'
+const portable = join(home, 'Portable Harness')
+
+const command = native ? [join(portable, 'harness')] : [process.execPath, join(home, 'harness.js')]
+
 const project = join(home, 'project ')
 const neighboringProject = join(home, 'project')
 const cwd = join(project, 'subdir')
@@ -63,7 +68,7 @@ const start = (
   env: Readonly<Record<string, string>> = {},
 ) =>
   Bun.spawn({
-    cmd: [process.execPath, binary, ...args],
+    cmd: [...command, ...args],
     cwd: directory,
     detached: true,
     env: {
@@ -170,21 +175,22 @@ const stop = (child: HarnessProcess) => {
   }
 }
 
-const serve = async (stateDirectory: string, env: Readonly<Record<string, string>> = {}) => {
-  const ready = Promise.withResolvers<void>()
-  const child = start(stateDirectory, home, ['server'], { HARNESS_PORT: '0', ...env })
+const runningServer = async (child: HarnessProcess, announcement: RegExp) => {
+  const ready = Promise.withResolvers<URL>()
 
   servers.add(child)
 
   const ending = result(child, {
     stdout: collect(child.stdout, (text) => {
-      if (text.includes('Pairing link: ')) {
-        ready.resolve()
+      const address = announcement.exec(text)?.[1]
+
+      if (address) {
+        ready.resolve(new URL(address))
       }
     }),
   })
 
-  await Promise.race([
+  const url = await Promise.race([
     ready.promise,
     ending.then(({ code, err }) => {
       throw new Error(`The Harness server exited with ${code}.\n${err}`)
@@ -192,6 +198,7 @@ const serve = async (stateDirectory: string, env: Readonly<Record<string, string
   ])
 
   return {
+    url,
     ending,
     close: async () => {
       child.kill('SIGTERM')
@@ -202,6 +209,12 @@ const serve = async (stateDirectory: string, env: Readonly<Record<string, string
     },
   }
 }
+
+const serve = (stateDirectory: string, env: Readonly<Record<string, string>> = {}) =>
+  runningServer(
+    start(stateDirectory, home, ['server'], { HARNESS_PORT: '0', ...env }),
+    /Harness: (\S+)\s+Pairing link: /u,
+  )
 
 const withServer = async <A>(
   stateDirectory: string,
@@ -336,15 +349,27 @@ const observeCancellationFailure = async () => {
   }
 }
 
+const stageCli = async () => {
+  if (native) {
+    await cp(new URL('../dist/native/', import.meta.url), portable, { recursive: true })
+
+    return
+  }
+
+  await Promise.all([
+    Bun.build({ entrypoints: [entrypoint], outdir: home, target: 'bun', naming: 'harness.js' }),
+    writeFile(join(home, 'database-worker.ts'), `import ${JSON.stringify(databaseWorker)}\n`),
+    writeFile(join(home, 'cell-worker.ts'), `import ${JSON.stringify(cellWorker)}\n`),
+  ])
+}
+
 beforeAll(async () => {
   await Promise.all([
     mkdir(cwd, { recursive: true }),
     mkdir(neighboringProject),
     mkdir(other),
     mkdir(bin),
-    Bun.build({ entrypoints: [entrypoint], outdir: home, target: 'bun', naming: 'harness.js' }),
-    writeFile(join(home, 'database-worker.ts'), `import ${JSON.stringify(databaseWorker)}\n`),
-    writeFile(join(home, 'cell-worker.ts'), `import ${JSON.stringify(cellWorker)}\n`),
+    stageCli(),
   ])
 
   const git = Bun.spawnSync(['git', 'init', '-q', project])
@@ -383,6 +408,34 @@ afterAll(async () => {
 
   await rm(home, { recursive: true, force: true })
 })
+
+if (native) {
+  describe('relocated native demo', () => {
+    let script: Response
+    let content: string
+
+    beforeAll(async () => {
+      const demo = await runningServer(
+        start(home, cwd, ['server', '--demo'], { HARNESS_PORT: '0' }),
+        /Harness preview: (\S+)\s/u,
+      )
+
+      try {
+        script = await fetch(new URL('/main.js', demo.url))
+
+        content = await script.text()
+      } finally {
+        await demo.close()
+      }
+    })
+
+    test('serves the embedded browser client', () => {
+      expect(script.status).toBe(200)
+      expect(script.headers.get('content-type')).toContain('javascript')
+      expect(content).toContain('/live')
+    })
+  })
+}
 
 describe('an image attachment', () => {
   const state = join(home, 'images')
@@ -690,7 +743,7 @@ describe('thread resume', () => {
 
     await writeFile(join(cwd, 'AGENTS.md'), 'Updated project instruction.')
 
-    await withServer(resumeHome, {}, async () => {
+    await withServer(resumeHome, { TMPDIR: cwd }, async () => {
       resumed = await result(start(resumeHome, other, ['--thread', id, 'exec-read']))
 
       resumedPrompt = await readFile(promptFile, 'utf8')

@@ -11,6 +11,7 @@ export const ServerState = Schema.Struct({
   pid: Schema.Int,
   url: Schema.NonEmptyString,
   socket: Schema.NonEmptyString,
+  threadSession: Schema.optionalKey(Schema.Boolean),
   desktopBuild: Schema.optionalKey(Schema.NonEmptyString),
 })
 

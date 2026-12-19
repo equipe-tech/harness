@@ -42,6 +42,8 @@ export { isReaderAdmissionFailure, ThreadStoreError, workspaceStateTriggers }
 
 export { readSavedHistory }
 
+const readError = (cause: unknown) => new ThreadStoreError({ operation: 'read', cause })
+
 const appendError = (cause: unknown) => new ThreadStoreError({ operation: 'append', cause })
 
 export class ThreadStore extends Context.Service<
@@ -57,6 +59,14 @@ export class ThreadStore extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
     readonly read: (
       threadId: ThreadId,
+    ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
+    readonly readForFollow: (
+      threadId: ThreadId,
+      after: number,
+    ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
+    readonly readForRun: (
+      threadId: ThreadId,
+      inputId?: InputId,
     ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
   }
 >()('@harness/agent-loop/ThreadStore') {
@@ -92,10 +102,7 @@ export class ThreadStore extends Context.Service<
       })
 
       return Arr.findFirst(yield* select(threadId), ({ text }) => matches(text))
-    }).pipe(
-      Effect.provide(eventDatabase(filename)),
-      Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })),
-    )
+    }).pipe(Effect.provide(eventDatabase(filename)), Effect.mapError(readError))
 }
 
 const hasRecordedAt = (columns: ReadonlyArray<{ readonly name: string }>) =>
@@ -176,7 +183,7 @@ const readTaskEvents = (filename: string, threads: ReadonlyArray<ThreadId> | nul
     }).pipe(Effect.provide(threadDatabaseReader(filename)))
   }).pipe(
     Effect.provideService(ReaderPriority, threads === null ? 'Maintenance' : 'Tasks'),
-    Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })),
+    Effect.mapError(readError),
   )
 
 export const onTaskCommit = (filename: string, notify: () => void) =>
@@ -368,10 +375,7 @@ export const readInputReceiptEvents = (filename: string, threadId: ThreadId, inp
     })
 
     return (yield* select(inputId)).map(toEvent)
-  }).pipe(
-    Effect.provide(eventDatabase(filename)),
-    Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })),
-  )
+  }).pipe(Effect.provide(eventDatabase(filename)), Effect.mapError(readError))
 
 export const archiveHistory = (sql: SqlClient.SqlClient) => {
   const write = eventWriter(sql)
@@ -458,7 +462,15 @@ const sqliteStore = (filename: string) =>
         appendBatch: commit,
         read: (threadId) =>
           (database ? database.history.read(threadId) : saved(threadId)).pipe(
-            Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })),
+            Effect.mapError(readError),
+          ),
+        readForFollow: (threadId, after) =>
+          (database ? database.history.readForFollow(threadId, after) : saved(threadId)).pipe(
+            Effect.mapError(readError),
+          ),
+        readForRun: (threadId, inputId) =>
+          (database ? database.history.readForRun(threadId, inputId) : saved(threadId)).pipe(
+            Effect.mapError(readError),
           ),
       })
     }),

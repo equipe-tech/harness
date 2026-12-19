@@ -5,6 +5,7 @@
   "exports": {
     "./local-connection": "./src/local-connection.ts",
     "./local-server": "./src/local-server.ts",
+    "./preview-server": "./src/preview-server.ts",
     "./service-lifecycle": "./src/service-lifecycle.ts",
     "./private-file": "./src/private-file.ts"
   },

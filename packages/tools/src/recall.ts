@@ -3,15 +3,30 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { defineTool, ToolFailure } from '@harness/agent-loop/tool-registry'
 import { Effect, Schema } from 'effect'
 
+const sequence = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+const keywords = Schema.NonEmptyString.check(Schema.isMaxLength(500))
+
 const recallArguments = Schema.Struct({
   query: Schema.optionalKey(
-    Schema.NonEmptyString.check(Schema.isMaxLength(500)).annotate({
+    keywords.annotate({
       description: 'Keywords to search in the events of this thread.',
     }),
   ),
+  userQuery: Schema.optionalKey(
+    keywords.annotate({
+      description:
+        'Read accepted user messages and answers matching any keyword in chronological order. Follow next to include later corrections. Returns the same JSON as a range.',
+    }),
+  ),
   sequence: Schema.optionalKey(
-    Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({
-      description: 'Sequence of one event, from a compacted history or a search result.',
+    sequence.annotate({
+      description: 'Event number from a compacted history or a search result.',
+    }),
+  ),
+  through: Schema.optionalKey(
+    sequence.annotate({
+      description:
+        'Last sequence to include. JSON.parse the returned string for {events: [{sequence, label, text}], next?}. Skip events without text. While next is present, use JSON.parse(await tools.recall(next)).',
     }),
   ),
   page: Schema.optionalKey(
@@ -21,12 +36,12 @@ const recallArguments = Schema.Struct({
   ),
   offset: Schema.optionalKey(
     Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).annotate({
-      description: 'First character to read from the event.',
+      description: 'First character to read from the starting event, counting from 0.',
     }),
   ),
   limit: Schema.optionalKey(
     Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(8000)).annotate({
-      description: 'Maximum number of characters to read. The default is 4000.',
+      description: 'Maximum text characters across all events, up to 8000. The default is 4000.',
     }),
   ),
 })
@@ -35,7 +50,7 @@ export const makeRecall = Effect.map(ThreadStore, (store) =>
   defineTool({
     name: recallToolName,
     description:
-      'Read stored events of this thread, including events that a compaction removed from the context. Pass query to search by keyword. Pass sequence to read one event, with offset and limit for long text. A compacted history shows the sequence of each excerpt in brackets.',
+      'Read this thread across compactions. Search by query and page, or use userQuery to check user corrections. Read a sequence from search or the summary, or a range from sequence through the last event. Use offset and limit for long text.',
     inputSchema: recallArguments,
     outputSchema: Schema.String,
     lockMode: 'none',

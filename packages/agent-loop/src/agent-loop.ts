@@ -27,6 +27,7 @@ import {
   TaskDelegation,
 } from './task-delegation.ts'
 import {
+  closeInterruptedRun,
   idle,
   interruptResponse,
   makeControl,
@@ -239,7 +240,7 @@ export class AgentLoop extends Context.Service<
           }
 
           if (pending.length > 0) {
-            return yield* startRun(yield* store.read(threadId))
+            return yield* startRun(yield* store.readForRun(threadId))
           }
 
           return deferredOutputLimit ? yield* deferredOutputLimit : idle
@@ -248,7 +249,7 @@ export class AgentLoop extends Context.Service<
         const start = gate.withPermit(
           Effect.uninterruptible(
             Effect.gen(function* () {
-              const events = yield* store.read(threadId)
+              const events = yield* store.readForRun(threadId)
               const { runId, failure } = projectThreadRun(events)
               const paused = pausedRuns.get(threadId)
               const resumed = paused?.id === runId ? paused : undefined
@@ -318,7 +319,7 @@ export class AgentLoop extends Context.Service<
                   return yield* recoverOrFail(phase, failure, produced)
                 }
 
-                const saved = yield* store.read(threadId)
+                const saved = yield* store.readForRun(threadId)
                 const history = phase.pendingWorkers.size > 0 ? yield* withReplies(saved) : saved
 
                 return yield* proceed(run, history, decision, retriesAfter(ended, phase.retries))
@@ -348,18 +349,11 @@ export class AgentLoop extends Context.Service<
           Effect.ensuring(
             gate.withPermit(
               Effect.gen(function* () {
-                if (control.phase._tag !== 'Idle') {
-                  const { run } = control.phase
+                yield* closeInterruptedRun(threadId, control, pausedRuns, cells)
 
-                  if (pausedRuns.get(threadId) !== run || Deferred.isDoneUnsafe(run.cancel)) {
-                    pausedRuns.delete(threadId)
-
-                    yield* cells.closeRun(
-                      { threadId, runId: run.id },
-                      Deferred.isDoneUnsafe(run.cancel) ? 'Cancelled' : 'Interrupted',
-                    )
-                  }
-                }
+                yield* (
+                  provider.discardToolExchange?.({ threadId, model: settings.model }) ?? Effect.void
+                )
 
                 control.phase = idle
 

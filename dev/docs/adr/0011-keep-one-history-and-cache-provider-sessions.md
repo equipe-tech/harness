@@ -42,6 +42,8 @@ The history import depends on CLI behavior that is not documented, so it needs a
 
 2026-12-10: The server keeps one model provider for each working directory for its whole lifetime. A provider built for each thread ownership retired the parked Claude process when a run ended, so every later run imported the history into a new process. The Claude CLI adds account and date context to the first live prompt of each process, so an import never repeats the prefix of a live process and rewrites the whole prompt cache. A parked process now outlives its run, up to the pool limit of four per working directory and one hour of inactivity.
 
+On 2026-12-19 the server added a limit of eight idle Claude processes across run providers. A limit per working directory alone allowed a process to stay resident for every directory visited in the last hour. The four per directory and eight per server limits apply to idle processes. A process waiting for tool results belongs to the ongoing run. Evicting it to admit a fifth thread forced a history import in the middle of a tool round and paused the run on versions that cannot import tool results. The loop releases an unfinished exchange when it stops running the thread. An evicted thread imports its committed history when it resumes.
+
 ## References
 
 - `pi-claude-cli` conversation synchronization: [`docs/CONTEXT-POLICY.md` at `b410260`](https://github.com/dmmulroy/pi-claude-cli/blob/b4102609d865b688cb2885e0c7dd73a3206f9b67/docs/CONTEXT-POLICY.md#conversation-synchronization).

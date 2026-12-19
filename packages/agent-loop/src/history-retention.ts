@@ -1,0 +1,259 @@
+import { deserialize, serialize } from 'bun:jsc'
+
+import type { ThreadId } from '@harness/contracts/ids'
+import { ThreadEvent } from '@harness/contracts/thread-event'
+import { Option, Schema } from 'effect'
+
+import { followHistory } from './history-lineage.ts'
+import type { RunHistory } from './run-history.ts'
+
+const idleMillis = 5 * 60 * 1000
+const largestPackable = 2 * 1024 * 1024
+const packsPerRead = 2
+
+export type CachedHistory = RunHistory & {
+  readonly revision: number
+  readonly schema: number
+  readonly usedAt: number
+  readonly prefix?: Pick<RunHistory, 'events' | 'characters'> | undefined
+}
+
+type PackedHistory = Omit<CachedHistory, 'events'> & {
+  readonly packed: {
+    readonly after: number
+    readonly bytes: Uint8Array
+    readonly cost: number
+    readonly active: WeakRef<ReadonlyArray<ThreadEvent>>
+  }
+}
+
+type HeldHistory = CachedHistory | PackedHistory
+
+export const payloadCharacters = (entry: Pick<RunHistory, 'sizes'>) =>
+  entry.sizes.reduce((sum, size) => sum + size, 0)
+
+const weight = (entry: CachedHistory) => entry.characters + (entry.prefix?.characters ?? 0)
+
+export const omitPrefix = (entry: CachedHistory) =>
+  entry.prefix ? { ...entry, prefix: undefined } : entry
+
+export const lastSequence = (entry: HeldHistory) =>
+  'packed' in entry ? entry.packed.after : (entry.events.at(-1)?.sequence ?? 0)
+
+const compress = Option.liftThrowable((events: ReadonlyArray<ThreadEvent>) =>
+  Bun.zstdCompressSync(serialize(events, { binaryType: 'nodebuffer' }), { level: 1 }),
+)
+
+const pack = (entry: CachedHistory): PackedHistory | undefined => {
+  if (entry.characters > largestPackable || entry.prefix) {
+    return undefined
+  }
+
+  const { events, ...data } = entry
+  const bytes = Option.getOrUndefined(compress(events))
+
+  if (!bytes) {
+    return undefined
+  }
+
+  const index = entry.characters - payloadCharacters(entry)
+
+  const cost =
+    index + Math.ceil((bytes.byteLength + entry.sizes.byteLength) / Uint16Array.BYTES_PER_ELEMENT)
+
+  return cost < entry.characters
+    ? { ...data, packed: { after: lastSequence(entry), bytes, cost, active: new WeakRef(events) } }
+    : undefined
+}
+
+const decode = Schema.decodeUnknownSync(Schema.Array(ThreadEvent))
+
+const unpack = Option.liftThrowable((bytes: Uint8Array) => {
+  const events = decode(deserialize(Bun.zstdDecompressSync(bytes)))
+
+  followHistory(undefined, events)
+
+  return events
+})
+
+export const restoreHistory = (entry: HeldHistory): CachedHistory | undefined => {
+  if ('events' in entry) {
+    return entry
+  }
+
+  const { packed, ...data } = entry
+  const events = packed.active.deref() ?? Option.getOrUndefined(unpack(packed.bytes))
+
+  return events && { ...data, events }
+}
+
+export const makeHistoryRetention = (capacity: number) => {
+  const entries = new Map<ThreadId, CachedHistory>()
+  const reserve = new Map<ThreadId, PackedHistory>()
+  const reserveLimit = Math.floor(capacity / 8)
+  let retained = 0
+  let packed = 0
+
+  const clear = () => {
+    entries.clear()
+
+    reserve.clear()
+
+    retained = 0
+
+    packed = 0
+  }
+
+  const forget = (id: ThreadId) => {
+    const entry = entries.get(id)
+    const prior = reserve.get(id)
+
+    if (entry) {
+      entries.delete(id)
+
+      retained -= weight(entry)
+    }
+
+    if (prior) {
+      reserve.delete(id)
+
+      packed -= prior.packed.cost
+    }
+  }
+
+  const prune = (now: number, limit: number) => {
+    for (const [id, entry] of reserve) {
+      if (packed <= limit && now - entry.usedAt < idleMillis) {
+        break
+      }
+
+      forget(id)
+    }
+  }
+
+  const expire = (now: number) => {
+    for (const [id, entry] of entries) {
+      if (now - entry.usedAt < idleMillis) {
+        break
+      }
+
+      forget(id)
+    }
+
+    prune(now, reserveLimit)
+  }
+
+  const fits = (entry: CachedHistory) => retained + packed + weight(entry) <= capacity
+
+  const releasePrefixes = (size: number) => {
+    for (const [id, held] of entries) {
+      if (retained + packed + size <= capacity) {
+        break
+      }
+
+      if (held.prefix) {
+        entries.set(id, omitPrefix(held))
+
+        retained -= held.prefix.characters
+      }
+    }
+  }
+
+  const makeSpace = (size: number, now: number) => {
+    const limit = Math.min(reserveLimit, capacity - size)
+
+    prune(now, limit)
+
+    let attempts = 0
+
+    for (const [id, entry] of entries) {
+      if (retained + packed + size <= capacity) {
+        break
+      }
+
+      forget(id)
+
+      if (attempts >= packsPerRead || now - entry.usedAt >= idleMillis) {
+        continue
+      }
+
+      attempts++
+
+      const smaller = pack(entry)
+
+      if (smaller && smaller.packed.cost <= limit) {
+        reserve.set(id, smaller)
+
+        packed += smaller.packed.cost
+
+        prune(now, limit)
+      }
+    }
+  }
+
+  const retain = (id: ThreadId, entry: CachedHistory) => {
+    const size = weight(entry)
+
+    if (size > capacity) {
+      return
+    }
+
+    if (!fits(entry)) {
+      releasePrefixes(size)
+
+      makeSpace(size, entry.usedAt)
+    }
+
+    entries.set(id, entry)
+
+    retained += size
+  }
+
+  const retainPrefix = (id: ThreadId, held: HeldHistory, complete: CachedHistory) => {
+    const characters = complete.characters - payloadCharacters(held)
+    const cost = 'packed' in held ? held.packed.cost : held.characters
+
+    if (retained + packed - cost + held.characters + characters > capacity) {
+      return complete.events
+    }
+
+    const active = restoreHistory(held)
+
+    if (!active) {
+      return complete.events
+    }
+
+    let index = 0
+
+    const events = complete.events.map((event) => {
+      const kept = active.events[index]
+
+      if (kept?.sequence !== event.sequence) {
+        return event
+      }
+
+      index++
+
+      return kept
+    })
+
+    followHistory(undefined, events)
+
+    forget(id)
+
+    retain(id, { ...active, usedAt: complete.usedAt, prefix: { events, characters } })
+
+    return events
+  }
+
+  return {
+    clear,
+    expire,
+    fits,
+    forget,
+    get: (id: ThreadId) => entries.get(id) ?? reserve.get(id),
+    peek: (id: ThreadId) => entries.get(id),
+    retain,
+    retainPrefix,
+  }
+}

@@ -15,6 +15,7 @@
   },
   "type": "module",
   "scripts": {
+    "build:native": "bun apps/cli/scripts/compile-native.ts",
     "commitlint": "commitlint",
     "desktop": "bun run --cwd apps/desktop build && bun apps/desktop/src/launch.ts",
     "dev": "bun apps/server/src/main.ts",
@@ -23,6 +24,7 @@
     "prepare": "git config --unset-all core.hooksPath; hk install",
     "repos:sync": "bun dev/scripts/agent-repos.ts",
     "test": "bun test --parallel --isolate=modules --randomize",
+    "test:native": "bun run build:native && HARNESS_TEST_NATIVE=1 bun test ./apps/cli/src/main.test.ts",
     "verify": "bash scripts/verify.sh"
   },
   "devDependencies": {
@@ -30,16 +32,15 @@
     "@commitlint/cli": "21.2.4",
     "@commitlint/config-conventional": "21.2.4",
     "@interfere/landmines": "0.4.0",
-    "@types/bun": "1.4.5",
+    "@types/bun": "1.5.0",
     "effect": "catalog:",
     "typescript": "catalog:"
   },
   "overrides": {
-    "@types/node": "26.6.7",
-    "bun-types": "1.4.5-canary.20261204T141057"
+    "@types/node": "26.6.7"
   },
   "engines": {
-    "bun": ">=1.4.5-canary.20261123.1"
+    "bun": ">=1.5.0"
   },
-  "packageManager": "bun@1.4.5-canary.20261123.1"
+  "packageManager": "bun@1.5.0"
 }

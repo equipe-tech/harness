@@ -17,11 +17,102 @@ import {
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { run, serve, threadProject } from './scenario.test-utils.ts'
+import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const readers = (filename: string) =>
   serverDatabase(filename).pipe(Effect.filterOrFail((db) => db !== undefined))
 
 const response = () => Stream.make(assistantText('Done.'), responseEnded())
+
+test('a burst of session reads larger than the reader queue can resume after cancellation', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+
+      yield* Effect.gen(function* () {
+        const storage = yield* readers(database)
+        const reader = yield* WorkspaceReader
+
+        const resume = reader.GetThreadSession({ id }).pipe(
+          Effect.match({
+            onFailure: ({ reason }) => reason,
+            onSuccess: ({ sequence }) => sequence,
+          }),
+          Effect.forkChild({ startImmediately: true }),
+        )
+
+        const pending = yield* Effect.gen(function* () {
+          yield* storage.reader.reserve
+
+          yield* storage.reader.reserve
+
+          const abandoned = yield* resume
+          const others = yield* Effect.replicateEffect(resume, 65)
+
+          yield* Fiber.interrupt(abandoned)
+
+          return others
+        }).pipe(Effect.scoped)
+
+        const results = yield* Effect.forEach(pending, (fiber) => Fiber.join(fiber))
+
+        expect(results).toHaveLength(65)
+        expect(new Set(results)).toEqual(new Set([0]))
+      }).pipe(
+        Effect.provide(localWorkspace(database)),
+        Effect.provide(threadDatabaseWorkers(database)),
+      )
+    }),
+  ))
+
+test('a burst of full thread reads leaves room for a session before the activity probes finish', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+      const release = yield* Deferred.make<void>()
+
+      const probe = () => Deferred.await(release).pipe(Effect.as(false))
+
+      yield* Effect.gen(function* () {
+        const storage = yield* readers(database)
+        const reader = yield* WorkspaceReader
+        const start = Effect.forkChild({ startImmediately: true })
+
+        const detail = reader.GetThread({ id }).pipe(
+          Effect.match({
+            onFailure: ({ reason }) => reason,
+            onSuccess: ({ sequence }) => sequence,
+          }),
+        )
+
+        const { details, session } = yield* Effect.gen(function* () {
+          yield* storage.reader.reserve
+
+          yield* storage.reader.reserve
+
+          const details = yield* Effect.replicateEffect(start(detail), 65)
+          const session = yield* start(reader.GetThreadSession({ id }))
+
+          return { details, session }
+        }).pipe(Effect.scoped)
+
+        expect(yield* Fiber.await(session)).toMatchObject({
+          _tag: 'Success',
+          value: { sequence: 0 },
+        })
+
+        yield* Deferred.succeed(release, undefined)
+
+        const results = yield* Fiber.joinAll(details)
+
+        expect(results).toHaveLength(65)
+        expect(new Set(results)).toEqual(new Set([0]))
+      }).pipe(
+        Effect.provide(localWorkspace(database, undefined, undefined, probe)),
+        Effect.provide(threadDatabaseWorkers(database)),
+      )
+    }),
+  ))
 
 test('new and retained owners use command reads until the submission receipt, then ordinary thread reads', () =>
   run(

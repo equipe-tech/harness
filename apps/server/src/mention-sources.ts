@@ -5,8 +5,9 @@ import { makeFileSearch, rankedPathList } from '@harness/tools/files'
 import { Context, Effect, FileSystem, Layer, Option, Semaphore } from 'effect'
 
 import { branchExists, branchFiles } from './git-checkout.ts'
+import { listedProject } from './project-folders.ts'
 import { listSkills } from './skills.ts'
-import { existingWorktree, listedProject } from './thread-creation.ts'
+import { existingWorktree } from './thread-creation.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
 

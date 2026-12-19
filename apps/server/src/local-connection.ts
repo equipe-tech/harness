@@ -1,12 +1,12 @@
 import { dirname } from 'node:path'
 
+import { canonicalDatabase } from '@harness/agent-loop/database-path'
 import {
   accessTokenFile,
   harnessDatabase,
   ServerState,
   serverStateFile,
 } from '@harness/contracts/server-state'
-import { canonicalDatabase } from '@harness/thread-runtime/thread-runtime'
 import { Data, Effect, Layer, Redacted, Schema } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http'
 
@@ -46,7 +46,7 @@ export const readServerState = (database: string) => Effect.option(publishedServ
 
 export const localServer = Effect.gen(function* () {
   const database = yield* localDatabase
-  const { url, socket } = yield* publishedServer(database)
+  const { url, socket, threadSession } = yield* publishedServer(database)
   const token = yield* readPrivateText(accessTokenFile(database))
   const authorization = `Bearer ${token.trim()}`
   const transport: BunFetchRequestInit = { unix: socket, redirect: 'error' }
@@ -61,7 +61,7 @@ export const localServer = Effect.gen(function* () {
     ),
   ).pipe(Layer.provide(FetchHttpClient.layer))
 
-  return { url, socket, authorization, http }
+  return { url, socket, authorization, http, threadSession }
 })
 
 export const requestPairing = Effect.gen(function* () {

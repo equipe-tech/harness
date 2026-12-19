@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-02
 
-**Status:** Accepted
+**Status:** Superseded by [ADR-0077](0077-pin-stable-bun-and-compile-the-local-server.md)
 
 ## Context
 

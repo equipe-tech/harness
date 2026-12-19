@@ -1,12 +1,12 @@
 name: Setup
-description: Install Bun canary and restore node_modules.
+description: Install the project version of Bun and restore node_modules.
 
 runs:
   using: composite
   steps:
     - uses: oven-sh/setup-bun@v2
       with:
-        bun-version: canary
+        bun-version-file: package.json
     - name: Restore node_modules
       id: modules
       uses: actions/cache/restore@v6

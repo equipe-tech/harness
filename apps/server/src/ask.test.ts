@@ -376,6 +376,28 @@ test('rejects an answer for a question that is no longer pending', async () => {
   expect(error).toMatchObject({ _tag: 'WorkspaceError', reason: 'InvalidInput' })
 })
 
+test('the session cursor includes the last tool result and clears an answered question', () =>
+  Effect.gen(function* () {
+    const { id, database } = yield* seed(waiting)
+    const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+    const session = reader.GetThreadSession({ id })
+
+    expect(yield* session).toMatchObject({
+      sequence: 6,
+      runId: 'color-run',
+      pendingQuestion: { runId: 'color-run', questions, toolCallId: 'ask-color' },
+    })
+
+    yield* Effect.flatMap(ThreadStore, (store) =>
+      store.appendBatch(id, answered.slice(waiting.length)),
+    ).pipe(Effect.provide(ThreadStore.sqlite(database)))
+
+    const resumed = yield* session
+
+    expect(resumed).toMatchObject({ sequence: 8, runId: 'color-run' })
+    expect(resumed.pendingQuestion).toBeUndefined()
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
+
 test('reports the same waiting status in the saved thread list and detail', async () => {
   const { detail, summary } = await Effect.gen(function* () {
     const { id, database } = yield* seed(waiting)

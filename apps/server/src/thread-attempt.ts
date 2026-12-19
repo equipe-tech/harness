@@ -230,10 +230,10 @@ const workerAccount = (
       : undefined
   })
 
-export const savedEvents = (database: string, id: ThreadId) =>
-  Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
-    Effect.provide(ThreadStore.sqlite(database)),
-  )
+export const savedEvents = (database: string, id: ThreadId, after?: number) =>
+  Effect.flatMap(ThreadStore, (store) =>
+    after === undefined ? store.read(id) : store.readForFollow(id, after),
+  ).pipe(Effect.provide(ThreadStore.sqlite(database)))
 
 type Receipt = {
   readonly inputId: InputId

@@ -6,15 +6,17 @@ import { join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { Effect } from 'effect'
 
-import { personalInstructions, projectPrompt } from './project-prompt.ts'
+import { makeProjectPrompt, personalInstructions } from './project-prompt.ts'
 
 let root = ''
 
 const prompt = (cwd: string, home: string) =>
   Effect.runPromise(
-    Effect.flatMap(personalInstructions(home), (personal) => projectPrompt(cwd, personal)).pipe(
-      Effect.provide(BunServices.layer),
-    ),
+    Effect.gen(function* () {
+      const projectPrompt = yield* makeProjectPrompt
+
+      return yield* projectPrompt(cwd, yield* personalInstructions(home))
+    }).pipe(Effect.provide(BunServices.layer)),
   )
 
 beforeAll(async () => {

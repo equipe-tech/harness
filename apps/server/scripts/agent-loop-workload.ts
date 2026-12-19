@@ -48,8 +48,14 @@ export const execResult = `Script completed.\n${settlementNotes}`
 
 const answer = filler('Summary: the batch settled on time.', 300)
 
-export const turnPrompt = (turn: number) =>
-  filler(`Turn ${turn}: please read the settlement notes for batch ${turn} and summarize`, 200)
+export const turnPrompt = (turn: number, thread?: ModelRequest['threadId']) => {
+  const prefix = thread === undefined ? '' : `Thread ${thread}. `
+
+  return filler(
+    `${prefix}Turn ${turn}: please read the settlement notes for batch ${turn} and summarize`,
+    200,
+  )
+}
 
 export const benchmarkModel: ModelCapability = {
   id: 'workload-w',
@@ -73,7 +79,7 @@ export type ModelTurn = {
 }
 
 type ScriptedModelHooks = {
-  readonly request: (request: number) => void
+  readonly request: (index: number, request: ModelRequest, turn: number) => void
   readonly failed: () => boolean
 }
 
@@ -179,7 +185,7 @@ export const makeScriptedModel = (calls: number, hooks: ScriptedModelHooks) => {
 
     turn.requests += 1
 
-    hooks.request(turn.requests)
+    hooks.request(turn.requests, request, turn.turn)
 
     const started = performance.now()
     const body = requestBody(request)

@@ -5,7 +5,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
-import { personalInstructions, projectPrompt } from '@harness/thread-runtime/project-prompt'
+import { makeProjectPrompt, personalInstructions } from '@harness/thread-runtime/project-prompt'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { resolveModelSettings, resolveThreadAccount } from '@harness/thread-runtime/thread-settings'
 import { Context, Effect, Fiber, FileSystem, Layer, Option } from 'effect'
@@ -18,6 +18,7 @@ import {
   readCheckout,
   switchBranch,
 } from './git-checkout.ts'
+import { listedProject } from './project-folders.ts'
 import { skillCatalog } from './skill-catalog.ts'
 import { skillMentionsBeforeCheckout } from './skills.ts'
 import { ThreadExecution } from './thread-execution.ts'
@@ -45,15 +46,6 @@ type CreatedThread = {
 }
 
 const rejected = (reason: WorkspaceError['reason']) => () => new WorkspaceError({ reason })
-
-export const listedProject = (catalog: ThreadCatalog['Service'], project: string) =>
-  Effect.gen(function* () {
-    const projects = yield* catalog.projects.pipe(Effect.mapError(rejected('Unavailable')))
-
-    if (!projects.includes(project)) {
-      return yield* new WorkspaceError({ reason: 'NotFound' })
-    }
-  })
 
 export const existingWorktree = (
   catalog: ThreadCatalog['Service'],
@@ -91,6 +83,7 @@ export const threadCreationLayer = <E>(
       const catalog = yield* ThreadCatalog
       const execution = yield* ThreadExecution
       const reclaim = yield* WorktreeReclaim
+      const projectPrompt = yield* makeProjectPrompt
 
       const nameBranch = suggest && automaticBranchName(catalog, reclaim, execution, fs, suggest)
 
@@ -224,14 +217,18 @@ export const threadCreationLayer = <E>(
 
             const { cwd, automaticBranch } = yield* checkout(request)
 
-            const mentions = yield* located(cwd)
+            const { mentions, available } = yield* located(cwd)
 
-            const instructions = yield* projectPrompt(cwd, personal).pipe(
-              unreadable,
-              Effect.mapError(rejected('InvalidSettings')),
+            const { instructions, skills } = yield* Effect.all(
+              {
+                instructions: projectPrompt(cwd, personal).pipe(
+                  unreadable,
+                  Effect.mapError(rejected('InvalidSettings')),
+                ),
+                skills: skillCatalog(available, cwd, home),
+              },
+              { concurrency: 2 },
             )
-
-            const skills = yield* skillCatalog(fs, cwd, home)
 
             const branchPolicy =
               automaticBranch !== undefined
@@ -274,7 +271,12 @@ export const threadCreationLayer = <E>(
             return { id, mentions, cwd, startNaming }
           })
 
-          return yield* reclaim.exclusive(
+          const reserve =
+            request.checkout._tag === 'Current' || request.checkout._tag === 'Worktree'
+              ? reclaim.shared
+              : reclaim.exclusive
+
+          return yield* reserve(
             Effect.scoped(placed).pipe(Effect.tap(({ cwd }) => execution.checkout.use(cwd))),
           )
         }).pipe(Effect.provideService(FileSystem.FileSystem, fs))

@@ -2,10 +2,84 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
-import { threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Effect, FileSystem, Layer } from 'effect'
+import { retiredModel } from '@harness/agent-loop/model-provider'
+import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import { Context, Effect, FileSystem, Layer } from 'effect'
 
+import { withOtherProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { localProjectFolders, ProjectFolders } from './project-folders.ts'
+import { run, threadProject } from './scenario.test-utils.ts'
+
+test('model options only load connected accounts on request and keep the browser choices current', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, cwd } = yield* threadProject
+      const catalog = threadCatalogLayer(database)
+
+      const models = withOtherProvider.map((model) =>
+        model.id === 'stub' ? retiredModel(model) : model,
+      )
+
+      let calls = 0
+
+      const accounts = Effect.sync(() => [
+        { provider: 'Codex' as const, id: 'work', label: `Work ${++calls}` },
+      ])
+
+      const folders = Context.get(
+        yield* Layer.build(localProjectFolders(models, accounts).pipe(Layer.provide(catalog))),
+        ProjectFolders,
+      )
+
+      const options = yield* folders.threadOptions(false)
+
+      expect(options.accounts).toEqual([])
+      expect(calls).toBe(0)
+      expect(options.models.map(({ id }) => id)).toEqual(['stub-claude', 'stub-mini'])
+      expect(options).not.toHaveProperty('projects')
+
+      const explicit = yield* folders.threadOptions(true)
+
+      expect(explicit.accounts).toEqual([{ provider: 'Codex', id: 'work', label: 'Work 1' }])
+
+      const chat = yield* folders.newChat
+
+      expect(chat.models.map(({ id }) => id)).toEqual(['stub-claude', 'stub-mini'])
+      expect(chat.accounts).toEqual([{ provider: 'Codex', id: 'work', label: 'Work 2' }])
+      expect(chat.projects).toEqual([{ path: cwd, name: 'project' }])
+    }),
+  ))
+
+test('the project check respects implicit folders, linked checkouts and explicit removal', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, cwd } = yield* threadProject
+      const catalog = Context.get(yield* Layer.build(threadCatalogLayer(database)), ThreadCatalog)
+      const project = '/linked-project'
+      const worktree = '/linked-worktree'
+
+      yield* catalog.create({
+        project,
+        cwd: worktree,
+        systemPrompt: 'Fixture',
+        model: 'stub',
+        thinking: 'low',
+        speed: 'standard',
+      })
+
+      expect(yield* catalog.hasProject(cwd)).toBe(true)
+      expect(yield* catalog.hasProject(project)).toBe(true)
+      expect(yield* catalog.hasProject(worktree)).toBe(false)
+
+      yield* catalog.removeProject(project, 1)
+
+      expect(yield* catalog.hasProject(project)).toBe(false)
+
+      yield* catalog.addProject(project)
+
+      expect(yield* catalog.hasProject(project)).toBe(true)
+    }),
+  ))
 
 test('skips vanished and replaced folders and fills their places with later matches', async () => {
   const stable = Array.from({ length: 99 }, (_, index) => `project-${100 + index}`)

@@ -32,6 +32,17 @@ export const storedProjects = (sql: SqlClient.SqlClient) => {
   const { ensureEditable } = storedThreadSettings(sql)
 
   return {
+    includes: (path: string) =>
+      sql`
+        SELECT 1 WHERE COALESCE(
+          (SELECT removed_at IS NULL FROM projects WHERE path = ${path}),
+          EXISTS (SELECT 1 FROM threads WHERE project = ${path})
+          OR EXISTS (SELECT 1 FROM threads WHERE project IS NULL AND cwd = ${path})
+        )
+      `.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(onFindError),
+      ),
     list: sql<SavedProject>`
       SELECT path, name FROM projects WHERE removed_at IS NULL
       UNION SELECT COALESCE(project, cwd), NULL FROM threads

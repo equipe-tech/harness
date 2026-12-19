@@ -1,5 +1,5 @@
-import { InputId, ThreadId } from '@harness/contracts/ids'
-import type { RunId, ToolCallId } from '@harness/contracts/ids'
+import { ThreadId } from '@harness/contracts/ids'
+import type { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { Question } from '@harness/contracts/question'
 import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
@@ -20,6 +20,7 @@ import type { DelegatedTask, OpenTask, WorkerCall } from './thread-status.ts'
 import type { ThreadStore } from './thread-store.ts'
 import type { ToolOutcomeProjection } from './tool-pipeline.ts'
 import { toolDefinition } from './tool-registry.ts'
+import { messageInputId, taskInputId } from './worker-input-id.ts'
 
 const defaultTaskLimit = 8
 
@@ -138,10 +139,6 @@ export const decodeWorkerMessage = (input: Schema.Json) =>
     Option.map(({ worker, text }) => ({ worker: ThreadId.make(worker.trim()), text: text.trim() })),
     Option.filter(({ worker, text }) => worker !== '' && text !== ''),
   )
-
-export const taskInputId = (toolCallId: ToolCallId) => InputId.make(`task:${toolCallId}`)
-
-export const messageInputId = (toolCallId: ToolCallId) => InputId.make(`message:${toolCallId}`)
 
 type WorkerInput = {
   readonly worker: ThreadId
@@ -444,7 +441,7 @@ export const recordRunEnd = (
   runId: RunId,
   failure?: RunFailure,
 ) =>
-  Effect.flatMap(store.read(threadId), (events) =>
+  Effect.flatMap(store.readForRun(threadId), (events) =>
     store.appendBatch(threadId, [
       ...closeOpenTasks(events, runId),
       failure ? { _tag: 'RunEnded', runId, failure } : { _tag: 'RunEnded', runId },
