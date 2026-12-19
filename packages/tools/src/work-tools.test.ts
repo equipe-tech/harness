@@ -179,6 +179,8 @@ test('passes a command session between nested tools inside one cell', async () =
 test('recalls the events of the calling thread from a cell', async () => {
   const { events } = await runCell(`
     text(await tools.recall({ query: "command" }))
+    const inputs = JSON.parse(await tools.recall({ userQuery: "command" }))
+    for (const input of inputs.events) text([input.sequence, input.text].join("="))
     let next = { sequence: 1, through: 20, limit: 6 }
     while (next) {
       const page = JSON.parse(await tools.recall(next))
@@ -200,6 +202,7 @@ test('recalls the events of the calling thread from a cell', async () => {
         '',
         '[1] user input',
         'Run the command.',
+        '1=Run the command.',
         '1=Run th',
         '1=e comm',
         '1=and.',

@@ -4,11 +4,18 @@ import { defineTool, ToolFailure } from '@harness/agent-loop/tool-registry'
 import { Effect, Schema } from 'effect'
 
 const sequence = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+const keywords = Schema.NonEmptyString.check(Schema.isMaxLength(500))
 
 const recallArguments = Schema.Struct({
   query: Schema.optionalKey(
-    Schema.NonEmptyString.check(Schema.isMaxLength(500)).annotate({
+    keywords.annotate({
       description: 'Keywords to search in the events of this thread.',
+    }),
+  ),
+  userQuery: Schema.optionalKey(
+    keywords.annotate({
+      description:
+        'Read accepted user messages matching any keyword in chronological order. Follow next to include later corrections. Returns the same JSON as a range.',
     }),
   ),
   sequence: Schema.optionalKey(
@@ -43,7 +50,7 @@ export const makeRecall = Effect.map(ThreadStore, (store) =>
   defineTool({
     name: recallToolName,
     description:
-      'Read this thread before or after compaction. Search by query and page, read one sequence, or read a range from sequence through the last event you need. Use offset and limit for long text. Brackets in the summary identify source events.',
+      'Read this thread across compactions. Search by query and page, or use userQuery to check user corrections. Read a sequence from search or the summary, or a range from sequence through the last event. Use offset and limit for long text.',
     inputSchema: recallArguments,
     outputSchema: Schema.String,
     lockMode: 'none',

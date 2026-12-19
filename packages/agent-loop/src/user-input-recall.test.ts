@@ -1,0 +1,93 @@
+import { expect, test } from 'bun:test'
+
+import { InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import { Result } from 'effect'
+
+import { sequenced } from './thread-events.test-utils.ts'
+import { recallEvents } from './thread-recall.ts'
+
+const runId = RunId.make('shipment')
+
+const queued = (id: string, text: string) => ({
+  _tag: 'InputQueued' as const,
+  inputId: InputId.make(id),
+  text,
+  attachments: [],
+  mentions: [],
+  delivery: 'FollowUp' as const,
+})
+
+const accepted = (id: string) => ({
+  _tag: 'InputAccepted' as const,
+  inputId: InputId.make(id),
+  runId,
+})
+
+const history = sequenced([
+  queued('original', 'Crate 🌲 37'),
+  accepted('original'),
+  {
+    _tag: 'ItemCompleted',
+    responseId: ResponseId.make('reply'),
+    runId,
+    item: { _tag: 'AssistantText', text: 'Crate 37' },
+  },
+  {
+    _tag: 'ToolCallFinished',
+    runId,
+    toolCallId: ToolCallId.make('read'),
+    outcome: { _tag: 'Completed', content: 'Crate 99' },
+  },
+  { ...queued('automatic', 'continue'), continuation: true },
+  accepted('automatic'),
+  queued('other', 'Record the route'),
+  accepted('other'),
+  queued('change', 'CRATE 52'),
+  accepted('change'),
+  queued('pending', 'Crate 10'),
+])
+
+test('returns matching user corrections in order without echoes, continuations or pending input', () => {
+  expect(recallEvents(history, { userQuery: 'crate continue' })).toEqual(
+    Result.succeed(
+      JSON.stringify({
+        events: [
+          { sequence: 1, label: 'user input', text: 'Crate 🌲 37' },
+          { sequence: 9, label: 'user input', text: 'CRATE 52' },
+        ],
+      }),
+    ),
+  )
+})
+
+test('keeps the input filter and original end when continuing within a matching message', () => {
+  const next = { sequence: 1, through: 11, offset: 9, limit: 9, userQuery: 'crate' }
+
+  expect(recallEvents(history, { userQuery: 'crate', limit: 9 })).toEqual(
+    Result.succeed(
+      JSON.stringify({
+        events: [{ sequence: 1, label: 'user input', text: 'Crate 🌲 3' }],
+        next,
+      }),
+    ),
+  )
+
+  const extended = sequenced([...history, queued('later', 'Crate 20'), accepted('later')])
+
+  expect(recallEvents(extended, next)).toEqual(
+    Result.succeed(
+      JSON.stringify({
+        events: [
+          { sequence: 1, label: 'user input', text: '7' },
+          { sequence: 9, label: 'user input', text: 'CRATE 52' },
+        ],
+      }),
+    ),
+  )
+})
+
+test('rejects ambiguous or empty user searches', () => {
+  expect(recallEvents(history, { userQuery: '!!!' })._tag).toBe('Failure')
+  expect(recallEvents(history, { userQuery: 'crate', query: 'route' })._tag).toBe('Failure')
+  expect(recallEvents(history, { userQuery: 'crate', page: 1 })._tag).toBe('Failure')
+})

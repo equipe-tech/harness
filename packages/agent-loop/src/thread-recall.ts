@@ -19,11 +19,20 @@ export const recallToolName = 'recall'
 
 type RecallRequest = {
   readonly query?: string
+  readonly userQuery?: string
   readonly sequence?: number
   readonly through?: number
   readonly page?: number
   readonly offset?: number
   readonly limit?: number
+}
+
+type RecallRange = {
+  readonly sequence: number
+  readonly through: number
+  readonly offset: number
+  readonly limit: number
+  readonly userQuery: string | undefined
 }
 
 type RecallableEvent = {
@@ -79,6 +88,12 @@ const snippetWindow = 1000
 const snippetLimit = 700
 
 const failure = (message: string) => Result.fail(new ToolFailure({ message }))
+
+const searchPatterns = (query: string) => {
+  const terms = new Set(query.toLocaleLowerCase().match(/[\p{L}\p{M}\p{N}_./:-]+/gu))
+
+  return Array.from(terms, (term) => new RegExp(term.replaceAll('.', String.raw`\.`), 'iu'))
+}
 
 const resultText = (
   { outcome, cellDelivery }: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,
@@ -190,21 +205,16 @@ function* rangeText(events: ReadonlyArray<ThreadEvent>, from: number, through: n
   }
 }
 
-const readRange = (
-  events: ReadonlyArray<ThreadEvent>,
-  sequence: number,
-  through: number,
-  offset: number,
-  limit: number,
-) => {
+const rangePage = (entries: Iterable<RecallableEvent>, range: RecallRange) => {
+  const { sequence, offset, limit } = range
   const parts: Array<RecallableEvent> = []
   let remaining = limit
   let start = offset
 
   const more = (sequence: number, offset: number) =>
-    Result.succeed(JSON.stringify({ events: parts, next: { sequence, through, offset, limit } }))
+    Result.succeed(JSON.stringify({ events: parts, next: { ...range, sequence, offset } }))
 
-  for (const event of rangeText(events, sequence, through)) {
+  for (const event of entries) {
     if (start > 0 && event.sequence !== sequence) {
       return failure(`Event ${sequence} has no text to recall.`)
     }
@@ -318,13 +328,12 @@ const searchHits = (
 }
 
 const searchEvents = (stored: ReadonlyArray<ThreadEvent>, query: string, page: number) => {
-  const terms = [...new Set(query.toLocaleLowerCase().match(/[\p{L}\p{M}\p{N}_./:-]+/gu))]
+  const patterns = searchPatterns(query)
 
-  if (terms.length === 0) {
+  if (patterns.length === 0) {
     return failure('Use at least one searchable keyword.')
   }
 
-  const patterns = terms.map((term) => new RegExp(term.replaceAll('.', String.raw`\.`), 'iu'))
   const sources = recallSources(stored)
   const hits = searchHits(stored, sources, patterns)
 
@@ -357,39 +366,74 @@ const searchEvents = (stored: ReadonlyArray<ThreadEvent>, query: string, page: n
   )
 }
 
+const readRange = (events: ReadonlyArray<ThreadEvent>, range: RecallRange) => {
+  const { sequence, through, userQuery } = range
+
+  if (through < sequence) {
+    return failure('through must be at least sequence.')
+  }
+
+  if (userQuery === undefined) {
+    return rangePage(rangeText(events, sequence, through), range)
+  }
+
+  const patterns = searchPatterns(userQuery)
+
+  if (patterns.length === 0) {
+    return failure('Use at least one searchable keyword.')
+  }
+
+  const inputs = events.filter(
+    (event) =>
+      event._tag === 'InputAccepted' || (event._tag === 'InputQueued' && !event.continuation),
+  )
+
+  const matches = rangeText(inputs, sequence, through).filter(({ text }) =>
+    patterns.some((pattern) => pattern.test(text)),
+  )
+
+  return rangePage(matches, range)
+}
+
 const readSequences = (
   events: ReadonlyArray<ThreadEvent>,
   sequence: number,
-  { through, offset = 0, limit = defaultSlice, page }: RecallRequest,
+  { through, offset = 0, limit = defaultSlice, page, userQuery }: RecallRequest,
 ) => {
-  if (through === undefined) {
+  if (through === undefined && userQuery === undefined) {
     return readEvent(events, sequence, offset, limit)
   }
 
   if (page !== undefined) {
-    return failure('page only applies to a keyword search.')
+    return failure('page only applies to query.')
   }
 
-  return through < sequence
-    ? failure('through must be at least sequence.')
-    : readRange(events, sequence, through, offset, limit)
+  return readRange(events, {
+    sequence,
+    through: through ?? events.at(-1)?.sequence ?? sequence,
+    offset,
+    limit,
+    userQuery,
+  })
 }
 
 export const recallEvents = (
   events: ReadonlyArray<ThreadEvent>,
   request: RecallRequest,
 ): Result.Result<string, ToolFailure> => {
-  const { query, sequence, through, page = 1, offset, limit } = request
+  const { query, userQuery, sequence, through, page = 1, offset, limit } = request
 
-  if (sequence !== undefined) {
+  if (sequence !== undefined || userQuery !== undefined) {
     return query === undefined
-      ? readSequences(events, sequence, request)
-      : failure('Use either sequence or query, not both.')
+      ? readSequences(events, sequence ?? 1, request)
+      : failure('Use query without sequence or userQuery.')
   }
 
   if (through !== undefined || offset !== undefined || limit !== undefined) {
     return failure('through, offset and limit require sequence.')
   }
 
-  return query === undefined ? failure('Use sequence or query.') : searchEvents(events, query, page)
+  return query === undefined
+    ? failure('Use sequence, query or userQuery.')
+    : searchEvents(events, query, page)
 }
