@@ -15,7 +15,7 @@ const recallArguments = Schema.Struct({
   userQuery: Schema.optionalKey(
     keywords.annotate({
       description:
-        'Read accepted user messages matching any keyword in chronological order. Follow next to include later corrections. Returns the same JSON as a range.',
+        'Read accepted user messages and answers matching any keyword in chronological order. Follow next to include later corrections. Returns the same JSON as a range.',
     }),
   ),
   sequence: Schema.optionalKey(

@@ -91,3 +91,77 @@ test('rejects ambiguous or empty user searches', () => {
   expect(recallEvents(history, { userQuery: 'crate', query: 'route' })._tag).toBe('Failure')
   expect(recallEvents(history, { userQuery: 'crate', page: 1 })._tag).toBe('Failure')
 })
+
+test('excludes coordinator tasks, follow-ups and answers from user messages in a worker', () => {
+  const worker = sequenced([
+    queued('task:delegate', 'Crate 14'),
+    accepted('task:delegate'),
+    queued('message:follow', 'Crate 22'),
+    accepted('message:follow'),
+    queued('person', 'Crate 37'),
+    accepted('person'),
+    {
+      _tag: 'QuestionAnswered',
+      inputId: InputId.make('message:reply'),
+      toolCallId: ToolCallId.make('ask'),
+      runId,
+      text: 'Crate 39',
+    },
+  ])
+
+  expect(recallEvents(worker, { userQuery: 'crate' })).toEqual(
+    Result.succeed(
+      JSON.stringify({ events: [{ sequence: 5, label: 'user input', text: 'Crate 37' }] }),
+    ),
+  )
+})
+
+test('reads the user answer at its own sequence without the question, echo or dismissal', () => {
+  const toolCallId = ToolCallId.make('ask')
+
+  const answers = sequenced([
+    queued('original', 'Crate 37'),
+    accepted('original'),
+    {
+      _tag: 'QuestionAnswered',
+      runId,
+      toolCallId,
+      inputId: InputId.make('free'),
+      text: 'Crate 52',
+    },
+    {
+      _tag: 'ToolCallFinished',
+      runId,
+      toolCallId,
+      outcome: { _tag: 'Completed', content: 'Crate 52' },
+    },
+    {
+      _tag: 'QuestionAnswered',
+      runId,
+      toolCallId: ToolCallId.make('form'),
+      inputId: InputId.make('choice'),
+      text: 'Crate size?\nChosen: "Large"\nOwn answer: "Crate 91"',
+      reply: { _tag: 'Answered', answers: [{ choices: ['Large'], text: 'Crate 91' }] },
+    },
+    {
+      _tag: 'QuestionAnswered',
+      runId,
+      toolCallId: ToolCallId.make('dismiss'),
+      inputId: InputId.make('dismissed'),
+      text: 'The user dismissed the question without answering.',
+      reply: { _tag: 'Dismissed' },
+    },
+  ])
+
+  expect(recallEvents(answers, { userQuery: 'crate dismissed' })).toEqual(
+    Result.succeed(
+      JSON.stringify({
+        events: [
+          { sequence: 1, label: 'user input', text: 'Crate 37' },
+          { sequence: 3, label: 'user answer', text: 'Crate 52' },
+          { sequence: 5, label: 'user answer', text: 'Large, Crate 91' },
+        ],
+      }),
+    ),
+  )
+})

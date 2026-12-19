@@ -1,3 +1,4 @@
+import { answerLine } from '@harness/contracts/question'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Option, Result } from 'effect'
 import type { Schema } from 'effect'
@@ -14,6 +15,7 @@ import {
 import { continuationNote, retainedSessions, runNote } from './run-notes.ts'
 import type { RetainedSessions } from './run-notes.ts'
 import { ToolFailure } from './tool-registry.ts'
+import { isWorkerInputId } from './worker-input-id.ts'
 
 export const recallToolName = 'recall'
 
@@ -191,12 +193,45 @@ const withText = (event: ThreadEvent, sources: Sources) => {
   return entry?.text.trim() ? entry : undefined
 }
 
-function* rangeText(events: ReadonlyArray<ThreadEvent>, from: number, through: number) {
+const userSource = (event: ThreadEvent) => {
+  switch (event._tag) {
+    case 'InputAccepted':
+      return true
+    case 'InputQueued':
+      return !event.continuation && !isWorkerInputId(event.inputId)
+    case 'QuestionAnswered':
+      return event.reply?._tag !== 'Dismissed' && !isWorkerInputId(event.inputId)
+    default:
+      return false
+  }
+}
+
+const userText = (event: ThreadEvent, sources: Sources): RecallableEvent | undefined => {
+  if (event._tag !== 'QuestionAnswered') {
+    return withText(event, sources)
+  }
+
+  const { sequence, reply } = event
+
+  const text =
+    reply?._tag === 'Answered'
+      ? reply.answers.map(answerLine).filter(Boolean).join('\n')
+      : event.text
+
+  return text.trim() ? { sequence, label: 'user answer', text } : undefined
+}
+
+function* rangeText(
+  events: ReadonlyArray<ThreadEvent>,
+  from: number,
+  through: number,
+  project = withText,
+) {
   const sources = recallSources(events)
 
   for (const stored of events) {
     if (stored.sequence >= from && stored.sequence <= through) {
-      const event = withText(stored, sources)
+      const event = project(stored, sources)
 
       if (event) {
         yield event
@@ -383,12 +418,9 @@ const readRange = (events: ReadonlyArray<ThreadEvent>, range: RecallRange) => {
     return failure('Use at least one searchable keyword.')
   }
 
-  const inputs = events.filter(
-    (event) =>
-      event._tag === 'InputAccepted' || (event._tag === 'InputQueued' && !event.continuation),
-  )
+  const inputs = events.filter(userSource)
 
-  const matches = rangeText(inputs, sequence, through).filter(({ text }) =>
+  const matches = rangeText(inputs, sequence, through, userText).filter(({ text }) =>
     patterns.some((pattern) => pattern.test(text)),
   )
 

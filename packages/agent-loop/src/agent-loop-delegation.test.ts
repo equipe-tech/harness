@@ -20,17 +20,12 @@ import {
 import { AgentLoop } from './agent-loop.ts'
 import { retiredModel } from './model-provider.ts'
 import { cancelSavedRun } from './run-cancellation.ts'
-import {
-  messageInputId,
-  projectStoppedTasks,
-  projectWorkerReply,
-  TaskDelegation,
-  taskInputId,
-} from './task-delegation.ts'
+import { projectStoppedTasks, projectWorkerReply, TaskDelegation } from './task-delegation.ts'
 import type { WorkerReply } from './task-delegation.ts'
 import { pendingInput } from './thread-projections.ts'
 import { projectOpenTasks, projectPendingCalls, projectThreadStatus } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
+import { messageInputId, taskInputId } from './worker-input-id.ts'
 
 const delegateThree = () =>
   Stream.make(
