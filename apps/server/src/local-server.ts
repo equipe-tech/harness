@@ -14,7 +14,7 @@ import {
 } from '@harness/contracts/server-state'
 import { serverTraceFile } from '@harness/contracts/server-trace'
 import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
-import { liveProviders } from '@harness/thread-runtime/provider-runtime'
+import { liveProviders, makeRunProviders } from '@harness/thread-runtime/provider-runtime'
 import {
   runtimeToolDefinitions,
   ThreadCatalog,
@@ -255,7 +255,7 @@ const serve = Effect.fnUntraced(function* (
     ),
     execution: threadExecutionLayer(
       database,
-      liveProviders,
+      makeRunProviders(),
       catalog,
       homedir(),
       titleOnHandoff,

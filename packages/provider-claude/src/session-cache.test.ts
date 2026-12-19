@@ -5,7 +5,7 @@ import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
 import { ThreadId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, Layer, Option, Stream } from 'effect'
+import { Deferred, Effect, Fiber, FileSystem, Layer, Option, Stream } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import { TestClock } from 'effect/testing'
 
@@ -13,12 +13,15 @@ import { accountKey } from './claude-accounts.ts'
 import {
   assistant,
   definition,
+  outcome,
   readEvents,
   request,
   stubLayer,
+  toolResponse,
   user,
   withStubLog,
 } from './provider-claude.fixture.ts'
+import { makeClaudeSessionPool } from './provider-claude.ts'
 
 const next = (previous: ModelRequest, answer: string, patch: Partial<ModelRequest> = {}) =>
   request(
@@ -92,6 +95,7 @@ const observeChildren = () => {
 
   return {
     childAt: (index: number) => Effect.map(launchAt(index), ({ child }) => child),
+    platform,
     launchAt,
     provide,
     run,
@@ -284,6 +288,65 @@ const capacity = () => {
     }),
   )
 }
+
+test('limits idle processes across directories while preserving a tool handoff and recent turns', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const { childAt, platform } = observeChildren()
+    const sessionPool = makeClaudeSessionPool()
+
+    const directory = Effect.gen(function* () {
+      const cwd = yield* fs.makeTempDirectoryScoped()
+      const context = yield* Layer.build(stubLayer({ cwd, sessionPool }, platform))
+
+      return (input: ModelRequest) => Effect.provideContext(readTurn(input), context)
+    })
+
+    const held = request([user('tool')])
+    const tool = yield* Layer.build(stubLayer({ sessionPool }, platform))
+
+    yield* Effect.provideContext(readEvents(held), tool)
+
+    const first = yield* directory
+    const second = yield* directory
+    const third = yield* directory
+    const recent = at('recent')
+    const oldest = at('oldest')
+    const another = at('another')
+
+    yield* first(recent)
+
+    yield* first(oldest)
+
+    yield* first(another)
+
+    yield* Effect.forEach(['four', 'five', 'six'], (name) => second(at(name)))
+
+    yield* Effect.forEach(['seven', 'eight'], (name) => third(at(name)))
+
+    expect(yield* first(next(recent, 'turn 1'))).toBe('turn 2')
+
+    yield* third(at('nine'))
+
+    expect(yield* first(next(another, 'turn 1'))).toBe('turn 2')
+    expect(yield* first(next(oldest, 'turn 1'))).toBe('turn 1')
+
+    const evicted = yield* childAt(2)
+    const retained = yield* childAt(1)
+
+    expect(yield* evicted.isRunning).toBe(false)
+    expect(yield* retained.isRunning).toBe(true)
+
+    const follow = request([
+      ...held.messages,
+      assistant(held, [toolResponse(0)]),
+      outcome(0, 'held result'),
+    ])
+
+    expect(yield* Effect.provideContext(readTurn(follow), tool)).toBe(
+      '[{"id":"mcp-10","value":"held result","failed":false}]',
+    )
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
 
 const versionRetry = () =>
   withStubLog((path) => {

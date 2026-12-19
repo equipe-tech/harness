@@ -34,15 +34,18 @@ import { invalidResponse, userLine } from './cli-protocol.ts'
 import { labeledHistory, userBlocks } from './history-import.ts'
 import { makeToolAliases } from './mcp-inband.ts'
 import type { ToolAliases } from './mcp-inband.ts'
-import { makeSessionCache } from './session-cache.ts'
+import { makeClaudeSessionPool } from './session-cache.ts'
 import type { Parked } from './session-cache.ts'
 import { acknowledge, launchSignature, planRequest } from './session-plan.ts'
 import type { ClaudeSession, RequestPlan } from './session-plan.ts'
 import { makeExchange } from './tool-exchange.ts'
 
+export { makeClaudeSessionPool }
+
 export type ClaudeOptions = Partial<ClaudeCommand> & {
   readonly allowUsageCredits?: boolean
   readonly accountsDirectory?: string
+  readonly sessionPool?: ReturnType<typeof makeClaudeSessionPool>
 }
 
 const accountChanged = () =>
@@ -108,7 +111,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
 
   const accounts = yield* makeClaudeAccounts(spawner, fs, command, accountsRoot)
 
-  const sessions = makeSessionCache(owner, yield* Clock.Clock)
+  const sessions = (options.sessionPool ?? makeClaudeSessionPool())(owner, yield* Clock.Clock)
   const billingFailures = new Map<ThreadId, ProviderError>()
   const allowUsageCredits = options.allowUsageCredits ?? false
   const inFlight = new Set<ThreadId>()
@@ -374,6 +377,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
     accounts: () => Effect.map(accounts.list, (list) => list.map(publicAccount)),
     accountControls: [makeClaudeAccountControl(spawner, fs, command, accountsRoot, accounts)],
     stream: (request) => Stream.unwrap(serve(request)),
+    discardToolExchange: ({ threadId }) => sessions.discardToolExchange(threadId),
     releaseSession: ({ threadId }) =>
       Effect.gen(function* () {
         const session = yield* sessions.take(threadId)

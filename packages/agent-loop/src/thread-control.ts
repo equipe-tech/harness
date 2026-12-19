@@ -1,7 +1,8 @@
-import type { RunId, ToolCallId } from '@harness/contracts/ids'
+import type { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Deferred, Effect, Semaphore, TxReentrantLock } from 'effect'
 
+import type { CodeModeCells } from './code-mode-cells.ts'
 import type { Run, Streaming } from './run-response.ts'
 
 type Idle = { readonly _tag: 'Idle' }
@@ -37,6 +38,28 @@ export const makeControl = Effect.sync((): ThreadControl => ({
   runner: Semaphore.makeUnsafe(1),
   phase: idle,
 }))
+
+export const closeInterruptedRun = Effect.fnUntraced(function* (
+  threadId: ThreadId,
+  { phase }: ThreadControl,
+  pausedRuns: Map<ThreadId, Run>,
+  cells: CodeModeCells['Service'],
+) {
+  if (phase._tag === 'Idle') {
+    return
+  }
+
+  const { run } = phase
+  const cancelled = Deferred.isDoneUnsafe(run.cancel)
+
+  if (pausedRuns.get(threadId) === run && !cancelled) {
+    return
+  }
+
+  pausedRuns.delete(threadId)
+
+  yield* cells.closeRun({ threadId, runId: run.id }, cancelled ? 'Cancelled' : 'Interrupted')
+})
 
 export const makeRun = (id: RunId, history: ReadonlyArray<ThreadEvent>, done: Run['done']) =>
   Effect.gen(function* () {

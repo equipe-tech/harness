@@ -27,6 +27,7 @@ import {
   TaskDelegation,
 } from './task-delegation.ts'
 import {
+  closeInterruptedRun,
   idle,
   interruptResponse,
   makeControl,
@@ -348,18 +349,11 @@ export class AgentLoop extends Context.Service<
           Effect.ensuring(
             gate.withPermit(
               Effect.gen(function* () {
-                if (control.phase._tag !== 'Idle') {
-                  const { run } = control.phase
+                yield* closeInterruptedRun(threadId, control, pausedRuns, cells)
 
-                  if (pausedRuns.get(threadId) !== run || Deferred.isDoneUnsafe(run.cancel)) {
-                    pausedRuns.delete(threadId)
-
-                    yield* cells.closeRun(
-                      { threadId, runId: run.id },
-                      Deferred.isDoneUnsafe(run.cancel) ? 'Cancelled' : 'Interrupted',
-                    )
-                  }
-                }
+                yield* (
+                  provider.discardToolExchange?.({ threadId, model: settings.model }) ?? Effect.void
+                )
 
                 control.phase = idle
 
