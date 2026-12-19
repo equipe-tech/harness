@@ -104,6 +104,19 @@ For a range, parse the JSON string and pass `next` back unchanged until it is ab
 
 Each JSON line reports the resumed work. `elapsedMs` includes submission and the loop. `savedEventBytes` measures the JSON encoding of the new events. The adapter byte counts use the same definitions as the offline comparison. The provider follows a fixed script, so this checks the available evidence and the result of each strategy. Use real trials to measure how often a model chooses a strategy.
 
+### Compare history retrieval on LongMemEval
+
+Use a local copy of [LongMemEval V1 cleaned](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned/tree/98d7416c24c778c2fee6e6f3006e7a073259d48f). Convert the S or M array to one case per line with `jq` in streaming mode. Keep datasets and measurements outside the checkout.
+
+```sh
+jq -cn --stream 'fromstream(1 | truncate_stream(inputs))' "$dataset" > "$cases"
+bun dev/scripts/memory-retrieval.ts "$cases" > "$results"
+```
+
+The [offline driver](../scripts/memory-retrieval.ts) projects each case into a thread in session order. It takes up to 16 distinct words from the question, longest first, for both searches. It compares the first five events from the keyword scan and FTS5. The answer and evidence labels do not enter the searches. No provider runs.
+
+Each output line gives the number of distinct evidence sessions (`sources`) and how many the scan (`matches`) and the index (`indexed`) recovered. Separate `abstention` cases before counting complete coverage. Several events from one session count once. The timings `scanMs`, `firstMs` and `repeatMs` start after fixture creation. The first indexed search includes construction and the repeat reuses it. The driver fails if the repeated result changes. This measures retrieval. Answer accuracy and transfer require separate evaluation.
+
 ## Compare real model trials (opt-in)
 
 The [fixture generator](../scripts/code-mode-tasks.ts) and [scorer](../scripts/code-mode-trials.ts) are offline. Neither starts Harness, runs recorded code, looks up accounts or calls a provider. If you already have isolated recordings, skip collection. Never use personal or production databases.
