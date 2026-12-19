@@ -5,7 +5,7 @@ import type { ChildProcessSpawner } from 'effect/process'
 import { ChildProcess } from 'effect/process'
 
 import { accountEnvironment } from './claude-accounts.ts'
-import type { ClaudeAccount, makeClaudeAccounts } from './claude-accounts.ts'
+import type { ClaudeAccount, ClaudeAccounts } from './claude-accounts.ts'
 import { usageArguments } from './claude-launch.ts'
 import type { ClaudeLaunch, detectCli } from './claude-process.ts'
 import { controlFailure, initializeUsage, usageReport } from './claude-usage.ts'
@@ -114,7 +114,7 @@ const attributed = ({ health }: ProviderProbe) =>
   health.models !== undefined || health.status === 'RateLimited'
 
 const selectAccount = (
-  accounts: Effect.Success<ReturnType<typeof makeClaudeAccounts>>,
+  accounts: ClaudeAccounts,
   id: string,
 ): Effect.Effect<ClaudeAccount | 'Unavailable' | 'SignedOut'> =>
   accounts.inspect.pipe(
@@ -146,7 +146,7 @@ const confirmOwner = Effect.fnUntraced(function* (
 export const makeUsageProbe = (
   spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],
   command: ClaudeLaunch,
-  accounts: Effect.Success<ReturnType<typeof makeClaudeAccounts>>,
+  accounts: ClaudeAccounts,
   cli: ReturnType<typeof detectCli>,
 ) =>
   Effect.fnUntraced(

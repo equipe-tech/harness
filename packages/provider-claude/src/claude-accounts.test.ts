@@ -4,8 +4,9 @@ import { fileURLToPath } from 'node:url'
 
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provider'
-import { Deferred, Effect, Fiber, FileSystem, Stream } from 'effect'
+import { Deferred, Effect, Fiber, FileSystem, PlatformError, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
+import { TestClock } from 'effect/testing'
 
 import { makeClaudeAccounts } from './claude-accounts.ts'
 import { stubLayer } from './provider-claude.fixture.ts'
@@ -117,6 +118,50 @@ test('accepts an explicit signed-out status even when the CLI exits nonzero', ()
   expect(results.signedOut.missing.health.status).toBe('SignedOut')
 })
 
+test('bounds launch checks across folders and serves the queue after spawn failures', () =>
+  Effect.gen(function* () {
+    const release = yield* Deferred.make<void>()
+    let attempts = 0
+
+    const spawner = ChildProcessSpawner.make(() =>
+      Effect.gen(function* () {
+        attempts++
+
+        yield* Deferred.await(release)
+
+        return yield* PlatformError.systemError({
+          _tag: 'NotFound',
+          module: 'ChildProcess',
+          method: 'spawn',
+        })
+      }),
+    )
+
+    const forDirectory = yield* makeClaudeAccounts(
+      spawner,
+      yield* FileSystem.FileSystem,
+      { command: 'claude', args: [], cwd: '/home', env: {}, cacheTtl: '1h' },
+      '/accounts',
+    )
+
+    const requests = Array.from({ length: 20 }, (_, i) =>
+      Effect.flip(forDirectory(`/workspace/${i}`).verify(undefined)),
+    )
+
+    const pending = yield* Effect.forkChild(Effect.all(requests, { concurrency: 'unbounded' }))
+
+    yield* TestClock.adjust('1 second')
+
+    expect(attempts).toBe(16)
+
+    yield* Deferred.succeed(release, undefined)
+
+    const failures = yield* Fiber.join(pending)
+
+    expect(attempts).toBe(20)
+    expect(failures.map(({ reason }) => reason)).toEqual(Array(20).fill('ProviderUnavailable'))
+  }).pipe(Effect.provide([BunServices.layer, TestClock.layer()]), Effect.runPromise))
+
 test('checks each directory once per burst and never joins a sign-in check already in flight', async () => {
   const result = await Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -156,7 +201,7 @@ test('checks each directory once per burst and never joins a sign-in check alrea
       }),
     )
 
-    const accounts = yield* makeClaudeAccounts(
+    const forDirectory = yield* makeClaudeAccounts(
       spawner,
       fs,
       {
@@ -169,6 +214,7 @@ test('checks each directory once per burst and never joins a sign-in check alrea
       root,
     )
 
+    const accounts = forDirectory(cwd)
     const [one, other] = yield* accounts.list
 
     if (!one || !other) {

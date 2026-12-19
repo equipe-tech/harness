@@ -84,10 +84,9 @@ const resume = Effect.fnUntraced(function* (
   return { child, exchange, dispatch: { held: session.held } }
 })
 
-const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
+const makeInstallation = Effect.fnUntraced(function* (options: ClaudeOptions) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const fs = yield* FileSystem.FileSystem
-  const owner = yield* Effect.scope
 
   const env = options.env ?? {}
 
@@ -103,17 +102,30 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
     cacheTtl,
   }
 
+  const accountsRoot = options.accountsDirectory ?? defaultAccountsDirectory
+
+  const forDirectory = yield* makeClaudeAccounts(spawner, fs, command, accountsRoot)
+  const pool = options.sessionPool ?? makeClaudeSessionPool()
+  const allowUsageCredits = options.allowUsageCredits ?? false
+
+  return { spawner, fs, command, accountsRoot, forDirectory, pool, allowUsageCredits }
+})
+
+const makeProvider = Effect.fnUntraced(function* (
+  installation: Effect.Success<ReturnType<typeof makeInstallation>>,
+  cwd: string,
+) {
+  const { spawner, fs, accountsRoot, forDirectory, pool, allowUsageCredits } = installation
+  const owner = yield* Effect.scope
+  const command = { ...installation.command, cwd }
+  const accounts = forDirectory(cwd)
+  const sessions = pool(owner, yield* Clock.Clock)
+
   const version = yield* checkCli(spawner, command).pipe(
     Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : 0)),
   )
 
-  const accountsRoot = options.accountsDirectory ?? defaultAccountsDirectory
-
-  const accounts = yield* makeClaudeAccounts(spawner, fs, command, accountsRoot)
-
-  const sessions = (options.sessionPool ?? makeClaudeSessionPool())(owner, yield* Clock.Clock)
   const billingFailures = new Map<ThreadId, ProviderError>()
-  const allowUsageCredits = options.allowUsageCredits ?? false
   const inFlight = new Set<ThreadId>()
 
   const acquire = (id: ThreadId) =>
@@ -262,7 +274,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
             session.exchange,
             request,
             aliases,
-            cacheTtl,
+            command.cacheTtl,
             checkRunBilling,
             images,
           )
@@ -375,7 +387,9 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
     }),
     probeUsage: makeUsageProbe(spawner, command, accounts, cli),
     accounts: () => Effect.map(accounts.list, (list) => list.map(publicAccount)),
-    accountControls: [makeClaudeAccountControl(spawner, fs, command, accountsRoot, accounts)],
+    accountControls: [
+      makeClaudeAccountControl(spawner, fs, installation.command, accountsRoot, accounts),
+    ],
     stream: (request) => Stream.unwrap(serve(request)),
     discardToolExchange: ({ threadId }) => sessions.discardToolExchange(threadId),
     releaseSession: ({ threadId }) =>
@@ -398,5 +412,13 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
   })
 })
 
+export const makeClaudeLayers = (options: ClaudeOptions = {}) =>
+  Effect.map(
+    makeInstallation(options),
+    (installation) =>
+      (cwd = installation.command.cwd) =>
+        Layer.effect(ModelProvider, makeProvider(installation, cwd)),
+  )
+
 export const claudeLayer = (options: ClaudeOptions = {}) =>
-  Layer.effect(ModelProvider, makeProvider(options))
+  Layer.unwrap(Effect.map(makeClaudeLayers(options), (layers) => layers()))

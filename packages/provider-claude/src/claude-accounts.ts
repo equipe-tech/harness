@@ -7,6 +7,7 @@ import {
   Array as Arr,
   Clock,
   Effect,
+  Exit,
   Option,
   Request,
   RequestResolver,
@@ -55,6 +56,7 @@ const decodeStatus = Schema.decodeUnknownOption(Schema.fromJsonString(AuthStatus
 
 const statusTtl = 30_000
 const probeLimit = 4
+const launchCheckLimit = 16
 
 export const accountKey = (email: string, organization: string | undefined) =>
   new Bun.CryptoHasher('sha256')
@@ -163,26 +165,31 @@ const accountDirectories = Effect.fnUntraced(function* (fs: FileSystem.FileSyste
   return { directories: Arr.getSomes(paths), incomplete: failures.length > 0 }
 })
 
-export const makeClaudeAccounts = Effect.fnUntraced(function* (
+const signInChecks = (
   spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],
-  fs: FileSystem.FileSystem,
   command: ClaudeLaunch,
-  root: string,
-) {
-  const permits = yield* Semaphore.make(1)
-  const changes = yield* Semaphore.make(1)
-  const probes = yield* Semaphore.make(probeLimit)
+  launchChecks: Semaphore.Semaphore,
+) => {
+  const probes = Semaphore.makeUnsafe(probeLimit)
 
-  const collect = probes
-    .withPermitsIfAvailable(probeLimit)(Effect.void)
+  const untilIdle = launchChecks.withPermits(launchCheckLimit)(Effect.void)
+
+  const collect = launchChecks
+    .withPermitsIfAvailable(launchCheckLimit)(Effect.void)
     .pipe(
-      Effect.flatMap((idle) => (Option.isSome(idle) ? Effect.yieldNow : Effect.sleep('8 millis'))),
+      Effect.flatMap((idle) =>
+        Option.isSome(idle)
+          ? Effect.yieldNow
+          : Effect.raceFirst(untilIdle, Effect.sleep('24 millis')),
+      ),
     )
 
   const checks = RequestResolver.makeGrouped<VerifySignIn, string | undefined>({
     key: ({ request }) => request.directory,
     resolver: Effect.fnUntraced(function* (entries, directory) {
-      const current = yield* probes.withPermit(readAccount(spawner, command, directory))
+      const current = yield* probes.withPermit(
+        launchChecks.withPermit(readAccount(spawner, command, directory)),
+      )
 
       for (const entry of entries) {
         yield* Request.succeed(entry, current)
@@ -190,27 +197,42 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
     }),
   }).pipe(RequestResolver.setDelayEffect(collect))
 
-  const verify = (directory: string | undefined) =>
-    Effect.request(verifySignIn({ directory }), checks)
+  return (directory: string | undefined) => Effect.request(verifySignIn({ directory }), checks)
+}
 
-  const readAll = Effect.gen(function* () {
-    const { directories, incomplete } = yield* accountDirectories(fs, root)
+export type ClaudeAccounts = ReturnType<Effect.Success<ReturnType<typeof makeClaudeAccounts>>>
 
-    const [found, failures] = yield* Effect.partition(
-      [undefined, ...directories],
-      (directory) => readAccount(spawner, command, directory),
-      { concurrency: probeLimit },
-    )
+export const makeClaudeAccounts = Effect.fnUntraced(function* (
+  spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],
+  fs: FileSystem.FileSystem,
+  command: ClaudeLaunch,
+  root: string,
+) {
+  const changes = yield* Semaphore.make(1)
+  const launchChecks = yield* Semaphore.make(launchCheckLimit)
+  const scans = yield* Semaphore.make(probeLimit)
 
-    return { accounts: Arr.getSomes(found), incomplete: incomplete || failures.length > 0 }
-  })
+  const readAll = (cwd: string) =>
+    Effect.gen(function* () {
+      const { directories, incomplete } = yield* accountDirectories(fs, root)
 
-  const read = Effect.map(readAll, ({ accounts, incomplete }) => ({
+      const [found, failures] = yield* Effect.partition(
+        [undefined, ...directories],
+        (directory) => scans.withPermit(readAccount(spawner, { ...command, cwd }, directory)),
+        { concurrency: probeLimit },
+      )
+
+      return { accounts: Arr.getSomes(found), incomplete: incomplete || failures.length > 0 }
+    })
+
+  const read = Effect.map(readAll(command.cwd), ({ accounts, incomplete }) => ({
     accounts: Arr.dedupeWith(accounts, (a, b) => a.id === b.id),
     incomplete,
   }))
 
-  let cached: { readonly at: number; readonly snapshot: Effect.Success<typeof read> } | undefined
+  const [snapshot, invalidate] = yield* Effect.cachedInvalidateWithTTL(read, (exit) =>
+    Exit.isSuccess(exit) && !exit.value.incomplete ? statusTtl : 0,
+  )
 
   const savedDefault = fs.readFileString(defaultAccountFile(root)).pipe(
     Effect.map((saved) => saved.trim()),
@@ -224,52 +246,12 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
       return chosen === undefined ? list : [chosen, ...list.filter((entry) => entry !== chosen)]
     })
 
-  const cachedSnapshot = (fresh: boolean) =>
-    permits.withPermit(
-      Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis
+  const inspect = Effect.flatMap(snapshot, ({ accounts, incomplete }) =>
+    Effect.map(defaultFirst(accounts), (ordered) => ({ accounts: ordered, incomplete })),
+  )
 
-        if (!fresh && cached !== undefined && now - cached.at < statusTtl) {
-          return cached.snapshot
-        }
-
-        const snapshot = yield* read
-
-        cached = { at: yield* Clock.currentTimeMillis, snapshot }
-
-        return snapshot
-      }),
-    )
-
-  const load = Effect.fnUntraced(function* (fresh: boolean) {
-    const { accounts, incomplete } = yield* cachedSnapshot(fresh)
-
-    return { accounts: yield* defaultFirst(accounts), incomplete }
-  })
-
-  const inspect = load(false)
   const list = Effect.map(inspect, ({ accounts }) => accounts)
-  const fresh = Effect.map(load(true), ({ accounts }) => accounts)
-
-  const signedInAs = (account: ClaudeAccount) =>
-    readAccount(spawner, command, account.directory).pipe(
-      Effect.map((current) => Option.getOrUndefined(current)?.id === account.id),
-    )
-
-  const find = (id: string) =>
-    Effect.gen(function* () {
-      const listed = (yield* cachedSnapshot(false)).accounts.find((account) => account.id === id)
-
-      if (listed !== undefined) {
-        const current = yield* verify(listed.directory).pipe(Effect.orElseSucceed(Option.none))
-
-        if (Option.isSome(current) && current.value.id === id) {
-          return current.value
-        }
-      }
-
-      return (yield* fresh).find((account) => account.id === id)
-    })
+  const fresh = Effect.andThen(invalidate, list)
 
   const signOutDirectory = (directory: string) =>
     Effect.gen(function* () {
@@ -316,10 +298,6 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
       }
     })
 
-  const invalidate = Effect.sync(() => {
-    cached = undefined
-  })
-
   const retain = (pending: string, added: ClaudeAccount) =>
     changes
       .withPermit(
@@ -348,7 +326,9 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
     changes
       .withPermit(
         Effect.gen(function* () {
-          const copies = (yield* readAll).accounts.filter((account) => account.id === id)
+          const copies = (yield* readAll(command.cwd)).accounts.filter(
+            (account) => account.id === id,
+          )
 
           if (copies.length === 0) {
             return yield* new ProviderError({
@@ -378,15 +358,32 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
       )
       .pipe(Effect.ensuring(invalidate))
 
-  return {
-    inspect,
-    list,
-    fresh,
-    find,
-    verify,
-    signedInAs,
-    retain,
-    abandon,
-    signOut,
+  return (cwd: string) => {
+    const launch = { ...command, cwd }
+    const verify = signInChecks(spawner, launch, launchChecks)
+
+    const signedInAs = (account: ClaudeAccount) =>
+      readAccount(spawner, launch, account.directory).pipe(
+        Effect.map((current) => Option.getOrUndefined(current)?.id === account.id),
+      )
+
+    const find = (id: string) =>
+      Effect.gen(function* () {
+        const listed = (yield* snapshot).accounts.find((account) => account.id === id)
+
+        if (listed !== undefined) {
+          const current = yield* verify(listed.directory).pipe(Effect.orElseSucceed(Option.none))
+
+          if (Option.isSome(current) && current.value.id === id) {
+            return current.value
+          }
+        }
+
+        const current = yield* readAll(cwd).pipe(Effect.ensuring(invalidate))
+
+        return current.accounts.find((account) => account.id === id)
+      })
+
+    return { inspect, list, fresh, find, verify, signedInAs, retain, abandon, signOut }
   }
 })

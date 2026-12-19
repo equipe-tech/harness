@@ -14,7 +14,7 @@ import {
 } from '@harness/contracts/server-state'
 import { serverTraceFile } from '@harness/contracts/server-trace'
 import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
-import { liveProviders, makeRunProviders } from '@harness/thread-runtime/provider-runtime'
+import { makeRunProviders } from '@harness/thread-runtime/provider-runtime'
 import {
   runtimeToolDefinitions,
   ThreadCatalog,
@@ -182,7 +182,8 @@ const serve = Effect.fnUntraced(function* (
   const port = yield* serverPort
   const socket = yield* privateSocket
   const token = `${crypto.randomUUID()}${crypto.randomUUID()}`
-  const provider = Context.get(yield* Layer.build(liveProviders(homedir())), ModelProvider)
+  const providers = yield* makeRunProviders(homedir())
+  const provider = Context.get(yield* Layer.build(providers(homedir())), ModelProvider)
   const { models } = provider
   const { usage, invalidate } = yield* makeUsageSync(database, provider)
 
@@ -256,7 +257,7 @@ const serve = Effect.fnUntraced(function* (
     ),
     execution: threadExecutionLayer(
       database,
-      makeRunProviders(),
+      providers,
       catalog,
       homedir(),
       titleOnHandoff,
@@ -268,7 +269,7 @@ const serve = Effect.fnUntraced(function* (
       ),
       Layer.provide(BunServices.layer),
     ),
-    creation: threadCreationLayer(liveProviders, undefined, homedir(), suggest).pipe(
+    creation: threadCreationLayer(providers, undefined, homedir(), suggest).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
     ),
     archive,
