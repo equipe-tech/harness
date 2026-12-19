@@ -297,6 +297,12 @@ test('reads the user answer at its own sequence without the question, echo or di
     },
   ])
 
+  expect(recallEvents(answers, { sequence: 5 })).toEqual(
+    Result.succeed('[5] user answer\nCharacters 0-15 of 15. End of the event.\n\nLarge, Crate 91'),
+  )
+
+  expect(recallEvents(answers, { sequence: 6 })._tag).toBe('Failure')
+
   expect(recallEvents(answers, { userQuery: 'crate dismissed' })).toEqual(
     Result.succeed(
       JSON.stringify({
@@ -304,6 +310,130 @@ test('reads the user answer at its own sequence without the question, echo or di
           { sequence: 1, label: 'user input', text: 'Crate 37' },
           { sequence: 3, label: 'user answer', text: 'Crate 52' },
           { sequence: 5, label: 'user answer', text: 'Large, Crate 91' },
+        ],
+      }),
+    ),
+  )
+})
+
+test('keeps tool evidence between a topic and its correction across a page boundary', () => {
+  const next = { sequence: 4, through: 11, offset: 0, limit: 10, topic: 'crate', asOf: 11 }
+
+  expect(recallEvents(history, { topic: 'crate', limit: 10 })).toEqual(
+    Result.succeed(
+      JSON.stringify({
+        events: [{ sequence: 1, label: 'user input', text: 'Crate 🌲 37' }],
+        next,
+      }),
+    ),
+  )
+
+  const extended = sequenced([
+    ...history,
+    accepted('pending'),
+    queued('late', 'Crate 59'),
+    accepted('late'),
+  ])
+
+  expect(recallEvents(extended, { ...next, limit: 100 })).toEqual(
+    Result.succeed(
+      JSON.stringify({
+        events: [
+          { sequence: 4, label: 'tool result of tool', text: 'Outcome: completed\n\nCrate 99' },
+          { sequence: 7, label: 'user input', text: 'Record the route' },
+          { sequence: 9, label: 'user input', text: 'CRATE 52' },
+        ],
+      }),
+    ),
+  )
+})
+
+test('keeps the latest revision in a topic overview despite a long note and similar names', () => {
+  const history = sequenced([
+    queued('name', 'Dália 7'),
+    accepted('name'),
+    queued('note', 'same order ' + 'x'.repeat(5000)),
+    accepted('note'),
+    queued('follow', 'Count still open'),
+    accepted('follow'),
+    queued('near', 'Dálias 10'),
+    accepted('near'),
+    queued('revision', 'DÁLIA 15'),
+    accepted('revision'),
+  ])
+
+  const page = Result.getOrThrow(recallEvents(history, { topic: 'dália' }))
+
+  expect(page).toContain('Dália 7')
+  expect(page).toContain('same order')
+  expect(page).toContain('DÁLIA 15')
+  expect(page).not.toContain('Dálias 10')
+})
+
+test('includes two adjacent edits and can resume on the second after an input is accepted', () => {
+  const base = [
+    queued('plan', 'Vase 64'),
+    accepted('plan'),
+    queued('pending', 'Other'),
+    queued('version', '45'),
+    accepted('version'),
+    queued('revision', '46'),
+    accepted('revision'),
+    queued('unrelated', 'Vases 21'),
+    accepted('unrelated'),
+  ]
+
+  const next = { sequence: 6, through: 9, offset: 0, limit: 9, topic: 'vase', asOf: 9 }
+
+  expect(recallEvents(sequenced(base), { topic: 'vase', limit: 9 })).toEqual(
+    Result.succeed(
+      JSON.stringify({
+        events: [
+          { sequence: 1, label: 'user input', text: 'Vase 64' },
+          { sequence: 4, label: 'user input', text: '45' },
+        ],
+        next,
+      }),
+    ),
+  )
+
+  expect(recallEvents(sequenced([...base, accepted('pending')]), next)).toEqual(
+    Result.succeed(JSON.stringify({ events: [{ sequence: 6, label: 'user input', text: '46' }] })),
+  )
+})
+
+test('resumes the missing middle without duplicates or later approvals', () => {
+  const rows = [
+    ...Array.from({ length: 3 }, (_, i) => [
+      queued(String(i), 'Hall ' + i),
+      accepted(String(i)),
+    ]).flat(),
+    queued('edit', 'Hall 26'),
+    accepted('edit'),
+    queued('waiting', 'Hall 17'),
+    queued('confirm', 'Use 28'),
+    accepted('confirm'),
+    ...Array.from({ length: 45 }, (_, i) => [
+      queued('later' + i, 'Hall inspection ' + i),
+      accepted('later' + i),
+    ]).flat(),
+  ]
+
+  const initial = Result.getOrThrow(recallEvents(sequenced(rows), { topic: 'Hall' }))
+  const next = { topic: 'Hall', sequence: 7, through: 10, asOf: 101 }
+
+  expect(initial).toContain('"omitted":2')
+  expect(initial).toContain(JSON.stringify(next))
+  expect(initial).toContain('Hall 2')
+  expect(initial).toContain('Hall inspection 0')
+  expect(initial).not.toContain('Hall 26')
+
+  expect(recallEvents(sequenced([...rows, accepted('waiting')]), next)).toEqual(
+    Result.succeed(
+      JSON.stringify({
+        events: [
+          { sequence: 7, label: 'user input', text: 'Hall 26' },
+          { sequence: 10, label: 'user input', text: 'Use 28', following: true },
         ],
       }),
     ),

@@ -1,5 +1,6 @@
 import type { InputId } from '@harness/contracts/ids'
 import type { InputAttachment } from '@harness/contracts/input-attachment'
+import { referencesThread } from '@harness/contracts/mention'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 
@@ -173,7 +174,7 @@ export const projectRequestInput = (
 
     if (
       message._tag !== 'UserMessage' ||
-      (!message.attachments.length && !message.mentions.length)
+      (!message.attachments.length && !message.mentions.length && !referencesThread(message.text))
     ) {
       return entry
     }

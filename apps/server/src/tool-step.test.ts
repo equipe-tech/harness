@@ -6,7 +6,7 @@ import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { TaskDelegation } from '@harness/agent-loop/task-delegation'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolRegistry } from '@harness/agent-loop/tool-registry'
-import { ThreadId } from '@harness/contracts/ids'
+import { ThreadId, InputId, RunId, ResponseId } from '@harness/contracts/ids'
 import { RunObserver } from '@harness/thread-runtime/run-observation'
 import {
   harnessRuntimeLayer,
@@ -27,7 +27,7 @@ import {
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeRenameBranch } from './rename-branch.ts'
 import { run } from './scenario.test-utils.ts'
-import { toolTargets } from './tool-step.ts'
+import { describeToolCall, toolTargets } from './tool-step.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
 const SchemaNode = Schema.Struct({
@@ -164,4 +164,140 @@ test('describes every registered tool by keys of its own input schema', async ()
   )
 
   expect({ untracked, unknownKeys }).toEqual({ untracked: [], unknownKeys: [] })
+})
+
+const inspectReferences = () =>
+  Stream.make(
+    exec(
+      'history',
+      `
+      for (const thread of ['purchase%2FQ1','foreign','worker']) {
+        try {
+          const result = JSON.parse(await tools.recall({log:{thread,search:"cafe"}}))
+          text([result.thread, result.events.map(item => [item.sequence, item.text])])
+          for (const sequence of [5, 3, 4, 7]) {
+            try {
+              const value = await tools.recall({log:{thread},sequence,offset:501})
+              text(value.split("\\n").at(-1))
+            } catch {
+              text('unavailable')
+            }
+          }
+        } catch {
+          text('denied')
+        }
+      }
+    `,
+    ),
+    responseEnded('ToolUse'),
+  )
+
+test('reads referenced user decisions from another worktree only for the requesting run', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const { database, directory, loop } = yield* registeredTools
+      const services = yield* Layer.build(threadCatalogLayer(database))
+      const catalog = Context.get(services, ThreadCatalog)
+
+      const settings = {
+        model: 'stub',
+        thinking: 'off',
+        speed: 'standard',
+        systemPrompt: 'Check the prior order.',
+      } as const
+
+      const caller = yield* catalog.create({ ...settings, cwd: directory })
+
+      const source = yield* catalog.create({
+        ...settings,
+        cwd: join(directory, 'feature'),
+        project: directory,
+        startId: ThreadId.make('purchase/Q1'),
+      })
+
+      yield* catalog.create({
+        ...settings,
+        cwd: join(directory, 'other'),
+        startId: ThreadId.make('foreign'),
+      })
+
+      yield* catalog.prepareWorker(ThreadId.make('worker'), caller)
+
+      const provider = scriptedProvider([inspectReferences, stop, inspectReferences, stop])
+
+      const runtime = harnessRuntimeLayer(database, directory, settings, loop).pipe(
+        Layer.provide([RunObserver.silent, provider.layer, workToolServices(database)]),
+      )
+
+      yield* Effect.gen(function* () {
+        const store = yield* ThreadStore
+        const agent = yield* AgentLoop
+        const inputId = InputId.make('approved')
+        const runId = RunId.make('initial')
+
+        const first = {
+          _tag: 'InputQueued',
+          inputId,
+          text: 'Café 17',
+          delivery: 'Interrupt',
+          attachments: [],
+          mentions: [],
+        } as const
+
+        yield* store.appendBatch(source, [
+          first,
+          { _tag: 'InputAccepted', inputId, runId },
+          {
+            _tag: 'ItemCompleted',
+            runId,
+            responseId: ResponseId.make('suggestion'),
+            item: { _tag: 'AssistantText', text: 'Café 88' },
+          },
+          { ...first, inputId: InputId.make('pending'), text: 'Café 29' + 'p'.repeat(501) },
+          { ...first, inputId: InputId.make('long'), text: '🍵'.repeat(501) + 'approved' },
+          { _tag: 'InputAccepted', inputId: InputId.make('long'), runId },
+          { ...first, inputId: InputId.make('task:hidden'), text: 'q'.repeat(501) + 'excluded' },
+          { _tag: 'InputAccepted', inputId: InputId.make('task:hidden'), runId },
+        ])
+
+        yield* agent.submit(
+          caller,
+          'Check [[thread:purchase%2FQ1]] [[thread:foreign]] [[thread:worker]]',
+          'Interrupt',
+        )
+
+        yield* agent.run(caller)
+
+        yield* agent.submit(caller, 'Look again.', 'Interrupt')
+
+        yield* agent.run(caller)
+      }).pipe(Effect.provide(runtime))
+
+      return [0, 1, 2, 3].map((index) => provider.requestAt(index).messages.at(-1))
+    }),
+  )
+
+  expect(result).toMatchObject([
+    { _tag: 'UserMessage', text: expect.stringContaining('tools.recall({log:{thread:"ID"') },
+    {
+      outcome: {
+        _tag: 'Completed',
+        content:
+          'Script completed.\n["purchase%2FQ1",[[1,"Café 17"]]]\napproved\nunavailable\nunavailable\nunavailable\ndenied\ndenied',
+      },
+    },
+    { _tag: 'UserMessage', text: 'Look again.' },
+    { outcome: { _tag: 'Completed', content: 'Script completed.\ndenied\ndenied\ndenied' } },
+  ])
+})
+
+test('shows the chosen subject for topic, user and indexed history searches', () => {
+  expect(
+    [
+      'Dália',
+      { topic: 'Café' },
+      { userQuery: 'User choice' },
+      { log: { search: 'North\nGate' } },
+    ].map((args) => describeToolCall('recall', args).target),
+  ).toEqual(['Dália', 'Café', 'User choice', 'North Gate'])
 })

@@ -29,6 +29,7 @@ import {
   threadDatabaseReader,
   threadDatabaseWriter,
 } from './thread-database.ts'
+import { makeThreadLog } from './thread-log.ts'
 import { runLifecycleTags } from './thread-status.ts'
 import { isReaderAdmissionFailure, ThreadStoreError } from './thread-store-error.ts'
 import {
@@ -49,6 +50,7 @@ const appendError = (cause: unknown) => new ThreadStoreError({ operation: 'appen
 export class ThreadStore extends Context.Service<
   ThreadStore,
   CellPersistence & {
+    readonly queryLog: Effect.Success<typeof makeThreadLog>
     readonly append: (
       threadId: ThreadId,
       event: ThreadEventData,
@@ -456,6 +458,7 @@ const sqliteStore = (filename: string) =>
       }
 
       return ThreadStore.of({
+        queryLog: database?.queryLog ?? (yield* makeThreadLog),
         ...storedCells(database?.writer.sql ?? sql, appendError, database?.notifyHistory),
         append: (threadId, event) =>
           commit(threadId, [event]).pipe(Effect.map((saved) => Arr.getUnsafe(saved, 0))),

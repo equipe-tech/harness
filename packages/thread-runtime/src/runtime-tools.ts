@@ -13,6 +13,8 @@ import { FileMutationLocks } from '@harness/tools/file-mutation-locks'
 import { makeWorkToolsLayer, workToolsLayer } from '@harness/tools/work-tools'
 import { Effect, Layer } from 'effect'
 
+import { threadReferences } from './thread-references.ts'
+
 const patchLocks = (filename: string) =>
   Layer.unwrap(
     canonicalDatabase(filename).pipe(
@@ -25,9 +27,9 @@ const patchLocks = (filename: string) =>
 export const workToolServices = (filename: string, commands = CommandSessions.layer) =>
   Layer.mergeAll(patchLocks(filename), commands).pipe(Layer.provide(BunServices.layer))
 
-export const workTools = (renameBranch?: Tool) =>
+export const workTools = (filename: string, renameBranch?: Tool) =>
   (renameBranch ? makeWorkToolsLayer(renameBranch) : workToolsLayer).pipe(
-    Layer.provide(BunServices.layer),
+    Layer.provide([BunServices.layer, threadReferences(filename)]),
   )
 
 export const runtimeToolDefinitions = (
@@ -35,7 +37,7 @@ export const runtimeToolDefinitions = (
   models: ReadonlyArray<ModelCapability>,
   renameBranch?: Tool,
 ) => {
-  const registry = workTools(renameBranch)
+  const registry = workTools(filename, renameBranch)
 
   return Effect.map(ToolRegistry, ({ definitions }) => {
     const catalog = codeModeCatalog(definitions, models)

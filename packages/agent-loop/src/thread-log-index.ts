@@ -1,0 +1,187 @@
+import { Database, SQLiteError } from 'bun:sqlite'
+
+import type { ThreadId } from '@harness/contracts/ids'
+import { Effect } from 'effect'
+
+import { ToolFailure } from './tool-registry.ts'
+
+type Hit = { readonly position: number; readonly excerpt: string }
+
+export const logCharacterLimit = 8 * 1024 * 1024
+
+const open = () => {
+  const db = new Database(':memory:')
+
+  try {
+    db.run('PRAGMA page_size = 4096')
+
+    db.run('PRAGMA temp_store = MEMORY')
+
+    db.run('PRAGMA max_page_count = 4096')
+
+    return db
+  } catch (error) {
+    db.close(true)
+
+    throw error
+  }
+}
+
+const createIndex = (db: Database, slot: number) => {
+  const table = `entries_${slot}`
+
+  db.run(`CREATE VIRTUAL TABLE ${table} USING fts5(body, tokenize='unicode61 remove_diacritics 2')`)
+
+  const insert = db.prepare(`INSERT INTO ${table}(rowid, body) VALUES (?, ?)`)
+
+  const find = db.prepare<Hit, [string, number]>(`
+    SELECT rowid - 1 AS position, snippet(${table}, 0, '', '', '…', 24) AS excerpt
+    FROM ${table} WHERE ${table} MATCH ? ORDER BY rank, rowid DESC LIMIT ?
+  `)
+
+  const texts: Array<string> = []
+
+  const extend = db.transaction((rows: ReadonlyArray<string>) => {
+    let size = 0
+
+    for (let i = texts.length; i < rows.length; i++) {
+      const text = rows[i]
+
+      if (text === undefined) {
+        break
+      }
+
+      insert.run(i + 1, text.replaceAll('\0', ' '))
+
+      texts.push(text)
+
+      size += text.length
+
+      if (size >= 65_536) {
+        break
+      }
+    }
+  })
+
+  const drop = () => {
+    insert.finalize()
+
+    find.finalize()
+
+    db.run(`DROP TABLE ${table}`)
+  }
+
+  return { texts, extend, find, drop }
+}
+
+type Entry = {
+  readonly index: ReturnType<typeof createIndex>
+  readonly characters: number
+}
+
+const makeIndex = () => {
+  const indexes = new Map<ThreadId, Entry>()
+  let db: Database | undefined
+  let slot = 0
+  let retained = 0
+
+  const clear = () => {
+    indexes.clear()
+
+    retained = 0
+
+    db?.close(true)
+
+    db = undefined
+  }
+
+  const take = (thread: ThreadId) => {
+    const saved = indexes.get(thread)
+
+    if (saved) {
+      indexes.delete(thread)
+
+      retained -= saved.characters
+    }
+
+    return saved?.index
+  }
+
+  const reserve = (thread: ThreadId, rows: ReadonlyArray<string>, characters: number) => {
+    let index = take(thread)
+
+    if (index && !index.texts.every((text, i) => text === rows[i])) {
+      index.drop()
+
+      index = undefined
+    }
+
+    while (indexes.size >= 64 || retained + characters > logCharacterLimit) {
+      const oldest = indexes.keys().next()
+
+      if (oldest.done) {
+        break
+      }
+
+      take(oldest.value)?.drop()
+    }
+
+    db ??= open()
+
+    index ??= createIndex(db, ++slot)
+
+    indexes.set(thread, { index, characters })
+
+    retained += characters
+
+    return index
+  }
+
+  const attempt = <A>(run: () => A) =>
+    Effect.try({
+      try: run,
+      catch: (error) => {
+        const full = error instanceof SQLiteError && error.code === 'SQLITE_FULL'
+
+        const retry = full && indexes.size > 1
+
+        clear()
+
+        return { retry }
+      },
+    })
+
+  const search = Effect.fnUntraced(
+    function* (
+      thread: ThreadId,
+      rows: ReadonlyArray<string>,
+      characters: number,
+      query: string,
+      limit: number,
+    ) {
+      const index = yield* attempt(() => reserve(thread, rows, characters))
+
+      while (index.texts.length < rows.length) {
+        yield* attempt(() => index.extend(rows))
+
+        yield* Effect.yieldNow
+      }
+
+      return yield* attempt(() => index.find.all(query, limit))
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.retry({ times: 1, while: (error) => error.retry }),
+        Effect.mapError(
+          () =>
+            new ToolFailure({ message: 'Cannot search this log. Narrow the range or use query.' }),
+        ),
+      ),
+  )
+
+  return { clear, search }
+}
+
+export const makeThreadLogIndex = Effect.acquireRelease(Effect.sync(makeIndex), (index) =>
+  Effect.sync(index.clear),
+).pipe(Effect.map((index) => index.search))

@@ -11,6 +11,7 @@ import type { StartDatabaseWorker } from './database-pool.ts'
 import type { TaskProgressRow } from './database-protocol.ts'
 import { decodeTaskProgress } from './open-task-runs.ts'
 import { makeThreadHistoryCache } from './thread-history-cache.ts'
+import { makeThreadLog } from './thread-log.ts'
 import { workspaceChanges, workspaceJournalReady } from './workspace-change-journal.ts'
 
 export { canonicalDatabase } from './database-path.ts'
@@ -97,6 +98,7 @@ const openServerDatabase = Effect.fnUntraced(function* (
     reader: reader.sql,
     monitor: reader.monitor,
     history: yield* makeThreadHistoryCache(reader.sql),
+    queryLog: yield* makeThreadLog,
     taskProgress: (threads: ReadonlyArray<ThreadId> | null) =>
       Effect.flatMap(reader.taskProgress(threads), decodeOptionalTaskProgress),
     workspaceSnapshot: reader.workspaceSnapshot,

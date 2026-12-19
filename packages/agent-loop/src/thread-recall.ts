@@ -1,25 +1,20 @@
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Option, Result } from 'effect'
-import type { Schema } from 'effect'
+import { Result } from 'effect'
 
-import { callKey, waitedCell } from './cell-collection.ts'
-import {
-  cellImageNames,
-  clipExcerpt,
-  inputText,
-  jsonText,
-  outcomeOutput,
-  outcomeStatus,
-} from './event-text.ts'
-import { continuationNote, retainedSessions, runNote } from './run-notes.ts'
-import type { RetainedSessions } from './run-notes.ts'
+import { clipExcerpt } from './event-text.ts'
+import { rangeText, recallSources, withText } from './recall-records.ts'
+import type { RecallableEvent } from './recall-records.ts'
 import { ToolFailure } from './tool-registry.ts'
-import { matchingUserInputs } from './user-input-recall.ts'
+import { topicEvents, topicOverview, topicPattern } from './topic-recall.ts'
+import { matchingUserInputs, userRecord } from './user-input-recall.ts'
 
-export const recallToolName = 'recall'
+export { recallToolName } from './recall-records.ts'
+
+export { referencesInRun } from './user-input-recall.ts'
 
 type RecallRequest = {
   readonly query?: string
+  readonly topic?: string
   readonly userQuery?: string
   readonly includeFollowing?: boolean
   readonly asOf?: number
@@ -35,54 +30,10 @@ type RecallRange = {
   readonly through: number
   readonly offset: number
   readonly limit: number
+  readonly topic: string | undefined
   readonly userQuery: string | undefined
   readonly includeFollowing: boolean | undefined
   readonly asOf: number
-}
-
-type RecallableEvent = {
-  readonly sequence: number
-  readonly label: string
-  readonly text: string
-}
-
-type ToolCall = { readonly name: string; readonly arguments: Schema.Json }
-
-export const recallResults = (events: ReadonlyArray<ThreadEvent>): ReadonlySet<string> => {
-  const observed = new Map<string, string>()
-  const recalled = new Set<string>()
-  const results = new Set<string>()
-
-  const observe = (event: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>) => {
-    const key = callKey(event.runId, event.toolCallId)
-    const cellId = observed.get(key)
-
-    if (!event.nested && cellId !== undefined && recalled.has(cellId)) {
-      results.add(key)
-    }
-  }
-
-  for (const event of events) {
-    if (event._tag === 'ItemCompleted' && event.item._tag === 'ToolCall') {
-      const key = callKey(event.runId, event.item.toolCallId)
-
-      if (event.item.name === recallToolName) {
-        results.add(key)
-      }
-
-      Option.map(waitedCell(event.item), (cellId) => observed.set(key, cellId))
-    } else if (event._tag === 'CellStarted') {
-      observed.set(callKey(event.runId, event.toolCallId), event.cellId)
-    } else if (event._tag === 'ToolCallStarted' && event.nested?.name === recallToolName) {
-      recalled.add(event.nested.cellId)
-
-      results.add(callKey(event.runId, event.toolCallId, event.nested.cellId))
-    } else if (event._tag === 'ToolCallFinished') {
-      observe(event)
-    }
-  }
-
-  return results
 }
 
 const pageSize = 5
@@ -98,116 +49,6 @@ const searchPatterns = (query: string) => {
   const terms = new Set(query.toLocaleLowerCase().match(/[\p{L}\p{M}\p{N}_./:-]+/gu))
 
   return Array.from(terms, (term) => new RegExp(term.replaceAll('.', String.raw`\.`), 'iu'))
-}
-
-const resultText = (
-  { outcome, cellDelivery }: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,
-  call: ToolCall | undefined,
-) =>
-  [
-    ...(call ? [`Arguments:\n${jsonText(call.arguments)}`] : []),
-    `Outcome: ${outcomeStatus(outcome)}`,
-    outcomeOutput(outcome),
-    ...cellImageNames(cellDelivery),
-  ]
-    .filter((part) => part !== '')
-    .join('\n\n')
-
-const itemEvent = ({
-  sequence,
-  item,
-}: Extract<ThreadEvent, { _tag: 'ItemCompleted' }>): RecallableEvent | undefined => {
-  if (item._tag === 'AssistantText') {
-    return { sequence, label: 'assistant text', text: item.text }
-  }
-
-  return item._tag === 'Reasoning' ? { sequence, label: 'reasoning', text: item.text } : undefined
-}
-
-type Sources = {
-  readonly calls: ReadonlyMap<string, ToolCall>
-  readonly ownResults: ReadonlySet<string>
-  readonly accepted: ReadonlySet<string>
-  readonly sessions: RetainedSessions
-}
-
-const resultEvent = (
-  event: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,
-  { calls, ownResults }: Sources,
-): RecallableEvent | undefined => {
-  const key = callKey(event.runId, event.toolCallId, event.nested?.cellId)
-  const call = calls.get(key)
-
-  const text = ownResults.has(key)
-    ? cellImageNames(event.cellDelivery).join('\n')
-    : resultText(event, call)
-
-  return text
-    ? { sequence: event.sequence, label: `tool result of ${call?.name ?? 'tool'}`, text }
-    : undefined
-}
-
-const recallableEvent = (event: ThreadEvent, sources: Sources): RecallableEvent | undefined => {
-  const { sequence } = event
-
-  switch (event._tag) {
-    case 'InputQueued':
-      if (!sources.accepted.has(event.inputId)) {
-        return undefined
-      }
-
-      return event.continuation
-        ? { sequence, label: 'run note', text: continuationNote(event) }
-        : { sequence, label: 'user input', text: inputText(event) }
-    case 'ItemCompleted':
-      return itemEvent(event)
-    case 'ToolCallFinished':
-      return resultEvent(event, sources)
-    case 'InstructionsLoaded':
-      return undefined
-    default: {
-      const note = runNote(event, sources.sessions)
-
-      return note ? { sequence, label: 'run note', text: note.message.text } : undefined
-    }
-  }
-}
-
-const recallSources = (events: ReadonlyArray<ThreadEvent>): Sources => {
-  const calls = new Map<string, ToolCall>()
-  const accepted = new Set<string>()
-
-  for (const event of events) {
-    if (event._tag === 'ItemCompleted' && event.item._tag === 'ToolCall') {
-      calls.set(callKey(event.runId, event.item.toolCallId), event.item)
-    } else if (event._tag === 'ToolCallStarted' && event.nested) {
-      calls.set(callKey(event.runId, event.toolCallId, event.nested.cellId), event.nested)
-    } else if (event._tag === 'InputAccepted') {
-      accepted.add(event.inputId)
-    }
-  }
-
-  return { calls, ownResults: recallResults(events), accepted, sessions: retainedSessions(events) }
-}
-
-const withText = (event: ThreadEvent, sources: Sources) => {
-  const entry = recallableEvent(event, sources)
-
-  return entry?.text.trim() ? entry : undefined
-}
-
-function* rangeText(events: ReadonlyArray<ThreadEvent>, from: number, through: number) {
-  const sources = recallSources(events)
-
-  for (const stored of events) {
-    if (stored.sequence >= from && stored.sequence <= through) {
-      const event = withText(stored, sources)
-
-      if (event) {
-        yield event
-      }
-    }
-  }
 }
 
 const rangePage = (entries: Iterable<RecallableEvent>, range: RecallRange) => {
@@ -258,9 +99,13 @@ const readEvent = (
   sequence: number,
   offset: number,
   limit: number,
+  userOnly = false,
 ) => {
   const stored = events.find((candidate) => candidate.sequence === sequence)
-  const event = stored && withText(stored, recallSources(events))
+  const sources = recallSources(events)
+
+  const event =
+    stored && (userOnly ? userRecord(stored, sources.accepted) : withText(stored, sources))
 
   if (!event) {
     return failure(`Event ${sequence} has no text to recall.`)
@@ -293,9 +138,16 @@ const readEvent = (
   )
 }
 
+export const readReferencedInput = (
+  events: ReadonlyArray<ThreadEvent>,
+  sequence: number,
+  offset = 0,
+  limit = defaultSlice,
+) => readEvent(events, sequence, offset, limit, true)
+
 const searchHits = (
   stored: ReadonlyArray<ThreadEvent>,
-  sources: Sources,
+  sources: ReturnType<typeof recallSources>,
   patterns: ReadonlyArray<RegExp>,
 ) => {
   const hits: Array<{ stored: ThreadEvent; score: number; start: number }> = []
@@ -332,7 +184,7 @@ const searchHits = (
   return hits
 }
 
-const searchEvents = (stored: ReadonlyArray<ThreadEvent>, query: string, page: number) => {
+export const searchEvents = (stored: ReadonlyArray<ThreadEvent>, query: string, page: number) => {
   const patterns = searchPatterns(query)
 
   if (patterns.length === 0) {
@@ -343,7 +195,7 @@ const searchEvents = (stored: ReadonlyArray<ThreadEvent>, query: string, page: n
   const hits = searchHits(stored, sources, patterns)
 
   if (hits.length === 0) {
-    return Result.succeed('No matching events in this thread.')
+    return Result.succeed({ text: 'No matching events in this thread.', sequences: [] })
   }
 
   const pages = Math.ceil(hits.length / pageSize)
@@ -352,80 +204,109 @@ const searchEvents = (stored: ReadonlyArray<ThreadEvent>, query: string, page: n
     return failure(`Page is outside the range 1-${pages}.`)
   }
 
-  return Result.succeed(
-    [
+  const selected = hits.slice((page - 1) * pageSize, page * pageSize)
+
+  const snippets = selected.flatMap(({ stored, start }) => {
+    const event = withText(stored, sources)
+
+    if (!event) {
+      return []
+    }
+
+    const snippet = clipExcerpt(event.text.slice(start, start + snippetWindow), snippetLimit)
+
+    return [`[${event.sequence}] ${event.label}\n${snippet}`]
+  })
+
+  return Result.succeed({
+    sequences: selected.map(({ stored }) => stored.sequence),
+    text: [
       `Page ${page}/${pages}. Matching events: ${hits.length}.`,
       'Snippets are parts of stored events. Pass a sequence to read the full text.',
-      ...hits.slice((page - 1) * pageSize, page * pageSize).flatMap(({ stored, start }) => {
-        const event = withText(stored, sources)
-
-        if (!event) {
-          return []
-        }
-
-        const snippet = clipExcerpt(event.text.slice(start, start + snippetWindow), snippetLimit)
-
-        return [`[${event.sequence}] ${event.label}\n${snippet}`]
-      }),
+      ...snippets,
     ].join('\n\n'),
-  )
+  })
 }
 
-const readRange = (history: ReadonlyArray<ThreadEvent>, range: RecallRange) => {
-  const { sequence, through, userQuery, asOf } = range
+const isRange = ({ through, topic, userQuery }: RecallRequest) =>
+  through !== undefined || topic !== undefined || userQuery !== undefined
+
+const readRange = (history: ReadonlyArray<ThreadEvent>, range: RecallRange, overview: boolean) => {
+  const { sequence, through, topic, userQuery, asOf } = range
 
   if (through < sequence) {
     return failure('through must be at least sequence.')
   }
 
-  if (userQuery === undefined) {
-    const events =
-      history.at(-1)?.sequence === asOf
-        ? history
-        : history.filter((event) => event.sequence <= asOf)
+  if (userQuery !== undefined) {
+    const patterns = searchPatterns(userQuery)
 
+    return patterns.length === 0
+      ? failure('Use at least one searchable keyword.')
+      : rangePage(
+          matchingUserInputs(
+            history,
+            { ...range, following: range.includeFollowing ? 1 : 0 },
+            patterns,
+          ),
+          range,
+        )
+  }
+
+  const events =
+    history.at(-1)?.sequence === asOf ? history : history.filter((event) => event.sequence <= asOf)
+
+  if (topic === undefined) {
     return rangePage(rangeText(events, sequence, through), range)
   }
 
-  const patterns = searchPatterns(userQuery)
+  const patterns = topicPattern(topic)
 
   if (patterns.length === 0) {
     return failure('Use at least one searchable keyword.')
   }
 
-  return rangePage(matchingUserInputs(history, range, patterns), range)
+  const matches = topicEvents(events, range, patterns)
+
+  return overview
+    ? Result.succeed(topicOverview(matches, topic, asOf, patterns))
+    : rangePage(matches, range)
 }
 
 const readSequences = (events: ReadonlyArray<ThreadEvent>, request: RecallRequest) => {
-  const {
-    sequence = 1,
-    through,
-    offset = 0,
-    limit = defaultSlice,
-    userQuery,
-    includeFollowing,
-    asOf,
-  } = request
+  const { sequence = 1, offset = 0, limit = defaultSlice } = request
 
-  if (through === undefined && userQuery === undefined) {
+  if (!isRange(request)) {
     return readEvent(events, sequence, offset, limit)
   }
 
   const last = events.at(-1)?.sequence ?? sequence
-  const snapshot = Math.min(asOf ?? last, last)
+  const asOf = Math.min(request.asOf ?? last, last)
+  const overview = request.limit === undefined && request.offset === undefined
 
-  return readRange(events, {
-    sequence,
-    through: through ?? snapshot,
-    offset,
-    limit,
-    userQuery,
-    includeFollowing,
-    asOf: snapshot,
-  })
+  return readRange(
+    events,
+    {
+      sequence,
+      through: request.through ?? asOf,
+      offset,
+      limit,
+      topic: request.topic,
+      userQuery: request.userQuery,
+      includeFollowing: request.includeFollowing,
+      asOf,
+    },
+    overview,
+  )
 }
 
-const validateRead = ({ page, userQuery, through, includeFollowing, asOf }: RecallRequest) => {
+const validateRead = (request: RecallRequest) => {
+  const { topic, userQuery, page, includeFollowing, asOf } = request
+
+  if (topic !== undefined && userQuery !== undefined) {
+    return 'Use topic or userQuery separately.'
+  }
+
   if (page !== undefined) {
     return 'page only applies to query.'
   }
@@ -434,8 +315,8 @@ const validateRead = ({ page, userQuery, through, includeFollowing, asOf }: Reca
     return 'includeFollowing requires userQuery.'
   }
 
-  return asOf !== undefined && through === undefined && userQuery === undefined
-    ? 'asOf requires a range or userQuery.'
+  return asOf !== undefined && !isRange(request)
+    ? 'asOf requires a range, topic or userQuery.'
     : undefined
 }
 
@@ -450,11 +331,11 @@ export const recallEvents = (
       ? failure(
           'Use query with page only. For user messages, use userQuery. limit counts characters.',
         )
-      : searchEvents(events, query, page ?? 1)
+      : Result.map(searchEvents(events, query, page ?? 1), (result) => result.text)
   }
 
-  if (read.sequence === undefined && read.userQuery === undefined) {
-    return failure('Use sequence, query or userQuery.')
+  if (read.sequence === undefined && read.userQuery === undefined && read.topic === undefined) {
+    return failure('Use a topic string, query, userQuery or sequence.')
   }
 
   const issue = validateRead(request)

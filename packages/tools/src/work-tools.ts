@@ -8,6 +8,8 @@ import { read } from './read.ts'
 import { makeRecall } from './recall.ts'
 import { makeSearchTools } from './search-tools.ts'
 
+export { ThreadReferences } from './recall.ts'
+
 export const makeWorkToolsLayer = (...additional: ReadonlyArray<Tool>) =>
   Layer.effect(
     ToolRegistry,

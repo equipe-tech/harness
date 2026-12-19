@@ -4,9 +4,10 @@ import type { Schema } from 'effect'
 
 import { callKey } from './cell-collection.ts'
 import { cellImageNames, clipExcerpt, inputText, outcomeStatus } from './event-text.ts'
+import { frequentRequests } from './frequent-recall.ts'
+import { recallResults } from './recall-records.ts'
 import { continuationNote, retainedSessions, runNote } from './run-notes.ts'
 import type { PendingInput } from './thread-projections.ts'
-import { recallResults } from './thread-recall.ts'
 import type { FileOperation } from './tool-registry.ts'
 
 type Category = SummaryExcerpt['category']
@@ -257,7 +258,7 @@ const eventExcerpts = (
   from: number,
   until: number,
   fileOperations: FileOperations,
-): ReadonlyArray<SummaryExcerpt> => {
+) => {
   const sources = {
     ...indexEvents(events),
     fileOperations,
@@ -265,7 +266,7 @@ const eventExcerpts = (
     sessions: retainedSessions(events),
   }
 
-  return events
+  const added = events
     .filter((event) => {
       const sequence = sources.entrySequence(event)
 
@@ -280,9 +281,18 @@ const eventExcerpts = (
 
       return text ? [{ ...excerpt, text }] : []
     })
+
+  const preferred =
+    sources.ownResults.size > 0 ? frequentRequests(events, sources.calls, from, until, added) : []
+
+  return { added, preferred }
 }
 
-const mergeExcerpts = (stored: StoredExcerpts, added: ReadonlyArray<SummaryExcerpt>) => {
+const mergeExcerpts = (
+  stored: StoredExcerpts,
+  added: ReadonlyArray<SummaryExcerpt>,
+  preferred: ReadonlySet<SummaryExcerpt>,
+) => {
   const excerpts = [...stored.excerpts]
   let { dropped } = stored
 
@@ -301,7 +311,10 @@ const mergeExcerpts = (stored: StoredExcerpts, added: ReadonlyArray<SummaryExcer
     const matching = excerpts.filter(({ category }) => category === excerpt.category)
 
     if (matching.length > limits[excerpt.category]) {
-      const oldest = excerpt.category === 'Request' ? matching[1] : matching[0]
+      const oldest =
+        excerpt.category === 'Request'
+          ? matching.find((item, index) => index > 0 && !preferred.has(item))
+          : matching[0]
 
       if (oldest) {
         excerpts.splice(excerpts.indexOf(oldest), 1)
@@ -319,7 +332,17 @@ const excerptLine = ({ source, text }: SummaryExcerpt) =>
 
 const encodedLength = (text: string) => JSON.stringify(text).length - 2
 
-const renderSummary = ({ excerpts, dropped }: StoredExcerpts, budget: number) => {
+const lineCost = (excerpt: SummaryExcerpt) => encodedLength(`${excerptLine(excerpt)}\n`)
+
+const headingCost = (category: Category) => encodedLength(`## ${headings[category]}\n\n\n`)
+
+const baseCost = (count: number) => encodedLength(`${introduction}\n\n${footer(count)}`)
+
+const renderSummary = (
+  { excerpts, dropped }: StoredExcerpts,
+  budget: number,
+  preferred: ReadonlySet<SummaryExcerpt>,
+) => {
   const firstRequest = excerpts.find(({ category }) => category === 'Request')
 
   const ranked = excerpts
@@ -329,18 +352,19 @@ const renderSummary = ({ excerpts, dropped }: StoredExcerpts, budget: number) =>
       score:
         excerpt === firstRequest
           ? Number.POSITIVE_INFINITY
-          : priorities[excerpt.category] + (index / excerpts.length) * 20,
+          : preferred.has(excerpt)
+            ? 120
+            : priorities[excerpt.category] + (index / excerpts.length) * 20,
     }))
     .toSorted((left, right) => right.score - left.score || right.index - left.index)
 
   const selected = new Set<SummaryExcerpt>()
   const sections = new Set<Category>()
-  let used = encodedLength(`${introduction}\n\n${footer(dropped + excerpts.length)}`)
+  let used = baseCost(dropped + excerpts.length)
 
   for (const { excerpt } of ranked) {
     const cost =
-      encodedLength(`${excerptLine(excerpt)}\n`) +
-      (sections.has(excerpt.category) ? 0 : encodedLength(`## ${headings[excerpt.category]}\n\n\n`))
+      lineCost(excerpt) + (sections.has(excerpt.category) ? 0 : headingCost(excerpt.category))
 
     if (used + cost <= budget) {
       selected.add(excerpt)
@@ -379,7 +403,32 @@ export const compileSummary = ({
   readonly budget: number
   readonly fileOperations: FileOperations
 }) => {
-  const merged = mergeExcerpts(stored, eventExcerpts(events, from, until, fileOperations))
+  const { added, preferred: groups } = eventExcerpts(events, from, until, fileOperations)
+  const preferred = new Set<SummaryExcerpt>()
 
-  return { ...merged, summary: renderSummary(merged, budget) }
+  if (groups.length) {
+    const all = [...stored.excerpts, ...added]
+    const first = all.find((excerpt) => excerpt.category === 'Request')
+
+    const fixed =
+      baseCost(stored.dropped + all.length) + headingCost('Request') + (first ? lineCost(first) : 0)
+
+    let available = Math.min(budget / 4, budget - fixed)
+
+    for (const group of groups) {
+      const required = group.reduce((sum, item) => sum + lineCost(item), 0)
+
+      if (required <= available) {
+        for (const item of group) {
+          preferred.add(item)
+        }
+
+        available -= required
+      }
+    }
+  }
+
+  const merged = mergeExcerpts(stored, added, preferred)
+
+  return { ...merged, summary: renderSummary(merged, budget, preferred) }
 }
