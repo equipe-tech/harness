@@ -23,7 +23,7 @@ import { ChildProcessSpawner } from 'effect/process'
 
 import { makeClaudeAccountControl } from './claude-account-control.ts'
 import type { ClaudeAccount } from './claude-accounts.ts'
-import { defaultAccountsDirectory, makeClaudeAccounts, readAccount } from './claude-accounts.ts'
+import { defaultAccountsDirectory, makeClaudeAccounts } from './claude-accounts.ts'
 import { billingError, importHistory, streamEpisode } from './claude-episode.ts'
 import { promptCacheTtl, supportsStructuredImport } from './claude-launch.ts'
 import { claudeModels } from './claude-models.ts'
@@ -158,7 +158,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
 
   const resolveAccount = Effect.fnUntraced(function* (requested: ModelRequest['account']) {
     if (Option.isNone(requested)) {
-      return yield* readAccount(spawner, command, undefined)
+      return yield* accounts.verify(undefined)
     }
 
     const account = yield* accounts.find(requested.value)
