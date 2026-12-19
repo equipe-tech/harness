@@ -172,10 +172,10 @@ const signInChecks = (
 ) => {
   const probes = Semaphore.makeUnsafe(probeLimit)
 
-  const untilIdle = launchChecks.withPermits(launchCheckLimit)(Effect.void)
+  const untilIdle = probes.withPermits(probeLimit)(Effect.void)
 
-  const collect = launchChecks
-    .withPermitsIfAvailable(launchCheckLimit)(Effect.void)
+  const collect = probes
+    .withPermitsIfAvailable(probeLimit)(Effect.void)
     .pipe(
       Effect.flatMap((idle) =>
         Option.isSome(idle)

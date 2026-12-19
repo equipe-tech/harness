@@ -144,11 +144,21 @@ test('bounds launch checks across folders and serves the queue after spawn failu
       '/accounts',
     )
 
-    const requests = Array.from({ length: 20 }, (_, i) =>
-      Effect.flip(forDirectory(`/workspace/${i}`).verify(undefined)),
-    )
+    const check = (index: number) =>
+      Effect.flip(forDirectory(`/workspace/${index}`).verify(undefined))
 
-    const pending = yield* Effect.forkChild(Effect.all(requests, { concurrency: 'unbounded' }))
+    const first = yield* Effect.forkChild(check(0))
+
+    yield* TestClock.adjust(0)
+
+    const second = yield* Effect.forkChild(check(1))
+
+    yield* TestClock.adjust(0)
+
+    expect(attempts).toBe(2)
+
+    const remaining = Array.from({ length: 18 }, (_, i) => check(i + 2))
+    const pending = yield* Effect.forkChild(Effect.all(remaining, { concurrency: 'unbounded' }))
 
     yield* TestClock.adjust('1 second')
 
@@ -156,7 +166,11 @@ test('bounds launch checks across folders and serves the queue after spawn failu
 
     yield* Deferred.succeed(release, undefined)
 
-    const failures = yield* Fiber.join(pending)
+    const failures = [
+      yield* Fiber.join(first),
+      yield* Fiber.join(second),
+      ...(yield* Fiber.join(pending)),
+    ]
 
     expect(attempts).toBe(20)
     expect(failures.map(({ reason }) => reason)).toEqual(Array(20).fill('ProviderUnavailable'))
