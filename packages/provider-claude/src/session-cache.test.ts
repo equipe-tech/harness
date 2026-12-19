@@ -293,6 +293,11 @@ const versionRetry = () =>
       Effect.gen(function* () {
         yield* Effect.promise(() => Bun.write(versionFile, '0.1.0'))
 
+        const missing = yield* readEvents(
+          request([user('follow-up')], { account: Option.some('removed-account') }),
+        ).pipe(Effect.flip)
+
+        const launched = yield* Effect.promise(() => Bun.file(path).exists())
         const before = yield* readEvents(at('version')).pipe(Effect.flip)
 
         yield* Effect.promise(() => Bun.write(versionFile, '2.1.332'))
@@ -301,9 +306,14 @@ const versionRetry = () =>
 
         yield* Effect.promise(() => Bun.write(versionFile, '0.1.0'))
 
-        return { before, after, cached: yield* readEvents(at('cached-version')) }
+        return { missing, launched, before, after, cached: yield* readEvents(at('cached-version')) }
       }).pipe(
-        Effect.provide(stubLayer({ env: { STUB_VERSION_FILE: versionFile, STUB_LOG: path } })),
+        Effect.provide(
+          stubLayer({
+            accountsDirectory: dirname(path),
+            env: { STUB_VERSION_FILE: versionFile, STUB_LOG: path },
+          }),
+        ),
       ),
     )
   })
@@ -400,6 +410,11 @@ describe('CLI version', () => {
 
   beforeAll(async () => {
     version = (await versionRetry()).output
+  })
+
+  test('reports a missing account before an incompatible CLI without starting a session', () => {
+    expect(version.missing.reason).toBe('AccountChanged')
+    expect(version.launched).toBe(false)
   })
 
   test('retries a failed CLI version check and retains a successful check', () => {

@@ -13,6 +13,7 @@ import {
   Duration,
   Effect,
   Exit,
+  Fiber,
   FileSystem,
   Layer,
   Option,
@@ -168,6 +169,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
 
   const serve = Effect.fnUntraced(function* (request: ModelRequest) {
     const { threadId } = request
+    const checking = yield* Effect.forkScoped(version)
     const resolved = yield* resolveAccount(request.account)
     const account = Option.getOrUndefined(resolved)
     const launchCommand = launchFor(account?.directory)
@@ -199,7 +201,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
 
     const checkRunBilling = checkBilling(threadId)
 
-    const installed = yield* version
+    const installed = yield* Fiber.join(checking)
     const signature = launchSignature(request, command.cwd, account)
 
     const state: ClaudeSession =
