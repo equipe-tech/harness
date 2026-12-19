@@ -175,21 +175,22 @@ const stop = (child: HarnessProcess) => {
   }
 }
 
-const serve = async (stateDirectory: string, env: Readonly<Record<string, string>> = {}) => {
-  const ready = Promise.withResolvers<void>()
-  const child = start(stateDirectory, home, ['server'], { HARNESS_PORT: '0', ...env })
+const runningServer = async (child: HarnessProcess, announcement: RegExp) => {
+  const ready = Promise.withResolvers<URL>()
 
   servers.add(child)
 
   const ending = result(child, {
     stdout: collect(child.stdout, (text) => {
-      if (text.includes('Pairing link: ')) {
-        ready.resolve()
+      const address = announcement.exec(text)?.[1]
+
+      if (address) {
+        ready.resolve(new URL(address))
       }
     }),
   })
 
-  await Promise.race([
+  const url = await Promise.race([
     ready.promise,
     ending.then(({ code, err }) => {
       throw new Error(`The Harness server exited with ${code}.\n${err}`)
@@ -197,6 +198,7 @@ const serve = async (stateDirectory: string, env: Readonly<Record<string, string
   ])
 
   return {
+    url,
     ending,
     close: async () => {
       child.kill('SIGTERM')
@@ -207,6 +209,12 @@ const serve = async (stateDirectory: string, env: Readonly<Record<string, string
     },
   }
 }
+
+const serve = (stateDirectory: string, env: Readonly<Record<string, string>> = {}) =>
+  runningServer(
+    start(stateDirectory, home, ['server'], { HARNESS_PORT: '0', ...env }),
+    /Harness: (\S+)\s+Pairing link: /u,
+  )
 
 const withServer = async <A>(
   stateDirectory: string,
@@ -400,6 +408,34 @@ afterAll(async () => {
 
   await rm(home, { recursive: true, force: true })
 })
+
+if (native) {
+  describe('relocated native demo', () => {
+    let script: Response
+    let content: string
+
+    beforeAll(async () => {
+      const demo = await runningServer(
+        start(home, cwd, ['server', '--demo'], { HARNESS_PORT: '0' }),
+        /Harness preview: (\S+)\s/u,
+      )
+
+      try {
+        script = await fetch(new URL('/main.js', demo.url))
+
+        content = await script.text()
+      } finally {
+        await demo.close()
+      }
+    })
+
+    test('serves the embedded browser client', () => {
+      expect(script.status).toBe(200)
+      expect(script.headers.get('content-type')).toContain('javascript')
+      expect(content).toContain('/live')
+    })
+  })
+}
 
 describe('an image attachment', () => {
   const state = join(home, 'images')
