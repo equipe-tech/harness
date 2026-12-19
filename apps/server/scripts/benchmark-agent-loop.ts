@@ -14,6 +14,7 @@ import { makeThreadEnvironment } from '../src/thread-environment.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from '../src/worktree-reclaim.ts'
 import { makeCallTimeline } from './agent-loop-call-metrics.ts'
 import type { CallCheckpoint } from './agent-loop-call-metrics.ts'
+import { concurrentThreads, measureThreads } from './agent-loop-concurrency.ts'
 import {
   adoptSnapshot,
   databaseBytes,
@@ -66,10 +67,32 @@ const choice = <A extends string>(name: string, options: readonly [A, ...Readonl
 const variant = choice<ToolVariant>('--tool', ['code-mode', 'simulated'])
 const cellWorker = choice<CellWorkerVariant>('--cell-worker', ['source', 'bundled'])
 const resume = flags.get('--resume')
-const turns = positive('--turns', resume === undefined ? 6400 : undefined)
+const concurrency = flags.has('--threads') ? positive('--threads') : undefined
+
+if (Bun.isStandaloneExecutable && cellWorker === 'bundled') {
+  throw new Error('The standalone benchmark uses embedded workers. Omit --cell-worker.')
+}
+
+const turns = positive(
+  '--turns',
+  concurrency === undefined && resume === undefined ? 6400 : undefined,
+)
+
 const callsPerRun = positive('--calls-per-run', 1)
 const windowSize = positive('--window', 20)
 const snapshotDirectory = flags.get('--snapshot-dir')
+
+if (
+  concurrency !== undefined &&
+  (callsPerRun !== 1 ||
+    snapshotDirectory ||
+    flags.has('--checkpoints') ||
+    flags.has('--call-checkpoints') ||
+    flags.has('--window'))
+) {
+  throw new Error('--threads measures all warm turns with one call each and no checkpoints')
+}
+
 const defaultCheckpoints = [100, 200, 400, 800, 1600, 3200, 6400]
 const defaultCallCheckpoints = [50, 100, 200, 400, 800, 1600, 3200]
 
@@ -98,10 +121,13 @@ const git = (...args: ReadonlyArray<string>) =>
 const identity = {
   benchmark: 'agent-loop',
   variant,
-  cell_worker: cellWorker,
+  cell_worker: Bun.isStandaloneExecutable ? 'embedded' : cellWorker,
   calls_per_run: callsPerRun,
-  commit: git('rev-parse', '--short', 'HEAD') || null,
-  dirty: git('status', '--porcelain', '--untracked-files=no') !== '',
+  ...(concurrency !== undefined && { threads: concurrency }),
+  commit: Bun.isStandaloneExecutable ? null : git('rev-parse', '--short', 'HEAD') || null,
+  dirty: Bun.isStandaloneExecutable
+    ? null
+    : git('status', '--porcelain', '--untracked-files=no') !== '',
 }
 
 const megabytes = (bytes: number) => Math.round((bytes / 1_048_576) * 10) / 10
@@ -127,6 +153,8 @@ type ScriptedModel = ReturnType<typeof makeScriptedModel>
 type CallTimeline = ReturnType<typeof makeCallTimeline>
 
 type Instruments = {
+  readonly id: ThreadId
+  readonly prompt: (turn: number) => string
   readonly timeline: TurnTimeline
   readonly calls: CallTimeline | undefined
   readonly model: ScriptedModel
@@ -194,16 +222,12 @@ const makeInstruments = (database: string, totals: ThreadTotals): Instruments =>
           calls.observe(output)
         }
 
-  return { timeline, calls, model, observe }
+  return { id: threadId, timeline, calls, model, observe, prompt: turnPrompt }
 }
 
 const measureTurn = (services: TurnServices, instruments: Instruments, turn: number) =>
   Effect.gen(function* () {
     const { timeline, calls, model } = instruments
-
-    currentTurn = turn
-
-    currentRequest = 0
 
     timeline.start()
 
@@ -216,7 +240,9 @@ const measureTurn = (services: TurnServices, instruments: Instruments, turn: num
 
     timeline.mark('submit')
 
-    yield* runTurn(services, threadId, turnPrompt(turn), () => timeline.mark('runtime_ready'))
+    yield* runTurn(services, instruments.id, instruments.prompt(turn), () =>
+      timeline.mark('runtime_ready'),
+    )
 
     timeline.mark('returned')
 
@@ -236,7 +262,7 @@ const measureTurn = (services: TurnServices, instruments: Instruments, turn: num
     }
 
     if (problems.length > 0) {
-      return yield* Effect.die(new Error(problems.join('\n')))
+      return yield* Effect.die(new Error(`${instruments.id} turn ${turn}: ${problems.join('\n')}`))
     }
 
     return record
@@ -277,7 +303,12 @@ const checkpoint = (
     })
   })
 
-const turnServices = (database: string, home: string, { model, observe }: Instruments) =>
+const turnServices = (
+  database: string,
+  home: string,
+  providers: (cwd: string) => ScriptedModel['layer'],
+  observe: RunObserver['Service'],
+) =>
   Effect.gen(function* () {
     const catalog = yield* Layer.build(threadCatalogLayer(database))
     const threads = Context.get(catalog, ThreadCatalog)
@@ -294,7 +325,7 @@ const turnServices = (database: string, home: string, { model, observe }: Instru
     const services: TurnServices = {
       database,
       home,
-      environment: yield* makeThreadEnvironment(database, () => model.layer, observe, loop),
+      environment: yield* makeThreadEnvironment(database, providers, observe, loop),
     }
 
     return { threads, services }
@@ -311,7 +342,17 @@ const benchmark = (database: string, project: string, home: string, saved: Saved
       compactions: saved.compactions + instruments.timeline.compactions(),
     }))
 
-    const { threads, services } = yield* turnServices(database, home, instruments)
+    const group =
+      concurrency === undefined
+        ? undefined
+        : yield* concurrentThreads(project, threadId, concurrency)
+
+    const { providers, observe } = group ?? {
+      providers: () => instruments.model.layer,
+      observe: instruments.observe,
+    }
+
+    const { threads, services } = yield* turnServices(database, home, providers, observe)
 
     if (saved.turns === 0) {
       yield* threads.create({
@@ -334,10 +375,27 @@ const benchmark = (database: string, project: string, home: string, saved: Saved
       event_triggers: eventTriggers(database),
     })
 
+    if (group) {
+      const measurements = yield* measureThreads(database, group, saved, turns, (actor, turn) =>
+        measureTurn(services, actor, turn),
+      )
+
+      for (const line of measurements) {
+        yield* emit(line)
+      }
+
+      return
+    }
+
     const records: Array<TurnRecord> = []
 
     for (let index = 1; index <= turns; index += 1) {
       const turn = saved.turns + index
+
+      currentTurn = turn
+
+      currentRequest = 0
+
       const record = yield* measureTurn(services, instruments, turn)
 
       events += record.events
@@ -386,10 +444,13 @@ const exit = await program.pipe(
 )
 
 if (Exit.isFailure(exit)) {
+  const where =
+    concurrency === undefined
+      ? `at turn ${currentTurn}${failedRequest()}`
+      : 'during concurrent execution'
+
   await Effect.runPromise(
-    Console.error(
-      `Agent loop benchmark failed at turn ${currentTurn}${failedRequest()}:\n${Cause.pretty(exit.cause)}`,
-    ),
+    Console.error(`Agent loop benchmark failed ${where}:\n${Cause.pretty(exit.cause)}`),
   )
 
   process.exit(1)

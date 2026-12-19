@@ -179,7 +179,33 @@ Each call checkpoint prints one `call_checkpoint` line, averaged over the last 2
 
 The call checkpoint runs `Bun.gc(true)` between two calls, so `heap_used_mb` and `rss_mb` reflect the live state of the run. The pause is left out of both calls but stays in the turn's `turn_ms`. With N above 1, the turn line reports all calls as `request_1>request_{N+1}` and leaves `tool_phases_ms` empty. `calls_per_run` appears on every line. A run that pauses, fails a tool call, ends with a failure, overflows the window, misses a tool result or returns different tool text ends at the next request and stops the benchmark with the turn and call numbers. `--snapshot-dir` still saves after each turn and adds `-calls-N` to the file name. Compare call lines only between runs with the same `calls_per_run`, `cell_worker` and starting snapshot. Copy `agent-loop-call-metrics.ts` to a base checkout with the other `agent-loop` scripts.
 
-A turn that pauses, fails a tool call, ends with a failure, overflows the window, sends a request count other than two, or returns different tool text stops the benchmark with the turn number. Compare checkouts from the same snapshot, on the same machine, Bun version and load, without other builds, and run each twice. Copy `apps/server/scripts/benchmark-agent-loop.ts`, the five `apps/server/scripts/agent-loop-*.ts` files and `apps/desktop/scripts/server-bundle.ts` to a disposable base checkout. `event_triggers` lists the triggers active after the store opens and runs migrations. A newer snapshot carries the history revision triggers. Before you resume it on a checkout without the history cache, drop the `history_revision_*` triggers and the `thread_history_revisions` table from a copy. A snapshot checkpoint truncates the WAL, so compare WAL sizes only between runs that both use or both skip `--snapshot-dir`. To find the code that grows with the history, add `--cpu-prof-md` after `bun` on a resumed run. Keep the JSON and machine conditions in the issue or pull request, not the repository.
+A turn that pauses, fails a tool call, ends with a failure, overflows the window, sends a request count other than two, or returns different tool text stops the benchmark with the turn number. Compare checkouts from the same snapshot, on the same machine, Bun version and load, without other builds, and run each twice. Copy `apps/server/scripts/benchmark-agent-loop.ts`, the `apps/server/scripts/agent-loop-*.ts` files, `apps/server/scripts/history-statement-counter.ts` and `apps/desktop/scripts/server-bundle.ts` to a disposable base checkout. `event_triggers` lists the triggers active after the store opens and runs migrations. A newer snapshot carries the history revision triggers. Before you resume it on a checkout without the history cache, drop the `history_revision_*` triggers and the `thread_history_revisions` table from a copy. A snapshot checkpoint truncates the WAL, so compare WAL sizes only between runs that both use or both skip `--snapshot-dir`. To find the code that grows with the history, add `--cpu-prof-md` after `bun` on a resumed run. Keep the JSON and machine conditions in the issue or pull request, not the repository.
+
+### Measure concurrent threads on one server database
+
+Use a checkpointed single-thread snapshot from the agent loop benchmark. Start with a small group and repeat on both checkouts with the same snapshot, tool definitions, worker build and number of turns.
+
+```sh
+bun apps/server/scripts/benchmark-agent-loop.ts --tool code-mode --cell-worker bundled \
+  --resume "$SNAPSHOTS/agent-loop-code-mode-1600.sqlite" --threads 8 --turns 10
+```
+
+To compare the same workload with ahead-of-time compilation, build from the same checkout. Run the executable without `--cell-worker`. Both workers and QuickJS travel with the executable. Record the build commit separately since the executable runs without Git.
+
+```sh
+bun compile apps/server/scripts/benchmark-agent-loop.ts \
+  packages/agent-loop/src/database-worker.ts packages/agent-loop/src/cell-worker.ts \
+  --root=. --asset=packages/agent-loop/node_modules/quickjs-wasi/quickjs.wasm \
+  --outfile=apps/server/dist/benchmark-agent-loop
+apps/server/dist/benchmark-agent-loop --tool code-mode \
+  --resume "$SNAPSHOTS/agent-loop-code-mode-1600.sqlite" --threads 8 --turns 10
+```
+
+The [concurrent workload](../../../apps/server/scripts/agent-loop-concurrency.ts) copies the saved thread into separate working directories on one temporary database. Omit `--resume` to start with empty threads. Each actor has a distinct 200-byte prompt and a scripted provider that checks the thread ID and latest prompt on both requests. The benchmark verifies tool results and compares each thread's committed event count with the observed appends.
+
+The `cold` line covers one turn per thread. Its `seed` counts the initial events and SQLite text characters across the database. The `warm` line covers `--turns` additional turns per thread. Threads advance independently within each batch. `turn_ms` summarizes individual turns, `turns_per_second` uses the wall time of the batch and `cpu_ms_per_turn` divides process CPU time by completed turns. The benchmark samples `heap_used_mb` and `rss_mb` after collection. Use `process_peak_rss_mb` for the process high-water mark through that batch. It includes setup and earlier batches. All three readings use MiB.
+
+Compare `request_digests` by thread ID and phase before interpreting times. In `history_statements`, `load` counts cache reads from sequence zero, `tail` counts reads after a cached sequence and `full` counts direct reads of the saved history. A first lookup of an empty thread also counts as a load. Use the warm batch to check for repeated loads under pressure. This mode requires an explicit `--turns` and one tool call per turn. Omit checkpoint, snapshot output and window options.
 
 ### Compare model context projections
 
