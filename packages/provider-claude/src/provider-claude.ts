@@ -114,8 +114,9 @@ const makeInstallation = Effect.fnUntraced(function* (options: ClaudeOptions) {
 const makeProvider = Effect.fnUntraced(function* (
   installation: Effect.Success<ReturnType<typeof makeInstallation>>,
   cwd: string,
+  pool: ReturnType<typeof makeClaudeSessionPool>,
 ) {
-  const { spawner, fs, accountsRoot, forDirectory, pool, allowUsageCredits } = installation
+  const { spawner, fs, accountsRoot, forDirectory, allowUsageCredits } = installation
   const owner = yield* Effect.scope
   const command = { ...installation.command, cwd }
   const accounts = forDirectory(cwd)
@@ -416,9 +417,6 @@ export const makeClaudeLayers = (options: ClaudeOptions = {}) =>
   Effect.map(
     makeInstallation(options),
     (installation) =>
-      (cwd = installation.command.cwd) =>
-        Layer.effect(ModelProvider, makeProvider(installation, cwd)),
+      (cwd = installation.command.cwd, pool = installation.pool) =>
+        Layer.effect(ModelProvider, makeProvider(installation, cwd, pool)),
   )
-
-export const claudeLayer = (options: ClaudeOptions = {}) =>
-  Layer.unwrap(Effect.map(makeClaudeLayers(options), (layers) => layers()))

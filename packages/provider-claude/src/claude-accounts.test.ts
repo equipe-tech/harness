@@ -1,6 +1,5 @@
 import { beforeAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provider'
@@ -9,7 +8,7 @@ import { ChildProcessSpawner } from 'effect/process'
 import { TestClock } from 'effect/testing'
 
 import { makeClaudeAccounts } from './claude-accounts.ts'
-import { stubLayer } from './provider-claude.fixture.ts'
+import { stubCommand, stubLayer } from './provider-claude.fixture.ts'
 
 const inspect = Effect.fnUntraced(function* (
   status: string,
@@ -219,8 +218,7 @@ test('checks each directory once per burst and never joins a sign-in check alrea
       spawner,
       fs,
       {
-        command: process.execPath,
-        args: [fileURLToPath(new URL('./claude-stub.fixture.ts', import.meta.url))],
+        ...stubCommand,
         env: { CLAUDE_CONFIG_DIR: undefined, STUB_DEFAULT_EMAIL: 'one@example.com' },
         cwd,
         cacheTtl: '1h',

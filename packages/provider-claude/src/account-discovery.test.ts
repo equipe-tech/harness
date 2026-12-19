@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
@@ -8,7 +7,7 @@ import { Context, Effect, FileSystem, Layer, Option, Stream } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import { TestClock } from 'effect/testing'
 
-import { request, user } from './provider-claude.fixture.ts'
+import { request, stubCommand, user } from './provider-claude.fixture.ts'
 import { makeClaudeLayers } from './provider-claude.ts'
 
 const installation = Effect.fnUntraced(function* (email = 'home@example.com') {
@@ -51,8 +50,7 @@ const installation = Effect.fnUntraced(function* (email = 'home@example.com') {
   const layers = yield* makeClaudeLayers({
     cwd: home,
     accountsDirectory: root,
-    command: process.execPath,
-    args: [fileURLToPath(new URL('./claude-stub.fixture.ts', import.meta.url))],
+    ...stubCommand,
     env: { CLAUDE_CONFIG_DIR: undefined, STUB_DEFAULT_EMAIL: email },
   }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner))
 

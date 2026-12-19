@@ -63,7 +63,7 @@ import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 import { automaticThreadTitle } from './thread-naming.ts'
 import type { ProjectNameSuggestion } from './thread-naming.ts'
 import { threadOrganizationLayer } from './thread-organization.ts'
-import { suggestWorkspaceName } from './workspace-naming.ts'
+import { makeWorkspaceNaming } from './workspace-name-generation.ts'
 import { localWorkspace } from './workspace.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
@@ -182,7 +182,7 @@ const serve = Effect.fnUntraced(function* (
   const port = yield* serverPort
   const socket = yield* privateSocket
   const token = `${crypto.randomUUID()}${crypto.randomUUID()}`
-  const providers = yield* makeRunProviders(homedir())
+  const { providers, naming: namingProviders } = yield* makeRunProviders(homedir())
   const provider = Context.get(yield* Layer.build(providers(homedir())), ModelProvider)
   const { models } = provider
   const { usage, invalidate } = yield* makeUsageSync(database, provider)
@@ -198,6 +198,7 @@ const serve = Effect.fnUntraced(function* (
 
   const namingContext = yield* Layer.build(ProjectNamingStore.sqlite(database))
   const naming = Layer.succeedContext(namingContext)
+  const suggestWorkspaceName = makeWorkspaceNaming(namingProviders)
 
   const suggest: ProjectNameSuggestion = (project, request) =>
     getProjectNamingSettings(project).pipe(

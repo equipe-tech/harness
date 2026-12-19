@@ -16,12 +16,13 @@ import {
   outcome,
   readEvents,
   request,
+  stubCommand,
   stubLayer,
   toolResponse,
   user,
   withStubLog,
 } from './provider-claude.fixture.ts'
-import { makeClaudeSessionPool } from './provider-claude.ts'
+import { makeClaudeLayers, makeClaudeSessionPool } from './provider-claude.ts'
 
 const next = (previous: ModelRequest, answer: string, patch: Partial<ModelRequest> = {}) =>
   request(
@@ -324,6 +325,13 @@ test('limits idle processes across directories while preserving a tool handoff a
 
     yield* Effect.forEach(['seven', 'eight'], (name) => third(at(name)))
 
+    const layers = yield* makeClaudeLayers({ ...stubCommand, sessionPool }).pipe(
+      Effect.provide(platform),
+    )
+
+    const naming = layers(yield* fs.makeTempDirectoryScoped(), makeClaudeSessionPool())
+
+    expect(yield* Effect.provide(readTurn(at('title')), naming)).toBe('turn 1')
     expect(yield* first(next(recent, 'turn 1'))).toBe('turn 2')
 
     yield* third(at('nine'))
