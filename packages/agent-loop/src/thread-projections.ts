@@ -51,6 +51,7 @@ export type HistoryEntry =
     }
 
 export type ModelContext = {
+  readonly omitRecallGuidance?: true
   readonly summary: Option.Option<string>
   readonly held: ReadonlyArray<HistoryEntry>
   readonly tail: ReadonlyArray<HistoryEntry>

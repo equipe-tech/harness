@@ -19,7 +19,7 @@ import type { ModelToolHistory } from './tool-history.ts'
 
 type HistoryCut = Pick<
   Extract<ThreadEventData, { _tag: 'HistoryCompacted' }>,
-  'firstKept' | 'summary' | 'runId'
+  'firstKept' | 'summary' | 'runId' | 'omitRecallGuidance'
 >
 
 type Owners = ReadonlyMap<string, ToolCallId>
@@ -111,6 +111,7 @@ export const modelContext = (
 
   return {
     summary: Option.map(cut, ({ summary }) => summary),
+    ...(window?.omitRecallGuidance && { omitRecallGuidance: true }),
     held: completeEntries(held, tools),
     tail: completeEntries(tail, tools),
   }

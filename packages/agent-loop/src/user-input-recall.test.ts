@@ -120,6 +120,28 @@ test('includes one following human message per match even when it omits the sear
   )
 })
 
+test('includes a correction accepted after the range ends only when the snapshot covers it', () => {
+  const inputs = sequenced([
+    queued('shipment', 'Order X'),
+    accepted('shipment'),
+    queued('edit', 'Use 84'),
+    accepted('edit'),
+  ])
+
+  const search = { userQuery: 'order', includeFollowing: true, through: 3 }
+  const original = { sequence: 1, label: 'user input', text: 'Order X' }
+
+  expect(recallEvents(inputs, { ...search, asOf: 3 })).toEqual(
+    Result.succeed(JSON.stringify({ events: [original] })),
+  )
+
+  expect(recallEvents(inputs, { ...search, asOf: 4 })).toEqual(
+    Result.succeed(
+      JSON.stringify({ events: [original, { sequence: 3, label: 'user input', text: 'Use 84' }] }),
+    ),
+  )
+})
+
 test('paginates within a following correction without extending the match to a third input', () => {
   const inputs = sequenced([
     queued('shipment', 'Order X'),

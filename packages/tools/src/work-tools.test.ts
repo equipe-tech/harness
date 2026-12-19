@@ -32,7 +32,7 @@ const ended: ProviderEvent = {
   usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 }
 
-const runCell = async (code: string, cwd = process.cwd()) => {
+const runCell = async (code: string, cwd = process.cwd(), correction?: string) => {
   const exec: ProviderEvent = {
     _tag: 'ItemClosed',
     item: {
@@ -86,6 +86,10 @@ const runCell = async (code: string, cwd = process.cwd()) => {
       const store = yield* ThreadStore
 
       yield* loop.submit(threadId, 'Run the command.', 'Interrupt')
+
+      if (correction) {
+        yield* loop.submit(threadId, correction, 'Interrupt')
+      }
 
       yield* loop.run(threadId)
 
@@ -177,7 +181,8 @@ test('passes a command session between nested tools inside one cell', async () =
 })
 
 test('recalls the events of the calling thread from a cell', async () => {
-  const { events } = await runCell(`
+  const { events } = await runCell(
+    `
     text(await tools.recall({ query: "command" }))
     const inputs = JSON.parse(await tools.recall({ userQuery: "command", includeFollowing: true }))
     for (const input of inputs.events) text([input.sequence, input.text].join("="))
@@ -187,7 +192,10 @@ test('recalls the events of the calling thread from a cell', async () => {
       for (const event of page.events) text([event.sequence, event.text].join("="))
       next = page.next
     }
-  `)
+  `,
+    process.cwd(),
+    'Use 84',
+  )
 
   expect(
     events.find((event) => event._tag === 'ToolCallFinished' && event.toolCallId === 'run-command'),
@@ -203,9 +211,12 @@ test('recalls the events of the calling thread from a cell', async () => {
         '[1] user input',
         'Run the command.',
         '1=Run the command.',
+        '2=Use 84',
         '1=Run th',
         '1=e comm',
         '1=and.',
+        '2=Us',
+        '2=e 84',
       ].join('\n'),
     },
   })

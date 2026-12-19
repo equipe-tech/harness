@@ -35,7 +35,7 @@ const recallGuidance = [
 ].join('\n')
 
 export const recallInstructions = (context: ModelContext, hasRecall = false) =>
-  hasRecall && Option.isSome(context.summary) ? recallGuidance : ''
+  hasRecall && Option.isSome(context.summary) && !context.omitRecallGuidance ? recallGuidance : ''
 
 const triggerFraction = 0.8
 const compactionWindowLimit = 500_000
@@ -274,9 +274,17 @@ export const planCompaction = (
     Math.max(summaryBudget.minimum, Math.floor(window * charactersPerToken * summaryFraction)),
   )
 
-  const compact = ({ sequence: firstKept }: HistoryEntry): Option.Option<HistoryCompaction> => {
-    const removed =
-      before - contextCharacters(projectedCut(Option.some({ firstKept, runId, summary: '' })))
+  const compact = (
+    { sequence: firstKept }: HistoryEntry,
+    omitRecallGuidance: boolean,
+  ): Option.Option<HistoryCompaction> => {
+    const cut = {
+      firstKept,
+      runId,
+      ...(omitRecallGuidance && { omitRecallGuidance: true as const }),
+    }
+
+    const removed = before - contextCharacters(projectedCut(Option.some({ ...cut, summary: '' })))
 
     const budget = Math.min(windowBudget, removed - 1)
 
@@ -295,9 +303,8 @@ export const planCompaction = (
 
     const compaction: HistoryCompaction = {
       _tag: 'HistoryCompacted',
-      runId,
       reason,
-      firstKept,
+      ...cut,
       ...compiled,
     }
 
@@ -306,14 +313,17 @@ export const planCompaction = (
       : Option.none()
   }
 
-  return Option.firstSomeOf(
-    cutCandidates(
-      projected.tail,
-      (entry) => (held(entry) ? 0 : entryTokens(entry)),
-      retained - heldTokens,
-      projected.held.some((entry) => !held(entry)),
-    )
-      .values()
-      .map(compact),
+  const candidates = cutCandidates(
+    projected.tail,
+    (entry) => (held(entry) ? 0 : entryTokens(entry)),
+    retained - heldTokens,
+    projected.held.some((entry) => !held(entry)),
   )
+
+  const choose = (omitGuidance: boolean) =>
+    Option.firstSomeOf(candidates.values().map((entry) => compact(entry, omitGuidance)))
+
+  const planned = choose(false)
+
+  return Option.isNone(planned) && reason === 'Overflow' && input.hasRecall ? choose(true) : planned
 }

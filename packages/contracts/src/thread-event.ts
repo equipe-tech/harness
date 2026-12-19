@@ -248,6 +248,7 @@ export const ThreadEventData = Schema.Union([
   Schema.TaggedStruct('HistoryCompacted', {
     runId: RunId,
     reason: Schema.Literals(['Trigger', 'Overflow']),
+    omitRecallGuidance: Schema.optionalKey(Schema.Literal(true)),
     firstKept: ThreadSequence,
     summary: Schema.String,
     excerpts: Schema.Array(SummaryExcerpt),

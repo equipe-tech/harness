@@ -83,10 +83,11 @@ const plan = (
     reason,
   })
 
-const estimatedTokens = (events: ReadonlyArray<ThreadEvent>) =>
+const estimatedTokens = (events: ReadonlyArray<ThreadEvent>, hasRecall = false) =>
   estimateContext({
     events,
     model: { id: 'stub', imageInput: false, contextWindow: 100_000 },
+    hasRecall,
     systemPrompt: 'prompt',
     tools: [],
   }).tokens
@@ -132,11 +133,12 @@ test('commits nothing when the summary is larger than the entries that it replac
   expect(plan(sequenced(turns(0, 2, 0)), 'Overflow')).toEqual(Option.none())
 })
 
-test('declines a cut when recall guidance would outweigh the saved context', () => {
+test('omits recall guidance from a marginal overflow cut and its estimate', () => {
   const events = sequenced(turns(0, 2, 300))
+  const cut = Option.getOrThrow(plan(events, 'Overflow', 1000, true))
 
-  expect(Option.isSome(plan(events, 'Overflow'))).toBe(true)
-  expect(plan(events, 'Overflow', 1000, true)).toEqual(Option.none())
+  expect(cut.omitRecallGuidance).toBe(true)
+  expect(estimatedTokens(sequenced([...events, cut]), true)).toBe(223)
 })
 
 test('cuts at the earliest entry whose tail fits and links each excerpt to its event', () => {
