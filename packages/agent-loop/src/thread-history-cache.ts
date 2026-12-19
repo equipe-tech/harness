@@ -165,6 +165,24 @@ const historyReader = (
     return events
   }
 
+  const rememberComplete = (threadId: ThreadId, entry: CachedHistory, run: RunRead | undefined) => {
+    const held = histories.get(threadId)
+
+    if (
+      held &&
+      !held.prefix &&
+      needsFullHistory(held.archive, run) &&
+      continues(held, entry) &&
+      lastSequence(held) === lastSequence(entry)
+    ) {
+      return histories.retainPrefix(threadId, held, entry)
+    }
+
+    followHistory(undefined, entry.events)
+
+    return remember(threadId, entry, run, true)
+  }
+
   const checkSchema = historyRevisionCoverage(sql).pipe(
     Effect.map((coverage) => (coverage.ready ? coverage.schema : undefined)),
     Effect.catchIf(isReaderAdmissionFailure, () => Effect.succeed(undefined)),
@@ -181,12 +199,10 @@ const historyReader = (
 
     const { version, events, characters, sizes } = yield* select(threadId, 0)
 
-    followHistory(undefined, events)
-
     if (version && version.schema === trustedSchema) {
       const usedAt = yield* Clock.currentTimeMillis
 
-      return remember(threadId, { ...version, events, characters, sizes, usedAt }, run, true)
+      return rememberComplete(threadId, { ...version, events, characters, sizes, usedAt }, run)
     }
 
     if (version) {
@@ -195,18 +211,16 @@ const historyReader = (
 
     histories.forget(threadId)
 
+    followHistory(undefined, events)
+
     return events
   })
 
   const read = Effect.fnUntraced(function* (threadId: ThreadId, run?: RunRead) {
     const held = histories.get(threadId)
 
-    if (!held) {
+    if (!held || (!held.prefix && needsFullHistory(held.archive, run))) {
       return yield* fullRead(reload(threadId, run))
-    }
-
-    if (!held.prefix && needsFullHistory(held.archive, run)) {
-      return yield* fullRead(saved(threadId))
     }
 
     const tail = yield* select(threadId, lastSequence(held))

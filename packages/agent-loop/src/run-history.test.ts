@@ -5,6 +5,7 @@ import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harne
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect, Result } from 'effect'
 import { SqlClient } from 'effect/sql'
+import { TestClock } from 'effect/testing'
 
 import { estimateContext } from './history-compaction.ts'
 import { installHistoryRevisions } from './history-revisions.ts'
@@ -249,40 +250,91 @@ test('a revision of an archived exchange forces the next run to recover the unfi
     ])
   }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
+const underPressure = Effect.gen(function* () {
+  const store = yield* scenario(7500)
+  const { cache, read, insert } = store
+
+  yield* insert(thread, 13, {
+    _tag: 'CommandSessionClosed',
+    runId: previous,
+    sessionId: 7,
+    reason: 'Lost',
+  })
+
+  const full = yield* cache.read(thread)
+  const initial = yield* read()
+  const original = yield* cache.peek(thread)
+
+  yield* insert(other, 1, {
+    _tag: 'ItemCompleted',
+    runId: previous,
+    responseId,
+    item: { _tag: 'AssistantText', text: 'y'.repeat(2500) },
+  })
+
+  const small = yield* cache.readForRun(other)
+
+  yield* TestClock.adjust('1 minute')
+
+  const active = yield* read()
+
+  return { ...store, initial, original, full, active, small }
+})
+
 test('makes space for another thread without evicting the first run or hiding late command closures', () =>
   Effect.gen(function* () {
-    const { cache, read, insert } = yield* scenario(7500)
-
-    yield* insert(thread, 13, {
-      _tag: 'CommandSessionClosed',
-      runId: previous,
-      sessionId: 7,
-      reason: 'Lost',
-    })
-
-    const full = yield* cache.read(thread)
-    const initial = yield* read()
+    const { cache, read, initial, original, full, active, small } = yield* underPressure
 
     expect(initial[0]).toBe(full[5])
-    expect(yield* cache.peek(thread)).toBe(full)
-
-    yield* insert(other, 1, {
-      _tag: 'ItemCompleted',
-      runId: previous,
-      responseId,
-      item: { _tag: 'AssistantText', text: 'y'.repeat(2500) },
-    })
-
-    const small = yield* cache.readForRun(other)
-    const active = yield* read()
-
+    expect(original).toBe(full)
     expect(active[0]).toBe(full[5])
     expect(active.at(-1)).toMatchObject({ _tag: 'CommandSessionClosed', sessionId: 7 })
     expect(active.some(({ sequence }) => sequence === 5)).toBe(false)
     expect(yield* cache.peek(thread)).toBeUndefined()
     expect(yield* cache.peek(other)).toBe(small)
     expect((yield* cache.read(thread)).length).toBe(13)
-  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+    expect(yield* cache.peek(thread)).toBeUndefined()
+    expect(yield* cache.peek(other)).toBe(small)
+
+    yield* TestClock.adjust('4 minutes')
+
+    const restored = yield* cache.read(thread)
+
+    expect(yield* cache.peek(thread)).toBe(restored)
+    expect(yield* cache.read(thread)).toBe(restored)
+    expect(yield* read()).toBe(active)
+    expect(restored[5]).toBe(active[0])
+  }).pipe(Effect.scoped, Effect.provide([memory, TestClock.layer()]), Effect.runPromise))
+
+test('a complete read after pressure uses the revised payload even when the last sequence matches', () =>
+  Effect.gen(function* () {
+    const { cache, sql } = yield* underPressure
+
+    yield* TestClock.adjust('4 minutes')
+
+    yield* sql`UPDATE thread_events SET payload = json_set(payload, '$.text', 'Revised')
+      WHERE thread_id = ${thread} AND sequence = 7`
+
+    const restored = yield* cache.read(thread)
+
+    expect(pendingInput(restored).map(({ text }) => text)).toEqual(['Revised'])
+    expect(yield* cache.peek(thread)).toBe(restored)
+  }).pipe(Effect.scoped, Effect.provide([memory, TestClock.layer()]), Effect.runPromise))
+
+test('a complete read after pressure includes an appended event exactly once', () =>
+  Effect.gen(function* () {
+    const { cache, insert } = yield* underPressure
+
+    yield* TestClock.adjust('4 minutes')
+
+    yield* insert(thread, 14, { _tag: 'InputAccepted', inputId: queued, runId: current })
+
+    const restored = yield* cache.read(thread)
+
+    expect(restored.at(-1)?.sequence).toBe(14)
+    expect((yield* cache.peek(thread))?.length).toBe(14)
+    expect(yield* cache.read(thread)).toBe(restored)
+  }).pipe(Effect.scoped, Effect.provide([memory, TestClock.layer()]), Effect.runPromise))
 
 test('a full history can join its retained prefix across advancing cuts without gaps', () =>
   Effect.gen(function* () {

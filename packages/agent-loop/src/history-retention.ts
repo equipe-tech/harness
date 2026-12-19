@@ -29,7 +29,7 @@ type PackedHistory = Omit<CachedHistory, 'events'> & {
 
 type HeldHistory = CachedHistory | PackedHistory
 
-export const payloadCharacters = (entry: RunHistory) =>
+export const payloadCharacters = (entry: Pick<RunHistory, 'sizes'>) =>
   entry.sizes.reduce((sum, size) => sum + size, 0)
 
 const weight = (entry: CachedHistory) => entry.characters + (entry.prefix?.characters ?? 0)
@@ -209,6 +209,43 @@ export const makeHistoryRetention = (capacity: number) => {
     retained += size
   }
 
+  const retainPrefix = (id: ThreadId, held: HeldHistory, complete: CachedHistory) => {
+    const characters = complete.characters - payloadCharacters(held)
+    const cost = 'packed' in held ? held.packed.cost : held.characters
+
+    if (retained + packed - cost + held.characters + characters > capacity) {
+      return complete.events
+    }
+
+    const active = restoreHistory(held)
+
+    if (!active) {
+      return complete.events
+    }
+
+    let index = 0
+
+    const events = complete.events.map((event) => {
+      const kept = active.events[index]
+
+      if (kept?.sequence !== event.sequence) {
+        return event
+      }
+
+      index++
+
+      return kept
+    })
+
+    followHistory(undefined, events)
+
+    forget(id)
+
+    retain(id, { ...active, usedAt: complete.usedAt, prefix: { events, characters } })
+
+    return events
+  }
+
   return {
     clear,
     expire,
@@ -217,5 +254,6 @@ export const makeHistoryRetention = (capacity: number) => {
     get: (id: ThreadId) => entries.get(id) ?? reserve.get(id),
     peek: (id: ThreadId) => entries.get(id),
     retain,
+    retainPrefix,
   }
 }
