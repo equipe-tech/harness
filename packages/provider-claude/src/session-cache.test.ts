@@ -348,8 +348,35 @@ test('limits idle processes across directories while preserving a tool handoff a
     )
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
 
+const accountAfterVersion = (checked: Deferred.Deferred<void>) =>
+  Layer.effect(
+    ChildProcessSpawner.ChildProcessSpawner,
+    Effect.map(ChildProcessSpawner.ChildProcessSpawner, (spawner) => {
+      let firstAccount = true
+
+      return ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          if (ChildProcess.isStandardCommand(command)) {
+            if (command.args.includes('--version')) {
+              yield* Effect.addFinalizer(() => Deferred.succeed(checked, undefined))
+            }
+
+            if (firstAccount && command.args.includes('auth')) {
+              firstAccount = false
+
+              yield* Deferred.await(checked)
+            }
+          }
+
+          return yield* spawner.spawn(command)
+        }),
+      )
+    }),
+  ).pipe(Layer.provideMerge(BunServices.layer))
+
 const versionRetry = () =>
   withStubLog((path) => {
+    const checked = Deferred.makeUnsafe<void>()
     const versionFile = `${path}.version`
 
     return Effect.runPromise(
@@ -360,6 +387,7 @@ const versionRetry = () =>
           request([user('follow-up')], { account: Option.some('removed-account') }),
         ).pipe(Effect.flip)
 
+        const completed = yield* Deferred.isDone(checked)
         const launched = yield* Effect.promise(() => Bun.file(path).exists())
         const before = yield* readEvents(at('version')).pipe(Effect.flip)
 
@@ -369,13 +397,23 @@ const versionRetry = () =>
 
         yield* Effect.promise(() => Bun.write(versionFile, '0.1.0'))
 
-        return { missing, launched, before, after, cached: yield* readEvents(at('cached-version')) }
+        return {
+          missing,
+          completed,
+          launched,
+          before,
+          after,
+          cached: yield* readEvents(at('cached-version')),
+        }
       }).pipe(
         Effect.provide(
-          stubLayer({
-            accountsDirectory: dirname(path),
-            env: { STUB_VERSION_FILE: versionFile, STUB_LOG: path },
-          }),
+          stubLayer(
+            {
+              accountsDirectory: dirname(path),
+              env: { STUB_VERSION_FILE: versionFile, STUB_LOG: path },
+            },
+            accountAfterVersion(checked),
+          ),
         ),
       ),
     )
@@ -475,7 +513,8 @@ describe('CLI version', () => {
     version = (await versionRetry()).output
   })
 
-  test('reports a missing account before an incompatible CLI without starting a session', () => {
+  test('reports a missing account after the incompatible CLI check finishes without starting a session', () => {
+    expect(version.completed).toBe(true)
     expect(version.missing.reason).toBe('AccountChanged')
     expect(version.launched).toBe(false)
   })
