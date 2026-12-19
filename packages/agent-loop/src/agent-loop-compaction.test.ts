@@ -9,6 +9,7 @@ import {
   runWithLoop,
   scriptedProvider,
   stop,
+  testTool,
   thread,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
@@ -16,6 +17,7 @@ import { ProviderError } from './model-provider.ts'
 import type { ProviderEvent } from './model-provider.ts'
 import type { ModelMessage } from './thread-projections.ts'
 import { ThreadStore } from './thread-store.ts'
+import type { Tool } from './tool-registry.ts'
 
 const longAnswer = `long answer ${'x'.repeat(4000)}`
 
@@ -49,10 +51,14 @@ const overflow = () =>
 
 const answerLong = () => Stream.make(assistantText(longAnswer), measuredEnd(400))
 
-const converse = (provider: ReturnType<typeof scriptedProvider>, inputs: ReadonlyArray<string>) =>
+const converse = (
+  provider: ReturnType<typeof scriptedProvider>,
+  inputs: ReadonlyArray<string>,
+  tools: ReadonlyArray<Tool> = [],
+) =>
   runWithLoop(
     provider.layer,
-    [],
+    tools,
     Effect.gen(function* () {
       const loop = yield* AgentLoop
       const store = yield* ThreadStore
@@ -98,6 +104,35 @@ test('compacts before the model request that reaches the trigger', async () => {
 
   expect(compactions(events)).toEqual([[13, 'Trigger', 7, summary]])
   expect(provider.requestAt(2).messages).toEqual(compactedMessages(provider))
+  expect(provider.requestAt(2).systemPrompt).toBe('Fixture prompt')
+})
+
+test('guides recall only after the first cut and keeps the prompt stable across requests', async () => {
+  const provider = scriptedProvider([
+    answerLong,
+    () => Stream.make(assistantText('short answer'), nearTheWindow),
+    stop,
+    stop,
+  ])
+
+  const recall = testTool('recall', { lockMode: 'none', run: () => Effect.succeed('') })
+
+  await converse(
+    provider,
+    ['first request', 'second request', 'third request', 'fourth request'],
+    [recall],
+  )
+
+  const guided = provider.requestAt(2).systemPrompt
+
+  expect(provider.requestAt(0).systemPrompt).toBe('Fixture prompt')
+  expect(provider.requestAt(1).systemPrompt).toBe('Fixture prompt')
+  expect(guided).toStartWith('Fixture prompt\n\n')
+  expect(guided).toContain('tools.recall(')
+  expect(guided).toContain('userQuery:')
+  expect(guided).toContain('includeFollowing:true')
+  expect(guided).not.toContain('first request')
+  expect(provider.requestAt(3).systemPrompt).toBe(guided)
 })
 
 test('compacts once after a context overflow and repeats the request', async () => {

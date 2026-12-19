@@ -70,6 +70,7 @@ const plan = (
   events: ReadonlyArray<ThreadEvent>,
   reason: 'Trigger' | 'Overflow' = 'Trigger',
   contextWindow = 1000,
+  hasRecall = false,
 ) =>
   planCompaction({
     events,
@@ -78,6 +79,7 @@ const plan = (
     systemPrompt: 'prompt',
     tools: [],
     fileOperations,
+    hasRecall,
     reason,
   })
 
@@ -128,6 +130,13 @@ test('compacts a large-window model once its context passes the compaction windo
 
 test('commits nothing when the summary is larger than the entries that it replaces', () => {
   expect(plan(sequenced(turns(0, 2, 0)), 'Overflow')).toEqual(Option.none())
+})
+
+test('declines a cut when recall guidance would outweigh the saved context', () => {
+  const events = sequenced(turns(0, 2, 300))
+
+  expect(Option.isSome(plan(events, 'Overflow'))).toBe(true)
+  expect(plan(events, 'Overflow', 1000, true)).toEqual(Option.none())
 })
 
 test('cuts at the earliest entry whose tail fits and links each excerpt to its event', () => {

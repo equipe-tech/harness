@@ -1,4 +1,3 @@
-import { answerLine } from '@harness/contracts/question'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Option, Result } from 'effect'
 import type { Schema } from 'effect'
@@ -15,13 +14,15 @@ import {
 import { continuationNote, retainedSessions, runNote } from './run-notes.ts'
 import type { RetainedSessions } from './run-notes.ts'
 import { ToolFailure } from './tool-registry.ts'
-import { isWorkerInputId } from './worker-input-id.ts'
+import { matchingUserInputs } from './user-input-recall.ts'
 
 export const recallToolName = 'recall'
 
 type RecallRequest = {
   readonly query?: string
   readonly userQuery?: string
+  readonly includeFollowing?: boolean
+  readonly asOf?: number
   readonly sequence?: number
   readonly through?: number
   readonly page?: number
@@ -35,6 +36,8 @@ type RecallRange = {
   readonly offset: number
   readonly limit: number
   readonly userQuery: string | undefined
+  readonly includeFollowing: boolean | undefined
+  readonly asOf: number
 }
 
 type RecallableEvent = {
@@ -193,45 +196,12 @@ const withText = (event: ThreadEvent, sources: Sources) => {
   return entry?.text.trim() ? entry : undefined
 }
 
-const userSource = (event: ThreadEvent) => {
-  switch (event._tag) {
-    case 'InputAccepted':
-      return true
-    case 'InputQueued':
-      return !event.continuation && !isWorkerInputId(event.inputId)
-    case 'QuestionAnswered':
-      return event.reply?._tag !== 'Dismissed' && !isWorkerInputId(event.inputId)
-    default:
-      return false
-  }
-}
-
-const userText = (event: ThreadEvent, sources: Sources): RecallableEvent | undefined => {
-  if (event._tag !== 'QuestionAnswered') {
-    return withText(event, sources)
-  }
-
-  const { sequence, reply } = event
-
-  const text =
-    reply?._tag === 'Answered'
-      ? reply.answers.map(answerLine).filter(Boolean).join('\n')
-      : event.text
-
-  return text.trim() ? { sequence, label: 'user answer', text } : undefined
-}
-
-function* rangeText(
-  events: ReadonlyArray<ThreadEvent>,
-  from: number,
-  through: number,
-  project = withText,
-) {
+function* rangeText(events: ReadonlyArray<ThreadEvent>, from: number, through: number) {
   const sources = recallSources(events)
 
   for (const stored of events) {
     if (stored.sequence >= from && stored.sequence <= through) {
-      const event = project(stored, sources)
+      const event = withText(stored, sources)
 
       if (event) {
         yield event
@@ -401,14 +371,19 @@ const searchEvents = (stored: ReadonlyArray<ThreadEvent>, query: string, page: n
   )
 }
 
-const readRange = (events: ReadonlyArray<ThreadEvent>, range: RecallRange) => {
-  const { sequence, through, userQuery } = range
+const readRange = (history: ReadonlyArray<ThreadEvent>, range: RecallRange) => {
+  const { sequence, through, userQuery, asOf } = range
 
   if (through < sequence) {
     return failure('through must be at least sequence.')
   }
 
   if (userQuery === undefined) {
+    const events =
+      history.at(-1)?.sequence === asOf
+        ? history
+        : history.filter((event) => event.sequence <= asOf)
+
     return rangePage(rangeText(events, sequence, through), range)
   }
 
@@ -418,54 +393,71 @@ const readRange = (events: ReadonlyArray<ThreadEvent>, range: RecallRange) => {
     return failure('Use at least one searchable keyword.')
   }
 
-  const inputs = events.filter(userSource)
-
-  const matches = rangeText(inputs, sequence, through, userText).filter(({ text }) =>
-    patterns.some((pattern) => pattern.test(text)),
-  )
-
-  return rangePage(matches, range)
+  return rangePage(matchingUserInputs(history, range, patterns), range)
 }
 
-const readSequences = (
-  events: ReadonlyArray<ThreadEvent>,
-  sequence: number,
-  { through, offset = 0, limit = defaultSlice, page, userQuery }: RecallRequest,
-) => {
+const readSequences = (events: ReadonlyArray<ThreadEvent>, request: RecallRequest) => {
+  const {
+    sequence = 1,
+    through,
+    offset = 0,
+    limit = defaultSlice,
+    userQuery,
+    includeFollowing,
+    asOf,
+  } = request
+
   if (through === undefined && userQuery === undefined) {
     return readEvent(events, sequence, offset, limit)
   }
 
-  if (page !== undefined) {
-    return failure('page only applies to query.')
-  }
+  const last = events.at(-1)?.sequence ?? sequence
+  const snapshot = Math.min(asOf ?? last, last)
 
   return readRange(events, {
     sequence,
-    through: through ?? events.at(-1)?.sequence ?? sequence,
+    through: through ?? snapshot,
     offset,
     limit,
     userQuery,
+    includeFollowing,
+    asOf: snapshot,
   })
+}
+
+const validateRead = ({ page, userQuery, through, includeFollowing, asOf }: RecallRequest) => {
+  if (page !== undefined) {
+    return 'page only applies to query.'
+  }
+
+  if (includeFollowing !== undefined && userQuery === undefined) {
+    return 'includeFollowing requires userQuery.'
+  }
+
+  return asOf !== undefined && through === undefined && userQuery === undefined
+    ? 'asOf requires a range or userQuery.'
+    : undefined
 }
 
 export const recallEvents = (
   events: ReadonlyArray<ThreadEvent>,
   request: RecallRequest,
 ): Result.Result<string, ToolFailure> => {
-  const { query, userQuery, sequence, through, page = 1, offset, limit } = request
+  const { query, page, ...read } = request
 
-  if (sequence !== undefined || userQuery !== undefined) {
-    return query === undefined
-      ? readSequences(events, sequence ?? 1, request)
-      : failure('Use query without sequence or userQuery.')
+  if (query !== undefined) {
+    return Object.values(read).some((value) => value !== undefined)
+      ? failure(
+          'Use query with page only. For user messages, use userQuery. limit counts characters.',
+        )
+      : searchEvents(events, query, page ?? 1)
   }
 
-  if (through !== undefined || offset !== undefined || limit !== undefined) {
-    return failure('through, offset and limit require sequence.')
+  if (read.sequence === undefined && read.userQuery === undefined) {
+    return failure('Use sequence, query or userQuery.')
   }
 
-  return query === undefined
-    ? failure('Use sequence, query or userQuery.')
-    : searchEvents(events, query, page)
+  const issue = validateRead(request)
+
+  return issue ? failure(issue) : readSequences(events, request)
 }

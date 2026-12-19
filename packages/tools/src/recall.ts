@@ -9,13 +9,24 @@ const keywords = Schema.NonEmptyString.check(Schema.isMaxLength(500))
 const recallArguments = Schema.Struct({
   query: Schema.optionalKey(
     keywords.annotate({
-      description: 'Keywords to search in the events of this thread.',
+      description: 'Rank snippets by keyword matches. Use page alone to paginate this search.',
     }),
   ),
   userQuery: Schema.optionalKey(
     keywords.annotate({
       description:
-        'Read accepted user messages and answers matching any keyword in chronological order. Follow next to include later corrections. Returns the same JSON as a range.',
+        'Read accepted user messages and answers matching any keyword in chronological order. Use a distinctive term. Follow next to include later corrections. Returns the same JSON as a range.',
+    }),
+  ),
+  includeFollowing: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        'With userQuery, include the next user message or answer after each match. Check whether it corrects that match or starts a different topic.',
+    }),
+  ),
+  asOf: Schema.optionalKey(
+    sequence.annotate({
+      description: 'History boundary for ranges and userQuery. Preserve this value from next.',
     }),
   ),
   sequence: Schema.optionalKey(

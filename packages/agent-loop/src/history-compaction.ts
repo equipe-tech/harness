@@ -10,7 +10,7 @@ import { promptCharacters } from './prompt-characters.ts'
 import { messageImages, projectRequestInput, withheldThrough } from './request-attachments.ts'
 import type { ModelImageInput } from './request-attachments.ts'
 import { contextMessages, entryMessages } from './thread-projections.ts'
-import type { HistoryEntry, ModelMessage } from './thread-projections.ts'
+import type { HistoryEntry, ModelContext, ModelMessage } from './thread-projections.ts'
 import type { ToolDefinition } from './tool-registry.ts'
 
 type HistoryCompaction = Extract<ThreadEventData, { _tag: 'HistoryCompacted' }>
@@ -21,9 +21,21 @@ type CompactionInput = {
   readonly model: Pick<ModelCapability, 'id' | 'contextWindow'> & ModelImageInput
   readonly systemPrompt: string
   readonly tools: ReadonlyArray<ToolDefinition>
+  readonly hasRecall?: boolean
   readonly fileOperations: FileOperations
   readonly reason: HistoryCompaction['reason']
 }
+
+const recallGuidance = [
+  '\n\nHistory is compacted. Verify earlier facts before using them or reporting them missing.',
+  'For user decisions and corrections, use one distinctive topic keyword in exec. Keep accents.',
+  'let q={userQuery:"keyword",includeFollowing:true}',
+  'for(let i=0;q&&i<2;i++){const p=JSON.parse(await tools.recall(q));text(p);q=p.next}',
+  'Follow next for more. For tool results use text(await tools.recall({query:"keyword"})).',
+].join('\n')
+
+export const recallInstructions = (context: ModelContext, hasRecall = false) =>
+  hasRecall && Option.isSome(context.summary) ? recallGuidance : ''
 
 const triggerFraction = 0.8
 const compactionWindowLimit = 500_000
@@ -126,7 +138,8 @@ export const estimateContext = (
     model,
     systemPrompt,
     tools,
-  }: Pick<CompactionInput, 'events' | 'model' | 'systemPrompt' | 'tools'>,
+    hasRecall = false,
+  }: Pick<CompactionInput, 'events' | 'model' | 'systemPrompt' | 'tools' | 'hasRecall'>,
   context = modelContext(events),
 ) => {
   const compacted = Option.match(latestCompaction(events), {
@@ -142,7 +155,10 @@ export const estimateContext = (
       event.usage.input + event.usage.cacheRead + event.usage.cacheWrite > 0,
   )
 
-  const prompt = promptCharacters({ systemPrompt, tools })
+  const prompt = promptCharacters({
+    systemPrompt: systemPrompt + recallInstructions(context, hasRecall),
+    tools,
+  })
 
   const request = requestSize(
     contextMessages(projectRequestInput(context, model, withheldThrough(events))),
@@ -230,8 +246,9 @@ export const planCompaction = (
 
   const contextCharacters = (value: typeof context) => {
     const size = requestSize(contextMessages(value))
+    const guidance = recallInstructions(value, input.hasRecall)
 
-    return size.characters + Math.ceil(size.imageTokens * charactersPerToken)
+    return size.characters + guidance.length + Math.ceil(size.imageTokens * charactersPerToken)
   }
 
   const entryTokens = (entry: HistoryEntry) => {

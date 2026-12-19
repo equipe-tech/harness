@@ -13,7 +13,11 @@ import type { SqlClient } from 'effect/sql'
 
 export type MeterSources = {
   readonly models: ReadonlyArray<ModelCapability>
-  readonly tools: Readonly<Record<'coordinator' | 'worker', ReadonlyArray<ToolDefinition>>>
+  readonly tools: {
+    readonly hasRecall?: boolean
+    readonly coordinator: ReadonlyArray<ToolDefinition>
+    readonly worker: ReadonlyArray<ToolDefinition>
+  }
   readonly accounts: Effect.Effect<ReadonlyArray<ProviderAccount>>
 }
 
@@ -52,6 +56,7 @@ export const contextMeter = (
     events: history,
     model,
     systemPrompt: row.systemPrompt,
+    hasRecall: sources.tools.hasRecall ?? false,
     tools: sources.tools[row.coordinator === null ? 'coordinator' : 'worker'],
   })
 

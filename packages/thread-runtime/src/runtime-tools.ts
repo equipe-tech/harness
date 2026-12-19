@@ -45,6 +45,7 @@ export const runtimeToolDefinitions = (
       : catalog
 
     return {
+      hasRecall: catalog.hasRecall,
       coordinator: catalog.coordinator,
       worker: worker.worker,
       loop: AgentLoop.layerWithCatalog((delegates) => (delegates ? catalog : worker)).pipe(
