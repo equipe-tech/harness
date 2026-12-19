@@ -77,6 +77,47 @@ test('reserves space for frequently consulted user evidence and its immediate co
   expect(excerpts.length).toBe(20)
 })
 
+test('keeps two successive corrections together or skips priority for the whole group', () => {
+  const corrected = compile([
+    ...lookup('b', 'second-check'),
+    ...request('destination', 'Send those to the north depot instead.'),
+    ...request('other', 'Replace the printer.'),
+  ])
+
+  expect(corrected.summary).toContain(
+    '- [3] Dália needs 42 boxes.\n- [5] Actually, use 51.\n- [11] Send those to the north depot instead.',
+  )
+
+  expect(corrected.summary).not.toContain('Replace the printer.')
+
+  const oversized = compile([
+    ...lookup('b', 'second-check'),
+    ...request('destination', 'The Dália address has changed. ' + 'x'.repeat(240)),
+  ])
+
+  expect(oversized.summary).not.toContain('Dália')
+})
+
+test('previews both long neighbors with their sources without shortening stored excerpts', () => {
+  const first = 'Updated quantity. ' + 'x'.repeat(560) + ' Use 57 boxes.'
+  const second = 'New address. ' + 'y'.repeat(560) + ' North depot.'
+
+  const { summary, excerpts } = compile([
+    ...lookup('b', 'second-check'),
+    ...request('order2', 'Dália will take 51 boxes.'),
+    ...request('edit2', first),
+    ...request('destination', second),
+  ])
+
+  expect(summary).toContain('- [11] Dália will take 51 boxes.\n- [13] Updated quantity.')
+  expect(summary).toContain('Use 57 boxes.\n- [15] New address.')
+  expect(summary).toContain('North depot.')
+  expect(summary.match(/\[excerpt omitted\]/g)).toHaveLength(2)
+  expect(JSON.stringify(summary).length - 2).toBeLessThanOrEqual(1000)
+  expect(excerpts.find(({ source }) => source === 13)?.text).toBe(first)
+  expect(excerpts.find(({ source }) => source === 15)?.text).toBe(second)
+})
+
 test('a new matching request replaces the older pair without promoting retries or failed calls', () => {
   const repeated = lookup('b', 'second-check')
 

@@ -4,8 +4,7 @@ import { Option, Schema } from 'effect'
 
 import { callKey } from './cell-collection.ts'
 import { recallToolName } from './recall-records.ts'
-import { topicPattern } from './topic-recall.ts'
-import { matchingUserInputs } from './user-input-recall.ts'
+import { topicInputs, topicPattern } from './topic-recall.ts'
 
 type Call = { readonly name: string; readonly arguments: Schema.Json; readonly entry: number }
 
@@ -68,7 +67,7 @@ const recentTopics = (
     .slice(0, 3)
 }
 
-const latestPair = (
+const latestGroup = (
   events: ReadonlyArray<ThreadEvent>,
   from: number,
   until: number,
@@ -76,18 +75,18 @@ const latestPair = (
 ) => {
   const patterns = topicPattern(topic)
   const asOf = until - 1
-  const range = { sequence: from, through: asOf, asOf, following: 1 }
-  const pair: Array<number> = []
+  const range = { sequence: from, through: asOf, asOf }
+  const group: Array<number> = []
 
-  for (const record of matchingUserInputs(events, range, patterns)) {
+  for (const record of topicInputs(events, range, patterns)) {
     if (patterns.some((pattern) => pattern.test(record.text))) {
-      pair.splice(0, pair.length, record.sequence)
-    } else if (pair.length) {
-      pair.push(record.sequence)
+      group.splice(0, group.length, record.sequence)
+    } else if (group.length) {
+      group.push(record.sequence)
     }
   }
 
-  return pair
+  return group
 }
 
 export const frequentRequests = (
@@ -100,13 +99,13 @@ export const frequentRequests = (
   const preferred: Array<ReadonlyArray<SummaryExcerpt>> = []
 
   for (const [topic] of recentTopics(events, calls, from)) {
-    const pair = latestPair(events, from, until, topic)
+    const group = latestGroup(events, from, until, topic)
 
-    const requests = added.filter(
-      (excerpt) => excerpt.category === 'Request' && pair.includes(excerpt.source),
-    )
+    const requests = added
+      .filter((excerpt) => excerpt.category === 'Request' && group.includes(excerpt.source))
+      .sort((left, right) => left.source - right.source)
 
-    if (requests.length > 0 && requests.length === pair.length) {
+    if (requests.length > 0 && requests.length === group.length) {
       preferred.push(requests)
     }
   }

@@ -9,6 +9,7 @@ import { recallResults } from './recall-records.ts'
 import { continuationNote, retainedSessions, runNote } from './run-notes.ts'
 import type { PendingInput } from './thread-projections.ts'
 import type { FileOperation } from './tool-registry.ts'
+import { followingLimit } from './topic-recall.ts'
 
 type Category = SummaryExcerpt['category']
 
@@ -291,7 +292,7 @@ const eventExcerpts = (
 const mergeExcerpts = (
   stored: StoredExcerpts,
   added: ReadonlyArray<SummaryExcerpt>,
-  preferred: ReadonlySet<SummaryExcerpt>,
+  preferred: ReadonlyMap<SummaryExcerpt, SummaryExcerpt>,
 ) => {
   const excerpts = [...stored.excerpts]
   let { dropped } = stored
@@ -338,10 +339,38 @@ const headingCost = (category: Category) => encodedLength(`## ${headings[categor
 
 const baseCost = (count: number) => encodedLength(`${introduction}\n\n${footer(count)}`)
 
+const fitRequests = (
+  requests: ReadonlyArray<SummaryExcerpt>,
+  matches: ReadonlySet<SummaryExcerpt>,
+  available: number,
+) => {
+  for (const limit of [Infinity, followingLimit, followingLimit / 2]) {
+    const views = new Map<SummaryExcerpt, SummaryExcerpt>()
+    let cost = 0
+
+    for (const item of requests) {
+      const view =
+        matches.has(item) || item.text.length <= limit
+          ? item
+          : { ...item, text: clipExcerpt(item.text, limit).toWellFormed() }
+
+      views.set(item, view)
+
+      cost += lineCost(view)
+    }
+
+    if (cost <= available) {
+      return { views, cost }
+    }
+  }
+
+  return undefined
+}
+
 const renderSummary = (
   { excerpts, dropped }: StoredExcerpts,
   budget: number,
-  preferred: ReadonlySet<SummaryExcerpt>,
+  preferred: ReadonlyMap<SummaryExcerpt, SummaryExcerpt>,
 ) => {
   const firstRequest = excerpts.find(({ category }) => category === 'Request')
 
@@ -364,7 +393,8 @@ const renderSummary = (
 
   for (const { excerpt } of ranked) {
     const cost =
-      lineCost(excerpt) + (sections.has(excerpt.category) ? 0 : headingCost(excerpt.category))
+      lineCost(preferred.get(excerpt) ?? excerpt) +
+      (sections.has(excerpt.category) ? 0 : headingCost(excerpt.category))
 
     if (used + cost <= budget) {
       selected.add(excerpt)
@@ -380,7 +410,7 @@ const renderSummary = (
     ...categories.flatMap((category) => {
       const lines = excerpts
         .filter((excerpt) => excerpt.category === category && selected.has(excerpt))
-        .map(excerptLine)
+        .map((item) => excerptLine(preferred.get(item) ?? item))
 
       return lines.length > 0 ? [`## ${headings[category]}\n${lines.join('\n')}`] : []
     }),
@@ -404,11 +434,12 @@ export const compileSummary = ({
   readonly fileOperations: FileOperations
 }) => {
   const { added, preferred: groups } = eventExcerpts(events, from, until, fileOperations)
-  const preferred = new Set<SummaryExcerpt>()
+  const preferred = new Map<SummaryExcerpt, SummaryExcerpt>()
 
   if (groups.length) {
     const all = [...stored.excerpts, ...added]
     const first = all.find((excerpt) => excerpt.category === 'Request')
+    const matches = new Set(groups.flatMap((group) => group.slice(0, 1)))
 
     const fixed =
       baseCost(stored.dropped + all.length) + headingCost('Request') + (first ? lineCost(first) : 0)
@@ -416,14 +447,15 @@ export const compileSummary = ({
     let available = Math.min(budget / 4, budget - fixed)
 
     for (const group of groups) {
-      const required = group.reduce((sum, item) => sum + lineCost(item), 0)
+      const requests = group.filter((item) => item !== first && !preferred.has(item))
+      const selection = fitRequests(requests, matches, available)
 
-      if (required <= available) {
-        for (const item of group) {
-          preferred.add(item)
+      if (selection) {
+        for (const [item, view] of selection.views) {
+          preferred.set(item, view)
         }
 
-        available -= required
+        available -= selection.cost
       }
     }
   }

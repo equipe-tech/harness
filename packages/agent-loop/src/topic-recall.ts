@@ -12,6 +12,8 @@ type TopicRange = {
   readonly asOf: number
 }
 
+export const followingLimit = 160
+
 export const topicPattern = (term: string) => {
   const text = term.trim()
 
@@ -27,12 +29,18 @@ export const topicPattern = (term: string) => {
   ]
 }
 
+export const topicInputs = (
+  history: ReadonlyArray<ThreadEvent>,
+  range: TopicRange,
+  patterns: ReadonlyArray<RegExp>,
+) => matchingUserInputs(history, { ...range, following: 2 }, patterns)
+
 export function* topicEvents(
   history: ReadonlyArray<ThreadEvent>,
   range: TopicRange,
   patterns: ReadonlyArray<RegExp>,
 ) {
-  const inputs = matchingUserInputs(history, { ...range, following: 2 }, patterns)
+  const inputs = topicInputs(history, range, patterns)
   let input = inputs.next()
   const sources = recallSources(history)
 
@@ -57,7 +65,7 @@ export function* topicEvents(
 
 const preview = (event: RecallableEvent, patterns: ReadonlyArray<RegExp>) => {
   const following = !patterns.some((pattern) => pattern.test(event.text))
-  const limit = following ? 160 : 400
+  const limit = following ? followingLimit : 400
   const item = following ? { ...event, following: true } : event
 
   return event.text.length <= limit
