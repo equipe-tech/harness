@@ -1,4 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import { threadReference } from '@harness/contracts/mention'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
@@ -124,6 +125,10 @@ const pickedThreadAction = AppDef.update('PickedThreadAction', ($, { id, action 
   switch (action) {
     case 'Rename':
       return $.evolve({ ...closed, threadRename: startedRename(id, row.title) })
+    case 'CopyReference':
+      return $.evolve(closed).run(
+        CopyText.make({ text: threadReference(id) }).pipe(Command.match(reported(id, action))),
+      )
     case 'CopyBranch':
     case 'CopyPath':
       return copyLocation($, id, action)

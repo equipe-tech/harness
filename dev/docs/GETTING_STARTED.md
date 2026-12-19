@@ -146,6 +146,12 @@ Archiving a clean worktree can remove an unused automatic branch. Reopening the 
 
 Each naming request sends up to 4,096 characters of the initial text to the selected provider, without attachments or tools. Changing these settings does not rename existing threads or branches.
 
+### Refer to another thread
+
+Open the source thread's menu and choose **Copy thread reference**. Paste the reference into a message in another thread in the same project. For example, ask `Compare this order with the quantity I confirmed in [[thread:ID]]`, using the reference you copied.
+
+This grants the running agent access through recall to the other thread's accepted user messages and answers. The reference works across worktrees in that project. Paste it again to authorize another run. Retrieved text may remain in the receiving thread and be sent to its provider.
+
 ## Everyday commands
 
 | Task | Command |
