@@ -8,12 +8,12 @@ import type { BranchOwnership } from './automatic-branch.ts'
 import { renameAutomaticBranch } from './rename-branch.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import type { ThreadExecution } from './thread-execution.ts'
-import type { suggestWorkspaceName } from './workspace-naming.ts'
+import type { NamingRequest } from './workspace-name-generation.ts'
 import type { WorktreeReclaim } from './worktree-reclaim.ts'
 
 export type ProjectNameSuggestion = (
   project: string,
-  request: Parameters<typeof suggestWorkspaceName>[0],
+  request: NamingRequest,
 ) => Effect.Effect<string | null>
 
 export const automaticBranchName =

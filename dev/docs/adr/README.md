@@ -83,6 +83,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0073](0073-deliver-images-with-cell-results.md) | Deliver images with cell results | Accepted |
 | [0074](0074-suspend-read-only-cells.md) | Suspend read-only cells | Accepted |
 | [0077](0077-pin-stable-bun-and-compile-the-local-server.md) | Pin stable Bun and compile the local server on demand | Accepted |
+| [0078](0078-bind-a-lone-claude-account-at-launch.md) | Bind a lone Claude account at launch | Accepted |
 
 ## When to write an ADR
 

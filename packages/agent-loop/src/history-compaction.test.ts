@@ -70,6 +70,7 @@ const plan = (
   events: ReadonlyArray<ThreadEvent>,
   reason: 'Trigger' | 'Overflow' = 'Trigger',
   contextWindow = 1000,
+  hasRecall = false,
 ) =>
   planCompaction({
     events,
@@ -78,13 +79,15 @@ const plan = (
     systemPrompt: 'prompt',
     tools: [],
     fileOperations,
+    hasRecall,
     reason,
   })
 
-const estimatedTokens = (events: ReadonlyArray<ThreadEvent>) =>
+const estimatedTokens = (events: ReadonlyArray<ThreadEvent>, hasRecall = false) =>
   estimateContext({
     events,
     model: { id: 'stub', imageInput: false, contextWindow: 100_000 },
+    hasRecall,
     systemPrompt: 'prompt',
     tools: [],
   }).tokens
@@ -128,6 +131,14 @@ test('compacts a large-window model once its context passes the compaction windo
 
 test('commits nothing when the summary is larger than the entries that it replaces', () => {
   expect(plan(sequenced(turns(0, 2, 0)), 'Overflow')).toEqual(Option.none())
+})
+
+test('omits recall guidance from a marginal overflow cut and its estimate', () => {
+  const events = sequenced(turns(0, 2, 300))
+  const cut = Option.getOrThrow(plan(events, 'Overflow', 1000, true))
+
+  expect(cut.omitRecallGuidance).toBe(true)
+  expect(estimatedTokens(sequenced([...events, cut]), true)).toBe(223)
 })
 
 test('cuts at the earliest entry whose tail fits and links each excerpt to its event', () => {

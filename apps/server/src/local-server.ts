@@ -14,7 +14,7 @@ import {
 } from '@harness/contracts/server-state'
 import { serverTraceFile } from '@harness/contracts/server-trace'
 import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
-import { liveProviders, makeRunProviders } from '@harness/thread-runtime/provider-runtime'
+import { makeRunProviders } from '@harness/thread-runtime/provider-runtime'
 import {
   runtimeToolDefinitions,
   ThreadCatalog,
@@ -63,7 +63,7 @@ import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 import { automaticThreadTitle } from './thread-naming.ts'
 import type { ProjectNameSuggestion } from './thread-naming.ts'
 import { threadOrganizationLayer } from './thread-organization.ts'
-import { suggestWorkspaceName } from './workspace-naming.ts'
+import { makeWorkspaceNaming } from './workspace-name-generation.ts'
 import { localWorkspace } from './workspace.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
@@ -182,13 +182,25 @@ const serve = Effect.fnUntraced(function* (
   const port = yield* serverPort
   const socket = yield* privateSocket
   const token = `${crypto.randomUUID()}${crypto.randomUUID()}`
-  const provider = Context.get(yield* Layer.build(liveProviders(homedir())), ModelProvider)
+  const { providers, naming: namingProviders } = yield* makeRunProviders(homedir())
+  const provider = Context.get(yield* Layer.build(providers(homedir())), ModelProvider)
   const { models } = provider
   const { usage, invalidate } = yield* makeUsageSync(database, provider)
 
   const accounts = (provider.accounts?.() ?? Effect.succeed([])).pipe(
     Effect.orElseSucceed(() => []),
   )
+
+  const accountsAt = (cwd?: string) =>
+    cwd === undefined
+      ? accounts
+      : Effect.flatMap(
+          ModelProvider,
+          (source) => source.accounts?.(undefined, { refresh: true }) ?? Effect.succeed([]),
+        ).pipe(
+          Effect.provide(providers(cwd)),
+          Effect.orElseSucceed(() => []),
+        )
 
   const catalogContext = yield* Layer.build(threadCatalogLayer(database))
   const catalog = Layer.succeedContext(catalogContext)
@@ -197,6 +209,7 @@ const serve = Effect.fnUntraced(function* (
 
   const namingContext = yield* Layer.build(ProjectNamingStore.sqlite(database))
   const naming = Layer.succeedContext(namingContext)
+  const suggestWorkspaceName = makeWorkspaceNaming(namingProviders)
 
   const suggest: ProjectNameSuggestion = (project, request) =>
     getProjectNamingSettings(project).pipe(
@@ -235,7 +248,7 @@ const serve = Effect.fnUntraced(function* (
     ]),
   )
 
-  const folders = localProjectFolders(models, accounts).pipe(
+  const folders = localProjectFolders(models, accountsAt).pipe(
     Layer.provide([catalog, BunServices.layer]),
   )
 
@@ -256,7 +269,7 @@ const serve = Effect.fnUntraced(function* (
     ),
     execution: threadExecutionLayer(
       database,
-      makeRunProviders(),
+      providers,
       catalog,
       homedir(),
       titleOnHandoff,
@@ -268,7 +281,7 @@ const serve = Effect.fnUntraced(function* (
       ),
       Layer.provide(BunServices.layer),
     ),
-    creation: threadCreationLayer(liveProviders, undefined, homedir(), suggest).pipe(
+    creation: threadCreationLayer(providers, undefined, homedir(), suggest).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
     ),
     archive,

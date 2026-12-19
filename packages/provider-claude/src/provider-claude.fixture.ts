@@ -10,10 +10,13 @@ import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-proj
 import { ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { ConfigProvider, Effect, Layer, Option, Stream } from 'effect'
 
-import { claudeLayer } from './provider-claude.ts'
+import { makeClaudeLayers } from './provider-claude.ts'
 import type { ClaudeOptions } from './provider-claude.ts'
 
-const stub = fileURLToPath(new URL('./claude-stub.fixture.ts', import.meta.url))
+export const stubCommand = {
+  command: process.execPath,
+  args: [fileURLToPath(new URL('./claude-stub.fixture.ts', import.meta.url))],
+}
 
 export const definition = {
   name: 'sample',
@@ -22,9 +25,9 @@ export const definition = {
 }
 
 export const stubLayer = (options: ClaudeOptions = {}, platform = BunServices.layer) =>
-  claudeLayer({ ...options, command: process.execPath, args: [stub] }).pipe(
-    Layer.provide([platform, ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))]),
-  )
+  Layer.unwrap(
+    Effect.map(makeClaudeLayers({ ...options, ...stubCommand }), (layers) => layers()),
+  ).pipe(Layer.provide([platform, ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))]))
 
 export const readEvents = (request: ModelRequest) =>
   Effect.gen(function* () {

@@ -312,7 +312,7 @@ export const WorkspaceRpc = RpcGroup.make(
   }),
   Rpc.make('GetNewChat', { success: NewChat, error: WorkspaceError }),
   Rpc.make('GetThreadOptions', {
-    payload: { includeAccounts: Schema.Boolean },
+    payload: { includeAccounts: Schema.Boolean, cwd: Schema.optionalKey(Schema.NonEmptyString) },
     success: ThreadOptions,
     error: WorkspaceError,
   }),

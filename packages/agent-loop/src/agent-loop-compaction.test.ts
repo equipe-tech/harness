@@ -9,6 +9,7 @@ import {
   runWithLoop,
   scriptedProvider,
   stop,
+  testTool,
   thread,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
@@ -16,6 +17,7 @@ import { ProviderError } from './model-provider.ts'
 import type { ProviderEvent } from './model-provider.ts'
 import type { ModelMessage } from './thread-projections.ts'
 import { ThreadStore } from './thread-store.ts'
+import type { Tool } from './tool-registry.ts'
 
 const longAnswer = `long answer ${'x'.repeat(4000)}`
 
@@ -42,6 +44,8 @@ const measuredEnd = (input: number): ProviderEvent => ({
 
 const nearTheWindow = measuredEnd(900)
 
+const recall = testTool('recall', { lockMode: 'none', run: () => Effect.succeed('') })
+
 const partialText: ProviderEvent = { _tag: 'TextDelta', text: 'partial' }
 
 const overflow = () =>
@@ -49,10 +53,14 @@ const overflow = () =>
 
 const answerLong = () => Stream.make(assistantText(longAnswer), measuredEnd(400))
 
-const converse = (provider: ReturnType<typeof scriptedProvider>, inputs: ReadonlyArray<string>) =>
+const converse = (
+  provider: ReturnType<typeof scriptedProvider>,
+  inputs: ReadonlyArray<string>,
+  tools: ReadonlyArray<Tool> = [],
+) =>
   runWithLoop(
     provider.layer,
-    [],
+    tools,
     Effect.gen(function* () {
       const loop = yield* AgentLoop
       const store = yield* ThreadStore
@@ -98,6 +106,33 @@ test('compacts before the model request that reaches the trigger', async () => {
 
   expect(compactions(events)).toEqual([[13, 'Trigger', 7, summary]])
   expect(provider.requestAt(2).messages).toEqual(compactedMessages(provider))
+  expect(provider.requestAt(2).systemPrompt).toBe('Fixture prompt')
+})
+
+test('guides recall only after the first cut and keeps the prompt stable across requests', async () => {
+  const provider = scriptedProvider([
+    answerLong,
+    () => Stream.make(assistantText('short answer'), nearTheWindow),
+    stop,
+    stop,
+  ])
+
+  await converse(
+    provider,
+    ['first request', 'second request', 'third request', 'fourth request'],
+    [recall],
+  )
+
+  const guided = provider.requestAt(2).systemPrompt
+
+  expect(provider.requestAt(0).systemPrompt).toBe('Fixture prompt')
+  expect(provider.requestAt(1).systemPrompt).toBe('Fixture prompt')
+  expect(guided).toStartWith('Fixture prompt\n\n')
+  expect(guided).toContain('tools.recall(')
+  expect(guided).toContain('userQuery:')
+  expect(guided).toContain('includeFollowing:true')
+  expect(guided).not.toContain('first request')
+  expect(provider.requestAt(3).systemPrompt).toBe(guided)
 })
 
 test('compacts once after a context overflow and repeats the request', async () => {
@@ -108,16 +143,45 @@ test('compacts once after a context overflow and repeats the request', async () 
     stop,
   ])
 
-  const { result, events } = await converse(provider, [
-    'first request',
-    'second request',
-    'third request',
-  ])
+  const { result, events } = await converse(
+    provider,
+    ['first request', 'second request', 'third request'],
+    [recall],
+  )
 
   expect(result?._tag).toBe('Success')
   expect(compactions(events)).toEqual([[13, 'Overflow', 7, summary]])
   expect(provider.requests).toHaveLength(4)
   expect(provider.requestAt(3).messages).toEqual(compactedMessages(provider))
+  expect(provider.requestAt(3).systemPrompt).toContain('tools.recall(')
+})
+
+test('retries an overflow without guidance when only the summary fits', async () => {
+  const provider = scriptedProvider([
+    () => Stream.make(assistantText('x'.repeat(450)), responseEnded()),
+    () => Stream.make(assistantText('short answer'), responseEnded()),
+    overflow,
+    stop,
+  ])
+
+  const { result, events } = await converse(
+    provider,
+    ['first request', 'second request', 'third request'],
+    [recall],
+  )
+
+  const note = summary.replace('first request', 'first request\n- [6] second request')
+
+  expect(result?._tag).toBe('Success')
+  expect(compactions(events)).toEqual([[13, 'Overflow', 8, note]])
+  expect(provider.requests).toHaveLength(4)
+
+  expect(provider.requestAt(3).messages).toEqual([
+    { _tag: 'RunNote', text: note },
+    ...compactedMessages(provider).slice(2),
+  ])
+
+  expect(provider.requestAt(3).systemPrompt).toBe('Fixture prompt')
 })
 
 test('fails the run when the request overflows again after the compaction', async () => {

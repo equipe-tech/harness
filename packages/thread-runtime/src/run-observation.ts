@@ -1,8 +1,9 @@
 import { ModelProvider } from '@harness/agent-loop/model-provider'
+import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Context, Effect, Layer, Option, Semaphore, Stream } from 'effect'
+import { Context, Effect, Layer, Option, Semaphore, Sink, Stream } from 'effect'
 
 export type RunOutput =
   | {
@@ -55,6 +56,50 @@ export const observeRun = Layer.effectContext(
         ),
       )
 
+    const withHandoff = (request: ModelRequest) => {
+      const stream = provider.stream(request)
+      const { threadId, model, firstAcceptedSequence: sequence } = request
+
+      if (sequence === undefined) {
+        return stream
+      }
+
+      const handoff = (account: string | null) =>
+        observe({ _tag: 'InputHandoff', threadId, sequence, model, account })
+
+      if (Option.isSome(request.account) || !provider.bindAtLaunch?.(model)) {
+        handoff(Option.getOrNull(request.account))
+
+        return stream
+      }
+
+      return Stream.unwrap(
+        Effect.gen(function* () {
+          const [head, tail] = yield* Stream.peel(stream, Sink.head())
+
+          if (Option.isNone(head)) {
+            return tail
+          }
+
+          const event = head.value
+
+          if (event._tag === 'AccountBound') {
+            return Stream.concat(
+              Stream.succeed(event),
+              Stream.onStart(
+                tail,
+                Effect.sync(() => handoff(event.account)),
+              ),
+            )
+          }
+
+          handoff(null)
+
+          return Stream.concat(Stream.succeed(event), tail)
+        }),
+      )
+    }
+
     return Context.make(ThreadStore, {
       read: store.read,
       readForFollow: store.readForFollow,
@@ -84,19 +129,7 @@ export const observeRun = Layer.effectContext(
         stream: (request) => {
           const { threadId, runId, responseId } = request
 
-          const stream = provider.stream(request)
-
-          if (request.firstAcceptedSequence !== undefined) {
-            observe({
-              _tag: 'InputHandoff',
-              threadId,
-              sequence: request.firstAcceptedSequence,
-              model: request.model,
-              account: Option.getOrNull(request.account),
-            })
-          }
-
-          return stream.pipe(
+          return withHandoff(request).pipe(
             Stream.tap((event) => {
               if (event._tag === 'TextDelta') {
                 const { itemIndex, text } = event

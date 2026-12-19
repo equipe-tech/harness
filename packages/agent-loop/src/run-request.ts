@@ -5,7 +5,7 @@ import { Effect, Option } from 'effect'
 
 import type { ReadAttachment } from './attachment-store.ts'
 import type { InstructionLoader } from './directory-instructions.ts'
-import { planCompaction } from './history-compaction.ts'
+import { planCompaction, recallInstructions } from './history-compaction.ts'
 import type { FileOperations } from './history-summary.ts'
 import type {
   ModelCapability,
@@ -32,7 +32,15 @@ export const makeModelRequest = (
   store: ThreadStore['Service'],
   settings: ModelSettings['Service'],
   model: Option.Option<ModelCapability>,
-  fileOperations: FileOperations,
+  {
+    tools,
+    fileOperations,
+    hasRecall,
+  }: {
+    readonly tools: ModelRequest['tools']
+    readonly fileOperations: FileOperations
+    readonly hasRecall: boolean
+  },
   readAttachment: ReadAttachment | undefined,
   accounts: AccountChoice,
   loadInstructions: InstructionLoader,
@@ -42,7 +50,6 @@ export const makeModelRequest = (
     runId: RunId,
     history: ReadonlyArray<ThreadEvent>,
     input: ReadonlyArray<PendingInput>,
-    tools: ModelRequest['tools'],
     overflow?: ProviderError,
   ) {
     const planned = withAcceptedInput(history, input, runId)
@@ -58,6 +65,7 @@ export const makeModelRequest = (
           systemPrompt: settings.systemPrompt,
           tools,
           fileOperations,
+          hasRecall,
           reason,
         },
         current,
@@ -102,6 +110,7 @@ export const makeModelRequest = (
 
     return {
       ...configuration,
+      systemPrompt: settings.systemPrompt + recallInstructions(context, hasRecall),
       threadId,
       runId,
       responseId: ResponseId.make(crypto.randomUUID()),

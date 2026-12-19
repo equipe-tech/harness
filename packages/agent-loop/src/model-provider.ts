@@ -163,17 +163,28 @@ export class ProviderError extends Data.TaggedError('ProviderError')<{
   readonly retryAfter?: Duration.Duration
 }> {}
 
+export type AccountLookup = {
+  readonly preferred?: string | undefined
+  readonly refresh?: boolean
+}
+
+export type UsageAccount = ProviderAccount & {
+  readonly probe?: Effect.Effect<ProviderProbe>
+}
+
 interface ModelProviderService {
   readonly probeUsage?: (account: ProviderAccount) => Effect.Effect<ProviderProbe>
   readonly usageAccounts?: Effect.Effect<{
-    readonly accounts: ReadonlyArray<ProviderAccount>
+    readonly accounts: ReadonlyArray<UsageAccount>
     readonly issues: ReadonlyArray<ProviderIssue>
   }>
   readonly models: ReadonlyArray<ModelCapability>
   readonly stream: (request: ModelRequest) => Stream.Stream<ProviderEvent, ProviderError>
   readonly accounts?: (
     model?: string,
+    lookup?: AccountLookup,
   ) => Effect.Effect<ReadonlyArray<ProviderAccount>, ProviderError>
+  readonly bindAtLaunch?: (model: string) => Effect.Effect<boolean> | undefined
   readonly releaseSession?: (
     request: Pick<ModelRequest, 'threadId' | 'model'>,
   ) => Effect.Effect<void, ProviderError>
@@ -283,14 +294,17 @@ const routeModels = Effect.fnUntraced(function* (providers: ReadonlyArray<ModelP
     }
   }
 
-  const listAccounts = (provider: ModelProviderService | undefined) =>
-    (provider?.accounts?.() ?? Effect.succeed([])).pipe(
+  const listAccounts = (provider: ModelProviderService, lookup?: AccountLookup) =>
+    (provider.accounts?.(undefined, lookup) ?? Effect.succeed([])).pipe(
       Effect.catch((error) =>
         Effect.as(Effect.logWarning(`Could not list provider accounts: ${error.message}`), []),
       ),
     )
 
-  const combined = Effect.forEach(providers, listAccounts).pipe(Effect.map((lists) => lists.flat()))
+  const combined = (lookup?: AccountLookup) =>
+    Effect.forEach(providers, (provider) => listAccounts(provider, lookup)).pipe(
+      Effect.map((lists) => lists.flat()),
+    )
 
   return ModelProvider.of({
     models: Array.from(routes.values(), ({ model }) => model),
@@ -308,8 +322,11 @@ const routeModels = Effect.fnUntraced(function* (providers: ReadonlyArray<ModelP
         windows: [],
         health: { status: 'Unsupported' as const, checkedAt },
       })),
-    accounts: (model) =>
-      model === undefined ? combined : listAccounts(routes.get(model)?.provider),
+    accounts: (model, lookup) =>
+      model === undefined
+        ? combined(lookup)
+        : (routes.get(model)?.provider.accounts?.(model, lookup) ?? Effect.succeed([])),
+    bindAtLaunch: (model) => routes.get(model)?.provider.bindAtLaunch?.(model),
     accountControls: providers.flatMap((provider) => provider.accountControls ?? []),
     releaseSession: (request) =>
       routes.get(request.model)?.provider.releaseSession?.(request) ?? Effect.void,

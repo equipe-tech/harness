@@ -13,13 +13,11 @@ import {
   readAccount,
   runClaudeAuth,
 } from './claude-accounts.ts'
-import type { makeClaudeAccounts } from './claude-accounts.ts'
+import type { ClaudeAccounts } from './claude-accounts.ts'
 import type { ClaudeLaunch } from './claude-process.ts'
 import { unavailable } from './claude-process.ts'
 
 const signInLink = /https:\/\/\S+/u
-
-type ClaudeAccounts = Effect.Success<ReturnType<typeof makeClaudeAccounts>>
 
 export const makeClaudeAccountControl = (
   spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],

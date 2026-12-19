@@ -7,7 +7,7 @@ import { resolveThreadAccount } from '@harness/thread-runtime/thread-settings'
 import { Effect, Option, Schema, Semaphore, Stream } from 'effect'
 import type { Layer } from 'effect'
 
-type NamingRequest = {
+export type NamingRequest = {
   readonly kind: 'title' | 'branch'
   readonly text: string
   readonly cwd: string

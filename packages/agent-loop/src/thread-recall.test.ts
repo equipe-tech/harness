@@ -155,7 +155,7 @@ test('resumes an interval inside a Unicode event and at the next readable event'
     Result.succeed(
       JSON.stringify({
         events: [{ sequence: 1, label: 'assistant text', text: 'a🦕' }],
-        next: { sequence: 1, through: 4, offset: 2, limit: 2 },
+        next: { sequence: 1, through: 4, offset: 2, limit: 2, asOf: 4 },
       }),
     ),
   )
@@ -167,7 +167,7 @@ test('resumes an interval inside a Unicode event and at the next readable event'
           { sequence: 1, label: 'assistant text', text: 'b' },
           { sequence: 2, label: 'user input', text: 'xy' },
         ],
-        next: { sequence: 4, through: 4, offset: 0, limit: 3 },
+        next: { sequence: 4, through: 4, offset: 0, limit: 3, asOf: 4 },
       }),
     ),
   )
@@ -187,10 +187,34 @@ test('bounds the labels for short events and resumes at the next readable sequen
   const page = Result.getOrThrow(recallEvents(history, { sequence: 1, through: 34 }))
 
   expect(page.match(/"label"/gu)).toHaveLength(32)
-  expect(page).toEndWith('"next":{"sequence":34,"through":34,"offset":0,"limit":4000}}')
+  expect(page).toEndWith('"next":{"sequence":34,"through":34,"offset":0,"limit":4000,"asOf":34}}')
 
   expect(recallEvents(history, { sequence: 34, through: 34 })).toEqual(
     Result.succeed('{"events":[{"sequence":34,"label":"assistant text","text":"last"}]}'),
+  )
+})
+
+test('keeps later acceptances out of a range cursor without hiding an accepted input at its upper bound', () => {
+  const pending = input(2, 'pending')
+  const stored = [text(1, 'abc'), ...pending.slice(0, 1), ...input(3, 'confirmed')]
+  const next = { sequence: 1, through: 3, offset: 2, limit: 2, asOf: 4 }
+
+  expect(recallEvents(sequenced(stored), { sequence: 1, through: 3, limit: 2 })).toEqual(
+    Result.succeed(
+      JSON.stringify({ events: [{ sequence: 1, label: 'assistant text', text: 'ab' }], next }),
+    ),
+  )
+
+  expect(recallEvents(sequenced([...stored, ...pending.slice(1)]), next)).toEqual(
+    Result.succeed(
+      JSON.stringify({
+        events: [
+          { sequence: 1, label: 'assistant text', text: 'c' },
+          { sequence: 3, label: 'user input', text: 'c' },
+        ],
+        next: { sequence: 3, through: 3, offset: 1, limit: 2, asOf: 4 },
+      }),
+    ),
   )
 })
 
@@ -202,9 +226,12 @@ test('rejects an invalid range or a cursor that no longer points to readable tex
     recallEvents(events, { sequence: 1, through: 5, page: 1 }),
     recallEvents(events, { sequence: 2, through: 5, offset: 1 }),
     recallEvents(events, { sequence: 1, through: 5, offset: 100 }),
+    recallEvents(events, { sequence: 1, page: 2 }),
+    recallEvents(events, { query: 'parser', asOf: 3 }),
+    recallEvents(events, { sequence: 1, asOf: 3 }),
   ]
 
-  expect(failures.map((result) => result._tag)).toEqual(Array.from({ length: 6 }, () => 'Failure'))
+  expect(failures.map((result) => result._tag)).toEqual(Array.from({ length: 9 }, () => 'Failure'))
 })
 
 test('keeps whole words and whole characters in search and slices', () => {

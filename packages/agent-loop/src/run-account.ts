@@ -21,12 +21,12 @@ export const makeAccountChoice = (
 
     const name = model.value.provider
 
-    const listed = yield* provider.accounts(model.value.id).pipe(
-      Effect.map((accounts) => accounts.filter((account) => account.provider === name)),
-      Effect.orElseSucceed(() => []),
+    const ids = yield* provider.accounts(model.value.id, { preferred }).pipe(
+      Effect.map((accounts) =>
+        accounts.filter((account) => account.provider === name).map(({ id }) => id),
+      ),
+      Effect.orElseSucceed(() => (preferred === undefined ? [] : [preferred])),
     )
-
-    const ids = listed.map(({ id }) => id)
 
     const ordered =
       preferred !== undefined && ids.includes(preferred)
@@ -47,5 +47,16 @@ export const makeAccountChoice = (
       return remaining.find((id) => !limited.has(id)) ?? remaining[0]
     })
 
-  return { initial: pick(new Set()), fallback: pick }
+  const select = pick(new Set())
+
+  const deferred =
+    preferred === undefined && Option.isSome(model)
+      ? provider.bindAtLaunch?.(model.value.id)
+      : undefined
+
+  const initial = deferred
+    ? Effect.flatMap(deferred, (bind) => (bind ? Effect.succeed(undefined) : select))
+    : select
+
+  return { initial, fallback: pick }
 }

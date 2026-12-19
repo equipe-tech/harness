@@ -53,7 +53,7 @@ export const resolveThreadAccount = (
       return providerOf(previousModel) === providerOf(model) ? account : null
     }
 
-    const listed = yield* provider.accounts?.(model) ?? Effect.succeed([])
+    const listed = yield* provider.accounts?.(model, { preferred: account }) ?? Effect.succeed([])
 
     return listed.some((entry) => entry.id === account && entry.provider === providerOf(model))
       ? account

@@ -5,7 +5,7 @@ import type { ChildProcessSpawner } from 'effect/process'
 import { ChildProcess } from 'effect/process'
 
 import { accountEnvironment } from './claude-accounts.ts'
-import type { ClaudeAccount, makeClaudeAccounts } from './claude-accounts.ts'
+import type { ClaudeAccount, ClaudeAccounts } from './claude-accounts.ts'
 import { usageArguments } from './claude-launch.ts'
 import type { ClaudeLaunch, detectCli } from './claude-process.ts'
 import { controlFailure, initializeUsage, usageReport } from './claude-usage.ts'
@@ -114,7 +114,7 @@ const attributed = ({ health }: ProviderProbe) =>
   health.models !== undefined || health.status === 'RateLimited'
 
 const selectAccount = (
-  accounts: Effect.Success<ReturnType<typeof makeClaudeAccounts>>,
+  accounts: ClaudeAccounts,
   id: string,
 ): Effect.Effect<ClaudeAccount | 'Unavailable' | 'SignedOut'> =>
   accounts.inspect.pipe(
@@ -146,15 +146,11 @@ const confirmOwner = Effect.fnUntraced(function* (
 export const makeUsageProbe = (
   spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],
   command: ClaudeLaunch,
-  accounts: Effect.Success<ReturnType<typeof makeClaudeAccounts>>,
+  accounts: ClaudeAccounts,
   cli: ReturnType<typeof detectCli>,
-) =>
-  Effect.fnUntraced(
-    function* (requested: ProviderAccount) {
-      if (requested.provider !== 'Claude') {
-        return yield* failed('account', 'Unsupported')
-      }
-
+) => {
+  const probe = Effect.fnUntraced(
+    function* (selection: ReturnType<typeof selectAccount>) {
       const detected = yield* Effect.result(cli)
 
       if (detected._tag === 'Failure') {
@@ -167,7 +163,7 @@ export const makeUsageProbe = (
         return yield* failed('cli', 'Incompatible', version)
       }
 
-      const account = yield* selectAccount(accounts, requested.id)
+      const account = yield* selection
 
       if (typeof account === 'string') {
         return yield* failed('account', account, version)
@@ -188,3 +184,12 @@ export const makeUsageProbe = (
         Effect.withSpan('ClaudeUsage.probe'),
       ),
   )
+
+  return {
+    discovered: (account: ClaudeAccount) => probe(Effect.succeed(account)),
+    requested: (account: ProviderAccount) =>
+      account.provider === 'Claude'
+        ? probe(selectAccount(accounts, account.id))
+        : failed('account', 'Unsupported'),
+  }
+}

@@ -58,10 +58,15 @@ const automaticAccount = 'auto'
 
 const usesAutomaticAccount = (value: string) => value.trim().toLowerCase() === automaticAccount
 
-const threadOptions = (server: ServerClient['Service'], account: Option.Option<string>) =>
-  server.GetThreadOptions({
-    includeAccounts: Option.exists(account, (value) => !usesAutomaticAccount(value)),
-  })
+const threadOptions = (
+  server: ServerClient['Service'],
+  account: Option.Option<string>,
+  cwd: string | undefined,
+) => {
+  const includeAccounts = Option.exists(account, (value) => !usesAutomaticAccount(value))
+
+  return server.GetThreadOptions({ includeAccounts, ...(includeAccounts && cwd && { cwd }) })
+}
 
 const selectAccount = (
   accounts: ReadonlyArray<AccountChoice>,
@@ -147,7 +152,7 @@ const interruptSignal = Effect.acquireRelease(
 
 const createThread = Effect.fnUntraced(function* (args: ThreadArguments, text: string) {
   const server = yield* ServerClient
-  const chat = yield* threadOptions(server, args.account)
+  const chat = yield* threadOptions(server, args.account, process.cwd())
   const { imageInput, ...settings } = yield* selectSettings(chat.models, chat, args)
   const account = yield* selectAccount(chat.accounts, chat.models, settings.model, args.account)
   const attachmentIds = yield* uploadPaths(args.attach, imageInput)
@@ -182,7 +187,7 @@ const requestSettings = Effect.fnUntraced(function* (
   }
 
   const server = yield* ServerClient
-  const { models, accounts } = yield* threadOptions(server, flags.account)
+  const { models, accounts } = yield* threadOptions(server, flags.account, detail.cwd)
   const { imageInput, model } = yield* selectSettings(models, detail, flags)
   const account = yield* selectAccount(accounts, models, model, flags.account)
 

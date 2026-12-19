@@ -115,7 +115,7 @@ export class AgentLoop extends Context.Service<
         store,
         settings,
         model,
-        fileOperations,
+        { tools, fileOperations, hasRecall: catalog.hasRecall },
         attachments?.read,
         accounts,
         loadInstructions,
@@ -168,14 +168,9 @@ export class AgentLoop extends Context.Service<
               ),
             )
 
-            const request = yield* prepareRequest(
-              threadId,
-              run.id,
-              history,
-              input,
-              tools,
-              overflow,
-            ).pipe(Effect.catchTag('ProviderError', (error) => failRun(run, error)))
+            const request = yield* prepareRequest(threadId, run.id, history, input, overflow).pipe(
+              Effect.catchTag('ProviderError', (error) => failRun(run, error)),
+            )
 
             const phase: Streaming = {
               _tag: 'Streaming',

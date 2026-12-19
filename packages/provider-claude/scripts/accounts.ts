@@ -10,7 +10,7 @@ import {
   pendingAccountDirectory,
   readAccount,
 } from '../src/claude-accounts.ts'
-import type { ClaudeAccount } from '../src/claude-accounts.ts'
+import type { ClaudeAccount, ClaudeAccounts } from '../src/claude-accounts.ts'
 import type { ClaudeLaunch } from '../src/claude-process.ts'
 
 const command: ClaudeLaunch = {
@@ -43,10 +43,8 @@ const runClaude = (args: ReadonlyArray<string>, directory: string) =>
       }).exited,
   )
 
-type Accounts = Effect.Success<ReturnType<typeof makeClaudeAccounts>>
-
-const list = (accounts: Accounts) =>
-  Effect.flatMap(accounts.list, (listed) =>
+const list = (accounts: ClaudeAccounts) =>
+  Effect.flatMap(accounts.list(), (listed) =>
     Console.log(
       listed.length === 0
         ? 'No Claude account is signed in.'
@@ -54,7 +52,7 @@ const list = (accounts: Accounts) =>
     ),
   )
 
-const add = (accounts: Accounts) =>
+const add = (accounts: ClaudeAccounts) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -88,9 +86,9 @@ const failWith = (message: string) =>
     process.exitCode = 1
   }).pipe(Effect.andThen(Console.error(message)))
 
-const remove = (accounts: Accounts, target: string) =>
+const remove = (accounts: ClaudeAccounts, target: string) =>
   Effect.gen(function* () {
-    const match = matchAccount(yield* accounts.list, target)
+    const match = matchAccount(yield* accounts.list(), target)
 
     if (match._tag === 'Missing') {
       return yield* failWith(`No connected Claude account matches ${target}.`)
@@ -114,7 +112,7 @@ const showUsage = Effect.sync(() => {
   process.exitCode = 1
 }).pipe(Effect.andThen(Console.error(usage)))
 
-const action = (accounts: Accounts, [name, target, ...extra]: ReadonlyArray<string>) => {
+const action = (accounts: ClaudeAccounts, [name, target, ...extra]: ReadonlyArray<string>) => {
   if (extra.length > 0) {
     return showUsage
   }
@@ -133,9 +131,9 @@ const action = (accounts: Accounts, [name, target, ...extra]: ReadonlyArray<stri
 const run = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const accounts = yield* makeClaudeAccounts(spawner, fs, command, defaultAccountsDirectory)
+  const forDirectory = yield* makeClaudeAccounts(spawner, fs, command, defaultAccountsDirectory)
 
-  yield* action(accounts, process.argv.slice(2))
+  yield* action(forDirectory(command.cwd), process.argv.slice(2))
 })
 
 BunRuntime.runMain(

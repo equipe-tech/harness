@@ -1,6 +1,6 @@
 # Codex provider
 
-`codexLayerBun` provides `ModelProvider` through the ChatGPT Responses endpoint. Compose it with `claudeLayer()` using `modelRouterLayer([claudeLayer(), codexLayerBun])`. Supply `BunServices.layer` for Claude. The router selects a provider by model ID and rejects unsupported thinking levels and speeds before sending a request. Provider requests currently carry text, not images.
+`codexLayerBun` provides `ModelProvider` through the ChatGPT Responses endpoint. Run `const claude = yield* makeClaudeLayers()` with `BunServices.layer`, then compose the providers with `modelRouterLayer([claude(cwd), codexLayerBun])`. The router selects a provider by model ID and rejects unsupported thinking levels and speeds before sending a request. Provider requests currently carry text, not images.
 
 `ModelSettings.speed` is `standard`, `fast`, or `ultrafast`. Standard omits `service_tier`. Every model in the static Codex catalog declares Fast, which sends `service_tier: "priority"`. Only `gpt-6.2-sol` declares Ultrafast, which sends `service_tier: "ultrafast"`. The Ultrafast list reflects the tested account's catalog and the [2026-12-03 probe](https://github.com/equipe-tech/harness/pull/12#live-codex-speed-probe). Sol accelerated, but Astra showed no measurable acceleration.
 

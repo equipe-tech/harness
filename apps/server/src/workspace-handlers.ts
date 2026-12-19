@@ -112,7 +112,8 @@ export const workspaceHandlers = (live: boolean, port: number) =>
             ),
           GetThread: reader.GetThread,
           GetThreadSession: reader.GetThreadSession,
-          GetThreadOptions: ({ includeAccounts }) => folders.threadOptions(includeAccounts),
+          GetThreadOptions: ({ includeAccounts, cwd }) =>
+            folders.threadOptions(includeAccounts, cwd),
           GetThreadAlertPreviews: reader.GetThreadAlertPreviews,
           DeleteBackgroundCommand: (request) =>
             deleteBackgroundCommand(live ? execution.background : undefined, request),

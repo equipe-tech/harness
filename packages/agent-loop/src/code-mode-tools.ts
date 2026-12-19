@@ -12,6 +12,7 @@ import type { CellObservation, CellOwner, CodeModeCells } from './code-mode-cell
 import { accessor, cellCatalog } from './code-mode-declarations.ts'
 import type { ModelCapability } from './model-provider.ts'
 import { delegateTool, delegateToolName, messageWorkerTool } from './task-delegation.ts'
+import { recallToolName } from './thread-recall.ts'
 import type { ToolOutputSpill } from './tool-output.ts'
 import type { ToolInvocation, ToolOutcomeProjection } from './tool-pipeline.ts'
 import { compileTool, ToolFailure, ToolRegistry } from './tool-registry.ts'
@@ -218,6 +219,7 @@ export const codeModeCatalog = (
   return {
     worker,
     coordinator,
+    hasRecall: names.has(recallToolName),
     cellTools: catalog,
     readTools: durableTools(catalog),
     exec,
