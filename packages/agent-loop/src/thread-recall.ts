@@ -20,6 +20,7 @@ export const recallToolName = 'recall'
 type RecallRequest = {
   readonly query?: string
   readonly sequence?: number
+  readonly through?: number
   readonly page?: number
   readonly offset?: number
   readonly limit?: number
@@ -71,6 +72,7 @@ export const recallResults = (events: ReadonlyArray<ThreadEvent>): ReadonlySet<s
 }
 
 const pageSize = 5
+const rangeEvents = 32
 const defaultSlice = 4000
 const snippetLead = 160
 const snippetWindow = 1000
@@ -94,12 +96,12 @@ const resultText = (
 const itemEvent = ({
   sequence,
   item,
-}: Extract<ThreadEvent, { _tag: 'ItemCompleted' }>): ReadonlyArray<RecallableEvent> => {
+}: Extract<ThreadEvent, { _tag: 'ItemCompleted' }>): RecallableEvent | undefined => {
   if (item._tag === 'AssistantText') {
-    return [{ sequence, label: 'assistant text', text: item.text }]
+    return { sequence, label: 'assistant text', text: item.text }
   }
 
-  return item._tag === 'Reasoning' ? [{ sequence, label: 'reasoning', text: item.text }] : []
+  return item._tag === 'Reasoning' ? { sequence, label: 'reasoning', text: item.text } : undefined
 }
 
 type Sources = {
@@ -112,7 +114,7 @@ type Sources = {
 const resultEvent = (
   event: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,
   { calls, ownResults }: Sources,
-): ReadonlyArray<RecallableEvent> => {
+): RecallableEvent | undefined => {
   const key = callKey(event.runId, event.toolCallId, event.nested?.cellId)
   const call = calls.get(key)
 
@@ -121,32 +123,32 @@ const resultEvent = (
     : resultText(event, call)
 
   return text
-    ? [{ sequence: event.sequence, label: `tool result of ${call?.name ?? 'tool'}`, text }]
-    : []
+    ? { sequence: event.sequence, label: `tool result of ${call?.name ?? 'tool'}`, text }
+    : undefined
 }
 
-const recallableEvent = (event: ThreadEvent, sources: Sources): ReadonlyArray<RecallableEvent> => {
+const recallableEvent = (event: ThreadEvent, sources: Sources): RecallableEvent | undefined => {
   const { sequence } = event
 
   switch (event._tag) {
     case 'InputQueued':
       if (!sources.accepted.has(event.inputId)) {
-        return []
+        return undefined
       }
 
       return event.continuation
-        ? [{ sequence, label: 'run note', text: continuationNote(event) }]
-        : [{ sequence, label: 'user input', text: inputText(event) }]
+        ? { sequence, label: 'run note', text: continuationNote(event) }
+        : { sequence, label: 'user input', text: inputText(event) }
     case 'ItemCompleted':
       return itemEvent(event)
     case 'ToolCallFinished':
       return resultEvent(event, sources)
     case 'InstructionsLoaded':
-      return []
+      return undefined
     default: {
       const note = runNote(event, sources.sessions)
 
-      return note ? [{ sequence, label: 'run note', text: note.message.text }] : []
+      return note ? { sequence, label: 'run note', text: note.message.text } : undefined
     }
   }
 }
@@ -168,8 +170,73 @@ const recallSources = (events: ReadonlyArray<ThreadEvent>): Sources => {
   return { calls, ownResults: recallResults(events), accepted, sessions: retainedSessions(events) }
 }
 
-const withText = (event: ThreadEvent, sources: Sources) =>
-  recallableEvent(event, sources).filter(({ text }) => text.trim() !== '')
+const withText = (event: ThreadEvent, sources: Sources) => {
+  const entry = recallableEvent(event, sources)
+
+  return entry?.text.trim() ? entry : undefined
+}
+
+function* rangeText(events: ReadonlyArray<ThreadEvent>, from: number, through: number) {
+  const sources = recallSources(events)
+
+  for (const stored of events) {
+    if (stored.sequence >= from && stored.sequence <= through) {
+      const event = withText(stored, sources)
+
+      if (event) {
+        yield event
+      }
+    }
+  }
+}
+
+const readRange = (
+  events: ReadonlyArray<ThreadEvent>,
+  sequence: number,
+  through: number,
+  offset: number,
+  limit: number,
+) => {
+  const parts: Array<RecallableEvent> = []
+  let remaining = limit
+  let start = offset
+
+  const more = (sequence: number, offset: number) =>
+    Result.succeed(JSON.stringify({ events: parts, next: { sequence, through, offset, limit } }))
+
+  for (const event of rangeText(events, sequence, through)) {
+    if (start > 0 && event.sequence !== sequence) {
+      return failure(`Event ${sequence} has no text to recall.`)
+    }
+
+    if (remaining === 0 || parts.length === rangeEvents) {
+      return more(event.sequence, 0)
+    }
+
+    const slice = event.text[Symbol.iterator]()
+      .drop(start)
+      .take(remaining + 1)
+      .toArray()
+
+    if (slice.length === 0) {
+      return failure(`Offset is outside event ${sequence}.`)
+    }
+
+    parts.push({ ...event, text: slice.slice(0, remaining).join('') })
+
+    if (slice.length > remaining) {
+      return more(event.sequence, start + remaining)
+    }
+
+    remaining -= slice.length
+
+    start = 0
+  }
+
+  return parts.length === 0 && offset > 0
+    ? failure(`Event ${sequence} has no text to recall.`)
+    : Result.succeed(JSON.stringify({ events: parts }))
+}
 
 const readEvent = (
   events: ReadonlyArray<ThreadEvent>,
@@ -178,29 +245,76 @@ const readEvent = (
   limit: number,
 ) => {
   const stored = events.find((candidate) => candidate.sequence === sequence)
-  const [event] = stored ? withText(stored, recallSources(events)) : []
+  const event = stored && withText(stored, recallSources(events))
 
   if (!event) {
     return failure(`Event ${sequence} has no text to recall.`)
   }
 
-  const characters = Array.from(event.text)
-  const { length } = characters
+  const characters: Array<string> = []
+  let length = 0
+
+  for (const character of event.text) {
+    if (length >= offset && characters.length < limit) {
+      characters.push(character)
+    }
+
+    length++
+  }
 
   if (offset >= length) {
     return failure(`Offset is outside this event (${length} characters).`)
   }
 
-  const end = Math.min(length, offset + limit)
+  const end = offset + characters.length
 
   return Result.succeed(
     [
       `[${sequence}] ${event.label}`,
       `Characters ${offset}-${end} of ${length}. ${end < length ? `Continue with offset ${end}.` : 'End of the event.'}`,
       '',
-      characters.slice(offset, end).join(''),
+      characters.join(''),
     ].join('\n'),
   )
+}
+
+const searchHits = (
+  stored: ReadonlyArray<ThreadEvent>,
+  sources: Sources,
+  patterns: ReadonlyArray<RegExp>,
+) => {
+  const hits: Array<{ stored: ThreadEvent; score: number; start: number }> = []
+
+  for (const original of stored) {
+    const event = withText(original, sources)
+
+    if (!event) {
+      continue
+    }
+
+    let score = 0
+    let first = event.text.length
+
+    for (const pattern of patterns) {
+      const match = pattern.exec(event.text)
+
+      if (match) {
+        score++
+
+        first = Math.min(first, match.index)
+      }
+    }
+
+    if (score > 0) {
+      hits.push({ stored: original, score, start: Math.max(0, first - snippetLead) })
+    }
+  }
+
+  hits.sort(
+    (left, right) => right.score - left.score || right.stored.sequence - left.stored.sequence,
+  )
+
+  return hits
 }
 
 const searchEvents = (stored: ReadonlyArray<ThreadEvent>, query: string, page: number) => {
@@ -212,31 +326,7 @@ const searchEvents = (stored: ReadonlyArray<ThreadEvent>, query: string, page: n
 
   const patterns = terms.map((term) => new RegExp(term.replaceAll('.', String.raw`\.`), 'iu'))
   const sources = recallSources(stored)
-  const events = stored.flatMap((event) => withText(event, sources))
-
-  const hits = events
-    .flatMap((event) => {
-      const positions = patterns.flatMap((pattern) => {
-        const match = pattern.exec(event.text)
-
-        return match ? [match.index] : []
-      })
-
-      const start = Math.max(0, Math.min(...positions) - snippetLead)
-
-      return positions.length > 0
-        ? [
-            {
-              event,
-              score: positions.length,
-              snippet: clipExcerpt(event.text.slice(start, start + snippetWindow), snippetLimit),
-            },
-          ]
-        : []
-    })
-    .toSorted(
-      (left, right) => right.score - left.score || right.event.sequence - left.event.sequence,
-    )
+  const hits = searchHits(stored, sources, patterns)
 
   if (hits.length === 0) {
     return Result.succeed('No matching events in this thread.')
@@ -252,25 +342,53 @@ const searchEvents = (stored: ReadonlyArray<ThreadEvent>, query: string, page: n
     [
       `Page ${page}/${pages}. Matching events: ${hits.length}.`,
       'Snippets are parts of stored events. Pass a sequence to read the full text.',
-      ...hits
-        .slice((page - 1) * pageSize, page * pageSize)
-        .map(({ event, snippet }) => `[${event.sequence}] ${event.label}\n${snippet}`),
+      ...hits.slice((page - 1) * pageSize, page * pageSize).flatMap(({ stored, start }) => {
+        const event = withText(stored, sources)
+
+        if (!event) {
+          return []
+        }
+
+        const snippet = clipExcerpt(event.text.slice(start, start + snippetWindow), snippetLimit)
+
+        return [`[${event.sequence}] ${event.label}\n${snippet}`]
+      }),
     ].join('\n\n'),
   )
 }
 
+const readSequences = (
+  events: ReadonlyArray<ThreadEvent>,
+  sequence: number,
+  { through, offset = 0, limit = defaultSlice, page }: RecallRequest,
+) => {
+  if (through === undefined) {
+    return readEvent(events, sequence, offset, limit)
+  }
+
+  if (page !== undefined) {
+    return failure('page only applies to a keyword search.')
+  }
+
+  return through < sequence
+    ? failure('through must be at least sequence.')
+    : readRange(events, sequence, through, offset, limit)
+}
+
 export const recallEvents = (
   events: ReadonlyArray<ThreadEvent>,
-  { query, sequence, page = 1, offset, limit }: RecallRequest,
+  request: RecallRequest,
 ): Result.Result<string, ToolFailure> => {
+  const { query, sequence, through, page = 1, offset, limit } = request
+
   if (sequence !== undefined) {
     return query === undefined
-      ? readEvent(events, sequence, offset ?? 0, limit ?? defaultSlice)
+      ? readSequences(events, sequence, request)
       : failure('Use either sequence or query, not both.')
   }
 
-  if (offset !== undefined || limit !== undefined) {
-    return failure('offset and limit require sequence.')
+  if (through !== undefined || offset !== undefined || limit !== undefined) {
+    return failure('through, offset and limit require sequence.')
   }
 
   return query === undefined ? failure('Use sequence or query.') : searchEvents(events, query, page)

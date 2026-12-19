@@ -122,6 +122,91 @@ test('reads one event in slices and reports the next offset', () => {
   )
 })
 
+test('reads an inclusive interval in order without replaying recall results or queued input', () => {
+  const history = sequenced([
+    ...input(1, 'original'),
+    ...recallInCell,
+    ...input(2, 'correction'),
+    ...input(3, 'pending').slice(0, 1),
+    text(4, 'done'),
+    text(5, 'outside'),
+  ])
+
+  expect(recallEvents(history, { sequence: 2, through: 13 })).toEqual(
+    Result.succeed(
+      JSON.stringify({
+        events: [
+          { sequence: 10, label: 'user input', text: 'correction' },
+          { sequence: 13, label: 'assistant text', text: 'done' },
+        ],
+      }),
+    ),
+  )
+
+  expect(recallEvents(history, { sequence: 2, through: 9 })).toEqual(
+    Result.succeed('{"events":[]}'),
+  )
+})
+
+test('resumes an interval inside a Unicode event and at the next readable event', () => {
+  const history = sequenced([text(1, 'a🦕b'), ...input(2, 'xy'), text(3, 'end')])
+
+  expect(recallEvents(history, { sequence: 1, through: 4, limit: 2 })).toEqual(
+    Result.succeed(
+      JSON.stringify({
+        events: [{ sequence: 1, label: 'assistant text', text: 'a🦕' }],
+        next: { sequence: 1, through: 4, offset: 2, limit: 2 },
+      }),
+    ),
+  )
+
+  expect(recallEvents(history, { sequence: 1, through: 4, offset: 2, limit: 3 })).toEqual(
+    Result.succeed(
+      JSON.stringify({
+        events: [
+          { sequence: 1, label: 'assistant text', text: 'b' },
+          { sequence: 2, label: 'user input', text: 'xy' },
+        ],
+        next: { sequence: 4, through: 4, offset: 0, limit: 3 },
+      }),
+    ),
+  )
+
+  expect(recallEvents(history, { sequence: 4, through: 4, limit: 3 })).toEqual(
+    Result.succeed('{"events":[{"sequence":4,"label":"assistant text","text":"end"}]}'),
+  )
+})
+
+test('bounds the labels for short events and resumes at the next readable sequence', () => {
+  const history = sequenced([
+    ...Array.from({ length: 32 }, (_, index) => text(index, 'a')),
+    text(32, ' '),
+    text(33, 'last'),
+  ])
+
+  const page = Result.getOrThrow(recallEvents(history, { sequence: 1, through: 34 }))
+
+  expect(page.match(/"label"/gu)).toHaveLength(32)
+  expect(page).toEndWith('"next":{"sequence":34,"through":34,"offset":0,"limit":4000}}')
+
+  expect(recallEvents(history, { sequence: 34, through: 34 })).toEqual(
+    Result.succeed('{"events":[{"sequence":34,"label":"assistant text","text":"last"}]}'),
+  )
+})
+
+test('rejects an invalid range or a cursor that no longer points to readable text', () => {
+  const failures = [
+    recallEvents(events, { through: 5 }),
+    recallEvents(events, { query: 'parser', through: 5 }),
+    recallEvents(events, { sequence: 5, through: 1 }),
+    recallEvents(events, { sequence: 1, through: 5, page: 1 }),
+    recallEvents(events, { sequence: 2, through: 5, offset: 1 }),
+    recallEvents(events, { sequence: 1, through: 5, offset: 100 }),
+  ]
+
+  expect(failures.map((result) => result._tag)).toEqual(Array.from({ length: 6 }, () => 'Failure'))
+})
+
 test('keeps whole words and whole characters in search and slices', () => {
   const unicode = sequenced([
     text(0, `${'İ'.repeat(200)} plover`),

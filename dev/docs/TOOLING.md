@@ -94,6 +94,16 @@ The [event counters](../scripts/code-mode-events.ts) work on scripted and record
 - `discoveryOnlyResponses` counts ended responses with at least one such call and no other tool calls. Two parallel lookups in one response count once. This does not establish how many requests the model would have made without discovery.
 - `discoveryBytes` sums UTF-8 JSON bytes of successful direct results from those cells, including status text, not subsequent waits or replay.
 
+### Resume an audit after compaction
+
+Run `bun dev/scripts/code-mode-continuity.ts` from the repository root. The [offline driver](../scripts/code-mode-continuity.ts) runs each strategy in a fresh temporary project with SQLite workers, a scripted provider and real Code Mode cells. It reads 20 logs, accepts a correction to the counting rule and records an unrelated task. It then closes the runtime, removes the logs and restarts with a smaller context window. The first resumed request must exclude the log contents and the compaction must cover the correction.
+
+Compare individual event reads with inclusive ranges at two page sizes. Each strategy must recover the source results from the thread, honor the correction, write the expected counts per file and return the same report to the provider. A mismatch fails the run. The first log places evidence beyond a search snippet.
+
+For a range, parse the JSON string and pass `next` back unchanged until it is absent. Append fragments with the same sequence before processing a record. A page contains up to 32 readable events and up to `limit` code points of text across those events. The default is 4,000 and the maximum is 8,000. The driver's `interval` function shows the complete loop.
+
+Each JSON line reports the resumed work. `elapsedMs` includes submission and the loop. `savedEventBytes` measures the JSON encoding of the new events. The adapter byte counts use the same definitions as the offline comparison. The provider follows a fixed script, so this checks the available evidence and the result of each strategy. Use real trials to measure how often a model chooses a strategy.
+
 ## Compare real model trials (opt-in)
 
 The [fixture generator](../scripts/code-mode-tasks.ts) and [scorer](../scripts/code-mode-trials.ts) are offline. Neither starts Harness, runs recorded code, looks up accounts or calls a provider. If you already have isolated recordings, skip collection. Never use personal or production databases.
