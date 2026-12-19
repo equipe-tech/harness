@@ -224,14 +224,18 @@ export const threadCreationLayer = <E>(
 
             const { cwd, automaticBranch } = yield* checkout(request)
 
-            const mentions = yield* located(cwd)
+            const { mentions, available } = yield* located(cwd)
 
-            const instructions = yield* projectPrompt(cwd, personal).pipe(
-              unreadable,
-              Effect.mapError(rejected('InvalidSettings')),
+            const { instructions, skills } = yield* Effect.all(
+              {
+                instructions: projectPrompt(cwd, personal).pipe(
+                  unreadable,
+                  Effect.mapError(rejected('InvalidSettings')),
+                ),
+                skills: skillCatalog(available, cwd, home),
+              },
+              { concurrency: 2 },
             )
-
-            const skills = yield* skillCatalog(fs, cwd, home)
 
             const branchPolicy =
               automaticBranch !== undefined

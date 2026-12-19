@@ -1,7 +1,7 @@
-import type { FileSystem } from 'effect'
 import { Effect } from 'effect'
 
-import { listSkills, skillPath } from './skills.ts'
+import { skillPath } from './skills.ts'
+import type { SkillListing } from './skills.ts'
 
 const descriptionLimit = 1024
 
@@ -35,8 +35,8 @@ const fitting = (entries: ReadonlyArray<string>) => {
   return kept
 }
 
-export const skillCatalog = (fs: FileSystem.FileSystem, directory: string, home: string) =>
-  Effect.map(listSkills(fs, directory, home), (skills) => {
+export const skillCatalog = (available: SkillListing, directory: string, home: string) =>
+  Effect.map(available, (skills) => {
     const visible = skills.filter(
       (skill, index) =>
         skill.modelInvocation && skills.findIndex(({ name }) => name === skill.name) === index,

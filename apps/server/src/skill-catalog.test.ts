@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -7,7 +7,7 @@ import { BunServices } from '@effect/platform-bun'
 import { Effect, FileSystem } from 'effect'
 
 import { skillCatalog } from './skill-catalog.ts'
-import { listSkills } from './skills.ts'
+import { listSkills, skillMentionsBeforeCheckout } from './skills.ts'
 
 let root = ''
 
@@ -70,9 +70,9 @@ afterAll(async () => {
 test('lists skills by their flag and hides a personal skill behind an opted-out project skill', async () => {
   const { project, home } = directories('flags')
 
-  const [catalog, listed] = await run((fs) =>
-    Effect.all([skillCatalog(fs, project, home), listSkills(fs, project, home)]),
-  )
+  const listed = await run((fs) => listSkills(fs, project, home))
+
+  const catalog = await Effect.runPromise(skillCatalog(Effect.succeed(listed), project, home))
 
   expect(listed.map(({ name, source }) => `${source}:${name}`)).toEqual([
     'Project:deploy',
@@ -96,7 +96,7 @@ test('lists skills by their flag and hides a personal skill behind an opted-out 
 test('stops the catalog at 32 KiB and counts the skills that it leaves out', async () => {
   const { project, home } = directories('bulk')
 
-  const catalog = await run((fs) => skillCatalog(fs, project, home))
+  const catalog = await run((fs) => skillCatalog(listSkills(fs, project, home), project, home))
 
   const listed = catalog.match(/<skill>/gu)?.length ?? 0
   const block = catalog.slice(catalog.indexOf('  <skill>'), catalog.indexOf('</available_skills>'))
@@ -109,4 +109,35 @@ test('stops the catalog at 32 KiB and counts the skills that it leaves out', asy
   expect(catalog.endsWith(`</available_skills>\n${40 - listed} more skills are not listed.`)).toBe(
     true,
   )
+})
+
+test('a first mention and the catalog share one skill path until the next thread', async () => {
+  const { project, home } = directories('move')
+  const skills = join(project, '.agents', 'skills')
+
+  await write(project, 'deploy', 'Deploy the project')
+
+  const prepare = await run((fs) =>
+    skillMentionsBeforeCheckout(fs, project, { _tag: 'Current' }, home, [
+      { start: 0, end: 7, target: { _tag: 'Skill', name: 'deploy', source: 'Project' } },
+    ]),
+  )
+
+  const first = await Effect.runPromise(prepare(project))
+
+  await rename(join(skills, 'deploy'), join(skills, 'release'))
+
+  const next = await Effect.runPromise(prepare(project))
+
+  for (const [selection, entry] of [
+    [first, 'deploy'],
+    [next, 'release'],
+  ] as const) {
+    const path = join(skills, entry, 'SKILL.md')
+
+    const catalog = await Effect.runPromise(skillCatalog(selection.available, project, home))
+
+    expect(selection.mentions).toMatchObject([{ target: { path } }])
+    expect(catalog).toContain(`<location>${path}</location>`)
+  }
 })

@@ -139,21 +139,31 @@ const committedBranch = (fs: FileSystem.FileSystem, project: string, checkout: C
     return branch === checkout.branch ? Option.none<string>() : Option.some(checkout.branch)
   }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
 
-export const listSkills = (
+const skillsFrom = (
   fs: FileSystem.FileSystem,
   directory: string,
   home: string,
-  checkout: Checkout = current,
+  branch: Option.Option<string>,
 ) =>
   Effect.gen(function* () {
-    const branch = yield* committedBranch(fs, directory, checkout)
-
     const project = Option.isSome(branch)
       ? yield* branchSkills(directory, branch.value)
       : yield* directorySkills(fs, directory, 'Project')
 
     return [...project, ...(yield* directorySkills(fs, home, 'Personal'))]
   })
+
+export const listSkills = (
+  fs: FileSystem.FileSystem,
+  directory: string,
+  home: string,
+  checkout: Checkout = current,
+) =>
+  Effect.flatMap(committedBranch(fs, directory, checkout), (branch) =>
+    skillsFrom(fs, directory, home, branch),
+  )
+
+export type SkillListing = ReturnType<typeof listSkills>
 
 export const skillPath = (
   { source, entry }: Pick<FoundSkill, 'source' | 'entry'>,
@@ -164,14 +174,12 @@ export const skillPath = (
 const isSkill = ({ target }: SubmittedMention) => target._tag === 'Skill'
 
 const skillLocator = (
-  fs: FileSystem.FileSystem,
-  directory: string,
+  available: SkillListing,
   home: string,
   mentions: ReadonlyArray<SubmittedMention>,
-  checkout: Checkout = current,
 ) =>
   Effect.gen(function* () {
-    const skills = mentions.some(isSkill) ? yield* listSkills(fs, directory, home, checkout) : []
+    const skills = mentions.some(isSkill) ? yield* available : []
 
     const located = yield* Effect.forEach(mentions, ({ target, ...range }) => {
       if (target._tag !== 'Skill') {
@@ -198,7 +206,10 @@ export const resolveSkillMentions = (
   directory: string,
   home: string,
   mentions: ReadonlyArray<SubmittedMention>,
-) => Effect.map(skillLocator(fs, directory, home, mentions), (locate) => locate(directory))
+) =>
+  Effect.map(skillLocator(listSkills(fs, directory, home), home, mentions), (locate) =>
+    locate(directory),
+  )
 
 export const skillMentionsBeforeCheckout = (
   fs: FileSystem.FileSystem,
@@ -212,11 +223,15 @@ export const skillMentionsBeforeCheckout = (
       ? yield* committedBranch(fs, project, checkout)
       : Option.none<string>()
 
-    if (Option.isNone(branch)) {
-      return (directory: string) => resolveSkillMentions(fs, directory, home, mentions)
-    }
+    const committed = Option.isSome(branch)
+      ? yield* skillLocator(skillsFrom(fs, project, home, branch), home, mentions)
+      : undefined
 
-    const locate = yield* skillLocator(fs, project, home, mentions, checkout)
+    return (directory: string) =>
+      Effect.gen(function* () {
+        const available = yield* Effect.cached(listSkills(fs, directory, home))
+        const locate = committed ?? (yield* skillLocator(available, home, mentions))
 
-    return (directory: string) => Effect.succeed(locate(directory))
+        return { mentions: locate(directory), available }
+      })
   })
