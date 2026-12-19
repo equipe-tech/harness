@@ -458,6 +458,7 @@ export const localWorkspace = (
 
       const readThread = (id: ThreadId) => read((reader) => reader.readThread(id))
       const sessionReads = yield* Semaphore.make(2)
+      const detailReads = yield* Semaphore.make(2)
 
       return WorkspaceReader.of({
         ...(database && {
@@ -477,7 +478,8 @@ export const localWorkspace = (
         readWorkspace: () =>
           readWorkspace().pipe(Effect.provideService(ReaderPriority, 'Workspace')),
         readThread,
-        GetThread: ({ id }) => Effect.map(readThread(id), ({ detail }) => detail),
+        GetThread: ({ id }) =>
+          detailReads.withPermit(Effect.map(readThread(id), ({ detail }) => detail)),
         GetThreadSession: (request) =>
           sessionReads.withPermit(read((reader) => reader.GetThreadSession(request))),
         GetThreadAlertPreviews: (request) =>
