@@ -201,7 +201,7 @@ export const commitThreadInput = Effect.fnUntraced(function* (
 ) {
   const { text, delivery, mentions, account } = submission
   const inputId = submission.inputId ?? InputId.make(crypto.randomUUID())
-  const events = yield* store.read(threadId)
+  const events = yield* store.readForRun(threadId, inputId)
   const prior = submittedInput(events, inputId)
 
   if (prior) {

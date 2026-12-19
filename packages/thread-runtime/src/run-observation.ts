@@ -57,6 +57,7 @@ export const observeRun = Layer.effectContext(
 
     return Context.make(ThreadStore, {
       read: store.read,
+      readForRun: store.readForRun,
       append: (threadId, data) => append(threadId, store.append(threadId, data)),
       startCell: (threadId, data) =>
         appends.withPermit(

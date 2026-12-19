@@ -44,7 +44,7 @@ export const recordOpenRunPause = Effect.fnUntraced(
     threadId: ThreadId,
     error: ProviderError | ThreadStoreError,
   ) {
-    const run = activeRun(yield* store.read(threadId))
+    const run = activeRun(yield* store.readForRun(threadId))
 
     if (Option.isNone(run)) {
       return

@@ -1,0 +1,463 @@
+import { expect, test } from 'bun:test'
+
+import { SqliteClient } from '@effect/sql-sqlite-bun'
+import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadEventData } from '@harness/contracts/thread-event'
+import { Effect, Result } from 'effect'
+import { SqlClient } from 'effect/sql'
+
+import { estimateContext } from './history-compaction.ts'
+import { installHistoryRevisions } from './history-revisions.ts'
+import { makeThreadHistoryCache } from './thread-history-cache.ts'
+import {
+  contextMessages,
+  modelContext,
+  pendingInput,
+  recoveryEvents,
+  submittedInput,
+} from './thread-projections.ts'
+import { recallEvents } from './thread-recall.ts'
+import { projectThreadRun } from './thread-status.ts'
+
+const thread = ThreadId.make('large')
+const other = ThreadId.make('other')
+const previous = RunId.make('previous')
+const current = RunId.make('current')
+const inputId = InputId.make('first')
+const queued = InputId.make('queued')
+const toolCallId = ToolCallId.make('read')
+const responseId = ResponseId.make('response')
+const cellId = CellId.make('running')
+
+const output = 'archived ' + 'x'.repeat(5000)
+
+const cut = (firstKept: number): ThreadEventData => ({
+  _tag: 'HistoryCompacted',
+  runId: current,
+  firstKept,
+  reason: 'Trigger',
+  summary: 'Use the indexed result.',
+  dropped: 0,
+  excerpts: [],
+})
+
+const completed: ReadonlyArray<ThreadEventData> = [
+  {
+    _tag: 'InputQueued',
+    inputId,
+    text: 'Inspect',
+    delivery: 'Interrupt',
+    attachments: [],
+    mentions: [],
+  },
+  { _tag: 'InputAccepted', inputId, runId: previous },
+  {
+    _tag: 'ItemCompleted',
+    runId: previous,
+    responseId,
+    item: { _tag: 'ToolCall', toolCallId, name: 'read', arguments: 'notes' },
+  },
+  { _tag: 'ToolCallStarted', runId: previous, toolCallId },
+  {
+    _tag: 'ToolCallFinished',
+    runId: previous,
+    toolCallId,
+    outcome: { _tag: 'Completed', content: output },
+  },
+  { _tag: 'RunEnded', runId: previous },
+]
+
+const history: ReadonlyArray<ThreadEventData> = [
+  ...completed,
+  {
+    _tag: 'InputQueued',
+    inputId: queued,
+    text: 'Later',
+    delivery: 'FollowUp',
+    attachments: [],
+    mentions: [],
+  },
+  {
+    _tag: 'ItemCompleted',
+    runId: current,
+    responseId: ResponseId.make('active'),
+    item: { _tag: 'ToolCall', toolCallId, name: 'exec', arguments: 'work()' },
+  },
+  { _tag: 'ToolCallStarted', runId: current, toolCallId },
+  { _tag: 'CellStarted', runId: current, cellId, toolCallId },
+  {
+    _tag: 'ToolCallStarted',
+    runId: current,
+    toolCallId: ToolCallId.make('nested'),
+    nested: { cellId, line: 5, name: 'read', arguments: 'next' },
+  },
+]
+
+const memory = SqliteClient.layer({ filename: ':memory:' })
+
+const scenario = (budget: number, firstKept = 12) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+
+    yield* sql`CREATE TABLE thread_events (
+    thread_id TEXT NOT NULL, sequence INTEGER NOT NULL, payload TEXT NOT NULL,
+    recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
+  ) WITHOUT ROWID`
+
+    yield* installHistoryRevisions(sql)
+
+    const insert = (id: ThreadId, sequence: number, event: ThreadEventData) =>
+      sql`INSERT INTO thread_events VALUES (${id}, ${sequence}, ${JSON.stringify(event)}, 1)`
+
+    yield* Effect.forEach([...history, cut(firstKept)], (event, index) =>
+      insert(thread, index + 1, event),
+    )
+
+    const cache = makeThreadHistoryCache(sql, budget)
+    const read = () => cache.readForRun(thread)
+
+    return { cache, read, insert, sql }
+  })
+
+test('an oversized history keeps the active exchange hot and retrieves archived input on retry', () =>
+  Effect.gen(function* () {
+    const { cache, read, insert, sql } = yield* scenario(2500)
+
+    const active = yield* read()
+
+    expect(yield* read()).toBe(active)
+    expect(active.map(({ sequence }) => sequence)).toEqual([6, 7, 8, 9, 10, 11, 12])
+    expect(yield* cache.peek(thread)).toBeUndefined()
+
+    const retry = yield* cache.readForRun(thread, inputId)
+
+    expect(submittedInput(retry, inputId)?.text).toBe('Inspect')
+    expect(yield* cache.readForRun(thread, InputId.make('fresh'))).toBe(active)
+    expect(pendingInput(active).map(({ text }) => text)).toEqual(['Later'])
+
+    expect(contextMessages(modelContext(active))).toEqual([
+      { _tag: 'RunNote', text: 'Use the indexed result.' },
+      {
+        _tag: 'ModelResponse',
+        responseId: ResponseId.make('active'),
+        items: [{ _tag: 'ToolCall', toolCallId, name: 'exec', arguments: 'work()' }],
+      },
+    ])
+
+    expect(recoveryEvents(active).map(({ toolCallId }) => String(toolCallId))).toEqual([
+      'read',
+      'nested',
+    ])
+
+    const complete = yield* cache.read(thread)
+
+    expect(recallEvents(complete, { sequence: 5, limit: 46 })).toEqual(
+      Result.succeed(
+        '[5] tool result of read\nCharacters 0-46 of 5047. Continue with offset 46.\n\nArguments:\nnotes\n\nOutcome: completed\n\narchived',
+      ),
+    )
+
+    expect(yield* read()).toBe(active)
+
+    yield* insert(thread, 13, { _tag: 'InputAccepted', inputId: queued, runId: current })
+
+    const extended = yield* read()
+
+    expect(pendingInput(extended)).toEqual([])
+    expect(extended.at(-1)?.sequence).toBe(13)
+    expect(extended[0]).toBe(active[0])
+
+    yield* sql`UPDATE thread_events SET payload = json_set(payload, '$.text', 'Revised')
+      WHERE thread_id = ${thread} AND sequence = 1`
+
+    const cold = makeThreadHistoryCache(sql, 2500)
+
+    expect(submittedInput(yield* cold.readForRun(thread, inputId), inputId)?.text).toBe('Revised')
+    expect(submittedInput(yield* cache.readForRun(thread, inputId), inputId)?.text).toBe('Revised')
+    expect(submittedInput(yield* read(), inputId)).toBeUndefined()
+  }).pipe(Effect.provide(memory), Effect.runPromise))
+
+test('an old run can leave the active view and still recover its exchange on a late reference', () =>
+  Effect.gen(function* () {
+    const { read, insert, sql } = yield* scenario(2500)
+    const retired = RunId.make('retired' + 'x'.repeat(3000))
+
+    yield* sql`UPDATE thread_events SET payload = json_set(payload, '$.runId', ${retired})
+      WHERE thread_id = ${thread} AND sequence BETWEEN 2 AND 6`
+
+    yield* insert(thread, 13, { _tag: 'InputAccepted', inputId: queued, runId: current })
+
+    yield* read()
+
+    const active = yield* read()
+
+    expect(active[0]).toMatchObject({ _tag: 'InputQueued', sequence: 7 })
+    expect(projectThreadRun(active)).toEqual({ runId: current, lastRunId: current })
+
+    yield* insert(thread, 14, {
+      _tag: 'ItemCompleted',
+      runId: retired,
+      responseId: ResponseId.make('late'),
+      item: { _tag: 'AssistantText', text: 'late reply' },
+    })
+
+    const restored = yield* read()
+
+    expect(restored.find(({ sequence }) => sequence === 5)).toMatchObject({
+      outcome: { _tag: 'Completed', content: output },
+    })
+
+    expect(submittedInput(restored, inputId)?.text).toBe('Inspect')
+  }).pipe(Effect.provide(memory), Effect.runPromise))
+
+test('a revision of an archived exchange forces the next run to recover the unfinished call', () =>
+  Effect.gen(function* () {
+    const { read, sql } = yield* scenario(2500)
+
+    yield* read()
+
+    yield* sql`DELETE FROM thread_events WHERE thread_id = ${thread} AND sequence = 5`
+
+    const active = yield* read()
+
+    expect(
+      recoveryEvents(active).map(({ runId, toolCallId }) => [String(runId), String(toolCallId)]),
+    ).toEqual([
+      ['previous', 'read'],
+      ['current', 'read'],
+      ['current', 'nested'],
+    ])
+  }).pipe(Effect.provide(memory), Effect.runPromise))
+
+test('makes space for another thread without evicting the first run or hiding late command closures', () =>
+  Effect.gen(function* () {
+    const { cache, read, insert } = yield* scenario(7500)
+
+    yield* insert(thread, 13, {
+      _tag: 'CommandSessionClosed',
+      runId: previous,
+      sessionId: 7,
+      reason: 'Lost',
+    })
+
+    const full = yield* cache.read(thread)
+    const initial = yield* read()
+
+    expect(initial[0]).toBe(full[5])
+    expect(yield* cache.peek(thread)).toBe(full)
+
+    yield* insert(other, 1, {
+      _tag: 'ItemCompleted',
+      runId: previous,
+      responseId,
+      item: { _tag: 'AssistantText', text: 'y'.repeat(2500) },
+    })
+
+    const small = yield* cache.readForRun(other)
+    const active = yield* read()
+
+    expect(active[0]).toBe(full[5])
+    expect(active.at(-1)).toMatchObject({ _tag: 'CommandSessionClosed', sessionId: 7 })
+    expect(active.some(({ sequence }) => sequence === 5)).toBe(false)
+    expect(yield* cache.peek(thread)).toBeUndefined()
+    expect(yield* cache.peek(other)).toBe(small)
+    expect((yield* cache.read(thread)).length).toBe(13)
+  }).pipe(Effect.provide(memory), Effect.runPromise))
+
+test('a full history can join its retained prefix across advancing cuts without gaps', () =>
+  Effect.gen(function* () {
+    const { cache, read, insert } = yield* scenario(24_000)
+
+    const active = yield* read()
+    const original = yield* cache.peek(thread)
+
+    expect(active[0]?.sequence).toBe(6)
+    expect(original?.length).toBe(12)
+
+    yield* insert(thread, 13, { _tag: 'InputAccepted', inputId: queued, runId: current })
+
+    yield* insert(thread, 14, cut(14))
+
+    expect((yield* read())[0]?.sequence).toBe(7)
+
+    yield* insert(thread, 15, {
+      _tag: 'RunPaused',
+      runId: current,
+      reason: 'StreamFailed',
+      message: 'Retry',
+    })
+
+    const latest = yield* read()
+
+    expect(projectThreadRun(latest).failure?.message).toBe('Retry')
+
+    for (const events of [
+      yield* cache.peek(thread),
+      yield* cache.read(thread),
+      yield* cache.readForRun(thread, inputId),
+    ]) {
+      expect(events?.map((event) => event.sequence)).toEqual([
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+      ])
+
+      expect(events?.[4]).toBe(original?.[4])
+    }
+
+    const complete = yield* cache.read(thread)
+
+    expect(yield* cache.peek(thread)).toBe(complete)
+    expect(yield* read()).toBe(latest)
+  }).pipe(Effect.provide(memory), Effect.runPromise))
+
+test('a new cut that reaches back to an archived call restores the full exchange', () =>
+  Effect.gen(function* () {
+    const { read, insert } = yield* scenario(2500)
+
+    yield* read()
+
+    yield* insert(thread, 13, cut(3))
+
+    const messages = contextMessages(modelContext(yield* read()))
+
+    expect(messages[1]).toMatchObject({ _tag: 'ModelResponse', responseId })
+
+    expect(messages[2]).toMatchObject({
+      _tag: 'ToolResult',
+      toolCallId,
+      outcome: { _tag: 'Completed', content: output },
+    })
+  }).pipe(Effect.provide(memory), Effect.runPromise))
+
+test('a response that continues across the cut stays attached to its original draft', () =>
+  Effect.gen(function* () {
+    const { read, insert } = yield* scenario(2500)
+
+    yield* read()
+
+    yield* insert(thread, 13, {
+      _tag: 'ItemCompleted',
+      runId: current,
+      responseId,
+      item: { _tag: 'AssistantText', text: 'continuation' },
+    })
+
+    const messages = contextMessages(modelContext(yield* read()))
+
+    expect(messages.map((message) => message._tag)).toEqual(['RunNote', 'ModelResponse'])
+    expect(messages[1]).toMatchObject({ responseId: 'active' })
+  }).pipe(Effect.provide(memory), Effect.runPromise))
+
+test('a late usage measurement uses the prompt from before compaction', () =>
+  Effect.gen(function* () {
+    const { read, insert } = yield* scenario(2500, 8)
+
+    yield* read()
+
+    yield* insert(thread, 13, {
+      _tag: 'ResponseEnded',
+      runId: current,
+      responseId: ResponseId.make('active'),
+      model: 'stub',
+      usage: { input: 1400, output: 15, cacheRead: 0, cacheWrite: 0 },
+      promptCharacters: 8,
+    })
+
+    for (const events of [yield* read(), yield* read()]) {
+      const estimate = estimateContext({
+        events,
+        model: { id: 'stub', imageInput: false, contextWindow: 1000 },
+        systemPrompt: 'prompt',
+        tools: [],
+      })
+
+      expect(estimate.tokens).toBe(53)
+    }
+  }).pipe(Effect.provide(memory), Effect.runPromise))
+
+test('releases a collected cell journal only after the next cut and keeps the result available for recall', () =>
+  Effect.gen(function* () {
+    const { read, insert, cache } = yield* scenario(2500)
+
+    yield* read()
+
+    yield* insert(thread, 13, {
+      _tag: 'ToolCallFinished',
+      runId: current,
+      toolCallId: ToolCallId.make('nested'),
+      nested: { cellId, line: 5 },
+      outcome: { _tag: 'Completed', content: output },
+    })
+
+    yield* insert(thread, 14, { _tag: 'CellEnded', runId: current, cellId, status: 'Completed' })
+
+    yield* insert(thread, 15, {
+      _tag: 'ToolCallFinished',
+      runId: current,
+      toolCallId,
+      cellDelivery: { cellId, status: 'Collected' },
+      outcome: { _tag: 'Completed', content: 'Read the file.' },
+    })
+
+    expect((yield* read()).some(({ sequence }) => sequence === 13)).toBe(true)
+
+    yield* insert(thread, 16, cut(16))
+
+    yield* read()
+
+    const active = yield* read()
+
+    expect(active.map(({ sequence }) => sequence)).toEqual([6, 7, 8, 9, 10, 12, 14, 15, 16])
+    expect(recoveryEvents(active)).toEqual([])
+
+    expect(contextMessages(modelContext(active))).toEqual([
+      { _tag: 'RunNote', text: 'Use the indexed result.' },
+    ])
+
+    const saved = yield* cache.read(thread)
+
+    expect(saved.find(({ sequence }) => sequence === 13)).toMatchObject({
+      outcome: { _tag: 'Completed', content: output },
+    })
+
+    yield* insert(thread, 17, {
+      _tag: 'CellOutputLost',
+      runId: current,
+      cellId,
+      status: 'Completed',
+    })
+
+    const restored = yield* read()
+
+    expect(restored.find(({ sequence }) => sequence === 13)).toMatchObject({
+      outcome: { _tag: 'Completed', content: output },
+    })
+
+    yield* insert(thread, 18, cut(18))
+
+    yield* read()
+
+    expect((yield* read()).some(({ sequence }) => sequence === 13)).toBe(true)
+  }).pipe(Effect.provide(memory), Effect.runPromise))
+
+test('a reused input ID cannot cause a new queue entry to disappear', () =>
+  Effect.gen(function* () {
+    const { read, insert } = yield* scenario(2500)
+
+    yield* read()
+
+    yield* insert(thread, 13, {
+      _tag: 'InputQueued',
+      inputId,
+      delivery: 'Interrupt',
+      text: 'Amend',
+      attachments: [],
+      mentions: [],
+    })
+
+    yield* read()
+
+    const active = yield* read()
+
+    expect(submittedInput(active, inputId)?.text).toBe('Inspect')
+    expect(pendingInput(active).map(({ text }) => text)).toEqual(['Later', 'Amend'])
+  }).pipe(Effect.provide(memory), Effect.runPromise))

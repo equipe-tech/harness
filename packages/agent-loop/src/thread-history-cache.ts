@@ -1,45 +1,51 @@
-import type { ThreadId } from '@harness/contracts/ids'
-import { RecordedAt, ThreadSequence } from '@harness/contracts/thread-event'
+import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Clock, Effect, Predicate, Schema } from 'effect'
+import { Clock, Effect, Option, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { followHistory } from './history-lineage.ts'
+import {
+  lastSequence,
+  makeHistoryRetention,
+  omitPrefix,
+  payloadCharacters,
+  restoreHistory,
+} from './history-retention.ts'
+import type { CachedHistory } from './history-retention.ts'
 import { historyRevisionCoverage, missingHistoryRevisions } from './history-revisions.ts'
-import { EventPayload, readSavedHistory, toEvent } from './saved-thread-history.ts'
+import { makeReaderAdmission } from './reader-admission.ts'
+import { reduceRunHistory, reopensArchive } from './run-history.ts'
+import type { RunHistory } from './run-history.ts'
+import { readHistoryRows, readSavedHistory } from './saved-thread-history.ts'
+import type { SavedRow } from './saved-thread-history.ts'
 import { isReaderAdmissionFailure } from './thread-store-error.ts'
 
 export const retainedCharacters = 64 * 1024 * 1024
-const idleMillis = 5 * 60 * 1000
-
-const HistoryRow = Schema.Struct({
-  sequence: ThreadSequence,
-  recordedAt: RecordedAt,
-  payload: Schema.NullOr(EventPayload),
-})
 
 const HistoryVersion = Schema.Struct({ revision: Schema.Natural, schema: Schema.Int })
-
-const decodeRows = Schema.decodeUnknownEffect(Schema.Array(HistoryRow))
 const decodeVersion = Schema.decodeUnknownEffect(HistoryVersion)
 
 type HistoryVersion = typeof HistoryVersion.Type
 
-type CachedHistory = HistoryVersion & {
-  readonly events: ReadonlyArray<ThreadEvent>
-  readonly characters: number
-  readonly usedAt: number
-}
+type RunRead = { readonly inputId: InputId | undefined }
 
-const charactersOf = (rows: ReadonlyArray<object>) =>
-  rows.reduce(
-    (total, row) =>
-      total +
-      (Predicate.hasProperty(row, 'payload') && Predicate.isString(row.payload)
-        ? row.payload.length
-        : 0),
-    0,
-  )
+const needsFullHistory = (archive: RunHistory['archive'], run: RunRead | undefined) =>
+  archive !== undefined &&
+  (run === undefined || (run.inputId !== undefined && archive.inputs.has(run.inputId)))
+
+const appendSizes = (prior: Uint32Array, added: Uint32Array) => {
+  if (added.length === 0) {
+    return prior
+  }
+
+  const sizes = new Uint32Array(prior.length + added.length)
+
+  sizes.set(prior)
+
+  sizes.set(added, prior.length)
+
+  return sizes
+}
 
 const extend = (cached: ReadonlyArray<ThreadEvent>, added: ReadonlyArray<ThreadEvent>) => {
   if (added.length === 0) {
@@ -53,22 +59,53 @@ const extend = (cached: ReadonlyArray<ThreadEvent>, added: ReadonlyArray<ThreadE
   return events
 }
 
-const continues = (
-  cached: CachedHistory | undefined,
-  version: HistoryVersion | undefined,
-): cached is CachedHistory =>
-  cached !== undefined && version?.schema === cached.schema && version.revision === cached.revision
+const completeEvents = ({ prefix, events }: CachedHistory) => {
+  if (!prefix) {
+    return events
+  }
 
-export const makeThreadHistoryCache = (sql: SqlClient.SqlClient) => {
+  const after = prefix.events.at(-1)?.sequence ?? 0
+  const index = events.findIndex((event) => event.sequence > after)
+
+  return index < 0 ? prefix.events : extend(prefix.events, events.slice(index))
+}
+
+const project = (entry: CachedHistory, keepPrefix: boolean) => {
+  const history = reduceRunHistory(entry)
+
+  if (history === entry) {
+    return entry
+  }
+
+  const prefix =
+    keepPrefix && (!entry.archive || entry.prefix)
+      ? {
+          events: completeEvents(entry),
+          characters:
+            (entry.prefix?.characters ?? 0) + payloadCharacters(entry) - payloadCharacters(history),
+        }
+      : undefined
+
+  return { ...entry, ...history, prefix }
+}
+
+const continues = (cached: HistoryVersion, version: HistoryVersion | undefined) =>
+  version?.schema === cached.schema && version.revision === cached.revision
+
+export const makeThreadHistoryCache = (sql: SqlClient.SqlClient, capacity = retainedCharacters) => {
   const saved = readSavedHistory(sql)
-  const entries = new Map<ThreadId, CachedHistory>()
-  let retained = 0
+  const admit = makeReaderAdmission(2)
+
+  const fullRead = <A, E>(request: Effect.Effect<A, E>) =>
+    Effect.flatMap(Effect.serviceOption(sql.transactionService), (transaction) =>
+      Option.isSome(transaction) ? request : Effect.scoped(Effect.andThen(admit, request)),
+    )
+
+  const histories = makeHistoryRetention(capacity)
   let trustedSchema: number | undefined
 
   const discard = () => {
-    entries.clear()
-
-    retained = 0
+    histories.clear()
 
     trustedSchema = undefined
 
@@ -76,7 +113,7 @@ export const makeThreadHistoryCache = (sql: SqlClient.SqlClient) => {
   }
 
   const select = Effect.fnUntraced(function* (threadId: ThreadId, after: number) {
-    const rows = yield* sql`
+    const rows = yield* sql<SavedRow>`
       SELECT sequence, recorded_at AS recordedAt,
         CASE WHEN sequence > ${after} THEN payload END AS payload,
         COALESCE(
@@ -88,130 +125,138 @@ export const makeThreadHistoryCache = (sql: SqlClient.SqlClient) => {
     `
 
     const [head] = rows
-    const decoded = yield* decodeRows(rows)
 
     return {
       version: head === undefined ? undefined : yield* decodeVersion(head),
-      events: decoded.flatMap(({ sequence, recordedAt, payload }) =>
-        payload === null ? [] : [toEvent({ sequence, recordedAt, payload })],
-      ),
-      characters: charactersOf(rows),
+      ...(yield* readHistoryRows(rows, after)),
     }
   })
 
-  const forget = (threadId: ThreadId) => {
-    const entry = entries.get(threadId)
+  const remember = (
+    threadId: ThreadId,
+    entry: CachedHistory,
+    run: RunRead | undefined,
+    checkCut: boolean,
+  ) => {
+    histories.forget(threadId)
 
-    if (entry !== undefined) {
-      entries.delete(threadId)
+    const projected = checkCut ? project(entry, histories.fits(entry)) : entry
+    const next = histories.fits(projected) ? projected : omitPrefix(projected)
+    const full = needsFullHistory(next.archive, run)
+    const events = full ? completeEvents(next.prefix ? next : entry) : next.events
 
-      retained -= entry.characters
-    }
+    histories.retain(
+      threadId,
+      full && next.prefix ? { ...next, prefix: { ...next.prefix, events } } : next,
+    )
+
+    return events
   }
 
-  const evict = (now: number) => {
-    for (const [threadId, entry] of entries) {
-      if (retained <= retainedCharacters && now - entry.usedAt < idleMillis) {
-        return
-      }
-
-      forget(threadId)
-    }
-  }
-
-  const remember = (threadId: ThreadId, entry: CachedHistory) => {
-    forget(threadId)
-
-    if (entry.characters <= retainedCharacters) {
-      entries.set(threadId, entry)
-
-      retained += entry.characters
-    }
-
-    evict(entry.usedAt)
-  }
-
-  const trusted = (schema: number) =>
-    schema === trustedSchema
-      ? Effect.succeed(true)
-      : historyRevisionCoverage(sql).pipe(
-          Effect.map((coverage) => {
-            trustedSchema = coverage.ready ? coverage.schema : undefined
-
-            return coverage.ready && coverage.schema === schema
-          }),
-          Effect.catchIf(isReaderAdmissionFailure, () => Effect.succeed(false)),
-        )
+  const checkSchema = historyRevisionCoverage(sql).pipe(
+    Effect.map((coverage) => (coverage.ready ? coverage.schema : undefined)),
+    Effect.catchIf(isReaderAdmissionFailure, () => Effect.succeed(undefined)),
+  )
 
   const reload = Effect.fnUntraced(function* (
     threadId: ThreadId,
-    tail: Effect.Success<ReturnType<typeof select>>,
-    usedAt: number,
+    run: RunRead | undefined,
+    observed?: number,
   ) {
-    const { version, events, characters } = tail
+    if (trustedSchema === undefined || (observed !== undefined && observed !== trustedSchema)) {
+      trustedSchema = yield* checkSchema
+    }
+
+    const { version, events, characters, sizes } = yield* select(threadId, 0)
 
     followHistory(undefined, events)
 
-    if (version !== undefined && (yield* trusted(version.schema))) {
-      remember(threadId, { ...version, events, characters, usedAt })
-    } else {
-      forget(threadId)
+    if (version && version.schema === trustedSchema) {
+      const usedAt = yield* Clock.currentTimeMillis
+
+      return remember(threadId, { ...version, events, characters, sizes, usedAt }, run, true)
     }
+
+    if (version) {
+      trustedSchema = undefined
+    }
+
+    histories.forget(threadId)
 
     return events
   })
 
-  const read = Effect.fnUntraced(function* (threadId: ThreadId) {
-    evict(yield* Clock.currentTimeMillis)
+  const read = Effect.fnUntraced(function* (threadId: ThreadId, run?: RunRead) {
+    histories.expire(yield* Clock.currentTimeMillis)
 
-    const cached = entries.get(threadId)
-    const after = cached?.events.at(-1)?.sequence ?? 0
-    const tail = yield* select(threadId, after)
-    const usedAt = yield* Clock.currentTimeMillis
+    const held = histories.get(threadId)
 
-    if (!continues(cached, tail.version)) {
-      return yield* reload(threadId, after === 0 ? tail : yield* select(threadId, 0), usedAt)
+    if (!held) {
+      return yield* fullRead(reload(threadId, run))
     }
 
+    if (!held.prefix && needsFullHistory(held.archive, run)) {
+      return yield* fullRead(saved(threadId))
+    }
+
+    const tail = yield* select(threadId, lastSequence(held))
+
+    const cached =
+      continues(held, tail.version) && !reopensArchive(held.archive, tail.events)
+        ? restoreHistory(held)
+        : undefined
+
+    if (!cached) {
+      return yield* fullRead(reload(threadId, run, tail.version?.schema))
+    }
+
+    const usedAt = yield* Clock.currentTimeMillis
     const events = extend(cached.events, tail.events)
 
-    remember(threadId, {
-      ...cached,
-      events,
-      characters: cached.characters + tail.characters,
-      usedAt,
-    })
-
-    return events
+    return remember(
+      threadId,
+      {
+        ...cached,
+        events,
+        characters: cached.characters + tail.characters,
+        sizes: appendSizes(cached.sizes, tail.sizes),
+        usedAt,
+      },
+      run,
+      tail.events.some((event) => event._tag === 'HistoryCompacted'),
+    )
   })
 
   const peek = Effect.fnUntraced(function* (threadId: ThreadId) {
-    evict(yield* Clock.currentTimeMillis)
+    histories.expire(yield* Clock.currentTimeMillis)
 
-    const cached = entries.get(threadId)
+    const cached = histories.peek(threadId)
 
-    if (cached === undefined) {
+    if (cached === undefined || (cached.archive && !cached.prefix)) {
       return undefined
     }
 
-    const tail = yield* select(threadId, cached.events.at(-1)?.sequence ?? 0)
+    const tail = yield* select(threadId, lastSequence(cached))
 
     if (!continues(cached, tail.version)) {
       return undefined
     }
 
-    return extend(cached.events, tail.events)
+    return extend(completeEvents(cached), tail.events)
   })
 
-  return {
-    read: (threadId: ThreadId) =>
-      read(threadId).pipe(
-        Effect.catchIf(missingHistoryRevisions, () => {
-          discard()
+  const load = (threadId: ThreadId, run?: RunRead) =>
+    read(threadId, run).pipe(
+      Effect.catchIf(missingHistoryRevisions, () => {
+        discard()
 
-          return saved(threadId)
-        }),
-      ),
+        return fullRead(saved(threadId))
+      }),
+    )
+
+  return {
+    read: (threadId: ThreadId) => load(threadId),
+    readForRun: (threadId: ThreadId, inputId?: InputId) => load(threadId, { inputId }),
     peek: (threadId: ThreadId) =>
       peek(threadId).pipe(Effect.catchIf(missingHistoryRevisions, () => Effect.sync(discard))),
   }

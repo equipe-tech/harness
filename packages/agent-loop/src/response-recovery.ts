@@ -46,7 +46,7 @@ export const recoverResponse = (
 ) => {
   const fallBack = (phase: Streaming) =>
     Effect.gen(function* () {
-      const history = yield* store.read(threadId)
+      const history = yield* store.readForRun(threadId)
       const current = Option.getOrUndefined(runAccount(history, phase.run.id))
 
       if (current === undefined) {
@@ -78,7 +78,7 @@ export const recoverResponse = (
 
   const retryOrFail = (phase: Streaming, failure: ProviderError) =>
     Effect.gen(function* () {
-      const history = yield* store.read(threadId)
+      const history = yield* store.readForRun(threadId)
       const input = interruptInput(history)
       const retry = yield* scheduleRetry(store, phase, failure, input.length > 0)
 
@@ -97,7 +97,7 @@ export const recoverResponse = (
 
   return Effect.fnUntraced(function* (phase: Streaming, failure: ProviderError, produced: boolean) {
     if (!produced && failure.reason === 'ContextOverflow' && !phase.compactedForOverflow) {
-      const history = yield* store.read(threadId)
+      const history = yield* store.readForRun(threadId)
 
       return yield* openResponse(phase.run, history, interruptInput(history), {
         ...firstRequest,
@@ -114,7 +114,7 @@ export const recoverResponse = (
       !phase.withheldForRejection &&
       hasRequestImages(phase.request.messages)
     ) {
-      const history = yield* store.read(threadId)
+      const history = yield* store.readForRun(threadId)
       const accepted = history.findLast(({ _tag }) => _tag === 'InputAccepted')
 
       if (accepted) {

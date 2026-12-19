@@ -2,13 +2,14 @@ import { expect, test } from 'bun:test'
 
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { ThreadId } from '@harness/contracts/ids'
-import { Effect } from 'effect'
+import { Deferred, Effect, Fiber } from 'effect'
 import { Reactivity } from 'effect/reactivity'
 import { SqlClient, Statement } from 'effect/sql'
 import { LockTimeoutError, SqlError } from 'effect/sql/SqlError'
 import { TestClock } from 'effect/testing'
 
 import { installHistoryRevisions } from './history-revisions.ts'
+import { ReaderPriority } from './reader-admission.ts'
 import { makeThreadHistoryCache } from './thread-history-cache.ts'
 
 const thread = ThreadId.make('held')
@@ -30,40 +31,79 @@ const seeded = Effect.gen(function* () {
 
 const memory = SqliteClient.layer({ filename: ':memory:' })
 
+test('a cold load rejects corrupt rows after the first batch and migrates a saved question on retry', () =>
+  Effect.gen(function* () {
+    const sql = yield* seeded
+    const cache = makeThreadHistoryCache(sql)
+
+    yield* sql`WITH RECURSIVE positions(n) AS (
+      SELECT 2 UNION ALL SELECT n + 1 FROM positions WHERE n < 1025
+    ) INSERT INTO thread_events
+      SELECT 'held', n, '{"_tag":"RunEnded","runId":"run"}', n FROM positions`
+
+    for (const payload of ['{', 'null', '{"_tag":"RunEnded"}']) {
+      yield* sql`UPDATE thread_events SET payload = ${payload} WHERE sequence = 1025`
+
+      expect((yield* Effect.flip(cache.readForRun(thread)))._tag).toBe('SchemaError')
+      expect(yield* cache.peek(thread)).toBeUndefined()
+    }
+
+    yield* sql`UPDATE thread_events SET payload =
+      '{"_tag":"QuestionAsked","runId":"run","toolCallId":"call","question":"Where?","options":["Here"]}'
+      WHERE sequence = 1025`
+
+    const events = yield* cache.readForRun(thread)
+
+    expect(events).toHaveLength(1025)
+
+    expect(events.at(-1)).toMatchObject({
+      _tag: 'QuestionAsked',
+      runId: 'run',
+      toolCallId: 'call',
+      questions: [{ question: 'Where?', field: 'SingleChoice', options: [{ label: 'Here' }] }],
+      recordedAt: 1025,
+      sequence: 1025,
+    })
+  }).pipe(Effect.provide(memory), Effect.runPromise))
+
 test('returns decoded events uncached when only the coverage read loses admission', () =>
   Effect.gen(function* () {
     const database = yield* seeded
-    let leases = 0
+
+    let deny = false
+
+    const busy = new SqlError({
+      reason: new LockTimeoutError({
+        cause: 'Database reader queue full',
+        operation: 'acquire',
+      }),
+    })
 
     const sql = yield* SqlClient.make({
       driver: database.driver,
       compiler: Statement.makeCompilerSqlite(),
       spanAttributes: [],
-      acquirer: Effect.suspend(() => {
-        leases += 1
-
-        return leases === 2 || leases === 3
-          ? Effect.fail(
-              new SqlError({
-                reason: new LockTimeoutError({
-                  cause: 'Database reader queue full',
-                  operation: 'acquire',
-                }),
-              }),
-            )
-          : database.reserve
-      }),
+      acquirer: Effect.suspend(() => (deny ? Effect.fail(busy) : database.reserve)),
     })
 
     const cache = makeThreadHistoryCache(sql)
 
-    expect((yield* cache.read(thread)).map(({ _tag }) => _tag)).toEqual(['RunEnded'])
+    const read = (reject?: string) =>
+      cache.read(thread).pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          deny = reject !== undefined && statement.compile()[0].includes(reject)
+
+          return Effect.succeed(statement)
+        }),
+      )
+
+    expect((yield* read('FROM sqlite_schema')).map(({ _tag }) => _tag)).toEqual(['RunEnded'])
     expect(yield* cache.peek(thread)).toBeUndefined()
 
-    const denied = yield* Effect.flip(cache.read(thread))
+    const denied = yield* Effect.flip(read('FROM thread_events'))
 
     expect(denied._tag).toBe('SqlError')
-    expect((yield* cache.read(thread)).length).toBe(1)
+    expect((yield* read()).length).toBe(1)
     expect((yield* cache.peek(thread))?.length).toBe(1)
   }).pipe(Effect.provide([memory, Reactivity.layer]), Effect.runPromise))
 
@@ -82,6 +122,68 @@ test('workspace peeks do not renew the five-minute deadline of a held history', 
     expect(yield* cache.peek(thread)).toBeUndefined()
   }).pipe(Effect.provide([memory, TestClock.layer()]), Effect.runPromise))
 
+test('histories displaced by another run can resume from the tail until a revision or expiry', () =>
+  Effect.gen(function* () {
+    const sql = yield* seeded
+    const other = ThreadId.make('other')
+    const cache = makeThreadHistoryCache(sql, 8000)
+    const offsets: Array<unknown> = []
+
+    const read = cache.readForRun(thread).pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) => {
+        const [query, values] = statement.compile()
+
+        if (query.includes('FROM thread_events')) {
+          offsets.push(values[0])
+        }
+
+        return Effect.succeed(statement)
+      }),
+    )
+
+    const item = JSON.stringify({
+      _tag: 'ItemCompleted',
+      runId: 'run',
+      responseId: 'response',
+      item: { _tag: 'AssistantText', text: 'accepted '.repeat(600) },
+    })
+
+    yield* sql`UPDATE thread_events SET payload = ${item} WHERE thread_id = 'held'`
+
+    yield* sql`INSERT INTO thread_events VALUES ('other', 1, ${item}, 2)`
+
+    yield* read
+
+    yield* cache.readForRun(other)
+
+    expect(yield* cache.peek(thread)).toBeUndefined()
+
+    yield* sql`INSERT INTO thread_events VALUES ('held', 2, '{"_tag":"RunEnded","runId":"run"}', 3)`
+
+    expect((yield* read).map(({ _tag }) => _tag)).toEqual(['ItemCompleted', 'RunEnded'])
+    expect(offsets).toEqual([0, 1])
+
+    yield* cache.readForRun(other)
+
+    yield* sql`UPDATE thread_events SET payload = '{"_tag":"RunCancelled","runId":"old"}'
+      WHERE thread_id = 'held' AND sequence = 1`
+
+    expect((yield* read).map(({ _tag }) => _tag)).toEqual(['RunCancelled', 'RunEnded'])
+    expect(offsets).toEqual([0, 1, 2, 0])
+
+    yield* sql`UPDATE thread_events SET payload = ${item} WHERE thread_id = 'held' AND sequence = 1`
+
+    yield* read
+
+    yield* cache.readForRun(other)
+
+    yield* TestClock.adjust('5 minutes')
+
+    yield* read
+
+    expect(offsets).toEqual([0, 1, 2, 0, 2, 0, 0])
+  }).pipe(Effect.provide([memory, TestClock.layer()]), Effect.runPromise))
+
 test('an empty read evicts idle histories even if the clock later moves back', () =>
   Effect.gen(function* () {
     const cache = makeThreadHistoryCache(yield* seeded)
@@ -96,3 +198,52 @@ test('an empty read evicts idle histories even if the clock later moves back', (
 
     expect(yield* cache.peek(thread)).toBeUndefined()
   }).pipe(Effect.provide([memory, TestClock.layer()]), Effect.runPromise))
+
+test('cold histories leave room for a warm thread and admit cancellation ahead of new loads', () =>
+  Effect.gen(function* () {
+    const cache = makeThreadHistoryCache(yield* seeded)
+    const read = () => cache.readForRun(thread)
+    const active = yield* read()
+    const entered: Array<string> = []
+    const first = yield* Deferred.make<void>()
+    const second = yield* Deferred.make<void>()
+
+    const start = (name: string, hold?: Deferred.Deferred<void>) =>
+      cache.readForRun(ThreadId.make(name)).pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) =>
+          Effect.gen(function* () {
+            entered.push(name)
+
+            if (hold) {
+              yield* Deferred.await(hold)
+            }
+
+            return statement
+          }),
+        ),
+        Effect.provideService(ReaderPriority, name === 'cancel' ? 'Cancel' : 'Thread'),
+        Effect.forkChild({ startImmediately: true }),
+      )
+
+    const a = yield* start('a', first)
+    const b = yield* start('b', second)
+    const obsolete = yield* start('obsolete')
+    const waiting = yield* start('waiting')
+    const cancel = yield* start('cancel')
+
+    expect(entered).toEqual(['a', 'b'])
+
+    yield* Fiber.interrupt(obsolete)
+
+    expect(yield* read()).toBe(active)
+
+    yield* Deferred.succeed(first, undefined)
+
+    yield* Fiber.join(cancel)
+
+    yield* Deferred.succeed(second, undefined)
+
+    yield* Fiber.joinAll([a, b, waiting])
+
+    expect(entered).toEqual(['a', 'b', 'cancel', 'waiting'])
+  }).pipe(Effect.provide(memory), Effect.runPromise))

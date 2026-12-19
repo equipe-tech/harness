@@ -303,7 +303,7 @@ export const makeResponseRunner = (
               return yield* refuse(toolCallId, workerCallLimit)
             }
 
-            const event = workerMessageEvent(yield* store.read(request.threadId), {
+            const event = workerMessageEvent(yield* store.readForRun(request.threadId), {
               runId: request.runId,
               toolCallId,
               ...decoded.value,

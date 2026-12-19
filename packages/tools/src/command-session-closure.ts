@@ -22,7 +22,7 @@ export const openCommandSessions = (events: ReadonlyArray<ThreadEvent>) => {
 export const closeLostCommandSessions = Effect.fnUntraced(function* (threadId: ThreadId) {
   const store = yield* ThreadStore
   const sessions = yield* CommandSessions
-  const open = openCommandSessions(yield* store.read(threadId))
+  const open = openCommandSessions(yield* store.readForRun(threadId))
 
   if (open.size === 0) {
     return

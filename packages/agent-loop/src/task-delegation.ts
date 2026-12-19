@@ -444,7 +444,7 @@ export const recordRunEnd = (
   runId: RunId,
   failure?: RunFailure,
 ) =>
-  Effect.flatMap(store.read(threadId), (events) =>
+  Effect.flatMap(store.readForRun(threadId), (events) =>
     store.appendBatch(threadId, [
       ...closeOpenTasks(events, runId),
       failure ? { _tag: 'RunEnded', runId, failure } : { _tag: 'RunEnded', runId },
