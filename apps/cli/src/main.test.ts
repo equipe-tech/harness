@@ -954,6 +954,7 @@ describe('project sign-in', () => {
   let explicit: Awaited<ReturnType<typeof result>>
   let failed: Awaited<ReturnType<typeof result>>
   let unavailable: ThreadId
+  let switched: Awaited<ReturnType<typeof result>>
 
   const bindings = async (thread: ThreadId) =>
     (await readHistory(database, thread)).flatMap((event) =>
@@ -982,6 +983,12 @@ describe('project sign-in', () => {
         start(state, other, ['--thread', id, '--account', 'first@example.com', 'again']),
       )
 
+      await writeFile(join(second, 'stub-email'), 'other@example.com')
+
+      switched = await result(
+        start(state, cwd, ['--model', 'claude-opus-5-5', '--account', 'other@example.com', 'new']),
+      )
+
       await mkdir(join(state, '.harness', 'claude-accounts', 'broken'))
 
       failed = await result(start(state, other, ['--thread', unavailable, 'continue']))
@@ -999,6 +1006,12 @@ describe('project sign-in', () => {
     expect(explicit.code).toBe(0)
 
     expect(await bindings(id)).toEqual([saved, first])
+  })
+
+  test('accepts an explicit account signed in after the last project listing', async () => {
+    expect(switched.code).toBe(0)
+
+    expect(await bindings(threadFrom(switched.err))).toEqual(['fc22dad3c532dc5599c03b172635e926'])
   })
 
   test('never switches a saved account after incomplete discovery', async () => {

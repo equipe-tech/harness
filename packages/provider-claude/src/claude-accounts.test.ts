@@ -145,8 +145,7 @@ test('bounds launch checks across folders and serves the queue after spawn failu
       '/accounts',
     )
 
-    const check = (index: number) =>
-      Effect.flip(forDirectory(`/workspace/${index}`).verify(undefined))
+    const check = (index: number) => Effect.flip(forDirectory(`/workspace/${index}`).bind)
 
     const first = yield* Effect.forkChild(check(0))
 

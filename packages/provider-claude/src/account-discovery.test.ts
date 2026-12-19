@@ -111,8 +111,9 @@ test('launches a project-only binding without evicting the home account list', (
 
     const bound = request([user('follow-up')], { account: Option.some(projectAccount.id) })
 
-    yield* Stream.runDrain(project.stream(bound))
+    const result = yield* Effect.result(Stream.runDrain(project.stream(bound)))
 
+    expect(result._tag).toBe('Success')
     expect(launches).toEqual([second])
     expect(yield* list(server)).toEqual(initial)
     expect(checks).toEqual([home, second])
@@ -120,16 +121,18 @@ test('launches a project-only binding without evicting the home account list', (
 
 test('reuses a verified empty list and still binds a new local sign-in at launch', () =>
   Effect.gen(function* () {
-    const { first, second, checks, at } = yield* installation('')
+    const { first, second, checks, launches, at } = yield* installation('')
     const a = yield* at(first)
     const b = yield* at(second)
 
     expect(yield* list(a)).toEqual([])
     expect(yield* list(yield* at(first))).toEqual([])
 
-    const [bound] = yield* Stream.runCollect(b.stream(request([user('follow-up')])))
+    const bound = yield* Stream.runHead(b.stream(request([user('follow-up')])))
 
-    expect(bound).toEqual({ _tag: 'AccountBound', account: projectAccount.id })
+    expect(bound).toEqual(Option.some({ _tag: 'AccountBound', account: projectAccount.id }))
+    expect(launches).toEqual([])
+    expect(yield* list(yield* at(second))).toEqual([projectAccount])
     expect(checks).toEqual([first, second])
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
 

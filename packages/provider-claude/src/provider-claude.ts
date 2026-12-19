@@ -180,7 +180,7 @@ const makeProvider = Effect.fnUntraced(function* (
 
   const resolveAccount = Effect.fnUntraced(function* (requested: ModelRequest['account']) {
     if (Option.isNone(requested)) {
-      return yield* accounts.verify(undefined)
+      return yield* accounts.bind
     }
 
     const account = yield* accounts.find(requested.value)
@@ -192,14 +192,13 @@ const makeProvider = Effect.fnUntraced(function* (
     return Option.some(account)
   })
 
-  const serve = Effect.fnUntraced(function* (request: ModelRequest) {
+  const respond = Effect.fnUntraced(function* (
+    request: ModelRequest,
+    account: ClaudeAccount | undefined,
+    checking: Fiber.Fiber<string, ProviderError>,
+  ) {
     const { threadId } = request
-    const checking = yield* Effect.forkScoped(version)
-    const resolved = yield* resolveAccount(request.account)
-    const account = Option.getOrUndefined(resolved)
     const launchCommand = launchFor(account?.directory)
-
-    yield* acquire(threadId)
 
     const aliases = yield* makeToolAliases(request.tools)
 
@@ -342,7 +341,7 @@ const makeProvider = Effect.fnUntraced(function* (
           Effect.uninterruptible,
         )
 
-    const episode = streamEpisode(
+    return streamEpisode(
       child,
       exchange,
       dispatch,
@@ -350,6 +349,15 @@ const makeProvider = Effect.fnUntraced(function* (
       park,
       hasRequestImages(request.messages),
     )
+  })
+
+  const serve = Effect.fnUntraced(function* (request: ModelRequest) {
+    const checking = yield* Effect.forkScoped(version)
+    const resolved = yield* resolveAccount(request.account)
+
+    yield* acquire(request.threadId)
+
+    const episode = Stream.unwrap(respond(request, Option.getOrUndefined(resolved), checking))
 
     return Option.match(resolved, {
       onNone: () => episode,
@@ -403,8 +411,8 @@ const makeProvider = Effect.fnUntraced(function* (
       }
     }),
     probeUsage: probeUsage.requested,
-    accounts: (_, preferred) =>
-      Effect.map(accounts.list(preferred), (list) => list.map(publicAccount)),
+    accounts: (_, lookup) => Effect.map(accounts.list(lookup), (list) => list.map(publicAccount)),
+    bindAtLaunch: () => accounts.onlyCli,
     accountControls: [control],
     stream: (request) => Stream.unwrap(serve(request)),
     discardToolExchange: ({ threadId }) => sessions.discardToolExchange(threadId),

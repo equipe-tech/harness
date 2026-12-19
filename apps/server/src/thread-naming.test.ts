@@ -1,11 +1,13 @@
 import { expect, test } from 'bun:test'
+import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { ModelProvider } from '@harness/agent-loop/model-provider'
+import { ModelProvider, modelRouterLayer, ProviderError } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ThreadId } from '@harness/contracts/ids'
-import { RunObserver } from '@harness/thread-runtime/run-observation'
+import { observeRun, RunObserver } from '@harness/thread-runtime/run-observation'
 import {
   harnessRuntimeLayer,
   ThreadCatalog,
@@ -13,12 +15,17 @@ import {
   workToolServices,
 } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Layer, Option, Queue, Stream } from 'effect'
+import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
 import {
   assistantText,
   responseEnded,
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import {
+  request,
+  stubLayer,
+} from '../../../packages/provider-claude/src/provider-claude.fixture.ts'
 import { run, threadProject } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { threadExecutionLayer, ThreadExecution } from './thread-execution.ts'
@@ -142,6 +149,127 @@ test.each([
     })
   },
 )
+
+test('skips a failed sign-in handoff and preserves the first reply without a bound account', () =>
+  run(
+    Effect.gen(function* () {
+      const { database } = yield* threadProject
+      const handoffs: Array<{ sequence: number; account: string | null }> = []
+      const failed = new ProviderError({ reason: 'ProviderUnavailable', message: 'No sign-in' })
+      const provider = scriptedProvider([() => Stream.fail(failed), answer])
+      const service = yield* Effect.provide(ModelProvider, provider.layer)
+
+      const observed = observeRun.pipe(
+        Layer.provide([
+          ThreadStore.sqlite(database),
+          Layer.succeed(ModelProvider, { ...service, bindAtLaunch: () => Effect.succeed(true) }),
+          Layer.succeed(RunObserver, (output) => {
+            if (output._tag === 'InputHandoff') {
+              handoffs.push({ sequence: output.sequence, account: output.account })
+            }
+          }),
+        ]),
+      )
+
+      const { stream } = Context.get(yield* Layer.build(observed), ModelProvider)
+
+      const start = (sequence: number) =>
+        Stream.runCollect(stream(request([], { model: 'stub', firstAcceptedSequence: sequence })))
+
+      expect(yield* Effect.flip(start(1))).toEqual(failed)
+      expect(yield* start(2)).toEqual([assistantText('Done.'), responseEnded()])
+      expect(handoffs).toEqual([{ sequence: 2, account: null }])
+    }),
+  ))
+
+test('checks a lone CLI account once and honors a new managed default before the next handoff', () =>
+  run(
+    Effect.gen(function* () {
+      const { id, database, cwd, fs } = yield* threadProject
+      const root = join(cwd, 'accounts')
+      const steps: Array<string> = []
+
+      const platform = Layer.effect(
+        ChildProcessSpawner.ChildProcessSpawner,
+        Effect.map(ChildProcessSpawner.ChildProcessSpawner, (spawner) =>
+          ChildProcessSpawner.make((command) => {
+            if (ChildProcess.isStandardCommand(command)) {
+              if (command.args.includes('status')) {
+                steps.push('sign-in')
+              } else if (command.args.includes('stream-json')) {
+                steps.push('launch')
+              }
+            }
+
+            return spawner.spawn(command)
+          }),
+        ),
+      ).pipe(Layer.provideMerge(BunServices.layer))
+
+      const claude = stubLayer(
+        {
+          cwd,
+          accountsDirectory: root,
+          env: { CLAUDE_CONFIG_DIR: undefined, STUB_DEFAULT_EMAIL: 'first@example.com' },
+        },
+        platform,
+      )
+
+      const observe: RunObserver['Service'] = (output) => {
+        if (output._tag === 'EventAppended' && output.event._tag === 'ProviderAccountBound') {
+          steps.push('bound ' + output.event.account)
+        }
+
+        if (output._tag === 'InputHandoff') {
+          steps.push('handoff ' + output.account)
+        }
+      }
+
+      const runtime = harnessRuntimeLayer(database, cwd, {
+        model: 'claude-sonnet-5-5',
+        thinking: 'low',
+        speed: 'standard',
+        systemPrompt: 'Test',
+      }).pipe(
+        Layer.provide([
+          modelRouterLayer([claude]),
+          workToolServices(database),
+          Layer.succeed(RunObserver, observe),
+        ]),
+      )
+
+      yield* AgentLoop.use((loop) =>
+        Effect.gen(function* () {
+          yield* loop.submit(id, 'hi', 'Interrupt')
+
+          yield* loop.run(id)
+
+          yield* fs.makeDirectory(join(root, 'second'), { recursive: true })
+
+          yield* fs.writeFileString(join(root, 'second', 'stub-email'), 'second@example.com')
+
+          yield* fs.writeFileString(join(root, '.default'), '11829fd4ed0f5af8f61196d9b5eecec9')
+
+          yield* loop.submit(id, 'again', 'Interrupt')
+
+          yield* loop.run(id)
+        }),
+      ).pipe(Effect.provide(runtime))
+
+      expect(steps).toEqual([
+        'sign-in',
+        'bound bc1551d5f280886d2c32b6a466e71146',
+        'handoff bc1551d5f280886d2c32b6a466e71146',
+        'launch',
+        'sign-in',
+        'sign-in',
+        'bound 11829fd4ed0f5af8f61196d9b5eecec9',
+        'handoff 11829fd4ed0f5af8f61196d9b5eecec9',
+        'sign-in',
+        'launch',
+      ])
+    }),
+  ))
 
 test('does not request a title when cancellation claims a queued input before model handoff', async () => {
   const next = ThreadId.make('sent-to-model')
