@@ -10,7 +10,7 @@ import {
   compileCellRuntime,
   openCellWorker,
 } from './cell-runtime.ts'
-import { CellWorkerPool } from './cell-worker-pool.ts'
+import { CellWorkerPool, checkoutCellWorker } from './cell-worker-pool.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
 import { ThreadStore } from './thread-store.ts'
 
@@ -153,6 +153,34 @@ test('an old tool reply cannot satisfy the next cell on the same worker', async 
   expect(result).toEqual({ _tag: 'Done', value: 'new' })
   expect(hosts.counts()).toEqual({ started: 1, closed: 1 })
 })
+
+test('a dedicated fallback releases the failed idle worker slot before its own scope closes', () =>
+  Effect.gen(function* () {
+    const idle = yield* Effect.scoped(checkoutCellWorker(true))
+    const closed = yield* Deferred.make<void>()
+
+    idle.worker.addEventListener('close', () => Deferred.doneUnsafe(closed, Effect.void))
+
+    idle.worker.terminate()
+
+    yield* Deferred.await(closed)
+
+    const fallback = yield* checkoutCellWorker(true)
+
+    expect(idle.pooled).toBe(true)
+    expect(fallback.pooled).toBe(false)
+
+    for (let index = 0; index < 8; index++) {
+      const lease = yield* checkoutCellWorker(true)
+
+      expect(lease.pooled).toBe(true)
+    }
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(CellWorkerPool.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))
 
 test('an unused worker closes before its service and a later cell starts a replacement', async () => {
   const hosts = workerCounts()
