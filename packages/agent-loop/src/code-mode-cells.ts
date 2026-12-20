@@ -188,213 +188,212 @@ export class CodeModeCells extends Context.Service<
     ) => Effect.Effect<void>
   }
 >()('@harness/agent-loop/CodeModeCells') {
-  static readonly layer = Layer.effect(
-    CodeModeCells,
-    Effect.gen(function* () {
-      const store = yield* ThreadStore
-      const attachments = Option.getOrUndefined(yield* Effect.serviceOption(AttachmentStore))
-      const pool = Option.getOrUndefined(yield* Effect.serviceOption(CellWorkerPool))
-      const scope = yield* Effect.scope
+  static readonly make = Effect.gen(function* () {
+    const store = yield* ThreadStore
+    const attachments = Option.getOrUndefined(yield* Effect.serviceOption(AttachmentStore))
+    const pool = Option.getOrUndefined(yield* Effect.serviceOption(CellWorkerPool))
+    const scope = yield* Effect.scope
 
-      const threads = new Map<ThreadId, Map<CellId, Cell>>()
-      const workers = new Map<ThreadId, number>()
+    const threads = new Map<ThreadId, Map<CellId, Cell>>()
+    const workers = new Map<ThreadId, number>()
 
-      const remove = ({ threadId, id }: Cell) => {
-        const cells = threads.get(threadId)
+    const remove = ({ threadId, id }: Cell) => {
+      const cells = threads.get(threadId)
 
-        cells?.delete(id)
+      cells?.delete(id)
 
-        if (cells?.size === 0) {
-          threads.delete(threadId)
-        }
+      if (cells?.size === 0) {
+        threads.delete(threadId)
       }
+    }
 
-      const drive = (cell: Cell, input: CellStart, snapshot: CellValues) =>
-        Effect.uninterruptibleMask((restore) =>
-          Effect.gen(function* () {
-            const playback = playCell(cell, input, snapshot, workers)
-
-            const execute = (
-              pool ? Effect.provideService(playback, CellWorkerPool, pool) : playback
-            ).pipe(
-              Effect.timeoutOrElse({
-                duration: '5 minutes',
-                orElse: () => Effect.succeed(interrupted('TimedOut')),
-              }),
-              Effect.catchTag('ToolFailure', ({ message }) =>
-                Effect.succeed({ _tag: 'Failed', message } as const),
-              ),
-            )
-
-            const exit = yield* Effect.exit(restore(execute))
-            const state = exit._tag === 'Success' ? exit.value : interrupted('Interrupted')
-
-            yield* finishCell(store, cell, state).pipe(
-              Effect.mapError(journalFailure),
-              Deferred.into(cell.done),
-            )
-          }),
-        )
-
-      const start = (input: CellStart) =>
-        Effect.uninterruptible(
-          Effect.gen(function* () {
-            const { threadId, runId, toolCallId } = input
-            const cells = threads.get(threadId) ?? new Map<CellId, Cell>()
-
-            if (cells.size >= 64) {
-              return yield* new ToolFailure({
-                message: 'Too many uncollected JavaScript cells in this thread.',
-              })
-            }
-
-            const id = CellId.make(crypto.randomUUID())
-
-            const replay = 'replay' in input ? { replayOf: input.replay.cellId } : {}
-
-            const cell: Cell = {
-              ...replay,
-              id,
-              threadId,
-              runId,
-              output: new CellStream(),
-              stop: Deferred.makeUnsafe(),
-              done: Deferred.makeUnsafe(),
-              observing: false,
-            }
-
-            cells.set(id, cell)
-
-            threads.set(threadId, cells)
-
-            const event = { _tag: 'CellStarted', runId, cellId: id, toolCallId, ...replay } as const
-
-            const started: Effect.Effect<{ snapshot: CellValues }, ThreadStoreError> =
-              'replay' in input || input.durable
-                ? store.append(threadId, event).pipe(Effect.as({ snapshot: [] }))
-                : store.startCell(threadId, event)
-
-            const { snapshot } = yield* started.pipe(
-              Effect.mapError(journalFailure),
-              Effect.tapError((error) =>
-                Effect.gen(function* () {
-                  remove(cell)
-
-                  yield* Deferred.fail(cell.done, error)
-                }),
-              ),
-            )
-
-            yield* Effect.forkIn(drive(cell, input, snapshot), scope, {
-              startImmediately: true,
-            })
-
-            return id
-          }),
-        )
-
-      const observe = (owner: CellOwner, cellId: CellId, options: ObservationOptions) =>
+    const drive = (cell: Cell, input: CellStart, snapshot: CellValues) =>
+      Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          const cell = threads.get(owner.threadId)?.get(cellId)
+          const playback = playCell(cell, input, snapshot, workers)
 
-          if (!cell || !sameOwner(cell, owner)) {
+          const execute = (
+            pool ? Effect.provideService(playback, CellWorkerPool, pool) : playback
+          ).pipe(
+            Effect.timeoutOrElse({
+              duration: '5 minutes',
+              orElse: () => Effect.succeed(interrupted('TimedOut')),
+            }),
+            Effect.catchTag('ToolFailure', ({ message }) =>
+              Effect.succeed({ _tag: 'Failed', message } as const),
+            ),
+          )
+
+          const exit = yield* Effect.exit(restore(execute))
+          const state = exit._tag === 'Success' ? exit.value : interrupted('Interrupted')
+
+          yield* finishCell(store, cell, state).pipe(
+            Effect.mapError(journalFailure),
+            Deferred.into(cell.done),
+          )
+        }),
+      )
+
+    const start = (input: CellStart) =>
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          const { threadId, runId, toolCallId } = input
+          const cells = threads.get(threadId) ?? new Map<CellId, Cell>()
+
+          if (cells.size >= 64) {
             return yield* new ToolFailure({
-              message: `No result available for cell ${cellId} in this run.`,
+              message: 'Too many uncollected JavaScript cells in this thread.',
             })
           }
 
-          if (cell.observing) {
-            return yield* new ToolFailure({
-              message: `Cell ${cellId} already has an active observer.`,
-            })
+          const id = CellId.make(crypto.randomUUID())
+
+          const replay = 'replay' in input ? { replayOf: input.replay.cellId } : {}
+
+          const cell: Cell = {
+            ...replay,
+            id,
+            threadId,
+            runId,
+            output: new CellStream(),
+            stop: Deferred.makeUnsafe(),
+            done: Deferred.makeUnsafe(),
+            observing: false,
           }
 
-          cell.observing = true
+          cells.set(id, cell)
 
-          return yield* Effect.gen(function* () {
-            const finished = Deferred.await(cell.done)
+          threads.set(threadId, cells)
 
-            if (options.terminate) {
-              yield* stopCell(cell, 'Terminated')
-            } else {
-              yield* Effect.raceAllFirst([
-                finished,
-                cell.output.awaitYield(),
-                options.yieldRequested,
-              ]).pipe(Effect.timeoutOption(options.yieldTimeMs))
-            }
+          const event = { _tag: 'CellStarted', runId, cellId: id, toolCallId, ...replay } as const
 
-            const state =
-              !options.terminate && (!Deferred.isDoneUnsafe(cell.done) || cell.output.hasCheckpoint)
-                ? ({ _tag: 'Yielded' } as const)
-                : yield* finished
+          const started: Effect.Effect<{ snapshot: CellValues }, ThreadStoreError> =
+            'replay' in input || input.durable
+              ? store.append(threadId, event).pipe(Effect.as({ snapshot: [] }))
+              : store.startCell(threadId, event)
 
-            const delivery = state._tag === 'Yielded' ? 'Yielded' : 'Collected'
+          const { snapshot } = yield* started.pipe(
+            Effect.mapError(journalFailure),
+            Effect.tapError((error) =>
+              Effect.gen(function* () {
+                remove(cell)
 
-            if (delivery === 'Collected') {
-              remove(cell)
-            }
-
-            return {
-              cellId,
-              state,
-              ...(cell.replayOf && { replayOf: cell.replayOf }),
-              ...(yield* collectOutput(cell.output, delivery, attachments)),
-            }
-          }).pipe(
-            Effect.tapError(() => Effect.sync(() => remove(cell))),
-            Effect.ensuring(
-              Effect.sync(() => {
-                cell.output.endObservation()
-
-                cell.observing = false
+                yield* Deferred.fail(cell.done, error)
               }),
             ),
           )
-        })
 
-      const closeRun = (owner: CellOwner, reason: Exclude<Closure, 'Terminated'>) =>
-        Effect.gen(function* () {
-          const owned = Array.from(threads.get(owner.threadId)?.values() ?? []).filter((cell) =>
-            sameOwner(cell, owner),
-          )
-
-          yield* Effect.forEach(owned, (cell) => stopCell(cell, reason), {
-            discard: true,
+          yield* Effect.forkIn(drive(cell, input, snapshot), scope, {
+            startImmediately: true,
           })
 
-          yield* Effect.forEach(owned, (cell) => Deferred.await(cell.done).pipe(Effect.ignore), {
-            discard: true,
-          })
+          return id
+        }),
+      )
 
-          for (const cell of owned) {
+    const observe = (owner: CellOwner, cellId: CellId, options: ObservationOptions) =>
+      Effect.gen(function* () {
+        const cell = threads.get(owner.threadId)?.get(cellId)
+
+        if (!cell || !sameOwner(cell, owner)) {
+          return yield* new ToolFailure({
+            message: `No result available for cell ${cellId} in this run.`,
+          })
+        }
+
+        if (cell.observing) {
+          return yield* new ToolFailure({
+            message: `Cell ${cellId} already has an active observer.`,
+          })
+        }
+
+        cell.observing = true
+
+        return yield* Effect.gen(function* () {
+          const finished = Deferred.await(cell.done)
+
+          if (options.terminate) {
+            yield* stopCell(cell, 'Terminated')
+          } else {
+            yield* Effect.raceAllFirst([
+              finished,
+              cell.output.awaitYield(),
+              options.yieldRequested,
+            ]).pipe(Effect.timeoutOption(options.yieldTimeMs))
+          }
+
+          const state =
+            !options.terminate && (!Deferred.isDoneUnsafe(cell.done) || cell.output.hasCheckpoint)
+              ? ({ _tag: 'Yielded' } as const)
+              : yield* finished
+
+          const delivery = state._tag === 'Yielded' ? 'Yielded' : 'Collected'
+
+          if (delivery === 'Collected') {
             remove(cell)
           }
+
+          return {
+            cellId,
+            state,
+            ...(cell.replayOf && { replayOf: cell.replayOf }),
+            ...(yield* collectOutput(cell.output, delivery, attachments)),
+          }
+        }).pipe(
+          Effect.tapError(() => Effect.sync(() => remove(cell))),
+          Effect.ensuring(
+            Effect.sync(() => {
+              cell.output.endObservation()
+
+              cell.observing = false
+            }),
+          ),
+        )
+      })
+
+    const closeRun = (owner: CellOwner, reason: Exclude<Closure, 'Terminated'>) =>
+      Effect.gen(function* () {
+        const owned = Array.from(threads.get(owner.threadId)?.values() ?? []).filter((cell) =>
+          sameOwner(cell, owner),
+        )
+
+        yield* Effect.forEach(owned, (cell) => stopCell(cell, reason), {
+          discard: true,
         })
 
-      return CodeModeCells.of({
-        start,
-        checkpoint: ({ threadId, runId }, cellId, tools) =>
-          store.read(threadId).pipe(
-            Effect.map((history) => checkpointReads(history, runId, cellId, tools)),
-            Effect.mapError(
-              () =>
-                new ToolFailure({
-                  message: 'Could not read the checkpoint journal. No live tools ran.',
-                }),
-            ),
-          ),
-        observe,
-        hasRun: (owner) =>
-          Effect.sync(
-            () =>
-              threads
-                .get(owner.threadId)
-                ?.values()
-                .some((cell) => sameOwner(cell, owner)) ?? false,
-          ),
-        closeRun,
+        yield* Effect.forEach(owned, (cell) => Deferred.await(cell.done).pipe(Effect.ignore), {
+          discard: true,
+        })
+
+        for (const cell of owned) {
+          remove(cell)
+        }
       })
-    }),
-  )
+
+    return CodeModeCells.of({
+      start,
+      checkpoint: ({ threadId, runId }, cellId, tools) =>
+        store.read(threadId).pipe(
+          Effect.map((history) => checkpointReads(history, runId, cellId, tools)),
+          Effect.mapError(
+            () =>
+              new ToolFailure({
+                message: 'Could not read the checkpoint journal. No live tools ran.',
+              }),
+          ),
+        ),
+      observe,
+      hasRun: (owner) =>
+        Effect.sync(
+          () =>
+            threads
+              .get(owner.threadId)
+              ?.values()
+              .some((cell) => sameOwner(cell, owner)) ?? false,
+        ),
+      closeRun,
+    })
+  })
+
+  static readonly layer = Layer.effect(CodeModeCells, CodeModeCells.make)
 }

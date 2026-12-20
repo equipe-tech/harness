@@ -17,24 +17,25 @@ const onDemand = <I, S>(key: Context.Key<I, S>, layer: Layer.Layer<I>) =>
     return <A, E>(use: (service: S) => Effect.Effect<A, E>) => Effect.flatMap(ready, use)
   })
 
-export const runStorage = (filename: string) =>
-  Layer.effectContext(
-    Effect.gen(function* () {
-      const attachments = yield* onDemand(
-        AttachmentStore,
-        AttachmentStore.sqlite(filename).pipe(Layer.provide(BunServices.layer)),
-      )
+export const runStorage = (filename: string) => {
+  const openAttachments = onDemand(
+    AttachmentStore,
+    AttachmentStore.sqlite(filename).pipe(Layer.provide(BunServices.layer)),
+  )
 
-      const quota = yield* onDemand(
-        QuotaLedger,
-        QuotaLedger.sqlite(filename).pipe(
-          Layer.catch(() =>
-            QuotaLedger.discard.pipe(
-              Layer.tap(() => Effect.logWarning('Quota ledger unavailable.')),
-            ),
-          ),
-        ),
-      )
+  const openQuota = onDemand(
+    QuotaLedger,
+    QuotaLedger.sqlite(filename).pipe(
+      Layer.catch(() =>
+        QuotaLedger.discard.pipe(Layer.tap(() => Effect.logWarning('Quota ledger unavailable.'))),
+      ),
+    ),
+  )
+
+  return Layer.effectContext(
+    Effect.gen(function* () {
+      const attachments = yield* openAttachments
+      const quota = yield* openQuota
 
       return Context.make(AttachmentStore, {
         upload: (input) => attachments((store) => store.upload(input)),
@@ -49,3 +50,4 @@ export const runStorage = (filename: string) =>
       )
     }),
   )
+}

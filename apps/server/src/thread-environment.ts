@@ -4,8 +4,8 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { RunObserver } from '@harness/thread-runtime/run-observation'
 import {
-  harnessRuntimeLayer,
   makeThreadLocks,
+  makeThreadRuntime,
   runtimeConfiguration,
   workToolServices,
 } from '@harness/thread-runtime/thread-runtime'
@@ -43,6 +43,8 @@ export const makeThreadEnvironment = <E>(
     const sessions = Context.get(tools, CommandSessions)
     const worker = Context.add(tools, RunObserver, observe)
     const coordinator = Context.merge(worker, yield* Layer.build(TaskDelegation.layer()))
+
+    const build = makeThreadRuntime(database, runtimeLoop)
 
     const directoryProviders = yield* RcMap.make({
       lookup: (cwd: string) =>
@@ -83,9 +85,9 @@ export const makeThreadEnvironment = <E>(
 
         const services = thread.coordinator === null ? coordinator : worker
 
-        const built = yield* Layer.build(
-          harnessRuntimeLayer(database, thread.cwd, settings, runtimeLoop),
-        ).pipe(Effect.provideContext(Context.merge(services, provider)))
+        const built = yield* build(thread.cwd, settings).pipe(
+          Effect.provideContext(Context.merge(services, provider)),
+        )
 
         return Context.merge(built, provider)
       })

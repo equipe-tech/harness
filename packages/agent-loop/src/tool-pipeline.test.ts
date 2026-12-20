@@ -5,23 +5,12 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import {
-  Deferred,
-  Effect,
-  Fiber,
-  Layer,
-  Option,
-  PubSub,
-  Schema,
-  Stream,
-  TxReentrantLock,
-} from 'effect'
+import { Deferred, Effect, Fiber, Layer, Option, Schema, Stream, TxReentrantLock } from 'effect'
 import type { Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { toolCall } from './agent-loop.fixture.ts'
 import { makeResponseRunner } from './run-response.ts'
-import type { TextDelta } from './run-response.ts'
 import { ThreadStore, ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
 import { makeToolPipeline } from './tool-pipeline.ts'
@@ -320,7 +309,6 @@ test('keeps provider EOF visible when a settling interrupt yields a tool', async
       const stop = yield* Deferred.make<void>()
       const committed = yield* Deferred.make<void>()
       const done = yield* Deferred.make<void>()
-      const deltas = yield* PubSub.unbounded<TextDelta>()
 
       const tool = yielding((control) =>
         control
@@ -341,7 +329,7 @@ test('keeps provider EOF visible when a settling interrupt yields a tool', async
             ),
         },
         Effect.succeed,
-        deltas,
+        () => Effect.void,
         () => Effect.void,
       )
 

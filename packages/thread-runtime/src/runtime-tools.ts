@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop, CellWorkerPool } from '@harness/agent-loop/agent-loop'
 import { codeModeCatalog } from '@harness/agent-loop/code-mode-tools'
+import { DirectoryInstructions } from '@harness/agent-loop/directory-instructions'
 import type { ModelCapability } from '@harness/agent-loop/model-provider'
 import { canonicalDatabase } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
@@ -10,7 +11,7 @@ import { ToolRegistry } from '@harness/agent-loop/tool-registry'
 import type { Tool } from '@harness/agent-loop/tool-registry'
 import { CommandSessions } from '@harness/tools/command-sessions'
 import { FileMutationLocks } from '@harness/tools/file-mutation-locks'
-import { makeWorkToolsLayer, workToolsLayer } from '@harness/tools/work-tools'
+import { makeWorkTools } from '@harness/tools/work-tools'
 import { Effect, Layer } from 'effect'
 
 import { threadReferences } from './thread-references.ts'
@@ -25,23 +26,26 @@ const patchLocks = (filename: string) =>
   )
 
 export const workToolServices = (filename: string, commands = CommandSessions.layer) =>
-  Layer.mergeAll(patchLocks(filename), commands, CellWorkerPool.layer).pipe(
-    Layer.provide(BunServices.layer),
-  )
+  Layer.mergeAll(
+    patchLocks(filename),
+    commands,
+    CellWorkerPool.layer,
+    DirectoryInstructions.layer,
+    threadReferences(filename),
+  ).pipe(Layer.provideMerge(BunServices.layer))
 
-export const workTools = (filename: string, renameBranch?: Tool) =>
-  (renameBranch ? makeWorkToolsLayer(renameBranch) : workToolsLayer).pipe(
-    Layer.provide([BunServices.layer, threadReferences(filename)]),
-  )
+export const workLoop = AgentLoop.make().pipe(
+  Effect.provideServiceEffect(ToolRegistry, makeWorkTools()),
+)
 
 export const runtimeToolDefinitions = (
   filename: string,
   models: ReadonlyArray<ModelCapability>,
   renameBranch?: Tool,
 ) => {
-  const registry = workTools(filename, renameBranch)
+  const registry = renameBranch ? makeWorkTools(renameBranch) : makeWorkTools()
 
-  return Effect.map(ToolRegistry, ({ definitions }) => {
+  return Effect.map(registry, ({ definitions }) => {
     const catalog = codeModeCatalog(definitions, models)
 
     const worker = renameBranch
@@ -52,14 +56,11 @@ export const runtimeToolDefinitions = (
       hasRecall: catalog.hasRecall,
       coordinator: catalog.coordinator,
       worker: worker.worker,
-      loop: AgentLoop.layerWithCatalog((delegates) => (delegates ? catalog : worker)).pipe(
-        Layer.provide(registry),
+      loop: AgentLoop.make((delegates) => (delegates ? catalog : worker)).pipe(
+        Effect.provideServiceEffect(ToolRegistry, registry),
       ),
     }
-  }).pipe(
-    Effect.provide(registry),
-    Effect.provide([ThreadStore.sqlite(filename), workToolServices(filename)]),
-  )
+  }).pipe(Effect.provide([ThreadStore.sqlite(filename), workToolServices(filename)]))
 }
 
 export type RuntimeLoop = Effect.Success<ReturnType<typeof runtimeToolDefinitions>>['loop']

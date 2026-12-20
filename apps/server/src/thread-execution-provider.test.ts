@@ -2,18 +2,21 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
+import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { activeRun } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId } from '@harness/contracts/ids'
+import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { withThreadLock } from '@harness/thread-runtime/thread-runtime'
+import { runtimeToolDefinitions, withThreadLock } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Option, Result, Stream } from 'effect'
 
 import {
   assistantText,
   responseEnded,
   scriptedProvider,
+  stop,
+  withOtherProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { failure, pollUntil, run, threadProject } from './scenario.test-utils.ts'
 import { storedThread } from './thread-attempt.ts'
@@ -74,6 +77,62 @@ test('keeps the provider of a working directory across runs', async () => {
   expect(observed.requests).toBe(2)
   expect(observed.lifecycle).toEqual([`built ${observed.cwd}`])
 })
+
+test('keeps the model settings and delegation rights of overlapping owners separate', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+      const thread = Option.getOrThrow(yield* storedThread(database, id))
+      const provider = scriptedProvider([stop, stop], withOtherProvider)
+
+      const tools = yield* runtimeToolDefinitions(database, withOtherProvider)
+
+      const { runtime } = yield* makeThreadEnvironment(
+        database,
+        () => provider.layer,
+        () => undefined,
+        tools.loop,
+      )
+
+      const parent = yield* runtime({
+        ...thread,
+        speed: 'fast',
+        systemPrompt: 'Coordinator prompt.',
+      })
+
+      const child = yield* runtime({
+        ...thread,
+        coordinator: id,
+        model: 'stub-claude',
+        thinking: 'high',
+        systemPrompt: 'Worker prompt.',
+      })
+
+      for (const [owner, target] of [
+        [child, ThreadId.make('child')],
+        [parent, id],
+      ] as const) {
+        const loop = Context.get(owner, AgentLoop)
+
+        yield* loop.submit(target, 'Inspect', 'Interrupt')
+
+        yield* loop.run(target)
+      }
+
+      expect(
+        provider.requests.map(({ model, thinking, speed, systemPrompt, tools }) => [
+          model,
+          thinking,
+          speed,
+          systemPrompt,
+          tools.some(({ name }) => name === 'delegate'),
+        ]),
+      ).toEqual([
+        ['stub-claude', 'high', 'standard', 'Worker prompt.', false],
+        ['stub', 'low', 'fast', 'Coordinator prompt.', true],
+      ])
+    }),
+  ))
 
 test('releases old directories while active runs and recent visits keep their providers', async () => {
   const built: Array<string> = []
