@@ -159,6 +159,72 @@ test('retries, older followers and late references recover events before the che
     expect(sequences(yield* reopened.readForRun(thread))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
   }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
+test('a late checkpoint from before a rewrite preserves the newer cold read', () =>
+  Effect.gen(function* () {
+    const { sql, open } = yield* prepare
+
+    yield* sql`UPDATE thread_history_revisions SET checkpoint = NULL, checksum = NULL`
+
+    const stale = yield* open
+
+    yield* stale.readForRun(thread)
+
+    yield* sql`UPDATE thread_events SET payload = ${JSON.stringify(input(pending, 'Edited'))}
+      WHERE thread_id = ${thread} AND sequence = 1`
+
+    const fresh = yield* open
+
+    yield* fresh.readForRun(thread)
+
+    yield* fresh.checkpoint(sql, thread)
+
+    yield* stale.checkpoint(sql, thread)
+
+    const restored = yield* open
+    const events = yield* restored.readForRun(thread)
+
+    expect(pendingInput(events).map(({ text }) => text)).toEqual(['Edited'])
+    expect(yield* restored.peek(thread)).toBeUndefined()
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
+test('a cold retry after a second checkpoint recovers the first input receipt', () =>
+  Effect.gen(function* () {
+    const { sql, insert, open } = yield* prepare
+    const runId = RunId.make('latest')
+    const inputId = InputId.make('next')
+
+    yield* insert(10, input(inputId, 'Again'))
+
+    yield* insert(11, { _tag: 'InputAccepted', runId, inputId })
+
+    yield* insert(12, {
+      _tag: 'HistoryCompacted',
+      runId,
+      firstKept: 10,
+      reason: 'Trigger',
+      summary: 'Earlier work',
+      dropped: 0,
+      excerpts: [],
+    })
+
+    yield* insert(13, { _tag: 'RunEnded', runId })
+
+    const active = yield* open
+
+    expect(sequences(yield* active.readForRun(thread))).toEqual([1, 10, 11, 12, 13])
+    expect(yield* active.peek(thread)).toBeUndefined()
+
+    yield* active.checkpoint(sql, thread)
+
+    expect(
+      yield* sql`SELECT json_extract(checkpoint, '$.cut.firstKept') AS kept FROM thread_history_revisions`,
+    ).toEqual([{ kept: 10 }])
+
+    const retry = yield* (yield* open).readForRun(thread, accepted)
+
+    expect(submittedInput(retry, accepted)).toMatchObject({ sequence: 2, text: 'Original request' })
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
 test('an intervening rewrite invalidates an index already selected by a reader', () =>
   Effect.gen(function* () {
     const { sql, open } = yield* prepare
