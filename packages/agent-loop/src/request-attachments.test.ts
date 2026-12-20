@@ -5,11 +5,54 @@ import { Option, Result } from 'effect'
 
 import { imageAttachment } from './attachment.fixture.ts'
 import { estimateContext } from './history-compaction.ts'
+import { followHistory } from './history-lineage.ts'
 import { compileSummary } from './history-summary.ts'
 import { projectRequestInput } from './request-attachments.ts'
 import { sequenced } from './thread-events.test-utils.ts'
 import { contextMessages, modelContext } from './thread-projections.ts'
 import { recallEvents } from './thread-recall.ts'
+
+test('an accepted image can take the budget from an earlier message that the request reuses', () => {
+  const runId = RunId.make('images')
+  const first = InputId.make('first')
+  const second = InputId.make('second')
+  const model = { imageInput: true, imageRequestByteLimit: 68 } as const
+
+  const image = {
+    _tag: 'InputQueued',
+    delivery: 'Interrupt',
+    mentions: [],
+    attachments: [imageAttachment],
+  } as const
+
+  const events = sequenced([
+    { ...image, inputId: first, text: 'first' },
+    { _tag: 'InputAccepted', inputId: first, runId },
+    { ...image, inputId: second, text: 'second' },
+    { _tag: 'InputAccepted', inputId: second, runId },
+  ])
+
+  const saved = events.slice(0, 3)
+
+  followHistory(undefined, saved)
+
+  const earlier = modelContext(saved)
+
+  followHistory(saved, events)
+
+  const current = modelContext(events)
+
+  expect(current.tail[0]).toBe(earlier.tail[0])
+
+  expect(contextMessages(projectRequestInput(current, model))).toMatchObject([
+    { attachments: [], text: expect.stringContaining('request image budget reached') },
+    { attachments: [imageAttachment], text: 'second' },
+  ])
+
+  expect(contextMessages(projectRequestInput(earlier, model))).toMatchObject([
+    { attachments: [imageAttachment], text: 'first' },
+  ])
+})
 
 test('shares the newest-first budget across user input and failed cell output, including repeats', () => {
   const runId = RunId.make('run')

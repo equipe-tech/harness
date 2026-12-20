@@ -55,7 +55,7 @@ const extend = (cached: ReadonlyArray<ThreadEvent>, added: ReadonlyArray<ThreadE
     return cached
   }
 
-  const events = [...cached, ...added]
+  const events = cached.concat(added)
 
   followHistory(cached, events)
 
@@ -237,18 +237,19 @@ const historyReader = (
     const usedAt = yield* Clock.currentTimeMillis
     const events = extend(cached.events, tail.events)
 
-    return remember(
-      threadId,
-      {
-        ...cached,
-        events,
-        characters: cached.characters + tail.characters,
-        sizes: appendSizes(cached.sizes, tail.sizes),
-        usedAt,
-      },
-      run,
-      tail.events.some((event) => event._tag === 'HistoryCompacted'),
-    )
+    const current = {
+      ...cached,
+      events,
+      characters: cached.characters + tail.characters,
+      sizes: appendSizes(cached.sizes, tail.sizes),
+      usedAt,
+    }
+
+    const checkCut = tail.events.some((event) => event._tag === 'HistoryCompacted')
+
+    return !checkCut && histories.extendPacked(threadId, held, current)
+      ? events
+      : remember(threadId, current, run, checkCut)
   })
 
   const peek = Effect.fnUntraced(function* (threadId: ThreadId) {

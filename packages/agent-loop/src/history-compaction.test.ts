@@ -6,6 +6,7 @@ import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-eve
 import { Option } from 'effect'
 
 import { estimateContext, planCompaction } from './history-compaction.ts'
+import { followHistory } from './history-lineage.ts'
 import type { FileOperations } from './history-summary.ts'
 import { sequenced } from './thread-events.test-utils.ts'
 import { contextMessages, modelContext, recoverCells } from './thread-projections.ts'
@@ -224,6 +225,17 @@ test('measures the context from the last usage of the same model', () => {
 
   expect(estimate('stub')).toEqual({ tokens: 926, charactersPerToken: 503 / 900 })
   expect(estimate('other')).toEqual({ tokens: 87, charactersPerToken: 4 })
+
+  const initial = events.slice(0, 4)
+
+  followHistory(undefined, initial)
+
+  const earlier = modelContext(initial)
+
+  followHistory(initial, events)
+
+  expect(modelContext(events).tail[0]).toBe(earlier.tail[0])
+  expect(estimate('stub')).toEqual({ tokens: 926, charactersPerToken: 503 / 900 })
 })
 
 test('counts the worker note of a measured request as sent, not as new text', () => {

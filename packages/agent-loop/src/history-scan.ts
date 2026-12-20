@@ -9,7 +9,7 @@ import type { AcceptedInput, OperationalState } from './operational-state.ts'
 import { foldRunTasks, isTaskEvent, runTaskLists } from './run-tasks.ts'
 import { projectThreadRun } from './thread-status.ts'
 
-type HistoryCut = Pick<
+export type HistoryCut = Pick<
   Extract<ThreadEventData, { _tag: 'HistoryCompacted' }>,
   'firstKept' | 'runId'
 >
