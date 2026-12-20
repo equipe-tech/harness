@@ -215,6 +215,13 @@ export const makeHistoryRetention = (capacity: number) => {
     retained += size
   }
 
+  const peekReserve = (id: ThreadId) => {
+    const held = reserve.get(id)
+    const events = held?.packed.active.deref()
+
+    return held && events ? { ...held, events } : undefined
+  }
+
   const extendPacked = (id: ThreadId, held: HeldHistory, entry: CachedHistory) => {
     if (!('packed' in held) || reserve.get(id) !== held || entry.characters > largestPackable) {
       return false
@@ -299,6 +306,7 @@ export const makeHistoryRetention = (capacity: number) => {
     clear,
     expire,
     extendPacked,
+    peekReserve,
     fits,
     forget,
     get: (id: ThreadId) => entries.get(id) ?? reserve.get(id),
