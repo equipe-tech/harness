@@ -311,6 +311,8 @@ const historyReader = (
   })
 
   return {
+    startCheckpointWriter: (writer: SqlClient.SqlClient) =>
+      checkpoints.startWriter(writer, histories.peek),
     checkpoint: (writer: SqlClient.SqlClient, id: ThreadId) =>
       checkpoints.write(writer, id, histories.peek(id)),
     read: (threadId: ThreadId) => load(threadId),
