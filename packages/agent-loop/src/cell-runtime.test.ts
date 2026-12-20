@@ -18,6 +18,32 @@ const hangGuard = Effect.timeout('30 seconds')
 
 const thread = ThreadId.make('busy-thread')
 
+test('a failed launch releases the thread slot while its caller is still active', async () => {
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const { wasm } = yield* compileCellRuntime
+      const workers = new Map<ThreadId, number>()
+
+      const failed = yield* Effect.result(
+        openCellWorker({ wasm, source: '1', tools: [] }, workers, thread, new CellStream()),
+      )
+
+      return { failed, reserved: workers.has(thread) }
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(CellWorkerFactory, () => {
+        throw new Error('Worker unavailable')
+      }),
+      hangGuard,
+    ),
+  )
+
+  expect(result).toMatchObject({
+    failed: { _tag: 'Failure', failure: { _tag: 'ToolFailure' } },
+    reserved: false,
+  })
+})
+
 test('closes the worker and frees its slot after interrupting a busy QuickJS cell', async () => {
   const workers = new Map<ThreadId, number>()
 

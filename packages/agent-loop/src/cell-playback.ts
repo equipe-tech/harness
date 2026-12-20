@@ -190,25 +190,27 @@ export const playCell = (
     Effect.gen(function* () {
       const stopped = Deferred.await(cell.stop)
 
-      const runtime = yield* Effect.raceFirst(stopped, compileCellRuntime)
+      const open = Effect.gen(function* () {
+        const { wasm, fingerprint } = yield* compileCellRuntime
+        const { source, tools } = input
+        const mode = cellMode(input, snapshot, fingerprint)
 
-      if (typeof runtime === 'string') {
-        return { _tag: 'Interrupted', reason: runtime }
+        return yield* openCellWorker(
+          { wasm, source, tools, ...mode },
+          workers,
+          cell.threadId,
+          cell.output,
+          (outcome) => {
+            cell.workerShutdown = outcome
+          },
+        )
+      })
+
+      const worker = yield* Effect.raceFirst(stopped, open)
+
+      if (typeof worker === 'string') {
+        return { _tag: 'Interrupted', reason: worker }
       }
-
-      const { wasm, fingerprint } = runtime
-      const { source, tools } = input
-      const mode = cellMode(input, snapshot, fingerprint)
-
-      const worker = yield* openCellWorker(
-        { wasm, source, tools, ...mode },
-        workers,
-        cell.threadId,
-        cell.output,
-        (outcome) => {
-          cell.workerShutdown = outcome
-        },
-      )
 
       const calls = yield* FiberSet.make()
 

@@ -5,7 +5,7 @@ import type { Deferred, HostFunction, JSValueHandle } from 'quickjs-wasi'
 import { cellDiscovery } from './cell-discovery.ts'
 import { imageBridge } from './cell-image.ts'
 import { guestOutput, retainCellText } from './cell-output.ts'
-import { prelude } from './cell-prelude.ts'
+import { pooledPrelude, prelude } from './cell-prelude.ts'
 import { cellTransportLimit, observerSlot, workerFlag } from './cell-protocol.ts'
 import type { HostMessage, WorkerMessage } from './cell-protocol.ts'
 import { fixedEnvironment, suspension } from './cell-suspension.ts'
@@ -17,6 +17,18 @@ const memoryLimit = 32 * 1024 * 1024
 const callLimit = 256
 const pendingLimit = 32
 const filename = 'cell.js'
+const preludeFilename = 'cell-prelude.js'
+let compiledPrelude: Uint8Array | undefined
+
+const loadPrelude = (vm: QuickJS, pooled: boolean) => {
+  if (!pooled) {
+    return vm.evalCode(prelude, preludeFilename)
+  }
+
+  compiledPrelude ??= vm.compile(pooledPrelude.source, preludeFilename)
+
+  return vm.evalBytecode(compiledPrelude)
+}
 
 const lineIn = (stack: string | undefined) => {
   const match = /\bcell\.js:(\d+)/.exec(stack ?? '')
@@ -116,6 +128,7 @@ const makeBridge = (
   vm: QuickJS,
   flag: Int32Array,
   session: ReturnType<typeof suspension> | undefined,
+  pooled: boolean,
 ) => {
   const pending = new Map<number, Deferred>()
   let issued = 0
@@ -220,7 +233,8 @@ const makeBridge = (
 
       pending.delete(message.id)
 
-      using value = vm.newString(JSON.stringify(message.result))
+      const { result } = message
+      using value = vm.newString(pooled ? pooledPrelude.encode(result) : JSON.stringify(result))
 
       deferred.resolve(value)
 
@@ -369,6 +383,7 @@ const runCell = async (
     snapshot = [],
     historical,
     durability,
+    port: channel,
   }: Extract<HostMessage, { _tag: 'Start' }>,
   { send, listen }: CellLink,
 ) => {
@@ -384,8 +399,9 @@ const runCell = async (
   })
 
   const names = JSON.stringify(tools.map(({ name }) => name))
+  const pooled = channel !== undefined
   using session = durability ? suspension(vm, durability, source, names) : undefined
-  using port = makeBridge(send, vm, flag, session)
+  using port = makeBridge(send, vm, flag, session, pooled)
 
   using discovery = session ? undefined : stringBridge(vm, { lookup: cellDiscovery(tools) })
   const staged = historical || session ? undefined : stageCellValues(snapshot)
@@ -394,7 +410,7 @@ const runCell = async (
   using bridge = vm.withScope((scope) =>
     scope.escape(
       vm.callFunction(
-        vm.evalCode(prelude, 'cell-prelude.js'),
+        loadPrelude(vm, pooled),
         vm.undefined,
         vm.newFunction('invoke', port.invoke),
         vm.newFunction('print', port.print),

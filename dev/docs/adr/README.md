@@ -85,9 +85,10 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0077](0077-pin-stable-bun-and-compile-the-local-server.md) | Pin stable Bun and compile the local server on demand | Accepted |
 | [0078](0078-bind-a-lone-claude-account-at-launch.md) | Bind a lone Claude account at launch | Accepted |
 | [0079](0079-index-thread-history-on-demand.md) | Index thread history on demand | Accepted |
-| [0080](0080-reuse-idle-cell-workers.md) | Reuse idle cell workers | Accepted |
+| [0080](0080-reuse-idle-cell-workers.md) | Reuse idle cell workers | Superseded by [0083](0083-pace-cell-worker-starts.md) |
 | [0081](0081-checkpoint-the-run-history-index.md) | Checkpoint the run history index | Accepted |
 | [0082](0082-group-waiting-event-appends.md) | Group waiting event appends | Accepted |
+| [0083](0083-pace-cell-worker-starts.md) | Pace cell worker starts | Accepted |
 
 ## When to write an ADR
 
