@@ -91,7 +91,7 @@ test('keeps live workers in one thread from blocking another thread', async () =
             ThreadId.make('other'),
             new CellStream(),
             (status) => overflowShutdowns.push(status),
-          ).pipe(Effect.flatMap(({ receive }) => receive)),
+          ).pipe(Effect.flatMap(({ receive, accept }) => Effect.map(receive, accept))),
         )
 
         expect(overflow).toEqual({ _tag: 'Done', value: '42' })
