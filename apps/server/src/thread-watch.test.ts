@@ -527,6 +527,39 @@ test('sends the streaming text from the first changed offset when an earlier ite
   ])
 })
 
+test('replaces a whole emoji after a long shared prefix and retracts a shortened draft', async () => {
+  const frames = await Effect.gen(function* () {
+    const thread = fixture()
+
+    thread.save(accepted)
+
+    thread.observe(accepted)
+
+    thread.delta('a'.repeat(513), responseId, 0)
+
+    thread.delta('🌱 second', responseId, 1)
+
+    const pull = yield* Stream.toPull(thread.watch)
+
+    yield* pull
+
+    thread.delta('🌳 first ', responseId, 0)
+
+    const expanded = yield* pull
+
+    thread.delta('a'.repeat(100), ResponseId.make('replacement'), 0)
+
+    yield* TestClock.adjust('50 millis')
+
+    return [...expanded, ...(yield* pull)]
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(frames).toEqual([
+    { _tag: 'Streaming', from: 513, text: '🌳 first 🌱 second' },
+    { _tag: 'Streaming', from: 100, text: '' },
+  ])
+})
+
 test('removes only the draft whose index matches each committed item', async () => {
   const frames = await Effect.gen(function* () {
     const thread = fixture()

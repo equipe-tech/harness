@@ -1,0 +1,212 @@
+import { Database } from 'bun:sqlite'
+import { expect, test } from 'bun:test'
+import { join } from 'node:path'
+
+import { BunServices } from '@effect/platform-bun'
+import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
+import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { InputId, RunId } from '@harness/contracts/ids'
+import { trackThreadRun } from '@harness/thread-runtime/thread-runtime'
+import { Effect, Fiber, Layer, Queue, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
+
+import { pollUntil, threadProject } from './scenario.test-utils.ts'
+import { makeThreadChanges } from './thread-changes.ts'
+import { makeThreadWatchReads, watchThread } from './thread-watch.ts'
+import { noMeterSources } from './workspace-meters.ts'
+import { WorkspaceReader, localWorkspace } from './workspace.ts'
+
+const nextCheck = TestClock.testClockWith((clock) =>
+  TestClock.withLive(
+    pollUntil(
+      Effect.sync(() => clock.stateUnsafe().sleeps.length),
+      (count) => count > 0,
+    ),
+  ),
+)
+
+test('quiet watches skip thread reads until an external commit, a branch change or a quota change', () =>
+  Effect.gen(function* () {
+    const { fs, cwd, id, database: filename } = yield* threadProject
+
+    const head = (name: string) =>
+      fs.writeFileString(join(cwd, '.git', 'HEAD'), `ref: refs/heads/${name}\n`)
+
+    yield* fs.makeDirectory(join(cwd, '.git'))
+
+    yield* head('main')
+
+    const connected = yield* Queue.unbounded<void>()
+    let work = true
+
+    const accounts = Effect.map(Queue.offer(connected, undefined), () =>
+      (work ? ['work', 'other'] : ['other']).map((account) => ({
+        id: account,
+        label: account,
+        provider: 'Codex' as const,
+      })),
+    )
+
+    const ledger = yield* Layer.build(QuotaLedger.sqlite(filename))
+    const { observe } = yield* QuotaLedger.pipe(Effect.provide(ledger))
+    const shared = { provider: 'Codex', observedAt: 0, window: 300, resetsAt: 50_000 }
+
+    yield* observe({ ...shared, account: 'work', usedPercent: 40 })
+
+    yield* observe({ ...shared, account: 'other', usedPercent: 70, resetsAt: 8000 })
+
+    yield* Effect.gen(function* () {
+      const workspace = yield* WorkspaceReader
+      const requested = yield* Queue.unbounded<string>()
+
+      const reader = yield* makeThreadWatchReads({
+        ...workspace,
+        revision: (thread) =>
+          Queue.offer(requested, thread).pipe(Effect.andThen(workspace.revision(thread))),
+      })
+
+      const source = { changes: makeThreadChanges(), tail: () => undefined }
+      const pull = yield* Stream.toPull(watchThread(reader, source, id))
+
+      const view = Effect.map(pull, ([frame]) =>
+        frame._tag === 'Detail'
+          ? [frame.thread.title, frame.thread.branch, frame.thread.meters?.quota?.usedPercent]
+          : frame._tag,
+      )
+
+      expect(yield* view).toEqual(['Untitled thread', 'main', 40])
+      expect(yield* Queue.clear(requested)).toEqual([id])
+
+      yield* head('topic')
+
+      yield* TestClock.adjust('2 seconds')
+
+      expect(yield* view).toEqual(['Untitled thread', 'topic', 40])
+      expect(yield* Queue.clear(requested)).toEqual([id])
+
+      yield* Queue.clear(connected)
+
+      const next = yield* Effect.forkChild(view, { startImmediately: true })
+
+      yield* TestClock.adjust('2 seconds')
+
+      yield* Queue.take(connected)
+
+      expect(yield* Queue.clear(requested)).toEqual([])
+
+      work = false
+
+      yield* TestClock.adjust('2 seconds')
+
+      expect(yield* Fiber.join(next)).toEqual(['Untitled thread', 'topic', 70])
+
+      const tick = nextCheck.pipe(
+        Effect.andThen(TestClock.adjust('2 seconds')),
+        Effect.andThen(view),
+      )
+
+      expect(yield* tick).toEqual(['Untitled thread', 'topic', undefined])
+
+      work = true
+
+      source.changes.publish(id, 'Interactive')
+
+      expect(yield* view).toEqual(['Untitled thread', 'topic', 40])
+
+      work = false
+
+      expect(yield* tick).toEqual(['Untitled thread', 'topic', undefined])
+
+      using external = new Database(filename, { readwrite: true })
+
+      external.run("UPDATE threads SET title='Updated' WHERE id=?", [id])
+
+      expect(yield* tick).toEqual(['Updated', 'topic', undefined])
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(localWorkspace(filename, undefined, { ...noMeterSources, accounts })),
+      Effect.provide(ThreadStore.sqlite(filename)),
+      Effect.provide(threadDatabaseWorkers(filename)),
+    )
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([BunServices.layer, TestClock.layer()]),
+    Effect.timeout('10 seconds'),
+    Effect.runPromise,
+  ))
+
+test('one clock serves both tabs and checks the run activity lock without a database write', () =>
+  Effect.gen(function* () {
+    const { database, id } = yield* threadProject
+
+    yield* Effect.gen(function* () {
+      const store = yield* ThreadStore
+      const inputId = InputId.make('start')
+
+      yield* store.appendBatch(id, [
+        {
+          _tag: 'InputQueued',
+          inputId,
+          text: 'Start',
+          delivery: 'Interrupt',
+          attachments: [],
+          mentions: [],
+        },
+        { _tag: 'InputAccepted', inputId, runId: RunId.make('open') },
+      ])
+
+      const reader = yield* makeThreadWatchReads(yield* WorkspaceReader)
+
+      const stream = watchThread(
+        reader,
+        { changes: makeThreadChanges(), tail: () => undefined },
+        id,
+      )
+
+      const tab = Effect.map(Stream.toPull(stream), (pull) =>
+        Effect.map(pull, ([frame]) => (frame._tag === 'Detail' ? frame.thread.status : frame._tag)),
+      )
+
+      const active = yield* tab
+
+      expect(yield* active).toBe('Failed')
+
+      const check = Effect.andThen(nextCheck, TestClock.adjust('2 seconds'))
+
+      yield* Effect.gen(function* () {
+        const other = yield* tab
+
+        expect(yield* other).toBe('Failed')
+        expect(yield* nextCheck).toBe(1)
+
+        const during = yield* trackThreadRun(
+          database,
+          id,
+          check.pipe(Effect.andThen(Effect.all([active, other], { concurrency: 2 }))),
+        )
+
+        expect(during).toEqual(['Running', 'Running'])
+      }).pipe(Effect.scoped)
+
+      yield* check
+
+      expect(yield* active).toBe('Failed')
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(localWorkspace(database)),
+      Effect.provide(ThreadStore.sqlite(database)),
+      Effect.provide(threadDatabaseWorkers(database)),
+    )
+
+    const pending = yield* TestClock.testClockWith((clock) =>
+      Effect.sync(() => clock.stateUnsafe().sleeps.length),
+    )
+
+    expect(pending).toBe(0)
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([BunServices.layer, TestClock.layer()]),
+    Effect.timeout('10 seconds'),
+    Effect.runPromise,
+  ))

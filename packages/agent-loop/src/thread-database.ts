@@ -130,6 +130,7 @@ const openServerDatabase = Effect.fnUntraced(function* (
     writer,
     reader: reader.sql,
     monitor: reader.monitor,
+    trackVersions: reader.trackVersions,
     history: histories,
     queryLog: yield* makeThreadLog,
     taskProgress: (threads: ReadonlyArray<ThreadId> | null) =>

@@ -3,8 +3,9 @@ import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadDetail, ThreadFrame, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Equal, RcMap, Semaphore } from 'effect'
+import { Effect, Equal, RcMap, Semaphore, Stream } from 'effect'
 
+import type { IdleThreadView } from './idle-threads.ts'
 import { pace, watchChanges } from './thread-changes.ts'
 import type { PendingChanges, ThreadChanges } from './thread-changes.ts'
 import { streamingText, unseenTextEvents } from './thread-outputs.ts'
@@ -43,14 +44,17 @@ const changedReadStatus = ({ completedSequence, status }: Sent, readSequence: nu
 }
 
 const replacementOffset = (previous: string, next: string) => {
-  let offset = 0
+  let offset = next.startsWith(previous) ? previous.length : 0
+  let end = Math.min(previous.length, next.length)
 
-  while (
-    offset < previous.length &&
-    offset < next.length &&
-    previous.charCodeAt(offset) === next.charCodeAt(offset)
-  ) {
-    offset++
+  while (offset < end) {
+    const middle = Math.ceil((offset + end) / 2)
+
+    if (next.startsWith(previous.slice(offset, middle), offset)) {
+      offset = middle
+    } else {
+      end = middle - 1
+    }
   }
 
   const last = next.charCodeAt(offset - 1)
@@ -58,7 +62,7 @@ const replacementOffset = (previous: string, next: string) => {
   return last >= 0xd8_00 && last <= 0xdb_ff ? offset - 1 : offset
 }
 
-type Reader = Pick<WorkspaceReader['Service'], 'revision' | 'readThread'>
+type Reader = Pick<WorkspaceReader['Service'], 'revision' | 'readThread' | 'idleThread'>
 
 const queuedReads = Effect.fnUntraced(function* <A>(
   read: (id: ThreadId) => Effect.Effect<A, WorkspaceError>,
@@ -83,10 +87,14 @@ const queuedReads = Effect.fnUntraced(function* <A>(
 
 export const makeThreadWatchReads = Effect.fnUntraced(function* (reader: Reader) {
   return {
+    ...(reader.idleThread && { idleThread: reader.idleThread }),
     revision: yield* queuedReads(reader.revision),
     readThread: yield* queuedReads(reader.readThread),
   }
 })
+
+const checkRun = (detail: ThreadDetail) =>
+  detail.runId !== undefined || detail.status === 'Failed' || detail.status === 'Running'
 
 type Priority = 'Immediate' | 'Paced'
 
@@ -101,136 +109,151 @@ export const watchThread = (
   id: ThreadId,
   readFrame: 'Metadata' | 'Detail' = 'Metadata',
 ) =>
-  watchChanges(changes.subscribe(id), '2 seconds', (inbox, clock) => {
-    const reads = pace(clock, 250_000_000n)
-    const text = pace(clock, 50_000_000n)
-    let sent: Sent | undefined
+  Stream.suspend(() => {
+    let idle: IdleThreadView | undefined
+    const register = reader.idleThread
+    const tick = register ? (wake: () => void) => register({ wake, view: () => idle }) : '2 seconds'
 
-    const urgent = (pending: PendingChanges) =>
-      pending.has('Interactive') || (pending.has('Read') && sent?.status === 'Done')
+    return watchChanges(changes.subscribe(id), tick, (inbox, clock) => {
+      const reads = pace(clock, 250_000_000n)
+      const text = pace(clock, 50_000_000n)
+      let sent: Sent | undefined
 
-    const retry = inbox.wait((pending) => (urgent(pending) ? 0n : reads.remaining()))
+      const urgent = (pending: PendingChanges) =>
+        pending.has('Interactive') || (pending.has('Read') && sent?.status === 'Done')
 
-    const visibleTail = () => (sent?.revision.start === undefined ? tail(id) : undefined)
+      const retry = inbox.wait((pending) => (urgent(pending) ? 0n : reads.remaining()))
 
-    const ahead = () => (visibleTail()?.sequence ?? 0) > (sent?.sequence ?? 0)
+      const visibleTail = () => (sent?.revision.start === undefined ? tail(id) : undefined)
 
-    const needsRefresh = (pending: PendingChanges) =>
-      pending.has('Durable') || pending.has('Branch') || ahead()
+      const ahead = () => (visibleTail()?.sequence ?? 0) > (sent?.sequence ?? 0)
 
-    const take = inbox.takeAfter((pending) => {
-      if (urgent(pending)) {
-        return 0n
-      }
+      const needsRefresh = (pending: PendingChanges) =>
+        pending.has('Durable') || pending.has('Branch') || ahead()
 
-      if (needsRefresh(pending)) {
-        return reads.remaining()
-      }
+      const take = inbox.takeAfter((pending) => {
+        if (urgent(pending)) {
+          return 0n
+        }
 
-      return pending.has('Text') ? text.remaining() : 0n
-    })
+        if (needsRefresh(pending)) {
+          return reads.remaining()
+        }
 
-    const readCurrent = Effect.fnUntraced(function* (priority: Priority) {
-      let remaining = 3
+        return pending.has('Text') ? text.remaining() : 0n
+      })
 
-      while (true) {
+      const readCurrent = Effect.fnUntraced(function* (priority: Priority) {
+        let remaining = 3
+
+        while (true) {
+          reads.mark()
+
+          const saved = yield* reader.readThread(id)
+          const current = saved.detail.starting ? undefined : tail(id)
+
+          if ((current?.sequence ?? 0) <= saved.detail.sequence) {
+            return { ...saved, current }
+          }
+
+          if (--remaining === 0) {
+            return { ...saved, current: undefined }
+          }
+
+          if (priority === 'Paced') {
+            yield* retry
+          }
+        }
+      })
+
+      const refresh = Effect.fnUntraced(function* (
+        priority: Priority,
+        pending?: PendingChanges,
+      ): Effect.fn.Return<ThreadFrame | undefined, WorkspaceError> {
         reads.mark()
 
-        const saved = yield* reader.readThread(id)
-        const current = saved.detail.starting ? undefined : tail(id)
+        const { readSequence, ...revision } = yield* reader.revision(id)
 
-        if ((current?.sequence ?? 0) <= saved.detail.sequence) {
-          return { ...saved, current }
+        if (
+          sent !== undefined &&
+          !pending?.has('Branch') &&
+          Equal.equals(sent.revision, revision) &&
+          !ahead()
+        ) {
+          const status = changedReadStatus(sent, readSequence)
+
+          if (status === undefined) {
+            return
+          }
+
+          if (readFrame === 'Metadata') {
+            sent = { ...sent, status }
+
+            return { _tag: 'Metadata', id, sequence: sent.sequence, status }
+          }
         }
 
-        if (--remaining === 0) {
-          return { ...saved, current: undefined }
+        const { detail, events, current, live } = yield* readCurrent(priority)
+        const unseen = unseenTextEvents(current, detail.sequence, events)
+        const streaming = streamingText(current, detail.sequence, unseen)
+
+        sent = {
+          revision: detailRevision(revision, detail, live),
+          sequence: detail.sequence,
+          completedSequence: projectThreadRun(events).completedSequence,
+          status: detail.status,
+          streaming,
+          unseen,
         }
 
-        if (priority === 'Paced') {
-          yield* retry
+        idle = {
+          id,
+          cwd: detail.cwd,
+          branch: detail.branch ?? null,
+          live,
+          checkRun: checkRun(detail),
+          ahead,
         }
-      }
-    })
 
-    const refresh = Effect.fnUntraced(function* (
-      priority: Priority,
-      pending?: PendingChanges,
-    ): Effect.fn.Return<ThreadFrame | undefined, WorkspaceError> {
-      reads.mark()
+        return { _tag: 'Detail', thread: streaming === '' ? detail : { ...detail, streaming } }
+      })
 
-      const { readSequence, ...revision } = yield* reader.revision(id)
+      return Effect.gen(function* () {
+        if (sent === undefined) {
+          return yield* refresh('Paced')
+        }
 
-      if (
-        sent !== undefined &&
-        !pending?.has('Branch') &&
-        Equal.equals(sent.revision, revision) &&
-        !ahead()
-      ) {
-        const status = changedReadStatus(sent, readSequence)
+        const pending = yield* take
+        const immediate = urgent(pending)
 
-        if (status === undefined) {
+        if (immediate || needsRefresh(pending)) {
+          const frame = yield* refresh(immediate ? 'Immediate' : 'Paced', pending)
+
+          if (frame?._tag !== 'Detail' && pending.has('Text')) {
+            inbox.wake('Text')
+          }
+
+          return frame
+        }
+
+        if (!pending.has('Text')) {
           return
         }
 
-        if (readFrame === 'Metadata') {
-          sent = { ...sent, status }
+        const current = visibleTail()
+        const streaming = streamingText(current, sent.sequence, sent.unseen)
 
-          return { _tag: 'Metadata', id, sequence: sent.sequence, status }
-        }
-      }
-
-      const { detail, events, current, live } = yield* readCurrent(priority)
-      const unseen = unseenTextEvents(current, detail.sequence, events)
-      const streaming = streamingText(current, detail.sequence, unseen)
-
-      sent = {
-        revision: detailRevision(revision, detail, live),
-        sequence: detail.sequence,
-        completedSequence: projectThreadRun(events).completedSequence,
-        status: detail.status,
-        streaming,
-        unseen,
-      }
-
-      return { _tag: 'Detail', thread: streaming === '' ? detail : { ...detail, streaming } }
-    })
-
-    return Effect.gen(function* () {
-      if (sent === undefined) {
-        return yield* refresh('Paced')
-      }
-
-      const pending = yield* take
-      const immediate = urgent(pending)
-
-      if (immediate || needsRefresh(pending)) {
-        const frame = yield* refresh(immediate ? 'Immediate' : 'Paced', pending)
-
-        if (frame?._tag !== 'Detail' && pending.has('Text')) {
-          inbox.wake('Text')
+        if (streaming === sent.streaming) {
+          return
         }
 
-        return frame
-      }
+        const from = replacementOffset(sent.streaming, streaming)
 
-      if (!pending.has('Text')) {
-        return
-      }
+        sent = { ...sent, streaming }
 
-      const current = visibleTail()
-      const streaming = streamingText(current, sent.sequence, sent.unseen)
+        text.mark()
 
-      if (streaming === sent.streaming) {
-        return
-      }
-
-      const from = replacementOffset(sent.streaming, streaming)
-
-      sent = { ...sent, streaming }
-
-      text.mark()
-
-      return { _tag: 'Streaming', from, text: streaming.slice(from) } satisfies ThreadFrame
+        return { _tag: 'Streaming', from, text: streaming.slice(from) } satisfies ThreadFrame
+      })
     })
   })

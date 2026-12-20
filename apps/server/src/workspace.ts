@@ -1,9 +1,5 @@
 import { BunFileSystem } from '@effect/platform-bun'
-import {
-  ReaderPriority,
-  serverDatabase,
-  threadDatabaseReader,
-} from '@harness/agent-loop/thread-database'
+import { ReaderPriority } from '@harness/agent-loop/thread-database'
 import { projectStopSequence, projectThreadStatus } from '@harness/agent-loop/thread-status'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { AttachmentContent, AttachmentId } from '@harness/contracts/input-attachment'
@@ -31,13 +27,14 @@ import type { FileSystem, Scope } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import type { backgroundWatch } from './background-watch.ts'
-import { executionActivity } from './execution-count.ts'
+import type { makeIdleThreads } from './idle-threads.ts'
 import { machineName } from './project-folders.ts'
 import { localProviderUsage } from './provider-usage.ts'
 import { resumeDetail } from './quota-resume-store.ts'
 import { savedTables } from './saved-columns.ts'
 import { readSentAttachment } from './sent-attachment.ts'
 import { projectWork, projectWorkers } from './timeline.ts'
+import { workspaceDatabase } from './workspace-database.ts'
 import { makeWorkspaceJournalReads } from './workspace-journal-reads.ts'
 import { contextMeter, metersFor, modelProvider, noMeterSources } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
@@ -103,6 +100,7 @@ type LocalReader = WorkspaceSnapshots<FileSystem.FileSystem> & {
 export class WorkspaceReader extends Context.Service<
   WorkspaceReader,
   WorkspaceSnapshots & {
+    readonly idleThread?: Effect.Success<ReturnType<typeof makeIdleThreads>>['subscribe']
     readonly idle?: {
       readonly subscribe: (notify: () => void) => Effect.Effect<void, never, Scope.Scope>
       readonly isSettled: (workspace: Workspace) => boolean
@@ -387,17 +385,16 @@ export const localWorkspace = (
   Layer.effect(
     WorkspaceReader,
     Effect.gen(function* () {
-      const database = yield* serverDatabase(filename)
-      const activity = database && executionActivity(database)
-
-      const sqlite = database
-        ? Layer.succeed(SqlClient.SqlClient, database.reader)
-        : threadDatabaseReader(filename)
+      const { database, activity, sqlite, watch } = yield* workspaceDatabase(
+        filename,
+        sources,
+        probeActivity,
+      )
 
       const persistentReader = database
         ? yield* makeReader(
             filename,
-            sources,
+            watch?.sources ?? sources,
             probeActivity,
             database.history.detail,
             activity?.running,
@@ -457,6 +454,7 @@ export const localWorkspace = (
       const detailReads = yield* Semaphore.make(2)
 
       return WorkspaceReader.of({
+        ...(watch && { idleThread: watch.subscribe }),
         ...(database && {
           idle: {
             subscribe: (notify) => database.monitor('workspace', notify),

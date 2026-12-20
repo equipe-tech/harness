@@ -19,6 +19,10 @@ export type MeterSources = {
     readonly worker: ReadonlyArray<ToolDefinition>
   }
   readonly accounts: Effect.Effect<ReadonlyArray<ProviderAccount>>
+  readonly quotaChanges?: {
+    readonly expires: (deadline: number) => void
+    readonly retry: () => void
+  }
 }
 
 export const noMeterSources: MeterSources = {
@@ -99,7 +103,19 @@ export const makeQuotaReader = Effect.fnUntraced(function* (
   sources: MeterSources,
   ids: ReadonlyArray<ThreadId>,
 ) {
-  const readWindow = yield* readQuotaBatch(sql, ids.length)
+  const read = yield* readQuotaBatch(sql, ids.length)
+
+  const readWindow: typeof read = (target) =>
+    read(target).pipe(
+      Effect.map((quota) => {
+        if (quota) {
+          sources.quotaChanges?.expires(quota.resetsAt)
+        }
+
+        return quota
+      }),
+    )
+
   const accounts = yield* Effect.cached(sources.accounts)
 
   const bindings = yield* Effect.cached(
@@ -135,6 +151,10 @@ export const makeQuotaReader = Effect.fnUntraced(function* (
         ? yield* readWindow({ provider, account: chosen, model })
         : yield* defaultQuota(readWindow, provider, listed, model)
     },
-    Effect.orElseSucceed(() => undefined),
+    Effect.orElseSucceed(() => {
+      sources.quotaChanges?.retry()
+
+      return undefined
+    }),
   )
 })
