@@ -115,7 +115,7 @@ bun dev/scripts/memory-retrieval.ts "$cases" > "$results"
 
 The [offline driver](../scripts/memory-retrieval.ts) projects each case into a thread in session order. It takes up to 16 distinct words from the question, longest first, for both searches. It compares the first five events from the keyword scan and FTS5. The answer and evidence labels do not enter the searches. No provider runs.
 
-Each output line gives the number of distinct evidence sessions (`sources`) and how many the scan (`matches`) and the index (`indexed`) recovered. Separate `abstention` cases before counting complete coverage. Several events from one session count once. The timings `scanMs`, `firstMs` and `repeatMs` start after fixture creation. The first indexed search includes construction and the repeat reuses it. The driver fails if the repeated result changes. This measures retrieval. Answer accuracy and transfer require separate evaluation.
+Each output line gives the number of distinct evidence sessions (`sources`) and how many the scan (`matches`) and the index (`indexed`) recovered. Separate `abstention` cases before counting complete coverage. Only those cases can have zero evidence sessions. Several events from one session count once. The timings `scanMs`, `firstMs` and `repeatMs` start after fixture creation. The first indexed search includes construction and the repeat reuses it. The driver fails if the repeated result changes. This measures retrieval. Answer accuracy and transfer require separate evaluation.
 
 ## Compare real model trials (opt-in)
 

@@ -89,11 +89,12 @@ export const makeRetrievalMeasurement = Effect.map(makeThreadLog, (read) =>
     const { events, bySequence } = fixture(item)
     const search = searchTerms(question)
     const thread = ThreadId.make(id)
+    const abstention = id.endsWith('_abs')
     const expected = new Set(sources)
 
     if (
       item.haystack_sessions.length !== item.haystack_session_ids.length ||
-      !expected.size ||
+      (!abstention && !expected.size) ||
       sources.some((key) => !item.haystack_session_ids.includes(key))
     ) {
       throw new Error('Missing evidence sessions.')
@@ -122,7 +123,7 @@ export const makeRetrievalMeasurement = Effect.map(makeThreadLog, (read) =>
     return {
       index,
       type,
-      abstention: id.endsWith('_abs'),
+      abstention,
       sources: expected.size,
       matches: score(matches),
       indexed: score(result.events.map((event) => event.sequence)),
