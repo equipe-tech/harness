@@ -58,6 +58,53 @@ const interceptFirst = (connect: (host: MessagePort, guest: MessagePort) => void
   return { create, started: () => started }
 }
 
+test('a missing stop receipt preserves the completed value and retires the worker', () => {
+  const withheld = Deferred.makeUnsafe<void>()
+
+  const hosts = interceptFirst((host, guest) => {
+    guest.onmessage = ({ data }: { readonly data: WorkerMessage }) => {
+      if (data._tag === 'Stopped') {
+        Deferred.doneUnsafe(withheld, Effect.void)
+      } else {
+        host.postMessage(data)
+      }
+    }
+  })
+
+  return Effect.gen(function* () {
+    const cells = yield* CodeModeCells
+    const store = yield* ThreadStore
+    const id = yield* cells.start(start('6 * 7'))
+
+    yield* Deferred.await(withheld)
+
+    yield* TestClock.adjust('250 millis')
+
+    const result = yield* cells.observe(owner, id, observe)
+
+    expect(result.state).toEqual({ _tag: 'Completed', value: '42' })
+
+    expect((yield* store.read(owner.threadId)).at(-1)).toMatchObject({
+      _tag: 'CellEnded',
+      cellId: id,
+      status: 'Completed',
+      workerShutdown: 'Closed',
+    })
+
+    const next = yield* cells.start(start('9'))
+    const replacement = yield* cells.observe(owner, next, observe)
+
+    expect(replacement.state).toEqual({ _tag: 'Completed', value: '9' })
+    expect(hosts.started()).toBe(2)
+  }).pipe(
+    Effect.provide(services),
+    Effect.provideService(CellWorkerFactory, hosts.create),
+    Effect.provide(TestClock.layer()),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
 test('a clean stop cannot admit a result that playback rejected', () => {
   const hosts = interceptFirst((host, guest) => {
     guest.onmessage = ({ data }: { readonly data: WorkerMessage }) => {
