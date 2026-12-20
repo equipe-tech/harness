@@ -463,9 +463,6 @@ export const threadExecutionLayer = <E>(
       const command = Effect.provideService(ReaderPriority, 'Command')
       const cancel = Effect.provideService(ReaderPriority, 'Cancel')
 
-      const submitCommand = <A>(send: () => Effect.Effect<A, WorkspaceError>) =>
-        submissions.withPermit(command(Effect.suspend(send)))
-
       return ThreadExecution.of({
         ...threadAttachments(database, fs),
         checkout: environment.checkout,
@@ -478,11 +475,13 @@ export const threadExecutionLayer = <E>(
             Effect.map((receipt) => Option.isSome(receipt) && receipt.value.resume === undefined),
           ),
         submit: (request, mentions) =>
-          submitCommand(() =>
-            Effect.map(submitFromClient(request, mentions), ({ inputId }) => inputId),
+          submitFromClient(request, mentions).pipe(
+            command,
+            Semaphore.withPermit(submissions),
+            Effect.map(({ inputId }) => inputId),
           ),
         submitReply: (request, reopen) =>
-          submitCommand(() => submitReply(database, request, reopen, submitFromClient(request))),
+          command(submitReply(database, request, reopen, submitFromClient(request), submissions)),
         cancel: (id, runId) => cancel(tasks.cancel(id, runId)),
         setQuotaResume: quotaResumes.set,
         continueWithModel: quotaResumes.continueWith,
