@@ -83,29 +83,35 @@ test('a stable response keeps its identity until a late tool result or item chan
   expect(contextMessages(before)).toMatchObject([{ items: [{ toolCallId }] }])
 })
 
+const reply = (id: string, text: string): ThreadEventData => ({
+  _tag: 'ItemCompleted',
+  runId,
+  responseId: ResponseId.make(id),
+  item: { _tag: 'AssistantText', text },
+})
+
 test('two continuations of the same history keep their own messages at the same sequence', () => {
   const initial = held([queued('first')])
 
   const branch = (text: string) => {
-    const next = [
-      ...initial,
-      {
-        _tag: 'ItemCompleted',
-        runId,
-        responseId: ResponseId.make('reply'),
-        item: { _tag: 'AssistantText', text },
-        sequence: 2,
-        recordedAt: null,
-      } as const,
-    ]
+    const next = [...initial, { ...reply('reply', text), sequence: 2, recordedAt: null }]
 
     followHistory(initial, next)
 
-    return contextMessages(modelContext(next))
+    return next
   }
 
-  expect(branch('One')).toMatchObject([{ items: [{ text: 'One' }] }])
-  expect(branch('Two')).toMatchObject([{ items: [{ text: 'Two' }] }])
+  const first = branch('One')
+  const before = modelContext(first)
+  const ended = [...first, { _tag: 'RunEnded', runId, sequence: 3, recordedAt: null } as const]
+
+  followHistory(first, ended)
+
+  const after = modelContext(ended)
+
+  expect(after.tail[0]).toBe(before.tail[0])
+  expect(contextMessages(after)).toMatchObject([{ items: [{ text: 'One' }] }])
+  expect(contextMessages(modelContext(branch('Two')))).toMatchObject([{ items: [{ text: 'Two' }] }])
 })
 
 test('a planned acceptance leaves the input queued in the saved history', () => {
@@ -114,6 +120,44 @@ test('a planned acceptance leaves the input queued in the saved history', () => 
 
   expect(pendingInput(planned)).toEqual([])
   expect(pendingInput(saved).map(accountOf)).toEqual(['first'])
+})
+
+test('a committed response reuses earlier entries without replaying a planned acceptance', () => {
+  const committed = sequenced([
+    reply('first', 'Earlier'),
+    queued('first'),
+    reply('second', 'Committed'),
+  ])
+
+  const saved = committed.slice(0, 2)
+
+  followHistory(undefined, saved)
+
+  const planned = modelContext(withAcceptedInput(saved, pendingInput(saved), runId))
+
+  expect(contextMessages(planned)).toMatchObject([
+    { items: [{ text: 'Earlier' }] },
+    { _tag: 'UserMessage', text: 'Start' },
+  ])
+
+  followHistory(saved, committed)
+
+  const current = modelContext(committed)
+
+  expect(current.tail[0]).toBe(planned.tail[0])
+
+  expect(contextMessages(current)).toEqual([
+    {
+      _tag: 'ModelResponse',
+      responseId: ResponseId.make('first'),
+      items: [{ _tag: 'AssistantText', text: 'Earlier' }],
+    },
+    {
+      _tag: 'ModelResponse',
+      responseId: ResponseId.make('second'),
+      items: [{ _tag: 'AssistantText', text: 'Committed' }],
+    },
+  ])
 })
 
 test('a shared last event cannot import pending input from a different prefix', () => {

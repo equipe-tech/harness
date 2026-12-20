@@ -255,7 +255,7 @@ const historyReader = (
   const peek = Effect.fnUntraced(function* (threadId: ThreadId) {
     histories.expire(yield* Clock.currentTimeMillis)
 
-    const cached = histories.peek(threadId)
+    const cached = histories.peek(threadId) ?? histories.peekReserve(threadId)
 
     if (cached === undefined || (cached.archive && !cached.prefix)) {
       return undefined
