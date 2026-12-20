@@ -91,6 +91,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0083](0083-pace-cell-worker-starts.md) | Pace cell worker starts | Accepted |
 | [0084](0084-share-connections-for-thread-locks.md) | Share connections for thread locks | Accepted |
 | [0085](0085-confirm-local-run-activity.md) | Confirm local run activity | Accepted |
+| [0086](0086-locate-tool-sources-in-run-checkpoints.md) | Locate tool sources in run checkpoints | Accepted |
 
 ## When to write an ADR
 

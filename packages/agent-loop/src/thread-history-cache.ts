@@ -18,6 +18,7 @@ import { needsFullHistory, reduceRunHistory, reopensArchive } from './run-histor
 import type { RunRead } from './run-history.ts'
 import { readHistoryRows, readSavedHistory } from './saved-thread-history.ts'
 import type { SavedRow } from './saved-thread-history.ts'
+import { readEventSources } from './saved-thread-log.ts'
 import { isReaderAdmissionFailure } from './thread-store-error.ts'
 
 export const retainedCharacters = 64 * 1024 * 1024
@@ -398,6 +399,13 @@ const historyReader = (
       checkpoint: (writer: SqlClient.SqlClient, id: ThreadId) =>
         checkpoints.write(writer, id, histories.peek(id)),
       read: (threadId: ThreadId) => load(threadId),
+      readForSequence: Effect.fnUntraced(function* (threadId: ThreadId, sequence: number) {
+        histories.expire(yield* Clock.currentTimeMillis)
+
+        return yield* readEventSources(sql, threadId, sequence, histories.peek(threadId)).pipe(
+          Effect.catchIf(missingHistoryRevisions, () => Effect.sync(discard)),
+        )
+      }),
       readForFollow: (threadId: ThreadId, after: number) => load(threadId, { after }),
       readForRun: (threadId: ThreadId, inputId?: InputId) => load(threadId, { inputId }),
       peek: (threadId: ThreadId) =>

@@ -4,7 +4,9 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, Option } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 
+import { toolSourceSequences } from './archived-tool-sources.ts'
 import { waitedCell } from './cell-collection.ts'
+import type { CachedHistory } from './history-retention.ts'
 import { recallToolName } from './recall-records.ts'
 import { readHistoryRows } from './saved-thread-history.ts'
 import type { SavedRow } from './saved-thread-history.ts'
@@ -164,6 +166,92 @@ export const readSavedLog = Effect.fnUntraced(function* (
   }
 
   return events.sort((left, right) => left.sequence - right.sequence)
+})
+
+const toolSourceLimit = 128
+
+const readToolSources = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  thread: ThreadId,
+  target: Finished,
+  history: CachedHistory,
+) {
+  const selected = toolSourceSequences(history, target, toolSourceLimit)
+
+  if (!selected) {
+    return undefined
+  }
+
+  const { sequences, after } = selected
+
+  const events = yield* readBatches(sql, thread)(
+    sql`
+      (SELECT schema_version FROM pragma_schema_version) = ${history.schema}
+      AND COALESCE((SELECT revision FROM thread_history_revisions WHERE thread_id = ${thread}), 0) = ${history.revision}
+      AND sequence IN (
+        SELECT value FROM json_each(${JSON.stringify([...sequences])})
+        UNION ALL
+        SELECT sequence FROM thread_events WHERE thread_id = ${thread} AND sequence > ${after}
+        LIMIT ${toolSourceLimit + 1}
+      )
+    `,
+    toolSourceLimit,
+  ).pipe(Effect.catchTag('ToolFailure', () => Effect.succeed([])))
+
+  const source = events.find((event) => event.sequence === target.sequence)
+
+  if (
+    source?._tag !== 'ToolCallFinished' ||
+    source.runId !== target.runId ||
+    events.filter((event) => event.sequence <= after).length !== sequences.size
+  ) {
+    return undefined
+  }
+
+  return events.sort((left, right) => left.sequence - right.sequence)
+})
+
+export const readEventSources = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  thread: ThreadId,
+  sequence: number,
+  history?: CachedHistory,
+) {
+  const rows = yield* sql<SavedRow>`
+    WITH target AS MATERIALIZED (
+      SELECT sequence, payload, recorded_at AS recordedAt FROM thread_events
+      WHERE thread_id = ${thread} AND sequence = ${sequence}
+    )
+    SELECT sequence, payload, recordedAt FROM target
+    UNION ALL
+    SELECT a.sequence, a.payload, a.recorded_at
+    FROM target t CROSS JOIN thread_events a
+    WHERE json_extract(t.payload, '$._tag') = 'InputQueued'
+      AND a.thread_id = ${thread} AND a.sequence = ${sequence} + 1
+      AND json_extract(a.payload, '$._tag') = 'InputAccepted'
+    ORDER BY sequence
+  `
+
+  const { events } = yield* readHistoryRows(rows, 0)
+  const [event, next] = events
+
+  if (!event || event._tag === 'ItemCompleted' || event._tag === 'QuestionAnswered') {
+    return events
+  }
+
+  if (
+    event._tag === 'InputQueued' &&
+    next?._tag === 'InputAccepted' &&
+    event.inputId === next.inputId
+  ) {
+    return events
+  }
+
+  if (event._tag === 'ToolCallFinished' && history) {
+    return yield* readToolSources(sql, thread, event, history)
+  }
+
+  return undefined
 })
 
 export const makeLogReader = (sql: SqlClient.SqlClient) => (id: ThreadId, query: LogQuery) =>

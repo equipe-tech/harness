@@ -79,6 +79,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0083](adr/0083-pace-cell-worker-starts.md) | Pace cell worker starts | Accepted |
 | [0084](adr/0084-share-connections-for-thread-locks.md) | Share connections for thread locks | Accepted |
 | [0085](adr/0085-confirm-local-run-activity.md) | Confirm local run activity | Accepted |
+| [0086](adr/0086-locate-tool-sources-in-run-checkpoints.md) | Locate tool sources in run checkpoints | Accepted |
 
 ADR-0009 and ADR-0011 supersede ADR-0004 and ADR-0008. ADR-0031 supersedes ADR-0006, ADR-0007, and ADR-0010, which superseded ADR-0005. ADR-0033 supersedes items 7 and 11 of ADR-0031. ADR-0034 amends the worker settings rules of ADR-0031 and ADR-0033. ADR-0035 amends the question shape of ADR-0023. ADR-0036 amends the number of ChatGPT credentials in ADR-0016 and the account choice of ADR-0018. ADR-0068 supersedes ADR-0050.
 
@@ -178,7 +179,11 @@ For views too large to compress, the cache keeps weak references to the last 16 
 
 After a server append commits, the store can save a [run checkpoint](../../packages/agent-loop/src/run-checkpoint.ts) for the latest resident reduction. It records the cut, earlier sequences still needed, the covered endpoint and count, and identifier fingerprints. A cold run or follower can fetch the earlier events and the range from the cut in one statement that checks the revision and schema. The store validates the returned events and checks later references before using the view. Changes to earlier history clear the checkpoint. A missing, incompatible or damaged index falls back to a full read. [ADR-0081](adr/0081-checkpoint-the-run-history-index.md) describes the format and migration.
 
-`ThreadStore.read` always returns the complete history, including for recall, cell replay and cancellation receipts. Standalone stores read the full history for these calls. Filtered logs and explicit thread references use the [bounded log reader](../../packages/agent-loop/src/saved-thread-log.ts) in a read transaction. Reducing a cache entry changes neither the event log nor the compaction policy.
+`ThreadStore.read` always returns the complete history, including for cell replay and cancellation receipts. Standalone stores read the full history for these calls. Reducing a cache entry changes neither the event log nor the compaction policy.
+
+For a single local sequence, [recall](../../packages/tools/src/recall.ts) reads the requested event and checks for an adjacent input acceptance in one [SQLite statement](../../packages/agent-loop/src/saved-thread-log.ts). A completed item, a question answer or an input with a matching acceptance can be read independently of the rest of the thread.
+
+For a tool result, a resident reduction can supply [source positions](../../packages/agent-loop/src/archived-tool-sources.ts). The reader fetches the arguments, cell activity, nested recall calls, result and new events from SQLite. The same statement checks the thread revision and schema. An unavailable or oversized selection falls back to the full history. [ADR-0086](adr/0086-locate-tool-sources-in-run-checkpoints.md) describes the checkpoint extension. Delayed input acceptances, run notes, ranges and keyword searches use the full history. Filtered logs and explicit thread references use the bounded log reader in a read transaction.
 
 [Thread detail](../../apps/server/src/workspace-thread-history.ts) can extend a complete agent history without refreshing its age. While clients subscribe to a thread, the server can also keep a complete detail history in the space left by agent histories and the compressed reserve. Subscriptions share one loading permit per thread. Each reader checks the revision, schema and new events, including after waiting for another reader. A transaction skips the wait. If revision coverage or event timestamps are missing, the reader uses the full compatibility query. The workspace reader shares timelines and worker summaries by event array identity. Branch, quota and liveness checks still run on each request.
 

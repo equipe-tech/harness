@@ -1,5 +1,6 @@
 import {
   recallEvents,
+  recallSequence,
   recallToolName,
   readReferencedInput,
 } from '@harness/agent-loop/thread-recall'
@@ -161,16 +162,19 @@ export const makeRecall = Effect.gen(function* () {
   }
 
   const readLocal = (threadId: ThreadId, { log, ...request }: typeof recallArguments.Type) => {
+    const sequence = recallSequence(request)
+
     const history =
       log && (log.source || log.from !== undefined || log.through !== undefined)
         ? store.readLog(threadId, log)
-        : store
-            .read(threadId)
-            .pipe(
-              Effect.mapError(
-                () => new ToolFailure({ message: 'Could not read the thread events.' }),
-              ),
-            )
+        : (sequence === undefined
+            ? store.read(threadId)
+            : store.readForSequence(threadId, sequence)
+          ).pipe(
+            Effect.mapError(
+              () => new ToolFailure({ message: 'Could not read the thread events.' }),
+            ),
+          )
 
     return history.pipe(
       Effect.flatMap((events) =>
