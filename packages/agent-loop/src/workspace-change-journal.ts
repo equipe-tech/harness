@@ -92,11 +92,28 @@ const triggers = sources.flatMap(({ table, key, kind }) =>
   }),
 )
 
-const readCursor = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, signature: string) {
+export type JournalCoverage = { readonly signature: string; readonly version: number }
+
+const schemaVersion = (sql: SqlClient.SqlClient) =>
+  sql<{ readonly schema_version: number }>`PRAGMA schema_version`.pipe(
+    Effect.map(([row]) => row?.schema_version),
+  )
+
+const coverage = (sql: SqlClient.SqlClient, signature: string) =>
+  Effect.map(schemaVersion(sql), (version) =>
+    version === undefined ? null : { signature, version },
+  )
+
+const readCursor = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  signature: string,
+  version?: number,
+) {
   const [cursor] = yield* sql`
     SELECT epoch, sequence FROM workspace_change_cursor
     WHERE singleton = 1 AND sources = ${signature}
       AND schema_cookie = (SELECT schema_version FROM pragma_schema_version)
+      AND schema_cookie = COALESCE(${version ?? null}, schema_cookie)
       AND NOT EXISTS (SELECT 1 FROM workspace_changes WHERE sequence > workspace_change_cursor.sequence)
   `
 
@@ -126,14 +143,29 @@ const inspect = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   return { signature, required, cursor, definitions }
 })
 
-export const workspaceJournalReady = (sql: SqlClient.SqlClient) =>
-  Effect.map(inspect(sql), ({ cursor }) => cursor !== null)
+export const workspaceJournalCoverage = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+  const { cursor, signature } = yield* inspect(sql)
+
+  return cursor === null ? undefined : yield* coverage(sql, signature)
+})
+
+export const matchesJournalCoverage = (sql: SqlClient.SqlClient, known: JournalCoverage) =>
+  readCursor(sql, known.signature, known.version).pipe(
+    Effect.map((cursor) => cursor !== null),
+    Effect.catchIf(
+      (error) => error.reason._tag === 'UnknownError',
+      (error) =>
+        Effect.flatMap(schemaVersion(sql), (version) =>
+          version === known.version ? Effect.fail(error) : Effect.succeed(false),
+        ),
+    ),
+  )
 
 export const installWorkspaceJournal = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   const { cursor, signature, required, definitions } = yield* inspect(sql)
 
   if (cursor !== null) {
-    return
+    return yield* coverage(sql, signature)
   }
 
   for (const trigger of [trim, rotate, ...triggers]) {
@@ -156,6 +188,8 @@ export const installWorkspaceJournal = Effect.fnUntraced(function* (sql: SqlClie
     INSERT INTO workspace_change_cursor
     SELECT 1, ${signature}, ${sql.literal(randomEpoch)}, 0, schema_version FROM pragma_schema_version
   `
+
+  return yield* coverage(sql, signature)
 })
 
 const readChanges = Effect.fnUntraced(function* (

@@ -1,7 +1,7 @@
 import { BunFileSystem } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import type { ThreadId } from '@harness/contracts/ids'
-import { Context, Effect, Layer, LayerMap, Option } from 'effect'
+import { Context, Effect, Layer, LayerMap, Option, Semaphore } from 'effect'
 import { Reactivity } from 'effect/reactivity'
 import { SqlClient } from 'effect/sql'
 
@@ -12,7 +12,8 @@ import type { TaskProgressRow } from './database-protocol.ts'
 import { decodeTaskProgress } from './open-task-runs.ts'
 import { makeThreadHistoryCache } from './thread-history-cache.ts'
 import { makeThreadLog } from './thread-log.ts'
-import { workspaceChanges, workspaceJournalReady } from './workspace-change-journal.ts'
+import { matchesJournalCoverage, workspaceChanges } from './workspace-change-journal.ts'
+import type { JournalCoverage } from './workspace-change-journal.ts'
 
 export { canonicalDatabase } from './database-path.ts'
 
@@ -46,6 +47,36 @@ const inlineWriter = (filename: string) =>
     : Layer.unwrap(canonicalDatabase(filename).pipe(Effect.map(ThreadDatabaseWriters.get))).pipe(
         Layer.provide([processWriters, BunFileSystem.layer]),
       )
+
+const eventSchema = (reader: SqlClient.SqlClient, writer: SqlClient.SqlClient) => {
+  const guard = Semaphore.makeUnsafe(1)
+  let verified: JournalCoverage | undefined
+
+  return Effect.fnUntraced(function* <E>(inspect: Effect.Effect<JournalCoverage | null, E>) {
+    const prior = verified
+
+    if (prior && (yield* matchesJournalCoverage(reader, prior))) {
+      return
+    }
+
+    if (
+      Option.isSome(yield* Effect.serviceOption(writer.transactionService)) ||
+      Option.isSome(yield* Effect.serviceOption(reader.transactionService))
+    ) {
+      return yield* Effect.asVoid(inspect)
+    }
+
+    yield* guard.withPermit(
+      Effect.gen(function* () {
+        if (verified && verified !== prior && (yield* matchesJournalCoverage(reader, verified))) {
+          return
+        }
+
+        verified = (yield* inspect) ?? undefined
+      }),
+    )
+  })
+}
 
 const openServerDatabase = Effect.fnUntraced(function* (
   filename: string,
@@ -90,8 +121,6 @@ const openServerDatabase = Effect.fnUntraced(function* (
 
   const reader = yield* databasePool(filename, true, start)
 
-  let verifiedSchemaVersion: number | null = null
-
   return {
     filename,
     writer,
@@ -103,11 +132,7 @@ const openServerDatabase = Effect.fnUntraced(function* (
       Effect.flatMap(reader.taskProgress(threads), decodeOptionalTaskProgress),
     workspaceSnapshot: reader.workspaceSnapshot,
     workspaceChanges: workspaceChanges(reader.sql),
-    isEventSchemaReady: (version: number | undefined) =>
-      verifiedSchemaVersion === version ? workspaceJournalReady(reader.sql) : Effect.succeed(false),
-    markEventSchemaReady: (version: number) => {
-      verifiedSchemaVersion = version
-    },
+    ensureEventSchema: eventSchema(reader.sql, writer.sql),
     subscribeTasks: (notify: () => void) => subscribe(tasks, notify),
     notifyHistory: (id: ThreadId) => changes.invalidateUnsafe(historyKeys(id)),
     subscribeHistory: (id: ThreadId | undefined, notify: () => void) =>

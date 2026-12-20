@@ -38,7 +38,7 @@ import {
   workspaceStateStatus,
   workspaceStateTriggers,
 } from './thread-workspace-state.ts'
-import { installWorkspaceJournal, workspaceJournalReady } from './workspace-change-journal.ts'
+import { installWorkspaceJournal, workspaceJournalCoverage } from './workspace-change-journal.ts'
 
 export { isReaderAdmissionFailure, ThreadStoreError, workspaceStateTriggers }
 
@@ -188,11 +188,6 @@ export const readTaskProgress = (filename: string, threads: ReadonlyArray<Thread
 const eventColumns = (db: SqlClient.SqlClient) =>
   db<{ name: string }>`SELECT name FROM pragma_table_info('thread_events')`
 
-const readSchemaVersion = (db: SqlClient.SqlClient) =>
-  db<{ readonly schema_version: number }>`PRAGMA schema_version`.pipe(
-    Effect.map(([row]) => row?.schema_version),
-  )
-
 const needsEventMigration = Effect.fnUntraced(function* (reader: SqlClient.SqlClient) {
   if (!hasRecordedAt(yield* eventColumns(reader))) {
     return true
@@ -211,122 +206,122 @@ const needsEventMigration = Effect.fnUntraced(function* (reader: SqlClient.SqlCl
   )
 })
 
+const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
+  sql.withTransaction(
+    Effect.gen(function* () {
+      const current = yield* eventColumns(sql)
+
+      if (current.length === 0) {
+        yield* sql`
+        CREATE TABLE thread_events (
+          thread_id TEXT NOT NULL,
+          sequence INTEGER NOT NULL CHECK (sequence > 0),
+          payload TEXT NOT NULL,
+          recorded_at INTEGER,
+          PRIMARY KEY (thread_id, sequence)
+        ) WITHOUT ROWID
+      `
+      } else if (!hasRecordedAt(current)) {
+        yield* sql`ALTER TABLE thread_events ADD COLUMN recorded_at INTEGER`
+      }
+
+      yield* sql`
+      CREATE INDEX IF NOT EXISTS thread_events_account_binding
+      ON thread_events (thread_id, sequence) WHERE ${accountBinding(sql)}
+    `
+
+      yield* sql`
+      CREATE INDEX IF NOT EXISTS thread_events_input_receipt
+      ON thread_events (thread_id, json_extract(payload, '$.inputId'), sequence)
+      WHERE ${receiptEvent(sql)}
+    `
+
+      yield* sql`
+      CREATE INDEX IF NOT EXISTS thread_events_assistant_text
+      ON thread_events (thread_id, sequence) WHERE ${assistantText(sql)}
+    `
+
+      for (const index of yield* eventIndexes(sql, storeIndexes)) {
+        if (index.outdated) {
+          yield* sql`DROP INDEX ${sql(index.name)}`
+        }
+      }
+
+      yield* sql`
+      CREATE INDEX IF NOT EXISTS thread_events_activity_time
+      ON thread_events (thread_id, sequence, recorded_at)
+    `
+
+      yield* sql`
+      CREATE INDEX IF NOT EXISTS thread_events_lifecycle
+      ON thread_events (thread_id, sequence, recorded_at, payload) WHERE ${lifecycleEvent(sql)}
+    `
+
+      yield* sql`DROP INDEX IF EXISTS thread_events_task_waits`
+
+      yield* sql`
+      CREATE INDEX IF NOT EXISTS thread_events_worker_progress
+      ON thread_events (thread_id, sequence, json_extract(payload, '$._tag'), payload)
+      WHERE ${workerProgress(sql)}
+    `
+
+      yield* installOpenTaskRuns(sql)
+
+      yield* installWorkspaceState(sql)
+
+      yield* installCellStorage(sql)
+
+      if (server) {
+        yield* installProjectionRevisions(sql)
+
+        yield* installHistoryRevisions(sql)
+
+        return yield* installWorkspaceJournal(sql)
+      }
+
+      return null
+    }),
+  )
+
+const inspectEvents = (reader: SqlClient.SqlClient, writer: SqlClient.SqlClient) =>
+  reader
+    .withTransaction(
+      Effect.gen(function* () {
+        if (
+          (yield* needsEventMigration(reader)) ||
+          !(yield* projectionRevisionsReady(reader)) ||
+          !(yield* historyRevisionCoverage(reader)).ready
+        ) {
+          return undefined
+        }
+
+        return yield* workspaceJournalCoverage(reader)
+      }),
+    )
+    .pipe(
+      Effect.flatMap((checked) =>
+        checked === undefined ? migrateEvents(writer, true) : Effect.succeed(checked),
+      ),
+    )
+
 const eventDatabase = (filename: string) =>
   Layer.effect(
     SqlClient.SqlClient,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const database = yield* serverDatabase(filename)
-      const reader = database?.reader ?? sql
 
-      if (database && (yield* database.isEventSchemaReady(yield* readSchemaVersion(reader)))) {
-        return reader
+      if (database) {
+        yield* database.ensureEventSchema(inspectEvents(database.reader, sql))
+
+        return database.reader
       }
 
-      const verified =
-        database === undefined
-          ? (yield* needsEventMigration(reader))
-            ? undefined
-            : null
-          : yield* reader.withTransaction(
-              Effect.gen(function* () {
-                if (
-                  (yield* needsEventMigration(reader)) ||
-                  !(yield* projectionRevisionsReady(reader)) ||
-                  !(yield* historyRevisionCoverage(reader)).ready ||
-                  !(yield* workspaceJournalReady(reader))
-                ) {
-                  return undefined
-                }
-
-                return (yield* readSchemaVersion(reader)) ?? null
-              }),
-            )
-
-      const schemaVersion =
-        verified !== undefined
-          ? verified
-          : yield* sql.withTransaction(
-              Effect.gen(function* () {
-                const current = yield* eventColumns(sql)
-
-                if (current.length === 0) {
-                  yield* sql`
-                    CREATE TABLE thread_events (
-                      thread_id TEXT NOT NULL,
-                      sequence INTEGER NOT NULL CHECK (sequence > 0),
-                      payload TEXT NOT NULL,
-                      recorded_at INTEGER,
-                      PRIMARY KEY (thread_id, sequence)
-                    ) WITHOUT ROWID
-                  `
-                } else if (!hasRecordedAt(current)) {
-                  yield* sql`ALTER TABLE thread_events ADD COLUMN recorded_at INTEGER`
-                }
-
-                yield* sql`
-                  CREATE INDEX IF NOT EXISTS thread_events_account_binding
-                  ON thread_events (thread_id, sequence) WHERE ${accountBinding(sql)}
-                `
-
-                yield* sql`
-                  CREATE INDEX IF NOT EXISTS thread_events_input_receipt
-                  ON thread_events (thread_id, json_extract(payload, '$.inputId'), sequence)
-                  WHERE ${receiptEvent(sql)}
-                `
-
-                yield* sql`
-                  CREATE INDEX IF NOT EXISTS thread_events_assistant_text
-                  ON thread_events (thread_id, sequence) WHERE ${assistantText(sql)}
-                `
-
-                for (const index of yield* eventIndexes(sql, storeIndexes)) {
-                  if (index.outdated) {
-                    yield* sql`DROP INDEX ${sql(index.name)}`
-                  }
-                }
-
-                yield* sql`
-                  CREATE INDEX IF NOT EXISTS thread_events_activity_time
-                  ON thread_events (thread_id, sequence, recorded_at)
-                `
-
-                yield* sql`
-                  CREATE INDEX IF NOT EXISTS thread_events_lifecycle
-                  ON thread_events (thread_id, sequence, recorded_at, payload) WHERE ${lifecycleEvent(sql)}
-                `
-
-                yield* sql`DROP INDEX IF EXISTS thread_events_task_waits`
-
-                yield* sql`
-                  CREATE INDEX IF NOT EXISTS thread_events_worker_progress
-                  ON thread_events (thread_id, sequence, json_extract(payload, '$._tag'), payload)
-                  WHERE ${workerProgress(sql)}
-                `
-
-                yield* installOpenTaskRuns(sql)
-
-                yield* installWorkspaceState(sql)
-
-                yield* installCellStorage(sql)
-
-                if (database) {
-                  yield* installProjectionRevisions(sql)
-
-                  yield* installHistoryRevisions(sql)
-
-                  yield* installWorkspaceJournal(sql)
-                }
-
-                return (yield* readSchemaVersion(sql)) ?? null
-              }),
-            )
-
-      if (database !== undefined && schemaVersion !== null) {
-        database.markEventSchemaReady(schemaVersion)
+      if (yield* needsEventMigration(sql)) {
+        yield* migrateEvents(sql, false)
       }
 
-      return reader
+      return sql
     }),
   ).pipe(Layer.provide(threadDatabaseWriter(filename)))
 

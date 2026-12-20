@@ -1,51 +1,14 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
-import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { Effect, FileSystem } from 'effect'
-import type { SqlError } from 'effect/sql/SqlError'
+import { Effect } from 'effect'
 
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import { ThreadStore } from './thread-store.ts'
-
-type ReadChanges = NonNullable<
-  Effect.Success<ReturnType<typeof serverDatabase>>
->['workspaceChanges']
-
-const seedCatalog = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem
-  const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
-  using seed = new Database(filename)
-
-  seed.exec(`
-    CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT) WITHOUT ROWID;
-    CREATE TABLE thread_starts (id TEXT PRIMARY KEY, request TEXT) WITHOUT ROWID;
-    CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT) WITHOUT ROWID;
-    CREATE TABLE unrelated (value TEXT);
-  `)
-
-  return filename
-})
-
-const open = <A, E>(
-  filename: string,
-  use: (read: ReadChanges, external: Database) => Effect.Effect<A, E>,
-) =>
-  Effect.gen(function* () {
-    const database = yield* serverDatabase(filename)
-
-    if (!database) {
-      return yield* Effect.die('Missing server database')
-    }
-
-    using external = new Database(filename)
-
-    return yield* use(database.workspaceChanges, external)
-  }).pipe(
-    Effect.provide(ThreadStore.sqlite(filename)),
-    Effect.provide(threadDatabaseWorkers(filename)),
-  )
+import { open, seedCatalog, withJournal } from './workspace-change-journal.fixture.ts'
+import type { ReadChanges } from './workspace-change-journal.fixture.ts'
+import { installWorkspaceJournal } from './workspace-change-journal.ts'
 
 const baseline = Effect.fnUntraced(function* (read: ReadChanges) {
   const result = yield* read()
@@ -58,14 +21,6 @@ const baseline = Effect.fnUntraced(function* (read: ReadChanges) {
 
   return result.cursor
 })
-
-const withJournal = (use: (read: ReadChanges, db: Database) => Effect.Effect<void, SqlError>) =>
-  Effect.flatMap(seedCatalog, (filename) => open(filename, use)).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
 
 test('external commits invalidate both sides of moves, but rollbacks and unrelated writes do not advance the cursor', () =>
   withJournal((read, db) =>
@@ -390,7 +345,7 @@ test('a substituted event trigger disables replay until migration rebuilds the p
     Effect.runPromise,
   ))
 
-test('event opens on the same workers repair a deleted cursor without a schema change', () =>
+test('event opens on the same workers keep valid cursors and repair missing or altered coverage', () =>
   Effect.gen(function* () {
     const filename = yield* seedCatalog
 
@@ -430,6 +385,36 @@ test('event opens on the same workers repair a deleted cursor without a schema c
       expect((yield* database.workspaceChanges(repaired))?.changes).toEqual([
         { kind: 'Thread', id: 'missed' },
       ])
+
+      for (const change of [
+        "UPDATE workspace_change_cursor SET sources = 'threads'",
+        'DROP TABLE workspace_changes',
+        'DROP TABLE workspace_change_cursor',
+      ]) {
+        const prior = yield* baseline(database.workspaceChanges)
+
+        yield* reopen
+
+        expect(yield* baseline(database.workspaceChanges)).toEqual(prior)
+
+        external.exec(change)
+
+        yield* reopen
+
+        expect((yield* baseline(database.workspaceChanges)).epoch).not.toBe(prior.epoch)
+      }
+
+      external.exec('DROP INDEX thread_events_input_receipt')
+
+      yield* installWorkspaceJournal(database.writer.sql)
+
+      yield* reopen
+
+      expect(
+        external
+          .query("SELECT name FROM sqlite_schema WHERE name = 'thread_events_input_receipt'")
+          .values(),
+      ).toEqual([['thread_events_input_receipt']])
     }).pipe(Effect.provide(threadDatabaseWorkers(filename)))
   }).pipe(
     Effect.scoped,
