@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
@@ -14,7 +15,9 @@ import {
   responseEnded,
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { pollUntil, run, threadProject } from './scenario.test-utils.ts'
+import { failure, pollUntil, run, threadProject } from './scenario.test-utils.ts'
+import { storedThread } from './thread-attempt.ts'
+import { makeThreadEnvironment } from './thread-environment.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 
 const endedRuns = (events: ReadonlyArray<ThreadEvent>) =>
@@ -71,3 +74,73 @@ test('keeps the provider of a working directory across runs', async () => {
   expect(observed.requests).toBe(2)
   expect(observed.lifecycle).toEqual([`built ${observed.cwd}`])
 })
+
+test('releases old directories while active runs and recent visits keep their providers', async () => {
+  const built: Array<string> = []
+  const released: Array<string> = []
+  const provider = scriptedProvider([])
+
+  const providers = (cwd: string) =>
+    Layer.effect(
+      ModelProvider,
+      Effect.acquireRelease(
+        Effect.sync(() => built.push(cwd)),
+        () => Effect.sync(() => released.push(cwd)),
+      ).pipe(Effect.andThen(ModelProvider)),
+    ).pipe(Layer.provide(provider.layer))
+
+  await run(
+    Effect.gen(function* () {
+      const { fs, directory, database, id, cwd } = yield* threadProject
+      const thread = Option.getOrThrow(yield* storedThread(database, id))
+      const { runtime } = yield* makeThreadEnvironment(database, providers, () => undefined)
+      const visit = (path: string) => Effect.scoped(runtime({ ...thread, cwd: path }))
+      const path = (index: number) => join(directory, String(index))
+
+      yield* runtime(thread)
+
+      for (let index = 0; index < 128; index++) {
+        yield* fs.makeDirectory(path(index))
+
+        yield* visit(path(index))
+      }
+
+      yield* visit(path(0))
+
+      yield* visit(cwd)
+
+      expect(built).toHaveLength(129)
+      expect(released).toEqual([path(1)])
+
+      yield* visit(path(1))
+
+      expect(built.at(-1)).toBe(path(1))
+      expect(released).toEqual([path(1), path(2)])
+    }),
+  )
+
+  expect(released.toSorted()).toEqual(built.toSorted())
+})
+
+test('retries a failed provider build on the next run', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+      const thread = Option.getOrThrow(yield* storedThread(database, id))
+      const provider = scriptedProvider([])
+      let attempts = 0
+
+      const providers = () =>
+        ++attempts === 1 ? Layer.effect(ModelProvider, Effect.fail('Unavailable')) : provider.layer
+
+      const { runtime } = yield* makeThreadEnvironment(database, providers, () => undefined)
+
+      const failed = yield* Effect.result(Effect.scoped(runtime(thread)))
+
+      expect(failure(failed)).toMatchObject({ reason: 'InvalidSettings' })
+
+      yield* Effect.scoped(runtime(thread))
+
+      expect(attempts).toBe(2)
+    }),
+  ))

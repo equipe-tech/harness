@@ -27,29 +27,63 @@ export type CheckoutAccess = {
 }
 
 export const makeCheckoutAccess = (fs: FileSystem.FileSystem) => {
-  const active = new Set<Access>()
+  const active = new Map<string, { count: number }>()
+  const switches = new Set<string>()
 
-  const acquire = (request: Access) =>
+  const acquire = <E>({ cwd, switching }: Access, conflict: (reason: 'OpenRun' | 'Busy') => E) =>
     Effect.suspend(() => {
-      const access = { ...request }
-
-      for (const other of active) {
-        if (access.switching && contains(access.cwd, other.cwd)) {
-          return Effect.fail(new WorkspaceError({ reason: 'OpenRun' }))
-        }
-
-        if (other.switching && contains(other.cwd, access.cwd)) {
-          return Effect.fail(new WorkspaceError({ reason: 'Busy' }))
+      if (switching) {
+        for (const directory of active.keys()) {
+          if (contains(cwd, directory)) {
+            return Effect.fail(conflict('OpenRun'))
+          }
         }
       }
 
-      active.add(access)
+      for (const root of switches) {
+        if (contains(root, cwd)) {
+          return Effect.fail(conflict('Busy'))
+        }
+      }
 
-      return Effect.succeed(() => active.delete(access))
+      let users = active.get(cwd)
+
+      if (users) {
+        users.count++
+      } else {
+        users = { count: 1 }
+
+        active.set(cwd, users)
+      }
+
+      if (switching) {
+        switches.add(cwd)
+      }
+
+      return Effect.succeed(() => {
+        if (!users) {
+          return
+        }
+
+        users.count--
+
+        if (users.count === 0) {
+          active.delete(cwd)
+
+          if (switching) {
+            switches.delete(cwd)
+          }
+        }
+
+        users = undefined
+      })
     })
 
   const reserve = (request: Access) =>
-    Effect.acquireRelease(acquire(request), (release) => Effect.sync(release)).pipe(Effect.asVoid)
+    Effect.acquireRelease(
+      acquire(request, (reason) => new WorkspaceError({ reason })),
+      (release) => Effect.sync(release),
+    ).pipe(Effect.asVoid)
 
   const checkout: CheckoutAccess = {
     use: (cwd) =>
@@ -88,10 +122,9 @@ export const makeCheckoutAccess = (fs: FileSystem.FileSystem) => {
   }
 
   const reserveCommand = (cwd: string) =>
-    acquire({ cwd, switching: false }).pipe(
-      Effect.mapError(
-        () => new ToolFailure({ message: 'Cannot start command during a branch switch.' }),
-      ),
+    acquire(
+      { cwd, switching: false },
+      () => new ToolFailure({ message: 'Cannot start command during a branch switch.' }),
     )
 
   return { checkout, reserveCommand }

@@ -12,7 +12,18 @@ import {
 import type { RuntimeLoop, SavedThread } from '@harness/thread-runtime/thread-runtime'
 import { resolveStoredModelSettings } from '@harness/thread-runtime/thread-settings'
 import { CommandSessions } from '@harness/tools/command-sessions'
-import { Context, Duration, Effect, Exit, FileSystem, Layer, ScopedCache } from 'effect'
+import {
+  Context,
+  Duration,
+  Effect,
+  Exit,
+  FileSystem,
+  Layer,
+  RcMap,
+  ScopedCache,
+  Tracer,
+} from 'effect'
+import type { Scope } from 'effect'
 
 import { makeCheckoutAccess } from './checkout-access.ts'
 
@@ -33,9 +44,16 @@ export const makeThreadEnvironment = <E>(
     const worker = Context.add(tools, RunObserver, observe)
     const coordinator = Context.merge(worker, yield* Layer.build(TaskDelegation.layer()))
 
-    const directoryProviders = yield* ScopedCache.makeWith({
-      lookup: (cwd: string) => Layer.build(providers(cwd)),
-      capacity: Number.POSITIVE_INFINITY,
+    const directoryProviders = yield* RcMap.make({
+      lookup: (cwd: string) =>
+        Layer.build(providers(cwd)).pipe(
+          Effect.updateContext(Context.omit(Tracer.ParentSpan)<Scope.Scope>),
+        ),
+    })
+
+    const recent = yield* ScopedCache.makeWith({
+      lookup: (cwd: string) => RcMap.get(directoryProviders, cwd).pipe(Effect.asVoid),
+      capacity: 128,
       timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
     })
 
@@ -51,7 +69,8 @@ export const makeThreadEnvironment = <E>(
 
         yield* workingDirectory(thread)
 
-        const provider = yield* ScopedCache.get(directoryProviders, thread.cwd).pipe(
+        const provider = yield* RcMap.get(directoryProviders, thread.cwd).pipe(
+          Effect.tap(() => ScopedCache.get(recent, thread.cwd)),
           Effect.mapError(invalidSettings),
         )
 
