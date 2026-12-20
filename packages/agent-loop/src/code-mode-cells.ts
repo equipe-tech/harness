@@ -11,6 +11,7 @@ import type { CellTool, WorkerMessage } from './cell-protocol.ts'
 import { checkpointReads } from './cell-recovery.ts'
 import { CellStream } from './cell-runtime.ts'
 import type { CellValues } from './cell-values.ts'
+import { CellWorkerPool } from './cell-worker-pool.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
 import { ToolFailure } from './tool-registry.ts'
@@ -175,10 +176,11 @@ export class CodeModeCells extends Context.Service<
     Effect.gen(function* () {
       const store = yield* ThreadStore
       const attachments = Option.getOrUndefined(yield* Effect.serviceOption(AttachmentStore))
+      const pool = Option.getOrUndefined(yield* Effect.serviceOption(CellWorkerPool))
       const scope = yield* Effect.scope
 
       const threads = new Map<ThreadId, Map<CellId, Cell>>()
-      const workers = new Map<ThreadId, Set<Worker>>()
+      const workers = new Map<ThreadId, number>()
 
       const remove = ({ threadId, id }: Cell) => {
         const cells = threads.get(threadId)
@@ -193,7 +195,11 @@ export class CodeModeCells extends Context.Service<
       const drive = (cell: Cell, input: CellStart, snapshot: CellValues) =>
         Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
-            const execute = playCell(cell, input, snapshot, workers).pipe(
+            const playback = playCell(cell, input, snapshot, workers)
+
+            const execute = (
+              pool ? Effect.provideService(playback, CellWorkerPool, pool) : playback
+            ).pipe(
               Effect.timeoutOrElse({
                 duration: '5 minutes',
                 orElse: () => Effect.succeed(interrupted('TimedOut')),

@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-03
 
-**Status:** Accepted
+**Status:** Accepted. The per-cell Bun worker lifetime is superseded by [ADR-0080](0080-reuse-idle-cell-workers.md).
 
 ## Context
 
