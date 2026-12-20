@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test'
 
 import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
-import { InputId, ThreadId } from '@harness/contracts/ids'
-import { Effect, Fiber, Queue, Stream } from 'effect'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import { Deferred, Effect, Fiber, Queue, Stream } from 'effect'
 import { Statement } from 'effect/sql'
 
 import {
@@ -11,6 +12,69 @@ import {
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { run, serve, threadProject } from './scenario.test-utils.ts'
+
+test('cancellation is saved while every submission permit is held by a reply', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+
+      yield* Effect.gen(function* () {
+        const execution = yield* serve(database, scriptedProvider([]))
+        const store = yield* ThreadStore
+        const inputId = InputId.make('first')
+        const runId = RunId.make('running')
+
+        yield* store.appendBatch(id, [
+          {
+            _tag: 'InputQueued',
+            inputId,
+            text: 'First',
+            delivery: 'Interrupt',
+            attachments: [],
+            mentions: [],
+          },
+          { _tag: 'InputAccepted', inputId, runId },
+        ])
+
+        const start = Effect.forkChild({ startImmediately: true })
+        const entered = yield* Queue.unbounded<void>()
+
+        const hold = Effect.provideService(Statement.CurrentTransformer, () =>
+          Queue.offer(entered, undefined).pipe(Effect.andThen(Effect.never)),
+        )
+
+        const waiting = yield* Effect.forEach(Array.from({ length: 65 }), (_, index) =>
+          execution
+            .submitReply({ id, inputId: InputId.make(`reply-${index}`), text: 'Wait' }, Effect.void)
+            .pipe(hold, start),
+        )
+
+        expect(yield* Queue.size(entered)).toBe(64)
+
+        const cancelling = yield* Deferred.make<void>()
+
+        const stop = yield* execution.cancel(id, runId).pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) =>
+            Deferred.succeed(cancelling, undefined).pipe(Effect.as(statement)),
+          ),
+          start,
+        )
+
+        expect(yield* Deferred.isDone(cancelling)).toBe(true)
+
+        yield* Fiber.join(stop)
+
+        expect((yield* store.read(id)).at(-1)).toMatchObject({ _tag: 'RunCancelled', runId })
+        expect(waiting.every((fiber) => fiber.pollUnsafe() === undefined)).toBe(true)
+
+        yield* Fiber.interruptAll(waiting)
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(ThreadStore.sqlite(database)),
+        Effect.provide(threadDatabaseWorkers(database)),
+      )
+    }),
+  ))
 
 test('an open thread can start a submission while 64 replies wait for worktree restoration', () =>
   run(

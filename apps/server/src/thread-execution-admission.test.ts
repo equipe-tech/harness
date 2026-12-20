@@ -305,7 +305,7 @@ test('an acknowledged prompt survives a full thread queue and starts exactly onc
     }),
   ))
 
-test('run and input stops enter a separate queue when every submission slot is occupied', () =>
+test('run and input stops enter a separate queue when the command reader queue is full', () =>
   run(
     Effect.gen(function* () {
       const { database, id } = yield* threadProject
