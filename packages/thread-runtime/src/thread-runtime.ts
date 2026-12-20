@@ -338,62 +338,41 @@ const threadLockPath = (filename: string, threadId: ThreadId) => {
   )
 }
 
-const underThreadLock = <A, E, R>(
-  threadId: ThreadId,
-  run: Effect.Effect<A, E, R>,
-  lock: Layer.Layer<SqliteFileLock, never, FileSystem.FileSystem>,
-  timeoutReason: ThreadLockError['reason'],
-) =>
-  Effect.gen(function* () {
-    const fileLock = yield* SqliteFileLock
+const threadActivityPath = (filename: string, threadId: ThreadId) =>
+  threadLockPath(filename, threadId).pipe(Effect.map((path) => `${path}.active`))
 
-    const result = yield* fileLock
-      .exclusive(() => Effect.result(run))
-      .pipe(
+const threadLock =
+  (mode: 'Immediate' | 'Exclusive', hold = SqliteFileLock.hold) =>
+  <A, E, R>(filename: string, threadId: ThreadId, run: Effect.Effect<A, E, R>) =>
+    Effect.gen(function* () {
+      const path = yield* mode === 'Immediate'
+        ? threadLockPath(filename, threadId)
+        : threadActivityPath(filename, threadId)
+
+      const result = yield* hold(path, mode, Effect.result(run)).pipe(
         Effect.mapError(
           ({ reason }) =>
             new ThreadLockError({
               threadId,
-              reason: reason === 'Timeout' ? timeoutReason : 'Unavailable',
+              reason: reason === 'Timeout' && mode === 'Immediate' ? 'Busy' : 'Unavailable',
             }),
         ),
       )
 
-    return yield* Effect.fromResult(result)
-  }).pipe(Effect.provide(lock))
+      return yield* Effect.fromResult(result)
+    })
 
-export const withThreadLock = <A, E, R>(
-  filename: string,
-  threadId: ThreadId,
-  run: Effect.Effect<A, E, R>,
-) =>
-  underThreadLock(
-    threadId,
-    run,
-    Layer.unwrap(
-      threadLockPath(filename, threadId).pipe(Effect.map((path) => SqliteFileLock.layer(path, 0))),
-    ),
-    'Busy',
-  )
+export const withThreadLock = threadLock('Immediate')
+export const trackThreadRun = threadLock('Exclusive')
 
-const threadActivityPath = (filename: string, threadId: ThreadId) =>
-  threadLockPath(filename, threadId).pipe(Effect.map((path) => `${path}.active`))
+export const makeThreadLocks = () => {
+  const hold = SqliteFileLock.makeReservations()
 
-export const trackThreadRun = <A, E, R>(
-  filename: string,
-  threadId: ThreadId,
-  run: Effect.Effect<A, E, R>,
-) =>
-  underThreadLock(
-    threadId,
-    run,
-    Layer.unwrap(
-      threadActivityPath(filename, threadId).pipe(
-        Effect.map((path) => SqliteFileLock.activityLayer(path)),
-      ),
-    ),
-    'Unavailable',
-  )
+  return {
+    withThreadLock: threadLock('Immediate', hold),
+    trackThreadRun: threadLock('Exclusive', hold),
+  }
+}
 
 export const threadRunIsLive = (filename: string, threadId: ThreadId) =>
   threadActivityPath(filename, threadId).pipe(

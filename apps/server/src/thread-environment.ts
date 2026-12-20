@@ -5,6 +5,7 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { RunObserver } from '@harness/thread-runtime/run-observation'
 import {
   harnessRuntimeLayer,
+  makeThreadLocks,
   runtimeConfiguration,
   workToolServices,
 } from '@harness/thread-runtime/thread-runtime'
@@ -74,6 +75,7 @@ export const makeThreadEnvironment = <E>(
       })
 
     return {
+      locks: makeThreadLocks(),
       checkout,
       background: sessions.background,
       workingDirectory,

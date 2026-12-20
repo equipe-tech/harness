@@ -8,12 +8,7 @@ import type { Tool } from '@harness/agent-loop/tool-registry'
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import {
-  runtimeToolDefinitions,
-  trackThreadRun,
-  withThreadLock,
-  workToolServices,
-} from '@harness/thread-runtime/thread-runtime'
+import { runtimeToolDefinitions, workToolServices } from '@harness/thread-runtime/thread-runtime'
 import type { RuntimeLoop } from '@harness/thread-runtime/thread-runtime'
 import { makeWorkToolsLayer } from '@harness/tools/work-tools'
 import { Deferred, Effect, FileSystem, Layer, Option } from 'effect'
@@ -139,7 +134,7 @@ export const runTurn = (
 
       runtimeReady()
 
-      yield* trackThreadRun(
+      yield* environment.locks.trackThreadRun(
         database,
         threadId,
         runAttempt(
@@ -150,7 +145,7 @@ export const runTurn = (
       )
     }).pipe(Effect.scoped)
 
-    yield* withThreadLock(database, threadId, own)
+    yield* environment.locks.withThreadLock(database, threadId, own)
 
     return yield* Deferred.await(attempt.accepted)
   })

@@ -89,6 +89,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0081](0081-checkpoint-the-run-history-index.md) | Checkpoint the run history index | Accepted |
 | [0082](0082-group-waiting-event-appends.md) | Group waiting event appends | Accepted |
 | [0083](0083-pace-cell-worker-starts.md) | Pace cell worker starts | Accepted |
+| [0084](0084-share-connections-for-thread-locks.md) | Share connections for thread locks | Accepted |
 
 ## When to write an ADR
 

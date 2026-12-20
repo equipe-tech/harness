@@ -5,9 +5,14 @@ import { join } from 'node:path'
 import { BunFileSystem } from '@effect/platform-bun'
 import { ThreadId } from '@harness/contracts/ids'
 import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
-import { Effect, FileSystem, Result } from 'effect'
+import { Deferred, Effect, Fiber, FileSystem, Result } from 'effect'
 
-import { threadRunIsLive, trackThreadRun, withThreadLock } from './thread-runtime.ts'
+import {
+  makeThreadLocks,
+  threadRunIsLive,
+  trackThreadRun,
+  withThreadLock,
+} from './thread-runtime.ts'
 
 const waitForReady = (stdout: ReadableStream<Uint8Array>) =>
   Effect.promise(async () => {
@@ -60,6 +65,18 @@ const raceStatusReads = () =>
     }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds')),
   )
 
+const startHolder = (fixture: string, filename: string) =>
+  Effect.acquireRelease(
+    Effect.sync(() =>
+      Bun.spawn([process.execPath, new URL(fixture, import.meta.url).pathname, filename], {
+        stdin: 'pipe',
+        stdout: 'pipe',
+        stderr: 'inherit',
+      }),
+    ),
+    (child) => Effect.sync(() => child.kill()),
+  ).pipe(Effect.tap((child) => waitForReady(child.stdout)))
+
 const observeCrash = () =>
   Effect.runPromise(
     Effect.gen(function* () {
@@ -76,21 +93,7 @@ const observeCrash = () =>
         )
       }
 
-      const holder = yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          Bun.spawn(
-            [
-              process.execPath,
-              new URL('./thread-activity-crash.fixture.ts', import.meta.url).pathname,
-              filename,
-            ],
-            { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' },
-          ),
-        ),
-        (child) => Effect.sync(() => child.kill()),
-      )
-
-      yield* waitForReady(holder.stdout)
+      const holder = yield* startHolder('./thread-activity-crash.fixture.ts', filename)
 
       const live = yield* status
 
@@ -107,11 +110,46 @@ const observeCrash = () =>
     }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds')),
   )
 
+const observeOwners = () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-owners-' })
+      const filename = join(directory, 'threads.sqlite')
+      const held = [ThreadId.make('first'), ThreadId.make('second')]
+      const released = ThreadId.make('released')
+      const probe = (id: ThreadId) => withThreadLock(filename, id, threadRunIsLive(filename, id))
+
+      const holder = yield* startHolder('./thread-lock-owner.fixture.ts', filename)
+
+      const free = yield* probe(released)
+      const active = yield* Effect.forEach(held, (id) => threadRunIsLive(filename, id))
+      const failures = yield* Effect.forEach(held, (id) => Effect.flip(probe(id)))
+
+      yield* Effect.promise(() => {
+        holder.kill('SIGKILL')
+
+        return holder.exited
+      })
+
+      const after = yield* Effect.forEach(held, probe)
+
+      return { free, active, failures, after }
+    }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds')),
+  )
+
+let owners: Awaited<ReturnType<typeof observeOwners>>
 let result: Awaited<ReturnType<typeof raceStatusReads>>
 let crash: Awaited<ReturnType<typeof observeCrash>>
 
 beforeAll(async () => {
-  const [raced, killed] = await Promise.all([raceStatusReads(), observeCrash()])
+  const [raced, killed, independent] = await Promise.all([
+    raceStatusReads(),
+    observeCrash(),
+    observeOwners(),
+  ])
+
+  owners = independent
 
   result = raced
 
@@ -132,3 +170,58 @@ test('status reads race runners without taking the thread lock', () => {
 test('a reader sees a live activity holder and a crash leaves no disk journal', () => {
   expect(crash).toEqual({ live: true, journalLeft: false, after: Result.succeed(false) })
 })
+
+test('a second process sees independent owners until their process dies', () => {
+  expect(owners).toMatchObject({
+    free: false,
+    active: [true, true],
+    failures: [
+      { threadId: 'first', reason: 'Busy' },
+      { threadId: 'second', reason: 'Busy' },
+    ],
+    after: [false, false],
+  })
+})
+
+test('interrupting and failing a run returns only its own reservations', () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-release-' })
+      const filename = join(directory, 'threads.sqlite')
+      const locks = makeThreadLocks()
+      const first = ThreadId.make('survivor')
+      const second = ThreadId.make('interrupted')
+      const ready = yield* Deferred.make<void>()
+
+      const run = <A, E, R>(id: ThreadId, work: Effect.Effect<A, E, R>) =>
+        locks.withThreadLock(filename, id, locks.trackThreadRun(filename, id, work))
+
+      yield* run(
+        first,
+        Effect.gen(function* () {
+          const holder = yield* run(
+            second,
+            Deferred.succeed(ready, undefined).pipe(Effect.andThen(Effect.never)),
+          ).pipe(Effect.forkScoped)
+
+          yield* Deferred.await(ready)
+
+          expect(yield* Effect.flip(run(second, Effect.void))).toMatchObject({ reason: 'Busy' })
+
+          yield* Fiber.interrupt(holder)
+
+          expect(yield* threadRunIsLive(filename, second)).toBe(false)
+          expect(yield* Effect.flip(run(second, Effect.fail('stopped')))).toBe('stopped')
+          expect(yield* run(second, threadRunIsLive(filename, second))).toBe(true)
+          expect(yield* threadRunIsLive(filename, first)).toBe(true)
+
+          expect(yield* Effect.flip(withThreadLock(filename, first, Effect.void))).toMatchObject({
+            reason: 'Busy',
+          })
+        }),
+      )
+
+      expect(yield* withThreadLock(filename, first, threadRunIsLive(filename, first))).toBe(false)
+    }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds')),
+  ))

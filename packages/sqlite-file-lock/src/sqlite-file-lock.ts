@@ -3,6 +3,8 @@ import { dirname } from 'node:path'
 
 import { Clock, Context, Data, Duration, Effect, FileSystem, Layer, Semaphore } from 'effect'
 
+import { makeFileReservations } from './file-reservations.ts'
+
 class SqliteFileLockError extends Data.TaggedError('SqliteFileLockError')<{
   readonly reason: 'Timeout' | 'Failed'
 }> {}
@@ -145,6 +147,52 @@ export class SqliteFileLock extends Context.Service<SqliteFileLock, SqliteFileLo
 
   static activityLayer(filename: string) {
     return Layer.effect(SqliteFileLock, makeFileLock(filename, '5 seconds', 'BEGIN EXCLUSIVE'))
+  }
+
+  static readonly hold = <A, E, R>(
+    filename: string,
+    mode: 'Immediate' | 'Exclusive',
+    task: Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E | SqliteFileLockError, R | FileSystem.FileSystem> =>
+    Effect.flatMap(SqliteFileLock, (lock) => lock.exclusive(() => task)).pipe(
+      Effect.provide(
+        mode === 'Immediate'
+          ? SqliteFileLock.layer(filename, 0)
+          : SqliteFileLock.activityLayer(filename),
+      ),
+    )
+
+  static readonly makeReservations = () => {
+    const reservations = makeFileReservations()
+
+    return <A, E, R>(
+      filename: string,
+      mode: keyof typeof reservations,
+      task: Effect.Effect<A, E, R>,
+    ) =>
+      Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem
+
+          yield* fs
+            .makeDirectory(dirname(filename), { recursive: true, mode: 0o700 })
+            .pipe(Effect.mapError(lockFailed))
+
+          const release = yield* Effect.try(() => reservations[mode](filename)).pipe(
+            Effect.orElseSucceed(() => undefined),
+          )
+
+          if (!release) {
+            return yield* restore(SqliteFileLock.hold(filename, mode, task))
+          }
+
+          const exit = yield* Effect.exit(restore(task))
+
+          yield* Effect.try({ try: release, catch: lockFailed })
+
+          return yield* exit
+        }),
+      )
   }
 
   static isActive(filename: string) {
