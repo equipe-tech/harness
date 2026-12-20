@@ -77,9 +77,10 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0081](adr/0081-checkpoint-the-run-history-index.md) | Checkpoint the run history index | Accepted |
 | [0082](adr/0082-group-waiting-event-appends.md) | Group waiting event appends | Accepted |
 | [0083](adr/0083-pace-cell-worker-starts.md) | Pace cell worker starts | Accepted |
-| [0084](adr/0084-share-connections-for-thread-locks.md) | Share connections for thread locks | Accepted |
+| [0084](adr/0084-share-connections-for-thread-locks.md) | Share connections for thread locks | Superseded by [0087](adr/0087-size-thread-lock-groups-at-runtime.md) |
 | [0085](adr/0085-confirm-local-run-activity.md) | Confirm local run activity | Accepted |
 | [0086](adr/0086-locate-tool-sources-in-run-checkpoints.md) | Locate tool sources in run checkpoints | Accepted |
+| [0087](adr/0087-size-thread-lock-groups-at-runtime.md) | Size thread lock groups at runtime | Accepted |
 
 ADR-0009 and ADR-0011 supersede ADR-0004 and ADR-0008. ADR-0031 supersedes ADR-0006, ADR-0007, and ADR-0010, which superseded ADR-0005. ADR-0033 supersedes items 7 and 11 of ADR-0031. ADR-0034 amends the worker settings rules of ADR-0031 and ADR-0033. ADR-0035 amends the question shape of ADR-0023. ADR-0036 amends the number of ChatGPT credentials in ADR-0016 and the account choice of ADR-0018. ADR-0068 supersedes ADR-0050.
 
@@ -129,7 +130,7 @@ The server writes a new access token for the CLI to `threads.sqlite.access-token
 
 The server takes a per-thread file lock for each execution. The lock file sits next to the canonical database path, so a symlinked database shares the same lock. Harness leaves the file in place after release so later processes always lock the same file.
 
-The execution service groups up to eight [lock files](../../packages/sqlite-file-lock/src/file-reservations.ts) per SQLite connection. Ownership and activity use separate connections. Each file has its own lock until the service detaches it or the process exits. The last release closes the connection. If SQLite cannot confirm the requested lock, the service uses a dedicated connection under the same contention policy. See [ADR-0084](adr/0084-share-connections-for-thread-locks.md).
+The execution service groups [lock files](../../packages/sqlite-file-lock/src/file-reservations.ts) on private SQLite connections. Ownership and activity use separate groups. If SQLite rejects an attachment on an occupied connection and the same reservation succeeds on a fresh one, the service uses the previous occupancy as the group limit for that mode. Each file stays locked until the service detaches it or the process exits. The last release closes the connection. If SQLite cannot confirm the requested lock, the service uses a dedicated connection under the same contention policy. See [ADR-0087](adr/0087-size-thread-lock-groups-at-runtime.md).
 
 After claiming the canonical database and validating the session key, the local server scopes one SQLite writer and two read-only connections to its lifetime. Each runs in a [Bun worker](../../packages/agent-loop/src/database-worker.ts), including in the bundled desktop sidecar. The writer initializes WAL before readers open. The writer can retain up to 8 MiB of the WAL for reuse after a reset. A live transaction or reader can keep a larger file. SQLite controls checkpoints and synchronization. On normal shutdown the pool asks the readers to close before the writer. Each idle worker has one second to acknowledge closing its connection before the pool requests termination. A failed or unresponsive worker can leave files for SQLite to recover when the database next opens. Thread history, catalog, quota ledger, attachment metadata and project naming share that writer. The thread store returns an empty event batch without taking the writer or notifying observers. Workspace snapshots, history reads and task recovery use the readers. Standalone stores outside the local server retain the direct driver. Separate ownership and activity lock files still use nonblocking SQLite lock attempts.
 

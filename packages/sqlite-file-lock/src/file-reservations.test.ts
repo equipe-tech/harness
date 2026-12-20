@@ -108,6 +108,52 @@ test.each([
   },
 )
 
+test('returning slots across groups keeps every other activity lock exclusive', () => {
+  if (!inspectable()) {
+    return
+  }
+
+  const reserve = makeFileReservations().Exclusive
+
+  const pairs = Array.from(
+    { length: 12 },
+    (_, index) => [join(directory, `done-${index}`), join(directory, `busy-${index}`)] as const,
+  )
+
+  const files = pairs.flat()
+  const held = new Map<string, () => void>()
+  const read = 'SELECT 1 FROM sqlite_schema'
+
+  try {
+    for (const path of files) {
+      const release = reserve(path)
+
+      if (!release) {
+        throw new Error('Expected an activity reservation')
+      }
+
+      held.set(path, release)
+    }
+
+    for (const [done, busy] of pairs) {
+      held.get(done)?.()
+
+      held.delete(done)
+
+      expect(access(done, read)).toBe('ok')
+      expect(access(busy, read)).toBe('SQLITE_BUSY')
+    }
+  } finally {
+    for (const release of held.values()) {
+      release()
+    }
+  }
+
+  for (const path of files) {
+    expect(access(path, 'BEGIN IMMEDIATE')).toBe('ok')
+  }
+})
+
 test('a WAL file keeps its journal mode and is left for a dedicated connection', () => {
   const path = join(directory, 'wal')
 
