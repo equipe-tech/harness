@@ -5,7 +5,7 @@ import { BunFileSystem } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { InputId, ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import { Effect, FileSystem } from 'effect'
+import { Deferred, Effect, Fiber, FileSystem } from 'effect'
 import { SqlClient, Statement } from 'effect/sql'
 
 import { installHistoryRevisions } from './history-revisions.ts'
@@ -280,6 +280,80 @@ test('an invalid index falls back to validated events and exposes bad saved payl
     yield* sql`UPDATE thread_events SET payload = 'null' WHERE sequence = 4`
 
     expect((yield* Effect.flip((yield* open).readForRun(thread)))._tag).toBe('SchemaError')
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
+test('concurrent saves share a single attempt and interruption permits a later retry', () =>
+  Effect.gen(function* () {
+    const { sql, open } = yield* prepare
+    const started = yield* Deferred.make<void>()
+
+    yield* sql`UPDATE thread_history_revisions SET checkpoint = NULL, checksum = NULL`
+
+    const active = yield* open
+
+    yield* active.readForRun(thread)
+
+    const save = active.checkpoint(sql, thread)
+
+    const held = yield* Effect.forkChild(
+      save.pipe(
+        Effect.provideService(Statement.CurrentTransformer, () =>
+          Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+        ),
+      ),
+    )
+
+    yield* Deferred.await(started)
+
+    yield* save
+
+    expect(yield* sql`SELECT checkpoint FROM thread_history_revisions`).toEqual([
+      { checkpoint: null },
+    ])
+
+    yield* Fiber.interrupt(held)
+
+    yield* save
+
+    expect(
+      yield* sql`SELECT checkpoint IS NOT NULL AS saved FROM thread_history_revisions`,
+    ).toEqual([{ saved: 1 }])
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
+test('a failed or suppressed save can retry the same checkpoint without a new cut', () =>
+  Effect.gen(function* () {
+    const { sql, open } = yield* prepare
+
+    yield* sql`CREATE TRIGGER busy_checkpoint BEFORE UPDATE OF checkpoint ON thread_history_revisions
+      WHEN OLD.checksum = 'busy' BEGIN SELECT RAISE(ABORT, 'busy'); END`
+
+    yield* sql`CREATE TRIGGER skip_checkpoint BEFORE UPDATE OF checkpoint ON thread_history_revisions
+      WHEN OLD.checksum = 'skip' BEGIN SELECT RAISE(IGNORE); END`
+
+    yield* sql`UPDATE thread_history_revisions SET checkpoint = NULL, checksum = 'busy'`
+
+    const active = yield* open
+
+    yield* active.readForRun(thread)
+
+    yield* active.checkpoint(sql, thread)
+
+    yield* sql`UPDATE thread_history_revisions SET checksum = 'skip'`
+
+    yield* active.checkpoint(sql, thread)
+
+    expect(yield* sql`SELECT checkpoint FROM thread_history_revisions`).toEqual([
+      { checkpoint: null },
+    ])
+
+    yield* sql`UPDATE thread_history_revisions SET checksum = NULL`
+
+    yield* active.checkpoint(sql, thread)
+
+    const restored = yield* open
+
+    expect(sequences(yield* restored.readForRun(thread))).toEqual([1, 6, 7, 8, 9])
+    expect(yield* restored.peek(thread)).toBeUndefined()
   }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('an unavailable checkpoint never blocks a read or changes the revision of saved events', () =>
