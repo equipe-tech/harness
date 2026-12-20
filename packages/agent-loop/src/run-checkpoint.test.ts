@@ -9,6 +9,7 @@ import { Effect, FileSystem } from 'effect'
 import { SqlClient, Statement } from 'effect/sql'
 
 import { installHistoryRevisions } from './history-revisions.ts'
+import { selectColdHistory } from './run-checkpoint.ts'
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import { makeThreadHistoryCache } from './thread-history-cache.ts'
 import { pendingInput, submittedInput } from './thread-projections.ts'
@@ -184,6 +185,19 @@ test('an intervening rewrite invalidates an index already selected by a reader',
     expect(yield* sql`SELECT revision, checkpoint, checksum FROM thread_history_revisions`).toEqual(
       [{ revision: 9, checkpoint: null, checksum: null }],
     )
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
+test('a malformed checksum stays in SQLite when selecting the cold history', () =>
+  Effect.gen(function* () {
+    const { sql } = yield* prepare
+
+    for (const checksum of ['a'.repeat(17), 'é'.repeat(9), new Uint8Array([49])]) {
+      yield* sql`UPDATE thread_history_revisions SET checksum = ${checksum}`
+
+      const rows = yield* selectColdHistory(sql, thread)
+
+      expect(rows.map(({ sequence }) => sequence)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    }
   }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('an invalid index falls back to validated events and exposes bad saved payloads', () =>
