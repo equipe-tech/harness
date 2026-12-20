@@ -1,14 +1,8 @@
 import { constants, Database } from 'bun:sqlite'
 import type { SQLQueryBindings } from 'bun:sqlite'
 
-import { ThreadId } from '@harness/contracts/ids'
-import { StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
-import type { ThreadEventData } from '@harness/contracts/thread-event'
-import { Schema } from 'effect'
-
 import { projectionIntervalMs, serializeSqlError } from './database-protocol.ts'
 import type {
-  AppendReceipt,
   SerializedSqlError,
   WorkerInbound,
   WorkerInit,
@@ -16,6 +10,7 @@ import type {
   WorkerResponse,
   WorkspaceSnapshotData,
 } from './database-protocol.ts'
+import { appendEvents } from './database-worker-append.ts'
 import {
   makeWorkerQueryCache,
   readTaskProgressWorker,
@@ -121,8 +116,8 @@ const openDatabase = async (init: WorkerInit): Promise<Database> => {
   }
 }
 
-const beginImmediate = async (db: Database, busyTimeoutMs: number) => {
-  const deadline = performance.now() + busyTimeoutMs
+const beginImmediate = async (db: Database) => {
+  const deadline = performance.now() + writerBusyTimeoutMs
   let attempt = 0
 
   db.run('PRAGMA busy_timeout = 0')
@@ -146,7 +141,7 @@ const beginImmediate = async (db: Database, busyTimeoutMs: number) => {
       }
     }
   } finally {
-    db.run(`PRAGMA busy_timeout = ${busyTimeoutMs}`)
+    db.run(`PRAGMA busy_timeout = ${writerBusyTimeoutMs}`)
   }
 }
 
@@ -179,7 +174,7 @@ const executeRows = async (
   safeIntegers: boolean,
 ): Promise<ReadonlyArray<object>> => {
   if (!readonly && params.length === 0 && text.trim() === 'BEGIN IMMEDIATE') {
-    await beginImmediate(db, writerBusyTimeoutMs)
+    await beginImmediate(db)
 
     return []
   }
@@ -199,7 +194,7 @@ const executeValues = async (
   safeIntegers: boolean,
 ): Promise<ReadonlyArray<ReadonlyArray<unknown>>> => {
   if (!readonly && params.length === 0 && text.trim() === 'BEGIN IMMEDIATE') {
-    await beginImmediate(db, writerBusyTimeoutMs)
+    await beginImmediate(db)
 
     return []
   }
@@ -209,59 +204,6 @@ const executeValues = async (
   statement.safeIntegers(safeIntegers)
 
   return statement.values(...toSqlBindings(params))
-}
-
-const maxSequenceSql =
-  'SELECT COALESCE(MAX(sequence), 0) AS maxSeq FROM thread_events WHERE thread_id = ?'
-
-const insertEventSql =
-  'INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (?, ?, ?, ?)'
-
-const AppendBatch = Schema.Struct({
-  threadId: ThreadId,
-  recordedAt: Schema.Natural,
-  events: Schema.Array(Schema.fromJsonString(StoredThreadEventData)),
-})
-
-const encodeAppendBatch = Schema.encodeUnknownSync(AppendBatch)
-
-const appendEvents = async (
-  db: Database,
-  threadId: string,
-  events: ReadonlyArray<ThreadEventData>,
-  recordedAt: number,
-): Promise<ReadonlyArray<AppendReceipt>> => {
-  const encoded = encodeAppendBatch({ threadId, recordedAt, events })
-
-  await beginImmediate(db, writerBusyTimeoutMs)
-
-  try {
-    const row = db
-      .query<{ readonly maxSeq: number }, [string]>(maxSequenceSql)
-      .get(encoded.threadId)
-
-    let next = row?.maxSeq ?? 0
-    const insert = db.query(insertEventSql)
-    const receipts: Array<AppendReceipt> = []
-
-    for (const payload of encoded.events) {
-      next += 1
-
-      insert.run(encoded.threadId, next, payload, encoded.recordedAt)
-
-      receipts.push({ sequence: ThreadSequence.make(next), recordedAt: encoded.recordedAt })
-    }
-
-    db.run('COMMIT')
-
-    return receipts
-  } catch (error) {
-    if (db.inTransaction) {
-      db.run('ROLLBACK')
-    }
-
-    throw error
-  }
 }
 
 let activeInit: WorkerInit | null = null
@@ -399,7 +341,7 @@ const dispatchRequest = async (request: WorkerRequest): Promise<WorkerResponse> 
       return {
         id: request.id,
         _tag: 'Append',
-        value: await appendEvents(activeDb, request.threadId, request.events, request.recordedAt),
+        value: await appendEvents(activeDb, request.group, beginImmediate),
       }
   }
 }
