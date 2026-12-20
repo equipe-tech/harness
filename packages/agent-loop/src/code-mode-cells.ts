@@ -46,6 +46,7 @@ export type Cell = CellOwner & {
   readonly stop: Deferred.Deferred<Closure>
   readonly done: Deferred.Deferred<Terminal, ToolFailure>
   observing: boolean
+  commitStop?: Int32Array<SharedArrayBuffer>
   workerShutdown?: CellWorkerShutdown
 }
 
@@ -66,6 +67,15 @@ type ObservationOptions = {
 }
 
 const interrupted = (reason: Closure | 'TimedOut') => ({ _tag: 'Interrupted', reason }) as const
+
+const stopCell = (cell: Cell, reason: Closure) =>
+  Effect.sync(() => {
+    if (cell.commitStop) {
+      Atomics.store(cell.commitStop, 0, 1)
+    }
+
+    Deferred.doneUnsafe(cell.stop, Effect.succeed(reason))
+  })
 
 const sameOwner = (cell: CellOwner, owner: CellOwner) =>
   cell.threadId === owner.threadId && cell.runId === owner.runId
@@ -137,7 +147,14 @@ const finishCell = Effect.fnUntraced(function* (
     ...(output.checkpoint && { checkpoint: output.checkpoint }),
   } as const
 
-  const saved = yield* store.commitCell(cell.threadId, completed, writes ?? [], stopped)
+  cell.commitStop = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
+
+  const saved = yield* store.commitCell(
+    cell.threadId,
+    completed,
+    writes ?? [],
+    cell.commitStop.buffer,
+  )
 
   if (saved.status === 'Failed') {
     return { _tag: 'Failed', message: 'Concurrent writes exceeded the thread storage limit.' }
@@ -298,7 +315,7 @@ export class CodeModeCells extends Context.Service<
             const finished = Deferred.await(cell.done)
 
             if (options.terminate) {
-              yield* Deferred.succeed(cell.stop, 'Terminated')
+              yield* stopCell(cell, 'Terminated')
             } else {
               yield* Effect.raceAllFirst([
                 finished,
@@ -342,7 +359,7 @@ export class CodeModeCells extends Context.Service<
             sameOwner(cell, owner),
           )
 
-          yield* Effect.forEach(owned, (cell) => Deferred.succeed(cell.stop, reason), {
+          yield* Effect.forEach(owned, (cell) => stopCell(cell, reason), {
             discard: true,
           })
 

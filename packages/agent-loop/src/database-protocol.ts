@@ -4,6 +4,13 @@ import { threadSummaryTitle } from '@harness/contracts/workspace-sync'
 import type { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
 import { classifySqliteError, ConnectionError, SqlError } from 'effect/sql/SqlError'
 
+import type { CellCommit, CellEnd } from './cell-commit.ts'
+import type { CellValues } from './cell-values.ts'
+
+export type CellReceipt =
+  | { readonly _tag: 'Started'; readonly snapshot: CellValues }
+  | { readonly _tag: 'Ended'; readonly event: CellEnd }
+
 export type TaskProgressRow = {
   readonly threadId: ThreadId
   readonly sequence: typeof ThreadSequence.Type
@@ -12,11 +19,13 @@ export type TaskProgressRow = {
 export type AppendReceipt = {
   readonly sequence: typeof ThreadSequence.Type
   readonly recordedAt: number
+  readonly cell?: CellReceipt
 }
 
 export type AppendInput = {
   readonly threadId: ThreadId
   readonly events: ReadonlyArray<ThreadEventData>
+  readonly cell?: { readonly _tag: 'Snapshot' } | typeof CellCommit.Type
 }
 
 export type AppendWrite = AppendInput & { readonly recordedAt: number }

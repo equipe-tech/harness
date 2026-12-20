@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { CellId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, FileSystem, Layer } from 'effect'
 import type { Scope } from 'effect'
 
@@ -76,6 +76,66 @@ const withDatabase = <A, E>(program: (filename: string) => Effect.Effect<A, E, S
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )
+
+test('a cell inside an outer transaction sees pending values and publishes nothing on rollback', () =>
+  withDatabase((filename) =>
+    Effect.gen(function* () {
+      const store = yield* ThreadStore
+      const database = yield* serverDatabase(filename)
+
+      if (!database) {
+        return yield* Effect.die('Expected the worker-backed database.')
+      }
+
+      const { sql } = database.writer
+      const { threadId, runId } = owner
+      const cellId = CellId.make('nested')
+      const notifications: Array<string> = []
+
+      yield* database.subscribeHistory(threadId, () => notifications.push('history'))
+
+      const result = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* sql`INSERT INTO thread_cell_values VALUES (${threadId}, '[["answer","42"]]')`
+
+            const { snapshot } = yield* store.startCell(threadId, {
+              _tag: 'CellStarted',
+              runId,
+              cellId,
+              toolCallId: ToolCallId.make('nested'),
+            })
+
+            const saved = yield* store.commitCell(
+              threadId,
+              { _tag: 'CellEnded', status: 'Completed', runId, cellId },
+              [['answer', '43']],
+              new SharedArrayBuffer(4),
+            )
+
+            const rows = yield* sql`SELECT entries FROM thread_cell_values`
+
+            return yield* Effect.fail({ snapshot, sequence: saved.sequence, rows })
+          }),
+        )
+        .pipe(Effect.flip)
+
+      expect(result).toEqual({
+        snapshot: [['answer', '42']],
+        sequence: 2,
+        rows: [{ entries: '[["answer","43"]]' }],
+      })
+
+      expect(yield* store.read(threadId)).toEqual([])
+
+      expect(yield* sql`SELECT * FROM thread_cell_values`).toEqual([])
+
+      expect(notifications).toEqual([])
+    }).pipe(
+      Effect.provide(ThreadStore.sqlite(filename)),
+      Effect.provide(threadDatabaseWorkers(filename)),
+    ),
+  ))
 
 test('keeps detached JSON across a reopen without publishing it in cell output or history', () =>
   withDatabase((filename) =>
