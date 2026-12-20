@@ -420,8 +420,13 @@ const sqliteStore = (filename: string) =>
       const saved = readSavedHistory(sql)
 
       const commit = (threadId: ThreadId, events: ReadonlyArray<ThreadEventData>) => {
+        if (events.length === 0) {
+          return Effect.succeed([])
+        }
+
         const append = database
           ? database.writer.append({ threadId, events }).pipe(
+              Effect.tap(() => database.history.checkpoint(database.writer.sql, threadId)),
               Effect.map((saved) =>
                 events.map((event, index) => {
                   const receipt = saved[index]

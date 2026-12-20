@@ -9,6 +9,7 @@ import { AttachmentStore } from './attachment-store.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
 import { codeModeCatalog, codeModeTools } from './code-mode-tools.ts'
 import { instructionLoader } from './directory-instructions.ts'
+import { appendHistory } from './history-lineage.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import { QuotaLedger } from './quota-ledger.ts'
 import { firstRequest, recoverResponse } from './response-recovery.ts'
@@ -252,7 +253,7 @@ export class AgentLoop extends Context.Service<
               const resumed = paused?.id === runId ? paused : undefined
               const recovered = resumed ? [] : yield* recoverRun(store, threadId, events)
 
-              const history = yield* withReplies([...events, ...recovered])
+              const history = yield* withReplies(appendHistory(events, recovered))
 
               if (runId === undefined) {
                 return yield* startRun(history)

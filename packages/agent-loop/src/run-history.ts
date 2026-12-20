@@ -1,6 +1,6 @@
 import type { CellId, InputId, ResponseId, RunId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Option } from 'effect'
+import { Option, Predicate } from 'effect'
 
 import { waitedCell } from './cell-collection.ts'
 import { followHistory, operationalState } from './history-lineage.ts'
@@ -10,10 +10,16 @@ import { projectThreadRun } from './thread-status.ts'
 
 type Cut = Pick<NonNullable<OperationalState['compaction']>, 'sequence' | 'firstKept'>
 
-class ArchivedIds<Id extends string> {
+export class ArchivedIds<Id extends string> {
   readonly #fingerprints: BigUint64Array
 
-  constructor(ids: ReadonlySet<Id>, previous?: ArchivedIds<Id>) {
+  constructor(ids: ReadonlySet<Id> | Uint8Array, previous?: ArchivedIds<Id>) {
+    if (Predicate.isUint8Array(ids)) {
+      this.#fingerprints = new BigUint64Array(new Uint8Array(ids).buffer)
+
+      return
+    }
+
     const prior = previous ? previous.#fingerprints : undefined
     let index = prior?.length ?? 0
     const fingerprints = new BigUint64Array(index + ids.size)
@@ -23,7 +29,7 @@ class ArchivedIds<Id extends string> {
     }
 
     for (const id of ids) {
-      fingerprints[index++] = Bun.hash(id)
+      fingerprints[index++] = Bun.hash.wyhash(id)
     }
 
     this.#fingerprints = fingerprints.sort()
@@ -33,8 +39,12 @@ class ArchivedIds<Id extends string> {
     return this.#fingerprints.byteLength / Uint16Array.BYTES_PER_ELEMENT
   }
 
+  get bytes() {
+    return new Uint8Array(this.#fingerprints.buffer)
+  }
+
   has(id: Id) {
-    const key = Bun.hash(id)
+    const key = Bun.hash.wyhash(id)
     let low = 0
     let high = this.#fingerprints.length
 
@@ -57,7 +67,7 @@ class ArchivedIds<Id extends string> {
   }
 }
 
-type Archive = {
+export type Archive = {
   readonly cut: Cut
   readonly drafts: ArchivedIds<ResponseId>
   readonly runs: ArchivedIds<RunId>
@@ -73,6 +83,15 @@ export type RunHistory = {
   readonly characters: number
   readonly archive?: Archive
 }
+
+export type RunRead = { readonly inputId: InputId | undefined } | { readonly after: number }
+
+export const needsFullHistory = (archive: Archive | undefined, run: RunRead | undefined) =>
+  archive !== undefined &&
+  (run === undefined ||
+    ('after' in run
+      ? run.after < archive.cut.firstKept - 1
+      : run.inputId !== undefined && archive.inputs.has(run.inputId)))
 
 const exchanges = new Set<ThreadEvent['_tag']>([
   'ItemCompleted',
@@ -281,7 +300,14 @@ const settledExchange = (events: ReadonlyArray<ThreadEvent>, runs: ReadonlySet<R
   }
 }
 
-const identifierCharacters = ({ runs, inputs, responses, cells, journals, drafts }: Archive) =>
+export const identifierCharacters = ({
+  runs,
+  inputs,
+  responses,
+  cells,
+  journals,
+  drafts,
+}: Archive) =>
   runs.characters +
   inputs.characters +
   responses.characters +

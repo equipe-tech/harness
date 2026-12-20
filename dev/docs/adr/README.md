@@ -86,6 +86,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0078](0078-bind-a-lone-claude-account-at-launch.md) | Bind a lone Claude account at launch | Accepted |
 | [0079](0079-index-thread-history-on-demand.md) | Index thread history on demand | Accepted |
 | [0080](0080-reuse-idle-cell-workers.md) | Reuse idle cell workers | Accepted |
+| [0081](0081-checkpoint-the-run-history-index.md) | Checkpoint the run history index | Accepted |
 
 ## When to write an ADR
 
