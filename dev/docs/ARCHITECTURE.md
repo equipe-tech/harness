@@ -400,7 +400,7 @@ The server sums usage by run as responses finish. Input includes uncached tokens
 
 The providers validate and normalize quota reports independently of model token usage. They include an account key when they know it. The agent loop passes observations to a quota ledger in the thread database without interpreting the keys. Quota does not enter the event history. The ledger keeps the newest observation per quota window and provider account.
 
-Each run opens the ledger when it first checks a limit or receives a quota observation. Providers that do neither incur no ledger queries.
+Each run opens the ledger when it first checks a limit or receives a quota observation. A failed open logs a warning and skips quota storage for that operation. The next operation retries. The run reuses a successfully opened ledger. Providers that do neither incur no ledger queries.
 
 `GetThread` and the `Detail` frames of `WatchThread` report the most-used unexpired window that applies to the thread's model and provider account, with the time the provider observed it. An unbound thread uses the provider's current account, or its anonymous slot if the provider does not report account identity. `GetNewChat` returns ledger windows by account so a draft can select the highest applicable quota without opening the picker or waiting on a provider check. Late capability reports do not replace explicit draft selections. The thread detail also uses the compaction estimate to report context utilization after the first completed response. The header meters open a breakdown of estimated context tokens, the compaction window, quota, and usage for the current or last run.
 
