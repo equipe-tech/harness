@@ -123,7 +123,8 @@ export const selectColdHistory = (sql: SqlClient.SqlClient, id: ThreadId) =>
         (SELECT schema_version FROM pragma_schema_version) AS schema
       FROM thread_history_revisions
       WHERE thread_id = ${id} AND typeof(checkpoint) = 'text'
-        AND length(CAST(checkpoint AS BLOB)) <= ${maxBytes}
+        AND octet_length(checkpoint) <= ${maxBytes}
+        AND typeof(checksum) = 'text' AND octet_length(checksum) BETWEEN 1 AND 16
     )
     SELECT * FROM candidate
     UNION ALL
