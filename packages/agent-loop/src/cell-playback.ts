@@ -215,6 +215,10 @@ export const playCell = (
       const result = yield* Effect.raceFirst(stopped, dispatch(cell, input, worker, calls))
 
       if (typeof result !== 'string' && !Deferred.isDoneUnsafe(cell.stop)) {
+        if (result._tag === 'Done') {
+          worker.accept(result)
+        }
+
         return result
       }
 

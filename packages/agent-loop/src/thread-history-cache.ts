@@ -268,7 +268,7 @@ const historyReader = (
   const peek = Effect.fnUntraced(function* (threadId: ThreadId) {
     histories.expire(yield* Clock.currentTimeMillis)
 
-    const cached = histories.peek(threadId)
+    const cached = histories.peek(threadId) ?? histories.peekReserve(threadId)
 
     if (cached === undefined || (cached.archive && !cached.prefix)) {
       return undefined
@@ -311,6 +311,8 @@ const historyReader = (
   })
 
   return {
+    startCheckpointWriter: (writer: SqlClient.SqlClient) =>
+      checkpoints.startWriter(writer, histories.peek),
     checkpoint: (writer: SqlClient.SqlClient, id: ThreadId) =>
       checkpoints.write(writer, id, histories.peek(id)),
     read: (threadId: ThreadId) => load(threadId),

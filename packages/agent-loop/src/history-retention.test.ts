@@ -122,14 +122,32 @@ test('restores appended events from the reserve and charges the tail to its budg
   expect(restored?.events.at(-1)).toEqual(accepted)
   expect(restored && operationalState(restored.events)?.queued.size).toBe(0)
 
-  const large = queued('c'.repeat(1000))
+  const append = (entry: ReturnType<typeof queued>, text: string) => {
+    const tail = queued(text.repeat(400))
 
-  expect(
-    histories.extendPacked(first, updated, {
-      ...next,
-      characters: next.characters + large.characters,
-      events: sequenced([...next.events, ...large.events]),
-      sizes: Uint32Array.of(original.characters, characters, large.characters),
-    }),
-  ).toBe(false)
+    return {
+      ...entry,
+      characters: entry.characters + tail.characters,
+      events: sequenced([...entry.events, ...tail.events]),
+      sizes: Uint32Array.of(...entry.sizes, tail.characters),
+    }
+  }
+
+  const once = append(next, 'c')
+
+  expect(histories.extendPacked(first, updated, once)).toBe(true)
+
+  const held = histories.get(first)
+
+  if (!held || !('packed' in held)) {
+    throw new Error('Expected the first small append to fit')
+  }
+
+  expect(histories.extendPacked(first, held, append(once, 'd'))).toBe(false)
+  expect(histories.get(first)).toBe(held)
+
+  expect(held.packed.tail).toMatchObject([
+    accepted,
+    { _tag: 'InputQueued', sequence: 3, text: 'c'.repeat(400) },
+  ])
 })

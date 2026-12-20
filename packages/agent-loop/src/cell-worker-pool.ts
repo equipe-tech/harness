@@ -1,5 +1,5 @@
 import type { CellWorkerShutdown } from '@harness/contracts/thread-event'
-import { Context, Deferred, Effect, Layer, Option, Pool, Semaphore } from 'effect'
+import { Context, Deferred, Effect, Exit, Layer, Option, Pool, Scope, Semaphore } from 'effect'
 
 import { ToolFailure } from './tool-registry.ts'
 
@@ -90,7 +90,7 @@ const make = Effect.gen(function* () {
     timeToLive: '10 seconds',
   })
 
-  const checkout = Effect.gen(function* () {
+  const borrow = Effect.gen(function* () {
     const admitted = yield* Effect.acquireRelease(slots.takeIfAvailable(1), (held) =>
       held ? slots.release(1) : Effect.void,
     )
@@ -108,6 +108,16 @@ const make = Effect.gen(function* () {
     lease.host = yield* Pool.get(pool)
 
     return available(lease.host) ? lease.host : undefined
+  })
+
+  const checkout = Effect.gen(function* () {
+    const scope = yield* Scope.fork(yield* Effect.scope)
+
+    return yield* Scope.provide(borrow, scope).pipe(
+      Effect.onExit((exit) =>
+        Exit.isSuccess(exit) && exit.value ? Effect.void : Scope.close(scope, exit),
+      ),
+    )
   })
 
   return { factory, checkout }
