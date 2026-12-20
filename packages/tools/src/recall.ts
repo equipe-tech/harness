@@ -5,7 +5,7 @@ import {
 } from '@harness/agent-loop/thread-recall'
 import type { LogBounds } from '@harness/agent-loop/thread-store'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { defineTool, ToolFailure } from '@harness/agent-loop/tool-registry'
+import { compileTool, ToolFailure } from '@harness/agent-loop/tool-registry'
 import { ThreadId } from '@harness/contracts/ids'
 import type { RunId } from '@harness/contracts/ids'
 import { threadReferenceId } from '@harness/contracts/mention'
@@ -117,6 +117,16 @@ const canCombine = ({
   sequence !== undefined &&
   Object.keys(rest).length === 0
 
+const recallTool = compileTool({
+  name: recallToolName,
+  scriptInputKey: 'topic',
+  description:
+    'Recall this thread. Pass a topic string for user decisions, corrections and tool evidence. Use query for ranked snippets, userQuery for user messages only, or sequence for an event or range. Use offset and limit for long text.',
+  inputSchema: recallArguments,
+  outputSchema: Schema.String,
+  lockMode: 'none',
+})
+
 export const makeRecall = Effect.gen(function* () {
   const store = yield* ThreadStore
   const references = yield* Effect.serviceOption(ThreadReferences)
@@ -171,26 +181,17 @@ export const makeRecall = Effect.gen(function* () {
     )
   }
 
-  return defineTool({
-    name: recallToolName,
-    scriptInputKey: 'topic',
-    description:
-      'Recall this thread. Pass a topic string for user decisions, corrections and tool evidence. Use query for ranked snippets, userQuery for user messages only, or sequence for an event or range. Use offset and limit for long text.',
-    inputSchema: recallArguments,
-    outputSchema: Schema.String,
-    lockMode: 'none',
-    run: (args, { threadId, runId }) => {
-      const { log, ...request } = args
+  return recallTool.bind((args, { threadId, runId }) => {
+    const { log, ...request } = args
 
-      if (log && Object.keys(request).length > 0 && !canCombine(args)) {
-        return Effect.fail(
-          new ToolFailure({ message: 'Use log separately from other recall modes.' }),
-        )
-      }
+    if (log && Object.keys(request).length > 0 && !canCombine(args)) {
+      return Effect.fail(
+        new ToolFailure({ message: 'Use log separately from other recall modes.' }),
+      )
+    }
 
-      return log?.thread === undefined
-        ? readLocal(threadId, args)
-        : readReference(threadId, runId, log.thread, args)
-    },
+    return log?.thread === undefined
+      ? readLocal(threadId, args)
+      : readReference(threadId, runId, log.thread, args)
   })
 })

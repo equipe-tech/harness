@@ -1,5 +1,5 @@
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { defineTool, ToolFailure } from '@harness/agent-loop/tool-registry'
+import { compileTool, ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { ToolContext } from '@harness/agent-loop/tool-registry'
 import {
   BackgroundCommand,
@@ -86,6 +86,92 @@ const toOutput = (result: CommandResult): typeof CommandOutput.Type => ({
     : { exit_code: result.exitCode }),
 })
 
+const execTool = compileTool({
+  name: 'exec_command',
+  description:
+    'Run a shell command. Use stream_stdin or tty for input. Poll result.session_id with write_stdin. Jobs started with & end when the shell exits.',
+  lockMode: 'exclusive',
+  yieldOnStop: true,
+  outputSchema: CommandOutput,
+  inputSchema: Schema.Struct({
+    cmd: Schema.String.annotate({ description: 'Shell command to execute.' }),
+    workdir: Schema.optionalKey(
+      Schema.String.annotate({
+        description: 'Working directory for the command. Defaults to the thread working directory.',
+      }),
+    ),
+    shell: Schema.optionalKey(
+      Schema.String.annotate({
+        description:
+          "Defaults to the user's shell when it is sh, bash, zsh, dash, or ksh, else /bin/sh without login startup. Also accepts fish. Other shells fall back to /bin/sh.",
+      }),
+    ),
+    login: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description:
+          'Request login-shell startup. Defaults to true, except for the /bin/sh that replaces an unsupported user shell.',
+      }),
+    ),
+    stream_stdin: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description: 'Keep stdin open for write_stdin. Defaults to closed unless tty is true.',
+      }),
+    ),
+    tty: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description: 'Allocate a PTY with interactive input. Defaults to false.',
+      }),
+    ),
+    yield_time_ms: Schema.optionalKey(
+      nonNegative.annotate({
+        description:
+          'Wait before yielding output. Defaults to 10000 ms; effective range is 250-30000 ms.',
+      }),
+    ),
+    max_output_tokens: maxOutput,
+  }),
+})
+
+const writeTool = compileTool({
+  name: 'write_stdin',
+  description:
+    'Write to a session started with stream_stdin or tty. Omit chars to poll any session. Send U+0003 to interrupt a job.',
+  lockMode: ({ chars }) => (chars ? 'exclusive' : 'none'),
+  yieldOnStop: true,
+  outputSchema: CommandOutput,
+  inputSchema: Schema.Struct({
+    session_id: Schema.Int.check(
+      Schema.isGreaterThan(0),
+      Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
+    ).annotate({
+      description: 'Identifier returned by exec_command for the running command session.',
+    }),
+    chars: Schema.optionalKey(
+      Schema.String.annotate({
+        description:
+          'Characters to write to stdin. Empty polls without writing. To send Ctrl-C, pass the single character U+0003, not the six literal characters \\u0003.',
+      }),
+    ),
+    yield_time_ms: Schema.optionalKey(
+      nonNegative.annotate({
+        description:
+          'Wait before yielding output. Non-empty writes default to 250 ms and cap at 30000 ms; empty polls wait 5000-300000 ms.',
+      }),
+    ),
+    max_output_tokens: maxOutput,
+  }),
+})
+
+const backgroundCommandTool = compileTool({
+  name: 'background_command',
+  description:
+    'Run across turns without stdin. Timeout in seconds. Default notify; resume wakes the agent. Output snapshots the last 50 KiB/2000 lines.',
+  inputSchema: BackgroundInput,
+  outputSchema: BackgroundOutput,
+  lockMode: ({ action }) => (action === 'start' || action === 'stop' ? 'exclusive' : 'none'),
+  yieldOnStop: true,
+})
+
 export const makeCommandTools = Effect.gen(function* () {
   const sessions = yield* CommandSessions
   const store = yield* ThreadStore
@@ -102,109 +188,36 @@ export const makeCommandTools = Effect.gen(function* () {
         ),
       )
 
-  const exec = defineTool({
-    name: 'exec_command',
-    description:
-      'Run a shell command. Use stream_stdin or tty for input. Poll result.session_id with write_stdin. Jobs started with & end when the shell exits.',
-    lockMode: 'exclusive',
-    yieldOnStop: true,
-    outputSchema: CommandOutput,
-    inputSchema: Schema.Struct({
-      cmd: Schema.String.annotate({ description: 'Shell command to execute.' }),
-      workdir: Schema.optionalKey(
-        Schema.String.annotate({
-          description:
-            'Working directory for the command. Defaults to the thread working directory.',
-        }),
+  const exec = execTool.bind((args, context, stop) =>
+    sessions.exec(args, context, stop).pipe(
+      Effect.tap((result) =>
+        result._tag === 'Running'
+          ? record(context, {
+              _tag: 'CommandSessionOpened',
+              runId: context.runId,
+              sessionId: result.sessionId,
+            })
+          : Effect.void,
       ),
-      shell: Schema.optionalKey(
-        Schema.String.annotate({
-          description:
-            "Defaults to the user's shell when it is sh, bash, zsh, dash, or ksh, else /bin/sh without login startup. Also accepts fish. Other shells fall back to /bin/sh.",
-        }),
-      ),
-      login: Schema.optionalKey(
-        Schema.Boolean.annotate({
-          description:
-            'Request login-shell startup. Defaults to true, except for the /bin/sh that replaces an unsupported user shell.',
-        }),
-      ),
-      stream_stdin: Schema.optionalKey(
-        Schema.Boolean.annotate({
-          description: 'Keep stdin open for write_stdin. Defaults to closed unless tty is true.',
-        }),
-      ),
-      tty: Schema.optionalKey(
-        Schema.Boolean.annotate({
-          description: 'Allocate a PTY with interactive input. Defaults to false.',
-        }),
-      ),
-      yield_time_ms: Schema.optionalKey(
-        nonNegative.annotate({
-          description:
-            'Wait before yielding output. Defaults to 10000 ms; effective range is 250-30000 ms.',
-        }),
-      ),
-      max_output_tokens: maxOutput,
-    }),
-    run: (args, context, stop) =>
-      sessions.exec(args, context, stop).pipe(
-        Effect.tap((result) =>
-          result._tag === 'Running'
-            ? record(context, {
-                _tag: 'CommandSessionOpened',
-                runId: context.runId,
-                sessionId: result.sessionId,
-              })
-            : Effect.void,
-        ),
-        Effect.map(toOutput),
-      ),
-  })
+      Effect.map(toOutput),
+    ),
+  )
 
-  const write = defineTool({
-    name: 'write_stdin',
-    description:
-      'Write to a session started with stream_stdin or tty. Omit chars to poll any session. Send U+0003 to interrupt a job.',
-    lockMode: ({ chars }) => (chars ? 'exclusive' : 'none'),
-    yieldOnStop: true,
-    outputSchema: CommandOutput,
-    inputSchema: Schema.Struct({
-      session_id: Schema.Int.check(
-        Schema.isGreaterThan(0),
-        Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
-      ).annotate({
-        description: 'Identifier returned by exec_command for the running command session.',
-      }),
-      chars: Schema.optionalKey(
-        Schema.String.annotate({
-          description:
-            'Characters to write to stdin. Empty polls without writing. To send Ctrl-C, pass the single character U+0003, not the six literal characters \\u0003.',
-        }),
+  const write = writeTool.bind((args, context, stop) =>
+    sessions.write(args, context, stop).pipe(
+      Effect.tap((result) =>
+        result._tag === 'Exited'
+          ? record(context, {
+              _tag: 'CommandSessionClosed',
+              runId: context.runId,
+              sessionId: args.session_id,
+              reason: 'Exited',
+            })
+          : Effect.void,
       ),
-      yield_time_ms: Schema.optionalKey(
-        nonNegative.annotate({
-          description:
-            'Wait before yielding output. Non-empty writes default to 250 ms and cap at 30000 ms; empty polls wait 5000-300000 ms.',
-        }),
-      ),
-      max_output_tokens: maxOutput,
-    }),
-    run: (args, context, stop) =>
-      sessions.write(args, context, stop).pipe(
-        Effect.tap((result) =>
-          result._tag === 'Exited'
-            ? record(context, {
-                _tag: 'CommandSessionClosed',
-                runId: context.runId,
-                sessionId: args.session_id,
-                reason: 'Exited',
-              })
-            : Effect.void,
-        ),
-        Effect.map(toOutput),
-      ),
-  })
+      Effect.map(toOutput),
+    ),
+  )
 
   const background = sessions.background
 
@@ -232,67 +245,58 @@ export const makeCommandTools = Effect.gen(function* () {
     )
   })
 
-  const backgroundCommand = defineTool({
-    name: 'background_command',
-    description:
-      'Run across turns without stdin. Timeout in seconds. Default notify; resume wakes the agent. Output snapshots the last 50 KiB/2000 lines.',
-    inputSchema: BackgroundInput,
-    outputSchema: BackgroundOutput,
-    lockMode: ({ action }) => (action === 'start' || action === 'stop' ? 'exclusive' : 'none'),
-    yieldOnStop: true,
-    run: (args, context, stop) => {
-      const { threadId, runId } = context
+  const backgroundCommand = backgroundCommandTool.bind((args, context, stop) => {
+    const { threadId, runId } = context
 
-      if (args.action === 'start') {
-        return sessions.startBackground(
-          args,
-          context,
-          (command) =>
-            record(context, {
-              _tag: 'CommandSessionOpened',
-              runId,
-              sessionId: command.id,
-              background: command,
-            }).pipe(Effect.asVoid),
-          stop,
-        )
-      }
+    if (args.action === 'start') {
+      return sessions.startBackground(
+        args,
+        context,
+        (command) =>
+          record(context, {
+            _tag: 'CommandSessionOpened',
+            runId,
+            sessionId: command.id,
+            background: command,
+          }).pipe(Effect.asVoid),
+        stop,
+      )
+    }
 
-      const invoke = () =>
-        Effect.gen(function* () {
-          if (args.action === 'list') {
-            return background.list(threadId)
+    const invoke = () =>
+      Effect.gen(function* () {
+        if (args.action === 'list') {
+          return background.list(threadId)
+        }
+
+        const { id } = args
+        const unknown = new ToolFailure({ message: `Unknown background command ID ${id}.` })
+
+        if (args.action === 'stop') {
+          return background.stop(threadId, id) ?? (yield* unknown)
+        }
+
+        const command = background.list(threadId).find((entry) => entry.id === id)
+        const log = background.log(threadId, id)
+
+        if (!command || !log) {
+          if (yield* hasBackgroundExit(threadId, id)) {
+            return yield* new ToolFailure({
+              message: `The log for background command ID ${id} has expired.`,
+            })
           }
 
-          const { id } = args
-          const unknown = new ToolFailure({ message: `Unknown background command ID ${id}.` })
+          return yield* unknown
+        }
 
-          if (args.action === 'stop') {
-            return background.stop(threadId, id) ?? (yield* unknown)
-          }
+        if (command.finishedAt !== undefined) {
+          background.acknowledge(threadId, id)
+        }
 
-          const command = background.list(threadId).find((entry) => entry.id === id)
-          const log = background.log(threadId, id)
+        return { ...command, ...log }
+      })
 
-          if (!command || !log) {
-            if (yield* hasBackgroundExit(threadId, id)) {
-              return yield* new ToolFailure({
-                message: `The log for background command ID ${id} has expired.`,
-              })
-            }
-
-            return yield* unknown
-          }
-
-          if (command.finishedAt !== undefined) {
-            background.acknowledge(threadId, id)
-          }
-
-          return { ...command, ...log }
-        })
-
-      return stop ? stop.commit(invoke) : invoke()
-    },
+    return stop ? stop.commit(invoke) : invoke()
   })
 
   return [exec, write, backgroundCommand]

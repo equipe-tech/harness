@@ -1,7 +1,7 @@
 import { extname, sep } from 'node:path'
 
 import { toolOutputLimit } from '@harness/agent-loop/tool-output'
-import { defineTool, ToolFailure } from '@harness/agent-loop/tool-registry'
+import { compileTool, ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { Tool } from '@harness/agent-loop/tool-registry'
 import { Effect, Schema, Stream } from 'effect'
 
@@ -245,33 +245,35 @@ export const rankedPathList = (files: ReadonlyArray<string>, query: string, limi
   return paths.map(({ path }) => path)
 }
 
+const filesTool = compileTool({
+  name: 'files',
+  description: 'Find files by name, partial path, or glob. Name queries allow typos.',
+  inputSchema: filesArguments,
+  outputSchema: Schema.String,
+  lockMode: 'shared',
+})
+
 export const makeFiles = (ripgrep: Ripgrep): Tool =>
-  defineTool({
-    name: 'files',
-    description: 'Find files by name, partial path, or glob. Name queries allow typos.',
-    inputSchema: filesArguments,
-    outputSchema: Schema.String,
-    lockMode: 'shared',
-    run: ({ query, glob, path, limit = 100 }, { workingDirectory }) =>
-      Effect.gen(function* () {
-        const normalizedQuery = query === undefined ? undefined : normalizeQuery(query)
+  filesTool.bind(({ query, glob, path, limit = 100 }, { workingDirectory }) =>
+    Effect.gen(function* () {
+      const normalizedQuery = query === undefined ? undefined : normalizeQuery(query)
 
-        if (normalizedQuery === '') {
-          return yield* new ToolFailure({
-            message: 'Query is empty after removing leading ./ segments.',
-          })
-        }
+      if (normalizedQuery === '') {
+        return yield* new ToolFailure({
+          message: 'Query is empty after removing leading ./ segments.',
+        })
+      }
 
-        const target = yield* ripgrep.resolveTarget(workingDirectory, path)
+      const target = yield* ripgrep.resolveTarget(workingDirectory, path)
 
-        const { paths, total } = yield* rankFiles(
-          ripgrep,
-          target,
-          ripgrepGlobFlags(glob),
-          normalizedQuery,
-          limit,
-        )
+      const { paths, total } = yield* rankFiles(
+        ripgrep,
+        target,
+        ripgrepGlobFlags(glob),
+        normalizedQuery,
+        limit,
+      )
 
-        return renderPaths(paths, total)
-      }),
-  })
+      return renderPaths(paths, total)
+    }),
+  )

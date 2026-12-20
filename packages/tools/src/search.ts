@@ -1,5 +1,5 @@
 import { toolOutputLimit } from '@harness/agent-loop/tool-output'
-import { defineTool, ToolFailure } from '@harness/agent-loop/tool-registry'
+import { compileTool, ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { Tool } from '@harness/agent-loop/tool-registry'
 import { Effect, Schema, Stream } from 'effect'
 
@@ -196,15 +196,18 @@ class SearchWindow {
   }
 }
 
+const searchTool = compileTool({
+  name: 'search',
+  description:
+    'Search file contents with a regex by default. Set literal for plain text. Use files to find names.',
+  inputSchema: searchArguments,
+  outputSchema: Schema.String,
+  lockMode: 'shared',
+})
+
 export const makeSearch = ({ resolveTarget, run }: Ripgrep): Tool =>
-  defineTool({
-    name: 'search',
-    description:
-      'Search file contents with a regex by default. Set literal for plain text. Use files to find names.',
-    inputSchema: searchArguments,
-    outputSchema: Schema.String,
-    lockMode: 'shared',
-    run: (
+  searchTool.bind(
+    (
       { pattern, path, glob, ignoreCase, literal, context = 0, limit = 100 },
       { workingDirectory },
     ) =>
@@ -257,4 +260,4 @@ export const makeSearch = ({ resolveTarget, run }: Ripgrep): Tool =>
 
         return window.render()
       }),
-  })
+  )
