@@ -3,8 +3,9 @@ import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Context, Effect, Option, Ref } from 'effect'
 
+import { recoverRun } from './run-recovery.ts'
 import { closeOpenTasks } from './task-delegation.ts'
-import { activeRun, isQueuedInput, recoverCells, recoveryEvents } from './thread-projections.ts'
+import { activeRun, isQueuedInput } from './thread-projections.ts'
 import { projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 
@@ -45,15 +46,6 @@ const commitCancellation = (
 
     return result
   })
-
-export const recoverRun = (
-  store: ThreadStore['Service'],
-  threadId: ThreadId,
-  events: ReadonlyArray<ThreadEvent>,
-) =>
-  Effect.forEach([...recoveryEvents(events), ...recoverCells(events)], (event) =>
-    store.append(threadId, event),
-  )
 
 export const recordRunCancellation = (
   store: ThreadStore['Service'],

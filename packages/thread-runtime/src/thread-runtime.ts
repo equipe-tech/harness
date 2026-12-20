@@ -1,7 +1,7 @@
 import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
-import { AgentLoop } from '@harness/agent-loop/agent-loop'
+import { AgentLoop, CommandSessionRecovery } from '@harness/agent-loop/agent-loop'
 import { ModelSettings } from '@harness/agent-loop/model-provider'
 import {
   batchThreadLookup,
@@ -417,25 +417,19 @@ export const makeThreadRuntime = (filename: string, loop: RuntimeLoop = workLoop
   return Effect.fnUntraced(function* (cwd: string, configuration: typeof ModelSettings.Service) {
     const observed = yield* observe
 
-    const services = Context.mergeAll(observed, yield* storage, yield* spill).pipe(
-      Context.add(ModelSettings, configuration),
-      Context.add(ToolWorkingDirectory, ToolWorkingDirectory.fixed(cwd)),
-    )
-
-    const agent = yield* Effect.provideContext(loop, services)
-
     const sessions = Context.make(ThreadStore, Context.get(observed, ThreadStore)).pipe(
       Context.add(CommandSessions, yield* CommandSessions),
     )
 
-    return Context.add(observed, AgentLoop, {
-      ...agent,
-      run: (threadId) =>
-        closeLostCommandSessions(threadId).pipe(
-          Effect.provideContext(sessions),
-          Effect.andThen(agent.run(threadId)),
-        ),
-    })
+    const services = Context.mergeAll(observed, yield* storage, yield* spill).pipe(
+      Context.add(CommandSessionRecovery, (threadId, open) =>
+        Effect.provideContext(closeLostCommandSessions(threadId, open), sessions),
+      ),
+      Context.add(ModelSettings, configuration),
+      Context.add(ToolWorkingDirectory, ToolWorkingDirectory.fixed(cwd)),
+    )
+
+    return Context.add(observed, AgentLoop, yield* Effect.provideContext(loop, services))
   })
 }
 

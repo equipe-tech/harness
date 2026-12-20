@@ -33,7 +33,9 @@ export const endOnFailure = Effect.fnUntraced(function* (
       return false
   }
 
-  yield* recordRunEnd(store, threadId, runId, recordedRunFailure(error))
+  const history = yield* store.readForRun(threadId)
+
+  yield* recordRunEnd(store, threadId, runId, history, recordedRunFailure(error))
 
   return true
 })

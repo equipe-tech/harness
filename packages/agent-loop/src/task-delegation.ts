@@ -440,14 +440,13 @@ export const recordRunEnd = (
   store: ThreadStore['Service'],
   threadId: ThreadId,
   runId: RunId,
+  history: ReadonlyArray<ThreadEvent>,
   failure?: RunFailure,
 ) =>
-  Effect.flatMap(store.readForRun(threadId), (events) =>
-    store.appendBatch(threadId, [
-      ...closeOpenTasks(events, runId),
-      failure ? { _tag: 'RunEnded', runId, failure } : { _tag: 'RunEnded', runId },
-    ]),
-  )
+  store.appendBatch(threadId, [
+    ...closeOpenTasks(history, runId),
+    failure ? { _tag: 'RunEnded', runId, failure } : { _tag: 'RunEnded', runId },
+  ])
 
 const replyEvents = (
   { runId, toolCallId }: DelegatedTask,
