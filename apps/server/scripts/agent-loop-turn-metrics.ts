@@ -2,6 +2,7 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { RunObserver } from '@harness/thread-runtime/run-observation'
 
 import type { ModelTurn } from './agent-loop-workload.ts'
+import { memoryBytes, memoryMetric } from './benchmark-memory.ts'
 
 const shortRunMarks = [
   'submit',
@@ -191,6 +192,17 @@ export const makeTurnTimeline = () => {
 }
 
 export const round = (value: number, digits = 3) => Number(value.toFixed(digits))
+
+export const agentMemory = () => {
+  const { heapUsed, rss, peakRss } = memoryBytes()
+
+  return {
+    memory_metric: memoryMetric,
+    heap_used_mb: round(heapUsed / 1_048_576, 1),
+    rss_mb: round(rss / 1_048_576, 1),
+    process_peak_rss_mb: round(peakRss / 1_048_576, 1),
+  }
+}
 
 export const mean = (values: ReadonlyArray<number>) =>
   values.length === 0 ? 0 : values.reduce((sum, value) => sum + value, 0) / values.length

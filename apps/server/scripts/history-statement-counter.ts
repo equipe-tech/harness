@@ -2,7 +2,7 @@ import { Effect } from 'effect'
 import type { Statement } from 'effect/sql'
 
 export const makeHistoryStatementCounter = () => {
-  const counts = { load: 0, tail: 0, full: 0 }
+  const counts = { load: 0, restore: 0, tail: 0, full: 0 }
 
   const transformer: Statement.Transformer = (statement) =>
     Effect.sync(() => {
@@ -15,6 +15,10 @@ export const makeHistoryStatementCounter = () => {
         } else {
           counts.tail++
         }
+      } else if (query.includes('checkpoint AS payload')) {
+        counts.load++
+      } else if (query.includes('CROSS JOIN thread_events AS e')) {
+        counts.restore++
       } else if (query.includes('FROM thread_events WHERE thread_id = ? ORDER BY sequence')) {
         counts.full++
       }

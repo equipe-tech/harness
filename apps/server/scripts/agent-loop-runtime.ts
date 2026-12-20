@@ -1,26 +1,13 @@
-import { BunServices } from '@effect/platform-bun'
-import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { codeModeCatalog } from '@harness/agent-loop/code-mode-tools'
-import type { ModelCapability } from '@harness/agent-loop/model-provider'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { ToolFailure, ToolRegistry } from '@harness/agent-loop/tool-registry'
-import type { Tool } from '@harness/agent-loop/tool-registry'
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { runtimeToolDefinitions, workToolServices } from '@harness/thread-runtime/thread-runtime'
-import type { RuntimeLoop } from '@harness/thread-runtime/thread-runtime'
-import { makeWorkToolsLayer } from '@harness/tools/work-tools'
-import { Deferred, Effect, FileSystem, Layer, Option } from 'effect'
+import { Deferred, Effect, FileSystem, Option } from 'effect'
 
 import { CellWorkerFactory } from '../../../packages/agent-loop/src/cell-runtime.ts'
 import { makeServerBundle } from '../../desktop/scripts/server-bundle.ts'
 import { attemptReads, runAttempt, storedThread } from '../src/thread-attempt.ts'
 import type { Attempt } from '../src/thread-attempt.ts'
 import type { makeThreadEnvironment } from '../src/thread-environment.ts'
-import { execCode } from './agent-loop-workload.ts'
-
-export type ToolVariant = 'code-mode' | 'simulated'
 
 export type CellWorkerVariant = 'source' | 'bundled'
 
@@ -48,57 +35,6 @@ export const withCellWorker =
       : Effect.flatMap(bundledCellWorker(directory), (factory) =>
           Effect.provideService(effect, CellWorkerFactory, factory),
         )
-
-type Catalog = ReturnType<typeof codeModeCatalog>
-
-const simulatedExec = (catalog: Catalog, output: string): Catalog => ({
-  ...catalog,
-  exec: {
-    definition: catalog.exec.definition,
-    bind: () =>
-      catalog.exec.bind(({ code }) =>
-        code === execCode
-          ? Effect.succeed(output)
-          : Effect.fail(new ToolFailure({ message: `Unexpected script: ${code}` })),
-      ),
-  },
-})
-
-const simulatedToolLoop = (
-  database: string,
-  models: ReadonlyArray<ModelCapability>,
-  renameBranch: Tool,
-  output: string,
-) => {
-  const registry = makeWorkToolsLayer(renameBranch).pipe(Layer.provide(BunServices.layer))
-
-  return Effect.map(ToolRegistry, ({ definitions }) => {
-    const catalog = simulatedExec(codeModeCatalog(definitions, models), output)
-
-    const worker = simulatedExec(
-      codeModeCatalog(definitions.filter(({ name }) => name !== renameBranch.definition.name)),
-      output,
-    )
-
-    return AgentLoop.layerWithCatalog((delegates) => (delegates ? catalog : worker)).pipe(
-      Layer.provide(registry),
-    )
-  }).pipe(
-    Effect.provide(registry),
-    Effect.provide([ThreadStore.sqlite(database), workToolServices(database)]),
-  )
-}
-
-export const toolLoop = (
-  variant: ToolVariant,
-  database: string,
-  models: ReadonlyArray<ModelCapability>,
-  renameBranch: Tool,
-  simulatedOutput: string,
-): Effect.Effect<RuntimeLoop, unknown> =>
-  variant === 'code-mode'
-    ? Effect.map(runtimeToolDefinitions(database, models, renameBranch), ({ loop }) => loop)
-    : simulatedToolLoop(database, models, renameBranch, simulatedOutput)
 
 export type TurnServices = {
   readonly database: string

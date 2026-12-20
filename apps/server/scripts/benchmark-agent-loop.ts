@@ -6,15 +6,13 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { makeProjectPrompt } from '@harness/thread-runtime/project-prompt'
 import type { RunObserver } from '@harness/thread-runtime/run-observation'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Cause, Console, Context, Effect, Exit, FileSystem, Layer } from 'effect'
+import { Cause, Console, Effect, Exit, FileSystem, Layer } from 'effect'
 
-import { makeRenameBranch } from '../src/rename-branch.ts'
 import { makeThreadEnvironment } from '../src/thread-environment.ts'
-import { WorktreeReclaim, worktreeReclaimLayer } from '../src/worktree-reclaim.ts'
 import { makeCallTimeline } from './agent-loop-call-metrics.ts'
 import type { CallCheckpoint } from './agent-loop-call-metrics.ts'
 import { concurrentThreads, measureThreads } from './agent-loop-concurrency.ts'
+import type { Group } from './agent-loop-concurrency.ts'
 import {
   adoptSnapshot,
   databaseBytes,
@@ -23,9 +21,16 @@ import {
   saveSnapshot,
 } from './agent-loop-database.ts'
 import type { SavedThreadState } from './agent-loop-database.ts'
-import { runTurn, toolLoop, withCellWorker } from './agent-loop-runtime.ts'
-import type { CellWorkerVariant, ToolVariant, TurnServices } from './agent-loop-runtime.ts'
-import { firstTurn, makeTurnTimeline, summarizeWindow } from './agent-loop-turn-metrics.ts'
+import { runTurn, withCellWorker } from './agent-loop-runtime.ts'
+import type { CellWorkerVariant, TurnServices } from './agent-loop-runtime.ts'
+import { benchmarkTools } from './agent-loop-tools.ts'
+import type { ToolVariant } from './agent-loop-tools.ts'
+import {
+  agentMemory,
+  firstTurn,
+  makeTurnTimeline,
+  summarizeWindow,
+} from './agent-loop-turn-metrics.ts'
 import type { TurnRecord } from './agent-loop-turn-metrics.ts'
 import {
   benchmarkModel,
@@ -85,7 +90,6 @@ const snapshotDirectory = flags.get('--snapshot-dir')
 if (
   concurrency !== undefined &&
   (callsPerRun !== 1 ||
-    snapshotDirectory ||
     flags.has('--checkpoints') ||
     flags.has('--call-checkpoints') ||
     flags.has('--window'))
@@ -130,8 +134,6 @@ const identity = {
     : git('status', '--porcelain', '--untracked-files=no') !== '',
 }
 
-const megabytes = (bytes: number) => Math.round((bytes / 1_048_576) * 10) / 10
-
 const snapshotName = (turn: number) =>
   callsPerRun === 1
     ? `agent-loop-${variant}-${turn}.sqlite`
@@ -168,7 +170,7 @@ let requestDigest: ScriptedModel['digest'] = () => ({ digested_requests: 0, requ
 const reportCall = (database: string, totals: ThreadTotals) => (line: CallCheckpoint) => {
   Bun.gc(true)
 
-  const memory = process.memoryUsage()
+  const memory = agentMemory()
   const { events, compactions } = totals()
 
   Effect.runSync(
@@ -178,8 +180,7 @@ const reportCall = (database: string, totals: ThreadTotals) => (line: CallCheckp
       ...line,
       events: events + line.run_events,
       compactions,
-      heap_used_mb: megabytes(memory.heapUsed),
-      rss_mb: megabytes(memory.rss),
+      ...memory,
       ...databaseBytes(database),
       ...requestDigest(),
     }),
@@ -280,7 +281,7 @@ const checkpoint = (
 
     Bun.gc(true)
 
-    const memory = process.memoryUsage()
+    const memory = agentMemory()
     const files = databaseBytes(database)
 
     const snapshot = snapshotDirectory
@@ -295,8 +296,7 @@ const checkpoint = (
       resume_first_turn: resume !== undefined && first ? firstTurn(first) : null,
       compactions,
       events: progress.events,
-      heap_used_mb: megabytes(memory.heapUsed),
-      rss_mb: megabytes(memory.rss),
+      ...memory,
       ...files,
       ...requestDigest(),
       snapshot,
@@ -310,17 +310,7 @@ const turnServices = (
   observe: RunObserver['Service'],
 ) =>
   Effect.gen(function* () {
-    const catalog = yield* Layer.build(threadCatalogLayer(database))
-    const threads = Context.get(catalog, ThreadCatalog)
-
-    const reclaim = yield* Layer.build(
-      worktreeReclaimLayer().pipe(
-        Layer.provide([Layer.succeedContext(catalog), BunServices.layer]),
-      ),
-    )
-
-    const renameBranch = makeRenameBranch(threads, Context.get(reclaim, WorktreeReclaim))
-    const loop = yield* toolLoop(variant, database, [benchmarkModel], renameBranch, execResult)
+    const { threads, loop } = yield* benchmarkTools(database, variant)
 
     const services: TurnServices = {
       database,
@@ -331,7 +321,13 @@ const turnServices = (
     return { threads, services }
   })
 
-const benchmark = (database: string, project: string, home: string, saved: SavedThreadState) =>
+const benchmark = (
+  database: string,
+  project: string,
+  home: string,
+  saved: SavedThreadState,
+  group: Group | undefined,
+) =>
   Effect.gen(function* () {
     yield* Layer.build(ThreadStore.sqlite(database))
 
@@ -341,11 +337,6 @@ const benchmark = (database: string, project: string, home: string, saved: Saved
       events,
       compactions: saved.compactions + instruments.timeline.compactions(),
     }))
-
-    const group =
-      concurrency === undefined
-        ? undefined
-        : yield* concurrentThreads(project, threadId, concurrency)
 
     const { providers, observe } = group ?? {
       providers: () => instruments.model.layer,
@@ -373,6 +364,7 @@ const benchmark = (database: string, project: string, home: string, saved: Saved
       platform: `${process.platform}-${process.arch}`,
       resumed_from: resume ?? null,
       saved_turns: saved.turns,
+      saved_threads: saved.threads,
       saved_events: saved.events,
       event_triggers: eventTriggers(database),
     })
@@ -382,8 +374,16 @@ const benchmark = (database: string, project: string, home: string, saved: Saved
         measureTurn(services, actor, turn),
       )
 
+      const snapshot = snapshotDirectory
+        ? yield* saveSnapshot(
+            database,
+            snapshotDirectory,
+            `agent-loop-${variant}-${saved.turns + 1 + turns}-threads-${group.actors.length}.sqlite`,
+          )
+        : null
+
       for (const line of measurements) {
-        yield* emit(line)
+        yield* emit({ ...line, ...(line.phase === 'warm' && { snapshot }) })
       }
 
       return
@@ -427,12 +427,15 @@ const program = Effect.gen(function* () {
 
   yield* fs.writeFileString(join(project, settlementNotesPath), settlementNotes)
 
+  const group =
+    concurrency === undefined ? undefined : yield* concurrentThreads(project, threadId, concurrency)
+
   const saved =
     resume === undefined
       ? emptyThreadState
-      : yield* adoptSnapshot(resume, database, threadId, project)
+      : yield* adoptSnapshot(resume, database, group?.actors ?? [{ id: threadId, cwd: project }])
 
-  yield* benchmark(database, project, home, saved).pipe(
+  yield* benchmark(database, project, home, saved, group).pipe(
     Effect.provide(threadDatabaseWorkers(database)),
     withCellWorker(cellWorker, join(root, 'bundle')),
     Effect.scoped,

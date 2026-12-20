@@ -156,6 +156,7 @@ export const measureSaturation = Effect.fnUntraced(function* (
       cpuMs,
       cpuMsPerAgentRead: round(cpuMs / (rounds * agents.length)),
       heapGrowthMB: round(after.heapMB - baseline.heapMB),
+      memoryMetric: after.memoryMetric,
       rssMB: after.rssMB,
       peakRssMB: after.peakRssMB,
     }),

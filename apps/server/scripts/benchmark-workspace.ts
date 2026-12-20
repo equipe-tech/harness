@@ -13,6 +13,7 @@ import { TestClock } from 'effect/testing'
 import { makeThreadChanges } from '../src/thread-changes.ts'
 import { makeWorkspaceWatch } from '../src/workspace-watch.ts'
 import { localWorkspace, WorkspaceReader } from '../src/workspace.ts'
+import { memoryBytes, memoryMetric } from './benchmark-memory.ts'
 
 const longRuns = Bun.argv.includes('--long-runs')
 const reconnect = Bun.argv.includes('--reconnect')
@@ -235,12 +236,6 @@ const checkSnapshot = ({ threads }: Workspace, expected: 'Done' | 'Idle') => {
   }
 }
 
-const memoryBytes = () => {
-  const { rss, heapUsed } = process.memoryUsage()
-
-  return { rss, heapUsed }
-}
-
 const startScenario = (scenario: string, ipc: Map<string, number>) => {
   ipc.clear()
 
@@ -258,6 +253,7 @@ const startScenario = (scenario: string, ipc: Map<string, number>) => {
         ...metrics,
         workspaceMs: samples.length === 0 ? null : latency(samples),
         cpuMs: (user + system) / 1000,
+        memoryMetric,
         memoryBytes: { before, after },
         fullSnapshots: ipc.get('fullSnapshots') ?? 0,
         workerRequests: Object.fromEntries(

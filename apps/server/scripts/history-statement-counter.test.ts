@@ -1,0 +1,72 @@
+import { expect, test } from 'bun:test'
+
+import { SqliteClient } from '@effect/sql-sqlite-bun'
+import { readSavedHistory } from '@harness/agent-loop/thread-store'
+import { ThreadId } from '@harness/contracts/ids'
+import { Effect } from 'effect'
+import { SqlClient, Statement } from 'effect/sql'
+
+import { installHistoryRevisions } from '../../../packages/agent-loop/src/history-revisions.ts'
+import { makeThreadHistoryCache } from '../../../packages/agent-loop/src/thread-history-cache.ts'
+import { makeHistoryStatementCounter } from './history-statement-counter.ts'
+import { turnCommits } from './thread-history-workload.ts'
+
+test('counts cold loads, checkpoint restores, warm tails and direct reads separately', () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const id = ThreadId.make('measured')
+    const counter = makeHistoryStatementCounter()
+
+    const events = [
+      ...turnCommits(1).flatMap((commit) => commit.events),
+      ...turnCommits(2)
+        .flatMap((commit) => commit.events)
+        .slice(0, 2),
+      {
+        _tag: 'HistoryCompacted',
+        runId: 'run-2',
+        firstKept: 14,
+        reason: 'Trigger',
+        summary: 'Earlier turn',
+        dropped: 0,
+        excerpts: [],
+      },
+    ]
+
+    yield* sql`CREATE TABLE thread_events (
+      thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER,
+      PRIMARY KEY(thread_id, sequence)
+    ) WITHOUT ROWID`
+
+    yield* installHistoryRevisions(sql)
+
+    for (const [index, event] of events.entries()) {
+      yield* sql`INSERT INTO thread_events VALUES (${id}, ${index + 1}, ${JSON.stringify(event)}, 1)`
+    }
+
+    yield* Effect.gen(function* () {
+      const first = yield* makeThreadHistoryCache(sql)
+
+      yield* first.readForRun(id)
+
+      expect(counter.snapshot()).toEqual({ load: 1, restore: 0, tail: 0, full: 0 })
+
+      yield* first.checkpoint(sql, id)
+
+      const reopened = yield* makeThreadHistoryCache(sql)
+
+      yield* reopened.readForRun(id)
+
+      expect(counter.snapshot()).toEqual({ load: 2, restore: 1, tail: 0, full: 0 })
+
+      yield* reopened.readForRun(id)
+
+      yield* readSavedHistory(sql)(id)
+
+      expect(counter.snapshot()).toEqual({ load: 2, restore: 1, tail: 1, full: 1 })
+    }).pipe(Effect.provideService(Statement.CurrentTransformer, counter.transformer))
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(SqliteClient.layer({ filename: ':memory:' })),
+    Effect.runPromise,
+  ))
