@@ -25,6 +25,7 @@ import { installProjectionRevisions, projectionRevisionsReady } from './projecti
 import { EventRow, readSavedHistory, toEvent } from './saved-thread-history.ts'
 import { makeLogReader } from './saved-thread-log.ts'
 import {
+  batchThreadLookup,
   ReaderPriority,
   serverDatabase,
   threadDatabaseReader,
@@ -358,7 +359,7 @@ export const readInputReceiptEvents = (filename: string, threadId: ThreadId, inp
       `,
     })
 
-    return (yield* select(inputId)).map(toEvent)
+    return (yield* select(inputId).pipe(batchThreadLookup)).map(toEvent)
   }).pipe(Effect.provide(eventDatabase(filename)), Effect.mapError(readError))
 
 export const archiveHistory = (sql: SqlClient.SqlClient) => {

@@ -458,9 +458,13 @@ export const threadExecutionLayer = <E>(
       })
 
       const submitFromClient = clientSubmission(database, quotaResumes.holds, submit)
+      const submissions = yield* Semaphore.make(64)
 
       const command = Effect.provideService(ReaderPriority, 'Command')
       const cancel = Effect.provideService(ReaderPriority, 'Cancel')
+
+      const submitCommand = <A>(send: () => Effect.Effect<A, WorkspaceError>) =>
+        submissions.withPermit(command(Effect.suspend(send)))
 
       return ThreadExecution.of({
         ...threadAttachments(database, fs),
@@ -474,9 +478,11 @@ export const threadExecutionLayer = <E>(
             Effect.map((receipt) => Option.isSome(receipt) && receipt.value.resume === undefined),
           ),
         submit: (request, mentions) =>
-          command(Effect.map(submitFromClient(request, mentions), ({ inputId }) => inputId)),
+          submitCommand(() =>
+            Effect.map(submitFromClient(request, mentions), ({ inputId }) => inputId),
+          ),
         submitReply: (request, reopen) =>
-          command(submitReply(database, request, reopen, submitFromClient(request))),
+          submitCommand(() => submitReply(database, request, reopen, submitFromClient(request))),
         cancel: (id, runId) => cancel(tasks.cancel(id, runId)),
         setQuotaResume: quotaResumes.set,
         continueWithModel: quotaResumes.continueWith,

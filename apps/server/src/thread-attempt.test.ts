@@ -2,17 +2,75 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
+import {
+  ReaderPriority,
+  serverDatabase,
+  threadDatabaseWorkers,
+} from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { AttachmentId } from '@harness/contracts/input-attachment'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { withThreadLock } from '@harness/thread-runtime/thread-runtime'
-import { Deferred, Effect, FileSystem, Option } from 'effect'
+import { Deferred, Effect, Fiber, FileSystem, Option } from 'effect'
 
 import { hold } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { setup } from './attachments.fixture.ts'
-import { run } from './scenario.test-utils.ts'
-import { joinAttempt, savedReceipt } from './thread-attempt.ts'
+import { run, threadProject } from './scenario.test-utils.ts'
+import { attemptReads, joinAttempt, savedReceipt } from './thread-attempt.ts'
+
+test.each(['Command', 'Thread'] as const)(
+  'an input owner can leave or resume a full %s queue before its receipt',
+  (priority) =>
+    run(
+      Effect.gen(function* () {
+        const { database, id } = yield* threadProject
+
+        yield* Effect.gen(function* () {
+          const { reader } = yield* serverDatabase(database).pipe(
+            Effect.filterOrFail((db) => db !== undefined),
+          )
+
+          const start = Effect.forkChild({ startImmediately: true })
+
+          const read = reader.reserve.pipe(
+            Effect.provideService(ReaderPriority, priority),
+            Effect.scoped,
+          )
+
+          const owner = reader`SELECT id FROM threads WHERE id = ${id}`.pipe(
+            attemptReads({
+              _tag: 'Input',
+              request: { id, inputId: InputId.make('pending'), text: 'Read' },
+              account: undefined,
+              mentions: undefined,
+              accepted: Deferred.makeUnsafe<InputId, WorkspaceError>(),
+              ...(priority === 'Command' && { priority }),
+            }),
+          )
+
+          const pending = yield* Effect.gen(function* () {
+            yield* reader.reserve
+
+            yield* reader.reserve
+
+            yield* Effect.replicateEffect(start(read), 64)
+
+            const abandoned = yield* start(owner)
+            const waiting = yield* start(owner)
+
+            yield* Fiber.interrupt(abandoned)
+
+            expect((yield* Effect.flip(read)).reason._tag).toBe('LockTimeoutError')
+
+            return waiting
+          }).pipe(Effect.scoped)
+
+          expect(yield* Fiber.join(pending)).toEqual([{ id }])
+        }).pipe(Effect.provide(threadDatabaseWorkers(database)))
+      }),
+    ),
+)
 
 test('joins an attempt in flight only when the ordered mentions also match', async () => {
   const attachmentId = AttachmentId.make('a'.repeat(64))

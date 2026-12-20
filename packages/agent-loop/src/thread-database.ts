@@ -9,11 +9,14 @@ import { canonicalDatabase } from './database-path.ts'
 import { databasePool } from './database-pool.ts'
 import type { StartDatabaseWorker } from './database-pool.ts'
 import type { TaskProgressRow } from './database-protocol.ts'
+import { batchThreadLookup } from './database-statements.ts'
 import { decodeTaskProgress } from './open-task-runs.ts'
 import { makeThreadHistoryCache } from './thread-history-cache.ts'
 import { makeThreadLog } from './thread-log.ts'
 import { matchesJournalCoverage, workspaceChanges } from './workspace-change-journal.ts'
 import type { JournalCoverage } from './workspace-change-journal.ts'
+
+export { batchThreadLookup }
 
 export { canonicalDatabase } from './database-path.ts'
 
@@ -55,7 +58,7 @@ const eventSchema = (reader: SqlClient.SqlClient, writer: SqlClient.SqlClient) =
   return Effect.fnUntraced(function* <E>(inspect: Effect.Effect<JournalCoverage | null, E>) {
     const prior = verified
 
-    if (prior && (yield* matchesJournalCoverage(reader, prior))) {
+    if (prior && (yield* matchesJournalCoverage(reader, prior).pipe(batchThreadLookup))) {
       return
     }
 

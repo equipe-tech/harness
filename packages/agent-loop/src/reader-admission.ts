@@ -1,4 +1,4 @@
-import { Context, Deferred, Effect } from 'effect'
+import { Context, Deferred, Effect, Semaphore } from 'effect'
 import { LockTimeoutError, SqlError } from 'effect/sql/SqlError'
 
 const priorities = ['Cancel', 'Command', 'Thread', 'Workspace', 'Tasks', 'Maintenance'] as const
@@ -24,19 +24,28 @@ const maxBypasses = 7
 
 const makeLine = (priority: Priority) => {
   const line = new Set<Waiter>()
+  const next = Semaphore.makeUnsafe(1)
   let space: Deferred.Deferred<void> | undefined
 
-  const waitForSpace = () => {
-    space ??= Deferred.makeUnsafe<void>()
+  const waitForSpace = next
+    .withPermit(
+      Effect.suspend(() => {
+        if (line.size < maxWaiting) {
+          return Effect.void
+        }
 
-    return Deferred.await(space).pipe(
+        space ??= Deferred.makeUnsafe<void>()
+
+        return Deferred.await(space)
+      }),
+    )
+    .pipe(
       Effect.withSpan(
         'database.reader.pressure',
         { attributes: { priority } },
         { captureStackTrace: false },
       ),
     )
-  }
 
   const remove = (waiter: Waiter) => {
     if (!line.delete(waiter)) {
@@ -100,8 +109,8 @@ export const makeReaderAdmission = (capacity: number) => {
       const priority = policy === 'Command' ? 'Command' : requested
       const queue = queues.find((entry) => entry.priority === priority)
 
-      while (queue && queue.line.size >= maxWaiting && policy === 'Wait') {
-        yield* restore(queue.waitForSpace())
+      while (queue && queue.line.size >= maxWaiting && policy !== 'Reject') {
+        yield* restore(queue.waitForSpace)
       }
 
       if (available > 0) {

@@ -3,6 +3,8 @@ import type { SQLQueryBindings } from 'bun:sqlite'
 
 import { projectionIntervalMs, serializeSqlError } from './database-protocol.ts'
 import type {
+  Lookup,
+  LookupResult,
   SerializedSqlError,
   WorkerInbound,
   WorkerInit,
@@ -166,6 +168,30 @@ const toSqlBinding = (value: unknown): SQLQueryBindings => {
 const toSqlBindings = (params: ReadonlyArray<unknown>): Array<SQLQueryBindings> =>
   params.map(toSqlBinding)
 
+const queryRows = (
+  db: Database,
+  text: string,
+  params: ReadonlyArray<unknown>,
+  safeIntegers: boolean,
+) => {
+  const statement = db.query<object, Array<SQLQueryBindings>>(text)
+
+  statement.safeIntegers(safeIntegers)
+
+  return statement.all(...toSqlBindings(params))
+}
+
+const lookup = (db: Database, request: Lookup): LookupResult => {
+  try {
+    return {
+      _tag: 'Rows',
+      value: queryRows(db, request.text, request.params, request.safeIntegers),
+    }
+  } catch (error) {
+    return { _tag: 'Rejected', error: serializeSqlError(error, 'execute') }
+  }
+}
+
 const executeRows = async (
   db: Database,
   readonly: boolean,
@@ -179,11 +205,7 @@ const executeRows = async (
     return []
   }
 
-  const statement = db.query<object, Array<SQLQueryBindings>>(text)
-
-  statement.safeIntegers(safeIntegers)
-
-  return statement.all(...toSqlBindings(params))
+  return queryRows(db, text, params, safeIntegers)
 }
 
 const executeValues = async (
@@ -296,6 +318,22 @@ const readProjection = (
     : { ...result, id, stamp: reusable }
 }
 
+const readLookups = (
+  db: Database,
+  readonly: boolean,
+  request: Extract<WorkerRequest, { readonly _tag: 'Lookups' }>,
+): WorkerResponse => {
+  if (!readonly) {
+    throw new Error('Lookups require a read-only connection')
+  }
+
+  return {
+    id: request.id,
+    _tag: 'Lookups',
+    value: request.group.map((member) => lookup(db, member)),
+  }
+}
+
 const dispatchRequest = async (request: WorkerRequest): Promise<WorkerResponse> => {
   if (openError !== null) {
     return { id: request.id, _tag: 'Error', error: openError }
@@ -310,6 +348,8 @@ const dispatchRequest = async (request: WorkerRequest): Promise<WorkerResponse> 
   }
 
   switch (request._tag) {
+    case 'Lookups':
+      return readLookups(activeDb, activeInit.readonly, request)
     case 'Query':
       return {
         id: request.id,

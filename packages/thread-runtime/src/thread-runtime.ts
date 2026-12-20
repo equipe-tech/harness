@@ -5,6 +5,7 @@ import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { DirectoryInstructions } from '@harness/agent-loop/directory-instructions'
 import { ModelSettings } from '@harness/agent-loop/model-provider'
 import {
+  batchThreadLookup,
   canonicalDatabase,
   threadDatabaseReader,
   threadDatabaseWriter,
@@ -137,7 +138,7 @@ export const readStoredThread = (filename: string, id: ThreadId) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
 
-    return yield* findStoredThread(sql)(id)
+    return yield* findStoredThread(sql)(id).pipe(batchThreadLookup)
   }).pipe(Effect.provide(threadDatabaseReader(filename)))
 
 const OpenWorker = Schema.Struct({ worker: ThreadId, coordinator: ThreadId })

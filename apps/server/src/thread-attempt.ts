@@ -77,11 +77,9 @@ export const attemptReads = (attempt: Attempt) =>
       return Deferred.isDoneUnsafe(attempt.started) ? 'Wait' : 'Reject'
     }
 
-    if (Deferred.isDoneUnsafe(attempt.accepted)) {
-      return 'Wait'
-    }
-
-    return attempt.priority ?? 'Reject'
+    return attempt.priority === 'Command' && !Deferred.isDoneUnsafe(attempt.accepted)
+      ? 'Command'
+      : 'Wait'
   })
 
 export const isAnswered = (attempt: Attempt) =>
