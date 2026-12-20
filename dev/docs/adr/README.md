@@ -90,6 +90,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0082](0082-group-waiting-event-appends.md) | Group waiting event appends | Accepted |
 | [0083](0083-pace-cell-worker-starts.md) | Pace cell worker starts | Accepted |
 | [0084](0084-share-connections-for-thread-locks.md) | Share connections for thread locks | Accepted |
+| [0085](0085-confirm-local-run-activity.md) | Confirm local run activity | Accepted |
 
 ## When to write an ADR
 

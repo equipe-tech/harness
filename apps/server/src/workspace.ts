@@ -26,11 +26,12 @@ import {
   threadCatalogLayer,
   threadRunIsLive,
 } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, Layer, Option, Order, Semaphore } from 'effect'
+import { Context, Effect, Function, Layer, Option, Order, Semaphore } from 'effect'
 import type { FileSystem, Scope } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import type { backgroundWatch } from './background-watch.ts'
+import { executionActivity } from './execution-count.ts'
 import { readCheckout } from './git-checkout.ts'
 import { machineName } from './project-folders.ts'
 import { localProviderUsage } from './provider-usage.ts'
@@ -56,8 +57,10 @@ import {
   toEvent,
 } from './workspace-snapshot.ts'
 import type { ActiveThreadActivity, ActiveThreadTarget } from './workspace-snapshot.ts'
+import { readThreadHistory } from './workspace-thread-history.ts'
+import type { CachedHistory } from './workspace-thread-history.ts'
 import { workspaceThreadRows } from './workspace-thread-rows.ts'
-import type { EventRow, SavedRevision } from './workspace-thread-rows.ts'
+import type { SavedRevision } from './workspace-thread-rows.ts'
 import { sessionSettings, threadSessionReader } from './workspace-thread-session.ts'
 import { startingSummary, toSummary } from './workspace-thread-summary.ts'
 import type { ThreadRow, ThreadStart } from './workspace-thread-summary.ts'
@@ -173,19 +176,18 @@ type ThreadSettings = Pick<CreateThread, 'model' | 'thinking' | 'speed'> & {
   readonly account?: string | null
 }
 
-type CachedHistory = (
-  id: ThreadId,
-) => Effect.Effect<ReadonlyArray<ThreadEvent> | undefined, unknown>
-
 const makeReader = Effect.fnUntraced(function* (
   filename: string,
   sources: MeterSources,
   probeActivity: typeof threadRunIsLive,
   cachedHistory?: CachedHistory,
+  running?: ReadonlySet<ThreadId>,
 ) {
   const sql = yield* SqlClient.SqlClient
   const threads = workspaceThreadRows(sql)
   const quotaFor = makeQuotaReader(sql, sources)
+  const timeline = Function.memoize(projectWork)
+  const workers = Function.memoize(projectWorkers)
 
   const settings = (row: ThreadSettings) => ({
     host: machineName(),
@@ -194,17 +196,9 @@ const makeReader = Effect.fnUntraced(function* (
   })
 
   const isLive = (id: ThreadId) =>
-    probeActivity(filename, id).pipe(Effect.orElseSucceed(() => null))
-
-  const savedHistory = (
-    id: ThreadId,
-    events: (id: ThreadId) => Effect.Effect<ReadonlyArray<typeof EventRow.Type>, unknown>,
-  ) =>
-    Effect.gen(function* () {
-      const held = cachedHistory === undefined ? undefined : yield* cachedHistory(id)
-
-      return held ?? (yield* events(id)).map(toEvent)
-    }).pipe(Effect.mapError(unavailable))
+    running?.has(id)
+      ? Effect.succeed(true)
+      : probeActivity(filename, id).pipe(Effect.orElseSucceed(() => null))
 
   const statusOf = Effect.fnUntraced(function* (
     { id, readSequence }: Pick<typeof ThreadRow.Type, 'id' | 'readSequence'>,
@@ -253,9 +247,10 @@ const makeReader = Effect.fnUntraced(function* (
 
   const summarizeIds = (targets: ReadonlyArray<ActiveThreadTarget>) =>
     Effect.gen(function* () {
+      const local = new Set(running)
       const { rows, findEventActivity } = yield* threads.listByIds(targets.map(({ id }) => id))
 
-      return yield* resolveActiveRows(targets, rows, findEventActivity, isLive, statusOf)
+      return yield* resolveActiveRows(targets, rows, findEventActivity, isLive, statusOf, local)
     })
 
   return {
@@ -304,8 +299,7 @@ const makeReader = Effect.fnUntraced(function* (
 
         const row = result.row.value
         const liveBefore = yield* isLive(id)
-        const history = result.events ? yield* savedHistory(id, result.events) : []
-
+        const history = yield* readThreadHistory(id, result, cachedHistory)
         const last = history.at(-1)
         const sequence = last?.sequence ?? 0
         const { status, live } = yield* statusOf(row, history, liveBefore)
@@ -328,8 +322,8 @@ const makeReader = Effect.fnUntraced(function* (
           sequence,
           ...settings(row),
           cwd: row.cwd,
-          ...projectWork(history),
-          ...projectWorkers(history),
+          ...timeline(history),
+          ...workers(history),
           ...metersFor(context, quota),
         }
 
@@ -399,15 +393,20 @@ export const localWorkspace = (
     WorkspaceReader,
     Effect.gen(function* () {
       const database = yield* serverDatabase(filename)
+      const activity = database && executionActivity(database)
 
       const sqlite = database
         ? Layer.succeed(SqlClient.SqlClient, database.reader)
         : threadDatabaseReader(filename)
 
       const persistentReader = database
-        ? yield* makeReader(filename, sources, probeActivity, database.history.peek).pipe(
-            Effect.provideService(SqlClient.SqlClient, database.reader),
-          )
+        ? yield* makeReader(
+            filename,
+            sources,
+            probeActivity,
+            database.history.detail,
+            activity?.running,
+          ).pipe(Effect.provideService(SqlClient.SqlClient, database.reader))
         : undefined
 
       const read = <A>(
@@ -438,6 +437,7 @@ export const localWorkspace = (
         sources,
         (ids) => read((reader) => reader.summarizeActive(ids)),
         8 * 1024 * 1024,
+        activity,
       )
 
       const readWorkspace = () => {

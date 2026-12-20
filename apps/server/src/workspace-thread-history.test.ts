@@ -3,7 +3,7 @@ import { beforeAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
-import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
+import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ResponseId, RunId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
@@ -12,6 +12,7 @@ import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/threa
 import { Effect, FileSystem } from 'effect'
 import { Statement } from 'effect/sql'
 
+import { makeThreadChanges } from './thread-changes.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const runId = RunId.make('run-1')
@@ -72,8 +73,8 @@ const scenario = Effect.gen(function* () {
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-thread-history-' })
   const database = join(directory, 'threads.sqlite')
 
-  const [agent, idle] = yield* Effect.flatMap(ThreadCatalog, (catalog) =>
-    Effect.forEach(['agent', 'idle'], (name) =>
+  const [agent, idle, watched] = yield* Effect.flatMap(ThreadCatalog, (catalog) =>
+    Effect.forEach(['agent', 'idle', 'watched'], (name) =>
       catalog.create({
         cwd: directory,
         systemPrompt: name,
@@ -84,13 +85,20 @@ const scenario = Effect.gen(function* () {
     ),
   ).pipe(Effect.provide(threadCatalogLayer(database)))
 
-  if (agent === undefined || idle === undefined) {
+  if (agent === undefined || idle === undefined || watched === undefined) {
     return yield* Effect.die('Missing threads')
   }
 
   return yield* Effect.gen(function* () {
     const store = yield* ThreadStore
     const reader = yield* WorkspaceReader
+    const server = yield* serverDatabase(database)
+
+    if (!server) {
+      return yield* Effect.die('Missing database workers')
+    }
+
+    const changes = makeThreadChanges(0, server.subscribeHistory)
     using external = new Database(database)
 
     external.run('PRAGMA busy_timeout = 5000')
@@ -98,7 +106,7 @@ const scenario = Effect.gen(function* () {
     const detail = (id: ThreadId) =>
       observed(Effect.map(reader.readThread(id), ({ events }) => events.map(label)))
 
-    yield* Effect.forEach([agent, idle], (id) => store.appendBatch(id, finishedTurn))
+    yield* Effect.forEach([agent, idle, watched], (id) => store.appendBatch(id, finishedTurn))
 
     const agentLoad = yield* observed(store.read(agent))
 
@@ -108,6 +116,37 @@ const scenario = Effect.gen(function* () {
     const uncached = yield* detail(idle)
     const firstAgentRead = yield* observed(store.read(idle))
 
+    const subscribed = yield* Effect.gen(function* () {
+      yield* changes.subscribe(watched)
+
+      const first = yield* observed(reader.readThread(watched))
+
+      const second = yield* changes
+        .subscribe(watched)
+        .pipe(Effect.andThen(observed(reader.readThread(watched))), Effect.scoped)
+
+      yield* store.append(watched, { _tag: 'RunEnded', runId })
+
+      const appended = yield* detail(watched)
+
+      external.run('UPDATE thread_events SET payload = ? WHERE thread_id = ? AND sequence = 3', [
+        JSON.stringify(answer('corrected')),
+        watched,
+      ])
+
+      return {
+        initial: first.reads,
+        shared: second.reads,
+        sameTimeline: first.value.detail.timeline === second.value.detail.timeline,
+        appended,
+        corrected: yield* detail(watched),
+      }
+    }).pipe(Effect.scoped)
+
+    const reopened = yield* changes
+      .subscribe(watched)
+      .pipe(Effect.andThen(detail(watched)), Effect.scoped)
+
     external.run('UPDATE thread_events SET payload = ? WHERE thread_id = ? AND sequence = 3', [
       JSON.stringify(answer('edited')),
       agent,
@@ -115,12 +154,35 @@ const scenario = Effect.gen(function* () {
 
     const rewritten = yield* detail(agent)
 
+    yield* changes.subscribe(watched)
+
+    yield* detail(watched)
+
+    external.run('ALTER TABLE thread_events RENAME COLUMN recorded_at TO legacy_time')
+
+    const legacy = yield* detail(watched)
+
+    external.run('ALTER TABLE thread_events RENAME COLUMN legacy_time TO recorded_at')
+
+    external.run('DROP TRIGGER history_revision_update')
+
+    external.run('UPDATE thread_events SET payload = ? WHERE thread_id = ? AND sequence = 3', [
+      JSON.stringify(answer('external')),
+      watched,
+    ])
+
+    const uncovered = yield* detail(watched)
+
     return {
       agentLoad: agentLoad.reads,
       reused,
       uncached,
+      subscribed,
+      reopened,
       firstAgentRead: firstAgentRead.reads,
       rewritten,
+      legacy,
+      uncovered,
     }
   }).pipe(
     Effect.provide(localWorkspace(database)),
@@ -151,6 +213,43 @@ test('a thread detail reads an unheld history in full and never adds it to the a
   })
 
   expect(result.firstAgentRead).toEqual(['load'])
+})
+
+test('two subscribers share the timeline and the remaining one sees appends and edits', () => {
+  expect(result.subscribed).toEqual({
+    initial: ['load'],
+    shared: ['tail'],
+    sameTimeline: true,
+    appended: {
+      reads: ['tail'],
+      value: ['1:InputQueued', '2:InputAccepted', '3:first', '4:RunEnded'],
+    },
+    corrected: {
+      reads: ['tail', 'load'],
+      value: ['1:InputQueued', '2:InputAccepted', '3:corrected', '4:RunEnded'],
+    },
+  })
+})
+
+test('the last subscriber drops the detail history before a later subscription', () => {
+  expect(result.reopened).toEqual({
+    reads: ['load'],
+    value: ['1:InputQueued', '2:InputAccepted', '3:corrected', '4:RunEnded'],
+  })
+})
+
+test('an edit without a revision trigger invalidates a subscribed detail', () => {
+  expect(result.uncovered).toEqual({
+    reads: ['tail', 'full'],
+    value: ['1:InputQueued', '2:InputAccepted', '3:external', '4:RunEnded'],
+  })
+})
+
+test('a subscriber can read a historical schema without event timestamps', () => {
+  expect(result.legacy).toEqual({
+    reads: ['full'],
+    value: ['1:InputQueued', '2:InputAccepted', '3:corrected', '4:RunEnded'],
+  })
 })
 
 test('a thread detail reads the full history after another connection rewrites a held event', () => {

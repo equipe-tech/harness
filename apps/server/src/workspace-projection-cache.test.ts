@@ -146,3 +146,101 @@ test('shares only matching revisions and checkpoints and otherwise uses snapshot
   expect(checkpoint(separate)).toBeUndefined()
   expect(Effect.runSync(project({ ...unjournaled }))).not.toBe(separate)
 })
+
+const local = ThreadId.make('one')
+const external = ThreadId.make('external')
+const activeRow = { ...row, settledKind: 'Active' } as const
+const owned = { ...snapshot(activeRow), revision: '1:revision:3' }
+
+const running: ActiveThreadActivity = {
+  status: 'Running',
+  alert: null,
+  runStartedAt: 10,
+  lastActivityAt: 20,
+  derivedTitle: null,
+}
+
+test('a running list belongs to a single reader and a single uninterrupted ownership interval', () => {
+  const owner = { running: new Set([local]), revision: 1 }
+  const current = new Map([[local, running]])
+
+  const { project, isSettled, checkpoint } = makeWorkspaceProjectionCache(
+    noMeterSources,
+    () => Effect.succeed(current),
+    1024,
+    owner,
+  )
+
+  const first = Effect.runSync(project(owned))
+
+  expect(Effect.runSync(project(owned))).toBe(first)
+  expect(isSettled(first)).toBe(false)
+  expect(checkpoint(first)).toEqual(owned.checkpoint)
+
+  current.set(local, { ...running, lastActivityAt: 25 })
+
+  expect(Effect.runSync(project(structuredClone(owned))).threads[0]?.lastActivityAt).toBe(25)
+
+  owner.revision += 2
+
+  current.set(local, { ...running, lastActivityAt: 30 })
+
+  expect(Effect.runSync(project(owned)).threads[0]?.lastActivityAt).toBe(30)
+})
+
+test('a second owner outside the server can exit without advancing the local revision', () => {
+  const mixed = { ...snapshot(activeRow, { ...activeRow, id: external }), revision: '1:revision:4' }
+
+  const current = new Map([
+    [local, running],
+    [external, running],
+  ])
+
+  const { project } = makeWorkspaceProjectionCache(
+    noMeterSources,
+    () => Effect.succeed(current),
+    4096,
+    { running: new Set([local]), revision: 1 },
+  )
+
+  expect(Effect.runSync(project(mixed)).threads.map(({ status }) => status)).toEqual([
+    'Running',
+    'Running',
+  ])
+
+  current.set(external, { ...running, status: 'Failed' })
+
+  expect(Effect.runSync(project(mixed)).threads.map(({ status }) => status)).toEqual([
+    'Running',
+    'Failed',
+  ])
+})
+
+test('retries a failed activity read and a projection assembled across an owner change', () => {
+  const owner = { running: new Set([local]), revision: 1 }
+  const current = new Map<ThreadId, ActiveThreadActivity>()
+
+  const { project } = makeWorkspaceProjectionCache(
+    noMeterSources,
+    () =>
+      Effect.sync(() => {
+        if (current.size > 0 && owner.revision === 1) {
+          owner.revision += 2
+        }
+
+        return current
+      }),
+    1024,
+    owner,
+  )
+
+  expect(Effect.runSync(project(owned)).threads[0]?.status).toBe('Failed')
+
+  current.set(local, running)
+
+  expect(Effect.runSync(project(owned)).threads[0]?.status).toBe('Running')
+
+  current.set(local, { ...running, lastActivityAt: 35 })
+
+  expect(Effect.runSync(project(owned)).threads[0]?.lastActivityAt).toBe(35)
+})

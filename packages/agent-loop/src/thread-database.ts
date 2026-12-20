@@ -123,13 +123,14 @@ const openServerDatabase = Effect.fnUntraced(function* (
   yield* writer.sql`SELECT 1 FROM sqlite_schema LIMIT 1`
 
   const reader = yield* databasePool(filename, true, start)
+  const histories = yield* makeThreadHistoryCache(reader.sql)
 
   return {
     filename,
     writer,
     reader: reader.sql,
     monitor: reader.monitor,
-    history: yield* makeThreadHistoryCache(reader.sql),
+    history: histories,
     queryLog: yield* makeThreadLog,
     taskProgress: (threads: ReadonlyArray<ThreadId> | null) =>
       Effect.flatMap(reader.taskProgress(threads), decodeOptionalTaskProgress),
@@ -139,7 +140,9 @@ const openServerDatabase = Effect.fnUntraced(function* (
     subscribeTasks: (notify: () => void) => subscribe(tasks, notify),
     notifyHistory: (id: ThreadId) => changes.invalidateUnsafe(historyKeys(id)),
     subscribeHistory: (id: ThreadId | undefined, notify: () => void) =>
-      subscribe(id === undefined ? history : thread(id), notify),
+      id === undefined
+        ? subscribe(history, notify)
+        : Effect.andThen(subscribe(thread(id), notify), histories.watch(id)),
   }
 })
 

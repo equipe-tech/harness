@@ -31,51 +31,66 @@ const seeded = Effect.gen(function* () {
 
 const memory = SqliteClient.layer({ filename: ':memory:' })
 
-test('a follower waits for the same cold history and checks for commits after that snapshot', () =>
-  Effect.gen(function* () {
-    const sql = yield* seeded
-    const cache = yield* makeThreadHistoryCache(sql)
-    const reading = yield* Deferred.make<void>()
-    const release = yield* Deferred.make<void>()
-    const offsets: Array<unknown> = []
+test.each(['follower', 'subscriber'] as const)(
+  'a %s waits for the same cold history and checks for commits after that snapshot',
+  (kind) =>
+    Effect.gen(function* () {
+      const sql = yield* seeded
+      const cache = yield* makeThreadHistoryCache(sql)
+      const reading = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const offsets: Array<unknown> = []
 
-    const start = (owner: boolean) =>
-      (owner ? cache.readForRun(thread) : cache.readForFollow(thread, 1)).pipe(
-        Effect.provideService(Statement.CurrentTransformer, (statement) =>
-          Effect.gen(function* () {
-            const [query, values] = statement.compile()
+      if (kind === 'subscriber') {
+        yield* cache.watch(thread)
+      }
 
-            if (query.includes('FROM thread_events')) {
-              offsets.push(values[0])
+      const read = (owner: boolean) => {
+        if (kind === 'subscriber') {
+          return cache.detail(thread)
+        }
 
-              if (owner) {
-                yield* Deferred.succeed(reading, undefined)
+        return owner ? cache.readForRun(thread) : cache.readForFollow(thread, 1)
+      }
 
-                yield* Deferred.await(release)
-              } else {
-                yield* sql`INSERT INTO thread_events VALUES ('held', 2,
+      const start = (owner: boolean) =>
+        read(owner).pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) =>
+            Effect.gen(function* () {
+              const [query, values] = statement.compile()
+
+              if (query.includes('FROM thread_events')) {
+                offsets.push(values[0])
+
+                if (owner) {
+                  yield* Deferred.succeed(reading, undefined)
+
+                  yield* Deferred.await(release)
+                } else {
+                  yield* sql`INSERT INTO thread_events VALUES ('held', 2,
                   '{"_tag":"RunCancelled","runId":"other"}', 2)`.pipe(Effect.orDie)
+                }
               }
-            }
 
-            return statement
-          }),
-        ),
-        Effect.forkChild({ startImmediately: true }),
-      )
+              return statement
+            }),
+          ),
+          Effect.forkChild({ startImmediately: true }),
+        )
 
-    const owner = yield* start(true)
+      const owner = yield* start(true)
 
-    yield* Deferred.await(reading)
+      yield* Deferred.await(reading)
 
-    const follower = yield* start(false)
+      const follower = yield* start(false)
 
-    yield* Deferred.succeed(release, undefined)
+      yield* Deferred.succeed(release, undefined)
 
-    expect((yield* Fiber.join(owner)).map(({ sequence }) => sequence)).toEqual([1])
-    expect((yield* Fiber.join(follower)).map(({ sequence }) => sequence)).toEqual([1, 2])
-    expect(offsets).toEqual([0, 1])
-  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+      expect((yield* Fiber.join(owner))?.map(({ sequence }) => sequence)).toEqual([1])
+      expect((yield* Fiber.join(follower))?.map(({ sequence }) => sequence)).toEqual([1, 2])
+      expect(offsets).toEqual([0, 1])
+    }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise),
+)
 
 test('a cold follower lets cancellation, submission and a transaction read the same thread', () =>
   Effect.gen(function* () {

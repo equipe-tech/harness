@@ -271,6 +271,27 @@ const withinProjectionBudget = (
   return true
 }
 
+const reusableStamp = (
+  projection: 'workspace' | 'tasks',
+  version: ReturnType<typeof projectionVersion.current>,
+  result: Parameters<typeof withinProjectionBudget>[0],
+) => {
+  if (!withinProjectionBudget(result)) {
+    return null
+  }
+
+  const hasActiveRuns =
+    result._tag === 'WorkspaceSnapshot' &&
+    result.value?.rows.some((row) => row.settledKind === 'Active')
+
+  const stampOf = (sample: typeof version) =>
+    hasActiveRuns ? (sample.activeStamp ?? sample.stamp) : sample.stamp
+
+  const stamp = stampOf(version)
+
+  return stampOf(projectionVersion.current(projection)) === stamp ? stamp : null
+}
+
 const workspaceResponse = (
   id: number,
   value: WorkspaceSnapshotData | null,
@@ -299,9 +320,9 @@ const readProjection = (
   }
 
   const projection = request._tag === 'WorkspaceSnapshot' ? 'workspace' : 'tasks'
-  const { stamp, revision } = projectionVersion.current(projection)
+  const version = projectionVersion.current(projection)
 
-  if (request.stamp === stamp) {
+  if (request.stamp === version.stamp || request.stamp === version.activeStamp) {
     return { id, _tag: 'Unchanged' }
   }
 
@@ -310,13 +331,10 @@ const readProjection = (
       ? { _tag: request._tag, value: readWorkspaceSnapshotWorker(db, queryCache) }
       : { _tag: request._tag, value: readTaskProgressWorker(db, queryCache, null) }
 
-  const reusable =
-    withinProjectionBudget(result) && projectionVersion.current(projection).stamp === stamp
-      ? stamp
-      : null
+  const reusable = reusableStamp(projection, version, result)
 
   return result._tag === 'WorkspaceSnapshot'
-    ? workspaceResponse(id, result.value, reusable, revision)
+    ? workspaceResponse(id, result.value, reusable, version.revision)
     : { ...result, id, stamp: reusable }
 }
 

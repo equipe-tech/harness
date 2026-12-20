@@ -11,6 +11,7 @@ const idleMillis = 5 * 60 * 1000
 const largestPackable = 2 * 1024 * 1024
 const packsPerRead = 2
 const bufferedEvents = 256
+const recentLimit = 16
 
 export type CachedHistory = RunHistory & {
   readonly revision: number
@@ -28,6 +29,8 @@ type PackedHistory = Omit<CachedHistory, 'events'> & {
     readonly active: WeakRef<ReadonlyArray<ThreadEvent>>
   }
 }
+
+type Detail = Pick<CachedHistory, 'events' | 'characters' | 'revision' | 'schema' | 'usedAt'>
 
 type HeldHistory = CachedHistory | PackedHistory
 
@@ -47,7 +50,7 @@ const compress = Option.liftThrowable((events: ReadonlyArray<ThreadEvent>) =>
 )
 
 const pack = (entry: CachedHistory): PackedHistory | undefined => {
-  if (entry.characters > largestPackable || entry.prefix) {
+  if (entry.prefix) {
     return undefined
   }
 
@@ -94,23 +97,68 @@ export const restoreHistory = (entry: HeldHistory): CachedHistory | undefined =>
 }
 
 export const makeHistoryRetention = (capacity: number) => {
+  const details = new Map<ThreadId, Detail>()
   const entries = new Map<ThreadId, CachedHistory>()
   const reserve = new Map<ThreadId, PackedHistory>()
+  const recent = new Map<ThreadId, { usedAt: number; history: WeakRef<CachedHistory> }>()
   const reserveLimit = Math.floor(capacity / 8)
   let retained = 0
   let packed = 0
+  let viewed = 0
 
   const clear = () => {
+    details.clear()
+
     entries.clear()
 
     reserve.clear()
 
+    recent.clear()
+
     retained = 0
 
     packed = 0
+
+    viewed = 0
+  }
+
+  const releaseDetail = (id: ThreadId) => {
+    const entry = details.get(id)
+
+    if (entry) {
+      details.delete(id)
+
+      viewed -= entry.characters
+    }
+  }
+
+  const trimDetails = (now: number) => {
+    for (const [id, entry] of details) {
+      if (viewed + retained + packed <= capacity && now - entry.usedAt < idleMillis) {
+        break
+      }
+
+      releaseDetail(id)
+    }
+  }
+
+  const retainDetail = (id: ThreadId, entry: Detail) => {
+    releaseDetail(id)
+
+    if (entry.characters + retained + packed > capacity) {
+      return
+    }
+
+    details.set(id, entry)
+
+    viewed += entry.characters
+
+    trimDetails(entry.usedAt)
   }
 
   const forget = (id: ThreadId) => {
+    recent.delete(id)
+
     const entry = entries.get(id)
     const prior = reserve.get(id)
 
@@ -138,6 +186,12 @@ export const makeHistoryRetention = (capacity: number) => {
   }
 
   const expire = (now: number) => {
+    for (const [id, entry] of recent) {
+      if (now - entry.usedAt >= idleMillis) {
+        recent.delete(id)
+      }
+    }
+
     for (const [id, entry] of entries) {
       if (now - entry.usedAt < idleMillis) {
         break
@@ -147,9 +201,23 @@ export const makeHistoryRetention = (capacity: number) => {
     }
 
     prune(now, reserveLimit)
+
+    trimDetails(now)
   }
 
   const fits = (entry: CachedHistory) => retained + packed + weight(entry) <= capacity
+
+  const displace = (id: ThreadId, entry: CachedHistory) => {
+    if (recent.size >= recentLimit) {
+      const oldest = recent.keys().next().value
+
+      if (oldest !== undefined) {
+        recent.delete(oldest)
+      }
+    }
+
+    recent.set(id, { usedAt: entry.usedAt, history: new WeakRef(entry) })
+  }
 
   const releasePrefixes = (size: number) => {
     for (const [id, held] of entries) {
@@ -179,7 +247,17 @@ export const makeHistoryRetention = (capacity: number) => {
 
       forget(id)
 
-      if (attempts >= packsPerRead || now - entry.usedAt >= idleMillis) {
+      if (now - entry.usedAt >= idleMillis) {
+        continue
+      }
+
+      if (entry.characters > largestPackable) {
+        displace(id, entry)
+
+        continue
+      }
+
+      if (attempts >= packsPerRead) {
         continue
       }
 
@@ -210,9 +288,15 @@ export const makeHistoryRetention = (capacity: number) => {
       makeSpace(size, entry.usedAt)
     }
 
+    if (!entry.archive || entry.prefix) {
+      releaseDetail(id)
+    }
+
     entries.set(id, entry)
 
     retained += size
+
+    trimDetails(entry.usedAt)
   }
 
   const extendPacked = (id: ThreadId, held: HeldHistory, entry: CachedHistory) => {
@@ -254,6 +338,8 @@ export const makeHistoryRetention = (capacity: number) => {
     })
 
     packed += extra
+
+    trimDetails(entry.usedAt)
 
     return true
   }
@@ -301,9 +387,12 @@ export const makeHistoryRetention = (capacity: number) => {
     extendPacked,
     fits,
     forget,
-    get: (id: ThreadId) => entries.get(id) ?? reserve.get(id),
+    get: (id: ThreadId) => entries.get(id) ?? reserve.get(id) ?? recent.get(id)?.history.deref(),
     peek: (id: ThreadId) => entries.get(id),
     retain,
     retainPrefix,
+    detail: (id: ThreadId) => details.get(id),
+    retainDetail,
+    releaseDetail,
   }
 }

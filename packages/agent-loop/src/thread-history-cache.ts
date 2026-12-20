@@ -75,7 +75,7 @@ const continues = (cached: HistoryVersion, version: HistoryVersion | undefined) 
   version?.schema === cached.schema && version.revision === cached.revision
 
 export const makeThreadHistoryCache = (sql: SqlClient.SqlClient, capacity = retainedCharacters) =>
-  Effect.map(RcMap.make({ lookup: (_id: ThreadId) => Semaphore.make(1) }), (loads) =>
+  Effect.flatMap(RcMap.make({ lookup: (_id: ThreadId) => Semaphore.make(1) }), (loads) =>
     historyReader(sql, capacity, loads),
   )
 
@@ -172,6 +172,12 @@ const historyReader = (
     Effect.catchIf(isReaderAdmissionFailure, () => Effect.succeed(undefined)),
   )
 
+  const ensureCoverage = Effect.fnUntraced(function* (observed?: number) {
+    if (trustedSchema === undefined || (observed !== undefined && observed !== trustedSchema)) {
+      trustedSchema = yield* checkSchema
+    }
+  })
+
   const reloadRows = Effect.fnUntraced(function* (
     threadId: ThreadId,
     run: RunRead | undefined,
@@ -198,9 +204,7 @@ const historyReader = (
     run: RunRead | undefined,
     observed?: number,
   ) {
-    if (trustedSchema === undefined || (observed !== undefined && observed !== trustedSchema)) {
-      trustedSchema = yield* checkSchema
-    }
+    yield* ensureCoverage(observed)
 
     const saved = yield* reloadRows(threadId, run, trustedSchema)
 
@@ -310,13 +314,94 @@ const historyReader = (
     )
   })
 
-  return {
-    checkpoint: (writer: SqlClient.SqlClient, id: ThreadId) =>
-      checkpoints.write(writer, id, histories.peek(id)),
-    read: (threadId: ThreadId) => load(threadId),
-    readForFollow: (threadId: ThreadId, after: number) => load(threadId, { after }),
-    readForRun: (threadId: ThreadId, inputId?: InputId) => load(threadId, { inputId }),
-    peek: (threadId: ThreadId) =>
-      peek(threadId).pipe(Effect.catchIf(missingHistoryRevisions, () => Effect.sync(discard))),
-  }
+  const reloadDetail = Effect.fnUntraced(function* (threadId: ThreadId, observed?: number) {
+    yield* ensureCoverage(observed)
+
+    if (trustedSchema === undefined) {
+      return
+    }
+
+    const { version, events, characters } = yield* fullRead(select(threadId, 0))
+
+    if (version && version.schema === trustedSchema) {
+      histories.retainDetail(threadId, {
+        ...version,
+        events,
+        characters,
+        usedAt: yield* Clock.currentTimeMillis,
+      })
+    } else if (version) {
+      trustedSchema = undefined
+    }
+
+    return events
+  })
+
+  const readDetail = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const old = histories.detail(threadId)
+    const after = old?.events.at(-1)?.sequence
+
+    if (old && after) {
+      const tail = yield* select(threadId, after)
+
+      if (continues(old, tail.version)) {
+        const events = appendHistory(old.events, tail.events)
+
+        histories.retainDetail(threadId, {
+          ...old,
+          events,
+          characters: old.characters + tail.characters,
+          usedAt: yield* Clock.currentTimeMillis,
+        })
+
+        return events
+      }
+
+      histories.releaseDetail(threadId)
+
+      return yield* reloadDetail(threadId, tail.version?.schema)
+    }
+
+    return yield* reloadDetail(threadId)
+  })
+
+  const watchers = RcMap.make({
+    lookup: (id: ThreadId) =>
+      Effect.acquireRelease(Semaphore.make(1), () =>
+        Effect.sync(() => histories.releaseDetail(id)),
+      ),
+  })
+
+  return Effect.map(watchers, (watching) => {
+    const detail = Effect.fnUntraced(function* (id: ThreadId) {
+      const held = yield* peek(id)
+
+      if (held || Option.isSome(yield* Effect.serviceOption(sql.transactionService))) {
+        return held
+      }
+
+      return yield* RcMap.getOption(watching, id).pipe(
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.succeed(undefined),
+            onSome: (permit) => permit.withPermit(readDetail(id)),
+          }),
+        ),
+        Effect.scoped,
+      )
+    })
+
+    return {
+      watch: (id: ThreadId) => Effect.asVoid(RcMap.get(watching, id)),
+      detail: (id: ThreadId) =>
+        detail(id).pipe(Effect.catchIf(missingHistoryRevisions, () => Effect.sync(discard))),
+      checkpoint: (writer: SqlClient.SqlClient, id: ThreadId) =>
+        checkpoints.write(writer, id, histories.peek(id)),
+      read: (threadId: ThreadId) => load(threadId),
+      readForFollow: (threadId: ThreadId, after: number) => load(threadId, { after }),
+      readForRun: (threadId: ThreadId, inputId?: InputId) => load(threadId, { inputId }),
+      peek: (threadId: ThreadId) =>
+        peek(threadId).pipe(Effect.catchIf(missingHistoryRevisions, () => Effect.sync(discard))),
+    }
+  })
 }
