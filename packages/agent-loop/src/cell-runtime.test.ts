@@ -110,7 +110,11 @@ test('keeps live workers in one thread from blocking another thread', async () =
             result: { _tag: 'Success', value: 'released' },
           })
 
-          expect(yield* worker.receive).toEqual({ _tag: 'Done', value: 'released' })
+          const done = yield* worker.receive
+
+          expect(done).toEqual({ _tag: 'Done', value: 'released' })
+
+          worker.accept(done)
         }
       }),
     ).pipe(Effect.provide(CellWorkerPool.layer), hangGuard),
