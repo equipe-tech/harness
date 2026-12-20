@@ -1,8 +1,9 @@
+import { ThreadReadPolicy } from '@harness/agent-loop/thread-database'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadDetail, ThreadFrame, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Equal } from 'effect'
+import { Effect, Equal, RcMap, Semaphore } from 'effect'
 
 import { pace, watchChanges } from './thread-changes.ts'
 import type { PendingChanges, ThreadChanges } from './thread-changes.ts'
@@ -58,6 +59,34 @@ const replacementOffset = (previous: string, next: string) => {
 }
 
 type Reader = Pick<WorkspaceReader['Service'], 'revision' | 'readThread'>
+
+const queuedReads = Effect.fnUntraced(function* <A>(
+  read: (id: ThreadId) => Effect.Effect<A, WorkspaceError>,
+) {
+  const permits = yield* Semaphore.make(8)
+
+  const pending: RcMap.RcMap<ThreadId, A, WorkspaceError> = yield* RcMap.make({
+    lookup: (id: ThreadId) =>
+      Effect.gen(function* () {
+        yield* Effect.yieldNow
+
+        yield* permits.takeScoped(1)
+
+        yield* RcMap.invalidate(pending, id)
+
+        return yield* read(id).pipe(Effect.provideService(ThreadReadPolicy, () => 'Wait'))
+      }),
+  })
+
+  return (id: ThreadId) => Effect.scoped(RcMap.get(pending, id))
+})
+
+export const makeThreadWatchReads = Effect.fnUntraced(function* (reader: Reader) {
+  return {
+    revision: yield* queuedReads(reader.revision),
+    readThread: yield* queuedReads(reader.readThread),
+  }
+})
 
 type Priority = 'Immediate' | 'Paced'
 

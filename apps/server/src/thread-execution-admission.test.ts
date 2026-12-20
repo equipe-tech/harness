@@ -17,6 +17,7 @@ import {
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { run, serve, threadProject } from './scenario.test-utils.ts'
+import { makeThreadWatchReads } from './thread-watch.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const readers = (filename: string) =>
@@ -458,6 +459,69 @@ test('a burst of inputs and replies shares a busy command queue and finishes eve
       }).pipe(
         Effect.scoped,
         Effect.provide(ThreadStore.sqlite(database)),
+        Effect.provide(threadDatabaseWorkers(database)),
+      )
+    }),
+  ))
+
+test('live revisions and details wait for a full reader queue without dropping the watch', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+
+      yield* Effect.gen(function* () {
+        const storage = yield* readers(database)
+        const reader = yield* makeThreadWatchReads(yield* WorkspaceReader)
+        const state = yield* Queue.unbounded<string>()
+
+        const tracer = Tracer.make({
+          span: (options) => {
+            if (options.name === 'database.reader.pressure') {
+              Queue.offerUnsafe(state, 'Waiting')
+            } else if (options.name === 'database.reader.wait') {
+              Queue.offerUnsafe(state, 'Bypassed')
+            }
+
+            return new Tracer.NativeSpan(options)
+          },
+        })
+
+        const pending = yield* Effect.gen(function* () {
+          const reserve = storage.reader.reserve
+
+          yield* reserve
+
+          yield* reserve
+
+          const queued = yield* Effect.replicateEffect(
+            Effect.scoped(reserve).pipe(Effect.forkChild({ startImmediately: true })),
+            64,
+          )
+
+          const watch = yield* Effect.all([reader.revision(id), reader.readThread(id)], {
+            concurrency: 'unbounded',
+          }).pipe(
+            Effect.withTracer(tracer),
+            Effect.ensuring(Queue.offer(state, 'Done')),
+            Effect.forkChild({ startImmediately: true }),
+          )
+
+          expect(yield* Queue.take(state)).toBe('Waiting')
+          expect(yield* Queue.take(state)).toBe('Waiting')
+          expect((yield* Effect.flip(Effect.scoped(reserve))).reason._tag).toBe('LockTimeoutError')
+
+          yield* Fiber.interruptAll(queued)
+
+          return watch
+        }).pipe(Effect.scoped)
+
+        const [revision, saved] = yield* Fiber.join(pending)
+
+        expect(revision.sequence).toBe(0)
+        expect(saved.detail).toMatchObject({ id, sequence: 0 })
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(localWorkspace(database)),
         Effect.provide(threadDatabaseWorkers(database)),
       )
     }),

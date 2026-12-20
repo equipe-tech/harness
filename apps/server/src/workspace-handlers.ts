@@ -31,7 +31,7 @@ import { ThreadCreation } from './thread-creation.ts'
 import { ThreadDeletion } from './thread-deletion.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { ThreadOrganization } from './thread-organization.ts'
-import { watchThread } from './thread-watch.ts'
+import { makeThreadWatchReads, watchThread } from './thread-watch.ts'
 import { workspaceFrames } from './workspace-stream.ts'
 import { makeWorkspaceFeed } from './workspace-watch.ts'
 import { WorkspaceReader } from './workspace.ts'
@@ -252,6 +252,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const reader = yield* WorkspaceReader
         const execution = yield* ThreadExecution
         const workspace = yield* makeWorkspaceFeed(reader, execution.changes)
+        const watches = yield* makeThreadWatchReads(reader)
         const creation = yield* ThreadCreation
         const accounts = yield* ProviderAccounts
         const github = yield* GitHubConnection
@@ -266,7 +267,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           ...(reader.background ?? backgroundWatch(execution.background)),
           WatchThread: ({ id }, { headers }) =>
             watchThread(
-              reader,
+              watches,
               execution,
               id,
               headers[threadMetadataHeader] === '1' ? 'Metadata' : 'Detail',

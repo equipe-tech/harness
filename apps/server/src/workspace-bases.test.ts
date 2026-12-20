@@ -89,6 +89,79 @@ test('publication charges the sum of older lists even when all incremental reade
     expect(second(c).base === b).toBe(true)
   }).pipe(Effect.scoped, Effect.runPromise))
 
+test('readers at one revision share the edit and keep their own cursors', () =>
+  Effect.gen(function* () {
+    const changes = makeThreadChanges()
+    let current = list('A')
+    const feed = yield* makeWorkspaceFeed({ readWorkspace: () => Effect.succeed(current) }, changes)
+    const frames = workspaceFrames(feed, undefined)
+    const first = yield* Stream.toPull(frames)
+    const second = yield* Stream.toPull(frames)
+    const paused = yield* Stream.toPull(frames)
+    const [left] = yield* first
+    const [right] = yield* second
+    const [behind] = yield* paused
+
+    current = list('B')
+
+    changes.publishWorkspace()
+
+    const [one] = yield* first
+    const [two] = yield* second
+
+    expect(one.sync).toMatchObject({ _tag: 'Delta', from: left.sync?.cursor, indices: [0] })
+    expect(two.sync).toMatchObject({ _tag: 'Delta', from: right.sync?.cursor, indices: [0] })
+    expect(one.sync?.cursor.epoch).not.toBe(two.sync?.cursor.epoch)
+    expect(one.threads.map((row) => row.title)).toEqual(['B'])
+    expect(one.threads).toBe(two.threads)
+
+    current = list('B', 'renamed')
+
+    changes.publishWorkspace()
+
+    yield* TestClock.adjust('250 millis')
+
+    const [latest] = yield* first
+    const [reset] = yield* paused
+
+    expect(latest.sync).toMatchObject({ _tag: 'Delta', from: one.sync?.cursor, indices: [1] })
+    expect(latest.threads.map((row) => row.projectName)).toEqual(['renamed'])
+
+    expect(reset.sync).toMatchObject({
+      _tag: 'Snapshot',
+      cursor: { epoch: behind.sync?.cursor.epoch, sequence: 2 },
+    })
+
+    expect(reset.threads).toEqual(list('B', 'renamed').threads)
+  }).pipe(runTimed, Effect.runPromise))
+
+test('a queued publication uses the edit to its own list in either pull order', () =>
+  Effect.gen(function* () {
+    const { publish, acquireBase } = makeWorkspaceBases()
+    const first = yield* acquireBase
+    const second = yield* acquireBase
+    const third = yield* acquireBase
+    const start = list('A')
+    const queued = list('B')
+    const latest = list('C')
+
+    publish(start, true)
+
+    first(start)
+
+    second(start)
+
+    third(start)
+
+    publish(queued, true)
+
+    publish(latest, true)
+
+    expect(first(queued).delta?.threads.map((row) => row.title)).toEqual(['B'])
+    expect(second(latest).delta?.threads.map((row) => row.title)).toEqual(['C'])
+    expect(third(queued).delta?.threads.map((row) => row.title)).toEqual(['B'])
+  }).pipe(Effect.scoped, Effect.runPromise))
+
 test('both current subscribers receive one-row deltas across an oversized handoff', () =>
   Effect.gen(function* () {
     const changes = makeThreadChanges()

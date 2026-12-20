@@ -5,7 +5,7 @@ import { Console, Deferred, Effect, Fiber, Stream } from 'effect'
 import { Statement } from 'effect/sql'
 
 import { makeThreadChanges } from '../src/thread-changes.ts'
-import { watchThread } from '../src/thread-watch.ts'
+import { makeThreadWatchReads, watchThread } from '../src/thread-watch.ts'
 import { WorkspaceReader } from '../src/workspace.ts'
 import { makeHistoryStatementCounter } from './history-statement-counter.ts'
 import { makeThreadFrameLag } from './thread-frame-lag.ts'
@@ -33,7 +33,7 @@ export const measureTabs = Effect.fnUntraced(function* (
   }
 
   const store = yield* ThreadStore
-  const workspace = yield* WorkspaceReader
+  const workspace = yield* makeThreadWatchReads(yield* WorkspaceReader)
   const plain = readSavedHistory(database.reader)
   const agentStatements = makeHistoryStatementCounter()
   const interfaceStatements = makeHistoryStatementCounter()
