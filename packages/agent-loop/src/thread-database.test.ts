@@ -2,9 +2,11 @@ import { expect, test } from 'bun:test'
 import { dirname, join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { Effect, FileSystem } from 'effect'
+import { Effect, Fiber, FileSystem } from 'effect'
 
-import { canonicalDatabase } from './thread-database.ts'
+import { canonicalDatabase, serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
+import { ThreadStore } from './thread-store.ts'
+import { seedCatalog } from './workspace-change-journal.fixture.ts'
 
 test('the database path stays stable when missing directories below a symlink are created', () =>
   Effect.gen(function* () {
@@ -33,6 +35,48 @@ test('the database path stays stable when missing directories below a symlink ar
 
     expect(yield* canonicalDatabase(database)).toBe(expected)
     expect(yield* canonicalDatabase(link)).toBe(expected)
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))
+
+test('simultaneous first opens can initialize the event store beyond one reader queue', () =>
+  Effect.gen(function* () {
+    const filename = yield* seedCatalog
+
+    yield* Effect.gen(function* () {
+      const database = yield* serverDatabase(filename)
+
+      if (!database) {
+        return yield* Effect.die('Missing server database')
+      }
+
+      const pending = yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* database.reader.reserve
+
+          yield* database.reader.reserve
+
+          return yield* Effect.forEach(Array.from({ length: 80 }), () =>
+            Effect.void.pipe(
+              Effect.provide(ThreadStore.sqlite(filename)),
+              Effect.match({
+                onFailure: (error) => error.operation,
+                onSuccess: () => 'ready',
+              }),
+              Effect.forkChild({ startImmediately: true }),
+            ),
+          )
+        }),
+      )
+
+      const results = yield* Fiber.joinAll(pending)
+
+      expect(results.filter((result) => result === 'ready')).toHaveLength(80)
+      expect((yield* database.workspaceChanges())?.cursor.sequence).toBe(0)
+    }).pipe(Effect.provide(threadDatabaseWorkers(filename)))
   }).pipe(
     Effect.scoped,
     Effect.provide(BunFileSystem.layer),
