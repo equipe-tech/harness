@@ -1,11 +1,11 @@
-import { deserialize, serialize } from 'bun:jsc'
-
 import type { ThreadId } from '@harness/contracts/ids'
 import { ThreadEvent } from '@harness/contracts/thread-event'
 import { Option, Schema } from 'effect'
 
+import { compressHistory, decompressHistory, hasCompressedReply } from './history-compression.ts'
 import { followHistory } from './history-lineage.ts'
 import type { RunHistory } from './run-history.ts'
+import type { SavedRow } from './saved-thread-history.ts'
 
 const idleMillis = 5 * 60 * 1000
 const largestPackable = 2 * 1024 * 1024
@@ -17,6 +17,7 @@ export type CachedHistory = RunHistory & {
   readonly revision: number
   readonly schema: number
   readonly usedAt: number
+  readonly sharedCharacters?: number
   readonly prefix?: Pick<RunHistory, 'events' | 'characters'> | undefined
 }
 
@@ -37,7 +38,8 @@ type HeldHistory = CachedHistory | PackedHistory
 export const payloadCharacters = (entry: Pick<RunHistory, 'sizes'>) =>
   entry.sizes.reduce((sum, size) => sum + size, 0)
 
-const weight = (entry: CachedHistory) => entry.characters + (entry.prefix?.characters ?? 0)
+const weight = (entry: CachedHistory) =>
+  entry.characters - (entry.sharedCharacters ?? 0) + (entry.prefix?.characters ?? 0)
 
 export const omitPrefix = (entry: CachedHistory) =>
   entry.prefix ? { ...entry, prefix: undefined } : entry
@@ -45,17 +47,13 @@ export const omitPrefix = (entry: CachedHistory) =>
 export const lastSequence = (entry: HeldHistory) =>
   'packed' in entry ? entry.packed.after : (entry.events.at(-1)?.sequence ?? 0)
 
-const compress = Option.liftThrowable((events: ReadonlyArray<ThreadEvent>) =>
-  Bun.zstdCompressSync(serialize(events, { binaryType: 'nodebuffer' }), { level: 1 }),
-)
-
 const pack = (entry: CachedHistory): PackedHistory | undefined => {
   if (entry.prefix) {
     return undefined
   }
 
   const { events, ...data } = entry
-  const bytes = Option.getOrUndefined(compress(events))
+  const bytes = Option.getOrUndefined(compressHistory(events))
 
   if (!bytes) {
     return undefined
@@ -66,7 +64,7 @@ const pack = (entry: CachedHistory): PackedHistory | undefined => {
   const cost =
     index + Math.ceil((bytes.byteLength + entry.sizes.byteLength) / Uint16Array.BYTES_PER_ELEMENT)
 
-  return cost < entry.characters
+  return cost < weight(entry)
     ? {
         ...data,
         packed: { after: lastSequence(entry), bytes, tail: [], cost, active: new WeakRef(events) },
@@ -77,7 +75,7 @@ const pack = (entry: CachedHistory): PackedHistory | undefined => {
 const decode = Schema.decodeUnknownSync(Schema.Array(ThreadEvent))
 
 const unpack = Option.liftThrowable(({ bytes, tail }: PackedHistory['packed']) => {
-  const before = decode(deserialize(Bun.zstdDecompressSync(bytes)))
+  const before = decompressHistory(bytes, decode)
   const events = tail.length === 0 ? before : before.concat(tail)
 
   followHistory(undefined, events)
@@ -93,7 +91,7 @@ export const restoreHistory = (entry: HeldHistory): CachedHistory | undefined =>
   const { packed, ...data } = entry
   const events = packed.active.deref() ?? Option.getOrUndefined(unpack(packed))
 
-  return events && { ...data, events }
+  return events && { ...data, events, sharedCharacters: 0 }
 }
 
 export const makeHistoryRetention = (capacity: number) => {
@@ -251,7 +249,7 @@ export const makeHistoryRetention = (capacity: number) => {
         continue
       }
 
-      if (entry.characters > largestPackable) {
+      if (entry.characters > largestPackable || entry.events.some(hasCompressedReply)) {
         displace(id, entry)
 
         continue
@@ -299,6 +297,9 @@ export const makeHistoryRetention = (capacity: number) => {
     trimDetails(entry.usedAt)
   }
 
+  const promotionSpace = (free: number, prior: PackedHistory['packed']) =>
+    retained === 0 ? free + prior.cost : free
+
   const extendPacked = (id: ThreadId, held: HeldHistory, entry: CachedHistory) => {
     if (!('packed' in held) || reserve.get(id) !== held || entry.characters > largestPackable) {
       return false
@@ -306,10 +307,12 @@ export const makeHistoryRetention = (capacity: number) => {
 
     const prior = held.packed
     const free = capacity - retained - packed
-
     const added = entry.sizes.length - held.sizes.length
 
-    if (entry.characters <= free + prior.cost || prior.tail.length + added > bufferedEvents) {
+    if (
+      entry.characters <= promotionSpace(free, prior) ||
+      prior.tail.length + added > bufferedEvents
+    ) {
       return false
     }
 
@@ -345,10 +348,10 @@ export const makeHistoryRetention = (capacity: number) => {
   }
 
   const retainPrefix = (id: ThreadId, held: HeldHistory, complete: CachedHistory) => {
-    const characters = complete.characters - payloadCharacters(held)
-    const cost = 'packed' in held ? held.packed.cost : held.characters
+    const cost = entries.get(id)?.characters ?? reserve.get(id)?.packed.cost ?? 0
+    const available = capacity - retained - packed + cost - held.characters
 
-    if (retained + packed - cost + held.characters + characters > capacity) {
+    if (available < 0) {
       return complete.events
     }
 
@@ -358,9 +361,10 @@ export const makeHistoryRetention = (capacity: number) => {
       return complete.events
     }
 
+    let characters = complete.characters
     let index = 0
 
-    const events = complete.events.map((event) => {
+    const events = complete.events.map((event, position) => {
       const kept = active.events[index]
 
       if (kept?.sequence !== event.sequence) {
@@ -369,8 +373,14 @@ export const makeHistoryRetention = (capacity: number) => {
 
       index++
 
+      characters -= complete.sizes[position] ?? 0
+
       return kept
     })
+
+    if (characters > available) {
+      return complete.events
+    }
 
     followHistory(undefined, events)
 
@@ -381,7 +391,28 @@ export const makeHistoryRetention = (capacity: number) => {
     return events
   }
 
+  const textAllowance = (rows: ReadonlyArray<SavedRow>) => {
+    const remaining = Math.floor(capacity / 2) - retained - packed - viewed
+
+    if (remaining <= 0) {
+      return 0
+    }
+
+    let room = 2 * capacity
+
+    for (const row of rows) {
+      room -= row.payload?.length ?? 0
+
+      if (room <= 0) {
+        return 0
+      }
+    }
+
+    return Math.min(remaining, room)
+  }
+
   return {
+    textAllowance,
     clear,
     expire,
     extendPacked,

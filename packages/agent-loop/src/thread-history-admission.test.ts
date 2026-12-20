@@ -239,6 +239,65 @@ test('workspace peeks do not renew the five-minute deadline of a held history', 
     expect(yield* cache.peek(thread)).toBeUndefined()
   }).pipe(Effect.scoped, Effect.provide([memory, TestClock.layer()]), Effect.runPromise))
 
+const savedReply = (content: string) =>
+  JSON.stringify({
+    _tag: 'ToolCallFinished',
+    runId: 'run',
+    toolCallId: 'read',
+    nested: { cellId: 'cell', line: 1 },
+    outcome: { _tag: 'Completed', content },
+  })
+
+test('a retained nested reply survives tail reads and a revision replaces its complete text', () =>
+  Effect.gen(function* () {
+    const sql = yield* seeded
+    const cache = yield* makeThreadHistoryCache(sql, 7000)
+
+    const text = 'x'.repeat(32_768) + '\r\n\u0000📘\ud857'
+
+    yield* sql`UPDATE thread_events SET payload = ${savedReply(text)} WHERE thread_id = 'held'`
+
+    const [first] = yield* cache.readForRun(thread)
+
+    yield* sql`INSERT INTO thread_events VALUES ('held', 2, '{"_tag":"RunEnded","runId":"run"}', 2)`
+
+    const next = yield* cache.readForFollow(thread, 1)
+
+    expect(next[0]).toBe(first)
+    expect(next[1]).toMatchObject({ _tag: 'RunEnded', sequence: 2 })
+    expect((yield* cache.peek(thread))?.[0]).toBe(first)
+
+    if (first?._tag !== 'ToolCallFinished' || first.outcome._tag !== 'Completed') {
+      throw new Error('Expected the saved reply.')
+    }
+
+    expect(first.outcome.content).toBe(text)
+    expect(JSON.stringify(first.outcome)).toBe(JSON.stringify({ _tag: 'Completed', content: text }))
+
+    yield* sql`UPDATE thread_events SET payload = ${savedReply('changed')} WHERE sequence = 1`
+
+    expect(yield* cache.peek(thread)).toBeUndefined()
+    expect((yield* cache.read(thread))[0]).toMatchObject({ outcome: { content: 'changed' } })
+    expect(first.outcome.content).toBe(text)
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
+test('a cold history can retain all large replies without giving the initial rows the whole budget', () =>
+  Effect.gen(function* () {
+    const sql = yield* seeded
+    const cache = yield* makeThreadHistoryCache(sql, 40_000)
+    const reply = savedReply('value'.repeat(3200))
+
+    yield* sql`
+      INSERT INTO thread_events
+      SELECT 'held', value + 2, ${reply}, 2 FROM json_each('[0,1,2,3,4,5,6,7,8,9,10,11,12,13]')
+    `
+
+    const first = yield* cache.readForRun(thread)
+
+    expect(first).toHaveLength(15)
+    expect((yield* cache.peek(thread))?.at(-1)).toBe(first.at(-1))
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
 test('histories displaced by another run can resume from the tail until a revision or expiry', () =>
   Effect.gen(function* () {
     const sql = yield* seeded

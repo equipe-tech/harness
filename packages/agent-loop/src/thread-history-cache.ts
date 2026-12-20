@@ -69,7 +69,7 @@ const project = (entry: CachedHistory, keepPrefix: boolean) => {
         }
       : undefined
 
-  return { ...entry, ...history, prefix }
+  return { ...entry, ...history, sharedCharacters: 0, prefix }
 }
 
 const continues = (cached: HistoryVersion, version: HistoryVersion | undefined) =>
@@ -94,7 +94,7 @@ const historyReader = (
     )
 
   const histories = makeHistoryRetention(capacity)
-  const checkpoints = makeRunCheckpoints(sql)
+  const checkpoints = makeRunCheckpoints(sql, histories.textAllowance)
   let trustedSchema: number | undefined
 
   const discard = () => {
@@ -125,7 +125,7 @@ const historyReader = (
 
     return {
       version: head === undefined ? undefined : yield* decodeVersion(head),
-      ...(yield* readHistoryRows(rows, after)),
+      ...(yield* readHistoryRows(rows, after, histories.textAllowance(rows))),
     }
   })
 
@@ -215,12 +215,12 @@ const historyReader = (
       return remember(threadId, { ...saved, usedAt }, run, true)
     }
 
-    const { version, events, characters, sizes } = saved
+    const { version, ...history } = saved
 
     if (version && version.schema === trustedSchema) {
       const usedAt = yield* Clock.currentTimeMillis
 
-      return rememberComplete(threadId, { ...version, events, characters, sizes, usedAt }, run)
+      return rememberComplete(threadId, { ...version, ...history, usedAt }, run)
     }
 
     if (version) {
@@ -229,9 +229,9 @@ const historyReader = (
 
     histories.forget(threadId)
 
-    followHistory(undefined, events)
+    followHistory(undefined, history.events)
 
-    return events
+    return history.events
   })
 
   const read = Effect.fnUntraced(function* (threadId: ThreadId, run?: RunRead) {

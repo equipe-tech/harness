@@ -20,6 +20,8 @@ import type { SavedRow } from './saved-thread-history.ts'
 
 const maxBytes = 2 * 1024 * 1024
 
+type TextAllowance = (rows: ReadonlyArray<SavedRow>) => number
+
 const Fingerprints = Schema.Uint8ArrayFromBase64.check(
   Schema.makeFilter((bytes) => bytes.byteLength % BigUint64Array.BYTES_PER_ELEMENT === 0),
 )
@@ -165,6 +167,7 @@ const restore = Effect.fnUntraced(function* (
   id: ThreadId,
   data: Checkpoint,
   archive: Archive,
+  textAllowance: TextAllowance,
 ) {
   const { revision, schema, cut, count } = data
 
@@ -189,7 +192,8 @@ const restore = Effect.fnUntraced(function* (
     return undefined
   }
 
-  const { events, characters, sizes } = yield* readHistoryRows(rows, 0)
+  const history = yield* readHistoryRows(rows, 0, textAllowance(rows))
+  const { events, characters } = history
 
   if (
     !events.some(
@@ -208,14 +212,13 @@ const restore = Effect.fnUntraced(function* (
   return {
     schema,
     revision,
-    events,
-    sizes,
+    ...history,
     archive,
     characters: characters + identifierCharacters(archive),
   }
 })
 
-export const makeRunCheckpoints = (reader: SqlClient.SqlClient) => {
+export const makeRunCheckpoints = (reader: SqlClient.SqlClient, textAllowance: TextAllowance) => {
   const handled = new WeakSet<Archive>()
 
   const load = Effect.fnUntraced(function* (
@@ -240,7 +243,7 @@ export const makeRunCheckpoints = (reader: SqlClient.SqlClient) => {
       return undefined
     }
 
-    const history = yield* restore(reader, id, data, archive)
+    const history = yield* restore(reader, id, data, archive, textAllowance)
 
     if (history) {
       handled.add(archive)

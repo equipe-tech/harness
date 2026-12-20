@@ -237,6 +237,56 @@ const prepareHistory = Effect.fnUntraced(function* (events: ReadonlyArray<Thread
 
 const prepare = prepareHistory(history)
 
+const repeatedCalls = (runId: RunId) =>
+  archivedCalls.slice(3, 10).map((event): ThreadEventData => {
+    if (event._tag === 'ToolCallFinished') {
+      return { ...event, runId, outcome: { _tag: 'Completed', content: 'x'.repeat(4096) } }
+    }
+
+    return 'runId' in event ? { ...event, runId } : event
+  })
+
+test('a checkpoint keeps the indexed reply available when only one copy fits', () =>
+  Effect.gen(function* () {
+    const { sql } = yield* prepareHistory([
+      ...history.slice(0, 8),
+      ...repeatedCalls(current),
+      ...history.slice(8),
+    ])
+
+    const cache = yield* makeThreadHistoryCache(sql, 7000)
+
+    yield* cache.readForRun(thread)
+
+    const sources = yield* cache.readForSequence(thread, 13)
+
+    expect(sources?.find((event) => event.sequence === 13)).toMatchObject({
+      toolCallId: nested,
+      outcome: { content: 'x'.repeat(4096) },
+    })
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
+test('a cut releases the savings from replies that left the active history', () =>
+  Effect.gen(function* () {
+    const { sql, insert } = yield* prepareHistory([
+      ...archivedCalls.slice(0, 3),
+      ...repeatedCalls(previous),
+    ])
+
+    const cache = yield* makeThreadHistoryCache(sql, 7000)
+
+    yield* cache.readForRun(thread)
+
+    expect(yield* cache.peek(thread)).toHaveLength(10)
+
+    yield* Effect.forEach(archivedCalls.slice(10), (event, index) => insert(11 + index, event))
+
+    yield* insert(17, input(InputId.make('large'), 'z'.repeat(8000)))
+
+    expect(sequences(yield* cache.readForRun(thread))).toEqual([1, 13, 14, 15, 16, 17])
+    expect(yield* cache.readForSequence(thread, 8)).toBeUndefined()
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
 test('an oversized tail requires a full read before showing a tool result', () =>
   Effect.gen(function* () {
     const { insert, open } = yield* prepareHistory(archivedCalls)
