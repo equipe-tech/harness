@@ -1,6 +1,5 @@
 import type { CellId, ResponseId } from '@harness/contracts/ids'
 import type { SummaryExcerpt, ThreadEvent } from '@harness/contracts/thread-event'
-import type { Schema } from 'effect'
 
 import { callKey } from './cell-collection.ts'
 import { cellImageNames, clipExcerpt, inputText, outcomeStatus } from './event-text.ts'
@@ -8,16 +7,10 @@ import { frequentRequests } from './frequent-recall.ts'
 import { recallResults } from './recall-records.ts'
 import { continuationNote, retainedSessions, runNote } from './run-notes.ts'
 import type { PendingInput } from './thread-projections.ts'
-import type { FileOperation } from './tool-registry.ts'
+import type { FileOperations } from './tool-registry.ts'
 import { followingLimit } from './topic-recall.ts'
 
 type Category = SummaryExcerpt['category']
-
-export type FileOperations = (call: {
-  readonly name: string
-  readonly arguments: Schema.Json
-  readonly nested: boolean
-}) => ReadonlyArray<FileOperation>
 
 type StoredExcerpts = {
   readonly excerpts: ReadonlyArray<SummaryExcerpt>

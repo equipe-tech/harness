@@ -62,10 +62,16 @@ type ToolExecution = {
   ) => Effect.Effect<ToolOutput, ToolFailure | ToolStopped>
 }
 
-export type FileOperation = {
+type FileOperation = {
   readonly operation: 'Read' | 'Changed'
   readonly path: string
 }
+
+export type FileOperations = (call: {
+  readonly name: string
+  readonly arguments: Schema.Json
+  readonly nested: boolean
+}) => ReadonlyArray<FileOperation>
 
 export type Tool = {
   readonly definition: ToolDefinition
@@ -146,16 +152,18 @@ export const compileTool = <A, O extends ToolOutput = ToolOutput>(spec: ToolSpec
   const scriptInput = (input: Schema.Json, nested?: boolean) =>
     nested && scriptInputKey && typeof input === 'string' ? { [scriptInputKey]: input } : input
 
+  const operations: Tool['fileOperations'] = (input, nested) =>
+    fileOperations
+      ? Option.match(decodeOption(scriptInput(input, nested)), {
+          onNone: () => [],
+          onSome: fileOperations,
+        })
+      : []
+
   const bind = (run: RunTool<A, O>): Tool => ({
     definition,
     yieldOnStop,
-    fileOperations: (input, nested) =>
-      fileOperations
-        ? Option.match(decodeOption(scriptInput(input, nested)), {
-            onNone: () => [],
-            onSome: fileOperations,
-          })
-        : [],
+    fileOperations: operations,
     prepare: (input, nested) =>
       decode(scriptInput(input, nested)).pipe(
         Effect.mapError(
@@ -181,26 +189,58 @@ export const defineTool = <A, O extends ToolOutput>(
   },
 ): Tool => compileTool(spec).bind(spec.run)
 
-export const registryFileOperations =
-  (registry: Pick<ToolRegistry['Service'], 'get'>) =>
-  ({
-    name,
-    arguments: input,
-    nested,
-  }: {
-    readonly name: string
-    readonly arguments: Schema.Json
-    readonly nested: boolean
-  }): ReadonlyArray<FileOperation> =>
+export const catalogFileOperations = (names: ReadonlySet<string>) => {
+  let bound:
+    | {
+        readonly handlers: ReadonlyMap<string, Tool['fileOperations']>
+        readonly resolve: FileOperations
+      }
+    | undefined
+
+  return (registry: ToolRegistry['Service']) => {
+    const handlers = new Map<string, Tool['fileOperations']>()
+    let same = true
+
+    for (const name of names) {
+      const tool = registry.get(name)
+
+      if (Option.isSome(tool)) {
+        handlers.set(name, tool.value.fileOperations)
+
+        same &&= bound?.handlers.get(name) === tool.value.fileOperations
+      }
+    }
+
+    if (same && bound?.handlers.size === handlers.size) {
+      return bound.resolve
+    }
+
+    const resolve: FileOperations = ({ name, arguments: input, nested }) =>
+      handlers.get(name)?.(input, nested) ?? []
+
+    bound = { handlers, resolve }
+
+    return resolve
+  }
+}
+
+const lookupFileOperations =
+  (registry: Pick<ToolRegistry['Service'], 'get'>): FileOperations =>
+  ({ name, arguments: input, nested }) =>
     Option.match(registry.get(name), {
       onNone: () => [],
       onSome: (tool) => tool.fileOperations(input, nested),
     })
 
+export const registryFileOperations = (
+  registry: Pick<ToolRegistry['Service'], 'get' | 'fileOperations'>,
+) => registry.fileOperations ?? lookupFileOperations(registry)
+
 export class ToolRegistry extends Context.Service<
   ToolRegistry,
   {
     readonly definitions: ReadonlyArray<ToolDefinition>
+    readonly fileOperations?: FileOperations
     readonly get: (name: string) => Option.Option<Tool>
   }
 >()('@harness/agent-loop/ToolRegistry') {

@@ -7,7 +7,6 @@ import type { ReadAttachment } from './attachment-store.ts'
 import type { InstructionLoader } from './directory-instructions.ts'
 import { planCompaction, recallInstructions } from './history-compaction.ts'
 import { appendHistory } from './history-lineage.ts'
-import type { FileOperations } from './history-summary.ts'
 import type {
   ModelCapability,
   ModelRequest,
@@ -25,6 +24,7 @@ import {
 } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
 import type { ThreadStore } from './thread-store.ts'
+import type { FileOperations } from './tool-registry.ts'
 
 const firstAcceptedSequence = (batch: ReadonlyArray<ThreadEvent>) =>
   batch.find((event) => event._tag === 'InputAccepted')?.sequence

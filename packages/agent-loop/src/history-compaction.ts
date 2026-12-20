@@ -6,7 +6,6 @@ import { contextProjection } from './context-prefix.ts'
 import { operationalState } from './history-lineage.ts'
 import { windowStart } from './history-scan.ts'
 import { compileSummary } from './history-summary.ts'
-import type { FileOperations } from './history-summary.ts'
 import { heldBeforeCut, latestCompaction, modelContext } from './model-context.ts'
 import type { ModelCapability } from './model-provider.ts'
 import { promptCharacters } from './prompt-characters.ts'
@@ -15,7 +14,7 @@ import type { ModelImageInput } from './request-attachments.ts'
 import { contextMessages, entryMessages } from './thread-projections.ts'
 import type { HistoryEntry, ModelContext, ModelMessage } from './thread-projections.ts'
 import { projectThreadRun } from './thread-status.ts'
-import type { ToolDefinition } from './tool-registry.ts'
+import type { FileOperations, ToolDefinition } from './tool-registry.ts'
 
 type HistoryCompaction = Extract<ThreadEventData, { _tag: 'HistoryCompacted' }>
 

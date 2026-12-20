@@ -7,9 +7,9 @@ import { Option } from 'effect'
 
 import { estimateContext, planCompaction } from './history-compaction.ts'
 import { followHistory } from './history-lineage.ts'
-import type { FileOperations } from './history-summary.ts'
 import { sequenced } from './thread-events.test-utils.ts'
 import { contextMessages, modelContext, recoverCells } from './thread-projections.ts'
+import type { FileOperations } from './tool-registry.ts'
 
 const runId = RunId.make('run')
 const noUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
