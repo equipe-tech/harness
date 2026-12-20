@@ -5,27 +5,29 @@ import type { OperationalState } from './operational-state.ts'
 
 type History = ReadonlyArray<ThreadEvent>
 
-type Tail = { readonly state: WeakRef<OperationalState>; readonly source: WeakRef<History> }
+export type HistorySnapshot = { readonly state: OperationalState; readonly lineage: object }
+
+type Tail = { readonly snapshot: WeakRef<HistorySnapshot>; readonly source: WeakRef<History> }
 
 const searchDepth = 64
 
-const states = new WeakMap<History, OperationalState | null>()
+const snapshots = new WeakMap<History, HistorySnapshot | null>()
 const tails = new WeakMap<ThreadEvent, Tail>()
 
-const publish = (history: History, state: OperationalState) => {
-  states.set(history, state)
+const publish = (history: History, snapshot: HistorySnapshot) => {
+  snapshots.set(history, snapshot)
 
   const last = history.at(-1)
 
   if (last !== undefined) {
-    tails.set(last, { state: new WeakRef(state), source: new WeakRef(history) })
+    tails.set(last, { snapshot: new WeakRef(snapshot), source: new WeakRef(history) })
   }
 
-  return state
+  return snapshot
 }
 
-const sharesPrefix = (history: History, source: History, length: number) => {
-  for (let index = length - 1; index >= 0; index -= 1) {
+export const sharesPrefix = (history: History, source: History) => {
+  for (let index = source.length - 1; index >= 0; index -= 1) {
     if (history[index] !== source[index]) {
       return false
     }
@@ -37,25 +39,30 @@ const sharesPrefix = (history: History, source: History, length: number) => {
 const ancestor = (history: History, index: number) => {
   const event = history[index]
   const tail = event === undefined ? undefined : tails.get(event)
-  const state = tail?.state.deref()
+  const snapshot = tail?.snapshot.deref()
   const source = tail?.source.deref()
 
-  return state !== undefined &&
+  return snapshot !== undefined &&
     source !== undefined &&
-    state.length === index + 1 &&
-    sharesPrefix(history, source, state.length)
-    ? state
+    snapshot.state.length === index + 1 &&
+    sharesPrefix(history, source)
+    ? snapshot
     : undefined
 }
+
+const extend = (base: HistorySnapshot | undefined, history: History): HistorySnapshot => ({
+  state: extendOperationalState(base?.state ?? emptyOperationalState, history),
+  lineage: base?.lineage ?? {},
+})
 
 const discover = (history: History) => {
   const floor = Math.max(0, history.length - searchDepth)
 
   for (let index = history.length - 1; index >= floor; index -= 1) {
-    const state = ancestor(history, index)
+    const snapshot = ancestor(history, index)
 
-    if (state !== undefined) {
-      return state.length === history.length ? state : extendOperationalState(state, history)
+    if (snapshot !== undefined) {
+      return snapshot.state.length === history.length ? snapshot : extend(snapshot, history)
     }
   }
 
@@ -67,13 +74,13 @@ export const followHistory = (previous: History | undefined, next: History) => {
     return
   }
 
-  const base = previous === undefined ? undefined : states.get(previous)
+  const base = previous === undefined ? undefined : snapshots.get(previous)
 
-  publish(next, extendOperationalState(base ?? emptyOperationalState, next))
+  publish(next, extend(base ?? undefined, next))
 }
 
-export const operationalState = (history: History): OperationalState | undefined => {
-  const known = states.get(history)
+export const historySnapshot = (history: History): HistorySnapshot | undefined => {
+  const known = snapshots.get(history)
 
   if (known !== undefined) {
     return known ?? undefined
@@ -82,10 +89,12 @@ export const operationalState = (history: History): OperationalState | undefined
   const found = discover(history)
 
   if (found === undefined) {
-    states.set(history, null)
+    snapshots.set(history, null)
 
     return undefined
   }
 
   return publish(history, found)
 }
+
+export const operationalState = (history: History) => historySnapshot(history)?.state

@@ -6,6 +6,8 @@ import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { followHistory } from './history-lineage.ts'
 import { sequenced } from './thread-events.test-utils.ts'
 import {
+  contextMessages,
+  modelContext,
   pendingInput,
   recoveryEvents,
   requiredAccount,
@@ -35,6 +37,76 @@ const held = (data: ReadonlyArray<ThreadEventData>) => {
 }
 
 const accountOf = ({ account }: PendingInput) => account
+
+test('a stable response keeps its identity until a late tool result or item changes it', () => {
+  const toolCallId = ToolCallId.make('read')
+  const responseId = ResponseId.make('first')
+
+  const history = sequenced([
+    {
+      _tag: 'ItemCompleted',
+      runId,
+      responseId,
+      item: { _tag: 'ToolCall', toolCallId, name: 'exec', arguments: { code: '1' } },
+    },
+    { _tag: 'RunEnded', runId },
+    { _tag: 'ToolCallFinished', runId, toolCallId, outcome: { _tag: 'Completed', content: 'ok' } },
+    { _tag: 'ItemCompleted', runId, responseId, item: { _tag: 'AssistantText', text: 'Done' } },
+  ])
+
+  const initial = history.slice(0, 1)
+  const ended = history.slice(0, 2)
+  const delivered = history.slice(0, 3)
+
+  followHistory(undefined, initial)
+
+  const before = modelContext(initial)
+
+  followHistory(initial, ended)
+
+  expect(modelContext(ended).tail[0]).toBe(before.tail[0])
+
+  followHistory(ended, delivered)
+
+  expect(contextMessages(modelContext(delivered))).toMatchObject([
+    { _tag: 'ModelResponse', responseId },
+    { _tag: 'ToolResult', toolCallId, outcome: { content: 'ok' } },
+  ])
+
+  followHistory(delivered, history)
+
+  expect(contextMessages(modelContext(history))).toMatchObject([
+    { _tag: 'ModelResponse', items: [{ toolCallId }, { text: 'Done' }] },
+    { _tag: 'ToolResult', toolCallId, outcome: { content: 'ok' } },
+  ])
+
+  expect(contextMessages(before)).toMatchObject([{ items: [{ toolCallId }] }])
+})
+
+test('two continuations of the same history keep their own messages at the same sequence', () => {
+  const initial = held([queued('first')])
+
+  const branch = (text: string) => {
+    const next = [
+      ...initial,
+      {
+        _tag: 'ItemCompleted',
+        runId,
+        responseId: ResponseId.make('reply'),
+        item: { _tag: 'AssistantText', text },
+        sequence: 2,
+        recordedAt: null,
+      } as const,
+    ]
+
+    followHistory(initial, next)
+
+    return contextMessages(modelContext(next))
+  }
+
+  expect(branch('One')).toMatchObject([{ items: [{ text: 'One' }] }])
+  expect(branch('Two')).toMatchObject([{ items: [{ text: 'Two' }] }])
+})
 
 test('a planned acceptance leaves the input queued in the saved history', () => {
   const saved = held([queued('first')])

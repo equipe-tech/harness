@@ -1,7 +1,10 @@
 import type { RunId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import { Option } from 'effect'
+import { Function, Option } from 'effect'
 
+import { contextProjection } from './context-prefix.ts'
+import { operationalState } from './history-lineage.ts'
+import { windowStart } from './history-scan.ts'
 import { compileSummary } from './history-summary.ts'
 import type { FileOperations } from './history-summary.ts'
 import { heldBeforeCut, latestCompaction, modelContext } from './model-context.ts'
@@ -46,31 +49,22 @@ const summaryBudget = { minimum: 1000, maximum: 32_000 }
 
 const inlineImageTokens = 1600
 
-const messageLengthCache = new WeakMap<ModelMessage, number>()
+const messageCharacters = Function.memoize(
+  (message: ModelMessage): number =>
+    JSON.stringify(
+      message._tag === 'UserMessage'
+        ? { _tag: message._tag, text: message.text }
+        : message._tag === 'ToolResult' && message.attachments
+          ? { ...message, attachments: undefined }
+          : message,
+    ).length,
+)
 
-const messageCharacters = (message: ModelMessage): number => {
-  const cached = messageLengthCache.get(message)
-
-  if (cached !== undefined) {
-    return cached
-  }
-
-  const length = JSON.stringify(
-    message._tag === 'UserMessage'
-      ? { _tag: message._tag, text: message.text }
-      : message._tag === 'ToolResult' && message.attachments
-        ? { ...message, attachments: undefined }
-        : message,
-  ).length
-
-  messageLengthCache.set(message, length)
-
-  return length
-}
+const arrayBrackets = '[]'.length
 
 const requestSize = (messages: ReadonlyArray<ModelMessage>) => {
   let images = 0
-  let characters = 2
+  let characters = arrayBrackets
 
   for (let index = 0; index < messages.length; index += 1) {
     const message = messages[index]
@@ -91,23 +85,43 @@ const requestSize = (messages: ReadonlyArray<ModelMessage>) => {
   return { characters, imageTokens: images * inlineImageTokens }
 }
 
-const eventsBefore = (events: ReadonlyArray<ThreadEvent>, sequence: number) => {
-  let end = events.length
+type RequestSize = ReturnType<typeof requestSize>
 
-  while (end > 0 && (events[end - 1]?.sequence ?? Number.NEGATIVE_INFINITY) >= sequence) {
-    end -= 1
+const combinedSize = (earlier: RequestSize, recent: RequestSize) => {
+  if (earlier.characters === arrayBrackets) {
+    return recent
   }
 
-  for (let index = 0; index < end; index += 1) {
-    if ((events[index]?.sequence ?? Number.NEGATIVE_INFINITY) >= sequence) {
-      return events.filter((event) => event.sequence < sequence)
+  if (recent.characters === arrayBrackets) {
+    return earlier
+  }
+
+  return {
+    characters: earlier.characters + recent.characters - arrayBrackets + 1,
+    imageTokens: earlier.imageTokens + recent.imageTokens,
+  }
+}
+
+const contextSize = contextProjection(
+  (context) => requestSize(contextMessages(context)),
+  combinedSize,
+)
+
+const eventsBefore = (events: ReadonlyArray<ThreadEvent>, sequence: number) => {
+  const end = windowStart(events, sequence)
+
+  if (!operationalState(events)?.ordered) {
+    for (let index = 0; index < end; index += 1) {
+      if ((events[index]?.sequence ?? Number.NEGATIVE_INFINITY) >= sequence) {
+        return events.filter((event) => event.sequence < sequence)
+      }
     }
   }
 
   return end === events.length ? events : events.slice(0, end)
 }
 
-const measuredMessages = (
+const measuredSize = (
   events: ReadonlyArray<ThreadEvent>,
   measured: Extract<ThreadEvent, { _tag: 'ResponseEnded' }>,
   model: ModelImageInput,
@@ -127,9 +141,9 @@ const measuredMessages = (
     measured.runId,
   )
 
-  const sent = contextMessages(context)
+  const sent = contextSize(context)
 
-  return answered?._tag === 'Response' ? [...sent, answered.response] : sent
+  return answered?._tag === 'Response' ? combinedSize(sent, requestSize([answered.response])) : sent
 }
 
 export const estimateContext = (
@@ -160,10 +174,8 @@ export const estimateContext = (
     tools,
   })
 
-  const request = requestSize(
-    contextMessages(
-      projectRequestInput(context, model, withheldThrough(events), projectThreadRun(events).runId),
-    ),
+  const request = contextSize(
+    projectRequestInput(context, model, withheldThrough(events), projectThreadRun(events).runId),
   )
 
   if (!measured) {
@@ -176,7 +188,7 @@ export const estimateContext = (
 
   const { input, output, cacheRead, cacheWrite } = measured.usage
   const used = input + output + cacheRead + cacheWrite
-  const sent = requestSize(measuredMessages(events, measured, model, context.tail))
+  const sent = measuredSize(events, measured, model, context.tail)
   const textTokens = Math.max(0, used - sent.imageTokens)
   const sentCharacters = measured.promptCharacters + sent.characters
   const assumed = model.contextWindow * assumedFraction
@@ -247,7 +259,7 @@ export const planCompaction = (
   const projected = projectRequestInput(context, model, through, runId)
 
   const contextCharacters = (value: typeof context) => {
-    const size = requestSize(contextMessages(value))
+    const size = contextSize(value)
     const guidance = recallInstructions(value, input.hasRecall)
 
     return size.characters + guidance.length + Math.ceil(size.imageTokens * charactersPerToken)

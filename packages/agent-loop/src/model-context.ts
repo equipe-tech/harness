@@ -3,6 +3,7 @@ import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-eve
 import { Option } from 'effect'
 
 import { callKey } from './cell-collection.ts'
+import { appendContext, contextPrefix } from './context-prefix.ts'
 import {
   acceptedEntries,
   completeEntries,
@@ -90,14 +91,13 @@ const splitAtCut = (
   }
 }
 
-export const modelContext = (
+const projectWindow = (
   events: ReadonlyArray<ThreadEvent>,
-  cut: Option.Option<HistoryCut> = latestCompaction(events),
+  start: number,
+  facts: HistoryFacts,
+  cut: Option.Option<HistoryCut>,
 ): ModelContext => {
   const window = Option.getOrUndefined(cut)
-  const bound = window === undefined ? 0 : windowStart(events, window.firstKept)
-  const facts = historyFacts(events, window, bound)
-  const start = facts.misplaced ? 0 : bound
   const progress = callProgress(events, start)
   const tools = modelToolHistory(events, facts.tasks, progress)
   const recent = windowEntries(events, start, tools.notice)
@@ -107,7 +107,9 @@ export const modelContext = (
       ? { held: [], tail: recent.entries }
       : splitAtCut(events, window, start, facts, tools, recent)
 
-  progress.resolve(draftCalls([...held, ...tail]))
+  if (start > 0) {
+    progress.resolve(draftCalls([...held, ...tail]))
+  }
 
   return {
     summary: Option.map(cut, ({ summary }) => summary),
@@ -115,4 +117,27 @@ export const modelContext = (
     held: completeEntries(held, tools),
     tail: completeEntries(tail, tools),
   }
+}
+
+export const modelContext = (
+  events: ReadonlyArray<ThreadEvent>,
+  cut: Option.Option<HistoryCut> = latestCompaction(events),
+): ModelContext => {
+  const window = Option.getOrUndefined(cut)
+  const bound = window === undefined ? 0 : windowStart(events, window.firstKept)
+  const facts = historyFacts(events, window, bound)
+  const reuse = contextPrefix(events, window, facts)
+  const prior = reuse?.prefix
+
+  if (prior) {
+    const suffix = projectWindow(events, prior.source.length, facts, Option.none())
+
+    return appendContext(prior.context, suffix)
+  }
+
+  const context = projectWindow(events, facts.misplaced ? 0 : bound, facts, cut)
+
+  reuse?.save(context)
+
+  return context
 }

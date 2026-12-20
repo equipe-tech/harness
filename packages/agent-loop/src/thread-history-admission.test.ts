@@ -264,6 +264,7 @@ test('histories displaced by another run can resume from the tail until a revisi
 
     expect((yield* read).map(({ _tag }) => _tag)).toEqual(['ItemCompleted', 'RunEnded'])
     expect(offsets).toEqual([0, 1])
+    expect(yield* cache.peek(other)).toMatchObject([{ _tag: 'ItemCompleted', sequence: 1 }])
 
     yield* cache.readForRun(other)
 
