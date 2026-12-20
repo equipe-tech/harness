@@ -26,9 +26,63 @@ export const outputPreview = (bytes: Buffer, limit: number, gap: string): string
   return joinedEnds(bytes.subarray(0, limit - half), bytes.subarray(bytes.length - half), gap)
 }
 
+export class OutputTail {
+  private bytes: Buffer = Buffer.alloc(0)
+  private written = 0
+  private readonly capacity: number
+
+  constructor(capacity: number) {
+    this.capacity = capacity
+  }
+
+  get truncated() {
+    return this.written > this.capacity
+  }
+
+  reset() {
+    this.written = 0
+  }
+
+  append(chunk: Buffer, from = 0) {
+    const next = this.written + chunk.length - from
+
+    if (this.bytes.length < this.capacity && next > this.bytes.length) {
+      const grown = Buffer.allocUnsafe(
+        Math.min(this.capacity, Math.max(next, this.bytes.length * 2)),
+      )
+
+      this.bytes.copy(grown, 0, 0, this.written)
+
+      this.bytes = grown
+    }
+
+    const start = Math.max(chunk.length - this.capacity, from)
+    const offset = (this.written + start - from) % this.capacity
+    const first = Math.min(chunk.length - start, this.capacity - offset)
+
+    chunk.copy(this.bytes, offset, start, start + first)
+
+    if (start + first < chunk.length) {
+      chunk.copy(this.bytes, 0, start + first)
+    }
+
+    this.written = next
+  }
+
+  read(limit = this.capacity) {
+    const length = Math.min(limit, this.capacity, this.written)
+    const start = (this.written - length) % this.capacity
+    const end = start + length
+
+    return end <= this.capacity
+      ? this.bytes.subarray(start, end)
+      : Buffer.concat([this.bytes.subarray(start), this.bytes.subarray(0, end - this.capacity)])
+  }
+}
+
 export class BoundedOutput {
   private head = Buffer.alloc(0)
-  private tail = Buffer.alloc(0)
+  private readonly tail = new OutputTail(half)
   private unread = 0
 
   append(text: string) {
@@ -50,17 +104,7 @@ export class BoundedOutput {
     }
 
     if (headLength < bytes.length) {
-      if (this.tail.length === 0) {
-        this.tail = Buffer.allocUnsafe(half)
-      }
-
-      const start = Math.max(headLength, bytes.length - half)
-      const offset = (this.unread + start - half) % half
-      const first = Math.min(bytes.length - start, half - offset)
-
-      bytes.copy(this.tail, offset, start, start + first)
-
-      bytes.copy(this.tail, 0, start + first)
+      this.tail.append(bytes, headLength)
     }
 
     this.unread += bytes.length
@@ -74,14 +118,9 @@ export class BoundedOutput {
       return head
     }
 
-    const tailStart = Math.max(0, start - half) % half
-    const first = Math.min(tailLength, half - tailStart)
+    const tail = this.tail.read(tailLength)
 
-    return Buffer.concat([
-      head,
-      this.tail.subarray(tailStart, tailStart + first),
-      this.tail.subarray(0, tailLength - first),
-    ])
+    return head.length === 0 ? tail : Buffer.concat([head, tail])
   }
 
   get size(): number {
@@ -92,14 +131,18 @@ export class BoundedOutput {
     const length = this.unread
     const bytes = Math.min(limit, outputCapacity)
 
-    this.unread = 0
+    try {
+      if (length <= bytes) {
+        return this.slice(0, length).toString('utf8')
+      }
 
-    if (length <= bytes) {
-      return this.slice(0, length).toString('utf8')
+      const tail = Math.floor(bytes / 2)
+
+      return joinedEnds(this.slice(0, bytes - tail), this.slice(length - tail, length), gap)
+    } finally {
+      this.unread = 0
+
+      this.tail.reset()
     }
-
-    const tail = Math.floor(bytes / 2)
-
-    return joinedEnds(this.slice(0, bytes - tail), this.slice(length - tail, length), gap)
   }
 }

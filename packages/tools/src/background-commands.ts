@@ -4,7 +4,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { Result, Struct } from 'effect'
 import type { Clock } from 'effect'
 
-import { appendBackgroundLog } from './command-output.ts'
+import { BackgroundOutput } from './command-output.ts'
 import { exitCode } from './command-process.ts'
 import type { CommandExit, CommandProcess } from './command-process.ts'
 import type { ThreadSessions } from './command-session.ts'
@@ -21,6 +21,10 @@ export type BackgroundStart = {
 type Listener = (threadId: ThreadId, id: number, command: BackgroundCommand | undefined) => void
 
 type WebTarget = { readonly threadId: ThreadId; readonly commandId: number | undefined }
+
+type Subscription = { readonly listener: Listener }
+
+type Watchers = Map<number | undefined, Set<Subscription>>
 
 type Change = 'Summary' | 'Output'
 
@@ -67,10 +71,10 @@ const outcome = (
 export class BackgroundSession {
   readonly _tag = 'Background'
   command: BackgroundCommand
-  log: BackgroundLog = { output: '', truncated: false }
   published = false
   acknowledged = false
   dismissOnExit = false
+  private readonly output = new BackgroundOutput()
   private readonly changed: Changed
   private readonly clock: Clock.Clock
 
@@ -89,16 +93,16 @@ export class BackgroundSession {
     }
   }
 
+  get log() {
+    return this.output.snapshot()
+  }
+
   append(text: string): void {
     if (!text || this.command.finishedAt !== undefined) {
       return
     }
 
-    this.log = appendBackgroundLog(this.log, text)
-
-    const tail = this.log.output.trimEnd().slice(-300)
-    const start = Math.max(tail.lastIndexOf('\n'), tail.lastIndexOf('\r')) + 1
-    const lastLine = tail.slice(start).replace(/^[\uDC00-\uDFFF]/, '')
+    const lastLine = this.output.append(text)
 
     this.command = { ...this.command, lastLine }
 
@@ -126,6 +130,8 @@ export class BackgroundSession {
   }
 
   finish(result: Result.Result<CommandExit, ToolFailure>): void {
+    this.output.finish()
+
     this.command = {
       ...this.command,
       ...outcome(result, this.command),
@@ -174,8 +180,22 @@ export const makeBackgroundCommands = (
   byThread: ReadonlyMap<ThreadId, ThreadSessions>,
   clock: Clock.Clock,
 ) => {
-  const listeners = new Map<Listener, WebTarget | undefined>()
+  const observers = new Set<Subscription>()
+  const listeners = new Map<ThreadId, Watchers>()
   const exits = new Map<ThreadId, Map<number, PendingExit>>()
+
+  const deliver = (
+    group: ReadonlySet<Subscription> | undefined,
+    threadId: ThreadId,
+    id: number,
+    command: BackgroundCommand | undefined,
+  ) => {
+    if (group) {
+      for (const { listener } of group) {
+        listener(threadId, id, command)
+      }
+    }
+  }
 
   const notify = (
     threadId: ThreadId,
@@ -183,18 +203,15 @@ export const makeBackgroundCommands = (
     command: BackgroundCommand | undefined,
     change: Change = 'Summary',
   ) => {
-    for (const [listener, target] of listeners) {
-      if (target) {
-        const matches =
-          target.commandId === undefined ? change === 'Summary' : target.commandId === id
+    deliver(observers, threadId, id, command)
 
-        if (target.threadId !== threadId || !matches) {
-          continue
-        }
-      }
+    const thread = listeners.get(threadId)
 
-      listener(threadId, id, command)
+    if (change === 'Summary') {
+      deliver(thread?.get(undefined), threadId, id, command)
     }
+
+    deliver(thread?.get(id), threadId, id, command)
   }
 
   const create = (
@@ -313,11 +330,7 @@ export const makeBackgroundCommands = (
       if (job.command.finishedAt === undefined) {
         background.stop(threadId, id)
       } else {
-        for (const [listener, target] of listeners) {
-          if (target?.threadId === threadId && target.commandId === undefined) {
-            listener(threadId, id, undefined)
-          }
-        }
+        deliver(listeners.get(threadId)?.get(undefined), threadId, id, undefined)
       }
 
       return true
@@ -348,9 +361,29 @@ export const makeBackgroundCommands = (
       }
     },
     subscribe: (listener, target) => {
-      listeners.set(listener, target)
+      const subscription = { listener }
 
-      return () => listeners.delete(listener)
+      if (!target) {
+        observers.add(subscription)
+
+        return () => observers.delete(subscription)
+      }
+
+      const { threadId, commandId } = target
+      const thread = listeners.getOrInsertComputed(threadId, (): Watchers => new Map())
+      const group = thread.getOrInsertComputed(commandId, () => new Set<Subscription>())
+
+      group.add(subscription)
+
+      return () => {
+        if (group.delete(subscription) && group.size === 0) {
+          thread.delete(commandId)
+
+          if (thread.size === 0) {
+            listeners.delete(threadId)
+          }
+        }
+      }
     },
   }
 
