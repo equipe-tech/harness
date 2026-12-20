@@ -6,6 +6,7 @@ import { BunFileSystem } from '@effect/platform-bun'
 import { ThreadId } from '@harness/contracts/ids'
 import { Effect, FileSystem } from 'effect'
 
+import { threadDatabaseWorkers } from './thread-database.ts'
 import { readOpenTaskRuns, readTaskProgress, ThreadStore } from './thread-store.ts'
 
 const database = Effect.gen(function* () {
@@ -100,6 +101,35 @@ test('recovery restores earlier task state on truncation and forgets deleted thr
     deleted: [],
   })
 })
+
+test.each(['direct', 'worker'] as const)(
+  '%s recovery repairs an obsolete task trigger with its original name',
+  (reader) =>
+    Effect.gen(function* () {
+      const filename = yield* database
+      using writer = new Database(filename)
+
+      writer.exec(`
+        DROP TRIGGER thread_open_task_insert;
+        CREATE TRIGGER thread_open_task_insert AFTER INSERT ON thread_events BEGIN SELECT 1; END;
+        INSERT INTO thread_events (thread_id, sequence, payload)
+        VALUES ('waiting', 1, '{"_tag":"TaskAsked"}');
+      `)
+
+      const read = readOpenTaskRuns(filename)
+
+      const open = yield* reader === 'worker'
+        ? read.pipe(Effect.provide(threadDatabaseWorkers(filename)))
+        : read
+
+      expect(open).toEqual([{ threadId: ThreadId.make('waiting'), sequence: 1 }])
+
+      writer.run(`INSERT INTO thread_events (thread_id, sequence, payload)
+        VALUES ('waiting', 2, '{"_tag":"RunEnded"}')`)
+
+      expect(yield* readOpenTaskRuns(filename)).toEqual([])
+    }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise),
+)
 
 test('recovery repairs stale open and closed runs after an incomplete migration', async () => {
   const result = await Effect.gen(function* () {

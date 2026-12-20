@@ -1,7 +1,11 @@
 import { Effect } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 
-import { lifecycleEvent as isLifecycle, receiptEvent as isReceipt } from './thread-event-filters.ts'
+import {
+  insertedLifecycle,
+  lifecycleEvent as isLifecycle,
+  receiptEvent as isReceipt,
+} from './thread-event-filters.ts'
 
 const maxSafeInteger = String(Number.MAX_SAFE_INTEGER)
 
@@ -112,15 +116,18 @@ export const workspaceStateStatus = (sql: SqlClient.SqlClient) =>
   )
 
 const backfillSql = (sql: SqlClient.SqlClient) => sql`
-    WITH distinct_threads AS (
-      SELECT DISTINCT thread_id FROM thread_events
+    WITH RECURSIVE distinct_threads(thread_id) AS (
+      SELECT MIN(thread_id) FROM thread_events
+      UNION ALL
+      SELECT (SELECT MIN(thread_id) FROM thread_events WHERE thread_id > dt.thread_id)
+      FROM distinct_threads dt WHERE dt.thread_id IS NOT NULL
     ),
-    latest_event AS (
+    latest_event AS MATERIALIZED (
       SELECT
         dt.thread_id,
-        (SELECT sequence FROM thread_events INDEXED BY thread_events_activity_time
+        (SELECT sequence FROM thread_events
           WHERE thread_id = dt.thread_id ORDER BY sequence DESC LIMIT 1) AS last_sequence,
-        (SELECT ${safeTime(sql, sql`recorded_at`)} FROM thread_events INDEXED BY thread_events_activity_time
+        (SELECT ${safeTime(sql, sql`recorded_at`)} FROM thread_events
           WHERE thread_id = dt.thread_id ORDER BY sequence DESC LIMIT 1) AS last_activity_at,
         (SELECT sequence FROM thread_events INDEXED BY thread_events_lifecycle
           WHERE thread_id = dt.thread_id AND ${isLifecycle(sql, sql`payload`)}
@@ -130,6 +137,7 @@ const backfillSql = (sql: SqlClient.SqlClient) => sql`
             AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'InputAccepted' END
           ORDER BY sequence LIMIT 1) AS first_accepted_seq
       FROM distinct_threads dt
+      WHERE dt.thread_id IS NOT NULL OR EXISTS (SELECT 1 FROM thread_events WHERE thread_id IS NULL)
     ),
     enriched AS (
       SELECT
@@ -277,7 +285,7 @@ const triggerStatements = (sql: SqlClient.SqlClient) => {
   return [
     sql`
     CREATE TRIGGER thread_workspace_state_insert_other AFTER INSERT ON thread_events
-    WHEN ${isLifecycle(sql, newPayload)} IS NOT 1
+    WHEN ${sql.literal(insertedLifecycle)} IS NOT 1
     BEGIN
       INSERT INTO thread_workspace_state (
         thread_id, last_sequence, last_activity_at, derived_title, title_checked,
@@ -300,7 +308,7 @@ const triggerStatements = (sql: SqlClient.SqlClient) => {
 
     sql`
     CREATE TRIGGER thread_workspace_state_insert_lifecycle AFTER INSERT ON thread_events
-    WHEN ${isLifecycle(sql, newPayload)} = 1
+    WHEN ${sql.literal(insertedLifecycle)} = 1
     BEGIN
       INSERT INTO thread_workspace_state (
         thread_id, last_sequence, last_activity_at, derived_title, title_checked,
@@ -333,7 +341,7 @@ const triggerStatements = (sql: SqlClient.SqlClient) => {
         last_activity_at = CASE WHEN NEW.sequence >= thread_workspace_state.last_sequence THEN excluded.last_activity_at ELSE thread_workspace_state.last_activity_at END,
         derived_title = CASE
           WHEN NEW.sequence <= thread_workspace_state.last_sequence THEN ${firstAcceptedTitleLookup(sql, sql`NEW.thread_id`)}
-          WHEN thread_workspace_state.title_checked = 0 AND ${cleanAccept} THEN ${queuedTitleLookup(sql)}
+          WHEN thread_workspace_state.title_checked = 0 AND excluded.title_checked = 1 THEN ${queuedTitleLookup(sql)}
           ELSE thread_workspace_state.derived_title
         END,
         title_checked = CASE
@@ -343,41 +351,40 @@ const triggerStatements = (sql: SqlClient.SqlClient) => {
               WHERE thread_id = NEW.thread_id AND ${isLifecycle(sql, sql`payload`)}
                 AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'InputAccepted' END
             ) THEN 1 ELSE 0 END
-          WHEN ${cleanAccept} THEN 1
+          WHEN excluded.title_checked = 1 THEN 1
           ELSE thread_workspace_state.title_checked
         END,
         settled_kind = CASE
           WHEN NEW.sequence <= thread_workspace_state.last_sequence THEN 'Active'
-          WHEN ${cleanEnd} AND (thread_workspace_state.last_terminal = 1 OR thread_workspace_state.clean_run = 1) THEN 'Done'
-          WHEN ${cleanCancel} AND (thread_workspace_state.last_terminal = 1 OR thread_workspace_state.clean_run = 1) THEN 'Idle'
+          WHEN thread_workspace_state.last_terminal = 1 OR thread_workspace_state.clean_run = 1 THEN excluded.settled_kind
           ELSE 'Active'
         END,
         completed_sequence = CASE
-          WHEN NEW.sequence > thread_workspace_state.last_sequence AND ${cleanEnd} AND (thread_workspace_state.last_terminal = 1 OR thread_workspace_state.clean_run = 1) THEN NEW.sequence
+          WHEN NEW.sequence > thread_workspace_state.last_sequence AND (thread_workspace_state.last_terminal = 1 OR thread_workspace_state.clean_run = 1) THEN excluded.completed_sequence
           ELSE NULL
         END,
         run_started_at = CASE
           WHEN NEW.sequence <= thread_workspace_state.last_sequence THEN NULL
-          WHEN ${cleanEnd} OR ${cleanCancel} THEN
-            CASE WHEN thread_workspace_state.last_terminal = 0 AND thread_workspace_state.last_run_id = ${newRunId} THEN thread_workspace_state.run_started_at ELSE NULL END
-          WHEN ${cleanAccept} THEN
-            CASE WHEN thread_workspace_state.last_terminal = 1 OR thread_workspace_state.last_run_id IS NOT ${newRunId} THEN ${newSafeTime} ELSE thread_workspace_state.run_started_at END
+          WHEN excluded.settled_kind <> 'Active' THEN
+            CASE WHEN thread_workspace_state.last_terminal = 0 AND thread_workspace_state.last_run_id = excluded.last_run_id THEN thread_workspace_state.run_started_at ELSE NULL END
+          WHEN excluded.title_checked = 1 THEN
+            CASE WHEN thread_workspace_state.last_terminal = 1 OR thread_workspace_state.last_run_id IS NOT excluded.last_run_id THEN excluded.run_started_at ELSE thread_workspace_state.run_started_at END
           ELSE thread_workspace_state.run_started_at
         END,
         last_run_id = CASE
           WHEN NEW.sequence <= thread_workspace_state.last_sequence THEN NULL
-          WHEN ${cleanEnd} OR ${cleanCancel} OR ${cleanAccept} THEN ${newRunId}
+          WHEN excluded.settled_kind <> 'Active' OR excluded.title_checked = 1 THEN excluded.last_run_id
           ELSE thread_workspace_state.last_run_id
         END,
         clean_run = CASE
           WHEN NEW.sequence <= thread_workspace_state.last_sequence THEN 0
-          WHEN ${cleanLifecycle} = 1 THEN
+          WHEN excluded.clean_run = 1 THEN
             CASE WHEN thread_workspace_state.last_terminal = 1 THEN 1 ELSE thread_workspace_state.clean_run END
           ELSE 0
         END,
         last_terminal = CASE
           WHEN NEW.sequence <= thread_workspace_state.last_sequence THEN 0
-          ELSE ${terminal}
+          ELSE excluded.last_terminal
         END;
     END
   `,

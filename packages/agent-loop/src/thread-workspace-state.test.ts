@@ -198,6 +198,36 @@ test('workspace state projection tracks backfill, live appends, external writes,
   expect(observed.openTasks).toEqual([])
 })
 
+test('live appends keep the first accepted title and trust only a clean run after a broken one', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'live.sqlite')
+
+    yield* Effect.asVoid(ThreadStore).pipe(Effect.provide(ThreadStore.sqlite(filename)))
+
+    using db = new Database(filename)
+
+    const state = db.query(`
+      SELECT derived_title, settled_kind, completed_sequence, run_started_at
+      FROM thread_workspace_state WHERE thread_id = 'live'
+    `)
+
+    db.exec(`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES
+      ('live', 1, '{"_tag":"InputQueued","inputId":"a","text":"First"}', 10),
+      ('live', 2, '{"_tag":"InputAccepted","inputId":"a","runId":"one"}', 20),
+      ('live', 3, '{"_tag":"InputAccepted","runId":"one"}', 30),
+      ('live', 4, '{"_tag":"RunEnded","runId":"one"}', 40)`)
+
+    expect(state.values()).toEqual([['First', 'Active', null, 20]])
+
+    db.exec(`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES
+      ('live', 5, '{"_tag":"InputQueued","inputId":"b","text":"Second"}', 50),
+      ('live', 6, '{"_tag":"InputAccepted","inputId":"b","runId":"two"}', 60),
+      ('live', 7, '{"_tag":"RunEnded","runId":"two"}', 70)`)
+
+    expect(state.values()).toEqual([['First', 'Done', 7, 60]])
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
+
 test('isolates projection revisions across external commits, rolls back cleanly and distrusts incomplete triggers', async () => {
   const observed = await Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem

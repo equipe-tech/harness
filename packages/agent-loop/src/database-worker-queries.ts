@@ -11,7 +11,11 @@ import type {
   WorkspaceStartRow,
   WorkspaceThreadRow,
 } from './database-protocol.ts'
-import { workerProgressIndex } from './open-task-runs.ts'
+import {
+  workerProgressIndex,
+  workerProgressPredicate,
+  workerTaskProjection,
+} from './open-task-runs.ts'
 import { workspaceStateTriggers } from './thread-workspace-state.ts'
 
 type TaskCache = {
@@ -53,16 +57,7 @@ export const makeWorkerQueryCache = (): WorkerQueryCache => ({
   workspace: null,
 })
 
-const taskTriggers = [
-  'thread_open_task_insert',
-  'thread_open_task_delete',
-  'thread_open_task_update',
-]
-
 const priorTaskIndexes = ['thread_events_task_waits', 'thread_events_task_progress']
-
-const workerProgressPredicate =
-  "CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') IN ('TaskDelegated', 'WorkerMessaged', 'TaskAsked', 'TaskFinished', 'QuestionAsked', 'RunEnded', 'RunCancelled', 'RunPaused') END"
 
 const openTaskRunsSql = `
   SELECT open.thread_id AS threadId, (
@@ -95,7 +90,6 @@ const schemaVersion = (db: Database): number => {
 const inspectTaskMode = (db: Database): TaskCache['mode'] => {
   const indexNames = [workerProgressIndex, ...priorTaskIndexes]
   const indexList = indexNames.map((name) => `'${name}'`).join(', ')
-  const triggerList = taskTriggers.map((name) => `'${name}'`).join(', ')
 
   const indexes = db
     .query<{ readonly name: string; readonly outdated: number }, []>(
@@ -106,21 +100,15 @@ const inspectTaskMode = (db: Database): TaskCache['mode'] => {
     )
     .all()
 
-  const projection = db
-    .query<{ readonly name: string }, []>(
-      `SELECT name FROM sqlite_schema
-      WHERE (type = 'table' AND name = 'thread_open_task_runs')
-        OR (type = 'trigger' AND tbl_name = 'thread_events' AND name IN (${triggerList}))`,
-    )
-    .all()
+  const projection = workerTaskProjection(db)
 
-  if (indexes.length === 0 && projection.length === 0) {
+  if (indexes.length === 0 && projection === 'Missing') {
     return 'Empty'
   }
 
   const current = indexes.some(({ name, outdated }) => name === workerProgressIndex && !outdated)
 
-  return current && projection.length === taskTriggers.length + 1 ? 'Ready' : 'Fallback'
+  return current && projection === 'Ready' ? 'Ready' : 'Fallback'
 }
 
 export const readTaskProgressWorker = (

@@ -1,15 +1,24 @@
+import type { Database } from 'bun:sqlite'
+
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadSequence } from '@harness/contracts/thread-event'
 import { Effect, Function, Schema } from 'effect'
-import type { SqlClient, Statement } from 'effect/sql'
+import type { SqlClient } from 'effect/sql'
 
-const tasks = "'TaskDelegated', 'WorkerMessaged', 'TaskAsked', 'TaskFinished'"
-const stops = "'RunEnded', 'RunCancelled'"
+import { eventTagCases } from './thread-event-filters.ts'
 
-export const workerProgress = (sql: SqlClient.SqlClient) => sql`
+const taskTags = ['TaskDelegated', 'WorkerMessaged', 'TaskAsked', 'TaskFinished'] as const
+const stopTags = ['RunEnded', 'RunCancelled'] as const
+
+const tasks = taskTags.map((tag) => `'${tag}'`).join(', ')
+const stops = stopTags.map((tag) => `'${tag}'`).join(', ')
+
+export const workerProgressPredicate = `
   CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
-    IN (${sql.literal(tasks)}, 'QuestionAsked', ${sql.literal(stops)}, 'RunPaused') END
+    IN (${tasks}, 'QuestionAsked', ${stops}, 'RunPaused') END
 `
+
+export const workerProgress = (sql: SqlClient.SqlClient) => sql.literal(workerProgressPredicate)
 
 const openThreads = (sql: SqlClient.SqlClient) => sql`
   SELECT thread_id FROM thread_events
@@ -28,38 +37,75 @@ const openTaskRuns = (sql: SqlClient.SqlClient, projected: boolean) => sql`
   ORDER BY open.thread_id
 `
 
-const triggers = ['thread_open_task_insert', 'thread_open_task_delete', 'thread_open_task_update']
-
-export const taskProjectionState = (sql: SqlClient.SqlClient) =>
-  sql`
-    SELECT name FROM sqlite_schema
-    WHERE (type = 'table' AND name = 'thread_open_task_runs')
-      OR (type = 'trigger' AND tbl_name = 'thread_events' AND name IN ${sql.in(triggers)})
-  `.pipe(
-    Effect.map((rows) => {
-      if (rows.length === 0) {
-        return 'Missing'
-      }
-
-      return rows.length === triggers.length + 1 ? 'Ready' : 'Partial'
-    }),
-  )
-
-const changesRun = (sql: SqlClient.SqlClient, payload: Statement.Fragment) => sql`
-  CASE WHEN json_valid(${payload}) THEN json_extract(${payload}, '$._tag')
-    IN (${sql.literal(tasks)}, ${sql.literal(stops)}) END
+const changesRun = (payload: 'payload' | 'NEW.payload' | 'OLD.payload') => `
+  CASE WHEN json_valid(${payload}) THEN
+    CASE json_extract(${payload}, '$._tag') ${eventTagCases([...taskTags, ...stopTags])} ELSE 0 END
+  END
 `
 
-const refreshRun = (sql: SqlClient.SqlClient, id: Statement.Fragment) => sql`
+const refreshRun = (id: 'NEW.thread_id' | 'OLD.thread_id') => `
   DELETE FROM thread_open_task_runs WHERE thread_id = ${id};
   INSERT INTO thread_open_task_runs (thread_id)
   SELECT ${id} WHERE (
     SELECT json_extract(payload, '$._tag') FROM thread_events
-    WHERE thread_id = ${id} AND ${workerProgress(sql)}
-      AND ${changesRun(sql, sql`payload`)}
+    WHERE thread_id = ${id} AND ${workerProgressPredicate}
+      AND ${changesRun('payload')}
     ORDER BY sequence DESC LIMIT 1
-  ) IN (${sql.literal(tasks)});
+  ) IN (${tasks});
 `
+
+const inserted = changesRun('NEW.payload')
+const deleted = changesRun('OLD.payload')
+const refreshNew = refreshRun('NEW.thread_id')
+const refreshOld = refreshRun('OLD.thread_id')
+
+const triggers = [
+  {
+    name: 'thread_open_task_insert',
+    sql: `CREATE TRIGGER thread_open_task_insert AFTER INSERT ON thread_events
+      WHEN ${inserted}
+      BEGIN ${refreshNew} END`,
+  },
+  {
+    name: 'thread_open_task_delete',
+    sql: `CREATE TRIGGER thread_open_task_delete AFTER DELETE ON thread_events
+      WHEN ${deleted}
+      BEGIN ${refreshOld} END`,
+  },
+  {
+    name: 'thread_open_task_update',
+    sql: `CREATE TRIGGER thread_open_task_update AFTER UPDATE OF thread_id, sequence, payload ON thread_events
+      WHEN ${deleted} OR ${inserted}
+      BEGIN ${refreshOld} ${refreshNew} END`,
+  },
+]
+
+type Definition = { readonly name: string; readonly sql: string }
+
+const projectionSql = `
+  SELECT name, sql FROM sqlite_schema
+  WHERE (type = 'table' AND name = 'thread_open_task_runs')
+    OR (type = 'trigger' AND tbl_name = 'thread_events' AND name IN (${triggers.map(({ name }) => `'${name}'`).join(', ')}))
+`
+
+const projectionState = (rows: ReadonlyArray<Definition>) => {
+  if (rows.length === 0) {
+    return 'Missing'
+  }
+
+  const existing = new Map(rows.map(({ name, sql }) => [name, sql]))
+
+  return existing.has('thread_open_task_runs') &&
+    triggers.every((trigger) => existing.get(trigger.name) === trigger.sql)
+    ? 'Ready'
+    : 'Partial'
+}
+
+export const taskProjectionState = (sql: SqlClient.SqlClient) =>
+  sql.unsafe<Definition>(projectionSql).pipe(Effect.map(projectionState))
+
+export const workerTaskProjection = (db: Database) =>
+  projectionState(db.query<Definition, []>(projectionSql).all())
 
 export const installOpenTaskRuns = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   if ((yield* taskProjectionState(sql)) === 'Ready') {
@@ -67,7 +113,7 @@ export const installOpenTaskRuns = Effect.fnUntraced(function* (sql: SqlClient.S
   }
 
   for (const trigger of triggers) {
-    yield* sql`DROP TRIGGER IF EXISTS ${sql(trigger)}`
+    yield* sql`DROP TRIGGER IF EXISTS ${sql(trigger.name)}`
   }
 
   yield* sql`DROP TABLE IF EXISTS thread_open_task_runs`
@@ -78,28 +124,9 @@ export const installOpenTaskRuns = Effect.fnUntraced(function* (sql: SqlClient.S
 
   yield* sql`INSERT INTO thread_open_task_runs (thread_id) ${openThreads(sql)}`
 
-  const inserted = changesRun(sql, sql`NEW.payload`)
-  const deleted = changesRun(sql, sql`OLD.payload`)
-  const refreshNew = refreshRun(sql, sql`NEW.thread_id`)
-  const refreshOld = refreshRun(sql, sql`OLD.thread_id`)
-
-  yield* sql`
-    CREATE TRIGGER thread_open_task_insert AFTER INSERT ON thread_events
-    WHEN ${inserted}
-    BEGIN ${refreshNew} END
-  `
-
-  yield* sql`
-    CREATE TRIGGER thread_open_task_delete AFTER DELETE ON thread_events
-    WHEN ${deleted}
-    BEGIN ${refreshOld} END
-  `
-
-  yield* sql`
-    CREATE TRIGGER thread_open_task_update AFTER UPDATE OF thread_id, sequence, payload ON thread_events
-    WHEN ${deleted} OR ${inserted}
-    BEGIN ${refreshOld} ${refreshNew} END
-  `
+  for (const trigger of triggers) {
+    yield* sql.unsafe(trigger.sql)
+  }
 })
 
 export const workerProgressIndex = 'thread_events_worker_progress'

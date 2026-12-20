@@ -167,9 +167,62 @@ test('worker recovery upgrades old indexes to cover background reads before the 
     open: [{ threadId: ThreadId.make('open'), sequence: 2 }],
     progress: ['thread_id', 'sequence', null, 'payload'],
     lifecycle: ['thread_id', 'sequence', 'recorded_at', 'payload'],
-    activity: ['thread_id', 'sequence', 'recorded_at'],
+    activity: [],
   })
 })
+
+test('a missing thread id rolls back activity index retirement until the event is repaired', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+    using db = new Database(filename)
+
+    db.run(`CREATE TABLE thread_events (
+      thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
+    )`)
+
+    const index =
+      'CREATE INDEX thread_events_activity_time ON thread_events (thread_id, sequence, recorded_at)'
+
+    db.run(index)
+
+    db.run(`INSERT INTO thread_events VALUES
+      ('a', 1, '{"_tag":"InputWithdrawn","inputId":"first"}', 300),
+      (NULL, 8, '{"_tag":"InputWithdrawn","inputId":"second"}', 100),
+      ('ab', 2, '{"_tag":"InputWithdrawn","inputId":"third"}', 200)`)
+
+    const open = Effect.asVoid(ThreadStore).pipe(Effect.provide(ThreadStore.sqlite(filename)))
+
+    const activity = db.query(
+      "SELECT name FROM sqlite_schema WHERE name = 'thread_events_activity_time'",
+    )
+
+    expect((yield* Effect.flip(open)).operation).toBe('open')
+    expect(activity.values()).toEqual([['thread_events_activity_time']])
+
+    db.run("UPDATE thread_events SET thread_id = 'a' WHERE thread_id IS NULL")
+
+    yield* open
+
+    expect(activity.values()).toEqual([])
+
+    expect(
+      db
+        .query(
+          'SELECT thread_id, last_sequence, last_activity_at FROM thread_workspace_state ORDER BY thread_id',
+        )
+        .values(),
+    ).toEqual([
+      ['a', 8, 100],
+      ['ab', 2, 200],
+    ])
+
+    db.run(index)
+
+    yield* open
+
+    expect(activity.values()).toEqual([['thread_events_activity_time']])
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
 
 test('worker recovery reads a legacy read-only database without installing a projection', async () => {
   const result = await Effect.gen(function* () {
