@@ -398,6 +398,8 @@ test('a burst of inputs and replies shares a busy command queue and finishes eve
         `
 
         const execution = yield* serve(database, provider)
+        const store = yield* ThreadStore
+        const abandonedId = InputId.make('abandoned')
 
         const pending = yield* Effect.scoped(
           Effect.gen(function* () {
@@ -427,9 +429,21 @@ test('a burst of inputs and replies shares a busy command queue and finishes eve
               )
             })
 
+            const queries: Array<string> = []
+
             const abandoned = yield* execution
-              .submit({ id, inputId: InputId.make('abandoned'), text: 'Cancelled' })
-              .pipe(Effect.forkChild({ startImmediately: true }))
+              .submit({ id, inputId: abandonedId, text: 'Cancelled' })
+              .pipe(
+                Effect.provideService(Statement.CurrentTransformer, (statement) => {
+                  queries.push(statement.compile()[0])
+
+                  return Effect.succeed(statement)
+                }),
+                Effect.forkChild({ startImmediately: true }),
+              )
+
+            expect(abandoned.pollUnsafe()).toBeUndefined()
+            expect(queries).toEqual([])
 
             yield* Fiber.interrupt(abandoned)
 
@@ -455,6 +469,12 @@ test('a burst of inputs and replies shares a busy command queue and finishes eve
 
         expect(completed).toHaveLength(80)
         expect(provider.requests).toHaveLength(80)
+
+        expect(
+          (yield* store.read(id)).some(
+            (event) => 'inputId' in event && event.inputId === abandonedId,
+          ),
+        ).toBe(false)
       }).pipe(
         Effect.scoped,
         Effect.provide(ThreadStore.sqlite(database)),
