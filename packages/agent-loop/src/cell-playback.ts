@@ -184,7 +184,7 @@ export const playCell = (
   cell: Cell,
   input: CellStart,
   snapshot: CellValues,
-  workers: Map<ThreadId, Set<Worker>>,
+  workers: Map<ThreadId, number>,
 ): Effect.Effect<Playback, ToolFailure> =>
   Effect.scoped(
     Effect.gen(function* () {

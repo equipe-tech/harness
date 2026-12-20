@@ -26,6 +26,7 @@ const SharedTool = Schema.Struct({
 export const HostMessage = Schema.TaggedUnion({
   Start: {
     wasm: Schema.instanceOf(WebAssembly.Module),
+    port: Schema.optionalKey(Schema.instanceOf(MessagePort)),
     interrupt: Schema.instanceOf(SharedArrayBuffer),
     source: Schema.String,
     tools: Schema.Array(SharedTool),
@@ -69,7 +70,7 @@ export const WorkerMessage = Schema.TaggedUnion({
     checkpoint: Schema.optionalKey(CheckpointDigest),
   },
   Error: { message: Schema.String, line: Schema.optionalKey(ScriptCall.fields.line), truncated },
-  Stopped: {},
+  Stopped: { reusable: Schema.optionalKey(Schema.Literal(true)) },
 })
 
 export type HostMessage = typeof HostMessage.Type

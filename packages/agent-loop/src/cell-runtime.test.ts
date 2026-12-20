@@ -12,13 +12,14 @@ import {
   compileCellRuntime,
   openCellWorker,
 } from './cell-runtime.ts'
+import { CellWorkerPool } from './cell-worker-pool.ts'
 
 const hangGuard = Effect.timeout('30 seconds')
 
 const thread = ThreadId.make('busy-thread')
 
 test('closes the worker and frees its slot after interrupting a busy QuickJS cell', async () => {
-  const workers = new Map<ThreadId, Set<Worker>>()
+  const workers = new Map<ThreadId, number>()
 
   const occupied = await Effect.runPromise(
     Effect.gen(function* () {
@@ -53,7 +54,7 @@ test('closes the worker and frees its slot after interrupting a busy QuickJS cel
 })
 
 test('keeps live workers in one thread from blocking another thread', async () => {
-  const workers = new Map<ThreadId, Set<Worker>>()
+  const workers = new Map<ThreadId, number>()
 
   const { saturated, result } = await Effect.runPromise(
     Effect.scopedWith((scope) =>
@@ -86,7 +87,7 @@ test('keeps live workers in one thread from blocking another thread', async () =
 
         return { saturated, result: yield* other.receive }
       }),
-    ).pipe(hangGuard),
+    ).pipe(Effect.provide(CellWorkerPool.layer), hangGuard),
   )
 
   expect(saturated).toMatchObject({
