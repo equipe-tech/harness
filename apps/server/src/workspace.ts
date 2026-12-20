@@ -32,7 +32,6 @@ import { SqlClient } from 'effect/sql'
 
 import type { backgroundWatch } from './background-watch.ts'
 import { executionActivity } from './execution-count.ts'
-import { readCheckout } from './git-checkout.ts'
 import { machineName } from './project-folders.ts'
 import { localProviderUsage } from './provider-usage.ts'
 import { resumeDetail } from './quota-resume-store.ts'
@@ -40,13 +39,7 @@ import { savedTables } from './saved-columns.ts'
 import { readSentAttachment } from './sent-attachment.ts'
 import { projectWork, projectWorkers } from './timeline.ts'
 import { makeWorkspaceJournalReads } from './workspace-journal-reads.ts'
-import {
-  contextMeter,
-  makeQuotaReader,
-  metersFor,
-  modelProvider,
-  noMeterSources,
-} from './workspace-meters.ts'
+import { contextMeter, metersFor, modelProvider, noMeterSources } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
 import { makeWorkspaceProjectionCache } from './workspace-projection-cache.ts'
 import { makeWorkspaceProofs } from './workspace-proofs.ts'
@@ -184,8 +177,7 @@ const makeReader = Effect.fnUntraced(function* (
   running?: ReadonlySet<ThreadId>,
 ) {
   const sql = yield* SqlClient.SqlClient
-  const threads = workspaceThreadRows(sql)
-  const quotaFor = makeQuotaReader(sql, sources)
+  const threads = yield* workspaceThreadRows(sql, sources)
   const timeline = Function.memoize(projectWork)
   const workers = Function.memoize(projectWorkers)
 
@@ -303,7 +295,8 @@ const makeReader = Effect.fnUntraced(function* (
         const last = history.at(-1)
         const sequence = last?.sequence ?? 0
         const { status, live } = yield* statusOf(row, history, liveBefore)
-        const { branch } = yield* readCheckout(row.cwd)
+        const { checkout, quotaFor } = yield* result.view
+        const { branch } = yield* checkout(row.cwd)
 
         const quota = yield* quotaFor(
           modelProvider(sources, row.model),
@@ -351,11 +344,13 @@ const makeReader = Effect.fnUntraced(function* (
           return emptyRevision
         }
 
-        const { cwd, resume, ...saved } = result.row.value
+        const { id: _, cwd, resume, ...saved } = result.row.value
+
+        const { checkout, quotaFor } = yield* result.view
 
         const fields = yield* Effect.all({
           live: isLive(id),
-          branch: Effect.map(readCheckout(cwd), ({ branch }) => branch),
+          branch: Effect.map(checkout(cwd), ({ branch }) => branch),
           quota: saved.model
             ? quotaFor(
                 modelProvider(sources, saved.model),
@@ -426,6 +421,7 @@ export const localWorkspace = (
               return yield* makeReader(filename, sources, probeActivity).pipe(
                 Effect.flatMap(run),
                 Effect.provide(sqlite),
+                Effect.scoped,
                 Effect.mapError((error) =>
                   error._tag === 'WorkspaceError' ? error : unavailable(),
                 ),

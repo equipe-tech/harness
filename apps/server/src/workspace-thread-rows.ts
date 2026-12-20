@@ -17,8 +17,12 @@ import { storedResume } from './quota-resume-store.ts'
 import { savedColumns, savedTables } from './saved-columns.ts'
 import { threadAlertPreviews } from './thread-alert-previews.ts'
 import { threadAlertText } from './thread-alert-text.ts'
+import { makeThreadRowReads } from './thread-row-reads.ts'
+import { noMeterSources } from './workspace-meters.ts'
+import type { MeterSources } from './workspace-meters.ts'
 import { ThreadRow, ThreadStart } from './workspace-thread-summary.ts'
 import { unavailable } from './workspace-unavailable.ts'
+import { makeThreadViewReads } from './workspace-view-reads.ts'
 
 export const EventRow = Schema.Struct({
   sequence: ThreadSequence,
@@ -126,13 +130,13 @@ const threadQueries = (
     : sql`NULL AS lastActivityAt, '[]' AS lifecycle`
 
   const starts = SqlSchema.findAll({
-    Request: Schema.UndefinedOr(ThreadId),
+    Request: Schema.UndefinedOr(Schema.Array(ThreadId)),
     Result: ThreadStart,
-    execute: (id) => sql`
+    execute: (ids) => sql`
       SELECT s.id, s.request, s.started_at AS startedAt, s.failure,
         ${tables.startRevision ? sql`s.revision` : sql`0`} AS revision,
         ${columns.start.projectName} AS projectName
-      FROM thread_starts s WHERE ${id === undefined ? columns.start.listed : sql`s.id = ${id}`}
+      FROM thread_starts s WHERE ${ids === undefined ? columns.start.listed : sql`s.id IN ${sql.in(ids)}`}
     `,
   })
 
@@ -208,17 +212,18 @@ const threadQueries = (
       sql`SELECT ${threadFields}, ${activityFields} FROM threads t WHERE t.id = ${id}`,
   })
 
-  const find = SqlSchema.findOneOption({
-    Request: ThreadId,
+  const find = SqlSchema.findAll({
+    Request: Schema.Array(ThreadId),
     Result: SavedThread,
-    execute: (id) => sql`SELECT ${threadFields}, t.speed, ${account} AS account,
+    execute: (ids) => sql`SELECT ${threadFields}, t.speed, ${account} AS account,
       ${columns.resume} AS resume,
-      t.system_prompt AS systemPrompt FROM threads t WHERE t.id = ${id}`,
+      t.system_prompt AS systemPrompt FROM threads t WHERE t.id IN ${sql.in(ids)}`,
   })
 
-  const session = SqlSchema.findOneOption({
-    Request: ThreadId,
+  const session = SqlSchema.findAll({
+    Request: Schema.Array(ThreadId),
     Result: Schema.Struct({
+      id: ThreadId,
       cwd: ThreadRow.fields.cwd,
       model: ThreadRow.fields.model,
       thinking: ThreadRow.fields.thinking,
@@ -227,23 +232,23 @@ const threadQueries = (
       sequence: Schema.Natural,
       lifecycle: Schema.String,
     }),
-    execute: (id) => sql`
-      SELECT t.cwd, t.model, t.thinking, t.speed, ${coordinator} AS coordinator,
+    execute: (ids) => sql`
+      SELECT t.id, t.cwd, t.model, t.thinking, t.speed, ${coordinator} AS coordinator,
         ${lastSequence} AS sequence, ${runLifecycle(sql`t.id`)} AS lifecycle
-      FROM threads t WHERE t.id = ${id}
+      FROM threads t WHERE t.id IN ${sql.in(ids)}
     `,
   })
 
-  const revision = SqlSchema.findOneOption({
-    Request: ThreadId,
-    Result: Schema.Struct({ ...SavedRevision.fields, cwd: ThreadRow.fields.cwd }),
-    execute: (id) =>
-      sql`SELECT ${lastSequence} AS sequence, ${readSequence} AS readSequence, t.cwd, t.model, t.thinking,
+  const revision = SqlSchema.findAll({
+    Request: Schema.Array(ThreadId),
+    Result: Schema.Struct({ ...SavedRevision.fields, id: ThreadId, cwd: ThreadRow.fields.cwd }),
+    execute: (ids) =>
+      sql`SELECT t.id, ${lastSequence} AS sequence, ${readSequence} AS readSequence, t.cwd, t.model, t.thinking,
         t.speed, ${account} AS account, ${archivedAt} AS archivedAt,
         ${columns.resume} AS resume,
         ${columns.savedTitle} AS savedTitle, ${columns.pinnedAt} AS pinnedAt,
         ${projectName} AS projectName
-        FROM threads t WHERE t.id = ${id}`,
+        FROM threads t WHERE t.id IN ${sql.in(ids)}`,
   })
 
   const events = SqlSchema.findAll({
@@ -276,7 +281,10 @@ const threadQueries = (
   }
 }
 
-export const workspaceThreadRows = (sql: SqlClient.SqlClient) => {
+export const workspaceThreadRows = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  sources: MeterSources = noMeterSources,
+) {
   const snapshot = <A, E>(
     read: (
       tables: Effect.Success<ReturnType<typeof savedTables>>,
@@ -289,28 +297,51 @@ export const workspaceThreadRows = (sql: SqlClient.SqlClient) => {
       Effect.mapError(unavailable),
     )
 
-  const lookup = <A, E>(
-    id: ThreadId,
-    select: (queries: ReturnType<typeof threadQueries>) => Effect.Effect<Option.Option<A>, E>,
-  ) =>
-    snapshot((tables, queries) =>
-      Effect.gen(function* () {
-        const start = tables.starts ? (yield* queries.starts(id))[0] : undefined
+  const lookup = <A extends { readonly id: ThreadId }>(
+    select: (
+      queries: ReturnType<typeof threadQueries>,
+      ids: ReadonlyArray<ThreadId>,
+    ) => Effect.Effect<ReadonlyArray<A>, unknown>,
+  ) => {
+    const read = (ids: ReadonlyArray<ThreadId>) =>
+      snapshot((tables, queries) =>
+        Effect.gen(function* () {
+          const starts = new Map(
+            (tables.starts ? yield* queries.starts(ids) : []).map((start) => [start.id, start]),
+          )
 
-        if (start !== undefined) {
-          return { start }
-        }
+          const remaining = starts.size > 0 ? ids.filter((id) => !starts.has(id)) : ids
 
-        const row = tables.threads ? yield* select(queries) : Option.none<A>()
+          const rows = new Map(
+            (tables.threads && remaining.length > 0 ? yield* select(queries, remaining) : []).map(
+              (row) => [row.id, row],
+            ),
+          )
 
-        return {
-          row,
-          resumes: tables.resumes,
-          events: tables.events ? queries.events : undefined,
-          recordedAt: tables.recordedAt,
-        }
-      }),
-    )
+          const view = yield* Effect.cached(
+            makeThreadViewReads(sql, sources, remaining, tables.quotas),
+          )
+
+          return (id: ThreadId) => {
+            const start = starts.get(id)
+
+            if (start !== undefined) {
+              return { start }
+            }
+
+            return {
+              row: Option.fromNullishOr(rows.get(id)),
+              resumes: tables.resumes,
+              view,
+              events: tables.events ? queries.events : undefined,
+              recordedAt: tables.recordedAt,
+            }
+          }
+        }),
+      )
+
+    return makeThreadRowReads(sql, read)
+  }
 
   return {
     previews: (keys: ReadonlyArray<ThreadAlertPreviewKey>) =>
@@ -354,8 +385,8 @@ export const workspaceThreadRows = (sql: SqlClient.SqlClient) => {
           return { rows, findEventActivity: queries.findEventActivity }
         }),
       ),
-    find: (id: ThreadId) => lookup(id, (queries) => queries.find(id)),
-    session: (id: ThreadId) => lookup(id, (queries) => queries.session(id)),
-    revision: (id: ThreadId) => lookup(id, (queries) => queries.revision(id)),
+    find: yield* lookup((queries, ids) => queries.find(ids)),
+    session: yield* lookup((queries, ids) => queries.session(ids)),
+    revision: yield* lookup((queries, ids) => queries.revision(ids)),
   }
-}
+})
