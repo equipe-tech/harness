@@ -118,7 +118,7 @@ test('an old tool reply cannot satisfy the next cell on the same worker', async 
             new CellStream(),
           )
 
-          yield* worker.receive
+          worker.accept(yield* worker.receive)
 
           return worker
         }),
@@ -141,7 +141,7 @@ test('an old tool reply cannot satisfy the next cell on the same worker', async 
 
       yield* next.send({ _tag: 'Result', id: call.id, result: { _tag: 'Success', value: 'new' } })
 
-      return yield* next.receive
+      return next.accept(yield* next.receive)
     }).pipe(
       Effect.scoped,
       Effect.provide(CellWorkerPool.layer),
@@ -227,7 +227,7 @@ test('interrupting a pooled cell retires its worker before a replacement can run
 
       const warm = yield* Effect.scoped(
         openCellWorker({ wasm, tools: [], source: '2' }, workers, thread, new CellStream()).pipe(
-          Effect.flatMap(({ receive }) => receive),
+          Effect.flatMap(({ receive, accept }) => Effect.map(receive, accept)),
         ),
       )
 
@@ -260,7 +260,7 @@ test('interrupting a pooled cell retires its worker before a replacement can run
         new CellStream(),
       )
 
-      return { call, interrupted, next: yield* replacement.receive }
+      return { call, interrupted, next: replacement.accept(yield* replacement.receive) }
     }).pipe(
       Effect.scoped,
       Effect.provide(CellWorkerPool.layer),
