@@ -98,6 +98,40 @@ test('a restarted server reads pending work and new events without loading the c
     )
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
 
+test('the interrupt receipt is available while another transaction holds the checkpoint writer', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const database = join(yield* fs.makeTempDirectoryScoped(), 'thread.sqlite')
+
+    yield* withStore(
+      database,
+      Effect.gen(function* () {
+        const store = yield* ThreadStore
+        const server = yield* serverDatabase(database)
+
+        if (!server) {
+          throw new Error('Missing server database')
+        }
+
+        yield* store.appendBatch(thread, history)
+
+        yield* store.readForRun(thread)
+
+        const append = yield* Effect.forkChild(
+          store.append(thread, input(InputId.make('interrupt'), 'Stop')),
+          { startImmediately: true },
+        )
+
+        const received = yield* server.writer.sql.withTransaction(
+          Effect.sync(() => append.pollUnsafe() !== undefined),
+        )
+
+        expect((yield* Fiber.join(append)).sequence).toBe(10)
+        expect(received).toBe(true)
+      }),
+    )
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
+
 const memory = SqliteClient.layer({ filename: ':memory:' })
 
 const prepare = Effect.gen(function* () {
@@ -129,6 +163,36 @@ const prepare = Effect.gen(function* () {
 
   return { sql, insert, open: makeThreadHistoryCache(sql) }
 })
+
+test('a burst queues at most 64 distinct checkpoints and drains them on shutdown', () =>
+  Effect.gen(function* () {
+    const { sql, open } = yield* prepare
+    const cache = yield* open
+    const ids = Array.from({ length: 65 }, (_, i) => ThreadId.make(`burst-${i}`))
+
+    yield* sql`INSERT INTO thread_events
+      SELECT value, sequence, payload, recorded_at FROM thread_events, json_each(${JSON.stringify(ids)})
+      WHERE thread_id = ${thread} ORDER BY value, sequence`
+
+    yield* Effect.forEach(ids, (id) => cache.readForRun(id), { discard: true })
+
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const schedule = yield* cache.startCheckpointWriter(sql)
+
+        for (const id of ids) {
+          schedule(id)
+
+          schedule(id)
+        }
+      }),
+    )
+
+    expect(
+      yield* sql`SELECT COUNT(checkpoint) AS saved FROM thread_history_revisions
+        WHERE thread_id != ${thread}`,
+    ).toEqual([{ saved: 64 }])
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('retries, older followers and late references recover events before the checkpoint', () =>
   Effect.gen(function* () {
