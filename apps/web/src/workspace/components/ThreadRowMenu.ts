@@ -38,6 +38,12 @@ const copying = <M>(
   picked: ThreadRowMenuActions<M>['picked'],
 ): ReadonlyArray<Choice<M>> => [
   {
+    value: 'CopyReference',
+    label: 'Copy thread reference',
+    icon: 'copy',
+    message: picked('CopyReference'),
+  },
+  {
     value: 'CopyPath',
     label: 'Copy path',
     icon: 'copy',

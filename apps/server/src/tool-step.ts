@@ -31,7 +31,7 @@ type ToolDescription = Pick<ToolStep, 'kind' | 'target'> & Pick<Partial<ToolStep
 
 const decodeFields = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
 
-const field = (args: Schema.Json, key: string) => {
+const field = (args: unknown, key: string) => {
   const value = Option.getOrUndefined(decodeFields(args))?.[key]
 
   return typeof value === 'string' ? value : ''
@@ -62,6 +62,15 @@ const described = (kind: ToolStep['kind'], ...keys: ReadonlyArray<string>): Tool
   }),
 })
 
+const recallTarget = described('Recall', 'topic', 'userQuery', 'query')
+
+const recallDescription = (args: Schema.Json): ToolDescription => {
+  const log = Option.getOrUndefined(decodeFields(args))?.log
+  const search = typeof args === 'string' ? args : field(log, 'search')
+
+  return search ? { kind: 'Recall', target: clipTarget(search) } : recallTarget.describe(args)
+}
+
 const savedSingleQuestion = described('Question', 'question').describe
 
 export const toolTargets = new Map<string, ToolTarget>([
@@ -71,7 +80,7 @@ export const toolTargets = new Map<string, ToolTarget>([
   ['read', described('Read', 'path')],
   ['search', described('Search', 'pattern')],
   ['files', described('Files', 'query', 'glob')],
-  ['recall', described('Recall', 'query')],
+  ['recall', { keys: [...recallTarget.keys, 'log'], describe: recallDescription }],
   ['rename_branch', described('BranchRename')],
   ['apply_patch', { keys: [patchKey], describe: patchDescription }],
   ['exec', described('Script')],

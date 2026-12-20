@@ -1,5 +1,6 @@
-import type { InputId } from '@harness/contracts/ids'
+import type { InputId, RunId } from '@harness/contracts/ids'
 import type { InputAttachment } from '@harness/contracts/input-attachment'
+import { referencesThread } from '@harness/contracts/mention'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 
@@ -110,6 +111,7 @@ export const projectRequestInput = (
   context: ModelContext,
   model: ModelImageInput,
   through: Withheld = { input: 0, cell: 0 },
+  runId?: RunId,
 ): ModelContext => {
   let remaining = model.imageInput ? model.imageRequestByteLimit : 0
 
@@ -171,14 +173,17 @@ export const projectRequestInput = (
 
     const { message } = entry
 
-    if (
-      message._tag !== 'UserMessage' ||
-      (!message.attachments.length && !message.mentions.length)
-    ) {
+    if (message._tag !== 'UserMessage') {
       return entry
     }
 
-    const text = withMentionNotes(message.text, message.mentions)
+    const reference = entry.runId === runId && referencesThread(message.text)
+
+    if (!message.attachments.length && !message.mentions.length && !reference) {
+      return entry
+    }
+
+    const text = withMentionNotes(message.text, message.mentions, reference)
     const { attachments, omitted } = images.get(message) ?? { attachments: [], omitted: [] }
 
     return { ...entry, message: { ...message, attachments, text: appendNotes(text, omitted) } }

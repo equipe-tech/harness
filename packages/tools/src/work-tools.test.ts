@@ -183,6 +183,7 @@ test('passes a command session between nested tools inside one cell', async () =
 test('recalls the events of the calling thread from a cell', async () => {
   const { events } = await runCell(
     `
+    text(await tools.recall("command"))
     text(await tools.recall({ query: "command" }))
     const inputs = JSON.parse(await tools.recall({ userQuery: "command", includeFollowing: true }))
     for (const input of inputs.events) text([input.sequence, input.text].join("="))
@@ -204,6 +205,7 @@ test('recalls the events of the calling thread from a cell', async () => {
       _tag: 'Completed',
       content: [
         'Script completed.',
+        '{"events":[{"sequence":1,"label":"user input","text":"Run the command."},{"sequence":2,"label":"user input","text":"Use 84","following":true}]}',
         'Page 1/1. Matching events: 1.',
         '',
         'Snippets are parts of stored events. Pass a sequence to read the full text.',

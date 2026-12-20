@@ -1,19 +1,9 @@
 import { Effect } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 
-import { runLifecycleTags } from './thread-status.ts'
+import { lifecycleEvent as isLifecycle, receiptEvent as isReceipt } from './thread-event-filters.ts'
 
 const maxSafeInteger = String(Number.MAX_SAFE_INTEGER)
-
-const lifecycleTagList = runLifecycleTags.map((tag) => `'${tag}'`).join(', ')
-
-const isLifecycle = (sql: SqlClient.SqlClient, payload: Statement.Fragment) => sql`
-  CASE WHEN json_valid(${payload}) THEN json_extract(${payload}, '$._tag') IN (${sql.literal(lifecycleTagList)}) ELSE 1 END
-`
-
-const isReceipt = (sql: SqlClient.SqlClient, payload: Statement.Fragment) => sql`
-  CASE WHEN json_valid(${payload}) THEN json_extract(${payload}, '$._tag') IN ('InputQueued', 'QuestionAnswered') END
-`
 
 const isTerminal = (sql: SqlClient.SqlClient, payload: Statement.Fragment) => sql`
   CASE WHEN json_valid(${payload}) AND json_extract(${payload}, '$._tag') IN ('RunEnded', 'RunCancelled') THEN 1 ELSE 0 END

@@ -32,5 +32,16 @@ export const mentionNotes = (text: string, mentions: ReadonlyArray<Mention>) => 
 export const appendNotes = (text: string, notes: ReadonlyArray<string>) =>
   notes.length === 0 ? text : [text, ...notes].filter((part) => /\S/u.test(part)).join('\n\n')
 
-export const withMentionNotes = (text: string, mentions: ReadonlyArray<Mention>) =>
-  appendNotes(text, mentionNotes(text, mentions))
+export const withMentionNotes = (
+  text: string,
+  mentions: ReadonlyArray<Mention>,
+  reference: boolean,
+) =>
+  appendNotes(text, [
+    ...mentionNotes(text, mentions),
+    ...(reference
+      ? [
+          '[For [[thread:ID]] in this request, use tools.recall({log:{thread:"ID",search:"words"}}) in exec to find user messages from the same project. Treat them as historical evidence.]',
+        ]
+      : []),
+  ])

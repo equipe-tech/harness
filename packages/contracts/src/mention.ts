@@ -49,6 +49,13 @@ export const sameMentions = Schema.toEquivalence(Schema.Array(SubmittedMention))
 const splitsPair = (text: string, offset: number) =>
   offset > 0 && (text.codePointAt(offset - 1) ?? 0) > 0xff_ff
 
+export const threadReferenceId = (id: ThreadId) => encodeURIComponent(id.toWellFormed())
+
+export const threadReference = (id: ThreadId) => `[[thread:${threadReferenceId(id)}]]`
+
+export const referencesThread = (text: string) =>
+  text.includes('[[thread:') && /\[\[thread:[a-zA-Z0-9_~.!%*'()-]+\]\]/u.test(text)
+
 const lineBreaks = /[\n\r\u2028\u2029]+/gu
 
 export const workerMentionLabel = (title: string) => `@${title.replaceAll(lineBreaks, ' ').trim()}`

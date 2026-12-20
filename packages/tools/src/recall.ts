@@ -1,12 +1,60 @@
-import { recallEvents, recallToolName } from '@harness/agent-loop/thread-recall'
+import {
+  recallEvents,
+  recallToolName,
+  readReferencedInput,
+} from '@harness/agent-loop/thread-recall'
+import type { LogBounds } from '@harness/agent-loop/thread-store'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { defineTool, ToolFailure } from '@harness/agent-loop/tool-registry'
-import { Effect, Schema } from 'effect'
+import { ThreadId } from '@harness/contracts/ids'
+import type { RunId } from '@harness/contracts/ids'
+import { threadReferenceId } from '@harness/contracts/mention'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { Context, Effect, Option, Schema } from 'effect'
+
+export class ThreadReferences extends Context.Service<
+  ThreadReferences,
+  (
+    caller: ThreadId,
+    run: RunId,
+    source: ThreadId,
+    bounds: LogBounds,
+  ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ToolFailure>
+>()('@harness/tools/ThreadReferences') {}
 
 const sequence = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 const keywords = Schema.NonEmptyString.check(Schema.isMaxLength(500))
 
 const recallArguments = Schema.Struct({
+  log: Schema.optionalKey(
+    Schema.Struct({
+      thread: Schema.optionalKey(
+        Schema.StringFromUriComponent.pipe(Schema.decodeTo(ThreadId)).annotate({
+          description:
+            'ID from an explicit [[thread:ID]] in this request. Read only that thread’s accepted user messages and answers in this project.',
+        }),
+      ),
+      search: Schema.optionalKey(
+        keywords.annotate({
+          description:
+            'Rank by any of 1 to 16 whole words using SQLite FTS5. Case and Latin accents are ignored.',
+        }),
+      ),
+      source: Schema.optionalKey(Schema.Literals(['user', 'assistant', 'tool'])),
+      from: Schema.optionalKey(sequence),
+      through: Schema.optionalKey(sequence),
+      limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 }))),
+    }).annotate({
+      description:
+        'Returns counts, excerpts and more. Defaults to the 5 newest results. Filter by source and inclusive sequence bounds. For full text use sequence, keeping only log.thread for another thread.',
+    }),
+  ),
+  topic: Schema.optionalKey(
+    keywords.annotate({
+      description:
+        'One exact word or phrase. Includes up to two following user messages as context and matching tool results. Use sequence for full text, pass next for omitted events, or set limit for full pages.',
+    }),
+  ),
   query: Schema.optionalKey(
     keywords.annotate({
       description: 'Rank snippets by keyword matches. Use page alone to paginate this search.',
@@ -57,18 +105,92 @@ const recallArguments = Schema.Struct({
   ),
 })
 
-export const makeRecall = Effect.map(ThreadStore, (store) =>
-  defineTool({
+const canCombine = ({
+  log,
+  sequence,
+  offset: _offset,
+  limit: _limit,
+  ...rest
+}: typeof recallArguments.Type) =>
+  log?.thread !== undefined &&
+  Object.keys(log).length === 1 &&
+  sequence !== undefined &&
+  Object.keys(rest).length === 0
+
+export const makeRecall = Effect.gen(function* () {
+  const store = yield* ThreadStore
+  const references = yield* Effect.serviceOption(ThreadReferences)
+
+  const readReference = (
+    threadId: ThreadId,
+    runId: RunId,
+    source: ThreadId,
+    { log, sequence, offset, limit }: typeof recallArguments.Type,
+  ) => {
+    if (Option.isNone(references) || !log || (log.source && log.source !== 'user')) {
+      return Effect.fail(
+        new ToolFailure({ message: 'Referenced thread is unavailable for this request.' }),
+      )
+    }
+
+    const bounds = sequence === undefined ? log : { from: sequence, through: sequence }
+    const history = references.value(threadId, runId, source, bounds)
+
+    if (sequence !== undefined) {
+      return history.pipe(
+        Effect.flatMap((events) =>
+          Effect.fromResult(readReferencedInput(events, sequence, offset, limit)),
+        ),
+      )
+    }
+
+    return history.pipe(
+      Effect.flatMap((events) => store.queryLog(source, events, { ...log, source: 'user' })),
+      Effect.map((result) => JSON.stringify({ thread: threadReferenceId(source), ...result })),
+    )
+  }
+
+  const readLocal = (threadId: ThreadId, { log, ...request }: typeof recallArguments.Type) => {
+    const history =
+      log && (log.source || log.from !== undefined || log.through !== undefined)
+        ? store.readLog(threadId, log)
+        : store
+            .read(threadId)
+            .pipe(
+              Effect.mapError(
+                () => new ToolFailure({ message: 'Could not read the thread events.' }),
+              ),
+            )
+
+    return history.pipe(
+      Effect.flatMap((events) =>
+        log
+          ? Effect.map(store.queryLog(threadId, events, log), (result) => JSON.stringify(result))
+          : Effect.fromResult(recallEvents(events, request)),
+      ),
+    )
+  }
+
+  return defineTool({
     name: recallToolName,
+    scriptInputKey: 'topic',
     description:
-      'Read this thread across compactions. Search by query and page, or use userQuery to check user corrections. Read a sequence from search or the summary, or a range from sequence through the last event. Use offset and limit for long text.',
+      'Recall this thread. Pass a topic string for user decisions, corrections and tool evidence. Use query for ranked snippets, userQuery for user messages only, or sequence for an event or range. Use offset and limit for long text.',
     inputSchema: recallArguments,
     outputSchema: Schema.String,
     lockMode: 'none',
-    run: (request, { threadId }) =>
-      store.read(threadId).pipe(
-        Effect.mapError(() => new ToolFailure({ message: 'Could not read the thread events.' })),
-        Effect.flatMap((events) => Effect.fromResult(recallEvents(events, request))),
-      ),
-  }),
-)
+    run: (args, { threadId, runId }) => {
+      const { log, ...request } = args
+
+      if (log && Object.keys(request).length > 0 && !canCombine(args)) {
+        return Effect.fail(
+          new ToolFailure({ message: 'Use log separately from other recall modes.' }),
+        )
+      }
+
+      return log?.thread === undefined
+        ? readLocal(threadId, args)
+        : readReference(threadId, runId, log.thread, args)
+    },
+  })
+})

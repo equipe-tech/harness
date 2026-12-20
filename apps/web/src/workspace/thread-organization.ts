@@ -6,6 +6,7 @@ import { Command } from 'effect/ui'
 import { WorkspaceClient, workspaceFailure } from './services/WorkspaceClient.ts'
 
 export const ThreadAction = Schema.Literals([
+  'CopyReference',
   'CopyPath',
   'CopyBranch',
   'Rename',
@@ -37,6 +38,7 @@ export const threadActionFailureText = ({ action, reason }: ThreadActionFailure)
   }
 
   switch (action) {
+    case 'CopyReference':
     case 'CopyPath':
     case 'CopyBranch':
       return 'Could not copy to the clipboard.'

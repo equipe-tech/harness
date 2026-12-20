@@ -441,7 +441,7 @@ export const harnessRuntimeLayer = (
   filename: string,
   cwd: string,
   configuration: typeof ModelSettings.Service,
-  loop: RuntimeLoop = AgentLoop.layer.pipe(Layer.provide(workTools())),
+  loop: RuntimeLoop = AgentLoop.layer.pipe(Layer.provide(workTools(filename))),
 ) =>
   closeLostSessionsBeforeRun.pipe(
     Layer.provide(loop),

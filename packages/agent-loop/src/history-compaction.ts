@@ -11,6 +11,7 @@ import { messageImages, projectRequestInput, withheldThrough } from './request-a
 import type { ModelImageInput } from './request-attachments.ts'
 import { contextMessages, entryMessages } from './thread-projections.ts'
 import type { HistoryEntry, ModelContext, ModelMessage } from './thread-projections.ts'
+import { projectThreadRun } from './thread-status.ts'
 import type { ToolDefinition } from './tool-registry.ts'
 
 type HistoryCompaction = Extract<ThreadEventData, { _tag: 'HistoryCompacted' }>
@@ -27,11 +28,9 @@ type CompactionInput = {
 }
 
 const recallGuidance = [
-  '\n\nHistory is compacted. Verify earlier facts before using them or reporting them missing.',
-  'For user decisions and corrections, use one distinctive topic keyword in exec. Keep accents.',
-  'let q={userQuery:"keyword",includeFollowing:true}',
-  'for(let i=0;q&&i<2;i++){const p=JSON.parse(await tools.recall(q));text(p);q=p.next}',
-  'Follow next for more. For tool results use text(await tools.recall({query:"keyword"})).',
+  '\n\nHistory is compacted. The summary may be stale. Verify older facts in exec before using them or declaring them missing.',
+  'Use one distinctive name from the request, then any alias it reveals. Results include user messages, possible corrections and tool output in order. Stop when the evidence is sufficient.',
+  'text(await tools.recall("subject"))',
 ].join('\n')
 
 export const recallInstructions = (context: ModelContext, hasRecall = false) =>
@@ -125,6 +124,7 @@ const measuredMessages = (
     modelContext(measuredEvents),
     model,
     withheldThrough(measuredEvents),
+    measured.runId,
   )
 
   const sent = contextMessages(context)
@@ -161,7 +161,9 @@ export const estimateContext = (
   })
 
   const request = requestSize(
-    contextMessages(projectRequestInput(context, model, withheldThrough(events))),
+    contextMessages(
+      projectRequestInput(context, model, withheldThrough(events), projectThreadRun(events).runId),
+    ),
   )
 
   if (!measured) {
@@ -242,7 +244,7 @@ export const planCompaction = (
 
   const held = heldBeforeCut(events, runId)
   const through = withheldThrough(events)
-  const projected = projectRequestInput(context, model, through)
+  const projected = projectRequestInput(context, model, through, runId)
 
   const contextCharacters = (value: typeof context) => {
     const size = requestSize(contextMessages(value))
@@ -267,7 +269,7 @@ export const planCompaction = (
   const before = contextCharacters(projected)
 
   const projectedCut = (cut: Parameters<typeof modelContext>[1]) =>
-    projectRequestInput(modelContext(events, cut), model, through)
+    projectRequestInput(modelContext(events, cut), model, through, runId)
 
   const windowBudget = Math.min(
     summaryBudget.maximum,

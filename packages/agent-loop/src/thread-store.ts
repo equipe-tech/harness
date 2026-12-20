@@ -23,13 +23,15 @@ import {
 } from './open-task-runs.ts'
 import { installProjectionRevisions, projectionRevisionsReady } from './projection-revisions.ts'
 import { EventRow, readSavedHistory, toEvent } from './saved-thread-history.ts'
+import { makeLogReader } from './saved-thread-log.ts'
 import {
   ReaderPriority,
   serverDatabase,
   threadDatabaseReader,
   threadDatabaseWriter,
 } from './thread-database.ts'
-import { runLifecycleTags } from './thread-status.ts'
+import { assistantText, lifecycleEvent, receiptEvent } from './thread-event-filters.ts'
+import { makeThreadLog } from './thread-log.ts'
 import { isReaderAdmissionFailure, ThreadStoreError } from './thread-store-error.ts'
 import {
   installWorkspaceState,
@@ -40,7 +42,11 @@ import { installWorkspaceJournal, workspaceJournalReady } from './workspace-chan
 
 export { isReaderAdmissionFailure, ThreadStoreError, workspaceStateTriggers }
 
-export { readSavedHistory }
+export { lifecycleEvent, readSavedHistory }
+
+export { readSavedLog, referencesInRun } from './saved-thread-log.ts'
+
+export type { LogBounds } from './thread-log.ts'
 
 const readError = (cause: unknown) => new ThreadStoreError({ operation: 'read', cause })
 
@@ -49,6 +55,8 @@ const appendError = (cause: unknown) => new ThreadStoreError({ operation: 'appen
 export class ThreadStore extends Context.Service<
   ThreadStore,
   CellPersistence & {
+    readonly readLog: ReturnType<typeof makeLogReader>
+    readonly queryLog: Effect.Success<typeof makeThreadLog>
     readonly append: (
       threadId: ThreadId,
       event: ThreadEventData,
@@ -113,19 +121,6 @@ const accountBinding = (sql: SqlClient.SqlClient) => sql`
     AND json_type(payload, '$.account') = 'text' AND json_extract(payload, '$.account') <> '' END
 `
 
-const receiptEvent = (sql: SqlClient.SqlClient) => sql`
-  CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
-    IN ('InputQueued', 'QuestionAnswered') END
-`
-
-const assistantText = (sql: SqlClient.SqlClient) => sql`
-  CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ItemCompleted'
-    AND json_extract(payload, '$.item._tag') = 'AssistantText'
-    AND json_type(payload, '$.item.text') = 'text'
-    AND json_type(payload, '$.runId') = 'text' AND json_extract(payload, '$.runId') <> ''
-    AND json_type(payload, '$.responseId') = 'text' AND json_extract(payload, '$.responseId') <> '' END
-`
-
 const storeIndexes = [
   'thread_events_account_binding',
   'thread_events_input_receipt',
@@ -134,12 +129,6 @@ const storeIndexes = [
   lifecycleIndex,
   'thread_events_activity_time',
 ]
-
-const lifecycleTags = runLifecycleTags.map((tag) => `'${tag}'`).join(', ')
-
-export const lifecycleEvent = (sql: SqlClient.SqlClient) => sql`
-  CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') IN (${sql.literal(lifecycleTags)}) ELSE 1 END
-`
 
 export const latestThreadAccount = (
   sql: SqlClient.SqlClient,
@@ -456,6 +445,8 @@ const sqliteStore = (filename: string) =>
       }
 
       return ThreadStore.of({
+        readLog: makeLogReader(sql),
+        queryLog: database?.queryLog ?? (yield* makeThreadLog),
         ...storedCells(database?.writer.sql ?? sql, appendError, database?.notifyHistory),
         append: (threadId, event) =>
           commit(threadId, [event]).pipe(Effect.map((saved) => Arr.getUnsafe(saved, 0))),

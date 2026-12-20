@@ -115,5 +115,5 @@ test('counts recall guidance in a compacted thread with the tool installed', () 
       tools: { ...tools, hasRecall },
     })?.contextSize.tokens ?? 0
 
-  expect(tokens(tools.hasRecall) - tokens(false)).toBe(101)
+  expect(tokens(tools.hasRecall) - tokens(false)).toBe(86)
 })

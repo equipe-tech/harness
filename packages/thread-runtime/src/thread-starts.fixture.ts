@@ -9,7 +9,8 @@ import { ThreadCatalog, threadCatalogLayer } from './thread-runtime.ts'
 export const startProject = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const directory = yield* fs.makeTempDirectoryScoped()
-  const context = yield* Layer.build(threadCatalogLayer(join(directory, 'threads.sqlite')))
+  const filename = join(directory, 'threads.sqlite')
+  const context = yield* Layer.build(threadCatalogLayer(filename))
   const catalog = yield* ThreadCatalog.pipe(Effect.provide(context))
   const project = '/project'
   const origin = InputId.make('first-input')
@@ -27,5 +28,10 @@ export const startProject = Effect.gen(function* () {
     })
     .pipe(Effect.filterOrFail((result) => result._tag === 'Start'))
 
-  return { catalog, reserve, thread: { ...settings, cwd: project, origin, systemPrompt: '' } }
+  return {
+    catalog,
+    reserve,
+    filename,
+    thread: { ...settings, cwd: project, origin, systemPrompt: '' },
+  }
 }).pipe(Effect.provide(BunFileSystem.layer))

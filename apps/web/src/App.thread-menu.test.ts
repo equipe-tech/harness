@@ -246,3 +246,11 @@ test('lists the latest pin first, then the other threads in their activity order
     'oldest',
   ])
 })
+
+test('copies the chosen thread reference even while its folder is loading', () => {
+  scene()
+    .childEmit(Menu, menu, opened)
+    .keepPending(GetThreadLocation)
+    .childEmit(Menu, menu, picked('CopyReference'))
+    .expectExact(GetThreadLocation, issued(CopyText.make({ text: '[[thread:thread-other]]' })))
+})
