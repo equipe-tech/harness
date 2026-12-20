@@ -30,6 +30,8 @@ export const makeThreadEnvironment = <E>(
     const commands = CommandSessions.layerWithEnvironment(undefined, reserveCommand)
     const tools = yield* Layer.build(workToolServices(database, commands))
     const sessions = Context.get(tools, CommandSessions)
+    const worker = Context.add(tools, RunObserver, observe)
+    const coordinator = Context.merge(worker, yield* Layer.build(TaskDelegation.layer()))
 
     const directoryProviders = yield* ScopedCache.makeWith({
       lookup: (cwd: string) => Layer.build(providers(cwd)),
@@ -60,16 +62,11 @@ export const makeThreadEnvironment = <E>(
 
         const settings = runtimeConfiguration({ ...thread, ...selection })
 
+        const services = thread.coordinator === null ? coordinator : worker
+
         const built = yield* Layer.build(
-          harnessRuntimeLayer(database, thread.cwd, settings, runtimeLoop).pipe(
-            Layer.provide([
-              Layer.succeedContext(tools),
-              Layer.succeedContext(provider),
-              Layer.succeed(RunObserver, observe),
-              thread.coordinator === null ? TaskDelegation.layer() : Layer.empty,
-            ]),
-          ),
-        )
+          harnessRuntimeLayer(database, thread.cwd, settings, runtimeLoop),
+        ).pipe(Effect.provideContext(Context.merge(services, provider)))
 
         return Context.merge(built, provider)
       })

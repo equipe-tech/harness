@@ -35,6 +35,7 @@ const entry = new URL(
 )
 
 const requestTimeoutMs = 120_000
+const closeTimeoutMs = 1000
 
 export type StartDatabaseWorker = (entry: URL, readonly: boolean) => Worker
 
@@ -152,10 +153,9 @@ const acquire = Effect.fnUntraced(function* (
     Deferred.doneUnsafe(item.reply, Effect.succeed(response))
   })
 
-  yield* Effect.addFinalizer(() => Effect.sync(retire))
-
   const send = (
     makeRequest: (id: number) => WorkerRequest,
+    timeoutMs = requestTimeoutMs,
   ): Effect.Effect<WorkerSuccess, SqlError> =>
     Effect.suspend(() => {
       if (closed) {
@@ -167,7 +167,7 @@ const acquire = Effect.fnUntraced(function* (
       nextId += 1
 
       const reply = Deferred.makeUnsafe<WorkerSuccess, SqlError>()
-      const timer = setTimeout(retire, requestTimeoutMs)
+      const timer = setTimeout(retire, timeoutMs)
 
       pending.set(id, { reply, timer })
 
@@ -186,6 +186,15 @@ const acquire = Effect.fnUntraced(function* (
         Effect.uninterruptible,
       )
     })
+
+  yield* Effect.addFinalizer(() =>
+    closed || pending.size > 0
+      ? Effect.sync(retire)
+      : send((id) => ({ _tag: 'Close', id }), closeTimeoutMs).pipe(
+          Effect.ignore,
+          Effect.ensuring(Effect.sync(retire)),
+        ),
+  )
 
   const rows = (text: string, params: ReadonlyArray<unknown>) =>
     Effect.flatMap(SqlClient.SafeIntegers, (safeIntegers) =>

@@ -24,6 +24,7 @@ import { makeProjectionVersion } from './projection-revisions.ts'
 
 declare const self: Worker
 
+const reusableWalBytes = 8 * 1024 * 1024
 const writerBusyTimeoutMs = 5000
 const readerBusyTimeoutMs = 250
 
@@ -102,6 +103,8 @@ const openDatabase = async (init: WorkerInit): Promise<Database> => {
 
     if (!init.readonly) {
       await enableWal(db, busyTimeoutMs)
+
+      db.run(`PRAGMA journal_size_limit = ${reusableWalBytes}`)
     }
 
     db.run('PRAGMA cache_size = -65536')
@@ -228,8 +231,7 @@ const executeValues = async (
   return statement.values(...toSqlBindings(params))
 }
 
-let activeInit: WorkerInit | null = null
-let activeDb: Database | null = null
+let active: { readonly db: Database; readonly init: WorkerInit } | undefined
 let openError: SerializedSqlError | null = null
 const queryCache = makeWorkerQueryCache()
 let projectionVersion: ReturnType<typeof makeProjectionVersion>
@@ -339,7 +341,7 @@ const dispatchRequest = async (request: WorkerRequest): Promise<WorkerResponse> 
     return { id: request.id, _tag: 'Error', error: openError }
   }
 
-  if (activeDb === null || activeInit === null) {
+  if (!active) {
     return {
       id: request.id,
       _tag: 'Error',
@@ -347,16 +349,26 @@ const dispatchRequest = async (request: WorkerRequest): Promise<WorkerResponse> 
     }
   }
 
+  const { db, init } = active
+
   switch (request._tag) {
+    case 'Close':
+      clearInterval(monitoring)
+
+      db.close()
+
+      active = undefined
+
+      return { id: request.id, _tag: 'Closed' }
     case 'Lookups':
-      return readLookups(activeDb, activeInit.readonly, request)
+      return readLookups(db, init.readonly, request)
     case 'Query':
       return {
         id: request.id,
         _tag: 'Query',
         value: await executeRows(
-          activeDb,
-          activeInit.readonly,
+          db,
+          init.readonly,
           request.text,
           request.params,
           request.safeIntegers,
@@ -367,8 +379,8 @@ const dispatchRequest = async (request: WorkerRequest): Promise<WorkerResponse> 
         id: request.id,
         _tag: 'Values',
         value: await executeValues(
-          activeDb,
-          activeInit.readonly,
+          db,
+          init.readonly,
           request.text,
           request.params,
           request.safeIntegers,
@@ -376,12 +388,12 @@ const dispatchRequest = async (request: WorkerRequest): Promise<WorkerResponse> 
       }
     case 'TaskProgress':
     case 'WorkspaceSnapshot':
-      return readProjection(activeDb, request)
+      return readProjection(db, request)
     case 'Append':
       return {
         id: request.id,
         _tag: 'Append',
-        value: await appendEvents(activeDb, request.group, beginImmediate),
+        value: await appendEvents(db, request.group, beginImmediate),
       }
   }
 }
@@ -390,12 +402,12 @@ let monitoring: ReturnType<typeof setInterval> | undefined
 
 const handleInbound = async (message: WorkerInbound) => {
   if (message._tag === 'Init') {
-    activeInit = message
-
     try {
-      activeDb = await openDatabase(message)
+      const database = await openDatabase(message)
 
-      projectionVersion = makeProjectionVersion(activeDb, (db) =>
+      active = { db: database, init: message }
+
+      projectionVersion = makeProjectionVersion(database, (db) =>
         readWorkspaceCheckpoint(db, queryCache),
       )
     } catch (error) {
@@ -408,8 +420,8 @@ const handleInbound = async (message: WorkerInbound) => {
   if (message._tag === 'Monitor') {
     clearInterval(monitoring)
 
-    if (message.enabled && activeInit?.readonly && activeDb) {
-      const probe = makeProjectionProbe(activeDb, projectionVersion, (notice) =>
+    if (message.enabled && active?.init.readonly) {
+      const probe = makeProjectionProbe(active.db, projectionVersion, (notice) =>
         self.postMessage(notice),
       )
 

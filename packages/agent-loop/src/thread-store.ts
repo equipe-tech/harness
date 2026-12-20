@@ -3,7 +3,7 @@ import type { RunId } from '@harness/contracts/ids'
 import { historyWriteSpan } from '@harness/contracts/server-trace'
 import { RecordedAt } from '@harness/contracts/thread-event'
 import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import { Array as Arr, Context, Effect, Layer, Predicate, Schema } from 'effect'
+import { Array as Arr, Context, Effect, Function, Layer, Predicate, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 import type { Statement } from 'effect/sql'
 
@@ -88,7 +88,7 @@ export class ThreadStore extends Context.Service<
     matches: (text: string) => boolean,
   ) =>
     Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient
+      const { sql } = yield* openEventDatabase(filename)
 
       const candidates = Arr.dedupe(variants).map(
         (value) => sql`instr(json_extract(payload, '$.item.text'), ${value}) > 0`,
@@ -111,7 +111,7 @@ export class ThreadStore extends Context.Service<
       })
 
       return Arr.findFirst(yield* select(threadId), ({ text }) => matches(text))
-    }).pipe(Effect.provide(eventDatabase(filename)), Effect.mapError(readError))
+    }).pipe(Effect.scoped, Effect.mapError(readError))
 }
 
 const hasRecordedAt = (columns: ReadonlyArray<{ readonly name: string }>) =>
@@ -140,8 +140,9 @@ export const latestThreadAccount = (
 )`
 
 const migrateTaskProjection = (filename: string) =>
-  Effect.as(SqlClient.SqlClient, true).pipe(
-    Effect.provide(eventDatabase(filename)),
+  openEventDatabase(filename).pipe(
+    Effect.as(true),
+    Effect.scoped,
     Effect.catchIf(
       ({ reason }) =>
         Predicate.hasProperty(reason.cause, 'code') && reason.cause.code === 'SQLITE_READONLY',
@@ -305,30 +306,28 @@ const inspectEvents = (reader: SqlClient.SqlClient, writer: SqlClient.SqlClient)
       ),
     )
 
-const eventDatabase = (filename: string) =>
-  Layer.effect(
-    SqlClient.SqlClient,
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient
-      const database = yield* serverDatabase(filename)
+const openEventDatabase = Effect.fnUntraced(function* (filename: string) {
+  const database = yield* serverDatabase(filename)
 
-      if (database) {
-        yield* database.ensureEventSchema(inspectEvents(database.reader, sql))
+  if (database) {
+    yield* database.ensureEventSchema(inspectEvents(database.reader, database.writer.sql))
 
-        return database.reader
-      }
+    return { sql: database.reader, database }
+  }
 
-      if (yield* needsEventMigration(sql)) {
-        yield* migrateEvents(sql, false)
-      }
+  const context = yield* Layer.build(threadDatabaseWriter(filename))
+  const sql = Context.get(context, SqlClient.SqlClient)
 
-      return sql
-    }),
-  ).pipe(Layer.provide(threadDatabaseWriter(filename)))
+  if (yield* needsEventMigration(sql)) {
+    yield* migrateEvents(sql, false)
+  }
+
+  return { sql, database }
+})
 
 export const readInputReceiptEvents = (filename: string, threadId: ThreadId, inputId: InputId) =>
   Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient
+    const { sql } = yield* openEventDatabase(filename)
 
     const select = SqlSchema.findAll({
       Request: Schema.fromJsonString(InputId),
@@ -360,7 +359,7 @@ export const readInputReceiptEvents = (filename: string, threadId: ThreadId, inp
     })
 
     return (yield* select(inputId).pipe(batchThreadLookup)).map(toEvent)
-  }).pipe(Effect.provide(eventDatabase(filename)), Effect.mapError(readError))
+  }).pipe(Effect.scoped, Effect.mapError(readError))
 
 export const archiveHistory = (sql: SqlClient.SqlClient) => {
   const write = eventWriter(sql)
@@ -406,72 +405,78 @@ export const archiveHistory = (sql: SqlClient.SqlClient) => {
   }
 }
 
+type EventDatabase = NonNullable<Effect.Success<ReturnType<typeof serverDatabase>>>
+
+const makeStore = (
+  sql: SqlClient.SqlClient,
+  database: EventDatabase | undefined,
+  queryLog: ThreadStore['Service']['queryLog'],
+) => {
+  const write = eventWriter(sql)
+  const saved = readSavedHistory(sql)
+
+  const commit = (threadId: ThreadId, events: ReadonlyArray<ThreadEventData>) => {
+    if (events.length === 0) {
+      return Effect.succeed([])
+    }
+
+    const append = database
+      ? database.writer.append({ threadId, events }).pipe(
+          Effect.tap(() => database.history.checkpoint(database.writer.sql, threadId)),
+          Effect.map((saved) =>
+            events.map((event, index) => {
+              const receipt = saved[index]
+
+              if (receipt === undefined) {
+                throw new Error('Missing committed event')
+              }
+
+              return { ...event, ...receipt }
+            }),
+          ),
+        )
+      : sql.withTransaction(Effect.forEach(events, (event) => write(threadId, event)))
+
+    return append.pipe(
+      Effect.mapError(appendError),
+      Effect.withSpan(historyWriteSpan, {
+        attributes: { threadId, eventCount: events.length },
+      }),
+    )
+  }
+
+  return ThreadStore.of({
+    readLog: makeLogReader(sql),
+    queryLog,
+    ...storedCells(database?.writer.sql ?? sql, appendError, database),
+    append: (threadId, event) =>
+      commit(threadId, [event]).pipe(Effect.map((saved) => Arr.getUnsafe(saved, 0))),
+    appendBatch: commit,
+    read: (threadId) =>
+      (database ? database.history.read(threadId) : saved(threadId)).pipe(
+        Effect.mapError(readError),
+      ),
+    readForFollow: (threadId, after) =>
+      (database ? database.history.readForFollow(threadId, after) : saved(threadId)).pipe(
+        Effect.mapError(readError),
+      ),
+    readForRun: (threadId, inputId) =>
+      (database ? database.history.readForRun(threadId, inputId) : saved(threadId)).pipe(
+        Effect.mapError(readError),
+      ),
+  })
+}
+
+const storeForDatabase = Function.memoize((database: EventDatabase) =>
+  makeStore(database.reader, database, database.queryLog),
+)
+
 const sqliteStore = (filename: string) =>
   Layer.effect(
     ThreadStore,
     Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient
-      const database = yield* serverDatabase(filename)
-      const write = eventWriter(sql)
-      const saved = readSavedHistory(sql)
+      const { sql, database } = yield* openEventDatabase(filename)
 
-      const commit = (threadId: ThreadId, events: ReadonlyArray<ThreadEventData>) => {
-        if (events.length === 0) {
-          return Effect.succeed([])
-        }
-
-        const append = database
-          ? database.writer.append({ threadId, events }).pipe(
-              Effect.tap(() => database.history.checkpoint(database.writer.sql, threadId)),
-              Effect.map((saved) =>
-                events.map((event, index) => {
-                  const receipt = saved[index]
-
-                  if (receipt === undefined) {
-                    throw new Error('Missing committed event')
-                  }
-
-                  return { ...event, ...receipt }
-                }),
-              ),
-            )
-          : sql.withTransaction(Effect.forEach(events, (event) => write(threadId, event)))
-
-        return append.pipe(
-          Effect.mapError(appendError),
-          Effect.withSpan(historyWriteSpan, {
-            attributes: { threadId, eventCount: events.length },
-          }),
-        )
-      }
-
-      return ThreadStore.of({
-        readLog: makeLogReader(sql),
-        queryLog: database?.queryLog ?? (yield* makeThreadLog),
-        ...storedCells(database?.writer.sql ?? sql, appendError, database),
-        append: (threadId, event) =>
-          commit(threadId, [event]).pipe(Effect.map((saved) => Arr.getUnsafe(saved, 0))),
-        appendBatch: commit,
-        read: (threadId) =>
-          (database ? database.history.read(threadId) : saved(threadId)).pipe(
-            Effect.mapError(readError),
-          ),
-        readForFollow: (threadId, after) =>
-          (database ? database.history.readForFollow(threadId, after) : saved(threadId)).pipe(
-            Effect.mapError(readError),
-          ),
-        readForRun: (threadId, inputId) =>
-          (database ? database.history.readForRun(threadId, inputId) : saved(threadId)).pipe(
-            Effect.mapError(readError),
-          ),
-      })
-    }),
-  ).pipe(
-    Layer.provide(eventDatabase(filename)),
-    Layer.catch((error) =>
-      Layer.effect(
-        ThreadStore,
-        Effect.fail(new ThreadStoreError({ operation: 'open', cause: error })),
-      ),
-    ),
+      return database ? storeForDatabase(database) : makeStore(sql, database, yield* makeThreadLog)
+    }).pipe(Effect.mapError((cause) => new ThreadStoreError({ operation: 'open', cause }))),
   )

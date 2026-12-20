@@ -1,0 +1,84 @@
+import { Database } from 'bun:sqlite'
+import { beforeAll, expect, test } from 'bun:test'
+import { join } from 'node:path'
+
+import { BunFileSystem } from '@effect/platform-bun'
+import { RunId, ThreadId } from '@harness/contracts/ids'
+import { Effect, FileSystem } from 'effect'
+
+import type { StartDatabaseWorker } from './database-pool.ts'
+import type { ProjectionNotice, WorkerResponse } from './database-protocol.ts'
+import { threadDatabaseWorkers } from './thread-database.ts'
+import { ThreadStore } from './thread-store.ts'
+
+const id = ThreadId.make('worker-close')
+
+const append = (filename: string, run: string, start?: StartDatabaseWorker) =>
+  Effect.gen(function* () {
+    const store = yield* ThreadStore
+
+    yield* store.append(id, { _tag: 'RunEnded', runId: RunId.make(run) })
+
+    return (yield* store.read(id)).map((event) => event.sequence)
+  }).pipe(
+    Effect.provide(ThreadStore.sqlite(filename)),
+    Effect.provide(threadDatabaseWorkers(filename, start)),
+  )
+
+const scenario = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+  const closed: Array<string> = []
+
+  const first = yield* append(filename, 'one', (url, readonly) => {
+    const worker = new Worker(url)
+
+    worker.addEventListener('message', (event: MessageEvent<WorkerResponse | ProjectionNotice>) => {
+      if (event.data._tag === 'Closed') {
+        closed.push(readonly ? 'reader' : 'writer')
+      }
+    })
+
+    return worker
+  })
+
+  const wal = `${filename}-wal`
+  const retained = (yield* fs.exists(wal)) ? Number((yield* fs.stat(wal)).size) : 0
+
+  using reader = new Database(filename, { readonly: true })
+
+  reader.run('BEGIN')
+
+  const events = reader.query('SELECT sequence FROM thread_events ORDER BY sequence')
+  const before = events.values()
+  const second = yield* append(filename, 'two')
+  const pinned = events.values()
+
+  reader.run('COMMIT')
+
+  return { first, closed, retained, before, second, pinned, after: events.values() }
+})
+
+let result: Effect.Success<typeof scenario>
+
+beforeAll(async () => {
+  result = await scenario.pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+}, 35_000)
+
+test('the last pool closes with the committed events checkpointed', () => {
+  expect(result.first).toEqual([1])
+  expect(result.closed).toEqual(['reader', 'reader', 'writer'])
+  expect(result.retained).toBe(0)
+})
+
+test('closing the pool preserves a peer snapshot and its next read sees the commit', () => {
+  expect(result.before).toEqual([[1]])
+  expect(result.second).toEqual([1, 2])
+  expect(result.pinned).toEqual([[1]])
+  expect(result.after).toEqual([[1], [2]])
+})
