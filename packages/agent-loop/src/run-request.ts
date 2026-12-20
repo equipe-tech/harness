@@ -6,6 +6,7 @@ import { Effect, Option } from 'effect'
 import type { ReadAttachment } from './attachment-store.ts'
 import type { InstructionLoader } from './directory-instructions.ts'
 import { planCompaction, recallInstructions } from './history-compaction.ts'
+import { appendHistory } from './history-lineage.ts'
 import type { FileOperations } from './history-summary.ts'
 import type {
   ModelCapability,
@@ -85,10 +86,10 @@ export const makeModelRequest = (
       ...(account === undefined ? [] : [{ _tag: 'ProviderAccountBound', runId, account } as const]),
     ])
 
-    const events = [...history, ...accepted]
+    const events = appendHistory(history, accepted)
 
     const compacted = Option.isSome(compaction)
-      ? [...events, yield* store.append(threadId, compaction.value)]
+      ? appendHistory(events, [yield* store.append(threadId, compaction.value)])
       : events
 
     const loaded = yield* loadInstructions(threadId, runId, compacted)
@@ -96,7 +97,7 @@ export const makeModelRequest = (
     const context =
       compacted === events && loaded.length === 0
         ? current
-        : modelContext([...compacted, ...loaded])
+        : modelContext(appendHistory(compacted, loaded))
 
     const messages = contextMessages(
       projectRequestInput(

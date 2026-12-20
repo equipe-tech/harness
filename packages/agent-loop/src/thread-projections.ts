@@ -10,7 +10,7 @@ import { HashMap, Option } from 'effect'
 import { recoveredCalls } from './call-recovery.ts'
 import { callKey, cellInventory } from './cell-collection.ts'
 import { contextProjection } from './context-prefix.ts'
-import { operationalState } from './history-lineage.ts'
+import { appendHistory, operationalState } from './history-lineage.ts'
 import type { OperationalState } from './operational-state.ts'
 import { projectPendingCalls, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 import { toolProgress } from './tool-history.ts'
@@ -259,16 +259,16 @@ export const withAcceptedInput = (
 
   const next = (history.at(-1)?.sequence ?? 0) + 1
 
-  return [
-    ...history,
-    ...input.map(({ inputId }, index): ThreadEvent => ({
+  return appendHistory(
+    history,
+    input.map(({ inputId }, index): ThreadEvent => ({
       _tag: 'InputAccepted',
       inputId,
       runId,
       sequence: next + index,
       recordedAt: null,
     })),
-  ]
+  )
 }
 
 export const activeRun = (events: ReadonlyArray<ThreadEvent>): Option.Option<RunId> =>

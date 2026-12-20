@@ -1,0 +1,240 @@
+import { endianness } from 'node:os'
+
+import type { ThreadId } from '@harness/contracts/ids'
+import { ThreadSequence } from '@harness/contracts/thread-event'
+import { Effect, Option, Schema } from 'effect'
+import type { SqlClient } from 'effect/sql'
+
+import { followHistory } from './history-lineage.ts'
+import type { CachedHistory } from './history-retention.ts'
+import {
+  ArchivedIds,
+  identifierCharacters,
+  needsFullHistory,
+  reopensArchive,
+} from './run-history.ts'
+import type { Archive, RunRead } from './run-history.ts'
+import { readHistoryRows } from './saved-thread-history.ts'
+import type { SavedRow } from './saved-thread-history.ts'
+
+const maxBytes = 2 * 1024 * 1024
+
+const Fingerprints = Schema.Uint8ArrayFromBase64.check(
+  Schema.makeFilter((bytes) => bytes.byteLength % BigUint64Array.BYTES_PER_ELEMENT === 0),
+)
+
+const Checkpoint = Schema.fromJsonString(
+  Schema.Struct({
+    format: Schema.Literal(1),
+    endian: Schema.Literal(endianness()),
+    schema: Schema.Int,
+    revision: Schema.Natural,
+    through: ThreadSequence,
+    count: ThreadSequence,
+    cut: Schema.Struct({ sequence: ThreadSequence, firstKept: ThreadSequence }),
+    earlier: Schema.Array(ThreadSequence),
+    runs: Fingerprints,
+    inputs: Fingerprints,
+    responses: Fingerprints,
+    cells: Fingerprints,
+    journals: Fingerprints,
+    drafts: Fingerprints,
+  }),
+)
+
+type Checkpoint = typeof Checkpoint.Type
+
+const encode = Schema.encodeOption(Checkpoint)
+const decode = Schema.decodeUnknownOption(Checkpoint)
+
+const checksum = (id: ThreadId, text: string) =>
+  Bun.hash.wyhash(text, Bun.hash.wyhash(id)).toString(16)
+
+const save = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  id: ThreadId,
+  { events, schema, revision }: CachedHistory,
+  archive: Archive,
+) {
+  const through = events.at(-1)?.sequence
+
+  if (through === undefined || identifierCharacters(archive) * 2 > maxBytes) {
+    return
+  }
+
+  const earlier: Array<number> = []
+
+  for (const event of events) {
+    if (event.sequence >= archive.cut.firstKept) {
+      break
+    }
+
+    earlier.push(event.sequence)
+  }
+
+  const encoded = encode({
+    format: 1,
+    endian: endianness(),
+    schema,
+    revision,
+    through,
+    count: events.length,
+    cut: archive.cut,
+    earlier,
+    runs: archive.runs.bytes,
+    inputs: archive.inputs.bytes,
+    responses: archive.responses.bytes,
+    cells: archive.cells.bytes,
+    journals: archive.journals.bytes,
+    drafts: archive.drafts.bytes,
+  })
+
+  if (Option.isNone(encoded) || encoded.value.length > maxBytes) {
+    return
+  }
+
+  const text = encoded.value
+
+  yield* sql`
+    INSERT INTO thread_history_revisions (thread_id, revision, checkpoint, checksum)
+    SELECT ${id}, ${revision}, ${text}, ${checksum(id, text)}
+    WHERE (SELECT schema_version FROM pragma_schema_version) = ${schema}
+      AND COALESCE((SELECT revision FROM thread_history_revisions WHERE thread_id = ${id}), 0) = ${revision}
+    ON CONFLICT (thread_id) DO UPDATE SET checkpoint = excluded.checkpoint, checksum = excluded.checksum
+  `
+})
+
+const archiveOf = (data: Checkpoint): Archive => ({
+  cut: data.cut,
+  runs: new ArchivedIds(data.runs),
+  inputs: new ArchivedIds(data.inputs),
+  responses: new ArchivedIds(data.responses),
+  cells: new ArchivedIds(data.cells),
+  journals: new ArchivedIds(data.journals),
+  drafts: new ArchivedIds(data.drafts),
+})
+
+type Candidate = SavedRow & { readonly checksum: string | null }
+
+export const selectColdHistory = (sql: SqlClient.SqlClient, id: ThreadId) =>
+  sql<Candidate>`
+    WITH candidate AS MATERIALIZED (
+      SELECT ${0} AS sequence, NULL AS recordedAt, checkpoint AS payload, checksum, revision,
+        (SELECT schema_version FROM pragma_schema_version) AS schema
+      FROM thread_history_revisions
+      WHERE thread_id = ${id} AND typeof(checkpoint) = 'text'
+        AND length(CAST(checkpoint AS BLOB)) <= ${maxBytes}
+    )
+    SELECT * FROM candidate
+    UNION ALL
+    SELECT sequence, recorded_at AS recordedAt, payload, NULL AS checksum,
+      COALESCE((SELECT revision FROM thread_history_revisions WHERE thread_id = ${id}), 0) AS revision,
+      (SELECT schema_version FROM pragma_schema_version) AS schema
+    FROM thread_events
+    WHERE thread_id = (SELECT ${id} WHERE NOT EXISTS (SELECT 1 FROM candidate))
+    ORDER BY sequence
+  `
+
+const restore = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  id: ThreadId,
+  data: Checkpoint,
+  archive: Archive,
+) {
+  const { revision, schema, cut, count } = data
+
+  const rows = yield* sql<SavedRow>`
+    WITH current AS (
+      SELECT thread_id FROM thread_history_revisions
+      WHERE thread_id = ${id} AND revision = ${revision}
+        AND (SELECT schema_version FROM pragma_schema_version) = ${schema}
+    )
+    SELECT sequence, recorded_at AS recordedAt, payload
+    FROM json_each(${JSON.stringify(data.earlier)}) AS keys
+    CROSS JOIN thread_events AS e
+    WHERE e.thread_id = (SELECT thread_id FROM current) AND e.sequence = keys.value
+    UNION ALL
+    SELECT sequence, recorded_at AS recordedAt, payload
+    FROM thread_events
+    WHERE thread_id = (SELECT thread_id FROM current) AND sequence >= ${cut.firstKept}
+    ORDER BY sequence
+  `
+
+  if (rows[count - 1]?.sequence !== data.through) {
+    return undefined
+  }
+
+  const { events, characters, sizes } = yield* readHistoryRows(rows, 0)
+
+  if (
+    !events.some(
+      (event) =>
+        event._tag === 'HistoryCompacted' &&
+        event.sequence === cut.sequence &&
+        event.firstKept === cut.firstKept,
+    ) ||
+    reopensArchive(archive, events.slice(count))
+  ) {
+    return undefined
+  }
+
+  followHistory(undefined, events)
+
+  return {
+    schema,
+    revision,
+    events,
+    sizes,
+    archive,
+    characters: characters + identifierCharacters(archive),
+  }
+})
+
+export const makeRunCheckpoints = (reader: SqlClient.SqlClient) => {
+  const handled = new WeakSet<Archive>()
+
+  const load = Effect.fnUntraced(function* (
+    id: ThreadId,
+    schema: number,
+    run: RunRead,
+    row: Candidate,
+  ) {
+    if (!row.payload || row.checksum !== checksum(id, row.payload)) {
+      return undefined
+    }
+
+    const data = Option.getOrUndefined(decode(row.payload))
+
+    if (!data || schema !== data.schema) {
+      return undefined
+    }
+
+    const archive = archiveOf(data)
+
+    if (needsFullHistory(archive, run)) {
+      return undefined
+    }
+
+    const history = yield* restore(reader, id, data, archive)
+
+    if (history) {
+      handled.add(archive)
+    }
+
+    return history
+  })
+
+  return {
+    read: (id: ThreadId, schema: number, run: RunRead, row: Candidate) =>
+      load(id, schema, run, row).pipe(Effect.catch(() => Effect.succeed(undefined))),
+    write: (writer: SqlClient.SqlClient, id: ThreadId, entry: CachedHistory | undefined) => {
+      if (!entry?.archive || handled.has(entry.archive)) {
+        return Effect.void
+      }
+
+      handled.add(entry.archive)
+
+      return save(writer, id, entry, entry.archive).pipe(Effect.ignore)
+    },
+  }
+}

@@ -79,6 +79,21 @@ export const followHistory = (previous: History | undefined, next: History) => {
   publish(next, extend(base ?? undefined, next))
 }
 
+export const appendHistory = (history: History, added: History) => {
+  if (added.length === 0) {
+    return history
+  }
+
+  const events = history.concat(added)
+  const source = snapshots.get(history)
+
+  if (source) {
+    publish(events, extend(source, events))
+  }
+
+  return events
+}
+
 export const historySnapshot = (history: History): HistorySnapshot | undefined => {
   const known = snapshots.get(history)
 
