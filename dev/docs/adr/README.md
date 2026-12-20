@@ -87,6 +87,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0079](0079-index-thread-history-on-demand.md) | Index thread history on demand | Accepted |
 | [0080](0080-reuse-idle-cell-workers.md) | Reuse idle cell workers | Accepted |
 | [0081](0081-checkpoint-the-run-history-index.md) | Checkpoint the run history index | Accepted |
+| [0082](0082-group-waiting-event-appends.md) | Group waiting event appends | Accepted |
 
 ## When to write an ADR
 

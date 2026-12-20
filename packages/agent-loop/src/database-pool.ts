@@ -1,13 +1,14 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import type { ThreadEventData } from '@harness/contracts/thread-event'
-import { Clock, Deferred, Effect, Exit, Pool, Scope, Stream } from 'effect'
+import { Deferred, Effect, Exit, Pool, Scope, Stream } from 'effect'
 import { SqlClient, Statement } from 'effect/sql'
 import type { SqlConnection } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
 
 import { deserializeSqlError, lostWorkerError } from './database-protocol.ts'
 import type {
-  AppendReceipt,
+  AppendInput,
+  AppendResult,
+  AppendWrite,
   ProjectionNotice,
   TaskProgressRow,
   WorkerInit,
@@ -17,6 +18,7 @@ import type {
   WorkspaceSnapshotData,
 } from './database-protocol.ts'
 import { makeProjectionMonitor } from './projection-monitor.ts'
+import { makeQueuedAppend } from './queued-database-append.ts'
 import { coalesceQueuedRead } from './queued-database-read.ts'
 import { makeReaderAdmission, ReaderPriority } from './reader-admission.ts'
 
@@ -249,24 +251,15 @@ const acquire = Effect.fnUntraced(function* (
                 ? Effect.succeed(response.value)
                 : Effect.fail(lostWorkerError()),
           ),
-    append: (request: {
-      readonly threadId: ThreadId
-      readonly events: ReadonlyArray<ThreadEventData>
-    }): Effect.Effect<ReadonlyArray<AppendReceipt>, SqlError> =>
-      Effect.flatMap(Clock.currentTimeMillis, (recordedAt) =>
-        Effect.flatMap(
-          send((id) => ({
-            _tag: 'Append',
-            id,
-            threadId: request.threadId,
-            events: request.events,
-            recordedAt,
-          })),
-          (response) =>
-            response._tag === 'Append'
-              ? Effect.succeed(response.value)
-              : Effect.fail(lostWorkerError()),
-        ),
+    append: (
+      group: ReadonlyArray<AppendWrite>,
+    ): Effect.Effect<ReadonlyArray<AppendResult>, SqlError> =>
+      Effect.flatMap(
+        send((id) => ({ _tag: 'Append', id, group })),
+        (response) =>
+          response._tag === 'Append'
+            ? Effect.succeed(response.value)
+            : Effect.fail(lostWorkerError()),
       ),
     workspaceSnapshot: () => snapshot,
   }
@@ -298,7 +291,7 @@ export const databasePool = Effect.fnUntraced(function* (
   filename: string,
   readonly: boolean,
   startWorker: StartDatabaseWorker = (url) => new Worker(url),
-  committed?: (request: Parameters<WorkerLease['append']>[0]) => void,
+  committed?: (request: AppendInput) => void,
 ) {
   const monitor = makeProjectionMonitor()
   const size = readonly ? 2 : 1
@@ -312,10 +305,11 @@ export const databasePool = Effect.fnUntraced(function* (
     ? Effect.andThen(makeReaderAdmission(size), checkout(pool))
     : checkout(pool)
 
+  const { append, barrier } = makeQueuedAppend(lease, yield* Effect.scope, committed)
   const connections = new WeakMap<SqlConnection.Connection, WorkerLease>()
 
   const acquirer: Effect.Effect<SqlConnection.Connection, SqlError, Scope.Scope> = Effect.map(
-    lease,
+    readonly ? lease : Effect.andThen(barrier, lease),
     (worker) => {
       connections.set(worker.connection, worker)
 
@@ -361,15 +355,7 @@ export const databasePool = Effect.fnUntraced(function* (
         : Effect.scoped(Effect.flatMap(lease, (worker) => worker.taskProgress(threads))).pipe(
             Effect.provideService(ReaderPriority, 'Tasks'),
           ),
-    append: (input: Parameters<WorkerLease['append']>[0]) =>
-      Effect.scoped(
-        Effect.flatMap(lease, (worker) =>
-          worker.append(input).pipe(
-            Effect.tap(() => Effect.sync(() => committed?.(input))),
-            Effect.uninterruptible,
-          ),
-        ),
-      ),
+    append,
     workspaceSnapshot: () => snapshot,
   }
 })

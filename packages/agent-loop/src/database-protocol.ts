@@ -14,6 +14,17 @@ export type AppendReceipt = {
   readonly recordedAt: number
 }
 
+export type AppendInput = {
+  readonly threadId: ThreadId
+  readonly events: ReadonlyArray<ThreadEventData>
+}
+
+export type AppendWrite = AppendInput & { readonly recordedAt: number }
+
+export type AppendResult =
+  | { readonly _tag: 'Committed'; readonly receipts: ReadonlyArray<AppendReceipt> }
+  | { readonly _tag: 'Rejected'; readonly error: SerializedSqlError }
+
 export type WorkspaceStartRow = {
   readonly id: string
   readonly request: string
@@ -81,9 +92,7 @@ export type WorkerRequest =
   | {
       readonly _tag: 'Append'
       readonly id: number
-      readonly threadId: ThreadId
-      readonly events: ReadonlyArray<ThreadEventData>
-      readonly recordedAt: number
+      readonly group: ReadonlyArray<AppendWrite>
     }
   | {
       readonly _tag: 'WorkspaceSnapshot'
@@ -128,7 +137,7 @@ export type WorkerSuccess =
   | {
       readonly id: number
       readonly _tag: 'Append'
-      readonly value: ReadonlyArray<AppendReceipt>
+      readonly value: ReadonlyArray<AppendResult>
     }
   | {
       readonly id: number
