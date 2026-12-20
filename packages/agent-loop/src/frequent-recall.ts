@@ -1,6 +1,6 @@
 import type { RunId } from '@harness/contracts/ids'
 import type { SummaryExcerpt, ThreadEvent } from '@harness/contracts/thread-event'
-import { Option, Schema } from 'effect'
+import { Option, RegExp as Pattern, Schema } from 'effect'
 
 import { callKey } from './cell-collection.ts'
 import { recallToolName } from './recall-records.ts'
@@ -14,7 +14,7 @@ const topicOf = (input: Schema.Json) => {
   const value =
     typeof input === 'string' ? input : Option.getOrUndefined(topicArgument(input))?.topic
 
-  return value?.trim().toLowerCase()
+  return value?.trim()
 }
 
 const completedRecall = (
@@ -32,7 +32,7 @@ const recentTopics = (
   calls: ReadonlyMap<string, Call>,
   from: number,
 ) => {
-  const seen = new Map<string, Set<RunId>>()
+  const seen: Array<{ topic: string; literal: RegExp; runs: Set<RunId> }> = []
   let remaining = 32
 
   for (let index = events.length - 1; index >= 0 && remaining > 0; index--) {
@@ -53,17 +53,21 @@ const recentTopics = (
     const topic = topicOf(call.arguments)
 
     if (topic && topic.length <= 500) {
-      const runs = seen.get(topic) ?? new Set<RunId>()
+      const match = seen.find(({ literal }) => literal.test(topic))
 
-      runs.add(event.runId)
+      if (match) {
+        match.runs.add(event.runId)
+      } else {
+        const literal = new RegExp(`^${Pattern.escape(topic)}$`, 'iu')
 
-      seen.set(topic, runs)
+        seen.push({ topic, literal, runs: new Set([event.runId]) })
+      }
     }
   }
 
-  return [...seen]
-    .filter(([, runs]) => runs.size > 1)
-    .sort(([, left], [, right]) => right.size - left.size)
+  return seen
+    .filter(({ runs }) => runs.size > 1)
+    .sort((left, right) => right.runs.size - left.runs.size)
     .slice(0, 3)
 }
 
@@ -98,7 +102,7 @@ export const frequentRequests = (
 ) => {
   const preferred: Array<ReadonlyArray<SummaryExcerpt>> = []
 
-  for (const [topic] of recentTopics(events, calls, from)) {
+  for (const { topic } of recentTopics(events, calls, from)) {
     const group = latestGroup(events, from, until, topic)
 
     const requests = added

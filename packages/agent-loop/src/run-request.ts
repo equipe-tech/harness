@@ -103,6 +103,7 @@ export const makeModelRequest = (
         context,
         Option.getOrElse(model, () => ({ imageInput: false as const })),
         withheldThrough(events),
+        runId,
       ),
     )
 

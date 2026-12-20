@@ -341,7 +341,7 @@ const baseCost = (count: number) => encodedLength(`${introduction}\n\n${footer(c
 
 const fitRequests = (
   requests: ReadonlyArray<SummaryExcerpt>,
-  matches: ReadonlySet<SummaryExcerpt>,
+  preferred: ReadonlyMap<SummaryExcerpt, SummaryExcerpt>,
   available: number,
 ) => {
   for (const limit of [Infinity, followingLimit, followingLimit / 2]) {
@@ -349,14 +349,21 @@ const fitRequests = (
     let cost = 0
 
     for (const item of requests) {
+      const previous = preferred.get(item)
+      const direct = item === requests[0]
+
+      if (previous && (!direct || previous === item)) {
+        continue
+      }
+
       const view =
-        matches.has(item) || item.text.length <= limit
+        direct || item.text.length <= limit
           ? item
           : { ...item, text: clipExcerpt(item.text, limit).toWellFormed() }
 
       views.set(item, view)
 
-      cost += lineCost(view)
+      cost += lineCost(view) - (previous ? lineCost(previous) : 0)
     }
 
     if (cost <= available) {
@@ -439,16 +446,17 @@ export const compileSummary = ({
   if (groups.length) {
     const all = [...stored.excerpts, ...added]
     const first = all.find((excerpt) => excerpt.category === 'Request')
-    const matches = new Set(groups.flatMap((group) => group.slice(0, 1)))
+    const room = budget - baseCost(stored.dropped + all.length) - headingCost('Request')
+    const reserved = first && lineCost(first) <= room ? first : undefined
 
-    const fixed =
-      baseCost(stored.dropped + all.length) + headingCost('Request') + (first ? lineCost(first) : 0)
+    if (reserved) {
+      preferred.set(reserved, reserved)
+    }
 
-    let available = Math.min(budget / 4, budget - fixed)
+    let available = Math.min(budget / 4, room - (reserved ? lineCost(reserved) : 0))
 
     for (const group of groups) {
-      const requests = group.filter((item) => item !== first && !preferred.has(item))
-      const selection = fitRequests(requests, matches, available)
+      const selection = fitRequests(group, preferred, available)
 
       if (selection) {
         for (const [item, view] of selection.views) {

@@ -15,7 +15,12 @@ const request = (key: string, text: string): ReadonlyArray<ThreadEventData> => {
   ]
 }
 
-const lookup = (attempt: string, run: string, completed = true): ReadonlyArray<ThreadEventData> => {
+const lookup = (
+  attempt: string,
+  run: string,
+  completed = true,
+  topic = 'dália',
+): ReadonlyArray<ThreadEventData> => {
   const runId = RunId.make(run)
   const cellId = CellId.make(attempt)
   const toolCallId = ToolCallId.make('lookup')
@@ -29,7 +34,7 @@ const lookup = (attempt: string, run: string, completed = true): ReadonlyArray<T
         cellId,
         line: 1,
         name: 'recall',
-        arguments: attempt === 'a' ? 'Dália' : { topic: 'dália' },
+        arguments: attempt === 'a' ? 'Dália' : { topic },
       },
     },
     {
@@ -42,9 +47,13 @@ const lookup = (attempt: string, run: string, completed = true): ReadonlyArray<T
   ]
 }
 
-const compile = (changes: ReadonlyArray<ThreadEventData>, budget = 1000) => {
+const compile = (
+  changes: ReadonlyArray<ThreadEventData>,
+  budget = 1000,
+  opening = 'Plan the shipment.',
+) => {
   const events = sequenced([
-    ...request('first', 'Plan the shipment.'),
+    ...request('first', opening),
     ...request('order', 'Dália needs 42 boxes.'),
     ...request('edit', 'Actually, use 51.'),
     ...lookup('a', 'first-check'),
@@ -75,6 +84,52 @@ test('reserves space for frequently consulted user evidence and its immediate co
   expect(summary).not.toContain('How many boxes')
   expect(JSON.stringify(summary).length - 2).toBeLessThanOrEqual(1000)
   expect(excerpts.length).toBe(20)
+})
+
+test('keeps a frequent topic when the first request cannot fit in the summary', () => {
+  const { summary } = compile(lookup('b', 'second-check'), 1000, 'First ' + 'x'.repeat(850))
+
+  expect(summary).not.toContain('First ')
+  expect(summary).toContain('- [3] Dália needs 42 boxes.\n- [5] Actually, use 51.')
+  expect(JSON.stringify(summary).length - 2).toBeLessThanOrEqual(1000)
+})
+
+test('preserves a literal Unicode topic and both sources of an identical correction', () => {
+  const { summary } = compile([
+    ...request('new', 'İpek ordered 3 boxes.'),
+    ...request('edit1', 'Add another box.'),
+    ...request('edit2', 'Add another box.'),
+    ...lookup('i', 'first', true, 'İpek'),
+    ...lookup('j', 'second', true, 'İPEK'),
+  ])
+
+  expect(summary).toContain(
+    '- [9] İpek ordered 3 boxes.\n- [11] Add another box.\n- [13] Add another box.',
+  )
+})
+
+test('upgrades a shared neighbor to a direct match only when the second group fits', () => {
+  const shared = 'Íris received ' + 'x'.repeat(180) + ' boxes.'
+
+  const changes = [
+    ...lookup('i', 'first', true, 'Íris'),
+    ...lookup('j', 'second', true, 'Íris'),
+    ...lookup('b', 'second-check'),
+    ...request('last', 'Dália now needs 38 boxes.'),
+    ...request('shared', shared),
+    ...request('details', 'Details ' + 'y'.repeat(490)),
+    ...request('address', 'Ship to the quay.'),
+  ]
+
+  const small = compile(changes)
+  const large = compile(changes, 2000)
+
+  expect(small.summary).toContain('- [15] Dália now needs 38 boxes.\n- [17] Íris received')
+  expect(small.summary).toContain('- [19] Details')
+  expect(small.summary).not.toContain(shared)
+  expect(small.summary).not.toContain('Ship to the quay.')
+  expect(large.summary).toContain('- [17] ' + shared)
+  expect(large.summary).toContain('- [21] Ship to the quay.')
 })
 
 test('keeps two successive corrections together or skips priority for the whole group', () => {

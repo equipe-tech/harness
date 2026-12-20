@@ -6,7 +6,7 @@ import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { TaskDelegation } from '@harness/agent-loop/task-delegation'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolRegistry } from '@harness/agent-loop/tool-registry'
-import { ThreadId, InputId, RunId, ResponseId } from '@harness/contracts/ids'
+import { ThreadId, InputId, RunId, ResponseId, ToolCallId } from '@harness/contracts/ids'
 import { RunObserver } from '@harness/thread-runtime/run-observation'
 import {
   harnessRuntimeLayer,
@@ -25,6 +25,7 @@ import {
   stop,
   withOtherProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { imageAttachment } from '../../../packages/agent-loop/src/attachment.fixture.ts'
 import { makeRenameBranch } from './rename-branch.ts'
 import { run } from './scenario.test-utils.ts'
 import { describeToolCall, toolTargets } from './tool-step.ts'
@@ -171,6 +172,14 @@ const inspectReferences = () =>
     exec(
       'history',
       `
+      for (const sequence of [1,9]) {
+        try {
+          const value = await tools.recall({log:{thread:"purchase%2FQ1"},sequence})
+          text(value.split("\\n\\n").slice(1).join("\\n\\n"))
+        } catch {
+          text('denied')
+        }
+      }
       for (const thread of ['purchase%2FQ1','foreign','worker']) {
         try {
           const result = JSON.parse(await tools.recall({log:{thread,search:"cafe"}}))
@@ -193,6 +202,8 @@ const inspectReferences = () =>
   )
 
 test('reads referenced user decisions from another worktree only for the requesting run', async () => {
+  const instruction = 'Check [[thread:purchase%2FQ1]] [[thread:foreign]] [[thread:worker]]'
+
   const result = await run(
     Effect.gen(function* () {
       const { database, directory, loop } = yield* registeredTools
@@ -245,7 +256,13 @@ test('reads referenced user decisions from another worktree only for the request
         } as const
 
         yield* store.appendBatch(source, [
-          first,
+          {
+            ...first,
+            attachments: [imageAttachment],
+            mentions: [
+              { start: 0, end: 4, target: { _tag: 'Worker', thread: ThreadId.make('hidden') } },
+            ],
+          },
           { _tag: 'InputAccepted', inputId, runId },
           {
             _tag: 'ItemCompleted',
@@ -258,13 +275,17 @@ test('reads referenced user decisions from another worktree only for the request
           { _tag: 'InputAccepted', inputId: InputId.make('long'), runId },
           { ...first, inputId: InputId.make('task:hidden'), text: 'q'.repeat(501) + 'excluded' },
           { _tag: 'InputAccepted', inputId: InputId.make('task:hidden'), runId },
+          {
+            _tag: 'QuestionAnswered',
+            inputId: InputId.make('answer'),
+            runId,
+            toolCallId: ToolCallId.make('choose'),
+            text: 'Which container?',
+            reply: { _tag: 'Answered', answers: [{ choices: ['Large'], text: 'Crate 91' }] },
+          },
         ])
 
-        yield* agent.submit(
-          caller,
-          'Check [[thread:purchase%2FQ1]] [[thread:foreign]] [[thread:worker]]',
-          'Interrupt',
-        )
+        yield* agent.submit(caller, instruction, 'Interrupt')
 
         yield* agent.run(caller)
 
@@ -273,22 +294,32 @@ test('reads referenced user decisions from another worktree only for the request
         yield* agent.run(caller)
       }).pipe(Effect.provide(runtime))
 
-      return [0, 1, 2, 3].map((index) => provider.requestAt(index).messages.at(-1))
+      return {
+        steps: [0, 1, 2, 3].map((index) => provider.requestAt(index).messages.at(-1)),
+        historical: provider.requestAt(2).messages.find((entry) => entry._tag === 'UserMessage'),
+      }
     }),
   )
 
-  expect(result).toMatchObject([
+  expect(result.steps).toMatchObject([
     { _tag: 'UserMessage', text: expect.stringContaining('tools.recall({log:{thread:"ID"') },
     {
       outcome: {
         _tag: 'Completed',
         content:
-          'Script completed.\n["purchase%2FQ1",[[1,"Café 17"]]]\napproved\nunavailable\nunavailable\nunavailable\ndenied\ndenied',
+          'Script completed.\nCafé 17\nLarge, Crate 91\n["purchase%2FQ1",[[1,"Café 17"]]]\napproved\nunavailable\nunavailable\nunavailable\ndenied\ndenied',
       },
     },
     { _tag: 'UserMessage', text: 'Look again.' },
-    { outcome: { _tag: 'Completed', content: 'Script completed.\ndenied\ndenied\ndenied' } },
+    {
+      outcome: {
+        _tag: 'Completed',
+        content: 'Script completed.\ndenied\ndenied\ndenied\ndenied\ndenied',
+      },
+    },
   ])
+
+  expect(result.historical).toMatchObject({ _tag: 'UserMessage', text: instruction })
 })
 
 test('shows the chosen subject for topic, user and indexed history searches', () => {

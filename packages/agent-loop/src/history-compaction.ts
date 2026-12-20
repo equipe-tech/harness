@@ -11,6 +11,7 @@ import { messageImages, projectRequestInput, withheldThrough } from './request-a
 import type { ModelImageInput } from './request-attachments.ts'
 import { contextMessages, entryMessages } from './thread-projections.ts'
 import type { HistoryEntry, ModelContext, ModelMessage } from './thread-projections.ts'
+import { projectThreadRun } from './thread-status.ts'
 import type { ToolDefinition } from './tool-registry.ts'
 
 type HistoryCompaction = Extract<ThreadEventData, { _tag: 'HistoryCompacted' }>
@@ -123,6 +124,7 @@ const measuredMessages = (
     modelContext(measuredEvents),
     model,
     withheldThrough(measuredEvents),
+    measured.runId,
   )
 
   const sent = contextMessages(context)
@@ -159,7 +161,9 @@ export const estimateContext = (
   })
 
   const request = requestSize(
-    contextMessages(projectRequestInput(context, model, withheldThrough(events))),
+    contextMessages(
+      projectRequestInput(context, model, withheldThrough(events), projectThreadRun(events).runId),
+    ),
   )
 
   if (!measured) {
@@ -240,7 +244,7 @@ export const planCompaction = (
 
   const held = heldBeforeCut(events, runId)
   const through = withheldThrough(events)
-  const projected = projectRequestInput(context, model, through)
+  const projected = projectRequestInput(context, model, through, runId)
 
   const contextCharacters = (value: typeof context) => {
     const size = requestSize(contextMessages(value))
@@ -265,7 +269,7 @@ export const planCompaction = (
   const before = contextCharacters(projected)
 
   const projectedCut = (cut: Parameters<typeof modelContext>[1]) =>
-    projectRequestInput(modelContext(events, cut), model, through)
+    projectRequestInput(modelContext(events, cut), model, through, runId)
 
   const windowBudget = Math.min(
     summaryBudget.maximum,
