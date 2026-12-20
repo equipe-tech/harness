@@ -594,6 +594,40 @@ test('does not expose shell text in generated names or split Unicode in live lin
 
 const session = () => new BackgroundSession(1, blocked, Effect.runSync(Clock.Clock), () => {})
 
+test('keeps visible text before wide spaces until the UTF-8 tail clips it', () => {
+  const job = session()
+  const spaces = '\u3000'.repeat(599)
+
+  job.append('📘' + spaces)
+
+  expect(job.command.lastLine).toBe('📘')
+
+  job.append(' '.repeat(49_399))
+
+  expect(job.command.lastLine).toBe('📘')
+
+  job.append(' ')
+
+  expect(job.command.lastLine).toBe('')
+  expect(job.log).toEqual({ output: spaces + ' '.repeat(49_400), truncated: true })
+})
+
+test('drops the last visible line when a blank line starts beyond the log limit', () => {
+  const job = session()
+
+  job.append('ready' + '\n'.repeat(2000))
+
+  expect(job.command.lastLine).toBe('ready')
+
+  job.append(' ')
+
+  expect(job.command.lastLine).toBe('')
+
+  job.append('next')
+
+  expect(job.command.lastLine).toBe(' next')
+})
+
 test('keeps a bounded UTF-8 tail across appends, including blank and incomplete lines', () => {
   const bytes = session()
 
