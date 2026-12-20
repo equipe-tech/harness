@@ -148,6 +148,8 @@ export const extendOperationalState = (
     const event = events[index]
 
     if (event === undefined) {
+      draft.ordered = false
+
       continue
     }
 

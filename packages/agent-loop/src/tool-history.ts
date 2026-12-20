@@ -172,7 +172,6 @@ export const modelToolHistory = (
 ): ModelToolHistory => {
   const held = new Map<string, ToolCallId>()
   const pending = new Map<string, WorkerCall>()
-  const runId = projectThreadRun(events).runId
 
   const result = (key: string): ModelToolResult | undefined => {
     const event = progress.get(key)
@@ -191,11 +190,14 @@ export const modelToolHistory = (
     return call && { outcome: working(call) }
   }
 
+  const { open, closed } = runTasks
+
+  const runId =
+    open.length === 0 && closed.length === 0 ? undefined : projectThreadRun(events).runId
+
   if (runId === undefined) {
     return { result, held, notice: undefined }
   }
-
-  const { open, closed } = runTasks
 
   for (const task of open) {
     const current = task.calls.at(-1)

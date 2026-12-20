@@ -6,7 +6,7 @@ import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-eve
 import { Option } from 'effect'
 
 import { estimateContext, planCompaction } from './history-compaction.ts'
-import { followHistory } from './history-lineage.ts'
+import { appendHistory, followHistory } from './history-lineage.ts'
 import { sequenced } from './thread-events.test-utils.ts'
 import { contextMessages, modelContext, recoverCells } from './thread-projections.ts'
 import type { FileOperations } from './tool-registry.ts'
@@ -237,6 +237,69 @@ test('measures the context from the last usage of the same model', () => {
   expect(modelContext(events).tail[0]).toBe(earlier.tail[0])
   expect(estimate('stub')).toEqual({ tokens: 926, charactersPerToken: 503 / 900 })
 })
+
+const lateCall = ToolCallId.make('late')
+
+test.each([
+  [
+    'result',
+    {
+      _tag: 'ToolCallFinished',
+      runId: RunId.make('run-0'),
+      toolCallId: lateCall,
+      outcome: { _tag: 'Completed', content: 'found' },
+    },
+    1,
+    { results: [{ toolCallId: lateCall, outcome: { content: 'found' } }] },
+  ],
+  [
+    'item',
+    {
+      _tag: 'ItemCompleted',
+      runId: RunId.make('run-5'),
+      responseId: ResponseId.make('response-5'),
+      item: { _tag: 'AssistantText', text: 'continued' },
+    },
+    11,
+    { response: { items: [{ text: 'answer 5 ' }, { text: 'continued' }] } },
+  ],
+] as const)(
+  'measured requests keep stable entries and update a late %s across multiple windows',
+  (_, late, index, expected) => {
+    const usage = { input: 700, output: 50, cacheRead: 90, cacheWrite: 10 }
+
+    const tool = turn(0, 0).map((event): ThreadEventData =>
+      event._tag === 'ItemCompleted'
+        ? {
+            ...event,
+            item: { _tag: 'ToolCall', name: 'read', toolCallId: lateCall, arguments: 'notes' },
+          }
+        : event,
+    )
+
+    const earlier = [...tool, ...turns(1, 10, 0), ...turn(10, 0, usage)]
+
+    const events = sequenced([...earlier, ...turns(11, 20, 0), ...turn(20, 0, usage), late])
+
+    const first = events.slice(0, tool.length)
+
+    followHistory(undefined, first)
+
+    const original = modelContext(first)
+    const middle = appendHistory(first, events.slice(tool.length, earlier.length))
+
+    expect(estimatedTokens(middle)).toBe(850)
+
+    const latest = appendHistory(middle, events.slice(earlier.length, -1))
+
+    expect(estimatedTokens(latest)).toBe(850)
+    expect(modelContext(latest).tail[1]).toBe(original.tail[1])
+
+    const updated = modelContext(appendHistory(latest, events.slice(-1)))
+
+    expect(updated.tail[index]).toMatchObject(expected)
+  },
+)
 
 test('counts the worker note of a measured request as sent, not as new text', () => {
   const usage = { input: 700, output: 50, cacheRead: 90, cacheWrite: 10 }

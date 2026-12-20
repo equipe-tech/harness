@@ -2,7 +2,7 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Function, Option } from 'effect'
 
 import { callKey } from './cell-collection.ts'
-import { historySnapshot, sharesPrefix } from './history-lineage.ts'
+import { historyPrefix, historySnapshot, sharesPrefix } from './history-lineage.ts'
 import type { HistorySnapshot } from './history-lineage.ts'
 import { latestCompaction, windowStart } from './history-scan.ts'
 import type { FileOperations } from './tool-registry.ts'
@@ -65,7 +65,7 @@ const stableSource = (events: History) => {
     end -= 1
   }
 
-  return end === events.length ? events : events.slice(0, end)
+  return historyPrefix(events, end)
 }
 
 const canExtend = ({ source, window }: Prefix, events: History, from: number) => {

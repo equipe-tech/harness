@@ -119,9 +119,10 @@ const projectWindow = (
   }
 }
 
-export const modelContext = (
+const projectContext = (
   events: ReadonlyArray<ThreadEvent>,
-  cut: Option.Option<HistoryCut> = latestCompaction(events),
+  cut: Option.Option<HistoryCut>,
+  purpose: 'Request' | 'Measurement',
 ): ModelContext => {
   const window = Option.getOrUndefined(cut)
   const bound = window === undefined ? 0 : windowStart(events, window.firstKept)
@@ -129,15 +130,21 @@ export const modelContext = (
   const reuse = contextPrefix(events, window, facts)
   const prior = reuse?.prefix
 
-  if (prior) {
-    const suffix = projectWindow(events, prior.source.length, facts, Option.none())
+  const context = prior
+    ? appendContext(prior.context, projectWindow(events, prior.source.length, facts, Option.none()))
+    : projectWindow(events, facts.misplaced ? 0 : bound, facts, cut)
 
-    return appendContext(prior.context, suffix)
+  if (!prior || purpose === 'Measurement') {
+    reuse?.save(context)
   }
-
-  const context = projectWindow(events, facts.misplaced ? 0 : bound, facts, cut)
-
-  reuse?.save(context)
 
   return context
 }
+
+export const modelContext = (
+  events: ReadonlyArray<ThreadEvent>,
+  cut: Option.Option<HistoryCut> = latestCompaction(events),
+) => projectContext(events, cut, 'Request')
+
+export const measuredContext = (events: ReadonlyArray<ThreadEvent>) =>
+  projectContext(events, latestCompaction(events), 'Measurement')

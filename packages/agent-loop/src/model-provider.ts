@@ -7,13 +7,14 @@ import type {
   ResponseTiming,
 } from '@harness/contracts/thread-event'
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
-import { Array as Arr, Clock, Context, Data, Effect, Layer, Stream } from 'effect'
+import { Array as Arr, Clock, Context, Data, Effect, Function, Layer, Stream } from 'effect'
 import type { Duration, Option } from 'effect'
 
 import type { ReadAttachment } from './attachment-store.ts'
 import type { QuotaObservation } from './quota-ledger.ts'
 import { messageImages } from './request-attachments.ts'
 import type { ModelImageInput } from './request-attachments.ts'
+import { requestMessageBatches } from './thread-projections.ts'
 import type { ModelMessage, ResponseItem } from './thread-projections.ts'
 import type { ToolDefinition } from './tool-registry.ts'
 
@@ -200,14 +201,35 @@ export class ModelProvider extends Context.Service<ModelProvider, ModelProviderS
 
 export type RequestImages = (attachment: InputAttachment) => string
 
-export const hasRequestImages = (messages: ReadonlyArray<ModelMessage>) =>
-  messages.some((message) => messageImages(message).length > 0)
+const containsImages = (messages: ReadonlyArray<ModelMessage>) =>
+  messages.some((message) => 'attachments' in message && message.attachments?.length)
+
+const batchImages = Function.memoize(containsImages)
+
+export const hasRequestImages = (messages: ReadonlyArray<ModelMessage>) => {
+  const batches = requestMessageBatches(messages)
+
+  return batches
+    ? batchImages(batches.earlier) || batchImages(batches.recent)
+    : containsImages(messages)
+}
+
+const outsideRequest = (): never => {
+  throw new Error('Provider requested image data outside the model request.')
+}
 
 export const readRequestImages = Effect.fnUntraced(function* (
   request: ModelRequest,
   encode: ReadonlyArray<ModelMessage> = request.messages,
 ) {
-  const needed = new Set(encode.flatMap(messageImages).map(({ sha256 }) => sha256))
+  if (!hasRequestImages(request.messages)) {
+    return outsideRequest
+  }
+
+  const needed =
+    encode === request.messages
+      ? undefined
+      : new Set(encode.flatMap(messageImages).map(({ sha256 }) => sha256))
 
   const checked = new Set<string>()
   const images = new Map<string, string>()
@@ -232,21 +254,13 @@ export const readRequestImages = Effect.fnUntraced(function* (
 
       checked.add(attachment.sha256)
 
-      if (needed.has(attachment.sha256)) {
+      if (!needed || needed.has(attachment.sha256)) {
         images.set(attachment.sha256, Buffer.from(bytes).toString('base64'))
       }
     }
   }
 
-  const data: RequestImages = ({ sha256 }) => {
-    const encoded = images.get(sha256)
-
-    if (encoded === undefined) {
-      throw new Error('Provider requested image data outside the model request.')
-    }
-
-    return encoded
-  }
+  const data: RequestImages = ({ sha256 }) => images.get(sha256) ?? outsideRequest()
 
   return data
 })
