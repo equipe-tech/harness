@@ -5,6 +5,7 @@ import { compileTool, ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { Tool } from '@harness/agent-loop/tool-registry'
 import { Effect, Schema, Stream } from 'effect'
 
+import { makeFileNameDistance } from './file-name-distance.ts'
 import {
   formatRipgrepPath,
   makeRipgrep,
@@ -29,76 +30,80 @@ const filesArguments = Schema.Struct({
   limit: resultLimitArgument,
 })
 
-const distanceAt = (row: ReadonlyArray<number>, index: number) => row[index] ?? Infinity
-
-const editDistance = (query: string, candidate: string) => {
-  let twoRowsBack: ReadonlyArray<number> = []
-  let previous = Array.from({ length: candidate.length + 1 }, (_, index) => index)
-
-  for (const [offset, char] of query.split('').entries()) {
-    const row = [offset + 1]
-
-    for (let column = 0; column < candidate.length; column += 1) {
-      const other = candidate[column]
-      const cost = char === other ? 0 : 1
-
-      const transposed =
-        offset > 0 && column > 0 && char === candidate[column - 1] && query[offset - 1] === other
-
-      const transpose = transposed ? distanceAt(twoRowsBack, column - 1) + 1 : Infinity
-
-      row.push(
-        Math.min(
-          distanceAt(previous, column + 1) + 1,
-          distanceAt(row, column) + 1,
-          distanceAt(previous, column) + cost,
-          transpose,
-        ),
-      )
-    }
-
-    twoRowsBack = previous
-
-    previous = row
-  }
-
-  return distanceAt(previous, candidate.length)
-}
-
 type RankedPath = { readonly path: string; readonly rank: number; readonly depth: number }
 
-const rankFile = (path: string, query: string | undefined): RankedPath => {
-  const segments = path.toLowerCase().split('/')
-  const depth = segments.length
+const pathDepth = (path: string) => {
+  let depth = 1
 
-  const basename = segments.at(-1) ?? ''
-
-  if (query === undefined || basename === query) {
-    return { path, rank: 0, depth }
+  for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) {
+    depth++
   }
 
-  if (segments.join('/').includes(query)) {
-    return { path, rank: 1, depth }
-  }
+  return depth
+}
 
-  const maxEdits = Math.min(4, Math.max(1, Math.floor(query.length / 3)))
-  const queryDepth = query.split('/').length
-  const extension = extname(basename)
+const suffix = (path: string, depth: number) => {
+  let offset = path.length
 
-  const candidates =
-    queryDepth === 1
-      ? [...segments, ...(extension ? [basename.slice(0, -extension.length)] : [])]
-      : [segments.slice(-queryDepth).join('/')]
-
-  let distance = Infinity
-
-  for (const candidate of candidates) {
-    if (Math.abs(query.length - candidate.length) <= maxEdits) {
-      distance = Math.min(distance, editDistance(query, candidate))
+  for (let index = 0; index < depth; index++) {
+    if (offset <= 0) {
+      return path
     }
+
+    offset = path.lastIndexOf('/', offset - 1)
   }
 
-  return { path, rank: distance <= maxEdits ? 1 + distance : Infinity, depth }
+  return path.slice(offset + 1)
+}
+
+const makeRanker = (query: string | undefined) => {
+  if (query === undefined) {
+    return (path: string) => ({ path, rank: 0, depth: pathDepth(path) })
+  }
+
+  const queryDepth = pathDepth(query)
+  const distance = makeFileNameDistance(query)
+
+  const score = (path: string) => {
+    const basename = path.slice(path.lastIndexOf('/') + 1)
+
+    if (basename === query) {
+      return 0
+    }
+
+    if (path.includes(query)) {
+      return 1
+    }
+
+    if (queryDepth > 1) {
+      return 1 + distance(suffix(path, queryDepth))
+    }
+
+    let best = distance(basename)
+    const extension = extname(basename)
+
+    if (extension && best > 1) {
+      best = Math.min(best, distance(basename.slice(0, -extension.length)))
+    }
+
+    let right = path.length - basename.length - 1
+
+    while (right >= 0 && best > 1) {
+      const left = right > 0 ? path.lastIndexOf('/', right - 1) + 1 : 0
+
+      best = Math.min(best, distance(path.slice(left, right)))
+
+      right = left - 1
+    }
+
+    return 1 + best
+  }
+
+  return (path: string) => {
+    const rank = score(path.toLowerCase())
+
+    return { path, rank, depth: Number.isFinite(rank) ? pathDepth(path) : 0 }
+  }
 }
 
 const normalizeQuery = (query: string) => {
@@ -111,6 +116,12 @@ const comparePaths = (a: RankedPath, b: RankedPath) =>
   a.rank - b.rank || a.depth - b.depth || (a.path < b.path ? -1 : Number(a.path > b.path))
 
 const insertCandidate = (paths: Array<RankedPath>, limit: number, candidate: RankedPath) => {
+  const last = paths[limit - 1]
+
+  if (last && comparePaths(last, candidate) <= 0) {
+    return
+  }
+
   let start = 0
   let end = paths.length
 
@@ -166,26 +177,37 @@ const renderPaths = (paths: ReadonlyArray<RankedPath>, total: number) => {
   return rows.join('\n') || 'No matching files found.'
 }
 
-const rankInto = (
-  paths: Array<RankedPath>,
-  limit: number,
+const batchSize = 256
+
+const collectPaths = <E>(
+  files: Stream.Stream<string, E>,
   query: string | undefined,
-  files: Iterable<string>,
-) => {
-  let found = 0
+  limit: number,
+  display?: RipgrepTarget['display'],
+) =>
+  Effect.gen(function* () {
+    const rank = makeRanker(query)
+    const paths: Array<RankedPath> = []
+    let total = 0
 
-  for (const file of files) {
-    const candidate = rankFile(file, query)
+    yield* Stream.runForEachArray(files, (batch) =>
+      Effect.gen(function* () {
+        yield* Effect.yieldNow
 
-    if (Number.isFinite(candidate.rank)) {
-      found += 1
+        for (const file of batch) {
+          const candidate = rank(display ? display(file) : file)
 
-      insertCandidate(paths, limit, candidate)
-    }
-  }
+          if (Number.isFinite(candidate.rank)) {
+            total++
 
-  return found
-}
+            insertCandidate(paths, limit, candidate)
+          }
+        }
+      }),
+    )
+
+    return { paths, total }
+  })
 
 const searchQuery = (query: string) => {
   const normalized = normalizeQuery(query)
@@ -200,31 +222,17 @@ const rankFiles = (
   query: string | undefined,
   limit: number,
 ) =>
-  Effect.gen(function* () {
-    const paths: Array<RankedPath> = []
-    let total = 0
-
-    yield* run(target, ['--files', '--null', ...flags], (stdout) =>
+  run(target, ['--files', '--null', ...flags], (stdout) =>
+    collectPaths(
       stdout.pipe(
         Stream.mapAccum(() => '', splitPaths),
-        Stream.grouped(32),
-        Stream.runForEach((batch) =>
-          Effect.gen(function* () {
-            yield* Effect.yieldNow
-
-            total += rankInto(
-              paths,
-              limit,
-              query,
-              batch.map((file) => target.display(file)),
-            )
-          }),
-        ),
+        Stream.rechunk(batchSize),
       ),
-    )
-
-    return { paths, total }
-  })
+      query,
+      limit,
+      target.display,
+    ),
+  )
 
 export const makeFileSearch = Effect.map(
   makeRipgrep,
@@ -237,13 +245,11 @@ export const makeFileSearch = Effect.map(
     }),
 )
 
-export const rankedPathList = (files: ReadonlyArray<string>, query: string, limit: number) => {
-  const paths: Array<RankedPath> = []
-
-  rankInto(paths, limit, searchQuery(query), files)
-
-  return paths.map(({ path }) => path)
-}
+export const rankedPathList = (files: Iterable<string>, query: string, limit: number) =>
+  Effect.map(
+    collectPaths(Stream.fromIterable(files, { chunkSize: batchSize }), searchQuery(query), limit),
+    ({ paths }) => paths.map(({ path }) => path),
+  )
 
 const filesTool = compileTool({
   name: 'files',

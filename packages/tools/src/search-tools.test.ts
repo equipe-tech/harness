@@ -396,3 +396,25 @@ test.skipIf(process.platform === 'win32')(
     }
   },
 )
+
+test('searching a parent removes the path back into the working directory', async () => {
+  const scope = { path: '..', glob: 'worktree/src/service/handler.ts' }
+
+  expect(await run('files', scope)).toBe('src/service/handler.ts')
+
+  expect(await run('search', { ...scope, pattern: 'parse\\[1\\]' })).toBe(
+    'src/service/handler.ts:2: parse[1]',
+  )
+})
+
+test('directory aliases keep their selected name in the result', async () => {
+  await symlink(
+    join(workingDirectory, 'src', 'service'),
+    join(workingDirectory, 'service-link'),
+    'junction',
+  )
+
+  expect(await run('files', { path: 'service-link', query: 'handler' })).toBe(
+    'service-link/handler.ts',
+  )
+})

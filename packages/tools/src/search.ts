@@ -1,7 +1,7 @@
 import { toolOutputLimit } from '@harness/agent-loop/tool-output'
 import { compileTool, ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { Tool } from '@harness/agent-loop/tool-registry'
-import { Effect, Schema, Stream } from 'effect'
+import { Effect, Option, Schema, Stream } from 'effect'
 
 import {
   formatRipgrepPath,
@@ -43,14 +43,22 @@ const lineRecord = Schema.Struct({
   data: Schema.Struct({ path: rgText, lines: rgText, line_number: Schema.Int }),
 })
 
-const decodeRecord = Schema.decodeEffect(
-  Schema.fromJsonString(
+const batchSize = 128
+
+const decodeRecords = Schema.decodeUnknownOption(
+  Schema.Array(
     Schema.Union([
       lineRecord,
       Schema.Struct({ type: Schema.Literals(['begin', 'end', 'summary']) }),
     ]),
   ),
 )
+
+const parseRecords = (lines: ReadonlyArray<string>) => {
+  const { done, error, values } = Bun.JSONL.parseChunk(lines.join('\n'))
+
+  return done && !error && values.length === lines.length ? decodeRecords(values) : Option.none()
+}
 
 const textOf = (value: typeof rgText.Type) => ('text' in value ? value.text : value.bytes)
 
@@ -90,6 +98,7 @@ class SearchWindow {
   constructor(
     private readonly limit: number,
     private readonly context: number,
+    private readonly display: (path: string) => string,
   ) {}
 
   private appendContext(line: SearchLine) {
@@ -130,13 +139,29 @@ class SearchWindow {
     return true
   }
 
-  addMatch(line: SearchLine) {
-    this.totalMatches += 1
+  add(record: typeof lineRecord.Type) {
+    if (record.type === 'match') {
+      this.totalMatches++
 
-    if (this.matches.length >= this.limit || this.matchesFull) {
-      return
+      if (this.matches.length >= this.limit || this.matchesFull) {
+        return
+      }
     }
 
+    const line = {
+      path: this.display(textOf(record.data.path)),
+      number: record.data.line_number,
+      text: linePreview(textOf(record.data.lines)),
+    }
+
+    if (record.type === 'match') {
+      this.addMatch(line)
+    } else {
+      this.addContext(line)
+    }
+  }
+
+  private addMatch(line: SearchLine) {
     const text = formatLine(line, ':')
     const bytes = Buffer.byteLength(text) + 1
 
@@ -157,7 +182,7 @@ class SearchWindow {
     this.lastMatch = line
   }
 
-  addContext(line: SearchLine) {
+  private addContext(line: SearchLine) {
     const last = this.lastMatch
 
     if (last && last.path === line.path && line.number - last.number <= this.context) {
@@ -196,6 +221,30 @@ class SearchWindow {
   }
 }
 
+const collectRecords = Effect.fnUntraced(function* (
+  window: SearchWindow,
+  lines: ReadonlyArray<string>,
+) {
+  for (let index = 0; index < lines.length; index += batchSize) {
+    if (index > 0) {
+      yield* Effect.yieldNow
+    }
+
+    const batch = lines.length <= batchSize ? lines : lines.slice(index, index + batchSize)
+    const records = parseRecords(batch)
+
+    if (Option.isNone(records)) {
+      return yield* new ToolFailure({ message: 'Could not decode ripgrep search output.' })
+    }
+
+    for (const record of records.value) {
+      if ('data' in record) {
+        window.add(record)
+      }
+    }
+  }
+})
+
 const searchTool = compileTool({
   name: 'search',
   description:
@@ -224,37 +273,12 @@ export const makeSearch = ({ resolveTarget, run }: Ripgrep): Tool =>
           ...ripgrepGlobFlags(glob),
         ]
 
-        const window = new SearchWindow(limit, context)
+        const window = new SearchWindow(limit, context, target.display)
 
         yield* run(target, flags, (stdout) =>
           stdout.pipe(
             Stream.splitLines,
-            Stream.mapEffect((event) =>
-              decodeRecord(event).pipe(
-                Effect.mapError(
-                  () => new ToolFailure({ message: 'Could not decode ripgrep search output.' }),
-                ),
-              ),
-            ),
-            Stream.runForEach((record) =>
-              Effect.sync(() => {
-                if (!('data' in record)) {
-                  return
-                }
-
-                const line = {
-                  path: target.display(textOf(record.data.path)),
-                  number: record.data.line_number,
-                  text: linePreview(textOf(record.data.lines)),
-                }
-
-                if (record.type === 'match') {
-                  window.addMatch(line)
-                } else {
-                  window.addContext(line)
-                }
-              }),
-            ),
+            Stream.runForEachArray((lines) => collectRecords(window, lines)),
           ),
         )
 

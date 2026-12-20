@@ -120,6 +120,59 @@ test('bounds scanning past a long line when seeking to an offset', () =>
     )
   }))
 
+test('interrupts a long seek even when the file bytes are already available', async () => {
+  const controller = new AbortController()
+  const reason = new Error('cancel seek')
+  const cancellations: Array<unknown> = []
+
+  const chunks = new ReadableStream<Uint8Array>({
+    start(stream) {
+      stream.enqueue(new Uint8Array(1024 * 1024).fill(10))
+    },
+    cancel(cause) {
+      cancellations.push(cause)
+    },
+  })
+
+  const result = readTextStream(
+    chunks,
+    { path: 'long.log', offset: 900_000, limit: 1 },
+    controller.signal,
+  )
+
+  const interrupt = setImmediate(() => controller.abort(reason))
+
+  try {
+    await expect(result).rejects.toBe(reason)
+
+    expect(cancellations).toEqual([reason])
+  } finally {
+    clearImmediate(interrupt)
+  }
+})
+
+test('keeps the first selected character across blocks and ignores binary bytes outside the page', async () => {
+  const chunks = new ReadableStream<Uint8Array>({
+    start(stream) {
+      const text = Buffer.from('📘\r\n\uFEFF\r\n\0')
+
+      stream.enqueue(Buffer.concat([Uint8Array.of(255, 10, 10), text.subarray(0, 2)]))
+
+      stream.enqueue(text.subarray(2))
+
+      stream.close()
+    },
+  })
+
+  expect(
+    await readTextStream(
+      chunks,
+      { path: 'partial.log', offset: 3, lineNumbers: true, limit: 2 },
+      new AbortController().signal,
+    ),
+  ).toBe('3: 📘\r\n4: \uFEFF\r\n\n[More lines exist. Use offset=5 to continue.]')
+})
+
 test('cancels the file stream when the signal aborts during a pending read', async () => {
   const pulled = Promise.withResolvers<void>()
   const stopped = new Error('stopped')

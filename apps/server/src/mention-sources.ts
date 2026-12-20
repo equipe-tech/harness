@@ -40,7 +40,7 @@ const inBranch = (project: string, branch: string, query: string) =>
 
     const files = yield* branchFiles(project, branch).pipe(Effect.mapError(unavailable))
 
-    return rankedPathList(files, query, fileSearchLimit)
+    return yield* rankedPathList(files, query, fileSearchLimit)
   })
 
 export const mentionSourcesLayer = (home: string) =>

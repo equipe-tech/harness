@@ -1,4 +1,4 @@
-import { dirname, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import { Effect, FileSystem, Schema, Stream } from 'effect'
@@ -73,11 +73,17 @@ const resolveRipgrepTarget = Effect.fnUntraced(function* (
     relative(workingDirectory, absolutePath).split(sep).join('/')
 
   if (info.type === 'Directory') {
+    const directory = display(absolute)
+    const prefix = directory ? `${directory}/` : ''
+    const scoped = !isAbsolute(directory) && !prefix.startsWith('../')
+
     return {
       cwd: canonical,
       path: '.',
       display: (file: string) =>
-        display(resolve(absolute, relative(canonical, resolve(canonical, file)))),
+        scoped && file.startsWith('./') && !/\/(?:\.{1,2})?(?:\/|$)/.test(file)
+          ? prefix + file.slice(2)
+          : display(resolve(absolute, relative(canonical, resolve(canonical, file)))),
     }
   }
 

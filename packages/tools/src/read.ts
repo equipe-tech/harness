@@ -6,6 +6,8 @@ import { fileErrorMessage, hasFileErrorCode } from './file-error.ts'
 import { fileIdentity, filePath } from './file-path.ts'
 
 const readLineLimit = 2000
+const bytesPerLineThreshold = 16
+const scanBatch = 256 * 1024
 const scanLimit = 8 * 1024 * 1024
 const lineNumber = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 
@@ -24,14 +26,23 @@ const readArguments = Schema.Struct({
 
 type ReadOptions = typeof readArguments.Type
 
-type Line = { readonly text: string; readonly bytes: number }
-
 type ReadEnd = 'eof' | 'window' | 'budget'
 
 const nextOffset = (next: number) => `Use offset=${next} to continue.`
 
+const newlineCount = (chunk: Uint8Array) => {
+  let count = 0
+
+  for (let index = 0; index < chunk.length; index++) {
+    count += Number(chunk[index] === 10)
+  }
+
+  return count
+}
+
 class ReadWindow {
-  private readonly lines: Array<Line> = []
+  private readonly lineSizes: Array<number> = []
+  private readonly text: Array<string> = []
   private readonly maxLines: number
   private readonly offset: number
   private readonly lineNumbers: boolean
@@ -48,70 +59,120 @@ class ReadWindow {
     this.lineNumbers = lineNumbers
   }
 
-  private append(chunk: Uint8Array, start: number, end: number) {
-    this.currentBytes += end - start
+  private addLine(bytes: number) {
+    this.total++
 
-    if (this.total + 1 >= this.offset && this.currentBytes <= toolOutputLimit) {
-      this.current.push(chunk.subarray(start, end))
+    if (this.total < this.offset) {
+      return false
     }
+
+    const size = bytes + (this.lineNumbers ? `${this.total}: `.length : 0)
+
+    if (this.outputBytes + size > toolOutputLimit) {
+      this.omitted = true
+      this.oversized = bytes
+
+      return false
+    }
+
+    this.lineSizes.push(size)
+
+    this.outputBytes += size
+
+    return true
   }
 
-  private endLine() {
-    this.total += 1
+  private decode(block: Uint8Array) {
+    const bytes = this.current.length === 0 ? block : Buffer.concat([...this.current, block])
 
-    if (this.total >= this.offset) {
-      const prefix = this.lineNumbers ? `${this.total}: ` : ''
-      const bytes = this.currentBytes + Buffer.byteLength(prefix)
-
-      if (this.outputBytes + bytes > toolOutputLimit) {
-        this.omitted = true
-        this.oversized = this.currentBytes
-      } else {
-        const first = this.current[0]
-
-        const raw =
-          this.current.length === 1 && first !== undefined
-            ? first
-            : Buffer.concat(this.current, this.currentBytes)
-
-        this.lines.push({ text: prefix + decodeText(raw), bytes })
-
-        this.outputBytes += bytes
-      }
-    }
+    this.text.push(decodeText(bytes))
 
     this.current = []
-    this.currentBytes = 0
   }
 
-  push(chunk: Uint8Array) {
+  private complete() {
+    return (
+      this.omitted ||
+      this.lineSizes.length === this.maxLines ||
+      this.outputBytes === toolOutputLimit
+    )
+  }
+
+  private seek(chunk: Uint8Array) {
+    const target = this.offset - 1
+
+    if (target - this.total > chunk.length / bytesPerLineThreshold) {
+      const count = newlineCount(chunk)
+
+      if (count < target - this.total) {
+        this.total += count
+
+        this.currentBytes =
+          count > 0 ? chunk.length - chunk.lastIndexOf(10) - 1 : this.currentBytes + chunk.length
+
+        return chunk.length
+      }
+    }
+
     let start = 0
 
-    while (start < chunk.length) {
-      if (
-        this.omitted ||
-        this.lines.length === this.maxLines ||
-        this.outputBytes === toolOutputLimit
-      ) {
-        return true
-      }
-
+    while (this.total < target) {
       const end = chunk.indexOf(10, start)
 
       if (end === -1) {
-        this.append(chunk, start, chunk.length)
+        this.currentBytes += chunk.length - start
 
-        break
+        return chunk.length
       }
 
-      this.append(chunk, start, end + 1)
+      this.total++
 
-      this.endLine()
+      this.currentBytes = 0
 
       start = end + 1
     }
 
-    return this.omitted && this.lines.length > 0
+    return start
+  }
+
+  push(chunk: Uint8Array) {
+    const begin = this.seek(chunk)
+    let cursor = begin
+    let kept = begin
+
+    while (cursor < chunk.length && !this.complete()) {
+      const end = chunk.indexOf(10, cursor)
+
+      if (end === -1) {
+        break
+      }
+
+      if (this.addLine(this.currentBytes + end + 1 - cursor)) {
+        kept = end + 1
+      }
+
+      cursor = end + 1
+
+      this.currentBytes = 0
+    }
+
+    if (kept > begin) {
+      this.decode(chunk.subarray(begin, kept))
+    }
+
+    if (cursor < chunk.length) {
+      if (this.complete()) {
+        return true
+      }
+
+      this.currentBytes += chunk.length - cursor
+
+      if (this.currentBytes <= toolOutputLimit) {
+        this.current.push(chunk.subarray(cursor))
+      }
+    }
+
+    return this.omitted && this.lineSizes.length > 0
   }
 
   private validateEnd(end: ReadEnd) {
@@ -119,7 +180,7 @@ class ReadWindow {
       throw new Error(`Offset ${this.offset} is beyond the end of the file (${this.total} lines).`)
     }
 
-    if (end === 'budget' && !this.lines.length) {
+    if (end === 'budget' && !this.lineSizes.length) {
       throw new Error(
         `Read reached the 8 MiB scan limit before completing line ${this.offset}. Use a smaller offset or a smaller file.`,
       )
@@ -127,13 +188,13 @@ class ReadWindow {
   }
 
   finish(end: ReadEnd) {
-    if (end === 'eof' && this.currentBytes > 0) {
-      this.endLine()
+    if (end === 'eof' && this.currentBytes > 0 && this.addLine(this.currentBytes)) {
+      this.decode(new Uint8Array())
     }
 
     this.validateEnd(end)
 
-    if (this.oversized && !this.lines.length) {
+    if (this.oversized && !this.lineSizes.length) {
       const next = end === 'eof' ? '' : ` ${nextOffset(this.offset + 1)}`
 
       return `[Line ${this.offset} is ${this.oversized} bytes and cannot fit the 50 KiB read limit.${next}]`
@@ -146,23 +207,37 @@ class ReadWindow {
     const notice = () =>
       end === 'budget'
         ? '\n[8 MiB scan limit reached. No further line offset is available.]'
-        : `\n[More lines exist. ${nextOffset(this.offset + this.lines.length)}]`
+        : `\n[More lines exist. ${nextOffset(this.offset + this.lineSizes.length)}]`
+
+    const count = this.lineSizes.length
 
     while (
-      this.lines.length > 1 &&
+      this.lineSizes.length > 1 &&
       this.outputBytes + Buffer.byteLength(notice()) > toolOutputLimit
     ) {
-      this.outputBytes -= this.lines.pop()?.bytes ?? 0
+      this.outputBytes -= this.lineSizes.pop() ?? 0
     }
 
     return (
-      this.content() +
+      this.content(this.lineSizes.length < count) +
       (this.outputBytes + Buffer.byteLength(notice()) <= toolOutputLimit ? notice() : '')
     )
   }
 
-  private content() {
-    return this.lines.map(({ text }) => text).join('')
+  private content(trimmed = false) {
+    const text = this.text.join('')
+
+    if (!this.lineNumbers && !trimmed) {
+      return text
+    }
+
+    const lines = text.split('\n', this.lineSizes.length)
+
+    const output = this.lineNumbers
+      ? lines.map((line, index) => `${this.offset + index}: ${line}`)
+      : lines
+
+    return output.join('\n') + (text.endsWith('\n') || trimmed ? '\n' : '')
   }
 }
 
@@ -189,7 +264,7 @@ export const readTextStream = async (
   let cancelled: Promise<void> | undefined
 
   const cancel = () => {
-    cancelled = reader.cancel(signal.reason)
+    cancelled ??= reader.cancel(signal.reason)
   }
 
   signal.addEventListener('abort', cancel, { once: true })
@@ -197,6 +272,7 @@ export const readTextStream = async (
   try {
     const window = new ReadWindow(options)
     let scanned = 0
+    let available = scanBatch
     let complete = false
 
     for (;;) {
@@ -210,13 +286,32 @@ export const readTextStream = async (
         return window.finish(complete ? 'window' : 'eof')
       }
 
-      const remaining = scanLimit - scanned
+      const length = Math.min(value.length, scanLimit - scanned)
+      let start = 0
 
-      complete ||= window.push(value.subarray(0, remaining))
+      while (!complete && start < length) {
+        if (available === 0) {
+          await new Promise<void>((resume) => {
+            setImmediate(resume)
+          })
 
-      scanned += Math.min(value.length, remaining)
+          signal.throwIfAborted()
 
-      if (value.length > remaining) {
+          available = scanBatch
+        }
+
+        const end = Math.min(length, start + available)
+
+        complete = window.push(value.subarray(start, end))
+
+        available -= end - start
+
+        start = end
+      }
+
+      scanned += length
+
+      if (value.length > length) {
         return window.finish('budget')
       }
 
@@ -227,7 +322,9 @@ export const readTextStream = async (
   } finally {
     signal.removeEventListener('abort', cancel)
 
-    await (cancelled ?? reader.cancel())
+    cancel()
+
+    await cancelled
   }
 }
 
