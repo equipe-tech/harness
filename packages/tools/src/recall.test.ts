@@ -1,0 +1,132 @@
+import { Database } from 'bun:sqlite'
+import { expect, test } from 'bun:test'
+import { join } from 'node:path'
+
+import { BunFileSystem } from '@effect/platform-bun'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { Effect, FileSystem, Layer } from 'effect'
+import { Schema } from 'effect'
+
+import { makeRecall } from './recall.ts'
+
+const threadId = ThreadId.make('trip')
+const runId = RunId.make('booking')
+const toolCallId = ToolCallId.make('lookup')
+
+const history = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const workingDirectory = yield* fs.makeTempDirectoryScoped()
+  const filename = join(workingDirectory, 'threads.sqlite')
+  const context = yield* Layer.build(ThreadStore.sqlite(filename))
+  const tool = yield* makeRecall.pipe(Effect.provide(context))
+
+  const save = (...events: ReadonlyArray<Schema.Json>) => {
+    using db = new Database(filename)
+
+    for (const [index, event] of events.entries()) {
+      db.run('INSERT INTO thread_events (thread_id, sequence, payload) VALUES (?, ?, ?)', [
+        threadId,
+        index + 1,
+        JSON.stringify(event),
+      ])
+    }
+  }
+
+  const lookup = (log: Schema.Json) =>
+    tool.prepare({ log }, true).pipe(
+      Effect.flatMap((call) => call.run({ threadId, runId, toolCallId, workingDirectory })),
+      Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))),
+    )
+
+  return { save, lookup }
+}).pipe(Effect.provide(BunFileSystem.layer))
+
+const completed = (item: Schema.Json) => ({
+  _tag: 'ItemCompleted',
+  runId,
+  responseId: 'reply',
+  item,
+})
+
+const answer = completed({ _tag: 'AssistantText', text: 'Arriving at noon' })
+const invalid = { _tag: 'InputQueued' }
+
+test('loads only the requested log sources and sequence interval before decoding', async () => {
+  await Effect.gen(function* () {
+    const { save, lookup } = yield* history
+
+    save(invalid, answer, invalid, completed({ _tag: 'AssistantText', text: 'Late' }))
+
+    const result = {
+      counts: { user: 0, assistant: 1, tool: 0 },
+      events: [
+        { sequence: 2, label: 'assistant text', text: 'Arriving at noon', recordedAt: null },
+      ],
+      more: false,
+    }
+
+    expect(yield* lookup({ source: 'assistant', through: 3 })).toEqual(result)
+    expect(yield* lookup({ from: 2, through: 2 })).toEqual(result)
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+const finished = (id: string, content: string) => ({
+  _tag: 'ToolCallFinished',
+  toolCallId: id,
+  runId,
+  outcome: { _tag: 'Completed', content },
+})
+
+test('keeps call arguments and excludes nested recall echoes outside a tool result range', async () => {
+  await Effect.gen(function* () {
+    const { save, lookup } = yield* history
+    const nested = { cellId: 'trip', line: 2 }
+
+    save(
+      completed({
+        _tag: 'ToolCall',
+        name: 'read',
+        toolCallId: 'read',
+        arguments: { path: 'gate' },
+      }),
+      { _tag: 'CellStarted', runId, toolCallId: 'exec', cellId: 'trip' },
+      {
+        _tag: 'ToolCallStarted',
+        runId,
+        toolCallId: 'inside',
+        nested: { ...nested, name: 'recall', arguments: { topic: 'gate' } },
+      },
+      completed({
+        _tag: 'ToolCall',
+        name: 'wait',
+        toolCallId: 'wait',
+        arguments: { cell_id: 'trip' },
+      }),
+      { _tag: 'ToolCallStarted', runId, toolCallId: 'inside', nested: { cellId: 'elsewhere' } },
+      finished('read', 'A6'),
+      { ...finished('inside', 'echo'), nested },
+      finished('exec', 'echo'),
+      finished('wait', 'echo'),
+    )
+
+    const entry = {
+      sequence: 6,
+      label: 'tool result of read',
+      text: 'Arguments:\n{"path":"gate"}\n\nOutcome: completed\n\nA6',
+      recordedAt: null,
+    }
+
+    expect(yield* lookup({ source: 'tool', from: 6 })).toEqual({
+      counts: { user: 0, assistant: 0, tool: 1 },
+      events: [entry],
+      more: false,
+    })
+
+    expect(yield* lookup({ source: 'tool', from: 8 })).toEqual({
+      counts: { user: 0, assistant: 0, tool: 0 },
+      events: [],
+      more: false,
+    })
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
+})

@@ -1,5 +1,4 @@
-import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
-import { threadReference } from '@harness/contracts/mention'
+import type { InputId } from '@harness/contracts/ids'
 import { answerLine } from '@harness/contracts/question'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 
@@ -109,30 +108,4 @@ export function* matchingUserInputs(
 
     remaining = match ? range.following : Math.max(0, remaining - 1)
   }
-}
-
-export const referencesInRun = (
-  events: ReadonlyArray<ThreadEvent>,
-  run: RunId,
-  source: ThreadId,
-) => {
-  const references = new Set<InputId>()
-  const marker = threadReference(source)
-
-  for (const event of events) {
-    if (
-      event._tag === 'InputQueued' &&
-      !event.continuation &&
-      isUserSource(event) &&
-      event.text.includes(marker)
-    ) {
-      references.add(event.inputId)
-    }
-
-    if (event._tag === 'InputAccepted' && event.runId === run && references.has(event.inputId)) {
-      return true
-    }
-  }
-
-  return false
 }

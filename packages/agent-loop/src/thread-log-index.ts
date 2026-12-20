@@ -1,7 +1,7 @@
 import { Database, SQLiteError } from 'bun:sqlite'
 
 import type { ThreadId } from '@harness/contracts/ids'
-import { Effect } from 'effect'
+import { Effect, Semaphore } from 'effect'
 
 import { ToolFailure } from './tool-registry.ts'
 
@@ -81,6 +81,7 @@ type Entry = {
 
 const makeIndex = () => {
   const indexes = new Map<ThreadId, Entry>()
+  const lock = Semaphore.makeUnsafe(1)
   let db: Database | undefined
   let slot = 0
   let retained = 0
@@ -176,6 +177,7 @@ const makeIndex = () => {
           () =>
             new ToolFailure({ message: 'Cannot search this log. Narrow the range or use query.' }),
         ),
+        Semaphore.withPermit(lock),
       ),
   )
 

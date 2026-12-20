@@ -1,0 +1,178 @@
+import type { RunId, ThreadId } from '@harness/contracts/ids'
+import { threadReference } from '@harness/contracts/mention'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { Effect, Option } from 'effect'
+import type { SqlClient, Statement } from 'effect/sql'
+
+import { waitedCell } from './cell-collection.ts'
+import { recallToolName } from './recall-records.ts'
+import { readHistoryRows } from './saved-thread-history.ts'
+import type { SavedRow } from './saved-thread-history.ts'
+import { assistantText, lifecycleEvent, receiptEvent } from './thread-event-filters.ts'
+import { logRecordLimit } from './thread-log.ts'
+import type { LogQuery } from './thread-log.ts'
+import { ToolFailure } from './tool-registry.ts'
+import { workerInputPrefixes } from './worker-input-id.ts'
+
+export const referencesInRun = (
+  sql: SqlClient.SqlClient,
+  caller: ThreadId,
+  run: RunId,
+  source: ThreadId,
+) => sql`
+  SELECT 1 FROM thread_events a INDEXED BY thread_events_lifecycle
+  CROSS JOIN thread_events q INDEXED BY thread_events_input_receipt
+  WHERE a.thread_id = ${caller} AND ${lifecycleEvent(sql, sql`a.payload`)}
+    AND json_extract(a.payload, '$._tag') = 'InputAccepted'
+    AND json_extract(a.payload, '$.runId') = ${run}
+    AND q.thread_id = a.thread_id AND ${receiptEvent(sql, sql`q.payload`)}
+    AND json_extract(q.payload, '$.inputId') = json_extract(a.payload, '$.inputId')
+    AND q.sequence < a.sequence AND json_extract(q.payload, '$._tag') = 'InputQueued'
+    AND json_type(q.payload, '$.inputId') = 'text' AND json_extract(q.payload, '$.inputId') <> ''
+    AND json_type(q.payload, '$.continuation') IS NULL
+    AND json_type(q.payload, '$.text') = 'text'
+    AND ${sql.and(workerInputPrefixes.map((prefix) => sql`instr(json_extract(q.payload, '$.inputId'), ${prefix}) <> 1`))}
+    AND instr(json_extract(q.payload, '$.text'), ${threadReference(source)}) > 0
+  LIMIT 1
+`
+
+const candidates = (sql: SqlClient.SqlClient, source: LogQuery['source']) => {
+  const filters = {
+    user: receiptEvent(sql),
+    assistant: assistantText(sql),
+    tool: sql`CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ToolCallFinished' END`,
+  }
+
+  return source ? filters[source] : sql.or(Object.values(filters))
+}
+
+const readBatches = (sql: SqlClient.SqlClient, id: ThreadId) => {
+  let remainingBytes = 32 * 1024 * 1024
+  let remainingRows = 3 * logRecordLimit
+
+  return Effect.fnUntraced(function* (filter: Statement.Fragment, limit = remainingRows) {
+    const selected = yield* sql<SavedRow & { readonly total: number }>`
+      WITH picked AS MATERIALIZED (
+        SELECT sequence, length(CAST(payload AS BLOB)) AS bytes FROM thread_events
+        WHERE thread_id = ${id} AND ${filter}
+        ORDER BY sequence LIMIT ${limit + 1}
+      ), cost AS (
+        SELECT COUNT(*) AS records, SUM(bytes) AS total FROM picked
+      )
+      SELECT e.sequence, e.payload, e.recorded_at AS recordedAt, cost.total
+      FROM cost LEFT JOIN thread_events e
+        ON cost.records <= ${limit} AND cost.total <= ${remainingBytes}
+        AND e.thread_id = ${id} AND e.sequence IN (SELECT sequence FROM picked)
+      WHERE cost.records > 0
+    `
+
+    if (selected[0]?.payload === null) {
+      return yield* new ToolFailure({
+        message: 'Log exceeds the read budget. Narrow from, through or source.',
+      })
+    }
+
+    remainingBytes -= selected[0]?.total ?? 0
+
+    remainingRows -= selected.length
+
+    return (yield* readHistoryRows(selected, 0)).events
+  })
+}
+
+type Finished = Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>
+
+const toolMetadata = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  read: ReturnType<typeof readBatches>,
+  results: ReadonlyArray<Finished>,
+  through: number,
+) {
+  const calls = results.map(({ runId, toolCallId, nested }) => [
+    runId,
+    toolCallId,
+    nested?.cellId ?? '',
+  ])
+
+  const metadata = yield* read(sql`
+    sequence < ${through} AND CASE WHEN json_valid(payload) THEN
+      (json_extract(payload, '$._tag') = 'CellStarted'
+        OR (json_extract(payload, '$._tag') = 'ItemCompleted' AND json_extract(payload, '$.item._tag') = 'ToolCall')
+        OR (json_extract(payload, '$._tag') = 'ToolCallStarted' AND json_type(payload, '$.nested') = 'object'))
+      AND (
+        json_extract(payload, '$.runId'),
+        coalesce(json_extract(payload, '$.item.toolCallId'), json_extract(payload, '$.toolCallId')),
+        coalesce(json_extract(payload, '$.nested.cellId'), '')
+      ) IN (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]')
+        FROM json_each(${JSON.stringify(calls)})) END
+  `)
+
+  const cells = metadata.flatMap((event) => {
+    if (event._tag === 'CellStarted') {
+      return [event.cellId]
+    }
+
+    return event._tag === 'ItemCompleted' && event.item._tag === 'ToolCall'
+      ? Option.toArray(waitedCell(event.item))
+      : []
+  })
+
+  if (cells.length === 0) {
+    return metadata
+  }
+
+  const nested = yield* read(sql`
+    sequence < ${through} AND CASE WHEN json_valid(payload) THEN
+      json_extract(payload, '$._tag') = 'ToolCallStarted'
+      AND json_extract(payload, '$.nested.name') = ${recallToolName}
+      AND json_extract(payload, '$.nested.cellId') IN (SELECT value FROM json_each(${JSON.stringify(cells)}))
+      AND sequence NOT IN (SELECT value FROM json_each(${JSON.stringify(metadata.map((event) => event.sequence))})) END
+  `)
+
+  return metadata.concat(nested)
+})
+
+export const readSavedLog = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  id: ThreadId,
+  { source, from = 1, through = Number.MAX_SAFE_INTEGER }: LogQuery,
+) {
+  const read = readBatches(sql, id)
+
+  let events = yield* read(
+    sql`sequence BETWEEN ${from} AND ${through} AND ${candidates(sql, source)}`,
+    logRecordLimit,
+  )
+
+  const inputs = events.flatMap((event) => (event._tag === 'InputQueued' ? [event.inputId] : []))
+  const results = events.filter((event) => event._tag === 'ToolCallFinished')
+
+  if (inputs.length > 0) {
+    const acceptances = yield* read(sql`
+      sequence > ${from} AND ${lifecycleEvent(sql)}
+      AND json_extract(payload, '$._tag') = 'InputAccepted'
+      AND json_extract(payload, '$.inputId') IN (SELECT value FROM json_each(${JSON.stringify(inputs)}))
+    `)
+
+    events = events.concat(acceptances)
+  }
+
+  if (results.length > 0) {
+    const last = results.reduce((max, result) => Math.max(max, result.sequence), 0)
+
+    events = events.concat(yield* toolMetadata(sql, read, results, last))
+  }
+
+  return events.sort((left, right) => left.sequence - right.sequence)
+})
+
+export const makeLogReader = (sql: SqlClient.SqlClient) => (id: ThreadId, query: LogQuery) =>
+  sql
+    .withTransaction(readSavedLog(sql, id, query))
+    .pipe(
+      Effect.mapError((error) =>
+        error._tag === 'ToolFailure'
+          ? error
+          : new ToolFailure({ message: 'Could not read the thread events.' }),
+      ),
+    )

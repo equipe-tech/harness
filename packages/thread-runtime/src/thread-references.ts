@@ -1,6 +1,6 @@
 import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
-import { referencesInRun } from '@harness/agent-loop/thread-recall'
-import { readSavedHistory } from '@harness/agent-loop/thread-store'
+import type { LogBounds } from '@harness/agent-loop/thread-store'
+import { readSavedLog, referencesInRun } from '@harness/agent-loop/thread-store'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { RunId, ThreadId } from '@harness/contracts/ids'
 import { ThreadReferences } from '@harness/tools/work-tools'
@@ -10,10 +10,9 @@ import { SqlClient } from 'effect/sql'
 const unavailable = () =>
   new ToolFailure({ message: 'Referenced thread is unavailable for this request.' })
 
-const referenceEvents = (caller: ThreadId, run: RunId, source: ThreadId) =>
+const referenceEvents = (caller: ThreadId, run: RunId, source: ThreadId, bounds: LogBounds) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const history = readSavedHistory(sql)
 
     const allowed = sql`
       SELECT 1 FROM threads c
@@ -27,12 +26,12 @@ const referenceEvents = (caller: ThreadId, run: RunId, source: ThreadId) =>
       Effect.gen(function* () {
         if (
           !(yield* allowed).length ||
-          !referencesInRun(yield* history(caller, 'User'), run, source)
+          !(yield* referencesInRun(sql, caller, run, source)).length
         ) {
           return yield* unavailable()
         }
 
-        const events = yield* history(source, 'User')
+        const events = yield* readSavedLog(sql, source, { ...bounds, source: 'user' })
 
         return events.map((event) =>
           event._tag === 'InputQueued' ? { ...event, attachments: [], mentions: [] } : event,
@@ -42,9 +41,9 @@ const referenceEvents = (caller: ThreadId, run: RunId, source: ThreadId) =>
   })
 
 export const threadReferences = (filename: string) =>
-  Layer.succeed(ThreadReferences, (caller, run, source) =>
-    referenceEvents(caller, run, source).pipe(
+  Layer.succeed(ThreadReferences, (caller, run, source, bounds) =>
+    referenceEvents(caller, run, source, bounds).pipe(
       Effect.provide(threadDatabaseReader(filename)),
-      Effect.mapError(unavailable),
+      Effect.mapError((error) => (error._tag === 'ToolFailure' ? error : unavailable())),
     ),
   )

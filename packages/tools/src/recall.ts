@@ -3,6 +3,7 @@ import {
   recallToolName,
   readReferencedInput,
 } from '@harness/agent-loop/thread-recall'
+import type { LogBounds } from '@harness/agent-loop/thread-store'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { defineTool, ToolFailure } from '@harness/agent-loop/tool-registry'
 import { ThreadId } from '@harness/contracts/ids'
@@ -17,6 +18,7 @@ export class ThreadReferences extends Context.Service<
     caller: ThreadId,
     run: RunId,
     source: ThreadId,
+    bounds: LogBounds,
   ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ToolFailure>
 >()('@harness/tools/ThreadReferences') {}
 
@@ -119,6 +121,56 @@ export const makeRecall = Effect.gen(function* () {
   const store = yield* ThreadStore
   const references = yield* Effect.serviceOption(ThreadReferences)
 
+  const readReference = (
+    threadId: ThreadId,
+    runId: RunId,
+    source: ThreadId,
+    { log, sequence, offset, limit }: typeof recallArguments.Type,
+  ) => {
+    if (Option.isNone(references) || !log || (log.source && log.source !== 'user')) {
+      return Effect.fail(
+        new ToolFailure({ message: 'Referenced thread is unavailable for this request.' }),
+      )
+    }
+
+    const bounds = sequence === undefined ? log : { from: sequence, through: sequence }
+    const history = references.value(threadId, runId, source, bounds)
+
+    if (sequence !== undefined) {
+      return history.pipe(
+        Effect.flatMap((events) =>
+          Effect.fromResult(readReferencedInput(events, sequence, offset, limit)),
+        ),
+      )
+    }
+
+    return history.pipe(
+      Effect.flatMap((events) => store.queryLog(source, events, { ...log, source: 'user' })),
+      Effect.map((result) => JSON.stringify({ thread: threadReferenceId(source), ...result })),
+    )
+  }
+
+  const readLocal = (threadId: ThreadId, { log, ...request }: typeof recallArguments.Type) => {
+    const history =
+      log && (log.source || log.from !== undefined || log.through !== undefined)
+        ? store.readLog(threadId, log)
+        : store
+            .read(threadId)
+            .pipe(
+              Effect.mapError(
+                () => new ToolFailure({ message: 'Could not read the thread events.' }),
+              ),
+            )
+
+    return history.pipe(
+      Effect.flatMap((events) =>
+        log
+          ? Effect.map(store.queryLog(threadId, events, log), (result) => JSON.stringify(result))
+          : Effect.fromResult(recallEvents(events, request)),
+      ),
+    )
+  }
+
   return defineTool({
     name: recallToolName,
     scriptInputKey: 'topic',
@@ -127,47 +179,18 @@ export const makeRecall = Effect.gen(function* () {
     inputSchema: recallArguments,
     outputSchema: Schema.String,
     lockMode: 'none',
-    run: ({ log, ...request }, { threadId, runId }) => {
-      if (log && Object.keys(request).length > 0 && !canCombine({ log, ...request })) {
+    run: (args, { threadId, runId }) => {
+      const { log, ...request } = args
+
+      if (log && Object.keys(request).length > 0 && !canCombine(args)) {
         return Effect.fail(
           new ToolFailure({ message: 'Use log separately from other recall modes.' }),
         )
       }
 
-      if (log?.thread !== undefined) {
-        if (Option.isNone(references) || (log.source && log.source !== 'user')) {
-          return Effect.fail(
-            new ToolFailure({ message: 'Referenced thread is unavailable for this request.' }),
-          )
-        }
-
-        const source = log.thread
-
-        const history = references.value(threadId, runId, source)
-        const { sequence, offset, limit } = request
-
-        if (sequence !== undefined) {
-          return history.pipe(
-            Effect.flatMap((events) =>
-              Effect.fromResult(readReferencedInput(events, sequence, offset, limit)),
-            ),
-          )
-        }
-
-        return history.pipe(
-          Effect.flatMap((events) => store.queryLog(source, events, { ...log, source: 'user' })),
-          Effect.map((result) => JSON.stringify({ thread: threadReferenceId(source), ...result })),
-        )
-      }
-
-      return store.read(threadId).pipe(
-        Effect.mapError(() => new ToolFailure({ message: 'Could not read the thread events.' })),
-        Effect.flatMap((events) =>
-          log
-            ? Effect.map(store.queryLog(threadId, events, log), (result) => JSON.stringify(result))
-            : Effect.fromResult(recallEvents(events, request)),
-        ),
-      )
+      return log?.thread === undefined
+        ? readLocal(threadId, args)
+        : readReference(threadId, runId, log.thread, args)
     },
   })
 })

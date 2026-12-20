@@ -14,6 +14,8 @@ type TopicRange = {
 
 export const followingLimit = 160
 
+type TopicRecord = RecallableEvent & { readonly following?: true }
+
 export const topicPattern = (term: string) => {
   const text = term.trim()
 
@@ -39,7 +41,7 @@ export function* topicEvents(
   history: ReadonlyArray<ThreadEvent>,
   range: TopicRange,
   patterns: ReadonlyArray<RegExp>,
-) {
+): Generator<TopicRecord> {
   const inputs = topicInputs(history, range, patterns)
   let input = inputs.next()
   const sources = recallSources(history)
@@ -50,7 +52,11 @@ export function* topicEvents(
     }
 
     if (!input.done && input.value.sequence === event.sequence) {
-      yield input.value
+      const record = input.value
+
+      yield patterns.some((pattern) => pattern.test(record.text))
+        ? record
+        : { ...record, following: true }
 
       input = inputs.next()
     } else if (event._tag === 'ToolCallFinished') {
@@ -63,27 +69,22 @@ export function* topicEvents(
   }
 }
 
-const preview = (event: RecallableEvent, patterns: ReadonlyArray<RegExp>) => {
-  const following = !patterns.some((pattern) => pattern.test(event.text))
-  const limit = following ? followingLimit : 400
-  const item = following ? { ...event, following: true } : event
+const preview = (event: TopicRecord) => {
+  const limit = event.following ? followingLimit : 400
 
   return event.text.length <= limit
-    ? item
+    ? event
     : {
-        ...item,
+        ...event,
         text: clipExcerpt(event.text, limit).toWellFormed(),
         truncated: true,
-        ...(!following && { fullText: `tools.recall({sequence:${event.sequence},limit:8000})` }),
+        ...(!event.following && {
+          fullText: `tools.recall({sequence:${event.sequence},limit:8000})`,
+        }),
       }
 }
 
-export const topicOverview = (
-  matches: Iterable<RecallableEvent>,
-  topic: string,
-  asOf: number,
-  patterns: ReadonlyArray<RegExp>,
-) => {
+export const topicOverview = (matches: Iterable<TopicRecord>, topic: string, asOf: number) => {
   const first: Array<RecallableEvent> = []
   const latest: Array<RecallableEvent> = []
   let textSize = 0
@@ -92,7 +93,7 @@ export const topicOverview = (
   let through = 0
 
   for (const entry of matches) {
-    const item = preview(entry, patterns)
+    const item = preview(entry)
 
     textSize += item.text.length
 

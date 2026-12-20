@@ -1,6 +1,6 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Effect, Semaphore } from 'effect'
+import { Effect } from 'effect'
 
 import { clipExcerpt } from './event-text.ts'
 import { recallSources, withText } from './recall-records.ts'
@@ -13,11 +13,16 @@ type Source = 'user' | 'assistant' | 'tool'
 
 type RecordText = RecallableEvent & { readonly recordedAt: number | null }
 
-type LogQuery = {
-  readonly search?: string
-  readonly source?: Source
+export const logRecordLimit = 16_384
+
+export type LogBounds = {
   readonly from?: number
   readonly through?: number
+}
+
+export type LogQuery = LogBounds & {
+  readonly search?: string
+  readonly source?: Source
   readonly limit?: number
 }
 
@@ -68,7 +73,7 @@ const collect = (events: ReadonlyArray<ThreadEvent>, query: LogQuery) => {
 
       characters += record.text.length
 
-      if (records.length >= 16_384 || characters > logCharacterLimit) {
+      if (records.length >= logRecordLimit || characters > logCharacterLimit) {
         return undefined
       }
 
@@ -87,10 +92,8 @@ const preview = (event: RecordText, excerpt = event.text) => ({
 
 const fail = (message: string) => Effect.fail(new ToolFailure({ message }))
 
-export const makeThreadLog = Effect.map(makeThreadLogIndex, (search) => {
-  const lock = Semaphore.makeUnsafe(1)
-
-  return Effect.fnUntraced(function* (
+export const makeThreadLog = Effect.map(makeThreadLogIndex, (search) =>
+  Effect.fnUntraced(function* (
     thread: ThreadId,
     events: ReadonlyArray<ThreadEvent>,
     query: LogQuery,
@@ -143,5 +146,5 @@ export const makeThreadLog = Effect.map(makeThreadLogIndex, (search) => {
     })
 
     return { counts, events: matches, more: hits.length > limit }
-  }, lock.withPermits(1))
-})
+  }),
+)

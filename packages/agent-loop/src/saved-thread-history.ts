@@ -85,17 +85,12 @@ export const readHistoryRows = Effect.fnUntraced(function* (
 const encodeThread = Schema.encodeEffect(ThreadId)
 
 export const readSavedHistory = (sql: SqlClient.SqlClient) =>
-  Effect.fnUntraced(function* (threadId: ThreadId, selection: 'All' | 'User' = 'All') {
+  Effect.fnUntraced(function* (threadId: ThreadId) {
     const id = yield* encodeThread(threadId)
-
-    const filter =
-      selection === 'User'
-        ? sql`AND json_extract(payload, '$._tag') IN ('InputQueued', 'InputAccepted', 'QuestionAnswered')`
-        : sql``
 
     const rows = yield* sql<SavedRow>`
       SELECT sequence, payload, recorded_at AS recordedAt
-      FROM thread_events WHERE thread_id = ${id} ${filter} ORDER BY sequence
+      FROM thread_events WHERE thread_id = ${id} ORDER BY sequence
     `
 
     return (yield* readHistoryRows(rows, 0)).events

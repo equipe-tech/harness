@@ -8,5 +8,7 @@ export const taskInputId = (toolCallId: ToolCallId) => InputId.make(taskPrefix +
 
 export const messageInputId = (toolCallId: ToolCallId) => InputId.make(messagePrefix + toolCallId)
 
+export const workerInputPrefixes = [taskPrefix, messagePrefix] as const
+
 export const isWorkerInputId = (id: InputId) =>
-  id.startsWith(taskPrefix) || id.startsWith(messagePrefix)
+  workerInputPrefixes.some((prefix) => id.startsWith(prefix))

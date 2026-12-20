@@ -10,8 +10,6 @@ import { matchingUserInputs, userRecord } from './user-input-recall.ts'
 
 export { recallToolName } from './recall-records.ts'
 
-export { referencesInRun } from './user-input-recall.ts'
-
 type RecallRequest = {
   readonly query?: string
   readonly topic?: string
@@ -268,10 +266,11 @@ const readRange = (history: ReadonlyArray<ThreadEvent>, range: RecallRange, over
 
   const matches = topicEvents(events, range, patterns)
 
-  return overview
-    ? Result.succeed(topicOverview(matches, topic, asOf, patterns))
-    : rangePage(matches, range)
+  return overview ? Result.succeed(topicOverview(matches, topic, asOf)) : rangePage(matches, range)
 }
+
+const isOverview = (request: RecallRequest) =>
+  request.through === undefined && request.limit === undefined && request.offset === undefined
 
 const readSequences = (events: ReadonlyArray<ThreadEvent>, request: RecallRequest) => {
   const { sequence = 1, offset = 0, limit = defaultSlice } = request
@@ -282,7 +281,6 @@ const readSequences = (events: ReadonlyArray<ThreadEvent>, request: RecallReques
 
   const last = events.at(-1)?.sequence ?? sequence
   const asOf = Math.min(request.asOf ?? last, last)
-  const overview = request.limit === undefined && request.offset === undefined
 
   return readRange(
     events,
@@ -296,7 +294,7 @@ const readSequences = (events: ReadonlyArray<ThreadEvent>, request: RecallReques
       includeFollowing: request.includeFollowing,
       asOf,
     },
-    overview,
+    isOverview(request),
   )
 }
 
