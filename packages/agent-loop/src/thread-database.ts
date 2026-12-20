@@ -10,6 +10,7 @@ import { databasePool } from './database-pool.ts'
 import type { StartDatabaseWorker } from './database-pool.ts'
 import type { TaskProgressRow } from './database-protocol.ts'
 import { decodeTaskProgress } from './open-task-runs.ts'
+import { ThreadReadPolicy } from './reader-admission.ts'
 import { makeThreadHistoryCache } from './thread-history-cache.ts'
 import { makeThreadLog } from './thread-log.ts'
 import { matchesJournalCoverage, workspaceChanges } from './workspace-change-journal.ts'
@@ -19,7 +20,9 @@ export { canonicalDatabase } from './database-path.ts'
 
 export { workspaceListRow } from './database-protocol.ts'
 
-export { ReaderPriority, ThreadReadPolicy } from './reader-admission.ts'
+export { ReaderPriority } from './reader-admission.ts'
+
+export { ThreadReadPolicy }
 
 export type {
   WorkspaceSnapshotData,
@@ -53,7 +56,7 @@ const eventSchema = (reader: SqlClient.SqlClient, writer: SqlClient.SqlClient) =
   let verified: JournalCoverage | undefined
 
   return Effect.fnUntraced(function* <E>(inspect: Effect.Effect<JournalCoverage | null, E>) {
-    const prior = verified
+    let prior = verified
 
     if (prior && (yield* matchesJournalCoverage(reader, prior))) {
       return
@@ -66,15 +69,36 @@ const eventSchema = (reader: SqlClient.SqlClient, writer: SqlClient.SqlClient) =
       return yield* Effect.asVoid(inspect)
     }
 
-    yield* guard.withPermit(
-      Effect.gen(function* () {
-        if (verified && verified !== prior && (yield* matchesJournalCoverage(reader, verified))) {
-          return
-        }
+    while (true) {
+      const published = yield* guard.withPermit(
+        Effect.gen(function* () {
+          if (verified && verified !== prior) {
+            return verified
+          }
 
-        verified = (yield* inspect) ?? undefined
-      }),
-    )
+          verified = (yield* inspect) ?? undefined
+
+          return undefined
+        }),
+      )
+
+      if (!published) {
+        return
+      }
+
+      const valid = yield* matchesJournalCoverage(reader, published).pipe(
+        Effect.updateService(
+          ThreadReadPolicy,
+          (policy) => () => (policy() === 'Command' ? 'Command' : 'Wait'),
+        ),
+      )
+
+      if (valid) {
+        return
+      }
+
+      prior = published
+    }
   })
 }
 
