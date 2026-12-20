@@ -98,6 +98,30 @@ test('keeps live workers in one thread from blocking another thread', async () =
   expect(result).toEqual({ _tag: 'Done', value: '42' })
 })
 
+test('a rejected pooled start sends the protocol error to the waiting cell', async () => {
+  const output = new CellStream()
+
+  const result = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { wasm } = yield* compileCellRuntime
+
+        const worker = yield* openCellWorker(
+          { wasm, source: '1', tools: [{ name: '', help: 'invalid' }] },
+          new Map(),
+          thread,
+          output,
+        )
+
+        return yield* worker.receive
+      }),
+    ).pipe(Effect.provide(CellWorkerPool.layer), hangGuard),
+  )
+
+  expect(result).toEqual({ _tag: 'Error', message: 'Invalid cell worker message.' })
+  expect(output.drain('Collected')).toBeUndefined()
+})
+
 test('delivers buffered prints at suspension and again after rendering the final value', async () => {
   const result = await Effect.runPromise(
     Effect.scoped(
