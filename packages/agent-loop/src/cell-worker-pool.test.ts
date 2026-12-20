@@ -323,6 +323,7 @@ test('interrupting a pooled cell retires its worker before a replacement can run
     Effect.gen(function* () {
       const { wasm } = yield* compileCellRuntime
       const workers = new Map<ThreadId, number>()
+      const shutdown: Array<string> = []
 
       const call = yield* Effect.scoped(
         Effect.gen(function* () {
@@ -331,13 +332,14 @@ test('interrupting a pooled cell retires its worker before a replacement can run
             workers,
             thread,
             new CellStream(),
+            (receipt) => shutdown.push(receipt),
           )
 
           return yield* worker.receive
         }),
       )
 
-      const interrupted = yield* hosts.settled
+      const interrupted = { ...hosts.counts(), shutdown: shutdown.slice(), slots: workers.size }
 
       const replacement = yield* openCellWorker(
         { wasm, tools: [], source: '3' },
@@ -351,13 +353,14 @@ test('interrupting a pooled cell retires its worker before a replacement can run
       Effect.scoped,
       Effect.provide(CellWorkerPool.layer),
       Effect.provideService(CellWorkerFactory, hosts.create),
+      Effect.provide(TestClock.layer()),
       Effect.timeout('30 seconds'),
     ),
   )
 
   expect(observed).toMatchObject({
     call: { _tag: 'Call', name: 'wait' },
-    interrupted: { started: 1, closed: 1 },
+    interrupted: { started: 1, closed: 1, shutdown: ['Closed'], slots: 0 },
     next: { _tag: 'Done', value: '3' },
   })
 
