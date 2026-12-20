@@ -225,6 +225,15 @@ test('interrupting a pooled cell retires its worker before a replacement can run
       const { wasm } = yield* compileCellRuntime
       const workers = new Map<ThreadId, number>()
 
+      const warm = yield* Effect.scoped(
+        openCellWorker({ wasm, tools: [], source: '2' }, workers, thread, new CellStream()).pipe(
+          Effect.flatMap(({ receive }) => receive),
+        ),
+      )
+
+      expect(warm).toEqual({ _tag: 'Done', value: '2' })
+      expect(hosts.counts()).toEqual({ started: 1, closed: 0 })
+
       const call = yield* Effect.scoped(
         Effect.gen(function* () {
           const worker = yield* openCellWorker(
@@ -234,7 +243,11 @@ test('interrupting a pooled cell retires its worker before a replacement can run
             new CellStream(),
           )
 
-          return yield* worker.receive
+          const pending = yield* worker.receive
+
+          expect(hosts.counts()).toEqual({ started: 1, closed: 0 })
+
+          return pending
         }),
       )
 

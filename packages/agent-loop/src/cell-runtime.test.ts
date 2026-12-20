@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import { Deferred, Effect, Scope } from 'effect'
+import { Deferred, Effect } from 'effect'
 
 import type { RetainedText } from './cell-output.ts'
 import { workerFlag } from './cell-protocol.ts'
@@ -55,12 +55,13 @@ test('closes the worker and frees its slot after interrupting a busy QuickJS cel
 
 test('keeps live workers in one thread from blocking another thread', async () => {
   const workers = new Map<ThreadId, number>()
+  const heldShutdowns: Array<string> = []
+  const overflowShutdowns: Array<string> = []
 
-  const { saturated, result } = await Effect.runPromise(
-    Effect.scopedWith((scope) =>
+  await Effect.runPromise(
+    Effect.scoped(
       Effect.gen(function* () {
         const { wasm } = yield* compileCellRuntime
-        const open = Scope.provide(scope)
 
         const pending = {
           wasm,
@@ -68,34 +69,54 @@ test('keeps live workers in one thread from blocking another thread', async () =
           tools: [{ name: 'hold', help: '' }],
         }
 
-        for (let i = 0; i < 8; i++) {
-          yield* open(openCellWorker(pending, workers, thread, new CellStream()))
-        }
-
-        const saturated = yield* Effect.result(
-          open(openCellWorker(pending, workers, thread, new CellStream())),
+        const held = yield* Effect.forEach(Array.from({ length: 8 }), () =>
+          openCellWorker(pending, workers, thread, new CellStream(), (status) =>
+            heldShutdowns.push(status),
+          ),
         )
 
-        const other = yield* open(
+        const saturated = yield* Effect.result(
+          openCellWorker(pending, workers, thread, new CellStream()),
+        )
+
+        expect(saturated).toMatchObject({
+          _tag: 'Failure',
+          failure: { message: 'No JavaScript cell workers available.' },
+        })
+
+        const overflow = yield* Effect.scoped(
           openCellWorker(
             { wasm, source: '6 * 7', tools: [] },
             workers,
             ThreadId.make('other'),
             new CellStream(),
-          ),
+            (status) => overflowShutdowns.push(status),
+          ).pipe(Effect.flatMap(({ receive }) => receive)),
         )
 
-        return { saturated, result: yield* other.receive }
+        expect(overflow).toEqual({ _tag: 'Done', value: '42' })
+        expect(overflowShutdowns).toEqual(['Closed'])
+
+        for (const worker of held) {
+          const call = yield* worker.receive
+
+          if (call._tag !== 'Call') {
+            return yield* Effect.die('Expected a pending call in the saturated thread.')
+          }
+
+          yield* worker.send({
+            _tag: 'Result',
+            id: call.id,
+            result: { _tag: 'Success', value: 'released' },
+          })
+
+          expect(yield* worker.receive).toEqual({ _tag: 'Done', value: 'released' })
+        }
       }),
     ).pipe(Effect.provide(CellWorkerPool.layer), hangGuard),
   )
 
-  expect(saturated).toMatchObject({
-    _tag: 'Failure',
-    failure: { message: 'No JavaScript cell workers available.' },
-  })
-
-  expect(result).toEqual({ _tag: 'Done', value: '42' })
+  expect(heldShutdowns).toEqual([])
 })
 
 test('a rejected pooled start sends the protocol error to the waiting cell', async () => {
