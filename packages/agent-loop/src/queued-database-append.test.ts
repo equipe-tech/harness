@@ -224,6 +224,37 @@ const scenario = Effect.gen(function* () {
       }),
     )
 
+    const failedCommit = yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* server.writer.sql`PRAGMA foreign_keys = ON`
+
+        other.exec(`
+          CREATE TABLE parent (id INTEGER PRIMARY KEY);
+          CREATE TABLE child (parent_id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED);
+          CREATE TRIGGER invalid_parent AFTER INSERT ON thread_events
+          WHEN NEW.thread_id = 'commit-b'
+          BEGIN INSERT INTO child VALUES (1); END;
+        `)
+
+        const hints: Array<string> = []
+
+        yield* server.subscribeHistory(undefined, () => hints.push('commit'))
+
+        const pending = yield* queued(
+          Effect.gen(function* () {
+            return [yield* queue('commit-a'), yield* queue('commit-b')]
+          }),
+        )
+
+        const results = yield* Fiber.joinAll(pending)
+        const counts = rows().filter(([name]) => String(name).startsWith('commit-'))
+
+        return { results, counts, hints }
+      }),
+    )
+
+    const next = yield* store.append(ThreadId.make('commit-a'), stop)
+
     const bounded = yield* Effect.gen(function* () {
       const before = replies
 
@@ -246,7 +277,7 @@ const scenario = Effect.gen(function* () {
       return { sequences: saved.flat(), messages: replies - before, abandoned }
     })
 
-    return { batch, lost, order, delayed, rollback, bounded }
+    return { batch, lost, order, delayed, rollback, failedCommit, next: next.sequence, bounded }
   }).pipe(Effect.provide(ThreadStore.sqlite(filename)), Effect.provide(workers))
 })
 
@@ -309,6 +340,16 @@ test('a transaction-wide rollback leaves every member without events or hints', 
     counts: [],
     hints: [],
   })
+})
+
+test('a deferred constraint rejects both receipts and leaves the writer ready for sequence one', () => {
+  expect(observed.failedCommit).toEqual({
+    results: ['append', 'append'],
+    counts: [],
+    hints: [],
+  })
+
+  expect(observed.next).toBe(1)
 })
 
 test('abandoning the last checkout frees the writer and the next burst splits at sixteen', () => {
