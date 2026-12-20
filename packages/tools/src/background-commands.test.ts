@@ -61,6 +61,35 @@ test('tracks each log subscription independently when threads share a listener',
   expect(closed).toEqual([threadId, other, other])
 })
 
+test('closing one of two identical log subscriptions leaves the other active', () => {
+  const clock = Effect.runSync(Clock.Clock)
+  const { background, notify } = makeBackgroundCommands(new Map(), clock)
+  const target = { threadId, commandId: 7 }
+
+  const job = new BackgroundSession(7, blocked, clock, (command, change) =>
+    notify(threadId, command.id, command, change),
+  )
+
+  job.publish()
+
+  const lines: Array<string> = []
+  const listener = () => lines.push(job.command.lastLine)
+  const first = background.subscribe(listener, target)
+  const second = background.subscribe(listener, target)
+
+  job.append('first\n')
+
+  first()
+
+  job.append('second\n')
+
+  second()
+
+  job.append('third\n')
+
+  expect(lines).toEqual(['first', 'first', 'second'])
+})
+
 test('an old disposer cannot cancel a reopened log', () => {
   const { background, notify } = makeBackgroundCommands(new Map(), Effect.runSync(Clock.Clock))
   const closed: Array<number> = []
