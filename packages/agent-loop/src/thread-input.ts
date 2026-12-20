@@ -5,7 +5,7 @@ import type { AttachmentId } from '@harness/contracts/input-attachment'
 import { mentionsFit, sameMentions } from '@harness/contracts/mention'
 import type { Mention, SubmittedMention } from '@harness/contracts/mention'
 import { fitsQuestions, QuestionReply, replyText } from '@harness/contracts/question'
-import type { Delivery } from '@harness/contracts/thread-event'
+import type { Delivery, ThreadEvent } from '@harness/contracts/thread-event'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import { Data, Effect, Schema } from 'effect'
 
@@ -158,6 +158,11 @@ const commitAnswer = Effect.fnUntraced(function* (
   ])
 })
 
+const availableWorkers = (
+  mentions: ReadonlyArray<SubmittedMention>,
+  events: ReadonlyArray<ThreadEvent>,
+) => (mentions.some(({ target }) => target._tag === 'Worker') ? delegatedWorkers(events) : [])
+
 const ownWorkers = (mentions: ReadonlyArray<SubmittedMention>, workers: ReadonlyArray<ThreadId>) =>
   mentions.every(({ target }) => target._tag !== 'Worker' || workers.includes(target.thread))
 
@@ -243,7 +248,7 @@ export const commitThreadInput = Effect.fnUntraced(function* (
     submission,
     imageInput,
     attachmentStore,
-    delegatedWorkers(events),
+    availableWorkers(mentions, events),
   )
 
   yield* store.append(threadId, {

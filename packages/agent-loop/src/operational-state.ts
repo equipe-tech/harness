@@ -27,6 +27,7 @@ export type OperationalState = {
   readonly length: number
   readonly ordered: boolean
   readonly lastSequence: number
+  readonly submissions: HashMap.HashMap<InputId, QueuedInput | Answer>
   readonly queued: ReadonlyMap<InputId, QueuedInput>
   readonly accountChange: number
   readonly bindings: HashMap.HashMap<RunId, ReadonlyArray<string>>
@@ -35,6 +36,7 @@ export type OperationalState = {
   readonly tasks: HashMap.HashMap<RunId, RunTasks>
   readonly questions: HashMap.HashMap<RunId, QuestionEvent>
   readonly answers: HashMap.HashMap<RunId, ReadonlyArray<Answer>>
+  readonly commands: ReadonlyMap<number, RunId>
   readonly cells: CellBook
   readonly calls: CallRecovery
   readonly withheld: { readonly input: number; readonly cell: number }
@@ -45,6 +47,7 @@ export const emptyOperationalState: OperationalState = {
   length: 0,
   ordered: true,
   lastSequence: Number.NEGATIVE_INFINITY,
+  submissions: HashMap.empty(),
   queued: new Map(),
   accountChange: 0,
   bindings: HashMap.empty(),
@@ -53,6 +56,7 @@ export const emptyOperationalState: OperationalState = {
   tasks: HashMap.empty(),
   questions: HashMap.empty(),
   answers: HashMap.empty(),
+  commands: new Map(),
   cells: emptyCellBook,
   calls: emptyCallRecovery,
   withheld: { input: 0, cell: 0 },
@@ -71,9 +75,17 @@ type Draft = {
   -readonly [Key in keyof OperationalState]: OperationalState[Key]
 }
 
+const recordSubmission = (draft: Draft, event: QueuedInput | Answer) => {
+  if (!HashMap.has(draft.submissions, event.inputId)) {
+    draft.submissions = HashMap.set(draft.submissions, event.inputId, event)
+  }
+}
+
 const queue =
   (draft: Draft, queued: ReturnType<typeof copyOnWrite<InputId, QueuedInput>>) =>
   (event: QueuedInput, index: number) => {
+    recordSubmission(draft, event)
+
     queued.write().set(event.inputId, event)
 
     if (event.account !== undefined && !HashMap.has(draft.queuedAccounts, event.inputId)) {
@@ -113,6 +125,8 @@ const recordRun = (draft: Draft, event: ThreadEvent, index: number) => {
   } else if (event._tag === 'QuestionAsked') {
     draft.questions = HashMap.set(draft.questions, event.runId, event)
   } else if (event._tag === 'QuestionAnswered') {
+    recordSubmission(draft, event)
+
     draft.questions = HashMap.set(draft.questions, event.runId, event)
 
     draft.answers = appended(draft.answers, event.runId, event)
@@ -134,6 +148,20 @@ const recordAccount = (draft: Draft, event: ThreadEvent) => {
   }
 }
 
+export const commandDraft = (source = emptyOperationalState.commands) => {
+  const open = copyOnWrite(source)
+
+  const advance = (event: ThreadEvent) => {
+    if (event._tag === 'CommandSessionOpened') {
+      open.write().set(event.sessionId, event.runId)
+    } else if (event._tag === 'CommandSessionClosed' && open.read().has(event.sessionId)) {
+      open.write().delete(event.sessionId)
+    }
+  }
+
+  return { advance, read: open.read, write: open.write }
+}
+
 export const extendOperationalState = (
   state: OperationalState,
   events: ReadonlyArray<ThreadEvent>,
@@ -141,6 +169,7 @@ export const extendOperationalState = (
   const draft: Draft = { ...state }
   const queued = copyOnWrite(state.queued)
   const inputs = inputSteps(draft, queued)
+  const commands = commandDraft(state.commands)
   const cells = cellDraft(state.cells)
   const calls = callRecoveryDraft(state.calls)
 
@@ -168,6 +197,8 @@ export const extendOperationalState = (
       recordAccount(draft, event)
     }
 
+    commands.advance(event)
+
     cells.advance(event)
 
     calls.advance(event, index)
@@ -177,6 +208,7 @@ export const extendOperationalState = (
     ...draft,
     length: events.length,
     queued: queued.read(),
+    commands: commands.read(),
     cells: cells.publish(),
     calls: calls.publish(),
   }

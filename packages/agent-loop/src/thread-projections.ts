@@ -11,6 +11,7 @@ import { recoveredCalls } from './call-recovery.ts'
 import { callKey, cellInventory } from './cell-collection.ts'
 import { contextProjection } from './context-prefix.ts'
 import { appendHistory, operationalState } from './history-lineage.ts'
+import { commandDraft } from './operational-state.ts'
 import type { OperationalState } from './operational-state.ts'
 import { projectPendingCalls, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 import { toolProgress } from './tool-history.ts'
@@ -103,12 +104,19 @@ export const contextMessages = contextProjection(collectMessages, (earlier, rece
   return messages
 })
 
-export const submittedInput = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) =>
-  events.find(
+export const submittedInput = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) => {
+  const state = operationalState(events)
+
+  if (state) {
+    return Option.getOrUndefined(HashMap.get(state.submissions, inputId))
+  }
+
+  return events.find(
     (event): event is Extract<ThreadEvent, { _tag: 'InputQueued' | 'QuestionAnswered' }> =>
       (event._tag === 'InputQueued' || event._tag === 'QuestionAnswered') &&
       event.inputId === inputId,
   )
+}
 
 export const isQueuedInput = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) =>
   operationalState(events)?.queued.has(inputId) ??
@@ -152,6 +160,22 @@ export const pendingInput = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<
   const pending = [...queued.values()]
 
   return pending.some(({ sequence }) => sequence > accountChange) ? pending : []
+}
+
+export const openCommandSessions = (events: ReadonlyArray<ThreadEvent>) => {
+  const state = operationalState(events)
+
+  if (state) {
+    return new Map(state.commands)
+  }
+
+  const open = commandDraft()
+
+  for (const event of events) {
+    open.advance(event)
+  }
+
+  return open.write()
 }
 
 const parkedCalls = (events: ReadonlyArray<ThreadEvent>) => {

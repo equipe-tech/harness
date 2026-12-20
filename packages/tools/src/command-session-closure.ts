@@ -1,23 +1,11 @@
+import { openCommandSessions } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import type { RunId, ThreadId } from '@harness/contracts/ids'
-import type { ThreadEvent } from '@harness/contracts/thread-event'
+import type { ThreadId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 
 import { CommandSessions } from './command-sessions.ts'
 
-export const openCommandSessions = (events: ReadonlyArray<ThreadEvent>) => {
-  const open = new Map<number, RunId>()
-
-  for (const event of events) {
-    if (event._tag === 'CommandSessionOpened') {
-      open.set(event.sessionId, event.runId)
-    } else if (event._tag === 'CommandSessionClosed') {
-      open.delete(event.sessionId)
-    }
-  }
-
-  return open
-}
+export { openCommandSessions }
 
 export const closeLostCommandSessions = Effect.fnUntraced(function* (threadId: ThreadId) {
   const store = yield* ThreadStore
