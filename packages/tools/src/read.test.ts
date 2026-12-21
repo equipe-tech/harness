@@ -56,6 +56,25 @@ test('caps UTF-8 output at a complete line and returns the next offset', () => {
   })
 })
 
+test('resumes at the numbered UTF-8 line trimmed across scan blocks to fit the notice', async () => {
+  const skipped = 'x'.repeat(256 * 1024 - Buffer.byteLength('\n📘\n') - 1)
+  const omitted = 'é'.repeat(25_594)
+  const page = `${skipped}\n📘\n${omitted}\n`
+
+  const readPage = (offset: number, tail = '') =>
+    readTextStream(
+      new Blob([page, tail]).stream(),
+      { path: 'page.txt', offset, limit: 2, lineNumbers: true },
+      new AbortController().signal,
+    )
+
+  expect(await readPage(2)).toBe(`2: 📘\n3: ${omitted}\n`)
+
+  expect(await readPage(2, 'end')).toBe('2: 📘\n\n[More lines exist. Use offset=3 to continue.]')
+
+  expect(await readPage(3, 'end')).toBe(`3: ${omitted}\n4: end`)
+})
+
 test('reports an oversized first line without spilling and can continue past it', () =>
   withFile('📘'.repeat(25_000) + '\nnext\n', async (directory) => {
     expect(await readFrom(directory)).toBe(

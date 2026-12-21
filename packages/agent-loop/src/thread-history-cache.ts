@@ -334,7 +334,7 @@ const historyReader = (
   })
 
   const detailBase = (threadId: ThreadId, watched: boolean) => {
-    const cached = histories.peek(threadId)
+    const cached = histories.peek(threadId) ?? histories.peekReserve(threadId)
     const detail = watched ? histories.detail(threadId) : undefined
 
     if (
@@ -417,6 +417,8 @@ const historyReader = (
       watch: (id: ThreadId) => Effect.asVoid(RcMap.get(watching, id)),
       detail: (id: ThreadId) =>
         detail(id).pipe(Effect.catchIf(missingHistoryRevisions, () => Effect.sync(discard))),
+      startCheckpointWriter: (writer: SqlClient.SqlClient) =>
+        checkpoints.startWriter(writer, histories.peek),
       checkpoint: (writer: SqlClient.SqlClient, id: ThreadId) =>
         checkpoints.write(writer, id, histories.peek(id)),
       read: (threadId: ThreadId) => load(threadId),
