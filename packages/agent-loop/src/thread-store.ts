@@ -23,7 +23,7 @@ import {
 } from './open-task-runs.ts'
 import { installProjectionRevisions, projectionRevisionsReady } from './projection-revisions.ts'
 import { EventRow, readSavedHistory, toEvent } from './saved-thread-history.ts'
-import { makeLogReader } from './saved-thread-log.ts'
+import { makeLogReader, readEventSources } from './saved-thread-log.ts'
 import {
   batchThreadLookup,
   ReaderPriority,
@@ -68,6 +68,10 @@ export class ThreadStore extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
     readonly read: (
       threadId: ThreadId,
+    ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
+    readonly readForSequence: (
+      threadId: ThreadId,
+      sequence: number,
     ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
     readonly readForFollow: (
       threadId: ThreadId,
@@ -415,6 +419,9 @@ const makeStore = (
   const write = eventWriter(sql)
   const saved = readSavedHistory(sql)
 
+  const read = (threadId: ThreadId) =>
+    (database ? database.history.read(threadId) : saved(threadId)).pipe(Effect.mapError(readError))
+
   const commit = (threadId: ThreadId, events: ReadonlyArray<ThreadEventData>) => {
     if (events.length === 0) {
       return Effect.succeed([])
@@ -451,9 +458,14 @@ const makeStore = (
     append: (threadId, event) =>
       commit(threadId, [event]).pipe(Effect.map((saved) => Arr.getUnsafe(saved, 0))),
     appendBatch: commit,
-    read: (threadId) =>
-      (database ? database.history.read(threadId) : saved(threadId)).pipe(
+    read,
+    readForSequence: (threadId, sequence) =>
+      (database
+        ? database.history.readForSequence(threadId, sequence)
+        : readEventSources(sql, threadId, sequence)
+      ).pipe(
         Effect.mapError(readError),
+        Effect.flatMap((events) => (events ? Effect.succeed(events) : read(threadId))),
       ),
     readForFollow: (threadId, after) =>
       (database ? database.history.readForFollow(threadId, after) : saved(threadId)).pipe(

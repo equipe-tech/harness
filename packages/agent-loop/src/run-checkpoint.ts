@@ -6,6 +6,7 @@ import { Effect, Exit, Fiber, Option, Queue, Schema } from 'effect'
 import type { Cause } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import { ToolSourceBytes } from './archived-tool-sources.ts'
 import { followHistory } from './history-lineage.ts'
 import type { CachedHistory } from './history-retention.ts'
 import {
@@ -24,23 +25,27 @@ const Fingerprints = Schema.Uint8ArrayFromBase64.check(
   Schema.makeFilter((bytes) => bytes.byteLength % BigUint64Array.BYTES_PER_ELEMENT === 0),
 )
 
+const fields = {
+  endian: Schema.Literal(endianness()),
+  schema: Schema.Int,
+  revision: Schema.Natural,
+  through: ThreadSequence,
+  count: ThreadSequence,
+  cut: Schema.Struct({ sequence: ThreadSequence, firstKept: ThreadSequence }),
+  earlier: Schema.Array(ThreadSequence),
+  runs: Fingerprints,
+  inputs: Fingerprints,
+  responses: Fingerprints,
+  cells: Fingerprints,
+  journals: Fingerprints,
+  drafts: Fingerprints,
+}
+
 const Checkpoint = Schema.fromJsonString(
-  Schema.Struct({
-    format: Schema.Literal(1),
-    endian: Schema.Literal(endianness()),
-    schema: Schema.Int,
-    revision: Schema.Natural,
-    through: ThreadSequence,
-    count: ThreadSequence,
-    cut: Schema.Struct({ sequence: ThreadSequence, firstKept: ThreadSequence }),
-    earlier: Schema.Array(ThreadSequence),
-    runs: Fingerprints,
-    inputs: Fingerprints,
-    responses: Fingerprints,
-    cells: Fingerprints,
-    journals: Fingerprints,
-    drafts: Fingerprints,
-  }),
+  Schema.Union([
+    Schema.Struct({ format: Schema.Literal(1), ...fields }),
+    Schema.Struct({ format: Schema.Literal(2), ...fields, toolSources: ToolSourceBytes }),
+  ]),
 )
 
 type Checkpoint = typeof Checkpoint.Type
@@ -51,6 +56,17 @@ const decode = Schema.decodeUnknownOption(Checkpoint)
 const checksum = (id: ThreadId, text: string) =>
   Bun.hash.wyhash(text, Bun.hash.wyhash(id)).toString(16)
 
+const encodeCheckpoint = (checkpoint: Checkpoint, sources: Uint32Array | undefined) => {
+  const withinBudget = (data: Checkpoint) =>
+    encode(data).pipe(Option.filter((text) => text.length <= maxBytes))
+
+  return sources
+    ? withinBudget({ ...checkpoint, format: 2, toolSources: new Uint8Array(sources.buffer) }).pipe(
+        Option.orElse(() => withinBudget(checkpoint)),
+      )
+    : withinBudget(checkpoint)
+}
+
 const save = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   id: ThreadId,
@@ -59,7 +75,9 @@ const save = Effect.fnUntraced(function* (
 ) {
   const through = events.at(-1)?.sequence
 
-  if (through === undefined || identifierCharacters(archive) * 2 > maxBytes) {
+  const indexBytes = identifierCharacters(archive) * Uint16Array.BYTES_PER_ELEMENT
+
+  if (through === undefined || indexBytes - (archive.toolSources?.byteLength ?? 0) > maxBytes) {
     return
   }
 
@@ -73,7 +91,7 @@ const save = Effect.fnUntraced(function* (
     earlier.push(event.sequence)
   }
 
-  const encoded = encode({
+  const checkpoint: Checkpoint = {
     format: 1,
     endian: endianness(),
     schema,
@@ -88,9 +106,14 @@ const save = Effect.fnUntraced(function* (
     cells: archive.cells.bytes,
     journals: archive.journals.bytes,
     drafts: archive.drafts.bytes,
-  })
+  }
 
-  if (Option.isNone(encoded) || encoded.value.length > maxBytes) {
+  const encoded = encodeCheckpoint(
+    checkpoint,
+    indexBytes <= maxBytes ? archive.toolSources : undefined,
+  )
+
+  if (Option.isNone(encoded)) {
     return
   }
 
@@ -110,6 +133,8 @@ const save = Effect.fnUntraced(function* (
 
 const archiveOf = (data: Checkpoint): Archive => ({
   cut: data.cut,
+  toolSources:
+    data.format === 2 ? new Uint32Array(new Uint8Array(data.toolSources).buffer) : undefined,
   runs: new ArchivedIds(data.runs),
   inputs: new ArchivedIds(data.inputs),
   responses: new ArchivedIds(data.responses),

@@ -229,6 +229,9 @@ export const searchEvents = (stored: ReadonlyArray<ThreadEvent>, query: string, 
 const isRange = ({ through, topic, userQuery }: RecallRequest) =>
   through !== undefined || topic !== undefined || userQuery !== undefined
 
+export const recallSequence = (request: RecallRequest) =>
+  request.query === undefined && !isRange(request) ? request.sequence : undefined
+
 const readRange = (history: ReadonlyArray<ThreadEvent>, range: RecallRange, overview: boolean) => {
   const { sequence, through, topic, userQuery, asOf } = range
 

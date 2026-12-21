@@ -2,6 +2,7 @@ import type { CellId, InputId, ResponseId, RunId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Option, Predicate } from 'effect'
 
+import { archiveToolSources } from './archived-tool-sources.ts'
 import { waitedCell } from './cell-collection.ts'
 import { followHistory, operationalState } from './history-lineage.ts'
 import type { OperationalState } from './operational-state.ts'
@@ -69,6 +70,7 @@ export class ArchivedIds<Id extends string> {
 
 export type Archive = {
   readonly cut: Cut
+  readonly toolSources: Uint32Array | undefined
   readonly drafts: ArchivedIds<ResponseId>
   readonly runs: ArchivedIds<RunId>
   readonly responses: ArchivedIds<ResponseId>
@@ -307,13 +309,15 @@ export const identifierCharacters = ({
   cells,
   journals,
   drafts,
+  toolSources,
 }: Archive) =>
   runs.characters +
   inputs.characters +
   responses.characters +
   cells.characters +
   journals.characters +
-  drafts.characters
+  drafts.characters +
+  (toolSources?.byteLength ?? 0) / Uint16Array.BYTES_PER_ELEMENT
 
 const updatedArchive = (previous: Archive | undefined, { firstKept, sequence }: Cut) => {
   const runs = new Set<RunId>()
@@ -322,8 +326,11 @@ const updatedArchive = (previous: Archive | undefined, { firstKept, sequence }: 
   const cells = new Set<CellId>()
   const journals = new Set<CellId>()
   const drafts = new Set<ResponseId>()
+  const tools = archiveToolSources(previous ? previous.toolSources : new Uint32Array())
 
   const remove = (event: ThreadEvent) => {
+    tools.add(event)
+
     if ('runId' in event) {
       runs.add(event.runId)
     }
@@ -354,9 +361,14 @@ const updatedArchive = (previous: Archive | undefined, { firstKept, sequence }: 
         drafts.add(event.responseId)
       }
     },
-    journals,
+    journal: (id: CellId, event: ThreadEvent) => {
+      journals.add(id)
+
+      tools.add(event)
+    },
     finish: (): Archive => ({
       cut: { firstKept, sequence },
+      toolSources: tools.finish(),
       runs: new ArchivedIds(runs, previous?.runs),
       inputs: new ArchivedIds(inputs, previous?.inputs),
       responses: new ArchivedIds(responses, previous?.responses),
@@ -387,7 +399,7 @@ const selectExchanges = (source: RunHistory, state: OperationalState, cut: Cut) 
     if (settled(event)) {
       draft.remove(event)
     } else if (id !== undefined && journals.has(id)) {
-      draft.journals.add(id)
+      draft.journal(id, event)
     } else {
       const size = source.sizes[index] ?? 0
 

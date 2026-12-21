@@ -33,13 +33,17 @@ const history = Effect.gen(function* () {
     }
   }
 
+  const recall = (request: Schema.Json) =>
+    tool
+      .prepare(request, true)
+      .pipe(Effect.flatMap((call) => call.run({ threadId, runId, toolCallId, workingDirectory })))
+
   const lookup = (log: Schema.Json) =>
-    tool.prepare({ log }, true).pipe(
-      Effect.flatMap((call) => call.run({ threadId, runId, toolCallId, workingDirectory })),
+    recall({ log }).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))),
     )
 
-  return { save, lookup }
+  return { save, lookup, recall }
 }).pipe(Effect.provide(BunFileSystem.layer))
 
 const completed = (item: Schema.Json) => ({
@@ -51,6 +55,89 @@ const completed = (item: Schema.Json) => ({
 
 const answer = completed({ _tag: 'AssistantText', text: 'Arriving at noon' })
 const invalid = { _tag: 'InputQueued' }
+
+const queued = (inputId: string, text: string) => ({
+  _tag: 'InputQueued',
+  inputId,
+  text,
+  delivery: 'Interrupt',
+})
+
+const accepted = (inputId: string) => ({ _tag: 'InputAccepted', inputId, runId })
+
+test('recalls one message without decoding an unrelated invalid event', async () => {
+  await Effect.gen(function* () {
+    const { save, recall } = yield* history
+
+    save(
+      invalid,
+      queued('seat', 'Window'),
+      accepted('seat'),
+      answer,
+      { _tag: 'QuestionAnswered', inputId: 'gate', runId, toolCallId, text: 'A6' },
+      invalid,
+      { ...queued('resume', 'Continue'), continuation: true },
+      accepted('resume'),
+    )
+
+    expect(yield* recall({ sequence: 2, offset: 3 })).toBe(
+      '[2] user input\nCharacters 3-6 of 6. End of the event.\n\ndow',
+    )
+
+    expect(yield* recall({ sequence: 4 })).toBe(
+      '[4] assistant text\nCharacters 0-16 of 16. End of the event.\n\nArriving at noon',
+    )
+
+    expect(yield* recall({ sequence: 5 })).toBe(
+      '[5] user answer\nCharacters 0-2 of 2. End of the event.\n\nA6',
+    )
+
+    expect(yield* recall({ sequence: 7 })).toStartWith('[7] run note\n')
+
+    expect(yield* Effect.flip(recall({ sequence: 9 }))).toMatchObject({
+      message: 'Event 9 has no text to recall.',
+    })
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('finds delayed acceptance by input ID and keeps the rest of a requested range', async () => {
+  await Effect.gen(function* () {
+    const { save, recall } = yield* history
+
+    save(
+      queued('seat', 'Window'),
+      queued('meal', 'Pasta'),
+      accepted('seat'),
+      queued('bag', 'Carry-on'),
+      accepted('meal'),
+      answer,
+      answer,
+    )
+
+    expect(yield* recall({ sequence: 1 })).toBe(
+      '[1] user input\nCharacters 0-6 of 6. End of the event.\n\nWindow',
+    )
+
+    expect(yield* recall({ sequence: 2 })).toBe(
+      '[2] user input\nCharacters 0-5 of 5. End of the event.\n\nPasta',
+    )
+
+    expect(yield* Effect.flip(recall({ sequence: 4 }))).toMatchObject({
+      message: 'Event 4 has no text to recall.',
+    })
+
+    const range = yield* recall({ sequence: 6, through: 7 }).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))),
+    )
+
+    expect(range).toEqual({
+      events: [
+        { sequence: 6, label: 'assistant text', text: 'Arriving at noon' },
+        { sequence: 7, label: 'assistant text', text: 'Arriving at noon' },
+      ],
+    })
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
+})
 
 test('loads only the requested log sources and sequence interval before decoding', async () => {
   await Effect.gen(function* () {
@@ -76,6 +163,35 @@ const finished = (id: string, content: string) => ({
   toolCallId: id,
   runId,
   outcome: { _tag: 'Completed', content },
+})
+
+test('a single tool result still includes its arguments and excludes recall echoes', async () => {
+  await Effect.gen(function* () {
+    const { save, recall } = yield* history
+
+    save(
+      completed({
+        _tag: 'ToolCall',
+        name: 'read',
+        toolCallId: 'file',
+        arguments: { path: 'gate' },
+      }),
+      finished('file', 'A6'),
+      completed({
+        _tag: 'ToolCall',
+        name: 'recall',
+        toolCallId: 'search',
+        arguments: { topic: 'gate' },
+      }),
+      finished('search', 'echo'),
+    )
+
+    expect(yield* recall({ sequence: 2 })).toContain('Arguments:\n{"path":"gate"}')
+
+    expect(yield* Effect.flip(recall({ sequence: 4 }))).toMatchObject({
+      message: 'Event 4 has no text to recall.',
+    })
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
 test('keeps call arguments and excludes nested recall echoes outside a tool result range', async () => {
