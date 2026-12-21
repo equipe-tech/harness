@@ -3,8 +3,17 @@ import { expect, test } from 'bun:test'
 import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import { Effect, Layer, Option, Stream } from 'effect'
 
-import { matchAccount, ModelProvider, modelRouterLayer } from './model-provider.ts'
+import { imageAttachment, imageBase64, imageUpload } from './attachment.fixture.ts'
+import { appendContext } from './context-prefix.ts'
+import {
+  matchAccount,
+  ModelProvider,
+  modelRouterLayer,
+  readRequestImages,
+} from './model-provider.ts'
 import type { ModelRequest, ProviderAccount, ProviderEvent } from './model-provider.ts'
+import { contextMessages } from './thread-projections.ts'
+import type { ModelContext } from './thread-projections.ts'
 
 type ModelProviderAccounts = Effect.Effect<ReadonlyArray<ProviderAccount>>
 
@@ -20,6 +29,60 @@ const request: ModelRequest = {
   messages: [],
   tools: [],
 }
+
+const prompt = (sequence: number, image: boolean): ModelContext => ({
+  summary: Option.none(),
+  held: [],
+  tail: [
+    {
+      _tag: 'Message',
+      sequence,
+      runId: request.runId,
+      message: {
+        _tag: 'UserMessage',
+        text: 'Inspect',
+        mentions: [],
+        attachments: image ? [imageAttachment] : [],
+      },
+    },
+  ],
+})
+
+test('a text-only request can grow to include an image in the next message', () => {
+  const earlier = prompt(1, false)
+
+  const send = (recent: ModelContext) =>
+    Effect.runSync(
+      readRequestImages({
+        ...request,
+        messages: contextMessages(appendContext(earlier, recent)),
+        readAttachment: () => Effect.succeed(imageUpload.bytes),
+      }),
+    )
+
+  const text = send(prompt(2, false))
+
+  expect(() => text(imageAttachment)).toThrow()
+  expect(send(prompt(2, true))(imageAttachment)).toBe(imageBase64)
+})
+
+test('a provider sending only the new text still checks earlier files without encoding them', () => {
+  const recent = prompt(2, false)
+  const input = { ...request, messages: contextMessages(appendContext(prompt(1, true), recent)) }
+  const encode = contextMessages(recent)
+  const missing = Effect.runSync(Effect.result(readRequestImages(input, encode)))
+
+  expect(missing).toMatchObject({ _tag: 'Failure', failure: { reason: 'AttachmentMissing' } })
+
+  const text = Effect.runSync(
+    readRequestImages(
+      { ...input, readAttachment: () => Effect.succeed(imageUpload.bytes) },
+      encode,
+    ),
+  )
+
+  expect(() => text(imageAttachment)).toThrow()
+})
 
 const fixture = (models = ['sample-a', 'sample-b']) => {
   const calls: Array<string> = []

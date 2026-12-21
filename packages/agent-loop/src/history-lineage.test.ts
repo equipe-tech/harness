@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test'
 
 import { CellId, InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
-import type { ThreadEventData } from '@harness/contracts/thread-event'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 
-import { followHistory } from './history-lineage.ts'
+import { appendHistory, followHistory, historyPrefix } from './history-lineage.ts'
+import { windowStart } from './history-scan.ts'
 import { sequenced } from './thread-events.test-utils.ts'
 import {
   contextMessages,
@@ -37,6 +38,63 @@ const held = (data: ReadonlyArray<ThreadEventData>) => {
 }
 
 const accountOf = ({ account }: PendingInput) => account
+
+test('a request between two appended events sees only the input queued at that point', () => {
+  const events = sequenced([
+    queued('first'),
+    { _tag: 'InputAccepted', runId, inputId },
+    { _tag: 'RunEnded', runId },
+    queued('second'),
+    { _tag: 'InputAccepted', runId, inputId },
+  ])
+
+  const first = events.slice(0, 1)
+
+  followHistory(undefined, first)
+
+  const ended = appendHistory(first, events.slice(1, 3))
+  const current = appendHistory(ended, events.slice(3))
+
+  const queuedPrefix = historyPrefix(current, 1)
+  const endedPrefix = historyPrefix(current, 3)
+
+  expect(queuedPrefix).toBe(first)
+  expect(endedPrefix).toBe(ended)
+  expect(pendingInput(queuedPrefix).map(accountOf)).toEqual(['first'])
+  expect(pendingInput(endedPrefix)).toEqual([])
+  expect(pendingInput(historyPrefix(current, 4)).map(accountOf)).toEqual(['second'])
+  expect(pendingInput(current)).toEqual([])
+})
+
+const endedAt = (sequence: number): ThreadEvent => ({
+  _tag: 'RunEnded',
+  runId,
+  sequence,
+  recordedAt: null,
+})
+
+test('the retained window starts at the first sequence at or beyond the cut', () => {
+  const events = [2, 4, 12, 16, 20].map(endedAt)
+
+  followHistory(undefined, events)
+
+  expect(windowStart(events, 1)).toBe(0)
+  expect(windowStart(events, 10)).toBe(2)
+  expect(windowStart(events, 16)).toBe(3)
+  expect(windowStart(events, 21)).toBe(5)
+})
+
+test('a gap in the array or a misplaced event breaks the contiguous tail', () => {
+  const sparse = [4, 12, 16].map(endedAt)
+
+  sparse[4] = endedAt(20)
+
+  for (const events of [sparse, [4, 12, 16, 8, 20].map(endedAt)]) {
+    followHistory(undefined, events)
+
+    expect(windowStart(events, 10)).toBe(4)
+  }
+})
 
 test('a stable response keeps its identity until a late tool result or item changes it', () => {
   const toolCallId = ToolCallId.make('read')

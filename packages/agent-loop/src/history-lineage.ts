@@ -5,7 +5,11 @@ import type { OperationalState } from './operational-state.ts'
 
 type History = ReadonlyArray<ThreadEvent>
 
-export type HistorySnapshot = { readonly state: OperationalState; readonly lineage: object }
+export type HistorySnapshot = {
+  readonly state: OperationalState
+  readonly lineage: object
+  readonly ancestors: ReadonlyArray<WeakRef<History>>
+}
 
 type Tail = { readonly snapshot: WeakRef<HistorySnapshot>; readonly source: WeakRef<History> }
 
@@ -26,7 +30,43 @@ const publish = (history: History, snapshot: HistorySnapshot) => {
   return snapshot
 }
 
+const nearestAncestor = (events: History, end: number) => {
+  const ancestors = snapshots.get(events)?.ancestors
+
+  if (ancestors) {
+    for (let index = ancestors.length - 1; index >= 0; index -= 1) {
+      const history = ancestors[index]?.deref()
+
+      if (history && history.length <= end) {
+        return history
+      }
+    }
+  }
+
+  return undefined
+}
+
+export const historyPrefix = (events: History, end: number): History => {
+  if (end === events.length) {
+    return events
+  }
+
+  const previous = nearestAncestor(events, end)
+
+  if (!previous || end - previous.length > searchDepth) {
+    return events.slice(0, end)
+  }
+
+  return previous.length === end
+    ? previous
+    : appendHistory(previous, events.slice(previous.length, end))
+}
+
 export const sharesPrefix = (history: History, source: History) => {
+  if (source === history || nearestAncestor(history, source.length) === source) {
+    return true
+  }
+
   for (let index = source.length - 1; index >= 0; index -= 1) {
     if (history[index] !== source[index]) {
       return false
@@ -50,9 +90,14 @@ const ancestor = (history: History, index: number) => {
     : undefined
 }
 
-const extend = (base: HistorySnapshot | undefined, history: History): HistorySnapshot => ({
+const extend = (
+  base: HistorySnapshot | undefined,
+  history: History,
+  ancestors: HistorySnapshot['ancestors'] = [],
+): HistorySnapshot => ({
   state: extendOperationalState(base?.state ?? emptyOperationalState, history),
   lineage: base?.lineage ?? {},
+  ancestors,
 })
 
 const discover = (history: History) => {
@@ -88,7 +133,11 @@ export const appendHistory = (history: History, added: History) => {
   const source = snapshots.get(history)
 
   if (source) {
-    publish(events, extend(source, events))
+    const ancestors = source.ancestors.slice(1 - searchDepth)
+
+    ancestors.push(new WeakRef(history))
+
+    publish(events, extend(source, events, ancestors))
   }
 
   return events

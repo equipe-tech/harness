@@ -87,9 +87,21 @@ const collectMessages = ({ summary, held, tail }: ModelContext): ReadonlyArray<M
   return messages
 }
 
-export const contextMessages = contextProjection(collectMessages, (earlier, recent) =>
-  earlier.concat(recent),
-)
+type Messages = ReadonlyArray<ModelMessage>
+
+type MessageBatches = { readonly earlier: Messages; readonly recent: Messages }
+
+const messageBatches = new WeakMap<Messages, MessageBatches>()
+
+export const requestMessageBatches = (messages: Messages) => messageBatches.get(messages)
+
+export const contextMessages = contextProjection(collectMessages, (earlier, recent) => {
+  const messages = earlier.concat(recent)
+
+  messageBatches.set(messages, { earlier, recent })
+
+  return messages
+})
 
 export const submittedInput = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) =>
   events.find(

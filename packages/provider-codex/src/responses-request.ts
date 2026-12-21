@@ -1,4 +1,6 @@
+import { hasRequestImages } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, RequestImages, Speed } from '@harness/agent-loop/model-provider'
+import { requestMessageBatches } from '@harness/agent-loop/thread-projections'
 import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-projections'
 import type { InputAttachment } from '@harness/contracts/input-attachment'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
@@ -113,6 +115,64 @@ const messageInput = (
   }
 }
 
+const appendMessages = (
+  items: Array<Schema.Json>,
+  messages: ModelRequest['messages'],
+  model: string,
+  images: RequestImages,
+) => {
+  for (const message of messages) {
+    for (const item of messageInput(message, model, images)) {
+      items.push(item)
+    }
+  }
+}
+
+type PreparedInput = {
+  readonly model: string
+  readonly items: ReadonlyArray<Schema.Json>
+}
+
+const prepared = new WeakMap<ModelRequest['messages'], PreparedInput>()
+
+const earlierInput = (prefix: ModelRequest['messages'], model: string, images: RequestImages) => {
+  const cached = prepared.get(prefix)
+
+  if (cached?.model === model) {
+    return cached.items
+  }
+
+  const items: Array<Schema.Json> = []
+
+  appendMessages(items, prefix, model, images)
+
+  if (!hasRequestImages(prefix)) {
+    prepared.set(prefix, { model, items })
+  }
+
+  return items
+}
+
+const requestInput = (
+  messages: ModelRequest['messages'],
+  model: string,
+  images: RequestImages,
+  systemPrompt: string,
+) => {
+  const batches = requestMessageBatches(messages)
+  const input: Array<Schema.Json> = [{ role: 'developer', content: systemPrompt }]
+
+  if (batches) {
+    for (const item of earlierInput(batches.earlier, model, images)) {
+      input.push(item)
+    }
+  }
+
+  appendMessages(input, batches?.recent ?? messages, model, images)
+
+  return input
+}
+
 const serviceTiers: Record<Speed, 'priority' | 'ultrafast' | undefined> = {
   standard: undefined,
   fast: 'priority',
@@ -134,10 +194,7 @@ export const responsesRequest = (
       store: false,
       include: ['reasoning.encrypted_content'],
       prompt_cache_key: key,
-      input: [
-        { role: 'developer', content: systemPrompt },
-        ...messages.flatMap((message) => messageInput(message, model, images)),
-      ],
+      input: requestInput(messages, model, images, systemPrompt),
       tools: tools.map(({ name, description, inputSchema, format }) =>
         format !== undefined
           ? { type: 'custom', name, description, format }

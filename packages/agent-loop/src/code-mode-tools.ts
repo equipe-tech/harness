@@ -15,7 +15,7 @@ import { delegateTool, delegateToolName, messageWorkerTool } from './task-delega
 import { recallToolName } from './thread-recall.ts'
 import type { ToolOutputSpill } from './tool-output.ts'
 import type { ToolInvocation, ToolOutcomeProjection } from './tool-pipeline.ts'
-import { compileTool, ToolFailure, ToolRegistry } from './tool-registry.ts'
+import { catalogFileOperations, compileTool, ToolFailure, ToolRegistry } from './tool-registry.ts'
 import type { Tool, ToolCallIdentity, ToolDefinition, ToolStop } from './tool-registry.ts'
 
 const defaultYieldMs = 10_000
@@ -205,9 +205,12 @@ export const codeModeCatalog = (
     ? [...worker, delegateTool(models), messageWorkerTool]
     : worker
 
+  const operations = catalogFileOperations(names)
+
   const workTools = (registry: ToolRegistry['Service']) =>
     ToolRegistry.of({
       definitions: work,
+      fileOperations: operations(registry),
       get: (name) => (names.has(name) ? registry.get(name) : Option.none()),
     })
 

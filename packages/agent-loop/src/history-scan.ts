@@ -203,7 +203,28 @@ export const historyFacts = (
 
 export type HistoryFacts = ReturnType<typeof historyFacts>
 
+const orderedWindowStart = (events: ReadonlyArray<ThreadEvent>, firstKept: number) => {
+  let start = 0
+  let end = events.length
+
+  while (start < end) {
+    const middle = start + Math.floor((end - start) / 2)
+
+    if ((events[middle]?.sequence ?? Number.NEGATIVE_INFINITY) >= firstKept) {
+      end = middle
+    } else {
+      start = middle + 1
+    }
+  }
+
+  return start
+}
+
 export const windowStart = (events: ReadonlyArray<ThreadEvent>, firstKept: number) => {
+  if (operationalState(events)?.ordered) {
+    return orderedWindowStart(events, firstKept)
+  }
+
   let start = events.length
 
   while (start > 0 && (events[start - 1]?.sequence ?? Number.NEGATIVE_INFINITY) >= firstKept) {

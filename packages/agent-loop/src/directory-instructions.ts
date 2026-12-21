@@ -2,22 +2,42 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 
 import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { InstructionFile, ThreadEvent } from '@harness/contracts/thread-event'
-import { Array as Arr, Context, Effect, FileSystem, Layer, Option } from 'effect'
+import { Array as Arr, Context, Effect, FileSystem, Layer, Option, RcMap, Ref } from 'effect'
 
-import { callKey } from './cell-collection.ts'
-import { operationalState } from './history-lineage.ts'
-import { latestCompaction, windowStart } from './history-scan.ts'
-import type { FileOperations } from './history-summary.ts'
+import { instructionPaths } from './instruction-paths.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
-import type { ToolWorkingDirectory } from './tool-registry.ts'
+import type { FileOperations, ToolWorkingDirectory } from './tool-registry.ts'
 
 type FoundInstructions = Omit<InstructionFile, 'changed'>
+
+type Lookup = {
+  readonly workingDirectory: string
+  readonly paths: ReadonlyArray<string>
+}
+
+const sharePending = (find: DirectoryInstructions['Service']['find']) =>
+  Effect.gen(function* () {
+    const pending: RcMap.RcMap<Lookup, ReadonlyArray<FoundInstructions>> = yield* RcMap.make({
+      lookup: (key: Lookup) =>
+        Effect.yieldNow.pipe(
+          Effect.andThen(() => RcMap.invalidate(pending, key)),
+          Effect.andThen(() => find(key.workingDirectory, key.paths)),
+        ),
+    })
+
+    return DirectoryInstructions.of({
+      find: (workingDirectory, paths) =>
+        Effect.scoped(RcMap.get(pending, { workingDirectory, paths })),
+    })
+  })
 
 const instructionFileName = 'AGENTS.md'
 
 const instructionByteLimit = 32 * 1024
 
 const eventTextLimit = 64 * 1024
+
+const readConcurrency = 8
 
 const withinEventLimit = (files: ReadonlyArray<InstructionFile>) => {
   const kept: Array<InstructionFile> = []
@@ -57,7 +77,7 @@ export class DirectoryInstructions extends Context.Service<
 >()('@harness/agent-loop/DirectoryInstructions') {
   static readonly layer = Layer.effect(
     DirectoryInstructions,
-    Effect.map(FileSystem.FileSystem, (fs) => {
+    Effect.flatMap(FileSystem.FileSystem, (fs) => {
       const nearestReal = (path: string): Effect.Effect<Option.Option<string>> =>
         fs.realPath(path).pipe(
           Effect.map(Option.some),
@@ -119,138 +139,57 @@ export class DirectoryInstructions extends Context.Service<
         )
       }
 
-      return DirectoryInstructions.of({
-        find: (workingDirectory, paths) =>
-          Effect.gen(function* () {
-            const root = yield* fs
-              .realPath(workingDirectory)
-              .pipe(Effect.orElseSucceed(() => resolve(workingDirectory)))
+      const active = Ref.makeUnsafe(0)
 
-            const chains = yield* Effect.forEach(paths, (path) => directoriesTo(root, path))
+      const find = Effect.fnUntraced(function* (
+        workingDirectory: string,
+        paths: ReadonlyArray<string>,
+      ) {
+        const root = yield* fs
+          .realPath(workingDirectory)
+          .pipe(Effect.orElseSucceed(() => resolve(workingDirectory)))
 
-            const files = yield* Effect.forEach([...new Set(chains.flat())], (directory) =>
-              readInstructions(root, directory),
-            )
+        const running = yield* Ref.get(active)
+        const concurrency = Math.max(1, Math.floor(readConcurrency / running))
 
-            return Arr.getSomes(files)
-          }),
+        const chains = yield* Effect.forEach(paths, (path) => directoriesTo(root, path), {
+          concurrency: paths.length < 2 ? 1 : concurrency,
+        })
+
+        const directories = [...new Set(chains.flat())]
+
+        const files = yield* Effect.forEach(
+          directories,
+          (directory) => readInstructions(root, directory),
+          {
+            concurrency: directories.length < 2 ? 1 : concurrency,
+          },
+        )
+
+        return Arr.getSomes(files)
       })
+
+      return sharePending((workingDirectory, paths) =>
+        Effect.acquireUseRelease(
+          Ref.update(active, (count) => count + 1),
+          () => find(workingDirectory, paths),
+          () => Ref.update(active, (count) => count - 1),
+        ),
+      )
     }),
   )
-}
-
-const contextStart = (events: ReadonlyArray<ThreadEvent>) =>
-  Option.match(latestCompaction(events), {
-    onNone: () => 0,
-    onSome: ({ firstKept }) => firstKept,
-  })
-
-type CallDefinition = Parameters<FileOperations>[0]
-
-const definedCall = (event: ThreadEvent): readonly [string, CallDefinition] | undefined => {
-  if (event._tag === 'ToolCallStarted' && event.nested) {
-    const { name, arguments: input, cellId } = event.nested
-
-    return [
-      callKey(event.runId, event.toolCallId, cellId),
-      { name, arguments: input, nested: true },
-    ]
-  }
-
-  if (event._tag !== 'ItemCompleted' || event.item._tag !== 'ToolCall') {
-    return undefined
-  }
-
-  const { name, arguments: input, toolCallId } = event.item
-
-  return [callKey(event.runId, toolCallId), { name, arguments: input, nested: false }]
-}
-
-const completedCall = (event: ThreadEvent, from: number) =>
-  event._tag === 'ToolCallFinished' && event.sequence >= from && event.outcome._tag === 'Completed'
-    ? callKey(event.runId, event.toolCallId, event.nested?.cellId)
-    : undefined
-
-const windowFacts = (events: ReadonlyArray<ThreadEvent>, from: number, start: number) => {
-  const definitions = new Map<string, CallDefinition>()
-  const completed: Array<string> = []
-  const delivered = new Map<string, string>()
-
-  for (let index = start; index < events.length; index += 1) {
-    const event = events[index]
-
-    if (event === undefined) {
-      continue
-    }
-
-    const defined = definedCall(event)
-    const key = completedCall(event, from)
-
-    if (defined !== undefined) {
-      definitions.set(...defined)
-    }
-
-    if (key !== undefined) {
-      completed.push(key)
-    }
-
-    if (event._tag === 'InstructionsLoaded' && event.sequence >= from) {
-      for (const { path, text } of event.files) {
-        delivered.set(path, text)
-      }
-    }
-  }
-
-  return { definitions, completed, delivered }
-}
-
-const defineEarlier = (
-  events: ReadonlyArray<ThreadEvent>,
-  start: number,
-  definitions: Map<string, CallDefinition>,
-  completed: ReadonlyArray<string>,
-) => {
-  const missing = new Set(completed.filter((key) => !definitions.has(key)))
-
-  for (let index = start - 1; index >= 0 && missing.size > 0; index -= 1) {
-    const event = events[index]
-    const defined = event === undefined ? undefined : definedCall(event)
-
-    if (defined !== undefined && missing.delete(defined[0])) {
-      definitions.set(...defined)
-    }
-  }
-}
-
-const instructionFacts = (
-  events: ReadonlyArray<ThreadEvent>,
-  from: number,
-  fileOperations: FileOperations,
-) => {
-  const start = operationalState(events)?.ordered === true ? windowStart(events, from) : 0
-  const { definitions, completed, delivered } = windowFacts(events, from, start)
-
-  defineEarlier(events, start, definitions, completed)
-
-  const paths = completed.flatMap((key) => {
-    const call = definitions.get(key)
-
-    return call ? fileOperations(call).map(({ path }) => path) : []
-  })
-
-  return { touched: [...new Set(paths)], delivered }
 }
 
 const loadWith =
   (
     store: ThreadStore['Service'],
     directories: ToolWorkingDirectory['Service'],
-    fileOperations: FileOperations,
+    paths: ReturnType<typeof instructionPaths>,
     instructions: DirectoryInstructions['Service'],
   ) =>
   (threadId: ThreadId, runId: RunId, events: ReadonlyArray<ThreadEvent>) =>
     Effect.gen(function* () {
-      const { touched, delivered } = instructionFacts(events, contextStart(events), fileOperations)
+      const { touched, delivered } = paths(events)
 
       if (touched.length === 0) {
         return []
@@ -290,6 +229,7 @@ export const instructionLoader = (
     Effect.serviceOption(DirectoryInstructions),
     Option.match({
       onNone: () => () => Effect.succeed<ReadonlyArray<ThreadEvent>>([]),
-      onSome: (instructions) => loadWith(store, directories, fileOperations, instructions),
+      onSome: (instructions) =>
+        loadWith(store, directories, instructionPaths(fileOperations), instructions),
     }),
   )
