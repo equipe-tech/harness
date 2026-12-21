@@ -11,6 +11,7 @@ import { trackThreadRun } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Fiber, Layer, Queue, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import { makeIdleThreads } from './idle-threads.ts'
 import { pollUntil, threadProject } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { makeThreadWatchReads, watchThread } from './thread-watch.ts'
@@ -200,6 +201,53 @@ test('quiet watches skip thread reads until an external commit, a branch change 
       Effect.provide(ThreadStore.sqlite(filename)),
       Effect.provide(threadDatabaseWorkers(filename)),
     )
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([BunServices.layer, TestClock.layer()]),
+    Effect.timeout('10 seconds'),
+    Effect.runPromise,
+  ))
+
+test('a move on the same branch updates the detail and watches the new checkout', () =>
+  Effect.gen(function* () {
+    const { fs, directory, cwd, id, database } = yield* threadProject
+    const moved = join(directory, 'moved')
+
+    for (const path of [cwd, moved]) {
+      yield* fs.makeDirectory(join(path, '.git'), { recursive: true })
+
+      yield* fs.writeFileString(join(path, '.git', 'HEAD'), 'ref: refs/heads/main\n')
+    }
+
+    const workspace = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+    const changes = makeThreadChanges()
+
+    const { subscribe } = yield* makeIdleThreads(
+      database,
+      Effect.succeed(Effect.succeed(false)),
+      noMeterSources,
+    )
+
+    const reader = yield* makeThreadWatchReads({ ...workspace, idleThread: subscribe })
+    const pull = yield* Stream.toPull(watchThread(reader, { changes, tail: () => undefined }, id))
+
+    expect(yield* pull).toMatchObject([{ _tag: 'Detail', thread: { cwd, branch: 'main' } }])
+
+    using external = new Database(database, { readwrite: true })
+
+    external.run('UPDATE threads SET cwd=? WHERE id=?', [moved, id])
+
+    expect((yield* reader.revision(id)).cwd).toBe(moved)
+
+    changes.publish(id, 'Interactive')
+
+    expect(yield* pull).toMatchObject([{ _tag: 'Detail', thread: { cwd: moved, branch: 'main' } }])
+
+    yield* fs.writeFileString(join(moved, '.git', 'HEAD'), 'ref: refs/heads/topic\n')
+
+    yield* TestClock.adjust('2 seconds')
+
+    expect(yield* pull).toMatchObject([{ _tag: 'Detail', thread: { cwd: moved, branch: 'topic' } }])
   }).pipe(
     Effect.scoped,
     Effect.provide([BunServices.layer, TestClock.layer()]),

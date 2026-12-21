@@ -57,6 +57,7 @@ import type { ThreadRow, ThreadStart } from './workspace-thread-summary.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 export type ThreadRevision = SavedRevision & {
+  readonly cwd?: string
   readonly start?: NonNullable<ThreadDetail['startup']> & {
     readonly startedAt: ThreadDetail['lastActivityAt']
   }
@@ -342,13 +343,13 @@ const makeReader = Effect.fnUntraced(function* (
           return emptyRevision
         }
 
-        const { id: _, cwd, resume, ...saved } = result.row.value
+        const { id: _, resume, ...saved } = result.row.value
 
         const { checkout, quotaFor } = yield* result.view
 
         const fields = yield* Effect.all({
           live: isLive(id),
-          branch: Effect.map(checkout(cwd), ({ branch }) => branch),
+          branch: Effect.map(checkout(saved.cwd), ({ branch }) => branch),
           quota: saved.model
             ? quotaFor(
                 modelProvider(sources, saved.model),
