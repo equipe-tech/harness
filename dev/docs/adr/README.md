@@ -95,6 +95,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0087](0087-size-thread-lock-groups-at-runtime.md) | Size thread lock groups at runtime | Accepted |
 | [0088](0088-preserve-worker-answers-during-command-session-recovery.md) | Preserve worker answers during command session recovery | Accepted |
 | [0089](0089-compress-large-tool-results.md) | Compress large tool results | Accepted |
+| [0090](0090-keep-replay-checkpoints-small.md) | Keep replay checkpoints small | Accepted |
 
 ## When to write an ADR
 

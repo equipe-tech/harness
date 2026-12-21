@@ -167,6 +167,21 @@ Read one JSON line per workload. The benchmark warms each format once and rotate
 
 Compare `firstReadMs` after reopening SQLite with `replayMs` for a warm full read, `tailUs` for up to eight recent events and `pointUs` for one event. Reads include decoding and schema validation. They exclude worker messaging, history retention and UI rendering. The OS page cache stays warm. A fresh reader process measures changes in heap and process memory after garbage collection with the decoded rows retained. `peakMiB` includes process startup.
 
+### Compare run checkpoints
+
+Run the paired benchmark from the repository root.
+
+```sh
+bun apps/server/scripts/benchmark-memory-replay.ts --turns 128 --keep 8 --rounds 40 --restarts 12
+bun apps/server/scripts/benchmark-memory-replay.ts --history distinct --turns 64 --keep 8 --suffix 8
+```
+
+The script commits the synthetic workload through the server database workers and inserts a compaction that keeps the last `--keep` turns. It saves a run checkpoint and appends `--suffix` complete turns and the next user message. It copies the closed database and clears the copy's checkpoint. The events and timestamps stay identical. Both readers produce the same reduced history. The script checks the SQL paths and compares fingerprints of the retained events, materialized context, messages, run status, pending inputs, questions, calls, open commands and recovery work.
+
+`interleaved` alternates the order of the two reads after seven warmup pairs. Each read creates an empty history cache on existing workers. `isolated` uses a new Bun process per read and alternates the order across pairs. Both time `readForRun` through projection, excluding startup, migrations, connection setup and result checks. The OS page cache can stay warm. `warmMs` measures the same cache at the tip. `suffixMs` measures the existing cache with new work. Report the median, p95, paired wins and CPU time together.
+
+Heap and process footprint deltas use forced garbage collection with the read result still reachable. Process memory can decrease during a trial. `snapshotMs` measures the explicit checkpoint write. File sizes after WAL truncation and WAL lengths before truncation describe SQLite storage. They cannot measure physical SSD writes.
+
 ### Compare streaming edits
 
 Run `bun apps/server/scripts/benchmark-streaming-offset.ts` to compare the previous linear scan with the thread watcher's current scan. Both receive the same texts with 513 and 65,537 shared UTF-16 code units. The benchmark checks the offset of an append, an emoji replacement and a retraction to 100 units. It alternates the order of the scans and reports nanoseconds per call over 12 samples after two warmups. These timings cover only the search for the first changed offset.
