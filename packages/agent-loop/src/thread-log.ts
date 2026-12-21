@@ -198,6 +198,9 @@ const preview = (event: RecordText, excerpt = event.text) => ({
 
 const fail = (message: string) => Effect.fail(new ToolFailure({ message }))
 
+export const oversizedLog = () =>
+  fail('Log exceeds the index budget. Narrow from, through or source.')
+
 export const logExpression = ({ from = 1, through, since = 0, until, search }: LogQuery) => {
   if (through !== undefined && through < from) {
     return fail('Log through must be at least from.')
@@ -259,7 +262,7 @@ export const makeLogSearch = Effect.map(makeThreadLogIndex, ({ search, cached })
     const projection = collectLog(events, query, fileOperations)
 
     if (!projection) {
-      return yield* fail('Log exceeds the index budget. Narrow from, through or source.')
+      return yield* oversizedLog()
     }
 
     const { counts, records } = projection

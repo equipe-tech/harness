@@ -8,9 +8,15 @@ import { signalBits } from './evidence-signals.ts'
 import { authorizeIndex, sharedEvents } from './log-access.ts'
 import type { LogAccess } from './log-access.ts'
 import { isOutputPreview, loadRetainedOutputs } from './retained-output.ts'
-import { readLogPositions, readSavedLog, visibleLog } from './saved-thread-log.ts'
+import { expandedLog, readLogPositions, readSavedLog, visibleLog } from './saved-thread-log.ts'
 import { indexCursor, recordChecksum, searchScope, updateSearchIndex } from './search-cursor.ts'
-import { collectLog, logExpression, logOperation, logRecordLimit } from './thread-log.ts'
+import {
+  collectLog,
+  logExpression,
+  logOperation,
+  logRecordLimit,
+  oversizedLog,
+} from './thread-log.ts'
 import type { LogQuery, makeLogSearch } from './thread-log.ts'
 import { ToolFailure } from './tool-registry.ts'
 import type { FileOperations } from './tool-registry.ts'
@@ -217,8 +223,11 @@ const candidates = Effect.fnUntraced(function* (
   const events = yield* loadRetainedOutputs(sql, id, selected, 1, stamp.last, filename)
   const projected = collectLog(events, {}, fileOperations)
 
+  if (!projected) {
+    return yield* oversizedLog()
+  }
+
   if (
-    !projected ||
     projected.records.length !== found.length ||
     projected.records.some((record, i) => recordChecksum(record) !== found[i]?.checksum)
   ) {
@@ -301,7 +310,11 @@ export const makeLogLookup = (
     }
 
     const events = yield* reader
-      .withTransaction(visibleLog(reader, id, query, filename, access))
+      .withTransaction(
+        expression
+          ? expandedLog(reader, id, query, filename, access)
+          : visibleLog(reader, id, query, access),
+      )
       .pipe(
         Effect.mapError((error) =>
           error._tag === 'ToolFailure'

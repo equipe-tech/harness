@@ -217,3 +217,57 @@ test('broad local searches reuse the same ranking corpus until a new event or re
       }),
     )
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
+
+test('matches above the text budget keep the index and leave listings and narrower searches available', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'oversized.sqlite')
+
+    yield* open(
+      filename,
+      Effect.gen(function* () {
+        const store = yield* ThreadStore
+
+        for (const call of ['first', 'second', 'third']) {
+          yield* store.append(
+            id,
+            {
+              _tag: 'ToolCallFinished',
+              runId,
+              toolCallId: ToolCallId.make(call),
+              outcome: {
+                _tag: 'Completed',
+                content: '[Output truncated. Could not save the full output.]',
+              },
+            },
+            { bytes: Buffer.from(`${call} quartz ${'a '.repeat(1_500_000)}`), partial: false },
+          )
+        }
+
+        using db = new Database(filename)
+
+        db.run('CREATE TABLE discarded_indexes (thread_id TEXT)')
+
+        db.run(`CREATE TRIGGER discard AFTER DELETE ON thread_search_state
+          BEGIN INSERT INTO discarded_indexes VALUES (OLD.thread_id); END`)
+
+        expect((yield* Effect.flip(lookup(store, 'quartz'))).message).toBe(
+          'Log exceeds the index budget. Narrow from, through or source.',
+        )
+
+        expect(db.query('SELECT * FROM discarded_indexes').all()).toEqual([])
+
+        expect((yield* store.searchLog(id, {}, () => [])).counts).toEqual({
+          user: 0,
+          assistant: 0,
+          tool: 3,
+        })
+
+        expect(
+          (yield* store.searchLog(id, { search: 'quartz', from: 3 }, () => [])).events.map(
+            ({ sequence }) => sequence,
+          ),
+        ).toEqual([3])
+      }),
+    )
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))

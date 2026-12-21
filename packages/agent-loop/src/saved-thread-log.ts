@@ -429,14 +429,23 @@ export const visibleLog = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   id: ThreadId,
   query: LogQuery,
+  access?: LogAccess,
+) {
+  const events = yield* readSavedLog(sql, id, yield* permittedBounds(sql, id, query, access))
+
+  return access ? sharedEvents(events) : events
+})
+
+export const expandedLog = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  id: ThreadId,
+  query: LogQuery,
   filename: string,
   access?: LogAccess,
 ) {
-  const bounds = yield* permittedBounds(sql, id, query, access)
-  const selected = yield* readSavedLog(sql, id, bounds)
-  const events = yield* loadRetainedOutputs(sql, id, selected, 1, Number.MAX_SAFE_INTEGER, filename)
+  const events = yield* visibleLog(sql, id, query, access)
 
-  return access ? sharedEvents(events) : events
+  return yield* loadRetainedOutputs(sql, id, events, 1, Number.MAX_SAFE_INTEGER, filename)
 })
 
 export const makeLogReader =
@@ -444,7 +453,7 @@ export const makeLogReader =
   (id: ThreadId, query: LogQuery, access?: LogAccess) =>
     sql
       .withTransaction(
-        access ? visibleLog(sql, id, query, filename, access) : readSavedLog(sql, id, query),
+        access ? expandedLog(sql, id, query, filename, access) : readSavedLog(sql, id, query),
       )
       .pipe(
         Effect.mapError((error) =>
