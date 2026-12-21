@@ -243,13 +243,15 @@ test('overlapping resumes report each lost command session once', async () => {
   expect(sessionNotes(provider.requestAt(0))).toEqual([expect.stringContaining('session 17.')])
 })
 
-test('a failed session closure pauses the run and preserves a committed final answer', async () => {
-  const id = ThreadId.make('retry-closure')
+const failedWrite = (
+  rejected: 'CommandSessionClosed' | 'RunEnded',
+  decision: 'Continue' | 'End',
+) => {
+  const id = ThreadId.make(`${rejected}-${decision}`)
   const runId = RunId.make('interrupted')
-  const filename = join(project, 'retry-closure.sqlite')
-  const provider = scriptedProvider([])
+  const filename = join(project, `${id}.sqlite`)
 
-  await Effect.gen(function* () {
+  const pause = Effect.gen(function* () {
     const loop = yield* AgentLoop
     const store = yield* ThreadStore
     const inputId = yield* loop.submit(id, 'Run a command.', 'Interrupt')
@@ -261,7 +263,7 @@ test('a failed session closure pauses the run and preserves a committed final an
         _tag: 'ResponseEnded',
         runId,
         responseId: ResponseId.make('final'),
-        decision: 'End',
+        decision,
         model: 'stub',
         usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
         promptCharacters: 10,
@@ -271,9 +273,9 @@ test('a failed session closure pauses the run and preserves a committed final an
     using database = new Database(filename)
 
     database.run(`
-      CREATE TRIGGER reject_closure BEFORE INSERT ON thread_events
-      WHEN json_extract(NEW.payload, '$._tag') = 'CommandSessionClosed'
-      BEGIN SELECT RAISE(ABORT, 'session closure failed'); END
+      CREATE TRIGGER reject_write BEFORE INSERT ON thread_events
+      WHEN json_extract(NEW.payload, '$._tag') = '${rejected}'
+      BEGIN SELECT RAISE(ABORT, 'write failed'); END
     `)
 
     expect(yield* Effect.flip(loop.run(id))).toMatchObject({
@@ -281,13 +283,52 @@ test('a failed session closure pauses the run and preserves a committed final an
       operation: 'append',
     })
 
-    expect((yield* store.read(id)).at(-1)).toMatchObject({
+    const event = (yield* store.read(id)).at(-1)
+
+    expect(event).toMatchObject({
       _tag: 'RunPaused',
       runId,
       reason: 'ThreadStoreFailed',
     })
 
-    database.run('DROP TRIGGER reject_closure')
+    return event
+  })
+
+  return { id, runId, filename, pause }
+}
+
+test.each([
+  ['CommandSessionClosed', 'Continue'],
+  ['RunEnded', 'End'],
+] as const)('keeps a failed %s write after %s as an ordinary pause', async (rejected, decision) => {
+  const { filename, pause } = failedWrite(rejected, decision)
+  const provider = scriptedProvider([])
+
+  const event = await pause.pipe(
+    Effect.provide(inProcess(filename, provider.layer)),
+    Effect.runPromise,
+  )
+
+  expect(event).not.toHaveProperty('pendingEnd')
+})
+
+test('a failed session closure pauses the run and preserves a committed final answer', async () => {
+  const { id, runId, filename, pause } = failedWrite('CommandSessionClosed', 'End')
+  const provider = scriptedProvider([])
+
+  await Effect.gen(function* () {
+    const loop = yield* AgentLoop
+    const store = yield* ThreadStore
+
+    const first = yield* pause
+
+    expect(first).toMatchObject({ pendingEnd: 'CommandSessionClosure' })
+    expect(yield* Effect.flip(loop.run(id))).toMatchObject({ operation: 'append' })
+    expect((yield* store.read(id)).at(-1)).toEqual(first)
+
+    using database = new Database(filename)
+
+    database.run('DROP TRIGGER reject_write')
 
     yield* loop.run(id)
 

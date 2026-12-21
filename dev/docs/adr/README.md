@@ -93,6 +93,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0085](0085-confirm-local-run-activity.md) | Confirm local run activity | Accepted |
 | [0086](0086-locate-tool-sources-in-run-checkpoints.md) | Locate tool sources in run checkpoints | Accepted |
 | [0087](0087-size-thread-lock-groups-at-runtime.md) | Size thread lock groups at runtime | Accepted |
+| [0088](0088-preserve-worker-answers-during-command-session-recovery.md) | Preserve worker answers during command session recovery | Accepted |
 
 ## When to write an ADR
 

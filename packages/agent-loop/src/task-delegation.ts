@@ -229,7 +229,7 @@ const isReplyEvent = (event: ThreadEvent): event is ReplyEvent =>
   event._tag === 'QuestionAsked' ||
   event._tag === 'RunEnded' ||
   event._tag === 'RunCancelled' ||
-  event._tag === 'RunPaused'
+  (event._tag === 'RunPaused' && event.pendingEnd === undefined)
 
 const lastAssistantText = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
   const last = events.findLast(

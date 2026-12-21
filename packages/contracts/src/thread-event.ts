@@ -259,7 +259,11 @@ export const ThreadEventData = Schema.Union([
     runId: RunId,
     files: Schema.NonEmptyArray(InstructionFile),
   }),
-  Schema.TaggedStruct('RunPaused', { runId: RunId, ...RunFailure.fields }),
+  Schema.TaggedStruct('RunPaused', {
+    runId: RunId,
+    ...RunFailure.fields,
+    pendingEnd: Schema.optionalKey(Schema.Literal('CommandSessionClosure')),
+  }),
   Schema.TaggedStruct('RunCancelled', { runId: RunId }),
   Schema.TaggedStruct('RunEnded', { runId: RunId, failure: Schema.optionalKey(RunFailure) }),
 ]).pipe(Schema.toTaggedUnion('_tag'))

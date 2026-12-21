@@ -351,7 +351,7 @@ const asked: ReadonlyArray<ThreadEventData> = [
   },
 ]
 
-const summarized: ReadonlyArray<ThreadEventData> = [
+const savedSummary: ReadonlyArray<ThreadEventData> = [
   {
     _tag: 'ItemCompleted',
     runId: workerRun,
@@ -362,10 +362,15 @@ const summarized: ReadonlyArray<ThreadEventData> = [
     _tag: 'ResponseEnded',
     runId: workerRun,
     responseId: ResponseId.make('worker-summary'),
+    decision: 'End',
     model: 'stub',
     usage,
     promptCharacters: 411,
   },
+]
+
+const summarized: ReadonlyArray<ThreadEventData> = [
+  ...savedSummary,
   { _tag: 'RunEnded', runId: workerRun },
 ]
 
@@ -395,6 +400,60 @@ const savedTask = (
   })
 
 const taskResult = (request: ModelRequest) => request.messages.at(-1)
+
+test('delivers the saved worker answer after retrying a failed command session closure', async () => {
+  const continued = Deferred.makeUnsafe<ModelRequest>()
+  const provider = scriptedProvider([capture(continued)])
+
+  const result = await run(
+    Effect.gen(function* () {
+      const { database, id, events } = yield* savedTask([
+        ...accepted,
+        { _tag: 'CommandSessionOpened', runId: workerRun, sessionId: 17 },
+        ...savedSummary,
+      ])
+
+      using db = new Database(database)
+
+      db.run(`
+        CREATE TRIGGER reject_closure BEFORE INSERT ON thread_events
+        WHEN json_extract(NEW.payload, '$._tag') = 'CommandSessionClosed'
+        BEGIN SELECT RAISE(ABORT, 'session closure failed'); END
+      `)
+
+      const execution = yield* serve(database, provider)
+
+      yield* TestClock.withLive(
+        pollUntil(events(worker), (history) => history.at(-1)?._tag === 'RunPaused'),
+      )
+
+      yield* TestClock.withLive(pollUntil(execution.activeRuns, (count) => count === 0))
+
+      db.run('DROP TRIGGER reject_closure')
+
+      yield* TestClock.adjust('1 second')
+
+      const last = yield* Deferred.await(continued)
+
+      return { id, last, worker: yield* events(worker), coordinator: yield* events(id) }
+    }).pipe(Effect.provide(TestClock.layer())),
+  )
+
+  expect(taskResult(result.last)).toEqual({
+    _tag: 'ToolResult',
+    toolCallId,
+    outcome: { _tag: 'Completed', content: 'Worker saved-worker finished:\n\nSaved summary.' },
+  })
+
+  expect(result.worker.slice(-3)).toMatchObject([
+    { _tag: 'RunPaused', runId: workerRun, reason: 'ThreadStoreFailed' },
+    { _tag: 'CommandSessionClosed', runId: workerRun, sessionId: 17, reason: 'Lost' },
+    { _tag: 'RunEnded', runId: workerRun },
+  ])
+
+  expect(result.coordinator.filter(({ _tag }) => _tag === 'TaskFinished')).toHaveLength(1)
+  expect(provider.requests.map(({ threadId }) => threadId)).toEqual([result.id])
+})
 
 test('continues a saved worker run without submitting its task again', async () => {
   const continued = Deferred.makeUnsafe<ModelRequest>()

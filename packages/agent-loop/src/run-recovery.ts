@@ -3,7 +3,10 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Context, Effect, Option } from 'effect'
 
 import { openCommandSessions, recoverCells, recoveryEvents } from './thread-projections.ts'
-import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
+import { ThreadStoreError } from './thread-store-error.ts'
+import type { ThreadStore } from './thread-store.ts'
+
+export class CommandSessionClosureError extends ThreadStoreError {}
 
 export class CommandSessionRecovery extends Context.Service<
   CommandSessionRecovery,
@@ -21,11 +24,16 @@ export const runStartReader = Effect.fnUntraced(function* (store: ThreadStore['S
     const events = yield* store.readForRun(threadId)
     const open = openCommandSessions(events)
 
-    if (open.size === 0 || !(yield* recovery.value(threadId, open))) {
+    if (open.size === 0) {
       return events
     }
 
-    return yield* store.readForRun(threadId)
+    const closed = yield* Effect.mapError(
+      recovery.value(threadId, open),
+      ({ operation, cause }) => new CommandSessionClosureError({ operation, cause }),
+    )
+
+    return closed ? yield* store.readForRun(threadId) : events
   })
 })
 
