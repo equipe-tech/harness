@@ -6,6 +6,7 @@ import { classifySqliteError, ConnectionError, SqlError } from 'effect/sql/SqlEr
 
 import type { CellCommit, CellEnd } from './cell-commit.ts'
 import type { CellValues } from './cell-values.ts'
+import type { RetainedOutput } from './retained-output.ts'
 
 export type CellReceipt =
   | { readonly _tag: 'Started'; readonly snapshot: CellValues }
@@ -25,6 +26,7 @@ export type AppendReceipt = {
 export type AppendInput = {
   readonly threadId: ThreadId
   readonly events: ReadonlyArray<ThreadEventData>
+  readonly lastOutput?: RetainedOutput | undefined
   readonly cell?: { readonly _tag: 'Snapshot' } | typeof CellCommit.Type
 }
 

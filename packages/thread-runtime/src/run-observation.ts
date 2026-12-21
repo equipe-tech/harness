@@ -103,11 +103,12 @@ export const observeRun = Layer.effectContext(
     return Context.make(ThreadStore, {
       read: store.read,
       readForSequence: store.readForSequence,
+      evidence: store.evidence,
       readLog: store.readLog,
       queryLog: store.queryLog,
       readForFollow: store.readForFollow,
       readForRun: store.readForRun,
-      append: (threadId, data) => append(threadId, store.append(threadId, data)),
+      append: (threadId, data, output) => append(threadId, store.append(threadId, data, output)),
       startCell: (threadId, data) =>
         appends.withPermit(
           store.startCell(threadId, data).pipe(
@@ -117,10 +118,10 @@ export const observeRun = Layer.effectContext(
         ),
       commitCell: (threadId, data, writes, stopped) =>
         append(threadId, store.commitCell(threadId, data, writes, stopped)),
-      appendBatch: (threadId, events) =>
+      appendBatch: (threadId, events, lastOutput) =>
         appends.withPermit(
           store
-            .appendBatch(threadId, events)
+            .appendBatch(threadId, events, lastOutput)
             .pipe(
               Effect.tap(Effect.forEach((event) => committed(threadId, event), { discard: true })),
               Effect.uninterruptible,

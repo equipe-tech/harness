@@ -4,7 +4,9 @@ import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Cause, Deferred, Effect, Exit, Option, TxReentrantLock } from 'effect'
 import type { Schema } from 'effect'
 
+import { captureOutput } from './retained-output.ts'
 import type { ThreadStore } from './thread-store.ts'
+import { RetainToolOutput } from './tool-output.ts'
 import { ToolStopped } from './tool-registry.ts'
 import type {
   ToolCallIdentity,
@@ -184,7 +186,10 @@ export const makeToolPipeline = (
         const { toolCallId, nested } = call
         const runId = run.id
         const topLevel = { threadId, runId, toolCallId }
+        const output = captureOutput()
+
         const identity = nested ? { ...topLevel, nested } : topLevel
+
         let discard = Effect.void
         let cellDelivery: CellDelivery | undefined
 
@@ -233,7 +238,11 @@ export const makeToolPipeline = (
 
           yield* Effect.annotateCurrentSpan('outcome', outcome._tag)
 
-          yield* store.append(threadId, nested ? { ...finished, nested } : finished)
+          yield* store.append(
+            threadId,
+            nested ? { ...finished, nested } : finished,
+            output.forOutcome(outcome),
+          )
 
           if (outcome._tag === 'Completed') {
             discard = Effect.void
@@ -242,7 +251,10 @@ export const makeToolPipeline = (
           yield* exit
 
           return outcome
-        }).pipe(Effect.ensuring(Effect.suspend(() => discard)))
+        }).pipe(
+          Effect.provideService(RetainToolOutput, nested ? undefined : output.retain),
+          Effect.ensuring(Effect.suspend(() => discard)),
+        )
       }),
     ).pipe(
       Effect.withSpan('ToolPipeline.call', {

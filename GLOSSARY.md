@@ -227,6 +227,10 @@ _Avoid_: Prompt, permission
 A running process or connection at a provider that caches a prefix of one thread's history. The server can discard it at any time.
 _Avoid_: Provider thread, native session, conversation
 
+**Retained output**:
+The bytes available to Harness before it shortens a tool outcome for a request. A tool can clip its result before this point. A preview links to the retained output by thread and event sequence.
+_Avoid_: Full output when the tool already clipped the text
+
 **Run checkpoint**:
 A disposable index of event sequences and identifiers that lets a run reconstruct a reduced history after compaction. It contains no message bodies.
 _Avoid_: Cell checkpoint, session snapshot

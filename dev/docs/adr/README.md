@@ -96,6 +96,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0088](0088-preserve-worker-answers-during-command-session-recovery.md) | Preserve worker answers during command session recovery | Accepted |
 | [0089](0089-compress-large-tool-results.md) | Compress large tool results | Accepted |
 | [0090](0090-keep-replay-checkpoints-small.md) | Keep replay checkpoints small | Accepted |
+| [0091](0091-retain-tool-output-with-its-event.md) | Retain tool output with its event | Accepted |
 
 ## When to write an ADR
 

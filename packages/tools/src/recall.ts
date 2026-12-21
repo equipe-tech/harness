@@ -178,6 +178,16 @@ export const makeRecall = Effect.gen(function* () {
 
     return history.pipe(
       Effect.flatMap((events) =>
+        request.userQuery === undefined && log?.source !== 'user'
+          ? store.evidence(
+              threadId,
+              events,
+              log?.from ?? request.sequence,
+              log?.through ?? request.through ?? sequence ?? request.asOf,
+            )
+          : Effect.succeed(events),
+      ),
+      Effect.flatMap((events) =>
         log
           ? Effect.map(store.queryLog(threadId, events, log), (result) => JSON.stringify(result))
           : Effect.fromResult(recallEvents(events, request)),

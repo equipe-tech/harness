@@ -43,7 +43,7 @@ const history = Effect.gen(function* () {
       Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))),
     )
 
-  return { save, lookup, recall }
+  return { filename, save, lookup, recall }
 }).pipe(Effect.provide(BunFileSystem.layer))
 
 const completed = (item: Schema.Json) => ({
@@ -64,6 +64,31 @@ const queued = (inputId: string, text: string) => ({
 })
 
 const accepted = (inputId: string) => ({ _tag: 'InputAccepted', inputId, runId })
+
+test('a search of user messages stays available when unrelated retained tool output exceeds the budget', () =>
+  Effect.gen(function* () {
+    const { filename, save, recall } = yield* history
+
+    save(queued('seat', 'Window'), accepted('seat'), {
+      _tag: 'ToolCallFinished',
+      runId,
+      toolCallId,
+      outcome: {
+        _tag: 'Completed',
+        content: '[Output truncated. Could not save the full output.]',
+      },
+    })
+
+    using db = new Database(filename)
+
+    db.run("INSERT INTO thread_tool_outputs VALUES (?, 'large', 33554433, X'00', 0)", [threadId])
+
+    db.run("INSERT INTO thread_output_refs VALUES (?, 3, 'large', 'receipt', 0)", [threadId])
+
+    expect(yield* recall({ userQuery: 'window' })).toBe(
+      '{"events":[{"sequence":1,"label":"user input","text":"Window"}]}',
+    )
+  }).pipe(Effect.scoped, Effect.runPromise))
 
 test('recalls one message without decoding an unrelated invalid event', async () => {
   await Effect.gen(function* () {
