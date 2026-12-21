@@ -7,7 +7,7 @@ import { Effect, FileSystem } from 'effect'
 import { Statement } from 'effect/sql'
 
 import type { SavedThreadState } from './agent-loop-database.ts'
-import { makeTurnTimeline, round, summarizeWindow } from './agent-loop-turn-metrics.ts'
+import { agentMemory, makeTurnTimeline, round, summarizeWindow } from './agent-loop-turn-metrics.ts'
 import type { TurnRecord } from './agent-loop-turn-metrics.ts'
 import {
   makeScriptedModel,
@@ -85,9 +85,13 @@ export const concurrentThreads = Effect.fnUntraced(function* (
   return { source, actors, providers, observe }
 })
 
-type Group = Effect.Success<ReturnType<typeof concurrentThreads>>
+export type Group = Effect.Success<ReturnType<typeof concurrentThreads>>
 
-const seedThreads = Effect.fnUntraced(function* (database: string, { source, actors }: Group) {
+const seedThreads = Effect.fnUntraced(function* (
+  database: string,
+  { source, actors }: Group,
+  saved: SavedThreadState,
+) {
   const server = yield* serverDatabase(database)
 
   if (server === undefined) {
@@ -96,25 +100,27 @@ const seedThreads = Effect.fnUntraced(function* (database: string, { source, act
 
   const { sql } = server.writer
 
-  yield* sql.withTransaction(
-    Effect.forEach(
-      actors.slice(1),
-      ({ id, cwd }) =>
-        Effect.gen(function* () {
-          yield* sql`
-            INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed)
-            SELECT ${id}, ${cwd}, system_prompt, model, thinking, speed FROM threads WHERE id = ${source}
-          `
+  if (saved.threads <= 1 && actors.length > 1) {
+    yield* sql.withTransaction(
+      Effect.forEach(
+        actors.slice(1),
+        ({ id, cwd }) =>
+          Effect.gen(function* () {
+            yield* sql`
+              INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed)
+              SELECT ${id}, ${cwd}, system_prompt, model, thinking, speed FROM threads WHERE id = ${source}
+            `
 
-          yield* sql`
-            INSERT INTO thread_events (thread_id, sequence, payload, recorded_at)
-            SELECT ${id}, sequence, payload, recorded_at
-            FROM thread_events WHERE thread_id = ${source} ORDER BY sequence
-          `
-        }),
-      { discard: true },
-    ),
-  )
+            yield* sql`
+              INSERT INTO thread_events (thread_id, sequence, payload, recorded_at)
+              SELECT ${id}, sequence, payload, recorded_at
+              FROM thread_events WHERE thread_id = ${source} ORDER BY sequence
+            `
+          }),
+        { discard: true },
+      ),
+    )
+  }
 
   const [seed] = yield* server.reader<{ readonly events: number; readonly characters: number }>`
     SELECT COUNT(*) AS events, COALESCE(SUM(length(payload)), 0) AS characters FROM thread_events
@@ -174,17 +180,13 @@ const measureBatch = <E, R>(
 
     Bun.gc(true)
 
-    const memory = process.memoryUsage()
-
     return {
       ...summarizeWindow(records),
       cpu_ms_per_turn: round((used.user + used.system) / 1000 / records.length),
       wall_ms: round(wall),
       turns_per_second: round((1000 * records.length) / wall),
       history_statements: counter.snapshot(),
-      heap_used_mb: round(memory.heapUsed / 1_048_576, 1),
-      rss_mb: round(memory.rss / 1_048_576, 1),
-      process_peak_rss_mb: round(process.resourceUsage().maxRSS / 1024, 1),
+      ...agentMemory(),
       request_digests: actors.map(({ id, model }) => ({ id, ...model.digest() })),
     }
   })
@@ -197,19 +199,20 @@ export const measureThreads = <E, R>(
   measure: Measure<E, R>,
 ) =>
   Effect.gen(function* () {
-    const { seed, verify } = yield* seedThreads(database, group)
+    const { seed, verify } = yield* seedThreads(database, group, saved)
 
     if (seed?.events !== saved.events * group.actors.length) {
       return yield* Effect.die(new Error('Unexpected initial event count in the shared database'))
     }
 
+    const afterSeed = agentMemory()
     const cold = yield* measureBatch(group.actors, saved.turns + 1, 1, measure)
     const warm = yield* measureBatch(group.actors, saved.turns + 2, turns, measure)
 
     yield* verify(saved.events)
 
     return [
-      { phase: 'cold', seed, ...cold },
+      { phase: 'cold', seed, after_seed: afterSeed, ...cold },
       { phase: 'warm', ...warm },
     ]
   })

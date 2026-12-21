@@ -1,5 +1,7 @@
 import { Effect } from 'effect'
 
+import { memoryBytes, memoryMetric } from './benchmark-memory.ts'
+
 export const round = (value: number) => Math.round(value * 100) / 100
 
 export const distribution = (values: ReadonlyArray<number>) => {
@@ -42,11 +44,12 @@ export const retainedMemory = <E, R>(flush: Effect.Effect<unknown, E, R>) =>
 
     Bun.gc(true)
 
-    const { heapUsed, rss } = process.memoryUsage()
+    const { heapUsed, rss, peakRss } = memoryBytes()
 
     return {
+      memoryMetric,
       heapMB: megabytes(heapUsed),
       rssMB: megabytes(rss),
-      peakRssMB: megabytes(process.resourceUsage().maxRSS * 1024),
+      peakRssMB: megabytes(peakRss),
     }
   })

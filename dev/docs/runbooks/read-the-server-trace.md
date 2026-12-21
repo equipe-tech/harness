@@ -80,7 +80,7 @@ The [benchmark](../../../apps/server/scripts/benchmark-workspace.ts) uses a temp
 
 Each `--reconnect` run reports nearest-rank p50, p95 and maximum for 40 sequential scan/list pairs after two warmups, excluding seeding and migration. Report each run separately. The single lock probe per run deliberately holds `BEGIN IMMEDIATE` until the next turn. A synchronous writer can prevent that turn until SQLite times out. `LockTimeout` with zero saved events is a measured miss, even if the diagnostic exits successfully. Never run this probe against a user's database. These targets guide investigation, not wall-clock assertions in CI.
 
-Use `--reactive` to measure work per update. Use a disposable checkout of the base with its own installed dependencies. From the head checkout, copy only the probe with `cp apps/server/scripts/benchmark-workspace.ts "$BASE/apps/server/scripts/benchmark-workspace.ts"`, where `BASE` is the absolute path to that checkout. Run `bun apps/server/scripts/benchmark-workspace.ts --reactive` from each root. Confirm that both runs print `warm`, `unrelated` and `readSequence` for concurrency 1 and 10, plus `idle` and `append`. Older scripts can silently run the default benchmark instead.
+Use `--reactive` to measure work per update. Use a disposable checkout of the base with its own installed dependencies. From the head checkout, copy the probe and its sampler with `cp apps/server/scripts/benchmark-workspace.ts apps/server/scripts/benchmark-memory.ts "$BASE/apps/server/scripts/"`, where `BASE` is the absolute path to that checkout. Run `bun apps/server/scripts/benchmark-workspace.ts --reactive` from each root. Confirm that both runs print `warm`, `unrelated` and `readSequence` for concurrency 1 and 10, plus `idle` and `append`. Older scripts can silently run the default benchmark instead.
 
 Compare 100 batches of one or ten simultaneous list reads with no write, an unrelated external insert, and an external change to the first thread's read sequence. Each returned list must match the expected status. Compare `workerRequests` by kind, not just time. A `WorkspaceSnapshot` request now carries the last stamp, instead of sending separate `Values` requests for validation. Count responses carrying list data with `fullSnapshots`. Aim for one validation per warm batch, no full fetches for unrelated writes, and one full fetch per changed batch. Neither counter measures SQL statements.
 
@@ -88,9 +88,15 @@ The idle scenario drives the shared workspace watcher for five simulated minutes
 
 Run `bun apps/server/scripts/benchmark-idle-monitor.ts` separately. It uses two list subscribers, one task listener and a real SQLite worker clock. After the initial sample and its refresh, a second database connection renames a thread and then opens a task. The probe checks both lists, verifies the task projection, rejects a task wake for the unrelated writes and checks that the pool sends one enable command and one disable command. The commands do not prove that the worker timer stopped. `workspaceMs` runs from the external update through delivery to both subscribers. `taskMs` runs from insertion through the confirmed task read. Each can include the five-second sampling interval.
 
-For the reactive benchmark, `workspaceMs` ends at the decoded list; `readCpuMs` covers each batch of reads, excluding external writes and assertions. `cpuMs` covers the scenario, and `memoryBytes` samples process RSS and heap before and after, not peak usage. The final `appendMs` sample measures 100 sequential writes through receipt and checks the final history independently. Compare write tails as well as read gains.
+For the reactive benchmark, `workspaceMs` ends at the decoded list. `readCpuMs` covers each batch of reads, excluding external writes and assertions. `cpuMs` covers the scenario. `memoryBytes` samples [process memory](#compare-process-memory) and heap before and after in bytes. The final `appendMs` sample measures 100 sequential writes through receipt and checks the final history independently. Compare write tails as well as read gains.
 
 For the [browser](../ARCHITECTURE.md#workspace-streaming), also exercise a 30-second interruption on a disposable workspace. Open two conversations, interrupt the transport, switch between the already loaded conversations and type a new draft. Restore the transport after a change on the server. Check for zero blank transitions on the loaded views, zero lost edits and zero false send confirmations. Compare the recovered history to an uninterrupted client, including message order and duplicates. Record input to first visible feedback separately from transport restoration to the first correct snapshot. This is a manual acceptance target, not covered by the SQLite probe.
+
+### Compare process memory
+
+The workspace, thread history, agent loop and submission benchmarks keep the existing RSS field names. Check `memoryMetric` (`memory_metric` in the agent loop) before comparing them. [Bun](https://bun.com/reference/bun/jsc/memoryUsage) reports resident set size (`rss`) on Linux and Windows. On macOS, `phys_footprint` includes compressed memory and excludes clean file-backed pages. For resident size on macOS, run the executable under `/usr/bin/time -l` and record `maximum resident set size` separately from `peak memory footprint`.
+
+Each peak covers the process from launch through that sample, including setup and earlier phases. Use a fresh process for independent peak comparisons. Heap size covers JavaScript objects and can change independently of process memory.
 
 ### Measure workspace watch traffic
 
@@ -140,7 +146,7 @@ The [benchmark](../../../apps/server/scripts/benchmark-thread-history.ts) seeds 
 - `tabs` watches one 8,000-event thread (`--tab-events`) from 1, 4 and 8 subscribers (`--tabs`) for five seconds (`--tab-seconds`). Every scenario starts from a separate copy of the same history. Each subscriber runs the thread watcher as a browser tab does. An agent commits one of the four batches of a turn every 100 ms and reads its history after each. `held` reads through the store, so the cache holds the thread. In `unheld`, the agent reads the full history each time. The subscribers can share the detail history until the last tab closes. `frameLagMs` counts one sample per commit per tab, from acknowledgment to the first detail that covers the commit. A single frame can cover several commits. A detail already visible at acknowledgment has zero remaining wait. The benchmark waits up to ten seconds for the final details and fails if a tab falls behind. `interfaceStatements` and `agentStatements` count full history reads (`full`), cache loads (`load`) and reads of new rows (`tail`) during the measured window. Add `full` and `load` for complete reads. The first detail on each tab precedes this window.
 - `triggers` measures a commit of 13 events and the deletion of a 3,900-event thread on a raw connection with every production trigger, with and without the history revision triggers.
 
-Compare the same machine, Bun version and load. Run twice without other builds. Keep the JSON and machine conditions in the issue or pull request, not the repository. `heapUsed` after `Bun.gc(true)` measures retained objects. Each heap sample first reads a 20-event thread, because the last worker reply stays reachable until the next request. `rssMB` is the resident size after that collection. `peakRssMB` is the peak of the whole process so far, so it depends on the order of the phases. `cpuMs` includes the database worker threads.
+Compare the same machine, Bun version and load. Run twice without other builds. Keep the JSON and machine conditions in the issue or pull request, not the repository. `heapUsed` after `Bun.gc(true)` measures retained objects. Each heap sample first reads a 20-event thread, because the last worker reply stays reachable until the next request. `rssMB` and `peakRssMB` report [current and peak process memory](#compare-process-memory) in MiB at that point. `cpuMs` includes the database worker threads.
 
 ### Measure the agent loop as a thread grows
 
@@ -161,7 +167,7 @@ The [benchmark](../../../apps/server/scripts/benchmark-agent-loop.ts) drives one
 - `--turns` defaults to 6,400. `--checkpoints` defaults to 100, 200, 400, 800, 1,600, 3,200 and 6,400 turns, and the last turn always reports.
 - `--snapshot-dir` checkpoints the WAL and copies the database at each checkpoint. `--resume` continues a copy for `--turns` more turns, so another checkout can measure a long thread without building it. The first resumed turn reports separately as `resume_first_turn`.
 
-Each checkpoint prints one JSON line averaged over the last 20 turns (`--window`). `turn_ms` runs from submission to the end of the attempt. `cpu_ms_per_turn` includes the cell and database worker threads. `phases_ms` gives the time between consecutive marks in the order they happened, and the tool starts before the first response ends. `tool_phases_ms` splits the code mode call into cell start, nested read and cell end. `provider_ms_per_turn` is the scripted model's request serialization, which `turn_ms` includes. `compactions` and `events` count the whole thread. `heap_used_mb` and `rss_mb` follow `Bun.gc(true)`. `db_bytes` and `wal_bytes` are file sizes before any snapshot.
+Each checkpoint prints one JSON line averaged over the last 20 turns (`--window`). `turn_ms` runs from submission to the end of the attempt. `cpu_ms_per_turn` includes the cell and database worker threads. `phases_ms` gives the time between consecutive marks in the order they happened, and the tool starts before the first response ends. `tool_phases_ms` splits the code mode call into cell start, nested read and cell end. `provider_ms_per_turn` is the scripted model's request serialization, which `turn_ms` includes. `compactions` and `events` count the whole thread. `heap_used_mb`, `rss_mb` and `process_peak_rss_mb` report heap and [process memory](#compare-process-memory) in MiB after `Bun.gc(true)`. `db_bytes` and `wal_bytes` are file sizes before any snapshot.
 
 `request_digest` chains a SHA-256 over the serialized body of every model request so far, and `digested_requests` counts them. Two checkouts resumed from the same snapshot must print the same digest at each checkpoint. A different digest means the requests changed, even when the timings look alike.
 
@@ -183,7 +189,7 @@ A turn that pauses, fails a tool call, ends with a failure, overflows the window
 
 To measure an older checkout with the current benchmark, prepare a disposable copy of the base.
 
-1. Copy `apps/server/scripts/benchmark-agent-loop.ts`, the `apps/server/scripts/agent-loop-*.ts` files, `apps/server/scripts/history-statement-counter.ts` and `apps/desktop/scripts/server-bundle.ts` to the same paths in the copy.
+1. Copy `apps/server/scripts/benchmark-agent-loop.ts`, `apps/server/scripts/benchmark-memory.ts`, the `apps/server/scripts/agent-loop-*.ts` files, `apps/server/scripts/history-statement-counter.ts` and `apps/desktop/scripts/server-bundle.ts` to the same paths in the copy.
 2. Check the exports in the base's `packages/thread-runtime/src/project-prompt.ts`. If it exports `projectPrompt` instead of `makeProjectPrompt`, import `{ projectPrompt }` from `@harness/thread-runtime/project-prompt` in the copied `benchmark-agent-loop.ts` and remove the line `const projectPrompt = yield* makeProjectPrompt`. Keep both checkouts' runtime code intact.
 3. Run `bun apps/server/scripts/benchmark-agent-loop.ts --tool simulated --turns 1` in the copy. Check for the `start` and `checkpoint` records before starting the comparison.
 
@@ -191,7 +197,7 @@ To measure an older checkout with the current benchmark, prepare a disposable co
 
 ### Measure concurrent threads on one server database
 
-Use a checkpointed single-thread snapshot from the agent loop benchmark. Start with a small group and repeat on both checkouts with the same snapshot, tool definitions, worker build and number of turns.
+Use a checkpointed snapshot from the agent loop benchmark. Start with a small group and repeat on both checkouts with the same snapshot, tool definitions, worker build and number of turns.
 
 ```sh
 bun apps/server/scripts/benchmark-agent-loop.ts --tool code-mode --cell-worker bundled \
@@ -209,11 +215,42 @@ apps/server/dist/benchmark-agent-loop --tool code-mode \
   --resume "$SNAPSHOTS/agent-loop-code-mode-1600.sqlite" --threads 8 --turns 10
 ```
 
-The [concurrent workload](../../../apps/server/scripts/agent-loop-concurrency.ts) copies the saved thread into separate working directories on one temporary database. Omit `--resume` to start with empty threads. Each actor has a distinct 200-byte prompt and a scripted provider that checks the thread ID and latest prompt on both requests. The benchmark verifies tool results and compares each thread's committed event count with the observed appends.
+The [concurrent workload](../../../apps/server/scripts/agent-loop-concurrency.ts) uses separate working directories and one temporary database. Omit `--resume` to start with empty threads. With a single-thread snapshot, the benchmark copies only the events to the other threads. A saved checkpoint belongs to the source thread alone.
 
-The `cold` line covers one turn per thread. Its `seed` counts the initial events and SQLite text characters across the database. The `warm` line covers `--turns` additional turns per thread. Threads advance independently within each batch. `turn_ms` summarizes individual turns, `turns_per_second` uses the wall time of the batch and `cpu_ms_per_turn` divides process CPU time by completed turns. The benchmark samples `heap_used_mb` and `rss_mb` after collection. Use `process_peak_rss_mb` for the process high-water mark through that batch. It includes setup and earlier batches. All three readings use MiB.
+To measure a restart with each thread's own history and checkpoints, first save a group. The initial turn and 999 warm turns produce 1,000 turns per thread. The `warm` line reports the snapshot path. Resume with the same tool and thread count.
 
-Compare `request_digests` by thread ID and phase before interpreting times. In `history_statements`, `load` counts cache reads from sequence zero, `tail` counts reads after a cached sequence and `full` counts direct reads of the saved history. A first lookup of an empty thread also counts as a load. Use the warm batch to check for repeated loads under pressure. This mode requires an explicit `--turns` and one tool call per turn. Omit checkpoint, snapshot output and window options.
+```sh
+bun apps/server/scripts/benchmark-agent-loop.ts --tool code-mode --cell-worker bundled \
+  --threads 8 --turns 999 --snapshot-dir "$SNAPSHOTS"
+bun apps/server/scripts/benchmark-agent-loop.ts --tool code-mode --cell-worker bundled \
+  --threads 8 --turns 10 --resume "$SNAPSHOTS/agent-loop-code-mode-1000-threads-8.sqlite"
+```
+
+The benchmark relocates the working directories in a temporary copy. It checks thread IDs and matching turn, event and compaction counts before measurement. The `start` line reports the thread count in the input snapshot as `saved_threads`. Each actor has a distinct 200-byte prompt and a scripted provider that checks the thread ID and latest prompt on both requests. The benchmark verifies tool results and compares each thread's committed event count with the observed appends.
+
+The `cold` line covers one turn per thread. Its `seed` counts the initial events and SQLite text characters across the database. `after_seed` samples memory immediately after setup, before the first turn and without forcing garbage collection. The `warm` line covers `--turns` additional turns per thread. Threads advance independently within each batch. `turn_ms` summarizes individual turns, `turns_per_second` uses the wall time of the batch and `cpu_ms_per_turn` divides process CPU time by completed turns. The benchmark samples `heap_used_mb` and `rss_mb` after collection. Use `process_peak_rss_mb` for [peak process memory](#compare-process-memory) through that batch. All three readings use MiB.
+
+Compare `request_digests` by thread ID and phase before interpreting times. In `history_statements`, `load` counts initial lookups (including empty threads and checkpoint candidates) and reloads from sequence zero. `restore` counts queries for the events referenced by a checkpoint. A rejected checkpoint may require an additional load. `tail` counts reads after a cached sequence. `full` counts direct reads of the saved history. Compare cold results only for the same kind of seed. Use the warm batch to check for repeated loads under pressure. This mode requires an explicit `--turns` and one tool call per turn. Omit checkpoint and window options.
+
+### Measure submissions and active workspace reads
+
+Run the [submission benchmark](../../../apps/server/scripts/benchmark-thread-submissions.ts) from the repository root. It builds a temporary project, a server database with its own workers and the server execution service with the runtime tool definitions. Every input targets a different thread in the same directory. A local provider answers once without invoking tools. The benchmark excludes HTTP, browser rendering, provider network time and thread creation.
+
+```sh
+bun apps/server/scripts/benchmark-thread-submissions.ts --threads 64 --concurrency 32
+bun apps/server/scripts/benchmark-thread-submissions.ts --threads 64 --concurrency 32 --reads 15
+```
+
+Set `--concurrency` to the number of inputs that can wait for a receipt at the same time. Set it equal to `--threads` to submit one burst. Start small and check available memory and file descriptors before increasing the count. Use the same flags, build and machine for both runs.
+
+The report marks the end of the batch with `measurementEnd` set to `counted-runs-idle`. The benchmark observes zero counted runs after all submissions return. Thread locks and attempts may still be held at this point. Use this boundary for `settledMs`, `afterReleaseMs`, `turnsPerSecond`, `cpuMs` and `settledBytes`. These measurements cannot establish when another submission can acquire the same thread.
+
+- With zero reads, the provider responds immediately. `submissionMs` measures each call until its receipt. `receiptMs` measures each receipt from the start of the batch. Both report nearest-rank percentiles of accepted inputs. `submittedMs` includes every submit result. Compare `turnsPerSecond` only for complete runs in this mode.
+- With positive `--reads`, the provider waits until the benchmark releases all replies together. `active.readyMs` ends after all receipts and provider arrivals. The three read timings cover only the workspace reader. They separate the first read, repeated reads and reads after a change. Before each changed read the writer updates the timestamp of one acceptance event, rotating through the threads. Every read checks membership and status. Each changed read also checks the new timestamp. `active.probes` counts file checks during the live reads. `afterReleaseMs` covers release through idle. `settledMs` includes the entire hold.
+- `cpuMs` covers the batch through idle. `initialBytes`, `active.heldBytes` and `settledBytes` include heap usage (`heapUsed`) and [process memory](#compare-process-memory) (`rss` and `peakRss`) in bytes. `finalListMs` and validation of the saved events follow idle.
+- A successful run requires a matching receipt, one provider request with the expected latest user message and five ordered events linked to the correct input and run for every thread. If a run exits between receipt and provider arrival, the benchmark releases the other replies and identifies the missing thread. Any rejection skips the active reads, reports counts by reason and sets a failing exit status. Rejected threads must stay idle with no provider requests or events.
+
+For a native comparison, copy `benchmark-thread-submissions.ts`, `thread-submission-batch.ts`, `benchmark-memory.ts`, `agent-loop-tools.ts`, `agent-loop-turn-metrics.ts` and `agent-loop-workload.ts` into the same script directory in a disposable copy of the base. Compile in both checkouts using the [concurrent workload command](#measure-concurrent-threads-on-one-server-database) with `benchmark-thread-submissions` as the entry point and output name. Pass the flags above to each executable.
 
 ### Compare model context projections
 
