@@ -1,11 +1,13 @@
 import { expect, test } from 'bun:test'
 
-import { ThreadId } from '@harness/contracts/ids'
+import { RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect, Fiber, Queue } from 'effect'
+import { Deferred, Effect, Fiber, Queue, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
 
-import { makeThreadWatchReads } from './thread-watch.ts'
+import { makeThreadChanges } from './thread-changes.ts'
+import { makeThreadWatchReads, watchThread } from './thread-watch.ts'
 import type { ThreadRevision } from './workspace.ts'
 
 const thread = ThreadId.make('thread')
@@ -156,6 +158,66 @@ test('the last tab to disconnect interrupts its outstanding read', () =>
 
     expect(yield* Deferred.isDone(stopped)).toBe(true)
   }).pipe(Effect.scoped, Effect.timeout('10 seconds'), Effect.runPromise))
+
+test('read acknowledgments and renames reach a watch while all background slots are blocked', () =>
+  Effect.gen(function* () {
+    const changes = makeThreadChanges()
+    const started = yield* Queue.unbounded<ThreadId>()
+    const block = (id: ThreadId) => Queue.offer(started, id).pipe(Effect.andThen(Effect.never))
+    const runId = RunId.make('run')
+    let readSequence = 0
+    let savedTitle = 'First'
+
+    const reader = yield* makeThreadWatchReads({
+      revision: (id) =>
+        id === thread ? Effect.succeed({ ...revision(1), readSequence, savedTitle }) : block(id),
+      readThread: (id) =>
+        id === thread
+          ? Effect.succeed({
+              detail: {
+                ...snapshot(id, savedTitle).detail,
+                status: readSequence === 0 ? 'Done' : 'Idle',
+                sequence: 1,
+              },
+              events: [{ _tag: 'RunEnded', runId, sequence: 1, recordedAt: null }],
+              live: true,
+            })
+          : block(id),
+    })
+
+    const pull = yield* Stream.toPull(
+      watchThread(reader, { changes, tail: () => undefined }, thread),
+    )
+
+    expect(yield* pull).toMatchObject([{ _tag: 'Detail', thread: { status: 'Done' } }])
+
+    for (let index = 0; index < 8; index++) {
+      const id = ThreadId.make(`background-${index}`)
+
+      yield* Effect.forkChild(reader.revision(id), { startImmediately: true })
+
+      yield* Effect.forkChild(reader.readThread(id), { startImmediately: true })
+    }
+
+    yield* Effect.replicateEffect(Queue.take(started), 16)
+
+    readSequence = 1
+
+    changes.publish(thread, 'Read')
+
+    expect(yield* pull).toEqual([{ _tag: 'Metadata', id: thread, sequence: 1, status: 'Idle' }])
+
+    savedTitle = 'Renamed'
+
+    changes.publish(thread, 'Interactive')
+
+    expect(yield* pull).toMatchObject([{ _tag: 'Detail', thread: { title: 'Renamed' } }])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestClock.layer()),
+    Effect.timeout('10 seconds'),
+    Effect.runPromise,
+  ))
 
 test('a waiting watch can leave while other threads still hold all revision slots', () =>
   Effect.gen(function* () {
