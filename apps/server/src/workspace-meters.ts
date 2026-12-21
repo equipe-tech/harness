@@ -1,6 +1,6 @@
 import { compactionWindow, estimateContext } from '@harness/agent-loop/history-compaction'
 import type { ModelCapability, ProviderAccount } from '@harness/agent-loop/model-provider'
-import { readQuotaBatch } from '@harness/agent-loop/quota-ledger'
+import { readQuota, readQuotaBatch } from '@harness/agent-loop/quota-ledger'
 import { latestThreadAccount } from '@harness/agent-loop/thread-store'
 import type { ToolDefinition } from '@harness/agent-loop/tool-registry'
 import type { ThreadId } from '@harness/contracts/ids'
@@ -78,7 +78,7 @@ export const metersFor = (context: ReturnType<typeof contextMeter>, quota: Quota
 const defaultQuota = Effect.fnUntraced(function* (
   readWindow: Effect.Success<ReturnType<typeof readQuotaBatch>>,
   provider: ThreadSummary['provider'],
-  listed: ReadonlyArray<string>,
+  listed: ReadonlySet<string>,
   model: string | undefined,
 ) {
   for (const account of listed) {
@@ -99,8 +99,20 @@ export const makeQuotaReader = Effect.fnUntraced(function* (
   sources: MeterSources,
   ids: ReadonlyArray<ThreadId>,
 ) {
-  const readWindow = yield* readQuotaBatch(sql, ids.length)
-  const accounts = yield* Effect.cached(sources.accounts)
+  const targets = yield* Effect.cached(
+    Effect.gen(function* () {
+      const accounts = { Claude: new Set<string>(), Codex: new Set<string>() }
+
+      for (const { provider, id } of yield* sources.accounts) {
+        accounts[provider].add(id)
+      }
+
+      const capacity = accounts.Codex.size + Math.max(1, accounts.Claude.size)
+      const readWindow = ids.length > 1 ? yield* readQuotaBatch(sql, capacity) : readQuota(sql)
+
+      return { accounts, readWindow }
+    }),
+  )
 
   const bindings = yield* Effect.cached(
     sql<{ readonly id: ThreadId; readonly account: string | null }>`
@@ -116,19 +128,17 @@ export const makeQuotaReader = Effect.fnUntraced(function* (
       preferred?: string | null,
       model?: string,
     ) {
-      const listed = (yield* accounts)
-        .filter((account) => account.provider === provider)
-        .map(({ id: account }) => account)
+      const { accounts, readWindow } = yield* targets
+      const listed = accounts[provider]
 
-      if (listed.length === 0) {
+      if (listed.size === 0) {
         return provider === 'Claude' ? yield* readWindow({ provider, model }) : undefined
       }
 
       const bound = id ? (yield* bindings).get(id) : undefined
 
       const chosen = [bound, preferred].find(
-        (candidate): candidate is string =>
-          typeof candidate === 'string' && listed.includes(candidate),
+        (candidate): candidate is string => typeof candidate === 'string' && listed.has(candidate),
       )
 
       return chosen !== undefined

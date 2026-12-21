@@ -140,10 +140,6 @@ export const readQuotaBatch = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   capacity: number,
 ) {
-  if (capacity < 2) {
-    return readQuota(sql)
-  }
-
   const windows = yield* Cache.make({ capacity, lookup: rankedWindows(sql) })
 
   return selectWindow((account) => Cache.get(windows, account))
