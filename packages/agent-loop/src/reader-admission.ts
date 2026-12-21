@@ -1,4 +1,4 @@
-import { Context, Deferred, Effect, Semaphore } from 'effect'
+import { Context, Deferred, Effect } from 'effect'
 import { LockTimeoutError, SqlError } from 'effect/sql/SqlError'
 
 const priorities = ['Cancel', 'Command', 'Thread', 'Workspace', 'Tasks', 'Maintenance'] as const
@@ -24,46 +24,59 @@ const maxBypasses = 7
 
 const makeLine = (priority: Priority) => {
   const line = new Set<Waiter>()
-  const next = Semaphore.makeUnsafe(1)
-  let space: Deferred.Deferred<void> | undefined
+  const owners = new Map<Waiter, Deferred.Deferred<void>>()
 
-  const waitForSpace = next
-    .withPermit(
-      Effect.suspend(() => {
-        if (line.size < maxWaiting) {
-          return Effect.void
-        }
-
-        space ??= Deferred.makeUnsafe<void>()
-
-        return Deferred.await(space)
-      }),
+  const wait = (waiter: Waiter) =>
+    Deferred.await(waiter.ready).pipe(
+      Effect.withSpan(
+        'database.reader.wait',
+        { attributes: { priority, depth: line.size } },
+        { captureStackTrace: false },
+      ),
     )
-    .pipe(
+
+  const enqueue = (waiter: Waiter) => {
+    if (line.size < maxWaiting) {
+      line.add(waiter)
+
+      return wait(waiter)
+    }
+
+    const admitted = Deferred.makeUnsafe<void>()
+
+    owners.set(waiter, admitted)
+
+    return Deferred.await(admitted).pipe(
       Effect.withSpan(
         'database.reader.pressure',
         { attributes: { priority } },
         { captureStackTrace: false },
       ),
+      Effect.andThen(() => wait(waiter)),
     )
+  }
 
   const remove = (waiter: Waiter) => {
     if (!line.delete(waiter)) {
-      return false
+      return owners.delete(waiter)
     }
 
-    if (space) {
-      const ready = space
+    const first = owners.entries().next().value
 
-      space = undefined
+    if (first) {
+      const [owner, admitted] = first
 
-      Deferred.doneUnsafe(ready, Effect.void)
+      owners.delete(owner)
+
+      line.add(owner)
+
+      Deferred.doneUnsafe(admitted, Effect.void)
     }
 
     return true
   }
 
-  return { priority, line, waitForSpace, remove }
+  return { priority, line, enqueue, remove }
 }
 
 export const makeReaderAdmission = (capacity: number) => {
@@ -109,14 +122,10 @@ export const makeReaderAdmission = (capacity: number) => {
       const priority = policy === 'Command' ? 'Command' : requested
       const queue = queues.find((entry) => entry.priority === priority)
 
-      while (queue && queue.line.size >= maxWaiting && policy !== 'Reject') {
-        yield* restore(queue.waitForSpace)
-      }
-
       if (available > 0) {
         available--
       } else {
-        if (!queue || queue.line.size >= maxWaiting) {
+        if (!queue || (queue.line.size >= maxWaiting && policy === 'Reject')) {
           return yield* new SqlError({
             reason: new LockTimeoutError({
               cause: 'Database reader queue full',
@@ -127,17 +136,8 @@ export const makeReaderAdmission = (capacity: number) => {
 
         const waiter = { ticket: ticket++, ready: Deferred.makeUnsafe<void>() }
 
-        queue.line.add(waiter)
-
-        yield* restore(Deferred.await(waiter.ready)).pipe(
+        yield* restore(queue.enqueue(waiter)).pipe(
           Effect.onInterrupt(() => (queue.remove(waiter) ? Effect.void : release)),
-          Effect.withSpan(
-            'database.reader.wait',
-            {
-              attributes: { priority, depth: queue.line.size },
-            },
-            { captureStackTrace: false },
-          ),
         )
       }
 
