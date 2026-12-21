@@ -224,12 +224,23 @@ const pairs = (isolated: boolean) => {
     const baseline = metrics(replay, isolated)
     const restored = metrics(snapshot, isolated)
 
+    const saved = snapshot.map((sample, i) => {
+      const prior = replay[i]
+
+      if (!prior) {
+        throw new Error('Missing replay for checkpoint comparison.')
+      }
+
+      return round(prior.wallMs - sample.wallMs)
+    })
+
     return {
       replay: baseline,
       snapshot: restored,
       speedup: speedup('wallMs'),
       cpuSpeedup: speedup('cpuMs'),
-      wins: snapshot.filter((sample, i) => sample.wallMs < (replay[i]?.wallMs ?? 0)).length,
+      pairedSavingsMs: distribution(saved),
+      wins: saved.filter((delta) => delta > 0).length,
     }
   }
 

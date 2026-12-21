@@ -73,7 +73,7 @@ const fixture = ({ haystack_session_ids: ids, haystack_sessions: sessions }: typ
   return { events, bySequence }
 }
 
-const searchTerms = (question: string) => {
+export const searchTerms = (question: string) => {
   const terms = new Set(question.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu))
 
   return [...terms]
