@@ -84,11 +84,15 @@ const openServerDatabase = Effect.fnUntraced(function* (
     }
 
     changes.invalidateUnsafe(keys)
+
+    scheduleCheckpoint(threadId)
   })
 
   yield* writer.sql`SELECT 1 FROM sqlite_schema LIMIT 1`
 
   const reader = yield* databasePool(filename, true, start)
+  const histories = yield* makeThreadHistoryCache(reader.sql)
+  const scheduleCheckpoint = yield* histories.startCheckpointWriter(writer.sql)
 
   let verifiedSchemaVersion: number | null = null
 
@@ -97,7 +101,7 @@ const openServerDatabase = Effect.fnUntraced(function* (
     writer,
     reader: reader.sql,
     monitor: reader.monitor,
-    history: yield* makeThreadHistoryCache(reader.sql),
+    history: histories,
     queryLog: yield* makeThreadLog,
     taskProgress: (threads: ReadonlyArray<ThreadId> | null) =>
       Effect.flatMap(reader.taskProgress(threads), decodeOptionalTaskProgress),

@@ -6,6 +6,7 @@ import type { ThreadSettings } from '@harness/contracts/thread-settings'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Context, Effect, Layer, Option, Result, Schema, SchemaIssue } from 'effect'
 
+import { appendHistory } from './history-lineage.ts'
 import { speeds, thinkingLevels } from './model-provider.ts'
 import type { ModelCapability } from './model-provider.ts'
 import { isQueuedInput, submittedInput } from './thread-projections.ts'
@@ -466,7 +467,13 @@ export const collectWorkerReplies = Effect.fnUntraced(function* (
   history: ReadonlyArray<ThreadEvent>,
   project: ToolOutcomeProjection,
 ) {
-  const collected = yield* Effect.forEach(projectOpenTasks(history), ({ task, pending }) =>
+  const tasks = projectOpenTasks(history)
+
+  if (tasks.length === 0) {
+    return history
+  }
+
+  const collected = yield* Effect.forEach(tasks, ({ task, pending }) =>
     Effect.gen(function* () {
       if (pending === undefined) {
         return []
@@ -488,5 +495,5 @@ export const collectWorkerReplies = Effect.fnUntraced(function* (
     }),
   )
 
-  return [...history, ...collected.flat()]
+  return appendHistory(history, collected.flat())
 })

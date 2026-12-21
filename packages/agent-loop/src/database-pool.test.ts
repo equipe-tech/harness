@@ -26,15 +26,24 @@ const heldWrite = Effect.fnUntraced(function* (filename: string) {
   blocker.run('BEGIN IMMEDIATE')
 
   const append = yield* Effect.forkChild(store.append(id, ended), { startImmediately: true })
+  const empty = yield* Effect.forkChild(store.appendBatch(id, []), { startImmediately: true })
 
   const during = yield* store.read(id)
   const pending = append.pollUnsafe() === undefined
+  const bypassed = empty.pollUnsafe() !== undefined
 
   blocker.run('COMMIT')
 
   const saved = yield* Fiber.join(append)
 
-  return { during, pending, sequence: saved.sequence, after: yield* store.read(id) }
+  return {
+    during,
+    pending,
+    bypassed,
+    empty: yield* Fiber.join(empty),
+    sequence: saved.sequence,
+    after: yield* store.read(id),
+  }
 })
 
 const rejectedBatch = Effect.fnUntraced(function* (filename: string) {
@@ -388,10 +397,12 @@ beforeAll(async () => {
   )
 }, 35_000)
 
-test('a blocked append leaves the event loop and readers free, then commits once', () => {
+test('a blocked append leaves reads and empty batches free, then commits once', () => {
   expect(observed.write).toEqual({
     during: [],
     pending: true,
+    bypassed: true,
+    empty: [],
     sequence: 1,
     after: [{ ...ended, sequence: 1, recordedAt: expect.any(Number) }],
   })
