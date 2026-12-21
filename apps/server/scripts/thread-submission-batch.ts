@@ -110,7 +110,7 @@ const verifyEvents = Effect.fnUntraced(function* (
       row.failure,
     ])
 
-    if (!provider.called.has(id) || !run || !Bun.deepEquals(saved, expected)) {
+    if (!run || !Bun.deepEquals(saved, expected)) {
       return yield* Effect.die(new Error(`Incomplete or incorrect run for ${id}`))
     }
   }
@@ -280,11 +280,23 @@ export const runSubmissionBatch = Effect.fnUntraced(function* (
 
   const submittedMs = elapsed(start)
 
+  const earlyExit = Effect.gen(function* () {
+    const changes = yield* execution.changes.subscribeWorkspace(() => false)
+
+    while ((yield* execution.activeRuns) === threads) {
+      yield* changes.take
+    }
+  }).pipe(Effect.scoped)
+
   const active =
     reads === 0 || rejected.size > 0
       ? null
       : yield* Effect.gen(function* () {
-          yield* provider.ready
+          yield* Effect.raceFirst(provider.ready, earlyExit)
+
+          if (provider.called.size !== threads) {
+            return null
+          }
 
           const readyMs = elapsed(start)
           const heldBytes = memoryBytes()
@@ -303,8 +315,14 @@ export const runSubmissionBatch = Effect.fnUntraced(function* (
   const afterReleaseMs = elapsed(released)
   const used = process.cpuUsage(cpu)
   const settledBytes = memoryBytes()
-  const finalListMs = round(yield* verify('Done'))
   const accepted = inputs.filter(({ id }) => !rejected.has(id))
+  const missing = accepted.find(({ id }) => !provider.called.has(id))
+
+  if (missing) {
+    return yield* Effect.fail(new Error(`Thread ${missing.id} exited before reaching the provider`))
+  }
+
+  const finalListMs = round(yield* verify('Done'))
   const events = yield* verifyEvents(storage.reader, provider, accepted)
   const reasons = Map.groupBy(rejected.values(), (reason) => reason)
 

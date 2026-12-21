@@ -1,11 +1,13 @@
+import { Database } from 'bun:sqlite'
 import { beforeAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { withThreadLock } from '@harness/thread-runtime/thread-runtime'
-import { Effect, FileSystem } from 'effect'
+import { Effect, FileSystem, Layer } from 'effect'
 
 import { runSubmissionBatch } from './thread-submission-batch.ts'
 
@@ -34,10 +36,35 @@ const busy = Effect.gen(function* () {
   )
 })
 
-let report: Effect.Success<typeof busy>
+const stopped = Effect.gen(function* () {
+  const { database, submit } = yield* fixture
+
+  return yield* Effect.gen(function* () {
+    yield* Layer.build(ThreadStore.sqlite(database))
+
+    using db = new Database(database)
+
+    db.run(`CREATE TRIGGER stop_before_provider BEFORE INSERT ON thread_events
+      WHEN NEW.thread_id = 'actor-0' AND json_extract(NEW.payload, '$._tag') = 'InputAccepted'
+      BEGIN SELECT RAISE(ABORT, 'cannot accept queued input'); END`)
+
+    const reason = yield* Effect.flip(submit)
+
+    const events = db
+      .query(`SELECT thread_id, json_extract(payload, '$._tag') FROM thread_events
+      WHERE sequence = 1 OR sequence = 5 ORDER BY thread_id, sequence`)
+      .values()
+
+    return { reason: reason.message, events }
+  }).pipe(Effect.provide(threadDatabaseWorkers(database)))
+})
+
+const scenarios = Effect.all({ busy, stopped })
+
+let observed: Effect.Success<typeof scenarios>
 
 beforeAll(async () => {
-  report = await busy.pipe(
+  observed = await scenarios.pipe(
     Effect.scoped,
     Effect.provide(BunServices.layer),
     Effect.timeout('30 seconds'),
@@ -46,7 +73,7 @@ beforeAll(async () => {
 })
 
 test('a busy thread skips active reads and the accepted thread finishes its held reply', () => {
-  expect(report).toMatchObject({
+  expect(observed.busy).toMatchObject({
     accepted: 1,
     rejected: { Busy: 1 },
     active: null,
@@ -54,5 +81,16 @@ test('a busy thread skips active reads and the accepted thread finishes its held
     events: 5,
     afterReleaseMs: null,
     turnsPerSecond: null,
+  })
+})
+
+test('an exit after a receipt names the missing thread and releases the other reply', () => {
+  expect(observed.stopped).toEqual({
+    reason: 'Thread actor-0 exited before reaching the provider',
+    events: [
+      ['actor-0', 'InputQueued'],
+      ['actor-1', 'InputQueued'],
+      ['actor-1', 'RunEnded'],
+    ],
   })
 })
