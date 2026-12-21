@@ -5520,6 +5520,112 @@ textarea:focus-visible {
   overflow-y: auto;
 }
 
+.memory-page .settings-select-trigger,
+.memory-page .settings-select-menu {
+  width: min(230px, 49vw);
+}
+.memory-page .settings-select-menu {
+  overflow-y: auto;
+}
+.memory-page .settings-section-header,
+.memory-page .settings-row-control,
+.memory-save,
+.memory-note {
+  flex-wrap: wrap;
+}
+.memory-wrap {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.memory-note,
+.memory-editor {
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding-block: var(--space-4);
+}
+.memory-note > .settings-row-text {
+  flex-basis: 240px;
+  gap: var(--space-1);
+}
+.memory-note > .settings-row-control {
+  margin-inline-start: auto;
+}
+.memory-editor {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+}
+.memory-editor > .settings-row {
+  padding-inline: 0;
+}
+.memory-editor textarea {
+  height: auto;
+  min-height: 7lh;
+  resize: vertical;
+  padding-block: var(--space-2);
+}
+.memory-save {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.memory-save > .settings-row-control {
+  margin-inline-start: auto;
+}
+.memory-conflict,
+.memory-source,
+.memory-source-list,
+.memory-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+  width: 100%;
+}
+.memory-source,
+.memory-choices {
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--rounded-lg);
+  background: var(--control-field);
+}
+.memory-choices {
+  width: 100%;
+  max-height: min(38vh, 360px);
+  padding: var(--space-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  list-style: none;
+}
+.memory-choice {
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--rounded-md);
+  text-align: start;
+}
+.memory-choice:hover {
+  background: var(--state-hover);
+}
+.memory-choice:active {
+  background: var(--state-press);
+}
+@media (max-width: 480px) {
+  .memory-page .settings-row:has(> .settings-select) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-2);
+    padding-block: var(--space-3);
+  }
+  .memory-page .settings-select-trigger {
+    width: 100%;
+  }
+  .memory-page .settings-select-menu {
+    width: min(300px, 80vw);
+  }
+}
+
 .settings-row-end {
   justify-content: flex-end;
 }

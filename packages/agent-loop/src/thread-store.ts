@@ -38,7 +38,7 @@ export { lifecycleEvent, readSavedHistory }
 
 export { collectLog } from './thread-log.ts'
 
-export { clipExcerpt } from './event-text.ts'
+export { clipExcerpt, outcomeStatus } from './event-text.ts'
 
 export { readSavedLog, referencesInRun } from './saved-thread-log.ts'
 

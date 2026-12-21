@@ -385,6 +385,10 @@ Connections shows the active GitHub CLI login on `github.com` from `gh auth stat
 
 [Projects](../../apps/web/src/settings/components/ProjectsPage.ts) loads the selected project's naming settings and model choices alongside the list. While the list refreshes, it keeps the selected project's name draft, disables rename and removal, and shows any confirmed change. Naming edits patch only the selected field until the server returns the saved settings. Saving the default folder updates its own query rather than invalidating every project.
 
+[Memory](../../apps/web/src/settings/components/MemoryPage.ts) opens personal preferences first. The user can switch to a project to save a decision, choose its source, change history sharing or give workers access. [Workspace RPCs](../../packages/contracts/src/memory-rpc.ts) read notes and source pages on demand. The source picker shows message excerpts and the name and completion state of a tool call. It omits tool arguments and output. Preview returns empty, read-only views.
+
+Memory edits keep the selected scope and version. A [save receipt](../../apps/web/src/settings/memory-page.ts) updates only that scope. Typing during a save preserves the newer draft and assigns the created note's ID to its next update. A conflict requires review before a replacement. Changing projects drops the previous notes and source query. [ADR-0093](adr/0093-scope-memory-to-the-project.md) defines the policy.
+
 Threads lists archived coordinators and unarchives or deletes them through the thread archive and deletion flows.
 
 The browser treats `ListProjects`, `GetProjectNamingSettings` and `GetProviderUsage` results as fresh for five seconds unless invalidated. Connections and Default models wait for current results before offering actions.

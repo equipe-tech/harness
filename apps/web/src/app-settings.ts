@@ -20,6 +20,7 @@ import { AppearancePage } from './settings/components/AppearancePage.ts'
 import { composerPage } from './settings/components/ComposerPage.ts'
 import { ConnectionsPage } from './settings/components/ConnectionsPage.ts'
 import { DefaultModelsPage } from './settings/components/DefaultModelsPage.ts'
+import { MemoryPage } from './settings/components/MemoryPage.ts'
 import { NotificationsPage } from './settings/components/NotificationsPage.ts'
 import { ProjectsPage } from './settings/components/ProjectsPage.ts'
 import { ProvidersPage } from './settings/components/ProvidersPage.ts'
@@ -166,6 +167,20 @@ const serverPage = (h: H, workspace: WorkspaceResult) =>
     },
   })
 
+const memoryPage = (h: H, workspace: WorkspaceResult) => {
+  const snapshot = AsyncResult.isSuccess(workspace) ? workspace.value : undefined
+
+  return MemoryPage(h, {
+    props: {
+      live: !!snapshot && !snapshot.preview && !snapshot.reconnecting,
+      threads:
+        snapshot?.threads.filter(
+          (thread) => !isArchived(thread) && !isWorker(thread) && !thread.starting,
+        ) ?? [],
+    },
+  })
+}
+
 const workspacePage = (
   h: H,
   area: 'Projects' | 'Threads' | 'Usage' | 'Server' | 'Updates',
@@ -237,6 +252,8 @@ const settingsPage = (h: H, area: SettingsArea, workspace: WorkspaceResult, stat
         props: { preferences: state.preferences },
         onEmit: { RequestedPreferences: ({ preferences }) => changedPreferences(preferences) },
       })
+    case 'Memory':
+      return memoryPage(h, workspace)
     case 'Connections':
       return ConnectionsPage(h, {
         props: { live },

@@ -24,6 +24,7 @@ import {
   AttachmentUpload,
   InputAttachment,
 } from './input-attachment.ts'
+import { memoryRpcs } from './memory-rpc.ts'
 import { ListSkills, SearchFiles, SkillSummary } from './mention-sources.ts'
 import { MessageFile } from './message-file.ts'
 import { CreateProject, GitHubOrganizations, ProjectCreation } from './project-creation.ts'
@@ -255,6 +256,7 @@ const GitHubRepositoryRequest = Schema.UndefinedOr(
 )
 
 export const WorkspaceRpc = RpcGroup.make(
+  ...memoryRpcs,
   DeleteBackgroundCommand,
   GetThreadAlertPreviews,
   StopBackgroundCommands,

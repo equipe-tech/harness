@@ -1,4 +1,9 @@
-import { clipExcerpt, collectLog, readSavedLog } from '@harness/agent-loop/thread-store'
+import {
+  clipExcerpt,
+  collectLog,
+  readSavedLog,
+  outcomeStatus,
+} from '@harness/agent-loop/thread-store'
 import type { ThreadId } from '@harness/contracts/ids'
 import { MemoryError } from '@harness/contracts/memory'
 import type { MemoryEvidence, MemorySource, SourceQuery } from '@harness/contracts/memory'
@@ -32,7 +37,9 @@ const readRange = Effect.fnUntraced(function* (
     Effect.catchTag('ToolFailure', () => Effect.succeed(undefined)),
   )
 
-  return events && collectLog(events, range)?.records
+  const records = events && collectLog(events, range)?.records
+
+  return records && { events, records }
 })
 
 const readableRange = Effect.fnUntraced(function* (
@@ -42,15 +49,15 @@ const readableRange = Effect.fnUntraced(function* (
 ) {
   const { through } = range
   let { from } = range
-  let records = yield* readRange(sql, thread, range)
+  let page = yield* readRange(sql, thread, range)
 
-  while (!records && from < through) {
+  while (!page && from < through) {
     from = through - Math.floor((through - from) / 2)
 
-    records = yield* readRange(sql, thread, { from, through })
+    page = yield* readRange(sql, thread, { from, through })
   }
 
-  return { from, records }
+  return { from, ...(page ?? { events: [], records: [] }) }
 })
 
 export const sourcePage = Effect.fnUntraced(function* (
@@ -70,7 +77,19 @@ export const sourcePage = Effect.fnUntraced(function* (
 
   const { revision, latest } = yield* decodeSource(source)
 
-  const { from, records = [] } = yield* readableRange(sql, thread, bounds(latest, before, sequence))
+  const { from, events, records } = yield* readableRange(
+    sql,
+    thread,
+    bounds(latest, before, sequence),
+  )
+
+  const calls = new Map(
+    events.flatMap((event) =>
+      event._tag === 'ToolCallFinished'
+        ? [[event.sequence, `Call ${outcomeStatus(event.outcome)}`] as const]
+        : [],
+    ),
+  )
 
   const selected = records.slice(-pageSize).reverse()
   const prior = records.length > pageSize ? selected.at(-1)?.sequence : from
@@ -79,7 +98,10 @@ export const sourcePage = Effect.fnUntraced(function* (
     events: selected.map((entry) => ({
       source: { thread, sequence: entry.sequence, revision },
       label: entry.label,
-      excerpt: clipExcerpt(entry.text, sequence === undefined ? 280 : 2000).toWellFormed(),
+      excerpt:
+        entry.source === 'tool'
+          ? (calls.get(entry.sequence) ?? 'Tool call')
+          : clipExcerpt(entry.text, sequence === undefined ? 280 : 2000).toWellFormed(),
     })),
     ...(sequence === undefined && prior !== undefined && prior > 1 && { before: prior }),
   } satisfies MemoryEvidence
