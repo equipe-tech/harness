@@ -7,7 +7,7 @@ import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 
 export class CommandSessionRecovery extends Context.Service<
   CommandSessionRecovery,
-  (threadId: ThreadId, open: ReadonlyMap<number, RunId>) => Effect.Effect<void, ThreadStoreError>
+  (threadId: ThreadId, open: ReadonlyMap<number, RunId>) => Effect.Effect<boolean, ThreadStoreError>
 >()('@harness/agent-loop/CommandSessionRecovery') {}
 
 export const runStartReader = Effect.fnUntraced(function* (store: ThreadStore['Service']) {
@@ -21,11 +21,9 @@ export const runStartReader = Effect.fnUntraced(function* (store: ThreadStore['S
     const events = yield* store.readForRun(threadId)
     const open = openCommandSessions(events)
 
-    if (open.size === 0) {
+    if (open.size === 0 || !(yield* recovery.value(threadId, open))) {
       return events
     }
-
-    yield* recovery.value(threadId, open)
 
     return yield* store.readForRun(threadId)
   })

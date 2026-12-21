@@ -21,7 +21,11 @@ export const closeLostCommandSessions = Effect.fnUntraced(function* (
       : [{ _tag: 'CommandSessionClosed', runId, sessionId, reason: 'Lost' } as const],
   )
 
-  if (lost.length > 0) {
-    yield* store.appendBatch(threadId, lost)
+  if (lost.length === 0) {
+    return false
   }
+
+  yield* store.appendBatch(threadId, lost)
+
+  return true
 })

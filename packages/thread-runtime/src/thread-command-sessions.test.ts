@@ -11,6 +11,7 @@ import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { CommandSessions } from '@harness/tools/command-sessions'
 import { Deferred, Effect, Fiber, Layer, Stream } from 'effect'
+import { Statement } from 'effect/sql'
 
 import {
   assistantText,
@@ -114,6 +115,7 @@ const collectBeforeRestart = () => {
   const database = join(project, 'collected.sqlite')
   const id = ThreadId.make('collected')
   let sessionId = Number.NaN
+  let heldReads = 0
 
   const first = scriptedProvider([
     startCommand,
@@ -135,6 +137,20 @@ const collectBeforeRestart = () => {
       const collected = yield* Effect.gen(function* () {
         sessionId = openedSession(yield* runInput(id, 'Start the command.'))
 
+        const loop = yield* AgentLoop
+
+        yield* loop.run(id).pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) =>
+            Effect.sync(() => {
+              if (statement.compile()[0].includes('FROM thread_events')) {
+                heldReads++
+              }
+
+              return statement
+            }),
+          ),
+        )
+
         return yield* runInput(id, 'Finish the command.')
       }).pipe(Effect.provide(inProcess(database, first.layer)), Effect.scoped)
 
@@ -145,6 +161,7 @@ const collectBeforeRestart = () => {
 
       return {
         sessionId,
+        heldReads,
         closedInProcess: closures(collected),
         closedAfterRestart: closures(resumed),
         notesInProcess: sessionNotes(first.requestAt(2)),
@@ -178,6 +195,7 @@ test('a run after a restart records the lost command session and tells the model
 })
 
 test('a held command session stays open across runs and its collected exit leaves no note', () => {
+  expect(collected.heldReads).toBe(1)
   expect(collected.closedInProcess).toEqual([{ sessionId: collected.sessionId, reason: 'Exited' }])
   expect(collected.closedAfterRestart).toEqual(collected.closedInProcess)
   expect(collected.notesInProcess).toEqual([])
