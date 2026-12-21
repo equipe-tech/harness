@@ -59,6 +59,24 @@ export const makeWorkspaceBases = () => {
     published.set(workspace, current)
   }
 
+  const deltaFor = (base: Base, next: Base | undefined, workspace: Workspace) => {
+    if (next === current && handoff.has(base)) {
+      return handoff.get(base)
+    }
+
+    if (!base.workspace) {
+      return
+    }
+
+    const delta = threadDelta(base.workspace.threads, workspace.threads)
+
+    if (next === current && base.readers > 1) {
+      handoff.set(base, delta)
+    }
+
+    return delta
+  }
+
   const acquireBase = Effect.gen(function* () {
     let held: Base | undefined
 
@@ -77,7 +95,7 @@ export const makeWorkspaceBases = () => {
     return (workspace: Workspace) => {
       const next = published.get(workspace)
       const base = held?.workspace
-      const delta = held && next === current ? handoff.get(held) : undefined
+      const delta = held && deltaFor(held, next, workspace)
 
       release()
 

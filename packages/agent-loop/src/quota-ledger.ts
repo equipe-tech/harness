@@ -1,5 +1,5 @@
 import { Quota, quotaAppliesToModel } from '@harness/contracts/provider-quota'
-import { Clock, Context, Effect, Layer, Schema } from 'effect'
+import { Cache, Clock, Context, Effect, Layer, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 import type { Statement } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
@@ -120,11 +120,27 @@ const activeWindows = (sql: SqlClient.SqlClient, order: Statement.Fragment) => {
 
 export const readQuotaWindows = (sql: SqlClient.SqlClient) => activeWindows(sql, sql`window`)
 
-export const readQuota = (sql: SqlClient.SqlClient) => {
-  const ranked = activeWindows(sql, sql`used_percent DESC, observed_at DESC, window`)
+const rankedWindows = (sql: SqlClient.SqlClient) =>
+  activeWindows(sql, sql`used_percent DESC, observed_at DESC, window`)
 
-  return ({ model, ...account }: MeterTarget) =>
-    Effect.map(ranked(account), (windows) =>
-      windows.find(({ window }) => model === undefined || quotaAppliesToModel(window, model)),
+const selectWindow = (read: ReturnType<typeof rankedWindows>) =>
+  Effect.fnUntraced(function* ({ model, ...account }: MeterTarget) {
+    const windows = yield* read(account)
+    const now = yield* Clock.currentTimeMillis
+
+    return windows.find(
+      ({ window, resetsAt }) =>
+        resetsAt > now && (model === undefined || quotaAppliesToModel(window, model)),
     )
-}
+  })
+
+export const readQuota = (sql: SqlClient.SqlClient) => selectWindow(rankedWindows(sql))
+
+export const readQuotaBatch = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  capacity: number,
+) {
+  const windows = yield* Cache.make({ capacity, lookup: rankedWindows(sql) })
+
+  return selectWindow((account) => Cache.get(windows, account))
+})

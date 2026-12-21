@@ -6,6 +6,7 @@ import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/threa
 import { readSavedHistory, ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { Console, Effect, FileSystem } from 'effect'
+import type { Scope } from 'effect'
 
 import { localWorkspace, WorkspaceReader } from '../src/workspace.ts'
 import {
@@ -406,7 +407,7 @@ const benchmark = Effect.gen(function* () {
     })),
   ]
 
-  const server = <A, E>(effect: Effect.Effect<A, E, ThreadStore | WorkspaceReader>) =>
+  const server = <A, E>(effect: Effect.Effect<A, E, Scope.Scope | ThreadStore | WorkspaceReader>) =>
     effect.pipe(
       Effect.provide(localWorkspace(filename)),
       Effect.provide(ThreadStore.sqlite(filename)),

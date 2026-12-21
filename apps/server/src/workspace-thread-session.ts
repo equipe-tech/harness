@@ -21,7 +21,7 @@ export const sessionSettings = (
 
 export const threadSessionReader = (
   sources: MeterSources,
-  threads: ReturnType<typeof workspaceThreadRows>,
+  threads: Effect.Success<ReturnType<typeof workspaceThreadRows>>,
 ) =>
   Effect.fnUntraced(function* ({ id }: { readonly id: ThreadId }) {
     const result = yield* threads.session(id)

@@ -141,7 +141,6 @@ const replay = Effect.fnUntraced(function* (
 
 const liveFrame = (
   before: WorkspaceCursor | undefined,
-  base: Workspace | undefined,
   delta: ReturnType<typeof threadDelta>,
   workspace: Workspace,
   journal: Journal | undefined,
@@ -166,7 +165,7 @@ const liveFrame = (
     } satisfies WireWorkspace
   }
 
-  return makeWorkspaceFrame(base && { workspace: base, cursor: before }, workspace, cursor)
+  return makeWorkspaceFrame(undefined, workspace, cursor)
 }
 
 export const workspaceFrames = (
@@ -188,8 +187,7 @@ export const workspaceFrames = (
               !cursor && journal && from ? yield* replay(journal, from, workspace) : undefined
 
             const frame =
-              recovered ??
-              liveFrame(base || delta ? cursor : undefined, base, delta, workspace, journal)
+              recovered ?? liveFrame(base || delta ? cursor : undefined, delta, workspace, journal)
 
             cursor = frame.sync?.cursor
 

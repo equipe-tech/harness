@@ -1,8 +1,9 @@
+import { ThreadReadPolicy } from '@harness/agent-loop/thread-database'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadDetail, ThreadFrame, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Equal } from 'effect'
+import { Effect, Equal, RcMap, Semaphore } from 'effect'
 
 import { pace, watchChanges } from './thread-changes.ts'
 import type { PendingChanges, ThreadChanges } from './thread-changes.ts'
@@ -59,6 +60,39 @@ const replacementOffset = (previous: string, next: string) => {
 
 type Reader = Pick<WorkspaceReader['Service'], 'revision' | 'readThread'>
 
+const queuedReads = Effect.fnUntraced(function* <A>(
+  read: (id: ThreadId) => Effect.Effect<A, WorkspaceError>,
+  capacity: number,
+) {
+  const permits = yield* Semaphore.make(capacity)
+
+  const pending: RcMap.RcMap<ThreadId, A, WorkspaceError> = yield* RcMap.make({
+    lookup: (id: ThreadId) =>
+      Effect.gen(function* () {
+        yield* Effect.yieldNow
+
+        yield* permits.takeScoped(1)
+
+        yield* RcMap.invalidate(pending, id)
+
+        return yield* read(id).pipe(Effect.provideService(ThreadReadPolicy, () => 'Wait'))
+      }),
+  })
+
+  return (id: ThreadId) => Effect.scoped(RcMap.get(pending, id))
+})
+
+export const makeThreadWatchReads = Effect.fnUntraced(function* (reader: Reader) {
+  return {
+    revision: yield* queuedReads(reader.revision, 8),
+    readThread: yield* queuedReads(reader.readThread, 8),
+    immediate: {
+      revision: yield* queuedReads(reader.revision, 2),
+      readThread: yield* queuedReads(reader.readThread, 2),
+    },
+  }
+})
+
 type Priority = 'Immediate' | 'Paced'
 
 type Source = {
@@ -67,12 +101,13 @@ type Source = {
 }
 
 export const watchThread = (
-  reader: Reader,
+  reader: Reader & { readonly immediate?: Reader },
   { changes, tail }: Source,
   id: ThreadId,
   readFrame: 'Metadata' | 'Detail' = 'Metadata',
 ) =>
   watchChanges(changes.subscribe(id), '2 seconds', (inbox, clock) => {
+    const readers = { Immediate: reader.immediate ?? reader, Paced: reader }
     const reads = pace(clock, 250_000_000n)
     const text = pace(clock, 50_000_000n)
     let sent: Sent | undefined
@@ -107,7 +142,7 @@ export const watchThread = (
       while (true) {
         reads.mark()
 
-        const saved = yield* reader.readThread(id)
+        const saved = yield* readers[priority].readThread(id)
         const current = saved.detail.starting ? undefined : tail(id)
 
         if ((current?.sequence ?? 0) <= saved.detail.sequence) {
@@ -130,7 +165,7 @@ export const watchThread = (
     ): Effect.fn.Return<ThreadFrame | undefined, WorkspaceError> {
       reads.mark()
 
-      const { readSequence, ...revision } = yield* reader.revision(id)
+      const { readSequence, ...revision } = yield* readers[priority].revision(id)
 
       if (
         sent !== undefined &&
