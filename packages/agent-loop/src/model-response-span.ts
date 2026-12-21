@@ -56,6 +56,12 @@ export const traceModelResponse = <A, E, R>(
         model: request.model,
         threadId: request.threadId,
         runId: request.runId,
+        ...(request.memory && {
+          memoryCharacters: request.memory.characters,
+          memoryPreferences: request.memory.preferences,
+          memoryDecisions: request.memory.decisions,
+          memorySources: request.memory.sources,
+        }),
       },
     }),
   )

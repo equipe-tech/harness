@@ -5,7 +5,7 @@ import type {
   ThreadEventData,
 } from '@harness/contracts/thread-event'
 import type { TurnItem } from '@harness/contracts/turn-item'
-import { HashMap, Option } from 'effect'
+import { Function, HashMap, Option } from 'effect'
 
 import { recoveredCalls } from './call-recovery.ts'
 import { callKey, cellInventory } from './cell-collection.ts'
@@ -30,7 +30,7 @@ export type ModelMessage =
   | (Extract<TurnItem, { _tag: 'ToolResult' }> &
       ModelToolResult &
       Pick<Extract<ResponseItem, { _tag: 'ToolCall' }>, 'format'>)
-  | { readonly _tag: 'RunNote'; readonly text: string }
+  | { readonly _tag: 'RunNote'; readonly text: string; readonly memory?: true }
   | {
       readonly _tag: 'ModelResponse'
       readonly responseId: ResponseId
@@ -96,13 +96,70 @@ const messageBatches = new WeakMap<Messages, MessageBatches>()
 
 export const requestMessageBatches = (messages: Messages) => messageBatches.get(messages)
 
-export const contextMessages = contextProjection(collectMessages, (earlier, recent) => {
+const joinedMessages = (earlier: Messages, recent: Messages) => {
   const messages = earlier.concat(recent)
 
   messageBatches.set(messages, { earlier, recent })
 
   return messages
+}
+
+export const contextMessages = contextProjection(collectMessages, joinedMessages)
+
+const insertedNotes = (
+  messages: Messages,
+  notes: ReadonlyMap<number, string>,
+  offset: number,
+): Messages => {
+  const result: Array<ModelMessage> = []
+
+  for (const [index, message] of messages.entries()) {
+    const text = notes.get(index + offset)
+
+    if (text) {
+      result.push({ _tag: 'RunNote', text, memory: true })
+    }
+
+    result.push(message)
+  }
+
+  return result
+}
+
+const rememberedPrefix = Function.memoize((messages: Messages) => {
+  let last: { key: string; result: Messages } | undefined
+
+  return (notes: ReadonlyMap<number, string>) => {
+    const prefix = Array.from(notes).filter(([index]) => index < messages.length)
+
+    if (!prefix.length) {
+      return messages
+    }
+
+    const key = JSON.stringify(prefix)
+
+    if (last?.key !== key) {
+      last = { key, result: insertedNotes(messages, notes, 0) }
+    }
+
+    return last.result
+  }
 })
+
+export const withMemoryNotes = (messages: Messages, notes: ReadonlyMap<number, string>) => {
+  if (!notes.size) {
+    return messages
+  }
+
+  const batches = requestMessageBatches(messages)
+
+  return batches
+    ? joinedMessages(
+        rememberedPrefix(batches.earlier)(notes),
+        insertedNotes(batches.recent, notes, batches.earlier.length),
+      )
+    : insertedNotes(messages, notes, 0)
+}
 
 export const submittedInput = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) => {
   const state = operationalState(events)

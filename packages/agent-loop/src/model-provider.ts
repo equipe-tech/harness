@@ -107,6 +107,12 @@ export type ModelRequest = ModelConfiguration & {
   readonly responseId: ResponseId
   readonly account: Option.Option<string>
   readonly firstAcceptedSequence?: number | undefined
+  readonly memory?: {
+    readonly characters: number
+    readonly preferences: number
+    readonly decisions: number
+    readonly sources: number
+  }
   readonly messages: ReadonlyArray<ModelMessage>
   readonly readAttachment?: ReadAttachment | undefined
   readonly tools: ReadonlyArray<ToolDefinition>

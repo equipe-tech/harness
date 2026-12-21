@@ -4,16 +4,14 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, Option } from 'effect'
 
 import type { ReadAttachment } from './attachment-store.ts'
+import type { MemoryReader } from './context-memory.ts'
 import type { InstructionLoader } from './directory-instructions.ts'
 import { planCompaction, recallInstructions } from './history-compaction.ts'
 import { appendHistory } from './history-lineage.ts'
-import type {
-  ModelCapability,
-  ModelRequest,
-  ModelSettings,
-  ProviderError,
-} from './model-provider.ts'
+import type { ModelCapability, ModelRequest, ModelSettings } from './model-provider.ts'
 import { projectRequestInput, withheldThrough } from './request-attachments.ts'
+import { requestMemory } from './request-memory.ts'
+import type { RequestStart } from './response-recovery.ts'
 import type { AccountChoice } from './run-account.ts'
 import {
   contextMessages,
@@ -28,6 +26,17 @@ import type { FileOperations } from './tool-registry.ts'
 
 const firstAcceptedSequence = (batch: ReadonlyArray<ThreadEvent>) =>
   batch.find((event) => event._tag === 'InputAccepted')?.sequence
+
+const initialAccount = Effect.fnUntraced(function* (
+  history: ReadonlyArray<ThreadEvent>,
+  planned: ReadonlyArray<ThreadEvent>,
+  runId: RunId,
+  accounts: AccountChoice,
+) {
+  return Option.isSome(runAccount(history, runId))
+    ? undefined
+    : (requiredAccount(planned, runId) ?? (yield* accounts.initial))
+})
 
 export const makeModelRequest = (
   store: ThreadStore['Service'],
@@ -45,17 +54,25 @@ export const makeModelRequest = (
   readAttachment: ReadAttachment | undefined,
   accounts: AccountChoice,
   loadInstructions: InstructionLoader,
+  readMemory?: MemoryReader['Service'],
 ) =>
   Effect.fnUntraced(function* (
     threadId: ThreadId,
     runId: RunId,
     history: ReadonlyArray<ThreadEvent>,
     input: ReadonlyArray<PendingInput>,
-    overflow?: ProviderError,
+    { overflow, compactedForOverflow }: RequestStart,
   ) {
     const planned = withAcceptedInput(history, input, runId)
     const current = modelContext(planned)
     const reason = overflow ? 'Overflow' : 'Trigger'
+
+    const memory = yield* requestMemory(
+      threadId,
+      model,
+      compactedForOverflow ? undefined : readMemory,
+      hasRecall,
+    )
 
     const compaction = Option.flatMap(model, (capability) =>
       planCompaction(
@@ -67,19 +84,18 @@ export const makeModelRequest = (
           tools,
           fileOperations,
           hasRecall,
+          memoryCharacters: memory.characters,
           reason,
         },
         current,
       ),
     )
 
-    if (overflow && Option.isNone(compaction)) {
-      return yield* overflow
+    if (overflow && !overflow.hadMemory && Option.isNone(compaction)) {
+      return yield* overflow.failure
     }
 
-    const account = Option.isSome(runAccount(history, runId))
-      ? undefined
-      : (requiredAccount(planned, runId) ?? (yield* accounts.initial))
+    const account = yield* initialAccount(history, planned, runId, accounts)
 
     const accepted = yield* store.appendBatch(threadId, [
       ...input.map(({ inputId }) => ({ _tag: 'InputAccepted', inputId, runId }) as const),
@@ -118,7 +134,7 @@ export const makeModelRequest = (
       responseId: ResponseId.make(crypto.randomUUID()),
       firstAcceptedSequence: firstAcceptedSequence(accepted),
       account: runAccount(events, runId),
-      messages,
+      ...(yield* memory.include(messages)),
       readAttachment,
       tools,
     } satisfies ModelRequest

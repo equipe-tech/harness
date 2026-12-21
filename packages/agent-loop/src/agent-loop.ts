@@ -9,6 +9,7 @@ import type { Stream } from 'effect'
 import { AttachmentStore } from './attachment-store.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
 import { codeModeCatalog, codeModeTools } from './code-mode-tools.ts'
+import { MemoryReader } from './context-memory.ts'
 import { instructionLoader } from './directory-instructions.ts'
 import { appendHistory } from './history-lineage.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
@@ -98,6 +99,7 @@ export class AgentLoop extends Context.Service<
       const directories = yield* ToolWorkingDirectory
       const output = yield* ToolOutputSpill
       const settings = yield* ModelSettings
+      const memory = Option.getOrUndefined(yield* Effect.serviceOption(MemoryReader))
       const cells = yield* CodeModeCells.make
       const deltas = yield* makeTextDeltas
       const threads = yield* RcMap.make({ lookup: (_threadId: ThreadId) => makeControl })
@@ -125,6 +127,7 @@ export class AgentLoop extends Context.Service<
         attachments?.read,
         accounts,
         loadInstructions,
+        memory,
       )
 
       const imageInput = Option.exists(model, (capability) => capability.imageInput)
@@ -164,7 +167,7 @@ export class AgentLoop extends Context.Service<
           requestStart: RequestStart = firstRequest,
         ) =>
           Effect.gen(function* () {
-            const { overflow, ...attempt } = requestStart
+            const { overflow: _overflow, ...attempt } = requestStart
             const stop = Deferred.makeUnsafe<void>()
             const owner = { threadId, runId: run.id }
 
@@ -174,9 +177,13 @@ export class AgentLoop extends Context.Service<
               ),
             )
 
-            const request = yield* prepareRequest(threadId, run.id, history, input, overflow).pipe(
-              Effect.catchTag('ProviderError', (error) => failRun(run, error)),
-            )
+            const request = yield* prepareRequest(
+              threadId,
+              run.id,
+              history,
+              input,
+              requestStart,
+            ).pipe(Effect.catchTag('ProviderError', (error) => failRun(run, error)))
 
             const phase: Streaming = {
               _tag: 'Streaming',

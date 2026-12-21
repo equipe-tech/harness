@@ -1,3 +1,5 @@
+import { approvedContext } from '@harness/agent-loop/context-memory'
+import type { VisibleMemory } from '@harness/agent-loop/context-memory'
 import { compactionWindow, estimateContext } from '@harness/agent-loop/history-compaction'
 import type { ModelCapability, ProviderAccount } from '@harness/agent-loop/model-provider'
 import { readQuota, readQuotaBatch } from '@harness/agent-loop/quota-ledger'
@@ -43,6 +45,7 @@ export const contextMeter = (
   },
   history: ReadonlyArray<ThreadEvent>,
   sources: MeterSources,
+  memory?: VisibleMemory,
 ) => {
   const model = sources.models.find(({ id }) => id === row.model)
 
@@ -54,15 +57,17 @@ export const contextMeter = (
     return undefined
   }
 
+  const window = compactionWindow(model)
+  const hasRecall = sources.tools.hasRecall ?? false
+
   const { tokens } = estimateContext({
     events: history,
     model,
     systemPrompt: row.systemPrompt,
-    hasRecall: sources.tools.hasRecall ?? false,
+    hasRecall,
+    memoryCharacters: approvedContext(memory, window, hasRecall)?.characters ?? 0,
     tools: sources.tools[row.coordinator === null ? 'coordinator' : 'worker'],
   })
-
-  const window = compactionWindow(model)
 
   return {
     context: Math.min(100, Math.round((tokens * 100) / window)),

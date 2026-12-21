@@ -9,4 +9,6 @@ const toolCharacters = Function.memoize(
 export const promptCharacters = ({
   systemPrompt,
   tools,
-}: Pick<ModelRequest, 'systemPrompt' | 'tools'>) => systemPrompt.length + toolCharacters(tools)
+  memory,
+}: Pick<ModelRequest, 'systemPrompt' | 'tools' | 'memory'>) =>
+  systemPrompt.length + toolCharacters(tools) + (memory?.characters ?? 0)

@@ -20,6 +20,7 @@ import type { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
 import {
   ThreadCatalog,
   threadCatalogLayer,
+  readThreadMemory,
   threadRunIsLive,
 } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Function, Layer, Option, Order, Semaphore } from 'effect'
@@ -299,7 +300,9 @@ const makeReader = Effect.fnUntraced(function* (
           row.model,
         )
 
-        const context = contextMeter(row, history, sources)
+        const memory = sources.models.length ? yield* readThreadMemory(sql, id) : undefined
+
+        const context = contextMeter(row, history, sources, memory)
 
         const detail: ThreadDetail = {
           ...status,

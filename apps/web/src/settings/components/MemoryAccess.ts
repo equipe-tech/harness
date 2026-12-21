@@ -40,7 +40,7 @@ const scopeDetail = (model: MemoryPageModel, projects: Projects) => {
   }
 
   if (!model.project) {
-    return 'Applies across projects that use memory.'
+    return 'Include these preferences in model requests for projects that use memory.'
   }
 
   const selected =
@@ -129,7 +129,7 @@ export const memoryAccess = (h: H, model: MemoryPageModel, view: MemoryView, wri
       id: 'memory-enabled',
       title: view.project ? 'Use memory in this project' : 'Use personal preferences',
       detail: view.project
-        ? 'Use saved notes and allow the selected access to other threads.'
+        ? 'Include saved notes in model requests and allow the selected access to other threads.'
         : 'Project preferences with the same topic take precedence.',
       checked: policy.enabled,
       disabled,
