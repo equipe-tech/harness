@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { CellId, InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 
 import { appendHistory, followHistory, historyPrefix } from './history-lineage.ts'
@@ -9,12 +9,15 @@ import { sequenced } from './thread-events.test-utils.ts'
 import {
   contextMessages,
   modelContext,
+  openCommandSessions,
   pendingInput,
   recoveryEvents,
   requiredAccount,
+  submittedInput,
   withAcceptedInput,
 } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
+import { delegatedWorkers } from './thread-status.ts'
 
 const runId = RunId.make('run')
 const inputId = InputId.make('queued')
@@ -38,6 +41,22 @@ const held = (data: ReadonlyArray<ThreadEventData>) => {
 }
 
 const accountOf = ({ account }: PendingInput) => account
+
+const trackEventReads = (events: ReadonlyArray<ThreadEvent>) => {
+  const reads: Array<number> = []
+
+  for (const [index, event] of events.entries()) {
+    Object.defineProperty(events, index, {
+      get() {
+        reads.push(index)
+
+        return event
+      },
+    })
+  }
+
+  return reads
+}
 
 test('a request between two appended events sees only the input queued at that point', () => {
   const events = sequenced([
@@ -64,6 +83,53 @@ test('a request between two appended events sees only the input queued at that p
   expect(pendingInput(endedPrefix)).toEqual([])
   expect(pendingInput(historyPrefix(current, 4)).map(accountOf)).toEqual(['second'])
   expect(pendingInput(current)).toEqual([])
+})
+
+test('a reused command session keeps its owner and opening order on each branch', () => {
+  const retry = RunId.make('retry')
+
+  const events = sequenced([
+    { _tag: 'CommandSessionOpened', runId, sessionId: 8 },
+    { _tag: 'CommandSessionOpened', runId, sessionId: 2 },
+    { _tag: 'CommandSessionClosed', runId, sessionId: 8, reason: 'Lost' },
+    { _tag: 'CommandSessionOpened', runId: retry, sessionId: 8 },
+    { _tag: 'CommandSessionClosed', runId, sessionId: 2, reason: 'Exited' },
+  ])
+
+  expect([...openCommandSessions(events)]).toEqual([[8, retry]])
+
+  const parent = events.slice(0, 2)
+
+  followHistory(undefined, parent)
+
+  const closed = appendHistory(parent, events.slice(2, 3))
+  const reopened = appendHistory(closed, events.slice(3, 4))
+  const replaced = appendHistory(parent, events.slice(3, 4))
+
+  openCommandSessions(reopened).clear()
+
+  const reads = trackEventReads(reopened)
+
+  expect([...openCommandSessions(parent)]).toEqual([
+    [8, runId],
+    [2, runId],
+  ])
+
+  expect([...openCommandSessions(closed)]).toEqual([[2, runId]])
+
+  expect([...openCommandSessions(reopened)]).toEqual([
+    [2, runId],
+    [8, retry],
+  ])
+
+  expect(reads).toEqual([])
+
+  expect([...openCommandSessions(replaced)]).toEqual([
+    [8, retry],
+    [2, runId],
+  ])
+
+  expect([...openCommandSessions(appendHistory(reopened, events.slice(4)))]).toEqual([[8, retry]])
 })
 
 const endedAt = (sequence: number): ThreadEvent => ({
@@ -235,6 +301,72 @@ test('requeuing the same input preserves the account of its original submission'
   ])
 
   expect(requiredAccount(events, runId)).toBe('first')
+  expect(submittedInput(events, inputId)).toMatchObject({ _tag: 'InputQueued', account: 'first' })
+})
+
+test('a retry finds the first answer only on the branch where the user submitted it', () => {
+  const events = sequenced([
+    { _tag: 'RunEnded', runId: RunId.make('previous') },
+    {
+      _tag: 'QuestionAnswered',
+      runId,
+      inputId,
+      toolCallId: ToolCallId.make('question'),
+      text: 'Proceed',
+    },
+    queued('later'),
+  ])
+
+  const earlier = events.slice(0, 1)
+
+  followHistory(undefined, earlier)
+
+  const answered = appendHistory(earlier, events.slice(1))
+  const other = appendHistory(earlier, events.slice(2))
+  const reads = trackEventReads(answered)
+
+  expect(submittedInput(answered, inputId)).toMatchObject({
+    _tag: 'QuestionAnswered',
+    text: 'Proceed',
+  })
+
+  expect(submittedInput(earlier, inputId)).toBeUndefined()
+  expect(submittedInput(other, inputId)).toMatchObject({ _tag: 'InputQueued', account: 'later' })
+  expect(submittedInput(answered, inputId)?.text).toBe('Proceed')
+  expect(reads).toEqual([])
+})
+
+test('delegated workers retain their first appearance after closing and delegating again', () => {
+  const toolCallId = ToolCallId.make('review')
+
+  const review = {
+    _tag: 'TaskDelegated',
+    runId,
+    toolCallId,
+    worker: ThreadId.make('reviewer'),
+    task: 'Review the patch',
+  } as const
+
+  const events = sequenced([
+    { _tag: 'InputAccepted', runId, inputId },
+    review,
+    { _tag: 'TaskFinished', runId, toolCallId },
+    { ...review, toolCallId: ToolCallId.make('test'), worker: ThreadId.make('tester') },
+    { ...review, toolCallId: ToolCallId.make('second-review') },
+  ])
+
+  const started = events.slice(0, 1)
+
+  followHistory(undefined, started)
+
+  const closed = appendHistory(started, events.slice(1, 3))
+  const current = appendHistory(closed, events.slice(3))
+  const reads = trackEventReads(started)
+
+  expect(delegatedWorkers(started)).toEqual([])
+  expect(reads).toEqual([])
+  expect(delegatedWorkers(closed)).toEqual([ThreadId.make('reviewer')])
+  expect(delegatedWorkers(current)).toEqual([ThreadId.make('reviewer'), ThreadId.make('tester')])
 })
 
 test('a tool item arriving after run end still receives a recovery result', () => {

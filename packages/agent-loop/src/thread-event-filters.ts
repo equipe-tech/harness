@@ -1,6 +1,16 @@
+import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { SqlClient, Statement } from 'effect/sql'
 
 import { runLifecycleTags } from './thread-status.ts'
+
+export const eventTagCases = (tags: ReadonlyArray<ThreadEvent['_tag']>) =>
+  tags.map((tag) => `WHEN '${tag}' THEN 1`).join(' ')
+
+export const insertedLifecycle = `
+  CASE WHEN json_valid(NEW.payload) THEN
+    CASE json_extract(NEW.payload, '$._tag') ${eventTagCases(runLifecycleTags)} ELSE 0 END
+  ELSE 1 END
+`
 
 const lifecycleTagList = runLifecycleTags.map((tag) => `'${tag}'`).join(', ')
 

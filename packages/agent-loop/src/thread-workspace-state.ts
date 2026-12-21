@@ -1,7 +1,11 @@
-import { Effect } from 'effect'
+import { Effect, Function } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 
-import { lifecycleEvent as isLifecycle, receiptEvent as isReceipt } from './thread-event-filters.ts'
+import {
+  insertedLifecycle,
+  lifecycleEvent as isLifecycle,
+  receiptEvent as isReceipt,
+} from './thread-event-filters.ts'
 
 const maxSafeInteger = String(Number.MAX_SAFE_INTEGER)
 
@@ -88,6 +92,14 @@ export const workspaceStateTriggers = [
   'thread_workspace_state_update',
 ] as const
 
+const triggerVersions = ['Current', 'Previous'] as const
+
+const expectedTriggers = Function.memoize((sql: SqlClient.SqlClient) =>
+  triggerVersions.map((version) =>
+    workspaceTriggerStatements(sql, version).map((statement) => statement.compile()[0].trim()),
+  ),
+)
+
 export const workspaceStateStatus = (sql: SqlClient.SqlClient) =>
   sql`
     SELECT name, sql AS definition FROM sqlite_schema
@@ -105,22 +117,27 @@ export const workspaceStateStatus = (sql: SqlClient.SqlClient) =>
       const definitions = new Set(rows.map(({ definition }) => definition))
 
       return rows.length === workspaceStateTriggers.length + 2 &&
-        triggerStatements(sql).every((statement) => definitions.has(statement.compile()[0].trim()))
+        expectedTriggers(sql).some((version) =>
+          version.every((expected) => definitions.has(expected)),
+        )
         ? ('Ready' as const)
         : ('Partial' as const)
     }),
   )
 
 const backfillSql = (sql: SqlClient.SqlClient) => sql`
-    WITH distinct_threads AS (
-      SELECT DISTINCT thread_id FROM thread_events
+    WITH RECURSIVE distinct_threads(thread_id) AS (
+      SELECT MIN(thread_id) FROM thread_events
+      UNION ALL
+      SELECT (SELECT MIN(thread_id) FROM thread_events WHERE thread_id > dt.thread_id)
+      FROM distinct_threads dt WHERE dt.thread_id IS NOT NULL
     ),
-    latest_event AS (
+    latest_event AS MATERIALIZED (
       SELECT
         dt.thread_id,
-        (SELECT sequence FROM thread_events INDEXED BY thread_events_activity_time
+        (SELECT sequence FROM thread_events
           WHERE thread_id = dt.thread_id ORDER BY sequence DESC LIMIT 1) AS last_sequence,
-        (SELECT ${safeTime(sql, sql`recorded_at`)} FROM thread_events INDEXED BY thread_events_activity_time
+        (SELECT ${safeTime(sql, sql`recorded_at`)} FROM thread_events
           WHERE thread_id = dt.thread_id ORDER BY sequence DESC LIMIT 1) AS last_activity_at,
         (SELECT sequence FROM thread_events INDEXED BY thread_events_lifecycle
           WHERE thread_id = dt.thread_id AND ${isLifecycle(sql, sql`payload`)}
@@ -130,6 +147,7 @@ const backfillSql = (sql: SqlClient.SqlClient) => sql`
             AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'InputAccepted' END
           ORDER BY sequence LIMIT 1) AS first_accepted_seq
       FROM distinct_threads dt
+      WHERE dt.thread_id IS NOT NULL OR EXISTS (SELECT 1 FROM thread_events WHERE thread_id IS NULL)
     ),
     enriched AS (
       SELECT
@@ -263,7 +281,10 @@ const resetThreadState = (sql: SqlClient.SqlClient, id: Statement.Fragment) => s
   ORDER BY sequence DESC LIMIT 1;
 `
 
-const triggerStatements = (sql: SqlClient.SqlClient) => {
+export const workspaceTriggerStatements = (
+  sql: SqlClient.SqlClient,
+  version: (typeof triggerVersions)[number],
+) => {
   const newPayload = sql`NEW.payload`
   const newTime = sql`NEW.recorded_at`
   const newSafeTime = safeTime(sql, newTime)
@@ -274,10 +295,36 @@ const triggerStatements = (sql: SqlClient.SqlClient) => {
   const terminal = isTerminal(sql, newPayload)
   const newRunId = sql`CASE WHEN json_valid(NEW.payload) THEN json_extract(NEW.payload, '$.runId') END`
 
+  const update =
+    version === 'Current'
+      ? {
+          lifecycle: sql.literal(insertedLifecycle),
+          accepted: sql`excluded.title_checked = 1`,
+          settled: sql`WHEN thread_workspace_state.last_terminal = 1 OR thread_workspace_state.clean_run = 1 THEN excluded.settled_kind`,
+          completed: sql`(thread_workspace_state.last_terminal = 1 OR thread_workspace_state.clean_run = 1) THEN excluded.completed_sequence`,
+          ended: sql`excluded.settled_kind <> 'Active'`,
+          startedAt: sql`excluded.run_started_at`,
+          runId: sql`excluded.last_run_id`,
+          clean: sql`excluded.clean_run`,
+          terminal: sql`excluded.last_terminal`,
+        }
+      : {
+          lifecycle: isLifecycle(sql, newPayload),
+          accepted: cleanAccept,
+          settled: sql`WHEN ${cleanEnd} AND (thread_workspace_state.last_terminal = 1 OR thread_workspace_state.clean_run = 1) THEN 'Done'
+          WHEN ${cleanCancel} AND (thread_workspace_state.last_terminal = 1 OR thread_workspace_state.clean_run = 1) THEN 'Idle'`,
+          completed: sql`${cleanEnd} AND (thread_workspace_state.last_terminal = 1 OR thread_workspace_state.clean_run = 1) THEN NEW.sequence`,
+          ended: sql`${cleanEnd} OR ${cleanCancel}`,
+          startedAt: newSafeTime,
+          runId: newRunId,
+          clean: cleanLifecycle,
+          terminal,
+        }
+
   return [
     sql`
     CREATE TRIGGER thread_workspace_state_insert_other AFTER INSERT ON thread_events
-    WHEN ${isLifecycle(sql, newPayload)} IS NOT 1
+    WHEN ${update.lifecycle} IS NOT 1
     BEGIN
       INSERT INTO thread_workspace_state (
         thread_id, last_sequence, last_activity_at, derived_title, title_checked,
@@ -300,7 +347,7 @@ const triggerStatements = (sql: SqlClient.SqlClient) => {
 
     sql`
     CREATE TRIGGER thread_workspace_state_insert_lifecycle AFTER INSERT ON thread_events
-    WHEN ${isLifecycle(sql, newPayload)} = 1
+    WHEN ${update.lifecycle} = 1
     BEGIN
       INSERT INTO thread_workspace_state (
         thread_id, last_sequence, last_activity_at, derived_title, title_checked,
@@ -333,7 +380,7 @@ const triggerStatements = (sql: SqlClient.SqlClient) => {
         last_activity_at = CASE WHEN NEW.sequence >= thread_workspace_state.last_sequence THEN excluded.last_activity_at ELSE thread_workspace_state.last_activity_at END,
         derived_title = CASE
           WHEN NEW.sequence <= thread_workspace_state.last_sequence THEN ${firstAcceptedTitleLookup(sql, sql`NEW.thread_id`)}
-          WHEN thread_workspace_state.title_checked = 0 AND ${cleanAccept} THEN ${queuedTitleLookup(sql)}
+          WHEN thread_workspace_state.title_checked = 0 AND ${update.accepted} THEN ${queuedTitleLookup(sql)}
           ELSE thread_workspace_state.derived_title
         END,
         title_checked = CASE
@@ -343,41 +390,40 @@ const triggerStatements = (sql: SqlClient.SqlClient) => {
               WHERE thread_id = NEW.thread_id AND ${isLifecycle(sql, sql`payload`)}
                 AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'InputAccepted' END
             ) THEN 1 ELSE 0 END
-          WHEN ${cleanAccept} THEN 1
+          WHEN ${update.accepted} THEN 1
           ELSE thread_workspace_state.title_checked
         END,
         settled_kind = CASE
           WHEN NEW.sequence <= thread_workspace_state.last_sequence THEN 'Active'
-          WHEN ${cleanEnd} AND (thread_workspace_state.last_terminal = 1 OR thread_workspace_state.clean_run = 1) THEN 'Done'
-          WHEN ${cleanCancel} AND (thread_workspace_state.last_terminal = 1 OR thread_workspace_state.clean_run = 1) THEN 'Idle'
+          ${update.settled}
           ELSE 'Active'
         END,
         completed_sequence = CASE
-          WHEN NEW.sequence > thread_workspace_state.last_sequence AND ${cleanEnd} AND (thread_workspace_state.last_terminal = 1 OR thread_workspace_state.clean_run = 1) THEN NEW.sequence
+          WHEN NEW.sequence > thread_workspace_state.last_sequence AND ${update.completed}
           ELSE NULL
         END,
         run_started_at = CASE
           WHEN NEW.sequence <= thread_workspace_state.last_sequence THEN NULL
-          WHEN ${cleanEnd} OR ${cleanCancel} THEN
-            CASE WHEN thread_workspace_state.last_terminal = 0 AND thread_workspace_state.last_run_id = ${newRunId} THEN thread_workspace_state.run_started_at ELSE NULL END
-          WHEN ${cleanAccept} THEN
-            CASE WHEN thread_workspace_state.last_terminal = 1 OR thread_workspace_state.last_run_id IS NOT ${newRunId} THEN ${newSafeTime} ELSE thread_workspace_state.run_started_at END
+          WHEN ${update.ended} THEN
+            CASE WHEN thread_workspace_state.last_terminal = 0 AND thread_workspace_state.last_run_id = ${update.runId} THEN thread_workspace_state.run_started_at ELSE NULL END
+          WHEN ${update.accepted} THEN
+            CASE WHEN thread_workspace_state.last_terminal = 1 OR thread_workspace_state.last_run_id IS NOT ${update.runId} THEN ${update.startedAt} ELSE thread_workspace_state.run_started_at END
           ELSE thread_workspace_state.run_started_at
         END,
         last_run_id = CASE
           WHEN NEW.sequence <= thread_workspace_state.last_sequence THEN NULL
-          WHEN ${cleanEnd} OR ${cleanCancel} OR ${cleanAccept} THEN ${newRunId}
+          WHEN ${update.ended} OR ${update.accepted} THEN ${update.runId}
           ELSE thread_workspace_state.last_run_id
         END,
         clean_run = CASE
           WHEN NEW.sequence <= thread_workspace_state.last_sequence THEN 0
-          WHEN ${cleanLifecycle} = 1 THEN
+          WHEN ${update.clean} = 1 THEN
             CASE WHEN thread_workspace_state.last_terminal = 1 THEN 1 ELSE thread_workspace_state.clean_run END
           ELSE 0
         END,
         last_terminal = CASE
           WHEN NEW.sequence <= thread_workspace_state.last_sequence THEN 0
-          ELSE ${terminal}
+          ELSE ${update.terminal}
         END;
     END
   `,
@@ -423,7 +469,7 @@ export const installWorkspaceState = Effect.fnUntraced(function* (sql: SqlClient
 
   yield* backfillSql(sql)
 
-  for (const statement of triggerStatements(sql)) {
+  for (const statement of workspaceTriggerStatements(sql, 'Current')) {
     yield* statement
   }
 })

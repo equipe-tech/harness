@@ -132,7 +132,6 @@ const storeIndexes = [
   'thread_events_assistant_text',
   workerProgressIndex,
   lifecycleIndex,
-  'thread_events_activity_time',
 ]
 
 export const latestThreadAccount = (
@@ -253,10 +252,7 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
         }
       }
 
-      yield* sql`
-      CREATE INDEX IF NOT EXISTS thread_events_activity_time
-      ON thread_events (thread_id, sequence, recorded_at)
-    `
+      yield* sql`DROP INDEX IF EXISTS thread_events_activity_time`
 
       yield* sql`
       CREATE INDEX IF NOT EXISTS thread_events_lifecycle

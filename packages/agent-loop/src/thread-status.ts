@@ -1,4 +1,4 @@
-import type { RunId } from '@harness/contracts/ids'
+import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { RunFailure, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { HashMap, Option } from 'effect'
@@ -92,9 +92,23 @@ export const projectRunTasks = (events: ReadonlyArray<ThreadEvent>, runId: RunId
   return runTaskLists(state === undefined ? foldRunTasks(events, runId) : runTasksOf(state, runId))
 }
 
-export const delegatedWorkers = (events: ReadonlyArray<ThreadEvent>) => [
-  ...new Set(events.flatMap((event) => (event._tag === 'TaskDelegated' ? [event.worker] : []))),
-]
+export const delegatedWorkers = (events: ReadonlyArray<ThreadEvent>) => {
+  const state = operationalState(events)
+
+  if (state && HashMap.isEmpty(state.tasks)) {
+    return []
+  }
+
+  const workers = new Set<ThreadId>()
+
+  for (const event of events) {
+    if (event._tag === 'TaskDelegated') {
+      workers.add(event.worker)
+    }
+  }
+
+  return [...workers]
+}
 
 export const projectOpenTasks = (
   events: ReadonlyArray<ThreadEvent>,
