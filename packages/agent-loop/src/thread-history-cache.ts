@@ -2,6 +2,7 @@ import type { InputId, ThreadId } from '@harness/contracts/ids'
 import { Clock, Effect, Option, RcMap, Schema, Semaphore } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import { sharedReplyCharacters } from './history-compression.ts'
 import { appendHistory, followHistory } from './history-lineage.ts'
 import {
   lastSequence,
@@ -60,16 +61,21 @@ const project = (entry: CachedHistory, keepPrefix: boolean) => {
     return entry
   }
 
+  const sharedCharacters = entry.sharedCharacters ? sharedReplyCharacters(history.events) : 0
+
   const prefix =
     keepPrefix && (!entry.archive || entry.prefix)
       ? {
           events: completeEvents(entry),
           characters:
-            (entry.prefix?.characters ?? 0) + payloadCharacters(entry) - payloadCharacters(history),
+            (entry.prefix?.characters ?? 0) +
+            payloadCharacters(entry) -
+            payloadCharacters(history) -
+            ((entry.sharedCharacters ?? 0) - sharedCharacters),
         }
       : undefined
 
-  return { ...entry, ...history, prefix }
+  return { ...entry, ...history, sharedCharacters, prefix }
 }
 
 const continues = (cached: HistoryVersion, version: HistoryVersion | undefined) =>
@@ -95,7 +101,7 @@ const historyReader = (
     )
 
   const histories = makeHistoryRetention(capacity)
-  const checkpoints = makeRunCheckpoints(sql)
+  const checkpoints = makeRunCheckpoints(sql, histories.textAllowance)
   let trustedSchema: number | undefined
 
   const discard = () => {
@@ -106,7 +112,7 @@ const historyReader = (
     return undefined
   }
 
-  const select = Effect.fnUntraced(function* (threadId: ThreadId, after: number) {
+  const select = Effect.fnUntraced(function* (threadId: ThreadId, after: number, retain = true) {
     const rows = yield* sql<SavedRow>`
       SELECT sequence, recorded_at AS recordedAt,
         CASE WHEN sequence > ${after} THEN payload END AS payload,
@@ -118,15 +124,19 @@ const historyReader = (
       ORDER BY sequence
     `
 
-    return yield* decodeRows(rows, after)
+    return yield* decodeRows(rows, after, retain)
   })
 
-  const decodeRows = Effect.fnUntraced(function* (rows: ReadonlyArray<SavedRow>, after: number) {
+  const decodeRows = Effect.fnUntraced(function* (
+    rows: ReadonlyArray<SavedRow>,
+    after: number,
+    retain = true,
+  ) {
     const [head] = rows
 
     return {
       version: head === undefined ? undefined : yield* decodeVersion(head),
-      ...(yield* readHistoryRows(rows, after)),
+      ...(yield* readHistoryRows(rows, after, retain ? histories.textAllowance(rows) : Infinity)),
     }
   })
 
@@ -216,12 +226,12 @@ const historyReader = (
       return remember(threadId, { ...saved, usedAt }, run, true)
     }
 
-    const { version, events, characters, sizes } = saved
+    const { version, ...history } = saved
 
     if (version && version.schema === trustedSchema) {
       const usedAt = yield* Clock.currentTimeMillis
 
-      return rememberComplete(threadId, { ...version, events, characters, sizes, usedAt }, run)
+      return rememberComplete(threadId, { ...version, ...history, usedAt }, run)
     }
 
     if (version) {
@@ -230,9 +240,9 @@ const historyReader = (
 
     histories.forget(threadId)
 
-    followHistory(undefined, events)
+    followHistory(undefined, history.events)
 
-    return events
+    return history.events
   })
 
   const read = Effect.fnUntraced(function* (threadId: ThreadId, run?: RunRead) {
@@ -363,7 +373,7 @@ const historyReader = (
       return watched ? yield* reloadDetail(threadId) : undefined
     }
 
-    const tail = yield* select(threadId, lastSequence(base))
+    const tail = yield* select(threadId, lastSequence(base), watched)
 
     if (!continues(base, tail.version)) {
       if (!watched) {

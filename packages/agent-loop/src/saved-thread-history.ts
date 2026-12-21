@@ -4,6 +4,8 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, Option, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import { compressReply, shareReplies } from './history-compression.ts'
+
 export const EventRow = Schema.Struct({
   sequence: ThreadSequence,
   recordedAt: RecordedAt,
@@ -17,15 +19,17 @@ export const toEvent = ({ sequence, payload, recordedAt }: typeof EventRow.Type)
 })
 
 const batchSize = 1024
+const batchCharacters = 1024 * 1024
+const parallelReplies = 32
 
-const TailRow = Schema.Struct({
+const Anchor = Schema.Struct({
   ...EventRow.fields,
-  payload: Schema.NullOr(EventRow.fields.payload),
+  payload: Schema.Null,
 })
 
-export type SavedRow = typeof TailRow.Encoded
+export type SavedRow = typeof EventRow.Encoded | typeof Anchor.Encoded
 
-const decodeTail = Schema.decodeUnknownEffect(Schema.Array(TailRow))
+const decodeAnchor = Schema.decodeUnknownEffect(Anchor)
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(EventRow))
 
 const decodeBatch = Schema.decodeUnknownEffect(
@@ -40,46 +44,98 @@ const parseRows = Option.liftThrowable((rows: ReadonlyArray<SavedRow>) =>
   }),
 )
 
-const decodeHistory = (rows: ReadonlyArray<SavedRow>, after: number) => {
-  if (after !== 0) {
-    return decodeTail(rows)
-  }
-
+const decodeHistory = (rows: ReadonlyArray<SavedRow>) => {
   const parsed = parseRows(rows)
 
   return Option.isSome(parsed) ? decodeBatch(parsed.value) : decodeRows(rows)
 }
 
+const nextBatch = (rows: ReadonlyArray<SavedRow>, start: number) => {
+  const stop = Math.min(rows.length, start + batchSize)
+  let end = start
+  let remaining = batchCharacters
+
+  while (end < stop && remaining > 0) {
+    remaining -= rows[end]?.payload?.length ?? 0
+
+    end++
+  }
+
+  return rows.slice(start, end)
+}
+
+const isAnchor = (row: SavedRow | undefined, after: number) =>
+  row?.payload === null && row.sequence === after
+
 export const readHistoryRows = Effect.fnUntraced(function* (
   rows: ReadonlyArray<SavedRow>,
   after: number,
+  textAllowance = Infinity,
 ) {
+  const [first] = rows
+  const start = isAnchor(first, after) ? 1 : 0
+
+  if (start > 0) {
+    yield* decodeAnchor(first)
+  }
+
   const events: Array<ThreadEvent> = []
-  const sizes = new Uint32Array(rows.length - (rows[0]?.payload === null ? 1 : 0))
+  const sizes = new Uint32Array(rows.length - start)
+  const pending: Array<Effect.Effect<void>> = []
   let characters = 0
+  let sharedCharacters = 0
 
-  for (let offset = 0; offset < rows.length; offset += batchSize) {
-    if (offset > 0) {
-      yield* Effect.yieldNow
-    }
+  const append = (event: ThreadEvent, row: SavedRow | undefined) => {
+    const length = row?.payload?.length ?? 0
+    const index = events.length
 
-    const batch = rows.slice(offset, offset + batchSize)
-    const decoded = yield* decodeHistory(batch, after)
+    sizes[index] = length
 
-    for (const [index, { sequence, recordedAt, payload }] of decoded.entries()) {
-      if (payload !== null) {
-        const size = batch[index]?.payload?.length ?? 0
+    characters += length
 
-        sizes[events.length] = size
+    events.push(event)
 
-        characters += size
+    const pack = characters > textAllowance ? compressReply(event) : undefined
 
-        events.push(toEvent({ sequence, recordedAt, payload }))
-      }
+    if (pack) {
+      pending.push(
+        Effect.map(pack, (reply) => {
+          sizes[index] = length - reply.saved
+
+          characters -= reply.saved
+
+          events[index] = reply.event
+        }),
+      )
     }
   }
 
-  return { events, sizes, characters }
+  for (let offset = start; offset < rows.length;) {
+    if (offset > start) {
+      yield* Effect.yieldNow
+    }
+
+    const batch = nextBatch(rows, offset)
+    const decoded = yield* decodeHistory(batch)
+
+    for (const [index, row] of decoded.entries()) {
+      append(toEvent(row), batch[index])
+    }
+
+    if (after === 0) {
+      sharedCharacters += shareReplies(events, offset - start)
+    }
+
+    offset += batch.length
+
+    if (pending.length > 0) {
+      yield* Effect.all(pending, { concurrency: parallelReplies, discard: true })
+
+      pending.length = 0
+    }
+  }
+
+  return { events, sizes, characters, sharedCharacters }
 })
 
 const encodeThread = Schema.encodeEffect(ThreadId)
