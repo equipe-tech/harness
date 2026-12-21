@@ -55,8 +55,13 @@ test('a request between two appended events sees only the input queued at that p
   const ended = appendHistory(first, events.slice(1, 3))
   const current = appendHistory(ended, events.slice(3))
 
-  expect(pendingInput(historyPrefix(current, 1)).map(accountOf)).toEqual(['first'])
-  expect(pendingInput(historyPrefix(current, 3))).toEqual([])
+  const queuedPrefix = historyPrefix(current, 1)
+  const endedPrefix = historyPrefix(current, 3)
+
+  expect(queuedPrefix).toBe(first)
+  expect(endedPrefix).toBe(ended)
+  expect(pendingInput(queuedPrefix).map(accountOf)).toEqual(['first'])
+  expect(pendingInput(endedPrefix)).toEqual([])
   expect(pendingInput(historyPrefix(current, 4)).map(accountOf)).toEqual(['second'])
   expect(pendingInput(current)).toEqual([])
 })
