@@ -4,11 +4,16 @@ import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import type { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
 import { Effect, FileSystem } from 'effect'
 
+import { previousTaskTriggers } from './open-task-runs.ts'
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import type { WorkspaceSnapshotData } from './thread-database.ts'
-import { readOpenTaskRuns, ThreadStore } from './thread-store.ts'
+import { readOpenTaskRuns, ThreadStore, workspaceStateTriggers } from './thread-store.ts'
+import { workspaceTriggerStatements } from './thread-workspace-state.ts'
+import { open, seedCatalog } from './workspace-change-journal.fixture.ts'
+import { installWorkspaceJournal } from './workspace-change-journal.ts'
 
 const firstRow = (snapshot: WorkspaceSnapshotData | null) => {
   const row = snapshot?.rows[0]
@@ -198,35 +203,104 @@ test('workspace state projection tracks backfill, live appends, external writes,
   expect(observed.openTasks).toEqual([])
 })
 
-test('live appends keep the first accepted title and trust only a clean run after a broken one', () =>
+test('reopening compatible workspace triggers keeps the resume cursor and tracks new events', () =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const filename = join(yield* fs.makeTempDirectoryScoped(), 'live.sqlite')
+    const filename = yield* seedCatalog
 
-    yield* Effect.asVoid(ThreadStore).pipe(Effect.provide(ThreadStore.sqlite(filename)))
+    const previous = yield* Effect.gen(function* () {
+      const database = yield* serverDatabase(filename)
 
-    using db = new Database(filename)
+      if (!database) {
+        return yield* Effect.die('Missing server database')
+      }
 
-    const state = db.query(`
-      SELECT derived_title, settled_kind, completed_sequence, run_started_at
-      FROM thread_workspace_state WHERE thread_id = 'live'
-    `)
+      const sql = database.writer.sql
 
-    db.exec(`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES
-      ('live', 1, '{"_tag":"InputQueued","inputId":"a","text":"First"}', 10),
-      ('live', 2, '{"_tag":"InputAccepted","inputId":"a","runId":"one"}', 20),
-      ('live', 3, '{"_tag":"InputAccepted","runId":"one"}', 30),
-      ('live', 4, '{"_tag":"RunEnded","runId":"one"}', 40)`)
+      for (const name of workspaceStateTriggers) {
+        yield* sql`DROP TRIGGER ${sql(name)}`
+      }
 
-    expect(state.values()).toEqual([['First', 'Active', null, 20]])
+      for (const statement of workspaceTriggerStatements(sql, 'Previous')) {
+        yield* statement
+      }
 
-    db.exec(`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES
-      ('live', 5, '{"_tag":"InputQueued","inputId":"b","text":"Second"}', 50),
-      ('live', 6, '{"_tag":"InputAccepted","inputId":"b","runId":"two"}', 60),
-      ('live', 7, '{"_tag":"RunEnded","runId":"two"}', 70)`)
+      for (const trigger of previousTaskTriggers) {
+        yield* sql`DROP TRIGGER ${sql(trigger.name)}`
 
-    expect(state.values()).toEqual([['First', 'Done', 7, 60]])
-  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
+        yield* sql.unsafe(trigger.sql)
+      }
+
+      yield* sql`CREATE INDEX thread_events_activity_time ON thread_events (thread_id, sequence, recorded_at)`
+
+      yield* installWorkspaceJournal(sql)
+
+      yield* sql`INSERT INTO thread_events VALUES ('live', 1, '{"_tag":"InputQueued","inputId":"a","text":"First"}', 10)`
+
+      const [cursor] =
+        yield* sql<WorkspaceCheckpoint>`SELECT epoch, sequence FROM workspace_change_cursor`
+
+      return cursor ?? (yield* Effect.die('Missing workspace cursor'))
+    }).pipe(
+      Effect.provide(ThreadStore.sqlite(filename)),
+      Effect.provide(threadDatabaseWorkers(filename)),
+    )
+
+    yield* open(filename, (read, db) =>
+      Effect.gen(function* () {
+        expect(yield* read(previous)).toEqual({ cursor: previous, changes: [] })
+
+        const definitions = db
+          .query(`SELECT sql FROM sqlite_schema WHERE type = 'trigger'
+            AND (name GLOB 'thread_open_task_*' OR name GLOB 'thread_workspace_state_*')
+            ORDER BY name`)
+          .values()
+          .flat()
+          .join('\n')
+
+        expect(Bun.SHA256.hash(definitions, 'hex')).toBe(
+          'e7d26c1ffaa99636a3092dde40830b6073350599df1e33edcd8e4bd42c552933',
+        )
+
+        const state = db.query(`
+          SELECT derived_title, settled_kind, completed_sequence, run_started_at
+          FROM thread_workspace_state WHERE thread_id = 'live'
+        `)
+
+        db.exec(`INSERT INTO thread_events VALUES
+          ('live', 2, '{"_tag":"InputAccepted","inputId":"a","runId":"one"}', 20),
+          ('live', 3, '{"_tag":"InputAccepted","runId":"one"}', 30),
+          ('live', 4, '{"_tag":"RunEnded","runId":"one"}', 40)`)
+
+        expect(state.values()).toEqual([['First', 'Active', null, 20]])
+
+        const tasks = db.query('SELECT thread_id FROM thread_open_task_runs')
+
+        db.exec(`INSERT INTO thread_events VALUES
+          ('live', 5, '{"_tag":"InputQueued","inputId":"b","text":"Second"}', 50),
+          ('live', 6, '{"_tag":"InputAccepted","inputId":"b","runId":"two"}', 60),
+          ('live', 7, '{"_tag":"TaskDelegated","runId":"two","toolCallId":"call","worker":"worker","task":"read"}', 63)`)
+
+        expect(tasks.values()).toEqual([['live']])
+
+        db.run(
+          `INSERT INTO thread_events VALUES ('live', 8, '{"_tag":"RunEnded","runId":"two"}', 70)`,
+        )
+
+        expect(tasks.values()).toEqual([])
+        expect(state.values()).toEqual([['First', 'Done', 8, 60]])
+
+        expect(yield* read(previous)).toEqual({
+          cursor: { epoch: previous.epoch, sequence: 8 },
+          changes: [{ kind: 'Thread', id: 'live' }],
+        })
+      }),
+    )
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))
 
 test('isolates projection revisions across external commits, rolls back cleanly and distrusts incomplete triggers', async () => {
   const observed = await Effect.gen(function* () {
