@@ -95,19 +95,28 @@ const canExtend = (prefix: Prefix, events: History) => {
   return sharesPrefix(events, prefix.source)
 }
 
-const save = (events: History, snapshot: HistorySnapshot, context: ModelContext) => {
-  const {
-    lineage,
-    state: { compaction: cut },
-  } = snapshot
-
+const prefixEnd = (events: History) => {
   let end = events.length
 
   while (events[end - 1]?._tag === 'InputAccepted') {
     end -= 1
   }
 
+  return end
+}
+
+const save = (events: History, snapshot: HistorySnapshot, context: ModelContext) => {
+  const {
+    lineage,
+    state: { compaction: cut },
+  } = snapshot
+
+  const end = prefixEnd(events)
   const sequence = events[end - 1]?.sequence
+
+  if (end < (prefixes.get(lineage)?.source.length ?? 0)) {
+    return
+  }
 
   if (sequence === undefined || (cut && sequence < cut.firstKept)) {
     return

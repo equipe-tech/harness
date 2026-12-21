@@ -3,18 +3,16 @@ import { AttachmentStore } from '@harness/agent-loop/attachment-store'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { Context, Duration, Effect, Layer } from 'effect'
 
-const onDemand = <I, S>(key: Context.Key<I, S>, layer: Layer.Layer<I>) =>
+const onDemand = <I, S, E>(key: Context.Key<I, S>, layer: Layer.Layer<I, E>) =>
   Effect.gen(function* () {
     const scope = yield* Effect.scope
     const context = yield* Effect.context<never>()
 
-    const ready = yield* Layer.buildWithScope(layer, scope).pipe(
+    return yield* Layer.buildWithScope(layer, scope).pipe(
       Effect.updateContext<never, never>(() => context),
       Effect.map(Context.get(key)),
       Effect.cachedWithTTL((exit) => (exit._tag === 'Success' ? Duration.infinity : 0)),
     )
-
-    return <A, E>(use: (service: S) => Effect.Effect<A, E>) => Effect.flatMap(ready, use)
   })
 
 export const runStorage = (filename: string) =>
@@ -25,26 +23,28 @@ export const runStorage = (filename: string) =>
         AttachmentStore.sqlite(filename).pipe(Layer.provide(BunServices.layer)),
       )
 
-      const quota = yield* onDemand(
-        QuotaLedger,
-        QuotaLedger.sqlite(filename).pipe(
-          Layer.catch(() =>
-            QuotaLedger.discard.pipe(
-              Layer.tap(() => Effect.logWarning('Quota ledger unavailable.')),
-            ),
+      const openQuota = yield* onDemand(QuotaLedger, QuotaLedger.sqlite(filename))
+
+      const quota = openQuota.pipe(
+        Effect.catch(() =>
+          QuotaLedger.pipe(
+            Effect.provide(QuotaLedger.discard),
+            Effect.tap(() => Effect.logWarning('Quota ledger unavailable.')),
           ),
         ),
       )
 
       return Context.make(AttachmentStore, {
-        upload: (input) => attachments((store) => store.upload(input)),
-        saveCellImage: (input) => attachments((store) => store.saveCellImage(input)),
-        find: (id) => attachments((store) => store.find(id)),
-        read: (image) => attachments((store) => store.read(image)),
+        upload: (input) => Effect.flatMap(attachments, (store) => store.upload(input)),
+        saveCellImage: (input) =>
+          Effect.flatMap(attachments, (store) => store.saveCellImage(input)),
+        find: (id) => Effect.flatMap(attachments, (store) => store.find(id)),
+        read: (image) => Effect.flatMap(attachments, (store) => store.read(image)),
       }).pipe(
         Context.add(QuotaLedger, {
-          observe: (observation) => quota((ledger) => ledger.observe(observation)),
-          limited: (provider, model) => quota((ledger) => ledger.limited(provider, model)),
+          observe: (observation) => Effect.flatMap(quota, (ledger) => ledger.observe(observation)),
+          limited: (provider, model) =>
+            Effect.flatMap(quota, (ledger) => ledger.limited(provider, model)),
         }),
       )
     }),
