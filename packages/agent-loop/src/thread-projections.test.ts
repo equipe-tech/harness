@@ -5,6 +5,7 @@ import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-eve
 import { Option } from 'effect'
 
 import { estimateContext, planCompaction } from './history-compaction.ts'
+import { followHistory } from './history-lineage.ts'
 import { sequenced } from './thread-events.test-utils.ts'
 import { contextMessages, modelContext } from './thread-projections.ts'
 import type { ResponseItem } from './thread-projections.ts'
@@ -394,22 +395,101 @@ test('drops every item of a response that a stored cut splits when nothing holds
   ])
 })
 
-test('names a command session that opened before the cut in the cancellation note', () => {
+const inputId = InputId.make('start')
+
+const request: ThreadEventData = {
+  _tag: 'InputQueued',
+  inputId,
+  attachments: [],
+  mentions: [],
+  text: 'Start',
+  delivery: 'Interrupt',
+}
+
+test('a reused compacted tail keeps the summary and held input before both responses', () => {
+  const events = sequenced([
+    request,
+    { _tag: 'InputAccepted', runId, inputId },
+    text(batch, 'First'),
+    ended(batch),
+    cutAt(3),
+    text(answer, 'Second'),
+  ])
+
+  const compacted = events.slice(0, -1)
+
+  followHistory(undefined, compacted)
+
+  const before = modelContext(compacted)
+
+  followHistory(compacted, events)
+
+  const current = modelContext(events)
+
+  expect(current.tail[0]).toBe(before.tail[0])
+
+  expect(contextMessages(current)).toEqual([
+    summary,
+    { _tag: 'UserMessage', text: 'Start', attachments: [], mentions: [] },
+    { _tag: 'ModelResponse', responseId: batch, items: [{ _tag: 'AssistantText', text: 'First' }] },
+    {
+      _tag: 'ModelResponse',
+      responseId: answer,
+      items: [{ _tag: 'AssistantText', text: 'Second' }],
+    },
+  ])
+
+  const estimate = estimateContext(
+    {
+      events,
+      model: { id: 'model', imageInput: false, contextWindow: 3000 },
+      systemPrompt: 'go',
+      tools: [],
+    },
+    current,
+  )
+
+  expect(estimate).toEqual({ tokens: 69, charactersPerToken: 4 })
+})
+
+test('a cached cancellation note stops naming a session once it closes', () => {
   const running = ResponseId.make('running')
 
-  expect(
-    messages([
-      { _tag: 'CommandSessionOpened', runId, sessionId: 3 },
-      text(running, 'Running tests'),
-      ended(running),
-      cutAt(2),
-      { _tag: 'RunCancelled', runId },
-    ]),
-  ).toMatchObject([
+  const events = sequenced([
+    { _tag: 'CommandSessionOpened', runId, sessionId: 3 },
+    text(running, 'Running tests'),
+    ended(running),
+    cutAt(2),
+    { _tag: 'RunCancelled', runId },
+    request,
+    { _tag: 'CommandSessionClosed', runId, sessionId: 3, reason: 'Exited' },
+  ])
+
+  const cancelled = events.slice(0, -2)
+  const queued = events.slice(0, -1)
+
+  followHistory(undefined, cancelled)
+
+  const before = modelContext(cancelled)
+
+  followHistory(cancelled, queued)
+
+  const open = modelContext(queued)
+
+  expect(open.tail.at(-1)).toBe(before.tail.at(-1))
+
+  expect(contextMessages(open)).toMatchObject([
     summary,
     { _tag: 'ModelResponse', responseId: running },
     { _tag: 'RunNote', text: expect.stringContaining('command sessions 3 running') },
   ])
+
+  followHistory(queued, events)
+
+  expect(contextMessages(modelContext(events)).at(-1)).toEqual({
+    _tag: 'RunNote',
+    text: 'The user cancelled the run. Tools may have partly run, and command sessions may still be running.',
+  })
 })
 
 test('holds a worker call whose unseen reply arrived before the cut', () => {

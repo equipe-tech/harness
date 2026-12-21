@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provider'
@@ -29,6 +29,7 @@ import {
   user,
   withStubLog,
 } from './provider-claude.fixture.ts'
+import { makeClaudeSessionPool } from './provider-claude.ts'
 
 const usage = { input: 17, output: 9, cacheRead: 5, cacheWrite: 3 }
 
@@ -241,6 +242,21 @@ const freshCredits = Effect.gen(function* () {
 
   return yield* read('follow-up').pipe(Effect.flip)
 })
+
+const rebuiltCredits = () =>
+  withStubLog((path) =>
+    Effect.gen(function* () {
+      const options = {
+        cwd: dirname(path),
+        env: { STUB_LOG: path },
+        sessionPool: makeClaudeSessionPool(yield* Effect.scope),
+      }
+
+      yield* read('late-credits').pipe(Effect.provide(stubLayer(options)))
+
+      return yield* read('follow-up').pipe(Effect.provide(stubLayer(options)), Effect.result)
+    }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise),
+  )
 
 const reviewScenarios = () =>
   Promise.all([
@@ -698,6 +714,7 @@ describe('usage credits', () => {
   let denied: ProviderError
   let allowed: ReadonlyArray<ProviderEvent>
   let freshCharge: ProviderError
+  let rebuilt: Awaited<ReturnType<typeof rebuiltCredits>>
   let parkedCharge: Awaited<ReturnType<typeof parkedHandoffFrame>>
 
   beforeAll(async () => {
@@ -709,6 +726,7 @@ describe('usage credits', () => {
       ),
       run(freshCredits),
       parkedHandoffFrame({ isUsingOverage: true }),
+      rebuiltCredits(),
     ])
 
     denied = results[0]
@@ -718,6 +736,8 @@ describe('usage credits', () => {
     freshCharge = results[2]
 
     parkedCharge = results[3]
+
+    rebuilt = results[4]
   })
 
   test('stops a tool handoff when the CLI reports an overage charge unless allowed', () => {
@@ -733,6 +753,16 @@ describe('usage credits', () => {
 
   test('rejects a charge received while retiring a parked process for a fresh request', () => {
     expect(freshCharge.reason).toBe('BillingRestricted')
+  })
+
+  test('a rebuilt provider rejects a late charge before launching another process', () => {
+    expect(rebuilt.log.match(/"launch":/gu)).toHaveLength(1)
+    expect(rebuilt.log.match(/"interrupt":true/gu)).toHaveLength(1)
+
+    expect(rebuilt.output).toMatchObject({
+      _tag: 'Failure',
+      failure: { reason: 'BillingRestricted' },
+    })
   })
 
   test('blocks a held tool reply when overage was read before the next request', () => {

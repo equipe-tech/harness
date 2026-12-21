@@ -1,6 +1,6 @@
 import { compactionWindow, estimateContext } from '@harness/agent-loop/history-compaction'
 import type { ModelCapability, ProviderAccount } from '@harness/agent-loop/model-provider'
-import { readQuotaBatch } from '@harness/agent-loop/quota-ledger'
+import { readQuota, readQuotaBatch } from '@harness/agent-loop/quota-ledger'
 import { latestThreadAccount } from '@harness/agent-loop/thread-store'
 import type { ToolDefinition } from '@harness/agent-loop/tool-registry'
 import type { ThreadId } from '@harness/contracts/ids'
@@ -80,7 +80,7 @@ export const metersFor = (context: ReturnType<typeof contextMeter>, quota: Quota
 const defaultQuota = Effect.fnUntraced(function* (
   readWindow: Effect.Success<ReturnType<typeof readQuotaBatch>>,
   provider: ThreadSummary['provider'],
-  listed: ReadonlyArray<string>,
+  listed: ReadonlySet<string>,
   model: string | undefined,
 ) {
   for (const account of listed) {
@@ -101,9 +101,15 @@ export const makeQuotaReader = Effect.fnUntraced(function* (
   sources: MeterSources,
   ids: ReadonlyArray<ThreadId>,
 ) {
-  const read = yield* readQuotaBatch(sql, ids.length)
+  const targets = yield* Effect.cached(
+    Effect.gen(function* () {
+      const accounts = quotaAccounts(yield* sources.accounts)
+      const capacity = accounts.Codex.ids.size + Math.max(1, accounts.Claude.ids.size)
+      const read = ids.length > 1 ? yield* readQuotaBatch(sql, capacity) : readQuota(sql)
 
-  const accounts = yield* Effect.cached(Effect.map(sources.accounts, quotaAccounts))
+      return { accounts, read }
+    }),
+  )
 
   const bindings = yield* Effect.cached(
     sql<{ readonly id: ThreadId; readonly account: string | null }>`
@@ -113,22 +119,21 @@ export const makeQuotaReader = Effect.fnUntraced(function* (
   )
 
   const select = Effect.fnUntraced(function* (
-    readWindow: typeof read,
-    listed: ReadonlyArray<string>,
+    readWindow: ReturnType<typeof readQuota>,
+    listed: ReadonlySet<string>,
     provider: ThreadSummary['provider'],
     id?: ThreadId,
     preferred?: string | null,
     model?: string,
   ) {
-    if (listed.length === 0) {
+    if (listed.size === 0) {
       return provider === 'Claude' ? yield* readWindow({ provider, model }) : undefined
     }
 
     const bound = id ? (yield* bindings).get(id) : undefined
 
     const chosen = [bound, preferred].find(
-      (candidate): candidate is string =>
-        typeof candidate === 'string' && listed.includes(candidate),
+      (candidate): candidate is string => typeof candidate === 'string' && listed.has(candidate),
     )
 
     return chosen !== undefined
@@ -142,7 +147,8 @@ export const makeQuotaReader = Effect.fnUntraced(function* (
     preferred?: string | null,
     model?: string,
   ) {
-    const listed = (yield* accounts)[provider]
+    const { accounts, read } = yield* targets
+    const listed = accounts[provider]
     const clock = yield* Clock.Clock
     let readAt = clock.currentTimeMillisUnsafe()
     let expiresAt = Infinity
@@ -161,14 +167,14 @@ export const makeQuotaReader = Effect.fnUntraced(function* (
       )
 
     const selected = yield* Effect.result(
-      select(readWindow, listed, provider, id, preferred, model),
+      select(readWindow, listed.ids, provider, id, preferred, model),
     )
 
     return {
       quota: Result.getOrUndefined(selected),
       quotaCheck: {
         provider,
-        accounts: listed,
+        accounts: listed.order,
         readAt,
         expiresAt: Result.isFailure(selected) ? -Infinity : expiresAt,
       },

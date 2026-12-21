@@ -133,10 +133,10 @@ type PreparedInput = {
   readonly items: ReadonlyArray<Schema.Json>
 }
 
-const prepared = new WeakMap<ModelRequest['messages'], WeakRef<PreparedInput>>()
+const prepared = new WeakMap<ModelRequest['messages'], PreparedInput>()
 
 const earlierInput = (prefix: ModelRequest['messages'], model: string, images: RequestImages) => {
-  const cached = prepared.get(prefix)?.deref()
+  const cached = prepared.get(prefix)
 
   if (cached?.model === model) {
     return cached.items
@@ -147,7 +147,7 @@ const earlierInput = (prefix: ModelRequest['messages'], model: string, images: R
   appendMessages(items, prefix, model, images)
 
   if (!hasRequestImages(prefix)) {
-    prepared.set(prefix, new WeakRef({ model, items }))
+    prepared.set(prefix, { model, items })
   }
 
   return items

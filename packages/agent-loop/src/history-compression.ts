@@ -27,8 +27,10 @@ const storedText = (bytes: Uint8Array): ToolOutcome => ({
 export const hasCompressedReply = (event: ThreadEvent) =>
   event._tag === 'ToolCallFinished' && packed.has(event)
 
+const savings = (text: string) => text.length - Math.ceil(text.length / 8)
+
 export const shareReplies = (events: Array<ThreadEvent>, start: number) => {
-  const texts = new Map<string, string>()
+  const texts = new Map<string, ToolOutcome>()
   let saved = 0
 
   for (let index = start; index < events.length; index++) {
@@ -51,11 +53,32 @@ export const shareReplies = (events: Array<ThreadEvent>, start: number) => {
     const previous = texts.get(text)
 
     if (previous === undefined) {
-      texts.set(text, text)
+      texts.set(text, event.outcome)
     } else {
-      events[index] = { ...event, outcome: { ...event.outcome, content: previous } }
+      events[index] = { ...event, outcome: previous }
 
-      saved += text.length - Math.ceil(text.length / 8)
+      saved += savings(text)
+    }
+  }
+
+  return saved
+}
+
+export const sharedReplyCharacters = (events: ReadonlyArray<ThreadEvent>) => {
+  const seen = new Set<ToolOutcome>()
+  let saved = 0
+
+  for (const event of events) {
+    if (event._tag !== 'ToolCallFinished' || event.outcome._tag !== 'Completed') {
+      continue
+    }
+
+    const { outcome } = event
+
+    if (!seen.has(outcome)) {
+      seen.add(outcome)
+    } else if (typeof outcome.content === 'string') {
+      saved += savings(outcome.content)
     }
   }
 

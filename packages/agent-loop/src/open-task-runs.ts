@@ -37,50 +37,61 @@ const openTaskRuns = (sql: SqlClient.SqlClient, projected: boolean) => sql`
   ORDER BY open.thread_id
 `
 
-const changesRun = (payload: 'payload' | 'NEW.payload' | 'OLD.payload') => `
+type Payload = 'payload' | 'NEW.payload' | 'OLD.payload'
+
+type Definition = { readonly name: string; readonly sql: string }
+
+const changesRun = (payload: Payload) => `
   CASE WHEN json_valid(${payload}) THEN
     CASE json_extract(${payload}, '$._tag') ${eventTagCases([...taskTags, ...stopTags])} ELSE 0 END
   END
 `
 
-const refreshRun = (id: 'NEW.thread_id' | 'OLD.thread_id') => `
+const previousChangesRun = (payload: Payload) => `
+  CASE WHEN json_valid(${payload}) THEN json_extract(${payload}, '$._tag')
+    IN (${tasks}, ${stops}) END
+`
+
+const refreshRun = (id: 'NEW.thread_id' | 'OLD.thread_id', condition: string) => `
   DELETE FROM thread_open_task_runs WHERE thread_id = ${id};
   INSERT INTO thread_open_task_runs (thread_id)
   SELECT ${id} WHERE (
     SELECT json_extract(payload, '$._tag') FROM thread_events
     WHERE thread_id = ${id} AND ${workerProgressPredicate}
-      AND ${changesRun('payload')}
+      AND ${condition}
     ORDER BY sequence DESC LIMIT 1
   ) IN (${tasks});
 `
 
-const inserted = changesRun('NEW.payload')
-const deleted = changesRun('OLD.payload')
-const refreshNew = refreshRun('NEW.thread_id')
-const refreshOld = refreshRun('OLD.thread_id')
+const taskTriggers = (version: 'Current' | 'Previous'): ReadonlyArray<Definition> => {
+  const change = version === 'Current' ? changesRun : previousChangesRun
+  const indent = ' '.repeat(version === 'Current' ? 6 : 4)
+  const inserted = change('NEW.payload')
+  const deleted = change('OLD.payload')
+  const refreshNew = refreshRun('NEW.thread_id', change('payload'))
+  const refreshOld = refreshRun('OLD.thread_id', change('payload'))
 
-const triggers = [
-  {
-    name: 'thread_open_task_insert',
-    sql: `CREATE TRIGGER thread_open_task_insert AFTER INSERT ON thread_events
-      WHEN ${inserted}
-      BEGIN ${refreshNew} END`,
-  },
-  {
-    name: 'thread_open_task_delete',
-    sql: `CREATE TRIGGER thread_open_task_delete AFTER DELETE ON thread_events
-      WHEN ${deleted}
-      BEGIN ${refreshOld} END`,
-  },
-  {
-    name: 'thread_open_task_update',
-    sql: `CREATE TRIGGER thread_open_task_update AFTER UPDATE OF thread_id, sequence, payload ON thread_events
-      WHEN ${deleted} OR ${inserted}
-      BEGIN ${refreshOld} ${refreshNew} END`,
-  },
-]
+  const trigger = (name: string, action: string, condition: string, body: string) => ({
+    name,
+    sql: `CREATE TRIGGER ${name} AFTER ${action} ON thread_events
+${indent}WHEN ${condition}
+${indent}BEGIN ${body} END`,
+  })
 
-type Definition = { readonly name: string; readonly sql: string }
+  return [
+    trigger('thread_open_task_insert', 'INSERT', inserted, refreshNew),
+    trigger('thread_open_task_delete', 'DELETE', deleted, refreshOld),
+    trigger(
+      'thread_open_task_update',
+      'UPDATE OF thread_id, sequence, payload',
+      `${deleted} OR ${inserted}`,
+      `${refreshOld} ${refreshNew}`,
+    ),
+  ]
+}
+
+const triggers = taskTriggers('Current')
+export const previousTaskTriggers = taskTriggers('Previous')
 
 const projectionSql = `
   SELECT name, sql FROM sqlite_schema
@@ -95,8 +106,11 @@ const projectionState = (rows: ReadonlyArray<Definition>) => {
 
   const existing = new Map(rows.map(({ name, sql }) => [name, sql]))
 
+  const matches = (expected: ReadonlyArray<Definition>) =>
+    expected.every((trigger) => existing.get(trigger.name) === trigger.sql)
+
   return existing.has('thread_open_task_runs') &&
-    triggers.every((trigger) => existing.get(trigger.name) === trigger.sql)
+    (matches(triggers) || matches(previousTaskTriggers))
     ? 'Ready'
     : 'Partial'
 }

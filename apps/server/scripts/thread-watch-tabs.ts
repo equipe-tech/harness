@@ -33,7 +33,7 @@ export const measureTabs = Effect.fnUntraced(function* (
   }
 
   const store = yield* ThreadStore
-  const workspace = yield* makeThreadWatchReads(yield* WorkspaceReader)
+  const workspace = yield* WorkspaceReader
   const plain = readSavedHistory(database.reader)
   const agentStatements = makeHistoryStatementCounter()
   const interfaceStatements = makeHistoryStatementCounter()
@@ -44,6 +44,7 @@ export const measureTabs = Effect.fnUntraced(function* (
     scenario.history === 'held' ? store.read : plain
 
   const readThreadMs: Array<number> = []
+  const tabReadWaitMs: Array<number> = []
   const agentReadMs: Array<number> = []
   const commitMs: Array<number> = []
   const lag = makeThreadFrameLag(scenario.tabs)
@@ -53,19 +54,27 @@ export const measureTabs = Effect.fnUntraced(function* (
   let failures = 0
   let measuring = false
 
-  const reader = {
-    ...workspace,
-    readThread: (thread: ThreadId) =>
+  const measureRead =
+    (read: typeof workspace.readThread, samples: Array<number>) => (thread: ThreadId) =>
       Effect.gen(function* () {
         const start = performance.now()
-        const read = yield* workspace.readThread(thread)
+        const result = yield* read(thread)
 
         if (measuring) {
-          readThreadMs.push(performance.now() - start)
+          samples.push(performance.now() - start)
         }
 
-        return read
-      }),
+        return result
+      })
+
+  const shared = yield* makeThreadWatchReads({
+    ...workspace,
+    readThread: measureRead(workspace.readThread, readThreadMs),
+  })
+
+  const reader = {
+    ...shared,
+    readThread: measureRead(shared.readThread, tabReadWaitMs),
   }
 
   if (!reader.idleThread) {
@@ -169,6 +178,7 @@ export const measureTabs = Effect.fnUntraced(function* (
       readThreadCalls: readThreadMs.length,
       readThreadPerSecond: round(readThreadMs.length / (wallMs / 1000)),
       readThreadMs: distribution(readThreadMs),
+      tabReadWaitMs: distribution(tabReadWaitMs),
       frameLagMs: distribution(lag.samples),
       agentReadMs: distribution(agentReadMs),
       commitMs: distribution(commitMs),

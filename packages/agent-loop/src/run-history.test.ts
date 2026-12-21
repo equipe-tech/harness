@@ -446,29 +446,58 @@ test('a late usage measurement uses the prompt from before compaction', () =>
     }
   }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
+const collectedCell = (content: string): ReadonlyArray<ThreadEventData> => [
+  {
+    _tag: 'ToolCallFinished',
+    runId: current,
+    toolCallId: ToolCallId.make('nested'),
+    nested: { cellId, line: 5 },
+    outcome: { _tag: 'Completed', content: output },
+  },
+  { _tag: 'CellEnded', runId: current, cellId, status: 'Completed' },
+  {
+    _tag: 'ToolCallFinished',
+    runId: current,
+    toolCallId,
+    cellDelivery: { cellId, status: 'Collected' },
+    outcome: { _tag: 'Completed', content },
+  },
+]
+
+test.each([
+  [10_000, true, 15],
+  [7600, true, undefined],
+  [5000, false, undefined],
+] as const)(
+  'a cut charges the first surviving shared reply in full at a budget of %i',
+  (budget, retained, completeLength) =>
+    Effect.gen(function* () {
+      const { cache, read, insert } = yield* scenario(budget, 7)
+
+      yield* Effect.forEach(collectedCell(output), (event, index) =>
+        insert(thread, 13 + index, event),
+      )
+
+      const active = yield* read()
+
+      expect(
+        active.filter((event) => event._tag === 'ToolCallFinished').map((event) => event.sequence),
+      ).toEqual([13, 15])
+
+      expect((yield* read()) === active).toBe(retained)
+      expect((yield* cache.peek(thread))?.length).toBe(completeLength)
+    }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise),
+)
+
 test('releases a collected cell journal only after the next cut and keeps the result available for recall', () =>
   Effect.gen(function* () {
     const { read, insert, cache } = yield* scenario(2500)
 
     yield* read()
 
-    yield* insert(thread, 13, {
-      _tag: 'ToolCallFinished',
-      runId: current,
-      toolCallId: ToolCallId.make('nested'),
-      nested: { cellId, line: 5 },
-      outcome: { _tag: 'Completed', content: output },
-    })
-
-    yield* insert(thread, 14, { _tag: 'CellEnded', runId: current, cellId, status: 'Completed' })
-
-    yield* insert(thread, 15, {
-      _tag: 'ToolCallFinished',
-      runId: current,
-      toolCallId,
-      cellDelivery: { cellId, status: 'Collected' },
-      outcome: { _tag: 'Completed', content: 'Read the file.' },
-    })
+    yield* Effect.forEach(collectedCell('Read the file.'), (event, index) =>
+      insert(thread, 13 + index, event),
+    )
 
     expect((yield* read()).some(({ sequence }) => sequence === 13)).toBe(true)
 
@@ -480,6 +509,16 @@ test('releases a collected cell journal only after the next cut and keeps the re
 
     expect(active.map(({ sequence }) => sequence)).toEqual([6, 7, 8, 9, 10, 12, 14, 15, 16])
     expect(recoveryEvents(active)).toEqual([])
+
+    const sources = yield* cache.readForSequence(thread, 13)
+
+    if (!sources) {
+      return yield* Effect.die('Expected indexed sources for the collected call')
+    }
+
+    const result = yield* Effect.fromResult(recallEvents(sources, { sequence: 13, limit: 8000 }))
+
+    expect(result).toContain(`Arguments:\nnext\n\nOutcome: completed\n\n${output}`)
 
     expect(contextMessages(modelContext(active))).toEqual([
       { _tag: 'RunNote', text: 'Use the indexed result.' },

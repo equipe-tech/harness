@@ -135,7 +135,7 @@ const retainedSource = (event: ThreadEvent, runId: RunId) =>
 
 export const toolSourceSequences = (
   { archive, events }: RunHistory,
-  target: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,
+  target: { readonly runId: RunId; readonly sequence: number },
   limit: number,
 ) => {
   const after = events.at(-1)?.sequence

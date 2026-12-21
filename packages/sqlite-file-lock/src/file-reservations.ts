@@ -13,8 +13,8 @@ type Group = {
   retiring: boolean
 }
 
-const makeGroup = (): Group => {
-  const db = new Database(':memory:')
+const makeGroup = (open: () => Database): Group => {
+  const db = open()
 
   try {
     db.run('PRAGMA busy_timeout = 0')
@@ -54,7 +54,7 @@ const reserve = (db: Database, alias: string, mode: Mode) => {
 const attachmentRejected = (error: unknown) =>
   error instanceof SQLiteError && error.code === 'SQLITE_ERROR'
 
-const reservations = (mode: Mode) => {
+const reservations = (mode: Mode, open: () => Database) => {
   const available = new Set<Group>()
   let capacity = Infinity
   let supported = true
@@ -83,7 +83,7 @@ const reservations = (mode: Mode) => {
   }
 
   const take = (filename: string, existing?: Group): (() => void) | undefined => {
-    const group = existing ?? makeGroup()
+    const group = existing ?? makeGroup(open)
     const { db, used } = group
     const index = claimSlot(group)
     const alias = `lease${index}`
@@ -158,7 +158,7 @@ const reservations = (mode: Mode) => {
     supported ? take(filename, available.values().next().value) : undefined
 }
 
-export const makeFileReservations = () => ({
-  Immediate: reservations('Immediate'),
-  Exclusive: reservations('Exclusive'),
+export const makeFileReservations = (open = () => new Database(':memory:')) => ({
+  Immediate: reservations('Immediate', open),
+  Exclusive: reservations('Exclusive', open),
 })

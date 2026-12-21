@@ -1,5 +1,5 @@
 import type { ProviderAccount } from '@harness/agent-loop/model-provider'
-import { Array, Clock, Effect, Equal } from 'effect'
+import { Clock, Effect, Equal } from 'effect'
 
 import type { MeterSources } from './workspace-meters.ts'
 
@@ -10,16 +10,16 @@ export type QuotaCheck = {
   readonly expiresAt: number
 }
 
-export const quotaAccounts = (listed: ReadonlyArray<ProviderAccount>) => {
-  const ids = (provider: ProviderAccount['provider']) =>
-    Array.dedupe(
-      listed
-        .values()
-        .filter((account) => account.provider === provider)
-        .map(({ id }) => id),
-    )
+const orderedAccounts = (ids: ReadonlySet<string>) => ({ ids, order: [...ids] })
 
-  return { Claude: ids('Claude'), Codex: ids('Codex') }
+export const quotaAccounts = (listed: ReadonlyArray<ProviderAccount>) => {
+  const accounts = { Claude: new Set<string>(), Codex: new Set<string>() }
+
+  for (const { provider, id } of listed) {
+    accounts[provider].add(id)
+  }
+
+  return { Claude: orderedAccounts(accounts.Claude), Codex: orderedAccounts(accounts.Codex) }
 }
 
 export const watchMeters = (sources: MeterSources) => {
@@ -36,6 +36,6 @@ export const watchMeters = (sources: MeterSources) => {
       now < previous ||
       now < check.readAt ||
       now >= check.expiresAt ||
-      !Equal.equals(accounts[check.provider], check.accounts)
+      !Equal.equals(accounts[check.provider].order, check.accounts)
   })
 }

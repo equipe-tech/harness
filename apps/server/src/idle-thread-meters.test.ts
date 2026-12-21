@@ -71,8 +71,10 @@ test('a skipped account reaching its reset and an unavailable binding each requi
 
     yield* observe({ ...common, account: 'other', usedPercent: 30, resetsAt: 500 })
 
-    const accounts = Effect.succeed(
-      ['work', 'other'].map((id) => ({ id, label: id, provider: 'Codex' as const })),
+    let order = ['work', 'other']
+
+    const accounts = Effect.sync(() =>
+      order.map((id) => ({ id, label: id, provider: 'Codex' as const })),
     )
 
     const sources = { ...noMeterSources, accounts }
@@ -91,6 +93,14 @@ test('a skipped account reaching its reset and an unavailable binding each requi
       expect(selected.quota?.usedPercent).toBe(30)
 
       yield* TestClock.setTime(99)
+
+      expect((yield* meters)(selected.quotaCheck)).toBe(false)
+
+      order = ['other', 'work']
+
+      expect((yield* meters)(selected.quotaCheck)).toBe(true)
+
+      order = ['work', 'other']
 
       expect((yield* meters)(selected.quotaCheck)).toBe(false)
 

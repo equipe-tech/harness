@@ -67,8 +67,9 @@ type Reader = Pick<WorkspaceReader['Service'], 'revision' | 'readThread' | 'idle
 
 const queuedReads = Effect.fnUntraced(function* <A>(
   read: (id: ThreadId) => Effect.Effect<A, WorkspaceError>,
+  capacity: number,
 ) {
-  const permits = yield* Semaphore.make(8)
+  const permits = yield* Semaphore.make(capacity)
 
   const pending: RcMap.RcMap<ThreadId, A, WorkspaceError> = yield* RcMap.make({
     lookup: (id: ThreadId) =>
@@ -89,8 +90,12 @@ const queuedReads = Effect.fnUntraced(function* <A>(
 export const makeThreadWatchReads = Effect.fnUntraced(function* (reader: Reader) {
   return {
     ...(reader.idleThread && { idleThread: reader.idleThread }),
-    revision: yield* queuedReads(reader.revision),
-    readThread: yield* queuedReads(reader.readThread),
+    revision: yield* queuedReads(reader.revision, 8),
+    readThread: yield* queuedReads(reader.readThread, 8),
+    immediate: {
+      revision: yield* queuedReads(reader.revision, 2),
+      readThread: yield* queuedReads(reader.readThread, 2),
+    },
   }
 })
 
@@ -105,7 +110,7 @@ type Source = {
 }
 
 export const watchThread = (
-  reader: Reader,
+  reader: Reader & { readonly immediate?: Reader },
   { changes, tail }: Source,
   id: ThreadId,
   readFrame: 'Metadata' | 'Detail' = 'Metadata',
@@ -116,6 +121,7 @@ export const watchThread = (
     const tick = register ? (wake: () => void) => register({ wake, view: () => idle }) : '2 seconds'
 
     return watchChanges(changes.subscribe(id), tick, (inbox, clock) => {
+      const readers = { Immediate: reader.immediate ?? reader, Paced: reader }
       const reads = pace(clock, 250_000_000n)
       const text = pace(clock, 50_000_000n)
       let sent: Sent | undefined
@@ -150,7 +156,7 @@ export const watchThread = (
         while (true) {
           reads.mark()
 
-          const saved = yield* reader.readThread(id)
+          const saved = yield* readers[priority].readThread(id)
           const current = saved.detail.starting ? undefined : tail(id)
 
           if ((current?.sequence ?? 0) <= saved.detail.sequence) {
@@ -176,7 +182,7 @@ export const watchThread = (
       ): Effect.fn.Return<ThreadFrame | undefined, WorkspaceError> {
         reads.mark()
 
-        const { readSequence, quotaCheck, ...revision } = yield* reader.revision(id)
+        const { readSequence, quotaCheck, ...revision } = yield* readers[priority].revision(id)
 
         if (sent !== undefined && sameDetail(sent, revision, pending)) {
           if (idle) {
