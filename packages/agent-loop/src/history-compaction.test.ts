@@ -350,6 +350,30 @@ test('counts the worker note of a measured request as sent, not as new text', ()
   ).toEqual({ tokens: 914, charactersPerToken: 591 / 900 })
 })
 
+test('estimating an older request leaves the live context reusable on the next append', () => {
+  const events = sequenced([
+    ...turn(0, 0, { input: 700, output: 50, cacheRead: 90, cacheWrite: 10 }),
+    ...turns(1, 17, 0),
+    { _tag: 'RunEnded', runId: RunId.make('run-16') },
+  ])
+
+  const measured = events.slice(0, 2)
+  const live = events.slice(0, -1)
+
+  followHistory(undefined, measured)
+
+  followHistory(measured, live)
+
+  const last = modelContext(live).tail.at(-1)
+
+  expect(last?.sequence).toBe(67)
+  expect(estimatedTokens(live)).toBe(1539)
+
+  followHistory(live, events)
+
+  expect(modelContext(events).tail.at(-1)).toBe(last)
+})
+
 test('adds the change of the prompt since the measured response to the estimate', () => {
   const [queued, accepted] = turn(2, 0)
 

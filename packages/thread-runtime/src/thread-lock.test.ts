@@ -1,4 +1,4 @@
-import { Database } from 'bun:sqlite'
+import { constants, Database } from 'bun:sqlite'
 import { beforeAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
@@ -122,6 +122,17 @@ const observeOwners = () =>
 
       const holder = yield* startHolder('./thread-lock-owner.fixture.ts', filename)
 
+      using driver = new Database(join(directory, 'probe'))
+
+      const inspectable =
+        driver.fileControl('main', constants.SQLITE_FCNTL_LOCKSTATE, new Int32Array(2)) === 0
+
+      const locks = join(directory, 'thread-locks')
+
+      const sizes = yield* Effect.forEach(yield* fs.readDirectory(locks), (file) =>
+        fs.stat(join(locks, file)).pipe(Effect.map(({ size }) => Number(size))),
+      )
+
       const free = yield* probe(released)
       const active = yield* Effect.forEach(held, (id) => threadRunIsLive(filename, id))
       const failures = yield* Effect.forEach(held, (id) => Effect.flip(probe(id)))
@@ -134,7 +145,7 @@ const observeOwners = () =>
 
       const after = yield* Effect.forEach(held, probe)
 
-      return { free, active, failures, after }
+      return { free, active, failures, after, inspectable, sizes }
     }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds')),
   )
 
@@ -171,6 +182,14 @@ test('a reader sees a live activity holder and a crash leaves no disk journal', 
   expect(crash).toEqual({ live: true, journalLeft: false, after: Result.succeed(false) })
 })
 
+test('grouped owners leave all three pairs of lock files empty without a rollback journal', () => {
+  if (!owners.inspectable) {
+    return
+  }
+
+  expect(owners.sizes).toEqual([0, 0, 0, 0, 0, 0])
+})
+
 test('a second process sees independent owners until their process dies', () => {
   expect(owners).toMatchObject({
     free: false,
@@ -182,6 +201,38 @@ test('a second process sees independent owners until their process dies', () => 
     after: [false, false],
   })
 })
+
+test('a WAL ownership file falls back to a dedicated lock without changing its journal mode', () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-lock-fallback-' })
+      const filename = join(directory, 'threads.sqlite')
+      const id = ThreadId.make('dedicated')
+      const acquire = withThreadLock(filename, id, Effect.void)
+
+      yield* acquire
+
+      const locks = join(directory, 'thread-locks')
+      const [file] = yield* fs.readDirectory(locks)
+
+      if (!file) {
+        throw new Error('Expected a thread lock file')
+      }
+
+      using observer = new Database(join(locks, file))
+
+      observer.run('PRAGMA journal_mode = WAL')
+
+      const held = yield* makeThreadLocks().withThreadLock(filename, id, Effect.result(acquire))
+
+      expect(held).toMatchObject({ _tag: 'Failure', failure: { threadId: id, reason: 'Busy' } })
+
+      yield* acquire
+
+      expect(observer.query('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' })
+    }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds')),
+  ))
 
 test('interrupting and failing a run returns only its own reservations', () =>
   Effect.runPromise(

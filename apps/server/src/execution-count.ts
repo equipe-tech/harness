@@ -16,6 +16,13 @@ const activity = Function.memoize((_database: Database) => ({
 
 export const executionActivity = (database: Database): ExecutionActivity => activity(database)
 
+export const captureOwnership = (current: ExecutionActivity | undefined) => {
+  const revision = current?.revision
+
+  return (id: ThreadId) =>
+    current !== undefined && current.revision === revision && current.running.has(id)
+}
+
 export const makeExecutionCount = (database: Database | undefined) =>
   Effect.gen(function* () {
     const executions = yield* SubscriptionRef.make(0)
