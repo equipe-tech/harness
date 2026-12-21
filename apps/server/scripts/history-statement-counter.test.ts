@@ -65,6 +65,17 @@ test('counts cold loads, checkpoint restores, warm tails and direct reads separa
 
       expect(counter.snapshot()).toEqual({ load: 2, restore: 1, tail: 1, full: 1 })
     }).pipe(Effect.provideService(Statement.CurrentTransformer, counter.transformer))
+
+    yield* sql`UPDATE thread_history_revisions SET checksum = 'invalid' WHERE thread_id = ${id}`
+
+    const fallback = makeHistoryStatementCounter()
+    const recovered = yield* makeThreadHistoryCache(sql)
+
+    yield* recovered
+      .readForRun(id)
+      .pipe(Effect.provideService(Statement.CurrentTransformer, fallback.transformer))
+
+    expect(fallback.snapshot()).toEqual({ load: 2, restore: 0, tail: 0, full: 0 })
   }).pipe(
     Effect.scoped,
     Effect.provide(SqliteClient.layer({ filename: ':memory:' })),
