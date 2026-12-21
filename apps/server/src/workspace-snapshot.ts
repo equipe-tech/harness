@@ -49,6 +49,18 @@ type EventActivityRow = {
   readonly lifecycle: string
 }
 
+const activityOf = (row: EventActivityRow, status: SummaryStatus) =>
+  [
+    row.id,
+    {
+      status: status.status,
+      alert: status.alert,
+      runStartedAt: status.runStartedAt,
+      lastActivityAt: row.lastActivityAt,
+      derivedTitle: row.derivedTitle,
+    },
+  ] as const
+
 export const resolveActiveRows = <R, E>(
   targets: ReadonlyArray<ActiveThreadTarget>,
   rows: ReadonlyArray<EventActivityRow>,
@@ -59,6 +71,7 @@ export const resolveActiveRows = <R, E>(
     history: ReadonlyArray<ThreadEvent>,
     liveBefore: boolean | null,
   ) => Effect.Effect<{ readonly status: SummaryStatus }, never, R>,
+  continuouslyOwned: (id: ThreadId) => boolean,
 ) => {
   const readSequences = new Map(targets.map((target) => [target.id, target.readSequence]))
 
@@ -68,49 +81,30 @@ export const resolveActiveRows = <R, E>(
       Effect.gen(function* () {
         const readSequence = readSequences.get(row.id) ?? 0
         const history = (yield* decodeLifecycle(row.lifecycle)).map(toEvent)
+        const target = { id: row.id, readSequence }
+
+        if (continuouslyOwned(row.id)) {
+          return activityOf(row, (yield* statusOf(target, history, true)).status)
+        }
+
         const saved = projectThreadStatus(history, readSequence, false)
 
         if (saved.runId === undefined || saved.status === 'Waiting') {
-          return [
-            row.id,
-            {
-              status: saved.status,
-              alert: saved.alert,
-              runStartedAt: saved.runStartedAt,
-              lastActivityAt: row.lastActivityAt,
-              derivedTitle: row.derivedTitle,
-            },
-          ] as const
+          return activityOf(row, saved)
         }
 
         const liveBefore = yield* isLive(row.id)
         const current = yield* findEventActivity(row.id)
-        const latest = (yield* decodeLifecycle(current.lifecycle)).map(toEvent)
-        const { status } = yield* statusOf({ id: row.id, readSequence }, latest, liveBefore)
 
-        return [
-          row.id,
-          {
-            status: status.status,
-            alert: status.alert,
-            runStartedAt: status.runStartedAt,
-            lastActivityAt: current.lastActivityAt,
-            derivedTitle: current.derivedTitle,
-          },
-        ] as const
+        const latest =
+          current.lifecycle === row.lifecycle
+            ? history
+            : (yield* decodeLifecycle(current.lifecycle)).map(toEvent)
+
+        return activityOf(current, (yield* statusOf(target, latest, liveBefore)).status)
       }).pipe(
-        Effect.orElseSucceed(
-          () =>
-            [
-              row.id,
-              {
-                status: 'Failed' as const,
-                alert: null,
-                runStartedAt: null,
-                lastActivityAt: row.lastActivityAt,
-                derivedTitle: row.derivedTitle,
-              },
-            ] as const,
+        Effect.orElseSucceed(() =>
+          activityOf(row, { status: 'Failed', alert: null, runStartedAt: null }),
         ),
       ),
     { concurrency: 8 },

@@ -167,7 +167,9 @@ const openServerDatabase = Effect.fnUntraced(function* (
     subscribeTasks: (notify: () => void) => subscribe(tasks, notify),
     notifyHistory: (id: ThreadId) => changes.invalidateUnsafe(historyKeys(id)),
     subscribeHistory: (id: ThreadId | undefined, notify: () => void) =>
-      subscribe(id === undefined ? history : thread(id), notify),
+      id === undefined
+        ? subscribe(history, notify)
+        : Effect.andThen(subscribe(thread(id), notify), histories.watch(id)),
   }
 })
 

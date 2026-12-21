@@ -157,7 +157,7 @@ export const threadExecutionLayer = <E>(
       const changes = makeThreadChanges(yield* Clock.currentTimeMillis, storage?.subscribeHistory)
       const observeTitle = yield* makeTitleObserver(changes, titleOnHandoff)
       const attempt = runAttempt(database, fs, home)
-      const { counted, activeRuns, working } = yield* makeExecutionCount
+      const { counted, activeRuns, working } = yield* makeExecutionCount(storage)
 
       const observe: RunObserver['Service'] = (output) => {
         if (output._tag === 'InputHandoff') {
@@ -281,7 +281,7 @@ export const threadExecutionLayer = <E>(
                 Effect.exit,
                 Effect.flatMap((exit) => settle(current, exit, inbox, current !== first)),
                 attemptReads(current),
-                counted,
+                counted(id),
               ),
             ).pipe(Effect.catchTag('ThreadLockError', () => Effect.as(drop(current), false)))
 

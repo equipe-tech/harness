@@ -101,7 +101,9 @@ const projectionStamp = (projection: keyof Revisions, version: ProjectionVersion
     }
 
     if (cursor) {
-      return { stamp: `${revision}:${cursor.epoch}:${cursor.sequence}`, revision }
+      const stamp = `${revision}:${cursor.epoch}:${cursor.sequence}`
+
+      return { stamp, revision, activeStamp: `${stamp}:data:${data}` }
     }
   }
 

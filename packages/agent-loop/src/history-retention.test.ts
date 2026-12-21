@@ -9,6 +9,7 @@ import { sequenced } from './thread-events.test-utils.ts'
 const first = ThreadId.make('first')
 const second = ThreadId.make('second')
 const inputId = InputId.make('input')
+const largeThread = (index: number) => ThreadId.make(`large-${index}`)
 
 const queued = (text: string) => {
   const events = sequenced([
@@ -26,6 +27,110 @@ const queued = (text: string) => {
     schema: 2,
   }
 }
+
+test('subscribed histories only use space left by agents and release the oldest detail first', () => {
+  const agent = ThreadId.make('agent')
+  const histories = makeHistoryRetention(10_000)
+  const detail = queued('a'.repeat(3000))
+  const running = queued('b'.repeat(5000))
+
+  histories.retainDetail(first, detail)
+
+  histories.retainDetail(second, detail)
+
+  histories.retain(agent, running)
+
+  expect(histories.detail(first)).toBeUndefined()
+  expect(histories.detail(second)).toBe(detail)
+
+  histories.retainDetail(first, running)
+
+  expect(histories.detail(first)).toBeUndefined()
+  expect(histories.detail(second)).toBe(detail)
+  expect(histories.peek(agent)).toBe(running)
+
+  histories.retainDetail(first, detail)
+
+  expect(histories.detail(first)).toBe(detail)
+  expect(histories.detail(second)).toBeUndefined()
+
+  histories.expire(300_000)
+
+  expect(histories.detail(first)).toBeUndefined()
+})
+
+test('a large displaced history supports a tail read without renewing its idle deadline', () => {
+  const original = queued('a'.repeat(2_100_000))
+  const histories = makeHistoryRetention(original.characters)
+
+  histories.retain(first, original)
+
+  histories.retain(second, { ...original, usedAt: 1000 })
+
+  histories.expire(299_999)
+
+  expect(histories.peek(first)).toBeUndefined()
+  expect(histories.get(first)).toBe(original)
+
+  histories.expire(300_000)
+
+  expect(histories.get(first)).toBeUndefined()
+  expect(histories.peek(second)?.usedAt).toBe(1000)
+})
+
+test('promoting a prefix from a weak history cannot displace a resident run', () => {
+  const histories = makeHistoryRetention(2_200_000)
+  const original = queued('a'.repeat(2_100_000))
+  const prior = { _tag: 'RunEnded', runId: RunId.make('earlier') } as const
+  const events = sequenced([prior, ...original.events])
+  const prefix = JSON.stringify(events[0]).length
+  const reduced = { ...original, events: events.slice(1) }
+  const other = queued('b'.repeat(1_800_000))
+
+  histories.retain(first, reduced)
+
+  histories.retain(second, other)
+
+  const weak = histories.get(first)
+
+  if (!weak) {
+    throw new Error('Expected the displaced history to remain reachable')
+  }
+
+  expect(histories.peek(first)?.characters).toBeUndefined()
+  expect(weak).toBe(reduced)
+
+  histories.retainPrefix(first, weak, {
+    ...original,
+    events,
+    characters: prefix + original.characters,
+    sizes: Uint32Array.of(prefix, original.characters),
+  })
+
+  expect(histories.peek(first)?.characters).toBeUndefined()
+  expect(histories.peek(second)).toBe(other)
+})
+
+test('recent large histories have a bounded lookup that respects invalidation', () => {
+  const original = queued('a'.repeat(2_100_000))
+  const histories = makeHistoryRetention(original.characters)
+
+  for (let index = 0; index < 18; index++) {
+    histories.retain(largeThread(index), original)
+  }
+
+  expect(histories.get(largeThread(0))).toBeUndefined()
+  expect(histories.get(largeThread(1))).toBe(original)
+
+  histories.forget(largeThread(1))
+
+  expect(histories.get(largeThread(1))).toBeUndefined()
+  expect(histories.get(largeThread(2))).toBe(original)
+
+  histories.clear()
+
+  expect(histories.get(largeThread(2))).toBeUndefined()
+})
 
 test('restores queued input and its sequence after collection and rejects unreadable bytes', () => {
   const histories = makeHistoryRetention(8000)

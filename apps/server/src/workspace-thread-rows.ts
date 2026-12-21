@@ -303,7 +303,12 @@ export const workspaceThreadRows = (sql: SqlClient.SqlClient) => {
 
         const row = tables.threads ? yield* select(queries) : Option.none<A>()
 
-        return { row, resumes: tables.resumes, events: tables.events ? queries.events : undefined }
+        return {
+          row,
+          resumes: tables.resumes,
+          events: tables.events ? queries.events : undefined,
+          recordedAt: tables.recordedAt,
+        }
       }),
     )
 
