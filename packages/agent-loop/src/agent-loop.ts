@@ -50,6 +50,8 @@ type Catalog = (delegates: boolean) => ReturnType<typeof codeModeCatalog>
 
 type AgentLoopError = ProviderError | ThreadStoreError
 
+export { CellWorkerPool } from './cell-worker-pool.ts'
+
 export class AgentLoop extends Context.Service<
   AgentLoop,
   {

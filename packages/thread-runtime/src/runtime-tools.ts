@@ -1,7 +1,7 @@
 import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
-import { AgentLoop } from '@harness/agent-loop/agent-loop'
+import { AgentLoop, CellWorkerPool } from '@harness/agent-loop/agent-loop'
 import { codeModeCatalog } from '@harness/agent-loop/code-mode-tools'
 import type { ModelCapability } from '@harness/agent-loop/model-provider'
 import { canonicalDatabase } from '@harness/agent-loop/thread-database'
@@ -25,7 +25,9 @@ const patchLocks = (filename: string) =>
   )
 
 export const workToolServices = (filename: string, commands = CommandSessions.layer) =>
-  Layer.mergeAll(patchLocks(filename), commands).pipe(Layer.provide(BunServices.layer))
+  Layer.mergeAll(patchLocks(filename), commands, CellWorkerPool.layer).pipe(
+    Layer.provide(BunServices.layer),
+  )
 
 export const workTools = (filename: string, renameBranch?: Tool) =>
   (renameBranch ? makeWorkToolsLayer(renameBranch) : workToolsLayer).pipe(

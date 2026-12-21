@@ -1,4 +1,4 @@
-import { Option, Schema } from 'effect'
+import { Option } from 'effect'
 import { EvalFlags, JSException, QuickJS } from 'quickjs-wasi'
 import type { Deferred, HostFunction, JSValueHandle } from 'quickjs-wasi'
 
@@ -6,29 +6,12 @@ import { cellDiscovery } from './cell-discovery.ts'
 import { imageBridge } from './cell-image.ts'
 import { guestOutput, retainCellText } from './cell-output.ts'
 import { prelude } from './cell-prelude.ts'
-import { cellTransportLimit, HostMessage, observerSlot, workerFlag } from './cell-protocol.ts'
-import type { WorkerMessage } from './cell-protocol.ts'
+import { cellTransportLimit, observerSlot, workerFlag } from './cell-protocol.ts'
+import type { HostMessage, WorkerMessage } from './cell-protocol.ts'
 import { fixedEnvironment, suspension } from './cell-suspension.ts'
 import { cellKeyLimit, decodeCellJson, stageCellValues } from './cell-values.ts'
-
-const decodeHost = Schema.decodeUnknownOption(HostMessage)
-
-declare const self: {
-  onmessage: ((event: MessageEvent<unknown>) => void) | null
-  postMessage: (message: WorkerMessage) => void
-}
-
-if (Bun.isMainThread) {
-  throw new Error('Expected a cell worker port.')
-}
-
-const send = (message: WorkerMessage) => self.postMessage(message)
-
-const stop = () => {
-  send({ _tag: 'Stopped' })
-
-  self.onmessage = null
-}
+import { serveCells } from './cell-worker-session.ts'
+import type { CellLink } from './cell-worker-session.ts'
 
 const memoryLimit = 32 * 1024 * 1024
 const callLimit = 256
@@ -129,6 +112,7 @@ const stringBridge = (
 }
 
 const makeBridge = (
+  send: CellLink['send'],
   vm: QuickJS,
   flag: Int32Array,
   session: ReturnType<typeof suspension> | undefined,
@@ -300,6 +284,7 @@ const terminalMessage = (
 }
 
 const evaluate = async (
+  listen: CellLink['listen'],
   vm: QuickJS,
   source: string,
   flag: Int32Array,
@@ -372,15 +357,21 @@ const guestError = (error: unknown) =>
     ? formatError(error.message, error.stack)
     : formatError(error instanceof Error ? error.message : 'JavaScript cell failed.')
 
-const runCell = async ({
-  wasm,
-  interrupt,
-  source,
-  tools,
-  snapshot = [],
-  historical,
-  durability,
-}: Extract<HostMessage, { _tag: 'Start' }>) => {
+const canReuse = (terminal: WorkerMessage, pending: number, interrupted: boolean) =>
+  terminal._tag === 'Done' && pending === 0 && !interrupted
+
+const runCell = async (
+  {
+    wasm,
+    interrupt,
+    source,
+    tools,
+    snapshot = [],
+    historical,
+    durability,
+  }: Extract<HostMessage, { _tag: 'Start' }>,
+  { send, listen }: CellLink,
+) => {
   const flag = new Int32Array(interrupt)
 
   const interrupted = () => Atomics.load(flag, 0) === workerFlag.interrupted
@@ -394,7 +385,7 @@ const runCell = async ({
 
   const names = JSON.stringify(tools.map(({ name }) => name))
   using session = durability ? suspension(vm, durability, source, names) : undefined
-  using port = makeBridge(vm, flag, session)
+  using port = makeBridge(send, vm, flag, session)
 
   using discovery = session ? undefined : stringBridge(vm, { lookup: cellDiscovery(tools) })
   const staged = historical || session ? undefined : stageCellValues(snapshot)
@@ -422,7 +413,7 @@ const runCell = async ({
   let terminal: WorkerMessage
 
   try {
-    const result = await evaluate(vm, source, flag, flush, interrupted, port, session)
+    const result = await evaluate(listen, vm, source, flag, flush, interrupted, port, session)
 
     terminal = terminalMessage(vm, render, result, staged?.writes, session)
   } catch (error) {
@@ -431,31 +422,7 @@ const runCell = async ({
 
   vm.callFunction(flush, vm.undefined, vm.true).dispose()
 
-  send(terminal)
+  return { terminal, clean: canReuse(terminal, port.pending.size, interrupted()) }
 }
 
-const listen = (receive: (message: HostMessage) => void) => {
-  self.onmessage = ({ data }) => {
-    const message = decodeHost(data)
-
-    if (Option.isNone(message)) {
-      send(formatError('Invalid cell worker message.'))
-
-      self.onmessage = null
-    } else {
-      receive(message.value)
-    }
-  }
-}
-
-listen((message) => {
-  if (message._tag === 'Start') {
-    void runCell(message).then(stop, () => {
-      send(formatError('Could not run the JavaScript cell.'))
-
-      self.onmessage = null
-    })
-  } else if (message._tag === 'Cancel') {
-    stop()
-  }
-})
+serveCells(runCell)

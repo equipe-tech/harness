@@ -2,7 +2,6 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { AttachmentUpload } from '@harness/contracts/input-attachment'
 import type { CellDelivery, CellWorkerShutdown } from '@harness/contracts/thread-event'
 import {
-  Context,
   Deferred,
   Duration,
   Effect,
@@ -17,26 +16,22 @@ import {
 import { cellImageBudget } from './cell-image.ts'
 import { CellOutput } from './cell-output.ts'
 import type { RetainedText } from './cell-output.ts'
-import { HostMessage, observerSlot, workerFlag, WorkerMessage } from './cell-protocol.ts'
-import type { CellTool } from './cell-protocol.ts'
+import { observerSlot, workerFlag, WorkerMessage } from './cell-protocol.ts'
+import type { CellTool, HostMessage } from './cell-protocol.ts'
+import { checkoutCellWorker } from './cell-worker-pool.ts'
 import { ToolFailure } from './tool-registry.ts'
+
+export { CellWorkerFactory } from './cell-worker-pool.ts'
 
 declare const HARNESS_BUNDLED: boolean
 
-const runtime =
+const wasmFile =
   typeof HARNESS_BUNDLED === 'boolean' && HARNESS_BUNDLED
-    ? { worker: './cell-worker.js', wasm: './quickjs.wasm' }
-    : { worker: './cell-worker.ts', wasm: 'quickjs-wasi/quickjs.wasm' }
+    ? './quickjs.wasm'
+    : 'quickjs-wasi/quickjs.wasm'
 
 const decodeWorker = Schema.decodeUnknownOption(WorkerMessage)
-const workerUrl = new URL(runtime.worker, import.meta.url)
 const interruptGrace = '250 millis'
-const closeGrace = '250 millis'
-
-export const CellWorkerFactory = Context.Reference<(url: URL) => Worker>(
-  '@harness/agent-loop/CellWorkerFactory',
-  { defaultValue: () => (url) => new Worker(url, { smol: true }) },
-)
 
 type CellMessage = Exclude<
   WorkerMessage,
@@ -47,7 +42,7 @@ const workerError = (message: string): CellMessage => ({ _tag: 'Error', message 
 
 export const compileCellRuntime = Effect.tryPromise({
   try: async () => {
-    const bytes = await Bun.file(new URL(import.meta.resolve(runtime.wasm))).arrayBuffer()
+    const bytes = await Bun.file(new URL(import.meta.resolve(wasmFile))).arrayBuffer()
 
     return {
       wasm: await WebAssembly.compile(bytes),
@@ -175,152 +170,217 @@ const shareTools = Fn.memoize((tools: ReadonlyArray<CellTool>) =>
   }),
 )
 
+type WorkerStart = Omit<
+  Extract<HostMessage, { _tag: 'Start' }>,
+  '_tag' | 'port' | 'interrupt' | 'tools'
+> & {
+  readonly tools: ReadonlyArray<CellTool>
+}
+
+type Lease = Effect.Success<ReturnType<typeof checkoutCellWorker>>
+
+const connect = (lease: Lease, output: CellStream, inbox: Queue.Queue<CellMessage>) => {
+  const { worker } = lease
+  const channel = lease.pooled ? new MessageChannel() : undefined
+  const { flag } = output
+  const controller = new AbortController()
+  const { signal } = controller
+  const stopped = Deferred.makeUnsafe<void>()
+  let flushed = false
+  let reusable = false
+  let accepted = false
+  let failed = false
+
+  const post = (message: HostMessage) => (channel?.port1 ?? worker).postMessage(message)
+
+  const fail = (message: string) => {
+    failed = true
+
+    Queue.offerUnsafe(inbox, workerError(message))
+  }
+
+  const append = (message: Extract<WorkerMessage, { _tag: 'Output' }>) => {
+    output.append(message)
+
+    const previous = Atomics.compareExchange(flag, 0, workerFlag.outputPending, workerFlag.ready)
+
+    if (previous === workerFlag.flushRequested) {
+      Atomics.store(flag, 0, workerFlag.ready)
+
+      post({ _tag: 'Flush' })
+    }
+  }
+
+  const receive = (message: WorkerMessage) => {
+    switch (message._tag) {
+      case 'Output':
+        append(message)
+
+        break
+      case 'Yield':
+        output.publish(message)
+
+        break
+      case 'Image':
+        if (!output.appendImage(message)) {
+          fail('Cell image output limit exceeded.')
+        }
+
+        break
+      case 'Stopped':
+        flushed = true
+
+        reusable = message.reusable === true
+
+        Deferred.doneUnsafe(stopped, Effect.void)
+
+        break
+      default:
+        Queue.offerUnsafe(inbox, message)
+    }
+  }
+
+  const onMessage = (event: { readonly data: unknown }) =>
+    Option.match(decodeWorker(event.data), {
+      onSome: receive,
+      onNone: () => fail('Invalid cell worker message.'),
+    })
+
+  worker.addEventListener(
+    'close',
+    () => {
+      fail('The JavaScript cell worker stopped.')
+
+      Deferred.doneUnsafe(stopped, Effect.void)
+    },
+    { once: true, signal },
+  )
+
+  worker.addEventListener('error', () => fail('The JavaScript cell worker failed.'), { signal })
+
+  if (channel) {
+    channel.port1.onmessage = onMessage
+  } else {
+    worker.addEventListener('message', onMessage, { signal })
+  }
+
+  const begin = (start: WorkerStart) => {
+    const message = {
+      _tag: 'Start',
+      interrupt: flag.buffer,
+      ...start,
+      tools: shareTools(start.tools),
+    } as const
+
+    if (channel) {
+      worker.postMessage({ ...message, port: channel.port2 }, [channel.port2])
+    } else {
+      post(message)
+    }
+  }
+
+  const accept = (message: CellMessage) => {
+    accepted = message._tag === 'Done'
+
+    return message
+  }
+
+  const release = Effect.fnUntraced(function* (
+    success: boolean,
+    recordShutdown?: (outcome: CellWorkerShutdown) => void,
+  ) {
+    const completed = channel && success && accepted
+
+    if (!Deferred.isDoneUnsafe(stopped)) {
+      if (!completed) {
+        Atomics.store(flag, 0, workerFlag.interrupted)
+
+        post({ _tag: 'Cancel' })
+      }
+
+      yield* Deferred.await(stopped).pipe(Effect.timeoutOption(interruptGrace))
+    }
+
+    if (!completed || !reusable || failed || !lease.healthy()) {
+      const outcome = yield* lease.close
+
+      recordShutdown?.(outcome)
+    }
+  })
+
+  const detach = () => {
+    controller.abort()
+
+    if (channel) {
+      channel.port1.onmessage = null
+
+      channel.port1.close()
+    }
+
+    if (!flushed) {
+      output.append({
+        text: '[Cell output incomplete: worker did not flush.]',
+        truncated: true,
+      })
+    }
+  }
+
+  return { begin, post, accept, release, detach }
+}
+
 export const openCellWorker = (
-  start: Omit<Extract<HostMessage, { _tag: 'Start' }>, '_tag' | 'interrupt' | 'tools'> & {
-    readonly tools: ReadonlyArray<CellTool>
-  },
-  workers: Map<ThreadId, Set<Worker>>,
+  start: WorkerStart,
+  workers: Map<ThreadId, number>,
   threadId: ThreadId,
   output: CellStream,
   recordShutdown?: (outcome: CellWorkerShutdown) => void,
 ) =>
   Effect.gen(function* () {
-    const createWorker = yield* CellWorkerFactory
     const inbox = yield* Queue.unbounded<CellMessage>()
-    const stopped = yield* Deferred.make<void>()
-    const closed = yield* Deferred.make<void>()
-    const signal = yield* Effect.abortSignal
-    const { flag } = output
-    let flushed = false
 
-    const worker = yield* Effect.acquireRelease(
-      Effect.gen(function* () {
-        const capacity = workers.get(threadId) ?? new Set<Worker>()
+    const releaseSlot = Effect.sync(() => {
+      const remaining = (workers.get(threadId) ?? 0) - 1
 
-        if (capacity.size >= 8) {
-          return yield* new ToolFailure({ message: 'No JavaScript cell workers available.' })
-        }
+      if (remaining > 0) {
+        workers.set(threadId, remaining)
+      } else {
+        workers.delete(threadId)
+      }
+    })
 
-        const instance = yield* Effect.try({
-          try: () => createWorker(workerUrl),
-          catch: () => new ToolFailure({ message: 'Could not start a JavaScript cell worker.' }),
-        })
+    const open = Effect.suspend(() => {
+      const active = workers.get(threadId) ?? 0
 
-        capacity.add(instance)
+      if (active >= 8) {
+        return new ToolFailure({ message: 'No JavaScript cell workers available.' })
+      }
 
-        workers.set(threadId, capacity)
+      workers.set(threadId, active + 1)
 
-        instance.addEventListener(
-          'close',
-          () => {
-            Queue.offerUnsafe(inbox, workerError('The JavaScript cell worker stopped.'))
+      return checkoutCellWorker(!start.durability && !start.historical).pipe(
+        Effect.map((lease) => connect(lease, output, inbox)),
+        Effect.onError(() => releaseSlot),
+      )
+    })
 
-            Deferred.doneUnsafe(closed, Effect.void)
-
-            Deferred.doneUnsafe(stopped, Effect.void)
-          },
-          { once: true, signal },
-        )
-
-        instance.addEventListener(
-          'error',
-          (event) => {
-            event.preventDefault()
-
-            Queue.offerUnsafe(inbox, workerError('The JavaScript cell worker failed.'))
-          },
-          { signal },
-        )
-
-        instance.addEventListener(
-          'message',
-          (event: MessageEvent<unknown>) => {
-            const message = Option.getOrElse(decodeWorker(event.data), () =>
-              workerError('Invalid cell worker message.'),
-            )
-
-            if (message._tag === 'Output') {
-              output.append(message)
-
-              const previous = Atomics.compareExchange(
-                flag,
-                0,
-                workerFlag.outputPending,
-                workerFlag.ready,
-              )
-
-              if (previous === workerFlag.flushRequested) {
-                Atomics.store(flag, 0, workerFlag.ready)
-
-                instance.postMessage(HostMessage.make({ _tag: 'Flush' }))
-              }
-            } else if (message._tag === 'Yield') {
-              output.publish(message)
-            } else if (message._tag === 'Image') {
-              if (!output.appendImage(message)) {
-                Queue.offerUnsafe(inbox, workerError('Cell image output limit exceeded.'))
-              }
-            } else if (message._tag === 'Stopped') {
-              flushed = true
-
-              Deferred.doneUnsafe(stopped, Effect.void)
-            } else {
-              Queue.offerUnsafe(inbox, message)
-            }
-          },
-          { signal },
-        )
-
-        return instance
-      }),
-      (instance) =>
-        Effect.gen(function* () {
-          if (!Deferred.isDoneUnsafe(stopped)) {
-            Atomics.store(flag, 0, workerFlag.interrupted)
-
-            instance.postMessage(HostMessage.make({ _tag: 'Cancel' }))
-
-            yield* Deferred.await(stopped).pipe(Effect.timeoutOption(interruptGrace))
-          }
-
-          if (!Deferred.isDoneUnsafe(closed)) {
-            instance.terminate()
-
-            const close = yield* Deferred.await(closed).pipe(Effect.timeoutOption(closeGrace))
-
-            if (Option.isNone(close)) {
-              instance.unref()
-
-              recordShutdown?.('Abandoned')
-
-              return
-            }
-          }
-
-          recordShutdown?.('Closed')
-        }).pipe(
+    const port = yield* Effect.acquireRelease(open, (connection, exit) =>
+      connection
+        .release(Exit.isSuccess(exit), recordShutdown)
+        .pipe(
           Effect.ensuring(
-            Effect.sync(() => {
-              if (!flushed) {
-                output.append({
-                  text: '[Cell output incomplete: worker did not flush.]',
-                  truncated: true,
-                })
-              }
-
-              const capacity = workers.get(threadId)
-
-              if (capacity?.delete(instance) && capacity.size === 0) {
-                workers.delete(threadId)
-              }
-            }).pipe(Effect.andThen(Queue.shutdown(inbox))),
+            Effect.sync(connection.detach).pipe(
+              Effect.andThen(releaseSlot),
+              Effect.andThen(Queue.shutdown(inbox)),
+            ),
           ),
         ),
     )
 
-    const send = (message: HostMessage) => Effect.sync(() => worker.postMessage(message))
+    port.begin(start)
 
-    yield* send({ _tag: 'Start', interrupt: flag.buffer, ...start, tools: shareTools(start.tools) })
-
-    return { receive: Queue.take(inbox), send }
+    return {
+      receive: Queue.take(inbox),
+      accept: port.accept,
+      send: (message: HostMessage) => Effect.sync(() => port.post(message)),
+    }
   })
