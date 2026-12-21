@@ -254,23 +254,25 @@ test('histories displaced by another run can resume from the tail until a revisi
 
     yield* sql`INSERT INTO thread_events VALUES ('other', 1, ${item}, 2)`
 
-    yield* read
-
-    yield* cache.readForRun(other)
-
-    expect(yield* cache.peek(thread)).toBeUndefined()
+    const first = yield* read
+    const active = yield* cache.readForRun(other)
 
     yield* sql`INSERT INTO thread_events VALUES ('held', 2, '{"_tag":"RunEnded","runId":"run"}', 3)`
 
-    expect((yield* read).map(({ _tag }) => _tag)).toEqual(['ItemCompleted', 'RunEnded'])
+    const refreshed = yield* read
+
+    expect(refreshed.map(({ _tag }) => _tag)).toEqual(['ItemCompleted', 'RunEnded'])
+    expect(refreshed[0]).toBe(first[0])
     expect(offsets).toEqual([0, 1])
-    expect(yield* cache.peek(other)).toMatchObject([{ _tag: 'ItemCompleted', sequence: 1 }])
+    expect(yield* cache.peek(thread)).toBe(refreshed)
+    expect(yield* cache.peek(other)).toBe(active)
 
     yield* cache.readForRun(other)
 
     yield* sql`UPDATE thread_events SET payload = '{"_tag":"RunCancelled","runId":"old"}'
       WHERE thread_id = 'held' AND sequence = 1`
 
+    expect(yield* cache.peek(thread)).toBeUndefined()
     expect((yield* read).map(({ _tag }) => _tag)).toEqual(['RunCancelled', 'RunEnded'])
     expect(offsets).toEqual([0, 1, 2, 0])
 

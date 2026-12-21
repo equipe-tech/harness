@@ -12,6 +12,65 @@ import type { WorkerResponse } from './database-protocol.ts'
 import { batchThreadLookup } from './database-statements.ts'
 import { ReaderPriority, ThreadReadPolicy } from './reader-admission.ts'
 
+test('a direct command cannot join an input owner waiting for room in a full command queue', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+    using external = new Database(filename, { create: true })
+
+    external.run('PRAGMA journal_mode = WAL')
+
+    external.run('CREATE TABLE sample AS SELECT 1 AS n')
+
+    const { sql } = yield* databasePool(filename, true)
+    const start = Effect.forkChild({ startImmediately: true })
+    const command = Effect.provideService(ReaderPriority, 'Command')
+
+    const pending = yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* sql.reserve
+
+        yield* sql.reserve
+
+        const waiting = yield* Effect.replicateEffect(
+          start(Effect.scoped(sql.reserve).pipe(command)),
+          64,
+        )
+
+        const owner = yield* sql`SELECT n FROM sample`.pipe(
+          batchThreadLookup,
+          Effect.provideService(ThreadReadPolicy, () => 'Command'),
+          start,
+        )
+
+        const direct = yield* sql`SELECT n FROM sample`.pipe(
+          batchThreadLookup,
+          command,
+          Effect.flip,
+          start,
+        )
+
+        expect(owner.pollUnsafe()).toBeUndefined()
+
+        expect(direct.pollUnsafe()).toMatchObject({
+          _tag: 'Success',
+          value: { reason: { _tag: 'LockTimeoutError' } },
+        })
+
+        return { waiting, owner }
+      }),
+    )
+
+    yield* Fiber.joinAll(pending.waiting)
+
+    expect(yield* Fiber.join(pending.owner)).toEqual([{ n: 1 }])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([BunFileSystem.layer, Reactivity.layer]),
+    Effect.timeout('15 seconds'),
+    Effect.runPromise,
+  ))
+
 test('contended lookups keep priority, cancellation and individual row or error results', () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem

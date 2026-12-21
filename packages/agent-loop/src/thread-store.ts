@@ -422,7 +422,6 @@ const makeStore = (
 
     const append = database
       ? database.writer.append({ threadId, events }).pipe(
-          Effect.tap(() => database.history.checkpoint(database.writer.sql, threadId)),
           Effect.map((saved) =>
             events.map((event, index) => {
               const receipt = saved[index]

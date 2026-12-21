@@ -5,10 +5,11 @@ import { BunFileSystem } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { InputId, ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import { Effect, FileSystem } from 'effect'
+import { Deferred, Effect, Fiber, FileSystem } from 'effect'
 import { SqlClient, Statement } from 'effect/sql'
 
 import { installHistoryRevisions } from './history-revisions.ts'
+import { selectColdHistory } from './run-checkpoint.ts'
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import { makeThreadHistoryCache } from './thread-history-cache.ts'
 import { pendingInput, submittedInput } from './thread-projections.ts'
@@ -97,6 +98,40 @@ test('a restarted server reads pending work and new events without loading the c
     )
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
 
+test('the interrupt receipt is available while another transaction holds the checkpoint writer', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const database = join(yield* fs.makeTempDirectoryScoped(), 'thread.sqlite')
+
+    yield* withStore(
+      database,
+      Effect.gen(function* () {
+        const store = yield* ThreadStore
+        const server = yield* serverDatabase(database)
+
+        if (!server) {
+          throw new Error('Missing server database')
+        }
+
+        yield* store.appendBatch(thread, history)
+
+        yield* store.readForRun(thread)
+
+        const append = yield* Effect.forkChild(
+          store.append(thread, input(InputId.make('interrupt'), 'Stop')),
+          { startImmediately: true },
+        )
+
+        const received = yield* server.writer.sql.withTransaction(
+          Effect.sync(() => append.pollUnsafe() !== undefined),
+        )
+
+        expect((yield* Fiber.join(append)).sequence).toBe(10)
+        expect(received).toBe(true)
+      }),
+    )
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
+
 const memory = SqliteClient.layer({ filename: ':memory:' })
 
 const prepare = Effect.gen(function* () {
@@ -129,6 +164,36 @@ const prepare = Effect.gen(function* () {
   return { sql, insert, open: makeThreadHistoryCache(sql) }
 })
 
+test('a burst queues at most 64 distinct checkpoints and drains them on shutdown', () =>
+  Effect.gen(function* () {
+    const { sql, open } = yield* prepare
+    const cache = yield* open
+    const ids = Array.from({ length: 65 }, (_, i) => ThreadId.make(`burst-${i}`))
+
+    yield* sql`INSERT INTO thread_events
+      SELECT value, sequence, payload, recorded_at FROM thread_events, json_each(${JSON.stringify(ids)})
+      WHERE thread_id = ${thread} ORDER BY value, sequence`
+
+    yield* Effect.forEach(ids, (id) => cache.readForRun(id), { discard: true })
+
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const schedule = yield* cache.startCheckpointWriter(sql)
+
+        for (const id of ids) {
+          schedule(id)
+
+          schedule(id)
+        }
+      }),
+    )
+
+    expect(
+      yield* sql`SELECT COUNT(checkpoint) AS saved FROM thread_history_revisions
+        WHERE thread_id != ${thread}`,
+    ).toEqual([{ saved: 64 }])
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
 test('retries, older followers and late references recover events before the checkpoint', () =>
   Effect.gen(function* () {
     const { sql, insert, open } = yield* prepare
@@ -156,6 +221,72 @@ test('retries, older followers and late references recover events before the che
     const reopened = yield* open
 
     expect(sequences(yield* reopened.readForRun(thread))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
+test('a late checkpoint from before a rewrite preserves the newer cold read', () =>
+  Effect.gen(function* () {
+    const { sql, open } = yield* prepare
+
+    yield* sql`UPDATE thread_history_revisions SET checkpoint = NULL, checksum = NULL`
+
+    const stale = yield* open
+
+    yield* stale.readForRun(thread)
+
+    yield* sql`UPDATE thread_events SET payload = ${JSON.stringify(input(pending, 'Edited'))}
+      WHERE thread_id = ${thread} AND sequence = 1`
+
+    const fresh = yield* open
+
+    yield* fresh.readForRun(thread)
+
+    yield* fresh.checkpoint(sql, thread)
+
+    yield* stale.checkpoint(sql, thread)
+
+    const restored = yield* open
+    const events = yield* restored.readForRun(thread)
+
+    expect(pendingInput(events).map(({ text }) => text)).toEqual(['Edited'])
+    expect(yield* restored.peek(thread)).toBeUndefined()
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
+test('a cold retry after a second checkpoint recovers the first input receipt', () =>
+  Effect.gen(function* () {
+    const { sql, insert, open } = yield* prepare
+    const runId = RunId.make('latest')
+    const inputId = InputId.make('next')
+
+    yield* insert(10, input(inputId, 'Again'))
+
+    yield* insert(11, { _tag: 'InputAccepted', runId, inputId })
+
+    yield* insert(12, {
+      _tag: 'HistoryCompacted',
+      runId,
+      firstKept: 10,
+      reason: 'Trigger',
+      summary: 'Earlier work',
+      dropped: 0,
+      excerpts: [],
+    })
+
+    yield* insert(13, { _tag: 'RunEnded', runId })
+
+    const active = yield* open
+
+    expect(sequences(yield* active.readForRun(thread))).toEqual([1, 10, 11, 12, 13])
+    expect(yield* active.peek(thread)).toBeUndefined()
+
+    yield* active.checkpoint(sql, thread)
+
+    expect(
+      yield* sql`SELECT json_extract(checkpoint, '$.cut.firstKept') AS kept FROM thread_history_revisions`,
+    ).toEqual([{ kept: 10 }])
+
+    const retry = yield* (yield* open).readForRun(thread, accepted)
+
+    expect(submittedInput(retry, accepted)).toMatchObject({ sequence: 2, text: 'Original request' })
   }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('an intervening rewrite invalidates an index already selected by a reader', () =>
@@ -186,6 +317,19 @@ test('an intervening rewrite invalidates an index already selected by a reader',
     )
   }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
+test('a malformed checksum stays in SQLite when selecting the cold history', () =>
+  Effect.gen(function* () {
+    const { sql } = yield* prepare
+
+    for (const checksum of ['a'.repeat(17), 'é'.repeat(9), new Uint8Array([49])]) {
+      yield* sql`UPDATE thread_history_revisions SET checksum = ${checksum}`
+
+      const rows = yield* selectColdHistory(sql, thread)
+
+      expect(rows.map(({ sequence }) => sequence)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    }
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
 test('an invalid index falls back to validated events and exposes bad saved payloads', () =>
   Effect.gen(function* () {
     const { sql, open } = yield* prepare
@@ -200,6 +344,80 @@ test('an invalid index falls back to validated events and exposes bad saved payl
     yield* sql`UPDATE thread_events SET payload = 'null' WHERE sequence = 4`
 
     expect((yield* Effect.flip((yield* open).readForRun(thread)))._tag).toBe('SchemaError')
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
+test('concurrent saves share a single attempt and interruption permits a later retry', () =>
+  Effect.gen(function* () {
+    const { sql, open } = yield* prepare
+    const started = yield* Deferred.make<void>()
+
+    yield* sql`UPDATE thread_history_revisions SET checkpoint = NULL, checksum = NULL`
+
+    const active = yield* open
+
+    yield* active.readForRun(thread)
+
+    const save = active.checkpoint(sql, thread)
+
+    const held = yield* Effect.forkChild(
+      save.pipe(
+        Effect.provideService(Statement.CurrentTransformer, () =>
+          Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+        ),
+      ),
+    )
+
+    yield* Deferred.await(started)
+
+    yield* save
+
+    expect(yield* sql`SELECT checkpoint FROM thread_history_revisions`).toEqual([
+      { checkpoint: null },
+    ])
+
+    yield* Fiber.interrupt(held)
+
+    yield* save
+
+    expect(
+      yield* sql`SELECT checkpoint IS NOT NULL AS saved FROM thread_history_revisions`,
+    ).toEqual([{ saved: 1 }])
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
+test('a failed or suppressed save can retry the same checkpoint without a new cut', () =>
+  Effect.gen(function* () {
+    const { sql, open } = yield* prepare
+
+    yield* sql`CREATE TRIGGER busy_checkpoint BEFORE UPDATE OF checkpoint ON thread_history_revisions
+      WHEN OLD.checksum = 'busy' BEGIN SELECT RAISE(ABORT, 'busy'); END`
+
+    yield* sql`CREATE TRIGGER skip_checkpoint BEFORE UPDATE OF checkpoint ON thread_history_revisions
+      WHEN OLD.checksum = 'skip' BEGIN SELECT RAISE(IGNORE); END`
+
+    yield* sql`UPDATE thread_history_revisions SET checkpoint = NULL, checksum = 'busy'`
+
+    const active = yield* open
+
+    yield* active.readForRun(thread)
+
+    yield* active.checkpoint(sql, thread)
+
+    yield* sql`UPDATE thread_history_revisions SET checksum = 'skip'`
+
+    yield* active.checkpoint(sql, thread)
+
+    expect(yield* sql`SELECT checkpoint FROM thread_history_revisions`).toEqual([
+      { checkpoint: null },
+    ])
+
+    yield* sql`UPDATE thread_history_revisions SET checksum = NULL`
+
+    yield* active.checkpoint(sql, thread)
+
+    const restored = yield* open
+
+    expect(sequences(yield* restored.readForRun(thread))).toEqual([1, 6, 7, 8, 9])
+    expect(yield* restored.peek(thread)).toBeUndefined()
   }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('an unavailable checkpoint never blocks a read or changes the revision of saved events', () =>

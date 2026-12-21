@@ -1,6 +1,16 @@
 import { expect, test } from 'bun:test'
 
-import { BoundedOutput } from './bounded-output.ts'
+import { BoundedOutput, OutputTail } from './bounded-output.ts'
+
+test('preserves a UTF-8 character split across the end of the circular buffer', () => {
+  const tail = new OutputTail(8)
+
+  tail.append(Buffer.from('abcd'))
+
+  tail.append(Buffer.from('ef📘'))
+
+  expect(tail.read().toString('utf8')).toBe('cdef📘')
+})
 
 test('keeps whole UTF-8 ends across wraps and starts a fresh tail after a read', () => {
   const buffer = new BoundedOutput()
