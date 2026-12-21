@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { RunId, ThreadId } from '@harness/contracts/ids'
-import { Effect, FileSystem } from 'effect'
+import { Deferred, Effect, FileSystem } from 'effect'
 
 import type { StartDatabaseWorker } from './database-pool.ts'
 import type { ProjectionNotice, WorkerResponse } from './database-protocol.ts'
@@ -82,3 +82,41 @@ test('closing the pool preserves a peer snapshot and its next read sees the comm
   expect(result.pinned).toEqual([[1]])
   expect(result.after).toEqual([[1], [2]])
 })
+
+test('pool shutdown retires an idle writer when its Close reply is lost', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+    const retired = yield* Deferred.make<void>()
+    let dropped = 0
+
+    const sequences = yield* append(filename, 'lost-close', (url, readonly) => {
+      const worker = new Worker(url)
+
+      if (!readonly) {
+        worker.addEventListener('message', (event: MessageEvent<WorkerResponse>) => {
+          if (event.data._tag === 'Closed') {
+            dropped++
+
+            event.stopImmediatePropagation()
+          }
+        })
+
+        worker.addEventListener('close', () => Deferred.doneUnsafe(retired, Effect.void), {
+          once: true,
+        })
+      }
+
+      return worker
+    })
+
+    expect(sequences).toEqual([1])
+    expect(dropped).toBe(1)
+
+    yield* Deferred.await(retired)
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))

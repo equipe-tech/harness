@@ -113,13 +113,14 @@ test('a shared history accepts different final messages and an empty response', 
   const developer = { role: 'developer', content: 'Test prompt' }
   const shared = { role: 'user', content: 'shared' }
 
-  expect(requestInput(earlier, empty)).toEqual([developer, shared])
+  const first = requestInput(earlier, empty)
+  const next = requestInput(earlier, note('next'))
 
-  expect(requestInput(earlier, note('next'))).toEqual([
-    developer,
-    shared,
-    { role: 'user', content: 'next' },
-  ])
+  expect(first).toEqual([developer, shared])
+
+  expect(next).toEqual([developer, shared, { role: 'user', content: 'next' }])
+
+  expect(next[1]).toBe(first[1])
 
   expect(requestInput(empty, note('only'))).toEqual([developer, { role: 'user', content: 'only' }])
 })

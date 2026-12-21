@@ -118,6 +118,10 @@ const prefixEnd = (events: History) => {
   return end
 }
 
+const canAdvance = (snapshot: HistorySnapshot, previous: Prefix | undefined, end: number) =>
+  end >= (prefixes.get(snapshot.lineage)?.source.length ?? 0) &&
+  (!previous || end - previous.source.length >= advanceAfter)
+
 const save = (
   events: History,
   snapshot: HistorySnapshot,
@@ -136,7 +140,7 @@ const save = (
     return
   }
 
-  if (previous && end - previous.source.length < advanceAfter) {
+  if (!canAdvance(snapshot, previous, end)) {
     return
   }
 

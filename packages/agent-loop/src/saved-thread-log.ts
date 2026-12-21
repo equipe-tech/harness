@@ -1,11 +1,12 @@
-import type { RunId, ThreadId } from '@harness/contracts/ids'
+import { RunId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
 import { threadReference } from '@harness/contracts/mention'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Effect, Option } from 'effect'
+import { Effect, Option, Schema } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 
 import { toolSourceSequences } from './archived-tool-sources.ts'
-import { waitedCell } from './cell-collection.ts'
+import { waitedCell, waitToolName } from './cell-collection.ts'
 import type { CachedHistory } from './history-retention.ts'
 import { recallToolName } from './recall-records.ts'
 import { readHistoryRows } from './saved-thread-history.ts'
@@ -48,8 +49,10 @@ const candidates = (sql: SqlClient.SqlClient, source: LogQuery['source']) => {
   return source ? filters[source] : sql.or(Object.values(filters))
 }
 
+const logByteLimit = 32 * 1024 * 1024
+
 const readBatches = (sql: SqlClient.SqlClient, id: ThreadId) => {
-  let remainingBytes = 32 * 1024 * 1024
+  let remainingBytes = logByteLimit
   let remainingRows = 3 * logRecordLimit
 
   return Effect.fnUntraced(function* (filter: Statement.Fragment, limit = remainingRows) {
@@ -170,10 +173,32 @@ export const readSavedLog = Effect.fnUntraced(function* (
 
 const toolSourceLimit = 128
 
+const cachedSources = (history: CachedHistory, sequences: ReadonlySet<number>, after: number) => {
+  const prefix = history.prefix?.events
+
+  if (!prefix || prefix.at(-1)?.sequence !== after) {
+    return undefined
+  }
+
+  const events: Array<ThreadEvent> = []
+
+  for (const sequence of sequences) {
+    const event = prefix[sequence - 1]
+
+    if (event?.sequence !== sequence) {
+      return undefined
+    }
+
+    events.push(event)
+  }
+
+  return events.sort((left, right) => left.sequence - right.sequence)
+}
+
 const readToolSources = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   thread: ThreadId,
-  target: Finished,
+  target: Pick<Finished, 'sequence' | 'runId'>,
   history: CachedHistory,
 ) {
   const selected = toolSourceSequences(history, target, toolSourceLimit)
@@ -184,15 +209,61 @@ const readToolSources = Effect.fnUntraced(function* (
 
   const { sequences, after } = selected
 
+  const unchanged = sql`
+    (SELECT schema_version FROM pragma_schema_version) = ${history.schema}
+    AND COALESCE((SELECT revision FROM thread_history_revisions WHERE thread_id = ${thread}), 0) = ${history.revision}
+  `
+
+  const cached = cachedSources(history, sequences, after)
+
+  if (cached) {
+    const [current] = yield* sql`
+      SELECT 1 WHERE ${unchanged}
+        AND NOT EXISTS (SELECT 1 FROM thread_events WHERE thread_id = ${thread} AND sequence > ${after})
+    `
+
+    if (current) {
+      return cached
+    }
+  }
+
   const events = yield* readBatches(sql, thread)(
     sql`
-      (SELECT schema_version FROM pragma_schema_version) = ${history.schema}
-      AND COALESCE((SELECT revision FROM thread_history_revisions WHERE thread_id = ${thread}), 0) = ${history.revision}
+      ${unchanged}
       AND sequence IN (
-        SELECT value FROM json_each(${JSON.stringify([...sequences])})
+        WITH positions(sequence) AS MATERIALIZED (
+          SELECT value FROM json_each(${JSON.stringify([...sequences])})
+          UNION ALL
+          SELECT sequence FROM thread_events WHERE thread_id = ${thread} AND sequence > ${after}
+          LIMIT ${toolSourceLimit + 1}
+        ), routing AS MATERIALIZED (
+          SELECT e.sequence, json_extract(e.payload, '$.toolCallId', '$.item.toolCallId', '$.nested.name') AS calls
+          FROM positions p CROSS JOIN thread_events e
+          WHERE e.thread_id = ${thread} AND e.sequence = p.sequence
+        ), target AS (
+          SELECT json_extract(payload, '$.toolCallId') AS call, json_extract(payload, '$.nested.cellId') AS nested
+          FROM thread_events WHERE thread_id = ${thread} AND sequence = ${target.sequence}
+        ), matching AS MATERIALIZED (
+          SELECT r.sequence,
+            CASE json_extract(e.payload, '$._tag')
+              WHEN 'CellStarted' THEN json_extract(e.payload, '$.cellId')
+              WHEN 'ItemCompleted' THEN CASE WHEN json_extract(e.payload, '$.item.name') = ${waitToolName}
+                THEN json_extract(e.payload, '$.item.arguments.cell_id') END
+            END AS observed
+          FROM target t CROSS JOIN routing r CROSS JOIN thread_events e
+          WHERE (SELECT COUNT(*) FROM routing) <= ${toolSourceLimit}
+            AND (SELECT COUNT(*) FROM routing WHERE sequence <= ${after}) = ${sequences.size}
+            AND coalesce(json_extract(r.calls, '$[0]'), json_extract(r.calls, '$[1]')) = t.call
+            AND e.thread_id = ${thread} AND e.sequence = r.sequence
+            AND json_extract(e.payload, '$.nested.cellId') IS t.nested
+            AND json_extract(e.payload, '$.runId') = ${target.runId}
+        )
+        SELECT sequence FROM matching
         UNION ALL
-        SELECT sequence FROM thread_events WHERE thread_id = ${thread} AND sequence > ${after}
-        LIMIT ${toolSourceLimit + 1}
+        SELECT r.sequence FROM routing r CROSS JOIN thread_events e
+        WHERE json_extract(r.calls, '$[2]') = ${recallToolName}
+          AND e.thread_id = ${thread} AND e.sequence = r.sequence
+          AND json_extract(e.payload, '$.nested.cellId') IN (SELECT observed FROM matching)
       )
     `,
     toolSourceLimit,
@@ -200,16 +271,18 @@ const readToolSources = Effect.fnUntraced(function* (
 
   const source = events.find((event) => event.sequence === target.sequence)
 
-  if (
-    source?._tag !== 'ToolCallFinished' ||
-    source.runId !== target.runId ||
-    events.filter((event) => event.sequence <= after).length !== sequences.size
-  ) {
+  if (source?._tag !== 'ToolCallFinished' || source.runId !== target.runId) {
     return undefined
   }
 
   return events.sort((left, right) => left.sequence - right.sequence)
 })
+
+const isRunId = Schema.is(RunId)
+
+const independent = ([event, next]: ReadonlyArray<ThreadEvent>) =>
+  event?._tag !== 'InputQueued' ||
+  (next?._tag === 'InputAccepted' && event.inputId === next.inputId)
 
 export const readEventSources = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
@@ -217,41 +290,39 @@ export const readEventSources = Effect.fnUntraced(function* (
   sequence: number,
   history?: CachedHistory,
 ) {
-  const rows = yield* sql<SavedRow>`
+  const rows = yield* sql<SavedRow & { readonly runId: unknown }>`
     WITH target AS MATERIALIZED (
-      SELECT sequence, payload, recorded_at AS recordedAt FROM thread_events
+      SELECT sequence, length(CAST(payload AS BLOB)) AS bytes,
+        CASE WHEN length(CAST(payload AS BLOB)) <= ${logByteLimit}
+          THEN json_extract(payload, '$._tag') END AS tag
+      FROM thread_events
       WHERE thread_id = ${thread} AND sequence = ${sequence}
     )
-    SELECT sequence, payload, recordedAt FROM target
+    SELECT e.sequence AS sequence, e.recorded_at AS recordedAt,
+      CASE WHEN t.tag IN ('ItemCompleted', 'QuestionAnswered', 'InputQueued') THEN e.payload END AS payload,
+      CASE WHEN t.tag = 'ToolCallFinished' THEN json_extract(e.payload, '$.runId') END AS runId
+    FROM target t CROSS JOIN thread_events e
+    WHERE e.thread_id = ${thread} AND e.sequence = t.sequence
     UNION ALL
-    SELECT a.sequence, a.payload, a.recorded_at
+    SELECT a.sequence, a.recorded_at, a.payload, NULL
     FROM target t CROSS JOIN thread_events a
-    WHERE json_extract(t.payload, '$._tag') = 'InputQueued'
-      AND a.thread_id = ${thread} AND a.sequence = ${sequence} + 1
-      AND json_extract(a.payload, '$._tag') = 'InputAccepted'
+    WHERE t.tag = 'InputQueued' AND a.thread_id = ${thread} AND a.sequence = t.sequence + 1
+      AND CASE WHEN t.bytes + length(CAST(a.payload AS BLOB)) <= ${logByteLimit}
+        THEN json_extract(a.payload, '$._tag') = 'InputAccepted' END
     ORDER BY sequence
   `
 
+  const [target] = rows
+
+  if (target?.payload === null) {
+    return history && isRunId(target.runId)
+      ? yield* readToolSources(sql, thread, { sequence, runId: target.runId }, history)
+      : undefined
+  }
+
   const { events } = yield* readHistoryRows(rows, 0)
-  const [event, next] = events
 
-  if (!event || event._tag === 'ItemCompleted' || event._tag === 'QuestionAnswered') {
-    return events
-  }
-
-  if (
-    event._tag === 'InputQueued' &&
-    next?._tag === 'InputAccepted' &&
-    event.inputId === next.inputId
-  ) {
-    return events
-  }
-
-  if (event._tag === 'ToolCallFinished' && history) {
-    return yield* readToolSources(sql, thread, event, history)
-  }
-
-  return undefined
+  return independent(events) ? events : undefined
 })
 
 export const makeLogReader = (sql: SqlClient.SqlClient) => (id: ThreadId, query: LogQuery) =>

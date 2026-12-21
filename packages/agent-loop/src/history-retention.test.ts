@@ -80,6 +80,39 @@ test('a large displaced history supports a tail read without renewing its idle d
   expect(histories.peek(second)?.usedAt).toBe(1000)
 })
 
+test('promoting a prefix from a weak history cannot displace a resident run', () => {
+  const histories = makeHistoryRetention(2_200_000)
+  const original = queued('a'.repeat(2_100_000))
+  const prior = { _tag: 'RunEnded', runId: RunId.make('earlier') } as const
+  const events = sequenced([prior, ...original.events])
+  const prefix = JSON.stringify(events[0]).length
+  const reduced = { ...original, events: events.slice(1) }
+  const other = queued('b'.repeat(1_800_000))
+
+  histories.retain(first, reduced)
+
+  histories.retain(second, other)
+
+  const weak = histories.get(first)
+
+  if (!weak) {
+    throw new Error('Expected the displaced history to remain reachable')
+  }
+
+  expect(histories.peek(first)?.characters).toBeUndefined()
+  expect(weak).toBe(reduced)
+
+  histories.retainPrefix(first, weak, {
+    ...original,
+    events,
+    characters: prefix + original.characters,
+    sizes: Uint32Array.of(prefix, original.characters),
+  })
+
+  expect(histories.peek(first)?.characters).toBeUndefined()
+  expect(histories.peek(second)).toBe(other)
+})
+
 test('recent large histories have a bounded lookup that respects invalidation', () => {
   const original = queued('a'.repeat(2_100_000))
   const histories = makeHistoryRetention(original.characters)
@@ -278,6 +311,42 @@ test('only equal replies share space and a packed history must fit again after r
   expect(histories.peek(second)).toBeDefined()
 })
 
+test('a live reserve array keeps shared replies when it can return with a prefix', async () => {
+  const text = 'a'.repeat(2048)
+  const rows = [reply(2, text), reply(3, text)]
+
+  const active = await loadRows(rows, 0)
+
+  const complete = await loadRows([queuedRow('before'), ...rows], 0)
+
+  const histories = makeHistoryRetention(3000)
+
+  histories.retain(first, active)
+
+  histories.retain(second, queued('b'.repeat(1800)))
+
+  const held = histories.get(first)
+
+  if (!held || !('packed' in held)) {
+    throw new Error('Expected a compressed history')
+  }
+
+  histories.forget(second)
+
+  const live = restoreHistory(held)
+
+  if (!live) {
+    throw new Error('Expected a live history')
+  }
+
+  expect(live.events).toBe(active.events)
+  expect(histories.extendPacked(first, held, live)).toBe(false)
+
+  histories.retainPrefix(first, held, complete)
+
+  expect(histories.peek(first)?.prefix?.events[1]).toBe(active.events[0])
+})
+
 test('a reader can stop after a large event before decoding the following row', () =>
   Effect.gen(function* () {
     let read = false
@@ -368,10 +437,11 @@ test('an incoming history can use the full budget even when compressed histories
   expect(histories.peek(third)?.characters).toBe(8000)
 })
 
-test('a packed view waits for room to grow while other threads are active', () => {
+test('a packed view reclaims its own space for an exact fit only after its sibling leaves', () => {
   const original = queued('a'.repeat(6000))
-  const sibling = queued('b'.repeat(1000))
-  const histories = makeHistoryRetention(original.characters + sibling.characters)
+  const sibling = queued('b'.repeat(200))
+  const capacity = original.characters + sibling.characters
+  const histories = makeHistoryRetention(capacity)
 
   histories.retain(first, original)
 
@@ -396,31 +466,20 @@ test('a packed view waits for room to grow while other threads are active', () =
 
   const recent = histories.get(first)
 
-  if (!recent) {
+  if (!recent || !('packed' in recent)) {
     throw new Error('The active history expired')
   }
 
   expect(histories.peek(second)).toBeUndefined()
-  expect(histories.extendPacked(first, recent, current)).toBe(false)
-})
 
-test('the last view can reclaim its own compressed space to fit exactly', () => {
-  const original = queued('a'.repeat(6000))
-  const histories = makeHistoryRetention(original.characters)
-
-  histories.retain(first, original)
-
-  histories.retain(second, queued('b'.repeat(3000)))
-
-  histories.forget(second)
-
-  const prior = histories.get(first)
-
-  if (!prior || !('packed' in prior)) {
-    throw new Error('Expected a compressed history')
+  const expanded = {
+    ...current,
+    events: sequenced([...original.events, ...sibling.events]),
+    characters: capacity,
+    sizes: Uint32Array.of(original.characters, sibling.characters),
   }
 
-  expect(histories.extendPacked(first, prior, original)).toBe(false)
+  expect(histories.extendPacked(first, recent, expanded)).toBe(false)
 })
 
 test('restores appended events from the reserve and charges the tail to its budget', () => {
@@ -469,14 +528,32 @@ test('restores appended events from the reserve and charges the tail to its budg
   expect(restored?.events.at(-1)).toEqual(accepted)
   expect(restored && operationalState(restored.events)?.queued.size).toBe(0)
 
-  const large = queued('c'.repeat(1000))
+  const append = (entry: ReturnType<typeof queued>, text: string) => {
+    const tail = queued(text.repeat(400))
 
-  expect(
-    histories.extendPacked(first, updated, {
-      ...next,
-      characters: next.characters + large.characters,
-      events: sequenced([...next.events, ...large.events]),
-      sizes: Uint32Array.of(original.characters, characters, large.characters),
-    }),
-  ).toBe(false)
+    return {
+      ...entry,
+      characters: entry.characters + tail.characters,
+      events: sequenced([...entry.events, ...tail.events]),
+      sizes: Uint32Array.of(...entry.sizes, tail.characters),
+    }
+  }
+
+  const once = append(next, 'c')
+
+  expect(histories.extendPacked(first, updated, once)).toBe(true)
+
+  const held = histories.get(first)
+
+  if (!held || !('packed' in held)) {
+    throw new Error('Expected the first small append to fit')
+  }
+
+  expect(histories.extendPacked(first, held, append(once, 'd'))).toBe(false)
+  expect(histories.get(first)).toBe(held)
+
+  expect(held.packed.tail).toMatchObject([
+    accepted,
+    { _tag: 'InputQueued', sequence: 3, text: 'c'.repeat(400) },
+  ])
 })
