@@ -42,7 +42,7 @@ const weight = (entry: CachedHistory) => entry.characters + (entry.prefix?.chara
 export const omitPrefix = (entry: CachedHistory) =>
   entry.prefix ? { ...entry, prefix: undefined } : entry
 
-export const lastSequence = (entry: HeldHistory) =>
+export const lastSequence = (entry: Pick<CachedHistory, 'events'> | PackedHistory) =>
   'packed' in entry ? entry.packed.after : (entry.events.at(-1)?.sequence ?? 0)
 
 const compress = Option.liftThrowable((events: ReadonlyArray<ThreadEvent>) =>

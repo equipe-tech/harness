@@ -316,9 +316,10 @@ test('returns decoded events uncached when only the coverage read loses admissio
     expect((yield* cache.peek(thread))?.length).toBe(1)
   }).pipe(Effect.scoped, Effect.provide([memory, Reactivity.layer]), Effect.runPromise))
 
-test('workspace peeks do not renew the five-minute deadline of a held history', () =>
+test('a workspace peek and a watched extension keep the original agent deadline', () =>
   Effect.gen(function* () {
-    const cache = yield* makeThreadHistoryCache(yield* seeded)
+    const sql = yield* seeded
+    const cache = yield* makeThreadHistoryCache(sql)
 
     yield* cache.read(thread)
 
@@ -326,9 +327,18 @@ test('workspace peeks do not renew the five-minute deadline of a held history', 
 
     expect((yield* cache.peek(thread))?.length).toBe(1)
 
+    yield* cache.watch(thread)
+
+    yield* sql`INSERT INTO thread_events VALUES ('held', 2, '{"_tag":"RunEnded","runId":"other"}', 2)`
+
+    const extended = yield* cache.detail(thread)
+
+    expect(extended?.map(({ sequence }) => sequence)).toEqual([1, 2])
+
     yield* TestClock.adjust('1 minute')
 
     expect(yield* cache.peek(thread)).toBeUndefined()
+    expect(yield* cache.detail(thread)).toBe(extended)
   }).pipe(Effect.scoped, Effect.provide([memory, TestClock.layer()]), Effect.runPromise))
 
 test('histories displaced by another run can resume from the tail until a revision or expiry', () =>

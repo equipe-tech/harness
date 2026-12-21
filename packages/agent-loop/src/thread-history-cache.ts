@@ -270,24 +270,6 @@ const historyReader = (
       : remember(threadId, current, run, checkCut)
   })
 
-  const peek = Effect.fnUntraced(function* (threadId: ThreadId) {
-    histories.expire(yield* Clock.currentTimeMillis)
-
-    const cached = histories.peek(threadId)
-
-    if (cached === undefined || (cached.archive && !cached.prefix)) {
-      return undefined
-    }
-
-    const tail = yield* select(threadId, lastSequence(cached))
-
-    if (!continues(cached, tail.version)) {
-      return undefined
-    }
-
-    return appendHistory(completeEvents(cached), tail.events)
-  })
-
   const load = Effect.fnUntraced(function* (threadId: ThreadId, run?: RunRead) {
     histories.expire(yield* Clock.currentTimeMillis)
 
@@ -351,24 +333,40 @@ const historyReader = (
     return events
   })
 
-  const readDetail = Effect.fnUntraced(function* (threadId: ThreadId) {
-    const old = histories.detail(threadId)
-    const after = old?.events.at(-1)?.sequence
+  const detailBase = (threadId: ThreadId, watched: boolean) => {
+    const cached = histories.peek(threadId)
+    const detail = watched ? histories.detail(threadId) : undefined
 
-    if (old && after) {
-      const tail = yield* select(threadId, after)
+    if (
+      !cached ||
+      (cached.archive && !cached.prefix) ||
+      (detail && lastSequence(cached) < lastSequence(detail))
+    ) {
+      return detail
+    }
 
-      if (continues(old, tail.version)) {
-        const events = appendHistory(old.events, tail.events)
+    return {
+      revision: cached.revision,
+      schema: cached.schema,
+      events: completeEvents(cached),
+      characters: cached.characters + (cached.prefix?.characters ?? 0),
+    }
+  }
 
-        histories.retainDetail(threadId, {
-          ...old,
-          events,
-          characters: old.characters + tail.characters,
-          usedAt: yield* Clock.currentTimeMillis,
-        })
+  const peek = Effect.fnUntraced(function* (threadId: ThreadId, watched: boolean) {
+    histories.expire(yield* Clock.currentTimeMillis)
 
-        return events
+    const base = detailBase(threadId, watched)
+
+    if (!base) {
+      return watched ? yield* reloadDetail(threadId) : undefined
+    }
+
+    const tail = yield* select(threadId, lastSequence(base))
+
+    if (!continues(base, tail.version)) {
+      if (!watched) {
+        return
       }
 
       histories.releaseDetail(threadId)
@@ -376,7 +374,19 @@ const historyReader = (
       return yield* reloadDetail(threadId, tail.version?.schema)
     }
 
-    return yield* reloadDetail(threadId)
+    const events = appendHistory(base.events, tail.events)
+
+    if (watched && (base === histories.detail(threadId) || tail.events.length > 0)) {
+      histories.retainDetail(threadId, {
+        revision: base.revision,
+        schema: base.schema,
+        events,
+        characters: base.characters + tail.characters,
+        usedAt: yield* Clock.currentTimeMillis,
+      })
+    }
+
+    return events
   })
 
   const watchers = RcMap.make({
@@ -388,17 +398,15 @@ const historyReader = (
 
   return Effect.map(watchers, (watching) => {
     const detail = Effect.fnUntraced(function* (id: ThreadId) {
-      const held = yield* peek(id)
-
-      if (held || Option.isSome(yield* Effect.serviceOption(sql.transactionService))) {
-        return held
+      if (Option.isSome(yield* Effect.serviceOption(sql.transactionService))) {
+        return yield* peek(id, false)
       }
 
       return yield* RcMap.getOption(watching, id).pipe(
         Effect.flatMap(
           Option.match({
-            onNone: () => Effect.succeed(undefined),
-            onSome: (permit) => permit.withPermit(readDetail(id)),
+            onNone: () => peek(id, false),
+            onSome: (permit) => permit.withPermit(peek(id, true)),
           }),
         ),
         Effect.scoped,
@@ -415,7 +423,9 @@ const historyReader = (
       readForFollow: (threadId: ThreadId, after: number) => load(threadId, { after }),
       readForRun: (threadId: ThreadId, inputId?: InputId) => load(threadId, { inputId }),
       peek: (threadId: ThreadId) =>
-        peek(threadId).pipe(Effect.catchIf(missingHistoryRevisions, () => Effect.sync(discard))),
+        peek(threadId, false).pipe(
+          Effect.catchIf(missingHistoryRevisions, () => Effect.sync(discard)),
+        ),
     }
   })
 }
