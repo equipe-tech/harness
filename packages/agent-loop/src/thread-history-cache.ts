@@ -2,6 +2,7 @@ import type { InputId, ThreadId } from '@harness/contracts/ids'
 import { Clock, Effect, Option, RcMap, Schema, Semaphore } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import { sharedReplyCharacters } from './history-compression.ts'
 import { appendHistory, followHistory } from './history-lineage.ts'
 import {
   lastSequence,
@@ -60,16 +61,21 @@ const project = (entry: CachedHistory, keepPrefix: boolean) => {
     return entry
   }
 
+  const sharedCharacters = entry.sharedCharacters ? sharedReplyCharacters(history.events) : 0
+
   const prefix =
     keepPrefix && (!entry.archive || entry.prefix)
       ? {
           events: completeEvents(entry),
           characters:
-            (entry.prefix?.characters ?? 0) + payloadCharacters(entry) - payloadCharacters(history),
+            (entry.prefix?.characters ?? 0) +
+            payloadCharacters(entry) -
+            payloadCharacters(history) -
+            ((entry.sharedCharacters ?? 0) - sharedCharacters),
         }
       : undefined
 
-  return { ...entry, ...history, sharedCharacters: 0, prefix }
+  return { ...entry, ...history, sharedCharacters, prefix }
 }
 
 const continues = (cached: HistoryVersion, version: HistoryVersion | undefined) =>
