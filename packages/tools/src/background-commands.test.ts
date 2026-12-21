@@ -8,8 +8,7 @@ import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Clock, Deferred, Effect, Fiber, FileSystem, Layer, Option, Result, Schema } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { makeBackgroundCommands } from './background-commands.ts'
-import { appendBackgroundLog } from './command-output.ts'
+import { BackgroundSession, makeBackgroundCommands } from './background-commands.ts'
 import type { ThreadSessions } from './command-session.ts'
 import { CommandSessions } from './command-sessions.ts'
 import { makeCommandTools } from './command-tools.ts'
@@ -35,6 +34,83 @@ const run = <A, E>(effect: Effect.Effect<A, E, CommandSessions>, release?: () =>
 
 const record = () => Effect.void
 const blocked = { command: 'exec tail -f /dev/null', completion: 'resume' } as const
+
+test('tracks each log subscription independently when threads share a listener', () => {
+  const { background, notify } = makeBackgroundCommands(new Map(), Effect.runSync(Clock.Clock))
+  const closed: Array<ThreadId> = []
+  const listener = (thread: ThreadId) => closed.push(thread)
+  const first = background.subscribe(listener, { threadId, commandId: 7 })
+  const second = background.subscribe(listener, { threadId: other, commandId: 7 })
+
+  notify(threadId, 7, undefined)
+
+  notify(other, 8, undefined)
+
+  notify(other, 7, undefined)
+
+  first()
+
+  notify(threadId, 7, undefined)
+
+  notify(other, 7, undefined)
+
+  second()
+
+  notify(other, 7, undefined)
+
+  expect(closed).toEqual([threadId, other, other])
+})
+
+test('closing one of two identical log subscriptions leaves the other active', () => {
+  const clock = Effect.runSync(Clock.Clock)
+  const { background, notify } = makeBackgroundCommands(new Map(), clock)
+  const target = { threadId, commandId: 7 }
+
+  const job = new BackgroundSession(7, blocked, clock, (command, change) =>
+    notify(threadId, command.id, command, change),
+  )
+
+  job.publish()
+
+  const lines: Array<string> = []
+  const listener = () => lines.push(job.command.lastLine)
+  const first = background.subscribe(listener, target)
+  const second = background.subscribe(listener, target)
+
+  job.append('first\n')
+
+  first()
+
+  job.append('second\n')
+
+  second()
+
+  job.append('third\n')
+
+  expect(lines).toEqual(['first', 'first', 'second'])
+})
+
+test('an old disposer cannot cancel a reopened log', () => {
+  const { background, notify } = makeBackgroundCommands(new Map(), Effect.runSync(Clock.Clock))
+  const closed: Array<number> = []
+  const listener = (_: ThreadId, id: number) => closed.push(id)
+  const target = { threadId, commandId: 7 }
+  const close = background.subscribe(listener, target)
+
+  close()
+
+  const closeReopened = background.subscribe(listener, target)
+
+  close()
+
+  notify(threadId, 7, undefined)
+
+  closeReopened()
+
+  notify(threadId, 7, undefined)
+
+  expect(closed).toEqual([7])
+})
 
 const observe = (
   sessions: typeof CommandSessions.Service,
@@ -545,19 +621,115 @@ test('does not expose shell text in generated names or split Unicode in live lin
     }),
   ))
 
+const session = () => new BackgroundSession(1, blocked, Effect.runSync(Clock.Clock), () => {})
+
+test('keeps visible text before wide spaces until the UTF-8 tail clips it', () => {
+  const job = session()
+  const spaces = '\u3000'.repeat(599)
+
+  job.append('📘' + spaces)
+
+  expect(job.command.lastLine).toBe('📘')
+
+  job.append(' '.repeat(49_399))
+
+  expect(job.command.lastLine).toBe('📘')
+
+  job.append(' ')
+
+  expect(job.command.lastLine).toBe('')
+  expect(job.log).toEqual({ output: spaces + ' '.repeat(49_400), truncated: true })
+})
+
+test('drops the last visible line when a blank line starts beyond the log limit', () => {
+  const job = session()
+
+  job.append('ready' + '\n'.repeat(2000))
+
+  expect(job.command.lastLine).toBe('ready')
+
+  job.append(' ')
+
+  expect(job.command.lastLine).toBe('')
+
+  job.append('next')
+
+  expect(job.command.lastLine).toBe(' next')
+})
+
 test('keeps a bounded UTF-8 tail across appends, including blank and incomplete lines', () => {
-  const empty = { output: '', truncated: false }
-  const bytes = appendBackgroundLog(empty, '📘' + 'b'.repeat(51_197))
+  const bytes = session()
 
-  expect(bytes).toEqual({ truncated: true, output: 'b'.repeat(51_197) })
-  expect(appendBackgroundLog(bytes, 'z').truncated).toBe(true)
+  bytes.append('📘' + 'b'.repeat(51_197))
 
-  const full = appendBackgroundLog(empty, '\n' + 'a\n'.repeat(1999))
+  expect(bytes.log).toEqual({ truncated: true, output: 'b'.repeat(51_197) })
 
-  expect(full.truncated).toBe(false)
+  bytes.append('z')
 
-  expect(appendBackgroundLog(full, 'end')).toEqual({
+  expect(bytes.log.truncated).toBe(true)
+
+  const lines = session()
+
+  lines.append('\n' + 'a\n'.repeat(1999))
+
+  expect(lines.log.truncated).toBe(false)
+
+  lines.append('end')
+
+  expect(lines.log).toEqual({
     output: 'a\n'.repeat(1999) + 'end',
     truncated: true,
   })
+})
+
+test('keeps a published log snapshot and the final line independent of the next write', () => {
+  const job = session()
+
+  job.publish()
+
+  job.append('step 1\rworking')
+
+  const first = job.log
+
+  job.append(' locally\n' + ' '.repeat(900))
+
+  expect(job.command.lastLine).toBe('working locally')
+
+  job.append('\n'.repeat(2000))
+
+  expect(job.command.lastLine).toBe('')
+  expect(job.log).toEqual({ output: ' '.repeat(900) + '\n'.repeat(2000), truncated: true })
+
+  job.append('done')
+
+  job.finish(Result.succeed({ _tag: 'Code', code: 0 }))
+
+  job.append('late')
+
+  expect(job.command.lastLine).toBe('done')
+  expect(job.log).toEqual({ output: '\n'.repeat(1999) + 'done', truncated: true })
+  expect(first).toEqual({ output: 'step 1\rworking', truncated: false })
+})
+
+test('clips a large write at the byte boundary before handling the next fragment', () => {
+  const oversized = session()
+
+  oversized.append('x'.repeat(51_201))
+
+  expect(oversized.log).toEqual({ output: 'x'.repeat(51_200), truncated: true })
+
+  const job = session()
+
+  job.append('x'.repeat(51_200))
+
+  expect(job.log.truncated).toBe(false)
+
+  job.append('a'.repeat(88_000) + '☕' + 'y'.repeat(51_198))
+
+  expect(job.log).toEqual({ output: 'y'.repeat(51_198), truncated: true })
+
+  job.append('z📙'.repeat(2))
+
+  expect(job.command.lastLine).toBe('y'.repeat(294) + 'z📙z📙')
+  expect(job.log).toEqual({ output: 'y'.repeat(51_190) + 'z📙z📙', truncated: true })
 })
