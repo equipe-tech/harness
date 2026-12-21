@@ -1,9 +1,5 @@
 import { BunFileSystem } from '@effect/platform-bun'
-import {
-  ReaderPriority,
-  serverDatabase,
-  threadDatabaseReader,
-} from '@harness/agent-loop/thread-database'
+import { ReaderPriority } from '@harness/agent-loop/thread-database'
 import { projectStopSequence, projectThreadStatus } from '@harness/agent-loop/thread-status'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { AttachmentContent, AttachmentId } from '@harness/contracts/input-attachment'
@@ -31,14 +27,17 @@ import type { FileSystem, Scope } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import type { backgroundWatch } from './background-watch.ts'
-import { captureOwnership, executionActivity } from './execution-count.ts'
+import { captureOwnership } from './execution-count.ts'
 import type { ExecutionActivity } from './execution-count.ts'
+import type { QuotaCheck } from './idle-thread-meters.ts'
+import type { makeIdleThreads } from './idle-threads.ts'
 import { machineName } from './project-folders.ts'
 import { localProviderUsage } from './provider-usage.ts'
 import { resumeDetail } from './quota-resume-store.ts'
 import { savedTables } from './saved-columns.ts'
 import { readSentAttachment } from './sent-attachment.ts'
 import { projectWork, projectWorkers } from './timeline.ts'
+import { workspaceDatabase } from './workspace-database.ts'
 import { makeWorkspaceJournalReads } from './workspace-journal-reads.ts'
 import { contextMeter, metersFor, modelProvider, noMeterSources } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
@@ -56,11 +55,13 @@ import type { CachedHistory } from './workspace-thread-history.ts'
 import { workspaceThreadRows } from './workspace-thread-rows.ts'
 import type { SavedRevision } from './workspace-thread-rows.ts'
 import { sessionSettings, threadSessionReader } from './workspace-thread-session.ts'
-import { startingSummary, toSummary } from './workspace-thread-summary.ts'
-import type { ThreadRow, ThreadStart } from './workspace-thread-summary.ts'
+import { startingSummary, threadStartup, toSummary } from './workspace-thread-summary.ts'
+import type { ThreadRow } from './workspace-thread-summary.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 export type ThreadRevision = SavedRevision & {
+  readonly quotaCheck?: QuotaCheck | undefined
+  readonly cwd?: string
   readonly start?: NonNullable<ThreadDetail['startup']> & {
     readonly startedAt: ThreadDetail['lastActivityAt']
   }
@@ -70,6 +71,7 @@ export type ThreadRevision = SavedRevision & {
 }
 
 type ThreadRead = {
+  readonly quotaCheck?: QuotaCheck | undefined
   readonly detail: ThreadDetail
   readonly events: ReadonlyArray<ThreadEvent>
   readonly live: ThreadRevision['live']
@@ -104,6 +106,7 @@ type LocalReader = WorkspaceSnapshots<FileSystem.FileSystem> & {
 export class WorkspaceReader extends Context.Service<
   WorkspaceReader,
   WorkspaceSnapshots & {
+    readonly idleThread?: Effect.Success<ReturnType<typeof makeIdleThreads>>['subscribe']
     readonly idle?: {
       readonly subscribe: (notify: () => void) => Effect.Effect<void, never, Scope.Scope>
       readonly isSettled: (workspace: Workspace) => boolean
@@ -155,16 +158,6 @@ const emptyWorkspace: LocalReader = {
 }
 
 const threadOrder = Order.Struct({ project: Order.String, id: Order.String })
-
-const startup = ({
-  request,
-  revision,
-  failure,
-}: typeof ThreadStart.Type): NonNullable<ThreadDetail['startup']> => ({
-  request,
-  revision,
-  ...(failure !== null && { failure }),
-})
 
 type ThreadSettings = Pick<CreateThread, 'model' | 'thinking' | 'speed'> & {
   readonly account?: string | null
@@ -276,7 +269,7 @@ const makeReader = Effect.fnUntraced(function* (
         if (result.start !== undefined) {
           const detail: ThreadDetail = {
             ...startingSummary(sources, result.start),
-            startup: startup(result.start),
+            startup: threadStartup(result.start),
             ...settings(result.start.request),
             sequence: 0,
             runStartedAt: null,
@@ -299,7 +292,7 @@ const makeReader = Effect.fnUntraced(function* (
         const { checkout, quotaFor } = yield* result.view
         const { branch } = yield* checkout(row.cwd)
 
-        const quota = yield* quotaFor(
+        const { quota, quotaCheck } = yield* quotaFor(
           modelProvider(sources, row.model),
           result.events ? id : undefined,
           row.account,
@@ -321,7 +314,12 @@ const makeReader = Effect.fnUntraced(function* (
           ...metersFor(context, quota),
         }
 
-        return { detail: branch === null ? detail : { ...detail, branch }, events: history, live }
+        return {
+          detail: branch === null ? detail : { ...detail, branch },
+          events: history,
+          live,
+          quotaCheck,
+        }
       }),
     revision: (id) =>
       Effect.gen(function* () {
@@ -332,7 +330,7 @@ const makeReader = Effect.fnUntraced(function* (
 
           return {
             ...emptyRevision,
-            start: { ...startup(result.start), startedAt },
+            start: { ...threadStartup(result.start), startedAt },
             model: request.model,
             thinking: request.thinking,
             speed: request.speed,
@@ -345,24 +343,24 @@ const makeReader = Effect.fnUntraced(function* (
           return emptyRevision
         }
 
-        const { id: _, cwd, resume, ...saved } = result.row.value
+        const { id: _, resume, ...saved } = result.row.value
 
         const { checkout, quotaFor } = yield* result.view
 
-        const fields = yield* Effect.all({
+        const { usage, ...fields } = yield* Effect.all({
           live: isLive(id),
-          branch: Effect.map(checkout(cwd), ({ branch }) => branch),
-          quota: saved.model
+          branch: Effect.map(checkout(saved.cwd), ({ branch }) => branch),
+          usage: saved.model
             ? quotaFor(
                 modelProvider(sources, saved.model),
                 result.events ? id : undefined,
                 saved.account,
                 saved.model,
               )
-            : Effect.succeed(undefined),
+            : Effect.succeed({ quota: undefined }),
         })
 
-        return { ...saved, ...fields, ...(resume && { resume }) }
+        return { ...saved, ...fields, ...usage, ...(resume && { resume }) }
       }),
     GetThreadAttachment: (request) =>
       Effect.gen(function* () {
@@ -388,12 +386,11 @@ export const localWorkspace = (
   Layer.effect(
     WorkspaceReader,
     Effect.gen(function* () {
-      const database = yield* serverDatabase(filename)
-      const activity = database && executionActivity(database)
-
-      const sqlite = database
-        ? Layer.succeed(SqlClient.SqlClient, database.reader)
-        : threadDatabaseReader(filename)
+      const { database, activity, sqlite, watch } = yield* workspaceDatabase(
+        filename,
+        sources,
+        probeActivity,
+      )
 
       const persistentReader = database
         ? yield* makeReader(
@@ -458,6 +455,7 @@ export const localWorkspace = (
       const detailReads = yield* Semaphore.make(2)
 
       return WorkspaceReader.of({
+        ...(watch && { idleThread: watch.subscribe }),
         ...(database && {
           idle: {
             subscribe: (notify) => database.monitor('workspace', notify),

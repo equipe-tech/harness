@@ -148,6 +148,10 @@ The [benchmark](../../../apps/server/scripts/benchmark-thread-history.ts) seeds 
 
 Compare the same machine, Bun version and load. Run twice without other builds. Keep the JSON and machine conditions in the issue or pull request, not the repository. `heapUsed` after `Bun.gc(true)` measures retained objects. Each heap sample first reads a 20-event thread, because the last worker reply stays reachable until the next request. `rssMB` and `peakRssMB` report [current and peak process memory](#compare-process-memory) in MiB at that point. `cpuMs` includes the database worker threads.
 
+### Compare streaming edits
+
+Run `bun apps/server/scripts/benchmark-streaming-offset.ts` to compare the previous linear scan with the thread watcher's current scan. Both receive the same texts with 513 and 65,537 shared UTF-16 code units. The benchmark checks the offset of an append, an emoji replacement and a retraction to 100 units. It alternates the order of the scans and reports nanoseconds per call over 12 samples after two warmups. These timings cover only the search for the first changed offset.
+
 ### Measure the agent loop as a thread grows
 
 Run from the repository root with no live server or provider:

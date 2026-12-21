@@ -60,15 +60,15 @@ test('a binding committed after the first meter read appears only in the next ba
 
     const current = yield* batch('work', 'personal')
 
-    expect((yield* current('Codex', first))?.usedPercent).toBe(70)
+    expect((yield* current('Codex', first)).quota?.usedPercent).toBe(70)
 
     yield* bind('work')
 
-    expect((yield* current('Codex', second))?.usedPercent).toBe(25)
+    expect((yield* current('Codex', second)).quota?.usedPercent).toBe(25)
 
     const next = yield* batch('work', 'personal')
 
-    expect((yield* next('Codex', second))?.usedPercent).toBe(70)
+    expect((yield* next('Codex', second)).quota?.usedPercent).toBe(70)
   }).pipe(Effect.scoped, Effect.provide([BunServices.layer, TestClock.layer()]), Effect.runPromise))
 
 test('exhausted accounts and the implicit Claude account stay in one quota batch', () =>
@@ -92,24 +92,24 @@ test('exhausted accounts and the implicit Claude account stay in one quota batch
 
     const current = yield* batch(...accounts)
 
-    expect((yield* current('Claude'))?.usedPercent).toBe(64)
-    expect((yield* current('Codex', first))?.usedPercent).toBe(100)
+    expect((yield* current('Claude')).quota?.usedPercent).toBe(64)
+    expect((yield* current('Codex', first)).quota?.usedPercent).toBe(100)
 
     yield* observe({ ...window, account: 'personal', observedAt: 1, usedPercent: 12 })
 
     yield* observe({ ...claude, observedAt: 1, usedPercent: 75 })
 
-    expect((yield* current('Codex', second))?.usedPercent).toBe(100)
-    expect((yield* current('Claude'))?.usedPercent).toBe(64)
+    expect((yield* current('Codex', second)).quota?.usedPercent).toBe(100)
+    expect((yield* current('Claude')).quota?.usedPercent).toBe(64)
 
     const next = yield* batch(...accounts)
 
-    expect((yield* next('Codex', second))?.usedPercent).toBe(12)
-    expect((yield* next('Claude'))?.usedPercent).toBe(75)
+    expect((yield* next('Codex', second)).quota?.usedPercent).toBe(12)
+    expect((yield* next('Claude')).quota?.usedPercent).toBe(75)
 
     yield* TestClock.setTime(100)
 
-    expect(yield* current('Claude')).toBeUndefined()
+    expect((yield* current('Claude')).quota).toBeUndefined()
   }).pipe(Effect.scoped, Effect.provide([BunServices.layer, TestClock.layer()]), Effect.runPromise))
 
 test('a batch with only the implicit Claude account shares its window across threads', () =>
@@ -121,11 +121,11 @@ test('a batch with only the implicit Claude account shares its window across thr
 
     const current = yield* batch()
 
-    expect((yield* current('Claude', first))?.usedPercent).toBe(20)
+    expect((yield* current('Claude', first)).quota?.usedPercent).toBe(20)
 
     yield* observe({ ...window, observedAt: 1, usedPercent: 50 })
 
-    expect((yield* current('Claude', second))?.usedPercent).toBe(20)
+    expect((yield* current('Claude', second)).quota?.usedPercent).toBe(20)
   }).pipe(Effect.scoped, Effect.provide([BunServices.layer, TestClock.layer()]), Effect.runPromise))
 
 test('watchers share account discovery and keep bindings, branches and quota windows distinct', () =>

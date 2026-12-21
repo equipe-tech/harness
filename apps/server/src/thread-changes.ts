@@ -76,7 +76,7 @@ export const pace = (clock: Clock.Clock, interval: bigint) => {
 
 export const watchChanges = <A, E, R>(
   subscription: Effect.Effect<Inbox, never, Scope.Scope>,
-  tick: Duration.Input,
+  tick: Duration.Input | ((wake: () => void) => Effect.Effect<void, never, Scope.Scope>),
   makeStep: (inbox: Inbox, clock: Clock.Clock) => Effect.Effect<A | undefined, E, R>,
   shouldCheck: () => boolean = () => true,
 ): Stream.Stream<A, E, R> =>
@@ -85,17 +85,21 @@ export const watchChanges = <A, E, R>(
       const inbox = yield* subscription
       const clock = yield* Clock.Clock
 
-      yield* Effect.sleep(tick).pipe(
-        Effect.andThen(
-          Effect.sync(() => {
-            if (shouldCheck()) {
-              inbox.wake('Durable')
-            }
-          }),
-        ),
-        Effect.forever,
-        Effect.forkScoped({ startImmediately: true }),
-      )
+      if (typeof tick === 'function') {
+        yield* tick(() => inbox.wake('Durable'))
+      } else {
+        yield* Effect.sleep(tick).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              if (shouldCheck()) {
+                inbox.wake('Durable')
+              }
+            }),
+          ),
+          Effect.forever,
+          Effect.forkScoped({ startImmediately: true }),
+        )
+      }
 
       return Stream.fromEffectRepeat(makeStep(inbox, clock)).pipe(
         Stream.filter((value) => value !== undefined),

@@ -68,13 +68,17 @@ export const measureTabs = Effect.fnUntraced(function* (
       })
 
   const shared = yield* makeThreadWatchReads({
-    revision: workspace.revision,
+    ...workspace,
     readThread: measureRead(workspace.readThread, readThreadMs),
   })
 
   const reader = {
     ...shared,
     readThread: measureRead(shared.readThread, tabReadWaitMs),
+  }
+
+  if (!reader.idleThread) {
+    return yield* Effect.die('Missing shared thread monitor')
   }
 
   const events = (yield* agentRead(id)).length

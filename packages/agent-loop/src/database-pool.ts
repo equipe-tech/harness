@@ -24,6 +24,7 @@ import { makeProjectionMonitor } from './projection-monitor.ts'
 import { makeQueuedAppend } from './queued-database-append.ts'
 import { coalesceQueuedRead } from './queued-database-read.ts'
 import { makeReaderAdmission, ReaderPriority } from './reader-admission.ts'
+import { trackReaderVersions } from './reader-versions.ts'
 
 declare const HARNESS_BUNDLED: boolean
 
@@ -360,6 +361,7 @@ export const databasePool = Effect.fnUntraced(function* (
   return {
     sql,
     monitor: monitor.subscribe,
+    trackVersions: trackReaderVersions(sql, size),
     taskProgress: (threads: ReadonlyArray<ThreadId> | null) =>
       threads === null
         ? openTasks

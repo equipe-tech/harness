@@ -329,24 +329,30 @@ export class ThreadLockError extends Data.TaggedError('ThreadLockError')<{
   }
 }
 
-const threadLockPath = (filename: string, threadId: ThreadId) => {
+const threadLocksDirectory = (filename: string) =>
+  canonicalDatabase(filename).pipe(
+    Effect.map((database) => join(dirname(database), 'thread-locks')),
+  )
+
+const threadLockPath = (directory: string, threadId: ThreadId) => {
   const key = new Bun.CryptoHasher('sha256').update(threadId).digest('hex')
 
-  return canonicalDatabase(filename).pipe(
-    Effect.map((database) => join(dirname(database), 'thread-locks', `${key}.lock`)),
-  )
+  return join(directory, `${key}.lock`)
 }
 
-const threadActivityPath = (filename: string, threadId: ThreadId) =>
-  threadLockPath(filename, threadId).pipe(Effect.map((path) => `${path}.active`))
+const threadActivityPath = (directory: string, threadId: ThreadId) =>
+  `${threadLockPath(directory, threadId)}.active`
 
 const threadLock =
   (mode: 'Immediate' | 'Exclusive', hold = SqliteFileLock.hold) =>
   <A, E, R>(filename: string, threadId: ThreadId, run: Effect.Effect<A, E, R>) =>
     Effect.gen(function* () {
-      const path = yield* mode === 'Immediate'
-        ? threadLockPath(filename, threadId)
-        : threadActivityPath(filename, threadId)
+      const directory = yield* threadLocksDirectory(filename)
+
+      const path =
+        mode === 'Immediate'
+          ? threadLockPath(directory, threadId)
+          : threadActivityPath(directory, threadId)
 
       const result = yield* hold(path, mode, Effect.result(run)).pipe(
         Effect.mapError(
@@ -373,10 +379,19 @@ export const makeThreadLocks = () => {
   }
 }
 
+const checkRun = (directory: string) => (threadId: ThreadId) =>
+  SqliteFileLock.isActive(threadActivityPath(directory, threadId))
+
 export const threadRunIsLive = (filename: string, threadId: ThreadId) =>
-  threadActivityPath(filename, threadId).pipe(
-    Effect.flatMap((path) => SqliteFileLock.isActive(path)),
-  )
+  threadLocksDirectory(filename).pipe(Effect.flatMap((directory) => checkRun(directory)(threadId)))
+
+export const threadRunProbe = Effect.fnUntraced(function* (filename: string) {
+  const fs = yield* FileSystem.FileSystem
+  const directory = yield* threadLocksDirectory(filename)
+  const exists = yield* fs.exists(directory).pipe(Effect.orElseSucceed(() => true))
+
+  return exists ? checkRun(directory) : undefined
+})
 
 export { runtimeToolDefinitions, workToolServices } from './runtime-tools.ts'
 
