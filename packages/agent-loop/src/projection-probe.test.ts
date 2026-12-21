@@ -59,15 +59,18 @@ test('a reader notifies only changed projections across external commits and nev
         { _tag: 'ProjectionChanged', workspace: true, tasks: false },
       ])
 
-      external.run("INSERT INTO thread_events VALUES ('one',1,?,10)", [
-        JSON.stringify({
-          _tag: 'TaskDelegated',
-          runId: 'r',
-          worker: 'w',
-          toolCallId: 't',
-          task: 'work',
-        }),
-      ])
+      external.run(
+        "INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('one',1,?,10)",
+        [
+          JSON.stringify({
+            _tag: 'TaskDelegated',
+            runId: 'r',
+            worker: 'w',
+            toolCallId: 't',
+            task: 'work',
+          }),
+        ],
+      )
 
       sample()
 

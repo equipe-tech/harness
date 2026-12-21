@@ -2,6 +2,8 @@ import { Database } from 'bun:sqlite'
 
 import { Number as Num, Result, Schema } from 'effect'
 
+import { parseEventPayload } from '../../packages/agent-loop/src/stored-tool-output.ts'
+import type { StoredPayload } from '../../packages/agent-loop/src/stored-tool-output.ts'
 import { ThreadId } from '../../packages/contracts/src/ids.ts'
 import {
   RecordedAt,
@@ -17,7 +19,7 @@ const decode = Schema.decodeUnknownOption(
     Schema.Struct({
       sequence: ThreadSequence,
       recordedAt: RecordedAt,
-      payload: Schema.fromJsonString(StoredThreadEventData),
+      payload: StoredThreadEventData,
     }),
   ),
 )
@@ -25,10 +27,11 @@ const decode = Schema.decodeUnknownOption(
 const readEvents = (database: Database, threadId: ThreadId): ReadonlyArray<ThreadEvent> => {
   const rows = decode(
     database
-      .query(
-        'SELECT sequence, recorded_at AS recordedAt, payload FROM thread_events WHERE thread_id = ? ORDER BY sequence',
+      .query<StoredPayload, [string]>(
+        'SELECT *, recorded_at AS recordedAt FROM thread_events WHERE thread_id = ? ORDER BY sequence',
       )
-      .all(threadId),
+      .all(threadId)
+      .map((row) => ({ ...row, payload: parseEventPayload(row).value })),
   )
 
   if (rows._tag === 'None') {

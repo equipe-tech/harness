@@ -51,20 +51,27 @@ const candidates = (sql: SqlClient.SqlClient, source: LogQuery['source']) => {
 
 const logByteLimit = 32 * 1024 * 1024
 
-const readBatches = (sql: SqlClient.SqlClient, id: ThreadId) => {
+const readBatches = (sql: SqlClient.SqlClient, id: ThreadId, tools = true) => {
+  const bytes = tools
+    ? sql`CASE WHEN output_zstd IS NULL THEN octet_length(payload)
+        ELSE coalesce(json_extract(payload, '$.outcome.zstd.bytes'), ${logByteLimit + 1}) END`
+    : sql`octet_length(payload)`
+
+  const output = tools ? sql`e.output_zstd` : sql`NULL`
+
   let remainingBytes = logByteLimit
   let remainingRows = 3 * logRecordLimit
 
   return Effect.fnUntraced(function* (filter: Statement.Fragment, limit = remainingRows) {
     const selected = yield* sql<SavedRow & { readonly total: number }>`
       WITH picked AS MATERIALIZED (
-        SELECT sequence, length(CAST(payload AS BLOB)) AS bytes FROM thread_events
+        SELECT sequence, ${bytes} AS bytes FROM thread_events
         WHERE thread_id = ${id} AND ${filter}
         ORDER BY sequence LIMIT ${limit + 1}
       ), cost AS (
         SELECT COUNT(*) AS records, SUM(bytes) AS total FROM picked
       )
-      SELECT e.sequence, e.payload, e.recorded_at AS recordedAt, cost.total
+      SELECT e.sequence, e.payload, e.recorded_at AS recordedAt, ${output} AS output_zstd, cost.total
       FROM cost LEFT JOIN thread_events e
         ON cost.records <= ${limit} AND cost.total <= ${remainingBytes}
         AND e.thread_id = ${id} AND e.sequence IN (SELECT sequence FROM picked)
@@ -142,7 +149,7 @@ export const readSavedLog = Effect.fnUntraced(function* (
   id: ThreadId,
   { source, from = 1, through = Number.MAX_SAFE_INTEGER }: LogQuery,
 ) {
-  const read = readBatches(sql, id)
+  const read = readBatches(sql, id, source === undefined || source === 'tool')
 
   let events = yield* read(
     sql`sequence BETWEEN ${from} AND ${through} AND ${candidates(sql, source)}`,

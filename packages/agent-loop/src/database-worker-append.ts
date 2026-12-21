@@ -7,21 +7,22 @@ import { Schema } from 'effect'
 import { serializeSqlError } from './database-protocol.ts'
 import type { AppendReceipt, AppendResult, AppendWrite } from './database-protocol.ts'
 import { applyCell } from './database-worker-cell.ts'
+import { storeEventPayload } from './stored-tool-output.ts'
 
 const maxSequenceSql =
   'SELECT COALESCE(MAX(sequence), 0) AS maxSeq FROM thread_events WHERE thread_id = ?'
 
 const insertEventSql =
-  'INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (?, ?, ?, ?)'
+  'INSERT INTO thread_events (thread_id, sequence, payload, recorded_at, output_zstd) VALUES (?, ?, ?, ?, ?)'
 
 const AppendBatch = Schema.Struct({
   threadId: ThreadId,
   recordedAt: Schema.Natural,
-  events: Schema.Array(Schema.fromJsonString(StoredThreadEventData)),
+  events: Schema.Array(StoredThreadEventData),
 })
 
 const encodeAppendBatch = Schema.encodeUnknownSync(AppendBatch)
-const encodeEvent = Schema.encodeUnknownSync(Schema.fromJsonString(StoredThreadEventData))
+const encodeEvent = Schema.encodeUnknownSync(StoredThreadEventData)
 
 const rejected = (error: unknown) => ({
   _tag: 'Rejected' as const,
@@ -30,7 +31,10 @@ const rejected = (error: unknown) => ({
 
 const prepare = (write: AppendWrite) => {
   try {
-    return { _tag: 'Ready' as const, encoded: encodeAppendBatch(write), write }
+    const encoded = encodeAppendBatch(write)
+    const events = encoded.events.map(storeEventPayload)
+
+    return { _tag: 'Ready' as const, encoded: { ...encoded, events }, write }
   } catch (error) {
     return rejected(error)
   }
@@ -41,17 +45,20 @@ const insertBatch = (
   { encoded, write }: Extract<ReturnType<typeof prepare>, { _tag: 'Ready' }>,
 ): AppendResult => {
   const cell = write.cell && applyCell(db, write)
-  const payloads = cell?._tag === 'Ended' ? [encodeEvent(cell.event)] : encoded.events
+
+  const payloads =
+    cell?._tag === 'Ended' ? [storeEventPayload(encodeEvent(cell.event))] : encoded.events
+
   const row = db.query<{ readonly maxSeq: number }, [string]>(maxSequenceSql).get(encoded.threadId)
 
   let next = row?.maxSeq ?? 0
   const insert = db.query(insertEventSql)
   const receipts: Array<AppendReceipt> = []
 
-  for (const payload of payloads) {
+  for (const { payload, output } of payloads) {
     next += 1
 
-    const inserted = insert.run(encoded.threadId, next, payload, encoded.recordedAt)
+    const inserted = insert.run(encoded.threadId, next, payload, encoded.recordedAt, output)
 
     if (inserted.changes !== 1) {
       throw new Error('Thread event was not inserted.')

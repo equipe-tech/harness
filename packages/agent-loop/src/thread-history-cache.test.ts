@@ -72,7 +72,7 @@ const externalWrites = (filename: string) =>
     const updated = yield* readLabels
 
     external.run(
-      `INSERT OR REPLACE INTO thread_events VALUES (?1, 4, ?2,
+      `INSERT OR REPLACE INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (?1, 4, ?2,
         (SELECT recorded_at FROM thread_events WHERE thread_id = ?1 AND sequence = 4))`,
       [thread, JSON.stringify(assistantText('replaced'))],
     )
@@ -83,10 +83,10 @@ const externalWrites = (filename: string) =>
       external.run('DELETE FROM thread_events WHERE thread_id = ? AND sequence = 4', [thread])
 
     const appendRunEnd = () =>
-      external.run('INSERT INTO thread_events VALUES (?, 4, ?, 1)', [
-        thread,
-        JSON.stringify({ _tag: 'RunEnded', runId }),
-      ])
+      external.run(
+        'INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (?, 4, ?, 1)',
+        [thread, JSON.stringify({ _tag: 'RunEnded', runId })],
+      )
 
     truncate()
 
@@ -165,10 +165,10 @@ const upgradedDatabase = (filename: string) =>
 
     const gap = yield* readLabels
 
-    external.run('INSERT INTO thread_events VALUES (?, 2, ?, 1)', [
-      thread,
-      JSON.stringify({ _tag: 'InputAccepted', inputId, runId }),
-    ])
+    external.run(
+      'INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (?, 2, ?, 1)',
+      [thread, JSON.stringify({ _tag: 'InputAccepted', inputId, runId })],
+    )
 
     return { before, reused, after, gap, filled: yield* readLabels }
   })

@@ -14,6 +14,7 @@ export const missingHistoryRevisions = (error: unknown) => {
   return (
     Predicate.hasProperty(cause, 'message') &&
     (cause.message === `no such table: ${table}` ||
+      cause.message === 'no such column: output_zstd' ||
       cause.message === 'no such column: checkpoint' ||
       cause.message === 'no such column: checksum')
   )

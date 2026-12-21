@@ -1,10 +1,12 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { RecordedAt, StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Effect, Option, Schema } from 'effect'
-import type { SqlClient } from 'effect/sql'
+import { Array as Arr, Effect, Option, Schema, SchemaIssue } from 'effect'
+import type { SqlClient, Statement } from 'effect/sql'
 
 import { compressReply, shareReplies } from './history-compression.ts'
+import { parseEventPayload } from './stored-tool-output.ts'
+import type { StoredPayload } from './stored-tool-output.ts'
 
 export const EventRow = Schema.Struct({
   sequence: ThreadSequence,
@@ -27,41 +29,49 @@ const Anchor = Schema.Struct({
   payload: Schema.Null,
 })
 
-export type SavedRow = typeof EventRow.Encoded | typeof Anchor.Encoded
+export type SavedRow = (typeof EventRow.Encoded & StoredPayload) | typeof Anchor.Encoded
 
 const decodeAnchor = Schema.decodeUnknownEffect(Anchor)
-const decodeRows = Schema.decodeUnknownEffect(Schema.Array(EventRow))
 
 const decodeBatch = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ ...EventRow.fields, payload: StoredThreadEventData })),
 )
 
-const parseRows = Option.liftThrowable((rows: ReadonlyArray<SavedRow>) =>
-  rows.map(({ sequence, recordedAt, payload }) => {
-    const data: unknown = typeof payload === 'string' ? JSON.parse(payload) : null
+const parsePayload = Option.liftThrowable(parseEventPayload)
 
-    return { sequence, recordedAt, payload: data }
-  }),
-)
-
-const decodeHistory = (rows: ReadonlyArray<SavedRow>) => {
-  const parsed = parseRows(rows)
-
-  return Option.isSome(parsed) ? decodeBatch(parsed.value) : decodeRows(rows)
+type ParsedRow = Pick<SavedRow, 'sequence' | 'recordedAt'> & {
+  readonly payload: unknown
+  readonly characters: number
+  readonly output: StoredPayload['output_zstd']
 }
 
 const nextBatch = (rows: ReadonlyArray<SavedRow>, start: number) => {
   const stop = Math.min(rows.length, start + batchSize)
-  let end = start
+  const batch: Array<ParsedRow> = []
   let remaining = batchCharacters
 
-  while (end < stop && remaining > 0) {
-    remaining -= rows[end]?.payload?.length ?? 0
+  for (let index = start; index < stop && remaining > 0; index++) {
+    const row = Arr.getUnsafe(rows, index)
+    const parsed = row.payload === null ? undefined : Option.getOrUndefined(parsePayload(row))
 
-    end++
+    if (!parsed) {
+      const message = `Invalid thread event payload at sequence ${row.sequence}.`
+
+      return Effect.fail(new Schema.SchemaError(new SchemaIssue.InvalidValue({ message })))
+    }
+
+    remaining -= parsed.characters
+
+    batch.push({
+      sequence: row.sequence,
+      recordedAt: row.recordedAt,
+      payload: parsed.value,
+      characters: parsed.characters,
+      output: row.payload === null ? undefined : row.output_zstd,
+    })
   }
 
-  return rows.slice(start, end)
+  return Effect.succeed(batch)
 }
 
 const isAnchor = (row: SavedRow | undefined, after: number) =>
@@ -85,8 +95,7 @@ export const readHistoryRows = Effect.fnUntraced(function* (
   let characters = 0
   let sharedCharacters = 0
 
-  const append = (event: ThreadEvent, row: SavedRow | undefined) => {
-    const length = row?.payload?.length ?? 0
+  const append = (event: ThreadEvent, { characters: length, output }: ParsedRow) => {
     const index = events.length
 
     sizes[index] = length
@@ -95,7 +104,7 @@ export const readHistoryRows = Effect.fnUntraced(function* (
 
     events.push(event)
 
-    const pack = characters > textAllowance ? compressReply(event) : undefined
+    const pack = characters > textAllowance ? compressReply(event, output) : undefined
 
     if (pack) {
       pending.push(
@@ -115,11 +124,11 @@ export const readHistoryRows = Effect.fnUntraced(function* (
       yield* Effect.yieldNow
     }
 
-    const batch = nextBatch(rows, offset)
-    const decoded = yield* decodeHistory(batch)
+    const batch = yield* nextBatch(rows, offset)
+    const decoded = yield* decodeBatch(batch)
 
     for (const [index, row] of decoded.entries()) {
-      append(toEvent(row), batch[index])
+      append(toEvent(row), Arr.getUnsafe(batch, index))
     }
 
     if (after === 0) {
@@ -140,12 +149,15 @@ export const readHistoryRows = Effect.fnUntraced(function* (
 
 const encodeThread = Schema.encodeEffect(ThreadId)
 
-export const readSavedHistory = (sql: SqlClient.SqlClient) =>
+export const readSavedHistory = (
+  sql: SqlClient.SqlClient,
+  recordedAt: Statement.Fragment = sql`recorded_at`,
+) =>
   Effect.fnUntraced(function* (threadId: ThreadId) {
     const id = yield* encodeThread(threadId)
 
     const rows = yield* sql<SavedRow>`
-      SELECT sequence, payload, recorded_at AS recordedAt
+      SELECT *, ${recordedAt} AS recordedAt
       FROM thread_events WHERE thread_id = ${id} ORDER BY sequence
     `
 

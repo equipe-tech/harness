@@ -381,7 +381,12 @@ test('reads the same run status when a failed end commits during a detail read',
     const raced = yield* get.pipe(
       Effect.provideService(Statement.CurrentTransformer, (statement) =>
         Effect.sync(() => {
-          if (!committed && statement.compile()[0].includes('payload AS data')) {
+          if (
+            !committed &&
+            statement
+              .compile()[0]
+              .includes('FROM thread_events WHERE thread_id = ? ORDER BY sequence')
+          ) {
             writer.run('INSERT INTO thread_events VALUES (?, ?, ?)', [
               pendingId,
               3,
@@ -399,6 +404,8 @@ test('reads the same run status when a failed end commits during a detail read',
         }),
       ),
     )
+
+    expect(committed).toBe(true)
 
     return { raced, settled: yield* get }
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)

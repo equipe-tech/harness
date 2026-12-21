@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, ResponseId, RunId } from '@harness/contracts/ids'
+import { InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
@@ -131,6 +131,25 @@ const scenario = Effect.gen(function* () {
     }).pipe(Effect.scoped)
 
     const uncached = yield* detail(idle)
+    const toolCallId = ToolCallId.make('lookup')
+
+    yield* store.appendBatch(idle, [
+      {
+        _tag: 'ItemCompleted',
+        runId,
+        responseId: ResponseId.make('response-2'),
+        item: { _tag: 'ToolCall', name: 'exec', toolCallId, arguments: {} },
+      },
+      { _tag: 'ToolCallStarted', runId, toolCallId },
+      {
+        _tag: 'ToolCallFinished',
+        runId,
+        toolCallId,
+        outcome: { _tag: 'Completed', content: 'lookup result'.repeat(128) },
+      },
+    ])
+
+    const latest = yield* observed(reader.readThread(idle))
     const firstAgentRead = yield* observed(store.read(idle))
 
     const subscribed = yield* Effect.gen(function* () {
@@ -195,6 +214,7 @@ const scenario = Effect.gen(function* () {
       reused,
       extension,
       uncached,
+      latest: { reads: latest.reads, result: latest.value.events.at(-1) },
       subscribed,
       reopened,
       firstAgentRead: firstAgentRead.reads,
@@ -240,6 +260,13 @@ test('a thread detail reads an unheld history in full and never adds it to the a
   })
 
   expect(result.firstAgentRead).toEqual(['load'])
+})
+
+test('a cold thread detail restores a compressed tool result in the same history query', () => {
+  expect(result.latest).toMatchObject({
+    reads: ['full'],
+    result: { sequence: 6, outcome: { _tag: 'Completed', content: 'lookup result'.repeat(128) } },
+  })
 })
 
 test('two subscribers share the timeline and the remaining one sees appends and edits', () => {

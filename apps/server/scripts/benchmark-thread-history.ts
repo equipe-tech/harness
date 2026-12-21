@@ -8,6 +8,7 @@ import { ThreadId } from '@harness/contracts/ids'
 import { Console, Effect, FileSystem } from 'effect'
 import type { Scope } from 'effect'
 
+import { eventCharacters } from '../../../packages/agent-loop/src/stored-tool-output.ts'
 import { localWorkspace, WorkspaceReader } from '../src/workspace.ts'
 import {
   measureSaturation,
@@ -16,6 +17,7 @@ import {
 } from './history-cache-saturation.ts'
 import { distribution, elapsed, retainedMemory, round } from './thread-history-measures.ts'
 import { historyOf, seedDatabase, sourceHistories, turnCommits } from './thread-history-workload.ts'
+import type { SeededPayload } from './thread-history-workload.ts'
 import { measureTabs } from './thread-watch-tabs.ts'
 import type { AgentHistory } from './thread-watch-tabs.ts'
 
@@ -68,8 +70,14 @@ type ThreadGroup = {
   readonly ids: readonly [ThreadId, ...Array<ThreadId>]
 }
 
-const megabytes = (payloads: ReadonlyArray<string>) =>
-  round(payloads.reduce((total, payload) => total + payload.length, 0) / 1_048_576)
+const megabytes = (payloads: ReadonlyArray<SeededPayload>) => {
+  const characters = payloads.reduce(
+    (total, row) => total + (typeof row === 'string' ? row.length : eventCharacters(row)),
+    0,
+  )
+
+  return round(characters / 1_048_576)
+}
 
 const repeat = <E, R>(measure: Effect.Effect<number, E, R>, times: number) =>
   Effect.forEach(Array.from({ length: times }), () => measure)
@@ -297,7 +305,10 @@ const measureTriggers = (filename: string) => {
     .all()
 
   const payloads = historyOf(13, 99)
-  const insert = database.prepare('INSERT INTO thread_events VALUES (?, ?, ?, ?)')
+
+  const insert = database.prepare(
+    'INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (?, ?, ?, ?)',
+  )
 
   const commitTurns = (id: string) =>
     Array.from({ length: 300 }, (_, turn) => {

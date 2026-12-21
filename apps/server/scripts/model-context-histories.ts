@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite'
 
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 
+import { originalPayload } from '../../../packages/agent-loop/src/stored-tool-output.ts'
 import type { HistorySource, Inputs, StoredRow } from './model-context-inputs.ts'
 
 export type HistoryTarget = {
@@ -83,9 +84,10 @@ export const loadHistory = (target: HistoryTarget, inputs: Inputs) =>
 
     const rows = db
       .query<StoredRow, [string]>(
-        'SELECT sequence, payload, recorded_at AS recordedAt FROM thread_events WHERE thread_id = ? ORDER BY sequence',
+        'SELECT *, recorded_at AS recordedAt FROM thread_events WHERE thread_id = ? ORDER BY sequence',
       )
       .all(target.threadId)
+      .map((row) => ({ ...row, payload: originalPayload(row) }))
 
     const events = rows.map(inputs.decodeEvent)
 
@@ -233,7 +235,11 @@ type TagCount = {
 const tagScan = `
   SELECT thread_id AS threadId, tag, COUNT(*) AS count, SUM(characters) AS characters, SUM(flagged) AS flagged
   FROM (
-    SELECT thread_id, tag, length(payload) AS characters,
+    SELECT thread_id, tag, coalesce(
+      CASE WHEN tag = 'ToolCallFinished' AND json_valid(payload)
+        THEN json_extract(payload, '$.outcome.zstd.characters') END,
+      length(payload)
+    ) AS characters,
       CASE tag
         WHEN 'CellEnded' THEN instr(payload, '"InterruptedByRestart"') > 0
         WHEN 'InputQueued' THEN instr(payload, '"attachments":[{') > 0

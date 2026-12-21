@@ -43,7 +43,7 @@ test('external commits invalidate both sides of moves, but rollbacks and unrelat
         INSERT INTO threads VALUES ('one', 'private title');
         INSERT INTO thread_starts VALUES ('two', 'private request');
         INSERT INTO projects VALUES ('/repo', 'private name');
-        INSERT INTO thread_events VALUES ('three', 1, '{"_tag":"InputQueued","text":"private prompt"}', 1);
+        INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('three', 1, '{"_tag":"InputQueued","text":"private prompt"}', 1);
         COMMIT;
       `)
 
@@ -315,7 +315,7 @@ test('a substituted event trigger disables replay until migration rebuilds the p
         db.exec(`
           DROP TRIGGER thread_workspace_state_insert_other;
           CREATE TRIGGER thread_workspace_state_insert_other AFTER INSERT ON thread_events BEGIN SELECT 1; END;
-          INSERT INTO thread_events VALUES ('lost', 1, '{"_tag":"InputQueued"}', 17);
+          INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('lost', 1, '{"_tag":"InputQueued"}', 17);
         `)
 
         expect(yield* read(cursor)).toBeNull()

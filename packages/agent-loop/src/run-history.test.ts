@@ -102,13 +102,13 @@ const scenario = (budget: number, firstKept = 12) =>
 
     yield* sql`CREATE TABLE thread_events (
     thread_id TEXT NOT NULL, sequence INTEGER NOT NULL, payload TEXT NOT NULL,
-    recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
+    recorded_at INTEGER, output_zstd BLOB, PRIMARY KEY (thread_id, sequence)
   ) WITHOUT ROWID`
 
     yield* installHistoryRevisions(sql)
 
     const insert = (id: ThreadId, sequence: number, event: ThreadEventData) =>
-      sql`INSERT INTO thread_events VALUES (${id}, ${sequence}, ${JSON.stringify(event)}, 1)`
+      sql`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (${id}, ${sequence}, ${JSON.stringify(event)}, 1)`
 
     yield* Effect.forEach([...history, cut(firstKept)], (event, index) =>
       insert(thread, index + 1, event),

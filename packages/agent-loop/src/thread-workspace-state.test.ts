@@ -234,7 +234,7 @@ test('reopening compatible workspace triggers keeps the resume cursor and tracks
 
       yield* installWorkspaceJournal(sql)
 
-      yield* sql`INSERT INTO thread_events VALUES ('live', 1, '{"_tag":"InputQueued","inputId":"a","text":"First"}', 10)`
+      yield* sql`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('live', 1, '{"_tag":"InputQueued","inputId":"a","text":"First"}', 10)`
 
       const [cursor] =
         yield* sql<WorkspaceCheckpoint>`SELECT epoch, sequence FROM workspace_change_cursor`
@@ -266,7 +266,7 @@ test('reopening compatible workspace triggers keeps the resume cursor and tracks
           FROM thread_workspace_state WHERE thread_id = 'live'
         `)
 
-        db.exec(`INSERT INTO thread_events VALUES
+        db.exec(`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES
           ('live', 2, '{"_tag":"InputAccepted","inputId":"a","runId":"one"}', 20),
           ('live', 3, '{"_tag":"InputAccepted","runId":"one"}', 30),
           ('live', 4, '{"_tag":"RunEnded","runId":"one"}', 40)`)
@@ -275,7 +275,7 @@ test('reopening compatible workspace triggers keeps the resume cursor and tracks
 
         const tasks = db.query('SELECT thread_id FROM thread_open_task_runs')
 
-        db.exec(`INSERT INTO thread_events VALUES
+        db.exec(`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES
           ('live', 5, '{"_tag":"InputQueued","inputId":"b","text":"Second"}', 50),
           ('live', 6, '{"_tag":"InputAccepted","inputId":"b","runId":"two"}', 60),
           ('live', 7, '{"_tag":"TaskDelegated","runId":"two","toolCallId":"call","worker":"worker","task":"read"}', 63)`)
@@ -283,7 +283,7 @@ test('reopening compatible workspace triggers keeps the resume cursor and tracks
         expect(tasks.values()).toEqual([['live']])
 
         db.run(
-          `INSERT INTO thread_events VALUES ('live', 8, '{"_tag":"RunEnded","runId":"two"}', 70)`,
+          `INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('live', 8, '{"_tag":"RunEnded","runId":"two"}', 70)`,
         )
 
         expect(tasks.values()).toEqual([])
@@ -412,15 +412,21 @@ test('external edits to ordinary events advance only the affected open coordinat
 
       const read = database.taskProgress(null)
 
-      other.run(`INSERT INTO thread_events VALUES ('parent', 1, '{"_tag":"TaskAsked"}', 1)`)
+      other.run(
+        `INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('parent', 1, '{"_tag":"TaskAsked"}', 1)`,
+      )
 
       const first = yield* read
 
-      other.run(`INSERT INTO thread_events VALUES ('worker', 1, '{"_tag":"InputWithdrawn"}', 2)`)
+      other.run(
+        `INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('worker', 1, '{"_tag":"InputWithdrawn"}', 2)`,
+      )
 
       const unrelated = yield* read
 
-      other.run(`INSERT INTO thread_events VALUES ('parent', 2, '{"_tag":"InputWithdrawn"}', 3)`)
+      other.run(
+        `INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('parent', 2, '{"_tag":"InputWithdrawn"}', 3)`,
+      )
 
       const next = yield* read
 
@@ -526,7 +532,7 @@ test('unfiltered open tasks above one MiB arrive intact without reuse until the 
       const large = ThreadId.make('z'.repeat(540_000))
 
       external.run(
-        `INSERT INTO thread_events VALUES
+        `INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES
         ('one', 1, '{"_tag":"TaskAsked"}', 1),
         (?, 2, '{"_tag":"TaskAsked"}', 2)`,
         [large],

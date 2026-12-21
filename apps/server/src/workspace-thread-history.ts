@@ -2,8 +2,6 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect } from 'effect'
 
-import { toEvent } from './workspace-snapshot.ts'
-import type { EventRow } from './workspace-thread-rows.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 export type CachedHistory = (
@@ -13,7 +11,7 @@ export type CachedHistory = (
 type Source = {
   readonly recordedAt: boolean
   readonly events:
-    | ((id: ThreadId) => Effect.Effect<ReadonlyArray<typeof EventRow.Type>, unknown>)
+    | ((id: ThreadId) => Effect.Effect<ReadonlyArray<ThreadEvent>, unknown>)
     | undefined
 }
 
@@ -29,5 +27,5 @@ export const readThreadHistory = (
 
     const held = recordedAt && cached ? yield* cached(id) : undefined
 
-    return held ?? (yield* events(id)).map(toEvent)
+    return held ?? (yield* events(id))
   }).pipe(Effect.mapError(unavailable))

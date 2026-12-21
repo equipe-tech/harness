@@ -22,7 +22,8 @@ import {
   workerProgressIndex,
 } from './open-task-runs.ts'
 import { installProjectionRevisions, projectionRevisionsReady } from './projection-revisions.ts'
-import { EventRow, readSavedHistory, toEvent } from './saved-thread-history.ts'
+import { readHistoryRows, readSavedHistory } from './saved-thread-history.ts'
+import type { SavedRow } from './saved-thread-history.ts'
 import { makeLogReader, readEventSources } from './saved-thread-log.ts'
 import {
   batchThreadLookup,
@@ -118,8 +119,8 @@ export class ThreadStore extends Context.Service<
     }).pipe(Effect.scoped, Effect.mapError(readError))
 }
 
-const hasRecordedAt = (columns: ReadonlyArray<{ readonly name: string }>) =>
-  columns.some(({ name }) => name === 'recorded_at')
+const hasColumn = (columns: ReadonlyArray<{ readonly name: string }>, column: string) =>
+  columns.some(({ name }) => name === column)
 
 const accountBinding = (sql: SqlClient.SqlClient) => sql`
   CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ProviderAccountBound'
@@ -194,7 +195,9 @@ const eventColumns = (db: SqlClient.SqlClient) =>
   db<{ name: string }>`SELECT name FROM pragma_table_info('thread_events')`
 
 const needsEventMigration = Effect.fnUntraced(function* (reader: SqlClient.SqlClient) {
-  if (!hasRecordedAt(yield* eventColumns(reader))) {
+  const columns = yield* eventColumns(reader)
+
+  if (!hasColumn(columns, 'recorded_at') || !hasColumn(columns, 'output_zstd')) {
     return true
   }
 
@@ -223,11 +226,18 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
           sequence INTEGER NOT NULL CHECK (sequence > 0),
           payload TEXT NOT NULL,
           recorded_at INTEGER,
+          output_zstd BLOB,
           PRIMARY KEY (thread_id, sequence)
         ) WITHOUT ROWID
       `
-      } else if (!hasRecordedAt(current)) {
-        yield* sql`ALTER TABLE thread_events ADD COLUMN recorded_at INTEGER`
+      } else {
+        if (!hasColumn(current, 'recorded_at')) {
+          yield* sql`ALTER TABLE thread_events ADD COLUMN recorded_at INTEGER`
+        }
+
+        if (!hasColumn(current, 'output_zstd')) {
+          yield* sql`ALTER TABLE thread_events ADD COLUMN output_zstd BLOB`
+        }
       }
 
       yield* sql`
@@ -329,36 +339,34 @@ export const readInputReceiptEvents = (filename: string, threadId: ThreadId, inp
   Effect.gen(function* () {
     const { sql } = yield* openEventDatabase(filename)
 
-    const select = SqlSchema.findAll({
-      Request: Schema.fromJsonString(InputId),
-      Result: EventRow,
-      execute: (key) => sql`
-        WITH receipt AS (
-          SELECT sequence, json_extract(payload, '$._tag') AS tag
-          FROM thread_events INDEXED BY thread_events_input_receipt
-          WHERE thread_id = ${threadId} AND ${receiptEvent(sql)}
+    const key = yield* Schema.encodeEffect(Schema.fromJsonString(InputId))(inputId)
+
+    const rows = yield* sql<SavedRow>`
+      WITH receipt AS (
+        SELECT sequence, json_extract(payload, '$._tag') AS tag
+        FROM thread_events INDEXED BY thread_events_input_receipt
+        WHERE thread_id = ${threadId} AND ${receiptEvent(sql)}
+          AND json_extract(payload, '$.inputId') = json_extract(${key}, '$')
+        ORDER BY sequence LIMIT 1
+      )
+      SELECT sequence, payload, output_zstd, recorded_at AS recordedAt FROM thread_events
+      WHERE thread_id = ${threadId} AND sequence IN (
+        SELECT sequence FROM receipt
+        UNION ALL
+        SELECT sequence + 1 FROM receipt WHERE tag = 'QuestionAnswered'
+          AND sequence + 1 = (SELECT MAX(sequence) FROM thread_events WHERE thread_id = ${threadId})
+        UNION ALL
+        SELECT (
+          SELECT sequence FROM thread_events
+          WHERE thread_id = ${threadId} AND sequence > receipt.sequence
+            AND json_extract(payload, '$._tag') IN ('InputAccepted', 'InputWithdrawn')
             AND json_extract(payload, '$.inputId') = json_extract(${key}, '$')
           ORDER BY sequence LIMIT 1
-        )
-        SELECT sequence, payload, recorded_at AS recordedAt FROM thread_events
-        WHERE thread_id = ${threadId} AND sequence IN (
-          SELECT sequence FROM receipt
-          UNION ALL
-          SELECT sequence + 1 FROM receipt WHERE tag = 'QuestionAnswered'
-            AND sequence + 1 = (SELECT MAX(sequence) FROM thread_events WHERE thread_id = ${threadId})
-          UNION ALL
-          SELECT (
-            SELECT sequence FROM thread_events
-            WHERE thread_id = ${threadId} AND sequence > receipt.sequence
-              AND json_extract(payload, '$._tag') IN ('InputAccepted', 'InputWithdrawn')
-              AND json_extract(payload, '$.inputId') = json_extract(${key}, '$')
-            ORDER BY sequence LIMIT 1
-          ) FROM receipt WHERE tag = 'InputQueued'
-        ) ORDER BY sequence
-      `,
-    })
+        ) FROM receipt WHERE tag = 'InputQueued'
+      ) ORDER BY sequence
+    `.pipe(batchThreadLookup)
 
-    return (yield* select(inputId).pipe(batchThreadLookup)).map(toEvent)
+    return (yield* readHistoryRows(rows, 0)).events
   }).pipe(Effect.scoped, Effect.mapError(readError))
 
 export const archiveHistory = (sql: SqlClient.SqlClient) => {

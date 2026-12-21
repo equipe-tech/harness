@@ -137,7 +137,7 @@ bun apps/server/scripts/benchmark-thread-history.ts --phases reads,memory,agents
   --agents 2 --turns 5 --from ~/.harness/threads.sqlite --thread THREAD_ID --thread THREAD_ID
 ```
 
-The [benchmark](../../../apps/server/scripts/benchmark-thread-history.ts) seeds a disposable WAL database with synthetic threads of about 1.7 KB per event. `--from` opens another database read-only and copies the named threads into the disposable one. `--phases` selects any of `reads`, `memory`, `agents`, `saturation`, `tabs` and `triggers`, and seeds only the threads they use. The benchmark uses the database workers, `ThreadStore`, the workspace reader and the thread watcher of the local server. Allow 1 GiB of free space.
+The [benchmark](../../../apps/server/scripts/benchmark-thread-history.ts) seeds a disposable WAL database with synthetic threads of about 1.7 KB per event. `--from` opens another database read-only and copies the named threads into the disposable one, preserving compressed results. For a closed, checkpointed snapshot with no WAL, use `--from 'file:/absolute/path/to/snapshot.sqlite?immutable=1'`. Use a regular path for a database with an active writer or WAL. `--phases` selects any of `reads`, `memory`, `agents`, `saturation`, `tabs` and `triggers`, and seeds only the threads they use. The benchmark uses the database workers, `ThreadStore`, the workspace reader and the thread watcher of the local server. Allow 1 GiB of free space.
 
 - `reads` uses three copies of each size (2,000, 8,000 and 16,000 events by default). It compares a full read without the cache through the same reader pool (`plainMs`) with the first cached read of each copy (`coldMs`), an unchanged read (`warmMs`), a read after one turn of 13 events in four commits (`afterTurnMs`) and a read after an external update (`afterExternalWriteMs`). `readThreadUnheldMs` measures the thread detail before any agent read, and `readThreadHeldMs` after the cache holds the history.
 - `memory` reports heap growth after a forced garbage collection as each size enters the cache. `memory-budget` reads every copy and shows the heap under the retention limit.
@@ -147,6 +147,25 @@ The [benchmark](../../../apps/server/scripts/benchmark-thread-history.ts) seeds 
 - `triggers` measures a commit of 13 events and the deletion of a 3,900-event thread on a raw connection with every production trigger, with and without the history revision triggers.
 
 Compare the same machine, Bun version and load. Run twice without other builds. Keep the JSON and machine conditions in the issue or pull request, not the repository. `heapUsed` after `Bun.gc(true)` measures retained objects. Each heap sample first reads a 20-event thread, because the last worker reply stays reachable until the next request. `rssMB` and `peakRssMB` report [current and peak process memory](#compare-process-memory) in MiB at that point. `cpuMs` includes the database worker threads.
+
+### Compare event storage formats
+
+Run the [storage benchmark](../../../apps/server/scripts/benchmark-event-storage.ts) with no other builds running.
+
+```sh
+bun apps/server/scripts/benchmark-event-storage.ts --turns 96 --rounds 9
+bun apps/server/scripts/benchmark-event-storage.ts --histories history,small --turns 4 --rounds 1
+```
+
+Use `history` for the existing thread workload and `small` for short messages. Compare `repeat` and `distinct` for repeated and unique 24 KiB tool replies. To supply a controlled workload, use `--fixture path.json` or `--fixture -` for stdin. Provide a nonempty JSON array of objects with a numeric `turn` and a nonempty `events` array of current `ThreadEventData` values. Each object represents one transaction. The benchmark assigns sequences and timestamps and creates a disposable database per sample.
+
+Compare `inline-json` (the original four-column layout), `outputs-raw` (uncompressed UTF-8 in a BLOB) and `outputs-zstd` (the server's append function). The [server](../adr/0089-compress-large-tool-results.md) compresses eligible completed text replies of at least 1 KiB when the frame and metadata together save space. The remaining variants store a JSON projection for SQL queries plus a separate block per event (`row-zstd`) or transaction (`batch-json`, `batch-zstd`, `jsc-zstd`, `gate`, `gate-zstd`). The benchmark checks receipts, complete and partial reads, selected SQL fields, workspace state and SQLite integrity.
+
+The two gate variants implement a subset of Nanocode GateLog v1 from `crates/core/gatelog/src/wire.rs` at `3696f9d069d909a8cd77fb647b86383547f956df`. They use the fixed session key for `harness-storage`, 32-bit positions, native blocks for Harness events and inline text results. They omit custom compression dictionaries, content references, deltas and snapshots. Keep all experimental formats confined to the benchmark.
+
+Read one JSON line per workload. The benchmark warms each format once and rotates execution order. Compare `appendMs` through commit and `checkpointMs` separately. Automatic checkpoints stay off so `walBytes` measures the accumulated WAL before truncation. `databaseBytes` includes schema and indexes after the checkpoint. Neither metric counts physical SSD writes.
+
+Compare `firstReadMs` after reopening SQLite with `replayMs` for a warm full read, `tailUs` for up to eight recent events and `pointUs` for one event. Reads include decoding and schema validation. They exclude worker messaging, history retention and UI rendering. The OS page cache stays warm. A fresh reader process measures changes in heap and process memory after garbage collection with the decoded rows retained. `peakMiB` includes process startup.
 
 ### Compare streaming edits
 

@@ -4,6 +4,8 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Effect, Option, Schema } from 'effect'
 
+import { decompressText } from './stored-tool-output.ts'
+
 const minimumSharedText = 256
 const minimumCompressedText = 8 * 1024
 const textOverhead = 256
@@ -17,10 +19,12 @@ export const compressHistory = Option.liftThrowable((value: ReadonlyArray<Thread
 export const decompressHistory = <A>(bytes: Uint8Array, decode: (value: unknown) => A) =>
   decode(deserialize(Bun.zstdDecompressSync(bytes)))
 
-const storedText = (bytes: Uint8Array): ToolOutcome => ({
+const unpackText = (bytes: Uint8Array) => decompressHistory(bytes, decodeText)
+
+const storedText = (bytes: Uint8Array, unpack: typeof unpackText): ToolOutcome => ({
   _tag: 'Completed',
   get content() {
-    return decompressHistory(bytes, decodeText)
+    return unpack(bytes)
   },
 })
 
@@ -89,6 +93,7 @@ const retain = (
   event: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,
   length: number,
   bytes: Uint8Array | undefined,
+  unpack: typeof unpackText,
 ) => {
   if (!bytes || bytes.byteLength + textOverhead * Uint16Array.BYTES_PER_ELEMENT >= length) {
     return { event, saved: 0 }
@@ -99,14 +104,14 @@ const retain = (
     textOverhead + Math.ceil(bytes.byteLength / Uint16Array.BYTES_PER_ELEMENT),
   )
 
-  const retained = { ...event, outcome: storedText(bytes) }
+  const retained = { ...event, outcome: storedText(bytes, unpack) }
 
   packed.add(retained)
 
   return { event: retained, saved: length - cost }
 }
 
-export const compressReply = (event: ThreadEvent) => {
+export const compressReply = (event: ThreadEvent, output?: Uint8Array | null) => {
   if (
     event._tag !== 'ToolCallFinished' ||
     !event.nested ||
@@ -119,10 +124,14 @@ export const compressReply = (event: ThreadEvent) => {
 
   const text = event.outcome.content
 
+  if (output) {
+    return Effect.succeed(retain(event, text.length, output, decompressText))
+  }
+
   return Effect.tryPromise(() =>
     Bun.zstdCompress(serialize(text, { binaryType: 'nodebuffer' }), { level: 1 }),
   ).pipe(
     Effect.option,
-    Effect.map((bytes) => retain(event, text.length, Option.getOrUndefined(bytes))),
+    Effect.map((bytes) => retain(event, text.length, Option.getOrUndefined(bytes), unpackText)),
   )
 }

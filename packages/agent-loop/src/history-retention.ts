@@ -6,6 +6,7 @@ import { compressHistory, decompressHistory, hasCompressedReply } from './histor
 import { followHistory } from './history-lineage.ts'
 import type { RunHistory } from './run-history.ts'
 import type { SavedRow } from './saved-thread-history.ts'
+import { eventCharacters } from './stored-tool-output.ts'
 
 const idleMillis = 5 * 60 * 1000
 const largestPackable = 2 * 1024 * 1024
@@ -413,7 +414,7 @@ export const makeHistoryRetention = (capacity: number) => {
     let room = 2 * capacity
 
     for (const row of rows) {
-      room -= row.payload?.length ?? 0
+      room -= eventCharacters(row)
 
       if (room <= 0) {
         return 0

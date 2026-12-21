@@ -112,8 +112,8 @@ const seedThreads = Effect.fnUntraced(function* (
             `
 
             yield* sql`
-              INSERT INTO thread_events (thread_id, sequence, payload, recorded_at)
-              SELECT ${id}, sequence, payload, recorded_at
+              INSERT INTO thread_events (thread_id, sequence, payload, recorded_at, output_zstd)
+              SELECT ${id}, sequence, payload, recorded_at, output_zstd
               FROM thread_events WHERE thread_id = ${source} ORDER BY sequence
             `
           }),
@@ -123,7 +123,9 @@ const seedThreads = Effect.fnUntraced(function* (
   }
 
   const [seed] = yield* server.reader<{ readonly events: number; readonly characters: number }>`
-    SELECT COUNT(*) AS events, COALESCE(SUM(length(payload)), 0) AS characters FROM thread_events
+    SELECT COUNT(*) AS events, COALESCE(SUM(CASE WHEN output_zstd IS NULL
+      THEN length(payload) ELSE json_extract(payload, '$.outcome.zstd.characters') END), 0) AS characters
+    FROM thread_events
   `
 
   const verify = Effect.fnUntraced(function* (initial: number) {
