@@ -36,30 +36,42 @@ const busy = Effect.gen(function* () {
   )
 })
 
-const stopped = Effect.gen(function* () {
-  const { database, submit } = yield* fixture
+const altered = (trigger: string) =>
+  Effect.gen(function* () {
+    const { database, submit } = yield* fixture
 
-  return yield* Effect.gen(function* () {
-    yield* Layer.build(ThreadStore.sqlite(database))
+    return yield* Effect.gen(function* () {
+      yield* Layer.build(ThreadStore.sqlite(database))
 
-    using db = new Database(database)
+      using db = new Database(database)
 
-    db.run(`CREATE TRIGGER stop_before_provider BEFORE INSERT ON thread_events
-      WHEN NEW.thread_id = 'actor-0' AND json_extract(NEW.payload, '$._tag') = 'InputAccepted'
-      BEGIN SELECT RAISE(ABORT, 'cannot accept queued input'); END`)
+      db.exec(trigger)
 
-    const reason = yield* Effect.flip(submit)
+      const reason = yield* Effect.flip(submit)
 
-    const events = db
-      .query(`SELECT thread_id, json_extract(payload, '$._tag') FROM thread_events
-      WHERE sequence = 1 OR sequence = 5 ORDER BY thread_id, sequence`)
-      .values()
+      const events = db
+        .query(`SELECT thread_id, json_extract(payload, '$._tag') FROM thread_events
+          WHERE sequence = 1 OR sequence = 5 ORDER BY thread_id, sequence`)
+        .values()
 
-    return { reason: reason.message, events }
-  }).pipe(Effect.provide(threadDatabaseWorkers(database)))
+      return { reason: reason.message, events }
+    }).pipe(Effect.provide(threadDatabaseWorkers(database)))
+  })
+
+const scenarios = Effect.all({
+  busy,
+  stopped: altered(`CREATE TRIGGER stop_before_provider BEFORE INSERT ON thread_events
+    WHEN NEW.thread_id = 'actor-0' AND json_extract(NEW.payload, '$._tag') = 'InputAccepted'
+    BEGIN SELECT RAISE(ABORT, 'cannot accept queued input'); END`),
+  swapped: altered(`CREATE TRIGGER swap_prompt AFTER INSERT ON thread_events
+    WHEN NEW.thread_id = 'actor-0' AND NEW.sequence = 1
+    BEGIN UPDATE thread_events SET payload = json_set(payload, '$.text', 'Start 1')
+      WHERE thread_id = NEW.thread_id AND sequence = 1; END;
+    CREATE TRIGGER restore_prompt AFTER INSERT ON thread_events
+    WHEN NEW.thread_id = 'actor-0' AND NEW.sequence = 3
+    BEGIN UPDATE thread_events SET payload = json_set(payload, '$.text', 'Start 0')
+      WHERE thread_id = NEW.thread_id AND sequence = 1; END`),
 })
-
-const scenarios = Effect.all({ busy, stopped })
 
 let observed: Effect.Success<typeof scenarios>
 
@@ -93,4 +105,8 @@ test('an exit after a receipt names the missing thread and releases the other re
       ['actor-1', 'RunEnded'],
     ],
   })
+})
+
+test('rejects a swapped provider prompt even when the saved events look correct', () => {
+  expect(observed.swapped.reason).toBe('Unexpected prompt for actor-0')
 })

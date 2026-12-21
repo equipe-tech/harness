@@ -40,18 +40,20 @@ const elapsed = (start: number) => round(performance.now() - start)
 const heldProvider = Effect.fnUntraced(function* (threads: number, reads: number) {
   const ready = yield* Latch.make()
   const release = yield* Latch.make(reads === 0)
-  const called = new Set<ThreadId>()
+  const prompts = new Map<ThreadId, string | undefined>()
 
   const layer = Layer.succeed(ModelProvider, {
     models: [benchmarkModel],
-    stream: ({ threadId }) => {
-      if (called.has(threadId)) {
+    stream: ({ threadId, messages }) => {
+      if (prompts.has(threadId)) {
         throw new Error(`Repeated request for ${threadId}`)
       }
 
-      called.add(threadId)
+      const latest = messages.findLast((message) => message._tag === 'UserMessage')
 
-      if (called.size === threads) {
+      prompts.set(threadId, latest?.text)
+
+      if (prompts.size === threads) {
         ready.openUnsafe()
       }
 
@@ -61,7 +63,7 @@ const heldProvider = Effect.fnUntraced(function* (threads: number, reads: number
     },
   })
 
-  return { ready: ready.await, release: release.open, layer, called }
+  return { ready: ready.await, release: release.open, layer, prompts }
 })
 
 type Provider = Effect.Success<ReturnType<typeof heldProvider>>
@@ -115,7 +117,7 @@ const verifyEvents = Effect.fnUntraced(function* (
     }
   }
 
-  if (provider.called.size !== inputs.length || histories.size !== inputs.length) {
+  if (provider.prompts.size !== inputs.length || histories.size !== inputs.length) {
     return yield* Effect.die(new Error('Unexpected provider request or event'))
   }
 
@@ -294,7 +296,7 @@ export const runSubmissionBatch = Effect.fnUntraced(function* (
       : yield* Effect.gen(function* () {
           yield* Effect.raceFirst(provider.ready, earlyExit)
 
-          if (provider.called.size !== threads) {
+          if (provider.prompts.size !== threads) {
             return null
           }
 
@@ -316,10 +318,15 @@ export const runSubmissionBatch = Effect.fnUntraced(function* (
   const used = process.cpuUsage(cpu)
   const settledBytes = memoryBytes()
   const accepted = inputs.filter(({ id }) => !rejected.has(id))
-  const missing = accepted.find(({ id }) => !provider.called.has(id))
 
-  if (missing) {
-    return yield* Effect.fail(new Error(`Thread ${missing.id} exited before reaching the provider`))
+  for (const { id, text } of accepted) {
+    if (!provider.prompts.has(id)) {
+      return yield* Effect.fail(new Error(`Thread ${id} exited before reaching the provider`))
+    }
+
+    if (provider.prompts.get(id) !== text) {
+      return yield* Effect.fail(new Error(`Unexpected prompt for ${id}`))
+    }
   }
 
   const finalListMs = round(yield* verify('Done'))
@@ -346,6 +353,6 @@ export const runSubmissionBatch = Effect.fnUntraced(function* (
     settledBytes,
     finalListMs,
     events,
-    requests: provider.called.size,
+    requests: provider.prompts.size,
   }
 })
