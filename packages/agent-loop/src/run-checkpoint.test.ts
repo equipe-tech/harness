@@ -232,7 +232,7 @@ const prepareHistory = Effect.fnUntraced(function* (events: ReadonlyArray<Thread
 
   yield* cache.checkpoint(sql, thread)
 
-  return { sql, insert, open: makeThreadHistoryCache(sql) }
+  return { sql, insert, open: makeThreadHistoryCache(sql), cache }
 })
 
 const prepare = prepareHistory(history)
@@ -265,6 +265,47 @@ test('a restored format 1 checkpoint requires full history for archived argument
     const result = yield* Effect.fromResult(recallEvents(full, { sequence: 10 }))
 
     expect(result).toContain('Arguments:\nread("notes")\n\nOutcome: completed\n\nResult')
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
+test('a complete prefix supplies tool sources until the saved revision changes', () =>
+  Effect.gen(function* () {
+    const { cache, sql } = yield* prepareHistory(archivedCalls)
+    const saved = yield* cache.peek(thread)
+    const reused = yield* cache.readForSequence(thread, 8)
+
+    expect(saved?.[7]?._tag).toBe('ToolCallFinished')
+    expect(reused?.find(({ sequence }) => sequence === 8)).toBe(saved?.[7])
+
+    yield* sql`UPDATE thread_events SET payload = ${JSON.stringify(inside('recall'))} WHERE sequence = 7`
+
+    expect(yield* cache.readForSequence(thread, 8)).toBeUndefined()
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
+test('indexed tool recall loads only the requested call and its cell dependencies', () =>
+  Effect.gen(function* () {
+    const { open, insert, cache } = yield* prepareHistory(archivedCalls)
+    const reader = yield* open
+
+    yield* reader.readForRun(thread)
+
+    yield* insert(17, {
+      _tag: 'ToolCallStarted',
+      runId: previous,
+      toolCallId: nested,
+      nested: { cellId: CellId.make('other'), line: 1, name: 'recall', arguments: 'other' },
+    })
+
+    const inner = yield* reader.readForSequence(thread, 8)
+    const outer = yield* reader.readForSequence(thread, 10)
+
+    expect(inner?.map(({ sequence }) => sequence)).toEqual([7, 8])
+    expect(outer?.map(({ sequence }) => sequence)).toEqual([4, 6, 10])
+
+    yield* insert(18, inside('recall'))
+
+    const changed = yield* cache.readForSequence(thread, 8)
+
+    expect(changed?.map(({ sequence }) => sequence)).toEqual([7, 8, 18])
   }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('an oversized tail requires a full read before showing a tool result', () =>

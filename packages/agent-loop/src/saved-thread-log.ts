@@ -6,7 +6,7 @@ import { Effect, Option, Schema } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 
 import { toolSourceSequences } from './archived-tool-sources.ts'
-import { waitedCell } from './cell-collection.ts'
+import { waitedCell, waitToolName } from './cell-collection.ts'
 import type { CachedHistory } from './history-retention.ts'
 import { recallToolName } from './recall-records.ts'
 import { readHistoryRows } from './saved-thread-history.ts'
@@ -173,6 +173,28 @@ export const readSavedLog = Effect.fnUntraced(function* (
 
 const toolSourceLimit = 128
 
+const cachedSources = (history: CachedHistory, sequences: ReadonlySet<number>, after: number) => {
+  const prefix = history.prefix?.events
+
+  if (!prefix || prefix.at(-1)?.sequence !== after) {
+    return undefined
+  }
+
+  const events: Array<ThreadEvent> = []
+
+  for (const sequence of sequences) {
+    const event = prefix[sequence - 1]
+
+    if (event?.sequence !== sequence) {
+      return undefined
+    }
+
+    events.push(event)
+  }
+
+  return events.sort((left, right) => left.sequence - right.sequence)
+}
+
 const readToolSources = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   thread: ThreadId,
@@ -187,15 +209,61 @@ const readToolSources = Effect.fnUntraced(function* (
 
   const { sequences, after } = selected
 
+  const unchanged = sql`
+    (SELECT schema_version FROM pragma_schema_version) = ${history.schema}
+    AND COALESCE((SELECT revision FROM thread_history_revisions WHERE thread_id = ${thread}), 0) = ${history.revision}
+  `
+
+  const cached = cachedSources(history, sequences, after)
+
+  if (cached) {
+    const [current] = yield* sql`
+      SELECT 1 WHERE ${unchanged}
+        AND NOT EXISTS (SELECT 1 FROM thread_events WHERE thread_id = ${thread} AND sequence > ${after})
+    `
+
+    if (current) {
+      return cached
+    }
+  }
+
   const events = yield* readBatches(sql, thread)(
     sql`
-      (SELECT schema_version FROM pragma_schema_version) = ${history.schema}
-      AND COALESCE((SELECT revision FROM thread_history_revisions WHERE thread_id = ${thread}), 0) = ${history.revision}
+      ${unchanged}
       AND sequence IN (
-        SELECT value FROM json_each(${JSON.stringify([...sequences])})
+        WITH positions(sequence) AS MATERIALIZED (
+          SELECT value FROM json_each(${JSON.stringify([...sequences])})
+          UNION ALL
+          SELECT sequence FROM thread_events WHERE thread_id = ${thread} AND sequence > ${after}
+          LIMIT ${toolSourceLimit + 1}
+        ), routing AS MATERIALIZED (
+          SELECT e.sequence, json_extract(e.payload, '$.toolCallId', '$.item.toolCallId', '$.nested.name') AS calls
+          FROM positions p CROSS JOIN thread_events e
+          WHERE e.thread_id = ${thread} AND e.sequence = p.sequence
+        ), target AS (
+          SELECT json_extract(payload, '$.toolCallId') AS call, json_extract(payload, '$.nested.cellId') AS nested
+          FROM thread_events WHERE thread_id = ${thread} AND sequence = ${target.sequence}
+        ), matching AS MATERIALIZED (
+          SELECT r.sequence,
+            CASE json_extract(e.payload, '$._tag')
+              WHEN 'CellStarted' THEN json_extract(e.payload, '$.cellId')
+              WHEN 'ItemCompleted' THEN CASE WHEN json_extract(e.payload, '$.item.name') = ${waitToolName}
+                THEN json_extract(e.payload, '$.item.arguments.cell_id') END
+            END AS observed
+          FROM target t CROSS JOIN routing r CROSS JOIN thread_events e
+          WHERE (SELECT COUNT(*) FROM routing) <= ${toolSourceLimit}
+            AND (SELECT COUNT(*) FROM routing WHERE sequence <= ${after}) = ${sequences.size}
+            AND coalesce(json_extract(r.calls, '$[0]'), json_extract(r.calls, '$[1]')) = t.call
+            AND e.thread_id = ${thread} AND e.sequence = r.sequence
+            AND json_extract(e.payload, '$.nested.cellId') IS t.nested
+            AND json_extract(e.payload, '$.runId') = ${target.runId}
+        )
+        SELECT sequence FROM matching
         UNION ALL
-        SELECT sequence FROM thread_events WHERE thread_id = ${thread} AND sequence > ${after}
-        LIMIT ${toolSourceLimit + 1}
+        SELECT r.sequence FROM routing r CROSS JOIN thread_events e
+        WHERE json_extract(r.calls, '$[2]') = ${recallToolName}
+          AND e.thread_id = ${thread} AND e.sequence = r.sequence
+          AND json_extract(e.payload, '$.nested.cellId') IN (SELECT observed FROM matching)
       )
     `,
     toolSourceLimit,
@@ -203,11 +271,7 @@ const readToolSources = Effect.fnUntraced(function* (
 
   const source = events.find((event) => event.sequence === target.sequence)
 
-  if (
-    source?._tag !== 'ToolCallFinished' ||
-    source.runId !== target.runId ||
-    events.filter((event) => event.sequence <= after).length !== sequences.size
-  ) {
+  if (source?._tag !== 'ToolCallFinished' || source.runId !== target.runId) {
     return undefined
   }
 
