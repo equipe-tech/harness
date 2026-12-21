@@ -31,6 +31,44 @@ const seeded = Effect.gen(function* () {
 
 const memory = SqliteClient.layer({ filename: ':memory:' })
 
+test('a full detail queue gives the workspace a cache miss and leaves decode failures visible', () =>
+  Effect.gen(function* () {
+    const sql = yield* seeded
+    const cache = yield* makeThreadHistoryCache(sql)
+    const started: Array<number> = []
+
+    yield* cache.watch(thread)
+
+    yield* cache.read(ThreadId.make('warmup'))
+
+    const held = yield* Effect.forEach(Array.from({ length: 66 }), (_, index) =>
+      Effect.gen(function* () {
+        const id = ThreadId.make(`watch-${index}`)
+
+        yield* cache.watch(id)
+
+        return yield* cache.detail(id).pipe(
+          Effect.provideService(Statement.CurrentTransformer, () => {
+            started.push(index)
+
+            return Effect.never
+          }),
+          Effect.forkChild({ startImmediately: true }),
+        )
+      }),
+    )
+
+    expect(started).toEqual([0, 1])
+    expect(held.every((fiber) => fiber.pollUnsafe() === undefined)).toBe(true)
+    expect(yield* cache.detail(thread)).toBeUndefined()
+
+    yield* Fiber.interruptAll(held)
+
+    yield* sql`UPDATE thread_events SET payload = 'null' WHERE sequence = 1`
+
+    expect((yield* Effect.flip(cache.detail(thread)))._tag).toBe('SchemaError')
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
 test.each(['follower', 'subscriber'] as const)(
   'a %s waits for the same cold history and checks for commits after that snapshot',
   (kind) =>
@@ -220,6 +258,14 @@ test('returns decoded events uncached when only the coverage read loses admissio
     const denied = yield* Effect.flip(read('FROM thread_events'))
 
     expect(denied._tag).toBe('SqlError')
+
+    yield* cache.watch(thread)
+
+    expect(yield* Effect.flip(cache.detail(thread))).toMatchObject({
+      _tag: 'SqlError',
+      reason: { _tag: 'LockTimeoutError', operation: 'acquire' },
+    })
+
     expect((yield* read()).length).toBe(1)
     expect((yield* cache.peek(thread))?.length).toBe(1)
   }).pipe(Effect.scoped, Effect.provide([memory, Reactivity.layer]), Effect.runPromise))

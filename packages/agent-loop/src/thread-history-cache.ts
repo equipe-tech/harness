@@ -321,7 +321,20 @@ const historyReader = (
       return
     }
 
-    const { version, events, characters } = yield* fullRead(select(threadId, 0))
+    const loaded = yield* admit.pipe(
+      Effect.matchEffect({
+        onFailure: (error) =>
+          isReaderAdmissionFailure(error) ? Effect.succeed(undefined) : Effect.fail(error),
+        onSuccess: () => select(threadId, 0),
+      }),
+      Effect.scoped,
+    )
+
+    if (!loaded) {
+      return
+    }
+
+    const { version, events, characters } = loaded
 
     if (version && version.schema === trustedSchema) {
       histories.retainDetail(threadId, {
