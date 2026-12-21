@@ -481,6 +481,16 @@ test('releases a collected cell journal only after the next cut and keeps the re
     expect(active.map(({ sequence }) => sequence)).toEqual([6, 7, 8, 9, 10, 12, 14, 15, 16])
     expect(recoveryEvents(active)).toEqual([])
 
+    const sources = yield* cache.readForSequence(thread, 13)
+
+    if (!sources) {
+      return yield* Effect.die('Expected indexed sources for the collected call')
+    }
+
+    const result = yield* Effect.fromResult(recallEvents(sources, { sequence: 13, limit: 8000 }))
+
+    expect(result).toContain(`Arguments:\nnext\n\nOutcome: completed\n\n${output}`)
+
     expect(contextMessages(modelContext(active))).toEqual([
       { _tag: 'RunNote', text: 'Use the indexed result.' },
     ])

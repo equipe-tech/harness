@@ -12,6 +12,12 @@ declare const self: {
 
 const decode = Schema.decodeUnknownOption(HostMessage)
 
+const pooledStart = Schema.is(
+  Schema.Struct({ _tag: Schema.Literal('Start'), port: Schema.instanceOf(MessagePort) }),
+)
+
+const invalidMessage = 'Invalid cell worker message.'
+
 const connect = (port?: MessagePort) => {
   const subscribe = (dispatch: Dispatch | null) => {
     if (port) {
@@ -39,10 +45,18 @@ const connect = (port?: MessagePort) => {
     subscribe(({ data }) => {
       const message = decode(data)
 
-      if (Option.isNone(message)) {
-        fail('Invalid cell worker message.')
-      } else {
+      if (Option.isSome(message)) {
         receive(message.value)
+      } else if (!port && pooledStart(data)) {
+        const link = connect(data.port)
+
+        link.send({ _tag: 'Error', message: invalidMessage })
+
+        link.send({ _tag: 'Stopped' })
+
+        link.close()
+      } else {
+        fail(invalidMessage)
       }
     })
 
