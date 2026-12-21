@@ -108,6 +108,51 @@ test.each([
   },
 )
 
+test('reusing the first slot keeps the second and third files independently locked', () => {
+  if (!inspectable()) {
+    return
+  }
+
+  const reserve = makeFileReservations().Immediate
+  const first = join(directory, 'early')
+  const second = join(directory, 'held')
+  const third = join(directory, 'replacement')
+  const write = 'BEGIN IMMEDIATE'
+  const release = reserve(first)
+
+  expect(release).toBeFunction()
+
+  let detach: ReturnType<typeof reserve>
+
+  try {
+    detach = reserve(second)
+  } finally {
+    release?.()
+  }
+
+  try {
+    expect(detach).toBeFunction()
+    expect(access(first, write)).toBe('ok')
+
+    const finish = reserve(third)
+
+    try {
+      expect(finish).toBeFunction()
+      expect(access(second, write)).toBe('SQLITE_BUSY')
+      expect(access(third, write)).toBe('SQLITE_BUSY')
+    } finally {
+      finish?.()
+    }
+
+    expect(access(third, write)).toBe('ok')
+    expect(access(second, write)).toBe('SQLITE_BUSY')
+  } finally {
+    detach?.()
+  }
+
+  expect(access(second, write)).toBe('ok')
+})
+
 test('returning slots across groups keeps every other activity lock exclusive', () => {
   if (!inspectable()) {
     return
@@ -151,6 +196,80 @@ test('returning slots across groups keeps every other activity lock exclusive', 
 
   for (const path of files) {
     expect(access(path, 'BEGIN IMMEDIATE')).toBe('ok')
+  }
+})
+
+test('four locks share two connections and refill a slot after the attachment limit', () => {
+  if (!inspectable()) {
+    return
+  }
+
+  using probe = new Database(':memory:')
+  let capacity = 0
+
+  try {
+    while (true) {
+      probe.run(`ATTACH DATABASE ':memory:' AS slot${capacity}`)
+
+      capacity++
+    }
+  } catch (error) {
+    if (!(error instanceof SQLiteError && error.code === 'SQLITE_ERROR' && capacity >= 2)) {
+      throw error
+    }
+  }
+
+  let opened = 0
+
+  const reserve = makeFileReservations(() => {
+    const db = new Database(':memory:')
+
+    opened++
+
+    for (let i = 0; i < capacity - 2; i++) {
+      db.run(`ATTACH DATABASE ':memory:' AS extra${i}`)
+    }
+
+    return db
+  }).Exclusive
+
+  const held: Array<() => void> = []
+
+  const take = (name: string) => {
+    const path = join(directory, name)
+    const release = reserve(path)
+
+    if (!release) {
+      throw new Error('Expected an activity reservation')
+    }
+
+    held.push(release)
+
+    expect(access(path, 'SELECT 1 FROM sqlite_schema')).toBe('SQLITE_BUSY')
+  }
+
+  try {
+    take('one')
+
+    take('two')
+
+    expect(opened).toBe(1)
+
+    take('three')
+
+    take('four')
+
+    expect(opened).toBe(2)
+
+    held.shift()?.()
+
+    take('refill')
+
+    expect(opened).toBe(2)
+  } finally {
+    for (const release of held) {
+      release()
+    }
   }
 })
 

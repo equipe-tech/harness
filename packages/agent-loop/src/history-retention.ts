@@ -44,7 +44,7 @@ const weight = (entry: HeldHistory) =>
 export const omitPrefix = (entry: CachedHistory) =>
   entry.prefix ? { ...entry, prefix: undefined } : entry
 
-export const lastSequence = (entry: HeldHistory) =>
+export const lastSequence = (entry: Pick<CachedHistory, 'events'> | PackedHistory) =>
   'packed' in entry ? entry.packed.after : (entry.events.at(-1)?.sequence ?? 0)
 
 const pack = (entry: CachedHistory): PackedHistory | undefined => {
@@ -306,6 +306,13 @@ export const makeHistoryRetention = (capacity: number) => {
   const promotionSpace = (free: number, prior: PackedHistory['packed']) =>
     retained === 0 ? free + prior.cost : free
 
+  const peekReserve = (id: ThreadId) => {
+    const held = reserve.get(id)
+    const events = held?.packed.active.deref()
+
+    return held && events ? { ...held, events } : undefined
+  }
+
   const extendPacked = (id: ThreadId, held: HeldHistory, entry: CachedHistory) => {
     if (!('packed' in held) || reserve.get(id) !== held || entry.characters > largestPackable) {
       return false
@@ -421,6 +428,7 @@ export const makeHistoryRetention = (capacity: number) => {
     clear,
     expire,
     extendPacked,
+    peekReserve,
     fits,
     forget,
     get: (id: ThreadId) => entries.get(id) ?? reserve.get(id) ?? recent.get(id)?.history.deref(),

@@ -32,6 +32,90 @@ const seeded = Effect.gen(function* () {
 
 const memory = SqliteClient.layer({ filename: ':memory:' })
 
+test('two cold watches leave capacity for cancellation on another thread', () =>
+  Effect.gen(function* () {
+    const cache = yield* makeThreadHistoryCache(yield* seeded)
+    const start = Effect.forkChild({ startImmediately: true })
+    const blocked = yield* Deferred.make<void>()
+    const loading: Array<string> = []
+
+    yield* cache.read(ThreadId.make('warmup'))
+
+    const waiting = yield* Effect.forEach(['left', 'right'], (name) =>
+      Effect.gen(function* () {
+        const id = ThreadId.make(name)
+
+        yield* cache.watch(id)
+
+        return yield* cache.detail(id).pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            loading.push(id)
+
+            return Deferred.await(blocked).pipe(Effect.as(statement))
+          }),
+          start,
+        )
+      }),
+    )
+
+    expect(loading).toEqual(['left', 'right'])
+
+    const cancelled = yield* cache.read(thread).pipe(
+      Effect.provideService(ReaderPriority, 'Cancel'),
+      Effect.provideService(Statement.CurrentTransformer, (statement) => {
+        loading.push(thread)
+
+        return Effect.succeed(statement)
+      }),
+      start,
+    )
+
+    expect(loading).toEqual(['left', 'right', 'held'])
+    expect(yield* Fiber.join(cancelled)).toMatchObject([{ _tag: 'RunEnded', sequence: 1 }])
+
+    yield* Deferred.succeed(blocked, undefined)
+
+    yield* Fiber.joinAll(waiting)
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
+test('a full detail queue gives the workspace a cache miss and leaves decode failures visible', () =>
+  Effect.gen(function* () {
+    const sql = yield* seeded
+    const cache = yield* makeThreadHistoryCache(sql)
+    const started: Array<number> = []
+
+    yield* cache.watch(thread)
+
+    yield* cache.read(ThreadId.make('warmup'))
+
+    const held = yield* Effect.forEach(Array.from({ length: 66 }), (_, index) =>
+      Effect.gen(function* () {
+        const id = ThreadId.make(`watch-${index}`)
+
+        yield* cache.watch(id)
+
+        return yield* cache.detail(id).pipe(
+          Effect.provideService(Statement.CurrentTransformer, () => {
+            started.push(index)
+
+            return Effect.never
+          }),
+          Effect.forkChild({ startImmediately: true }),
+        )
+      }),
+    )
+
+    expect(started).toEqual([0, 1])
+    expect(held.every((fiber) => fiber.pollUnsafe() === undefined)).toBe(true)
+    expect(yield* cache.detail(thread)).toBeUndefined()
+
+    yield* Fiber.interruptAll(held)
+
+    yield* sql`UPDATE thread_events SET payload = 'null' WHERE sequence = 1`
+
+    expect((yield* Effect.flip(cache.detail(thread)))._tag).toBe('SchemaError')
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
 test.each(['follower', 'subscriber'] as const)(
   'a %s waits for the same cold history and checks for commits after that snapshot',
   (kind) =>
@@ -92,6 +176,57 @@ test.each(['follower', 'subscriber'] as const)(
       expect(offsets).toEqual([0, 1])
     }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise),
 )
+
+test('closing the last watch during a cold read releases its detail after the read finishes', () =>
+  Effect.gen(function* () {
+    const cache = yield* makeThreadHistoryCache(yield* seeded)
+    const entered = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+    const offsets: Array<unknown> = []
+
+    const read = cache.detail(thread).pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) =>
+        Effect.gen(function* () {
+          const [query, params] = statement.compile()
+
+          if (query.includes('FROM thread_events')) {
+            offsets.push(params[0])
+
+            yield* Deferred.succeed(entered, undefined)
+
+            yield* Deferred.await(release)
+          }
+
+          return statement
+        }),
+      ),
+    )
+
+    const pending = yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* cache.watch(thread)
+
+        const loading = yield* read.pipe(Effect.forkChild({ startImmediately: true }))
+
+        yield* Deferred.await(entered)
+
+        return loading
+      }),
+    )
+
+    yield* Deferred.succeed(release, undefined)
+
+    const first = yield* Fiber.join(pending)
+
+    yield* cache.watch(thread)
+
+    const next = yield* read
+
+    expect(first).toMatchObject([{ _tag: 'RunEnded', sequence: 1 }])
+    expect(next).toEqual(first)
+    expect(next).not.toBe(first)
+    expect(offsets).toEqual([0, 0])
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('a cold follower lets cancellation, submission and a transaction read the same thread', () =>
   Effect.gen(function* () {
@@ -221,13 +356,22 @@ test('returns decoded events uncached when only the coverage read loses admissio
     const denied = yield* Effect.flip(read('FROM thread_events'))
 
     expect(denied._tag).toBe('SqlError')
+
+    yield* cache.watch(thread)
+
+    expect(yield* Effect.flip(cache.detail(thread))).toMatchObject({
+      _tag: 'SqlError',
+      reason: { _tag: 'LockTimeoutError', operation: 'acquire' },
+    })
+
     expect((yield* read()).length).toBe(1)
     expect((yield* cache.peek(thread))?.length).toBe(1)
   }).pipe(Effect.scoped, Effect.provide([memory, Reactivity.layer]), Effect.runPromise))
 
-test('workspace peeks do not renew the five-minute deadline of a held history', () =>
+test('a workspace peek and a watched extension keep the original agent deadline', () =>
   Effect.gen(function* () {
-    const cache = yield* makeThreadHistoryCache(yield* seeded)
+    const sql = yield* seeded
+    const cache = yield* makeThreadHistoryCache(sql)
 
     yield* cache.read(thread)
 
@@ -235,9 +379,18 @@ test('workspace peeks do not renew the five-minute deadline of a held history', 
 
     expect((yield* cache.peek(thread))?.length).toBe(1)
 
+    yield* cache.watch(thread)
+
+    yield* sql`INSERT INTO thread_events VALUES ('held', 2, '{"_tag":"RunEnded","runId":"other"}', 2)`
+
+    const extended = yield* cache.detail(thread)
+
+    expect(extended?.map(({ sequence }) => sequence)).toEqual([1, 2])
+
     yield* TestClock.adjust('1 minute')
 
     expect(yield* cache.peek(thread)).toBeUndefined()
+    expect(yield* cache.detail(thread)).toBe(extended)
   }).pipe(Effect.scoped, Effect.provide([memory, TestClock.layer()]), Effect.runPromise))
 
 const savedReply = (content: string) =>
@@ -263,6 +416,13 @@ test('detail lookups leave new replies uncompressed until a reader retains them'
       expect(events?.at(-1)).toMatchObject({ sequence: 2, outcome: { content: text } })
       expect(events?.some(hasCompressedReply)).toBe(false)
     }
+
+    yield* cache.watch(thread)
+
+    const subscribed = yield* cache.detail(thread)
+
+    expect(subscribed?.some(hasCompressedReply)).toBe(true)
+    expect((yield* cache.detail(thread))?.at(-1)).toBe(subscribed?.at(-1))
 
     const retained = yield* cache.readForRun(thread)
 
@@ -350,23 +510,25 @@ test('histories displaced by another run can resume from the tail until a revisi
 
     yield* sql`INSERT INTO thread_events VALUES ('other', 1, ${item}, 2)`
 
-    yield* read
-
-    yield* cache.readForRun(other)
-
-    expect(yield* cache.peek(thread)).toBeUndefined()
+    const first = yield* read
+    const active = yield* cache.readForRun(other)
 
     yield* sql`INSERT INTO thread_events VALUES ('held', 2, '{"_tag":"RunEnded","runId":"run"}', 3)`
 
-    expect((yield* read).map(({ _tag }) => _tag)).toEqual(['ItemCompleted', 'RunEnded'])
+    const refreshed = yield* read
+
+    expect(refreshed.map(({ _tag }) => _tag)).toEqual(['ItemCompleted', 'RunEnded'])
+    expect(refreshed[0]).toBe(first[0])
     expect(offsets).toEqual([0, 1])
-    expect(yield* cache.peek(other)).toMatchObject([{ _tag: 'ItemCompleted', sequence: 1 }])
+    expect(yield* cache.peek(thread)).toBe(refreshed)
+    expect(yield* cache.peek(other)).toBe(active)
 
     yield* cache.readForRun(other)
 
     yield* sql`UPDATE thread_events SET payload = '{"_tag":"RunCancelled","runId":"old"}'
       WHERE thread_id = 'held' AND sequence = 1`
 
+    expect(yield* cache.peek(thread)).toBeUndefined()
     expect((yield* read).map(({ _tag }) => _tag)).toEqual(['RunCancelled', 'RunEnded'])
     expect(offsets).toEqual([0, 1, 2, 0])
 
