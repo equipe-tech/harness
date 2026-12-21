@@ -32,8 +32,11 @@ export class ToolWorkingDirectory extends Context.Service<
   ToolWorkingDirectory,
   { readonly forThread: (threadId: ThreadId) => Effect.Effect<string, ToolFailure> }
 >()('@harness/agent-loop/ToolWorkingDirectory') {
+  static readonly fixed = (directory: string) =>
+    ToolWorkingDirectory.of({ forThread: () => Effect.succeed(directory) })
+
   static readonly layer = (directory: string) =>
-    Layer.succeed(ToolWorkingDirectory, { forThread: () => Effect.succeed(directory) })
+    Layer.succeed(ToolWorkingDirectory, ToolWorkingDirectory.fixed(directory))
 }
 
 export type ToolStopReason = 'Cancel' | 'Interrupt'

@@ -1,5 +1,15 @@
+import { ProviderError } from '@harness/agent-loop/model-provider'
 import type { ThreadId } from '@harness/contracts/ids'
-import { Deferred, Duration, Effect, Semaphore } from 'effect'
+import {
+  Data,
+  Deferred,
+  Duration,
+  Effect,
+  MutableHashMap,
+  MutableHashSet,
+  Option,
+  Semaphore,
+} from 'effect'
 import type { Clock, Scope } from 'effect'
 
 import type { ClaudeProcess } from './claude-process.ts'
@@ -12,7 +22,13 @@ export type Parked = {
   readonly held: ToolExchange | undefined
 }
 
+class SessionKey extends Data.Class<{
+  readonly directory: string
+  readonly id: ThreadId
+}> {}
+
 type Entry = Parked & {
+  readonly key: SessionKey
   readonly taken: Deferred.Deferred<void>
   readonly retire: (background?: boolean) => Effect.Effect<void>
 }
@@ -21,32 +37,88 @@ const maxIdlePerDirectory = 4
 const maxIdle = 8
 const idleTimeout = Duration.hours(1)
 
-export const makeClaudeSessionPool = () => {
+const sessionState = () => ({
+  parked: MutableHashMap.empty<SessionKey, Entry>(),
+  retiring: MutableHashMap.empty<SessionKey, Deferred.Deferred<void>>(),
+  billingFailures: MutableHashMap.empty<SessionKey, ProviderError>(),
+  inFlight: MutableHashSet.empty<SessionKey>(),
+})
+
+export const makeClaudeSessionPool = (server?: Scope.Scope) => {
   const idle = new Set<Entry>()
   const closing = Semaphore.makeUnsafe(2)
+  const shared = server && sessionState()
 
-  return (owner: Scope.Scope, clock: Clock.Clock) => makeSessionCache(owner, clock, idle, closing)
+  return (owner: Scope.Scope, clock: Clock.Clock, directory: string) =>
+    makeSessionCache({
+      owner: server ?? owner,
+      clock,
+      idle,
+      closing,
+      directory,
+      state: shared ?? sessionState(),
+    })
 }
 
-const makeSessionCache = (
-  owner: Scope.Scope,
-  clock: Clock.Clock,
-  idle: Set<Entry>,
-  closing: Semaphore.Semaphore,
-) => {
-  const ready = new Map<ThreadId, Entry>()
-  const exchanges = new Map<ThreadId, Entry>()
-  const retiring = new Map<ThreadId, Deferred.Deferred<void>>()
+type SessionCache = {
+  readonly owner: Scope.Scope
+  readonly clock: Clock.Clock
+  readonly idle: Set<Entry>
+  readonly closing: Semaphore.Semaphore
+  readonly directory: string
+  readonly state: ReturnType<typeof sessionState>
+}
 
-  const parked = (id: ThreadId) => ready.get(id) ?? exchanges.get(id)
+const makeSessionCache = ({ owner, clock, idle, closing, directory, state }: SessionCache) => {
+  const key = (id: ThreadId) => new SessionKey({ directory, id })
 
-  const remove = (id: ThreadId) => {
-    const entry = parked(id)
+  const acquire = (id: ThreadId) =>
+    Effect.acquireRelease(
+      Effect.suspend(() => {
+        const session = key(id)
+
+        if (MutableHashSet.has(state.inFlight, session)) {
+          return Effect.fail(
+            new ProviderError({
+              reason: 'ThreadBusy',
+              message: 'A provider response is already streaming for this thread.',
+            }),
+          )
+        }
+
+        MutableHashSet.add(state.inFlight, session)
+
+        return Effect.succeed(session)
+      }),
+      (session) => Effect.sync(() => MutableHashSet.remove(state.inFlight, session)),
+    )
+
+  const recordBilling = (id: ThreadId, error: ProviderError) => {
+    MutableHashMap.set(state.billingFailures, key(id), error)
+  }
+
+  const checkBilling = (id: ThreadId) =>
+    Effect.suspend(() => {
+      const session = key(id)
+      const error = MutableHashMap.get(state.billingFailures, session)
+
+      if (Option.isNone(error)) {
+        return Effect.void
+      }
+
+      MutableHashMap.remove(state.billingFailures, session)
+
+      return Effect.fail(error.value)
+    })
+
+  const parked = (session: SessionKey) =>
+    Option.getOrUndefined(MutableHashMap.get(state.parked, session))
+
+  const remove = (session: SessionKey) => {
+    const entry = parked(session)
 
     if (entry) {
-      ready.delete(id)
-
-      exchanges.delete(id)
+      MutableHashMap.remove(state.parked, session)
 
       idle.delete(entry)
 
@@ -56,21 +128,21 @@ const makeSessionCache = (
     return entry
   }
 
-  const retire = Effect.fnUntraced(function* (id: ThreadId, entry: Entry, background = false) {
-    if (parked(id) !== entry) {
+  const retire = Effect.fnUntraced(function* (entry: Entry, background = false) {
+    if (parked(entry.key) !== entry) {
       return
     }
 
     const closed = Deferred.makeUnsafe<void>()
 
-    retiring.set(id, closed)
+    MutableHashMap.set(state.retiring, entry.key, closed)
 
-    remove(id)
+    remove(entry.key)
 
     const close = entry.process.retire.pipe(
       Effect.ensuring(
         Effect.sync(() => {
-          retiring.delete(id)
+          MutableHashMap.remove(state.retiring, entry.key)
 
           Deferred.doneUnsafe(closed, Effect.void)
         }),
@@ -91,24 +163,25 @@ const makeSessionCache = (
   const park = Effect.fnUntraced(function* (id: ThreadId, session: Parked) {
     const entry: Entry = {
       ...session,
+      key: key(id),
       taken: Deferred.makeUnsafe<void>(),
-      retire: (background) => retire(id, entry, background),
+      retire: (background) => retire(entry, background),
     }
 
-    if (session.held === undefined) {
-      ready.set(id, entry)
+    MutableHashMap.set(state.parked, entry.key, entry)
 
+    if (session.held === undefined) {
       idle.add(entry)
 
-      if (ready.size > maxIdlePerDirectory) {
-        yield* ready.values().next().value?.retire() ?? Effect.void
+      const local = [...idle].filter((item) => item.key.directory === directory)
+
+      if (local.length > maxIdlePerDirectory) {
+        yield* local[0]?.retire() ?? Effect.void
       }
 
       if (idle.size > maxIdle) {
         yield* idle.values().next().value?.retire(true) ?? Effect.void
       }
-    } else {
-      exchanges.set(id, entry)
     }
 
     yield* Effect.raceFirst(
@@ -122,17 +195,22 @@ const makeSessionCache = (
   })
 
   const take = Effect.fnUntraced(function* (id: ThreadId) {
-    const closed = retiring.get(id)
+    const session = key(id)
+    const closed = MutableHashMap.get(state.retiring, session)
 
-    if (closed) {
-      yield* Deferred.await(closed)
+    if (Option.isSome(closed)) {
+      yield* Deferred.await(closed.value)
     }
 
-    return remove(id)
+    return remove(session)
   })
 
   const discardToolExchange = (id: ThreadId) =>
-    Effect.suspend(() => exchanges.get(id)?.retire() ?? Effect.void)
+    Effect.suspend(() => {
+      const entry = parked(key(id))
 
-  return { park, take, discardToolExchange }
+      return entry?.held ? entry.retire() : Effect.void
+    })
+
+  return { owner, acquire, checkBilling, recordBilling, park, take, discardToolExchange }
 }

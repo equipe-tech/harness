@@ -70,12 +70,13 @@ test('opens attachments and quotas independently on first use within a run', asy
 
     yield* fs.utimes(stale, new Date(0), new Date(0))
 
-    const context = yield* Layer.build(
-      Layer.merge(runStorage(filename), threadDatabaseWriter(filename)).pipe(
-        Layer.provide(threadDatabaseWorkers(filename)),
-      ),
-    )
+    const workers = yield* Layer.build(threadDatabaseWorkers(filename))
 
+    const open = Layer.build(
+      Layer.merge(runStorage(filename), threadDatabaseWriter(filename)),
+    ).pipe(Effect.provideContext(workers))
+
+    const context = yield* open
     const sql = Context.get(context, SqlClient.SqlClient)
     const quotaExists = quotaTableExists(sql)
     const attachments = Context.get(context, AttachmentStore)
@@ -117,6 +118,12 @@ test('opens attachments and quotas independently on first use within a run', asy
         expect(yield* ledger.limited('fixture', 'test')).toEqual(new Set())
       }),
     )
+
+    const next = yield* open
+
+    expect(yield* fs.exists(stale)).toBe(true)
+    expect(yield* Context.get(next, AttachmentStore).find(image.id)).toEqual(imageAttachment)
+    expect(yield* fs.exists(stale)).toBe(false)
   }).pipe(
     Effect.scoped,
     Effect.provide([BunFileSystem.layer, TestClock.layer()]),

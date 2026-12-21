@@ -5,7 +5,6 @@ import {
   readRequestImages,
 } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderEvent, RequestImages } from '@harness/agent-loop/model-provider'
-import type { ThreadId } from '@harness/contracts/ids'
 import type { ProviderIssue } from '@harness/contracts/provider-account'
 import {
   Clock,
@@ -126,52 +125,14 @@ const makeProvider = Effect.fnUntraced(function* (
   pool: ReturnType<typeof makeClaudeSessionPool>,
 ) {
   const { spawner, fs, control, forDirectory, allowUsageCredits } = installation
-  const owner = yield* Effect.scope
   const command = { ...installation.command, cwd }
   const accounts = forDirectory(cwd)
-  const sessions = pool(owner, yield* Clock.Clock)
+  const sessions = pool(yield* Effect.scope, yield* Clock.Clock, cwd)
+  const { owner, acquire, checkBilling } = sessions
 
   const version = yield* checkCli(spawner, command).pipe(
     Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : 0)),
   )
-
-  const billingFailures = new Map<ThreadId, ProviderError>()
-  const inFlight = new Set<ThreadId>()
-
-  const acquire = (id: ThreadId) =>
-    Effect.acquireRelease(
-      Effect.suspend(() => {
-        if (inFlight.has(id)) {
-          return Effect.fail(
-            new ProviderError({
-              reason: 'ThreadBusy',
-              message: 'A provider response is already streaming for this thread.',
-            }),
-          )
-        }
-
-        inFlight.add(id)
-
-        return Effect.void
-      }),
-      () =>
-        Effect.sync(() => {
-          inFlight.delete(id)
-        }),
-    )
-
-  const checkBilling = (threadId: ThreadId) =>
-    Effect.suspend(() => {
-      const error = billingFailures.get(threadId)
-
-      if (!error) {
-        return Effect.void
-      }
-
-      billingFailures.delete(threadId)
-
-      return Effect.fail(error)
-    })
 
   const launchFor = (directory: string | undefined) =>
     directory === undefined
@@ -247,7 +208,7 @@ const makeProvider = Effect.fnUntraced(function* (
         const error = billingError(message, allowUsageCredits)
 
         if (error) {
-          billingFailures.set(threadId, error)
+          sessions.recordBilling(threadId, error)
         }
       })
 

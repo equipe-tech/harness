@@ -16,7 +16,7 @@ import { Effect, Layer, Stream } from 'effect'
 
 import { CommandSessions } from './command-sessions.ts'
 import { FileMutationLocks } from './file-mutation-locks.ts'
-import { workToolsLayer } from './work-tools.ts'
+import { makeWorkToolsLayer } from './work-tools.ts'
 
 const code = `
 const started = await tools.exec_command({
@@ -47,7 +47,7 @@ const runCell = async (code: string, cwd = process.cwd(), correction?: string) =
   const offered: Array<ReadonlyArray<string>> = []
   let execDescription = ''
 
-  const registry = workToolsLayer.pipe(
+  const registry = makeWorkToolsLayer().pipe(
     Layer.provide([FileMutationLocks.layer, CommandSessions.layer]),
     Layer.provide(BunServices.layer),
   )

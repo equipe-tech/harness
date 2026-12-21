@@ -15,17 +15,20 @@ const onDemand = <I, S, E>(key: Context.Key<I, S>, layer: Layer.Layer<I, E>) =>
     )
   })
 
-export const runStorage = (filename: string) =>
-  Layer.effectContext(
+export const runStorage = (filename: string) => {
+  const openAttachments = onDemand(
+    AttachmentStore,
+    AttachmentStore.sqlite(filename).pipe(Layer.provide(BunServices.layer)),
+  )
+
+  const openQuota = onDemand(QuotaLedger, QuotaLedger.sqlite(filename))
+
+  return Layer.effectContext(
     Effect.gen(function* () {
-      const attachments = yield* onDemand(
-        AttachmentStore,
-        AttachmentStore.sqlite(filename).pipe(Layer.provide(BunServices.layer)),
-      )
+      const attachments = yield* openAttachments
+      const ready = yield* openQuota
 
-      const openQuota = yield* onDemand(QuotaLedger, QuotaLedger.sqlite(filename))
-
-      const quota = openQuota.pipe(
+      const quota = ready.pipe(
         Effect.catch(() =>
           QuotaLedger.pipe(
             Effect.provide(QuotaLedger.discard),
@@ -49,3 +52,4 @@ export const runStorage = (filename: string) =>
       )
     }),
   )
+}

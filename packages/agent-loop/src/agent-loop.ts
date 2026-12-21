@@ -3,7 +3,8 @@ import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { AttachmentId } from '@harness/contracts/input-attachment'
 import type { Mention } from '@harness/contracts/mention'
 import type { Delivery, ResponseDecision, ThreadEvent } from '@harness/contracts/thread-event'
-import { Context, Deferred, Effect, Layer, Option, PubSub, RcMap, Stream } from 'effect'
+import { Context, Deferred, Effect, Layer, Option, RcMap } from 'effect'
+import type { Stream } from 'effect'
 
 import { AttachmentStore } from './attachment-store.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
@@ -20,13 +21,15 @@ import { claimInput, recordRunCancellation, recoverRun, withdrawInput } from './
 import { endOnFailure, recordOpenRunPause } from './run-failure.ts'
 import { makeModelRequest } from './run-request.ts'
 import { makeResponseRunner, responseFailure } from './run-response.ts'
-import type { Run, Streaming, TextDelta } from './run-response.ts'
+import type { Run, Streaming } from './run-response.ts'
 import {
   collectWorkerReplies,
   recordRunEnd,
   taskContinuation,
   TaskDelegation,
 } from './task-delegation.ts'
+import { makeTextDeltas } from './text-deltas.ts'
+import type { TextDelta } from './text-deltas.ts'
 import {
   closeInterruptedRun,
   idle,
@@ -84,7 +87,7 @@ export class AgentLoop extends Context.Service<
     readonly deltas: Stream.Stream<TextDelta>
   }
 >()('@harness/agent-loop/AgentLoop') {
-  private static readonly make = (provided?: Catalog) =>
+  static readonly make = (provided?: Catalog) =>
     Effect.gen(function* () {
       const store = yield* ThreadStore
       const attachments = Option.getOrUndefined(yield* Effect.serviceOption(AttachmentStore))
@@ -95,8 +98,8 @@ export class AgentLoop extends Context.Service<
       const directories = yield* ToolWorkingDirectory
       const output = yield* ToolOutputSpill
       const settings = yield* ModelSettings
-      const cells = yield* CodeModeCells
-      const deltas = yield* Effect.acquireRelease(PubSub.sliding<TextDelta>(256), PubSub.shutdown)
+      const cells = yield* CodeModeCells.make
+      const deltas = yield* makeTextDeltas
       const threads = yield* RcMap.make({ lookup: (_threadId: ThreadId) => makeControl })
       const pausedRuns = new Map<ThreadId, Run>()
       const model = Option.fromUndefinedOr(provider.models.find(({ id }) => id === settings.model))
@@ -130,7 +133,7 @@ export class AgentLoop extends Context.Service<
         store,
         provider,
         output.project,
-        deltas,
+        deltas.publish,
         quota.observe,
         delegation?.taskLimit,
       )
@@ -479,12 +482,12 @@ export class AgentLoop extends Context.Service<
               control.runner.withPermit(runThread(threadId, control)),
             ),
           ),
-        deltas: Stream.fromPubSub(deltas),
+        deltas: deltas.stream,
       })
     })
 
   static readonly layerWithCatalog = (catalog?: Catalog) =>
-    Layer.effect(AgentLoop, AgentLoop.make(catalog)).pipe(Layer.provide(CodeModeCells.layer))
+    Layer.effect(AgentLoop, AgentLoop.make(catalog))
 
   static readonly layer = AgentLoop.layerWithCatalog()
 }

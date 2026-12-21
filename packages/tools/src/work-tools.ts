@@ -10,17 +10,15 @@ import { makeSearchTools } from './search-tools.ts'
 
 export { ThreadReferences } from './recall.ts'
 
+export const makeWorkTools = (...additional: ReadonlyArray<Tool>) =>
+  Effect.gen(function* () {
+    const applyPatch = yield* makeApplyPatch
+    const search = yield* makeSearchTools
+    const commands = yield* makeCommandTools
+    const recall = yield* makeRecall
+
+    return ToolRegistry.make([read, applyPatch, ...search, ...commands, recall, ...additional])
+  })
+
 export const makeWorkToolsLayer = (...additional: ReadonlyArray<Tool>) =>
-  Layer.effect(
-    ToolRegistry,
-    Effect.gen(function* () {
-      const applyPatch = yield* makeApplyPatch
-      const search = yield* makeSearchTools
-      const commands = yield* makeCommandTools
-      const recall = yield* makeRecall
-
-      return ToolRegistry.make([read, applyPatch, ...search, ...commands, recall, ...additional])
-    }),
-  )
-
-export const workToolsLayer = makeWorkToolsLayer()
+  Layer.effect(ToolRegistry, makeWorkTools(...additional))

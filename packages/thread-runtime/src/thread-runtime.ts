@@ -2,7 +2,6 @@ import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { DirectoryInstructions } from '@harness/agent-loop/directory-instructions'
 import { ModelSettings } from '@harness/agent-loop/model-provider'
 import {
   batchThreadLookup,
@@ -24,7 +23,7 @@ import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { observeRun } from './run-observation.ts'
 import { runStorage } from './run-storage.ts'
-import { workTools } from './runtime-tools.ts'
+import { workLoop } from './runtime-tools.ts'
 import type { RuntimeLoop } from './runtime-tools.ts'
 import { storedProjects } from './saved-projects.ts'
 import type { ProjectHasFailedStart, SavedProject } from './saved-projects.ts'
@@ -395,41 +394,39 @@ export const runtimeConfiguration = (
   ...(typeof thread.account === 'string' && { preferredAccount: thread.account }),
 })
 
-const closeLostSessionsBeforeRun = Layer.effect(
-  AgentLoop,
-  Effect.gen(function* () {
-    const loop = yield* AgentLoop
+export const makeThreadRuntime = (filename: string, loop: RuntimeLoop = workLoop) => {
+  const observe = Layer.build(observeRun.pipe(Layer.provide(ThreadStore.sqlite(filename))))
+  const spill = Layer.build(ToolOutputSpill.forDatabase(filename))
+  const storage = Layer.build(runStorage(filename))
 
-    const services = Context.pick(
-      ThreadStore,
-      CommandSessions,
-    )(yield* Effect.context<ThreadStore | CommandSessions>())
+  return Effect.fnUntraced(function* (cwd: string, configuration: typeof ModelSettings.Service) {
+    const observed = yield* observe
 
-    return AgentLoop.of({
-      ...loop,
+    const services = Context.mergeAll(observed, yield* storage, yield* spill).pipe(
+      Context.add(ModelSettings, configuration),
+      Context.add(ToolWorkingDirectory, ToolWorkingDirectory.fixed(cwd)),
+    )
+
+    const agent = yield* Effect.provideContext(loop, services)
+
+    const sessions = Context.make(ThreadStore, Context.get(observed, ThreadStore)).pipe(
+      Context.add(CommandSessions, yield* CommandSessions),
+    )
+
+    return Context.add(observed, AgentLoop, {
+      ...agent,
       run: (threadId) =>
         closeLostCommandSessions(threadId).pipe(
-          Effect.provide(services),
-          Effect.andThen(loop.run(threadId)),
+          Effect.provideContext(sessions),
+          Effect.andThen(agent.run(threadId)),
         ),
     })
-  }),
-)
+  })
+}
 
 export const harnessRuntimeLayer = (
   filename: string,
   cwd: string,
   configuration: typeof ModelSettings.Service,
-  loop: RuntimeLoop = AgentLoop.layer.pipe(Layer.provide(workTools(filename))),
-) =>
-  closeLostSessionsBeforeRun.pipe(
-    Layer.provide(loop),
-    Layer.provide([
-      runStorage(filename),
-      Layer.succeed(ModelSettings, configuration),
-      ToolWorkingDirectory.layer(cwd),
-      DirectoryInstructions.layer.pipe(Layer.provide(BunServices.layer)),
-      ToolOutputSpill.forDatabase(filename).pipe(Layer.provide(BunServices.layer)),
-    ]),
-    Layer.provideMerge(observeRun.pipe(Layer.provide(ThreadStore.sqlite(filename)))),
-  )
+  loop?: RuntimeLoop,
+) => Layer.effectContext(makeThreadRuntime(filename, loop)(cwd, configuration))

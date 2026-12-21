@@ -11,7 +11,7 @@ import {
   runtimeToolDefinitions,
   workToolServices,
 } from '@harness/thread-runtime/thread-runtime'
-import { makeWorkToolsLayer } from '@harness/tools/work-tools'
+import { makeWorkTools } from '@harness/tools/work-tools'
 import { Context, Effect, Layer } from 'effect'
 
 import { makeRenameBranch } from '../src/rename-branch.ts'
@@ -41,9 +41,9 @@ const simulatedToolLoop = (
   renameBranch: Tool,
   output: string,
 ) => {
-  const registry = makeWorkToolsLayer(renameBranch).pipe(Layer.provide(BunServices.layer))
+  const registry = makeWorkTools(renameBranch)
 
-  return Effect.map(ToolRegistry, ({ definitions }) => {
+  return Effect.map(registry, ({ definitions }) => {
     const catalog = simulatedExec(codeModeCatalog(definitions, models), output)
 
     const worker = simulatedExec(
@@ -51,13 +51,10 @@ const simulatedToolLoop = (
       output,
     )
 
-    return AgentLoop.layerWithCatalog((delegates) => (delegates ? catalog : worker)).pipe(
-      Layer.provide(registry),
+    return AgentLoop.make((delegates) => (delegates ? catalog : worker)).pipe(
+      Effect.provideServiceEffect(ToolRegistry, registry),
     )
-  }).pipe(
-    Effect.provide(registry),
-    Effect.provide([ThreadStore.sqlite(database), workToolServices(database)]),
-  )
+  }).pipe(Effect.provide([ThreadStore.sqlite(database), workToolServices(database)]))
 }
 
 export const benchmarkTools = (database: string, variant: ToolVariant) =>

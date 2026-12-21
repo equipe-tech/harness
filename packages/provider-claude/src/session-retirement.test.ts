@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provider'
+import { ModelProvider, modelRouterLayer, ProviderError } from '@harness/agent-loop/model-provider'
 import { ThreadId } from '@harness/contracts/ids'
 import { Clock, Deferred, Effect, Fiber } from 'effect'
 
@@ -82,14 +82,47 @@ test('ending a run releases an unfinished exchange and keeps a ready process war
   expect(output.match(/"interrupt":true/gu) ?? []).toHaveLength(1)
 })
 
-test('slow retirements block reuse of their threads and limit background cleanup', () =>
+test('keeps stream exclusion and a late charge with their directory and thread across builds', () =>
   Effect.gen(function* () {
-    const pool = makeClaudeSessionPool()
     const owner = yield* Effect.scope
     const clock = yield* Clock.Clock
-    const first = pool(owner, clock)
-    const second = pool(owner, clock)
-    const incoming = pool(owner, clock)
+    const pool = makeClaudeSessionPool(owner)
+    const first = pool(owner, clock, 'first')
+    const rebuilt = pool(owner, clock, 'first')
+    const other = pool(owner, clock, 'second')
+    const id = ThreadId.make('same')
+
+    yield* first.acquire(id)
+
+    yield* other.acquire(id)
+
+    expect(yield* Effect.result(rebuilt.acquire(id))).toMatchObject({
+      _tag: 'Failure',
+      failure: { reason: 'ThreadBusy' },
+    })
+
+    first.recordBilling(id, new ProviderError({ reason: 'BillingRestricted', message: 'Overage' }))
+
+    yield* other.checkBilling(id)
+
+    yield* rebuilt.checkBilling(ThreadId.make('other'))
+
+    expect(yield* Effect.result(rebuilt.checkBilling(id))).toMatchObject({
+      _tag: 'Failure',
+      failure: { reason: 'BillingRestricted' },
+    })
+
+    yield* first.checkBilling(id)
+  }).pipe(Effect.scoped, Effect.runPromise))
+
+test('slow retirements block reuse of their threads and limit background cleanup', () =>
+  Effect.gen(function* () {
+    const owner = yield* Effect.scope
+    const clock = yield* Clock.Clock
+    const pool = makeClaudeSessionPool(owner)
+    const first = pool(owner, clock, 'first')
+    const second = pool(owner, clock, 'second')
+    const incoming = pool(owner, clock, 'incoming')
     const release = yield* Deferred.make<void>()
 
     const session: Parked = {
@@ -116,7 +149,7 @@ test('slow retirements block reuse of their threads and limit background cleanup
     const ninth = yield* start(incoming.park(ThreadId.make('nine'), session))
     const tenth = yield* start(incoming.park(ThreadId.make('ten'), session))
     const eleventh = yield* start(incoming.park(ThreadId.make('eleven'), session))
-    const reopening = yield* start(first.take(ThreadId.make('one')))
+    const reopening = yield* start(pool(owner, clock, 'first').take(ThreadId.make('one')))
     const ready = [ninth, tenth, eleventh, reopening].map((fiber) => fiber.pollUnsafe()?._tag)
 
     yield* Deferred.succeed(release, undefined)

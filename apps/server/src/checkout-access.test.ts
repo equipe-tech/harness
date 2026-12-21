@@ -29,16 +29,74 @@ const aliasedCheckout = Effect.gen(function* () {
     Effect.provide(yield* Layer.build(threadCatalogLayer(database))),
   )
 
-  const { checkout } = makeCheckoutAccess(fs)
+  const { checkout, reserveCommand } = makeCheckoutAccess(fs)
 
   return {
     catalog,
+    checkout,
     database,
+    fs,
     nested,
+    command: reserveCommand(join(root, 'client')),
     use: checkout.use(nested),
     switchBranch: checkout.reserveSwitch(root, catalog),
   }
 })
+
+test('a repeated command release cannot unlock a checkout held by another command', () =>
+  run(
+    Effect.gen(function* () {
+      const { command, switchBranch } = yield* aliasedCheckout
+      const first = yield* command
+      const second = yield* command
+
+      first()
+
+      first()
+
+      expect(failure(yield* Effect.result(Effect.scoped(switchBranch)))).toMatchObject({
+        reason: 'OpenRun',
+      })
+
+      second()
+
+      const blocked = yield* Effect.scoped(
+        switchBranch.pipe(Effect.andThen(Effect.result(command))),
+      )
+
+      expect(failure(blocked)).toMatchObject({ _tag: 'ToolFailure' })
+
+      const next = yield* command
+
+      second()
+
+      expect(failure(yield* Effect.result(Effect.scoped(switchBranch)))).toMatchObject({
+        reason: 'OpenRun',
+      })
+
+      next()
+
+      yield* Effect.scoped(switchBranch)
+    }),
+  ))
+
+test('finishing a switch releases only its own checkout', () =>
+  run(
+    Effect.gen(function* () {
+      const { fs, checkout, catalog, use, switchBranch } = yield* aliasedCheckout
+      const other = yield* fs.makeTempDirectoryScoped()
+
+      yield* git(other, ['init', '--quiet'])
+
+      yield* checkout.reserveSwitch(other, catalog)
+
+      yield* Effect.scoped(switchBranch)
+
+      yield* use
+
+      expect(failure(yield* Effect.result(checkout.use(other)))).toMatchObject({ reason: 'Busy' })
+    }),
+  ))
 
 test('a switch and a starting run exclude each other across a symlinked checkout root', async () => {
   const result = await run(

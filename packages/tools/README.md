@@ -2,10 +2,10 @@
 
 [ADR-0019](../../dev/docs/adr/0019-run-tools-without-approvals-or-a-sandbox.md) defines the tool execution policy.
 
-Use `workToolsLayer` from `@harness/tools/work-tools` to register the file and command tools. Code mode exposes that registry to JavaScript cells, not directly to models.
+Call `makeWorkToolsLayer()` from `@harness/tools/work-tools` to register the file and command tools. Code mode exposes that registry to JavaScript cells.
 
 ```ts
-const toolRegistry = workToolsLayer.pipe(
+const toolRegistry = makeWorkToolsLayer().pipe(
 	Layer.provide([FileMutationLocks.layerDirectory(lockDirectory), CommandSessions.layer]),
 	Layer.provide(BunServices.layer),
 )
@@ -25,7 +25,7 @@ Share one `FileMutationLocks` layer from `@harness/tools/file-mutation-locks` an
 
 ## Recall
 
-- `recall` reads the stored events of the calling thread through `ThreadStore`. Provide the same `ThreadStore` layer to `workToolsLayer` and to the agent loop.
+- `recall` reads the stored events of the calling thread through `ThreadStore`. Provide the same `ThreadStore` layer to `makeWorkToolsLayer()` and to the agent loop.
 - In a cell, `text(await tools.recall("Orchid"))` looks for one exact word or phrase. It shows matching user messages, answers, tool results and up to two following human messages per match, in order. Neighbors carry `following`. The overview marks shortened messages with `truncated`. Pass `next` unchanged to read the omitted interval in full pages. Use `{ topic: "Orchid", limit: 4000 }` for full pages from the start.
 - `userQuery` matches any keyword in accepted user input and answers. Add `includeFollowing: true` to see one subsequent user message per match. Parse the JSON result and continue with `next` until it is absent. Cursors keep the original history boundary.
 - `log` returns counts by source, event excerpts with sequences and timestamps, and a `more` flag. It selects the five newest events by default. Filter with `source` (user, assistant or tool), `from`, `through` and `limit` (1 to 10). Add `search` for an FTS5 search over 1 to 16 literal words. For example, `text(await tools.recall({ log: { source: "user", search: "orchid delivery" } }))` ranks events matching either word. If a read exceeds its budget, narrow the sequence interval with `from` and `through`. The response limit only changes how many excerpts you receive.

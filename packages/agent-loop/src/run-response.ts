@@ -1,7 +1,7 @@
 import { ThreadId } from '@harness/contracts/ids'
-import type { ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import type { RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ResponseDecision, ThreadEventData } from '@harness/contracts/thread-event'
-import { Clock, Deferred, Duration, Effect, Fiber, Option, PubSub, Result, Stream } from 'effect'
+import { Clock, Deferred, Duration, Effect, Fiber, Option, Result, Stream } from 'effect'
 import type { Scope, TxReentrantLock } from 'effect'
 
 import { askTool, decodeAsk } from './ask-tool.ts'
@@ -21,13 +21,6 @@ import {
 import type { ResponseItem } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 import type { makeToolPipeline, ToolOutcomeProjection } from './tool-pipeline.ts'
-
-export type TextDelta = {
-  readonly threadId: ThreadId
-  readonly runId: RunId
-  readonly responseId: ResponseId
-  readonly text: string
-}
 
 export type Run = {
   readonly id: RunId
@@ -114,7 +107,7 @@ export const makeResponseRunner = (
   store: typeof ThreadStore.Service,
   provider: typeof ModelProvider.Service,
   project: ToolOutcomeProjection,
-  deltas: PubSub.PubSub<TextDelta>,
+  publish: (request: ModelRequest, text: string) => Effect.Effect<unknown>,
   observeQuota: typeof QuotaLedger.Service.observe,
   taskLimit?: number,
 ) => {
@@ -349,9 +342,7 @@ export const makeResponseRunner = (
               case 'TextDelta': {
                 produced = true
 
-                const { threadId, runId, responseId } = request
-
-                yield* PubSub.publish(deltas, { threadId, runId, responseId, text: event.text })
+                yield* publish(request, event.text)
 
                 return true
               }

@@ -290,6 +290,27 @@ const capacity = () => {
   )
 }
 
+test('reuses only the parked process of the same directory after rebuilding a run provider', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const first = yield* fs.makeTempDirectoryScoped()
+    const second = yield* fs.makeTempDirectoryScoped()
+    const sessionPool = makeClaudeSessionPool(yield* Effect.scope)
+    const layers = yield* makeClaudeLayers({ ...stubCommand, sessionPool })
+    const initial = at('same')
+    const follow = next(initial, 'turn 1')
+
+    expect(yield* Effect.provide(readTurn(initial), layers(first))).toBe('turn 1')
+    expect(yield* Effect.provide(readTurn(initial), layers(second))).toBe('turn 1')
+
+    expect(yield* Effect.provide(readTurn(follow), layers(first, makeClaudeSessionPool()))).toBe(
+      'turn 1',
+    )
+
+    expect(yield* Effect.provide(readTurn(follow), layers(first))).toBe('turn 2')
+    expect(yield* Effect.provide(readTurn(follow), layers(second))).toBe('turn 2')
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
+
 test('limits idle processes across directories while preserving a tool handoff and recent turns', () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
