@@ -9,7 +9,7 @@ import type { Scope } from 'effect'
 
 import { CodeModeCells } from './code-mode-cells.ts'
 import type { CellOwner } from './code-mode-cells.ts'
-import { recoverRun } from './run-cancellation.ts'
+import { recoverRun } from './run-recovery.ts'
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import { ThreadStore } from './thread-store.ts'
 import { installWorkspaceJournal } from './workspace-change-journal.ts'

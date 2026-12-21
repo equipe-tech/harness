@@ -1,0 +1,47 @@
+import type { RunId, ThreadId } from '@harness/contracts/ids'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { Context, Effect, Option } from 'effect'
+
+import { openCommandSessions, recoverCells, recoveryEvents } from './thread-projections.ts'
+import { ThreadStoreError } from './thread-store-error.ts'
+import type { ThreadStore } from './thread-store.ts'
+
+export class CommandSessionClosureError extends ThreadStoreError {}
+
+export class CommandSessionRecovery extends Context.Service<
+  CommandSessionRecovery,
+  (threadId: ThreadId, open: ReadonlyMap<number, RunId>) => Effect.Effect<boolean, ThreadStoreError>
+>()('@harness/agent-loop/CommandSessionRecovery') {}
+
+export const runStartReader = Effect.fnUntraced(function* (store: ThreadStore['Service']) {
+  const recovery = yield* Effect.serviceOption(CommandSessionRecovery)
+
+  if (Option.isNone(recovery)) {
+    return store.readForRun
+  }
+
+  return Effect.fnUntraced(function* (threadId: ThreadId) {
+    const events = yield* store.readForRun(threadId)
+    const open = openCommandSessions(events)
+
+    if (open.size === 0) {
+      return events
+    }
+
+    const closed = yield* Effect.mapError(
+      recovery.value(threadId, open),
+      ({ operation, cause }) => new CommandSessionClosureError({ operation, cause }),
+    )
+
+    return closed ? yield* store.readForRun(threadId) : events
+  })
+})
+
+export const recoverRun = (
+  store: ThreadStore['Service'],
+  threadId: ThreadId,
+  events: ReadonlyArray<ThreadEvent>,
+) =>
+  Effect.forEach([...recoveryEvents(events), ...recoverCells(events)], (event) =>
+    store.append(threadId, event),
+  )

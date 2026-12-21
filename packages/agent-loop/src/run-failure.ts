@@ -3,8 +3,9 @@ import type { RunFailure } from '@harness/contracts/thread-event'
 import { Effect, Option } from 'effect'
 
 import type { ProviderError } from './model-provider.ts'
+import { CommandSessionClosureError } from './run-recovery.ts'
 import { recordRunEnd } from './task-delegation.ts'
-import { activeRun } from './thread-projections.ts'
+import { activeRun, replayDecision } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 
 const recordedRunFailure = (error: ProviderError | ThreadStoreError): RunFailure =>
@@ -33,7 +34,9 @@ export const endOnFailure = Effect.fnUntraced(function* (
       return false
   }
 
-  yield* recordRunEnd(store, threadId, runId, recordedRunFailure(error))
+  const history = yield* store.readForRun(threadId)
+
+  yield* recordRunEnd(store, threadId, runId, history, recordedRunFailure(error))
 
   return true
 })
@@ -44,9 +47,19 @@ export const recordOpenRunPause = Effect.fnUntraced(
     threadId: ThreadId,
     error: ProviderError | ThreadStoreError,
   ) {
-    const run = activeRun(yield* store.readForRun(threadId))
+    const history = yield* store.readForRun(threadId)
+    const run = activeRun(history)
 
     if (Option.isNone(run)) {
+      return
+    }
+
+    const pendingEnd =
+      error instanceof CommandSessionClosureError && replayDecision(history, run.value) === 'End'
+
+    const last = history.at(-1)
+
+    if (pendingEnd && last?._tag === 'RunPaused' && last.pendingEnd === 'CommandSessionClosure') {
       return
     }
 
@@ -54,6 +67,7 @@ export const recordOpenRunPause = Effect.fnUntraced(
       _tag: 'RunPaused',
       runId: run.value,
       ...recordedRunFailure(error),
+      ...(pendingEnd && { pendingEnd: 'CommandSessionClosure' }),
     })
   },
   Effect.catchTag('ThreadStoreError', ({ operation }) =>

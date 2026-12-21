@@ -17,8 +17,9 @@ import { firstRequest, recoverResponse } from './response-recovery.ts'
 import type { RequestStart } from './response-recovery.ts'
 import { retriesAfter } from './response-retry.ts'
 import { makeAccountChoice } from './run-account.ts'
-import { claimInput, recordRunCancellation, recoverRun, withdrawInput } from './run-cancellation.ts'
+import { claimInput, recordRunCancellation, withdrawInput } from './run-cancellation.ts'
 import { endOnFailure, recordOpenRunPause } from './run-failure.ts'
+import { recoverRun, runStartReader } from './run-recovery.ts'
 import { makeModelRequest } from './run-request.ts'
 import { makeResponseRunner, responseFailure } from './run-response.ts'
 import type { Run, Streaming } from './run-response.ts'
@@ -56,6 +57,8 @@ type AgentLoopError = ProviderError | ThreadStoreError
 
 export { CellWorkerPool } from './cell-worker-pool.ts'
 
+export { CommandSessionRecovery } from './run-recovery.ts'
+
 export class AgentLoop extends Context.Service<
   AgentLoop,
   {
@@ -90,6 +93,7 @@ export class AgentLoop extends Context.Service<
   static readonly make = (provided?: Catalog) =>
     Effect.gen(function* () {
       const store = yield* ThreadStore
+      const readRunStart = yield* runStartReader(store)
       const attachments = Option.getOrUndefined(yield* Effect.serviceOption(AttachmentStore))
       const delegation = Option.getOrUndefined(yield* Effect.serviceOption(TaskDelegation))
       const provider = yield* ModelProvider
@@ -232,7 +236,7 @@ export class AgentLoop extends Context.Service<
 
           yield* cells.closeRun({ threadId, runId: run.id }, 'RunEnded')
 
-          yield* recordRunEnd(store, threadId, run.id, failure)
+          yield* recordRunEnd(store, threadId, run.id, history, failure)
 
           control.phase = idle
 
@@ -250,7 +254,7 @@ export class AgentLoop extends Context.Service<
         const start = gate.withPermit(
           Effect.uninterruptible(
             Effect.gen(function* () {
-              const events = yield* store.readForRun(threadId)
+              const events = yield* readRunStart(threadId)
               const { runId, failure } = projectThreadRun(events)
               const paused = pausedRuns.get(threadId)
               const resumed = paused?.id === runId ? paused : undefined
