@@ -335,6 +335,7 @@ export const runSubmissionBatch = Effect.fnUntraced(function* (
 
   return {
     benchmark: 'thread-submissions',
+    measurementEnd: 'counted-runs-idle',
     threads,
     concurrency,
     reads,
