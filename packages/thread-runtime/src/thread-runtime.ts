@@ -2,10 +2,8 @@ import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { AttachmentStore } from '@harness/agent-loop/attachment-store'
 import { DirectoryInstructions } from '@harness/agent-loop/directory-instructions'
 import { ModelSettings } from '@harness/agent-loop/model-provider'
-import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import {
   canonicalDatabase,
   threadDatabaseReader,
@@ -24,6 +22,7 @@ import { Context, Data, Effect, FileSystem, Layer, Option, Schema } from 'effect
 import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { observeRun } from './run-observation.ts'
+import { runStorage } from './run-storage.ts'
 import { workTools } from './runtime-tools.ts'
 import type { RuntimeLoop } from './runtime-tools.ts'
 import { storedProjects } from './saved-projects.ts'
@@ -446,12 +445,7 @@ export const harnessRuntimeLayer = (
   closeLostSessionsBeforeRun.pipe(
     Layer.provide(loop),
     Layer.provide([
-      AttachmentStore.sqlite(filename).pipe(Layer.provide(BunServices.layer)),
-      QuotaLedger.sqlite(filename).pipe(
-        Layer.catch(() =>
-          QuotaLedger.discard.pipe(Layer.tap(() => Effect.logWarning('Quota ledger unavailable.'))),
-        ),
-      ),
+      runStorage(filename),
       Layer.succeed(ModelSettings, configuration),
       ToolWorkingDirectory.layer(cwd),
       DirectoryInstructions.layer.pipe(Layer.provide(BunServices.layer)),

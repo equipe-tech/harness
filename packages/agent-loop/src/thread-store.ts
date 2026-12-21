@@ -446,7 +446,7 @@ const sqliteStore = (filename: string) =>
       return ThreadStore.of({
         readLog: makeLogReader(sql),
         queryLog: database?.queryLog ?? (yield* makeThreadLog),
-        ...storedCells(database?.writer.sql ?? sql, appendError, database?.notifyHistory),
+        ...storedCells(database?.writer.sql ?? sql, appendError, database),
         append: (threadId, event) =>
           commit(threadId, [event]).pipe(Effect.map((saved) => Arr.getUnsafe(saved, 0))),
         appendBatch: commit,

@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-19
 
-**Status:** Accepted
+**Status:** Superseded by [ADR-0083](0083-pace-cell-worker-starts.md)
 
 **Supersedes:** The requirement in [ADR-0020](0020-run-cells-in-quickjs-workers.md) to end the Bun worker after every cell.
 

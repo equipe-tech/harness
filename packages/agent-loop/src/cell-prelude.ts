@@ -1,9 +1,10 @@
 import { cellImageByteLimit } from '@harness/contracts/cell-script'
 
 import { outputCapacity } from './bounded-output.ts'
+import type { HostMessage } from './cell-protocol.ts'
 import { cellKeyLimit, cellValueLimit } from './cell-values.ts'
 
-export const prelude = `(invoke, print, catalog, lookup, access, suspend) => {
+const cellPrelude = (readResult: string) => `(invoke, print, catalog, lookup, access, suspend) => {
   const stringify = JSON.stringify;
   const parse = JSON.parse;
   const ScriptError = Error;
@@ -129,7 +130,7 @@ export const prelude = `(invoke, print, catalog, lookup, access, suspend) => {
       const error = new ScriptError();
       const pending = invoke(name, stringify(args ?? {}), error.stack, flush);
       canYield = true;
-      const response = parse(await pending);
+      ${readResult}
       if (response._tag === 'Failure') {
         error.message = response.message;
         throw error;
@@ -159,3 +160,17 @@ export const prelude = `(invoke, print, catalog, lookup, access, suspend) => {
     }
   };
 }`
+
+export const prelude = cellPrelude('const response = parse(await pending);')
+
+const textPrefix = 's'
+
+export const pooledPrelude = {
+  source: cellPrelude(`const packet = await pending;
+      if (packet[0] === ${JSON.stringify(textPrefix)}) return slice(packet, 1);
+      const response = parse(packet);`),
+  encode: (result: Extract<HostMessage, { _tag: 'Result' }>['result']) =>
+    result._tag === 'Success' && typeof result.value === 'string'
+      ? textPrefix + result.value
+      : JSON.stringify(result),
+}

@@ -26,8 +26,7 @@ type Checkout = { readonly group: Group; readonly fiber: Fiber.Fiber<Replies, Sq
 const maxMembers = 16
 
 const toWrite = ({ input, clock }: Member): AppendWrite => ({
-  threadId: input.threadId,
-  events: input.events,
+  ...input,
   recordedAt: clock.currentTimeMillisUnsafe(),
 })
 

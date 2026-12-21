@@ -69,9 +69,15 @@ test('keeps live workers in one thread from blocking another thread', async () =
           tools: [{ name: 'hold', help: '' }],
         }
 
-        const held = yield* Effect.forEach(Array.from({ length: 8 }), () =>
-          openCellWorker(pending, workers, thread, new CellStream(), (status) =>
-            heldShutdowns.push(status),
+        const second = ThreadId.make('second')
+
+        const held = yield* Effect.forEach(Array.from({ length: 16 }), (_, index) =>
+          openCellWorker(
+            pending,
+            workers,
+            index < 8 ? thread : second,
+            new CellStream(),
+            (status) => heldShutdowns.push(status),
           ),
         )
 

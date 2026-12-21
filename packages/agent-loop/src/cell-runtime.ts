@@ -348,7 +348,7 @@ export const openCellWorker = (
       }
     })
 
-    const open = Effect.suspend(() => {
+    const port = yield* Effect.uninterruptibleMask((restore) => {
       const active = workers.get(threadId) ?? 0
 
       if (active >= 8) {
@@ -357,24 +357,24 @@ export const openCellWorker = (
 
       workers.set(threadId, active + 1)
 
-      return checkoutCellWorker(!start.durability && !start.historical).pipe(
+      const open = restore(checkoutCellWorker(!start.durability && !start.historical)).pipe(
         Effect.map((lease) => connect(lease, output, inbox)),
         Effect.onError(() => releaseSlot),
       )
-    })
 
-    const port = yield* Effect.acquireRelease(open, (connection, exit) =>
-      connection
-        .release(Exit.isSuccess(exit), recordShutdown)
-        .pipe(
-          Effect.ensuring(
-            Effect.sync(connection.detach).pipe(
-              Effect.andThen(releaseSlot),
-              Effect.andThen(Queue.shutdown(inbox)),
+      return Effect.acquireRelease(open, (connection, exit) =>
+        connection
+          .release(Exit.isSuccess(exit), recordShutdown)
+          .pipe(
+            Effect.ensuring(
+              Effect.sync(connection.detach).pipe(
+                Effect.andThen(releaseSlot),
+                Effect.andThen(Queue.shutdown(inbox)),
+              ),
             ),
           ),
-        ),
-    )
+      )
+    })
 
     port.begin(start)
 

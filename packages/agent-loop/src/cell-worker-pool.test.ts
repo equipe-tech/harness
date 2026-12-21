@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test'
 
-import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Layer } from 'effect'
+import { CellId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { Deferred, Effect, Exit, Fiber, Latch, Layer, Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import { playCell } from './cell-playback.ts'
 import {
   CellStream,
   CellWorkerFactory,
@@ -12,22 +13,28 @@ import {
 } from './cell-runtime.ts'
 import { CellWorkerPool, checkoutCellWorker } from './cell-worker-pool.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
+import type { Cell } from './code-mode-cells.ts'
 import { ThreadStore } from './thread-store.ts'
 
 const workerCounts = () => {
   let started = 0
   let closed = 0
-  const firstClose = Deferred.makeUnsafe<void>()
+  const idle = Latch.makeUnsafe(true)
+  const counts = () => ({ started, closed })
 
   const create = (url: URL) => {
     const worker = new Worker(url, { smol: true })
 
     started++
 
+    idle.closeUnsafe()
+
     worker.addEventListener('close', () => {
       closed++
 
-      Deferred.doneUnsafe(firstClose, Effect.void)
+      if (closed === started) {
+        idle.openUnsafe()
+      }
     })
 
     return worker
@@ -35,8 +42,8 @@ const workerCounts = () => {
 
   return {
     create,
-    counts: () => ({ started, closed }),
-    firstClose: Deferred.await(firstClose),
+    counts,
+    settled: Effect.map(idle.await, counts).pipe(Effect.timeout('30 seconds')),
   }
 }
 
@@ -57,6 +64,127 @@ const execute = Effect.fnUntraced(function* (name: string, source: string) {
   })
 
   return yield* cells.observe(owner, id, { yieldRequested: Effect.never, yieldTimeMs: Infinity })
+})
+
+const holdWorkers = Effect.gen(function* () {
+  const held = yield* Scope.fork(yield* Effect.scope)
+
+  for (let index = 0; index < 8; index++) {
+    yield* Scope.provide(held)(checkoutCellWorker(true))
+  }
+
+  return Scope.close(held, Exit.void)
+})
+
+test('a queued cell can stop before launch and its successor reuses a released worker', async () => {
+  const hosts = workerCounts()
+
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* compileCellRuntime
+
+      const release = yield* holdWorkers
+      const workers = new Map<ThreadId, number>()
+      const owner = { threadId: ThreadId.make('queue'), runId: RunId.make('queue') }
+
+      const queue = Effect.fnUntraced(function* (name: string) {
+        const cell: Cell = {
+          ...owner,
+          id: CellId.make(name),
+          output: new CellStream(),
+          stop: Deferred.makeUnsafe(),
+          done: Deferred.makeUnsafe(),
+          observing: false,
+        }
+
+        const input = {
+          ...owner,
+          toolCallId: ToolCallId.make(name),
+          source: '7',
+          tools: [],
+          invoke: () => Effect.never,
+        }
+
+        const fiber = yield* Effect.forkScoped(playCell(cell, input, [], workers), {
+          startImmediately: true,
+        })
+
+        return { cell, fiber }
+      })
+
+      const first = yield* queue('first')
+      const next = yield* queue('next')
+
+      yield* TestClock.adjust(0)
+
+      yield* Deferred.succeed(first.cell.stop, 'Terminated')
+
+      yield* TestClock.adjust(0)
+
+      const stopped = first.fiber.pollUnsafe()?._tag
+      const waiting = next.fiber.pollUnsafe() === undefined
+      const reserved = workers.get(owner.threadId)
+
+      yield* release
+
+      const cancelled = yield* Fiber.join(first.fiber)
+      const completed = yield* Fiber.join(next.fiber)
+
+      return { stopped, waiting, reserved, cancelled, completed, remaining: workers.size }
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(CellWorkerPool.layer),
+      Effect.provideService(CellWorkerFactory, hosts.create),
+      Effect.provide(TestClock.layer()),
+      Effect.timeout('30 seconds'),
+    ),
+  )
+
+  expect(result).toEqual({
+    stopped: 'Success',
+    waiting: true,
+    reserved: 1,
+    cancelled: { _tag: 'Interrupted', reason: 'Terminated' },
+    completed: { _tag: 'Done', value: '7' },
+    remaining: 0,
+  })
+
+  expect(await Effect.runPromise(hosts.settled)).toEqual({ started: 8, closed: 8 })
+})
+
+test('a suspended pool admits another reusable worker after the burst window', async () => {
+  const hosts = workerCounts()
+
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const release = yield* holdWorkers
+      const next = yield* Effect.forkScoped(checkoutCellWorker(true), { startImmediately: true })
+
+      yield* TestClock.adjust('249 millis')
+
+      const pending = next.pollUnsafe() === undefined
+
+      yield* TestClock.adjust('1 milli')
+
+      const admitted = next.pollUnsafe()?._tag
+
+      yield* release
+
+      const { pooled } = yield* Fiber.join(next)
+
+      return { pending, admitted, pooled }
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(CellWorkerPool.layer),
+      Effect.provideService(CellWorkerFactory, hosts.create),
+      Effect.provide(TestClock.layer()),
+      Effect.timeout('30 seconds'),
+    ),
+  )
+
+  expect(result).toEqual({ pending: true, admitted: 'Success', pooled: true })
+
+  expect(await Effect.runPromise(hosts.settled)).toEqual({ started: 9, closed: 9 })
 })
 
 test('a shared worker starts a fresh guest for each thread and retires after a guest error', async () => {
@@ -97,7 +225,7 @@ test('a shared worker starts a fresh guest for each thread and retires after a g
     replacement: { state: { _tag: 'Completed', value: '9' } },
   })
 
-  expect(hosts.counts()).toEqual({ started: 2, closed: 2 })
+  expect(await Effect.runPromise(hosts.settled)).toEqual({ started: 2, closed: 2 })
 })
 
 test('an old tool reply cannot satisfy the next cell on the same worker', async () => {
@@ -151,7 +279,8 @@ test('an old tool reply cannot satisfy the next cell on the same worker', async 
   )
 
   expect(result).toEqual({ _tag: 'Done', value: 'new' })
-  expect(hosts.counts()).toEqual({ started: 1, closed: 1 })
+
+  expect(await Effect.runPromise(hosts.settled)).toEqual({ started: 1, closed: 1 })
 })
 
 test('a dedicated fallback releases the failed idle worker slot before its own scope closes', () =>
@@ -170,7 +299,7 @@ test('a dedicated fallback releases the failed idle worker slot before its own s
     expect(idle.pooled).toBe(true)
     expect(fallback.pooled).toBe(false)
 
-    for (let index = 0; index < 8; index++) {
+    for (let index = 0; index < 16; index++) {
       const lease = yield* checkoutCellWorker(true)
 
       expect(lease.pooled).toBe(true)
@@ -193,9 +322,7 @@ test('an unused worker closes before its service and a later cell starts a repla
 
       yield* TestClock.adjust('10 seconds')
 
-      yield* hosts.firstClose
-
-      const expired = hosts.counts()
+      const expired = yield* hosts.settled
       const next = yield* execute('second', '2')
 
       return { active, expired, next }
@@ -213,7 +340,7 @@ test('an unused worker closes before its service and a later cell starts a repla
     next: { state: { _tag: 'Completed', value: '2' } },
   })
 
-  expect(hosts.counts()).toEqual({ started: 2, closed: 2 })
+  expect(await Effect.runPromise(hosts.settled)).toEqual({ started: 2, closed: 2 })
 })
 
 test('interrupting a pooled cell retires its worker before a replacement can run', async () => {
@@ -224,6 +351,7 @@ test('interrupting a pooled cell retires its worker before a replacement can run
     Effect.gen(function* () {
       const { wasm } = yield* compileCellRuntime
       const workers = new Map<ThreadId, number>()
+      const shutdown: Array<string> = []
 
       const warm = yield* Effect.scoped(
         openCellWorker({ wasm, tools: [], source: '2' }, workers, thread, new CellStream()).pipe(
@@ -241,6 +369,7 @@ test('interrupting a pooled cell retires its worker before a replacement can run
             workers,
             thread,
             new CellStream(),
+            (receipt) => shutdown.push(receipt),
           )
 
           const pending = yield* worker.receive
@@ -251,7 +380,7 @@ test('interrupting a pooled cell retires its worker before a replacement can run
         }),
       )
 
-      const interrupted = hosts.counts()
+      const interrupted = { ...hosts.counts(), shutdown: shutdown.slice(), slots: workers.size }
 
       const replacement = yield* openCellWorker(
         { wasm, tools: [], source: '3' },
@@ -265,15 +394,16 @@ test('interrupting a pooled cell retires its worker before a replacement can run
       Effect.scoped,
       Effect.provide(CellWorkerPool.layer),
       Effect.provideService(CellWorkerFactory, hosts.create),
+      Effect.provide(TestClock.layer()),
       Effect.timeout('30 seconds'),
     ),
   )
 
   expect(observed).toMatchObject({
     call: { _tag: 'Call', name: 'wait' },
-    interrupted: { started: 1, closed: 1 },
+    interrupted: { started: 1, closed: 1, shutdown: ['Closed'], slots: 0 },
     next: { _tag: 'Done', value: '3' },
   })
 
-  expect(hosts.counts()).toEqual({ started: 2, closed: 2 })
+  expect(await Effect.runPromise(hosts.settled)).toEqual({ started: 2, closed: 2 })
 })

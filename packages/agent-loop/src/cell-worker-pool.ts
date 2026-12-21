@@ -10,7 +10,9 @@ const workerFile =
 
 const workerUrl = new URL(workerFile, import.meta.url)
 const closeGrace = '250 millis'
-const capacity = 8
+const burstWindow = '250 millis'
+const concurrentStarts = 8
+const capacity = concurrentStarts * 2
 
 type Factory = (url: URL) => Worker
 
@@ -81,6 +83,7 @@ const open = (factory: Factory) =>
 
 const make = Effect.gen(function* () {
   const factory = yield* CellWorkerFactory
+  const starts = yield* Semaphore.make(concurrentStarts)
   const slots = yield* Semaphore.make(capacity)
 
   const pool = yield* Pool.makeWithTTL({
@@ -111,6 +114,14 @@ const make = Effect.gen(function* () {
   })
 
   const checkout = Effect.gen(function* () {
+    const permit = yield* Scope.fork(yield* Effect.scope)
+
+    yield* Scope.provide(permit)(starts.takeScoped(1))
+
+    yield* Effect.forkScoped(Effect.delay(Scope.close(permit, Exit.void), burstWindow), {
+      startImmediately: true,
+    })
+
     const scope = yield* Scope.fork(yield* Effect.scope)
 
     return yield* Scope.provide(borrow, scope).pipe(

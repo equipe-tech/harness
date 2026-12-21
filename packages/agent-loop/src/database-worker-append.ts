@@ -6,6 +6,7 @@ import { Schema } from 'effect'
 
 import { serializeSqlError } from './database-protocol.ts'
 import type { AppendReceipt, AppendResult, AppendWrite } from './database-protocol.ts'
+import { applyCell } from './database-worker-cell.ts'
 
 const maxSequenceSql =
   'SELECT COALESCE(MAX(sequence), 0) AS maxSeq FROM thread_events WHERE thread_id = ?'
@@ -20,6 +21,7 @@ const AppendBatch = Schema.Struct({
 })
 
 const encodeAppendBatch = Schema.encodeUnknownSync(AppendBatch)
+const encodeEvent = Schema.encodeUnknownSync(Schema.fromJsonString(StoredThreadEventData))
 
 const rejected = (error: unknown) => ({
   _tag: 'Rejected' as const,
@@ -28,25 +30,36 @@ const rejected = (error: unknown) => ({
 
 const prepare = (write: AppendWrite) => {
   try {
-    return { _tag: 'Ready' as const, encoded: encodeAppendBatch(write) }
+    return { _tag: 'Ready' as const, encoded: encodeAppendBatch(write), write }
   } catch (error) {
     return rejected(error)
   }
 }
 
-const insertBatch = (db: Database, encoded: typeof AppendBatch.Encoded): AppendResult => {
+const insertBatch = (
+  db: Database,
+  { encoded, write }: Extract<ReturnType<typeof prepare>, { _tag: 'Ready' }>,
+): AppendResult => {
+  const cell = write.cell && applyCell(db, write)
+  const payloads = cell?._tag === 'Ended' ? [encodeEvent(cell.event)] : encoded.events
   const row = db.query<{ readonly maxSeq: number }, [string]>(maxSequenceSql).get(encoded.threadId)
 
   let next = row?.maxSeq ?? 0
   const insert = db.query(insertEventSql)
   const receipts: Array<AppendReceipt> = []
 
-  for (const payload of encoded.events) {
+  for (const payload of payloads) {
     next += 1
 
-    insert.run(encoded.threadId, next, payload, encoded.recordedAt)
+    const inserted = insert.run(encoded.threadId, next, payload, encoded.recordedAt)
 
-    receipts.push({ sequence: ThreadSequence.make(next), recordedAt: encoded.recordedAt })
+    if (inserted.changes !== 1) {
+      throw new Error('Thread event was not inserted.')
+    }
+
+    const receipt = { sequence: ThreadSequence.make(next), recordedAt: encoded.recordedAt }
+
+    receipts.push(cell ? { ...receipt, cell } : receipt)
   }
 
   return { _tag: 'Committed', receipts }
@@ -58,7 +71,7 @@ const saveMember = (db: Database, member: ReturnType<typeof prepare>, shared: bo
   }
 
   if (!shared) {
-    return insertBatch(db, member.encoded)
+    return insertBatch(db, member)
   }
 
   db.query('SAVEPOINT append_thread').run()
@@ -66,7 +79,7 @@ const saveMember = (db: Database, member: ReturnType<typeof prepare>, shared: bo
   let result: AppendResult
 
   try {
-    result = insertBatch(db, member.encoded)
+    result = insertBatch(db, member)
   } catch (error) {
     if (!db.inTransaction) {
       throw error

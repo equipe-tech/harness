@@ -5,14 +5,22 @@ import { Effect, Option, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
-import { CellValues, mergeCellValues } from './cell-values.ts'
-import type { CellWrites } from './cell-values.ts'
+import {
+  cellLifecycle,
+  cellLifecycleSql,
+  cellRunState,
+  planCellCommit,
+  updateCellValuesSql,
+} from './cell-commit.ts'
+import type { CellCompletion } from './cell-commit.ts'
+import { CellSnapshot, cellSnapshotSql } from './cell-snapshot.ts'
+import type { CellValues, CellWrites } from './cell-values.ts'
+import { lostWorkerError } from './database-protocol.ts'
 import { eventWriter } from './event-writer.ts'
+import type { serverDatabase } from './thread-database.ts'
 import type { ThreadStoreError } from './thread-store.ts'
 
 type Start = Extract<ThreadEventData, { _tag: 'CellStarted' }>
-
-type Completion = Extract<ThreadEventData, { _tag: 'CellEnded' }> & { readonly status: 'Completed' }
 
 export interface CellPersistence {
   readonly startCell: (
@@ -27,16 +35,11 @@ export interface CellPersistence {
   >
   readonly commitCell: (
     threadId: ThreadId,
-    completion: Completion,
+    completion: CellCompletion,
     writes: CellWrites,
-    stopped: () => boolean,
+    stop: SharedArrayBuffer,
   ) => Effect.Effect<Extract<ThreadEvent, { _tag: 'CellEnded' }>, ThreadStoreError>
 }
-
-const cellLifecycle = (sql: SqlClient.SqlClient) => sql`
-  CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
-    IN ('CellStarted', 'CellEnded', 'RunCancelled', 'RunEnded') END
-`
 
 export const cellStorageReady = (sql: SqlClient.SqlClient) =>
   sql`
@@ -56,7 +59,7 @@ export const installCellStorage = Effect.fnUntraced(function* (sql: SqlClient.Sq
   yield* sql`
     CREATE INDEX IF NOT EXISTS thread_events_cell_lifecycle
     ON thread_events (thread_id, json_extract(payload, '$.runId'), COALESCE(json_extract(payload, '$.cellId'), ''))
-    WHERE ${cellLifecycle(sql)}
+    WHERE ${sql.literal(cellLifecycle)}
   `
 
   yield* sql`
@@ -71,29 +74,21 @@ export const installCellStorage = Effect.fnUntraced(function* (sql: SqlClient.Sq
 export const storedCells = (
   sql: SqlClient.SqlClient,
   appendError: (cause: unknown) => ThreadStoreError,
-  notify: ((threadId: ThreadId) => void) | undefined,
+  database: Effect.Success<ReturnType<typeof serverDatabase>>,
 ): CellPersistence => {
   const write = eventWriter(sql)
-  const encodedLimit = 4 * 1024 * 1024
 
   const select = SqlSchema.findOneOption({
     Request: ThreadId,
-    Result: Schema.Struct({ entries: Schema.fromJsonString(CellValues) }),
-    execute: (threadId) => sql`
-      SELECT CASE WHEN length(CAST(entries AS BLOB)) <= ${encodedLimit} THEN entries END AS entries
-      FROM thread_cell_values WHERE thread_id = ${threadId}
-    `,
+    Result: CellSnapshot,
+    execute: (threadId) => sql.unsafe(cellSnapshotSql, [threadId]),
   })
 
   const lifecycle = SqlSchema.findAll({
     Request: Schema.Struct({ threadId: ThreadId, runId: RunId, cellId: CellId }),
     Result: Schema.Struct({ tag: Schema.String }),
-    execute: ({ threadId, runId, cellId }) => sql`
-      SELECT json_extract(payload, '$._tag') AS tag FROM thread_events INDEXED BY thread_events_cell_lifecycle
-      WHERE thread_id = ${threadId} AND ${cellLifecycle(sql)}
-        AND json_extract(payload, '$.runId') = ${runId}
-        AND COALESCE(json_extract(payload, '$.cellId'), '') IN ('', ${cellId})
-    `,
+    execute: ({ threadId, runId, cellId }) =>
+      sql.unsafe(cellLifecycleSql, [threadId, runId, cellId]),
   })
 
   const read = (threadId: ThreadId) =>
@@ -103,60 +98,95 @@ export const storedCells = (
     )
 
   const transaction = <A, E>(threadId: ThreadId, operation: Effect.Effect<A, E>) =>
-    sql.withTransaction(operation).pipe(
-      Effect.tap(() => Effect.sync(() => notify?.(threadId))),
+    sql
+      .withTransaction(operation)
+      .pipe(Effect.tap(() => sql.afterCommit(Effect.sync(() => database?.notifyHistory(threadId)))))
+
+  const record = <A, E>(threadId: ThreadId, operation: Effect.Effect<A, E>) =>
+    operation.pipe(
       Effect.mapError(appendError),
       Effect.withSpan(historyWriteSpan, { attributes: { threadId, eventCount: 1 } }),
     )
 
+  const startCell = Effect.fnUntraced(function* (threadId: ThreadId, start: Start) {
+    if (database && Option.isNone(yield* Effect.serviceOption(sql.transactionService))) {
+      const [saved] = yield* database.writer.append({
+        threadId,
+        events: [start],
+        cell: { _tag: 'Snapshot' },
+      })
+
+      if (saved?.cell?._tag !== 'Started') {
+        return yield* Effect.fail(lostWorkerError())
+      }
+
+      const { cell, sequence, recordedAt } = saved
+
+      return { event: { ...start, sequence, recordedAt }, snapshot: cell.snapshot }
+    }
+
+    return yield* transaction(
+      threadId,
+      Effect.gen(function* () {
+        const snapshot = yield* read(threadId)
+        const event = yield* write(threadId, start)
+
+        return { event, snapshot }
+      }),
+    )
+  })
+
+  const commitCell = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    completion: CellCompletion,
+    writes: CellWrites,
+    stop: SharedArrayBuffer,
+  ) {
+    if (database && Option.isNone(yield* Effect.serviceOption(sql.transactionService))) {
+      const [saved] = yield* database.writer.append({
+        threadId,
+        events: [completion],
+        cell: { _tag: 'Commit', writes, stop },
+      })
+
+      if (saved?.cell?._tag !== 'Ended') {
+        return yield* Effect.fail(lostWorkerError())
+      }
+
+      const { cell, sequence, recordedAt } = saved
+
+      return { ...cell.event, sequence, recordedAt }
+    }
+
+    return yield* transaction(
+      threadId,
+      Effect.gen(function* () {
+        const { runId, cellId } = completion
+        const state = cellRunState(yield* lifecycle({ threadId, runId, cellId }))
+
+        if (state === 'Inactive') {
+          return yield* Effect.fail('Cell is no longer active.')
+        }
+
+        const current = writes.length === 0 ? [] : yield* read(threadId)
+        const plan = planCellCommit(completion, state, current, writes, stop)
+
+        if (plan.entries !== undefined) {
+          const rows = yield* sql.unsafe(updateCellValuesSql, [threadId, plan.entries])
+
+          if (rows.length !== 1) {
+            return yield* Effect.fail('Cell values were not stored.')
+          }
+        }
+
+        return yield* write(threadId, plan.event)
+      }),
+    )
+  })
+
   return {
-    startCell: (threadId, start) =>
-      transaction(
-        threadId,
-        Effect.gen(function* () {
-          const snapshot = yield* read(threadId)
-          const event = yield* write(threadId, start)
-
-          return { event, snapshot }
-        }),
-      ),
-    commitCell: (threadId, completion, writes, stopped) =>
-      transaction(
-        threadId,
-        Effect.gen(function* () {
-          const { runId, cellId } = completion
-          const events = yield* lifecycle({ threadId, runId, cellId })
-
-          if (
-            !events.some(({ tag }) => tag === 'CellStarted') ||
-            events.some(({ tag }) => tag === 'CellEnded')
-          ) {
-            return yield* Effect.fail('Cell is no longer active.')
-          }
-
-          const merged = writes.length === 0 ? [] : mergeCellValues(yield* read(threadId), writes)
-
-          if (events.some(({ tag }) => tag === 'RunCancelled' || tag === 'RunEnded') || stopped()) {
-            const { checkpoint: _discard, ...cancelled } = completion
-
-            return yield* write(threadId, { ...cancelled, status: 'Interrupted' })
-          }
-
-          if (writes.length === 0) {
-            return yield* write(threadId, completion)
-          }
-
-          if (!merged) {
-            return yield* write(threadId, { ...completion, status: 'Failed' })
-          }
-
-          yield* sql`
-            INSERT INTO thread_cell_values (thread_id, entries) VALUES (${threadId}, ${JSON.stringify(merged)})
-            ON CONFLICT(thread_id) DO UPDATE SET entries = excluded.entries
-          `
-
-          return yield* write(threadId, completion)
-        }),
-      ),
+    startCell: (threadId, start) => record(threadId, startCell(threadId, start)),
+    commitCell: (threadId, completion, writes, stop) =>
+      record(threadId, commitCell(threadId, completion, writes, stop)),
   }
 }
