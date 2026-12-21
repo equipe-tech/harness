@@ -237,6 +237,36 @@ const prepareHistory = Effect.fnUntraced(function* (events: ReadonlyArray<Thread
 
 const prepare = prepareHistory(history)
 
+test('a restored format 1 checkpoint requires full history for archived arguments', () =>
+  Effect.gen(function* () {
+    const { sql, open } = yield* prepareHistory(archivedCalls)
+
+    const [legacy] = yield* sql<{ readonly text: string }>`
+      SELECT json_set(json_remove(checkpoint, '$.toolSources'), '$.format', 1) AS text
+      FROM thread_history_revisions WHERE thread_id = ${thread}
+    `
+
+    if (!legacy?.text) {
+      return yield* Effect.die('Expected a saved checkpoint')
+    }
+
+    const checksum = Bun.hash.wyhash(legacy.text, Bun.hash.wyhash(thread)).toString(16)
+
+    yield* sql`UPDATE thread_history_revisions SET checkpoint = ${legacy.text}, checksum = ${checksum}
+      WHERE thread_id = ${thread}`
+
+    const reader = yield* open
+
+    expect(sequences(yield* reader.readForRun(thread))).not.toContain(4)
+    expect(yield* reader.peek(thread)).toBeUndefined()
+    expect(yield* reader.readForSequence(thread, 10)).toBeUndefined()
+
+    const full = yield* reader.read(thread)
+    const result = yield* Effect.fromResult(recallEvents(full, { sequence: 10 }))
+
+    expect(result).toContain('Arguments:\nread("notes")\n\nOutcome: completed\n\nResult')
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
 test('an oversized tail requires a full read before showing a tool result', () =>
   Effect.gen(function* () {
     const { insert, open } = yield* prepareHistory(archivedCalls)
