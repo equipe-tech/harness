@@ -86,6 +86,7 @@ const historyReader = (
 ) => {
   const saved = readSavedHistory(sql)
   const admit = makeReaderAdmission(2)
+  const admitDetail = makeReaderAdmission(2)
 
   const fullRead = <A, E>(request: Effect.Effect<A, E>) =>
     Effect.flatMap(Effect.serviceOption(sql.transactionService), (transaction) =>
@@ -321,7 +322,7 @@ const historyReader = (
       return
     }
 
-    const loaded = yield* admit.pipe(
+    const loaded = yield* admitDetail.pipe(
       Effect.matchEffect({
         onFailure: (error) =>
           isReaderAdmissionFailure(error) ? Effect.succeed(undefined) : Effect.fail(error),

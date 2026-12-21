@@ -31,6 +31,52 @@ const seeded = Effect.gen(function* () {
 
 const memory = SqliteClient.layer({ filename: ':memory:' })
 
+test('two cold watches leave capacity for cancellation on another thread', () =>
+  Effect.gen(function* () {
+    const cache = yield* makeThreadHistoryCache(yield* seeded)
+    const start = Effect.forkChild({ startImmediately: true })
+    const blocked = yield* Deferred.make<void>()
+    const loading: Array<string> = []
+
+    yield* cache.read(ThreadId.make('warmup'))
+
+    const waiting = yield* Effect.forEach(['left', 'right'], (name) =>
+      Effect.gen(function* () {
+        const id = ThreadId.make(name)
+
+        yield* cache.watch(id)
+
+        return yield* cache.detail(id).pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            loading.push(id)
+
+            return Deferred.await(blocked).pipe(Effect.as(statement))
+          }),
+          start,
+        )
+      }),
+    )
+
+    expect(loading).toEqual(['left', 'right'])
+
+    const cancelled = yield* cache.read(thread).pipe(
+      Effect.provideService(ReaderPriority, 'Cancel'),
+      Effect.provideService(Statement.CurrentTransformer, (statement) => {
+        loading.push(thread)
+
+        return Effect.succeed(statement)
+      }),
+      start,
+    )
+
+    expect(loading).toEqual(['left', 'right', 'held'])
+    expect(yield* Fiber.join(cancelled)).toMatchObject([{ _tag: 'RunEnded', sequence: 1 }])
+
+    yield* Deferred.succeed(blocked, undefined)
+
+    yield* Fiber.joinAll(waiting)
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
 test('a full detail queue gives the workspace a cache miss and leaves decode failures visible', () =>
   Effect.gen(function* () {
     const sql = yield* seeded
