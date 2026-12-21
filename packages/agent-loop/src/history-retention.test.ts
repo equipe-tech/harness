@@ -78,6 +78,39 @@ test('a large displaced history supports a tail read without renewing its idle d
   expect(histories.peek(second)?.usedAt).toBe(1000)
 })
 
+test('promoting a prefix from a weak history cannot displace a resident run', () => {
+  const histories = makeHistoryRetention(2_200_000)
+  const original = queued('a'.repeat(2_100_000))
+  const prior = { _tag: 'RunEnded', runId: RunId.make('earlier') } as const
+  const events = sequenced([prior, ...original.events])
+  const prefix = JSON.stringify(events[0]).length
+  const reduced = { ...original, events: events.slice(1) }
+  const other = queued('b'.repeat(1_800_000))
+
+  histories.retain(first, reduced)
+
+  histories.retain(second, other)
+
+  const weak = histories.get(first)
+
+  if (!weak) {
+    throw new Error('Expected the displaced history to remain reachable')
+  }
+
+  expect(histories.peek(first)?.characters).toBeUndefined()
+  expect(weak).toBe(reduced)
+
+  histories.retainPrefix(first, weak, {
+    ...original,
+    events,
+    characters: prefix + original.characters,
+    sizes: Uint32Array.of(prefix, original.characters),
+  })
+
+  expect(histories.peek(first)?.characters).toBeUndefined()
+  expect(histories.peek(second)).toBe(other)
+})
+
 test('recent large histories have a bounded lookup that respects invalidation', () => {
   const original = queued('a'.repeat(2_100_000))
   const histories = makeHistoryRetention(original.characters)

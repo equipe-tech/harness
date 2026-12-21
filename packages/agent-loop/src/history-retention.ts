@@ -346,7 +346,7 @@ export const makeHistoryRetention = (capacity: number) => {
 
   const retainPrefix = (id: ThreadId, held: HeldHistory, complete: CachedHistory) => {
     const characters = complete.characters - payloadCharacters(held)
-    const cost = 'packed' in held ? held.packed.cost : held.characters
+    const cost = entries.get(id)?.characters ?? reserve.get(id)?.packed.cost ?? 0
 
     if (retained + packed - cost + held.characters + characters > capacity) {
       return complete.events
