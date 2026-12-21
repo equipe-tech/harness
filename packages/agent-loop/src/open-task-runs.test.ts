@@ -124,9 +124,14 @@ test.each(['direct', 'worker'] as const)(
 
       expect(open).toEqual([{ threadId: ThreadId.make('waiting'), sequence: 1 }])
 
+      const projected = writer.query('SELECT thread_id FROM thread_open_task_runs')
+
+      expect(projected.values()).toEqual([['waiting']])
+
       writer.run(`INSERT INTO thread_events (thread_id, sequence, payload)
         VALUES ('waiting', 2, '{"_tag":"RunEnded"}')`)
 
+      expect(projected.values()).toEqual([])
       expect(yield* readOpenTaskRuns(filename)).toEqual([])
     }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise),
 )
