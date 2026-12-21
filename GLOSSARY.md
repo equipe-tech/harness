@@ -239,8 +239,12 @@ _Avoid_: Cell checkpoint, session snapshot
 An event that replaces older entries in the model context with a compiled summary to fit its size. The thread keeps the older events.
 _Avoid_: Summarization, truncation
 
+**Search cursor**:
+The last event sequence covered by the search index for a thread, tied to a history revision, schema and index format. A later lookup can extend the index after an append.
+_Avoid_: Run checkpoint, compaction boundary
+
 **Recall**:
-A read of stored thread events by the model, by keyword or by sequence. It reaches events that a compaction removed from the model context.
+A model's request for evidence from stored events by topic, keyword, typed filters or sequence. It reaches events that a compaction removed from the model context.
 _Avoid_: Memory, retrieval
 
 ## Coordination

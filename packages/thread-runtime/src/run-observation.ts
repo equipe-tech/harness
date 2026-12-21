@@ -104,6 +104,7 @@ export const observeRun = Layer.effectContext(
       read: store.read,
       readForSequence: store.readForSequence,
       evidence: store.evidence,
+      searchLog: store.searchLog,
       readLog: store.readLog,
       queryLog: store.queryLog,
       readForFollow: store.readForFollow,

@@ -168,7 +168,7 @@ const unpack = Option.liftThrowable((row: typeof Output.Type) => {
   return row.partial ? body + '\n[Output clipped before retention.]' : body
 })
 
-const isPreview = (event: ThreadEvent) =>
+export const isOutputPreview = (event: ThreadEvent) =>
   event._tag === 'ToolCallFinished' &&
   !event.nested &&
   textOf(event.outcome)?.includes('[Output truncated.')
@@ -253,14 +253,14 @@ const previewSequences = (
     event._tag === 'ToolCallFinished' &&
     event.sequence >= from &&
     event.sequence <= through &&
-    isPreview(event) &&
+    isOutputPreview(event) &&
     !hidden.has(callKey(event.runId, event.toolCallId))
       ? [event.sequence]
       : [],
   )
 }
 
-const loadRetainedOutputs = Effect.fnUntraced(function* (
+export const loadRetainedOutputs = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   id: ThreadId,
   events: ReadonlyArray<ThreadEvent>,

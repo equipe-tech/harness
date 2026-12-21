@@ -1,0 +1,219 @@
+import { Database } from 'bun:sqlite'
+import { expect, test } from 'bun:test'
+import { join } from 'node:path'
+
+import { BunFileSystem } from '@effect/platform-bun'
+import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadEventData } from '@harness/contracts/thread-event'
+import { Effect, FileSystem } from 'effect'
+import { Statement } from 'effect/sql'
+
+import { threadDatabaseWorkers } from './thread-database.ts'
+import { ThreadStore } from './thread-store.ts'
+
+const id = ThreadId.make('source')
+const foreign = ThreadId.make('foreign')
+const runId = RunId.make('trip')
+const inputId = InputId.make('unconfirmed')
+
+const input: ThreadEventData = {
+  _tag: 'InputQueued',
+  inputId,
+  text: 'Windward island',
+  delivery: 'Interrupt',
+  attachments: [],
+  mentions: [],
+}
+
+const answer = (text: string): ThreadEventData => ({
+  _tag: 'ItemCompleted',
+  runId,
+  responseId: ResponseId.make('r'),
+  item: { _tag: 'AssistantText', text },
+})
+
+const lookup = (store: ThreadStore['Service'], search: string, thread = id) =>
+  store.searchLog(thread, { search }, () => [])
+
+const open = <A, E>(filename: string, program: Effect.Effect<A, E, ThreadStore>) =>
+  program.pipe(
+    Effect.provide(ThreadStore.sqlite(filename)),
+    Effect.provide(threadDatabaseWorkers(filename)),
+  )
+
+test('ranked search resumes after restart, indexes a late acceptance once and isolates concurrent threads', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'search.sqlite')
+
+    yield* open(
+      filename,
+      Effect.gen(function* () {
+        const store = yield* ThreadStore
+
+        yield* store.appendBatch(id, [input, answer('Windward forecast')])
+
+        yield* store.append(foreign, answer('Windward private weather'))
+
+        using db = new Database(filename)
+
+        expect(db.query('SELECT * FROM thread_search_state').all()).toEqual([])
+
+        expect((yield* lookup(store, 'windward')).events.map((event) => event.sequence)).toEqual([
+          2,
+        ])
+
+        expect(db.query('SELECT through,records FROM thread_search_state').all()).toEqual([
+          { through: 2, records: 1 },
+        ])
+      }),
+    )
+
+    yield* open(
+      filename,
+      Effect.gen(function* () {
+        const store = yield* ThreadStore
+
+        yield* store.append(id, { _tag: 'InputAccepted', inputId, runId })
+
+        const answers = yield* Effect.all(
+          [lookup(store, 'windward'), lookup(store, 'windward', foreign), lookup(store, 'island')],
+          { concurrency: 'unbounded' },
+        )
+
+        expect(answers.map((page) => page.events.map((event) => event.text))).toEqual([
+          ['Windward forecast', 'Windward island'],
+          ['Windward private weather'],
+          ['Windward island'],
+        ])
+
+        using db = new Database(filename)
+
+        expect(
+          db.query('SELECT through,records FROM thread_search_state ORDER BY thread_id').all(),
+        ).toEqual([
+          { through: 1, records: 1 },
+          { through: 3, records: 2 },
+        ])
+
+        db.run('UPDATE thread_events SET payload=? WHERE thread_id=? AND sequence=2', [
+          JSON.stringify(answer('Updated sailing plan')),
+          id,
+        ])
+
+        expect((yield* lookup(store, 'forecast')).events).toEqual([])
+
+        expect((yield* lookup(store, 'sailing')).events).toMatchObject([
+          { sequence: 2, text: 'Updated sailing plan' },
+        ])
+
+        expect((yield* lookup(store, 'private')).events).toEqual([])
+      }),
+    )
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
+
+test('keeps arguments and consumes delayed receipts across the search page boundary', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'pages.sqlite')
+
+    yield* open(
+      filename,
+      Effect.gen(function* () {
+        const store = yield* ThreadStore
+        const toolCallId = ToolCallId.make('booking')
+        const pending: ThreadEventData = { _tag: 'ToolCallStarted', runId, toolCallId }
+
+        yield* store.appendBatch(id, [
+          input,
+          {
+            _tag: 'ItemCompleted',
+            runId,
+            responseId: ResponseId.make('r'),
+            item: {
+              _tag: 'ToolCall',
+              toolCallId,
+              name: 'read',
+              arguments: { path: 'Seaside.txt' },
+            },
+          },
+          ...Array.from({ length: 511 }, () => pending),
+          { _tag: 'InputAccepted', inputId, runId },
+          {
+            _tag: 'ToolCallFinished',
+            runId,
+            toolCallId,
+            outcome: { _tag: 'Completed', content: 'Confirmed' },
+          },
+        ])
+
+        const found = yield* lookup(store, 'seaside')
+
+        expect(found.counts).toEqual({ user: 1, assistant: 0, tool: 1 })
+        expect(found.events).toMatchObject([{ sequence: 515, label: 'tool result of read' }])
+        expect((yield* lookup(store, 'windward')).events).toMatchObject([{ sequence: 1 }])
+
+        using db = new Database(filename)
+
+        expect(db.query('SELECT through,records FROM thread_search_state').get()).toEqual({
+          through: 515,
+          records: 2,
+        })
+      }),
+    )
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
+
+test('broad local searches reuse the same ranking corpus until a new event or revision changes it', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'broad.sqlite')
+
+    yield* open(
+      filename,
+      Effect.gen(function* () {
+        const store = yield* ThreadStore
+
+        yield* store.appendBatch(
+          id,
+          Array.from({ length: 300 }, () => answer('Forecast today')),
+        )
+
+        expect((yield* lookup(store, 'forecast')).events.map((entry) => entry.sequence)).toEqual([
+          300, 299, 298, 297, 296,
+        ])
+
+        let reads = 0
+
+        const search = lookup(store, 'today').pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            if (statement.compile()[0].includes('e.payload')) {
+              reads++
+            }
+
+            return Effect.succeed(statement)
+          }),
+        )
+
+        expect((yield* search).counts).toEqual({ assistant: 300, user: 0, tool: 0 })
+        expect(reads).toBe(0)
+
+        yield* store.append(id, answer('Forecast today'))
+
+        expect((yield* search).events[0]?.sequence).toBe(301)
+
+        using db = new Database(filename)
+
+        db.run('UPDATE thread_events SET payload=? WHERE sequence=301', [
+          JSON.stringify(answer('Earlier news')),
+        ])
+
+        expect((yield* search).events[0]?.sequence).toBe(300)
+
+        expect(
+          (yield* store.searchLog(id, { search: 'today', through: 2 }, () => [])).events.map(
+            ({ sequence }) => sequence,
+          ),
+        ).toEqual([2, 1])
+      }),
+    )
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))

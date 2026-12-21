@@ -25,7 +25,7 @@ type Catalog = ReturnType<typeof codeModeCatalog>
 const simulatedExec = (catalog: Catalog, output: string): Catalog => ({
   ...catalog,
   exec: {
-    definition: catalog.exec.definition,
+    ...catalog.exec,
     bind: () =>
       catalog.exec.bind(({ code }) =>
         code === execCode

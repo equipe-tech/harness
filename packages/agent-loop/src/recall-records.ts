@@ -16,7 +16,11 @@ export type RecallableEvent = {
   readonly text: string
 }
 
-type ToolCall = { readonly name: string; readonly arguments: Schema.Json }
+type ToolCall = {
+  readonly name: string
+  readonly arguments: Schema.Json
+  readonly sequence: number
+}
 
 export const recallResults = (events: ReadonlyArray<ThreadEvent>): ReadonlySet<string> => {
   const observed = new Map<string, string>()
@@ -136,9 +140,15 @@ export const recallSources = (events: ReadonlyArray<ThreadEvent>): Sources => {
 
   for (const event of events) {
     if (event._tag === 'ItemCompleted' && event.item._tag === 'ToolCall') {
-      calls.set(callKey(event.runId, event.item.toolCallId), event.item)
+      calls.set(callKey(event.runId, event.item.toolCallId), {
+        ...event.item,
+        sequence: event.sequence,
+      })
     } else if (event._tag === 'ToolCallStarted' && event.nested) {
-      calls.set(callKey(event.runId, event.toolCallId, event.nested.cellId), event.nested)
+      calls.set(callKey(event.runId, event.toolCallId, event.nested.cellId), {
+        ...event.nested,
+        sequence: event.sequence,
+      })
     } else if (event._tag === 'InputAccepted') {
       accepted.add(event.inputId)
     }

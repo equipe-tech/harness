@@ -13,7 +13,7 @@ import { batchThreadLookup } from './database-statements.ts'
 import { decodeTaskProgress } from './open-task-runs.ts'
 import { ThreadReadPolicy } from './reader-admission.ts'
 import { makeThreadHistoryCache } from './thread-history-cache.ts'
-import { makeThreadLog } from './thread-log.ts'
+import { makeLogSearch } from './thread-log.ts'
 import { matchesJournalCoverage, workspaceChanges } from './workspace-change-journal.ts'
 import type { JournalCoverage } from './workspace-change-journal.ts'
 
@@ -159,7 +159,7 @@ const openServerDatabase = Effect.fnUntraced(function* (
     monitor: reader.monitor,
     trackVersions: reader.trackVersions,
     history: histories,
-    queryLog: yield* makeThreadLog,
+    search: yield* makeLogSearch,
     taskProgress: (threads: ReadonlyArray<ThreadId> | null) =>
       Effect.flatMap(reader.taskProgress(threads), decodeOptionalTaskProgress),
     workspaceSnapshot: reader.workspaceSnapshot,

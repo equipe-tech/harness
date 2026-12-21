@@ -1,0 +1,32 @@
+# ADR-0092: Persist thread search cursors
+
+**Date:** 2026-12-21
+
+**Status:** Accepted
+
+**Supersedes:** Items 3 and 4 of [ADR-0079](0079-index-thread-history-on-demand.md).
+
+## Context
+
+A search for one filename should survive a restart without replaying every message and tool outcome. Many threads never need ranked search. A frequent word can match almost every message. Reading and indexing all those hits for each new query can cost more than scanning the thread. Sharing a ranking table between independent threads would let unrelated text affect results.
+
+## Decision
+
+Build a disposable, contentless SQLite FTS5 index when a ranked search needs it. Use that index to locate candidate sequences. Read the evidence from the event log and rank it within the permitted thread.
+
+1. The [log projection](../../../packages/agent-loop/src/thread-log.ts) recognizes accepted human input, answers, assistant text and tool receipts. It excludes continuations and recall echoes. Sequence and time intervals are inclusive. A file filter and an operation must match the same declared file. A related event must be visible and belong to the same run. English and Portuguese wording can locate a possible correction, decision or reason. These hints apply only to human and assistant text.
+2. The [index builder](../../../packages/agent-loop/src/search-cursor.ts) reads up to 512 new events at a time. It resolves delayed input acceptances and tool metadata across page boundaries. A transaction publishes positions, receipt links, filter values, checksums, postings and the last covered sequence together. A competing publication changes the cursor and forces a fresh read. A plain append only extends the index on the next ranked lookup.
+3. The cursor binds the thread, format, history revision, schema, sequence and record count. A replacement, deletion, missing posting count or inconsistent candidate invalidates the projection. The reader can rebuild it or fall back to a bounded log read. No cursor changes an event, a run checkpoint or a compaction boundary.
+4. The [reader](../../../packages/agent-loop/src/saved-search.ts) constructs a literal OR expression of up to 16 words. A scope term reduces the posting list. A separate exact thread predicate and the access check determine which records can be read. Counts cover the filtered sources before the text match. A search normally reopens the candidate events and checks their projected text and metadata against their stored checksums. The ranking corpus consists of those eligible matches.
+5. For an unfiltered local lookup with over 256 matches, rank the entire bounded thread when it fits and has no shortened tool previews. Retain only the sequence, time, label and text needed for ranking under the current cursor. Each reuse requires a matching cursor in a new read transaction. Changing a filter or sharing a thread cannot reuse that projection.
+6. The [ranker](../../../packages/agent-loop/src/thread-log-index.ts) uses BM25 and newer sequences first on ties. It shares the 16 MiB SQLite page budget across at most 64 thread tables. Retained text totals at most 8,388,608 UTF-16 code units. Whole-thread projections retain at most 65,536 records in aggregate. An individual projection still allows 16,384 records. The [reader](../../../packages/agent-loop/src/saved-thread-log.ts) checks its 32 MiB payload and 49,152 row budgets before decoding. Retained outputs have a [separate expansion budget](0091-retain-tool-output-with-its-event.md).
+
+## Alternatives considered
+
+- **Update every search index on append.** This makes the normal write path pay for unread indexes.
+- **Use global term statistics.** Other threads would influence the order of a thread's hits.
+- **Store another copy of each message for snippets.** That would increase disk use and put another copy of sensitive text on the deletion path.
+
+## Consequences
+
+The first ranked search adds CPU, database pages and WAL traffic. Later selective lookups read fewer events. Whole-thread and candidate-only ranking can produce different orders. SQLite retains searchable tokens and filter metadata even with contentless FTS. Protect the index like the underlying database. The [schema](../../../packages/agent-loop/src/search-schema.ts) removes postings with their records and invalidates state on edits and deletion. An ordinary count or recent listing needs no index build.

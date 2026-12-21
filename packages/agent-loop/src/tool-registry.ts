@@ -179,7 +179,7 @@ export const compileTool = <A, O extends ToolOutput = ToolOutput>(spec: ToolSpec
       ),
   })
 
-  return { definition, bind }
+  return { definition, bind, fileOperations: operations }
 }
 
 export const defineTool = <A, O extends ToolOutput>(

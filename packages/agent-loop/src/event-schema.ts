@@ -14,6 +14,7 @@ import {
 } from './open-task-runs.ts'
 import { installProjectionRevisions, projectionRevisionsReady } from './projection-revisions.ts'
 import { installRetainedOutputs, retainedOutputsReady } from './retained-output.ts'
+import { installSearchStorage, searchStorageReady } from './search-schema.ts'
 import { serverDatabase, threadDatabaseWriter } from './thread-database.ts'
 import { assistantText, lifecycleEvent, receiptEvent } from './thread-event-filters.ts'
 import { installWorkspaceState, workspaceStateStatus } from './thread-workspace-state.ts'
@@ -64,6 +65,7 @@ const needsEventMigration = Effect.fnUntraced(function* (reader: SqlClient.SqlCl
     (yield* workspaceStateStatus(reader)) !== 'Ready' ||
     !(yield* cellStorageReady(reader)) ||
     !(yield* retainedOutputsReady(reader)) ||
+    !(yield* searchStorageReady(reader)) ||
     !(yield* historyRevisionCoverage(reader)).ready
   )
 })
@@ -140,6 +142,8 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
       yield* installRetainedOutputs(sql)
 
       yield* installHistoryRevisions(sql)
+
+      yield* installSearchStorage(sql)
 
       if (server) {
         yield* installProjectionRevisions(sql)

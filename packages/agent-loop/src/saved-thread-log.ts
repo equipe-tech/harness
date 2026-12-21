@@ -6,9 +6,12 @@ import { Effect, Option, Schema } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 
 import { toolSourceSequences } from './archived-tool-sources.ts'
-import { waitedCell, waitToolName } from './cell-collection.ts'
+import { callKey, waitedCell, waitToolName } from './cell-collection.ts'
 import type { CachedHistory } from './history-retention.ts'
+import { permittedBounds, sharedEvents } from './log-access.ts'
+import type { LogAccess } from './log-access.ts'
 import { recallToolName } from './recall-records.ts'
+import { loadRetainedOutputs } from './retained-output.ts'
 import { readHistoryRows } from './saved-thread-history.ts'
 import type { SavedRow } from './saved-thread-history.ts'
 import { assistantText, lifecycleEvent, receiptEvent } from './thread-event-filters.ts'
@@ -92,6 +95,18 @@ const readBatches = (sql: SqlClient.SqlClient, id: ThreadId, tools = true) => {
   })
 }
 
+export const readLogPositions = (
+  sql: SqlClient.SqlClient,
+  id: ThreadId,
+  positions: ReadonlyArray<number>,
+) =>
+  readBatches(
+    sql,
+    id,
+  )(sql`sequence IN (SELECT value FROM json_each(${JSON.stringify(positions)}))`).pipe(
+    Effect.map((events) => events.sort((left, right) => left.sequence - right.sequence)),
+  )
+
 type Finished = Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>
 
 const toolMetadata = Effect.fnUntraced(function* (
@@ -144,6 +159,85 @@ const toolMetadata = Effect.fnUntraced(function* (
   return metadata.concat(nested)
 })
 
+const previousCalls = (events: ReadonlyArray<ThreadEvent>) => {
+  const known = new Set<string>()
+  const missing: Array<Finished> = []
+
+  for (const event of events) {
+    if (event._tag === 'ItemCompleted' && event.item._tag === 'ToolCall') {
+      if (event.item.name !== waitToolName) {
+        known.add(callKey(event.runId, event.item.toolCallId))
+      }
+    } else if (event._tag === 'ToolCallStarted' && event.nested) {
+      known.add(callKey(event.runId, event.toolCallId, event.nested.cellId))
+    } else if (
+      event._tag === 'ToolCallFinished' &&
+      !known.has(callKey(event.runId, event.toolCallId, event.nested?.cellId))
+    ) {
+      missing.push(event)
+    }
+  }
+
+  return missing
+}
+
+export const readIndexEvents = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  id: ThreadId,
+  after: number,
+  through: number,
+  final: boolean,
+) {
+  const read = readBatches(sql, id)
+  const page = yield* read(sql`sequence > ${after} AND sequence <= ${through}`)
+
+  page.sort((left, right) => left.sequence - right.sequence)
+
+  if (!final) {
+    const close = page.findLastIndex(
+      (event) => event._tag === 'RunEnded' || event._tag === 'RunCancelled',
+    )
+
+    if (close >= page.length / 2) {
+      page.length = close + 1
+    }
+  }
+
+  if (!after) {
+    return page
+  }
+
+  const queued = new Set(
+    page.flatMap((event) => (event._tag === 'InputQueued' ? [event.inputId] : [])),
+  )
+
+  const delayed = page.flatMap((event) =>
+    event._tag === 'InputAccepted' && !queued.has(event.inputId) ? [event.inputId] : [],
+  )
+
+  const missing = previousCalls(page)
+
+  if (!delayed.length && !missing.length) {
+    return page
+  }
+
+  const inputs = delayed.length
+    ? yield* read(sql`
+    sequence <= ${after} AND ${receiptEvent(sql)}
+    AND json_extract(payload,'$.inputId') IN (SELECT value FROM json_each(${JSON.stringify(delayed)}))
+    AND json_extract(payload,'$._tag')='InputQueued'`)
+    : []
+
+  const calls = missing.length ? yield* toolMetadata(sql, read, missing, through + 1) : []
+
+  return page
+    .concat(
+      inputs,
+      calls.filter((event) => event.sequence <= after),
+    )
+    .sort((left, right) => left.sequence - right.sequence)
+})
+
 export const readSavedLog = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   id: ThreadId,
@@ -151,17 +245,16 @@ export const readSavedLog = Effect.fnUntraced(function* (
 ) {
   const read = readBatches(sql, id, source === undefined || source === 'tool')
 
-  let events = yield* read(
-    sql`sequence BETWEEN ${from} AND ${through} AND ${candidates(sql, source)}`,
-    logRecordLimit,
-  )
+  const selected = sql`sequence BETWEEN ${from} AND ${through}`
+
+  let events = yield* read(sql`${selected} AND ${candidates(sql, source)}`, logRecordLimit)
 
   const inputs = events.flatMap((event) => (event._tag === 'InputQueued' ? [event.inputId] : []))
   const results = events.filter((event) => event._tag === 'ToolCallFinished')
 
   if (inputs.length > 0) {
     const acceptances = yield* read(sql`
-      sequence > ${from} AND ${lifecycleEvent(sql)}
+      sequence >= ${from} AND ${lifecycleEvent(sql)}
       AND json_extract(payload, '$._tag') = 'InputAccepted'
       AND json_extract(payload, '$.inputId') IN (SELECT value FROM json_each(${JSON.stringify(inputs)}))
     `)
@@ -332,13 +425,31 @@ export const readEventSources = Effect.fnUntraced(function* (
   return independent(events) ? events : undefined
 })
 
-export const makeLogReader = (sql: SqlClient.SqlClient) => (id: ThreadId, query: LogQuery) =>
-  sql
-    .withTransaction(readSavedLog(sql, id, query))
-    .pipe(
-      Effect.mapError((error) =>
-        error._tag === 'ToolFailure'
-          ? error
-          : new ToolFailure({ message: 'Could not read the thread events.' }),
-      ),
-    )
+export const visibleLog = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  id: ThreadId,
+  query: LogQuery,
+  filename: string,
+  access?: LogAccess,
+) {
+  const bounds = yield* permittedBounds(sql, id, query, access)
+  const selected = yield* readSavedLog(sql, id, bounds)
+  const events = yield* loadRetainedOutputs(sql, id, selected, 1, Number.MAX_SAFE_INTEGER, filename)
+
+  return access ? sharedEvents(events) : events
+})
+
+export const makeLogReader =
+  (sql: SqlClient.SqlClient, filename: string) =>
+  (id: ThreadId, query: LogQuery, access?: LogAccess) =>
+    sql
+      .withTransaction(
+        access ? visibleLog(sql, id, query, filename, access) : readSavedLog(sql, id, query),
+      )
+      .pipe(
+        Effect.mapError((error) =>
+          error._tag === 'ToolFailure'
+            ? error
+            : new ToolFailure({ message: 'Could not read the thread events.' }),
+        ),
+      )
