@@ -13,7 +13,7 @@ import type { ThreadTail } from './thread-outputs.ts'
 import type { ThreadRevision, WorkspaceReader } from './workspace.ts'
 
 type Sent = {
-  readonly revision: Omit<ThreadRevision, 'readSequence'>
+  readonly revision: Omit<ThreadRevision, 'readSequence' | 'quotaCheck'>
   readonly sequence: number
   readonly completedSequence: number | undefined
   readonly status: ThreadDetail['status']
@@ -167,20 +167,22 @@ export const watchThread = (
         }
       })
 
+      const sameDetail = (previous: Sent, revision: Sent['revision'], pending?: PendingChanges) =>
+        !pending?.has('Branch') && Equal.equals(previous.revision, revision) && !ahead()
+
       const refresh = Effect.fnUntraced(function* (
         priority: Priority,
         pending?: PendingChanges,
       ): Effect.fn.Return<ThreadFrame | undefined, WorkspaceError> {
         reads.mark()
 
-        const { readSequence, ...revision } = yield* reader.revision(id)
+        const { readSequence, quotaCheck, ...revision } = yield* reader.revision(id)
 
-        if (
-          sent !== undefined &&
-          !pending?.has('Branch') &&
-          Equal.equals(sent.revision, revision) &&
-          !ahead()
-        ) {
+        if (sent !== undefined && sameDetail(sent, revision, pending)) {
+          if (idle) {
+            idle = { ...idle, quotaCheck }
+          }
+
           const status = changedReadStatus(sent, readSequence)
 
           if (status === undefined) {
@@ -194,7 +196,7 @@ export const watchThread = (
           }
         }
 
-        const { detail, events, current, live } = yield* readCurrent(priority)
+        const { detail, events, current, live, quotaCheck: observed } = yield* readCurrent(priority)
         const unseen = unseenTextEvents(current, detail.sequence, events)
         const streaming = streamingText(current, detail.sequence, unseen)
 
@@ -209,6 +211,7 @@ export const watchThread = (
 
         idle = {
           id,
+          quotaCheck: observed,
           cwd: detail.cwd,
           branch: detail.branch ?? null,
           live,

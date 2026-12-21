@@ -5,10 +5,12 @@ import { Effect, Option, RcRef, Schedule, Semaphore } from 'effect'
 
 import { readCheckout } from './git-checkout.ts'
 import { watchMeters } from './idle-thread-meters.ts'
+import type { QuotaCheck } from './idle-thread-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
 
 export type IdleThreadView = {
   readonly id: ThreadId
+  readonly quotaCheck?: QuotaCheck | undefined
   readonly cwd: string | undefined
   readonly branch: string | null
   readonly live: boolean | null
@@ -77,10 +79,12 @@ const verifyCheckouts = (checkouts: ReadonlyMap<string, ReadonlyArray<Watch>>) =
 const verifyViews = Effect.fnUntraced(function* (
   filename: string,
   subscribed: ReadonlySet<Watch>,
+  meters: ReturnType<typeof watchMeters>,
   running?: ReadonlySet<ThreadId>,
 ) {
   const checkouts = new Map<string, Array<Watch>>()
   const runs = new Map<ThreadId, Array<Watch>>()
+  let due: Effect.Success<typeof meters> | undefined
 
   for (const watch of subscribed) {
     const view = watch.view()
@@ -89,6 +93,16 @@ const verifyViews = Effect.fnUntraced(function* (
       watch.wake()
 
       continue
+    }
+
+    if (view.quotaCheck) {
+      due ??= yield* meters
+
+      if (due(view.quotaCheck)) {
+        watch.wake()
+
+        continue
+      }
     }
 
     if (view.checkRun) {
@@ -112,15 +126,12 @@ export const makeIdleThreads = Effect.fnUntraced(function* (
   sources: MeterSources,
   running?: ReadonlySet<ThreadId>,
 ) {
-  const meters = watchMeters(sources)
-
   const active = yield* RcRef.make({
     acquire: Effect.gen(function* () {
       const subscribed = new Set<Watch>()
+      const meters = watchMeters(sources)
       let databaseChanged: Effect.Effect<boolean> = Effect.succeed(true)
       let baselineChanged = false
-
-      meters.reset()
 
       const permit = yield* Semaphore.make(1)
 
@@ -137,15 +148,13 @@ export const makeIdleThreads = Effect.fnUntraced(function* (
       }).pipe(Effect.forkScoped({ startImmediately: true }))
 
       const inspect = Effect.gen(function* () {
-        if (baselineChanged || (yield* databaseChanged) || (yield* meters.refresh)) {
+        if (baselineChanged || (yield* databaseChanged)) {
           baselineChanged = false
-
-          meters.reset()
 
           return yield* refresh
         }
 
-        yield* verifyViews(filename, subscribed, running)
+        yield* verifyViews(filename, subscribed, meters, running)
       })
 
       const tick = inspect.pipe(
@@ -173,5 +182,5 @@ export const makeIdleThreads = Effect.fnUntraced(function* (
     )
   })
 
-  return { subscribe, sources: meters.sources }
+  return { subscribe }
 })

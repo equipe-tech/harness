@@ -1,58 +1,41 @@
-import { Clock, Effect, Equal } from 'effect'
+import type { ProviderAccount } from '@harness/agent-loop/model-provider'
+import { Array, Clock, Effect, Equal } from 'effect'
 
 import type { MeterSources } from './workspace-meters.ts'
 
+export type QuotaCheck = {
+  readonly provider: ProviderAccount['provider']
+  readonly accounts: ReadonlyArray<string>
+  readonly readAt: number
+  readonly expiresAt: number
+}
+
+export const quotaAccounts = (listed: ReadonlyArray<ProviderAccount>) => {
+  const ids = (provider: ProviderAccount['provider']) =>
+    Array.dedupe(
+      listed
+        .values()
+        .filter((account) => account.provider === provider)
+        .map(({ id }) => id),
+    )
+
+  return { Claude: ids('Claude'), Codex: ids('Codex') }
+}
+
 export const watchMeters = (sources: MeterSources) => {
-  let previous: ReadonlyArray<readonly [string, string]> | undefined
-  let changed = false
   let lastCheck = 0
-  let expiresAt = Infinity
 
-  const accounts = Effect.map(sources.accounts, (listed) => {
-    const current = listed.map(({ provider, id }) => [provider, id] as const)
-
-    if (previous !== undefined && !Equal.equals(previous, current)) {
-      changed = true
-    }
-
-    previous = current
-
-    return listed
-  })
-
-  const reset = () => {
-    previous = undefined
-
-    expiresAt = Infinity
-
-    changed = false
-  }
-
-  const refresh = Effect.gen(function* () {
-    if (previous !== undefined) {
-      yield* accounts
-    }
-
+  return Effect.gen(function* () {
+    const accounts = quotaAccounts(yield* sources.accounts)
     const now = yield* Clock.currentTimeMillis
-    const due = changed || now >= expiresAt || now < lastCheck
+    const previous = lastCheck
 
     lastCheck = now
 
-    return due
+    return (check: QuotaCheck) =>
+      now < previous ||
+      now < check.readAt ||
+      now >= check.expiresAt ||
+      !Equal.equals(accounts[check.provider], check.accounts)
   })
-
-  const tracked: MeterSources = {
-    ...sources,
-    accounts,
-    quotaChanges: {
-      expires: (deadline) => {
-        expiresAt = Math.min(expiresAt, deadline)
-      },
-      retry: () => {
-        changed = true
-      },
-    },
-  }
-
-  return { sources: tracked, refresh, reset }
 }

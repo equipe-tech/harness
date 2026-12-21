@@ -44,6 +44,16 @@ const summaryFields = (
   title,
 })
 
+export const threadStartup = ({
+  request,
+  revision,
+  failure,
+}: typeof ThreadStart.Type): NonNullable<ThreadDetail['startup']> => ({
+  request,
+  revision,
+  ...(failure !== null && { failure }),
+})
+
 export const startingSummary = (
   sources: MeterSources,
   { id, request, projectName, failure, startedAt }: typeof ThreadStart.Type,

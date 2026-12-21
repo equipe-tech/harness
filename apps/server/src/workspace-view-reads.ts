@@ -23,6 +23,8 @@ export const makeThreadViewReads = Effect.fnUntraced(function* (
 
   return {
     checkout: branches ? (cwd: string) => Cache.get(branches, cwd) : readCheckout,
-    quotaFor: quotas ? yield* makeQuotaReader(sql, sources, ids) : () => Effect.succeed(undefined),
+    quotaFor: quotas
+      ? yield* makeQuotaReader(sql, sources, ids)
+      : () => Effect.succeed({ quota: undefined, quotaCheck: undefined }),
   }
 })

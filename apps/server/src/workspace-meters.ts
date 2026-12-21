@@ -8,8 +8,10 @@ import { claudeModelFamily } from '@harness/contracts/provider-quota'
 import type { Quota } from '@harness/contracts/provider-quota'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { Effect } from 'effect'
+import { Clock, Effect, Result } from 'effect'
 import type { SqlClient } from 'effect/sql'
+
+import { quotaAccounts } from './idle-thread-meters.ts'
 
 export type MeterSources = {
   readonly models: ReadonlyArray<ModelCapability>
@@ -19,10 +21,6 @@ export type MeterSources = {
     readonly worker: ReadonlyArray<ToolDefinition>
   }
   readonly accounts: Effect.Effect<ReadonlyArray<ProviderAccount>>
-  readonly quotaChanges?: {
-    readonly expires: (deadline: number) => void
-    readonly retry: () => void
-  }
 }
 
 export const noMeterSources: MeterSources = {
@@ -105,18 +103,7 @@ export const makeQuotaReader = Effect.fnUntraced(function* (
 ) {
   const read = yield* readQuotaBatch(sql, ids.length)
 
-  const readWindow: typeof read = (target) =>
-    read(target).pipe(
-      Effect.map((quota) => {
-        if (quota) {
-          sources.quotaChanges?.expires(quota.resetsAt)
-        }
-
-        return quota
-      }),
-    )
-
-  const accounts = yield* Effect.cached(sources.accounts)
+  const accounts = yield* Effect.cached(Effect.map(sources.accounts, quotaAccounts))
 
   const bindings = yield* Effect.cached(
     sql<{ readonly id: ThreadId; readonly account: string | null }>`
@@ -125,36 +112,66 @@ export const makeQuotaReader = Effect.fnUntraced(function* (
     `.pipe(Effect.map((rows) => new Map(rows.map(({ id, account }) => [id, account])))),
   )
 
-  return Effect.fnUntraced(
-    function* (
-      provider: ThreadSummary['provider'],
-      id?: ThreadId,
-      preferred?: string | null,
-      model?: string,
-    ) {
-      const listed = (yield* accounts)
-        .filter((account) => account.provider === provider)
-        .map(({ id: account }) => account)
+  const select = Effect.fnUntraced(function* (
+    readWindow: typeof read,
+    listed: ReadonlyArray<string>,
+    provider: ThreadSummary['provider'],
+    id?: ThreadId,
+    preferred?: string | null,
+    model?: string,
+  ) {
+    if (listed.length === 0) {
+      return provider === 'Claude' ? yield* readWindow({ provider, model }) : undefined
+    }
 
-      if (listed.length === 0) {
-        return provider === 'Claude' ? yield* readWindow({ provider, model }) : undefined
-      }
+    const bound = id ? (yield* bindings).get(id) : undefined
 
-      const bound = id ? (yield* bindings).get(id) : undefined
+    const chosen = [bound, preferred].find(
+      (candidate): candidate is string =>
+        typeof candidate === 'string' && listed.includes(candidate),
+    )
 
-      const chosen = [bound, preferred].find(
-        (candidate): candidate is string =>
-          typeof candidate === 'string' && listed.includes(candidate),
+    return chosen !== undefined
+      ? yield* readWindow({ provider, account: chosen, model })
+      : yield* defaultQuota(readWindow, provider, listed, model)
+  })
+
+  return Effect.fnUntraced(function* (
+    provider: ThreadSummary['provider'],
+    id?: ThreadId,
+    preferred?: string | null,
+    model?: string,
+  ) {
+    const listed = (yield* accounts)[provider]
+    const clock = yield* Clock.Clock
+    let readAt = clock.currentTimeMillisUnsafe()
+    let expiresAt = Infinity
+
+    const readWindow: typeof read = (target) =>
+      read(target).pipe(
+        Effect.map((quota) => {
+          readAt = Math.max(readAt, clock.currentTimeMillisUnsafe())
+
+          if (quota) {
+            expiresAt = Math.min(expiresAt, quota.resetsAt)
+          }
+
+          return quota
+        }),
       )
 
-      return chosen !== undefined
-        ? yield* readWindow({ provider, account: chosen, model })
-        : yield* defaultQuota(readWindow, provider, listed, model)
-    },
-    Effect.orElseSucceed(() => {
-      sources.quotaChanges?.retry()
+    const selected = yield* Effect.result(
+      select(readWindow, listed, provider, id, preferred, model),
+    )
 
-      return undefined
-    }),
-  )
+    return {
+      quota: Result.getOrUndefined(selected),
+      quotaCheck: {
+        provider,
+        accounts: listed,
+        readAt,
+        expiresAt: Result.isFailure(selected) ? -Infinity : expiresAt,
+      },
+    }
+  })
 })
