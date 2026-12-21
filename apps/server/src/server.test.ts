@@ -543,6 +543,7 @@ test('lists saved threads before the event table exists', async () => {
   expect(result.revision).toEqual({
     sequence: 0,
     readSequence: 0,
+    cwd: '/work/cases',
     branch: null,
     live: false,
     model: 'gpt-6.2-sol',
@@ -554,5 +555,6 @@ test('lists saved threads before the event table exists', async () => {
     projectName: null,
     pinnedAt: null,
     quota: undefined,
+    quotaCheck: undefined,
   })
 })

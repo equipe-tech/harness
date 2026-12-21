@@ -1,58 +1,41 @@
+import type { ProviderAccount } from '@harness/agent-loop/model-provider'
 import { Clock, Effect, Equal } from 'effect'
 
 import type { MeterSources } from './workspace-meters.ts'
 
-export const watchMeters = (sources: MeterSources) => {
-  let previous: ReadonlyArray<readonly [string, string]> | undefined
-  let changed = false
-  let lastCheck = 0
-  let expiresAt = Infinity
+export type QuotaCheck = {
+  readonly provider: ProviderAccount['provider']
+  readonly accounts: ReadonlyArray<string>
+  readonly readAt: number
+  readonly expiresAt: number
+}
 
-  const accounts = Effect.map(sources.accounts, (listed) => {
-    const current = listed.map(({ provider, id }) => [provider, id] as const)
+const orderedAccounts = (ids: ReadonlySet<string>) => ({ ids, order: [...ids] })
 
-    if (previous !== undefined && !Equal.equals(previous, current)) {
-      changed = true
-    }
+export const quotaAccounts = (listed: ReadonlyArray<ProviderAccount>) => {
+  const accounts = { Claude: new Set<string>(), Codex: new Set<string>() }
 
-    previous = current
-
-    return listed
-  })
-
-  const reset = () => {
-    previous = undefined
-
-    expiresAt = Infinity
-
-    changed = false
+  for (const { provider, id } of listed) {
+    accounts[provider].add(id)
   }
 
-  const refresh = Effect.gen(function* () {
-    if (previous !== undefined) {
-      yield* accounts
-    }
+  return { Claude: orderedAccounts(accounts.Claude), Codex: orderedAccounts(accounts.Codex) }
+}
 
+export const watchMeters = (sources: MeterSources) => {
+  let lastCheck = 0
+
+  return Effect.gen(function* () {
+    const accounts = quotaAccounts(yield* sources.accounts)
     const now = yield* Clock.currentTimeMillis
-    const due = changed || now >= expiresAt || now < lastCheck
+    const previous = lastCheck
 
     lastCheck = now
 
-    return due
+    return (check: QuotaCheck) =>
+      now < previous ||
+      now < check.readAt ||
+      now >= check.expiresAt ||
+      !Equal.equals(accounts[check.provider].order, check.accounts)
   })
-
-  const tracked: MeterSources = {
-    ...sources,
-    accounts,
-    quotaChanges: {
-      expires: (deadline) => {
-        expiresAt = Math.min(expiresAt, deadline)
-      },
-      retry: () => {
-        changed = true
-      },
-    },
-  }
-
-  return { sources: tracked, refresh, reset }
 }

@@ -12,6 +12,53 @@ import { TestClock } from 'effect/testing'
 import { watchMeters } from './idle-thread-meters.ts'
 import { makeQuotaReader, noMeterSources } from './workspace-meters.ts'
 
+test('a quota that expired between monitor checks reappears when the clock moves back', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+    const ledger = yield* Layer.build(QuotaLedger.sqlite(filename))
+    const { observe } = yield* QuotaLedger.pipe(Effect.provide(ledger))
+
+    yield* observe({
+      provider: 'Claude',
+      window: 'five_hour',
+      usedPercent: 70,
+      observedAt: 0,
+      resetsAt: 100,
+    })
+
+    const meters = watchMeters(noMeterSources)
+    const thread = ThreadId.make('thread')
+
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+
+      yield* TestClock.setTime(90)
+
+      yield* meters
+
+      yield* TestClock.setTime(110)
+
+      const read = yield* makeQuotaReader(sql, noMeterSources, [thread])
+
+      const expired = yield* read('Claude')
+
+      expect(expired.quota).toBeUndefined()
+
+      yield* TestClock.setTime(95)
+
+      expect((yield* meters)(expired.quotaCheck)).toBe(true)
+
+      const next = yield* makeQuotaReader(sql, noMeterSources, [thread])
+
+      expect((yield* next('Claude')).quota?.usedPercent).toBe(70)
+    }).pipe(Effect.provide(SqliteClient.layer({ filename, readonly: true })))
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([BunFileSystem.layer, TestClock.layer()]),
+    Effect.runPromise,
+  ))
+
 test('a skipped account reaching its reset and an unavailable binding each require another read', () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -24,39 +71,54 @@ test('a skipped account reaching its reset and an unavailable binding each requi
 
     yield* observe({ ...common, account: 'other', usedPercent: 30, resetsAt: 500 })
 
-    const accounts = Effect.succeed(
-      ['work', 'other'].map((id) => ({ id, label: id, provider: 'Codex' as const })),
+    let order = ['work', 'other']
+
+    const accounts = Effect.sync(() =>
+      order.map((id) => ({ id, label: id, provider: 'Codex' as const })),
     )
 
-    const meters = watchMeters({ ...noMeterSources, accounts })
+    const sources = { ...noMeterSources, accounts }
+    const meters = watchMeters(sources)
     const thread = ThreadId.make('unavailable')
 
     const open = Effect.flatMap(SqlClient.SqlClient, (sql) =>
-      makeQuotaReader(sql, meters.sources, [thread]),
+      makeQuotaReader(sql, sources, [thread]),
     )
 
     yield* Effect.gen(function* () {
       const read = yield* open
 
-      expect((yield* read('Codex'))?.usedPercent).toBe(30)
+      const selected = yield* read('Codex')
+
+      expect(selected.quota?.usedPercent).toBe(30)
 
       yield* TestClock.setTime(99)
 
-      expect(yield* meters.refresh).toBe(false)
+      expect((yield* meters)(selected.quotaCheck)).toBe(false)
+
+      order = ['other', 'work']
+
+      expect((yield* meters)(selected.quotaCheck)).toBe(true)
+
+      order = ['work', 'other']
+
+      expect((yield* meters)(selected.quotaCheck)).toBe(false)
 
       yield* TestClock.setTime(100)
 
-      expect(yield* meters.refresh).toBe(true)
-
-      meters.reset()
+      expect((yield* meters)(selected.quotaCheck)).toBe(true)
 
       const refreshed = yield* open
 
-      expect(yield* refreshed('Codex')).toBeUndefined()
-      expect(yield* meters.refresh).toBe(false)
+      const empty = yield* refreshed('Codex')
 
-      expect(yield* refreshed('Codex', thread)).toBeUndefined()
-      expect(yield* meters.refresh).toBe(true)
+      expect(empty.quota).toBeUndefined()
+      expect((yield* meters)(empty.quotaCheck)).toBe(false)
+
+      const failed = yield* refreshed('Codex', thread)
+
+      expect(failed.quota).toBeUndefined()
+      expect((yield* meters)(failed.quotaCheck)).toBe(true)
     }).pipe(Effect.provide(SqliteClient.layer({ filename, readonly: true })))
   }).pipe(
     Effect.scoped,

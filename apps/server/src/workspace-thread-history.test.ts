@@ -113,6 +113,23 @@ const scenario = Effect.gen(function* () {
     yield* store.append(agent, { _tag: 'RunEnded', runId })
 
     const reused = yield* detail(agent)
+
+    const extension = yield* Effect.gen(function* () {
+      yield* changes.subscribe(agent)
+
+      const first = yield* reader.readThread(agent)
+      const second = yield* reader.readThread(agent)
+      const caughtUp = yield* store.read(agent)
+      const current = yield* reader.readThread(agent)
+
+      return {
+        sequences: second.events.map(({ sequence }) => sequence),
+        sameHistory: first.events === second.events,
+        sameTimeline: first.detail.timeline === second.detail.timeline,
+        usesAgent: current.events === caughtUp,
+      }
+    }).pipe(Effect.scoped)
+
     const uncached = yield* detail(idle)
     const firstAgentRead = yield* observed(store.read(idle))
 
@@ -176,6 +193,7 @@ const scenario = Effect.gen(function* () {
     return {
       agentLoad: agentLoad.reads,
       reused,
+      extension,
       uncached,
       subscribed,
       reopened,
@@ -203,6 +221,15 @@ test('a thread detail reads only the rows after an agent history that the server
   expect(result.reused).toEqual({
     value: ['1:InputQueued', '2:InputAccepted', '3:first', '4:RunEnded'],
     reads: ['tail'],
+  })
+})
+
+test('a watch shares the appended detail until the agent catches up', () => {
+  expect(result.extension).toEqual({
+    sequences: [1, 2, 3, 4],
+    sameHistory: true,
+    sameTimeline: true,
+    usesAgent: true,
   })
 })
 

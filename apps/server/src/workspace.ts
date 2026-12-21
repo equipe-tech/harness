@@ -27,6 +27,9 @@ import type { FileSystem, Scope } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import type { backgroundWatch } from './background-watch.ts'
+import { captureOwnership } from './execution-count.ts'
+import type { ExecutionActivity } from './execution-count.ts'
+import type { QuotaCheck } from './idle-thread-meters.ts'
 import type { makeIdleThreads } from './idle-threads.ts'
 import { machineName } from './project-folders.ts'
 import { localProviderUsage } from './provider-usage.ts'
@@ -52,11 +55,13 @@ import type { CachedHistory } from './workspace-thread-history.ts'
 import { workspaceThreadRows } from './workspace-thread-rows.ts'
 import type { SavedRevision } from './workspace-thread-rows.ts'
 import { sessionSettings, threadSessionReader } from './workspace-thread-session.ts'
-import { startingSummary, toSummary } from './workspace-thread-summary.ts'
-import type { ThreadRow, ThreadStart } from './workspace-thread-summary.ts'
+import { startingSummary, threadStartup, toSummary } from './workspace-thread-summary.ts'
+import type { ThreadRow } from './workspace-thread-summary.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 export type ThreadRevision = SavedRevision & {
+  readonly quotaCheck?: QuotaCheck | undefined
+  readonly cwd?: string
   readonly start?: NonNullable<ThreadDetail['startup']> & {
     readonly startedAt: ThreadDetail['lastActivityAt']
   }
@@ -66,6 +71,7 @@ export type ThreadRevision = SavedRevision & {
 }
 
 type ThreadRead = {
+  readonly quotaCheck?: QuotaCheck | undefined
   readonly detail: ThreadDetail
   readonly events: ReadonlyArray<ThreadEvent>
   readonly live: ThreadRevision['live']
@@ -153,16 +159,6 @@ const emptyWorkspace: LocalReader = {
 
 const threadOrder = Order.Struct({ project: Order.String, id: Order.String })
 
-const startup = ({
-  request,
-  revision,
-  failure,
-}: typeof ThreadStart.Type): NonNullable<ThreadDetail['startup']> => ({
-  request,
-  revision,
-  ...(failure !== null && { failure }),
-})
-
 type ThreadSettings = Pick<CreateThread, 'model' | 'thinking' | 'speed'> & {
   readonly account?: string | null
 }
@@ -172,7 +168,7 @@ const makeReader = Effect.fnUntraced(function* (
   sources: MeterSources,
   probeActivity: typeof threadRunIsLive,
   cachedHistory?: CachedHistory,
-  running?: ReadonlySet<ThreadId>,
+  activity?: ExecutionActivity,
 ) {
   const sql = yield* SqlClient.SqlClient
   const threads = yield* workspaceThreadRows(sql, sources)
@@ -186,7 +182,7 @@ const makeReader = Effect.fnUntraced(function* (
   })
 
   const isLive = (id: ThreadId) =>
-    running?.has(id)
+    activity?.running.has(id)
       ? Effect.succeed(true)
       : probeActivity(filename, id).pipe(Effect.orElseSucceed(() => null))
 
@@ -237,7 +233,7 @@ const makeReader = Effect.fnUntraced(function* (
 
   const summarizeIds = (targets: ReadonlyArray<ActiveThreadTarget>) =>
     Effect.gen(function* () {
-      const local = new Set(running)
+      const local = captureOwnership(activity)
       const { rows, findEventActivity } = yield* threads.listByIds(targets.map(({ id }) => id))
 
       return yield* resolveActiveRows(targets, rows, findEventActivity, isLive, statusOf, local)
@@ -273,7 +269,7 @@ const makeReader = Effect.fnUntraced(function* (
         if (result.start !== undefined) {
           const detail: ThreadDetail = {
             ...startingSummary(sources, result.start),
-            startup: startup(result.start),
+            startup: threadStartup(result.start),
             ...settings(result.start.request),
             sequence: 0,
             runStartedAt: null,
@@ -296,7 +292,7 @@ const makeReader = Effect.fnUntraced(function* (
         const { checkout, quotaFor } = yield* result.view
         const { branch } = yield* checkout(row.cwd)
 
-        const quota = yield* quotaFor(
+        const { quota, quotaCheck } = yield* quotaFor(
           modelProvider(sources, row.model),
           result.events ? id : undefined,
           row.account,
@@ -318,7 +314,12 @@ const makeReader = Effect.fnUntraced(function* (
           ...metersFor(context, quota),
         }
 
-        return { detail: branch === null ? detail : { ...detail, branch }, events: history, live }
+        return {
+          detail: branch === null ? detail : { ...detail, branch },
+          events: history,
+          live,
+          quotaCheck,
+        }
       }),
     revision: (id) =>
       Effect.gen(function* () {
@@ -329,7 +330,7 @@ const makeReader = Effect.fnUntraced(function* (
 
           return {
             ...emptyRevision,
-            start: { ...startup(result.start), startedAt },
+            start: { ...threadStartup(result.start), startedAt },
             model: request.model,
             thinking: request.thinking,
             speed: request.speed,
@@ -342,24 +343,24 @@ const makeReader = Effect.fnUntraced(function* (
           return emptyRevision
         }
 
-        const { id: _, cwd, resume, ...saved } = result.row.value
+        const { id: _, resume, ...saved } = result.row.value
 
         const { checkout, quotaFor } = yield* result.view
 
-        const fields = yield* Effect.all({
+        const { usage, ...fields } = yield* Effect.all({
           live: isLive(id),
-          branch: Effect.map(checkout(cwd), ({ branch }) => branch),
-          quota: saved.model
+          branch: Effect.map(checkout(saved.cwd), ({ branch }) => branch),
+          usage: saved.model
             ? quotaFor(
                 modelProvider(sources, saved.model),
                 result.events ? id : undefined,
                 saved.account,
                 saved.model,
               )
-            : Effect.succeed(undefined),
+            : Effect.succeed({ quota: undefined }),
         })
 
-        return { ...saved, ...fields, ...(resume && { resume }) }
+        return { ...saved, ...fields, ...usage, ...(resume && { resume }) }
       }),
     GetThreadAttachment: (request) =>
       Effect.gen(function* () {
@@ -394,10 +395,10 @@ export const localWorkspace = (
       const persistentReader = database
         ? yield* makeReader(
             filename,
-            watch?.sources ?? sources,
+            sources,
             probeActivity,
             database.history.detail,
-            activity?.running,
+            activity,
           ).pipe(Effect.provideService(SqlClient.SqlClient, database.reader))
         : undefined
 
