@@ -56,6 +56,25 @@ test('caps UTF-8 output at a complete line and returns the next offset', () => {
   })
 })
 
+test('resumes at the numbered UTF-8 line trimmed across scan blocks to fit the notice', async () => {
+  const skipped = 'x'.repeat(256 * 1024 - Buffer.byteLength('\n📘\n') - 1)
+  const omitted = 'é'.repeat(25_594)
+  const page = `${skipped}\n📘\n${omitted}\n`
+
+  const readPage = (offset: number, tail = '') =>
+    readTextStream(
+      new Blob([page, tail]).stream(),
+      { path: 'page.txt', offset, limit: 2, lineNumbers: true },
+      new AbortController().signal,
+    )
+
+  expect(await readPage(2)).toBe(`2: 📘\n3: ${omitted}\n`)
+
+  expect(await readPage(2, 'end')).toBe('2: 📘\n\n[More lines exist. Use offset=3 to continue.]')
+
+  expect(await readPage(3, 'end')).toBe(`3: ${omitted}\n4: end`)
+})
+
 test('reports an oversized first line without spilling and can continue past it', () =>
   withFile('📘'.repeat(25_000) + '\nnext\n', async (directory) => {
     expect(await readFrom(directory)).toBe(
@@ -119,6 +138,59 @@ test('bounds scanning past a long line when seeking to an offset', () =>
       /8 MiB scan limit before completing line 2/,
     )
   }))
+
+test('interrupts a long seek even when the file bytes are already available', async () => {
+  const controller = new AbortController()
+  const reason = new Error('cancel seek')
+  const cancellations: Array<unknown> = []
+
+  const chunks = new ReadableStream<Uint8Array>({
+    start(stream) {
+      stream.enqueue(new Uint8Array(1024 * 1024).fill(10))
+    },
+    cancel(cause) {
+      cancellations.push(cause)
+    },
+  })
+
+  const result = readTextStream(
+    chunks,
+    { path: 'long.log', offset: 900_000, limit: 1 },
+    controller.signal,
+  )
+
+  const interrupt = setImmediate(() => controller.abort(reason))
+
+  try {
+    await expect(result).rejects.toBe(reason)
+
+    expect(cancellations).toEqual([reason])
+  } finally {
+    clearImmediate(interrupt)
+  }
+})
+
+test('keeps the first selected character across blocks and ignores binary bytes outside the page', async () => {
+  const chunks = new ReadableStream<Uint8Array>({
+    start(stream) {
+      const text = Buffer.from('📘\r\n\uFEFF\r\n\0')
+
+      stream.enqueue(Buffer.concat([Uint8Array.of(255, 10, 10), text.subarray(0, 2)]))
+
+      stream.enqueue(text.subarray(2))
+
+      stream.close()
+    },
+  })
+
+  expect(
+    await readTextStream(
+      chunks,
+      { path: 'partial.log', offset: 3, lineNumbers: true, limit: 2 },
+      new AbortController().signal,
+    ),
+  ).toBe('3: 📘\r\n4: \uFEFF\r\n\n[More lines exist. Use offset=5 to continue.]')
+})
 
 test('cancels the file stream when the signal aborts during a pending read', async () => {
   const pulled = Promise.withResolvers<void>()

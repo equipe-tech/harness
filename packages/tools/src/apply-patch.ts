@@ -1,4 +1,4 @@
-import { defineTool, ToolFailure } from '@harness/agent-loop/tool-registry'
+import { compileTool, ToolFailure } from '@harness/agent-loop/tool-registry'
 import { Effect, Option, Schema } from 'effect'
 
 import { parsePatch } from './codex-patch/patch-parser.ts'
@@ -50,78 +50,79 @@ const summary = (hunks: ReadonlyArray<PatchHunk>) => {
 
 const parsedPatch = Option.liftThrowable(parsePatch)
 
+const patchTool = compileTool({
+  name: 'apply_patch',
+  description,
+  inputSchema: Schema.Struct({ input: Schema.NonEmptyString }),
+  outputSchema: Schema.String,
+  scriptInputKey: 'input',
+  lockMode: 'exclusive',
+  fileOperations: ({ input }) =>
+    Option.getOrElse(parsedPatch(input), (): ReadonlyArray<PatchHunk> => []).flatMap((hunk) =>
+      (hunk.kind === 'update' && hunk.moveTo ? [hunk.path, hunk.moveTo] : [hunk.path]).map(
+        (path) => ({ operation: 'Changed', path: fileIdentity(path) }),
+      ),
+    ),
+})
+
 export const makeApplyPatchWithCommit = (commit: typeof commitPatch) =>
   Effect.map(FileMutationLocks, (locks) =>
-    defineTool({
-      name: 'apply_patch',
-      description,
-      inputSchema: Schema.Struct({ input: Schema.NonEmptyString }),
-      outputSchema: Schema.String,
-      scriptInputKey: 'input',
-      lockMode: 'exclusive',
-      fileOperations: ({ input }) =>
-        Option.getOrElse(parsedPatch(input), (): ReadonlyArray<PatchHunk> => []).flatMap((hunk) =>
-          (hunk.kind === 'update' && hunk.moveTo ? [hunk.path, hunk.moveTo] : [hunk.path]).map(
-            (path) => ({ operation: 'Changed', path: fileIdentity(path) }),
-          ),
-        ),
-      run: ({ input }, { workingDirectory }) =>
-        Effect.gen(function* () {
-          if (Buffer.byteLength(input) > maxPatchFileBytes) {
-            return yield* new ToolFailure({
-              message: 'Patch input exceeds 4 MiB. Split the patch into smaller edits.',
-            })
-          }
-
-          const hunks = yield* Effect.try({ try: () => parsePatch(input), catch: patchFailure })
-
-          const keys = new Set(
-            yield* Effect.tryPromise({
-              try: (signal) => patchLockKeys(hunks, workingDirectory, signal),
-              catch: patchFailure,
-            }),
-          )
-
-          for (let attempt = 0; attempt < 3; attempt += 1) {
-            const result = yield* locks
-              .withPaths(
-                [...keys],
-                Effect.gen(function* () {
-                  const plan = yield* Effect.tryPromise({
-                    try: (signal) => planPatch(hunks, workingDirectory, signal),
-                    catch: patchFailure,
-                  })
-
-                  const missingKeys = [...plan.lockKeys].filter((key) => !keys.has(key))
-
-                  if (missingKeys.length) {
-                    return { missingKeys }
-                  }
-
-                  const warnings = yield* Effect.uninterruptible(
-                    Effect.tryPromise({ try: () => commit(plan), catch: patchFailure }),
-                  )
-
-                  return { output: [summary(hunks), ...warnings].join('\n') }
-                }),
-              )
-              .pipe(Effect.catchTag('FileMutationLockError', (error) => lockFailure(error)))
-
-            if ('output' in result) {
-              return result.output
-            }
-
-            for (const key of result.missingKeys) {
-              keys.add(key)
-            }
-          }
-
+    patchTool.bind(({ input }, { workingDirectory }) =>
+      Effect.gen(function* () {
+        if (Buffer.byteLength(input) > maxPatchFileBytes) {
           return yield* new ToolFailure({
-            message:
-              'Patch paths changed while acquiring locks. Read the affected files and retry.',
+            message: 'Patch input exceeds 4 MiB. Split the patch into smaller edits.',
           })
-        }),
-    }),
+        }
+
+        const hunks = yield* Effect.try({ try: () => parsePatch(input), catch: patchFailure })
+
+        const keys = new Set(
+          yield* Effect.tryPromise({
+            try: (signal) => patchLockKeys(hunks, workingDirectory, signal),
+            catch: patchFailure,
+          }),
+        )
+
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const result = yield* locks
+            .withPaths(
+              [...keys],
+              Effect.gen(function* () {
+                const plan = yield* Effect.tryPromise({
+                  try: (signal) => planPatch(hunks, workingDirectory, signal),
+                  catch: patchFailure,
+                })
+
+                const missingKeys = [...plan.lockKeys].filter((key) => !keys.has(key))
+
+                if (missingKeys.length) {
+                  return { missingKeys }
+                }
+
+                const warnings = yield* Effect.uninterruptible(
+                  Effect.tryPromise({ try: () => commit(plan), catch: patchFailure }),
+                )
+
+                return { output: [summary(hunks), ...warnings].join('\n') }
+              }),
+            )
+            .pipe(Effect.catchTag('FileMutationLockError', (error) => lockFailure(error)))
+
+          if ('output' in result) {
+            return result.output
+          }
+
+          for (const key of result.missingKeys) {
+            keys.add(key)
+          }
+        }
+
+        return yield* new ToolFailure({
+          message: 'Patch paths changed while acquiring locks. Read the affected files and retry.',
+        })
+      }),
+    ),
   )
 
 export const makeApplyPatch = makeApplyPatchWithCommit(commitPatch)
