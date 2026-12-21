@@ -11,7 +11,7 @@ export type LogAccess = (
   source: ThreadId,
 ) => Effect.Effect<'user' | 'all', ToolFailure>
 
-const inaccessible = () =>
+export const inaccessible = () =>
   new ToolFailure({ message: 'Referenced thread is unavailable for this request.' })
 
 export const authorizeIndex = (sql: SqlClient.SqlClient, source: ThreadId, access?: LogAccess) =>

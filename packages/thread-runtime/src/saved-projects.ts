@@ -96,6 +96,9 @@ export const storedProjects = (sql: SqlClient.SqlClient) => {
               INSERT INTO projects (path, removed_at) VALUES (${path}, ${at})
               ON CONFLICT (path) DO UPDATE SET removed_at = excluded.removed_at
             `
+
+            yield* sql`UPDATE memory_settings SET enabled=0, history='Private', workers=0, version=${crypto.randomUUID()}
+              WHERE scope=${path}`
           }),
         )
         .pipe(

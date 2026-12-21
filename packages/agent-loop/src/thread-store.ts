@@ -36,9 +36,15 @@ export { isReaderAdmissionFailure, ThreadStoreError }
 
 export { lifecycleEvent, readSavedHistory }
 
+export { collectLog } from './thread-log.ts'
+
+export { clipExcerpt } from './event-text.ts'
+
 export { readSavedLog, referencesInRun } from './saved-thread-log.ts'
 
-export type { LogBounds } from './thread-log.ts'
+export type { LogAccess } from './log-access.ts'
+
+export { inaccessible } from './log-access.ts'
 
 const readError = (cause: unknown) => new ThreadStoreError({ operation: 'read', cause })
 
@@ -55,7 +61,6 @@ export class ThreadStore extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ToolFailure>
     readonly searchLog: ReturnType<typeof makeLogLookup>
     readonly readLog: ReturnType<typeof makeLogReader>
-    readonly queryLog: Effect.Success<typeof makeLogSearch>['query']
     readonly append: (
       threadId: ThreadId,
       event: ThreadEventData,
@@ -310,7 +315,6 @@ const makeStore = (
       ),
     searchLog: makeLogLookup(sql, database?.writer.sql ?? sql, filename, search),
     readLog: makeLogReader(sql, filename),
-    queryLog: search.query,
     ...storedCells(database?.writer.sql ?? sql, appendError, database),
     append: (threadId, event, output) =>
       commit(threadId, [event], output).pipe(Effect.map((saved) => Arr.getUnsafe(saved, 0))),

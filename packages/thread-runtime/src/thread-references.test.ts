@@ -48,7 +48,7 @@ const project = Effect.gen(function* () {
   yield* store.appendBatch(source, [queued('address', 'Warehouse 5'), accepted('address'), ended])
 
   const reference = threadReference(source)
-  const read = references(caller, runId, source, { from: 1, through: 1 })
+  const read = store.readLog(source, { from: 1, through: 1 }, references.access(caller, runId))
 
   return { catalog, store, caller, source, reference, read, filename }
 })

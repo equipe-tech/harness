@@ -29,7 +29,7 @@ export type LogRecord = RecordText & {
 
 export const logRecordLimit = 16_384
 
-export type LogBounds = {
+type LogBounds = {
   readonly from?: number
   readonly through?: number
   readonly relatedTo?: number

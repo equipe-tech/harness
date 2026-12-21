@@ -11,6 +11,7 @@
     "./github-repositories": "./src/github-repositories.ts",
     "./ids": "./src/ids.ts",
     "./input-attachment": "./src/input-attachment.ts",
+    "./memory": "./src/memory.ts",
     "./mention": "./src/mention.ts",
     "./mention-sources": "./src/mention-sources.ts",
     "./message-file": "./src/message-file.ts",

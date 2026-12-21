@@ -7,6 +7,7 @@
     "./attachment-store": "./src/attachment-store.ts",
     "./bounded-output": "./src/bounded-output.ts",
     "./code-mode-tools": "./src/code-mode-tools.ts",
+    "./context-memory": "./src/context-memory.ts",
     "./database-path": "./src/database-path.ts",
     "./directory-instructions": "./src/directory-instructions.ts",
     "./history-compaction": "./src/history-compaction.ts",

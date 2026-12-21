@@ -1,6 +1,7 @@
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import { migrateMemory } from './memory-schema.ts'
 import { migrateSavedProjects } from './saved-projects.ts'
 import { migrateThreadArchives } from './thread-archives.ts'
 import { migrateThreadBranches } from './thread-branches.ts'
@@ -15,7 +16,8 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
       SELECT 1
       WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('project', 'origin_input', 'read_sequence', 'coordinator', 'account', 'archived_at', 'title', 'pinned_at')) = 8
         AND NOT EXISTS (SELECT 1 FROM pragma_table_info('threads') WHERE name = 'tool_mode')
-        AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('projects', 'reclaimed_worktrees', 'discarded_worktrees', 'automatic_branches', 'workspace_settings', 'thread_starts')) = 6
+        AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('projects', 'reclaimed_worktrees', 'discarded_worktrees', 'automatic_branches', 'workspace_settings', 'thread_starts','memory_settings','memory_entries')) = 8
+        AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='forget_thread_memory')
         AND EXISTS (SELECT 1 FROM pragma_table_info('discarded_worktrees') WHERE name = 'revision')
         AND EXISTS (${startRevision})
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name IN ('threads_origin_input', 'threads_coordinator', 'threads_project_cwd_archived')) = 3
@@ -89,6 +91,8 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
           yield* migrateWorkspaceSettings(sql)
 
           yield* migrateThreadOrganization(sql, named)
+
+          yield* migrateMemory(sql)
 
           if (named('tool_mode')) {
             yield* sql`ALTER TABLE threads DROP COLUMN tool_mode`

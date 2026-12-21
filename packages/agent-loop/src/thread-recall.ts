@@ -92,18 +92,23 @@ const rangePage = (entries: Iterable<RecallableEvent>, range: RecallRange) => {
     : Result.succeed(JSON.stringify({ events: parts }))
 }
 
+const sharedRecord = (event: ThreadEvent, sources: ReturnType<typeof recallSources>) =>
+  event._tag === 'ToolCallFinished' ||
+  (event._tag === 'ItemCompleted' && event.item._tag === 'AssistantText')
+    ? withText(event, sources)
+    : userRecord(event, sources.accepted)
+
 const readEvent = (
   events: ReadonlyArray<ThreadEvent>,
   sequence: number,
   offset: number,
   limit: number,
-  userOnly = false,
+  shared = false,
 ) => {
   const stored = events.find((candidate) => candidate.sequence === sequence)
   const sources = recallSources(events)
 
-  const event =
-    stored && (userOnly ? userRecord(stored, sources.accepted) : withText(stored, sources))
+  const event = stored && (shared ? sharedRecord(stored, sources) : withText(stored, sources))
 
   if (!event) {
     return failure(`Event ${sequence} has no text to recall.`)
@@ -136,7 +141,7 @@ const readEvent = (
   )
 }
 
-export const readReferencedInput = (
+export const readReferencedEvent = (
   events: ReadonlyArray<ThreadEvent>,
   sequence: number,
   offset = 0,

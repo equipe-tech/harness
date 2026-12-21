@@ -1,31 +1,28 @@
+import { MemoryReader } from '@harness/agent-loop/context-memory'
 import {
   recallEvents,
   recallSequence,
   recallToolName,
-  readReferencedInput,
+  readReferencedEvent,
 } from '@harness/agent-loop/thread-recall'
-import type { LogBounds } from '@harness/agent-loop/thread-store'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { inaccessible, ThreadStore } from '@harness/agent-loop/thread-store'
 import type { FileOperations } from '@harness/agent-loop/tool-registry'
 import { compileTool, ToolFailure } from '@harness/agent-loop/tool-registry'
-import { ThreadId } from '@harness/contracts/ids'
-import type { RunId } from '@harness/contracts/ids'
+import type { ThreadId, RunId } from '@harness/contracts/ids'
 import { threadReferenceId } from '@harness/contracts/mention'
-import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Context, Effect, Option, Schema } from 'effect'
+import { Effect, Option, Schema } from 'effect'
 
 import { patchFileOperations } from './apply-patch.ts'
 import { read } from './read.ts'
-
-export class ThreadReferences extends Context.Service<
+import { recallMemory, SavedNotes } from './recall-memory.ts'
+import {
+  filters,
+  keywords,
+  recallSessions,
+  referenceId,
+  Sessions,
   ThreadReferences,
-  (
-    caller: ThreadId,
-    run: RunId,
-    source: ThreadId,
-    bounds: LogBounds,
-  ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ToolFailure>
->()('@harness/tools/ThreadReferences') {}
+} from './session-recall.ts'
 
 const fileOperations: FileOperations = ({ name, arguments: input, nested }) => {
   if (name === 'read') {
@@ -36,44 +33,16 @@ const fileOperations: FileOperations = ({ name, arguments: input, nested }) => {
 }
 
 const sequence = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
-const keywords = Schema.NonEmptyString.check(Schema.isMaxLength(500))
-
-const filters = {
-  search: Schema.optionalKey(
-    keywords.annotate({
-      description:
-        'Rank by any of 1 to 16 whole words using SQLite FTS5. Case and Latin accents are ignored.',
-    }),
-  ),
-  source: Schema.optionalKey(Schema.Literals(['user', 'assistant', 'tool'])),
-  signal: Schema.optionalKey(
-    Schema.Literals(['decision', 'correction', 'rationale']).annotate({
-      description:
-        'English or Portuguese wording in user or assistant messages. Verify the original.',
-    }),
-  ),
-  tool: Schema.optionalKey(keywords.annotate({ description: 'Exact tool name.' })),
-  file: Schema.optionalKey(
-    Schema.NonEmptyString.check(Schema.isMaxLength(4096)).annotate({
-      description: 'Path in a read or patch call.',
-    }),
-  ),
-  operation: Schema.optionalKey(Schema.Literals(['read', 'change'])),
-  since: Schema.optionalKey(
-    Schema.Natural.annotate({ description: 'Inclusive Unix time in milliseconds.' }),
-  ),
-  until: Schema.optionalKey(
-    Schema.Natural.annotate({ description: 'Inclusive Unix time in milliseconds.' }),
-  ),
-}
 
 const recallArguments = Schema.Struct({
+  sessions: Schema.optionalKey(Sessions),
+  memory: Schema.optionalKey(SavedNotes),
   log: Schema.optionalKey(
     Schema.Struct({
       thread: Schema.optionalKey(
-        Schema.StringFromUriComponent.pipe(Schema.decodeTo(ThreadId)).annotate({
+        referenceId.annotate({
           description:
-            'ID from an explicit [[thread:ID]] in this request. Read only that thread’s accepted user messages and answers in this project.',
+            'Thread from sessions, or an explicit [[thread:ID]] in this request. Explicit references grant only user text in this project.',
         }),
       ),
       ...filters,
@@ -169,6 +138,7 @@ const recallTool = compileTool({
 export const makeRecall = Effect.gen(function* () {
   const store = yield* ThreadStore
   const references = yield* Effect.serviceOption(ThreadReferences)
+  const memory = Option.getOrUndefined(yield* Effect.serviceOption(MemoryReader))
 
   const readReference = (
     threadId: ThreadId,
@@ -176,27 +146,27 @@ export const makeRecall = Effect.gen(function* () {
     source: ThreadId,
     { log, sequence, offset, limit }: typeof recallArguments.Type,
   ) => {
-    if (Option.isNone(references) || !log || (log.source && log.source !== 'user')) {
-      return Effect.fail(
-        new ToolFailure({ message: 'Referenced thread is unavailable for this request.' }),
-      )
+    if (Option.isNone(references) || !log) {
+      return Effect.fail(inaccessible())
     }
 
-    const bounds = sequence === undefined ? log : { from: sequence, through: sequence }
-    const history = references.value(threadId, runId, source, bounds)
+    const access = references.value.access(threadId, runId)
 
     if (sequence !== undefined) {
-      return history.pipe(
-        Effect.flatMap((events) =>
-          Effect.fromResult(readReferencedInput(events, sequence, offset, limit)),
-        ),
-      )
+      return store
+        .readLog(source, { from: sequence, through: sequence }, access)
+        .pipe(
+          Effect.flatMap((events) =>
+            Effect.fromResult(readReferencedEvent(events, sequence, offset, limit)),
+          ),
+        )
     }
 
-    return history.pipe(
-      Effect.flatMap((events) => store.queryLog(source, events, { ...log, source: 'user' })),
-      Effect.map((result) => JSON.stringify({ thread: threadReferenceId(source), ...result })),
-    )
+    return store
+      .searchLog(source, log, fileOperations, access)
+      .pipe(
+        Effect.map((result) => JSON.stringify({ thread: threadReferenceId(source), ...result })),
+      )
   }
 
   const readLocal = (threadId: ThreadId, { log, ...request }: typeof recallArguments.Type) => {
@@ -225,6 +195,28 @@ export const makeRecall = Effect.gen(function* () {
   }
 
   return recallTool.bind((args, { threadId, runId }) => {
+    if (args.memory) {
+      return Object.keys(args).length === 1
+        ? recallMemory(memory, threadId, args.memory)
+        : Effect.fail(
+            new ToolFailure({ message: 'Use memory separately from other recall modes.' }),
+          )
+    }
+
+    if (args.sessions) {
+      return Object.keys(args).length === 1
+        ? recallSessions(
+            store,
+            Option.getOrUndefined(references),
+            threadId,
+            args.sessions,
+            fileOperations,
+          )
+        : Effect.fail(
+            new ToolFailure({ message: 'Use sessions separately from other recall modes.' }),
+          )
+    }
+
     const { log, ...request } = args
 
     if (log && Object.keys(request).length > 0 && !canCombine(args)) {

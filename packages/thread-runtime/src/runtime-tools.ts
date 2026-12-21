@@ -14,6 +14,7 @@ import { FileMutationLocks } from '@harness/tools/file-mutation-locks'
 import { makeWorkTools } from '@harness/tools/work-tools'
 import { Effect, Layer } from 'effect'
 
+import { memoryReader } from './memory-reader.ts'
 import { threadReferences } from './thread-references.ts'
 
 const patchLocks = (filename: string) =>
@@ -31,6 +32,7 @@ export const workToolServices = (filename: string, commands = CommandSessions.la
     commands,
     CellWorkerPool.layer,
     DirectoryInstructions.layer,
+    memoryReader(filename),
     threadReferences(filename),
   ).pipe(Layer.provideMerge(BunServices.layer))
 
