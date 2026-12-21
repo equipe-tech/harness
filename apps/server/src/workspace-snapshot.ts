@@ -71,7 +71,7 @@ export const resolveActiveRows = <R, E>(
     history: ReadonlyArray<ThreadEvent>,
     liveBefore: boolean | null,
   ) => Effect.Effect<{ readonly status: SummaryStatus }, never, R>,
-  local: ReadonlySet<ThreadId>,
+  continuouslyOwned: (id: ThreadId) => boolean,
 ) => {
   const readSequences = new Map(targets.map((target) => [target.id, target.readSequence]))
 
@@ -83,7 +83,7 @@ export const resolveActiveRows = <R, E>(
         const history = (yield* decodeLifecycle(row.lifecycle)).map(toEvent)
         const target = { id: row.id, readSequence }
 
-        if (local.has(row.id)) {
+        if (continuouslyOwned(row.id)) {
           return activityOf(row, (yield* statusOf(target, history, true)).status)
         }
 

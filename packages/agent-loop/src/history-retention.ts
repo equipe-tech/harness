@@ -42,7 +42,7 @@ const weight = (entry: CachedHistory) => entry.characters + (entry.prefix?.chara
 export const omitPrefix = (entry: CachedHistory) =>
   entry.prefix ? { ...entry, prefix: undefined } : entry
 
-export const lastSequence = (entry: HeldHistory) =>
+export const lastSequence = (entry: Pick<CachedHistory, 'events'> | PackedHistory) =>
   'packed' in entry ? entry.packed.after : (entry.events.at(-1)?.sequence ?? 0)
 
 const compress = Option.liftThrowable((events: ReadonlyArray<ThreadEvent>) =>
@@ -299,6 +299,13 @@ export const makeHistoryRetention = (capacity: number) => {
     trimDetails(entry.usedAt)
   }
 
+  const peekReserve = (id: ThreadId) => {
+    const held = reserve.get(id)
+    const events = held?.packed.active.deref()
+
+    return held && events ? { ...held, events } : undefined
+  }
+
   const extendPacked = (id: ThreadId, held: HeldHistory, entry: CachedHistory) => {
     if (!('packed' in held) || reserve.get(id) !== held || entry.characters > largestPackable) {
       return false
@@ -346,7 +353,7 @@ export const makeHistoryRetention = (capacity: number) => {
 
   const retainPrefix = (id: ThreadId, held: HeldHistory, complete: CachedHistory) => {
     const characters = complete.characters - payloadCharacters(held)
-    const cost = 'packed' in held ? held.packed.cost : held.characters
+    const cost = entries.get(id)?.characters ?? reserve.get(id)?.packed.cost ?? 0
 
     if (retained + packed - cost + held.characters + characters > capacity) {
       return complete.events
@@ -385,6 +392,7 @@ export const makeHistoryRetention = (capacity: number) => {
     clear,
     expire,
     extendPacked,
+    peekReserve,
     fits,
     forget,
     get: (id: ThreadId) => entries.get(id) ?? reserve.get(id) ?? recent.get(id)?.history.deref(),
