@@ -153,6 +153,126 @@ test('reusing the first slot keeps the second and third files independently lock
   expect(access(second, write)).toBe('ok')
 })
 
+test('returning slots across groups keeps every other activity lock exclusive', () => {
+  if (!inspectable()) {
+    return
+  }
+
+  const reserve = makeFileReservations().Exclusive
+
+  const pairs = Array.from(
+    { length: 12 },
+    (_, index) => [join(directory, `done-${index}`), join(directory, `busy-${index}`)] as const,
+  )
+
+  const files = pairs.flat()
+  const held = new Map<string, () => void>()
+  const read = 'SELECT 1 FROM sqlite_schema'
+
+  try {
+    for (const path of files) {
+      const release = reserve(path)
+
+      if (!release) {
+        throw new Error('Expected an activity reservation')
+      }
+
+      held.set(path, release)
+    }
+
+    for (const [done, busy] of pairs) {
+      held.get(done)?.()
+
+      held.delete(done)
+
+      expect(access(done, read)).toBe('ok')
+      expect(access(busy, read)).toBe('SQLITE_BUSY')
+    }
+  } finally {
+    for (const release of held.values()) {
+      release()
+    }
+  }
+
+  for (const path of files) {
+    expect(access(path, 'BEGIN IMMEDIATE')).toBe('ok')
+  }
+})
+
+test('four locks share two connections and refill a slot after the attachment limit', () => {
+  if (!inspectable()) {
+    return
+  }
+
+  using probe = new Database(':memory:')
+  let capacity = 0
+
+  try {
+    while (true) {
+      probe.run(`ATTACH DATABASE ':memory:' AS slot${capacity}`)
+
+      capacity++
+    }
+  } catch (error) {
+    if (!(error instanceof SQLiteError && error.code === 'SQLITE_ERROR' && capacity >= 2)) {
+      throw error
+    }
+  }
+
+  let opened = 0
+
+  const reserve = makeFileReservations(() => {
+    const db = new Database(':memory:')
+
+    opened++
+
+    for (let i = 0; i < capacity - 2; i++) {
+      db.run(`ATTACH DATABASE ':memory:' AS extra${i}`)
+    }
+
+    return db
+  }).Exclusive
+
+  const held: Array<() => void> = []
+
+  const take = (name: string) => {
+    const path = join(directory, name)
+    const release = reserve(path)
+
+    if (!release) {
+      throw new Error('Expected an activity reservation')
+    }
+
+    held.push(release)
+
+    expect(access(path, 'SELECT 1 FROM sqlite_schema')).toBe('SQLITE_BUSY')
+  }
+
+  try {
+    take('one')
+
+    take('two')
+
+    expect(opened).toBe(1)
+
+    take('three')
+
+    take('four')
+
+    expect(opened).toBe(2)
+
+    held.shift()?.()
+
+    take('refill')
+
+    expect(opened).toBe(2)
+  } finally {
+    for (const release of held) {
+      release()
+    }
+  }
+})
+
 test('a WAL file keeps its journal mode and is left for a dedicated connection', () => {
   const path = join(directory, 'wal')
 

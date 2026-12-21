@@ -28,7 +28,7 @@ Unrelated writes can cause extra work. A change to any local owner invalidates t
 
 ## References
 
-- [Lock lifetime](0084-share-connections-for-thread-locks.md)
+- [Lock lifetime](0087-size-thread-lock-groups-at-runtime.md)
 - [SQLite 3.51.0 data version](https://sqlite.org/pragma.html#pragma_data_version)
 - [Server activity tests](../../../apps/server/src/workspace-activity.test.ts)
 - [Projection reuse tests](../../../apps/server/src/workspace-projection-cache.test.ts)

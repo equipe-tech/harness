@@ -1,8 +1,7 @@
-import { constants, Database } from 'bun:sqlite'
+import { constants, Database, SQLiteError } from 'bun:sqlite'
 
 import { Option } from 'effect'
 
-const capacity = 8
 const reserved = 2
 const exclusive = 4
 
@@ -14,11 +13,13 @@ type Group = {
   retiring: boolean
 }
 
-const makeGroup = (): Group => {
-  const db = new Database(':memory:')
+const makeGroup = (open: () => Database): Group => {
+  const db = open()
 
   try {
     db.run('PRAGMA busy_timeout = 0')
+
+    db.run('PRAGMA locking_mode = EXCLUSIVE')
 
     return { db, used: new Set(), retiring: false }
   } catch (error) {
@@ -43,8 +44,6 @@ const journalMode = (db: Database, alias: string) => {
 const reserve = (db: Database, alias: string, mode: Mode) => {
   db.run(`PRAGMA ${alias}.journal_mode = MEMORY`)
 
-  db.run(`PRAGMA ${alias}.locking_mode = EXCLUSIVE`)
-
   db.run(mode === 'Exclusive' ? 'BEGIN EXCLUSIVE' : 'BEGIN IMMEDIATE')
 
   db.run('ROLLBACK')
@@ -52,33 +51,42 @@ const reserve = (db: Database, alias: string, mode: Mode) => {
   return Option.contains(lockState(db, alias), mode === 'Exclusive' ? exclusive : reserved)
 }
 
-const reservations = (mode: Mode) => {
+const attachmentRejected = (error: unknown) =>
+  error instanceof SQLiteError && error.code === 'SQLITE_ERROR'
+
+const reservations = (mode: Mode, open: () => Database) => {
   const available = new Set<Group>()
+  let capacity = Infinity
   let supported = true
 
-  return (filename: string) => {
-    if (!supported) {
-      return undefined
+  const updateAvailability = (group: Group) => {
+    if (group.retiring || group.used.size >= capacity) {
+      available.delete(group)
+    } else {
+      available.add(group)
     }
+  }
 
-    const group = available.values().next().value ?? makeGroup()
-    const { db, used } = group
+  const claimSlot = (group: Group) => {
+    const { used } = group
     let index = 0
 
     while (used.has(index)) {
       index++
     }
 
-    const alias = `lease${index}`
-
     used.add(index)
 
-    if (used.size === capacity) {
-      available.delete(group)
-    } else {
-      available.add(group)
-    }
+    updateAvailability(group)
 
+    return index
+  }
+
+  const take = (filename: string, existing?: Group): (() => void) | undefined => {
+    const group = existing ?? makeGroup(open)
+    const { db, used } = group
+    const index = claimSlot(group)
+    const alias = `lease${index}`
     let attached = false
 
     const release = () => {
@@ -108,9 +116,7 @@ const reservations = (mode: Mode) => {
         throw error
       }
 
-      if (!group.retiring) {
-        available.add(group)
-      }
+      updateAvailability(group)
     }
 
     let held = false
@@ -129,15 +135,30 @@ const reservations = (mode: Mode) => {
       held = supported
 
       return held ? release : undefined
+    } catch (error) {
+      if (!attached && existing && attachmentRejected(error)) {
+        const retry = take(filename)
+
+        if (retry) {
+          capacity = Math.min(capacity, used.size - 1)
+        }
+
+        return retry
+      }
+
+      throw error
     } finally {
       if (!held) {
         release()
       }
     }
   }
+
+  return (filename: string) =>
+    supported ? take(filename, available.values().next().value) : undefined
 }
 
-export const makeFileReservations = () => ({
-  Immediate: reservations('Immediate'),
-  Exclusive: reservations('Exclusive'),
+export const makeFileReservations = (open = () => new Database(':memory:')) => ({
+  Immediate: reservations('Immediate', open),
+  Exclusive: reservations('Exclusive', open),
 })

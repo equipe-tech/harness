@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-20
 
-**Status:** Accepted
+**Status:** Superseded by [ADR-0087](0087-size-thread-lock-groups-at-runtime.md)
 
 ## Context
 
