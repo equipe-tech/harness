@@ -42,6 +42,22 @@ const held = (data: ReadonlyArray<ThreadEventData>) => {
 
 const accountOf = ({ account }: PendingInput) => account
 
+const trackEventReads = (events: ReadonlyArray<ThreadEvent>) => {
+  const reads: Array<number> = []
+
+  for (const [index, event] of events.entries()) {
+    Object.defineProperty(events, index, {
+      get() {
+        reads.push(index)
+
+        return event
+      },
+    })
+  }
+
+  return reads
+}
+
 test('a request between two appended events sees only the input queued at that point', () => {
   const events = sequenced([
     queued('first'),
@@ -87,6 +103,8 @@ test('a reused command session keeps its owner and opening order on each branch'
 
   openCommandSessions(reopened).clear()
 
+  const reads = trackEventReads(reopened)
+
   expect([...openCommandSessions(parent)]).toEqual([
     [8, runId],
     [2, runId],
@@ -98,6 +116,8 @@ test('a reused command session keeps its owner and opening order on each branch'
     [2, runId],
     [8, retry],
   ])
+
+  expect(reads).toEqual([])
 
   expect([...openCommandSessions(replaced)]).toEqual([
     [8, retry],
@@ -254,6 +274,7 @@ test('a retry finds the first answer only on the branch where the user submitted
 
   const answered = appendHistory(earlier, events.slice(1))
   const other = appendHistory(earlier, events.slice(2))
+  const reads = trackEventReads(answered)
 
   expect(submittedInput(answered, inputId)).toMatchObject({
     _tag: 'QuestionAnswered',
@@ -263,6 +284,7 @@ test('a retry finds the first answer only on the branch where the user submitted
   expect(submittedInput(earlier, inputId)).toBeUndefined()
   expect(submittedInput(other, inputId)).toMatchObject({ _tag: 'InputQueued', account: 'later' })
   expect(submittedInput(answered, inputId)?.text).toBe('Proceed')
+  expect(reads).toEqual([])
 })
 
 test('delegated workers retain their first appearance after closing and delegating again', () => {
@@ -290,8 +312,10 @@ test('delegated workers retain their first appearance after closing and delegati
 
   const closed = appendHistory(started, events.slice(1, 3))
   const current = appendHistory(closed, events.slice(3))
+  const reads = trackEventReads(started)
 
   expect(delegatedWorkers(started)).toEqual([])
+  expect(reads).toEqual([])
   expect(delegatedWorkers(closed)).toEqual([ThreadId.make('reviewer')])
   expect(delegatedWorkers(current)).toEqual([ThreadId.make('reviewer'), ThreadId.make('tester')])
 })
