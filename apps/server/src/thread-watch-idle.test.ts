@@ -26,6 +26,77 @@ const nextCheck = TestClock.testClockWith((clock) =>
   ),
 )
 
+test('a stalled version baseline allows the first detail, timed checks and a wake on recovery', () =>
+  Effect.gen(function* () {
+    const { database, id } = yield* threadProject
+    const replies = yield* Queue.unbounded<() => void>()
+    let hold = false
+
+    const workers = threadDatabaseWorkers(database, (url, readonly) => {
+      const worker = new Worker(url)
+
+      if (readonly) {
+        worker.addEventListener('message', (event: MessageEvent<{ readonly _tag: string }>) => {
+          if (hold && event.data._tag === 'Values') {
+            hold = false
+
+            event.stopImmediatePropagation()
+
+            Queue.offerUnsafe(replies, () => {
+              worker.dispatchEvent(new MessageEvent('message', { data: event.data }))
+            })
+          }
+        })
+      }
+
+      return worker
+    })
+
+    yield* Effect.gen(function* () {
+      const reader = yield* makeThreadWatchReads(yield* WorkspaceReader)
+      const titles = yield* Queue.unbounded<string>()
+
+      using external = new Database(database, { readwrite: true })
+
+      hold = true
+
+      yield* watchThread(reader, { changes: makeThreadChanges(), tail: () => undefined }, id).pipe(
+        Stream.runForEach((frame) =>
+          frame._tag === 'Detail' ? Queue.offer(titles, frame.thread.title) : Effect.void,
+        ),
+        Effect.forkChild({ startImmediately: true }),
+      )
+
+      const deliver = yield* Queue.take(replies)
+
+      yield* Effect.gen(function* () {
+        expect(yield* Queue.take(titles)).toBe('Untitled thread')
+
+        external.run("UPDATE threads SET title='Waiting' WHERE id=?", [id])
+
+        yield* TestClock.adjust('2 seconds')
+
+        expect(yield* Queue.take(titles)).toBe('Waiting')
+
+        external.run("UPDATE threads SET title='Ready' WHERE id=?", [id])
+      }).pipe(Effect.ensuring(Effect.sync(deliver)))
+
+      yield* TestClock.adjust('2 seconds')
+
+      expect(yield* Queue.take(titles)).toBe('Ready')
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(localWorkspace(database)),
+      Effect.provide(ThreadStore.sqlite(database)),
+      Effect.provide(workers),
+    )
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([BunServices.layer, TestClock.layer()]),
+    Effect.timeout('10 seconds'),
+    Effect.runPromise,
+  ))
+
 test('quiet watches skip thread reads until an external commit, a branch change or a quota change', () =>
   Effect.gen(function* () {
     const { fs, cwd, id, database: filename } = yield* threadProject

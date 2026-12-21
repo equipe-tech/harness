@@ -117,7 +117,8 @@ export const makeIdleThreads = Effect.fnUntraced(function* (
   const active = yield* RcRef.make({
     acquire: Effect.gen(function* () {
       const subscribed = new Set<Watch>()
-      const databaseChanged = yield* trackVersions
+      let databaseChanged: Effect.Effect<boolean> = Effect.succeed(true)
+      let baselineChanged = false
 
       meters.reset()
 
@@ -129,8 +130,16 @@ export const makeIdleThreads = Effect.fnUntraced(function* (
         }
       })
 
+      yield* Effect.gen(function* () {
+        databaseChanged = yield* trackVersions
+
+        baselineChanged = subscribed.size > 0
+      }).pipe(Effect.forkScoped({ startImmediately: true }))
+
       const inspect = Effect.gen(function* () {
-        if ((yield* databaseChanged) || (yield* meters.refresh)) {
+        if (baselineChanged || (yield* databaseChanged) || (yield* meters.refresh)) {
+          baselineChanged = false
+
           meters.reset()
 
           return yield* refresh

@@ -12,6 +12,7 @@ import { noMeterSources } from './workspace-meters.ts'
 
 test('a blocked shared check cannot suppress subsequent ticks and stops with the last tab', () =>
   Effect.gen(function* () {
+    const baseline = yield* Deferred.make<void>()
     const ready = yield* Deferred.make<void>()
     const interrupted = yield* Deferred.make<void>()
     const wakes = yield* Queue.unbounded<string>()
@@ -21,7 +22,11 @@ test('a blocked shared check cannot suppress subsequent ticks and stops with the
       Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
     )
 
-    const { subscribe } = yield* makeIdleThreads('fixture', Effect.succeed(blocked), noMeterSources)
+    const { subscribe } = yield* makeIdleThreads(
+      'fixture',
+      Deferred.await(baseline).pipe(Effect.as(blocked)),
+      noMeterSources,
+    )
 
     const observe = (name: string) =>
       subscribe({
@@ -41,6 +46,16 @@ test('a blocked shared check cannot suppress subsequent ticks and stops with the
 
       yield* Effect.gen(function* () {
         yield* observe('second')
+
+        yield* TestClock.adjust('2 seconds')
+
+        expect(yield* Queue.clear(wakes)).toEqual(['first', 'second'])
+
+        yield* Deferred.succeed(baseline, undefined)
+
+        yield* TestClock.adjust('2 seconds')
+
+        expect(yield* Queue.clear(wakes)).toEqual(['first', 'second'])
 
         yield* TestClock.adjust('2 seconds')
 
