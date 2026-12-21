@@ -7,7 +7,7 @@ import {
   threadDatabaseWorkers,
 } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, RunId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { Deferred, Effect, Fiber, Queue, Stream, Tracer } from 'effect'
 import { Statement } from 'effect/sql'
 
@@ -305,7 +305,7 @@ test('an acknowledged prompt survives a full thread queue and starts exactly onc
     }),
   ))
 
-test('run and input stops enter a separate queue when every submission slot is occupied', () =>
+test('run and input stops enter a separate queue when the command reader queue is full', () =>
   run(
     Effect.gen(function* () {
       const { database, id } = yield* threadProject
@@ -362,6 +362,119 @@ test('run and input stops enter a separate queue when every submission slot is o
           'InputAccepted',
           'RunCancelled',
         ])
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(ThreadStore.sqlite(database)),
+        Effect.provide(threadDatabaseWorkers(database)),
+      )
+    }),
+  ))
+
+test('a burst of inputs and replies shares a busy command queue and finishes every thread once', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+
+      yield* Effect.gen(function* () {
+        const storage = yield* readers(database)
+        const writer = storage.writer.sql
+        const release = yield* Deferred.make<void>()
+
+        const held = () => Stream.unwrap(Effect.as(Deferred.await(release), response()))
+
+        const provider = scriptedProvider(Array.from({ length: 80 }, () => held))
+
+        const requests = Array.from({ length: 80 }, (_, index) => ({
+          id: ThreadId.make(`burst-${index}`),
+          inputId: InputId.make(`input-${index}`),
+          text: `Read ${index}`,
+        }))
+
+        yield* writer`
+          INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed)
+          SELECT ids.value, cwd, system_prompt, model, thinking, speed
+          FROM threads, json_each(${JSON.stringify(requests.map((request) => request.id))}) AS ids
+          WHERE threads.id = ${id}
+        `
+
+        const execution = yield* serve(database, provider)
+        const store = yield* ThreadStore
+        const abandonedId = InputId.make('abandoned')
+
+        const pending = yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* storage.reader.reserve
+
+            yield* storage.reader.reserve
+
+            const command = storage.reader.reserve.pipe(
+              Effect.provideService(ReaderPriority, 'Command'),
+              Effect.scoped,
+              Effect.forkChild({ startImmediately: true }),
+            )
+
+            yield* Effect.replicateEffect(command, 60)
+
+            const submissions = yield* Effect.forEach(requests, (request, index) => {
+              const send =
+                index % 2 === 0
+                  ? execution.submit(request)
+                  : execution
+                      .submitReply(request, Effect.void)
+                      .pipe(Effect.map(({ inputId }) => inputId))
+
+              return send.pipe(
+                Effect.catch((error) => Effect.succeed(error.reason)),
+                Effect.forkChild({ startImmediately: true }),
+              )
+            })
+
+            const queries: Array<string> = []
+
+            const abandoned = yield* execution
+              .submit({ id, inputId: abandonedId, text: 'Cancelled' })
+              .pipe(
+                Effect.provideService(Statement.CurrentTransformer, (statement) => {
+                  queries.push(statement.compile()[0])
+
+                  return Effect.succeed(statement)
+                }),
+                Effect.forkChild({ startImmediately: true }),
+              )
+
+            expect(abandoned.pollUnsafe()).toBeUndefined()
+            expect(queries).toEqual([])
+
+            yield* Fiber.interrupt(abandoned)
+
+            return submissions
+          }),
+        )
+
+        expect(yield* Fiber.joinAll(pending)).toEqual(requests.map((request) => request.inputId))
+
+        yield* Deferred.succeed(release, undefined)
+
+        yield* execution.working.pipe(
+          Stream.filter((working) => !working),
+          Stream.runHead,
+        )
+
+        const completed = yield* storage.reader`
+          SELECT thread_id FROM thread_events
+          GROUP BY thread_id
+          HAVING SUM(json_extract(payload, '$._tag') = 'InputAccepted') = 1
+             AND SUM(json_extract(payload, '$._tag') = 'RunEnded') = 1
+        `
+
+        expect(completed).toHaveLength(80)
+        expect(provider.requests).toHaveLength(80)
+
+        expect(
+          (yield* store.read(id)).some(
+            (event) => 'inputId' in event && event.inputId === abandonedId,
+          ),
+        ).toBe(false)
       }).pipe(
         Effect.scoped,
         Effect.provide(ThreadStore.sqlite(database)),

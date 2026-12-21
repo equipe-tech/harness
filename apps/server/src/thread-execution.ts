@@ -458,6 +458,7 @@ export const threadExecutionLayer = <E>(
       })
 
       const submitFromClient = clientSubmission(database, quotaResumes.holds, submit)
+      const submissions = yield* Semaphore.make(64)
 
       const command = Effect.provideService(ReaderPriority, 'Command')
       const cancel = Effect.provideService(ReaderPriority, 'Cancel')
@@ -474,9 +475,13 @@ export const threadExecutionLayer = <E>(
             Effect.map((receipt) => Option.isSome(receipt) && receipt.value.resume === undefined),
           ),
         submit: (request, mentions) =>
-          command(Effect.map(submitFromClient(request, mentions), ({ inputId }) => inputId)),
+          submitFromClient(request, mentions).pipe(
+            command,
+            Semaphore.withPermit(submissions),
+            Effect.map(({ inputId }) => inputId),
+          ),
         submitReply: (request, reopen) =>
-          command(submitReply(database, request, reopen, submitFromClient(request))),
+          command(submitReply(database, request, reopen, submitFromClient(request), submissions)),
         cancel: (id, runId) => cancel(tasks.cancel(id, runId)),
         setQuotaResume: quotaResumes.set,
         continueWithModel: quotaResumes.continueWith,

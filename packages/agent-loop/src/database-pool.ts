@@ -1,5 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { Deferred, Effect, Exit, Pool, Scope, Stream } from 'effect'
+import { Deferred, Effect, Exit, Pool, Scope } from 'effect'
 import { SqlClient, Statement } from 'effect/sql'
 import type { SqlConnection } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
@@ -9,6 +9,8 @@ import type {
   AppendInput,
   AppendResult,
   AppendWrite,
+  Lookup,
+  LookupResult,
   ProjectionNotice,
   TaskProgressRow,
   WorkerInit,
@@ -17,6 +19,7 @@ import type {
   WorkerSuccess,
   WorkspaceSnapshotData,
 } from './database-protocol.ts'
+import { makeLookupBorrower, statementConnection } from './database-statements.ts'
 import { makeProjectionMonitor } from './projection-monitor.ts'
 import { makeQueuedAppend } from './queued-database-append.ts'
 import { coalesceQueuedRead } from './queued-database-read.ts'
@@ -206,18 +209,6 @@ const acquire = Effect.fnUntraced(function* (
       ),
     )
 
-  const execute: SqlConnection.Connection['execute'] = (text, params, transformRows) =>
-    transformRows ? Effect.map(rows(text, params), transformRows) : rows(text, params)
-
-  const connection: SqlConnection.Connection = {
-    execute,
-    executeRaw: rows,
-    executeValues: values,
-    executeValuesUnprepared: values,
-    executeUnprepared: execute,
-    executeStream: () => Stream.die('SQLite streaming is not supported'),
-  }
-
   const openTasks = cachedRead<ReadonlyArray<TaskProgressRow>>((stamp) =>
     Effect.flatMap(
       send((id) => ({ _tag: 'TaskProgress', id, threads: null, stamp })),
@@ -239,7 +230,15 @@ const acquire = Effect.fnUntraced(function* (
   )
 
   return {
-    connection,
+    connection: statementConnection(rows, values),
+    lookup: (group: ReadonlyArray<Lookup>): Effect.Effect<ReadonlyArray<LookupResult>, SqlError> =>
+      Effect.flatMap(
+        send((id) => ({ _tag: 'Lookups', id, group })),
+        (response) =>
+          response._tag === 'Lookups'
+            ? Effect.succeed(response.value)
+            : Effect.fail(lostWorkerError()),
+      ),
     closed: () => closed,
     taskProgress: (threads: ReadonlyArray<ThreadId> | null) =>
       threads === null
@@ -305,7 +304,9 @@ export const databasePool = Effect.fnUntraced(function* (
     ? Effect.andThen(makeReaderAdmission(size), checkout(pool))
     : checkout(pool)
 
-  const { append, barrier } = makeQueuedAppend(lease, yield* Effect.scope, committed)
+  const scope = yield* Effect.scope
+  const { append, barrier } = makeQueuedAppend(lease, scope, committed)
+  const idle = Effect.map(Pool.stats(pool), (stats) => stats.idle > 0 && stats.pending === 0)
   const connections = new WeakMap<SqlConnection.Connection, WorkerLease>()
 
   const acquirer: Effect.Effect<SqlConnection.Connection, SqlError, Scope.Scope> = Effect.map(
@@ -319,6 +320,7 @@ export const databasePool = Effect.fnUntraced(function* (
 
   const sql = yield* SqlClient.make({
     driver: 'sqlite-bun-worker',
+    borrower: readonly ? makeLookupBorrower(lease, scope, idle) : undefined,
     acquirer,
     compiler: Statement.makeCompilerSqlite(),
     spanAttributes: [

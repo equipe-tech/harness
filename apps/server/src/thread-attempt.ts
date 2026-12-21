@@ -15,7 +15,7 @@ import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import { readStoredThread } from '@harness/thread-runtime/thread-runtime'
 import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Option } from 'effect'
-import type { Cause, FileSystem } from 'effect'
+import type { Cause, FileSystem, Semaphore } from 'effect'
 
 import { resolveSkillMentions } from './skills.ts'
 import { attachmentRejection } from './thread-attachments.ts'
@@ -77,11 +77,9 @@ export const attemptReads = (attempt: Attempt) =>
       return Deferred.isDoneUnsafe(attempt.started) ? 'Wait' : 'Reject'
     }
 
-    if (Deferred.isDoneUnsafe(attempt.accepted)) {
-      return 'Wait'
-    }
-
-    return attempt.priority ?? 'Reject'
+    return attempt.priority === 'Command' && !Deferred.isDoneUnsafe(attempt.accepted)
+      ? 'Command'
+      : 'Wait'
   })
 
 export const isAnswered = (attempt: Attempt) =>
@@ -290,12 +288,7 @@ export const savedReceipt = (database: string, request: SubmitThreadInput) =>
     return Option.some<Receipt>({ inputId: prior.inputId, resume: receiptResume(prior, last) })
   })
 
-export const submitReply = (
-  database: string,
-  request: SubmitThreadInput,
-  reopen: Effect.Effect<void, WorkspaceError>,
-  submit: Effect.Effect<{ readonly inputId: InputId; readonly started: boolean }, WorkspaceError>,
-) =>
+const replyReceipt = (database: string, request: SubmitThreadInput) =>
   Effect.gen(function* () {
     const found = yield* storedThread(database, request.id)
 
@@ -303,7 +296,18 @@ export const submitReply = (
       return yield* new WorkspaceError({ reason: 'WorkerThread' })
     }
 
-    const saved = Option.getOrUndefined(yield* savedReceipt(database, request))
+    return Option.getOrUndefined(yield* savedReceipt(database, request))
+  })
+
+export const submitReply = (
+  database: string,
+  request: SubmitThreadInput,
+  reopen: Effect.Effect<void, WorkspaceError>,
+  submit: Effect.Effect<{ readonly inputId: InputId; readonly started: boolean }, WorkspaceError>,
+  submissions: Semaphore.Semaphore,
+) =>
+  Effect.gen(function* () {
+    const saved = yield* submissions.withPermit(replyReceipt(database, request))
 
     if (saved && saved.resume === undefined) {
       return { inputId: saved.inputId, started: false }
@@ -313,7 +317,7 @@ export const submitReply = (
       yield* reopen
     }
 
-    return yield* submit
+    return yield* submissions.withPermit(submit)
   })
 
 const attemptMentions = (

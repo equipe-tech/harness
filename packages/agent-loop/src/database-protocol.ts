@@ -77,7 +77,18 @@ export type WorkerInit = {
   readonly readonly: boolean
 }
 
+export type Lookup = {
+  readonly text: string
+  readonly params: ReadonlyArray<unknown>
+  readonly safeIntegers: boolean
+}
+
+export type LookupResult =
+  | { readonly _tag: 'Rows'; readonly value: ReadonlyArray<object> }
+  | { readonly _tag: 'Rejected'; readonly error: SerializedSqlError }
+
 export type WorkerRequest =
+  | { readonly _tag: 'Lookups'; readonly id: number; readonly group: ReadonlyArray<Lookup> }
   | {
       readonly _tag: 'Query'
       readonly id: number
@@ -130,6 +141,7 @@ export type SerializedSqlError = {
 }
 
 export type WorkerSuccess =
+  | { readonly _tag: 'Lookups'; readonly id: number; readonly value: ReadonlyArray<LookupResult> }
   | { readonly _tag: 'Unchanged'; readonly id: number }
   | { readonly id: number; readonly _tag: 'Query'; readonly value: ReadonlyArray<object> }
   | {
