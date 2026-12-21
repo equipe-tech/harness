@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
-import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
+import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId } from '@harness/contracts/ids'
 import {
@@ -19,6 +19,7 @@ import { makeIdleThreads } from './idle-threads.ts'
 import { pollUntil, threadProject } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { makeThreadWatchReads, watchThread } from './thread-watch.ts'
+import type { MeterSources } from './workspace-meters.ts'
 import { noMeterSources } from './workspace-meters.ts'
 import { WorkspaceReader, localWorkspace } from './workspace.ts'
 
@@ -102,6 +103,16 @@ test('a stalled version baseline allows the first detail, timed checks and a wak
     Effect.runPromise,
   ))
 
+const settledMonitor = Effect.fnUntraced(function* (filename: string, sources: MeterSources) {
+  const database = yield* serverDatabase(filename).pipe(
+    Effect.filterOrFail((db) => db !== undefined),
+  )
+
+  const changed = yield* database.trackVersions
+
+  return yield* makeIdleThreads(filename, Effect.succeed(changed), sources)
+})
+
 test('quiet watches skip thread reads until an external commit, a branch change or a quota change', () =>
   Effect.gen(function* () {
     const { fs, cwd, id, database: filename } = yield* threadProject
@@ -124,6 +135,7 @@ test('quiet watches skip thread reads until an external commit, a branch change 
       })),
     )
 
+    const sources = { ...noMeterSources, accounts }
     const ledger = yield* Layer.build(QuotaLedger.sqlite(filename))
     const { observe } = yield* QuotaLedger.pipe(Effect.provide(ledger))
     const shared = { provider: 'Codex', observedAt: 0, window: 300, resetsAt: 50_000 }
@@ -138,6 +150,7 @@ test('quiet watches skip thread reads until an external commit, a branch change 
 
       const reader = yield* makeThreadWatchReads({
         ...workspace,
+        idleThread: (yield* settledMonitor(filename, sources)).subscribe,
         revision: (thread) =>
           Queue.offer(requested, thread).pipe(Effect.andThen(workspace.revision(thread))),
       })
@@ -201,7 +214,7 @@ test('quiet watches skip thread reads until an external commit, a branch change 
       expect(yield* tick).toEqual(['Updated', 'topic', undefined])
     }).pipe(
       Effect.scoped,
-      Effect.provide(localWorkspace(filename, undefined, { ...noMeterSources, accounts })),
+      Effect.provide(localWorkspace(filename, undefined, sources)),
       Effect.provide(ThreadStore.sqlite(filename)),
       Effect.provide(threadDatabaseWorkers(filename)),
     )
@@ -239,17 +252,15 @@ test('one-off reads and closed tabs cannot advance the quota deadline of an open
       })),
     )
 
+    const sources = { ...noMeterSources, accounts }
+
     yield* observe({ ...common, account: 'work', usedPercent: 70, resetsAt: 6000 })
 
     yield* observe({ ...common, account: 'personal', usedPercent: 20, resetsAt: 4000 })
 
     yield* Effect.gen(function* () {
       const workspace = yield* WorkspaceReader
-      const subscribe = workspace.idleThread
-
-      if (!subscribe) {
-        return yield* Effect.die('Missing shared thread monitor')
-      }
+      const { subscribe } = yield* settledMonitor(database, sources)
 
       const ticks = yield* Queue.unbounded<void>()
       let wakes = 0
@@ -297,7 +308,7 @@ test('one-off reads and closed tabs cannot advance the quota deadline of an open
       expect(wakes).toBe(1)
     }).pipe(
       Effect.scoped,
-      Effect.provide(localWorkspace(database, undefined, { ...noMeterSources, accounts })),
+      Effect.provide(localWorkspace(database, undefined, sources)),
       Effect.provide(ThreadStore.sqlite(database)),
       Effect.provide(threadDatabaseWorkers(database)),
     )
