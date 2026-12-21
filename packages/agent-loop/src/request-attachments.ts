@@ -4,6 +4,7 @@ import { referencesThread } from '@harness/contracts/mention'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 
+import { contextProjection } from './context-prefix.ts'
 import { jsonText } from './event-text.ts'
 import { operationalState } from './history-lineage.ts'
 import { appendNotes, withMentionNotes } from './mention-notes.ts'
@@ -107,12 +108,36 @@ const deliveries = (context: ModelContext, through: Withheld) => {
   return groups.reverse().sort((a, b) => b.sequence - a.sequence)
 }
 
+const needsSelection = (entry: HistoryEntry) => {
+  if (entry._tag === 'Response') {
+    return entry.results.some((result) => result.attachments?.length)
+  }
+
+  const { message } = entry
+
+  return (
+    message._tag === 'UserMessage' &&
+    (message.attachments.length > 0 ||
+      message.mentions.length > 0 ||
+      referencesThread(message.text))
+  )
+}
+
+const hasSelection = contextProjection(
+  ({ held, tail }) => held.some(needsSelection) || tail.some(needsSelection),
+  (earlier, recent) => earlier || recent,
+)
+
 export const projectRequestInput = (
   context: ModelContext,
   model: ModelImageInput,
   through: Withheld = { input: 0, cell: 0 },
   runId?: RunId,
 ): ModelContext => {
+  if (!hasSelection(context)) {
+    return context
+  }
+
   let remaining = model.imageInput ? model.imageRequestByteLimit : 0
 
   const select = (images: ReadonlyArray<InputAttachment>, withheld: boolean) => {

@@ -9,6 +9,7 @@ import { HashMap, Option } from 'effect'
 
 import { recoveredCalls } from './call-recovery.ts'
 import { callKey, cellInventory } from './cell-collection.ts'
+import { contextProjection } from './context-prefix.ts'
 import { operationalState } from './history-lineage.ts'
 import type { OperationalState } from './operational-state.ts'
 import { projectPendingCalls, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
@@ -62,18 +63,33 @@ type FinishedCall = Extract<ThreadEventData, { _tag: 'ToolCallFinished' }>
 export const entryMessages = (entry: HistoryEntry): ReadonlyArray<ModelMessage> =>
   entry._tag === 'Response' ? [entry.response, ...entry.results] : [entry.message]
 
-export const contextMessages = ({
-  summary,
-  held,
-  tail,
-}: ModelContext): ReadonlyArray<ModelMessage> => {
-  const messages = [...held, ...tail].flatMap(entryMessages)
+const collectMessages = ({ summary, held, tail }: ModelContext): ReadonlyArray<ModelMessage> => {
+  const messages: Array<ModelMessage> = []
 
-  return Option.match(summary, {
-    onNone: () => messages,
-    onSome: (text): ReadonlyArray<ModelMessage> => [{ _tag: 'RunNote', text }, ...messages],
-  })
+  if (Option.isSome(summary)) {
+    messages.push({ _tag: 'RunNote', text: summary.value })
+  }
+
+  for (const entries of [held, tail]) {
+    for (const entry of entries) {
+      if (entry._tag === 'Message') {
+        messages.push(entry.message)
+      } else {
+        messages.push(entry.response)
+
+        for (const result of entry.results) {
+          messages.push(result)
+        }
+      }
+    }
+  }
+
+  return messages
 }
+
+export const contextMessages = contextProjection(collectMessages, (earlier, recent) =>
+  earlier.concat(recent),
+)
 
 export const submittedInput = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) =>
   events.find(
@@ -237,6 +253,10 @@ export const withAcceptedInput = (
   input: ReadonlyArray<PendingInput>,
   runId: RunId,
 ): ReadonlyArray<ThreadEvent> => {
+  if (input.length === 0) {
+    return history
+  }
+
   const next = (history.at(-1)?.sequence ?? 0) + 1
 
   return [

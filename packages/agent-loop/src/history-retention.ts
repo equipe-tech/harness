@@ -10,6 +10,7 @@ import type { RunHistory } from './run-history.ts'
 const idleMillis = 5 * 60 * 1000
 const largestPackable = 2 * 1024 * 1024
 const packsPerRead = 2
+const bufferedEvents = 256
 
 export type CachedHistory = RunHistory & {
   readonly revision: number
@@ -22,6 +23,7 @@ type PackedHistory = Omit<CachedHistory, 'events'> & {
   readonly packed: {
     readonly after: number
     readonly bytes: Uint8Array
+    readonly tail: ReadonlyArray<ThreadEvent>
     readonly cost: number
     readonly active: WeakRef<ReadonlyArray<ThreadEvent>>
   }
@@ -62,14 +64,18 @@ const pack = (entry: CachedHistory): PackedHistory | undefined => {
     index + Math.ceil((bytes.byteLength + entry.sizes.byteLength) / Uint16Array.BYTES_PER_ELEMENT)
 
   return cost < entry.characters
-    ? { ...data, packed: { after: lastSequence(entry), bytes, cost, active: new WeakRef(events) } }
+    ? {
+        ...data,
+        packed: { after: lastSequence(entry), bytes, tail: [], cost, active: new WeakRef(events) },
+      }
     : undefined
 }
 
 const decode = Schema.decodeUnknownSync(Schema.Array(ThreadEvent))
 
-const unpack = Option.liftThrowable((bytes: Uint8Array) => {
-  const events = decode(deserialize(Bun.zstdDecompressSync(bytes)))
+const unpack = Option.liftThrowable(({ bytes, tail }: PackedHistory['packed']) => {
+  const before = decode(deserialize(Bun.zstdDecompressSync(bytes)))
+  const events = tail.length === 0 ? before : before.concat(tail)
 
   followHistory(undefined, events)
 
@@ -82,7 +88,7 @@ export const restoreHistory = (entry: HeldHistory): CachedHistory | undefined =>
   }
 
   const { packed, ...data } = entry
-  const events = packed.active.deref() ?? Option.getOrUndefined(unpack(packed.bytes))
+  const events = packed.active.deref() ?? Option.getOrUndefined(unpack(packed))
 
   return events && { ...data, events }
 }
@@ -209,6 +215,56 @@ export const makeHistoryRetention = (capacity: number) => {
     retained += size
   }
 
+  const peekReserve = (id: ThreadId) => {
+    const held = reserve.get(id)
+    const events = held?.packed.active.deref()
+
+    return held && events ? { ...held, events } : undefined
+  }
+
+  const extendPacked = (id: ThreadId, held: HeldHistory, entry: CachedHistory) => {
+    if (!('packed' in held) || reserve.get(id) !== held || entry.characters > largestPackable) {
+      return false
+    }
+
+    const prior = held.packed
+    const free = capacity - retained - packed
+
+    const added = entry.sizes.length - held.sizes.length
+
+    if (entry.characters <= free + prior.cost || prior.tail.length + added > bufferedEvents) {
+      return false
+    }
+
+    const sizes = entry.sizes.byteLength - held.sizes.byteLength
+    const extra = entry.characters - held.characters + sizes / Uint16Array.BYTES_PER_ELEMENT
+    const cost = prior.cost + extra
+
+    if (extra > free || packed + extra > reserveLimit || cost >= entry.characters) {
+      return false
+    }
+
+    const { events, ...data } = entry
+    const tail = added === 0 ? prior.tail : prior.tail.concat(events.slice(held.sizes.length))
+
+    reserve.delete(id)
+
+    reserve.set(id, {
+      ...data,
+      packed: {
+        after: lastSequence(entry),
+        bytes: prior.bytes,
+        tail,
+        cost,
+        active: new WeakRef(events),
+      },
+    })
+
+    packed += extra
+
+    return true
+  }
+
   const retainPrefix = (id: ThreadId, held: HeldHistory, complete: CachedHistory) => {
     const characters = complete.characters - payloadCharacters(held)
     const cost = 'packed' in held ? held.packed.cost : held.characters
@@ -249,6 +305,8 @@ export const makeHistoryRetention = (capacity: number) => {
   return {
     clear,
     expire,
+    extendPacked,
+    peekReserve,
     fits,
     forget,
     get: (id: ThreadId) => entries.get(id) ?? reserve.get(id),
