@@ -42,3 +42,5 @@ The reference expires with the run. Evidence already returned can remain in the 
 
 - [Tardigrade log library](https://github.com/clavia-labs/tardigrade/blob/593ca911a6e5f136e07e0fd1237e6898dcbfd7d2/packages/libraries/src/log/index.ts)
 - [Clavia memory benchmark runners](https://github.com/clavia-labs/agent-memory-benchmarks/tree/69d7a69018ba955dbdb06103ea4edf31445393f8)
+
+2026-12-21 - [ADR-0095](0095-isolate-experimental-context-policies.md) adds correction and decision wording to the priorities in item 1. A search signal never saves a note. The user approves notes through [memory settings](0093-scope-memory-to-the-project.md).

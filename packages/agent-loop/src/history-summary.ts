@@ -1,14 +1,16 @@
-import type { CellId, ResponseId } from '@harness/contracts/ids'
+import type { CellId, ResponseId, RunId } from '@harness/contracts/ids'
 import type { SummaryExcerpt, ThreadEvent } from '@harness/contracts/thread-event'
 
 import { callKey } from './cell-collection.ts'
 import { cellImageNames, clipExcerpt, inputText, outcomeStatus } from './event-text.ts'
+import { displacedRequest, excerptPriority } from './evidence-signals.ts'
 import { frequentRequests } from './frequent-recall.ts'
 import { recallResults } from './recall-records.ts'
 import { continuationNote, retainedSessions, runNote } from './run-notes.ts'
 import type { PendingInput } from './thread-projections.ts'
 import type { FileOperations } from './tool-registry.ts'
 import { followingLimit } from './topic-recall.ts'
+import { userRecord } from './user-input-recall.ts'
 
 type Category = SummaryExcerpt['category']
 
@@ -231,6 +233,19 @@ const eventExcerpt = (event: ThreadEvent, sources: Sources): ReadonlyArray<Summa
 
       return input ? [inputExcerpt(input)] : []
     }
+    case 'QuestionAnswered': {
+      const answer = userRecord(event, new Set())
+
+      return answer
+        ? [
+            {
+              category: 'Request',
+              source,
+              text: clipExcerpt(answer.text, excerptLimit).toWellFormed(),
+            },
+          ]
+        : []
+    }
     case 'ItemCompleted':
       return event.item._tag === 'AssistantText'
         ? [{ category: 'AssistantText', source, text: event.item.text }]
@@ -252,6 +267,7 @@ const eventExcerpts = (
   from: number,
   until: number,
   fileOperations: FileOperations,
+  heldBy: RunId | undefined,
 ) => {
   const sources = {
     ...indexEvents(events),
@@ -264,7 +280,11 @@ const eventExcerpts = (
     .filter((event) => {
       const sequence = sources.entrySequence(event)
 
-      return sequence >= from && sequence < until
+      return (
+        sequence >= from &&
+        sequence < until &&
+        !(event._tag === 'QuestionAnswered' && event.runId === heldBy)
+      )
     })
     .flatMap((event) => eventExcerpt(event, sources))
     .flatMap((excerpt) => {
@@ -306,9 +326,7 @@ const mergeExcerpts = (
 
     if (matching.length > limits[excerpt.category]) {
       const oldest =
-        excerpt.category === 'Request'
-          ? matching.find((item, index) => index > 0 && !preferred.has(item))
-          : matching[0]
+        excerpt.category === 'Request' ? displacedRequest(matching, preferred) : matching[0]
 
       if (oldest) {
         excerpts.splice(excerpts.indexOf(oldest), 1)
@@ -383,7 +401,9 @@ const renderSummary = (
           ? Number.POSITIVE_INFINITY
           : preferred.has(excerpt)
             ? 120
-            : priorities[excerpt.category] + (index / excerpts.length) * 20,
+            : priorities[excerpt.category] +
+              excerptPriority(excerpt) * 8 +
+              (index / excerpts.length) * 20,
     }))
     .toSorted((left, right) => right.score - left.score || right.index - left.index)
 
@@ -419,6 +439,7 @@ const renderSummary = (
 }
 
 export const compileSummary = ({
+  heldBy,
   events,
   from,
   until,
@@ -429,11 +450,12 @@ export const compileSummary = ({
   readonly events: ReadonlyArray<ThreadEvent>
   readonly from: number
   readonly until: number
+  readonly heldBy?: RunId
   readonly stored: StoredExcerpts
   readonly budget: number
   readonly fileOperations: FileOperations
 }) => {
-  const { added, preferred: groups } = eventExcerpts(events, from, until, fileOperations)
+  const { added, preferred: groups } = eventExcerpts(events, from, until, fileOperations, heldBy)
   const preferred = new Map<SummaryExcerpt, SummaryExcerpt>()
 
   if (groups.length) {

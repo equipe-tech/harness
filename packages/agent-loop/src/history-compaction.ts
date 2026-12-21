@@ -19,6 +19,7 @@ import type { FileOperations, ToolDefinition } from './tool-registry.ts'
 type HistoryCompaction = Extract<ThreadEventData, { _tag: 'HistoryCompacted' }>
 
 type CompactionInput = {
+  readonly adaptiveCompaction?: boolean
   readonly events: ReadonlyArray<ThreadEvent>
   readonly runId: RunId
   readonly model: Pick<ModelCapability, 'id' | 'contextWindow'> & ModelImageInput
@@ -248,6 +249,21 @@ const cutCandidates = (
 export const compactionWindow = (model: Pick<ModelCapability, 'contextWindow'>) =>
   Math.min(model.contextWindow, compactionWindowLimit)
 
+const triggerTokens = ({ model, events }: CompactionInput, window: number) => {
+  const previous = events.findLast(
+    (event) =>
+      event._tag === 'HistoryCompacted' ||
+      (event._tag === 'ResponseEnded' && event.model === model.id),
+  )
+
+  const output = previous?._tag === 'ResponseEnded' ? previous.usage.output : 0
+
+  return Math.max(
+    window * 0.55,
+    Math.min(window * triggerFraction, window - Math.ceil(output * 1.25)),
+  )
+}
+
 export const planCompaction = (
   input: CompactionInput,
   context = modelContext(input.events),
@@ -256,7 +272,9 @@ export const planCompaction = (
   const { tokens, charactersPerToken } = estimateContext(input, context)
   const window = compactionWindow(model)
 
-  if (reason === 'Trigger' && tokens < window * triggerFraction) {
+  const trigger = input.adaptiveCompaction ? triggerTokens(input, window) : window * triggerFraction
+
+  if (reason === 'Trigger' && tokens < trigger) {
     return Option.none()
   }
 
@@ -281,7 +299,8 @@ export const planCompaction = (
     .filter(held)
     .reduce((sum, entry) => sum + entryTokens(entry), 0)
 
-  const retained = retainedFraction * (reason === 'Overflow' ? Math.min(window, tokens) : window)
+  const target = retainedFraction * (reason === 'Overflow' ? Math.min(window, tokens) : window)
+  const retained = input.adaptiveCompaction ? Math.min(trigger * 0.65, target) : target
 
   const previous = latestCompaction(events)
   const before = contextCharacters(projected)
@@ -313,6 +332,7 @@ export const planCompaction = (
     }
 
     const compiled = compileSummary({
+      heldBy: runId,
       events,
       from: Option.match(previous, { onNone: () => 1, onSome: (event) => event.firstKept }),
       until: firstKept,

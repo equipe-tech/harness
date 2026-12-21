@@ -72,6 +72,7 @@ const plan = (
   reason: 'Trigger' | 'Overflow' = 'Trigger',
   contextWindow = 1000,
   hasRecall = false,
+  adaptiveCompaction = false,
 ) =>
   planCompaction({
     events,
@@ -81,6 +82,7 @@ const plan = (
     tools: [],
     fileOperations,
     hasRecall,
+    adaptiveCompaction,
     reason,
   })
 
@@ -946,4 +948,16 @@ test('limits the summary to the size of the entries that it replaces', () => {
   )
 
   expect(Option.map(compaction, ({ firstKept }) => firstKept)).toEqual(Option.some(70))
+})
+
+test('reserves extra generation headroom only when the adaptive trigger is enabled', () => {
+  const earlier = turns(0, 7, 1600)
+
+  const measured = (input: number, output: number) =>
+    sequenced([...earlier, ...turn(7, 1600, { input, output, cacheRead: 0, cacheWrite: 0 })])
+
+  expect(Option.isSome(plan(measured(3600, 3100), 'Trigger', 10_000))).toBe(false)
+  expect(Option.isSome(plan(measured(3600, 3100), 'Trigger', 10_000, false, true))).toBe(true)
+  expect(Option.isSome(plan(measured(6600, 100), 'Trigger', 10_000, false, true))).toBe(false)
+  expect(Option.isSome(plan(measured(6600, 100), 'Trigger', 10_000))).toBe(false)
 })
