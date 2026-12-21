@@ -76,6 +76,8 @@ test('recalls one message without decoding an unrelated invalid event', async ()
       answer,
       { _tag: 'QuestionAnswered', inputId: 'gate', runId, toolCallId, text: 'A6' },
       invalid,
+      { ...queued('resume', 'Continue'), continuation: true },
+      accepted('resume'),
     )
 
     expect(yield* recall({ sequence: 2, offset: 3 })).toBe(
@@ -90,8 +92,10 @@ test('recalls one message without decoding an unrelated invalid event', async ()
       '[5] user answer\nCharacters 0-2 of 2. End of the event.\n\nA6',
     )
 
-    expect(yield* Effect.flip(recall({ sequence: 7 }))).toMatchObject({
-      message: 'Event 7 has no text to recall.',
+    expect(yield* recall({ sequence: 7 })).toStartWith('[7] run note\n')
+
+    expect(yield* Effect.flip(recall({ sequence: 9 }))).toMatchObject({
+      message: 'Event 9 has no text to recall.',
     })
   }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
 })

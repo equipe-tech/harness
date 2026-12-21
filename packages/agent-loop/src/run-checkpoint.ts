@@ -2,7 +2,8 @@ import { endianness } from 'node:os'
 
 import type { ThreadId } from '@harness/contracts/ids'
 import { ThreadSequence } from '@harness/contracts/thread-event'
-import { Effect, Option, Schema } from 'effect'
+import { Effect, Exit, Fiber, Option, Queue, Schema } from 'effect'
+import type { Cause } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { ToolSourceBytes } from './archived-tool-sources.ts'
@@ -120,13 +121,16 @@ const save = Effect.fnUntraced(function* (
 
   const text = encoded.value
 
-  yield* sql`
+  const saved = yield* sql`
     INSERT INTO thread_history_revisions (thread_id, revision, checkpoint, checksum)
     SELECT ${id}, ${revision}, ${text}, ${checksum(id, text)}
     WHERE (SELECT schema_version FROM pragma_schema_version) = ${schema}
       AND COALESCE((SELECT revision FROM thread_history_revisions WHERE thread_id = ${id}), 0) = ${revision}
     ON CONFLICT (thread_id) DO UPDATE SET checkpoint = excluded.checkpoint, checksum = excluded.checksum
+    RETURNING revision
   `
+
+  return saved.length === 1
 })
 
 const archiveOf = (data: Checkpoint): Archive => ({
@@ -150,7 +154,8 @@ export const selectColdHistory = (sql: SqlClient.SqlClient, id: ThreadId) =>
         (SELECT schema_version FROM pragma_schema_version) AS schema
       FROM thread_history_revisions
       WHERE thread_id = ${id} AND typeof(checkpoint) = 'text'
-        AND length(CAST(checkpoint AS BLOB)) <= ${maxBytes}
+        AND octet_length(checkpoint) <= ${maxBytes}
+        AND typeof(checksum) = 'text' AND octet_length(checksum) BETWEEN 1 AND 16
     )
     SELECT * FROM candidate
     UNION ALL
@@ -220,6 +225,7 @@ const restore = Effect.fnUntraced(function* (
 
 export const makeRunCheckpoints = (reader: SqlClient.SqlClient, textAllowance: TextAllowance) => {
   const handled = new WeakSet<Archive>()
+  const inFlight = new WeakSet<Archive>()
 
   const load = Effect.fnUntraced(function* (
     id: ThreadId,
@@ -252,17 +258,64 @@ export const makeRunCheckpoints = (reader: SqlClient.SqlClient, textAllowance: T
     return history
   })
 
-  return {
-    read: (id: ThreadId, schema: number, run: RunRead, row: Candidate) =>
-      load(id, schema, run, row).pipe(Effect.catch(() => Effect.succeed(undefined))),
-    write: (writer: SqlClient.SqlClient, id: ThreadId, entry: CachedHistory | undefined) => {
-      if (!entry?.archive || handled.has(entry.archive)) {
+  const pending = (archive: Archive | undefined): archive is Archive =>
+    archive !== undefined && !handled.has(archive) && !inFlight.has(archive)
+
+  const write = (writer: SqlClient.SqlClient, id: ThreadId, entry: CachedHistory | undefined) =>
+    Effect.uninterruptibleMask((allow) => {
+      if (!entry || !pending(entry.archive)) {
         return Effect.void
       }
 
-      handled.add(entry.archive)
+      const { archive } = entry
 
-      return save(writer, id, entry, entry.archive).pipe(Effect.ignore)
-    },
+      inFlight.add(archive)
+
+      return allow(save(writer, id, entry, archive)).pipe(
+        Effect.onExit((exit) =>
+          Effect.sync(() => {
+            inFlight.delete(archive)
+
+            if (Exit.isSuccess(exit) && exit.value) {
+              handled.add(archive)
+            }
+          }),
+        ),
+        Effect.ignore,
+      )
+    })
+
+  const startWriter = Effect.fnUntraced(function* (
+    writer: SqlClient.SqlClient,
+    peek: (id: ThreadId) => CachedHistory | undefined,
+  ) {
+    const queue = yield* Queue.dropping<ThreadId, Cause.Done>(64)
+    const queued = new Set<ThreadId>()
+
+    const worker = yield* Queue.take(queue).pipe(
+      Effect.flatMap((id) => {
+        queued.delete(id)
+
+        return write(writer, id, peek(id))
+      }),
+      Effect.forever,
+      Effect.ignore,
+      Effect.forkScoped,
+    )
+
+    yield* Effect.addFinalizer(() => Queue.end(queue).pipe(Effect.andThen(Fiber.join(worker))))
+
+    return (id: ThreadId) => {
+      if (!queued.has(id) && pending(peek(id)?.archive) && Queue.offerUnsafe(queue, id)) {
+        queued.add(id)
+      }
+    }
+  })
+
+  return {
+    read: (id: ThreadId, schema: number, run: RunRead, row: Candidate) =>
+      load(id, schema, run, row).pipe(Effect.catch(() => Effect.succeed(undefined))),
+    write,
+    startWriter,
   }
 }
