@@ -88,6 +88,7 @@ export type LookupResult =
   | { readonly _tag: 'Rejected'; readonly error: SerializedSqlError }
 
 export type WorkerRequest =
+  | { readonly _tag: 'Close'; readonly id: number }
   | { readonly _tag: 'Lookups'; readonly id: number; readonly group: ReadonlyArray<Lookup> }
   | {
       readonly _tag: 'Query'
@@ -141,6 +142,7 @@ export type SerializedSqlError = {
 }
 
 export type WorkerSuccess =
+  | { readonly _tag: 'Closed'; readonly id: number }
   | { readonly _tag: 'Lookups'; readonly id: number; readonly value: ReadonlyArray<LookupResult> }
   | { readonly _tag: 'Unchanged'; readonly id: number }
   | { readonly id: number; readonly _tag: 'Query'; readonly value: ReadonlyArray<object> }

@@ -17,12 +17,8 @@ import type {
   ThreadOutput,
 } from '@harness/contracts/workspace-rpc'
 import type { RunObserver } from '@harness/thread-runtime/run-observation'
-import {
-  threadCatalogLayer,
-  trackThreadRun,
-  withThreadLock,
-} from '@harness/thread-runtime/thread-runtime'
-import type { RuntimeLoop } from '@harness/thread-runtime/thread-runtime'
+import { threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import type { RuntimeLoop, trackThreadRun } from '@harness/thread-runtime/thread-runtime'
 import type { CommandSessions } from '@harness/tools/command-sessions'
 import {
   Clock,
@@ -143,7 +139,7 @@ export const threadExecutionLayer = <E>(
   titleOnHandoff?: ReturnType<typeof automaticThreadTitle>,
   runtimeLoop?: RuntimeLoop,
   quota?: QuotaSources,
-  track = trackThreadRun,
+  trackOverride?: typeof trackThreadRun,
 ) =>
   Layer.effect(
     ThreadExecution,
@@ -194,6 +190,7 @@ export const threadExecutionLayer = <E>(
       }
 
       const environment = yield* makeThreadEnvironment(database, providers, observe, runtimeLoop)
+      const track = trackOverride ?? environment.locks.trackThreadRun
 
       const settle = (
         current: Attempt,
@@ -308,7 +305,9 @@ export const threadExecutionLayer = <E>(
         const id = threadOf(current)
 
         return RcMap.get(ownerTurns, id).pipe(
-          Effect.flatMap((turn) => turn.withPermit(withThreadLock(database, id, own(current)))),
+          Effect.flatMap((turn) =>
+            turn.withPermit(environment.locks.withThreadLock(database, id, own(current))),
+          ),
           Effect.scoped,
           Effect.provideService(FileSystem.FileSystem, fs),
           Effect.onExit((exit) =>
