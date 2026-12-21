@@ -278,6 +278,42 @@ test('only equal replies share space and a packed history must fit again after r
   expect(histories.peek(second)).toBeDefined()
 })
 
+test('a live reserve array keeps shared replies when it can return with a prefix', async () => {
+  const text = 'a'.repeat(2048)
+  const rows = [reply(2, text), reply(3, text)]
+
+  const active = await loadRows(rows, 0)
+
+  const complete = await loadRows([queuedRow('before'), ...rows], 0)
+
+  const histories = makeHistoryRetention(3000)
+
+  histories.retain(first, active)
+
+  histories.retain(second, queued('b'.repeat(1800)))
+
+  const held = histories.get(first)
+
+  if (!held || !('packed' in held)) {
+    throw new Error('Expected a compressed history')
+  }
+
+  histories.forget(second)
+
+  const live = restoreHistory(held)
+
+  if (!live) {
+    throw new Error('Expected a live history')
+  }
+
+  expect(live.events).toBe(active.events)
+  expect(histories.extendPacked(first, held, live)).toBe(false)
+
+  histories.retainPrefix(first, held, complete)
+
+  expect(histories.peek(first)?.prefix?.events[1]).toBe(active.events[0])
+})
+
 test('a reader can stop after a large event before decoding the following row', () =>
   Effect.gen(function* () {
     let read = false

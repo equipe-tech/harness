@@ -38,7 +38,7 @@ type HeldHistory = CachedHistory | PackedHistory
 export const payloadCharacters = (entry: Pick<RunHistory, 'sizes'>) =>
   entry.sizes.reduce((sum, size) => sum + size, 0)
 
-const weight = (entry: CachedHistory) =>
+const weight = (entry: HeldHistory) =>
   entry.characters - (entry.sharedCharacters ?? 0) + (entry.prefix?.characters ?? 0)
 
 export const omitPrefix = (entry: CachedHistory) =>
@@ -89,7 +89,13 @@ export const restoreHistory = (entry: HeldHistory): CachedHistory | undefined =>
   }
 
   const { packed, ...data } = entry
-  const events = packed.active.deref() ?? Option.getOrUndefined(unpack(packed))
+  const active = packed.active.deref()
+
+  if (active) {
+    return { ...data, events: active }
+  }
+
+  const events = Option.getOrUndefined(unpack(packed))
 
   return events && { ...data, events, sharedCharacters: 0 }
 }
@@ -308,11 +314,9 @@ export const makeHistoryRetention = (capacity: number) => {
     const prior = held.packed
     const free = capacity - retained - packed
     const added = entry.sizes.length - held.sizes.length
+    const expanded = weight(entry)
 
-    if (
-      entry.characters <= promotionSpace(free, prior) ||
-      prior.tail.length + added > bufferedEvents
-    ) {
+    if (expanded <= promotionSpace(free, prior) || prior.tail.length + added > bufferedEvents) {
       return false
     }
 
@@ -320,7 +324,7 @@ export const makeHistoryRetention = (capacity: number) => {
     const extra = entry.characters - held.characters + sizes / Uint16Array.BYTES_PER_ELEMENT
     const cost = prior.cost + extra
 
-    if (extra > free || packed + extra > reserveLimit || cost >= entry.characters) {
+    if (extra > free || packed + extra > reserveLimit || cost >= expanded) {
       return false
     }
 
@@ -348,10 +352,11 @@ export const makeHistoryRetention = (capacity: number) => {
   }
 
   const retainPrefix = (id: ThreadId, held: HeldHistory, complete: CachedHistory) => {
-    const cost = entries.get(id)?.characters ?? reserve.get(id)?.packed.cost ?? 0
-    const available = capacity - retained - packed + cost - held.characters
+    const resident = entries.get(id)
+    const cost = resident ? weight(resident) : (reserve.get(id)?.packed.cost ?? 0)
+    const available = capacity - retained - packed + cost
 
-    if (available < 0) {
+    if (available < weight(held)) {
       return complete.events
     }
 
@@ -378,7 +383,7 @@ export const makeHistoryRetention = (capacity: number) => {
       return kept
     })
 
-    if (characters > available) {
+    if (characters + weight(active) > available) {
       return complete.events
     }
 
