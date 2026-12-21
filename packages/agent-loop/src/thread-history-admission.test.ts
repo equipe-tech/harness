@@ -8,6 +8,7 @@ import { SqlClient, Statement } from 'effect/sql'
 import { LockTimeoutError, SqlError } from 'effect/sql/SqlError'
 import { TestClock } from 'effect/testing'
 
+import { hasCompressedReply } from './history-compression.ts'
 import { installHistoryRevisions } from './history-revisions.ts'
 import { ReaderPriority, ThreadReadPolicy } from './reader-admission.ts'
 import { makeThreadHistoryCache } from './thread-history-cache.ts'
@@ -247,6 +248,27 @@ const savedReply = (content: string) =>
     nested: { cellId: 'cell', line: 1 },
     outcome: { _tag: 'Completed', content },
   })
+
+test('detail lookups leave new replies uncompressed until a reader retains them', () =>
+  Effect.gen(function* () {
+    const sql = yield* seeded
+    const cache = yield* makeThreadHistoryCache(sql, 7000)
+    const text = 'x'.repeat(32_768)
+
+    yield* cache.readForRun(thread)
+
+    yield* sql`INSERT INTO thread_events VALUES ('held', 2, ${savedReply(text)}, 2)`
+
+    for (const events of [yield* cache.peek(thread), yield* cache.detail(thread)]) {
+      expect(events?.at(-1)).toMatchObject({ sequence: 2, outcome: { content: text } })
+      expect(events?.some(hasCompressedReply)).toBe(false)
+    }
+
+    const retained = yield* cache.readForRun(thread)
+
+    expect(retained.some(hasCompressedReply)).toBe(true)
+    expect((yield* cache.peek(thread))?.at(-1)).toBe(retained.at(-1))
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('a retained nested reply survives tail reads and a revision replaces its complete text', () =>
   Effect.gen(function* () {

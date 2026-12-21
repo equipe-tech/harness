@@ -111,7 +111,7 @@ const historyReader = (
     return undefined
   }
 
-  const select = Effect.fnUntraced(function* (threadId: ThreadId, after: number) {
+  const select = Effect.fnUntraced(function* (threadId: ThreadId, after: number, retain = true) {
     const rows = yield* sql<SavedRow>`
       SELECT sequence, recorded_at AS recordedAt,
         CASE WHEN sequence > ${after} THEN payload END AS payload,
@@ -123,15 +123,19 @@ const historyReader = (
       ORDER BY sequence
     `
 
-    return yield* decodeRows(rows, after)
+    return yield* decodeRows(rows, after, retain)
   })
 
-  const decodeRows = Effect.fnUntraced(function* (rows: ReadonlyArray<SavedRow>, after: number) {
+  const decodeRows = Effect.fnUntraced(function* (
+    rows: ReadonlyArray<SavedRow>,
+    after: number,
+    retain = true,
+  ) {
     const [head] = rows
 
     return {
       version: head === undefined ? undefined : yield* decodeVersion(head),
-      ...(yield* readHistoryRows(rows, after, histories.textAllowance(rows))),
+      ...(yield* readHistoryRows(rows, after, retain ? histories.textAllowance(rows) : Infinity)),
     }
   })
 
@@ -285,7 +289,7 @@ const historyReader = (
       return undefined
     }
 
-    const tail = yield* select(threadId, lastSequence(cached))
+    const tail = yield* select(threadId, lastSequence(cached), false)
 
     if (!continues(cached, tail.version)) {
       return undefined
