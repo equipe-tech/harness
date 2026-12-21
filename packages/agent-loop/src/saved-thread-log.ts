@@ -1,7 +1,8 @@
-import type { RunId, ThreadId } from '@harness/contracts/ids'
+import { RunId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
 import { threadReference } from '@harness/contracts/mention'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Effect, Option } from 'effect'
+import { Effect, Option, Schema } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 
 import { toolSourceSequences } from './archived-tool-sources.ts'
@@ -48,8 +49,10 @@ const candidates = (sql: SqlClient.SqlClient, source: LogQuery['source']) => {
   return source ? filters[source] : sql.or(Object.values(filters))
 }
 
+const logByteLimit = 32 * 1024 * 1024
+
 const readBatches = (sql: SqlClient.SqlClient, id: ThreadId) => {
-  let remainingBytes = 32 * 1024 * 1024
+  let remainingBytes = logByteLimit
   let remainingRows = 3 * logRecordLimit
 
   return Effect.fnUntraced(function* (filter: Statement.Fragment, limit = remainingRows) {
@@ -173,7 +176,7 @@ const toolSourceLimit = 128
 const readToolSources = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   thread: ThreadId,
-  target: Finished,
+  target: Pick<Finished, 'sequence' | 'runId'>,
   history: CachedHistory,
 ) {
   const selected = toolSourceSequences(history, target, toolSourceLimit)
@@ -211,47 +214,51 @@ const readToolSources = Effect.fnUntraced(function* (
   return events.sort((left, right) => left.sequence - right.sequence)
 })
 
+const isRunId = Schema.is(RunId)
+
+const independent = ([event, next]: ReadonlyArray<ThreadEvent>) =>
+  event?._tag !== 'InputQueued' ||
+  (next?._tag === 'InputAccepted' && event.inputId === next.inputId)
+
 export const readEventSources = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   thread: ThreadId,
   sequence: number,
   history?: CachedHistory,
 ) {
-  const rows = yield* sql<SavedRow>`
+  const rows = yield* sql<SavedRow & { readonly runId: unknown }>`
     WITH target AS MATERIALIZED (
-      SELECT sequence, payload, recorded_at AS recordedAt FROM thread_events
+      SELECT sequence, length(CAST(payload AS BLOB)) AS bytes,
+        CASE WHEN length(CAST(payload AS BLOB)) <= ${logByteLimit}
+          THEN json_extract(payload, '$._tag') END AS tag
+      FROM thread_events
       WHERE thread_id = ${thread} AND sequence = ${sequence}
     )
-    SELECT sequence, payload, recordedAt FROM target
+    SELECT e.sequence AS sequence, e.recorded_at AS recordedAt,
+      CASE WHEN t.tag IN ('ItemCompleted', 'QuestionAnswered', 'InputQueued') THEN e.payload END AS payload,
+      CASE WHEN t.tag = 'ToolCallFinished' THEN json_extract(e.payload, '$.runId') END AS runId
+    FROM target t CROSS JOIN thread_events e
+    WHERE e.thread_id = ${thread} AND e.sequence = t.sequence
     UNION ALL
-    SELECT a.sequence, a.payload, a.recorded_at
+    SELECT a.sequence, a.recorded_at, a.payload, NULL
     FROM target t CROSS JOIN thread_events a
-    WHERE json_extract(t.payload, '$._tag') = 'InputQueued'
-      AND a.thread_id = ${thread} AND a.sequence = ${sequence} + 1
-      AND json_extract(a.payload, '$._tag') = 'InputAccepted'
+    WHERE t.tag = 'InputQueued' AND a.thread_id = ${thread} AND a.sequence = t.sequence + 1
+      AND CASE WHEN t.bytes + length(CAST(a.payload AS BLOB)) <= ${logByteLimit}
+        THEN json_extract(a.payload, '$._tag') = 'InputAccepted' END
     ORDER BY sequence
   `
 
+  const [target] = rows
+
+  if (target?.payload === null) {
+    return history && isRunId(target.runId)
+      ? yield* readToolSources(sql, thread, { sequence, runId: target.runId }, history)
+      : undefined
+  }
+
   const { events } = yield* readHistoryRows(rows, 0)
-  const [event, next] = events
 
-  if (!event || event._tag === 'ItemCompleted' || event._tag === 'QuestionAnswered') {
-    return events
-  }
-
-  if (
-    event._tag === 'InputQueued' &&
-    next?._tag === 'InputAccepted' &&
-    event.inputId === next.inputId
-  ) {
-    return events
-  }
-
-  if (event._tag === 'ToolCallFinished' && history) {
-    return yield* readToolSources(sql, thread, event, history)
-  }
-
-  return undefined
+  return independent(events) ? events : undefined
 })
 
 export const makeLogReader = (sql: SqlClient.SqlClient) => (id: ThreadId, query: LogQuery) =>
