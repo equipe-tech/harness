@@ -82,9 +82,10 @@ test('tabs waiting for the same snapshot survive a disconnect and a newer read p
 
     const newer = yield* Effect.forkChild(reader.readThread(thread), { startImmediately: true })
 
+    expect((yield* Fiber.join(newer)).detail.title).toBe('Renamed')
+
     yield* Deferred.succeed(release, undefined)
 
-    expect((yield* Fiber.join(newer)).detail.title).toBe('Renamed')
     expect((yield* Fiber.join(second)).detail.title).toBe('First')
   }).pipe(Effect.scoped, Effect.timeout('10 seconds'), Effect.runPromise))
 
