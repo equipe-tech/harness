@@ -3,16 +3,73 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
-import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
+import { threadDatabaseReader, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { RunId } from '@harness/contracts/ids'
+import { RunId, ThreadId } from '@harness/contracts/ids'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Effect, FileSystem, Layer } from 'effect'
+import { Context, Effect, FileSystem, Layer } from 'effect'
+import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
 import { makeThreadWatchReads } from './thread-watch.ts'
-import { noMeterSources } from './workspace-meters.ts'
+import { makeQuotaReader, noMeterSources } from './workspace-meters.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
+
+const first = ThreadId.make('first')
+const second = ThreadId.make('second')
+
+const quotaFixture = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+  const store = Context.get(yield* Layer.build(ThreadStore.sqlite(filename)), ThreadStore)
+  const ledger = Context.get(yield* Layer.build(QuotaLedger.sqlite(filename)), QuotaLedger)
+  const sql = Context.get(yield* Layer.build(threadDatabaseReader(filename)), SqlClient.SqlClient)
+
+  const batch = (...names: ReadonlyArray<string>) =>
+    makeQuotaReader(
+      sql,
+      {
+        ...noMeterSources,
+        accounts: Effect.succeed(
+          names.map((id) => ({ provider: 'Codex' as const, id, label: id })),
+        ),
+      },
+      [first, second],
+    )
+
+  return { batch, store, observe: ledger.observe }
+})
+
+test('a binding committed after the first meter read appears only in the next batch', () =>
+  Effect.gen(function* () {
+    const { batch, store, observe } = yield* quotaFixture
+    const window = { provider: 'Codex', window: 300, observedAt: 0, resetsAt: 1000 } as const
+
+    const bind = (account: string) =>
+      store.append(second, {
+        _tag: 'ProviderAccountBound',
+        runId: RunId.make(account),
+        account,
+      })
+
+    yield* observe({ ...window, account: 'work', usedPercent: 70 })
+
+    yield* observe({ ...window, account: 'personal', usedPercent: 25 })
+
+    yield* bind('personal')
+
+    const current = yield* batch('work', 'personal')
+
+    expect((yield* current('Codex', first))?.usedPercent).toBe(70)
+
+    yield* bind('work')
+
+    expect((yield* current('Codex', second))?.usedPercent).toBe(25)
+
+    const next = yield* batch('work', 'personal')
+
+    expect((yield* next('Codex', second))?.usedPercent).toBe(70)
+  }).pipe(Effect.scoped, Effect.provide([BunServices.layer, TestClock.layer()]), Effect.runPromise))
 
 test('watchers share account discovery and keep bindings, branches and quota windows distinct', () =>
   Effect.gen(function* () {
