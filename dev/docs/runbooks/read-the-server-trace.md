@@ -248,7 +248,7 @@ Set `--concurrency` to the number of inputs that can wait for a receipt at the s
 - `cpuMs` covers the batch through idle. `initialBytes`, `active.heldBytes` and `settledBytes` include heap usage (`heapUsed`) and [process memory](#compare-process-memory) (`rss` and `peakRss`) in bytes. `finalListMs` and validation of the saved events follow idle.
 - A successful run requires a matching receipt, one provider request and five ordered events linked to the correct input and run for every thread. Any rejection skips the active reads, reports counts by reason and sets a failing exit status. Rejected threads must stay idle with no provider requests or events.
 
-For a native comparison, copy `benchmark-thread-submissions.ts`, `benchmark-memory.ts`, `agent-loop-tools.ts`, `agent-loop-turn-metrics.ts` and `agent-loop-workload.ts` into the same script directory in a disposable copy of the base. Compile in both checkouts using the [concurrent workload command](#measure-concurrent-threads-on-one-server-database) with `benchmark-thread-submissions` as the entry point and output name. Pass the flags above to each executable.
+For a native comparison, copy `benchmark-thread-submissions.ts`, `thread-submission-batch.ts`, `benchmark-memory.ts`, `agent-loop-tools.ts`, `agent-loop-turn-metrics.ts` and `agent-loop-workload.ts` into the same script directory in a disposable copy of the base. Compile in both checkouts using the [concurrent workload command](#measure-concurrent-threads-on-one-server-database) with `benchmark-thread-submissions` as the entry point and output name. Pass the flags above to each executable.
 
 ### Compare model context projections
 
