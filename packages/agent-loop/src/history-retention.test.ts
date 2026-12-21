@@ -368,10 +368,11 @@ test('an incoming history can use the full budget even when compressed histories
   expect(histories.peek(third)?.characters).toBe(8000)
 })
 
-test('a packed view waits for room to grow while other threads are active', () => {
+test('a packed view reclaims its own space for an exact fit only after its sibling leaves', () => {
   const original = queued('a'.repeat(6000))
-  const sibling = queued('b'.repeat(1000))
-  const histories = makeHistoryRetention(original.characters + sibling.characters)
+  const sibling = queued('b'.repeat(200))
+  const capacity = original.characters + sibling.characters
+  const histories = makeHistoryRetention(capacity)
 
   histories.retain(first, original)
 
@@ -396,31 +397,20 @@ test('a packed view waits for room to grow while other threads are active', () =
 
   const recent = histories.get(first)
 
-  if (!recent) {
+  if (!recent || !('packed' in recent)) {
     throw new Error('The active history expired')
   }
 
   expect(histories.peek(second)).toBeUndefined()
-  expect(histories.extendPacked(first, recent, current)).toBe(false)
-})
 
-test('the last view can reclaim its own compressed space to fit exactly', () => {
-  const original = queued('a'.repeat(6000))
-  const histories = makeHistoryRetention(original.characters)
-
-  histories.retain(first, original)
-
-  histories.retain(second, queued('b'.repeat(3000)))
-
-  histories.forget(second)
-
-  const prior = histories.get(first)
-
-  if (!prior || !('packed' in prior)) {
-    throw new Error('Expected a compressed history')
+  const expanded = {
+    ...current,
+    events: sequenced([...original.events, ...sibling.events]),
+    characters: capacity,
+    sizes: Uint32Array.of(original.characters, sibling.characters),
   }
 
-  expect(histories.extendPacked(first, prior, original)).toBe(false)
+  expect(histories.extendPacked(first, recent, expanded)).toBe(false)
 })
 
 test('restores appended events from the reserve and charges the tail to its budget', () => {
