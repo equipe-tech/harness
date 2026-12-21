@@ -61,6 +61,35 @@ test('tracks each log subscription independently when threads share a listener',
   expect(closed).toEqual([threadId, other, other])
 })
 
+test('closing one of two identical log subscriptions leaves the other active', () => {
+  const clock = Effect.runSync(Clock.Clock)
+  const { background, notify } = makeBackgroundCommands(new Map(), clock)
+  const target = { threadId, commandId: 7 }
+
+  const job = new BackgroundSession(7, blocked, clock, (command, change) =>
+    notify(threadId, command.id, command, change),
+  )
+
+  job.publish()
+
+  const lines: Array<string> = []
+  const listener = () => lines.push(job.command.lastLine)
+  const first = background.subscribe(listener, target)
+  const second = background.subscribe(listener, target)
+
+  job.append('first\n')
+
+  first()
+
+  job.append('second\n')
+
+  second()
+
+  job.append('third\n')
+
+  expect(lines).toEqual(['first', 'first', 'second'])
+})
+
 test('an old disposer cannot cancel a reopened log', () => {
   const { background, notify } = makeBackgroundCommands(new Map(), Effect.runSync(Clock.Clock))
   const closed: Array<number> = []
@@ -593,6 +622,40 @@ test('does not expose shell text in generated names or split Unicode in live lin
   ))
 
 const session = () => new BackgroundSession(1, blocked, Effect.runSync(Clock.Clock), () => {})
+
+test('keeps visible text before wide spaces until the UTF-8 tail clips it', () => {
+  const job = session()
+  const spaces = '\u3000'.repeat(599)
+
+  job.append('📘' + spaces)
+
+  expect(job.command.lastLine).toBe('📘')
+
+  job.append(' '.repeat(49_399))
+
+  expect(job.command.lastLine).toBe('📘')
+
+  job.append(' ')
+
+  expect(job.command.lastLine).toBe('')
+  expect(job.log).toEqual({ output: spaces + ' '.repeat(49_400), truncated: true })
+})
+
+test('drops the last visible line when a blank line starts beyond the log limit', () => {
+  const job = session()
+
+  job.append('ready' + '\n'.repeat(2000))
+
+  expect(job.command.lastLine).toBe('ready')
+
+  job.append(' ')
+
+  expect(job.command.lastLine).toBe('')
+
+  job.append('next')
+
+  expect(job.command.lastLine).toBe(' next')
+})
 
 test('keeps a bounded UTF-8 tail across appends, including blank and incomplete lines', () => {
   const bytes = session()

@@ -31,7 +31,8 @@ import type { FileSystem, Scope } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import type { backgroundWatch } from './background-watch.ts'
-import { executionActivity } from './execution-count.ts'
+import { captureOwnership, executionActivity } from './execution-count.ts'
+import type { ExecutionActivity } from './execution-count.ts'
 import { readCheckout } from './git-checkout.ts'
 import { machineName } from './project-folders.ts'
 import { localProviderUsage } from './provider-usage.ts'
@@ -181,7 +182,7 @@ const makeReader = Effect.fnUntraced(function* (
   sources: MeterSources,
   probeActivity: typeof threadRunIsLive,
   cachedHistory?: CachedHistory,
-  running?: ReadonlySet<ThreadId>,
+  activity?: ExecutionActivity,
 ) {
   const sql = yield* SqlClient.SqlClient
   const threads = workspaceThreadRows(sql)
@@ -196,7 +197,7 @@ const makeReader = Effect.fnUntraced(function* (
   })
 
   const isLive = (id: ThreadId) =>
-    running?.has(id)
+    activity?.running.has(id)
       ? Effect.succeed(true)
       : probeActivity(filename, id).pipe(Effect.orElseSucceed(() => null))
 
@@ -247,7 +248,7 @@ const makeReader = Effect.fnUntraced(function* (
 
   const summarizeIds = (targets: ReadonlyArray<ActiveThreadTarget>) =>
     Effect.gen(function* () {
-      const local = new Set(running)
+      const local = captureOwnership(activity)
       const { rows, findEventActivity } = yield* threads.listByIds(targets.map(({ id }) => id))
 
       return yield* resolveActiveRows(targets, rows, findEventActivity, isLive, statusOf, local)
@@ -405,7 +406,7 @@ export const localWorkspace = (
             sources,
             probeActivity,
             database.history.detail,
-            activity?.running,
+            activity,
           ).pipe(Effect.provideService(SqlClient.SqlClient, database.reader))
         : undefined
 

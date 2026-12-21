@@ -108,6 +108,51 @@ test.each([
   },
 )
 
+test('reusing the first slot keeps the second and third files independently locked', () => {
+  if (!inspectable()) {
+    return
+  }
+
+  const reserve = makeFileReservations().Immediate
+  const first = join(directory, 'early')
+  const second = join(directory, 'held')
+  const third = join(directory, 'replacement')
+  const write = 'BEGIN IMMEDIATE'
+  const release = reserve(first)
+
+  expect(release).toBeFunction()
+
+  let detach: ReturnType<typeof reserve>
+
+  try {
+    detach = reserve(second)
+  } finally {
+    release?.()
+  }
+
+  try {
+    expect(detach).toBeFunction()
+    expect(access(first, write)).toBe('ok')
+
+    const finish = reserve(third)
+
+    try {
+      expect(finish).toBeFunction()
+      expect(access(second, write)).toBe('SQLITE_BUSY')
+      expect(access(third, write)).toBe('SQLITE_BUSY')
+    } finally {
+      finish?.()
+    }
+
+    expect(access(third, write)).toBe('ok')
+    expect(access(second, write)).toBe('SQLITE_BUSY')
+  } finally {
+    detach?.()
+  }
+
+  expect(access(second, write)).toBe('ok')
+})
+
 test('a WAL file keeps its journal mode and is left for a dedicated connection', () => {
   const path = join(directory, 'wal')
 

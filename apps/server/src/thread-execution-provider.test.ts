@@ -158,23 +158,33 @@ test('releases old directories while active runs and recent visits keep their pr
 
       yield* runtime(thread)
 
-      for (let index = 0; index < 128; index++) {
-        yield* fs.makeDirectory(path(index))
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* runtime({ ...thread, cwd: directory })
 
-        yield* visit(path(index))
-      }
+          for (let index = 0; index < 128; index++) {
+            yield* fs.makeDirectory(path(index))
+
+            yield* visit(path(index))
+          }
+
+          expect(released).toEqual([])
+        }),
+      )
+
+      expect(released).toEqual([directory])
 
       yield* visit(path(0))
 
       yield* visit(cwd)
 
-      expect(built).toHaveLength(129)
-      expect(released).toEqual([path(1)])
+      expect(built).toHaveLength(130)
+      expect(released).toEqual([directory, path(1)])
 
       yield* visit(path(1))
 
       expect(built.at(-1)).toBe(path(1))
-      expect(released).toEqual([path(1), path(2)])
+      expect(released).toEqual([directory, path(1), path(2)])
     }),
   )
 

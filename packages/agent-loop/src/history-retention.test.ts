@@ -78,6 +78,39 @@ test('a large displaced history supports a tail read without renewing its idle d
   expect(histories.peek(second)?.usedAt).toBe(1000)
 })
 
+test('promoting a prefix from a weak history cannot displace a resident run', () => {
+  const histories = makeHistoryRetention(2_200_000)
+  const original = queued('a'.repeat(2_100_000))
+  const prior = { _tag: 'RunEnded', runId: RunId.make('earlier') } as const
+  const events = sequenced([prior, ...original.events])
+  const prefix = JSON.stringify(events[0]).length
+  const reduced = { ...original, events: events.slice(1) }
+  const other = queued('b'.repeat(1_800_000))
+
+  histories.retain(first, reduced)
+
+  histories.retain(second, other)
+
+  const weak = histories.get(first)
+
+  if (!weak) {
+    throw new Error('Expected the displaced history to remain reachable')
+  }
+
+  expect(histories.peek(first)?.characters).toBeUndefined()
+  expect(weak).toBe(reduced)
+
+  histories.retainPrefix(first, weak, {
+    ...original,
+    events,
+    characters: prefix + original.characters,
+    sizes: Uint32Array.of(prefix, original.characters),
+  })
+
+  expect(histories.peek(first)?.characters).toBeUndefined()
+  expect(histories.peek(second)).toBe(other)
+})
+
 test('recent large histories have a bounded lookup that respects invalidation', () => {
   const original = queued('a'.repeat(2_100_000))
   const histories = makeHistoryRetention(original.characters)
@@ -194,14 +227,32 @@ test('restores appended events from the reserve and charges the tail to its budg
   expect(restored?.events.at(-1)).toEqual(accepted)
   expect(restored && operationalState(restored.events)?.queued.size).toBe(0)
 
-  const large = queued('c'.repeat(1000))
+  const append = (entry: ReturnType<typeof queued>, text: string) => {
+    const tail = queued(text.repeat(400))
 
-  expect(
-    histories.extendPacked(first, updated, {
-      ...next,
-      characters: next.characters + large.characters,
-      events: sequenced([...next.events, ...large.events]),
-      sizes: Uint32Array.of(original.characters, characters, large.characters),
-    }),
-  ).toBe(false)
+    return {
+      ...entry,
+      characters: entry.characters + tail.characters,
+      events: sequenced([...entry.events, ...tail.events]),
+      sizes: Uint32Array.of(...entry.sizes, tail.characters),
+    }
+  }
+
+  const once = append(next, 'c')
+
+  expect(histories.extendPacked(first, updated, once)).toBe(true)
+
+  const held = histories.get(first)
+
+  if (!held || !('packed' in held)) {
+    throw new Error('Expected the first small append to fit')
+  }
+
+  expect(histories.extendPacked(first, held, append(once, 'd'))).toBe(false)
+  expect(histories.get(first)).toBe(held)
+
+  expect(held.packed.tail).toMatchObject([
+    accepted,
+    { _tag: 'InputQueued', sequence: 3, text: 'c'.repeat(400) },
+  ])
 })

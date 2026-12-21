@@ -77,6 +77,57 @@ const withDatabase = <A, E>(program: (filename: string) => Effect.Effect<A, E, S
     Effect.runPromise,
   )
 
+test('a nested cell completion wakes history readers only after the outer commit is visible', () =>
+  withDatabase((filename) =>
+    Effect.gen(function* () {
+      const store = yield* ThreadStore
+      const database = yield* serverDatabase(filename)
+
+      if (!database) {
+        return yield* Effect.die('Expected the worker-backed database.')
+      }
+
+      const { threadId, runId } = owner
+      const cellId = CellId.make('nested')
+
+      yield* store.startCell(threadId, {
+        _tag: 'CellStarted',
+        runId,
+        cellId,
+        toolCallId: ToolCallId.make('nested'),
+      })
+
+      using reader = new Database(filename, { readonly: true })
+
+      const latest = reader.query(`
+        SELECT sequence, json_extract(payload, '$._tag'), json_extract(payload, '$.status')
+        FROM thread_events WHERE thread_id = ? ORDER BY sequence DESC LIMIT 1
+      `)
+
+      const seen: Array<unknown> = []
+
+      yield* database.subscribeHistory(threadId, () => seen.push(latest.values(threadId)[0]))
+
+      yield* database.writer.sql.withTransaction(
+        Effect.gen(function* () {
+          yield* store.commitCell(
+            threadId,
+            { _tag: 'CellEnded', status: 'Completed', runId, cellId },
+            [],
+            new SharedArrayBuffer(4),
+          )
+
+          expect(seen).toEqual([])
+        }),
+      )
+
+      expect(seen).toEqual([[2, 'CellEnded', 'Completed']])
+    }).pipe(
+      Effect.provide(ThreadStore.sqlite(filename)),
+      Effect.provide(threadDatabaseWorkers(filename)),
+    ),
+  ))
+
 test('a cell inside an outer transaction sees pending values and publishes nothing on rollback', () =>
   withDatabase((filename) =>
     Effect.gen(function* () {
