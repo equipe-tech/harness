@@ -239,6 +239,17 @@ test('measures the context from the last usage of the same model', () => {
 })
 
 const lateCall = ToolCallId.make('late')
+const promotedCall = ToolCallId.make('promoted')
+
+const callTurn = (index: number, toolCallId: ToolCallId) =>
+  turn(index, 0).map((event): ThreadEventData =>
+    event._tag === 'ItemCompleted'
+      ? {
+          ...event,
+          item: { _tag: 'ToolCall', name: 'read', toolCallId, arguments: 'notes' },
+        }
+      : event,
+  )
 
 test.each([
   [
@@ -251,6 +262,17 @@ test.each([
     },
     1,
     { results: [{ toolCallId: lateCall, outcome: { content: 'found' } }] },
+  ],
+  [
+    'result for a promoted call',
+    {
+      _tag: 'ToolCallFinished',
+      runId: RunId.make('run-6'),
+      toolCallId: promotedCall,
+      outcome: { _tag: 'Completed', content: 'later' },
+    },
+    13,
+    { results: [{ toolCallId: promotedCall, outcome: { content: 'later' } }] },
   ],
   [
     'item',
@@ -268,16 +290,15 @@ test.each([
   (_, late, index, expected) => {
     const usage = { input: 700, output: 50, cacheRead: 90, cacheWrite: 10 }
 
-    const tool = turn(0, 0).map((event): ThreadEventData =>
-      event._tag === 'ItemCompleted'
-        ? {
-            ...event,
-            item: { _tag: 'ToolCall', name: 'read', toolCallId: lateCall, arguments: 'notes' },
-          }
-        : event,
-    )
+    const tool = callTurn(0, lateCall)
 
-    const earlier = [...tool, ...turns(1, 10, 0), ...turn(10, 0, usage)]
+    const earlier = [
+      ...tool,
+      ...turns(1, 6, 0),
+      ...callTurn(6, promotedCall),
+      ...turns(7, 10, 0),
+      ...turn(10, 0, usage),
+    ]
 
     const events = sequenced([...earlier, ...turns(11, 20, 0), ...turn(20, 0, usage), late])
 
