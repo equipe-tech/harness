@@ -5,9 +5,10 @@ import { join } from 'node:path'
 import { BunFileSystem } from '@effect/platform-bun'
 import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
-import { Deferred, Effect, Fiber, FileSystem } from 'effect'
+import { Clock, Effect, Fiber, FileSystem, Queue } from 'effect'
+import { TestClock } from 'effect/testing'
 
-import type { WorkerResponse } from './database-protocol.ts'
+import type { WorkerInbound, WorkerResponse } from './database-protocol.ts'
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import { ThreadStore } from './thread-store.ts'
 
@@ -28,13 +29,24 @@ const start = Effect.forkChild({ startImmediately: true })
 const scenario = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
-  let replies = 0
+  const replies: Array<number> = []
+  const sent: Array<ReadonlyArray<string>> = []
   let loseNext = false
   let postpone = false
-  const delivery = Deferred.makeUnsafe<() => void>()
+  const deliveries = yield* Queue.unbounded<() => void>()
+
+  class Writer extends Worker {
+    override postMessage(message: WorkerInbound) {
+      if (message._tag === 'Append') {
+        sent.push(message.group.map(({ threadId }) => threadId))
+      }
+
+      super.postMessage(message)
+    }
+  }
 
   const workers = threadDatabaseWorkers(filename, (url, readonly) => {
-    const worker = new Worker(url)
+    const worker = readonly ? new Worker(url) : new Writer(url)
 
     if (!readonly) {
       worker.addEventListener('message', (event: MessageEvent<WorkerResponse>) => {
@@ -47,17 +59,14 @@ const scenario = Effect.gen(function* () {
 
           event.stopImmediatePropagation()
 
-          Deferred.doneUnsafe(
-            delivery,
-            Effect.succeed(() => {
-              worker.dispatchEvent(new MessageEvent('message', { data: event.data }))
-            }),
-          )
+          Queue.offerUnsafe(deliveries, () => {
+            worker.dispatchEvent(new MessageEvent('message', { data: event.data }))
+          })
 
           return
         }
 
-        replies++
+        replies.push(event.data.value.length)
 
         if (loseNext) {
           loseNext = false
@@ -128,7 +137,7 @@ const scenario = Effect.gen(function* () {
 
         const results = yield* Fiber.joinAll(pending)
 
-        return { results, replies, notifications, rows: rows() }
+        return { results, replies: replies.length, notifications, rows: rows() }
       }),
     )
 
@@ -149,7 +158,7 @@ const scenario = Effect.gen(function* () {
     })
 
     const order = yield* Effect.gen(function* () {
-      const startCount = replies
+      const startCount = replies.length
 
       const { pending, read } = yield* queued(
         Effect.gen(function* () {
@@ -170,7 +179,25 @@ const scenario = Effect.gen(function* () {
 
       const results = yield* Fiber.joinAll(pending)
 
-      return { results, during: yield* Fiber.join(read), messages: replies - startCount }
+      return { results, during: yield* Fiber.join(read), messages: replies.length - startCount }
+    })
+
+    const idle = yield* Effect.gen(function* () {
+      const before = sent.length
+
+      postpone = true
+
+      const first = yield* queue('idle')
+      const immediate = sent.slice(before)
+      const deliver = yield* Queue.take(deliveries)
+      const left = yield* queue('peer-a')
+      const right = yield* queue('peer-b')
+
+      deliver()
+
+      const results = yield* Fiber.joinAll([first, left, right])
+
+      return { immediate, sent: sent.slice(before), results }
     })
 
     const delayed = yield* Effect.gen(function* () {
@@ -182,7 +209,7 @@ const scenario = Effect.gen(function* () {
         }),
       )
 
-      const deliver = yield* Deferred.await(delivery)
+      const deliver = yield* Queue.take(deliveries)
 
       const interrupted = yield* start(Fiber.interrupt(left))
 
@@ -224,8 +251,75 @@ const scenario = Effect.gen(function* () {
       }),
     )
 
+    const failedCommit = yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* server.writer.sql`PRAGMA foreign_keys = ON`
+
+        other.exec(`
+          CREATE TABLE parent (id INTEGER PRIMARY KEY);
+          CREATE TABLE child (parent_id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED);
+          CREATE TRIGGER invalid_parent AFTER INSERT ON thread_events
+          WHEN NEW.thread_id = 'commit-b'
+          BEGIN INSERT INTO child VALUES (1); END;
+        `)
+
+        const hints: Array<string> = []
+
+        yield* server.subscribeHistory(undefined, () => hints.push('commit'))
+
+        const pending = yield* queued(
+          Effect.gen(function* () {
+            return [yield* queue('commit-a'), yield* queue('commit-b')]
+          }),
+        )
+
+        const results = yield* Fiber.joinAll(pending)
+        const counts = rows().filter(([name]) => String(name).startsWith('commit-'))
+
+        return { results, counts, hints }
+      }),
+    )
+
+    const next = yield* store.append(ThreadId.make('commit-a'), stop)
+
+    const submit = (id: string, clock: Clock.Clock) =>
+      store.append(ThreadId.make(id), ended).pipe(Effect.provideService(Clock.Clock, clock), start)
+
+    const timestamps = yield* Effect.gen(function* () {
+      const first = yield* TestClock.make()
+      const second = yield* TestClock.make()
+      const before = replies.length
+
+      const pending = yield* queued(
+        Effect.gen(function* () {
+          const left = yield* submit('clock-a', first)
+          const right = yield* submit('clock-b', second)
+
+          yield* first.setTime(123)
+
+          yield* second.setTime(456)
+
+          return [left, right]
+        }),
+      )
+
+      const receipts = yield* Fiber.joinAll(pending)
+
+      const stored = other
+        .query(
+          "SELECT thread_id, recorded_at FROM thread_events WHERE thread_id LIKE 'clock-%' ORDER BY thread_id",
+        )
+        .values()
+
+      return {
+        sizes: replies.slice(before),
+        times: receipts.map(({ recordedAt }) => recordedAt),
+        stored,
+      }
+    })
+
     const bounded = yield* Effect.gen(function* () {
-      const before = replies
+      const before = replies.length
 
       const pending = yield* queued(
         Effect.gen(function* () {
@@ -243,10 +337,21 @@ const scenario = Effect.gen(function* () {
       const saved = yield* Fiber.joinAll(pending)
       const abandoned = yield* store.read(ThreadId.make('abandoned'))
 
-      return { sequences: saved.flat(), messages: replies - before, abandoned }
+      return { sequences: saved.flat(), sizes: replies.slice(before), abandoned }
     })
 
-    return { batch, lost, order, delayed, rollback, bounded }
+    return {
+      batch,
+      lost,
+      order,
+      idle,
+      delayed,
+      rollback,
+      failedCommit,
+      next: next.sequence,
+      timestamps,
+      bounded,
+    }
   }).pipe(Effect.provide(ThreadStore.sqlite(filename)), Effect.provide(workers))
 })
 
@@ -292,6 +397,14 @@ test('a writer query and a second append to one thread each start a new group', 
   expect(observed.order).toEqual({ results: [[1], [1], [2]], during: [{ n: 1 }], messages: 3 })
 })
 
+test('a free writer dispatches immediately and groups only the waiting peers', () => {
+  expect(observed.idle).toEqual({
+    immediate: [['idle']],
+    sent: [['idle'], ['peer-a', 'peer-b']],
+    results: [[1], [1], [1]],
+  })
+})
+
 test('interruption after dispatch waits for the reply without cancelling a peer', () => {
   expect(observed.delayed).toEqual({
     waiting: true,
@@ -311,10 +424,31 @@ test('a transaction-wide rollback leaves every member without events or hints', 
   })
 })
 
+test('a deferred constraint rejects both receipts and leaves the writer ready for sequence one', () => {
+  expect(observed.failedCommit).toEqual({
+    results: ['append', 'append'],
+    counts: [],
+    hints: [],
+  })
+
+  expect(observed.next).toBe(1)
+})
+
+test('each grouped receipt and saved event uses its own clock at dispatch', () => {
+  expect(observed.timestamps).toEqual({
+    sizes: [2],
+    times: [123, 456],
+    stored: [
+      ['clock-a', 123],
+      ['clock-b', 456],
+    ],
+  })
+})
+
 test('abandoning the last checkout frees the writer and the next burst splits at sixteen', () => {
   expect(observed.bounded).toEqual({
     sequences: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
-    messages: 2,
+    sizes: [16, 1],
     abandoned: [],
   })
 })

@@ -188,7 +188,7 @@ const connect = (lease: Lease, output: CellStream, inbox: Queue.Queue<CellMessag
   const stopped = Deferred.makeUnsafe<void>()
   let flushed = false
   let reusable = false
-  let terminal = false
+  let accepted = false
   let failed = false
 
   const post = (message: HostMessage) => (channel?.port1 ?? worker).postMessage(message)
@@ -236,8 +236,6 @@ const connect = (lease: Lease, output: CellStream, inbox: Queue.Queue<CellMessag
 
         break
       default:
-        terminal = message._tag === 'Done'
-
         Queue.offerUnsafe(inbox, message)
     }
   }
@@ -281,15 +279,20 @@ const connect = (lease: Lease, output: CellStream, inbox: Queue.Queue<CellMessag
     }
   }
 
-  const canReuse = (success: boolean) =>
-    channel && success && terminal && reusable && !failed && lease.healthy()
+  const accept = (message: CellMessage) => {
+    accepted = message._tag === 'Done'
+
+    return message
+  }
 
   const release = Effect.fnUntraced(function* (
     success: boolean,
     recordShutdown?: (outcome: CellWorkerShutdown) => void,
   ) {
+    const completed = channel && success && accepted
+
     if (!Deferred.isDoneUnsafe(stopped)) {
-      if (!channel || !terminal || !success) {
+      if (!completed) {
         Atomics.store(flag, 0, workerFlag.interrupted)
 
         post({ _tag: 'Cancel' })
@@ -298,7 +301,7 @@ const connect = (lease: Lease, output: CellStream, inbox: Queue.Queue<CellMessag
       yield* Deferred.await(stopped).pipe(Effect.timeoutOption(interruptGrace))
     }
 
-    if (!canReuse(success)) {
+    if (!completed || !reusable || failed || !lease.healthy()) {
       const outcome = yield* lease.close
 
       recordShutdown?.(outcome)
@@ -322,7 +325,7 @@ const connect = (lease: Lease, output: CellStream, inbox: Queue.Queue<CellMessag
     }
   }
 
-  return { begin, post, release, detach }
+  return { begin, post, accept, release, detach }
 }
 
 export const openCellWorker = (
@@ -377,6 +380,7 @@ export const openCellWorker = (
 
     return {
       receive: Queue.take(inbox),
+      accept: port.accept,
       send: (message: HostMessage) => Effect.sync(() => port.post(message)),
     }
   })

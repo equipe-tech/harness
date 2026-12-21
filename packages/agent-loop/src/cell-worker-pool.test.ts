@@ -246,7 +246,7 @@ test('an old tool reply cannot satisfy the next cell on the same worker', async 
             new CellStream(),
           )
 
-          yield* worker.receive
+          worker.accept(yield* worker.receive)
 
           return worker
         }),
@@ -269,7 +269,7 @@ test('an old tool reply cannot satisfy the next cell on the same worker', async 
 
       yield* next.send({ _tag: 'Result', id: call.id, result: { _tag: 'Success', value: 'new' } })
 
-      return yield* next.receive
+      return next.accept(yield* next.receive)
     }).pipe(
       Effect.scoped,
       Effect.provide(CellWorkerPool.layer),
@@ -282,6 +282,34 @@ test('an old tool reply cannot satisfy the next cell on the same worker', async 
 
   expect(await Effect.runPromise(hosts.settled)).toEqual({ started: 1, closed: 1 })
 })
+
+test('a dedicated fallback releases the failed idle worker slot before its own scope closes', () =>
+  Effect.gen(function* () {
+    const idle = yield* Effect.scoped(checkoutCellWorker(true))
+    const closed = yield* Deferred.make<void>()
+
+    idle.worker.addEventListener('close', () => Deferred.doneUnsafe(closed, Effect.void))
+
+    idle.worker.terminate()
+
+    yield* Deferred.await(closed)
+
+    const fallback = yield* checkoutCellWorker(true)
+
+    expect(idle.pooled).toBe(true)
+    expect(fallback.pooled).toBe(false)
+
+    for (let index = 0; index < 16; index++) {
+      const lease = yield* checkoutCellWorker(true)
+
+      expect(lease.pooled).toBe(true)
+    }
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(CellWorkerPool.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))
 
 test('an unused worker closes before its service and a later cell starts a replacement', async () => {
   const hosts = workerCounts()
@@ -325,6 +353,15 @@ test('interrupting a pooled cell retires its worker before a replacement can run
       const workers = new Map<ThreadId, number>()
       const shutdown: Array<string> = []
 
+      const warm = yield* Effect.scoped(
+        openCellWorker({ wasm, tools: [], source: '2' }, workers, thread, new CellStream()).pipe(
+          Effect.flatMap(({ receive, accept }) => Effect.map(receive, accept)),
+        ),
+      )
+
+      expect(warm).toEqual({ _tag: 'Done', value: '2' })
+      expect(hosts.counts()).toEqual({ started: 1, closed: 0 })
+
       const call = yield* Effect.scoped(
         Effect.gen(function* () {
           const worker = yield* openCellWorker(
@@ -335,7 +372,11 @@ test('interrupting a pooled cell retires its worker before a replacement can run
             (receipt) => shutdown.push(receipt),
           )
 
-          return yield* worker.receive
+          const pending = yield* worker.receive
+
+          expect(hosts.counts()).toEqual({ started: 1, closed: 0 })
+
+          return pending
         }),
       )
 
@@ -348,7 +389,7 @@ test('interrupting a pooled cell retires its worker before a replacement can run
         new CellStream(),
       )
 
-      return { call, interrupted, next: yield* replacement.receive }
+      return { call, interrupted, next: replacement.accept(yield* replacement.receive) }
     }).pipe(
       Effect.scoped,
       Effect.provide(CellWorkerPool.layer),
