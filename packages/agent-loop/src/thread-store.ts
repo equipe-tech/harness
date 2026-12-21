@@ -11,7 +11,7 @@ import type { CellPersistence } from './cell-persistence.ts'
 import { openEventDatabase } from './event-schema.ts'
 import { eventWriter } from './event-writer.ts'
 import { projectedTasks, taskProgress } from './open-task-runs.ts'
-import { loadRetainedOutputs, saveOutput } from './retained-output.ts'
+import { loadEvidence, saveOutput } from './retained-output.ts'
 import type { RetainedOutput } from './retained-output.ts'
 import { readHistoryRows, readSavedHistory } from './saved-thread-history.ts'
 import type { SavedRow } from './saved-thread-history.ts'
@@ -299,7 +299,7 @@ const makeStore = (
 
   return ThreadStore.of({
     evidence: (id, events, from, through) =>
-      loadRetainedOutputs(sql, id, events, from, through, filename).pipe(
+      loadEvidence(sql, id, events, from, through, filename).pipe(
         Effect.mapError((error) =>
           error._tag === 'ToolFailure'
             ? error

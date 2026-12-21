@@ -240,7 +240,7 @@ const expandOutputs = Effect.fnUntraced(function* (
 const decode = Schema.decodeUnknownEffect(Schema.Array(Output))
 const readLimit = 32 * 1024 * 1024
 
-export const loadRetainedOutputs = Effect.fnUntraced(function* (
+const loadRetainedOutputs = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   id: ThreadId,
   events: ReadonlyArray<ThreadEvent>,
@@ -277,4 +277,23 @@ export const loadRetainedOutputs = Effect.fnUntraced(function* (
   const outputs = new Map((yield* decode(rows)).map((row) => [row.sequence, row]))
 
   return yield* expandOutputs(events, new Set(sequences), outputs, id, filename)
+})
+
+export const loadEvidence = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  id: ThreadId,
+  events: ReadonlyArray<ThreadEvent>,
+  from = 1,
+  through = Number.MAX_SAFE_INTEGER,
+  filename?: string,
+) {
+  const [fit] = yield* sql<{ readonly first: number }>`
+    SELECT COALESCE(MAX(sequence) + 1, ${from}) AS first FROM (
+      SELECT r.sequence, SUM(b.size) OVER (ORDER BY r.sequence DESC) AS bytes
+      FROM thread_output_refs r JOIN thread_tool_outputs b
+        ON b.thread_id = r.thread_id AND b.digest = r.digest
+      WHERE r.thread_id = ${id} AND r.sequence BETWEEN ${from} AND ${through}
+    ) WHERE bytes > ${readLimit}`
+
+  return yield* loadRetainedOutputs(sql, id, events, fit?.first, through, filename)
 })

@@ -153,3 +153,46 @@ test('a failed link rolls back the event and the blob, and clipped failures stay
       },
     ])
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
+
+test('evidence expands the newest results that fit the read budget and keeps older previews', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = join(yield* fs.makeTempDirectoryScoped(), 'budget.sqlite')
+    const context = yield* Layer.build(ThreadStore.sqlite(path))
+    const store = yield* ThreadStore.pipe(Effect.provide(context))
+
+    const save = (call: string, text: string) =>
+      store.append(
+        thread,
+        {
+          _tag: 'ToolCallFinished',
+          runId: RunId.make('run'),
+          toolCallId: ToolCallId.make(call),
+          outcome: {
+            _tag: 'Completed',
+            content: '[Output truncated. Could not save the full output.]',
+          },
+        },
+        { bytes: Buffer.from(text), partial: false },
+      )
+
+    const older = yield* save('first', 'Older observation')
+    const newer = yield* save('second', 'Newer observation')
+
+    using db = new Database(path)
+
+    db.run(
+      `UPDATE thread_tool_outputs SET size = 33554432
+        WHERE digest = (SELECT digest FROM thread_output_refs WHERE sequence = 1)`,
+    )
+
+    expect(yield* store.evidence(thread, [older, newer])).toMatchObject([
+      {
+        outcome: {
+          _tag: 'Completed',
+          content: '[Output truncated. Could not save the full output.]',
+        },
+      },
+      { outcome: { _tag: 'Completed', content: 'Newer observation' } },
+    ])
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
