@@ -176,6 +176,57 @@ test.each(['follower', 'subscriber'] as const)(
     }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise),
 )
 
+test('closing the last watch during a cold read releases its detail after the read finishes', () =>
+  Effect.gen(function* () {
+    const cache = yield* makeThreadHistoryCache(yield* seeded)
+    const entered = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+    const offsets: Array<unknown> = []
+
+    const read = cache.detail(thread).pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) =>
+        Effect.gen(function* () {
+          const [query, params] = statement.compile()
+
+          if (query.includes('FROM thread_events')) {
+            offsets.push(params[0])
+
+            yield* Deferred.succeed(entered, undefined)
+
+            yield* Deferred.await(release)
+          }
+
+          return statement
+        }),
+      ),
+    )
+
+    const pending = yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* cache.watch(thread)
+
+        const loading = yield* read.pipe(Effect.forkChild({ startImmediately: true }))
+
+        yield* Deferred.await(entered)
+
+        return loading
+      }),
+    )
+
+    yield* Deferred.succeed(release, undefined)
+
+    const first = yield* Fiber.join(pending)
+
+    yield* cache.watch(thread)
+
+    const next = yield* read
+
+    expect(first).toMatchObject([{ _tag: 'RunEnded', sequence: 1 }])
+    expect(next).toEqual(first)
+    expect(next).not.toBe(first)
+    expect(offsets).toEqual([0, 0])
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
 test('a cold follower lets cancellation, submission and a transaction read the same thread', () =>
   Effect.gen(function* () {
     const sql = yield* seeded
