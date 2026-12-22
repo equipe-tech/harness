@@ -2,7 +2,7 @@ import { projectAttachmentWithholdings } from '@harness/agent-loop/thread-projec
 import type { CellId, InputId } from '@harness/contracts/ids'
 import type { RecordedAt, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
-import { Match } from 'effect'
+import { Function, Match } from 'effect'
 import type { Schema } from 'effect'
 
 import { heldPause } from './quota-pause.ts'
@@ -87,6 +87,7 @@ export const emptySeal: TimelineSeal = {
 const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSeal) => {
   const entries: Array<Exclude<TimelineEntry, Work> | WorkDraft> = []
   const { answer, runUsage } = projectResponses(history.slice(sealed.index))
+  const withheld = Function.memoize(projectAttachmentWithholdings)
   const queued = new Map(sealed.queued)
   const calls = new Map<string, Call>()
   const asked = new Map<string, ReadonlyArray<string>>()
@@ -392,7 +393,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
           {
             _tag: 'AttachmentsWithheld',
             sequence: event.sequence,
-            names: projectAttachmentWithholdings(history).get(event.sequence) ?? [],
+            names: withheld(history).get(event.sequence) ?? [],
           },
           event.recordedAt,
         )
