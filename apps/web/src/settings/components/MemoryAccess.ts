@@ -90,7 +90,7 @@ const historyChoices = MemoryPolicy.fields.history.literals.map((value) => ({
 const historyDetail = {
   Private: 'Only user messages from threads you link are accessible.',
   User: 'Agents can search your messages in active threads in this project.',
-  All: 'Agents can search user messages, replies and tool results in active threads in this project.',
+  All: 'Agents can search titles, messages, replies, tool inputs and tool results in active threads in this project.',
 }
 
 const historyRow = (h: H, model: MemoryPageModel, policy: MemoryPolicy, disabled: boolean) =>
