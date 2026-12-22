@@ -35,11 +35,12 @@ import { machineName } from './project-folders.ts'
 import { localProviderUsage } from './provider-usage.ts'
 import { resumeDetail } from './quota-resume-store.ts'
 import { savedTables } from './saved-columns.ts'
+import { savedContextMeter } from './saved-context-meter.ts'
 import { readSentAttachment } from './sent-attachment.ts'
 import { projectWork, projectWorkers } from './timeline.ts'
 import { workspaceDatabase } from './workspace-database.ts'
 import { makeWorkspaceJournalReads } from './workspace-journal-reads.ts'
-import { contextMeter, metersFor, modelProvider, noMeterSources } from './workspace-meters.ts'
+import { metersFor, modelProvider, noMeterSources } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
 import { makeWorkspaceProjectionCache } from './workspace-projection-cache.ts'
 import { makeWorkspaceProofs } from './workspace-proofs.ts'
@@ -68,6 +69,7 @@ export type ThreadRevision = SavedRevision & {
   readonly branch: string | null
   readonly live: boolean | null
   readonly quota: Quota | undefined
+  readonly memory?: number
 }
 
 type ThreadRead = {
@@ -172,6 +174,7 @@ const makeReader = Effect.fnUntraced(function* (
 ) {
   const sql = yield* SqlClient.SqlClient
   const threads = yield* workspaceThreadRows(sql, sources)
+  const meter = savedContextMeter(sql, sources)
   const timeline = Function.memoize(projectWork)
   const workers = Function.memoize(projectWorkers)
 
@@ -299,7 +302,7 @@ const makeReader = Effect.fnUntraced(function* (
           row.model,
         )
 
-        const context = contextMeter(row, history, sources)
+        const context = yield* meter.read(id, row, history)
 
         const detail: ThreadDetail = {
           ...status,
@@ -358,6 +361,7 @@ const makeReader = Effect.fnUntraced(function* (
                 saved.model,
               )
             : Effect.succeed({ quota: undefined }),
+          memory: meter.memory(id, saved),
         })
 
         return { ...saved, ...fields, ...usage, ...(resume && { resume }) }

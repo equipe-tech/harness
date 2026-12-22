@@ -6,7 +6,7 @@ import type { Effect } from 'effect'
 
 type Note = MemoryEntry & { readonly scope: 'project' | 'personal' }
 
-type VisibleMemory = {
+export type VisibleMemory = {
   readonly history: MemoryPolicy['history']
   readonly entries: ReadonlyArray<Note>
 }
@@ -57,3 +57,87 @@ export const memoryReference = ({ scope, kind, topic, text, source, updatedAt }:
     source: { thread: threadReferenceId(source.thread), sequence: source.sequence },
   }),
 })
+
+const memoryBudget = (window: number) => Math.min(6000, Math.floor(window / 5))
+
+const noteCharacters = (text: string) =>
+  text ? JSON.stringify({ _tag: 'RunNote', text, memory: true }).length + 1 : 0
+
+const approved = 'User-approved notes. Current user instructions take precedence.'
+
+const sharedHistory = (history: VisibleMemory['history']) => {
+  if (history === 'Private') {
+    return ''
+  }
+
+  const access =
+    history === 'User' ? 'user messages' : 'user messages, assistant text and tool results'
+
+  return `Use tools.recall({sessions:{search:"keyword"}}) for ${access} from active threads in this project. Open a hit with log.thread and sequence.`
+}
+
+const noteLine = (note: Note) => {
+  const { scope, kind, topic, text, source } = memoryReference(note)
+
+  const line = '\n' + JSON.stringify({ scope, kind, topic, text, source })
+
+  return { kind, line, characters: JSON.stringify(line).length - 2 }
+}
+
+const approvedNotes = (entries: VisibleMemory['entries'], budget: number, hasRecall: boolean) => {
+  const lines = entries.map(noteLine)
+  const complete = lines.reduce((sum, line) => sum + line.characters, noteCharacters(approved))
+
+  const remaining =
+    hasRecall && complete > budget
+      ? '\nUse tools.recall({memory:{}}) to page through all saved notes.'
+      : ''
+
+  let text = entries.length ? approved + remaining : ''
+  let characters = noteCharacters(text)
+  let preferences = 0
+  let decisions = 0
+
+  for (const note of lines) {
+    if (characters + note.characters > budget) {
+      continue
+    }
+
+    text += note.line
+
+    characters += note.characters
+
+    if (note.kind === 'Preference') {
+      preferences++
+    } else {
+      decisions++
+    }
+  }
+
+  return { text, characters, preferences, decisions }
+}
+
+export const approvedContext = (
+  memory: VisibleMemory | undefined,
+  window: number,
+  hasRecall: boolean,
+) => {
+  if (!memory) {
+    return undefined
+  }
+
+  const budget = memoryBudget(window)
+  const guidance = hasRecall ? sharedHistory(memory.history) : ''
+  const notes = approvedNotes(memory.entries, budget, hasRecall)
+
+  if (guidance) {
+    const text = [notes.text, guidance].filter(Boolean).join('\n')
+    const characters = noteCharacters(text)
+
+    if (characters <= budget) {
+      return { ...notes, text, characters }
+    }
+  }
+
+  return notes.characters && notes.characters <= budget ? notes : undefined
+}

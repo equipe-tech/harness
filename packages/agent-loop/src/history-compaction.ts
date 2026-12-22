@@ -25,6 +25,7 @@ type CompactionInput = {
   readonly systemPrompt: string
   readonly tools: ReadonlyArray<ToolDefinition>
   readonly hasRecall?: boolean
+  readonly memoryCharacters?: number
   readonly fileOperations: FileOperations
   readonly reason: HistoryCompaction['reason']
 }
@@ -152,7 +153,11 @@ export const estimateContext = (
     systemPrompt,
     tools,
     hasRecall = false,
-  }: Pick<CompactionInput, 'events' | 'model' | 'systemPrompt' | 'tools' | 'hasRecall'>,
+    memoryCharacters = 0,
+  }: Pick<
+    CompactionInput,
+    'events' | 'model' | 'systemPrompt' | 'tools' | 'hasRecall' | 'memoryCharacters'
+  >,
   context = modelContext(events),
 ) => {
   const compacted = Option.match(latestCompaction(events), {
@@ -168,10 +173,12 @@ export const estimateContext = (
       event.usage.input + event.usage.cacheRead + event.usage.cacheWrite > 0,
   )
 
-  const prompt = promptCharacters({
-    systemPrompt: systemPrompt + recallInstructions(context, hasRecall),
-    tools,
-  })
+  const prompt =
+    memoryCharacters +
+    promptCharacters({
+      systemPrompt: systemPrompt + recallInstructions(context, hasRecall),
+      tools,
+    })
 
   const request = contextSize(
     projectRequestInput(context, model, withheldThrough(events), projectThreadRun(events).runId),

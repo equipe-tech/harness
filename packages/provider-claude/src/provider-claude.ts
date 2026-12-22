@@ -374,6 +374,11 @@ const makeProvider = Effect.fnUntraced(function* (
     probeUsage: probeUsage.requested,
     accounts: (_, lookup) => Effect.map(accounts.list(lookup), (list) => list.map(publicAccount)),
     bindAtLaunch: () => accounts.onlyCli,
+    rebuildsToolHistory: () =>
+      version.pipe(
+        Effect.map(supportsStructuredImport),
+        Effect.orElseSucceed(() => false),
+      ),
     accountControls: [control],
     stream: (request) => Stream.unwrap(serve(request)),
     discardToolExchange: ({ threadId }) => sessions.discardToolExchange(threadId),

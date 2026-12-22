@@ -40,3 +40,5 @@ The summary budget starts from 2% of the compaction window in characters, bounde
 
 - [ADR-0013](0013-compact-the-history-without-a-model-request.md) defines the compaction.
 - [`workspace-meters.ts`](../../../apps/server/src/workspace-meters.ts) computes the context meter.
+
+2026-12-21 - [ADR-0094](0094-include-approved-notes-in-model-requests.md) extends the estimate in item 3 to include the approved notes that the next request would carry. It keeps the window, trigger and retained tail unchanged.

@@ -12,7 +12,7 @@ import type { PendingInput } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 
 export type RequestStart = {
-  readonly overflow?: ProviderError
+  readonly overflow?: { readonly failure: ProviderError; readonly hadMemory: boolean }
   readonly compactedForOverflow: boolean
   readonly withheldForRejection: boolean
   readonly retries: number
@@ -101,7 +101,7 @@ export const recoverResponse = (
 
       return yield* openResponse(phase.run, history, interruptInput(history), {
         ...firstRequest,
-        overflow: failure,
+        overflow: { failure, hadMemory: phase.request.memory !== undefined },
         compactedForOverflow: true,
         withheldForRejection: phase.withheldForRejection,
         retries: phase.retries,

@@ -1,3 +1,5 @@
+import { approvedContext } from '@harness/agent-loop/context-memory'
+import type { VisibleMemory } from '@harness/agent-loop/context-memory'
 import { compactionWindow, estimateContext } from '@harness/agent-loop/history-compaction'
 import type { ModelCapability, ProviderAccount } from '@harness/agent-loop/model-provider'
 import { readQuota, readQuotaBatch } from '@harness/agent-loop/quota-ledger'
@@ -35,34 +37,49 @@ export const modelProvider = ({ models }: MeterSources, model: string) =>
     ? 'Claude'
     : 'Codex')
 
+type MeteredRow = {
+  readonly model: string
+  readonly systemPrompt: string | null
+  readonly coordinator: string | null
+}
+
+export const meteredModel = (
+  row: MeteredRow,
+  history: ReadonlyArray<ThreadEvent>,
+  { models }: MeterSources,
+) =>
+  row.systemPrompt !== null && history.some(({ _tag }) => _tag === 'ResponseEnded')
+    ? models.find(({ id }) => id === row.model)
+    : undefined
+
+export const memoryCharacters = (
+  model: ModelCapability,
+  { tools }: MeterSources,
+  memory: VisibleMemory | undefined,
+) => approvedContext(memory, compactionWindow(model), tools.hasRecall ?? false)?.characters ?? 0
+
 export const contextMeter = (
-  row: {
-    readonly model: string
-    readonly systemPrompt: string | null
-    readonly coordinator: string | null
-  },
+  row: MeteredRow,
   history: ReadonlyArray<ThreadEvent>,
   sources: MeterSources,
+  memory?: VisibleMemory,
 ) => {
-  const model = sources.models.find(({ id }) => id === row.model)
+  const model = meteredModel(row, history, sources)
 
-  if (
-    !model ||
-    row.systemPrompt === null ||
-    !history.some(({ _tag }) => _tag === 'ResponseEnded')
-  ) {
+  if (!model || row.systemPrompt === null) {
     return undefined
   }
+
+  const window = compactionWindow(model)
 
   const { tokens } = estimateContext({
     events: history,
     model,
     systemPrompt: row.systemPrompt,
     hasRecall: sources.tools.hasRecall ?? false,
+    memoryCharacters: memoryCharacters(model, sources, memory),
     tools: sources.tools[row.coordinator === null ? 'coordinator' : 'worker'],
   })
-
-  const window = compactionWindow(model)
 
   return {
     context: Math.min(100, Math.round((tokens * 100) / window)),

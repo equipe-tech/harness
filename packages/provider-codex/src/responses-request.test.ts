@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { contextMessages } from '@harness/agent-loop/thread-projections'
+import { contextMessages, withMemoryNotes } from '@harness/agent-loop/thread-projections'
 import type { ModelContext } from '@harness/agent-loop/thread-projections'
 import { ToolCallId } from '@harness/contracts/ids'
 import { Option } from 'effect'
@@ -123,6 +123,35 @@ test('a shared history accepts different final messages and an empty response', 
   expect(next[1]).toBe(first[1])
 
   expect(requestInput(empty, note('only'))).toEqual([developer, { role: 'user', content: 'only' }])
+})
+
+test('unchanged approved notes keep the prepared prefix when only the last message changes', () => {
+  const earlier = note('shared')
+
+  const annotated = (tail: string) =>
+    responsesRequest(
+      {
+        ...request,
+        messages: withMemoryNotes(
+          messagesFor(earlier, note(tail)),
+          new Map([[0, 'Prefer metric units']]),
+        ),
+      },
+      () => '',
+    ).body.input
+
+  const first = annotated('first')
+  const next = annotated('next')
+
+  expect(next).toEqual([
+    { role: 'developer', content: 'Test prompt' },
+    { role: 'user', content: 'Prefer metric units' },
+    { role: 'user', content: 'shared' },
+    { role: 'user', content: 'next' },
+  ])
+
+  expect(next[1]).toBe(first[1])
+  expect(next[2]).toBe(first[2])
 })
 
 test('image data comes from the current request even when the same messages are sent again', () => {

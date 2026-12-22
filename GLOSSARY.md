@@ -244,7 +244,7 @@ The last event sequence covered by the search index for a thread, tied to a hist
 _Avoid_: Run checkpoint, compaction boundary
 
 **Saved memory**:
-Preferences and project decisions the user has saved. A project note takes precedence over a personal preference with the same topic.
+Preferences and project decisions the user has saved. A project note takes precedence over a personal preference with the same topic. Enabled projects include approved notes in model requests within a separate size budget.
 _Avoid_: Thread history, compaction summary
 
 **Evidence link**:

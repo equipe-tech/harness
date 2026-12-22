@@ -99,6 +99,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0091](0091-retain-tool-output-with-its-event.md) | Retain tool output with its event | Accepted |
 | [0092](0092-persist-thread-search-cursors.md) | Persist thread search cursors | Accepted |
 | [0093](0093-scope-memory-to-the-project.md) | Scope memory to the project | Accepted |
+| [0094](0094-include-approved-notes-in-model-requests.md) | Include approved notes in model requests | Accepted |
 
 ## When to write an ADR
 

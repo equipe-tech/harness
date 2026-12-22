@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-04
 
-**Status:** Accepted. [ADR-0057](0057-recover-from-committed-response-decisions.md) retains answered questions from the compacting run.
+**Status:** Accepted. [ADR-0057](0057-recover-from-committed-response-decisions.md) retains answered questions from the compacting run. [ADR-0094](0094-include-approved-notes-in-model-requests.md) amends items 2, 9 and 11 for approved notes.
 
 ## Context
 
@@ -95,3 +95,5 @@ The Claude provider recognizes an overflow by the error text of the CLI. That te
 2026-12-10: [ADR-0053](0053-cap-the-compaction-window.md) amends items 3, 6, and 11. The trigger, the retained tail, and the summary budget use the compaction window, the context window capped at 500,000 tokens.
 
 2026-12-18 - The [recall tool](../../../packages/tools/src/recall.ts) also accepts an inclusive range of sequences. It applies the visibility rules in item 13 and returns a cursor for the next slice of text.
+
+2026-12-21 - [ADR-0091](0091-retain-tool-output-with-its-event.md) keeps the bytes behind shortened tool results available to explicit recall. [ADR-0092](0092-persist-thread-search-cursors.md) adds persistent search positions and [ADR-0093](0093-scope-memory-to-the-project.md) defines project permissions. [ADR-0094](0094-include-approved-notes-in-model-requests.md) lets an enabled project include approved notes even before a cut. Count them in the request and meter, omit them on the overflow retry and keep them out of stored history. A citation never inserts the event it references.

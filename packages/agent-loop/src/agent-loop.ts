@@ -13,6 +13,7 @@ import { instructionLoader } from './directory-instructions.ts'
 import { appendHistory } from './history-lineage.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import { QuotaLedger } from './quota-ledger.ts'
+import { replayableMemory } from './request-memory.ts'
 import { firstRequest, recoverResponse } from './response-recovery.ts'
 import type { RequestStart } from './response-recovery.ts'
 import { retriesAfter } from './response-retry.ts'
@@ -98,6 +99,7 @@ export class AgentLoop extends Context.Service<
       const directories = yield* ToolWorkingDirectory
       const output = yield* ToolOutputSpill
       const settings = yield* ModelSettings
+      const memory = yield* replayableMemory(provider, settings.model)
       const cells = yield* CodeModeCells.make
       const deltas = yield* makeTextDeltas
       const threads = yield* RcMap.make({ lookup: (_threadId: ThreadId) => makeControl })
@@ -125,6 +127,7 @@ export class AgentLoop extends Context.Service<
         attachments?.read,
         accounts,
         loadInstructions,
+        memory,
       )
 
       const imageInput = Option.exists(model, (capability) => capability.imageInput)
@@ -164,7 +167,7 @@ export class AgentLoop extends Context.Service<
           requestStart: RequestStart = firstRequest,
         ) =>
           Effect.gen(function* () {
-            const { overflow, ...attempt } = requestStart
+            const { overflow: _overflow, ...attempt } = requestStart
             const stop = Deferred.makeUnsafe<void>()
             const owner = { threadId, runId: run.id }
 
@@ -174,14 +177,18 @@ export class AgentLoop extends Context.Service<
               ),
             )
 
-            const request = yield* prepareRequest(threadId, run.id, history, input, overflow).pipe(
-              Effect.catchTag('ProviderError', (error) => failRun(run, error)),
-            )
+            const prepared = yield* prepareRequest(
+              threadId,
+              run.id,
+              history,
+              input,
+              requestStart,
+            ).pipe(Effect.catchTag('ProviderError', (error) => failRun(run, error)))
 
             const phase: Streaming = {
               _tag: 'Streaming',
               run,
-              request,
+              ...prepared,
               pendingWorkers: new Set(
                 projectPendingCalls(history, run.id).map(({ worker }) => worker),
               ),
