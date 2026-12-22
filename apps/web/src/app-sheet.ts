@@ -396,7 +396,7 @@ export const sheet = (
     sheetHeader(
       h,
       state,
-      { title: summary?.title ?? detail?.title ?? 'Harness', summary, detail },
+      { title: summary?.title ?? detail?.title, summary, detail },
       current !== undefined,
       isLive(workspace, thread),
     ),

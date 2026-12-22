@@ -83,21 +83,22 @@ export const navigation = (
     return appSettingsMenu(h, settings, state)
   }
 
-  return (
-    AsyncResult.isSuccess(workspace) &&
-    sidebar(
-      h,
-      liveSidebar(workspace.value, thread, state.selected, state.threadChanges),
-      {
-        ...state,
-        reconnecting: workspace.value.reconnecting === true,
-        ...(isComposing(workspace, state.composing, state.selected) && { selected: null }),
-        noProjects: AsyncResult.isSuccess(projects) && projects.value.projects.length === 0,
-      },
-      workspace.value.preview ? previewActions : liveActions,
-      appUsage(h, state, state.usageDialogOpen ? 'Dialog' : 'Summary'),
-      updatePill(h, state),
-    )
+  if (!AsyncResult.isSuccess(workspace)) {
+    return h.div.class('sidebar').attr('aria-hidden', 'true')
+  }
+
+  return sidebar(
+    h,
+    liveSidebar(workspace.value, thread, state.selected, state.threadChanges),
+    {
+      ...state,
+      reconnecting: workspace.value.reconnecting === true,
+      ...(isComposing(workspace, state.composing, state.selected) && { selected: null }),
+      noProjects: AsyncResult.isSuccess(projects) && projects.value.projects.length === 0,
+    },
+    workspace.value.preview ? previewActions : liveActions,
+    appUsage(h, state, state.usageDialogOpen ? 'Dialog' : 'Summary'),
+    updatePill(h, state),
   )
 }
 
