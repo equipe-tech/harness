@@ -20,7 +20,7 @@ Ship the desktop server as one executable, `harness-server`, compiled ahead of t
 
 1. The [packager](../../../apps/desktop/scripts/package-desktop.ts) and the native CLI share one [compile step](../../../apps/server/scripts/compile-executable.ts). It embeds both workers, QuickJS and the browser client.
 2. Stage and sign ripgrep before compilation. Compile the digest of the staged file into the server. Electron Builder then signs the server with the app's entitlements. Nothing changes the executable after signing.
-3. Keep `runtime/bun` as a link to the server. The [sidecar](../../../apps/desktop/src/sidecar-session.ts) accepts the arguments that earlier versions registered and refuses other Bun commands.
+3. Keep `runtime/bun` as a link to the server. The [sidecar](../../../apps/desktop/src/sidecar-session.ts) accepts the arguments that earlier versions registered, with the script path of its own installation, and refuses other Bun commands. It compares the installation directory by file identity, so a symlinked path still matches.
 4. Keep registering [that same command](../../../apps/server/src/service-manager.ts), `runtime/bun` with `server/server.js`. It is the stable service entry point of an installation. An update needs no rewrite, and a release that reverts to the Bun runtime can still start the service.
 5. Keep the bundled workers and QuickJS under `server/`. A service from an earlier version reads them from disk when it starts a worker after an update replaces the app.
 6. Put only `runtime/search` on the path of agent commands. It holds a link to the verified ripgrep, so search works when the temporary directory forbids execution. The desktop app no longer supplies `bun` to commands.

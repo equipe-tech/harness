@@ -1,8 +1,8 @@
 import { beforeAll, expect, test } from 'bun:test'
 import { existsSync, watch } from 'node:fs'
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { Schema } from 'effect'
 
@@ -198,18 +198,22 @@ test('a failed service start returns a fresh working desktop pairing and the err
   expect(handoff.stopped).toBe(0)
 })
 
-const launchWith = async (args: ReadonlyArray<string>) => {
+const launchWith = async (args: (alias: string) => ReadonlyArray<string>) => {
   const home = await realpath(await mkdtemp(join(tmpdir(), 'desktop-')))
 
   const state = join(home, 'threads.sqlite.server.json')
 
+  const alias = join(home, 'alias')
+
   await mkdir(join(home, 'test'))
+
+  await symlink(dirname(process.execPath), alias)
 
   try {
     await using processes = new AsyncDisposableStack()
 
     const child = Bun.spawn(
-      [process.execPath, '--no-env-file', join(import.meta.dir, 'sidecar.ts'), ...args],
+      [process.execPath, '--no-env-file', join(import.meta.dir, 'sidecar.ts'), ...args(alias)],
       {
         cwd: home,
         env: {
@@ -259,7 +263,7 @@ const launchWith = async (args: ReadonlyArray<string>) => {
 }
 
 let launches: Record<
-  'registered' | 'unrelated' | 'otherScript',
+  'registered' | 'aliased' | 'unrelated' | 'otherScript' | 'otherInstallation',
   Awaited<ReturnType<typeof launchWith>>
 >
 
@@ -267,20 +271,26 @@ beforeAll(async () => {
   const bun = ['--no-env-file', '--no-install']
   const quiet = ['server', '--quiet']
 
-  const [registered, unrelated, otherScript] = await Promise.all([
-    launchWith([...bun, '/opt/Harness/resources/server/server.js', ...quiet]),
-    launchWith(['test']),
-    launchWith([...bun, '/home/dev/server/tool.js', ...quiet]),
+  const installation = dirname(process.execPath)
+
+  const [registered, aliased, unrelated, otherScript, otherInstallation] = await Promise.all([
+    launchWith(() => [...bun, `${installation}/server/server.js`, ...quiet]),
+    launchWith((alias) => [...bun, `${alias}/server/server.js`, ...quiet]),
+    launchWith(() => ['test']),
+    launchWith(() => [...bun, `${installation}/server/worker.js`, ...quiet]),
+    launchWith(() => [...bun, `${import.meta.dir}/server/server.js`, ...quiet]),
   ])
 
-  launches = { registered, unrelated, otherScript }
+  launches = { registered, aliased, unrelated, otherScript, otherInstallation }
 })
 
 test('the server still starts from the command that earlier desktop versions registered', () => {
   expect(launches.registered).toEqual({ served: true, failed: false })
+  expect(launches.aliased).toEqual({ served: true, failed: false })
 })
 
 test('the server refuses a Bun command that reaches it through the previous runtime path', () => {
   expect(launches.unrelated).toEqual({ served: false, failed: true })
   expect(launches.otherScript).toEqual({ served: false, failed: true })
+  expect(launches.otherInstallation).toEqual({ served: false, failed: true })
 })
