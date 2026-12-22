@@ -16,6 +16,23 @@ export const distribution = (values: ReadonlyArray<number>) => ({
   p95: round(quantile(values, 0.95)),
 })
 
+export const pairedSavings = (before: ReadonlyArray<number>, after: ReadonlyArray<number>) => {
+  const saved = after.map((value, i) => {
+    const prior = before[i]
+
+    if (prior === undefined) {
+      throw new Error('Missing measurement for the pair.')
+    }
+
+    return prior - value
+  })
+
+  return {
+    pairedSavingsMs: distribution(saved),
+    wins: saved.filter((delta) => delta > 0).length,
+  }
+}
+
 export const elapsed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const start = performance.now()

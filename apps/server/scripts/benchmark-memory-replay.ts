@@ -13,7 +13,14 @@ import { histories } from './event-storage-workload.ts'
 import { thread } from './event-storage.ts'
 import { makeHistoryStatementCounter } from './history-statement-counter.ts'
 import { fingerprint, openFixture, pairedFixtures, project } from './memory-replay.fixture.ts'
-import { distribution, megabytes, processTime, quantile, round } from './thread-history-measures.ts'
+import {
+  distribution,
+  megabytes,
+  pairedSavings,
+  processTime,
+  quantile,
+  round,
+} from './thread-history-measures.ts'
 
 const options = {
   turns: Flag.Int('turns').pipe(
@@ -224,23 +231,15 @@ const pairs = (isolated: boolean) => {
     const baseline = metrics(replay, isolated)
     const restored = metrics(snapshot, isolated)
 
-    const saved = snapshot.map((sample, i) => {
-      const prior = replay[i]
-
-      if (!prior) {
-        throw new Error('Missing replay for checkpoint comparison.')
-      }
-
-      return prior.wallMs - sample.wallMs
-    })
-
     return {
       replay: baseline,
       snapshot: restored,
       speedup: speedup('wallMs'),
       cpuSpeedup: speedup('cpuMs'),
-      pairedSavingsMs: distribution(saved),
-      wins: saved.filter((delta) => delta > 0).length,
+      ...pairedSavings(
+        replay.map(({ wallMs }) => wallMs),
+        snapshot.map(({ wallMs }) => wallMs),
+      ),
     }
   }
 
