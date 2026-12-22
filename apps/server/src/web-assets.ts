@@ -1,10 +1,6 @@
 import { Data, Effect, FileSystem, Option } from 'effect'
 
-declare const HARNESS_BUNDLED: boolean
-
-const bundled = typeof HARNESS_BUNDLED === 'boolean' && HARNESS_BUNDLED
-
-export const web = new URL(bundled ? './web/' : '../../web/', import.meta.url)
+export const web = new URL('../../web/', import.meta.url)
 
 const browserBundle = (entry: 'main' | 'dither-worker', options: Pick<Bun.BuildConfig, 'outdir'>) =>
   Bun.build({
@@ -31,9 +27,7 @@ class WebAssetsChanged extends Data.TaggedError('WebAssetsChanged') {}
 
 const packagedClient = Bun.isStandaloneExecutable
   ? new URL('../dist/web/', import.meta.url)
-  : bundled
-    ? web
-    : undefined
+  : undefined
 
 export const browserAssets = (directory = packagedClient) =>
   Effect.gen(function* () {

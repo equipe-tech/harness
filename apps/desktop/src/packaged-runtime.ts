@@ -40,10 +40,8 @@ export const desktopPath = (
 
 export const launchRuntime = (failed: () => void) => {
   const resources = process.resourcesPath
-  const executable = join(resources, 'runtime', 'bun')
-  const server = join(resources, 'server', 'server.js')
 
-  const child = spawn(executable, ['--no-env-file', '--no-install', server, process.cwd()], {
+  const child = spawn(join(resources, 'harness-server'), [process.cwd()], {
     cwd: resources,
     env: { ...process.env, PATH: desktopPath(process.env.PATH, homedir(), process.platform) },
     stdio: ['pipe', 'pipe', 'ignore'],

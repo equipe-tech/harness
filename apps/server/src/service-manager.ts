@@ -1,5 +1,5 @@
 import { homedir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 
 import type { ServerStatus } from '@harness/contracts/server-status'
 import { Config, Data, Effect, Equivalence, FileSystem, Schema, Stream } from 'effect'
@@ -17,6 +17,26 @@ type Launch = {
 }
 
 type Program = Pick<Launch, 'executable' | 'entry'>
+
+export const desktopPrograms = (
+  executable: string,
+  entry: string,
+  standalone: boolean,
+): ReadonlyArray<Program> => {
+  if (!standalone) {
+    return [{ executable, entry }]
+  }
+
+  const resources = dirname(executable)
+
+  return [
+    { executable, entry: undefined },
+    {
+      executable: join(resources, 'runtime', 'bun'),
+      entry: join(resources, 'server', 'server.js'),
+    },
+  ]
+}
 
 const argumentsFor = ({ executable, entry }: Program) => [
   executable,

@@ -6,12 +6,14 @@ import { Effect, Schema } from 'effect'
 import type { Configuration } from 'electron-builder'
 
 import { readVerifiedRipgrepPath } from '../../../packages/tools/src/ripgrep-binary.ts'
+import { compileExecutable } from '../../server/scripts/compile-executable.ts'
 import manifest from '../package.json'
 
 const desktop = join(import.meta.dir, '..')
 const dist = join(desktop, 'dist')
 const project = join(dist, 'app')
 const runtime = join(dist, 'runtime')
+const server = join(dist, 'harness-server')
 const out = join(dist, 'out')
 const mac = process.platform === 'darwin'
 
@@ -32,7 +34,6 @@ if (arch !== process.arch) {
 }
 
 const signed = mac && mode === 'signed'
-const server = join(dist, signed ? 'signed-server' : 'server')
 
 const required = (name: string) => {
   const value = Bun.env[name]
@@ -54,7 +55,8 @@ const config: Configuration = {
   compression: 'normal',
   files: ['main.js', 'preload.cjs'],
   extraResources: [
-    { from: server, to: 'server' },
+    { from: server, to: 'harness-server' },
+    { from: join(dist, 'server'), to: 'server' },
     { from: runtime, to: 'runtime' },
   ],
   publish: { provider: 'github', owner: 'equipe-tech', repo: 'harness' },
@@ -88,6 +90,8 @@ const stageSearch = async () => {
 
   await $`cp ${original} ${copy}`
 
+  await $`chmod 755 ${copy}`
+
   if (signed) {
     const identity = required('MAC_SIGN_IDENTITY')
 
@@ -96,34 +100,21 @@ const stageSearch = async () => {
     }
 
     await $`codesign --force --timestamp --options runtime --sign ${identity} ${copy}`
-
-    await $`rm -rf ${server}`
-
-    await $`cp -r ${join(dist, 'server')} ${server}`
-
-    const entry = join(server, 'server.js')
-
-    const bundle = await Bun.file(entry).text()
-
-    const checksum = await hash(original)
-
-    if (bundle.split(checksum).length !== 2) {
-      throw new Error('Cannot pin the signed ripgrep executable in the desktop bundle.')
-    }
-
-    await Bun.write(entry, bundle.replace(checksum, await hash(copy)))
   }
+
+  return hash(copy)
 }
 
-await $`rm -rf ${out} ${project} ${runtime}`
+await $`rm -rf ${out} ${project} ${runtime} ${server}`
 
 await $`mkdir -p ${project} ${runtime}`
 
-await $`cp ${process.execPath} ${join(runtime, 'bun')}`
+await $`ln -s ../harness-server ${join(runtime, 'bun')}`
 
-await stageSearch()
-
-await $`chmod 755 ${join(runtime, 'rg')} ${join(runtime, 'bun')}`
+await compileExecutable(join(desktop, 'src/sidecar.ts'), server, {
+  HARNESS_DESKTOP_BUILD: JSON.stringify(crypto.randomUUID()),
+  HARNESS_RIPGREP_CHECKSUM: JSON.stringify(await stageSearch()),
+})
 
 await Bun.write(join(project, 'main.js'), Bun.file(join(dist, 'main.js')))
 

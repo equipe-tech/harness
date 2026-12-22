@@ -235,7 +235,7 @@ bun run --cwd apps/desktop package 0.1.0 arm64 unsigned
 bun apps/desktop/scripts/smoke-package.ts 0.1.0
 ```
 
-The package script recreates `apps/desktop/dist/out`. The smoke check uses a disposable home, validates the update provider, runtime and search binary, and opens the packaged workspace without contacting the update service. Use `xvfb-run -a` for a headless Linux runner. The [release runbook](runbooks/publish-desktop.md) covers signed builds and distribution.
+The package script recreates `apps/desktop/dist/out`. The smoke check uses a disposable home, validates the update provider and search binary, starts the server with the service command that earlier versions registered, and opens the packaged workspace without contacting the update service. Use `xvfb-run -a` for a headless Linux runner. The [release runbook](runbooks/publish-desktop.md) covers signed builds and distribution.
 
 ### Diagnose a macOS startup failure
 

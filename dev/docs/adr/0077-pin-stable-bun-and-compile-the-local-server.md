@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-18
 
-**Status:** Accepted
+**Status:** Accepted. [ADR-0097](0097-ship-the-desktop-server-as-an-executable.md) amends item 5 for desktop packaging.
 
 ## Context
 

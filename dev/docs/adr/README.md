@@ -101,6 +101,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0093](0093-scope-memory-to-the-project.md) | Scope memory to the project | Accepted |
 | [0094](0094-include-approved-notes-in-model-requests.md) | Include approved notes in model requests | Accepted |
 | [0095](0095-isolate-experimental-context-policies.md) | Isolate experimental context policies | Accepted |
+| [0097](0097-ship-the-desktop-server-as-an-executable.md) | Ship the desktop server as an executable | Accepted |
 
 ## When to write an ADR
 

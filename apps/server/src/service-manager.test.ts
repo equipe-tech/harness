@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { Effect } from 'effect'
 
-import { matchesLoadedProgram, userService } from './service-manager.ts'
+import { desktopPrograms, matchesLoadedProgram, userService } from './service-manager.ts'
 
 const program = { executable: '/opt/Harness App/bun', entry: '/opt/Harness App/server.js' }
 
@@ -82,4 +82,19 @@ test('native service commands start the quiet server directly on both platforms'
   )
 
   expect(unit.program(native)).toBe('ExecStart=:"/opt/Harness App/harness" "server" "--quiet"')
+})
+
+test('the packaged desktop recognizes its own service and the one an earlier version registered', () => {
+  const agent = userService('darwin', '/home/me', 1000, '/home/me/db', '/home/me/.config')
+
+  const programs = desktopPrograms(
+    '/Applications/Harness.app/Contents/Resources/harness-server',
+    '/$bunfs/root/apps/desktop/src/sidecar.ts',
+    true,
+  )
+
+  expect(programs.map(agent.program)).toEqual([
+    '<array><string>/Applications/Harness.app/Contents/Resources/harness-server</string><string>server</string><string>--quiet</string></array>',
+    '<array><string>/Applications/Harness.app/Contents/Resources/runtime/bun</string><string>--no-env-file</string><string>--no-install</string><string>/Applications/Harness.app/Contents/Resources/server/server.js</string><string>server</string><string>--quiet</string></array>',
+  ])
 })

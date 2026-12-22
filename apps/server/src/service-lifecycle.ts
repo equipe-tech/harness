@@ -5,7 +5,7 @@ import { Config, Data, Effect, Fiber, FileSystem, Option, Schedule } from 'effec
 
 import { localDatabase, readServerState } from './local-connection.ts'
 import { desktopBuild, serverPort } from './local-server.ts'
-import { registration, ServiceError } from './service-manager.ts'
+import { desktopPrograms, registration, ServiceError } from './service-manager.ts'
 import type { userService } from './service-manager.ts'
 import { prepareRegistration } from './service-registration.ts'
 import { stopConfirmedService } from './service-stop.ts'
@@ -110,6 +110,11 @@ export const needsServiceUpgrade = Effect.fnUntraced(function* (
   manager: Manager,
   target: DesktopTarget,
   build: string,
+  programs: ReturnType<typeof desktopPrograms> = desktopPrograms(
+    process.execPath,
+    target.entry,
+    Bun.isStandaloneExecutable,
+  ),
 ) {
   const owner = Option.getOrUndefined(yield* readServerState(database))
 
@@ -129,11 +134,11 @@ export const needsServiceUpgrade = Effect.fnUntraced(function* (
 
   yield* prepareRegistration(manager.file, false)
 
-  const file = yield* fs.readFileString(manager.file)
-  const program = { executable: process.execPath, entry: target.entry }
+  const lines = (yield* fs.readFileString(manager.file)).split('\n')
+  const program = programs.find((candidate) => lines.includes(manager.program(candidate)))
 
   return (
-    file.split('\n').includes(manager.program(program)) &&
+    program !== undefined &&
     (yield* manager.inspect).pid === owner.pid &&
     (yield* manager.matchesProgram(program))
   )
