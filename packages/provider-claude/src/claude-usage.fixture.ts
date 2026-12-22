@@ -58,10 +58,10 @@ const reply = (response: Schema.Json) =>
 const models = [
   {
     value: 'opus',
-    resolvedModel: 'claude-opus-5-5',
+    resolvedModel: 'claude-opus-5-6',
     supportedEffortLevels: ['high', 'low', 'secret', 'off'],
   },
-  { value: 'claude-sonnet-5-5', supportedEffortLevels: ['medium'] },
+  { value: 'claude-sonnet-5-6', supportedEffortLevels: ['medium'] },
   { value: 'claude-opus-4-7', supportedEffortLevels: ['low'] },
   { value: 'secret', supportedEffortLevels: ['high'] },
   null,

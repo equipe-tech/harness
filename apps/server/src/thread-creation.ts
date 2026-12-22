@@ -7,7 +7,11 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import { makeProjectPrompt, personalInstructions } from '@harness/thread-runtime/project-prompt'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import { resolveModelSettings, resolveThreadAccount } from '@harness/thread-runtime/thread-settings'
+import {
+  resolveModelSettings,
+  resolveStoredModelSettings,
+  resolveThreadAccount,
+} from '@harness/thread-runtime/thread-settings'
 import { Context, Effect, Fiber, FileSystem, Layer, Option } from 'effect'
 
 import {
@@ -155,12 +159,14 @@ export const threadCreationLayer = <E>(
           return { cwd: project, automaticBranch: undefined }
         })
 
-      const make = (request: CreateThread, startId?: ThreadId) =>
+      const make = (request: CreateThread, startId?: ThreadId, recovering = false) =>
         Effect.gen(function* () {
           yield* listedProject(catalog, request.project)
 
           const chosen = yield* Effect.gen(function* () {
-            const selection = yield* resolveModelSettings(request).pipe(
+            const resolveSettings = recovering ? resolveStoredModelSettings : resolveModelSettings
+
+            const selection = yield* resolveSettings(request).pipe(
               Effect.mapError(rejected('InvalidSettings')),
             )
 
@@ -281,7 +287,7 @@ export const threadCreationLayer = <E>(
           )
         }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
 
-      const submitFirst = (request: CreateThread, startId?: ThreadId) =>
+      const submitFirst = (request: CreateThread, startId?: ThreadId, recovering = false) =>
         Effect.gen(function* () {
           const saved = yield* catalog
             .createdBy(request.inputId)
@@ -307,7 +313,7 @@ export const threadCreationLayer = <E>(
 
           const created: CreatedThread = Option.isSome(saved)
             ? { id: saved.value }
-            : yield* make(request, startId)
+            : yield* make(request, startId, recovering)
 
           const { id, mentions } = created
 

@@ -1,8 +1,15 @@
 import { expect, test } from 'bun:test'
 
+import { retiredModel } from '@harness/agent-loop/model-provider'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Fiber, Layer, Option, Stream } from 'effect'
 
+import {
+  assistantText,
+  responseEnded,
+  scriptedProvider,
+  stubModel,
+} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { git, localBranches } from './git-checkout.ts'
 import { run } from './scenario.test-utils.ts'
 import { threadCreationLayer } from './thread-creation.ts'
@@ -278,6 +285,58 @@ test('rejects a background reservation while the same input is being placed sync
       yield* Stream.runDrain(execution.follow({ id, after: 0, resume: false }))
 
       expect(provider.requests.map(({ threadId }) => threadId)).toEqual([id])
+    }),
+  )
+})
+
+test('recovers a saved creation on a retired model but refuses that model for a new one', async () => {
+  await run(
+    Effect.gen(function* () {
+      const provider = scriptedProvider(
+        [() => Stream.make(assistantText('Recovered.'), responseEnded())],
+        [retiredModel(stubModel)],
+      )
+
+      const { database, request, creation, threads, reclaim, execution, root, project } =
+        yield* placement({ provider })
+
+      const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+      const input = { ...request, checkout: { _tag: 'Current' } as const }
+
+      expect((yield* creation.create(input).pipe(Effect.flip)).reason).toBe('InvalidSettings')
+
+      const reserved = yield* threads.starts.reserve({ ...input, background: true })
+
+      if (reserved._tag !== 'Start') {
+        return yield* Effect.die('Expected a new thread')
+      }
+
+      const { id } = reserved
+
+      const services = Layer.mergeAll(
+        Layer.succeed(ThreadCatalog, threads),
+        Layer.succeed(WorktreeReclaim, reclaim),
+        Layer.succeed(ThreadExecution, execution),
+      )
+
+      yield* Layer.build(
+        threadCreationLayer(
+          () => provider.layer,
+          () => root,
+          project,
+        ).pipe(Layer.provide(services)),
+      )
+
+      const settled = yield* watchThread(reader, execution, id).pipe(
+        Stream.filter((frame) => frame._tag === 'Detail' && frame.thread.starting !== true),
+        Stream.runHead,
+      )
+
+      expect(Option.getOrThrow(settled)).not.toMatchObject({ thread: { status: 'Failed' } })
+
+      yield* Stream.runDrain(execution.follow({ id, after: 0, resume: false }))
+
+      expect(provider.requests.map(({ model }) => model)).toEqual(['stub'])
     }),
   )
 })

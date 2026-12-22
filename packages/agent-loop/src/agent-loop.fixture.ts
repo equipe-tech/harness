@@ -21,7 +21,7 @@ export const thread = ThreadId.make('thread')
 
 type Script = (request: ModelRequest) => Stream.Stream<ProviderEvent, ProviderError>
 
-const stubModel: ModelCapability = {
+export const stubModel: ModelCapability = {
   id: 'stub',
   name: 'Fixture',
   provider: 'Codex',
