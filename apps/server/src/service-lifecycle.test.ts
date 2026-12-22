@@ -90,6 +90,7 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
   const original = child?.pid
   const publishedPid = Option.getOrThrow(yield* readServerState(database)).pid
   const file = yield* fs.readFileString(manager.file)
+  const initialFile = yield* fs.stat(manager.file)
 
   yield* run('install')
 
@@ -97,6 +98,59 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
   const other = { ...manager, inspect: Effect.succeed({ loaded: false, pid: 0 }) }
   const conflict = yield* Effect.flip(run('restart', other))
   const afterConflict = child?.pid
+  const starting = Option.getOrThrow(yield* readServerState(database))
+  const state = `${database}.server.json`
+  const hidden = `${state}.pending`
+
+  yield* fs.rename(state, hidden)
+
+  const pending = yield* Effect.result(
+    run('install', {
+      ...manager,
+      stop: Effect.die('Stopped a service before publication'),
+    }),
+  )
+
+  const pendingFile = yield* fs.stat(manager.file)
+
+  yield* fs.rename(hidden, state)
+
+  const resuming = yield* Deferred.make<void>()
+  const launchAllowed = yield* Deferred.make<void>()
+
+  const slow = {
+    ...manager,
+    resume: Effect.gen(function* () {
+      yield* manager.stop
+
+      yield* Deferred.succeed(resuming, undefined)
+
+      yield* Deferred.await(launchAllowed)
+
+      yield* manager.start
+    }),
+  }
+
+  const waiting = yield* manageService('restart', database, slow, {
+    entry,
+    socket: starting.socket,
+  }).pipe(Effect.forkChild)
+
+  yield* Deferred.await(resuming)
+
+  const quit = yield* Fiber.interrupt(waiting).pipe(Effect.forkChild({ startImmediately: true }))
+
+  yield* Deferred.succeed(launchAllowed, undefined)
+
+  yield* Fiber.join(quit)
+
+  const launched = (yield* manager.inspect).pid
+
+  const released = yield* run('restart').pipe(
+    Effect.timeoutOption('10 seconds'),
+    Effect.map(Option.isSome),
+  )
+
   const installed = Option.getOrThrow(yield* readServerState(database))
 
   const mismatch = yield* manageService(
@@ -137,7 +191,6 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
   const differentEntry = yield* upgrade(manager, { ...target, entry: '/another/server.js' })
 
   const previousSocket = yield* upgrade(manager, { ...target, socket: '/previous/server.sock' })
-  const state = `${database}.server.json`
 
   const publish = (desktopBuild: string) =>
     fs.writeFileString(state, JSON.stringify({ ...owner, desktopBuild }))
@@ -226,6 +279,10 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
       outdated,
       current,
     },
+    released,
+    launched,
+    pending: pending._tag,
+    sameRegistration: Option.getOrThrow(pendingFile.ino) === Option.getOrThrow(initialFile.ino),
     refusedUpgrade: changed._tag,
     preserved,
     replaced: replaced._tag,
@@ -282,6 +339,17 @@ test('install reuses its server and restart refuses a different owner', () => {
   expect(observed.afterConflict).toBe(observed.original)
   expect(observed.restarted).not.toBe(observed.original)
   expect(observed.restarted).not.toBe(observed.replacement)
+})
+
+test('install reports a pending start without rewriting the registration or stopping the job', () => {
+  expect(observed.pending).toBe('Failure')
+  expect(observed.sameRegistration).toBe(true)
+})
+
+test('quitting during resume finishes the launch before releasing the lock for another restart', () => {
+  expect(observed.launched).toBeGreaterThan(0)
+  expect(observed.launched).not.toBe(observed.original)
+  expect(observed.released).toBe(true)
 })
 
 test('a new service PID without the approved build cannot complete an upgrade', () => {

@@ -1,13 +1,14 @@
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
 
-import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
-import { Config, Data, Effect, Fiber, FileSystem, Option, Schedule } from 'effect'
+import { Config, Effect, Fiber, FileSystem, Option } from 'effect'
 
-import { localDatabase, readServerState } from './local-connection.ts'
+import { localDatabase, readServerState, ServerNotRunning } from './local-connection.ts'
 import { desktopBuild, serverPort } from './local-server.ts'
+import { serviceChange } from './service-change.ts'
 import { registration, ServiceError, serviceProgram } from './service-manager.ts'
 import type { userService } from './service-manager.ts'
 import { prepareRegistration } from './service-registration.ts'
+import { stillStarting, waitForServer } from './service-startup.ts'
 import { stopConfirmedService } from './service-stop.ts'
 
 export type ServiceOperation = 'install' | 'status' | 'restart' | 'uninstall'
@@ -49,36 +50,6 @@ const installFile = Effect.fnUntraced(function* (
 
   yield* fs.rename(draft, manager.file)
 }, Effect.scoped)
-
-class Starting extends Data.TaggedError('Starting') {}
-
-const waitForServer = (manager: Manager, database: string, previous: number) =>
-  Effect.gen(function* () {
-    const state = yield* readServerState(database)
-
-    if (Option.isSome(state) && state.value.pid !== previous) {
-      const { pid } = yield* manager.inspect
-
-      if (pid === state.value.pid) {
-        return state.value
-      }
-    }
-
-    return yield* new Starting()
-  }).pipe(
-    Effect.retry({
-      while: (error) => error._tag === 'Starting',
-      schedule: Schedule.spaced('150 millis'),
-      times: 100,
-    }),
-    Effect.mapError((error) =>
-      error._tag === 'Starting'
-        ? new ServiceError({
-            message: 'Could not confirm startup. Check harness service status and the server port.',
-          })
-        : error,
-    ),
-  )
 
 const describe = (pid: number, url: URL) => `Harness service running at ${url} (pid ${pid}).`
 
@@ -126,23 +97,61 @@ export const needsServiceUpgrade = Effect.fnUntraced(function* (
     return false
   }
 
+  return (yield* desktopServicePid(manager, target.entry)) === owner.pid
+})
+
+const desktopServicePid = Effect.fnUntraced(function* (manager: Manager, entry: string) {
   const fs = yield* FileSystem.FileSystem
 
   if (!(yield* fs.exists(manager.file))) {
-    return false
+    return 0
   }
 
   yield* prepareRegistration(manager.file, false)
 
   const file = yield* fs.readFileString(manager.file)
-  const program = installedProgram(target.entry)
+  const program = installedProgram(entry)
 
-  return (
-    file.split('\n').includes(manager.program(program)) &&
-    (yield* manager.inspect).pid === owner.pid &&
-    (yield* manager.matchesProgram(program))
-  )
+  if (!file.split('\n').includes(manager.program(program))) {
+    return 0
+  }
+
+  const { pid } = yield* manager.inspect
+
+  return pid > 0 && (yield* manager.matchesProgram(program)) ? pid : 0
 })
+
+export const waitForDesktopService = Effect.fnUntraced(function* (
+  database: string,
+  manager: Manager,
+  entry: string,
+  waiting: Effect.Effect<void>,
+) {
+  const inspect = desktopServicePid(manager, entry).pipe(Effect.timeout('15 seconds'))
+  const pid = yield* inspect
+
+  if (pid === 0) {
+    return yield* new ServerNotRunning()
+  }
+
+  yield* waiting
+
+  const ready = yield* waitForServer(manager, database, 0)
+
+  if (ready.pid !== pid || (yield* inspect) !== pid) {
+    return yield* new ServerNotRunning()
+  }
+
+  return ready.socket
+})
+
+export const desktopServiceStartup = (entry: string, waiting: Effect.Effect<void>) =>
+  Effect.gen(function* () {
+    const database = yield* localDatabase
+    const manager = yield* registration(database, 'InspectUpgrade')
+
+    return yield* waitForDesktopService(database, manager, entry, waiting)
+  })
 
 export const desktopServiceUpgrade = (target: DesktopTarget) =>
   Effect.gen(function* () {
@@ -167,9 +176,10 @@ const confirmedSocket = (action: ServiceOperation, target?: DesktopTarget) =>
   action === 'install' ? undefined : target?.socket
 
 const perform = Effect.fnUntraced(function* (
-  action: ServiceOperation,
+  action: Exclude<ServiceOperation, 'status'>,
   database: string,
   manager: Manager,
+  mark: Effect.Effect<void, ServiceError>,
   target?: DesktopTarget,
 ) {
   const current = yield* inspectService(database, manager, confirmedSocket(action, target))
@@ -178,19 +188,17 @@ const perform = Effect.fnUntraced(function* (
     return yield* notInstalled(action)
   }
 
-  if (action === 'status') {
-    return serviceDescription(current, manager.file)
-  }
-
   yield* prepareChange(action, manager)
 
   if (target && action !== 'install') {
-    return yield* changeConfirmedService(action, database, manager, target, current.pid)
+    return yield* changeConfirmedService(action, database, manager, mark, target, current.pid)
   }
 
   if (action !== 'uninstall') {
-    return yield* startService(action, manager, database, current, target?.entry ?? Bun.main)
+    return yield* startService(action, manager, database, mark, current, target?.entry ?? Bun.main)
   }
+
+  yield* mark
 
   if (current.loaded) {
     yield* manager.stop
@@ -205,6 +213,7 @@ const changeConfirmedService = Effect.fnUntraced(function* (
   action: 'uninstall' | 'restart',
   database: string,
   manager: Manager,
+  mark: Effect.Effect<void, ServiceError>,
   target: DesktopTarget,
   pid: number,
 ) {
@@ -216,6 +225,8 @@ const changeConfirmedService = Effect.fnUntraced(function* (
       message: 'The service changed. Reopen Harness and try again.',
     })
   }
+
+  yield* mark
 
   const loaded = yield* stopConfirmedService(database, manager, target.socket, pid)
 
@@ -229,13 +240,41 @@ const changeConfirmedService = Effect.fnUntraced(function* (
     return 'Harness service uninstalled.'
   }
 
-  const start = loaded ? manager.resume : manager.start
+  yield* loaded ? manager.resume : manager.start
 
-  yield* start
+  return { previous: pid }
+})
 
-  const ready = yield* waitForServer(manager, database, pid)
+export const manageService = Effect.fnUntraced(function* (
+  action: ServiceOperation,
+  database: string,
+  manager: Manager,
+  target?: DesktopTarget,
+) {
+  if (action === 'status') {
+    const current = yield* inspectService(database, manager, target?.socket)
 
-  if (target.upgradeBuild && ready.desktopBuild !== target.upgradeBuild) {
+    return current.installed
+      ? serviceDescription(current, manager.file)
+      : yield* notInstalled(action)
+  }
+
+  const { change, confirm } = serviceChange(database)
+  const mutation = change((mark) => perform(action, database, manager, mark, target))
+
+  const result = yield* target
+    ? mutation.pipe(Effect.forkChild, Effect.flatMap(Fiber.join), Effect.uninterruptible)
+    : mutation
+
+  if (typeof result === 'string') {
+    return result
+  }
+
+  const ready = yield* waitForServer(manager, database, result.previous)
+
+  yield* confirm
+
+  if (target?.upgradeBuild && ready.desktopBuild !== target.upgradeBuild) {
     return yield* new ServiceError({
       message:
         'The restarted service does not match this version of Harness. Reopen Harness to try again.',
@@ -244,38 +283,6 @@ const changeConfirmedService = Effect.fnUntraced(function* (
 
   return describe(ready.pid, ready.url)
 })
-
-export const manageService = (
-  action: ServiceOperation,
-  database: string,
-  manager: Manager,
-  target?: DesktopTarget,
-) => {
-  const run = perform(action, database, manager, target)
-
-  if (action === 'status') {
-    return run
-  }
-
-  const change = Effect.flatMap(SqliteFileLock, (lock) => lock.exclusive(() => run)).pipe(
-    Effect.provide(SqliteFileLock.layer(`${database}.service-lock`, 0)),
-    Effect.catchTag('SqliteFileLockError', () =>
-      Effect.fail(
-        new ServiceError({
-          message: 'Could not lock the service. Check for another change and try again.',
-        }),
-      ),
-    ),
-  )
-
-  return target
-    ? change.pipe(
-        Effect.forkChild({ uninterruptible: false }),
-        Effect.flatMap(Fiber.join),
-        Effect.uninterruptible,
-      )
-    : change
-}
 
 type ServiceState = Effect.Success<ReturnType<typeof inspectService>>
 
@@ -292,6 +299,7 @@ const startService = Effect.fnUntraced(function* (
   action: 'install' | 'restart',
   manager: Manager,
   database: string,
+  mark: Effect.Effect<void, ServiceError>,
   { loaded, pid, owner }: ServiceState,
   entry: string,
 ) {
@@ -301,16 +309,22 @@ const startService = Effect.fnUntraced(function* (
     })
   }
 
-  if (action === 'install') {
-    if (!owner) {
-      yield* installFile(manager, database, entry)
-    }
-
+  if (action === 'install' && owner) {
     yield* manager.enable
 
-    if (owner) {
-      return describe(pid, owner.url)
-    }
+    return describe(pid, owner.url)
+  }
+
+  if (action === 'install' && pid > 0) {
+    return yield* stillStarting()
+  }
+
+  yield* mark
+
+  if (action === 'install') {
+    yield* installFile(manager, database, entry)
+
+    yield* manager.enable
   }
 
   if (loaded) {
@@ -319,9 +333,7 @@ const startService = Effect.fnUntraced(function* (
 
   yield* manager.start
 
-  const ready = yield* waitForServer(manager, database, pid)
-
-  return describe(ready.pid, ready.url)
+  return { previous: pid }
 })
 
 const prepareChange = (action: ServiceOperation, manager: Manager) =>

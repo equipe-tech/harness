@@ -13,6 +13,7 @@ export type Connection = typeof Connection.Type
 const readReply = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Union([
+      Schema.Struct({ starting: Schema.Literal(true) }),
       Schema.Struct({ upgradeFailure: Schema.NonEmptyString }),
       Schema.Struct({ inspectionFailed: Schema.Literal(true) }),
       Connection,
@@ -21,6 +22,7 @@ const readReply = Schema.decodeUnknownSync(
 )
 
 type Startup = {
+  readonly waiting: () => void
   readonly connect: (connection: Connection) => Promise<void>
   readonly confirm: (action: 'restart' | 'connect') => Promise<boolean>
   readonly request: (action: 'restart' | 'connect') => void
@@ -30,6 +32,10 @@ type Startup = {
 
 export const startupReply = (startup: Startup) => async (line: string) => {
   const reply = readReply(line)
+
+  if ('starting' in reply) {
+    return startup.waiting()
+  }
 
   if ('upgradeFailure' in reply) {
     startup.reportFailure(reply.upgradeFailure)
