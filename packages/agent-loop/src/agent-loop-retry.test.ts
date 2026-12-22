@@ -158,6 +158,45 @@ test('retries a failed response after its wait and continues from the closed ite
   expect(events.at(-1)).toMatchObject({ _tag: 'RunEnded', runId: failed.runId })
 })
 
+test('retries an unconfirmed account on the same run and reads the reason from history', async () => {
+  const provider = scriptedProvider([
+    () =>
+      Stream.fail(
+        new ProviderError({
+          reason: 'AccountCheckFailed',
+          message: 'Unverified sign-in.',
+          retryAfter: Duration.zero,
+        }),
+      ),
+    stop,
+  ])
+
+  const events = await runWithLoop(
+    provider.layer,
+    [],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'continue', 'Interrupt')
+
+      yield* loop.run(thread)
+
+      return yield* store.read(thread)
+    }),
+  )
+
+  const { runId, responseId } = provider.requestAt(0)
+
+  expect(provider.requestAt(1).runId).toBe(runId)
+
+  expect(events.filter((event) => event._tag === 'ResponseRetryScheduled')).toMatchObject([
+    { runId, responseId, reason: 'AccountCheckFailed', attempt: 1 },
+  ])
+
+  expect(events.at(-1)).toMatchObject({ _tag: 'RunEnded', runId })
+})
+
 test('retries a stream that ends without a response end from the closed item', async () => {
   const ready = Deferred.makeUnsafe<void>()
 
