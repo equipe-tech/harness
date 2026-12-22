@@ -6,12 +6,15 @@ import type { SqlError } from 'effect/sql/SqlError'
 import { workspaceStateStatus } from './thread-workspace-state.ts'
 
 const retention = 4096
+const trimInterval = 256
 const randomEpoch = 'lower(hex(randomblob(16)))'
 
 const Change = Schema.Struct({
   kind: Schema.Literals(['Thread', 'Project']),
   id: Schema.NonEmptyString,
 })
+
+export const latestWorkspaceChange = '(SELECT COALESCE(MAX(sequence), 0) FROM workspace_changes)'
 
 type Batch = {
   readonly cursor: WorkspaceCheckpoint
@@ -26,7 +29,7 @@ const tables = [
     name: 'workspace_change_cursor',
     sql: `CREATE TABLE workspace_change_cursor (
       singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-      sources TEXT NOT NULL, epoch TEXT NOT NULL, sequence INTEGER NOT NULL,
+      sources TEXT NOT NULL, epoch TEXT NOT NULL,
       schema_cookie INTEGER NOT NULL
     ) STRICT`,
   },
@@ -45,24 +48,40 @@ const sources = [
   { table: 'projects', key: 'path', kind: 'Project' },
 ]
 
-const trim = {
-  name: 'workspace_change_trim',
-  sql: `CREATE TRIGGER workspace_change_trim AFTER UPDATE OF sequence ON workspace_change_cursor
-    WHEN NEW.sequence > ${retention}
-    BEGIN
-      DELETE FROM workspace_changes WHERE sequence <= NEW.sequence - ${retention};
-    END`,
-}
-
-const rotate = {
-  name: 'workspace_change_rotate',
-  sql: `CREATE TRIGGER workspace_change_rotate AFTER UPDATE OF sequence ON workspace_change_cursor
-    WHEN NEW.sequence >= ${Number.MAX_SAFE_INTEGER - 1} AND NEW.sequence - OLD.sequence BETWEEN 1 AND 2
-    BEGIN
-      DELETE FROM workspace_changes;
-      UPDATE workspace_change_cursor SET epoch = ${randomEpoch}, sequence = NEW.sequence - OLD.sequence;
-    END`,
-}
+const maintenance = [
+  {
+    name: 'workspace_change_trim',
+    sql: `CREATE TRIGGER workspace_change_trim AFTER INSERT ON workspace_changes
+      WHEN NEW.sequence > ${retention} AND NEW.sequence % ${trimInterval} = 0
+      BEGIN
+        DELETE FROM workspace_changes WHERE sequence <= NEW.sequence - ${retention};
+      END`,
+  },
+  {
+    name: 'workspace_change_rotate',
+    sql: `CREATE TRIGGER workspace_change_rotate AFTER DELETE ON workspace_changes
+      WHEN OLD.sequence > ${latestWorkspaceChange}
+      BEGIN
+        UPDATE workspace_change_cursor SET epoch = ${randomEpoch};
+      END`,
+  },
+  {
+    name: 'workspace_change_move',
+    sql: `CREATE TRIGGER workspace_change_move AFTER UPDATE ON workspace_changes
+      WHEN OLD.sequence IS NOT NEW.sequence
+      BEGIN
+        UPDATE workspace_change_cursor SET epoch = ${randomEpoch};
+      END`,
+  },
+  {
+    name: 'workspace_change_limit',
+    sql: `CREATE TRIGGER workspace_change_limit AFTER INSERT ON workspace_changes
+      WHEN NEW.sequence >= ${Number.MAX_SAFE_INTEGER}
+      BEGIN
+        DELETE FROM workspace_changes;
+      END`,
+  },
+]
 
 const journalKey = (key: string) => `CASE WHEN typeof(${key}) = 'text' THEN ${key} ELSE '' END`
 
@@ -70,13 +89,11 @@ const triggers = sources.flatMap(({ table, key, kind }) =>
   ['insert', 'update', 'delete'].map((action) => {
     const name = `workspace_change_${table}_${action}`
     const row = action === 'delete' ? 'OLD' : 'NEW'
-    const moved = `OLD.${key} IS NOT NEW.${key}`
-    const increment = action === 'update' ? `1 + (${moved})` : '1'
 
     const previous =
       action === 'update'
-        ? `INSERT INTO workspace_changes SELECT sequence - 1, '${kind}', ${journalKey(`OLD.${key}`)}
-           FROM workspace_change_cursor WHERE ${moved};`
+        ? `INSERT INTO workspace_changes (kind, id) SELECT '${kind}', ${journalKey(`OLD.${key}`)}
+           WHERE OLD.${key} IS NOT NEW.${key};`
         : ''
 
     return {
@@ -84,9 +101,8 @@ const triggers = sources.flatMap(({ table, key, kind }) =>
       name,
       sql: `CREATE TRIGGER ${name} AFTER ${action} ON ${table}
         BEGIN
-          UPDATE workspace_change_cursor SET sequence = sequence + ${increment};
           ${previous}
-          INSERT INTO workspace_changes SELECT sequence, '${kind}', ${journalKey(`${row}.${key}`)} FROM workspace_change_cursor;
+          INSERT INTO workspace_changes (kind, id) VALUES ('${kind}', ${journalKey(`${row}.${key}`)});
         END`,
     }
   }),
@@ -110,11 +126,10 @@ const readCursor = Effect.fnUntraced(function* (
   version?: number,
 ) {
   const [cursor] = yield* sql`
-    SELECT epoch, sequence FROM workspace_change_cursor
+    SELECT epoch, ${sql.literal(latestWorkspaceChange)} AS sequence FROM workspace_change_cursor
     WHERE singleton = 1 AND sources = ${signature}
       AND schema_cookie = (SELECT schema_version FROM pragma_schema_version)
       AND schema_cookie = COALESCE(${version ?? null}, schema_cookie)
-      AND NOT EXISTS (SELECT 1 FROM workspace_changes WHERE sequence > workspace_change_cursor.sequence)
   `
 
   return isCursor(cursor) ? cursor : null
@@ -122,25 +137,32 @@ const readCursor = Effect.fnUntraced(function* (
 
 const tableNames = [...sources.map(({ table }) => table), ...tables.map(({ name }) => name)]
 
-const inspect = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
-  const rows = yield* sql<{ readonly name: string; readonly sql: string }>`
-    SELECT name, sql FROM sqlite_schema
-    WHERE (type = 'table' AND name IN ${sql.in(tableNames)})
-       OR (type = 'trigger' AND name GLOB 'workspace_change_*')
-  `
+export type SchemaDefinition = { readonly name: string; readonly sql: string }
 
-  const definitions = new Map(rows.map(({ name, sql: definition }) => [name, definition]))
+export const journalSchemaSql = `
+  SELECT name, sql FROM sqlite_schema
+  WHERE (type = 'table' AND name IN (${tableNames.map((name) => `'${name}'`).join(', ')}))
+     OR (type = 'trigger' AND name GLOB 'workspace_change_*')
+`
+
+export const journalDefinitions = (rows: ReadonlyArray<SchemaDefinition>) => {
+  const definitions = new Map(rows.map(({ name, sql }) => [name, sql]))
   const present = sources.filter(({ table }) => definitions.has(table))
-  const signature = present.map(({ table }) => table).join(',')
-  const required = [trim, rotate, ...triggers.filter(({ table }) => definitions.has(table))]
+  const required = [...maintenance, ...triggers.filter(({ table }) => definitions.has(table))]
 
-  const covered = [...tables, ...required].every(
-    ({ name, sql: definition }) => definitions.get(name) === definition,
-  )
+  return {
+    definitions,
+    signature: present.map(({ table }) => table).join(','),
+    required,
+    covered: [...tables, ...required].every(({ name, sql }) => definitions.get(name) === sql),
+  }
+}
 
-  const cursor = covered ? yield* readCursor(sql, signature) : null
+const inspect = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+  const schema = journalDefinitions(yield* sql.unsafe<SchemaDefinition>(journalSchemaSql))
+  const cursor = schema.covered ? yield* readCursor(sql, schema.signature) : null
 
-  return { signature, required, cursor, definitions }
+  return { ...schema, cursor }
 })
 
 export const workspaceJournalCoverage = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
@@ -168,7 +190,7 @@ export const installWorkspaceJournal = Effect.fnUntraced(function* (sql: SqlClie
     return yield* coverage(sql, signature)
   }
 
-  for (const trigger of [trim, rotate, ...triggers]) {
+  for (const trigger of [...maintenance, ...triggers]) {
     if (definitions.has(trigger.name)) {
       yield* sql`DROP TRIGGER ${sql(trigger.name)}`
     }
@@ -186,7 +208,7 @@ export const installWorkspaceJournal = Effect.fnUntraced(function* (sql: SqlClie
 
   yield* sql`
     INSERT INTO workspace_change_cursor
-    SELECT 1, ${signature}, ${sql.literal(randomEpoch)}, 0, schema_version FROM pragma_schema_version
+    SELECT 1, ${signature}, ${sql.literal(randomEpoch)}, schema_version FROM pragma_schema_version
   `
 
   return yield* coverage(sql, signature)
