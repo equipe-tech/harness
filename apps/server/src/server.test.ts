@@ -562,6 +562,7 @@ test('lists saved threads before the event table exists', async () => {
     projectName: null,
     pinnedAt: null,
     quota: undefined,
+    memory: 0,
     quotaCheck: undefined,
   })
 })
