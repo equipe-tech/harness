@@ -1,4 +1,5 @@
 import { clipExcerpt, collectLog, readSavedLog } from '@harness/agent-loop/thread-store'
+import type { ThreadId } from '@harness/contracts/ids'
 import { MemoryError } from '@harness/contracts/memory'
 import type { MemoryEvidence, MemorySource, SourceQuery } from '@harness/contracts/memory'
 import { Effect, Schema } from 'effect'
@@ -20,6 +21,38 @@ const bounds = (latest: number, before?: number, sequence?: number) => {
   return { from, through }
 }
 
+type Range = ReturnType<typeof bounds>
+
+const readRange = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  thread: ThreadId,
+  range: Range,
+) {
+  const events = yield* readSavedLog(sql, thread, range).pipe(
+    Effect.catchTag('ToolFailure', () => Effect.succeed(undefined)),
+  )
+
+  return events && collectLog(events, range)?.records
+})
+
+const readableRange = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  thread: ThreadId,
+  range: Range,
+) {
+  const { through } = range
+  let { from } = range
+  let records = yield* readRange(sql, thread, range)
+
+  while (!records && from < through) {
+    from = through - Math.floor((through - from) / 2)
+
+    records = yield* readRange(sql, thread, { from, through })
+  }
+
+  return { from, records }
+})
+
 export const sourcePage = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   { project, thread, before, sequence }: SourceQuery,
@@ -36,16 +69,11 @@ export const sourcePage = Effect.fnUntraced(function* (
   }
 
   const { revision, latest } = yield* decodeSource(source)
-  const { from, through } = bounds(latest, before, sequence)
-  const events = yield* readSavedLog(sql, thread, { from, through })
-  const log = collectLog(events, { from, through })
 
-  if (!log) {
-    return yield* missing()
-  }
+  const { from, records = [] } = yield* readableRange(sql, thread, bounds(latest, before, sequence))
 
-  const selected = log.records.slice(-pageSize).reverse()
-  const prior = log.records.length > pageSize ? selected.at(-1)?.sequence : from
+  const selected = records.slice(-pageSize).reverse()
+  const prior = records.length > pageSize ? selected.at(-1)?.sequence : from
 
   return {
     events: selected.map((entry) => ({

@@ -85,15 +85,36 @@ export const recallSessions = Effect.fnUntraced(function* (
   const results = yield* Effect.forEach(
     page,
     Effect.fnUntraced(function* ({ thread, at, title }) {
-      const key = { thread: threadReferenceId(thread), at, ...(title && { title }) }
+      const key = { thread: threadReferenceId(thread), at }
 
       if (!filtered) {
-        return [key]
+        return [{ ...key, ...(title && { title }) }]
       }
 
-      const { events, more } = yield* store.searchLog(thread, { ...query, limit: 2 }, files, access)
+      const sharing = { full: false }
 
-      return events.length ? [{ ...key, events, more }] : []
+      const observed: LogAccess = (sql, source) =>
+        access(sql, source).pipe(
+          Effect.tap((mode) =>
+            Effect.sync(() => {
+              sharing.full = mode === 'all'
+            }),
+          ),
+        )
+
+      const result = yield* store
+        .searchLog(thread, { ...query, limit: 2 }, files, observed)
+        .pipe(Effect.catch(({ message }) => Effect.succeed({ message })))
+
+      if ('message' in result) {
+        return [{ ...key, error: result.message }]
+      }
+
+      const { events, more } = result
+
+      return events.length
+        ? [{ ...key, ...(sharing.full && title && { title }), events, more }]
+        : []
     }),
   )
 

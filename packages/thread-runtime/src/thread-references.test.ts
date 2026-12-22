@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId } from '@harness/contracts/ids'
+import { privateMemory } from '@harness/contracts/memory'
 import { threadReference } from '@harness/contracts/mention'
 import { ThreadReferences } from '@harness/tools/work-tools'
 import { Effect, Layer } from 'effect'
@@ -70,6 +71,24 @@ test('requires acceptance of the exact human input that references the thread', 
     expect(yield* Effect.result(read)).toMatchObject(denied)
 
     yield* store.append(caller, accepted('destination'))
+
+    expect(yield* read).toMatchObject([{ text: 'Warehouse 5' }, { _tag: 'InputAccepted' }])
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('an accepted reference stays readable when saved memory is off', async () => {
+  await Effect.gen(function* () {
+    const { catalog, caller, store, reference, read } = yield* project
+    const { memory } = catalog
+    const { version } = yield* memory.read('/project')
+
+    yield* store.appendBatch(caller, [queued('address', reference), accepted('address')])
+
+    yield* memory.update({
+      project: '/project',
+      version,
+      change: { _tag: 'Configure', policy: { ...privateMemory, enabled: false } },
+    })
 
     expect(yield* read).toMatchObject([{ text: 'Warehouse 5' }, { _tag: 'InputAccepted' }])
   }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)

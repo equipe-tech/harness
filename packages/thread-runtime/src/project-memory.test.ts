@@ -3,9 +3,10 @@ import { expect, test } from 'bun:test'
 
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { AttachmentId } from '@harness/contracts/input-attachment'
 import { privateMemory } from '@harness/contracts/memory'
 import type { MemoryNote, MemoryPolicy, MemoryChange, MemoryView } from '@harness/contracts/memory'
-import { makeWorkTools } from '@harness/tools/work-tools'
+import { makeWorkTools, ThreadReferences } from '@harness/tools/work-tools'
 import { Context, Effect, Layer, Option, Schema } from 'effect'
 
 import { workToolServices } from './runtime-tools.ts'
@@ -41,6 +42,12 @@ const setup = Effect.gen(function* () {
     startId: source,
     cwd: '/project/tree',
     origin: InputId.make('source'),
+  })
+
+  yield* Effect.sync(() => {
+    using db = new Database(filename)
+
+    db.run("UPDATE threads SET title = 'Private title' WHERE id = ?", [source])
   })
 
   yield* catalog.prepareWorker(worker, caller)
@@ -119,7 +126,19 @@ const setup = Effect.gen(function* () {
       .read(project)
       .pipe(Effect.flatMap((current) => update(current, { _tag: 'Configure', policy })))
 
-  return { catalog, filename, memory, store, recall, lookup, save, configure, update, thread }
+  return {
+    context,
+    catalog,
+    filename,
+    memory,
+    store,
+    recall,
+    lookup,
+    save,
+    configure,
+    update,
+    thread,
+  }
 })
 
 const order = { log: { thread: sourceId } }
@@ -143,7 +162,14 @@ test('shared history stays in the active project, with separate user, tool and w
 
     yield* configure({ ...privateMemory, history: 'User' })
 
-    expect(yield* lookup(sessions)).toMatchObject({ sessions: [{ thread: sourceId }] })
+    const [session] = yield* lookup(sessions).pipe(
+      Effect.flatMap(
+        Schema.decodeUnknownEffect(Schema.Struct({ sessions: Schema.Array(Schema.Json) })),
+      ),
+      Effect.map((page) => page.sessions),
+    )
+
+    expect(session).toEqual({ thread: sourceId, at: expect.any(Number) })
 
     expect(yield* lookup(order)).toMatchObject({
       counts: { user: 1, assistant: 0, tool: 0 },
@@ -161,7 +187,13 @@ test('shared history stays in the active project, with separate user, tool and w
     const query = { sessions: { search: 'saffron', source: 'tool', file: 'invoice.txt' } }
 
     expect(yield* lookup(query)).toMatchObject({
-      sessions: [{ thread: sourceId, events: [{ sequence: 5, label: 'tool result of read' }] }],
+      sessions: [
+        {
+          thread: sourceId,
+          title: 'Private title',
+          events: [{ sequence: 5, label: 'tool result of read' }],
+        },
+      ],
     })
 
     expect(yield* lookup(related)).toMatchObject({ events: [{ sequence: 1 }] })
@@ -172,6 +204,21 @@ test('shared history stays in the active project, with separate user, tool and w
 
     expect(yield* recall(openInvoice)).toContain('Invoice Saffron 562')
     expect(yield* recall(openInvoice)).toContain('invoice.txt')
+
+    const anyText = { log: { thread: sourceId, search: 'order' } }
+
+    expect(yield* lookup(anyText)).toMatchObject({ counts: { user: 1, assistant: 1, tool: 1 } })
+
+    yield* configure({ ...full, history: 'User' })
+
+    expect(yield* lookup(anyText)).toMatchObject({
+      counts: { user: 1, assistant: 0, tool: 0 },
+      events: [{ sequence: 1 }],
+      more: false,
+    })
+
+    yield* configure(full)
+
     expect(yield* recall({ ...order, sequence: 3 })).toContain('Order accepted')
 
     for (const thread of [other, worker, caller]) {
@@ -200,7 +247,7 @@ test('shared history stays in the active project, with separate user, tool and w
 
 test('session pagination makes progress across a page with no results and tied event times', () =>
   Effect.gen(function* () {
-    const { catalog, lookup, configure, filename, thread } = yield* setup
+    const { catalog, lookup, configure, filename, thread, memory, update } = yield* setup
 
     yield* catalog.create({
       ...thread,
@@ -221,6 +268,16 @@ test('session pagination makes progress across a page with no results and tied e
 
     expect(yield* lookup(next)).toMatchObject({
       sessions: [{ thread: sourceId, events: [{ sequence: 1 }] }],
+    })
+
+    const pending = yield* memory.read('/other')
+
+    yield* catalog.removeProject('/other', 1)
+
+    yield* catalog.addProject('/other')
+
+    expect(yield* Effect.flip(update(pending, { _tag: 'Configure', policy: full }))).toMatchObject({
+      reason: 'Changed',
     })
 
     yield* catalog.removeProject(project, 1)
@@ -280,6 +337,14 @@ test('approved notes survive reopening, honor project overrides and reject stale
 
     expect(cleared.policy).toEqual({ enabled: false, history: 'Private', workers: false })
     expect((yield* Effect.result(recall(notes)))._tag).toBe('Failure')
+
+    const active = yield* configure({ ...full, workers: true })
+
+    expect((yield* update(active, { _tag: 'Clear' })).policy).toEqual({
+      enabled: true,
+      history: 'Private',
+      workers: false,
+    })
 
     yield* update(personal, { _tag: 'Clear' })
 
@@ -356,4 +421,137 @@ test('a decision needs a visible source and disappears on source change, archive
 
     expect(cleared.entries).toEqual([])
     expect(cleared.version).not.toBe(saved.version)
+  }).pipe(Effect.scoped, Effect.runPromise))
+
+test('a filtered session page keeps the other results when one thread cannot be read', () =>
+  Effect.gen(function* () {
+    const { catalog, lookup, configure, filename, thread } = yield* setup
+    const damaged = ThreadId.make('zz')
+
+    yield* catalog.create({ ...thread, startId: damaged, origin: InputId.make('later') })
+
+    using db = new Database(filename)
+
+    db.run(
+      `INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (?, 1, '{"_tag":"InputQueued"}', 1)`,
+      [damaged],
+    )
+
+    yield* configure(full)
+
+    expect(yield* lookup({ sessions: { search: 'cafe' } })).toMatchObject({
+      sessions: expect.arrayContaining([
+        expect.objectContaining({ thread: sourceId, events: [expect.anything()] }),
+        { thread: damaged, at: 1, error: 'Could not read the thread events.' },
+      ]),
+    })
+  }).pipe(Effect.scoped, Effect.runPromise))
+
+test('a session search omits the title when sharing narrows after the threads are listed', () =>
+  Effect.gen(function* () {
+    const { configure, context } = yield* setup
+    const references = Context.get(context, ThreadReferences)
+
+    const tools = yield* makeWorkTools().pipe(
+      Effect.provide(
+        Context.add(context, ThreadReferences, {
+          ...references,
+          list: (...args) =>
+            references
+              .list(...args)
+              .pipe(Effect.tap(() => Effect.orDie(configure({ ...full, history: 'User' })))),
+        }),
+      ),
+    )
+
+    yield* configure(full)
+
+    const call = yield* Option.getOrThrow(tools.get('recall')).prepare(
+      { sessions: { search: 'cafe' } },
+      true,
+    )
+
+    const page = yield* call.run({ threadId: caller, runId, toolCallId, workingDirectory: project })
+
+    expect(page).toContain('Café order')
+    expect(page).not.toContain('"title"')
+  }).pipe(Effect.scoped, Effect.runPromise))
+
+test('a shared decision filter ignores wording that appears only in an attachment name', () =>
+  Effect.gen(function* () {
+    const { store, lookup, configure } = yield* setup
+
+    yield* store.append(source, {
+      _tag: 'InputQueued',
+      inputId: InputId.make('photo'),
+      text: 'Harbor map',
+      delivery: 'Interrupt',
+      mentions: [],
+      attachments: [
+        {
+          id: AttachmentId.make('a'.repeat(64)),
+          name: 'we decided.png',
+          mediaType: 'image/png',
+          size: 1,
+          sha256: 'a'.repeat(64),
+        },
+      ],
+    })
+
+    yield* store.append(source, {
+      _tag: 'InputAccepted',
+      inputId: InputId.make('photo'),
+      runId,
+    })
+
+    yield* configure(full)
+
+    const log = { thread: sourceId, search: 'harbor' }
+
+    expect(yield* lookup({ log })).toMatchObject({ events: [{ sequence: 7, text: 'Harbor map' }] })
+    expect(yield* lookup({ log: { ...log, signal: 'decision' } })).toMatchObject({ events: [] })
+  }).pipe(Effect.scoped, Effect.runPromise))
+
+const answer = (text: string) => ({
+  _tag: 'ItemCompleted' as const,
+  runId,
+  responseId: ResponseId.make('long'),
+  item: { _tag: 'AssistantText' as const, text },
+})
+
+test('evidence pages continue past an oversized window and a window without records', () =>
+  Effect.gen(function* () {
+    const { memory, store } = yield* setup
+
+    yield* store.appendBatch(source, [
+      ...['7', '8', '9'].map((digit) => answer(digit.repeat(3 * 1024 * 1024))),
+      answer('Dock confirmed'),
+    ])
+
+    const pages: Array<ReadonlyArray<number>> = []
+
+    const read = (before?: number): Effect.Effect<void, unknown> =>
+      memory.evidence({ project, thread: source, ...(before && { before }) }).pipe(
+        Effect.flatMap((page) => {
+          pages.push(page.events.map((entry) => entry.source.sequence))
+
+          return page.before ? read(page.before) : Effect.void
+        }),
+      )
+
+    yield* read()
+
+    expect(pages.flat()).toEqual([10, 9, 8, 7, 5, 3, 1])
+
+    pages.length = 0
+
+    yield* store.appendBatch(
+      source,
+      Array.from({ length: 128 }, () => ({ _tag: 'RunEnded' as const, runId })),
+    )
+
+    yield* read()
+
+    expect(pages[0]).toEqual([])
+    expect(pages.flat()).toEqual([10, 9, 8, 7, 5, 3, 1])
   }).pipe(Effect.scoped, Effect.runPromise))
