@@ -203,8 +203,8 @@ test('probes only the selected config with two non-prompt control requests and n
       checkedAt: 0,
       plan: 'max',
       models: [
-        { id: 'claude-opus-5-5', thinkingLevels: ['low', 'high'] },
-        { id: 'claude-sonnet-5-5', thinkingLevels: ['medium'] },
+        { id: 'claude-opus-5-6', thinkingLevels: ['low', 'high'] },
+        { id: 'claude-sonnet-5-6', thinkingLevels: ['medium'] },
       ],
     },
   })

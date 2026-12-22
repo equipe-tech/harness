@@ -19,7 +19,7 @@ test('rejects plan and model data for the same email in a different organization
     initializeUsage(
       {
         account: { email, orgId, subscriptionType: 'team' },
-        models: [{ value: 'claude-opus-5-5', supportedEffortLevels: ['high'] }],
+        models: [{ value: 'claude-opus-5-6', supportedEffortLevels: ['high'] }],
       },
       selected,
     )
@@ -28,7 +28,7 @@ test('rejects plan and model data for the same email in a different organization
     status: 'Ready',
     verified: true,
     plan: 'team',
-    models: [{ id: 'claude-opus-5-5', thinkingLevels: ['high'] }],
+    models: [{ id: 'claude-opus-5-6', thinkingLevels: ['high'] }],
   })
 
   expect(initialize('other')).toEqual({ status: 'SignedOut' })

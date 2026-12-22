@@ -156,7 +156,7 @@ const dossierBranch = 'fix/dossier-progress'
 const detail = (summary: ThreadSummary): ThreadDetail => {
   const threadDetail: ThreadDetail = {
     ...summary,
-    model: summary.provider === 'Codex' ? 'gpt-6.2-sol' : 'claude-opus-5-5',
+    model: summary.provider === 'Codex' ? 'gpt-6.2-sol' : 'claude-opus-5-6',
     thinking: 'high',
     speed: 'standard',
     host: 'nothing',
@@ -309,8 +309,8 @@ const previewWorktrees = [
 const previewOptions = {
   models: [
     {
-      id: 'claude-opus-5-5',
-      name: 'Claude Opus 5.5',
+      id: 'claude-opus-5-6',
+      name: 'Claude Opus 5.6',
       provider: 'Claude' as const,
       thinkingLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
       speeds: ['standard'],
@@ -318,8 +318,8 @@ const previewOptions = {
       contextWindow: 1_000_000,
     },
     {
-      id: 'claude-sonnet-5-5',
-      name: 'Claude Sonnet 5.5',
+      id: 'claude-sonnet-5-6',
+      name: 'Claude Sonnet 5.6',
       provider: 'Claude' as const,
       thinkingLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
       speeds: ['standard'],

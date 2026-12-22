@@ -277,7 +277,7 @@ const startStreamingThread = async (state: string) => {
 
   const server = await serve(state, { STUB_DELTA_SIGNAL_PORT: String(signal.port) })
 
-  const child = start(state, cwd, ['--model', 'claude-opus-5-5', 'hang'])
+  const child = start(state, cwd, ['--model', 'claude-opus-5-6', 'hang'])
 
   const ending = result(child, {
     stderr: collect(child.stderr, (text) => {
@@ -314,7 +314,7 @@ const observeConcurrency = async ({
 }: Awaited<ReturnType<typeof startStreamingThread>>) => {
   const [duplicate, different] = await Promise.all([
     result(start(concurrencyHome, other, ['--thread', id, 'must not be queued'])),
-    result(start(concurrencyHome, other, ['--model', 'claude-opus-5-5', 'different thread'])),
+    result(start(concurrencyHome, other, ['--model', 'claude-opus-5-6', 'different thread'])),
   ])
 
   process.kill(-child.pid, 'SIGINT')
@@ -616,7 +616,7 @@ describe('a pending question', () => {
 
   beforeAll(() =>
     withServer(state, { STUB_LOG: log }, async () => {
-      asked = await result(start(state, cwd, ['--model', 'claude-opus-5-5', 'ask-multiline']))
+      asked = await result(start(state, cwd, ['--model', 'claude-opus-5-6', 'ask-multiline']))
 
       id = threadFrom(asked.err)
 
@@ -740,7 +740,7 @@ describe('thread resume', () => {
       await disableAutomaticTitles(resumeHome)
 
       created = await result(
-        start(resumeHome, cwd, ['--model', 'claude-opus-5-5', '    first run\n']),
+        start(resumeHome, cwd, ['--model', 'claude-opus-5-6', '    first run\n']),
       )
 
       id = threadFrom(created.err)
@@ -817,12 +817,12 @@ describe('thread resume', () => {
   })
 
   test('resumes with the stored model when --model is absent', () => {
-    expect(models.trimEnd().split('\n')).toEqual(['claude-opus-5-5', 'claude-opus-5-5'])
+    expect(models.trimEnd().split('\n')).toEqual(['claude-opus-5-6', 'claude-opus-5-6'])
   })
 })
 
 describe.each([
-  ['--model', 'claude-opus-5-5'],
+  ['--model', 'claude-opus-5-6'],
   ['--thinking', 'high'],
   ['--speed', 'fast'],
 ])('open run settings %s', (flag, value) => {
@@ -887,7 +887,7 @@ describe('account selection', () => {
         unknown = await result(
           start(state, cwd, [
             '--model',
-            'claude-opus-5-5',
+            'claude-opus-5-6',
             '--account',
             'nobody@example.com',
             'hi',
@@ -897,7 +897,7 @@ describe('account selection', () => {
         picked = await result(
           start(state, cwd, [
             '--model',
-            'claude-opus-5-5',
+            'claude-opus-5-6',
             '--account',
             'SECOND@example.com',
             'hi',
@@ -966,14 +966,14 @@ describe('project sign-in', () => {
 
     await writeFile(join(second, 'stub-email'), '')
 
-    id = (await seedThread(state, 'claude-opus-5-5', cwd, saved)).id
+    id = (await seedThread(state, 'claude-opus-5-6', cwd, saved)).id
 
-    unavailable = (await seedThread(state, 'claude-opus-5-5', cwd, 'unavailable')).id
+    unavailable = (await seedThread(state, 'claude-opus-5-6', cwd, 'unavailable')).id
 
     await withServer(state, env, async () => {
       await disableAutomaticTitles(state)
 
-      automatic = await result(start(state, cwd, ['--model', 'claude-opus-5-5', 'hi']))
+      automatic = await result(start(state, cwd, ['--model', 'claude-opus-5-6', 'hi']))
 
       await writeFile(join(second, 'stub-email'), 'second@example.com')
 
@@ -986,7 +986,7 @@ describe('project sign-in', () => {
       await writeFile(join(second, 'stub-email'), 'other@example.com')
 
       switched = await result(
-        start(state, cwd, ['--model', 'claude-opus-5-5', '--account', 'other@example.com', 'new']),
+        start(state, cwd, ['--model', 'claude-opus-5-6', '--account', 'other@example.com', 'new']),
       )
 
       await mkdir(join(state, '.harness', 'claude-accounts', 'broken'))
@@ -1029,7 +1029,7 @@ describe('unavailable saved directory', () => {
   let saved: Option.Option<StoredThread>
 
   beforeAll(async () => {
-    const { id, catalog, store } = await seedThread(state, 'claude-opus-5-5', directory)
+    const { id, catalog, store } = await seedThread(state, 'claude-opus-5-6', directory)
 
     resumed = await withServer(state, {}, () =>
       result(start(state, other, ['--thread', id, '--thinking', 'high', 'new input'])),
@@ -1063,7 +1063,7 @@ describe('an unreadable attachment on resume', () => {
   let saved: Option.Option<StoredThread>
 
   beforeAll(async () => {
-    const { id, catalog } = await seedThread(state, 'claude-opus-5-5')
+    const { id, catalog } = await seedThread(state, 'claude-opus-5-6')
 
     resumed = await withServer(state, {}, () =>
       result(start(state, other, ['--thread', id, ...flags, 'Read the image.'])),
@@ -1086,7 +1086,7 @@ describe('an interrupt before the recovered input has a run', () => {
   let history: ReadonlyArray<ThreadEvent>
 
   beforeAll(async () => {
-    const { id, store } = await seedThread(state, 'claude-opus-5-5')
+    const { id, store } = await seedThread(state, 'claude-opus-5-6')
 
     await Effect.runPromise(
       ThreadStore.use((events) =>
@@ -1138,7 +1138,7 @@ describe('open run recovery', () => {
   let history: ReadonlyArray<ThreadEvent>
 
   beforeAll(async () => {
-    const { id, store } = await seedOpenRun(state, 'claude-opus-5-5')
+    const { id, store } = await seedOpenRun(state, 'claude-opus-5-6')
 
     recovered = await withServer(state, {}, () => result(start(state, other, ['--thread', id])))
 
@@ -1263,7 +1263,7 @@ describe('server ownership', () => {
     const directory = join(state, '.harness')
     const target = join(state, 'linked')
 
-    absent = await result(start(state, cwd, ['--model', 'claude-opus-5-5', 'no server']))
+    absent = await result(start(state, cwd, ['--model', 'claude-opus-5-6', 'no server']))
 
     await mkdir(directory, { recursive: true })
 

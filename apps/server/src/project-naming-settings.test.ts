@@ -102,11 +102,11 @@ test('a stale title edit cannot restore a revoked naming model, including from a
       const model = (value: string | null) =>
         client.UpdateProjectNamingSetting({ ...target, change: { field: 'namingModel', value } })
 
-      yield* model('claude-opus-5-5')
+      yield* model('claude-opus-5-6')
 
       const stale = yield* client.GetProjectNamingSettings(target)
 
-      expect(stale.namingModel).toBe('claude-opus-5-5')
+      expect(stale.namingModel).toBe('claude-opus-5-6')
 
       yield* model(null)
 
