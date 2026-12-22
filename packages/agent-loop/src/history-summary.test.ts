@@ -239,3 +239,44 @@ test('keeps the latest operation of each exact path across cuts', () => {
     { category: 'File', source: 8, text: 'read: "notes.txt \\n# Heading"' },
   ])
 })
+
+test('explicit decisions, their reasons and the newest correction survive low-value follow-ups', () => {
+  const initial = [
+    'Plan the storage migration.',
+    'Decidimos usar SQLite porque atende o catálogo.',
+    'Correction: use WAL for the catalog.',
+    ...Array.from({ length: 25 }, (_, i) => `Check file ${i} ` + 'x'.repeat(110)),
+  ]
+
+  const source = initial
+    .flatMap((text, index): ReadonlyArray<ThreadEventData> => {
+      const id = InputId.make(String(index))
+
+      return [
+        {
+          _tag: 'InputQueued',
+          inputId: id,
+          text,
+          attachments: [],
+          mentions: [],
+          delivery: 'Interrupt',
+        },
+        { _tag: 'InputAccepted', inputId: id, runId },
+      ]
+    })
+    .map((event, i) => ({ ...event, sequence: i + 1, recordedAt: null }))
+
+  const result = compileSummary({
+    ...summarized,
+    events: source,
+    from: 1,
+    until: source.length + 1,
+  })
+
+  expect(result.summary).toContain(
+    '- [3] Decidimos usar SQLite porque atende o catálogo.\n- [5] Correction: use WAL for the catalog.',
+  )
+
+  expect(result.summary).not.toContain('Check file 0 ')
+  expect(result.dropped).toBe(8)
+})

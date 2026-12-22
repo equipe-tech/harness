@@ -74,6 +74,29 @@ export const acknowledge = (
     : { _tag: 'Ready', signature, prefix }
 }
 
+const continuationInput = (
+  messages: ReadonlyArray<ModelMessage>,
+): ReadonlyArray<UserMessage> | undefined => {
+  const input: Array<UserMessage> = []
+
+  for (const message of messages) {
+    if (message._tag === 'UserMessage') {
+      input.push(message)
+    } else if (message._tag === 'RunNote' && message.memory) {
+      input.push({
+        _tag: 'UserMessage',
+        text: `RUN NOTE: ${message.text}`,
+        attachments: [],
+        mentions: [],
+      })
+    } else {
+      return undefined
+    }
+  }
+
+  return messages.at(-1)?._tag === 'UserMessage' ? input : undefined
+}
+
 export const planRequest = (
   session: ClaudeSession,
   request: ModelRequest,
@@ -100,9 +123,9 @@ export const planRequest = (
     return matchToolResults(delta, session.calls)
   }
 
-  return delta.length && delta.every((message) => message._tag === 'UserMessage')
-    ? { _tag: 'Continue', input: { _tag: 'User', messages: delta } }
-    : fresh
+  const messages = continuationInput(delta)
+
+  return messages ? { _tag: 'Continue', input: { _tag: 'User', messages } } : fresh
 }
 
 const matchToolResults = (

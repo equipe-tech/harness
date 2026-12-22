@@ -1,3 +1,6 @@
+import type { SummaryExcerpt } from '@harness/contracts/thread-event'
+import { Function } from 'effect'
+
 export const signalBits = { decision: 1, correction: 2, rationale: 4 }
 
 const decision =
@@ -17,4 +20,35 @@ export const evidenceSignals = (text: string) => {
     (correction.test(bounded) ? signalBits.correction : 0) |
     (reason.test(bounded) ? signalBits.rationale : 0)
   )
+}
+
+const explicit =
+  /^(?:correction|corre[cç][aã]o|corrigindo|disregard|desconsidere|mudei de ideia|i changed my mind)\b/iu
+
+export const excerptPriority = Function.memoize((excerpt: SummaryExcerpt) => {
+  if (excerpt.category !== 'Request') {
+    return 0
+  }
+
+  if (explicit.test(excerpt.text)) {
+    return 3
+  }
+
+  const signals = evidenceSignals(excerpt.text)
+
+  if (signals & signalBits.decision) {
+    return 2
+  }
+
+  return signals & signalBits.rationale ? 1 : 0
+})
+
+export const displacedRequest = (
+  items: ReadonlyArray<SummaryExcerpt>,
+  preferred: ReadonlyMap<SummaryExcerpt, SummaryExcerpt>,
+) => {
+  const candidates = items.slice(1).filter((item) => !preferred.has(item))
+  const recent = new Set(candidates.filter(excerptPriority).slice(-5))
+
+  return candidates.find((item) => !recent.has(item)) ?? candidates[0]
 }

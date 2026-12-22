@@ -72,15 +72,18 @@ const plan = (
   reason: 'Trigger' | 'Overflow' = 'Trigger',
   contextWindow = 1000,
   hasRecall = false,
+  adaptiveCompaction = false,
+  compacting = runId,
 ) =>
   planCompaction({
     events,
-    runId,
+    runId: compacting,
     model: { id: 'stub', imageInput: false, contextWindow },
     systemPrompt: 'prompt',
     tools: [],
     fileOperations,
     hasRecall,
+    adaptiveCompaction,
     reason,
   })
 
@@ -530,6 +533,20 @@ test('budgets and holds the whole answered question exchange only for the compac
   const later = { ...compaction, runId: RunId.make('later') }
 
   expect(modelContext(compacted, Option.some(later)).held).toEqual([])
+
+  const next = Option.getOrThrow(
+    plan(
+      sequenced([...compacted, ...turns(1, 4, 600)]),
+      'Trigger',
+      1000,
+      false,
+      false,
+      later.runId,
+    ),
+  )
+
+  expect(next.firstKept).toBeGreaterThan(compaction.firstKept)
+  expect(next.summary.split(text)).toHaveLength(2)
 })
 
 test('holds a response between the summary and the tail until the model collects its cell', () => {
@@ -946,4 +963,35 @@ test('limits the summary to the size of the entries that it replaces', () => {
   )
 
   expect(Option.map(compaction, ({ firstKept }) => firstKept)).toEqual(Option.some(70))
+})
+
+test('reserves extra generation headroom only when the adaptive trigger is enabled', () => {
+  const earlier = turns(0, 7, 1600)
+
+  const measured = (input: number, output: number) =>
+    sequenced([...earlier, ...turn(7, 1600, { input, output, cacheRead: 0, cacheWrite: 0 })])
+
+  expect(Option.isSome(plan(measured(3600, 3100), 'Trigger', 10_000))).toBe(false)
+  expect(Option.isSome(plan(measured(3600, 3100), 'Trigger', 10_000, false, true))).toBe(true)
+  expect(Option.isSome(plan(measured(6600, 100), 'Trigger', 10_000, false, true))).toBe(false)
+  expect(Option.isSome(plan(measured(6600, 100), 'Trigger', 10_000))).toBe(false)
+})
+
+const generatedBy = (model: string) =>
+  sequenced([
+    ...turns(0, 7, 3400),
+    ...turn(7, 3400, { input: 3600, output: 3100, cacheRead: 0, cacheWrite: 0 }).map((event) =>
+      event._tag === 'ResponseEnded' ? { ...event, model } : event,
+    ),
+  ])
+
+test('a large generation of another model leaves the adaptive trigger of the current one alone', () => {
+  const cuts = (model: string, adaptive: boolean) =>
+    Option.isSome(plan(generatedBy(model), 'Trigger', 10_000, false, adaptive))
+
+  expect(estimatedTokens(generatedBy('previous'))).toBeGreaterThan(6125)
+  expect(cuts('previous', false)).toBe(false)
+  expect(cuts('previous', true)).toBe(false)
+  expect(cuts('stub', false)).toBe(false)
+  expect(cuts('stub', true)).toBe(true)
 })

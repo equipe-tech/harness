@@ -4,6 +4,7 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, Option } from 'effect'
 
 import type { ReadAttachment } from './attachment-store.ts'
+import { ContextExperiments } from './context-memory.ts'
 import type { MemoryReader } from './context-memory.ts'
 import type { InstructionLoader } from './directory-instructions.ts'
 import { planCompaction, recallInstructions } from './history-compaction.ts'
@@ -67,11 +68,17 @@ export const makeModelRequest = (
     const current = modelContext(planned)
     const reason = overflow ? 'Overflow' : 'Trigger'
 
+    const experiments = yield* ContextExperiments
+
     const memory = yield* requestMemory(
+      store,
       threadId,
       model,
+      current,
+      planned,
       compactedForOverflow ? undefined : readMemory,
       hasRecall,
+      experiments.reinsertHistory,
     )
 
     const compaction = Option.flatMap(model, (capability) =>
@@ -85,6 +92,7 @@ export const makeModelRequest = (
           fileOperations,
           hasRecall,
           memoryCharacters: memory.characters,
+          adaptiveCompaction: experiments.adaptiveCompaction,
           reason,
         },
         current,
@@ -139,10 +147,11 @@ export const makeModelRequest = (
       tools,
     } satisfies ModelRequest
 
-    const request: ModelRequest = { ...base, ...(yield* memory.include(messages)) }
+    const cut = Option.getOrUndefined(compaction)
+    const request: ModelRequest = { ...base, ...(yield* memory.include(messages, context, cut)) }
 
     const refresh = memory
-      .refresh(messages)
+      .refresh(messages, context, cut)
       .pipe(Effect.map((latest): ModelRequest => ({ ...base, ...latest })))
 
     return { request, refresh }

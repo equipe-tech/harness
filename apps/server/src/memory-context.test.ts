@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
+import { ContextExperiments } from '@harness/agent-loop/context-memory'
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId } from '@harness/contracts/ids'
@@ -16,6 +17,8 @@ import {
 import { Context, Effect, Layer, Stream } from 'effect'
 
 import {
+  assistantText,
+  responseEnded,
   scriptedProvider,
   stop,
   withOtherProvider,
@@ -161,6 +164,40 @@ test('the default request includes approved notes but never restores old message
     }),
   ))
 
+test('a large generation below the normal threshold changes the next cut only in the adaptive experiment', () =>
+  run(
+    Effect.gen(function* () {
+      const answer = Stream.make(assistantText('a'.repeat(68_000)), {
+        ...responseEnded(),
+        usage: { input: 22_000, output: 20_000, cacheRead: 0, cacheWrite: 0 },
+      })
+
+      const followUp = Effect.gen(function* () {
+        const provider = scriptedProvider([() => answer, stop], models)
+        const { store, id, send } = yield* runtime(provider)
+
+        yield* send('Review the following data. ' + 'x'.repeat(60_000))
+
+        yield* send('Continue.')
+
+        return (yield* store.read(id))
+          .filter((event) => event._tag === 'HistoryCompacted')
+          .map((event) => event.reason)
+      })
+
+      expect(yield* followUp).toEqual([])
+
+      expect(
+        yield* followUp.pipe(
+          Effect.provideService(ContextExperiments, {
+            adaptiveCompaction: true,
+            reinsertHistory: false,
+          }),
+        ),
+      ).toEqual(['Trigger'])
+    }),
+  ))
+
 test('the context meter includes approved notes only while enabled and keeps them off the timeline', () =>
   run(
     Effect.gen(function* () {
@@ -252,6 +289,18 @@ test('archiving the thread behind a decision removes it from the next request', 
       expect(JSON.stringify(provider.requestAt(1).messages)).not.toContain('Ship on Monday.')
     }),
   ))
+
+const historyExperiment = (provider: ReturnType<typeof scriptedProvider>) =>
+  Effect.map(runtime(provider), (services) => ({
+    ...services,
+    send: (text: string) =>
+      services.send(text).pipe(
+        Effect.provideService(ContextExperiments, {
+          adaptiveCompaction: false,
+          reinsertHistory: true,
+        }),
+      ),
+  }))
 
 test('saved context only reaches model requests, with stable prefixes and no replay of forgotten records', () =>
   run(
@@ -364,6 +413,33 @@ test('the request carries complete approved notes within its budget and points t
     }),
   ))
 
+test('an explicit look back after a cut reads the exact accepted correction and keeps the original text out of the summary', () =>
+  run(
+    Effect.gen(function* () {
+      const provider = scriptedProvider([stop, stop], models)
+      const { store, id, send } = yield* historyExperiment(provider)
+
+      yield* compactOrders(store, id)
+
+      yield* send('Check the saffron color.')
+
+      expect(provider.requestAt(0).memory).toBeUndefined()
+
+      yield* send('What did we decide about saffron before?')
+
+      const request = provider.requestAt(1)
+
+      expect(request.memory).toMatchObject({ sources: 1 })
+      expect(request.messages[0]).toEqual({ _tag: 'RunNote', text: 'Prior orders omitted.' })
+      expect(JSON.stringify(request.messages.at(-2))).toContain('51 crates')
+
+      expect(request.messages.at(-1)).toMatchObject({
+        _tag: 'UserMessage',
+        text: 'What did we decide about saffron before?',
+      })
+    }),
+  ))
+
 test('overflow retries without optional context even when there is no history to cut', () =>
   run(
     Effect.gen(function* () {
@@ -400,5 +476,42 @@ test('overflow retries without optional context even when there is no history to
 
       expect(retried).toBeGreaterThan(0)
       expect(noted - retried).toBe(208)
+    }),
+  ))
+
+test('a held input that mentions a correction is not its own historical source', () =>
+  run(
+    Effect.gen(function* () {
+      const provider = scriptedProvider([stop], models)
+      const { store, id, send } = yield* historyExperiment(provider)
+      const inputId = InputId.make('held')
+      const runId = RunId.make('past')
+      const text = 'Correction: the saffron order is 51 crates.'
+
+      yield* store.appendBatch(id, [
+        {
+          _tag: 'InputQueued',
+          inputId,
+          delivery: 'Interrupt',
+          attachments: [],
+          mentions: [],
+          text,
+        },
+        { _tag: 'InputAccepted', runId, inputId },
+        {
+          _tag: 'HistoryCompacted',
+          runId,
+          firstKept: 3,
+          reason: 'Trigger',
+          summary: 'Prior orders omitted.',
+          dropped: 0,
+          excerpts: [{ category: 'Request', source: 1, text }],
+        },
+        { _tag: 'RunEnded', runId },
+      ])
+
+      yield* send('Check the line items.')
+
+      expect(provider.requestAt(0).memory).toBeUndefined()
     }),
   ))
