@@ -1,8 +1,8 @@
 import { tmpdir } from 'node:os'
-import { basename, dirname, resolve } from 'node:path'
+import { basename, dirname } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
-import { Effect, Console, Schema } from 'effect'
+import { Effect, Console, FileSystem, Schema } from 'effect'
 import { Command, Flag } from 'effect/cli'
 import { Statement } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
@@ -13,11 +13,11 @@ import { histories } from './event-storage-workload.ts'
 import { thread } from './event-storage.ts'
 import { makeHistoryStatementCounter } from './history-statement-counter.ts'
 import { fingerprint, openFixture, pairedFixtures, project } from './memory-replay.fixture.ts'
-import { distribution, megabytes, processUsage, round } from './thread-history-measures.ts'
+import { distribution, megabytes, processTime, quantile, round } from './thread-history-measures.ts'
 
 const options = {
   turns: Flag.Int('turns').pipe(
-    Flag.withSchema(Schema.Int.check(Schema.isBetween({ minimum: 8, maximum: 1024 }))),
+    Flag.withSchema(Schema.Int.check(Schema.isBetween({ minimum: 9, maximum: 1024 }))),
     Flag.withDefault(128),
   ),
   keep: Flag.Int('keep').pipe(
@@ -54,7 +54,7 @@ const read = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, measureMemor
   }
 
   const before = memoryBytes()
-  const usage = processUsage()
+  const usage = processTime()
   const events = yield* cache.readForRun(thread)
   const loaded = performance.now()
   const projection = project(events)
@@ -148,11 +148,12 @@ const runChild = Effect.gen(function* () {
     yield* Effect.promise(() => Bun.stdin.text()),
   )
 
-  const path = resolve(input.path)
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* fs.realPath(input.path)
   const root = dirname(path)
 
   if (
-    dirname(root) !== resolve(tmpdir()) ||
+    dirname(root) !== (yield* fs.realPath(tmpdir())) ||
     !basename(root).startsWith('harness-memory-replay-') ||
     basename(path) !== `${input.mode}.sqlite`
   ) {
@@ -209,6 +210,16 @@ const pairs = (isolated: boolean) => {
     }
   }
 
+  const speedup = (key: 'wallMs' | 'cpuMs') => {
+    const median = (samples: ReadonlyArray<Sample>) =>
+      quantile(
+        samples.map((sample) => sample[key]),
+        0.5,
+      )
+
+    return round(median(replay) / median(snapshot))
+  }
+
   const summary = () => {
     const baseline = metrics(replay, isolated)
     const restored = metrics(snapshot, isolated)
@@ -216,8 +227,8 @@ const pairs = (isolated: boolean) => {
     return {
       replay: baseline,
       snapshot: restored,
-      speedup: round(baseline.wallMs.p50 / restored.wallMs.p50),
-      cpuSpeedup: round(baseline.cpuMs.p50 / restored.cpuMs.p50),
+      speedup: speedup('wallMs'),
+      cpuSpeedup: speedup('cpuMs'),
       wins: snapshot.filter((sample, i) => sample.wallMs < (replay[i]?.wallMs ?? 0)).length,
     }
   }

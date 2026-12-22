@@ -120,8 +120,8 @@ const populate = Effect.fnUntraced(function* (
   suffix: number,
   keep: number,
 ) {
-  const { reader, writer, store } = yield* openFixture(filename)
   const { initial, tail } = workload(history, turns, suffix, keep)
+  const { reader, writer, store } = yield* openFixture(filename)
   const start = performance.now()
 
   for (const events of initial) {
@@ -153,6 +153,12 @@ const populate = Effect.fnUntraced(function* (
 
   if (projection.messages.length !== before.messages.length + 1 + 4 * suffix) {
     throw new Error('Missing the new user message')
+  }
+
+  const accepted = complete.filter((event) => event._tag === 'InputAccepted').length
+
+  if (accepted !== keep + suffix + 1) {
+    throw new Error(`Expected ${keep} retained turns, read ${accepted - suffix - 1}`)
   }
 
   return {
