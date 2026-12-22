@@ -108,6 +108,9 @@ const contextSize = contextProjection(
   combinedSize,
 )
 
+export const contextLength = (context: ModelContext, hasRecall: boolean) =>
+  contextSize(context).characters + recallInstructions(context, hasRecall).length
+
 const eventsBefore = (events: ReadonlyArray<ThreadEvent>, sequence: number) => {
   const end = windowStart(events, sequence)
 

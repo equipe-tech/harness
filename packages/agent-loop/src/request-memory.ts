@@ -9,7 +9,7 @@ import {
   MemoryReader,
   noteCharacters,
 } from './context-memory.ts'
-import { compactionWindow } from './history-compaction.ts'
+import { compactionWindow, contextLength } from './history-compaction.ts'
 import { latestCompaction } from './history-scan.ts'
 import { evidenceExcerpt, priorRequests, readPriorRequest } from './memory-evidence.ts'
 import type { ModelProvider, ModelRequest, ModelCapability } from './model-provider.ts'
@@ -43,26 +43,21 @@ const annotations = (approved: ReturnType<typeof approvedContext>) => {
 
 type Annotations = ReturnType<typeof annotations>
 
-const addEvidence = Effect.fnUntraced(function* (
-  overlay: Annotations,
-  store: ThreadStore['Service'],
-  thread: ThreadId,
-  at: number,
-  user: User,
-  sequence: number,
-  cut: Cut,
+type Evidence = {
+  readonly at: number
+  readonly user: User
+  readonly sequence: number
+  readonly original: string
+}
+
+const addEvidence = (
+  { stats, notes }: Annotations,
+  { at, user, sequence, original }: Evidence,
   budget: number,
-) {
-  const { stats, notes } = overlay
+) => {
   const room = budget - stats.characters
 
   if (room < 240) {
-    return
-  }
-
-  const original = yield* readPriorRequest(store, thread, sequence, cut)
-
-  if (!original) {
     return
   }
 
@@ -79,39 +74,42 @@ const addEvidence = Effect.fnUntraced(function* (
 
     stats.sources++
   }
-})
+}
 
-const restoredEvidence = Effect.fnUntraced(function* (
+const priorEvidence = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   thread: ThreadId,
   context: ModelContext,
   cut: Cut,
-  overlay: Annotations,
-  budget: number,
 ) {
+  const found: Array<Evidence> = []
   const sources = new Set<number>()
 
-  for (const [index, message] of Array.from(contextMessages(context).entries()).toReversed()) {
-    if (message._tag !== 'UserMessage') {
+  for (const [at, user] of Array.from(contextMessages(context).entries()).toReversed()) {
+    if (user._tag !== 'UserMessage') {
       continue
     }
 
-    for (const { source } of priorRequests(cut, message)) {
-      if (sources.has(source)) {
+    for (const { source: sequence } of priorRequests(cut, user)) {
+      if (sources.has(sequence)) {
         continue
       }
 
-      sources.add(source)
+      sources.add(sequence)
 
-      yield* addEvidence(overlay, store, thread, index, message, source, cut, budget)
+      const original = yield* readPriorRequest(store, thread, sequence, cut)
+
+      if (original) {
+        found.push({ at, user, sequence, original })
+      }
 
       if (sources.size >= maxReferenced) {
-        return overlay
+        return found
       }
     }
   }
 
-  return overlay
+  return found
 })
 
 const frame = (
@@ -154,20 +152,47 @@ export const requestMemory = Effect.fnUntraced(function* (
 ) {
   const window = Option.isSome(model) ? compactionWindow(model.value) : 32_000
 
-  const compose = Effect.fnUntraced(function* (value: ModelContext, cut?: Cut) {
+  const budget = memoryBudget(window)
+
+  const compose = Effect.fnUntraced(function* (
+    value: ModelContext,
+    cut?: Cut,
+    limit: number = budget,
+  ) {
+    const evidence =
+      read && cut && reinsertHistory && hasRecall
+        ? yield* priorEvidence(store, thread, value, cut)
+        : []
+
     const memory = read ? yield* read(thread) : undefined
     const overlay = annotations(approvedContext(memory, window, hasRecall))
 
-    return cut && memory && reinsertHistory && hasRecall
-      ? yield* restoredEvidence(store, thread, value, cut, overlay, memoryBudget(window))
-      : overlay
+    if (memory) {
+      for (const item of evidence) {
+        addEvidence(overlay, item, limit)
+      }
+    }
+
+    return overlay
   })
 
   const previous = Option.getOrUndefined(latestCompaction(events))
   const initial = yield* compose(context, previous)
 
+  const smallerThanPlanned = (value: ModelContext) =>
+    Math.min(
+      budget,
+      initial.stats.characters +
+        contextLength(context, hasRecall) -
+        contextLength(value, hasRecall) -
+        1,
+    )
+
   const refresh = (messages: ModelRequest['messages'], value: ModelContext, cut?: Cut) =>
-    Effect.map(compose(value, cut ?? previous), (overlay) => frame(overlay, messages))
+    Effect.map(
+      cut ? compose(value, cut, smallerThanPlanned(value)) : compose(value, previous),
+      (overlay) => frame(overlay, messages),
+    )
 
   return {
     characters: initial.stats.characters,
