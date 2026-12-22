@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { AttachmentStore } from '@harness/agent-loop/attachment-store'
+import { MemoryReader } from '@harness/agent-loop/context-memory'
 import { ModelSettings } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { contextMessages, modelContext } from '@harness/agent-loop/thread-projections'
@@ -193,6 +194,59 @@ test.each([
     toolCallId: 'toolu_0',
     outcome: { _tag: 'Failed' },
   })
+})
+
+test('a note edited during a tool call does not stop a Claude Code that cannot rebuild the session', async () => {
+  let edits = 0
+
+  const memory = Layer.succeed(MemoryReader, () =>
+    Effect.sync(() => ({
+      history: 'Private' as const,
+      entries: [
+        {
+          id: 'units',
+          scope: 'personal' as const,
+          kind: 'Preference' as const,
+          topic: 'Units',
+          text: `Edit ${edits++}`,
+          source: null,
+          updatedAt: 0,
+          available: true,
+        },
+      ],
+    })),
+  )
+
+  const { output, log } = await withStubLog(async (path) => {
+    const versionFile = join(dirname(path), 'version')
+
+    await Bun.write(versionFile, '2.1.265')
+
+    const provider = stubLayer({ env: { STUB_LOG: path, STUB_VERSION_FILE: versionFile } })
+
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        const thread = ThreadId.make('old-claude-notes')
+        const loop = yield* AgentLoop
+
+        yield* loop.submit(thread, 'exec-tool', 'Interrupt')
+
+        yield* loop.run(thread)
+
+        return yield* (yield* ThreadStore).read(thread)
+      }).pipe(
+        Effect.provide(
+          loopLayer(join(dirname(path), 'notes.sqlite'), provider).pipe(Layer.provide(memory)),
+        ),
+        Effect.timeout('30 seconds'),
+      ),
+    )
+  })
+
+  expect(output.filter(({ _tag }) => _tag === 'ResponseEnded')).toHaveLength(2)
+  expect(output.at(-1)).toMatchObject({ _tag: 'RunEnded' })
+  expect(edits).toBeGreaterThan(1)
+  expect(log).not.toContain('User-approved notes')
 })
 
 const code = 'text(JSON.stringify(await tools.sample({ index: 0 })))'

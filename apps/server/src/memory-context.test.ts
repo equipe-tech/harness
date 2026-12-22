@@ -21,6 +21,8 @@ import {
   withOtherProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { run, threadProject } from './scenario.test-utils.ts'
+import { makeThreadChanges } from './thread-changes.ts'
+import { watchThread } from './thread-watch.ts'
 import { noMeterSources } from './workspace-meters.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
@@ -50,7 +52,8 @@ const runtime = (provider: ReturnType<typeof scriptedProvider>) =>
       ),
     )
 
-    const { memory } = Context.get(yield* Layer.build(threadCatalogLayer(database)), ThreadCatalog)
+    const catalog = Context.get(yield* Layer.build(threadCatalogLayer(database)), ThreadCatalog)
+    const { memory } = catalog
     const loop = Context.get(services, AgentLoop)
     const store = Context.get(services, ThreadStore)
 
@@ -66,7 +69,7 @@ const runtime = (provider: ReturnType<typeof scriptedProvider>) =>
           ),
         )
 
-    return { store, id, memory, cwd, save, send, database }
+    return { store, id, memory, catalog, cwd, save, send, database }
   })
 
 const compactOrders = (store: ThreadStore['Service'], id: ThreadId) =>
@@ -174,12 +177,29 @@ test('the context meter includes approved notes only while enabled and keeps the
       )
 
       const read = workspace.GetThread({ id })
+      const changes = makeThreadChanges()
+
+      const pull = yield* Stream.toPull(
+        watchThread(workspace, { changes, tail: () => undefined }, id),
+      )
+
+      const watched = Effect.map(pull, ([frame]) =>
+        frame._tag === 'Detail' ? frame.thread.meters?.contextSize?.tokens : frame._tag,
+      )
 
       const prior = (yield* read).meters?.contextSize?.tokens ?? 0
+
+      expect(yield* watched).toBe(prior)
+
       const note = yield* save(preference)
       const enabled = yield* read
 
       expect((enabled.meters?.contextSize?.tokens ?? 0) - prior).toBe(52)
+
+      changes.publish(id, 'Interactive')
+
+      expect(yield* watched).toBe(prior + 52)
+
       expect(JSON.stringify(enabled)).not.toContain('Prefer metric units')
 
       yield* memory.update({
@@ -189,6 +209,47 @@ test('the context meter includes approved notes only while enabled and keeps the
       })
 
       expect((yield* read).meters?.contextSize?.tokens).toBe(prior)
+
+      changes.publish(id, 'Interactive')
+
+      expect(yield* watched).toBe(prior)
+    }).pipe(Effect.timeout('10 seconds')),
+  ))
+
+test('archiving the thread behind a decision removes it from the next request', () =>
+  run(
+    Effect.gen(function* () {
+      const provider = scriptedProvider([stop, stop], models)
+      const { store, catalog, cwd, save, send } = yield* runtime(provider)
+
+      const source = yield* catalog.create({
+        cwd,
+        model: 'stub',
+        thinking: 'low',
+        speed: 'standard',
+        systemPrompt: 'Stable prompt',
+      })
+
+      yield* compactOrders(store, source)
+
+      yield* save({
+        kind: 'Decision',
+        topic: 'Orders',
+        text: 'Ship on Monday.',
+        source: { thread: source, sequence: 1, revision: 0 },
+      })
+
+      yield* send('Prepare the crates.')
+
+      expect(provider.requestAt(0).memory).toMatchObject({ decisions: 1 })
+      expect(JSON.stringify(provider.requestAt(0).messages)).toContain('Ship on Monday.')
+
+      yield* catalog.archives.archive(source, 7)
+
+      yield* send('Prepare the labels.')
+
+      expect(provider.requestAt(1).memory).toBeUndefined()
+      expect(JSON.stringify(provider.requestAt(1).messages)).not.toContain('Ship on Monday.')
     }),
   ))
 
@@ -310,6 +371,7 @@ test('overflow retries without optional context even when there is no history to
         [
           () => Stream.fail(new ProviderError({ reason: 'ContextOverflow', message: 'Full' })),
           stop,
+          stop,
         ],
         models,
       )
@@ -329,5 +391,14 @@ test('overflow retries without optional context even when there is no history to
       expect(
         (yield* store.read(id)).filter((event) => event._tag === 'InputAccepted'),
       ).toHaveLength(1)
+
+      yield* send('Check them again.')
+
+      const [retried = 0, noted = 0] = (yield* store.read(id)).flatMap((event) =>
+        event._tag === 'ResponseEnded' ? [event.promptCharacters ?? 0] : [],
+      )
+
+      expect(retried).toBeGreaterThan(0)
+      expect(noted - retried).toBe(208)
     }),
   ))
