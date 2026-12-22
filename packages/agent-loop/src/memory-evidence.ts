@@ -5,6 +5,7 @@ import { Effect, Function } from 'effect'
 import { memoryWords } from './context-memory.ts'
 import { clipExcerpt } from './event-text.ts'
 import { evidenceSignals, signalBits } from './evidence-signals.ts'
+import { excerptLine } from './history-summary.ts'
 import { recallSources } from './recall-records.ts'
 import type { ThreadStore } from './thread-store.ts'
 import { userRecord } from './user-input-recall.ts'
@@ -70,8 +71,7 @@ export const priorRequests = (cut: Cut, message: { readonly text: string }) => {
   const candidates = correction ? [found, correction] : [found]
 
   return candidates.filter(
-    (item) =>
-      !cut.summary.includes(`- [${item.source}] `) || item.text.includes('[excerpt omitted]'),
+    (item) => !cut.summary.includes(excerptLine(item)) || item.text.includes('[excerpt omitted]'),
   )
 }
 

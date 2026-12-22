@@ -337,6 +337,10 @@ export const planCompaction = (
       from: Option.match(previous, { onNone: () => 1, onSome: (event) => event.firstKept }),
       until: firstKept,
       fileOperations,
+      ...Option.match(previous, {
+        onNone: () => ({}),
+        onSome: (event) => ({ releasedFrom: event.runId }),
+      }),
       stored: Option.getOrElse(previous, () => ({ excerpts: [], dropped: 0 })),
       budget,
     })

@@ -262,12 +262,17 @@ const eventExcerpt = (event: ThreadEvent, sources: Sources): ReadonlyArray<Summa
   }
 }
 
+type HeldAnswers = {
+  readonly heldBy?: RunId
+  readonly releasedFrom?: RunId
+}
+
 const eventExcerpts = (
   events: ReadonlyArray<ThreadEvent>,
   from: number,
   until: number,
   fileOperations: FileOperations,
-  heldBy: RunId | undefined,
+  { heldBy, releasedFrom }: HeldAnswers,
 ) => {
   const sources = {
     ...indexEvents(events),
@@ -280,11 +285,15 @@ const eventExcerpts = (
     .filter((event) => {
       const sequence = sources.entrySequence(event)
 
-      return (
-        sequence >= from &&
-        sequence < until &&
-        !(event._tag === 'QuestionAnswered' && event.runId === heldBy)
-      )
+      if (event._tag === 'QuestionAnswered') {
+        return (
+          event.runId !== heldBy &&
+          sequence < until &&
+          (sequence >= from || event.runId === releasedFrom)
+        )
+      }
+
+      return sequence >= from && sequence < until
     })
     .flatMap((event) => eventExcerpt(event, sources))
     .flatMap((excerpt) => {
@@ -339,7 +348,7 @@ const mergeExcerpts = (
   return { excerpts, dropped }
 }
 
-const excerptLine = ({ source, text }: SummaryExcerpt) =>
+export const excerptLine = ({ source, text }: SummaryExcerpt) =>
   `- [${source}] ${text.replaceAll('\n', '\n  ')}`
 
 const encodedLength = (text: string) => JSON.stringify(text).length - 2
@@ -400,7 +409,7 @@ const renderSummary = (
         excerpt === firstRequest
           ? Number.POSITIVE_INFINITY
           : preferred.has(excerpt)
-            ? 120
+            ? Number.MAX_VALUE
             : priorities[excerpt.category] +
               excerptPriority(excerpt) * 8 +
               (index / excerpts.length) * 20,
@@ -439,23 +448,22 @@ const renderSummary = (
 }
 
 export const compileSummary = ({
-  heldBy,
   events,
   from,
   until,
   stored,
   budget,
   fileOperations,
-}: {
+  ...answers
+}: HeldAnswers & {
   readonly events: ReadonlyArray<ThreadEvent>
   readonly from: number
   readonly until: number
-  readonly heldBy?: RunId
   readonly stored: StoredExcerpts
   readonly budget: number
   readonly fileOperations: FileOperations
 }) => {
-  const { added, preferred: groups } = eventExcerpts(events, from, until, fileOperations, heldBy)
+  const { added, preferred: groups } = eventExcerpts(events, from, until, fileOperations, answers)
   const preferred = new Map<SummaryExcerpt, SummaryExcerpt>()
 
   if (groups.length) {

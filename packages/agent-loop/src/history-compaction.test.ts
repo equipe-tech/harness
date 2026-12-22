@@ -73,10 +73,11 @@ const plan = (
   contextWindow = 1000,
   hasRecall = false,
   adaptiveCompaction = false,
+  compacting = runId,
 ) =>
   planCompaction({
     events,
-    runId,
+    runId: compacting,
     model: { id: 'stub', imageInput: false, contextWindow },
     systemPrompt: 'prompt',
     tools: [],
@@ -532,6 +533,20 @@ test('budgets and holds the whole answered question exchange only for the compac
   const later = { ...compaction, runId: RunId.make('later') }
 
   expect(modelContext(compacted, Option.some(later)).held).toEqual([])
+
+  const next = Option.getOrThrow(
+    plan(
+      sequenced([...compacted, ...turns(1, 4, 600)]),
+      'Trigger',
+      1000,
+      false,
+      false,
+      later.runId,
+    ),
+  )
+
+  expect(next.firstKept).toBeGreaterThan(compaction.firstKept)
+  expect(next.summary.split(text)).toHaveLength(2)
 })
 
 test('holds a response between the summary and the tail until the model collects its cell', () => {

@@ -86,7 +86,7 @@ const restoredEvidence = Effect.fnUntraced(function* (
 ) {
   const sources = new Set<number>()
 
-  for (const [index, message] of contextMessages(context).entries()) {
+  for (const [index, message] of Array.from(contextMessages(context).entries()).toReversed()) {
     if (message._tag !== 'UserMessage') {
       continue
     }
