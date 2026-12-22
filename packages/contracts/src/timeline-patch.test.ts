@@ -74,3 +74,29 @@ test('a patch that does not fit the held timeline is refused', () => {
   expect(patchTimeline([message(1, 'Start'), work([])], patch)).toBeUndefined()
   expect(patchTimeline([message(1, 'Start'), message(2, 'Other')], patch)).toBeUndefined()
 })
+
+test('several edits address the held timeline and keep every unchanged entry', () => {
+  const before = [message(1, 'One'), work([first]), message(4, 'Four'), message(5, 'Five')]
+
+  const patched = patchTimeline(before, [
+    { _tag: 'Entries', at: 0, remove: 1, insert: [] },
+    {
+      _tag: 'Steps',
+      entry: 1,
+      work: { sequence: 2, startedAt: 0, finishedAt: null, open: true },
+      at: 1,
+      remove: 0,
+      insert: [second],
+    },
+    { _tag: 'Entries', at: 3, remove: 1, insert: [message(6, 'Six'), message(7, 'Seven')] },
+  ])
+
+  expect(patched).toEqual([
+    work([first, second]),
+    message(4, 'Four'),
+    message(6, 'Six'),
+    message(7, 'Seven'),
+  ])
+
+  expect(patched?.[1]).toBe(before[2])
+})

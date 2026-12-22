@@ -91,28 +91,42 @@ const applySplice = <A>(items: ReadonlyArray<A>, { at, remove, insert }: Splice<
     ? undefined
     : [...items.slice(0, at), ...insert, ...items.slice(at + remove)]
 
-const applyEdit = (timeline: Timeline, edit: Edit): Timeline | undefined => {
-  if (edit._tag === 'Entries') {
-    return applySplice(timeline, edit)
-  }
-
-  const entry = timeline[edit.entry]
-
+const patchSteps = (entry: TimelineEntry | undefined, edit: Extract<Edit, { _tag: 'Steps' }>) => {
   if (entry?._tag !== 'Work' || entry.sequence !== edit.work.sequence) {
     return
   }
 
   const steps = applySplice(entry.steps, edit)
 
-  return steps && timeline.with(edit.entry, { _tag: 'Work', ...edit.work, steps })
+  return steps && [{ _tag: 'Work' as const, ...edit.work, steps }]
 }
 
-export const patchTimeline = (timeline: Timeline, patch: TimelinePatch): Timeline | undefined => {
-  let patched: Timeline | undefined = timeline
+const replacement = (timeline: Timeline, edit: Edit) =>
+  edit._tag === 'Steps'
+    ? { at: edit.entry, end: edit.entry + 1, entries: patchSteps(timeline[edit.entry], edit) }
+    : { at: edit.at, end: edit.at + edit.remove, entries: edit.insert }
 
-  for (const edit of patch) {
-    patched = patched && applyEdit(patched, edit)
+export const patchTimeline = (timeline: Timeline, patch: TimelinePatch): Timeline | undefined => {
+  if (patch.length === 0) {
+    return timeline
   }
 
-  return patched
+  const parts: Array<Timeline> = []
+  let copied = 0
+
+  for (const edit of patch) {
+    const { at, end, entries } = replacement(timeline, edit)
+
+    if (entries === undefined || at < copied || end > timeline.length) {
+      return
+    }
+
+    parts.push(timeline.slice(copied, at), entries)
+
+    copied = end
+  }
+
+  parts.push(timeline.slice(copied))
+
+  return parts.flat()
 }
