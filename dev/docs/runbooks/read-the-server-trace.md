@@ -186,6 +186,10 @@ Heap and process footprint deltas use forced garbage collection with the read re
 
 Run `bun apps/server/scripts/benchmark-streaming-offset.ts` to compare the previous linear scan with the thread watcher's current scan. Both receive the same texts with 513 and 65,537 shared UTF-16 code units. The benchmark checks the offset of an append, an emoji replacement and a retraction to 100 units. It alternates the order of the scans and reports nanoseconds per call over 12 samples after two warmups. These timings cover only the search for the first changed offset.
 
+### Compare thread frames
+
+Run `bun apps/server/scripts/benchmark-thread-patch.ts` to compare full `Detail` frames with `Patch` frames. Both sides replay the last 240 events of a synthetic thread with 340 and 12,800 events. The benchmark checks the timeline after each frame against a full projection. It alternates the order of the sides and reports the median of six rounds after two warmups. Server time covers projection, diff and encoding. Client time covers decoding and patching, without rendering. The command fails if the long thread gains less than 20 times in bytes, 2 times in server time or 5 times in client time.
+
 ### Measure the agent loop as a thread grows
 
 Run from the repository root with no live server or provider:

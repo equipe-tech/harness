@@ -3,6 +3,7 @@ import type { ProviderName, ProviderUsage } from '@harness/contracts/provider-ac
 import { workspaceRecoverySpan } from '@harness/contracts/server-trace'
 import {
   threadMetadataHeader,
+  threadPatchHeader,
   WorkspaceError,
   WorkspaceLiveRpc,
   WorkspaceRpc,
@@ -32,6 +33,7 @@ import { ThreadDeletion } from './thread-deletion.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { ThreadOrganization } from './thread-organization.ts'
 import { makeThreadWatchReads, watchThread } from './thread-watch.ts'
+import { makeTimelineBases } from './timeline-bases.ts'
 import { WorkspaceMemory } from './workspace-memory.ts'
 import { workspaceFrames } from './workspace-stream.ts'
 import { makeWorkspaceFeed } from './workspace-watch.ts'
@@ -258,6 +260,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const execution = yield* ThreadExecution
         const workspace = yield* makeWorkspaceFeed(reader, execution.changes)
         const watches = yield* makeThreadWatchReads(reader)
+        const bases = makeTimelineBases()
         const creation = yield* ThreadCreation
         const accounts = yield* ProviderAccounts
         const github = yield* GitHubConnection
@@ -271,12 +274,10 @@ export const workspaceHandlers = (live: boolean, port: number) =>
               : workspace.watch,
           ...(reader.background ?? backgroundWatch(execution.background)),
           WatchThread: ({ id }, { headers }) =>
-            watchThread(
-              watches,
-              execution,
-              id,
-              headers[threadMetadataHeader] === '1' ? 'Metadata' : 'Detail',
-            ),
+            watchThread(watches, execution, id, {
+              metadata: headers[threadMetadataHeader] === '1',
+              patches: live && headers[threadPatchHeader] === '1' ? bases : undefined,
+            }),
           FollowThread: (request) =>
             request.resume
               ? Stream.unwrap(

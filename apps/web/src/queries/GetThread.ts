@@ -3,9 +3,9 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema, Stream } from 'effect'
 import { Query } from 'effect/ui'
 
+import { WatchedThread } from '../workspace/services/thread-frames.ts'
 import {
   ThreadWatch,
-  WatchedThread,
   WorkspaceClient,
   workspaceFailure,
 } from '../workspace/services/WorkspaceClient.ts'

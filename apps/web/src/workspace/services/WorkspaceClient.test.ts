@@ -22,9 +22,9 @@ import { Socket } from 'effect/socket'
 import { TestClock } from 'effect/testing'
 
 import { interruptibleWatch, workspaceProtocol } from '../../workspace-rpc.test-utils.ts'
+import { applyThreadFrame } from './thread-frames.ts'
 import { workspaceRecovered, workspaceRecoveryReports } from './workspace-recovery.ts'
 import {
-  applyThreadFrame,
   ThreadWatch,
   workspaceSocketProtocol,
   WorkspaceWatch,
@@ -96,6 +96,7 @@ test('the authenticated watch opts into read metadata and keeps the timeline acr
 
           expect(headers.authorization).toBe('Bearer fixture')
           expect(headers['x-harness-thread-metadata']).toBe('1')
+          expect(headers['x-harness-thread-patch']).toBe('1')
 
           return write(clientId, {
             _tag: 'Chunk',
@@ -188,6 +189,80 @@ test('a healthy list update separates a detail-only recovery from a later outage
       const [fresh] = yield* afterWatchRetry(detail, Queue.offer(frames, thread))
 
       expect(fresh.reconnectGeneration).toBe(recovered.reconnectGeneration)
+    }).pipe(Effect.provide(watches))
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestClock.layer()),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
+test('a patch that commits the streamed text replaces the draft with the saved message', () => {
+  const { timeline: _, ...next } = { ...thread, sequence: 2 }
+
+  const saved = {
+    _tag: 'Message',
+    sequence: 2,
+    role: 'Assistant',
+    text: 'Hello',
+    sentAt: null,
+  } as const
+
+  const streamed = applyThreadFrame(thread, { _tag: 'Streaming', from: 0, text: 'Hello' })
+
+  const committed = applyThreadFrame(streamed, {
+    _tag: 'Patch',
+    from: 1,
+    thread: next,
+    timeline: [{ _tag: 'Entries', at: 0, remove: 0, insert: [saved] }],
+  })
+
+  expect(streamed?.streaming).toBe('Hello')
+  expect(committed).toEqual({ ...thread, sequence: 2, timeline: [saved] })
+})
+
+test('a patch from another base reconnects and shows the fresh detail instead of a broken timeline', async () => {
+  const reply = {
+    _tag: 'Message',
+    sequence: 2,
+    role: 'Assistant',
+    text: 'Saved',
+    sentAt: null,
+  } as const
+
+  const { timeline: _, ...next } = { ...thread, sequence: 2 }
+
+  const patch = (from: number): ThreadFrame => ({
+    _tag: 'Patch',
+    from,
+    thread: next,
+    timeline: [{ _tag: 'Entries', at: 0, remove: 0, insert: [reply] }],
+  })
+
+  await Effect.gen(function* () {
+    const rows = yield* Queue.unbounded<Workspace | null>()
+    const frames = yield* Queue.unbounded<ThreadDetail | ThreadFrame | null>()
+    const protocol = workspaceProtocol(interruptibleWatch(rows), () => interruptibleWatch(frames))
+    const watches = workspaceWatches(protocol, { token: () => undefined, lock: () => undefined })
+
+    yield* Effect.gen(function* () {
+      const detail = yield* Stream.toPull((yield* ThreadWatch)(thread.id))
+
+      yield* Queue.offer(frames, thread)
+
+      yield* detail
+
+      yield* Queue.offer(frames, patch(1))
+
+      expect(yield* detail).toEqual([{ ...next, timeline: [reply] }])
+
+      yield* Queue.offer(frames, patch(1))
+
+      const fresh = { ...thread, sequence: 3, timeline: [reply] }
+      const [restored] = yield* afterWatchRetry(detail, Queue.offer(frames, fresh))
+
+      expect(restored).toMatchObject(fresh)
     }).pipe(Effect.provide(watches))
   }).pipe(
     Effect.scoped,
