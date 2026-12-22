@@ -106,7 +106,6 @@ export const observeRun = Layer.effectContext(
       evidence: store.evidence,
       searchLog: store.searchLog,
       readLog: store.readLog,
-      queryLog: store.queryLog,
       readForFollow: store.readForFollow,
       readForRun: store.readForRun,
       append: (threadId, data, output) => append(threadId, store.append(threadId, data, output)),

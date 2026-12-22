@@ -243,6 +243,18 @@ _Avoid_: Summarization, truncation
 The last event sequence covered by the search index for a thread, tied to a history revision, schema and index format. A later lookup can extend the index after an append.
 _Avoid_: Run checkpoint, compaction boundary
 
+**Saved memory**:
+Preferences and project decisions the user has saved. A project note takes precedence over a personal preference with the same topic.
+_Avoid_: Thread history, compaction summary
+
+**Evidence link**:
+A project note's reference to a source thread, event sequence and history revision. Each saved decision needs one.
+_Avoid_: Permission, snapshot
+
+**History sharing**:
+The project's permission for agents to list and search other active coordinator threads. The user chooses eligible sources and grants workers access separately.
+_Avoid_: Global history, shared provider session
+
 **Recall**:
 A model's request for evidence from stored events by topic, keyword, typed filters or sequence. It reaches events that a compaction removed from the model context.
 _Avoid_: Memory, retrieval

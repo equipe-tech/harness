@@ -25,6 +25,7 @@ import { observeRun } from './run-observation.ts'
 import { runStorage } from './run-storage.ts'
 import { workLoop } from './runtime-tools.ts'
 import type { RuntimeLoop } from './runtime-tools.ts'
+import { storedMemory } from './saved-memory.ts'
 import { storedProjects } from './saved-projects.ts'
 import type { ProjectHasFailedStart, SavedProject } from './saved-projects.ts'
 import { storedThreadArchives } from './thread-archives.ts'
@@ -114,6 +115,7 @@ export class ThreadCatalog extends Context.Service<
       id: ThreadId,
       settings: ThreadSettings & { readonly account?: string | null | undefined },
     ) => Effect.Effect<void, ThreadCatalogError | ThreadSettingsOpenRun>
+    readonly memory: ReturnType<typeof storedMemory>
     readonly archives: ThreadArchives
     readonly starts: ReturnType<typeof storedThreadStarts>
     readonly branches: ThreadBranches
@@ -289,6 +291,7 @@ const makeThreadCatalog = Effect.gen(function* () {
     ensureSettingsEditable: (id) =>
       settings.ensureEditable(id).pipe(Effect.mapError(onSettingsError)),
     updateSettings: (id, next) => settings.update(id, next).pipe(Effect.mapError(onSettingsError)),
+    memory: storedMemory(sql, savedProjects.includes),
     archives: storedThreadArchives(sql),
     branches,
     deletions: storedThreadDeletions(sql, output.purge),

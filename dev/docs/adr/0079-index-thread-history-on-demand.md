@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-19
 
-**Status:** Accepted. Items 3 and 4 superseded by [ADR-0092](0092-persist-thread-search-cursors.md).
+**Status:** Accepted in part. Items 3 and 4 superseded by [ADR-0092](0092-persist-thread-search-cursors.md). Item 5 superseded by [ADR-0093](0093-scope-memory-to-the-project.md).
 
 **Amends:** Items 6 and 13 of [ADR-0013](0013-compact-the-history-without-a-model-request.md).
 
@@ -35,6 +35,8 @@ The reference expires with the run. Evidence already returned can remain in the 
 ## Amendment on 2026-12-21
 
 [ADR-0092](0092-persist-thread-search-cursors.md) keeps on-demand indexing and thread-local ranking. It persists search positions and postings across restarts, expands the typed filters and bounds reuse of broad local projections. The original events continue to supply the excerpts.
+
+[ADR-0093](0093-scope-memory-to-the-project.md) preserves explicit references as the private default. It excludes archived sources and adds revocable project history access, a separate worker permission and user-approved notes.
 
 ## References
 

@@ -73,7 +73,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0073](adr/0073-deliver-images-with-cell-results.md) | Deliver images with cell results | Accepted |
 | [0074](adr/0074-suspend-read-only-cells.md) | Suspend read-only cells | Accepted |
 | [0077](adr/0077-pin-stable-bun-and-compile-the-local-server.md) | Pin stable Bun and compile the local server on demand | Accepted |
-| [0079](adr/0079-index-thread-history-on-demand.md) | Index thread history on demand | Items 3 and 4 superseded by [0092](adr/0092-persist-thread-search-cursors.md) |
+| [0079](adr/0079-index-thread-history-on-demand.md) | Index thread history on demand | Superseded in part by [0092](adr/0092-persist-thread-search-cursors.md) and [0093](adr/0093-scope-memory-to-the-project.md) |
 | [0081](adr/0081-checkpoint-the-run-history-index.md) | Checkpoint the run history index | Accepted |
 | [0082](adr/0082-group-waiting-event-appends.md) | Group waiting event appends | Accepted |
 | [0083](adr/0083-pace-cell-worker-starts.md) | Pace cell worker starts | Accepted |
@@ -85,6 +85,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0090](adr/0090-keep-replay-checkpoints-small.md) | Keep replay checkpoints small | Accepted |
 | [0091](adr/0091-retain-tool-output-with-its-event.md) | Retain tool output with its event | Accepted |
 | [0092](adr/0092-persist-thread-search-cursors.md) | Persist thread search cursors | Accepted |
+| [0093](adr/0093-scope-memory-to-the-project.md) | Scope memory to the project | Accepted |
 
 ADR-0009 and ADR-0011 supersede ADR-0004 and ADR-0008. ADR-0031 supersedes ADR-0006, ADR-0007, and ADR-0010, which superseded ADR-0005. ADR-0033 supersedes items 7 and 11 of ADR-0031. ADR-0034 amends the worker settings rules of ADR-0031 and ADR-0033. ADR-0035 amends the question shape of ADR-0023. ADR-0036 amends the number of ChatGPT credentials in ADR-0016 and the account choice of ADR-0018. ADR-0068 supersedes ADR-0050.
 
@@ -512,7 +513,9 @@ Ranges and user searches return a JSON string with the sequence, label and text 
 
 The [thread log](../../packages/agent-loop/src/thread-log.ts) counts eligible records and returns excerpts with event sequences. The caller can filter by source, time, sequence, tool, file operation, run or wording that may signal a decision, correction or rationale. A [ranked lookup](../../packages/agent-loop/src/saved-search.ts) extends a contentless SQLite FTS5 index from its [search cursor](../../packages/agent-loop/src/search-cursor.ts). It resolves candidate positions against the event log and ranks within one thread. A bounded in-memory projection can serve broad local searches while the cursor stays current. Ordinary appends skip indexing. [ADR-0092](adr/0092-persist-thread-search-cursors.md) defines budgets, invalidation and fallback.
 
-The [thread runtime](../../packages/thread-runtime/src/thread-references.ts) checks a reference in accepted user input for the current run before allowing the log to read another coordinator thread in the same project. Only the referencing run receives instructions for the lookup. The referenced log contains only user text and answers. The database checks candidate counts and payload bytes before returning records to the reader. [ADR-0079](adr/0079-index-thread-history-on-demand.md) defines scope, invalidation and limits.
+The [thread runtime](../../packages/thread-runtime/src/thread-references.ts) checks each read of another thread in the same project. With private history, an explicit link in accepted user input grants access to user text and answers for that run. Sharing can enable [session listings and filtered lookups](../../packages/tools/src/session-recall.ts) across active coordinator threads. A separate setting allows assistant text and tool results. Workers require a grant from the coordinator's project. Each page, search and source read checks the current policy.
+
+The [catalog](../../packages/thread-runtime/src/saved-memory.ts) stores preferences, project decisions and policy versions. The [memory reader](../../packages/thread-runtime/src/memory-views.ts) removes unavailable sources and resolves project preferences before personal ones. Models can [look up saved notes](../../packages/tools/src/recall-memory.ts) explicitly. A decision cites an original event and a revision. The citation grants no additional access. [ADR-0093](adr/0093-scope-memory-to-the-project.md) defines ownership, opt-in access and revocation.
 
 The [request projection](../../packages/agent-loop/src/model-context.ts) builds entries only from the events at or after that sequence. One reverse pass over the history finds what the cut must keep: the input and answered questions of the compacting run, the worker calls of the active run that are pending or have unseen replies, and the uncollected cells. A run end or cancellation retires every cell of its run, so the pass skips cell events before the last end of their run. A forward pass over the earlier events collects the items of the responses that own those calls or continue after the cut. Tool results come from the kept events, with one backward search for calls outside them. The projection reads every event when events are out of sequence order, and every cell event when a cell ID starts twice. The context estimate rebuilds the request of the measured response with the same projection. Reconstructing a shorter history can reuse a compatible prefix but leaves a longer live prefix in place.
 

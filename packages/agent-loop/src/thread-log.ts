@@ -25,11 +25,12 @@ export type LogRecord = RecordText & {
   readonly tool: string | null
   readonly files: ReturnType<FileOperations>
   readonly reference: number | null
+  readonly written: string
 }
 
 export const logRecordLimit = 16_384
 
-export type LogBounds = {
+type LogBounds = {
   readonly from?: number
   readonly through?: number
   readonly relatedTo?: number
@@ -115,7 +116,15 @@ const logMetadata = (events: ReadonlyArray<ThreadEvent>, fileOperations?: FileOp
   const record = (event: ThreadEvent, source: Source): LogRecord | undefined => {
     const value = source === 'user' ? userRecord(event, sources.accepted) : withText(event, sources)
 
-    return value && { ...value, source, recordedAt: event.recordedAt, ...link(event) }
+    return (
+      value && {
+        ...value,
+        source,
+        recordedAt: event.recordedAt,
+        written: event._tag === 'InputQueued' ? event.text : value.text,
+        ...link(event),
+      }
+    )
   }
 
   return record
@@ -133,7 +142,7 @@ const matchesFiles = (record: LogRecord, { file, operation }: LogQuery) =>
   )
 
 export const logSignals = (record: LogRecord) =>
-  record.source === 'tool' ? 0 : evidenceSignals(record.text)
+  record.source === 'tool' ? 0 : evidenceSignals(record.written)
 
 const timeMatches = ({ recordedAt }: LogRecord, { since, until }: LogQuery) =>
   (since === undefined || (recordedAt !== null && recordedAt >= since)) &&

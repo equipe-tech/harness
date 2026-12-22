@@ -1,53 +1,93 @@
 import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
-import type { LogBounds } from '@harness/agent-loop/thread-store'
-import { readSavedLog, referencesInRun } from '@harness/agent-loop/thread-store'
-import { ToolFailure } from '@harness/agent-loop/tool-registry'
-import type { RunId, ThreadId } from '@harness/contracts/ids'
+import { inaccessible, referencesInRun } from '@harness/agent-loop/thread-store'
+import { ThreadId } from '@harness/contracts/ids'
+import type { RunId } from '@harness/contracts/ids'
 import { ThreadReferences } from '@harness/tools/work-tools'
-import { Layer, Effect } from 'effect'
+import { Effect, Layer, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-const unavailable = () =>
-  new ToolFailure({ message: 'Referenced thread is unavailable for this request.' })
+import { memoryOwner } from './memory-views.ts'
 
-const referenceEvents = (caller: ThreadId, run: RunId, source: ThreadId, bounds: LogBounds) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient
+type Owner = NonNullable<Effect.Success<ReturnType<typeof memoryOwner>>>
 
-    const allowed = sql`
-      SELECT 1 FROM threads c
-      JOIN threads t ON t.id = ${source} AND t.coordinator IS NULL AND t.id <> c.id
-        AND COALESCE(t.project, t.cwd) = COALESCE(c.project, c.cwd)
-      LEFT JOIN projects p ON p.path = COALESCE(c.project, c.cwd)
-      WHERE c.id = ${caller} AND c.coordinator IS NULL AND p.removed_at IS NULL
-    `
+const shared = (owner: Owner) => owner.enabled && owner.history !== 'Private'
 
-    return yield* sql.withTransaction(
-      Effect.gen(function* () {
-        if (
-          !(yield* allowed).length ||
-          !(yield* referencesInRun(sql, caller, run, source)).length
-        ) {
-          return yield* unavailable()
-        }
+const authorize = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  caller: ThreadId,
+  source: ThreadId,
+  run?: RunId,
+) {
+  const owner = yield* memoryOwner(sql, caller)
 
-        const events = yield* readSavedLog(sql, source, {
-          ...bounds,
-          source: 'user',
-          anchor: 'user',
-        })
+  if (!owner || source === owner.coordinator) {
+    return yield* inaccessible()
+  }
 
-        return events.map((event) =>
-          event._tag === 'InputQueued' ? { ...event, attachments: [], mentions: [] } : event,
-        )
-      }),
-    )
-  })
+  const [thread] = yield* sql`
+    SELECT 1 FROM threads WHERE id=${source} AND coordinator IS NULL AND archived_at IS NULL
+      AND COALESCE(project,cwd)=${owner.project}`
+
+  if (!thread) {
+    return yield* inaccessible()
+  }
+
+  if (shared(owner)) {
+    return owner.history === 'All' ? ('all' as const) : ('user' as const)
+  }
+
+  if (
+    run &&
+    caller === owner.coordinator &&
+    (yield* referencesInRun(sql, caller, run, source)).length
+  ) {
+    return 'user' as const
+  }
+
+  return yield* inaccessible()
+})
+
+const sessions = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      thread: ThreadId,
+      at: Schema.Natural,
+      title: Schema.NullOr(Schema.String),
+    }),
+  ),
+)
+
+const listSessions = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  caller: ThreadId,
+  limit: number,
+  before?: { readonly at: number; readonly thread: ThreadId },
+) {
+  const owner = yield* memoryOwner(sql, caller)
+
+  if (!owner || !shared(owner)) {
+    return yield* inaccessible()
+  }
+
+  const prior = before ? sql`(at,thread)<(${before.at},${before.thread})` : sql`1`
+  const title = owner.history === 'All' ? sql`substr(title,1,160)` : sql`NULL`
+
+  return yield* sessions(
+    yield* sql`WITH visible AS MATERIALIZED (
+    SELECT id AS thread,${title} AS title,
+      COALESCE((SELECT recorded_at FROM thread_events WHERE thread_id=t.id ORDER BY sequence DESC LIMIT 1),0) AS at
+    FROM threads t WHERE coordinator IS NULL AND id<>${owner.coordinator}
+      AND COALESCE(project,cwd)=${owner.project} AND archived_at IS NULL
+  ) SELECT thread,title,at FROM visible WHERE ${prior} ORDER BY at DESC,thread DESC LIMIT ${limit}`,
+  )
+})
 
 export const threadReferences = (filename: string) =>
-  Layer.succeed(ThreadReferences, (caller, run, source, bounds) =>
-    referenceEvents(caller, run, source, bounds).pipe(
-      Effect.provide(threadDatabaseReader(filename)),
-      Effect.mapError((error) => (error._tag === 'ToolFailure' ? error : unavailable())),
-    ),
-  )
+  Layer.succeed(ThreadReferences, {
+    access: (caller, run) => (sql, source) =>
+      authorize(sql, caller, source, run).pipe(Effect.mapError(inaccessible)),
+    list: (caller, limit, before) =>
+      Effect.flatMap(SqlClient.SqlClient, (sql) =>
+        sql.withTransaction(listSessions(sql, caller, limit, before)),
+      ).pipe(Effect.provide(threadDatabaseReader(filename)), Effect.mapError(inaccessible)),
+  })
