@@ -10,6 +10,7 @@ import { pace, watchChanges } from './thread-changes.ts'
 import type { PendingChanges, ThreadChanges } from './thread-changes.ts'
 import { streamingText, unseenTextEvents } from './thread-outputs.ts'
 import type { ThreadTail } from './thread-outputs.ts'
+import type { TimelineBases } from './timeline-bases.ts'
 import type { ThreadRevision, WorkspaceReader } from './workspace.ts'
 
 type Sent = {
@@ -102,6 +103,9 @@ export const makeThreadWatchReads = Effect.fnUntraced(function* (reader: Reader)
 const checkRun = (detail: ThreadDetail) =>
   detail.runId !== undefined || detail.status === 'Failed' || detail.status === 'Running'
 
+const carriesText = (frame: ThreadFrame | undefined) =>
+  frame?._tag === 'Detail' || frame?._tag === 'Patch'
+
 type Priority = 'Immediate' | 'Paced'
 
 type Source = {
@@ -113,9 +117,12 @@ export const watchThread = (
   reader: Reader & { readonly immediate?: Reader },
   { changes, tail }: Source,
   id: ThreadId,
-  readFrame: 'Metadata' | 'Detail' = 'Metadata',
+  accepts: { readonly metadata: boolean; readonly patches?: TimelineBases | undefined } = {
+    metadata: true,
+  },
 ) =>
   Stream.suspend(() => {
+    const patches = accepts.patches?.open()
     let idle: IdleThreadView | undefined
     const register = reader.idleThread
     const tick = register ? (wake: () => void) => register({ wake, view: () => idle }) : '2 seconds'
@@ -195,7 +202,7 @@ export const watchThread = (
             return
           }
 
-          if (readFrame === 'Metadata') {
+          if (accepts.metadata) {
             sent = { ...sent, status }
 
             return { _tag: 'Metadata', id, sequence: sent.sequence, status }
@@ -225,7 +232,9 @@ export const watchThread = (
           ahead,
         }
 
-        return { _tag: 'Detail', thread: streaming === '' ? detail : { ...detail, streaming } }
+        const thread = streaming === '' ? detail : { ...detail, streaming }
+
+        return patches ? patches.frame(thread) : { _tag: 'Detail', thread }
       })
 
       return Effect.gen(function* () {
@@ -239,7 +248,7 @@ export const watchThread = (
         if (immediate || needsRefresh(pending)) {
           const frame = yield* refresh(immediate ? 'Immediate' : 'Paced', pending)
 
-          if (frame?._tag !== 'Detail' && pending.has('Text')) {
+          if (!carriesText(frame) && pending.has('Text')) {
             inbox.wake('Text')
           }
 
@@ -265,5 +274,5 @@ export const watchThread = (
 
         return { _tag: 'Streaming', from, text: streaming.slice(from) } satisfies ThreadFrame
       })
-    })
+    }).pipe(Stream.ensuring(Effect.sync(() => patches?.close())))
   })

@@ -25,6 +25,7 @@
     "./server-trace": "./src/server-trace.ts",
     "./thread-event": "./src/thread-event.ts",
     "./thread-settings": "./src/thread-settings.ts",
+    "./timeline-patch": "./src/timeline-patch.ts",
     "./turn-item": "./src/turn-item.ts",
     "./workspace-rpc": "./src/workspace-rpc.ts",
     "./workspace-sync": "./src/workspace-sync.ts"

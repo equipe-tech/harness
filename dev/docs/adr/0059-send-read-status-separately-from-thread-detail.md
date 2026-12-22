@@ -31,4 +31,4 @@ An acknowledgment that changes no visible status needs no frame. The server stil
 
 - [Live RPC contract](../../../packages/contracts/src/workspace-rpc.ts) and [subscription negotiation](../../../apps/server/src/workspace-handlers.ts)
 - [Thread watcher](../../../apps/server/src/thread-watch.ts), [workspace watcher](../../../apps/server/src/workspace-watch.ts) and [shared wake handling](../../../apps/server/src/thread-changes.ts)
-- [Browser frame handling](../../../apps/web/src/workspace/services/WorkspaceClient.ts)
+- [Browser frame handling](../../../apps/web/src/workspace/services/thread-frames.ts)
