@@ -26,14 +26,7 @@ import { coalesceQueuedRead } from './queued-database-read.ts'
 import { makeReaderAdmission, ReaderPriority } from './reader-admission.ts'
 import { trackReaderVersions } from './reader-versions.ts'
 
-declare const HARNESS_BUNDLED: boolean
-
-const entry = new URL(
-  typeof HARNESS_BUNDLED === 'boolean' && HARNESS_BUNDLED
-    ? './database-worker.js'
-    : './database-worker.ts',
-  import.meta.url,
-)
+const entry = new URL('./database-worker.ts', import.meta.url)
 
 const requestTimeoutMs = 120_000
 const closeTimeoutMs = 1000

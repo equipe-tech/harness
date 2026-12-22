@@ -135,6 +135,7 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
   })
 
   const differentEntry = yield* upgrade(manager, { ...target, entry: '/another/server.js' })
+
   const previousSocket = yield* upgrade(manager, { ...target, socket: '/previous/server.sock' })
   const state = `${database}.server.json`
 

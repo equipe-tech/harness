@@ -37,13 +37,13 @@ const search = join(runtime, 'rg')
 
 const checksum = new Bun.CryptoHasher('sha256').update(await Bun.file(search).bytes()).digest('hex')
 
-if (!(await Bun.file(join(resources, 'server/server.js')).text()).includes(checksum)) {
+const server = Buffer.from(await Bun.file(join(resources, 'harness-server')).arrayBuffer())
+
+if (!server.includes(checksum)) {
   throw new Error('Packaged search executable does not match the server checksum.')
 }
 
-await $`${search} --version`.quiet()
-
-await $`${join(runtime, 'bun')} --revision`.quiet()
+await $`${join(runtime, 'search', 'rg')} --version`.quiet()
 
 const home = join(homedir(), `.harness-smoke-${crypto.randomUUID()}`)
 const database = join(home, 'threads.sqlite')
@@ -79,11 +79,54 @@ const checkWorkspace = async (thread: boolean) => {
   }
 }
 
+const checkRegisteredService = async () => {
+  const registered = join(home, 'registered.sqlite')
+
+  const child = Bun.spawn(
+    [
+      join(runtime, 'bun'),
+      '--no-env-file',
+      '--no-install',
+      join(resources, 'server/server.js'),
+      'server',
+      '--quiet',
+    ],
+    {
+      cwd: home,
+      env: { ...Bun.env, HOME: home, HARNESS_DATABASE: registered, HARNESS_PORT: '0' },
+      stdout: 'inherit',
+      stderr: 'inherit',
+      timeout: 30_000,
+      killSignal: 'SIGKILL',
+    },
+  )
+
+  const state = Bun.file(`${registered}.server.json`)
+
+  while (child.exitCode === null && child.signalCode === null && !(await state.exists())) {
+    await Bun.sleep(50)
+  }
+
+  const published = await state.exists()
+
+  child.kill('SIGTERM')
+
+  const code = await child.exited
+
+  if (!published || ![0, 130, 143].includes(code)) {
+    throw new Error(
+      `A service registered by an earlier version failed: exit=${code}, server=${published}`,
+    )
+  }
+}
+
 await $`mkdir ${home}`
 
 await $`chmod 700 ${home}`
 
 try {
+  await checkRegisteredService()
+
   await checkWorkspace(false)
 
   if (mac) {

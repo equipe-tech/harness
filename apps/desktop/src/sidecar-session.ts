@@ -1,18 +1,66 @@
+import { dirname, isAbsolute } from 'node:path'
+
 import { runQuietServer } from '@harness/server/local-server'
-import { Effect, FileSystem, Stdio, Stream } from 'effect'
+import { Data, Effect, FileSystem, Option, Stdio, Stream } from 'effect'
 
 import { connectDesktop, desktopProfile } from './desktop-server.ts'
 
+class InvalidSidecarArguments extends Data.TaggedError('InvalidSidecarArguments')<{
+  readonly args: ReadonlyArray<string>
+}> {}
+
+const registeredScript = '/server/server.js'
+
+const belongsToInstallation = Effect.fnUntraced(
+  function* (script: string) {
+    const fs = yield* FileSystem.FileSystem
+    const registered = yield* fs.stat(script.slice(0, -registeredScript.length))
+    const installed = yield* fs.stat(dirname(process.execPath))
+
+    return (
+      registered.dev === installed.dev &&
+      Option.exists(registered.ino, (ino) => Option.contains(installed.ino, ino))
+    )
+  },
+  Effect.orElseSucceed(() => false),
+)
+
+const serverArguments = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
+  const [noEnvFile, noInstall, script = '', ...rest] = args
+
+  const registered =
+    noEnvFile === '--no-env-file' &&
+    noInstall === '--no-install' &&
+    script.endsWith(registeredScript) &&
+    (yield* belongsToInstallation(script))
+
+  return registered ? rest : args
+})
+
+const sidecarCommand = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
+  const [first, flag, ...rest] = yield* serverArguments(args)
+
+  if (first === 'server' && flag === '--quiet' && rest.length === 0) {
+    return { _tag: 'Serve' as const }
+  }
+
+  if (flag === undefined && (first === undefined || isAbsolute(first))) {
+    return { _tag: 'Connect' as const, directory: first }
+  }
+
+  return yield* new InvalidSidecarArguments({ args })
+})
+
 export const sidecarSession = Effect.gen(function* () {
   const io = yield* Stdio.Stdio
-  const [directory, flag] = yield* io.args
+  const command = yield* sidecarCommand(yield* io.args)
 
-  if (directory === 'server' && flag === '--quiet') {
+  if (command._tag === 'Serve') {
     return yield* runQuietServer
   }
 
-  if (directory) {
-    process.chdir(directory)
+  if (command.directory) {
+    process.chdir(command.directory)
   }
 
   const profile = yield* desktopProfile

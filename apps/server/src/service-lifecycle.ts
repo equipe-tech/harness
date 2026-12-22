@@ -5,7 +5,7 @@ import { Config, Data, Effect, Fiber, FileSystem, Option, Schedule } from 'effec
 
 import { localDatabase, readServerState } from './local-connection.ts'
 import { desktopBuild, serverPort } from './local-server.ts'
-import { registration, ServiceError } from './service-manager.ts'
+import { registration, ServiceError, serviceProgram } from './service-manager.ts'
 import type { userService } from './service-manager.ts'
 import { prepareRegistration } from './service-registration.ts'
 import { stopConfirmedService } from './service-stop.ts'
@@ -13,6 +13,12 @@ import { stopConfirmedService } from './service-stop.ts'
 export type ServiceOperation = 'install' | 'status' | 'restart' | 'uninstall'
 
 type Manager = ReturnType<typeof userService>
+
+const installedProgram = (entry: string) => {
+  const compiled = desktopBuild ? 'Desktop' : 'Native'
+
+  return serviceProgram(process.execPath, entry, Bun.isStandaloneExecutable ? compiled : 'Source')
+}
 
 const installFile = Effect.fnUntraced(function* (
   manager: Manager,
@@ -26,8 +32,7 @@ const installFile = Effect.fnUntraced(function* (
 
   const launch = {
     home: manager.home,
-    executable: process.execPath,
-    entry: Bun.isStandaloneExecutable ? undefined : entry,
+    ...installedProgram(entry),
     path: path.split(delimiter).filter(isAbsolute).join(delimiter),
     database,
     port,
@@ -130,7 +135,7 @@ export const needsServiceUpgrade = Effect.fnUntraced(function* (
   yield* prepareRegistration(manager.file, false)
 
   const file = yield* fs.readFileString(manager.file)
-  const program = { executable: process.execPath, entry: target.entry }
+  const program = installedProgram(target.entry)
 
   return (
     file.split('\n').includes(manager.program(program)) &&

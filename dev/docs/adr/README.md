@@ -102,6 +102,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0094](0094-include-approved-notes-in-model-requests.md) | Include approved notes in model requests | Accepted |
 | [0095](0095-isolate-experimental-context-policies.md) | Isolate experimental context policies | Accepted |
 | [0096](0096-patch-the-watched-timeline.md) | Patch the watched timeline | Accepted |
+| [0097](0097-ship-the-desktop-server-as-an-executable.md) | Ship the desktop server as an executable | Accepted |
 | [0098](0098-lease-complete-histories-to-readers.md) | Lease complete histories to readers | Accepted |
 | [0099](0099-derive-the-workspace-cursor-from-the-journal.md) | Derive the workspace cursor from the change journal | Accepted |
 

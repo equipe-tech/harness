@@ -1,8 +1,8 @@
 import { beforeAll, expect, test } from 'bun:test'
-import { existsSync } from 'node:fs'
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { existsSync, watch } from 'node:fs'
+import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { Schema } from 'effect'
 
@@ -196,4 +196,101 @@ test('a failed service start returns a fresh working desktop pairing and the err
   expect(handoff.status).toBe(200)
   expect(handoff.paired).toBe(true)
   expect(handoff.stopped).toBe(0)
+})
+
+const launchWith = async (args: (alias: string) => ReadonlyArray<string>) => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'desktop-')))
+
+  const state = join(home, 'threads.sqlite.server.json')
+
+  const alias = join(home, 'alias')
+
+  await mkdir(join(home, 'test'))
+
+  await symlink(dirname(process.execPath), alias)
+
+  try {
+    await using processes = new AsyncDisposableStack()
+
+    const child = Bun.spawn(
+      [process.execPath, '--no-env-file', join(import.meta.dir, 'sidecar.ts'), ...args(alias)],
+      {
+        cwd: home,
+        env: {
+          ...process.env,
+          HOME: home,
+          HARNESS_DATABASE: join(home, 'threads.sqlite'),
+          HARNESS_PORT: '0',
+        },
+        stdin: 'ignore',
+        stdout: 'ignore',
+        stderr: 'ignore',
+        timeout: 30_000,
+        killSignal: 'SIGKILL',
+      },
+    )
+
+    processes.defer(async () => {
+      child.kill('SIGKILL')
+
+      await child.exited
+    })
+
+    const published = Promise.withResolvers<boolean>()
+
+    const check = () => {
+      if (existsSync(state)) {
+        published.resolve(true)
+      }
+    }
+
+    const watcher = watch(home, check)
+
+    check()
+
+    const served = await Promise.race([published.promise, child.exited.then(() => false)])
+
+    watcher.close()
+
+    child.kill('SIGTERM')
+
+    const code = await child.exited
+
+    return { served, failed: !served && code !== 0 }
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+}
+
+let launches: Record<
+  'registered' | 'aliased' | 'unrelated' | 'otherScript' | 'otherInstallation',
+  Awaited<ReturnType<typeof launchWith>>
+>
+
+beforeAll(async () => {
+  const bun = ['--no-env-file', '--no-install']
+  const quiet = ['server', '--quiet']
+
+  const installation = dirname(process.execPath)
+
+  const [registered, aliased, unrelated, otherScript, otherInstallation] = await Promise.all([
+    launchWith(() => [...bun, `${installation}/server/server.js`, ...quiet]),
+    launchWith((alias) => [...bun, `${alias}/server/server.js`, ...quiet]),
+    launchWith(() => ['test']),
+    launchWith(() => [...bun, `${installation}/server/worker.js`, ...quiet]),
+    launchWith(() => [...bun, `${import.meta.dir}/server/server.js`, ...quiet]),
+  ])
+
+  launches = { registered, aliased, unrelated, otherScript, otherInstallation }
+})
+
+test('the server still starts from the command that earlier desktop versions registered', () => {
+  expect(launches.registered).toEqual({ served: true, failed: false })
+  expect(launches.aliased).toEqual({ served: true, failed: false })
+})
+
+test('the server refuses a Bun command that reaches it through the previous runtime path', () => {
+  expect(launches.unrelated).toEqual({ served: false, failed: true })
+  expect(launches.otherScript).toEqual({ served: false, failed: true })
+  expect(launches.otherInstallation).toEqual({ served: false, failed: true })
 })

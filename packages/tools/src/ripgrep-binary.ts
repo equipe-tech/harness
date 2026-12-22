@@ -3,7 +3,7 @@ import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import { Effect, FileSystem } from 'effect'
 
-declare const HARNESS_BUNDLED: boolean
+declare const HARNESS_RIPGREP_CHECKSUM: string
 
 const checksums = new Map(
   Object.entries({
@@ -44,9 +44,13 @@ const verifyRipgrepBinary = Effect.fnUntraced(function* (path: string, checksum:
   return { path, bytes }
 })
 
-const verifiedRipgrep = Effect.gen(function* () {
+export const verifiedRipgrep = Effect.gen(function* () {
   const platform = `${process.platform}-${process.arch}`
-  const checksum = checksums.get(platform)
+
+  const checksum =
+    typeof HARNESS_RIPGREP_CHECKSUM === 'string'
+      ? HARNESS_RIPGREP_CHECKSUM
+      : checksums.get(platform)
 
   if (checksum === undefined) {
     return yield* new ToolFailure({ message: `Bundled ripgrep does not support ${platform}.` })
@@ -54,13 +58,6 @@ const verifiedRipgrep = Effect.gen(function* () {
 
   if (Bun.isStandaloneExecutable) {
     return yield* verifyRipgrepBinary(join(dirname(process.execPath), 'runtime', 'rg'), checksum)
-  }
-
-  if (typeof HARNESS_BUNDLED === 'boolean' && HARNESS_BUNDLED) {
-    return yield* verifyRipgrepBinary(
-      Bun.fileURLToPath(new URL('../runtime/rg', import.meta.url)),
-      checksum,
-    )
   }
 
   const { rgPath } = yield* Effect.tryPromise({
@@ -88,4 +85,14 @@ export const stageCommandRipgrep = Effect.gen(function* () {
   yield* fs.writeFile(join(directory, 'rg'), bytes, { flag: 'wx', mode: 0o700 })
 
   return directory
+})
+
+export const commandRipgrepDirectory = Effect.suspend(() => {
+  if (typeof HARNESS_RIPGREP_CHECKSUM === 'string') {
+    return Effect.map(readVerifiedRipgrepPath, (path) => join(dirname(path), 'search'))
+  }
+
+  return Bun.isStandaloneExecutable
+    ? stageCommandRipgrep
+    : Effect.map(readVerifiedRipgrepPath, dirname)
 })

@@ -23,13 +23,6 @@ import { ToolFailure } from './tool-registry.ts'
 
 export { CellWorkerFactory } from './cell-worker-pool.ts'
 
-declare const HARNESS_BUNDLED: boolean
-
-const wasmFile =
-  typeof HARNESS_BUNDLED === 'boolean' && HARNESS_BUNDLED
-    ? './quickjs.wasm'
-    : 'quickjs-wasi/quickjs.wasm'
-
 const decodeWorker = Schema.decodeUnknownOption(WorkerMessage)
 const interruptGrace = '250 millis'
 
@@ -42,7 +35,9 @@ const workerError = (message: string): CellMessage => ({ _tag: 'Error', message 
 
 export const compileCellRuntime = Effect.tryPromise({
   try: async () => {
-    const bytes = await Bun.file(new URL(import.meta.resolve(wasmFile))).arrayBuffer()
+    const bytes = await Bun.file(
+      new URL(import.meta.resolve('quickjs-wasi/quickjs.wasm')),
+    ).arrayBuffer()
 
     return {
       wasm: await WebAssembly.compile(bytes),

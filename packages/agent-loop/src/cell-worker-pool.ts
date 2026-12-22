@@ -3,12 +3,7 @@ import { Context, Deferred, Effect, Exit, Layer, Option, Pool, Scope, Semaphore 
 
 import { ToolFailure } from './tool-registry.ts'
 
-declare const HARNESS_BUNDLED: boolean
-
-const workerFile =
-  typeof HARNESS_BUNDLED === 'boolean' && HARNESS_BUNDLED ? './cell-worker.js' : './cell-worker.ts'
-
-const workerUrl = new URL(workerFile, import.meta.url)
+const workerUrl = new URL('./cell-worker.ts', import.meta.url)
 const closeGrace = '250 millis'
 const burstWindow = '250 millis'
 const concurrentStarts = 8

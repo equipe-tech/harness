@@ -47,6 +47,7 @@ Without a linked CLI, substitute `bun --no-env-file apps/cli/src/main.ts` for `h
 | Symptom | Action |
 | --- | --- |
 | Bun revision mismatch | Start a fresh run so every runner uses the same Bun revision. |
+| Server compilation failure | Reproduce with the pinned Bun on the same platform. Do not publish the remaining platforms alone. |
 | Native smoke or signing failure | Inspect the failed job. Fix permissions, runner support, credentials or package contents. Do not bypass the check. |
 | macOS loads the workspace page but not the editor | [Diagnose startup](../TOOLING.md#diagnose-a-macos-startup-failure). A WebSocket that closes after its first reply can indicate a failed workspace read. Check the SQLite version used by Bun on that runner. |
 | Blank window after upgrading a desktop with a background service | [Verify the affected service](#recover-a-blank-desktop-window) before restarting it. |
