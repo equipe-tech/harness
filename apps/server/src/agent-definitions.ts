@@ -9,7 +9,7 @@ import {
 import type { AgentDefinition } from '@harness/agent-loop/worker-role'
 import { Array as Arr, Effect, FileSystem, Layer, Option, Schema, SchemaIssue } from 'effect'
 
-import { frontMatterBlock, opensFrontMatter, parseYaml } from './front-matter.ts'
+import { frontMatterBlock, parseYaml } from './front-matter.ts'
 
 const definitionLimit = 64 * 1024
 
@@ -18,6 +18,8 @@ const agentsFolder = join('.agents', 'agents')
 const extension = '.md'
 
 const Fields = Schema.Record(Schema.String, Schema.Unknown)
+
+const repeatedReadOnly = /^['"]?readonly['"]?[ \t]*:/gmu
 
 const toolListFields = new Set(['tools', 'allowedtools', 'disallowedtools'])
 
@@ -49,6 +51,10 @@ const invalidDefinition = (file: string) => (reason: string) =>
 const readHeader = (file: string, yaml: string) =>
   Effect.gen(function* () {
     const invalid = invalidDefinition(file)
+
+    if ((yaml.match(repeatedReadOnly)?.length ?? 0) > 1) {
+      return yield* invalid('It sets readonly more than once.')
+    }
 
     const parsed = yield* parseYaml(yaml).pipe(
       Effect.mapError(() => invalid('Its front matter is not valid YAML.')),
@@ -90,8 +96,8 @@ const parseDefinition = (file: string, text: string) =>
 
     const invalid = invalidDefinition(file)
 
-    if (Option.isNone(block) && opensFrontMatter(source)) {
-      return yield* invalid('Its front matter has no closing --- line.')
+    if (Option.isNone(block) && source.startsWith('---')) {
+      return yield* invalid('Its front matter needs an opening and a closing line with only ---.')
     }
 
     const header = Option.isSome(block) ? yield* readHeader(file, block.value.yaml) : {}

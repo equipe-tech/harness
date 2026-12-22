@@ -4,7 +4,11 @@ import { join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { InputId } from '@harness/contracts/ids'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import {
+  runtimeToolDefinitions,
+  ThreadCatalog,
+  threadCatalogLayer,
+} from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, FileSystem, Layer, Option, Stream } from 'effect'
 
 import {
@@ -72,10 +76,17 @@ test('gives a read-only worker no way to run a command or patch a file', async (
 
       yield* fs.writeFileString(join(cwd, 'notes.txt'), 'Remember the notes.')
 
+      const { loop } = yield* runtimeToolDefinitions(database, [])
+
       const execution = yield* Layer.build(
-        threadExecutionLayer(database, () => provider.layer, undefined, directory).pipe(
-          Layer.provide(BunServices.layer),
-        ),
+        threadExecutionLayer(
+          database,
+          () => provider.layer,
+          undefined,
+          directory,
+          undefined,
+          loop,
+        ).pipe(Layer.provide(BunServices.layer)),
       ).pipe(Effect.map(Context.get(ThreadExecution)))
 
       yield* execution.submit({ id, inputId: InputId.make('review'), text: 'Get a review.' })

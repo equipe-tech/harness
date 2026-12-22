@@ -28,7 +28,7 @@ export const agentCatalog = (fs: FileSystem.FileSystem, directory: string, home:
       const omitted = agents.length - entries.length
 
       return [
-        'The following agent definitions give a worker its own instructions. Pass one of these names as the name argument of delegate when its description matches the task.',
+        'The following agent definitions give a worker its own instructions. If you have the delegate tool, pass one of these names as its name argument when the description matches the task.',
         '',
         '<available_agents>',
         ...entries,
