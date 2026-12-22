@@ -198,6 +198,30 @@ test('a healthy list update separates a detail-only recovery from a later outage
   )
 })
 
+test('a patch that commits the streamed text replaces the draft with the saved message', () => {
+  const { timeline: _, ...next } = { ...thread, sequence: 2 }
+
+  const saved = {
+    _tag: 'Message',
+    sequence: 2,
+    role: 'Assistant',
+    text: 'Hello',
+    sentAt: null,
+  } as const
+
+  const streamed = applyThreadFrame(thread, { _tag: 'Streaming', from: 0, text: 'Hello' })
+
+  const committed = applyThreadFrame(streamed, {
+    _tag: 'Patch',
+    from: 1,
+    thread: next,
+    timeline: [{ _tag: 'Entries', at: 0, remove: 0, insert: [saved] }],
+  })
+
+  expect(streamed?.streaming).toBe('Hello')
+  expect(committed).toEqual({ ...thread, sequence: 2, timeline: [saved] })
+})
+
 test('a patch from another base reconnects and shows the fresh detail instead of a broken timeline', async () => {
   const reply = {
     _tag: 'Message',
