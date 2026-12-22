@@ -83,7 +83,8 @@ test('a restart preserves the middle of both results without the files or a seco
       })),
     )
 
-    const found = yield* store.queryLog(thread, restored, { search: 'Quartz', source: 'tool' })
+    const lookup = store.searchLog(thread, { search: 'Quartz', source: 'tool' }, () => [])
+    const found = yield* lookup
 
     expect(found.events).toHaveLength(2)
 
@@ -96,6 +97,8 @@ test('a restart preserves the middle of both results without the files or a seco
     db.run("UPDATE thread_tool_outputs SET body = X'01'")
 
     expect(yield* store.evidence(thread, previews)).toEqual(previews)
+
+    expect((yield* lookup).events).toEqual([])
 
     db.run(
       'DELETE FROM thread_events WHERE sequence = (SELECT min(sequence) FROM thread_output_refs)',

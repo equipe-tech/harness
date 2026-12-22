@@ -5,13 +5,17 @@ import {
   readReferencedInput,
 } from '@harness/agent-loop/thread-recall'
 import type { LogBounds } from '@harness/agent-loop/thread-store'
-import { logRoom, ThreadStore } from '@harness/agent-loop/thread-store'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import type { FileOperations } from '@harness/agent-loop/tool-registry'
 import { compileTool, ToolFailure } from '@harness/agent-loop/tool-registry'
 import { ThreadId } from '@harness/contracts/ids'
 import type { RunId } from '@harness/contracts/ids'
 import { threadReferenceId } from '@harness/contracts/mention'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Context, Effect, Option, Schema } from 'effect'
+
+import { patchFileOperations } from './apply-patch.ts'
+import { read } from './read.ts'
 
 export class ThreadReferences extends Context.Service<
   ThreadReferences,
@@ -23,8 +27,45 @@ export class ThreadReferences extends Context.Service<
   ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ToolFailure>
 >()('@harness/tools/ThreadReferences') {}
 
+const fileOperations: FileOperations = ({ name, arguments: input, nested }) => {
+  if (name === 'read') {
+    return read.fileOperations(input, nested)
+  }
+
+  return name === 'apply_patch' ? patchFileOperations(input, nested) : []
+}
+
 const sequence = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 const keywords = Schema.NonEmptyString.check(Schema.isMaxLength(500))
+
+const filters = {
+  search: Schema.optionalKey(
+    keywords.annotate({
+      description:
+        'Rank by any of 1 to 16 whole words using SQLite FTS5. Case and Latin accents are ignored.',
+    }),
+  ),
+  source: Schema.optionalKey(Schema.Literals(['user', 'assistant', 'tool'])),
+  signal: Schema.optionalKey(
+    Schema.Literals(['decision', 'correction', 'rationale']).annotate({
+      description:
+        'English or Portuguese wording in user or assistant messages. Verify the original.',
+    }),
+  ),
+  tool: Schema.optionalKey(keywords.annotate({ description: 'Exact tool name.' })),
+  file: Schema.optionalKey(
+    Schema.NonEmptyString.check(Schema.isMaxLength(4096)).annotate({
+      description: 'Path in a read or patch call.',
+    }),
+  ),
+  operation: Schema.optionalKey(Schema.Literals(['read', 'change'])),
+  since: Schema.optionalKey(
+    Schema.Natural.annotate({ description: 'Inclusive Unix time in milliseconds.' }),
+  ),
+  until: Schema.optionalKey(
+    Schema.Natural.annotate({ description: 'Inclusive Unix time in milliseconds.' }),
+  ),
+}
 
 const recallArguments = Schema.Struct({
   log: Schema.optionalKey(
@@ -35,13 +76,10 @@ const recallArguments = Schema.Struct({
             'ID from an explicit [[thread:ID]] in this request. Read only that thread’s accepted user messages and answers in this project.',
         }),
       ),
-      search: Schema.optionalKey(
-        keywords.annotate({
-          description:
-            'Rank by any of 1 to 16 whole words using SQLite FTS5. Case and Latin accents are ignored.',
-        }),
+      ...filters,
+      relatedTo: Schema.optionalKey(
+        sequence.annotate({ description: 'Only evidence in the same run as this visible event.' }),
       ),
-      source: Schema.optionalKey(Schema.Literals(['user', 'assistant', 'tool'])),
       from: Schema.optionalKey(sequence),
       through: Schema.optionalKey(sequence),
       limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 }))),
@@ -161,37 +199,18 @@ export const makeRecall = Effect.gen(function* () {
     )
   }
 
-  const queryLog = Effect.fnUntraced(function* (
-    threadId: ThreadId,
-    events: ReadonlyArray<ThreadEvent>,
-    log: NonNullable<(typeof recallArguments.Type)['log']>,
-  ) {
-    const room = log.search === undefined || log.source === 'user' ? 0 : logRoom(events, log)
-
-    const evidence =
-      room > 0 ? yield* store.evidence(threadId, events, log.from, log.through, room) : events
-
-    return JSON.stringify(yield* store.queryLog(threadId, evidence, log))
-  })
-
   const readLocal = (threadId: ThreadId, { log, ...request }: typeof recallArguments.Type) => {
+    if (log) {
+      return store
+        .searchLog(threadId, log, fileOperations)
+        .pipe(Effect.map((result) => JSON.stringify(result)))
+    }
+
     const sequence = recallSequence(request)
 
-    const history =
-      log && (log.source || log.from !== undefined || log.through !== undefined)
-        ? store.readLog(threadId, log)
-        : (sequence === undefined
-            ? store.read(threadId)
-            : store.readForSequence(threadId, sequence)
-          ).pipe(
-            Effect.mapError(
-              () => new ToolFailure({ message: 'Could not read the thread events.' }),
-            ),
-          )
-
-    if (log) {
-      return history.pipe(Effect.flatMap((events) => queryLog(threadId, events, log)))
-    }
+    const history = (
+      sequence === undefined ? store.read(threadId) : store.readForSequence(threadId, sequence)
+    ).pipe(Effect.mapError(() => new ToolFailure({ message: 'Could not read the thread events.' })))
 
     const { userQuery, through = sequence, asOf = Number.MAX_SAFE_INTEGER } = request
 

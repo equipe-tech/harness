@@ -84,7 +84,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0074](0074-suspend-read-only-cells.md) | Suspend read-only cells | Accepted |
 | [0077](0077-pin-stable-bun-and-compile-the-local-server.md) | Pin stable Bun and compile the local server on demand | Accepted |
 | [0078](0078-bind-a-lone-claude-account-at-launch.md) | Bind a lone Claude account at launch | Accepted |
-| [0079](0079-index-thread-history-on-demand.md) | Index thread history on demand | Accepted |
+| [0079](0079-index-thread-history-on-demand.md) | Index thread history on demand | Items 3 and 4 superseded by [0092](0092-persist-thread-search-cursors.md) |
 | [0080](0080-reuse-idle-cell-workers.md) | Reuse idle cell workers | Superseded by [0083](0083-pace-cell-worker-starts.md) |
 | [0081](0081-checkpoint-the-run-history-index.md) | Checkpoint the run history index | Accepted |
 | [0082](0082-group-waiting-event-appends.md) | Group waiting event appends | Accepted |
@@ -97,6 +97,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0089](0089-compress-large-tool-results.md) | Compress large tool results | Accepted |
 | [0090](0090-keep-replay-checkpoints-small.md) | Keep replay checkpoints small | Accepted |
 | [0091](0091-retain-tool-output-with-its-event.md) | Retain tool output with its event | Accepted |
+| [0092](0092-persist-thread-search-cursors.md) | Persist thread search cursors | Accepted |
 
 ## When to write an ADR
 

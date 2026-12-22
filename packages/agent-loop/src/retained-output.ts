@@ -168,7 +168,7 @@ const unpack = Option.liftThrowable((row: typeof Output.Type) => {
   return row.partial ? body + '\n[Output clipped before retention.]' : body
 })
 
-const isPreview = (event: ThreadEvent) =>
+export const isOutputPreview = (event: ThreadEvent) =>
   event._tag === 'ToolCallFinished' &&
   !event.nested &&
   textOf(event.outcome)?.includes('[Output truncated.')
@@ -214,13 +214,12 @@ const expandOutputs = Effect.fnUntraced(function* (
   selected: ReadonlySet<number>,
   outputs: ReadonlyMap<number, typeof Output.Type | undefined>,
   id: ThreadId,
-  filename: string | undefined,
-  limit: number,
+  filename?: string,
 ) {
   const result = events.slice()
 
   let remaining =
-    limit - Array.from(outputs.values()).reduce((sum, row) => sum + (row?.size ?? 0), 0)
+    readLimit - Array.from(outputs.values()).reduce((sum, row) => sum + (row?.size ?? 0), 0)
 
   for (const [index, event] of events.entries()) {
     if (event._tag !== 'ToolCallFinished' || !selected.has(event.sequence)) {
@@ -260,21 +259,20 @@ const previewSequences = (
     event._tag === 'ToolCallFinished' &&
     event.sequence >= from &&
     event.sequence <= through &&
-    isPreview(event) &&
+    isOutputPreview(event) &&
     !hidden.has(callKey(event.runId, event.toolCallId))
       ? [event.sequence]
       : [],
   )
 }
 
-const loadRetainedOutputs = Effect.fnUntraced(function* (
+export const loadRetainedOutputs = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   id: ThreadId,
   events: ReadonlyArray<ThreadEvent>,
   from?: number,
   through?: number,
   filename?: string,
-  limit: number = readLimit,
 ) {
   const sequences = previewSequences(events, from, through)
 
@@ -290,7 +288,7 @@ const loadRetainedOutputs = Effect.fnUntraced(function* (
       ON b.thread_id = ${id} AND b.digest = s.digest
   )
   SELECT s.*, b.size, b.body, b.checksum FROM cost
-    LEFT JOIN selected s ON cost.bytes <= ${limit}
+    LEFT JOIN selected s ON cost.bytes <= ${readLimit}
     LEFT JOIN thread_tool_outputs b ON b.thread_id = ${id} AND b.digest = s.digest
     WHERE cost.bytes IS NOT NULL`
 
@@ -306,7 +304,7 @@ const loadRetainedOutputs = Effect.fnUntraced(function* (
     ),
   )
 
-  return yield* expandOutputs(events, new Set(sequences), outputs, id, filename, limit)
+  return yield* expandOutputs(events, new Set(sequences), outputs, id, filename)
 })
 
 export const loadEvidence = Effect.fnUntraced(function* (
@@ -316,7 +314,6 @@ export const loadEvidence = Effect.fnUntraced(function* (
   from?: number,
   through?: number,
   filename?: string,
-  limit: number = readLimit,
 ) {
   const sequences = previewSequences(events, from, through)
 
@@ -327,7 +324,7 @@ export const loadEvidence = Effect.fnUntraced(function* (
         ON b.thread_id = r.thread_id AND b.digest = r.digest
       WHERE r.thread_id = ${id}
         AND r.sequence IN (SELECT value FROM json_each(${JSON.stringify(sequences)}))
-    ) WHERE bytes > ${limit}`
+    ) WHERE bytes > ${readLimit}`
 
-  return yield* loadRetainedOutputs(sql, id, events, fit?.first, through, filename, limit)
+  return yield* loadRetainedOutputs(sql, id, events, fit?.first, through, filename)
 })

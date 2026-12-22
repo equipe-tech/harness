@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-19
 
-**Status:** Accepted
+**Status:** Accepted. Items 3 and 4 superseded by [ADR-0092](0092-persist-thread-search-cursors.md).
 
 **Amends:** Items 6 and 13 of [ADR-0013](0013-compact-the-history-without-a-model-request.md).
 
@@ -31,6 +31,10 @@ Keep stored events authoritative. Let the model look up a topic, search a filter
 The first ranked search builds its projection. Other requests can reuse it until a conflicting projection, eviction or restart. The page budget bounds SQLite storage only. The process also holds event history, projection text and temporary results.
 
 The reference expires with the run. Evidence already returned can remain in the calling thread and reach its provider. This restriction applies to recall. Local tools retain the operating system permissions described in [ADR-0019](0019-run-tools-without-approvals-or-a-sandbox.md).
+
+## Amendment on 2026-12-21
+
+[ADR-0092](0092-persist-thread-search-cursors.md) keeps on-demand indexing and thread-local ranking. It persists search positions and postings across restarts, expands the typed filters and bounds reuse of broad local projections. The original events continue to supply the excerpts.
 
 ## References
 

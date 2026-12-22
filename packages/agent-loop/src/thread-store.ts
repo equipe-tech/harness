@@ -13,6 +13,7 @@ import { eventWriter } from './event-writer.ts'
 import { projectedTasks, taskProgress } from './open-task-runs.ts'
 import { loadEvidence, saveOutput } from './retained-output.ts'
 import type { RetainedOutput } from './retained-output.ts'
+import { makeLogLookup } from './saved-search.ts'
 import { readHistoryRows, readSavedHistory } from './saved-thread-history.ts'
 import type { SavedRow } from './saved-thread-history.ts'
 import { makeLogReader, readEventSources } from './saved-thread-log.ts'
@@ -23,7 +24,7 @@ import {
   threadDatabaseReader,
 } from './thread-database.ts'
 import { assistantText, lifecycleEvent, receiptEvent } from './thread-event-filters.ts'
-import { makeThreadLog } from './thread-log.ts'
+import { makeLogSearch } from './thread-log.ts'
 import { isReaderAdmissionFailure, ThreadStoreError } from './thread-store-error.ts'
 import { ToolFailure } from './tool-registry.ts'
 
@@ -39,8 +40,6 @@ export { readSavedLog, referencesInRun } from './saved-thread-log.ts'
 
 export type { LogBounds } from './thread-log.ts'
 
-export { logRoom } from './thread-log.ts'
-
 const readError = (cause: unknown) => new ThreadStoreError({ operation: 'read', cause })
 
 const appendError = (cause: unknown) => new ThreadStoreError({ operation: 'append', cause })
@@ -53,10 +52,10 @@ export class ThreadStore extends Context.Service<
       events: ReadonlyArray<ThreadEvent>,
       from?: number,
       through?: number,
-      limit?: number,
     ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ToolFailure>
+    readonly searchLog: ReturnType<typeof makeLogLookup>
     readonly readLog: ReturnType<typeof makeLogReader>
-    readonly queryLog: Effect.Success<typeof makeThreadLog>
+    readonly queryLog: Effect.Success<typeof makeLogSearch>['query']
     readonly append: (
       threadId: ThreadId,
       event: ThreadEventData,
@@ -250,7 +249,7 @@ type EventDatabase = NonNullable<Effect.Success<ReturnType<typeof serverDatabase
 const makeStore = (
   sql: SqlClient.SqlClient,
   database: EventDatabase | undefined,
-  queryLog: ThreadStore['Service']['queryLog'],
+  search: Effect.Success<typeof makeLogSearch>,
   filename: string,
 ) => {
   const write = eventWriter(sql)
@@ -301,16 +300,17 @@ const makeStore = (
   }
 
   return ThreadStore.of({
-    evidence: (id, events, from, through, limit) =>
-      loadEvidence(sql, id, events, from, through, filename, limit).pipe(
+    evidence: (id, events, from, through) =>
+      loadEvidence(sql, id, events, from, through, filename).pipe(
         Effect.mapError((error) =>
           error._tag === 'ToolFailure'
             ? error
             : new ToolFailure({ message: 'Could not read retained output.' }),
         ),
       ),
-    readLog: makeLogReader(sql),
-    queryLog,
+    searchLog: makeLogLookup(sql, database?.writer.sql ?? sql, filename, search),
+    readLog: makeLogReader(sql, filename),
+    queryLog: search.query,
     ...storedCells(database?.writer.sql ?? sql, appendError, database),
     append: (threadId, event, output) =>
       commit(threadId, [event], output).pipe(Effect.map((saved) => Arr.getUnsafe(saved, 0))),
@@ -336,7 +336,7 @@ const makeStore = (
 }
 
 const storeForDatabase = Function.memoize((database: EventDatabase) =>
-  makeStore(database.reader, database, database.queryLog, database.filename),
+  makeStore(database.reader, database, database.search, database.filename),
 )
 
 const sqliteStore = (filename: string) =>
@@ -347,6 +347,6 @@ const sqliteStore = (filename: string) =>
 
       return database
         ? storeForDatabase(database)
-        : makeStore(sql, database, yield* makeThreadLog, filename)
+        : makeStore(sql, database, yield* makeLogSearch, filename)
     }).pipe(Effect.mapError((cause) => new ThreadStoreError({ operation: 'open', cause }))),
   )

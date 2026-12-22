@@ -65,6 +65,8 @@ const patchTool = compileTool({
     ),
 })
 
+export const patchFileOperations = patchTool.fileOperations
+
 export const makeApplyPatchWithCommit = (commit: typeof commitPatch) =>
   Effect.map(FileMutationLocks, (locks) =>
     patchTool.bind(({ input }, { workingDirectory }) =>
