@@ -220,7 +220,7 @@ type Feature = keyof typeof countedTags | keyof typeof flaggedTags | 'worker'
 type Candidate = {
   readonly threadId: string
   events: number
-  characters: number
+  bytes: number
   readonly features: Partial<Record<Feature, number>>
 }
 
@@ -228,18 +228,18 @@ type TagCount = {
   readonly threadId: string
   readonly tag: string
   readonly count: number
-  readonly characters: number
+  readonly bytes: number
   readonly flagged: number
 }
 
 const tagScan = `
-  SELECT thread_id AS threadId, tag, COUNT(*) AS count, SUM(characters) AS characters, SUM(flagged) AS flagged
+  SELECT thread_id AS threadId, tag, COUNT(*) AS count, SUM(bytes) AS bytes, SUM(flagged) AS flagged
   FROM (
     SELECT thread_id, tag, coalesce(
       CASE WHEN tag = 'ToolCallFinished' AND json_valid(payload)
-        THEN json_extract(payload, '$.outcome.zstd.characters') END,
-      length(payload)
-    ) AS characters,
+        THEN json_extract(payload, '$.outcome.zstd.bytes') END,
+      octet_length(payload)
+    ) AS bytes,
       CASE tag
         WHEN 'CellEnded' THEN instr(payload, '"InterruptedByRestart"') > 0
         WHEN 'InputQueued' THEN instr(payload, '"attachments":[{') > 0
@@ -269,12 +269,12 @@ const scanCandidates = (db: Database) => {
     const candidate = candidates.get(row.threadId) ?? {
       threadId: row.threadId,
       events: 0,
-      characters: 0,
+      bytes: 0,
       features: {},
     }
 
     candidate.events += row.count
-    candidate.characters += row.characters
+    candidate.bytes += row.bytes
 
     Object.assign(candidate.features, Object.fromEntries(featureCounts(row)))
 

@@ -158,6 +158,10 @@ test('recalls archived tool arguments across restart and respects later calls an
             .readForSequence(thread, sequence)
             .pipe(Effect.flatMap((events) => Effect.fromResult(recallEvents(events, { sequence }))))
 
+        expect(
+          yield* server.reader`SELECT sequence FROM thread_events WHERE output_zstd IS NOT NULL`,
+        ).toEqual([{ sequence: 8 }, { sequence: 16 }])
+
         const restored = yield* store.readForRun(thread)
 
         expect(restored.find(({ sequence }) => sequence === 16)).toMatchObject({

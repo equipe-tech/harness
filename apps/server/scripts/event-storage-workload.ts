@@ -79,7 +79,7 @@ const positionBatches = (groups: ReadonlyArray<Pick<StorageBatch, 'turn' | 'even
 const decodeFixture = Schema.decodeUnknownSync(
   Schema.NonEmptyArray(
     Schema.Struct({
-      turn: Schema.Natural,
+      turn: Schema.Natural.check(Schema.isLessThanOrEqualTo(0xff_ff_ff_ff)),
       events: Schema.NonEmptyArray(ThreadEventData),
     }),
   ),

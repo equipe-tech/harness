@@ -150,6 +150,11 @@ const scenario = Effect.gen(function* () {
     ])
 
     const latest = yield* observed(reader.readThread(idle))
+
+    const stored = external
+      .query('SELECT sequence FROM thread_events WHERE thread_id = ? AND output_zstd IS NOT NULL')
+      .values(idle)
+
     const firstAgentRead = yield* observed(store.read(idle))
 
     const subscribed = yield* Effect.gen(function* () {
@@ -214,7 +219,7 @@ const scenario = Effect.gen(function* () {
       reused,
       extension,
       uncached,
-      latest: { reads: latest.reads, result: latest.value.events.at(-1) },
+      latest: { reads: latest.reads, stored, result: latest.value.events.at(-1) },
       subscribed,
       reopened,
       firstAgentRead: firstAgentRead.reads,
@@ -265,6 +270,7 @@ test('a thread detail reads an unheld history in full and never adds it to the a
 test('a cold thread detail restores a compressed tool result in the same history query', () => {
   expect(result.latest).toMatchObject({
     reads: ['full'],
+    stored: [[6]],
     result: { sequence: 6, outcome: { _tag: 'Completed', content: 'lookup result'.repeat(128) } },
   })
 })
