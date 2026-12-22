@@ -1,5 +1,5 @@
 import { ProviderError } from '@harness/agent-loop/model-provider'
-import type { ThreadId } from '@harness/contracts/ids'
+import type { RunId, ThreadId } from '@harness/contracts/ids'
 import {
   Data,
   Deferred,
@@ -12,12 +12,14 @@ import {
 } from 'effect'
 import type { Clock, Scope } from 'effect'
 
+import type { ClaudeAccount } from './claude-accounts.ts'
 import type { ClaudeProcess } from './claude-process.ts'
 import type { ClaudeSession } from './session-plan.ts'
 import type { ToolExchange } from './tool-exchange.ts'
 
 export type Parked = {
   readonly process: ClaudeProcess
+  readonly confirmation?: { readonly runId: RunId; readonly account: ClaudeAccount }
   readonly state: ClaudeSession
   readonly held: ToolExchange | undefined
 }

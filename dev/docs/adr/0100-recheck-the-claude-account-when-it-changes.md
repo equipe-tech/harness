@@ -15,12 +15,12 @@ The Claude CLI records the signed-in account under `oauthAccount` in `.claude.js
 
 ## Decision
 
-1. The first request of a run in a provider confirms the account with `claude auth status`.
-2. Before each later request of that run, the provider reads the recorded account from the configuration directory that it confirmed. If the record still names the bound account, the request proceeds without a CLI check.
-3. If the record names another account, is missing, or cannot be read, the provider runs the CLI check. Only that check decides whether the account changed.
+1. The provider confirms the account with `claude auth status` for the first request of a run and before each new model process. A fallback after a refused history import needs its own check.
+2. Only a request that can continue on the same live process in the same run can reuse the confirmation. The provider reads the recorded account from the configuration directory it confirmed. A relative `CLAUDE_CONFIG_DIR` resolves from the CLI working directory. If the record still names the bound account, the request proceeds without a CLI check.
+3. If the record names another account, is missing, or cannot be read, the provider runs the CLI check. Only that check decides whether the account changed. A failed check discards the confirmation even if the old record returns.
 4. A check that times out or returns no verifiable status fails with `AccountCheckFailed`. The loop retries it within the budget of ADR-0021. A missing CLI remains `ProviderUnavailable`.
 
-The provider keeps the confirmed accounts of the last 128 runs in memory. A server restart or an evicted run causes a new CLI check.
+The confirmation lives with the parked process. Retiring the process discards the confirmation.
 
 ## Alternatives considered
 
@@ -32,8 +32,8 @@ The provider keeps the confirmed accounts of the last 128 runs in memory. A serv
 
 A sign-in through the Claude CLI is still detected before the next model request.
 The file is not a documented interface. If its format changes, each request falls back to the CLI check.
-A tool that replaces only the stored credential leaves the record unchanged. The provider then detects the change at the first request of the next run.
-Older versions of Harness cannot read a history that contains `AccountCheckFailed`.
+A tool that replaces only the stored credential can leave the record unchanged. The provider does not inspect credentials. It relies on the CLI to report the change at the next check, before a new run or process can use the history.
+Older versions of Harness cannot read a history that contains `AccountCheckFailed`. A [desktop backout](../runbooks/publish-desktop.md#back-out) must keep the decoder and labels for that reason.
 
 ## References
 

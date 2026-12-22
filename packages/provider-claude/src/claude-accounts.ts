@@ -23,7 +23,7 @@ import { ChildProcess } from 'effect/process'
 import { launchEnvironment } from './claude-launch.ts'
 import type { ClaudeLaunch } from './claude-process.ts'
 import { unavailable } from './claude-process.ts'
-import { accountKey, recordedAccountReader, resolveForRuns } from './recorded-account.ts'
+import { accountKey, configuredCommand } from './recorded-account.ts'
 
 export const defaultAccountsDirectory = join(homedir(), '.harness', 'claude-accounts')
 
@@ -220,7 +220,7 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
   const changes = yield* Semaphore.make(1)
   const launchChecks = yield* Semaphore.make(launchCheckLimit)
   const scans = yield* Semaphore.make(probeLimit)
-  const recordedAccount = yield* recordedAccountReader(fs, command.env)
+  const commandFor = yield* configuredCommand(command)
 
   const onlyCli = Effect.map(
     accountEntries(fs, root),
@@ -233,7 +233,7 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
 
       const [found, failures] = yield* Effect.partition(
         [undefined, ...directories],
-        (directory) => scans.withPermit(readAccount(spawner, { ...command, cwd }, directory)),
+        (directory) => scans.withPermit(readAccount(spawner, commandFor(cwd), directory)),
         { concurrency: probeLimit },
       )
 
@@ -417,7 +417,7 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
       return accounts
     })
 
-    const launch = { ...command, cwd }
+    const launch = commandFor(cwd)
     const verify = signInChecks(spawner, launch, launchChecks)
 
     const bind = Effect.gen(function* () {
@@ -469,15 +469,14 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
         return found
       })
 
-    const resolve = resolveForRuns(recordedAccount, bind, find)
-
     return {
+      command: launch,
       inspect,
       list,
       fresh,
       find,
+      verify,
       bind,
-      resolve,
       onlyCli,
       signedInAs,
       retain,

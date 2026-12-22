@@ -4,12 +4,31 @@ import { join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provider'
 import { RunId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, FileSystem, Option, PlatformError, Queue, Stream } from 'effect'
-import { ChildProcessSpawner } from 'effect/process'
+import {
+  Deferred,
+  Effect,
+  Fiber,
+  FileSystem,
+  Layer,
+  Option,
+  PlatformError,
+  Queue,
+  Stream,
+} from 'effect'
+import type { Redacted } from 'effect'
+import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import { TestClock } from 'effect/testing'
 
 import { makeClaudeAccounts } from './claude-accounts.ts'
-import { stubCommand, stubLayer } from './provider-claude.fixture.ts'
+import {
+  assistant,
+  readEvents,
+  request,
+  stubCommand,
+  stubLayer,
+  user,
+} from './provider-claude.fixture.ts'
+import { makeClaudeLayers } from './provider-claude.ts'
 
 const inspect = Effect.fnUntraced(function* (
   status: string,
@@ -285,96 +304,202 @@ test('checks each directory once per burst and never joins a sign-in check alrea
   })
 })
 
-const signIns = Effect.gen(function* () {
+const signIns = Effect.fnUntraced(function* (
+  scenario: 'normal' | 'relative' | 'fallback' = 'normal',
+) {
   const fs = yield* FileSystem.FileSystem
-  const home = yield* fs.makeTempDirectoryScoped()
+  const cwd = yield* fs.makeTempDirectoryScoped()
+  const home = join(cwd, 'config')
   const platform = yield* ChildProcessSpawner.ChildProcessSpawner
   const config = join(home, '.claude.json')
-  let checks = 0
-  let hang = false
+  const checks: Array<string | Redacted.Redacted<string> | undefined> = []
+  const launches: Array<string | Redacted.Redacted<string> | undefined> = []
   const hung = yield* Queue.unbounded<void>()
+  const cli = { hang: false, missing: false }
 
-  const signIn = (email: string) =>
-    Effect.all([
-      fs.writeFileString(join(home, 'stub-email'), email),
-      fs.writeFileString(
-        config,
-        JSON.stringify({ oauthAccount: { emailAddress: email, organizationUuid: 'stub-org' } }),
-      ),
-    ])
+  const signIn = (email: string) => fs.writeFileString(join(home, 'stub-email'), email)
+
+  const record = (email: string) =>
+    fs.writeFileString(
+      config,
+      JSON.stringify({ oauthAccount: { emailAddress: email, organizationUuid: 'stub-org' } }),
+    )
+
+  yield* fs.makeDirectory(home)
 
   yield* signIn('one@example.com')
 
-  const forDirectory = yield* makeClaudeAccounts(
-    ChildProcessSpawner.make((command) => {
-      checks++
+  yield* record('one@example.com')
 
-      return hang
-        ? Effect.andThen(Queue.offer(hung, undefined), Effect.never)
-        : platform.spawn(command)
-    }),
-    fs,
-    { ...stubCommand, env: { CLAUDE_CONFIG_DIR: home }, cwd: home, cacheTtl: '1h' },
-    join(home, 'accounts'),
-  )
+  const spawner = ChildProcessSpawner.make((command) => {
+    if (ChildProcess.isStandardCommand(command)) {
+      const directory = command.options.env?.CLAUDE_CONFIG_DIR
 
-  const accounts = forDirectory(home)
+      if (command.args.includes('status')) {
+        checks.push(directory)
 
-  const resolve = (run: string, account?: string) =>
-    Effect.sync(() => {
-      checks = 0
-    }).pipe(
-      Effect.andThen(accounts.resolve(RunId.make(run), Option.fromUndefinedOr(account))),
-      Effect.map((found) => ({ label: Option.getOrUndefined(found)?.label, checks })),
+        if (cli.hang) {
+          return Effect.andThen(Queue.offer(hung, undefined), Effect.never)
+        }
+      } else if (command.args.includes('stream-json')) {
+        launches.push(directory)
+
+        if (scenario === 'fallback' && launches.length === 2) {
+          return Effect.andThen(signIn('other@example.com'), platform.spawn(command))
+        }
+      }
+    }
+
+    return cli.missing
+      ? Effect.fail(
+          PlatformError.systemError({ _tag: 'NotFound', module: 'ChildProcess', method: 'spawn' }),
+        )
+      : platform.spawn(command)
+  })
+
+  const layers = yield* makeClaudeLayers({
+    ...stubCommand,
+    cwd,
+    accountsDirectory: join(cwd, 'accounts'),
+    env: {
+      CLAUDE_CONFIG_DIR: scenario === 'relative' ? 'config' : home,
+      STUB_REFUSE_IMPORT: scenario === 'fallback' ? '1' : '0',
+    },
+  }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner))
+
+  const context = yield* Layer.build(layers())
+
+  const run = (input: ReturnType<typeof request>) =>
+    Effect.provideContext(readEvents(input), context)
+
+  const first = request([user('follow-up')])
+  const [bound] = yield* run(first)
+
+  if (bound?._tag !== 'AccountBound') {
+    return yield* Effect.die('Expected a signed-in account')
+  }
+
+  const next = (prior: typeof first, turn: number) =>
+    request(
+      [
+        ...prior.messages,
+        assistant(prior, [{ _tag: 'AssistantText', text: `turn ${turn}` }]),
+        user('follow-up'),
+      ],
+      { account: Option.some(bound.account) },
     )
-
-  const id = Option.getOrThrow(yield* accounts.resolve(RunId.make('first'), Option.none())).id
 
   return {
     fs,
     config,
-    id,
-    resolve,
-    signIn,
+    home,
+    checks,
+    launches,
+    cli,
     hung,
-    hang: Effect.sync(() => {
-      hang = true
-    }),
+    signIn,
+    record,
+    run,
+    next,
+    follow: next(first, 1),
   }
 })
 
-test('a run repeats the sign-in check only after the recorded account changes', () =>
+test('only a live continuation of the same run can reuse a matching record in the CLI directory', () =>
   Effect.gen(function* () {
-    const { fs, config, id, resolve, signIn } = yield* signIns
+    const { run, follow, next, home, checks, launches } = yield* signIns('relative')
 
-    expect(yield* resolve('first', id)).toEqual({ label: 'one@example.com', checks: 0 })
+    yield* run(follow)
 
-    const next = yield* resolve('second', id)
+    expect(checks).toEqual([home])
+    expect(launches).toEqual([home])
 
-    expect(next.label).toBe('one@example.com')
-    expect(next.checks).toBeGreaterThan(0)
+    yield* run({ ...next(follow, 2), runId: RunId.make('second') })
+
+    expect(checks).toEqual([home, home])
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
+
+test('the CLI decides whether a conflicting or unreadable record means the account changed', () =>
+  Effect.gen(function* () {
+    const { run, follow, next, record, checks, launches, fs, config, signIn } = yield* signIns()
+
+    yield* record('other@example.com')
+
+    expect(yield* run(follow)).toContainEqual(
+      expect.objectContaining({
+        _tag: 'ItemClosed',
+        item: { _tag: 'AssistantText', text: 'turn 2' },
+      }),
+    )
+
+    expect(checks).toHaveLength(2)
 
     yield* fs.writeFileString(config, '{')
 
-    const unreadable = yield* resolve('first', id)
+    const third = next(follow, 2)
 
-    expect(unreadable.label).toBe('one@example.com')
-    expect(unreadable.checks).toBeGreaterThan(0)
+    yield* run(third)
+
+    expect(checks).toHaveLength(3)
 
     yield* signIn('other@example.com')
 
-    expect((yield* resolve('first', id)).label).toBeUndefined()
+    yield* record('other@example.com')
+
+    expect((yield* Effect.flip(run(next(third, 3)))).reason).toBe('AccountChanged')
+    expect(launches).toHaveLength(1)
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
 
-test('a sign-in check that times out can be retried and never interrupts a confirmed run', () =>
+test('a replacement process cannot replay history on a different sign-in behind a stale record', () =>
   Effect.gen(function* () {
-    const { id, resolve, hang, hung } = yield* signIns
+    const { run, follow, launches, signIn } = yield* signIns()
 
-    yield* hang
+    yield* signIn('other@example.com')
 
-    expect((yield* resolve('first', id)).label).toBe('one@example.com')
+    const replacement = { ...follow, systemPrompt: 'Changed instructions' }
 
-    const slow = yield* resolve('second', id).pipe(Effect.flip, Effect.forkChild)
+    expect(yield* Effect.result(run(replacement))).toMatchObject({
+      failure: { reason: 'AccountChanged' },
+    })
+
+    expect(launches).toHaveLength(1)
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
+
+test('a rejected import rechecks the sign-in before a labeled replay', () =>
+  Effect.gen(function* () {
+    const { run, follow, launches } = yield* signIns('fallback')
+    const replacement = { ...follow, systemPrompt: 'Changed instructions' }
+
+    expect(yield* Effect.result(run(replacement))).toMatchObject({
+      failure: { reason: 'AccountChanged' },
+    })
+
+    expect(launches).toHaveLength(2)
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
+
+test('a missing CLI stays unavailable when a confirmed run loses its account record', () =>
+  Effect.gen(function* () {
+    const { fs, config, cli, run, follow } = yield* signIns()
+
+    yield* fs.remove(config)
+
+    cli.missing = true
+
+    expect((yield* Effect.flip(run(follow))).reason).toBe('ProviderUnavailable')
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
+
+test('a failed recheck invalidates a live confirmation even if the matching record returns', () =>
+  Effect.gen(function* () {
+    const { cli, hung, run, follow, next, fs, config, record, signIn } = yield* signIns()
+
+    cli.hang = true
+
+    yield* run(follow)
+
+    yield* fs.remove(config)
+
+    const third = next(follow, 2)
+    const slow = yield* run(third).pipe(Effect.flip, Effect.forkChild)
 
     const expire = Queue.take(hung).pipe(
       Effect.andThen(TestClock.adjust(0)),
@@ -385,4 +510,14 @@ test('a sign-in check that times out can be retried and never interrupts a confi
     const failure = yield* Effect.raceFirst(Fiber.join(slow), expire)
 
     expect(failure.reason).toBe('AccountCheckFailed')
+
+    cli.hang = false
+
+    yield* record('one@example.com')
+
+    yield* signIn('other@example.com')
+
+    expect(yield* Effect.result(run(third))).toMatchObject({
+      failure: { reason: 'AccountChanged' },
+    })
   }).pipe(Effect.scoped, Effect.provide([BunServices.layer, TestClock.layer()]), Effect.runPromise))
