@@ -17,10 +17,11 @@ A replay of recorded histories used 410 threads from one local database. The med
 Keep the server as the only timeline projection owner. Send the changed part of the timeline, and project only the events that can still change it. This supersedes the full-timeline consequence of [ADR-0059](0059-send-read-status-separately-from-thread-detail.md).
 
 1. A subscription starts with `Detail`. A client that sends `x-harness-thread-patch: 1` then receives `Patch { from, thread, timeline }`. Other clients keep receiving `Detail`.
-2. `from` is the sequence of the previous frame of the same subscription. A patch replaces ranges of entries, or a range of steps in one work block.
+2. The base is the timeline of the last `Detail` or `Patch` sent to the subscription, and `from` is its thread sequence. `Streaming` and `Metadata` frames do not move the base. Each edit addresses the base timeline and replaces a range of entries, or a range of steps in one work block.
 3. The browser applies a patch only to the same thread at `from`. A patch that does not fit ends the watch as unavailable. The normal retry opens a subscription that starts with `Detail`.
 4. The server keeps the projected entries before the latest run boundary that no earlier run or cell crosses. It reuses them only for the same event objects at the start and at the boundary.
-5. Opening a thread still sends its whole timeline.
+5. The server keeps the bases of all subscriptions within an estimated 32 MiB and drops the least recently updated first. A subscription without a base receives a `Detail`. The preview server always sends `Detail`.
+6. Opening a thread still sends its whole timeline.
 
 ## Invariants
 
@@ -36,7 +37,7 @@ Keep the server as the only timeline projection owner. Send the changed part of 
 
 ## Consequences
 
-Frame size follows the change instead of the thread. Each subscription holds a reference to its last timeline. The server keeps one sealed prefix per cached history, and its entries are shared with the last projection.
+Frame size follows the change instead of the thread. Each subscription holds its last timeline within the shared budget. Open watches above that budget cost as much as full details. The server keeps one sealed prefix per cached history, and its entries are shared with the last projection.
 
 A single long run has no closed boundary, so its projection still covers the whole run. A short thread pays a small cost to look for the boundary. The first frame and reconnects keep their size. Revisit opening windows if the share of timelines above 256 KB grows.
 
@@ -44,5 +45,5 @@ A single long run has no closed boundary, so its projection still covers the who
 
 - [Timeline patch](../../../packages/contracts/src/timeline-patch.ts) and [live RPC contract](../../../packages/contracts/src/workspace-rpc.ts)
 - [Timeline projection](../../../apps/server/src/timeline-projection.ts) and [run boundary](../../../apps/server/src/run-boundary.ts)
-- [Thread watcher](../../../apps/server/src/thread-watch.ts) and [browser frame handling](../../../apps/web/src/workspace/services/thread-frames.ts)
+- [Thread watcher](../../../apps/server/src/thread-watch.ts), [timeline bases](../../../apps/server/src/timeline-bases.ts) and [browser frame handling](../../../apps/web/src/workspace/services/thread-frames.ts)
 - [Benchmark](../../../apps/server/scripts/benchmark-thread-patch.ts)
