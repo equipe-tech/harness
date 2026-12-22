@@ -4,9 +4,8 @@ import type { Question } from '@harness/contracts/question'
 import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
-import { Context, Effect, Layer, Option, Result, Schema, SchemaIssue } from 'effect'
+import { Context, Layer, Option, Result, Schema, SchemaIssue } from 'effect'
 
-import { appendHistory } from './history-lineage.ts'
 import { speeds, thinkingLevels } from './model-provider.ts'
 import type { ModelCapability } from './model-provider.ts'
 import { isQueuedInput, submittedInput } from './thread-projections.ts'
@@ -19,7 +18,6 @@ import {
 } from './thread-status.ts'
 import type { DelegatedTask, OpenTask, WorkerCall } from './thread-status.ts'
 import type { ThreadStore } from './thread-store.ts'
-import type { ToolOutcomeProjection } from './tool-pipeline.ts'
 import { toolDefinition } from './tool-registry.ts'
 import { messageInputId, taskInputId } from './worker-input-id.ts'
 
@@ -447,52 +445,3 @@ export const recordRunEnd = (
     ...closeOpenTasks(history, runId),
     failure ? { _tag: 'RunEnded', runId, failure } : { _tag: 'RunEnded', runId },
   ])
-
-const replyEvents = (
-  { runId, toolCallId }: DelegatedTask,
-  call: WorkerCall,
-  reply: WorkerReply,
-  outcome: ToolOutcome,
-): ReadonlyArray<ThreadEventData> => [
-  reply._tag === 'Asked'
-    ? { _tag: 'TaskAsked', runId, toolCallId, questions: reply.questions }
-    : { _tag: 'TaskFinished', runId, toolCallId },
-  { _tag: 'ToolCallFinished', runId, toolCallId: call.toolCallId, outcome },
-]
-
-export const collectWorkerReplies = Effect.fnUntraced(function* (
-  store: ThreadStore['Service'],
-  threadId: ThreadId,
-  history: ReadonlyArray<ThreadEvent>,
-  project: ToolOutcomeProjection,
-) {
-  const tasks = projectOpenTasks(history)
-
-  if (tasks.length === 0) {
-    return history
-  }
-
-  const collected = yield* Effect.forEach(tasks, ({ task, pending }) =>
-    Effect.gen(function* () {
-      if (pending === undefined) {
-        return []
-      }
-
-      const reply = projectCallReply(yield* store.read(pending.worker), pending)
-
-      if (Option.isNone(reply)) {
-        return []
-      }
-
-      const outcome = yield* project(reply.value.outcome, {
-        threadId,
-        runId: pending.runId,
-        toolCallId: pending.toolCallId,
-      })
-
-      return yield* store.appendBatch(threadId, replyEvents(task, pending, reply.value, outcome))
-    }),
-  )
-
-  return appendHistory(history, collected.flat())
-})

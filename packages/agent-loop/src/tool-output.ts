@@ -1,12 +1,17 @@
 import { basename, dirname, join } from 'node:path'
 
 import type { ThreadId } from '@harness/contracts/ids'
-import { Context, Data, Effect, FileSystem, Layer, Option, Result } from 'effect'
+import { ByteSize, Context, Data, Effect, FileSystem, Layer, Option, Result } from 'effect'
 import type { PlatformError } from 'effect'
 
 import { bytesPerToken, outputPreview } from './bounded-output.ts'
+import type { RetainedOutput } from './retained-output.ts'
 import type { ToolOutcomeProjection } from './tool-pipeline.ts'
 import type { ToolCallIdentity } from './tool-registry.ts'
+
+export const RetainToolOutput = Context.Reference<
+  ((preview: string, output: RetainedOutput) => void) | undefined
+>('@harness/agent-loop/RetainToolOutput', { defaultValue: () => undefined })
 
 export const toolOutputLimit = 50 * 1024
 
@@ -45,6 +50,120 @@ const spillNotice = (path: string | undefined, truncated: boolean) => {
     : `\n[Output truncated. Could not save the ${label.toLowerCase()}.]`
 }
 
+const spillDirectory = (database: string, id: ThreadId) => {
+  const key = hash(JSON.stringify([basename(database), id]))
+
+  return join(dirname(database), `harness-tool-output-${key}`)
+}
+
+const privateFile = (info: FileSystem.File.Info) => {
+  const user = process.getuid?.()
+
+  return (
+    info.type === 'File' &&
+    (info.mode & 0o077) === 0 &&
+    (user === undefined || Option.getOrUndefined(info.uid) === user) &&
+    Option.getOrUndefined(info.nlink) === 1n
+  )
+}
+
+const readSpill = Effect.fnUntraced(function* (
+  fs: FileSystem.FileSystem,
+  path: string,
+  remaining: number,
+) {
+  const info = yield* fs.lstat(path)
+
+  if (!privateFile(info) || ByteSize.toBigInt(info.size) > BigInt(remaining)) {
+    return undefined
+  }
+
+  const file = yield* fs.open(path, { flag: 'r', noFollow: true })
+  const opened = yield* file.stat
+
+  if (
+    !privateFile(opened) ||
+    opened.dev !== info.dev ||
+    Option.getOrUndefined(opened.ino) !== Option.getOrUndefined(info.ino)
+  ) {
+    return undefined
+  }
+
+  const size = Number(ByteSize.toBigInt(info.size))
+  const bytes = new Uint8Array(size + 1)
+  let offset = 0
+
+  while (offset < bytes.byteLength) {
+    const count = yield* file.read(bytes.subarray(offset))
+
+    if (!count) {
+      break
+    }
+
+    offset += count
+  }
+
+  return offset === size ? bytes.subarray(0, offset) : undefined
+})
+
+const matchesPreview = (full: string, shown: string) => {
+  let head = 0
+
+  while (head < shown.length && shown[head] === full[head]) {
+    head++
+  }
+
+  if (head === shown.length) {
+    return true
+  }
+
+  let tail = 0
+
+  while (tail < shown.length && shown.at(-1 - tail) === full.at(-1 - tail)) {
+    tail++
+  }
+
+  const gap = shown.indexOf('…', Math.max(0, shown.length - 1 - tail))
+
+  return gap >= 0 && gap <= head
+}
+
+export const readLegacyOutput = (
+  filename: string,
+  identity: ToolCallIdentity,
+  preview: string,
+  remaining: number,
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const root = spillDirectory(yield* fs.realPath(filename), identity.threadId)
+    const path = join(root, fileName(identity))
+    const partial = preview.endsWith(spillNotice(path, true))
+    const notice = spillNotice(path, partial)
+
+    if (!preview.endsWith(notice)) {
+      return
+    }
+
+    yield* checkDirectory(yield* fs.lstat(root))
+
+    const bytes = yield* readSpill(fs, path, remaining)
+
+    if (!bytes) {
+      return
+    }
+
+    const full = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes)
+    const shown = preview.slice(0, -notice.length)
+
+    if (matchesPreview(full, shown)) {
+      return { full, partial, size: bytes.byteLength }
+    }
+  }).pipe(
+    Effect.scoped,
+    Effect.catch(() => Effect.succeed(undefined)),
+  )
+
 export class ToolOutputSpill extends Context.Service<
   ToolOutputSpill,
   {
@@ -78,11 +197,7 @@ export class ToolOutputSpill extends Context.Service<
         const fs = yield* FileSystem.FileSystem
         const database = yield* fs.realPath(filename)
 
-        return (id: ThreadId) => {
-          const key = hash(JSON.stringify([basename(database), id]))
-
-          return Effect.succeed(join(dirname(database), `harness-tool-output-${key}`))
-        }
+        return (id: ThreadId) => Effect.succeed(spillDirectory(database, id))
       }),
     )
   }
@@ -157,7 +272,13 @@ export class ToolOutputSpill extends Context.Service<
           const limit = Math.max(0, Math.min(budget, space))
           const preview = outputPreview(bytes.subarray(prefixLength), limit, gap)
 
-          return (preview ? prefix + preview : prefix.trimEnd()) + notice
+          const rendered = (preview ? prefix + preview : prefix.trimEnd()) + notice
+
+          const retain = yield* RetainToolOutput
+
+          retain?.(rendered, { bytes, partial: truncated })
+
+          return rendered
         })
 
         const project: ToolOutcomeProjection = Effect.fnUntraced(function* (outcome, identity) {

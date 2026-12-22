@@ -7,6 +7,7 @@ import { Schema } from 'effect'
 import { serializeSqlError } from './database-protocol.ts'
 import type { AppendReceipt, AppendResult, AppendWrite } from './database-protocol.ts'
 import { applyCell } from './database-worker-cell.ts'
+import { insertOutput, linkOutput, packOutput } from './retained-output.ts'
 import { storeEventPayload } from './stored-tool-output.ts'
 
 const maxSequenceSql =
@@ -34,7 +35,9 @@ const prepare = (write: AppendWrite) => {
     const encoded = encodeAppendBatch(write)
     const events = encoded.events.map(storeEventPayload)
 
-    return { _tag: 'Ready' as const, encoded: { ...encoded, events }, write }
+    const retained = packOutput(write.events.at(-1), write.lastOutput)
+
+    return { _tag: 'Ready' as const, encoded: { ...encoded, events }, write, retained }
   } catch (error) {
     return rejected(error)
   }
@@ -42,7 +45,7 @@ const prepare = (write: AppendWrite) => {
 
 const insertBatch = (
   db: Database,
-  { encoded, write }: Extract<ReturnType<typeof prepare>, { _tag: 'Ready' }>,
+  { encoded, write, retained }: Extract<ReturnType<typeof prepare>, { _tag: 'Ready' }>,
 ): AppendResult => {
   const cell = write.cell && applyCell(db, write)
 
@@ -67,6 +70,14 @@ const insertBatch = (
     const receipt = { sequence: ThreadSequence.make(next), recordedAt: encoded.recordedAt }
 
     receipts.push(cell ? { ...receipt, cell } : receipt)
+  }
+
+  if (retained) {
+    const { key, size, body, checksum, receipt, partial } = retained
+
+    db.query(insertOutput).run(encoded.threadId, key, size, body, checksum)
+
+    db.query(linkOutput).run(encoded.threadId, next, key, receipt, partial)
   }
 
   return { _tag: 'Committed', receipts }

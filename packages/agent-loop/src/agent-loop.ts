@@ -23,12 +23,7 @@ import { recoverRun, runStartReader } from './run-recovery.ts'
 import { makeModelRequest } from './run-request.ts'
 import { makeResponseRunner, responseFailure } from './run-response.ts'
 import type { Run, Streaming } from './run-response.ts'
-import {
-  collectWorkerReplies,
-  recordRunEnd,
-  taskContinuation,
-  TaskDelegation,
-} from './task-delegation.ts'
+import { recordRunEnd, taskContinuation, TaskDelegation } from './task-delegation.ts'
 import { makeTextDeltas } from './text-deltas.ts'
 import type { TextDelta } from './text-deltas.ts'
 import {
@@ -50,6 +45,7 @@ import type { ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
 import { makeToolPipeline } from './tool-pipeline.ts'
 import { registryFileOperations, ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
+import { collectWorkerReplies } from './worker-replies.ts'
 
 type Catalog = (delegates: boolean) => ReturnType<typeof codeModeCatalog>
 

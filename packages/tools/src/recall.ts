@@ -5,7 +5,7 @@ import {
   readReferencedInput,
 } from '@harness/agent-loop/thread-recall'
 import type { LogBounds } from '@harness/agent-loop/thread-store'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { logRoom, ThreadStore } from '@harness/agent-loop/thread-store'
 import { compileTool, ToolFailure } from '@harness/agent-loop/tool-registry'
 import { ThreadId } from '@harness/contracts/ids'
 import type { RunId } from '@harness/contracts/ids'
@@ -161,6 +161,19 @@ export const makeRecall = Effect.gen(function* () {
     )
   }
 
+  const queryLog = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    events: ReadonlyArray<ThreadEvent>,
+    log: NonNullable<(typeof recallArguments.Type)['log']>,
+  ) {
+    const room = log.search === undefined || log.source === 'user' ? 0 : logRoom(events, log)
+
+    const evidence =
+      room > 0 ? yield* store.evidence(threadId, events, log.from, log.through, room) : events
+
+    return JSON.stringify(yield* store.queryLog(threadId, evidence, log))
+  })
+
   const readLocal = (threadId: ThreadId, { log, ...request }: typeof recallArguments.Type) => {
     const sequence = recallSequence(request)
 
@@ -176,12 +189,19 @@ export const makeRecall = Effect.gen(function* () {
             ),
           )
 
+    if (log) {
+      return history.pipe(Effect.flatMap((events) => queryLog(threadId, events, log)))
+    }
+
+    const { userQuery, through = sequence, asOf = Number.MAX_SAFE_INTEGER } = request
+
     return history.pipe(
       Effect.flatMap((events) =>
-        log
-          ? Effect.map(store.queryLog(threadId, events, log), (result) => JSON.stringify(result))
-          : Effect.fromResult(recallEvents(events, request)),
+        userQuery === undefined
+          ? store.evidence(threadId, events, request.sequence, Math.min(through ?? asOf, asOf))
+          : Effect.succeed(events),
       ),
+      Effect.flatMap((events) => Effect.fromResult(recallEvents(events, request))),
     )
   }
 

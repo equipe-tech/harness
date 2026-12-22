@@ -20,6 +20,7 @@ const history = Effect.gen(function* () {
   const filename = join(workingDirectory, 'threads.sqlite')
   const context = yield* Layer.build(ThreadStore.sqlite(filename))
   const tool = yield* makeRecall.pipe(Effect.provide(context))
+  const store = yield* ThreadStore.pipe(Effect.provide(context))
 
   const save = (...events: ReadonlyArray<Schema.Json>) => {
     using db = new Database(filename)
@@ -43,7 +44,7 @@ const history = Effect.gen(function* () {
       Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))),
     )
 
-  return { save, lookup, recall }
+  return { filename, store, save, lookup, recall }
 }).pipe(Effect.provide(BunFileSystem.layer))
 
 const completed = (item: Schema.Json) => ({
@@ -64,6 +65,91 @@ const queued = (inputId: string, text: string) => ({
 })
 
 const accepted = (inputId: string) => ({ _tag: 'InputAccepted', inputId, runId })
+
+const preview = (call: string) => ({
+  _tag: 'ToolCallFinished',
+  runId,
+  toolCallId: call,
+  outcome: { _tag: 'Completed', content: '[Output truncated. Could not save the full output.]' },
+})
+
+const retained = (call: string, bytes: Uint8Array) =>
+  [
+    {
+      _tag: 'ToolCallFinished',
+      runId,
+      toolCallId: ToolCallId.make(call),
+      outcome: {
+        _tag: 'Completed',
+        content: '[Output truncated. Could not save the full output.]',
+      },
+    },
+    { bytes, partial: false },
+  ] as const
+
+test('a search of user messages does not read retained tool output', () =>
+  Effect.gen(function* () {
+    const { filename, save, recall } = yield* history
+
+    save(queued('seat', 'Window'), accepted('seat'), preview('lookup'))
+
+    using db = new Database(filename)
+
+    db.run('DROP TABLE thread_output_refs')
+
+    expect(yield* recall({ userQuery: 'window' })).toBe(
+      '{"events":[{"sequence":1,"label":"user input","text":"Window"}]}',
+    )
+  }).pipe(Effect.scoped, Effect.runPromise))
+
+test('a snapshot range ignores retained output that arrived after the snapshot', () =>
+  Effect.gen(function* () {
+    const { store, recall } = yield* history
+
+    yield* store.append(threadId, ...retained('inside', Buffer.from('Gate A6')))
+
+    yield* store.append(threadId, ...retained('later', Buffer.alloc(32 * 1024 * 1024, 'x')))
+
+    expect(yield* recall({ sequence: 1, through: 2, asOf: 1 })).toContain('Gate A6')
+  }).pipe(Effect.scoped, Effect.runPromise))
+
+test('a log reads the saved previews when the retained output exceeds its text limit', () =>
+  Effect.gen(function* () {
+    const { store, lookup } = yield* history
+
+    yield* Effect.forEach(Array.from({ length: 9 }).keys(), (call) =>
+      store.append(threadId, ...retained(`call-${call}`, Buffer.alloc(1_000_000, String(call)))),
+    )
+
+    expect(yield* lookup({ limit: 1 })).toMatchObject({
+      counts: { user: 0, assistant: 0, tool: 9 },
+      events: [{ sequence: 9, text: expect.stringContaining('[Output truncated.') }],
+      more: true,
+    })
+  }).pipe(Effect.scoped, Effect.runPromise))
+
+test('a log search reads the newest retained output that fits its text limit', () =>
+  Effect.gen(function* () {
+    const { store, lookup } = yield* history
+
+    yield* Effect.forEach(Array.from({ length: 9 }).keys(), (call) =>
+      store.append(
+        threadId,
+        ...retained(`call-${call}`, Buffer.from(`gate${call} `.padEnd(1_000_000, 'x '))),
+      ),
+    )
+
+    expect(yield* lookup({ search: 'gate8' })).toMatchObject({
+      counts: { user: 0, assistant: 0, tool: 9 },
+      events: [{ sequence: 9, text: expect.stringContaining('gate8') }],
+    })
+
+    expect(yield* lookup({ search: 'gate0' })).toMatchObject({ events: [] })
+
+    expect(yield* lookup({ search: 'gate0', through: 1 })).toMatchObject({
+      events: [{ sequence: 1, text: expect.stringContaining('gate0') }],
+    })
+  }).pipe(Effect.scoped, Effect.runPromise))
 
 test('recalls one message without decoding an unrelated invalid event', async () => {
   await Effect.gen(function* () {
