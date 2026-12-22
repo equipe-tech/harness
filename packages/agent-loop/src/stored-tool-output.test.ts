@@ -119,13 +119,25 @@ test('an unfiltered log counts the uncompressed bytes up to exactly 32 MiB', () 
     yield* ThreadStore.use((store) =>
       Effect.gen(function* () {
         const content = 'x'.repeat(33_554_432 - JSON.stringify(reply('')).length)
+        const over = ThreadId.make('over')
         const saved = yield* store.append(thread, reply(content))
+
+        yield* store.append(over, reply(content + 'x'))
+
+        using db = new Database(filename, { readonly: true })
+
+        expect(
+          db
+            .query(
+              `SELECT json_extract(payload, '$.outcome.zstd.bytes') FROM thread_events
+              WHERE output_zstd IS NOT NULL ORDER BY thread_id`,
+            )
+            .values(),
+        ).toEqual([[33_554_432], [33_554_433]])
 
         expect(yield* store.readLog(thread, {})).toEqual([saved])
 
-        yield* store.append(thread, reply(''))
-
-        expect((yield* Effect.flip(store.readLog(thread, {}))).message).toBe(
+        expect((yield* Effect.flip(store.readLog(over, {}))).message).toBe(
           'Log exceeds the read budget. Narrow from, through or source.',
         )
       }),
