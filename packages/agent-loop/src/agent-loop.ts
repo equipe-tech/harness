@@ -9,11 +9,11 @@ import type { Stream } from 'effect'
 import { AttachmentStore } from './attachment-store.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
 import { codeModeCatalog, codeModeTools } from './code-mode-tools.ts'
-import { MemoryReader } from './context-memory.ts'
 import { instructionLoader } from './directory-instructions.ts'
 import { appendHistory } from './history-lineage.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import { QuotaLedger } from './quota-ledger.ts'
+import { replayableMemory } from './request-memory.ts'
 import { firstRequest, recoverResponse } from './response-recovery.ts'
 import type { RequestStart } from './response-recovery.ts'
 import { retriesAfter } from './response-retry.ts'
@@ -99,7 +99,7 @@ export class AgentLoop extends Context.Service<
       const directories = yield* ToolWorkingDirectory
       const output = yield* ToolOutputSpill
       const settings = yield* ModelSettings
-      const memory = Option.getOrUndefined(yield* Effect.serviceOption(MemoryReader))
+      const memory = yield* replayableMemory(provider, settings.model)
       const cells = yield* CodeModeCells.make
       const deltas = yield* makeTextDeltas
       const threads = yield* RcMap.make({ lookup: (_threadId: ThreadId) => makeControl })

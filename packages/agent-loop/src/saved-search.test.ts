@@ -6,7 +6,7 @@ import { BunFileSystem } from '@effect/platform-bun'
 import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { AttachmentId } from '@harness/contracts/input-attachment'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
-import { Effect, FileSystem } from 'effect'
+import { Deferred, Effect, Fiber, FileSystem } from 'effect'
 import { Statement } from 'effect/sql'
 
 import { threadDatabaseWorkers } from './thread-database.ts'
@@ -89,6 +89,12 @@ test('ranked search resumes after restart, indexes a late acceptance once and is
         ])
 
         using db = new Database(filename)
+
+        expect(
+          db
+            .query('SELECT sequence FROM thread_search_records WHERE thread_id = ? ORDER BY id')
+            .values(id),
+        ).toEqual([[2], [1]])
 
         expect(
           db.query('SELECT through,records FROM thread_search_state ORDER BY thread_id').all(),
@@ -492,5 +498,134 @@ test('a filtered search keeps the ranking corpus of the whole thread', () =>
 
       expect(count).toBe(0)
       expect(positions(value)).toEqual([300, 299, 298, 297, 296])
+    }),
+  ))
+
+test('reopening a database without search storage installs it and keeps the postings', () =>
+  Effect.gen(function* () {
+    const filename = yield* storage
+
+    const standalone = <A, E>(program: Effect.Effect<A, E, ThreadStore>) =>
+      program.pipe(Effect.provide(ThreadStore.sqlite(filename)))
+
+    yield* standalone(ThreadStore.use((store) => store.append(id, answer('Windward forecast'))))
+
+    using db = new Database(filename)
+
+    db.run('DROP TRIGGER forget_search_index')
+
+    db.run('DROP TABLE thread_search_state')
+
+    yield* standalone(
+      Effect.gen(function* () {
+        expect(positions(yield* lookup(yield* ThreadStore, 'windward'))).toEqual([1])
+
+        expect(db.query('SELECT through,records FROM thread_search_state').all()).toEqual([
+          { through: 1, records: 1 },
+        ])
+      }),
+    )
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
+
+test('a wait receipt stays hidden when the recall of its cell is on the previous search page', () =>
+  isolated((store) =>
+    Effect.gen(function* () {
+      const cellId = CellId.make('1')
+      const wait = ToolCallId.make('wait')
+
+      yield* store.appendBatch(id, [
+        answer('Harbor plan'),
+        { _tag: 'CellStarted', runId, cellId, toolCallId: ToolCallId.make('exec') },
+        {
+          _tag: 'ToolCallStarted',
+          runId,
+          toolCallId: ToolCallId.make('nested'),
+          nested: { cellId, name: 'recall', arguments: {}, line: 1 },
+        },
+        ...Array.from({ length: 512 }, () => answer('Filler')),
+        {
+          _tag: 'ItemCompleted',
+          runId,
+          responseId: ResponseId.make('r'),
+          item: { _tag: 'ToolCall', toolCallId: wait, name: 'wait', arguments: { cell_id: '1' } },
+        },
+        {
+          _tag: 'ToolCallFinished',
+          runId,
+          toolCallId: wait,
+          outcome: { _tag: 'Completed', content: 'Harbor plan' },
+          cellDelivery: { status: 'Collected', cellId },
+        },
+      ])
+
+      expect(positions(yield* lookup(store, 'harbor'))).toEqual([1])
+    }),
+  ))
+
+test('a search that read an older page never replaces the cursor of a newer search', () =>
+  isolated((store, db) =>
+    Effect.gen(function* () {
+      const paused = yield* Deferred.make<void>()
+      const resume = yield* Deferred.make<void>()
+
+      yield* store.append(id, answer('Windward forecast'))
+
+      db.run('CREATE TABLE discarded_indexes (thread_id TEXT)')
+
+      db.run(`CREATE TRIGGER discard AFTER DELETE ON thread_search_records
+        BEGIN INSERT INTO discarded_indexes VALUES (OLD.thread_id); END`)
+
+      const older = yield* lookup(store, 'windward').pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) =>
+          statement.compile()[0].includes('SELECT MAX(sequence) AS through FROM')
+            ? Deferred.succeed(paused, undefined).pipe(
+                Effect.andThen(Deferred.await(resume)),
+                Effect.as(statement),
+              )
+            : Effect.succeed(statement),
+        ),
+        Effect.forkChild,
+      )
+
+      yield* Deferred.await(paused)
+
+      yield* store.append(id, answer('Windward update'))
+
+      expect(positions(yield* lookup(store, 'windward'))).toEqual([2, 1])
+
+      yield* Deferred.succeed(resume, undefined)
+
+      expect(positions(yield* Fiber.join(older))).toEqual([2, 1])
+      expect(db.query('SELECT * FROM discarded_indexes').all()).toEqual([])
+    }),
+  ))
+
+test('a rejected cursor write still searches retained output within the requested bounds', () =>
+  isolated((store, db) =>
+    Effect.gen(function* () {
+      for (const call of ['first', 'second']) {
+        yield* store.append(
+          id,
+          {
+            _tag: 'ToolCallFinished',
+            runId,
+            toolCallId: ToolCallId.make(call),
+            outcome: {
+              _tag: 'Completed',
+              content: '[Output truncated. Could not save the full output.]',
+            },
+          },
+          { bytes: Buffer.from(`${call} quartz sample`), partial: false },
+        )
+      }
+
+      db.run(`CREATE TRIGGER reject BEFORE INSERT ON thread_search_state
+        BEGIN SELECT RAISE(ABORT, 'Rejected'); END`)
+
+      const page = yield* store.searchLog(id, { search: 'quartz', from: 2 }, () => [])
+
+      expect(positions(page)).toEqual([2])
+      expect(page.counts).toEqual({ user: 0, assistant: 0, tool: 1 })
+      expect(db.query('SELECT * FROM thread_search_state').all()).toEqual([])
     }),
   ))

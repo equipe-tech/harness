@@ -2,12 +2,17 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect, Option } from 'effect'
 
-import { approvedContext, memoryBudget, noteCharacters } from './context-memory.ts'
-import type { MemoryReader } from './context-memory.ts'
+import {
+  approvedContext,
+  ContextExperiments,
+  memoryBudget,
+  MemoryReader,
+  noteCharacters,
+} from './context-memory.ts'
 import { compactionWindow } from './history-compaction.ts'
 import { latestCompaction } from './history-scan.ts'
 import { evidenceExcerpt, priorRequests, readPriorRequest } from './memory-evidence.ts'
-import type { ModelRequest, ModelCapability } from './model-provider.ts'
+import type { ModelProvider, ModelRequest, ModelCapability } from './model-provider.ts'
 import { contextMessages, withMemoryNotes } from './thread-projections.ts'
 import type { ModelContext, ModelMessage } from './thread-projections.ts'
 import type { ThreadStore } from './thread-store.ts'
@@ -114,6 +119,28 @@ const frame = (
   messages: ModelRequest['messages'],
 ): Pick<ModelRequest, 'messages' | 'memory'> =>
   stats.characters ? { messages: withMemoryNotes(messages, notes), memory: stats } : { messages }
+
+export const replayableMemory = Effect.fnUntraced(function* (
+  { rebuildsToolHistory }: ModelProvider['Service'],
+  model: string,
+) {
+  const read = Option.getOrUndefined(yield* Effect.serviceOption(MemoryReader))
+
+  if (!read || !rebuildsToolHistory) {
+    return read
+  }
+
+  return Effect.fnUntraced(function* (thread: ThreadId) {
+    const memory = yield* read(thread)
+    const { reinsertHistory } = yield* ContextExperiments
+
+    if (!memory || (!reinsertHistory && !memory.entries.length && memory.history === 'Private')) {
+      return memory
+    }
+
+    return (yield* rebuildsToolHistory(model)) ? memory : undefined
+  })
+})
 
 export const requestMemory = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],

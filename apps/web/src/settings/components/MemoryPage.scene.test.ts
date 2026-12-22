@@ -204,7 +204,7 @@ const atlas = () =>
     .loaded('projects', [{ name: 'Atlas', path: project, shown: '~/atlas' }])
     .loaded('memory', cited(plan, 'a'))
 
-test('a source changed elsewhere is named before the draft can restore the old one', () => {
+test('a text edit adopts the source that changed elsewhere after naming it for review', () => {
   atlas()
     .click(button('Edit Units'))
     .loaded('evidence', { events: [{ source: plan, label: 'user', excerpt: 'Use metric.' }] })
@@ -212,18 +212,61 @@ test('a source changed elsewhere is named before the draft can restore the old o
     .loaded('memory', cited(review, 'b'))
     .expect(Locator.text('Saved source: Review · #7'))
     .toExist()
+    .click(button('Keep my draft'))
+    .loaded('evidence', { events: [{ source: review, label: 'user', excerpt: 'Confirmed.' }] })
+    .click(button('Save note'))
+    .expectExact(
+      issued(
+        UpdateMemory.make({
+          project,
+          version: 'b',
+          change: {
+            _tag: 'Save',
+            id: 'units',
+            note: { kind: 'Decision', topic: 'Units', text: 'Metric only', source: review },
+          },
+        }),
+      ),
+    )
 })
 
-test('a refreshed citation closes the source opened for the previous one', () => {
+test('a source picked in the draft survives a different change made elsewhere', () => {
+  const picked = { ...plan, sequence: 1 }
+
+  atlas()
+    .click(button('Edit Units'))
+    .loaded('evidence', { events: [{ source: plan, label: 'user', excerpt: 'Use metric.' }] })
+    .click(button('Change source'))
+    .loaded('evidence', { events: [{ source: picked, label: 'user', excerpt: 'Which units?' }] })
+    .click(button('Use #1 · user'))
+    .loaded('evidence', { events: [{ source: picked, label: 'user', excerpt: 'Which units?' }] })
+    .loaded('memory', cited(review, 'b'))
+    .expect(Locator.text('Saved source: Review · #7'))
+    .toExist()
+    .click(button('Keep my draft'))
+    .click(button('Save note'))
+    .expectExact(
+      issued(
+        UpdateMemory.make({
+          project,
+          version: 'b',
+          change: {
+            _tag: 'Save',
+            id: 'units',
+            note: { kind: 'Decision', topic: 'Units', text: 'Metric', source: picked },
+          },
+        }),
+      ),
+    )
+})
+
+test('an open source follows the citation of the refreshed note', () => {
   atlas()
     .click(button('Source'))
     .loaded('evidence', { events: [{ source: plan, label: 'user', excerpt: 'Use metric.' }] })
     .expect(Locator.text('Use metric.'))
     .toExist()
     .loaded('memory', cited(review, 'b'))
-    .expect(button('Hide source'))
-    .toBeAbsent()
-    .click(button('Source'))
     .loaded('evidence', { events: [{ source: review, label: 'user', excerpt: 'Confirmed.' }] })
     .expect(Locator.text('Confirmed.'))
     .toExist()

@@ -26,6 +26,7 @@ import {
   MemoryPageModel,
   MemoryPageProps,
   openNote,
+  reviewNote,
   sourceIncluded,
   sourceQuery,
 } from '../memory-page.ts'
@@ -88,8 +89,12 @@ const viewStatus = (
   )
 }
 
-const activeSource = (model: MemoryPageModel, props: typeof MemoryPageProps.Type) => {
-  const query = sourceQuery(model)
+const activeSource = (
+  model: MemoryPageModel,
+  props: typeof MemoryPageProps.Type,
+  memory: Parameters<typeof currentView>[1],
+) => {
+  const query = sourceQuery(model, currentView(model, memory))
 
   return query &&
     props.threads.some(({ project, id }) => project === query.project && id === query.thread)
@@ -113,7 +118,7 @@ export const MemoryPageNoDeps = Html.component({
     },
     evidence: {
       query: GetMemoryEvidence,
-      args: ({ model, props }) => activeSource(model, props),
+      args: ({ model, props, queries }) => activeSource(model, props, queries.memory),
       dropPrevious: true,
       restore: false,
     },
@@ -228,17 +233,8 @@ export const MemoryPageNoDeps = Html.component({
       busy($.model) || $.queries.memory.waiting ? $.model : $.run(RefreshMemory.make({})),
     ReviewedChanges: ($) => {
       const view = canEditMemory($.model, $.queries.memory, $.props.live)
-      const { panel } = $.model
 
-      if (
-        !view ||
-        panel._tag !== 'Editing' ||
-        (panel.draft.id && !view.entries.some((entry) => entry.id === panel.draft.id))
-      ) {
-        return $.model
-      }
-
-      return $.evolve({ version: view.version, error: null })
+      return view ? reviewNote($.model, view) : $.model
     },
   },
   view: (h, model) => {
