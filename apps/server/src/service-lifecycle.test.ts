@@ -90,6 +90,7 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
   const original = child?.pid
   const publishedPid = Option.getOrThrow(yield* readServerState(database)).pid
   const file = yield* fs.readFileString(manager.file)
+  const initialFile = yield* fs.stat(manager.file)
 
   yield* run('install')
 
@@ -98,6 +99,22 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
   const conflict = yield* Effect.flip(run('restart', other))
   const afterConflict = child?.pid
   const starting = Option.getOrThrow(yield* readServerState(database))
+  const state = `${database}.server.json`
+  const hidden = `${state}.pending`
+
+  yield* fs.rename(state, hidden)
+
+  const pending = yield* Effect.result(
+    run('install', {
+      ...manager,
+      stop: Effect.die('Stopped a service before publication'),
+    }),
+  )
+
+  const pendingFile = yield* fs.stat(manager.file)
+
+  yield* fs.rename(hidden, state)
+
   const resumed = yield* Deferred.make<void>()
 
   const slow = {
@@ -161,7 +178,6 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
   const differentEntry = yield* upgrade(manager, { ...target, entry: '/another/server.js' })
 
   const previousSocket = yield* upgrade(manager, { ...target, socket: '/previous/server.sock' })
-  const state = `${database}.server.json`
 
   const publish = (desktopBuild: string) =>
     fs.writeFileString(state, JSON.stringify({ ...owner, desktopBuild }))
@@ -251,6 +267,8 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
       current,
     },
     released,
+    pending: pending._tag,
+    sameRegistration: Option.getOrThrow(pendingFile.ino) === Option.getOrThrow(initialFile.ino),
     refusedUpgrade: changed._tag,
     preserved,
     replaced: replaced._tag,
@@ -307,6 +325,11 @@ test('install reuses its server and restart refuses a different owner', () => {
   expect(observed.afterConflict).toBe(observed.original)
   expect(observed.restarted).not.toBe(observed.original)
   expect(observed.restarted).not.toBe(observed.replacement)
+})
+
+test('install reports a pending start without rewriting the registration or stopping the job', () => {
+  expect(observed.pending).toBe('Failure')
+  expect(observed.sameRegistration).toBe(true)
 })
 
 test('quitting while the new service starts releases the lock for the next restart', () => {

@@ -11,7 +11,7 @@ const startupLimit = Duration.toMillis('10 minutes')
 
 const elapsedMillis = Effect.map(Clock.monotonicTimeNanos, (nanos) => Number(nanos / 1_000_000n))
 
-const stillStarting = () =>
+export const stillStarting = () =>
   Effect.fail(
     new ServiceError({
       message:

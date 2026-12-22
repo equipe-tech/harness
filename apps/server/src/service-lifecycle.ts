@@ -8,7 +8,7 @@ import { desktopBuild, serverPort } from './local-server.ts'
 import { registration, ServiceError, serviceProgram } from './service-manager.ts'
 import type { userService } from './service-manager.ts'
 import { prepareRegistration } from './service-registration.ts'
-import { waitForServer } from './service-startup.ts'
+import { stillStarting, waitForServer } from './service-startup.ts'
 import { stopConfirmedService } from './service-stop.ts'
 
 export type ServiceOperation = 'install' | 'status' | 'restart' | 'uninstall'
@@ -299,6 +299,10 @@ const startService = Effect.fnUntraced(function* (
   }
 
   if (action === 'install') {
+    if (!owner && pid > 0) {
+      return yield* stillStarting()
+    }
+
     if (!owner) {
       yield* installFile(manager, database, entry)
     }
