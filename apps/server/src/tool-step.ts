@@ -96,6 +96,16 @@ export const describeToolCall = (name: string, args: Schema.Json): ToolDescripti
 
 const commands = new Set<ToolStep['kind']>(['Command', 'CommandSession'])
 
+export const cellStatuses: Record<
+  Extract<ThreadEvent, { _tag: 'CellEnded' }>['status'],
+  ToolStep['status']
+> = {
+  Completed: 'Completed',
+  Failed: 'Failed',
+  Interrupted: 'Interrupted',
+  InterruptedByRestart: 'Interrupted',
+}
+
 export const toolStatus = (kind: ToolStep['kind'], outcome: ToolOutcome): ToolStep['status'] => {
   switch (outcome._tag) {
     case 'Completed':

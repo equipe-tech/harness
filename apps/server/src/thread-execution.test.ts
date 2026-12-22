@@ -7,11 +7,14 @@ import { ModelProvider, ProviderError } from '@harness/agent-loop/model-provider
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ThreadId } from '@harness/contracts/ids'
+import { patchTimeline } from '@harness/contracts/timeline-patch'
 import {
   threadMetadataHeader,
+  threadPatchHeader,
   WorkspaceRpc,
   workspaceRpcPath,
 } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail, ThreadFrame } from '@harness/contracts/workspace-rpc'
 import {
   ThreadCatalog,
   threadCatalogLayer,
@@ -73,6 +76,10 @@ const httpClient = (url: URL) => {
     ),
   )
 }
+
+const noTimeline = (): Pick<ThreadDetail, 'timeline'> & Partial<Pick<ThreadDetail, 'status'>> => ({
+  timeline: [],
+})
 
 const watch = (url: URL, id: ThreadId, credential: string) =>
   workspaceStream(url, (client) =>
@@ -363,9 +370,36 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
       Effect.forkChild,
     )
 
+    const patching = yield* Deferred.make<void>()
+    const frameTags = new Set<ThreadFrame['_tag']>()
+
+    const patchedFailure = yield* workspaceStream(url, (client) =>
+      client.WatchThread({ id }, { headers: { authorization, [threadPatchHeader]: '1' } }),
+    ).pipe(
+      Stream.scan(noTimeline, (held, frame) => {
+        frameTags.add(frame._tag)
+
+        if (frame._tag === 'Detail') {
+          return frame.thread
+        }
+
+        return frame._tag === 'Patch'
+          ? { ...frame.thread, timeline: patchTimeline(held.timeline, frame.timeline) ?? [] }
+          : held
+      }),
+      Stream.tap(() => (frameTags.size > 0 ? Deferred.succeed(patching, undefined) : Effect.void)),
+      Stream.filter(({ status }) => status === 'Failed'),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+      Effect.forkChild,
+    )
+
+    yield* Deferred.await(patching)
+
     yield* Deferred.succeed(failLater, undefined)
 
     const failedRun = Option.getOrThrow(yield* Fiber.join(failureObserver))
+    const patchedRun = yield* Fiber.join(patchedFailure)
     const changedAfterRun = yield* rpc.SubmitThreadInput(changed).pipe(Effect.result)
     const pausedUpdate = yield* rpc.UpdateThreadSettings({ id, ...settings }).pipe(Effect.result)
     const pausedSettings = yield* rpc.GetThread({ id })
@@ -448,6 +482,8 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
       retriedDuringLater,
       changedDuringLater,
       failedRun,
+      patchedRun,
+      frameTags,
       persistedFailure,
       readOnlyUpdate,
       changedAfterRun,
@@ -863,6 +899,11 @@ test('marks the observed sequence read in the list and live detail despite a sta
   expect(observed.read.status).toBe('Idle')
   expect(observed.readSummary?.status).toBe('Idle')
   expect(observed.read.sequence).toBe(observed.saved.sequence)
+})
+
+test('a watch opting into patches rebuilds the timeline of a full detail', () => {
+  expect(observed.patchedRun.timeline).toEqual(observed.failedRun.timeline)
+  expect([...observed.frameTags]).toContain('Patch')
 })
 
 test('a watch opting into metadata receives only the status change after its initial detail', () => {

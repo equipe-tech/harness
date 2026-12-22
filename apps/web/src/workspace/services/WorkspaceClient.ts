@@ -4,10 +4,9 @@ import type { CloneProgress, CloneRepository } from '@harness/contracts/github-r
 import type { ThreadId } from '@harness/contracts/ids'
 import type { CreateProject, ProjectCreation } from '@harness/contracts/project-creation'
 import type { AccountSignIn, ProviderName } from '@harness/contracts/provider-account'
-import type { ThreadFrame } from '@harness/contracts/workspace-rpc'
 import {
-  ThreadDetail,
   threadMetadataHeader,
+  threadPatchHeader,
   Workspace,
   WorkspaceError,
   WorkspaceLiveRpc,
@@ -20,21 +19,12 @@ import {
 } from '@harness/contracts/workspace-rpc'
 import { confirmWorkspaceFrame, workspaceResumeHeader } from '@harness/contracts/workspace-sync'
 import type { WorkspaceState } from '@harness/contracts/workspace-sync'
-import {
-  Clock,
-  Context,
-  Duration,
-  Effect,
-  Equal,
-  Layer,
-  Redacted,
-  Schedule,
-  Schema,
-  Stream,
-} from 'effect'
+import { Clock, Context, Duration, Effect, Layer, Redacted, Schedule, Schema, Stream } from 'effect'
 import { Headers } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 
+import { followThreadFrame, reconnectGeneration, watchedSnapshot } from './thread-frames.ts'
+import type { WatchedThread } from './thread-frames.ts'
 import { disconnectCause, workspaceRecovered } from './workspace-recovery.ts'
 import type { WorkspaceOutage } from './workspace-recovery.ts'
 
@@ -86,18 +76,11 @@ const watchRetry = Schedule.min([
   Schedule.while(({ input }: { readonly input: WorkspaceError }) => input.reason === 'Unavailable'),
 )
 
-const reconnectGeneration = Schema.optionalKey(Schema.Natural)
-
-export const WatchedThread = Schema.Struct({ ...ThreadDetail.fields, reconnectGeneration })
-
 export const WatchedWorkspace = Schema.Struct({
   ...Workspace.fields,
   reconnectGeneration,
   reconnecting: Schema.optionalKey(Schema.Literal(true)),
 })
-
-const watchedSnapshot = <A extends Workspace | ThreadDetail>(snapshot: A, generation?: number) =>
-  generation ? { ...snapshot, reconnectGeneration: generation } : snapshot
 
 const observeWorkspace = (open: OpenWatch) => {
   const traffic = { fullSnapshots: 0, deltas: 0, receivedRows: 0 }
@@ -243,53 +226,6 @@ const workspaceSnapshots = (open: OpenWatch) =>
     )
   })
 
-const threadSnapshot = (previous: ThreadDetail | undefined, next: ThreadDetail) => {
-  if (previous?.id !== next.id) {
-    return next
-  }
-
-  const timeline = next.timeline.map((entry, index) => {
-    const current = previous.timeline[index]
-
-    return current !== undefined && Equal.equals(current, entry) ? current : entry
-  })
-
-  const unchanged =
-    timeline.length === previous.timeline.length &&
-    timeline.every((entry, index) => entry === previous.timeline[index])
-
-  return { ...next, timeline: unchanged ? previous.timeline : timeline }
-}
-
-export const applyThreadFrame = (
-  thread: typeof WatchedThread.Type | undefined,
-  frame: ThreadFrame,
-  generation?: number,
-): typeof WatchedThread.Type | undefined => {
-  if (frame._tag === 'Detail') {
-    return watchedSnapshot(threadSnapshot(thread, frame.thread), generation)
-  }
-
-  if (thread === undefined) {
-    return
-  }
-
-  if (frame._tag === 'Metadata') {
-    const previous = frame.status === 'Done' ? 'Idle' : 'Done'
-
-    return thread.id === frame.id &&
-      thread.sequence === frame.sequence &&
-      thread.status === previous
-      ? { ...thread, status: frame.status }
-      : thread
-  }
-
-  const { streaming = '', ...detail } = thread
-  const updated = streaming.slice(0, frame.from) + frame.text
-
-  return updated === '' ? detail : { ...detail, streaming: updated }
-}
-
 export const workspaceFailure = (error: { readonly _tag: string }) =>
   error instanceof WorkspaceError ? error : new WorkspaceError({ reason: 'Unavailable' })
 
@@ -347,22 +283,29 @@ const threadSnapshots = (
         { id },
         {
           streamBufferSize: 0,
-          headers: Headers.set(Headers.fromInput(headers), threadMetadataHeader, '1'),
+          headers: Headers.setAll(Headers.fromInput(headers), {
+            [threadMetadataHeader]: '1',
+            [threadPatchHeader]: '1',
+          }),
         },
       ),
     ).pipe(
-      Stream.map((frame) => {
-        if (frame._tag === 'Detail') {
-          if (frame.thread.id !== id || frame.thread.sequence < (latest?.sequence ?? 0)) {
-            return undefined
-          }
+      Stream.mapEffect((frame) => {
+        const next = followThreadFrame(id, { latest, generation }, frame, detailGeneration)
 
-          generation = detailGeneration(generation, latest === undefined)
+        if (next === 'Gap') {
+          return Effect.fail(new WorkspaceError({ reason: 'Unavailable' }))
         }
 
-        latest = applyThreadFrame(latest, frame, generation)
+        if (next === 'Stale') {
+          return Effect.undefined
+        }
 
-        return latest
+        latest = next.latest
+
+        generation = next.generation
+
+        return Effect.succeed(latest)
       }),
       Stream.filter((thread) => thread !== undefined),
       Stream.catch((error) => {

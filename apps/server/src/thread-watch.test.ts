@@ -11,6 +11,7 @@ import { runTimed } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { makeThreadOutputs, unseenTextEvents } from './thread-outputs.ts'
 import { watchThread } from './thread-watch.ts'
+import { makeTimelineBases } from './timeline-bases.ts'
 import { projectWork } from './timeline.ts'
 
 const id = ThreadId.make('thread')
@@ -106,6 +107,10 @@ const fixture = (afterRead: Effect.Effect<void> = Effect.void) => {
 
   return {
     watch: watchThread(reader, { changes, tail: outputs.tail }, id),
+    watchPatches: watchThread(reader, { changes, tail: outputs.tail }, id, {
+      metadata: true,
+      patches: makeTimelineBases(),
+    }),
     counts: () => [revisionReads, detailReads] as const,
     save: (event: ThreadEvent) => events.push(event),
     durable: () => changes.publish(id, 'Durable'),
@@ -143,15 +148,57 @@ const fixture = (afterRead: Effect.Effect<void> = Effect.void) => {
   }
 }
 
-const record = Effect.fnUntraced(function* (thread: ReturnType<typeof fixture>) {
+const record = Effect.fnUntraced(function* ({ watch }: Pick<ReturnType<typeof fixture>, 'watch'>) {
   const frames: Array<ThreadFrame> = []
 
-  yield* thread.watch.pipe(
+  yield* watch.pipe(
     Stream.runForEach((frame) => Effect.sync(() => frames.push(frame))),
     Effect.forkChild({ startImmediately: true }),
   )
 
   return frames
+})
+
+test('a patch subscriber receives one detail and then only the committed entry', async () => {
+  const frames = await Effect.gen(function* () {
+    const thread = fixture()
+
+    thread.save(accepted)
+
+    const sent = yield* record({ watch: thread.watchPatches })
+
+    thread.save(completed)
+
+    thread.durable()
+
+    yield* TestClock.adjust('250 millis')
+
+    thread.save(committed(3, 'world'))
+
+    thread.durable()
+
+    yield* TestClock.adjust('250 millis')
+
+    return sent
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(frames).toMatchObject([
+    { _tag: 'Detail', thread: { sequence: 1, timeline: [] } },
+    {
+      _tag: 'Patch',
+      from: 1,
+      thread: { sequence: 2 },
+      timeline: [{ _tag: 'Entries', at: 0, remove: 0, insert: [{ sequence: 2, text: 'Hello ' }] }],
+    },
+    {
+      _tag: 'Patch',
+      from: 2,
+      thread: { sequence: 3 },
+      timeline: [{ _tag: 'Entries', at: 1, remove: 0, insert: [{ sequence: 3, text: 'world' }] }],
+    },
+  ])
+
+  expect(frames[2]).not.toHaveProperty('thread.timeline')
 })
 
 test('acknowledging a running detail neither delays the next delta nor repeats history on the tick', async () => {
