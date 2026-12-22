@@ -5,7 +5,13 @@ import type { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { inputClass } from '#components/Input'
 
-import { browsing, busy, memoryChange, MemoryPageMessage as Message } from '../memory-page.ts'
+import {
+  browsing,
+  busy,
+  memoryChange,
+  MemoryPageMessage as Message,
+  sameCitation,
+} from '../memory-page.ts'
 import type {
   EntryDraft,
   MemoryPageModel,
@@ -33,7 +39,12 @@ const errors: Record<MemoryError['reason'], string> = {
   MissingSource: 'Choose an available source and try again.',
 }
 
-const conflict = (h: H, { model, view, writable }: Screen) => {
+const citationName = ({ source }: MemoryEntry, threads: ReadonlyArray<SourceThread>) =>
+  source
+    ? `${threads.find(({ id }) => id === source.thread)?.title ?? 'Unavailable thread'} · #${source.sequence}`
+    : 'None'
+
+const conflict = (h: H, { model, view, writable, threads }: Screen) => {
   const draft = model.panel._tag === 'Editing' ? model.panel.draft : undefined
   const previous = view.entries.find(({ id }) => id === draft?.id)
   const review = draft && (!draft.id || previous)
@@ -49,6 +60,12 @@ const conflict = (h: H, { model, view, writable }: Screen) => {
       ),
     previous &&
       h.p.class('settings-row-title memory-wrap').children(previous.topic, ' · ', previous.text),
+    previous &&
+      draft &&
+      !sameCitation(previous.source, draft.source) &&
+      h.p
+        .class('settings-row-detail memory-wrap')
+        .children('Saved source: ', citationName(previous, threads)),
     review &&
       h.button
         .class(buttonClass({ variant: 'secondary', size: 'xs' }))
@@ -86,26 +103,47 @@ export const editControls = (h: H, screen: Screen, label: string) => {
   )
 }
 
+const noteFields = (h: H, draft: EntryDraft) => [
+  h.label.class('settings-row-title').attr('for', 'memory-topic').children('Topic'),
+  h.input
+    .class(inputClass({}))
+    .attrs({ id: 'memory-topic', maxlength: String(memoryTopicLimit), autocomplete: 'off' })
+    .value(draft.topic)
+    .on('input', ({ value }) => Message.EditedTopic({ topic: value })),
+  h.label.class('settings-row-title').attr('for', 'memory-body').children(draft.kind),
+  h.textarea
+    .class(inputClass({}))
+    .attrs({ id: 'memory-body', maxlength: String(memoryTextLimit) })
+    .value(draft.text)
+    .on('input', ({ value }) => Message.EditedText({ text: value })),
+]
+
+const editorTitle = ({ id }: EntryDraft) => (id ? 'Edit note' : 'New note')
+
+export const unsavedNote = (h: H, { panel }: MemoryPageModel) =>
+  panel._tag === 'Editing' &&
+  h.section
+    .class('settings-section')
+    .attr('aria-label', editorTitle(panel.draft))
+    .children(
+      h.div
+        .class('settings-rows')
+        .children(h.div.class('settings-row memory-editor').children(noteFields(h, panel.draft))),
+    )
+
 const noteEditor = (h: H, screen: Screen, draft: EntryDraft) =>
-  h.div.class('settings-rows').children(
-    h.div.class('settings-row memory-editor').children(
-      h.label.class('settings-row-title').attr('for', 'memory-topic').children('Topic'),
-      h.input
-        .class(inputClass({}))
-        .attrs({ id: 'memory-topic', maxlength: String(memoryTopicLimit), autocomplete: 'off' })
-        .value(draft.topic)
-        .on('input', ({ value }) => Message.EditedTopic({ topic: value })),
-      h.label.class('settings-row-title').attr('for', 'memory-body').children(draft.kind),
-      h.textarea
-        .class(inputClass({}))
-        .attrs({ id: 'memory-body', maxlength: String(memoryTextLimit) })
-        .value(draft.text)
-        .on('input', ({ value }) => Message.EditedText({ text: value })),
-      screen.view.project !== null &&
-        sourceField(h, screen.model, draft, screen.evidence, screen.threads),
-      editControls(h, screen, 'Save note'),
-    ),
-  )
+  h.div
+    .class('settings-rows')
+    .children(
+      h.div
+        .class('settings-row memory-editor')
+        .children(
+          noteFields(h, draft),
+          screen.view.project !== null &&
+            sourceField(h, screen.model, draft, screen.evidence, screen.threads),
+          editControls(h, screen, 'Save note'),
+        ),
+    )
 
 const removal = (h: H, screen: Screen, id: string | null) => {
   const entry = screen.view.entries.find((note) => note.id === id)
@@ -161,7 +199,7 @@ const sourceAvailable = (
 const entryRow = (h: H, screen: Screen, entry: MemoryEntry) => {
   const { model, writable, evidence, threads } = screen
   const { id, source } = entry
-  const expanded = model.inspected?.id === id
+  const expanded = model.inspected?.id === id && sameCitation(model.inspected.source, source)
 
   const available = sourceAvailable(entry, threads)
 
@@ -259,7 +297,7 @@ export const memoryNotes = (h: H, screen: Screen) => {
         h.h2
           .class('settings-section-title')
           .attr('id', 'memory-notes')
-          .children(editing ? (panel.draft.id ? 'Edit note' : 'New note') : 'Saved notes'),
+          .children(editing ? editorTitle(panel.draft) : 'Saved notes'),
         !editing && !removing && noteActions(h, screen),
       ),
       editing

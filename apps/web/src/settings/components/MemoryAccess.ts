@@ -115,6 +115,11 @@ const historyRow = (h: H, model: MemoryPageModel, policy: MemoryPolicy, disabled
     }),
   )
 
+const workerDetail = ({ history }: MemoryPolicy) =>
+  history === 'Private'
+    ? 'Let workers use the same notes as the main agent. They cannot read threads you link.'
+    : 'Let workers use the same notes and thread access as the main agent.'
+
 export const memoryAccess = (h: H, model: MemoryPageModel, view: MemoryView, writable: boolean) => {
   const policy = model.panel._tag === 'Access' ? model.panel.policy : view.policy
   const disabled = !writable || !(browsing(model) || model.panel._tag === 'Access')
@@ -135,7 +140,7 @@ export const memoryAccess = (h: H, model: MemoryPageModel, view: MemoryView, wri
       switchRow(h, {
         id: 'memory-workers',
         title: 'Worker access',
-        detail: 'Let workers use the same notes and thread access as the main agent.',
+        detail: workerDetail(policy),
         checked: policy.workers,
         disabled: disabled || !policy.enabled,
         toggled: (workers) => Message.EditedPolicy({ policy: { ...policy, workers } }),

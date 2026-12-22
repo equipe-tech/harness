@@ -1,6 +1,7 @@
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import type { WorkStep } from '@harness/contracts/workspace-rpc'
+import { exitedWithError } from '@harness/tools/command-exit'
 import { outlinePatch } from '@harness/tools/patch-outline'
 import { Option, Schema } from 'effect'
 
@@ -92,18 +93,6 @@ export const toolTargets = new Map<string, ToolTarget>([
 
 export const describeToolCall = (name: string, args: Schema.Json): ToolDescription =>
   toolTargets.get(name)?.describe(args) ?? { kind: 'Other', target: '' }
-
-const decodeExit = Schema.decodeUnknownOption(Schema.Struct({ exit_code: Schema.Number }))
-
-const exitLine = /^Process exited with code (-?\d+)$/u
-
-const exitCode = (content: Schema.Json) =>
-  typeof content === 'string'
-    ? Option.map(Option.fromNullishOr(exitLine.exec(content.split('\n', 3)[2] ?? '')?.[1]), Number)
-    : Option.map(decodeExit(content), ({ exit_code }) => exit_code)
-
-const exitedWithError = (content: Schema.Json) =>
-  Option.exists(exitCode(content), (code) => code !== 0)
 
 const commands = new Set<ToolStep['kind']>(['Command', 'CommandSession'])
 

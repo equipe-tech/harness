@@ -74,17 +74,35 @@ const sourceChoice = (h: H, event: Evidence) =>
       ),
   )
 
+const pager = (h: H, newer: boolean, older: boolean) =>
+  (newer || older) &&
+  h.div.class('settings-row-control').children(
+    h.button
+      .class(buttonClass({ variant: 'secondary', size: 'xs' }))
+      .attr('type', 'button')
+      .disabled(!newer)
+      .on('click', Message.ClickedNewer())
+      .children('Newer'),
+    h.button
+      .class(buttonClass({ variant: 'secondary', size: 'xs' }))
+      .attr('type', 'button')
+      .disabled(!older)
+      .on('click', Message.ClickedOlder())
+      .children('Older'),
+  )
+
 const sourceList = (h: H, model: MemoryPageModel, result: MemoryEvidenceResult) => {
   if (result.waiting || AsyncResult.isInitial(result)) {
     return reading(h)
   }
 
+  const newer = model.pages.length > 0
+
   if (AsyncResult.isFailure(result)) {
-    return failedSource(h)
+    return [failedSource(h), pager(h, newer, false)]
   }
 
   const { events, before } = result.value
-  const newer = model.pages.length > 0
 
   return [
     events.length
@@ -93,21 +111,7 @@ const sourceList = (h: H, model: MemoryPageModel, result: MemoryEvidenceResult) 
           .attr('aria-label', 'Available sources')
           .children(events.map((event) => sourceChoice(h, event)))
       : h.p.class('settings-row-detail').children('No messages on this page.'),
-    (newer || before !== undefined) &&
-      h.div.class('settings-row-control').children(
-        h.button
-          .class(buttonClass({ variant: 'secondary', size: 'xs' }))
-          .attr('type', 'button')
-          .disabled(!newer)
-          .on('click', Message.ClickedNewer())
-          .children('Newer'),
-        h.button
-          .class(buttonClass({ variant: 'secondary', size: 'xs' }))
-          .attr('type', 'button')
-          .disabled(before === undefined)
-          .on('click', Message.ClickedOlder())
-          .children('Older'),
-      ),
+    pager(h, newer, before !== undefined),
   ]
 }
 

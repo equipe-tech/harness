@@ -30,7 +30,7 @@ import {
   sourceQuery,
 } from '../memory-page.ts'
 import { memoryAccess, memoryScopeRow } from './MemoryAccess.ts'
-import { editControls, memoryNotes } from './MemoryNotes.ts'
+import { editControls, memoryNotes, unsavedNote } from './MemoryNotes.ts'
 
 export class UpdateMemory extends Command.Service<UpdateMemory>()('settings/UpdateMemory', {
   args: MemoryUpdate.fields,
@@ -276,7 +276,7 @@ export const MemoryPageNoDeps = Html.component({
           screen && model.panel._tag === 'Access' && editControls(h, screen, 'Save access'),
           viewStatus(h, view !== undefined, AsyncResult.isFailure(memory), memory.waiting, model),
         ),
-      screen && memoryNotes(h, screen),
+      screen ? memoryNotes(h, screen) : unsavedNote(h, model),
     )
   },
 })

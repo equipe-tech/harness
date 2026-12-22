@@ -1,5 +1,6 @@
 import { test } from 'bun:test'
 
+import { ThreadId } from '@harness/contracts/ids'
 import { MemoryError, privateMemory } from '@harness/contracts/memory'
 import type { MemoryView } from '@harness/contracts/memory'
 import { Component } from 'effect/ui'
@@ -8,6 +9,7 @@ import { Locator } from 'effect/ui/testing'
 
 import { issued } from '../../app-scene.test-utils.ts'
 import { button } from '../../projects/components/project-dialog-play.test-utils.ts'
+import { initialMemory } from '../memory-page.ts'
 import { MemoryPageNoDeps, UpdateMemory, RefreshMemory } from './MemoryPage.ts'
 
 const initial: MemoryView = { project: null, entries: [], version: 'a', policy: privateMemory }
@@ -158,10 +160,87 @@ test('a failed refresh during an edit lets the user leave the unavailable projec
 
   preferences(written)
     .click(button('Edit Language'))
+    .type(body, 'French')
     .loadFailed('memory', new MemoryError({ reason: 'Unavailable' }))
     .expect(save)
     .toBeAbsent()
+    .expect(body)
+    .toHaveValue('French')
     .click(button('Cancel'))
+    .expect(body)
+    .toBeAbsent()
     .expect(scope)
     .toBeDisabled(false)
+})
+
+const project = '/work/atlas'
+const plan = { thread: ThreadId.make('plan'), sequence: 3, revision: 2 }
+const review = { thread: ThreadId.make('review'), sequence: 7, revision: 1 }
+
+const threads = [
+  { id: plan.thread, project, title: 'Planning' },
+  { id: review.thread, project, title: 'Review' },
+]
+
+const decision = {
+  id: 'units',
+  kind: 'Decision',
+  topic: 'Units',
+  text: 'Metric',
+  available: true,
+  updatedAt: 1,
+} as const
+
+const cited = (source: typeof plan, version: string): MemoryView => ({
+  project,
+  version,
+  policy: privateMemory,
+  entries: [{ ...decision, source }],
+})
+
+const atlas = () =>
+  HtmlScene.start(MemoryPageNoDeps, { live: true, threads })
+    .given(initialMemory(project))
+    .loaded('projects', [{ name: 'Atlas', path: project, shown: '~/atlas' }])
+    .loaded('memory', cited(plan, 'a'))
+
+test('a source changed elsewhere is named before the draft can restore the old one', () => {
+  atlas()
+    .click(button('Edit Units'))
+    .loaded('evidence', { events: [{ source: plan, label: 'user', excerpt: 'Use metric.' }] })
+    .type(HtmlLocator.label('Decision'), 'Metric only')
+    .loaded('memory', cited(review, 'b'))
+    .expect(Locator.text('Saved source: Review · #7'))
+    .toExist()
+})
+
+test('a refreshed citation closes the source opened for the previous one', () => {
+  atlas()
+    .click(button('Source'))
+    .loaded('evidence', { events: [{ source: plan, label: 'user', excerpt: 'Use metric.' }] })
+    .expect(Locator.text('Use metric.'))
+    .toExist()
+    .loaded('memory', cited(review, 'b'))
+    .expect(button('Hide source'))
+    .toBeAbsent()
+    .click(button('Source'))
+    .loaded('evidence', { events: [{ source: review, label: 'user', excerpt: 'Confirmed.' }] })
+    .expect(Locator.text('Confirmed.'))
+    .toExist()
+})
+
+test('a failed older source page can return to the newer page', () => {
+  const page = { events: [{ source: plan, label: 'user', excerpt: 'Use metric.' }], before: 3 }
+
+  atlas()
+    .click(button('Edit Units'))
+    .loaded('evidence', page)
+    .click(button('Change source'))
+    .loaded('evidence', page)
+    .click(button('Older'))
+    .loadFailed('evidence', new MemoryError({ reason: 'Unavailable' }))
+    .click(button('Newer'))
+    .loaded('evidence', page)
+    .expect(button('Use #3 · user'))
+    .toExist()
 })

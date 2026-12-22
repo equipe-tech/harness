@@ -7,6 +7,8 @@ import {
 import type { ThreadId } from '@harness/contracts/ids'
 import { MemoryError } from '@harness/contracts/memory'
 import type { MemoryEvidence, MemorySource, SourceQuery } from '@harness/contracts/memory'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { exitedWithError } from '@harness/tools/command-exit'
 import { Effect, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
@@ -16,6 +18,23 @@ const windowSize = 128
 const decodeSource = Schema.decodeUnknownEffect(
   Schema.Struct({ revision: Schema.Natural, latest: Schema.Natural }),
 )
+
+const commandTools = new Set(['exec_command', 'background_command', 'write_stdin'])
+
+type Finished = Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>
+
+const callStatus = ({ outcome }: Finished, tool: string | null) =>
+  tool !== null &&
+  commandTools.has(tool) &&
+  outcome._tag === 'Completed' &&
+  exitedWithError(outcome.content)
+    ? 'failed'
+    : outcomeStatus(outcome)
+
+const withoutOutput = (event: ThreadEvent): ThreadEvent =>
+  event._tag === 'ToolCallFinished' && event.outcome._tag === 'Completed'
+    ? { ...event, outcome: { _tag: 'Completed', content: '' } }
+    : event
 
 const missing = () => new MemoryError({ reason: 'MissingSource' })
 
@@ -37,7 +56,7 @@ const readRange = Effect.fnUntraced(function* (
     Effect.catchTag('ToolFailure', () => Effect.succeed(undefined)),
   )
 
-  const records = events && collectLog(events, range)?.records
+  const records = events && collectLog(events.map(withoutOutput), range)?.records
 
   return records && { events, records }
 })
@@ -85,9 +104,7 @@ export const sourcePage = Effect.fnUntraced(function* (
 
   const calls = new Map(
     events.flatMap((event) =>
-      event._tag === 'ToolCallFinished'
-        ? [[event.sequence, `Call ${outcomeStatus(event.outcome)}`] as const]
-        : [],
+      event._tag === 'ToolCallFinished' ? [[event.sequence, event] as const] : [],
     ),
   )
 
@@ -95,14 +112,17 @@ export const sourcePage = Effect.fnUntraced(function* (
   const prior = records.length > pageSize ? selected.at(-1)?.sequence : from
 
   return {
-    events: selected.map((entry) => ({
-      source: { thread, sequence: entry.sequence, revision },
-      label: entry.label,
-      excerpt:
-        entry.source === 'tool'
-          ? (calls.get(entry.sequence) ?? 'Tool call')
+    events: selected.map((entry) => {
+      const call = calls.get(entry.sequence)
+
+      return {
+        source: { thread, sequence: entry.sequence, revision },
+        label: entry.label,
+        excerpt: call
+          ? `Call ${callStatus(call, entry.tool)}`
           : clipExcerpt(entry.text, sequence === undefined ? 280 : 2000).toWellFormed(),
-    })),
+      }
+    }),
     ...(sequence === undefined && prior !== undefined && prior > 1 && { before: prior }),
   } satisfies MemoryEvidence
 })

@@ -119,6 +119,8 @@ export const canEditMemory = (
 const samePolicy = Schema.toEquivalence(MemoryPolicy)
 const sameSource = Schema.toEquivalence(MemorySource)
 
+export const sameCitation = Schema.toEquivalence(Schema.NullOr(MemorySource))
+
 export const editPolicy = (model: MemoryPageModel, view: MemoryView, policy: MemoryPolicy) => {
   if (model.panel._tag !== 'Access' && model.panel._tag !== 'Browsing') {
     return model
