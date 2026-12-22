@@ -34,6 +34,7 @@ export type Streaming = {
   readonly _tag: 'Streaming'
   readonly run: Run
   readonly request: ModelRequest
+  readonly refresh: Effect.Effect<ModelRequest>
   readonly pendingWorkers: ReadonlySet<ThreadId>
   readonly stop: Deferred.Deferred<void>
   readonly compactedForOverflow: boolean
@@ -175,7 +176,8 @@ export const makeResponseRunner = (
     Effect.scopedWith((toolScope) =>
       Effect.gen(function* () {
         const tools: Array<ToolFiber> = []
-        const { request, stop, startAt, pendingWorkers } = phase
+        const { refresh, stop, startAt, pendingWorkers } = phase
+        let { request } = phase
         let ended = Option.none<ReturnType<typeof responseEndEvent>>()
         const waits: Array<RunWait> = []
         let account = Option.getOrUndefined(request.account)
@@ -379,6 +381,8 @@ export const makeResponseRunner = (
 
         if (remaining > 0) {
           yield* Effect.raceFirst(Effect.sleep(Duration.millis(remaining)), Deferred.await(stop))
+
+          request = yield* refresh
         }
 
         const response = yield* traceModelResponse(provider.models, request, (observe) =>

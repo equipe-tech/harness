@@ -38,13 +38,20 @@ export const requestMemory = Effect.fnUntraced(function* (
   read: MemoryReader['Service'] | undefined,
   hasRecall: boolean,
 ) {
-  const memory = read ? yield* read(thread) : undefined
   const window = Option.isSome(model) ? compactionWindow(model.value) : 32_000
-  const approved = approvedContext(memory, window, hasRecall)
-  const initial = annotations(approved)
+
+  const load = Effect.gen(function* () {
+    const memory = read ? yield* read(thread) : undefined
+
+    return annotations(approvedContext(memory, window, hasRecall))
+  })
+
+  const initial = yield* load
 
   return {
     characters: initial.stats.characters,
     include: (messages: ModelRequest['messages']) => Effect.succeed(frame(initial, messages)),
+    refresh: (messages: ModelRequest['messages']) =>
+      Effect.map(load, (latest) => frame(latest, messages)),
   }
 })

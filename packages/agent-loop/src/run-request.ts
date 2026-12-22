@@ -126,7 +126,7 @@ export const makeModelRequest = (
 
     const { preferredAccount: _preferred, ...configuration } = settings
 
-    return {
+    const base = {
       ...configuration,
       systemPrompt: settings.systemPrompt + recallInstructions(context, hasRecall),
       threadId,
@@ -134,8 +134,16 @@ export const makeModelRequest = (
       responseId: ResponseId.make(crypto.randomUUID()),
       firstAcceptedSequence: firstAcceptedSequence(accepted),
       account: runAccount(events, runId),
-      ...(yield* memory.include(messages)),
+      messages,
       readAttachment,
       tools,
     } satisfies ModelRequest
+
+    const request: ModelRequest = { ...base, ...(yield* memory.include(messages)) }
+
+    const refresh = memory
+      .refresh(messages)
+      .pipe(Effect.map((latest): ModelRequest => ({ ...base, ...latest })))
+
+    return { request, refresh }
   })

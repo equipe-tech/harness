@@ -177,7 +177,7 @@ export class AgentLoop extends Context.Service<
               ),
             )
 
-            const request = yield* prepareRequest(
+            const prepared = yield* prepareRequest(
               threadId,
               run.id,
               history,
@@ -188,7 +188,7 @@ export class AgentLoop extends Context.Service<
             const phase: Streaming = {
               _tag: 'Streaming',
               run,
-              request,
+              ...prepared,
               pendingWorkers: new Set(
                 projectPendingCalls(history, run.id).map(({ worker }) => worker),
               ),

@@ -15,8 +15,10 @@ import {
   testTool,
   thread,
   toolCall,
+  withOtherProvider,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
+import { MemoryReader } from './context-memory.ts'
 import { ProviderError } from './model-provider.ts'
 import type { ProviderEvent } from './model-provider.ts'
 import { ThreadStore } from './thread-store.ts'
@@ -202,6 +204,77 @@ test('retries a stream that ends without a response end from the closed item', a
 
   expect(provider.requestAt(1).runId).toBe(failed.runId)
   expect(events.at(-1)).toMatchObject({ _tag: 'RunEnded', runId: failed.runId })
+})
+
+test('a retry omits notes that the user turned off while it waited', async () => {
+  const prepared = Deferred.makeUnsafe<void>()
+  let enabled = true
+  let reads = 0
+
+  const memory = Layer.succeed(MemoryReader, () =>
+    Effect.gen(function* () {
+      const visible = enabled
+
+      reads++
+
+      if (reads === 2) {
+        yield* signal(prepared)
+      }
+
+      return visible
+        ? {
+            history: 'Private' as const,
+            entries: [
+              {
+                id: 'units',
+                scope: 'personal' as const,
+                kind: 'Preference' as const,
+                topic: 'Units',
+                text: 'Prefer metric units',
+                source: null,
+                updatedAt: 0,
+                available: true,
+              },
+            ],
+          }
+        : undefined
+    }),
+  )
+
+  const provider = scriptedProvider(
+    [() => streamFailed, stop],
+    withOtherProvider.map((model) => ({ ...model, contextWindow: 64_000 })),
+  )
+
+  await Effect.gen(function* () {
+    const loop = yield* AgentLoop
+
+    yield* loop.submit(thread, 'measure this', 'Interrupt')
+
+    const running = yield* loop.run(thread).pipe(Effect.forkChild)
+
+    yield* Deferred.await(prepared)
+
+    enabled = false
+
+    yield* TestClock.adjust('3 seconds')
+
+    yield* Fiber.join(running)
+  }).pipe(
+    Effect.provide(TestClock.layer()),
+    Effect.scoped,
+    Effect.provide(loopLayer(provider.layer, []).pipe(Layer.provide(memory))),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+
+  expect(JSON.stringify(provider.requestAt(0).messages)).toContain('Prefer metric units')
+
+  expect(provider.requestAt(1).messages).toEqual([
+    { _tag: 'UserMessage', attachments: [], mentions: [], text: 'measure this' },
+  ])
+
+  expect(provider.requestAt(1).memory).toBeUndefined()
 })
 
 test('rejects a tool call ID that a retry repeats and runs the tool once', async () => {

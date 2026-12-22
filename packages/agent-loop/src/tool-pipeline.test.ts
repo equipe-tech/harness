@@ -344,6 +344,7 @@ test('keeps provider EOF visible when a settling interrupt yields a tool', async
           retries: 0,
           startAt: 0,
           executeCall: execute,
+          refresh: Effect.die('unexpected refresh'),
           request: {
             threadId: thread,
             runId: run.id,
