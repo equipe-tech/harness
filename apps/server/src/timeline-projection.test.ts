@@ -111,6 +111,61 @@ test('a late cell end from a closed run still updates that run', () => {
   ])
 })
 
+test('a failed wait from a newer run stays hidden behind the tool of the sealed cell', () => {
+  const wait = ToolCallId.make('projection-wait')
+
+  const history = [
+    ...turn(firstRun, 'First'),
+    {
+      _tag: 'ItemCompleted' as const,
+      runId: firstRun,
+      responseId: ResponseId.make('projection-call'),
+      item: { _tag: 'ToolCall' as const, toolCallId: script, name: 'exec', arguments: '42' },
+    },
+    { _tag: 'ToolCallStarted' as const, runId: firstRun, toolCallId: script },
+    { _tag: 'CellStarted' as const, runId: firstRun, cellId, toolCallId: script },
+    { _tag: 'CellEnded' as const, runId: firstRun, cellId, status: 'Completed' as const },
+    {
+      _tag: 'ToolCallFinished' as const,
+      runId: firstRun,
+      toolCallId: script,
+      outcome: { _tag: 'Completed' as const, content: '42' },
+    },
+    ...answer(firstRun),
+    ...turn(secondRun, 'Second'),
+    {
+      _tag: 'ItemCompleted' as const,
+      runId: secondRun,
+      responseId: ResponseId.make('projection-wait'),
+      item: {
+        _tag: 'ToolCall' as const,
+        toolCallId: wait,
+        name: 'wait',
+        arguments: { cell_id: cellId },
+      },
+    },
+    { _tag: 'ToolCallStarted' as const, runId: secondRun, toolCallId: wait },
+    {
+      _tag: 'ToolCallFinished' as const,
+      runId: secondRun,
+      toolCallId: wait,
+      outcome: { _tag: 'Failed' as const, message: 'Unknown cell.' },
+    },
+  ].map((event, index) => ({ ...event, sequence: index + 1, recordedAt: index }))
+
+  const project = makeTimelineProjection()
+
+  project(history.slice(0, -3))
+
+  const tools = project(history).timeline.flatMap((entry) =>
+    entry._tag === 'Work'
+      ? entry.steps.flatMap((step) => (step._tag === 'Tool' ? [[step.name, step.status]] : []))
+      : [],
+  )
+
+  expect(tools).toEqual([['exec', 'Completed']])
+})
+
 test('a shorter or replaced history never reuses the sealed runs', () => {
   const project = makeTimelineProjection()
 
