@@ -23,6 +23,7 @@ import { ChildProcess } from 'effect/process'
 import { launchEnvironment } from './claude-launch.ts'
 import type { ClaudeLaunch } from './claude-process.ts'
 import { unavailable } from './claude-process.ts'
+import { accountKey, configuredCommand } from './recorded-account.ts'
 
 export const defaultAccountsDirectory = join(homedir(), '.harness', 'claude-accounts')
 
@@ -44,6 +45,9 @@ interface VerifySignIn extends Request.Request<Option.Option<ClaudeAccount>, Pro
   readonly directory: string | undefined
 }
 
+const checkFailed = (message: string) =>
+  new ProviderError({ reason: 'AccountCheckFailed', message })
+
 const verifySignIn = Request.of<VerifySignIn>()
 
 const AuthStatus = Schema.Struct({
@@ -58,12 +62,6 @@ const decodeStatus = Schema.decodeUnknownOption(Schema.fromJsonString(AuthStatus
 const statusTtl = 30_000
 const probeLimit = 4
 const launchCheckLimit = 16
-
-export const accountKey = (email: string, organization: string | undefined) =>
-  new Bun.CryptoHasher('sha256')
-    .update(`${organization ?? ''}\n${email.trim().toLowerCase()}`)
-    .digest('hex')
-    .slice(0, 32)
 
 export const accountEnvironment = (command: ClaudeLaunch, directory: string | undefined) => ({
   ...launchEnvironment(command.env, command.cacheTtl),
@@ -98,7 +96,7 @@ export const readAccount = Effect.fnUntraced(
     }
 
     if (code !== 0 || !status?.email?.trim()) {
-      return yield* unavailable('Could not verify the Claude sign-in.')
+      return yield* checkFailed('Could not verify the Claude sign-in.')
     }
 
     return Option.some<ClaudeAccount>({
@@ -117,7 +115,7 @@ export const readAccount = Effect.fnUntraced(
       ),
       Effect.timeoutOrElse({
         duration: '10 seconds',
-        orElse: () => Effect.fail(unavailable('The Claude sign-in check timed out.')),
+        orElse: () => Effect.fail(checkFailed('The Claude sign-in check timed out.')),
       }),
     ),
 )
@@ -222,6 +220,7 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
   const changes = yield* Semaphore.make(1)
   const launchChecks = yield* Semaphore.make(launchCheckLimit)
   const scans = yield* Semaphore.make(probeLimit)
+  const commandFor = yield* configuredCommand(command)
 
   const onlyCli = Effect.map(
     accountEntries(fs, root),
@@ -234,11 +233,15 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
 
       const [found, failures] = yield* Effect.partition(
         [undefined, ...directories],
-        (directory) => scans.withPermit(readAccount(spawner, { ...command, cwd }, directory)),
+        (directory) => scans.withPermit(readAccount(spawner, commandFor(cwd), directory)),
         { concurrency: probeLimit },
       )
 
-      return { accounts: Arr.getSomes(found), incomplete: incomplete || failures.length > 0 }
+      return {
+        accounts: Arr.getSomes(found),
+        incomplete: incomplete || failures.length > 0,
+        checkFailed: failures.some(({ reason }) => reason === 'AccountCheckFailed'),
+      }
     })
 
   const savedDefault = fs.readFileString(defaultAccountFile(root)).pipe(
@@ -414,7 +417,7 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
       return accounts
     })
 
-    const launch = { ...command, cwd }
+    const launch = commandFor(cwd)
     const verify = signInChecks(spawner, launch, launchChecks)
 
     const bind = Effect.gen(function* () {
@@ -458,12 +461,27 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
         const found = current.accounts.find((account) => account.id === id)
 
         if (!found && current.incomplete) {
-          return yield* unavailable('Could not verify the selected Claude account.')
+          const failure = current.checkFailed ? checkFailed : unavailable
+
+          return yield* failure('Could not verify the selected Claude account.')
         }
 
         return found
       })
 
-    return { inspect, list, fresh, find, bind, onlyCli, signedInAs, retain, abandon, signOut }
+    return {
+      command: launch,
+      inspect,
+      list,
+      fresh,
+      find,
+      verify,
+      bind,
+      onlyCli,
+      signedInAs,
+      retain,
+      abandon,
+      signOut,
+    }
   }
 })

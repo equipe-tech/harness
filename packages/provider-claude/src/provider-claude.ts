@@ -1,3 +1,5 @@
+import { resolve } from 'node:path'
+
 import {
   hasRequestImages,
   ModelProvider,
@@ -33,10 +35,11 @@ import { invalidResponse, userLine } from './cli-protocol.ts'
 import { labeledHistory, userBlocks } from './history-import.ts'
 import { makeToolAliases } from './mcp-inband.ts'
 import type { ToolAliases } from './mcp-inband.ts'
+import { recordedAccount } from './recorded-account.ts'
 import { makeClaudeSessionPool } from './session-cache.ts'
 import type { Parked } from './session-cache.ts'
 import { acknowledge, launchSignature, planRequest } from './session-plan.ts'
-import type { ClaudeSession, RequestPlan } from './session-plan.ts'
+import type { RequestPlan } from './session-plan.ts'
 import { makeExchange } from './tool-exchange.ts'
 
 export { makeClaudeSessionPool }
@@ -101,7 +104,7 @@ const makeInstallation = Effect.fnUntraced(function* (options: ClaudeOptions) {
     cacheTtl,
   }
 
-  const accountsRoot = options.accountsDirectory ?? defaultAccountsDirectory
+  const accountsRoot = resolve(options.accountsDirectory ?? defaultAccountsDirectory)
 
   const forDirectory = yield* makeClaudeAccounts(spawner, fs, command, accountsRoot)
 
@@ -125,8 +128,8 @@ const makeProvider = Effect.fnUntraced(function* (
   pool: ReturnType<typeof makeClaudeSessionPool>,
 ) {
   const { spawner, fs, control, forDirectory, allowUsageCredits } = installation
-  const command = { ...installation.command, cwd }
   const accounts = forDirectory(cwd)
+  const { command } = accounts
   const sessions = pool(yield* Effect.scope, yield* Clock.Clock, cwd)
   const { owner, acquire, checkBilling } = sessions
 
@@ -139,27 +142,50 @@ const makeProvider = Effect.fnUntraced(function* (
       ? command
       : { ...command, env: { ...command.env, CLAUDE_CONFIG_DIR: directory } }
 
-  const resolveAccount = Effect.fnUntraced(function* (requested: ModelRequest['account']) {
-    if (Option.isNone(requested)) {
-      return yield* accounts.bind
+  const planResponse = Effect.fnUntraced(function* (
+    request: ModelRequest,
+    live: Parked | undefined,
+    binding: ClaudeAccount | undefined,
+  ) {
+    const prepare = (account: ClaudeAccount | undefined) => {
+      const signature = launchSignature(request, cwd, account)
+      const plan = planRequest(live?.state ?? { _tag: 'Retired' }, request, signature)
+
+      return { account, signature, plan }
     }
 
-    const account = yield* accounts.find(requested.value)
+    if (Option.isNone(request.account)) {
+      return prepare(binding)
+    }
 
-    if (account === undefined) {
+    const known = live?.confirmation
+
+    if (known?.runId === request.runId && known.account.id === request.account.value) {
+      const candidate = prepare(known.account)
+
+      if (
+        candidate.plan._tag === 'Continue' &&
+        (yield* recordedAccount(fs, command, known.account.directory)) === known.account.id
+      ) {
+        return candidate
+      }
+    }
+
+    const account = yield* accounts.find(request.account.value)
+
+    if (!account) {
       return yield* accountChanged()
     }
 
-    return Option.some(account)
+    return prepare(account)
   })
 
   const respond = Effect.fnUntraced(function* (
     request: ModelRequest,
-    account: ClaudeAccount | undefined,
+    binding: ClaudeAccount | undefined,
     checking: Fiber.Fiber<string, ProviderError>,
   ) {
     const { threadId } = request
-    const launchCommand = launchFor(account?.directory)
 
     const aliases = yield* makeToolAliases(request.tools)
 
@@ -186,13 +212,10 @@ const makeProvider = Effect.fnUntraced(function* (
 
     const checkRunBilling = checkBilling(threadId)
 
+    const live = parked && (yield* parked.process.isRunning) ? parked : undefined
+    const { account, signature, plan } = yield* planResponse(request, live, binding)
+    const launchCommand = launchFor(account?.directory)
     const installed = yield* Fiber.join(checking)
-    const signature = launchSignature(request, command.cwd, account)
-
-    const state: ClaudeSession =
-      parked && (yield* parked.process.isRunning) ? parked.state : { _tag: 'Retired' }
-
-    const plan = planRequest(state, request, signature)
 
     const images = yield* readRequestImages(
       request,
@@ -216,6 +239,20 @@ const makeProvider = Effect.fnUntraced(function* (
 
       return { child, exchange: makeExchange(child, aliases) }
     }, Effect.uninterruptible)
+
+    const relaunch = Effect.gen(function* () {
+      yield* retireActive
+
+      yield* checkRunBilling
+
+      const current = yield* accounts.verify(account?.directory)
+
+      if (Option.getOrUndefined(current)?.id !== account?.id) {
+        return yield* accountChanged()
+      }
+
+      return yield* launch()
+    })
 
     const toolResults = request.messages.some(({ _tag }) => _tag === 'ToolResult')
     const importUnsupported = toolResults && !supportsStructuredImport(installed)
@@ -260,10 +297,7 @@ const makeProvider = Effect.fnUntraced(function* (
         )
       }
 
-      const fallback =
-        imported._tag === 'Rejected'
-          ? yield* retireActive.pipe(Effect.andThen(checkRunBilling), Effect.andThen(launch()))
-          : session
+      const fallback = imported._tag === 'Rejected' ? yield* relaunch : session
 
       const [single] = request.messages
 
@@ -278,7 +312,7 @@ const makeProvider = Effect.fnUntraced(function* (
     })
 
     const continuing =
-      parked && plan._tag === 'Continue' ? { parked, input: plan.input } : undefined
+      live && plan._tag === 'Continue' ? { parked: live, input: plan.input } : undefined
 
     const { child, exchange, dispatch } = continuing
       ? yield* checkRunBilling.pipe(
@@ -290,6 +324,7 @@ const makeProvider = Effect.fnUntraced(function* (
       sessions
         .park(threadId, {
           process: child,
+          ...(account && { confirmation: { runId: request.runId, account } }),
           held,
           state: acknowledge(request, signature, items, held?.ids() ?? new Set()),
         })
@@ -314,29 +349,29 @@ const makeProvider = Effect.fnUntraced(function* (
 
   const serve = Effect.fnUntraced(function* (request: ModelRequest) {
     const checking = yield* Effect.forkScoped(version)
-    const resolved = yield* resolveAccount(request.account)
+
+    const binding = Option.isNone(request.account)
+      ? Option.getOrUndefined(yield* accounts.bind)
+      : undefined
 
     yield* acquire(request.threadId)
 
-    const episode = Stream.unwrap(respond(request, Option.getOrUndefined(resolved), checking))
+    const episode = Stream.unwrap(respond(request, binding, checking))
+    const id = Option.getOrUndefined(request.account) ?? binding?.id
 
-    return Option.match(resolved, {
-      onNone: () => episode,
-      onSome: ({ id }) => {
-        const scoped = Stream.map(episode, (event) =>
-          event._tag === 'QuotaObserved'
-            ? { ...event, observation: { ...event.observation, account: id } }
-            : event,
-        )
+    if (id === undefined) {
+      return episode
+    }
 
-        return Option.isSome(request.account)
-          ? scoped
-          : Stream.concat(
-              Stream.succeed<ProviderEvent>({ _tag: 'AccountBound', account: id }),
-              scoped,
-            )
-      },
-    })
+    const scoped = Stream.map(episode, (event) =>
+      event._tag === 'QuotaObserved'
+        ? { ...event, observation: { ...event.observation, account: id } }
+        : event,
+    )
+
+    return binding
+      ? Stream.concat(Stream.succeed<ProviderEvent>({ _tag: 'AccountBound', account: id }), scoped)
+      : scoped
   })
 
   const cli = yield* cachedCli(spawner, command)

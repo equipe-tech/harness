@@ -114,17 +114,24 @@ export const startProcess = Effect.fnUntraced(function* (
     const input = yield* Queue.unbounded<string, Cause.Done>()
     const output = yield* Queue.unbounded<CliMessage, ProviderError>()
 
-    const handle = yield* spawner.spawn(
-      ChildProcess.make(command.command, [...command.args, ...launchArguments(settings, file)], {
-        cwd: command.cwd,
-        env: launchEnvironment(command.env, command.cacheTtl),
-        extendEnv: true,
-        detached: false,
-        killSignal: 'SIGKILL',
-        stdin: Stream.fromQueue(input).pipe(Stream.encodeText),
-        stderr: 'ignore',
-      }),
-    )
+    const handle = yield* spawner
+      .spawn(
+        ChildProcess.make(command.command, [...command.args, ...launchArguments(settings, file)], {
+          cwd: command.cwd,
+          env: launchEnvironment(command.env, command.cacheTtl),
+          extendEnv: true,
+          detached: false,
+          killSignal: 'SIGKILL',
+          stdin: Stream.fromQueue(input).pipe(Stream.encodeText),
+          stderr: 'ignore',
+        }),
+      )
+      .pipe(
+        Effect.catchIf(
+          (error) => error.reason._tag === 'NotFound',
+          () => Effect.fail(unavailable('Could not find the Claude CLI.')),
+        ),
+      )
 
     const reader = yield* handle.stdout.pipe(
       Stream.decodeText(),
@@ -198,8 +205,8 @@ export const startProcess = Effect.fnUntraced(function* (
     }
   }).pipe(
     Scope.provide(scope),
-    Effect.mapError((error) =>
-      transportFailed(`Could not start the Claude CLI (${error.reason._tag}).`),
+    Effect.catchTag('PlatformError', (error) =>
+      Effect.fail(transportFailed(`Could not start the Claude CLI (${error.reason._tag}).`)),
     ),
     Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(scope, exit) : Effect.void)),
   )

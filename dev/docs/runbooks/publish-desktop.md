@@ -29,6 +29,8 @@ Get authorization for the version, source commit and publication. The workflow m
 
 An installed client rejects downgrades. Publish a corrected higher patch from a reviewed revert on `next`. If a release must be withdrawn, obtain explicit authorization, restore the last good release as latest, and verify the download links. Never overwrite a tag or reuse a published version. Withdrawal cannot recall an already downloaded installer.
 
+When backing out the [Claude account check](../adr/0100-recheck-the-claude-account-when-it-changes.md), revert the provider behavior only. Keep `AccountCheckFailed` in `RetriedFailure` in [the event contract](../../../packages/contracts/src/thread-event.ts) and keep its retry and pause labels in `work-summary.ts` and `run-stop.ts`. A full revert prevents the app from reading threads with that reason in `ResponseRetryScheduled` or `RunPaused`. Before publishing the higher patch, run `bun test ./packages/agent-loop/src/agent-loop-retry.test.ts` and reopen a disposable thread saved by the affected release with that reason. Do not rewrite saved history.
+
 ## Recover a blank desktop window
 
 Without a linked CLI, substitute `bun --no-env-file apps/cli/src/main.ts` for `harness` from the checkout.

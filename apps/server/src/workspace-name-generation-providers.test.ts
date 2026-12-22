@@ -4,11 +4,11 @@ import { dirname, join } from 'node:path'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { Effect, Layer } from 'effect'
 
-import { accountKey } from '../../../packages/provider-claude/src/claude-accounts.ts'
 import {
   stubLayer,
   withStubLog,
 } from '../../../packages/provider-claude/src/provider-claude.fixture.ts'
+import { accountKey } from '../../../packages/provider-claude/src/recorded-account.ts'
 import {
   addAccount,
   backendLayer,

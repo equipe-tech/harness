@@ -62,6 +62,7 @@ A provider reports the failure and never retries a transient failure itself.
 | `StreamFailed` | The provider reported a failed response without a terminal cause | Yes |
 | `MissingResponseEnd` | The stream ended before the response did | Yes |
 | `InactivityTimeout` | The provider sent nothing for the inactivity limit | Yes |
+| `AccountCheckFailed` | The provider could not confirm the signed-in account ([ADR-0100](0100-recheck-the-claude-account-when-it-changes.md)) | Yes |
 | `UsageLimitReached` | The plan or the quota of the account has no usage left | No |
 | `ProviderUnavailable` | The provider cannot serve the account or the request until a person acts | No |
 | Every other reason | Unchanged | No |

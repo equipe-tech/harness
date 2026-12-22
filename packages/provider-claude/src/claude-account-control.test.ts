@@ -7,8 +7,8 @@ import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { AccountSignInPrompt } from '@harness/agent-loop/model-provider'
 import { Deferred, Effect, Fiber } from 'effect'
 
-import { accountKey } from './claude-accounts.ts'
 import { stubLayer } from './provider-claude.fixture.ts'
+import { accountKey } from './recorded-account.ts'
 
 const labels = (accounts: ReadonlyArray<{ readonly label: string }>) =>
   accounts.map(({ label }) => label)
