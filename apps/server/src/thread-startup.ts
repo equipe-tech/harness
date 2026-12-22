@@ -16,13 +16,17 @@ type PendingCreation = {
 export const threadStartup = Effect.fnUntraced(function* (
   catalog: ThreadCatalog['Service'],
   changes: ThreadChanges,
-  submit: (request: CreateThread, startId?: ThreadId) => Effect.Effect<ThreadId, WorkspaceError>,
+  submit: (
+    request: CreateThread,
+    startId?: ThreadId,
+    recovering?: boolean,
+  ) => Effect.Effect<ThreadId, WorkspaceError>,
 ) {
   const scope = yield* Effect.scope
   const { starts } = catalog
 
-  const launch = (id: ThreadId, request: CreateThread) =>
-    submit(request, id).pipe(
+  const launch = (id: ThreadId, request: CreateThread, recovering = false) =>
+    submit(request, id, recovering).pipe(
       Effect.exit,
       Effect.flatMap((exit) =>
         starts
@@ -36,7 +40,7 @@ export const threadStartup = Effect.fnUntraced(function* (
   const unfinished = yield* starts.unfinished.pipe(Effect.orDie)
 
   for (const { id, request } of unfinished) {
-    yield* launch(id, request)
+    yield* launch(id, request, true)
   }
 
   const check = (pending: ReturnType<typeof starts.includes>) =>
