@@ -4,6 +4,8 @@
 
 **Status:** Accepted
 
+**Issue:** [PR #279](https://github.com/equipe-tech/harness/pull/279)
+
 ## Context
 
 A history change sent the whole timeline to each `WatchThread` subscriber. The server also projected the whole history for each change. Both costs grew with the thread, although a change usually adds one step to the open work block.
