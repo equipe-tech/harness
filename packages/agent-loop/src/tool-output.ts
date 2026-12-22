@@ -106,6 +106,28 @@ const readSpill = Effect.fnUntraced(function* (
   return offset === size ? bytes.subarray(0, offset) : undefined
 })
 
+const matchesPreview = (full: string, shown: string) => {
+  let head = 0
+
+  while (head < shown.length && shown[head] === full[head]) {
+    head++
+  }
+
+  if (head === shown.length) {
+    return true
+  }
+
+  let tail = 0
+
+  while (tail < shown.length && shown.at(-1 - tail) === full.at(-1 - tail)) {
+    tail++
+  }
+
+  const gap = shown.indexOf('…', Math.max(0, shown.length - 1 - tail))
+
+  return gap >= 0 && gap <= head
+}
+
 export const readLegacyOutput = (
   filename: string,
   identity: ToolCallIdentity,
@@ -133,12 +155,8 @@ export const readLegacyOutput = (
 
     const full = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes)
     const shown = preview.slice(0, -notice.length)
-    const gap = shown.indexOf('…')
 
-    if (
-      full.startsWith(shown) ||
-      (gap >= 0 && full.startsWith(shown.slice(0, gap)) && full.endsWith(shown.slice(gap + 1)))
-    ) {
+    if (matchesPreview(full, shown)) {
       return { full, partial, size: bytes.byteLength }
     }
   }).pipe(

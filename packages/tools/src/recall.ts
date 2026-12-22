@@ -161,6 +161,23 @@ export const makeRecall = Effect.gen(function* () {
     )
   }
 
+  const queryLog = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    events: ReadonlyArray<ThreadEvent>,
+    log: NonNullable<(typeof recallArguments.Type)['log']>,
+  ) {
+    const evidence =
+      log.source === 'user'
+        ? events
+        : yield* store.evidence(threadId, events, log.from, log.through)
+
+    const result = yield* store
+      .queryLog(threadId, evidence, log)
+      .pipe(Effect.catch(() => store.queryLog(threadId, events, log)))
+
+    return JSON.stringify(result)
+  })
+
   const readLocal = (threadId: ThreadId, { log, ...request }: typeof recallArguments.Type) => {
     const sequence = recallSequence(request)
 
@@ -176,22 +193,19 @@ export const makeRecall = Effect.gen(function* () {
             ),
           )
 
+    if (log) {
+      return history.pipe(Effect.flatMap((events) => queryLog(threadId, events, log)))
+    }
+
+    const { userQuery, through = sequence, asOf = Number.MAX_SAFE_INTEGER } = request
+
     return history.pipe(
       Effect.flatMap((events) =>
-        request.userQuery === undefined && log?.source !== 'user'
-          ? store.evidence(
-              threadId,
-              events,
-              log?.from ?? request.sequence,
-              log?.through ?? request.through ?? sequence ?? request.asOf,
-            )
+        userQuery === undefined
+          ? store.evidence(threadId, events, request.sequence, Math.min(through ?? asOf, asOf))
           : Effect.succeed(events),
       ),
-      Effect.flatMap((events) =>
-        log
-          ? Effect.map(store.queryLog(threadId, events, log), (result) => JSON.stringify(result))
-          : Effect.fromResult(recallEvents(events, request)),
-      ),
+      Effect.flatMap((events) => Effect.fromResult(recallEvents(events, request))),
     )
   }
 

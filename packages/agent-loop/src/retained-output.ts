@@ -5,6 +5,8 @@ import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Effect, Option, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import { callKey } from './cell-collection.ts'
+import { recallResults } from './recall-records.ts'
 import { readLegacyOutput } from './tool-output.ts'
 import { ToolFailure } from './tool-registry.ts'
 
@@ -237,20 +239,36 @@ const expandOutputs = Effect.fnUntraced(function* (
   return result
 })
 
-const decode = Schema.decodeUnknownEffect(Schema.Array(Output))
+const decode = Schema.decodeUnknownOption(Output)
 const readLimit = 32 * 1024 * 1024
+
+const previewSequences = (
+  events: ReadonlyArray<ThreadEvent>,
+  from = 1,
+  through = Number.MAX_SAFE_INTEGER,
+) => {
+  const hidden = recallResults(events)
+
+  return events.flatMap((event) =>
+    event._tag === 'ToolCallFinished' &&
+    event.sequence >= from &&
+    event.sequence <= through &&
+    isPreview(event) &&
+    !hidden.has(callKey(event.runId, event.toolCallId))
+      ? [event.sequence]
+      : [],
+  )
+}
 
 const loadRetainedOutputs = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   id: ThreadId,
   events: ReadonlyArray<ThreadEvent>,
-  from = 1,
-  through = Number.MAX_SAFE_INTEGER,
+  from?: number,
+  through?: number,
   filename?: string,
 ) {
-  const sequences = events.flatMap((event) =>
-    event.sequence >= from && event.sequence <= through && isPreview(event) ? [event.sequence] : [],
-  )
+  const sequences = previewSequences(events, from, through)
 
   if (sequences.length === 0) {
     return events
@@ -274,7 +292,9 @@ const loadRetainedOutputs = Effect.fnUntraced(function* (
     })
   }
 
-  const outputs = new Map((yield* decode(rows)).map((row) => [row.sequence, row]))
+  const outputs = new Map(
+    rows.flatMap((row) => Option.toArray(decode(row)).map((output) => [output.sequence, output])),
+  )
 
   return yield* expandOutputs(events, new Set(sequences), outputs, id, filename)
 })
@@ -283,16 +303,19 @@ export const loadEvidence = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   id: ThreadId,
   events: ReadonlyArray<ThreadEvent>,
-  from = 1,
-  through = Number.MAX_SAFE_INTEGER,
+  from?: number,
+  through?: number,
   filename?: string,
 ) {
+  const sequences = previewSequences(events, from, through)
+
   const [fit] = yield* sql<{ readonly first: number }>`
-    SELECT COALESCE(MAX(sequence) + 1, ${from}) AS first FROM (
+    SELECT COALESCE(MAX(sequence) + 1, ${from ?? 1}) AS first FROM (
       SELECT r.sequence, SUM(b.size) OVER (ORDER BY r.sequence DESC) AS bytes
       FROM thread_output_refs r JOIN thread_tool_outputs b
         ON b.thread_id = r.thread_id AND b.digest = r.digest
-      WHERE r.thread_id = ${id} AND r.sequence BETWEEN ${from} AND ${through}
+      WHERE r.thread_id = ${id}
+        AND r.sequence IN (SELECT value FROM json_each(${JSON.stringify(sequences)}))
     ) WHERE bytes > ${readLimit}`
 
   return yield* loadRetainedOutputs(sql, id, events, fit?.first, through, filename)
