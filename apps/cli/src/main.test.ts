@@ -941,6 +941,39 @@ describe('account selection', () => {
   })
 })
 
+describe('saved thread on a retired model', () => {
+  const state = join(home, 'retired-model')
+  let unchanged: Awaited<ReturnType<typeof result>>
+  let selected: Awaited<ReturnType<typeof result>>
+
+  beforeAll(async () => {
+    const { id } = await seedThread(state, 'claude-opus-5-5')
+
+    await withServer(state, {}, async () => {
+      unchanged = await result(
+        start(state, other, [
+          '--thread',
+          id,
+          '--model',
+          'claude-opus-5-5',
+          '--speed',
+          'standard',
+          'continue',
+        ]),
+      )
+
+      selected = await result(start(state, cwd, ['--model', 'claude-opus-5-5', 'new']))
+    })
+  })
+
+  test('resumes when the flags repeat its settings but refuses the model for a new thread', () => {
+    expect(unchanged.err).not.toContain('Invalid --')
+    expect(unchanged.code).toBe(0)
+    expect(selected.code).toBe(1)
+    expect(selected.err).toContain('Invalid --model')
+  })
+})
+
 describe('project sign-in', () => {
   const state = join(home, 'project-accounts')
   const database = join(state, '.harness', 'threads.sqlite')

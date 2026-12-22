@@ -123,8 +123,13 @@ const selectSettings = (
     })),
   )
 
-const changesSettings = ({ model, thinking, speed }: SettingsFlags) =>
-  [model, thinking, speed].some(Option.isSome)
+const changesSettings = (
+  saved: Pick<ThreadSettings, 'model' | 'thinking' | 'speed'>,
+  { model, thinking, speed }: SettingsFlags,
+) =>
+  Option.exists(model, (value) => value !== saved.model) ||
+  Option.exists(thinking, (value) => value !== saved.thinking) ||
+  Option.exists(speed, (value) => value !== saved.speed)
 
 const interruptSignal = Effect.acquireRelease(
   Effect.sync(() => {
@@ -182,7 +187,7 @@ const requestSettings = Effect.fnUntraced(function* (
   detail: ThreadSessionState,
   flags: ThreadArguments,
 ) {
-  if (!changesSettings(flags) && Option.isNone(flags.account)) {
+  if (!changesSettings(detail, flags) && Option.isNone(flags.account)) {
     return { imageInput: detail.imageInput === true, save: Effect.void }
   }
 
