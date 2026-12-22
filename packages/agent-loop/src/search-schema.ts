@@ -54,10 +54,12 @@ export const installSearchStorage = Effect.fnUntraced(function* (sql: SqlClient.
   yield* sql`CREATE TRIGGER IF NOT EXISTS forget_deleted_search AFTER DELETE ON thread_events
     BEGIN
       DELETE FROM thread_search_state WHERE thread_id=OLD.thread_id;
+      DELETE FROM thread_search_records WHERE thread_id=OLD.thread_id;
     END`
 
   yield* sql`CREATE TRIGGER IF NOT EXISTS forget_edited_search AFTER UPDATE ON thread_events
     BEGIN
       DELETE FROM thread_search_state WHERE thread_id IN (OLD.thread_id,NEW.thread_id);
+      DELETE FROM thread_search_records WHERE thread_id IN (OLD.thread_id,NEW.thread_id);
     END`
 })

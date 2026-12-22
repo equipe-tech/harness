@@ -31,7 +31,11 @@ const referenceEvents = (caller: ThreadId, run: RunId, source: ThreadId, bounds:
           return yield* unavailable()
         }
 
-        const events = yield* readSavedLog(sql, source, { ...bounds, source: 'user' })
+        const events = yield* readSavedLog(sql, source, {
+          ...bounds,
+          source: 'user',
+          anchor: 'user',
+        })
 
         return events.map((event) =>
           event._tag === 'InputQueued' ? { ...event, attachments: [], mentions: [] } : event,

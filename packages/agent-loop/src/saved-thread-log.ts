@@ -16,7 +16,7 @@ import { readHistoryRows } from './saved-thread-history.ts'
 import type { SavedRow } from './saved-thread-history.ts'
 import { assistantText, lifecycleEvent, receiptEvent } from './thread-event-filters.ts'
 import { logRecordLimit } from './thread-log.ts'
-import type { LogQuery } from './thread-log.ts'
+import type { LogQuery, SavedLogQuery } from './thread-log.ts'
 import { ToolFailure } from './tool-registry.ts'
 import { workerInputPrefixes } from './worker-input-id.ts'
 
@@ -95,18 +95,6 @@ const readBatches = (sql: SqlClient.SqlClient, id: ThreadId, tools = true) => {
   })
 }
 
-export const readLogPositions = (
-  sql: SqlClient.SqlClient,
-  id: ThreadId,
-  positions: ReadonlyArray<number>,
-) =>
-  readBatches(
-    sql,
-    id,
-  )(sql`sequence IN (SELECT value FROM json_each(${JSON.stringify(positions)}))`).pipe(
-    Effect.map((events) => events.sort((left, right) => left.sequence - right.sequence)),
-  )
-
 type Finished = Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>
 
 const toolMetadata = Effect.fnUntraced(function* (
@@ -157,6 +145,32 @@ const toolMetadata = Effect.fnUntraced(function* (
   `)
 
   return metadata.concat(nested)
+})
+
+export const readLogPositions = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  id: ThreadId,
+  positions: ReadonlyArray<number>,
+) {
+  const read = readBatches(sql, id)
+
+  const events = yield* read(
+    sql`sequence IN (SELECT value FROM json_each(${JSON.stringify(positions)}))`,
+  )
+
+  const withImages = events
+    .filter((event) => event._tag === 'ToolCallFinished')
+    .filter((event) => event.cellDelivery?.images?.length)
+
+  if (withImages.length > 0) {
+    const known = new Set(events.map((event) => event.sequence))
+    const last = withImages.reduce((max, { sequence }) => Math.max(max, sequence), 0)
+    const metadata = yield* toolMetadata(sql, read, withImages, last)
+
+    events.push(...metadata.filter((event) => !known.has(event.sequence)))
+  }
+
+  return events.sort((left, right) => left.sequence - right.sequence)
 })
 
 const previousCalls = (events: ReadonlyArray<ThreadEvent>) => {
@@ -238,23 +252,33 @@ export const readIndexEvents = Effect.fnUntraced(function* (
     .sort((left, right) => left.sequence - right.sequence)
 })
 
+const includesTools = (source: LogQuery['source']) => source === undefined || source === 'tool'
+
 export const readSavedLog = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   id: ThreadId,
-  { source, from = 1, through = Number.MAX_SAFE_INTEGER }: LogQuery,
+  { source, from = 1, through = Number.MAX_SAFE_INTEGER, relatedTo, anchor }: SavedLogQuery,
 ) {
-  const read = readBatches(sql, id, source === undefined || source === 'tool')
+  const read = readBatches(
+    sql,
+    id,
+    includesTools(source) || (relatedTo !== undefined && includesTools(anchor)),
+  )
 
   const selected = sql`sequence BETWEEN ${from} AND ${through}`
 
   let events = yield* read(sql`${selected} AND ${candidates(sql, source)}`, logRecordLimit)
+
+  if (relatedTo !== undefined && !events.some((event) => event.sequence === relatedTo)) {
+    events = events.concat(yield* read(sql`sequence = ${relatedTo} AND ${candidates(sql, anchor)}`))
+  }
 
   const inputs = events.flatMap((event) => (event._tag === 'InputQueued' ? [event.inputId] : []))
   const results = events.filter((event) => event._tag === 'ToolCallFinished')
 
   if (inputs.length > 0) {
     const acceptances = yield* read(sql`
-      sequence >= ${from} AND ${lifecycleEvent(sql)}
+      sequence >= ${Math.min(from, relatedTo ?? from)} AND ${lifecycleEvent(sql)}
       AND json_extract(payload, '$._tag') = 'InputAccepted'
       AND json_extract(payload, '$.inputId') IN (SELECT value FROM json_each(${JSON.stringify(inputs)}))
     `)

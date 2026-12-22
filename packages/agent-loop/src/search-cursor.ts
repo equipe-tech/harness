@@ -38,7 +38,7 @@ const fingerprint = (
 ) =>
   Bun.hash.xxHash64(JSON.stringify([id, format, revision, schema, through, records])).toString(16)
 
-export const recordChecksum = (record: LogRecord) =>
+const recordChecksum = (record: LogRecord) =>
   Bun.hash
     .xxHash64(
       record.text,
@@ -58,7 +58,17 @@ export const recordChecksum = (record: LogRecord) =>
 
 export const searchScope = (id: ThreadId) => `t${Bun.hash.xxHash64(id).toString(16)}`
 
-export const indexCursor = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, id: ThreadId) {
+export const indexCursor = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  id: ThreadId,
+  verified = false,
+) {
+  const present = verified
+    ? sql`COALESCE(s.records,0)`
+    : sql`CASE WHEN (SELECT COUNT(*) FROM thread_search_records r WHERE r.thread_id = ${id}) = s.records
+        THEN (SELECT COUNT(*) FROM thread_search_terms WHERE thread_search_terms MATCH ${'scope:' + searchScope(id)})
+        ELSE COALESCE(s.records,0)+1 END`
+
   const [row] = yield* sql`
     WITH current AS (
       SELECT (SELECT schema_version FROM pragma_schema_version) AS schema,
@@ -66,16 +76,14 @@ export const indexCursor = Effect.fnUntraced(function* (sql: SqlClient.SqlClient
         COALESCE((SELECT MAX(sequence) FROM thread_events WHERE thread_id = ${id}),0) AS last
     )
     SELECT c.*, COALESCE(s.through,0) AS after, COALESCE(s.records,0) AS records, s.token,
-      CASE WHEN (SELECT COUNT(*) FROM thread_search_records r WHERE r.thread_id = ${id}) = s.records
-        THEN (SELECT COUNT(*) FROM thread_search_terms WHERE thread_search_terms MATCH ${'scope:' + searchScope(id)})
-        ELSE COALESCE(s.records,0)+1 END AS present
+      ${present} AS present
     FROM current c LEFT JOIN thread_search_state s ON s.thread_id=${id} AND s.format=${format}
       AND s.revision=c.revision AND s.schema_version=c.schema AND s.through<=c.last`
 
   const stamp = yield* decode(row)
-  const { revision, schema, after, records, token, present } = stamp
+  const { revision, schema, after, records, token } = stamp
 
-  return token === fingerprint(id, revision, schema, after, records) && records === present
+  return token === fingerprint(id, revision, schema, after, records) && records === stamp.present
     ? stamp
     : { ...stamp, after: 0, records: 0, token: null }
 })
@@ -85,7 +93,7 @@ const changed = (before: Cursor, after: Cursor) =>
   before.revision !== after.revision ||
   before.token !== after.token
 
-const metadata = (record: LogRecord) => [
+export const recordLocator = (record: LogRecord) => [
   record.sequence,
   record.source,
   record.recordedAt,
@@ -106,7 +114,7 @@ const insertRecords = Effect.fnUntraced(function* (
     INSERT INTO thread_search_records(thread_id,sequence,source,recorded_at,run_id,tool,files,reference,checksum,signals)
     SELECT ${id},json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]'),
       json_extract(value,'$[3]'),json_extract(value,'$[4]'),json_extract(value,'$[5]'),
-      json_extract(value,'$[6]'),json_extract(value,'$[7]'),json_extract(value,'$[8]') FROM json_each(${JSON.stringify(records.map(metadata))})
+      json_extract(value,'$[6]'),json_extract(value,'$[7]'),json_extract(value,'$[8]') FROM json_each(${JSON.stringify(records.map(recordLocator))})
       WHERE true ON CONFLICT(thread_id,sequence) DO NOTHING RETURNING id,sequence`
 
   const inputs = new Map(records.map((record) => [record.sequence, record.text]))
@@ -150,8 +158,9 @@ const save = Effect.fnUntraced(function* (
   cursor: Cursor,
   through: number,
   records: ReadonlyArray<LogRecord>,
+  verified: boolean,
 ) {
-  if (changed(cursor, yield* indexCursor(writer, id))) {
+  if (changed(cursor, yield* indexCursor(writer, id, verified))) {
     return false
   }
 
@@ -204,8 +213,9 @@ const nextPage = Effect.fnUntraced(function* (
   id: ThreadId,
   filename: string,
   fileOperations: FileOperations,
+  verified: boolean,
 ) {
-  const cursor = yield* indexCursor(reader, id)
+  const cursor = yield* indexCursor(reader, id, verified)
 
   if (cursor.after === cursor.last) {
     return { cursor }
@@ -237,12 +247,13 @@ export const updateSearchIndex = Effect.fnUntraced(function* (
   access?: LogAccess,
 ) {
   let conflicts = 0
+  let verified = false
 
   while (conflicts < 3) {
     const batch = yield* reader.withTransaction(
       Effect.andThen(
         authorizeIndex(reader, id, access),
-        nextPage(reader, id, filename, fileOperations),
+        nextPage(reader, id, filename, fileOperations, verified),
       ),
     )
 
@@ -259,11 +270,15 @@ export const updateSearchIndex = Effect.fnUntraced(function* (
     const saved = yield* writer.withTransaction(
       Effect.andThen(
         authorizeIndex(writer, id, access),
-        save(writer, id, cursor, page.through, page.records),
+        save(writer, id, cursor, page.through, page.records, verified),
       ),
     )
 
+    verified = true
+
     if (!saved) {
+      verified = false
+
       conflicts++
     } else if (page.through === cursor.last) {
       return true

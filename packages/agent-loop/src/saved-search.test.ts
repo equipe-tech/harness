@@ -3,7 +3,8 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { AttachmentId } from '@harness/contracts/input-attachment'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect, FileSystem } from 'effect'
 import { Statement } from 'effect/sql'
@@ -271,3 +272,225 @@ test('matches above the text budget keep the index and leave listings and narrow
       }),
     )
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
+
+const storage = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+
+  return join(yield* fs.makeTempDirectoryScoped(), 'search.sqlite')
+})
+
+const isolated = <A, E>(
+  program: (store: ThreadStore['Service'], db: Database) => Effect.Effect<A, E>,
+) =>
+  Effect.gen(function* () {
+    const filename = yield* storage
+
+    return yield* open(
+      filename,
+      Effect.gen(function* () {
+        const store = yield* ThreadStore
+        using db = new Database(filename)
+
+        return yield* program(store, db)
+      }),
+    )
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
+
+const accepted = (call: string, text: string): ReadonlyArray<ThreadEventData> => [
+  { ...input, inputId: InputId.make(call), text },
+  { _tag: 'InputAccepted', inputId: InputId.make(call), runId: RunId.make(call) },
+]
+
+const positions = (page: { readonly events: ReadonlyArray<{ readonly sequence: number }> }) =>
+  page.events.map(({ sequence }) => sequence)
+
+test('an image from a cell that called recall is found without rebuilding the index', () =>
+  isolated((store, db) =>
+    Effect.gen(function* () {
+      const cellId = CellId.make('1')
+      const wait = ToolCallId.make('wait')
+
+      yield* store.appendBatch(id, [
+        { _tag: 'CellStarted', runId, cellId, toolCallId: ToolCallId.make('exec') },
+        {
+          _tag: 'ToolCallStarted',
+          runId,
+          toolCallId: ToolCallId.make('nested'),
+          nested: { cellId, name: 'recall', arguments: {}, line: 1 },
+        },
+        {
+          _tag: 'ItemCompleted',
+          runId,
+          responseId: ResponseId.make('r'),
+          item: { _tag: 'ToolCall', toolCallId: wait, name: 'wait', arguments: { cell_id: '1' } },
+        },
+        {
+          _tag: 'ToolCallFinished',
+          runId,
+          toolCallId: wait,
+          outcome: { _tag: 'Completed', content: 'Hidden echo' },
+          cellDelivery: {
+            status: 'Collected',
+            cellId,
+            images: [
+              {
+                id: AttachmentId.make('a'.repeat(64)),
+                name: 'harbor.png',
+                mediaType: 'image/png',
+                size: 1,
+                sha256: 'a'.repeat(64),
+              },
+            ],
+          },
+        },
+      ])
+
+      db.run('CREATE TABLE discarded_indexes (thread_id TEXT)')
+
+      db.run(`CREATE TRIGGER discard AFTER DELETE ON thread_search_state
+        BEGIN INSERT INTO discarded_indexes VALUES (OLD.thread_id); END`)
+
+      expect(positions(yield* lookup(store, 'harbor'))).toEqual([4])
+      expect(positions(yield* lookup(store, 'echo'))).toEqual([])
+      expect(db.query('SELECT * FROM discarded_indexes').all()).toEqual([])
+    }),
+  ))
+
+test('a related message outside the interval selects its run without reading the whole thread', () =>
+  isolated((store, db) =>
+    Effect.gen(function* () {
+      yield* store.appendBatch(id, [
+        ...accepted('trip', 'Book the ferry'),
+        answer('Ferry booked'),
+        ...accepted('other', 'Check the weather'),
+      ])
+
+      db.run(
+        `WITH RECURSIVE n(i) AS (SELECT 6 UNION ALL SELECT i + 1 FROM n WHERE i < 16400)
+        INSERT INTO thread_events (thread_id, sequence, payload) SELECT ?, i, ? FROM n`,
+        [id, JSON.stringify(answer('Filler'))],
+      )
+
+      const listing = { relatedTo: 1, from: 3, through: 5 }
+
+      expect(positions(yield* store.searchLog(id, listing, () => []))).toEqual([3])
+
+      expect(positions(yield* store.searchLog(id, { ...listing, relatedTo: 4 }, () => []))).toEqual(
+        [4],
+      )
+    }),
+  ))
+
+test('a locator that disagrees with its event is rebuilt instead of matching a filter', () =>
+  isolated((store, db) =>
+    Effect.gen(function* () {
+      yield* store.appendBatch(id, [
+        {
+          _tag: 'ItemCompleted',
+          runId,
+          responseId: ResponseId.make('r'),
+          item: {
+            _tag: 'ToolCall',
+            toolCallId: ToolCallId.make('call'),
+            name: 'read',
+            arguments: { path: 'Seaside.txt' },
+          },
+        },
+        {
+          _tag: 'ToolCallFinished',
+          runId,
+          toolCallId: ToolCallId.make('call'),
+          outcome: { _tag: 'Completed', content: 'Confirmed' },
+        },
+      ])
+
+      const byTool = (tool: string) =>
+        store.searchLog(id, { search: 'confirmed', tool }, () => []).pipe(Effect.map(positions))
+
+      expect(yield* byTool('read')).toEqual([2])
+
+      db.run("UPDATE thread_search_records SET tool = 'bash'")
+
+      expect(yield* byTool('bash')).toEqual([])
+      expect(yield* byTool('read')).toEqual([2])
+    }),
+  ))
+
+test('deleting a thread removes search records that lost their cursor', () =>
+  isolated((store, db) =>
+    Effect.gen(function* () {
+      yield* store.append(id, answer('Windward forecast'))
+
+      yield* lookup(store, 'windward')
+
+      db.run('DROP TRIGGER forget_search_index')
+
+      db.run('DELETE FROM thread_search_state')
+
+      expect(db.query('SELECT sequence FROM thread_search_records').values()).toEqual([[1]])
+
+      db.run('DELETE FROM thread_events')
+
+      expect(db.query('SELECT sequence FROM thread_search_records').values()).toEqual([])
+
+      expect(
+        db
+          .query("SELECT rowid FROM thread_search_terms WHERE thread_search_terms MATCH 'windward'")
+          .values(),
+      ).toEqual([])
+    }),
+  ))
+
+const counting = <A, E, R>(effect: Effect.Effect<A, E, R>, fragment: string) =>
+  Effect.gen(function* () {
+    let count = 0
+
+    const value = yield* effect.pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) => {
+        if (statement.compile()[0].includes(fragment)) {
+          count++
+        }
+
+        return Effect.succeed(statement)
+      }),
+    )
+
+    return { value, count }
+  })
+
+test('building many pages counts the indexed records only on the first page', () =>
+  isolated((store) =>
+    Effect.gen(function* () {
+      yield* store.appendBatch(
+        id,
+        Array.from({ length: 2000 }, () => answer('Forecast today')),
+      )
+
+      const { count, value } = yield* counting(
+        lookup(store, 'forecast'),
+        'COUNT(*) FROM thread_search_records r WHERE r.thread_id',
+      )
+
+      expect(value.counts).toEqual({ user: 0, assistant: 2000, tool: 0 })
+      expect(count).toBeLessThan(5)
+    }),
+  ))
+
+test('a filtered search keeps the ranking corpus of the whole thread', () =>
+  isolated((store) =>
+    Effect.gen(function* () {
+      yield* store.appendBatch(
+        id,
+        Array.from({ length: 300 }, () => answer('Forecast today')),
+      )
+
+      yield* lookup(store, 'forecast')
+
+      yield* store.searchLog(id, { search: 'forecast', through: 2 }, () => [])
+
+      const { count, value } = yield* counting(lookup(store, 'today'), 'e.payload')
+
+      expect(count).toBe(0)
+      expect(positions(value)).toEqual([300, 299, 298, 297, 296])
+    }),
+  ))

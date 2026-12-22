@@ -32,6 +32,7 @@ export const logRecordLimit = 16_384
 export type LogBounds = {
   readonly from?: number
   readonly through?: number
+  readonly relatedTo?: number
 }
 
 export type LogQuery = LogBounds & {
@@ -43,8 +44,12 @@ export type LogQuery = LogBounds & {
   readonly operation?: 'read' | 'change'
   readonly since?: number
   readonly until?: number
-  readonly relatedTo?: number
   readonly signal?: keyof typeof signalBits
+}
+
+export type SavedLogQuery = LogBounds & {
+  readonly source?: Source
+  readonly anchor?: Source
 }
 
 const recordSource = (event: ThreadEvent) => {

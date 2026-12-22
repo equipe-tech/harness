@@ -3,7 +3,7 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
-import type { LogQuery } from './thread-log.ts'
+import type { SavedLogQuery } from './thread-log.ts'
 import { ToolFailure } from './tool-registry.ts'
 
 export type LogAccess = (
@@ -25,20 +25,18 @@ export const authorizeIndex = (sql: SqlClient.SqlClient, source: ThreadId, acces
 export const permittedBounds = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   source: ThreadId,
-  query: LogQuery,
+  query: SavedLogQuery,
   access?: LogAccess,
-): Effect.fn.Return<LogQuery, ToolFailure> {
-  const bounds = query.relatedTo === undefined ? query : {}
-
+): Effect.fn.Return<SavedLogQuery, ToolFailure> {
   if (!access || (yield* access(sql, source)) === 'all') {
-    return bounds
+    return query
   }
 
   if (query.source && query.source !== 'user') {
     return yield* inaccessible()
   }
 
-  return { ...bounds, source: 'user' }
+  return { ...query, source: 'user', anchor: 'user' }
 })
 
 export const sharedEvents = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<ThreadEvent> =>

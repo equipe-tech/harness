@@ -89,8 +89,10 @@ type Entry = {
   readonly characters: number
 }
 
+const wholeThread = (id: ThreadId) => `whole:${id}`
+
 const makeIndex = () => {
-  const indexes = new Map<ThreadId, Entry>()
+  const indexes = new Map<string, Entry>()
   const lock = Semaphore.makeUnsafe(1)
   let db: Database | undefined
   let slot = 0
@@ -109,11 +111,11 @@ const makeIndex = () => {
     db = undefined
   }
 
-  const take = (thread: ThreadId) => {
-    const saved = indexes.get(thread)
+  const take = (key: string) => {
+    const saved = indexes.get(key)
 
     if (saved) {
-      indexes.delete(thread)
+      indexes.delete(key)
 
       retained -= saved.characters
 
@@ -145,7 +147,8 @@ const makeIndex = () => {
     characters: number,
     ranking?: SavedRanking,
   ) => {
-    let index = take(thread)
+    const key = ranking ? wholeThread(thread) : thread
+    let index = take(key)
 
     if (index && !index.texts.every((text, i) => text === rows[i])) {
       index.drop()
@@ -161,7 +164,7 @@ const makeIndex = () => {
 
     index ??= createIndex(db, ++slot)
 
-    indexes.set(thread, { index, characters, ...(ranking && { ranking }) })
+    indexes.set(key, { index, characters, ...(ranking && { ranking }) })
 
     retained += characters
 
@@ -215,7 +218,7 @@ const makeIndex = () => {
   )
 
   const cached = (id: ThreadId, token: string) => {
-    const ranking = indexes.get(id)?.ranking
+    const ranking = indexes.get(wholeThread(id))?.ranking
 
     return ranking?.token === token ? ranking.projection : undefined
   }

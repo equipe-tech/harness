@@ -9,7 +9,7 @@ import { authorizeIndex, sharedEvents } from './log-access.ts'
 import type { LogAccess } from './log-access.ts'
 import { isOutputPreview, loadRetainedOutputs } from './retained-output.ts'
 import { expandedLog, readLogPositions, readSavedLog, visibleLog } from './saved-thread-log.ts'
-import { indexCursor, recordChecksum, searchScope, updateSearchIndex } from './search-cursor.ts'
+import { indexCursor, recordLocator, searchScope, updateSearchIndex } from './search-cursor.ts'
 import {
   collectLog,
   logExpression,
@@ -36,7 +36,7 @@ const hits = Schema.decodeUnknownEffect(
     Schema.Struct({
       sequence: Schema.Natural,
       reference: Schema.NullOr(Schema.Natural),
-      checksum: Schema.String,
+      locator: Schema.fromJsonString(Schema.Array(Schema.Json)),
     }),
   ),
 )
@@ -205,7 +205,8 @@ const candidates = Effect.fnUntraced(function* (
 
   const found = yield* hits(
     yield* sql`
-    SELECT r.sequence,r.reference,r.checksum FROM thread_search_terms t
+    SELECT r.sequence,r.reference,json_array(r.sequence,r.source,r.recorded_at,r.run_id,
+      r.tool,r.files,r.reference,r.checksum,r.signals) AS locator FROM thread_search_terms t
     CROSS JOIN thread_search_records r ON r.id=t.rowid
     WHERE thread_search_terms MATCH ${match} AND ${filter}
     ORDER BY r.sequence LIMIT ${logRecordLimit + 1}`,
@@ -229,7 +230,7 @@ const candidates = Effect.fnUntraced(function* (
 
   if (
     projected.records.length !== found.length ||
-    projected.records.some((record, i) => recordChecksum(record) !== found[i]?.checksum)
+    projected.records.some((record, i) => !Bun.deepEquals(recordLocator(record), found[i]?.locator))
   ) {
     return { damaged: stamp.token }
   }
