@@ -1,42 +1,21 @@
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 
+import { completeEvents } from './complete-history.ts'
 import { hasCompressedReply, sharedReplyCharacters } from './history-compression.ts'
 import { appendHistory } from './history-lineage.ts'
 import { payloadCharacters } from './history-retention.ts'
 import type { CachedHistory } from './history-retention.ts'
 import { reduceRunHistory } from './run-history.ts'
+import type { RunHistory } from './run-history.ts'
 
-export const completeEvents = ({ prefix, events }: CachedHistory) => {
-  if (!prefix) {
-    return events
+const reuseEvents = (source: ReadonlyArray<ThreadEvent>, added: ReadonlyArray<ThreadEvent>) => {
+  const [first] = added
+
+  if (first === undefined || first.sequence > (source.at(-1)?.sequence ?? 0)) {
+    return added
   }
 
-  const after = prefix.events.at(-1)?.sequence ?? 0
-  const index = events.findIndex((event) => event.sequence > after)
-
-  return index < 0 ? prefix.events : appendHistory(prefix.events, events.slice(index))
-}
-
-export const splitHistory = (
-  { events, sizes }: Pick<CachedHistory, 'events' | 'sizes'>,
-  sequence: number,
-) => {
-  const end = events.findLastIndex((event) => event.sequence === sequence) + 1
-
-  return end === 0
-    ? undefined
-    : {
-        before: { events: events.slice(0, end), sizes: sizes.subarray(0, end) },
-        after: events.slice(end),
-      }
-}
-
-export const reuseEvents = (
-  source: ReadonlyArray<ThreadEvent>,
-  added: ReadonlyArray<ThreadEvent>,
-) => {
-  const [first] = added
-  const start = source.findLastIndex((event) => event.sequence === first?.sequence)
+  const start = source.findLastIndex((event) => event.sequence === first.sequence)
 
   if (start < 0) {
     return added
@@ -51,6 +30,61 @@ export const reuseEvents = (
       ? known
       : event
   })
+}
+
+type Version = Pick<CachedHistory, 'revision' | 'schema'>
+
+export const continues = (cached: Version, version: Version | undefined) =>
+  version?.schema === cached.schema && version.revision === cached.revision
+
+export const reuseHeld = (
+  held: (Version & Pick<CachedHistory, 'events'>) | undefined,
+  version: Version | undefined,
+  added: ReadonlyArray<ThreadEvent>,
+) => (held && continues(held, version) ? reuseEvents(held.events, added) : added)
+
+const appendSizes = (prior: Uint32Array, added: Uint32Array) => {
+  if (added.length === 0) {
+    return prior
+  }
+
+  const sizes = new Uint32Array(prior.length + added.length)
+
+  sizes.set(prior)
+
+  sizes.set(added, prior.length)
+
+  return sizes
+}
+
+export const extendHistory = (
+  cached: CachedHistory,
+  tail: Pick<RunHistory, 'events' | 'sizes' | 'characters'>,
+  detail: (Version & Pick<CachedHistory, 'events'>) | undefined,
+) => {
+  const { prefix } = cached
+
+  const added = reuseHeld(
+    prefix ? { ...cached, events: prefix.events } : detail,
+    cached,
+    tail.events,
+  )
+
+  const shared = prefix
+    ? added.reduce(
+        (sum, event, index) =>
+          event === tail.events[index] ? sum : sum + (tail.sizes[index] ?? 0),
+        0,
+      )
+    : 0
+
+  return {
+    ...cached,
+    events: appendHistory(cached.events, added),
+    characters: cached.characters + tail.characters,
+    sizes: appendSizes(cached.sizes, tail.sizes),
+    prefix: prefix && { ...prefix, characters: prefix.characters - shared },
+  }
 }
 
 export const projectHistory = (entry: CachedHistory, keepPrefix: boolean) => {

@@ -3,6 +3,7 @@ import { ThreadEvent } from '@harness/contracts/thread-event'
 import { Option, Schema } from 'effect'
 
 import { makeCompleteHistoryReaders } from './complete-history-readers.ts'
+import { completeEvents, joinActive } from './complete-history.ts'
 import { compressHistory, decompressHistory, hasCompressedReply } from './history-compression.ts'
 import { followHistory } from './history-lineage.ts'
 import type { RunHistory } from './run-history.ts'
@@ -102,27 +103,6 @@ export const restoreHistory = (entry: HeldHistory): CachedHistory | undefined =>
   return events && { ...data, events, sharedCharacters: 0 }
 }
 
-const joinActive = (active: CachedHistory, complete: Pick<RunHistory, 'events' | 'sizes'>) => {
-  let characters = 0
-  let index = 0
-
-  const events = complete.events.map((event, position) => {
-    const kept = active.events[index]
-
-    if (kept?.sequence !== event.sequence) {
-      characters += complete.sizes[position] ?? 0
-
-      return event
-    }
-
-    index++
-
-    return kept
-  })
-
-  return { events, characters }
-}
-
 export const makeHistoryRetention = (capacity: number) => {
   const readers = makeCompleteHistoryReaders(idleMillis)
   const details = new Map<ThreadId, Detail>()
@@ -214,6 +194,8 @@ export const makeHistoryRetention = (capacity: number) => {
   }
 
   const expire = (now: number) => {
+    readers.expire(now)
+
     for (const [id, entry] of recent) {
       if (now - entry.usedAt >= idleMillis) {
         recent.delete(id)
@@ -226,11 +208,21 @@ export const makeHistoryRetention = (capacity: number) => {
       }
 
       forget(id)
+
+      const viewedAt = entry.prefix ? readers.viewedAt(id) : undefined
+
+      if (viewedAt !== undefined) {
+        retainDetail(id, {
+          revision: entry.revision,
+          schema: entry.schema,
+          events: completeEvents(entry),
+          characters: weight(entry),
+          usedAt: viewedAt,
+        })
+      }
     }
 
     prune(now, reserveLimit)
-
-    readers.expire(now)
 
     trimDetails(now)
   }
@@ -416,8 +408,7 @@ export const makeHistoryRetention = (capacity: number) => {
 
   const attachPrefix = (
     id: ThreadId,
-    complete: Pick<CachedHistory, 'events' | 'sizes'>,
-    now: number,
+    complete: Pick<CachedHistory, 'events' | 'sizes' | 'usedAt'>,
   ) => {
     const active = entries.get(id)
     const prefix = active && joinActive(active, complete)
@@ -434,7 +425,7 @@ export const makeHistoryRetention = (capacity: number) => {
 
     retained += prefix.characters
 
-    trimDetails(now)
+    trimDetails(complete.usedAt)
 
     return prefix.events
   }

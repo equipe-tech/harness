@@ -28,19 +28,28 @@ export const openTabs = Effect.fnUntraced(function* (
   const counter = makeHistoryStatementCounter()
   const sequences = Array.from({ length: count }, () => 0)
   let samples: Array<number> = []
-  let previous: ReadonlyArray<ThreadEvent> = []
+  let previousLength = 0
+  let previousFirst: WeakRef<ThreadEvent> | undefined
+  let previousLast: WeakRef<ThreadEvent> | undefined
   let reads = 0
   let firstReplaced = 0
   let lastReplaced = 0
 
   const compare = (events: ReadonlyArray<ThreadEvent>) => {
-    if (previous.length > 0 && events.length >= previous.length) {
-      firstReplaced += events[0] === previous[0] ? 0 : 1
+    const [first] = events
+    const last = events.at(-1)
 
-      lastReplaced += events[previous.length - 1] === previous.at(-1) ? 0 : 1
+    if (previousLength > 0 && events.length >= previousLength) {
+      firstReplaced += first === previousFirst?.deref() ? 0 : 1
+
+      lastReplaced += events[previousLength - 1] === previousLast?.deref() ? 0 : 1
     }
 
-    previous = events
+    previousLength = events.length
+
+    previousFirst = first && new WeakRef(first)
+
+    previousLast = last && new WeakRef(last)
   }
 
   const reader = yield* makeThreadWatchReads({
@@ -74,6 +83,10 @@ export const openTabs = Effect.fnUntraced(function* (
     ),
   )
 
+  const latestSequence = database.reader<{ readonly sequence: number | null }>`
+    SELECT MAX(sequence) AS sequence FROM thread_events WHERE thread_id = ${id}
+  `.pipe(Effect.map(([row]) => row?.sequence ?? 0))
+
   const settled = (sequence: number): Effect.Effect<void> =>
     Effect.gen(function* () {
       if (tabs.some((tab) => tab.pollUnsafe() !== undefined)) {
@@ -90,7 +103,7 @@ export const openTabs = Effect.fnUntraced(function* (
     }).pipe(Effect.orDie)
 
   return {
-    settle: (sequence: number) => settled(sequence).pipe(Effect.timeout('10 seconds')),
+    settle: () => latestSequence.pipe(Effect.flatMap(settled), Effect.timeout('10 seconds')),
     snapshot: () => {
       const result = {
         tabs: count,

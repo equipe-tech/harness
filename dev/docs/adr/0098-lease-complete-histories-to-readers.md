@@ -16,8 +16,9 @@ Keep the settled prefix of a compacted thread only while something reads the com
 
 1. A thread subscription holds the prefix until the last subscriber leaves. Any complete read or single detail read holds it for five minutes.
 2. Without a holder, the next run read drops the prefix. The reduced view, its archive index and the run checkpoint stay.
-3. The first detail read after a release loads the history once and attaches the prefix to the resident view. If the prefix does not fit, a subscription can keep it as a detail history.
+3. The first detail read after a release loads the history once and attaches the prefix to the resident view. The prefix can include events that the run did not read yet. If the prefix does not fit, a subscription can keep it as a detail history.
 4. The attached prefix uses the event objects of the reduced view. Run reads and detail reads of new events reuse the objects that the other already decoded, except compressed replies.
+5. A run read that started before the attachment keeps the prefix. When a run view expires, a subscription keeps the complete view as a detail history for five minutes after its last read.
 
 The budget, the eviction order and the checks of revision and schema do not change.
 

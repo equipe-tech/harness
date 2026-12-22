@@ -288,7 +288,7 @@ const checkpoint = (
 ) =>
   Effect.gen(function* () {
     if (tabs) {
-      yield* tabs.settle(progress.events)
+      yield* tabs.settle()
     }
 
     const later = recent.filter((record) => resume === undefined || record !== first)

@@ -518,6 +518,132 @@ test('a detail that finishes after a run read uses the event objects of the run'
     expect(detail?.at(-1)).toBe(active.at(-1))
   }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
+test('a run that started before a detail keeps the complete history the detail attached', () =>
+  Effect.gen(function* () {
+    const { cache, read } = yield* scenario(24_000)
+    const { loads, observe } = fullLoads()
+    const selected = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+
+    const active = yield* read()
+
+    yield* cache.watch(thread)
+
+    const pending = yield* read().pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) =>
+        Deferred.succeed(selected, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.as(statement),
+        ),
+      ),
+      Effect.forkChild({ startImmediately: true }),
+    )
+
+    yield* Deferred.await(selected)
+
+    const detail = yield* observe(cache.detail(thread))
+
+    yield* Deferred.succeed(release, undefined)
+
+    expect(yield* Fiber.join(pending)).toBe(active)
+    expect(sequencesOf(detail)).toEqual(complete)
+    expect(yield* cache.peek(thread)).toBe(detail)
+    expect(yield* observe(cache.detail(thread))).toBe(detail)
+    expect(loads).toHaveLength(1)
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
+test('a watched thread keeps its complete history when the run view expires', () =>
+  Effect.gen(function* () {
+    const { cache, read } = yield* scenario(24_000)
+    const { loads, observe } = fullLoads()
+
+    yield* read()
+
+    yield* TestClock.adjust('4 minutes')
+
+    yield* cache.watch(thread)
+
+    const opened = yield* observe(cache.detail(thread))
+
+    yield* TestClock.adjust('1 minute')
+
+    expect(yield* observe(cache.detail(thread))).toBe(opened)
+
+    yield* TestClock.adjust('4 minutes')
+
+    expect(yield* observe(cache.detail(thread))).toBe(opened)
+    expect(loads).toHaveLength(1)
+
+    yield* TestClock.adjust('5 minutes')
+
+    expect(sequencesOf(yield* observe(cache.detail(thread)))).toEqual(complete)
+    expect(loads).toHaveLength(2)
+  }).pipe(Effect.scoped, Effect.provide([memory, TestClock.layer()]), Effect.runPromise))
+
+test('a detail ahead of the run shares the budget with the run view', () =>
+  Effect.gen(function* () {
+    const { cache, read, insert } = yield* scenario(9250)
+
+    yield* read()
+
+    yield* insert(thread, 13, {
+      _tag: 'ItemCompleted',
+      runId: current,
+      responseId: ResponseId.make('recent'),
+      item: { _tag: 'AssistantText', text: 'z'.repeat(2000) },
+    })
+
+    yield* cache.watch(thread)
+
+    const detail = yield* cache.detail(thread)
+
+    expect(sequencesOf(detail)).toEqual([...complete, 13])
+    expect(yield* cache.detail(thread)).toBe(detail)
+
+    const active = yield* read()
+
+    expect(active.at(-1)).toBe(detail?.at(-1))
+    expect(yield* cache.detail(thread)).toBe(detail)
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
+test('a detail that cannot fit beside the run view is complete and leaves the run in place', () =>
+  Effect.gen(function* () {
+    const { cache, read } = yield* scenario(2500)
+    const active = yield* read()
+
+    yield* cache.watch(thread)
+
+    const detail = yield* cache.detail(thread)
+
+    expect(sequencesOf(detail)).toEqual(complete)
+    expect(detail?.[4]).toMatchObject({ outcome: { _tag: 'Completed', content: output } })
+    expect(yield* cache.peek(thread)).toBeUndefined()
+    expect(yield* read()).toBe(active)
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
+test('a retry of an archived input holds the complete history for five minutes', () =>
+  Effect.gen(function* () {
+    const { cache, read } = yield* scenario(24_000)
+
+    yield* read()
+
+    const retry = yield* cache.readForRun(thread, inputId)
+
+    expect(submittedInput(retry, inputId)?.text).toBe('Inspect')
+
+    yield* TestClock.adjust('4 minutes')
+
+    yield* read()
+
+    expect(yield* cache.peek(thread)).toBe(retry)
+
+    yield* TestClock.adjust('1 minute')
+
+    yield* read()
+
+    expect(yield* cache.peek(thread)).toBeUndefined()
+  }).pipe(Effect.scoped, Effect.provide([memory, TestClock.layer()]), Effect.runPromise))
+
 test('a new cut that reaches back to an archived call restores the full exchange', () =>
   Effect.gen(function* () {
     const { read, insert } = yield* scenario(2500)

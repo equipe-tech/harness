@@ -25,6 +25,7 @@ export const makeCompleteHistoryReaders = (idleMillis: number) => {
         recent.delete(id)
       }
     },
+    viewedAt: (id: ThreadId) => (watched.has(id) ? recent.get(id) : undefined),
     has: (id: ThreadId) => watched.has(id) || recent.has(id),
   }
 }
