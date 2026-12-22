@@ -5,6 +5,7 @@ import type { SummaryExcerpt, ThreadEventData } from '@harness/contracts/thread-
 import { Effect, Option } from 'effect'
 
 import type { VisibleMemory } from './context-memory.ts'
+import { recallInstructions } from './history-compaction.ts'
 import { priorRequests } from './memory-evidence.ts'
 import { requestMemory } from './request-memory.ts'
 import { sequenced } from './thread-events.test-utils.ts'
@@ -35,22 +36,31 @@ const request = (
 const cut = {
   _tag: 'HistoryCompacted' as const,
   runId: current,
-  firstKept: 9,
+  firstKept: 11,
   reason: 'Trigger' as const,
   summary: 'Earlier orders omitted.',
   dropped: 0,
   excerpts: topics.map((topic, index): SummaryExcerpt => ({
     category: 'Request',
-    source: index * 2 + 1,
+    source: index * 2 + 3,
     text: `Order ${topic}`,
   })),
 }
 
-const prepare = (read: () => VisibleMemory | undefined) =>
+const prepare = (
+  read: () => VisibleMemory | undefined,
+  { removed = 4000, onRead = () => {} }: { removed?: number; onRead?: () => void } = {},
+) =>
   Effect.gen(function* () {
-    const store = yield* ThreadStore
+    const saved = yield* ThreadStore
+
+    const store = ThreadStore.of({
+      ...saved,
+      readLog: (...query) => Effect.tap(saved.readLog(...query), () => Effect.sync(onRead)),
+    })
 
     yield* store.appendBatch(thread, [
+      ...request('stock', 'x'.repeat(removed)),
       ...topics.flatMap((topic) => request(topic, `Order ${topic} in ${topic} crates.`)),
       ...topics.flatMap((topic) =>
         request(`ask-${topic}`, `What did we decide about ${topic} before?`, current),
@@ -74,11 +84,15 @@ const prepare = (read: () => VisibleMemory | undefined) =>
 
     const { messages } = yield* memory.include(contextMessages(context), context, cut)
 
-    return JSON.stringify(messages.filter((message) => message._tag === 'RunNote'))
+    return {
+      notes: JSON.stringify(messages.filter((message) => message._tag === 'RunNote')),
+      before: JSON.stringify(contextMessages(modelContext(events))).length,
+      after: JSON.stringify(messages).length + recallInstructions(context, true).length,
+    }
   }).pipe(Effect.provide(ThreadStore.sqlite(':memory:')), Effect.scoped, Effect.runPromise)
 
 test('the newest look back uses the source limit before earlier ones', async () => {
-  const notes = await prepare(() => shared)
+  const { notes } = await prepare(() => shared)
 
   expect(notes).toContain('basil crates')
   expect(notes).toContain('thyme crates')
@@ -89,9 +103,48 @@ test('the newest look back uses the source limit before earlier ones', async () 
 test('a cut restores nothing when memory was turned off after the request was planned', async () => {
   let reads = 0
 
-  const notes = await prepare(() => (reads++ === 0 ? shared : undefined))
+  const { notes } = await prepare(() => (reads++ === 0 ? shared : undefined))
 
   expect(notes).not.toContain('crates')
+})
+
+test('memory turned off while a source is read keeps the source out of the request', async () => {
+  let enabled = true
+
+  const { notes } = await prepare(() => (enabled ? shared : undefined), {
+    onRead: () => {
+      enabled = false
+    },
+  })
+
+  expect(notes).not.toContain('crates')
+})
+
+test('restored sources never make the request after a cut larger than the one before it', async () => {
+  const { notes, before, after } = await prepare(() => shared, { removed: 500 })
+
+  expect(notes).toContain('basil crates')
+  expect(after).toBeLessThan(before)
+})
+
+test('a look back restores a later correction only when it shares the topic', () => {
+  const ask = { text: 'What did we decide about saffron before?' }
+
+  const sources = (correction: string) =>
+    priorRequests(
+      {
+        ...cut,
+        excerpts: ['Order saffron in crates', correction].map((text, index) => ({
+          category: 'Request',
+          source: index + 1,
+          text,
+        })),
+      },
+      ask,
+    ).map(({ source }) => source)
+
+  expect(sources('Correction: use 51 crates')).toEqual([1, 2])
+  expect(sources('Correction: the invoice goes to Marta')).toEqual([1])
 })
 
 test('a source whose summary line was shortened stays available to a look back', () => {

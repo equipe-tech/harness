@@ -192,6 +192,7 @@ interface ModelProviderService {
     lookup?: AccountLookup,
   ) => Effect.Effect<ReadonlyArray<ProviderAccount>, ProviderError>
   readonly bindAtLaunch?: (model: string) => Effect.Effect<boolean> | undefined
+  readonly rebuildsToolHistory?: (model: string) => Effect.Effect<boolean>
   readonly releaseSession?: (
     request: Pick<ModelRequest, 'threadId' | 'model'>,
   ) => Effect.Effect<void, ProviderError>
@@ -347,6 +348,8 @@ const routeModels = Effect.fnUntraced(function* (providers: ReadonlyArray<ModelP
         ? combined(lookup)
         : (routes.get(model)?.provider.accounts?.(model, lookup) ?? Effect.succeed([])),
     bindAtLaunch: (model) => routes.get(model)?.provider.bindAtLaunch?.(model),
+    rebuildsToolHistory: (model) =>
+      routes.get(model)?.provider.rebuildsToolHistory?.(model) ?? Effect.succeed(true),
     accountControls: providers.flatMap((provider) => provider.accountControls ?? []),
     releaseSession: (request) =>
       routes.get(request.model)?.provider.releaseSession?.(request) ?? Effect.void,

@@ -64,9 +64,15 @@ export const priorRequests = (cut: Cut, message: { readonly text: string }) => {
     return []
   }
 
+  const topic = meaningful(found)
+
   const correction = items
     .slice(best + 1, best + 3)
-    .findLast((item) => evidenceSignals(item.text) & signalBits.correction)
+    .findLast(
+      (item) =>
+        evidenceSignals(item.text) & signalBits.correction &&
+        !meaningful(item).isDisjointFrom(topic),
+    )
 
   const candidates = correction ? [found, correction] : [found]
 

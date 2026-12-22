@@ -976,3 +976,22 @@ test('reserves extra generation headroom only when the adaptive trigger is enabl
   expect(Option.isSome(plan(measured(6600, 100), 'Trigger', 10_000, false, true))).toBe(false)
   expect(Option.isSome(plan(measured(6600, 100), 'Trigger', 10_000))).toBe(false)
 })
+
+const generatedBy = (model: string) =>
+  sequenced([
+    ...turns(0, 7, 3400),
+    ...turn(7, 3400, { input: 3600, output: 3100, cacheRead: 0, cacheWrite: 0 }).map((event) =>
+      event._tag === 'ResponseEnded' ? { ...event, model } : event,
+    ),
+  ])
+
+test('a large generation of another model leaves the adaptive trigger of the current one alone', () => {
+  const cuts = (model: string, adaptive: boolean) =>
+    Option.isSome(plan(generatedBy(model), 'Trigger', 10_000, false, adaptive))
+
+  expect(estimatedTokens(generatedBy('previous'))).toBeGreaterThan(6125)
+  expect(cuts('previous', false)).toBe(false)
+  expect(cuts('previous', true)).toBe(false)
+  expect(cuts('stub', false)).toBe(false)
+  expect(cuts('stub', true)).toBe(true)
+})

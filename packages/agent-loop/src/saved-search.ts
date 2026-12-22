@@ -235,11 +235,7 @@ const candidates = Effect.fnUntraced(function* (
     return { damaged: stamp.token }
   }
 
-  const sharedFilter = query.signal ? { signal: query.signal } : {}
-
-  const visible = access
-    ? collectLog(sharedEvents(events), sharedFilter, fileOperations)
-    : projected
+  const visible = access ? collectLog(sharedEvents(events), {}, fileOperations) : projected
 
   return (
     visible && { projection: { ...visible, counts: yield* counts(inventory) }, token: undefined }
