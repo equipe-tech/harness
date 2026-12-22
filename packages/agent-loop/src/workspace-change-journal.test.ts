@@ -196,17 +196,18 @@ test('batched trimming bounds the journal without extending the replay limit', (
     }),
   ))
 
-test('a deleted journal tail cannot hide a change that reuses its sequence', () =>
+test.each([
+  ['deleted', 'DELETE FROM workspace_changes WHERE sequence = 2'],
+  ['moved', 'UPDATE workspace_changes SET sequence = -1 WHERE sequence = 2'],
+  ['moved by rowid', 'UPDATE workspace_changes SET rowid = -1 WHERE rowid = 2'],
+])('a %s journal tail cannot hide a change that reuses its sequence', (_name, change) =>
   withJournal((read, db) =>
     Effect.gen(function* () {
       db.exec("INSERT INTO threads VALUES ('one', NULL), ('two', NULL)")
 
       const before = yield* baseline(read)
 
-      db.exec(`
-        DELETE FROM workspace_changes WHERE sequence = 2;
-        UPDATE threads SET title = 'changed' WHERE id = 'one';
-      `)
+      db.exec(`${change}; UPDATE threads SET title = 'changed' WHERE id = 'one'`)
 
       const next = yield* baseline(read)
 
@@ -214,7 +215,8 @@ test('a deleted journal tail cannot hide a change that reuses its sequence', () 
       expect(next.epoch).not.toBe(before.epoch)
       expect(yield* read(before)).toEqual({ cursor: next, changes: null })
     }),
-  ))
+  ),
+)
 
 test('invalid cursors, missing entries and malformed rows never give partial deltas', () =>
   withJournal((read, db) =>
@@ -498,24 +500,53 @@ test('restoring identical trigger SQL cannot hide an untracked write from a prio
     Effect.runPromise,
   ))
 
-test('opening a database from the previous release retires its counters and requires a snapshot', () =>
+test('upgrading a working journal from the previous release replaces its triggers and requires a snapshot', () =>
   Effect.gen(function* () {
     const filename = yield* seedCatalog
     const epoch = 'a'.repeat(32)
 
     yield* open(filename, (_read, db) =>
       Effect.sync(() => {
+        const installed = db
+          .query<{ name: string }, []>(
+            "SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'workspace_change_*'",
+          )
+          .all()
+
+        for (const { name } of installed) {
+          db.exec(`DROP TRIGGER ${name}`)
+        }
+
         db.exec(`
           DROP TABLE workspace_change_cursor;
           CREATE TABLE workspace_change_cursor (
             singleton INTEGER PRIMARY KEY, sources TEXT, epoch TEXT, sequence INTEGER, schema_cookie INTEGER
           );
-          INSERT INTO workspace_change_cursor VALUES (1, '', '${epoch}', 7, 0);
-          DROP TRIGGER workspace_change_rotate;
-          CREATE TRIGGER workspace_change_rotate AFTER UPDATE OF sequence ON workspace_change_cursor BEGIN SELECT 1; END;
+          INSERT INTO workspace_change_cursor VALUES (1, '', '${epoch}', 0, 0);
+          CREATE TRIGGER workspace_change_trim AFTER UPDATE OF sequence ON workspace_change_cursor
+            WHEN NEW.sequence > 4096
+            BEGIN DELETE FROM workspace_changes WHERE sequence <= NEW.sequence - 4096; END;
+          CREATE TRIGGER workspace_change_rotate AFTER UPDATE OF sequence ON workspace_change_cursor
+            WHEN NEW.sequence >= 9007199254740990 AND NEW.sequence - OLD.sequence BETWEEN 1 AND 2
+            BEGIN
+              DELETE FROM workspace_changes;
+              UPDATE workspace_change_cursor SET sequence = NEW.sequence - OLD.sequence;
+            END;
+          CREATE TRIGGER workspace_change_threads_insert AFTER INSERT ON threads
+            BEGIN
+              UPDATE workspace_change_cursor SET sequence = sequence + 1;
+              INSERT INTO workspace_changes SELECT sequence, 'Thread', NEW.id FROM workspace_change_cursor;
+            END;
           CREATE TRIGGER projection_threads_insert AFTER INSERT ON threads
             BEGIN UPDATE thread_projection_revisions SET workspace = workspace + 1; END;
+          INSERT INTO threads VALUES ('before', NULL);
         `)
+
+        expect(db.query('SELECT sequence, id FROM workspace_changes').values()).toEqual([
+          [1, 'before'],
+        ])
+
+        expect(db.query('SELECT sequence FROM workspace_change_cursor').values()).toEqual([[1]])
       }),
     )
 
@@ -523,14 +554,22 @@ test('opening a database from the previous release retires its counters and requ
       Effect.gen(function* () {
         const cursor = yield* baseline(read)
 
-        expect(yield* read({ epoch, sequence: 7 })).toEqual({ cursor, changes: null })
+        expect(yield* read({ epoch, sequence: 1 })).toEqual({ cursor, changes: null })
 
-        db.exec("INSERT INTO threads VALUES ('one', NULL)")
+        db.exec("INSERT INTO threads VALUES ('after', NULL)")
 
-        expect((yield* read(cursor))?.changes).toEqual([{ kind: 'Thread', id: 'one' }])
+        expect(yield* read(cursor)).toEqual({
+          cursor: { ...cursor, sequence: 1 },
+          changes: [{ kind: 'Thread', id: 'after' }],
+        })
+
+        expect(db.query('SELECT id FROM threads ORDER BY id').values()).toEqual([
+          ['after'],
+          ['before'],
+        ])
 
         expect(db.query('SELECT workspace FROM thread_projection_revisions').values()).toEqual([
-          [0],
+          [1],
         ])
       }),
     )

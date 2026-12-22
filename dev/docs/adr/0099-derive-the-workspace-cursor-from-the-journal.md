@@ -17,7 +17,7 @@ The [change journal](../../../packages/agent-loop/src/workspace-change-journal.t
 1. The cursor joins the stored epoch with the highest sequence in the journal. An ordinary change writes only a journal row.
 2. The [workspace stamp](../../../packages/agent-loop/src/projection-revisions.ts) uses the schema version, epoch and sequence. The task counter stays separate because its sources differ.
 3. The journal removes expired rows when the sequence reaches a multiple of 256. Between removals it can hold up to 4,351 rows. Replay still accepts at most 4,096 changes.
-4. Removing the newest row changes the epoch. A reused sequence therefore never matches an earlier cursor.
+4. Removing the newest row or moving any row to another sequence changes the epoch. A reused sequence therefore never matches an earlier cursor.
 
 ## Invariants
 
@@ -40,4 +40,6 @@ An older version finds unknown journal definitions when it opens the database. I
 
 ## Consequences
 
-An ordinary commit writes two fewer pages, or three once the journal is full. The removal of expired rows is a small burst every 256 changes. The workspace state and the journal still write one page each per commit.
+An ordinary source change no longer updates either singleton. It still updates the workspace state and adds a journal row. The number of pages in a commit depends on its events, page splits and the removal of expired rows. That removal is a small burst every 256 changes.
+
+The [regression test](../../../packages/agent-loop/src/workspace-change-journal.test.ts) covers one case: four commits of one small event each, with a full journal and no removal of expired rows. Together they write 12 WAL frames.

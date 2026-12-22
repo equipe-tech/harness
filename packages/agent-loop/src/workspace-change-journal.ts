@@ -66,6 +66,14 @@ const maintenance = [
       END`,
   },
   {
+    name: 'workspace_change_move',
+    sql: `CREATE TRIGGER workspace_change_move AFTER UPDATE ON workspace_changes
+      WHEN OLD.sequence IS NOT NEW.sequence
+      BEGIN
+        UPDATE workspace_change_cursor SET epoch = ${randomEpoch};
+      END`,
+  },
+  {
     name: 'workspace_change_limit',
     sql: `CREATE TRIGGER workspace_change_limit AFTER INSERT ON workspace_changes
       WHEN NEW.sequence >= ${Number.MAX_SAFE_INTEGER}
