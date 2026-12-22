@@ -479,7 +479,7 @@ test('a session search omits the title when sharing narrows after the threads ar
 
 test('a shared decision filter ignores wording that appears only in an attachment name', () =>
   Effect.gen(function* () {
-    const { store, lookup, configure } = yield* setup
+    const { store, lookup, configure, filename } = yield* setup
 
     yield* store.append(source, {
       _tag: 'InputQueued',
@@ -510,10 +510,19 @@ test('a shared decision filter ignores wording that appears only in an attachmen
 
     expect(yield* lookup({ log })).toMatchObject({ events: [{ sequence: 7, text: 'Harbor map' }] })
 
-    expect(yield* lookup({ log: { ...log, signal: 'decision' } })).toMatchObject({
-      events: [],
-      counts: { user: 0, assistant: 0, tool: 0 },
-    })
+    const hidden = { events: [], counts: { user: 0, assistant: 0, tool: 0 } }
+
+    expect(yield* lookup({ log: { ...log, signal: 'decision' } })).toMatchObject(hidden)
+
+    using db = new Database(filename)
+
+    db.run('UPDATE thread_search_records SET signals = 7 WHERE sequence = 7')
+
+    db.run('UPDATE thread_search_state SET format = 2')
+
+    expect(
+      yield* lookup({ log: { thread: sourceId, search: 'invoice', signal: 'decision' } }),
+    ).toMatchObject(hidden)
   }).pipe(Effect.scoped, Effect.runPromise))
 
 const answer = (text: string) => ({
