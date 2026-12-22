@@ -190,7 +190,7 @@ const retryReasons: Record<Retry['reason'], string> = {
   StreamFailed: 'the response stream failed',
   MissingResponseEnd: 'the response ended early',
   InactivityTimeout: 'the provider stopped responding',
-  AccountCheckFailed: 'the account check did not finish',
+  AccountCheckFailed: 'the provider could not confirm the signed-in account',
 }
 
 export const retryText = ({ attempt, reason }: Retry) => `Retry ${attempt}: ${retryReasons[reason]}`
