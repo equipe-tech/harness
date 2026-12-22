@@ -69,16 +69,18 @@ const notice = (workspace: Result, thread: Result, id: ThreadId | null) => {
     return 'Could not load the workspace. Refresh to try again.'
   }
 
-  if (AsyncResult.isInitial(workspace)) {
-    return 'Loading workspace…'
-  }
-
   if (id === null) {
     return 'No threads yet.'
   }
 
   return AsyncResult.isFailure(thread) ? threadFailure(thread) : undefined
 }
+
+const loadingSkeleton = <M>(h: Html.H<M>, label: string) =>
+  h.div
+    .class('timeline-loading')
+    .attrs({ role: 'status', 'aria-label': label })
+    .children(h.span, h.span, h.span)
 
 export const workspaceNotice = <M>(
   h: Html.H<M>,
@@ -87,6 +89,10 @@ export const workspaceNotice = <M>(
   id: ThreadId | null,
   pending?: string,
 ) => {
+  if (AsyncResult.isInitial(workspace)) {
+    return loadingSkeleton(h, 'Loading workspace')
+  }
+
   const text = notice(workspace, thread, id)
 
   if (text === undefined) {
@@ -94,10 +100,7 @@ export const workspaceNotice = <M>(
       return startingConversation(h, pending, 'Opening conversation…')
     }
 
-    return h.div
-      .class('timeline-loading')
-      .attrs({ role: 'status', 'aria-label': 'Loading thread' })
-      .children(h.span, h.span, h.span)
+    return loadingSkeleton(h, 'Loading thread')
   }
 
   const failed = AsyncResult.isFailure(thread) || AsyncResult.isFailure(workspace)

@@ -6,7 +6,7 @@ import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 import { ThreadUsage } from './ThreadUsage.ts'
 
 type TitleBar = {
-  readonly title: string
+  readonly title: string | undefined
   readonly summary: ThreadSummary | undefined
   readonly detail: ThreadDetail | undefined
 }
@@ -47,7 +47,7 @@ export const threadTitleBar = <M>(h: Html.H<M>, { title, summary, detail }: Titl
     h.div
       .class('title-text')
       .children(
-        h.h1.class('truncate').children(title),
+        title !== undefined && h.h1.class('truncate').children(title),
         where &&
           h.span.class('title-where truncate').attrs({ title: detail?.project }).children(where),
         where && h.span.class('desktop-title-divider').attr('aria-hidden', 'true').children('/'),
