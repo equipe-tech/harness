@@ -128,6 +128,27 @@ test('a log reads the saved previews when the retained output exceeds its text l
     })
   }).pipe(Effect.scoped, Effect.runPromise))
 
+test('a log search finds one retained output when all of them exceed its text limit', () =>
+  Effect.gen(function* () {
+    const { store, lookup } = yield* history
+
+    yield* Effect.forEach(Array.from({ length: 9 }).keys(), (call) =>
+      store.append(
+        threadId,
+        ...retained(`call-${call}`, Buffer.from(`gate${call} `.padEnd(1_000_000, 'x '))),
+      ),
+    )
+
+    expect(yield* lookup({ search: 'gate8' })).toMatchObject({
+      counts: { user: 0, assistant: 0, tool: 9 },
+      events: [{ sequence: 9, text: expect.stringContaining('gate8') }],
+    })
+
+    expect(yield* lookup({ search: 'gate0' })).toMatchObject({
+      events: [{ sequence: 1, text: expect.stringContaining('gate0') }],
+    })
+  }).pipe(Effect.scoped, Effect.runPromise))
+
 test('recalls one message without decoding an unrelated invalid event', async () => {
   await Effect.gen(function* () {
     const { save, recall } = yield* history
