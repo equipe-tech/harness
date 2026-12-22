@@ -137,11 +137,10 @@ test('a local run refreshes after a counter reset and after its owner exits with
           other.exec(`
             BEGIN;
             CREATE TEMP TABLE prior AS
-              SELECT workspace, sequence FROM thread_projection_revisions, workspace_change_cursor;
+              SELECT epoch, (SELECT max(sequence) FROM workspace_changes) AS sequence FROM workspace_change_cursor;
             UPDATE thread_events SET recorded_at = 42 WHERE sequence = 2;
-            UPDATE thread_projection_revisions SET workspace = (SELECT workspace FROM prior);
-            UPDATE workspace_change_cursor SET sequence = (SELECT sequence FROM prior);
             DELETE FROM workspace_changes WHERE sequence > (SELECT sequence FROM prior);
+            UPDATE workspace_change_cursor SET epoch = (SELECT epoch FROM prior);
             COMMIT;
           `)
 
