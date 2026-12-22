@@ -9,7 +9,6 @@ import { Deferred, Effect, Fiber, FileSystem, Layer, Option, Stream } from 'effe
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import { TestClock } from 'effect/testing'
 
-import { accountKey } from './claude-accounts.ts'
 import {
   assistant,
   definition,
@@ -23,6 +22,7 @@ import {
   withStubLog,
 } from './provider-claude.fixture.ts'
 import { makeClaudeLayers, makeClaudeSessionPool } from './provider-claude.ts'
+import { accountKey } from './recorded-account.ts'
 
 const next = (previous: ModelRequest, answer: string, patch: Partial<ModelRequest> = {}) =>
   request(

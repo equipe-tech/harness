@@ -19,6 +19,7 @@ export const runStopReasons: Record<NonNullable<RunStopped['reason']>, string> =
   StreamFailed: 'The response stream failed.',
   MissingResponseEnd: 'The response ended early.',
   InactivityTimeout: 'The provider stopped responding.',
+  AccountCheckFailed: 'Could not confirm the signed-in account.',
   DuplicateToolCall: 'The provider repeated a tool call.',
   ProviderUnavailable: 'The provider is unavailable.',
   SignedOut: 'The provider account is signed out.',

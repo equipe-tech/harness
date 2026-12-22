@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
-import { accountKey } from './claude-accounts.ts'
 import { controlFailure, initializeUsage, usageReport } from './claude-usage.ts'
+import { accountKey } from './recorded-account.ts'
 
 const initialized = { status: 'Ready', verified: true, plan: 'secret', models: [] } as const
 

@@ -72,6 +72,7 @@ export const RetriedFailure = Schema.Literals([
   'StreamFailed',
   'MissingResponseEnd',
   'InactivityTimeout',
+  'AccountCheckFailed',
 ])
 
 export type RetriedFailure = typeof RetriedFailure.Type

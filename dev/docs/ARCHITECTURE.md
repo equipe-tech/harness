@@ -92,6 +92,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0097](adr/0097-ship-the-desktop-server-as-an-executable.md) | Ship the desktop server as an executable | Accepted |
 | [0098](adr/0098-lease-complete-histories-to-readers.md) | Lease complete histories to readers | Accepted |
 | [0099](adr/0099-derive-the-workspace-cursor-from-the-journal.md) | Derive the workspace cursor from the change journal | Accepted |
+| [0100](adr/0100-recheck-the-claude-account-when-it-changes.md) | Recheck the Claude account when it changes | Accepted |
 
 ADR-0009 and ADR-0011 supersede ADR-0004 and ADR-0008. ADR-0031 supersedes ADR-0006, ADR-0007, and ADR-0010, which superseded ADR-0005. ADR-0033 supersedes items 7 and 11 of ADR-0031. ADR-0034 amends the worker settings rules of ADR-0031 and ADR-0033. ADR-0035 amends the question shape of ADR-0023. ADR-0036 amends the number of ChatGPT credentials in ADR-0016 and the account choice of ADR-0018. ADR-0068 supersedes ADR-0050. ADR-0097 amends the desktop packaging of ADR-0077.
 

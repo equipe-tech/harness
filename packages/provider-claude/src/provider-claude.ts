@@ -139,20 +139,6 @@ const makeProvider = Effect.fnUntraced(function* (
       ? command
       : { ...command, env: { ...command.env, CLAUDE_CONFIG_DIR: directory } }
 
-  const resolveAccount = Effect.fnUntraced(function* (requested: ModelRequest['account']) {
-    if (Option.isNone(requested)) {
-      return yield* accounts.bind
-    }
-
-    const account = yield* accounts.find(requested.value)
-
-    if (account === undefined) {
-      return yield* accountChanged()
-    }
-
-    return Option.some(account)
-  })
-
   const respond = Effect.fnUntraced(function* (
     request: ModelRequest,
     account: ClaudeAccount | undefined,
@@ -314,7 +300,11 @@ const makeProvider = Effect.fnUntraced(function* (
 
   const serve = Effect.fnUntraced(function* (request: ModelRequest) {
     const checking = yield* Effect.forkScoped(version)
-    const resolved = yield* resolveAccount(request.account)
+    const resolved = yield* accounts.resolve(request.runId, request.account)
+
+    if (Option.isSome(request.account) && Option.isNone(resolved)) {
+      return yield* accountChanged()
+    }
 
     yield* acquire(request.threadId)
 

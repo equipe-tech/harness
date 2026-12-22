@@ -3,7 +3,8 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provider'
-import { Deferred, Effect, Fiber, FileSystem, PlatformError, Stream } from 'effect'
+import { RunId } from '@harness/contracts/ids'
+import { Deferred, Effect, Fiber, FileSystem, Option, PlatformError, Queue, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import { TestClock } from 'effect/testing'
 
@@ -283,3 +284,105 @@ test('checks each directory once per burst and never joins a sign-in check alrea
     current: undefined,
   })
 })
+
+const signIns = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const home = yield* fs.makeTempDirectoryScoped()
+  const platform = yield* ChildProcessSpawner.ChildProcessSpawner
+  const config = join(home, '.claude.json')
+  let checks = 0
+  let hang = false
+  const hung = yield* Queue.unbounded<void>()
+
+  const signIn = (email: string) =>
+    Effect.all([
+      fs.writeFileString(join(home, 'stub-email'), email),
+      fs.writeFileString(
+        config,
+        JSON.stringify({ oauthAccount: { emailAddress: email, organizationUuid: 'stub-org' } }),
+      ),
+    ])
+
+  yield* signIn('one@example.com')
+
+  const forDirectory = yield* makeClaudeAccounts(
+    ChildProcessSpawner.make((command) => {
+      checks++
+
+      return hang
+        ? Effect.andThen(Queue.offer(hung, undefined), Effect.never)
+        : platform.spawn(command)
+    }),
+    fs,
+    { ...stubCommand, env: { CLAUDE_CONFIG_DIR: home }, cwd: home, cacheTtl: '1h' },
+    join(home, 'accounts'),
+  )
+
+  const accounts = forDirectory(home)
+
+  const resolve = (run: string, account?: string) =>
+    Effect.sync(() => {
+      checks = 0
+    }).pipe(
+      Effect.andThen(accounts.resolve(RunId.make(run), Option.fromUndefinedOr(account))),
+      Effect.map((found) => ({ label: Option.getOrUndefined(found)?.label, checks })),
+    )
+
+  const id = Option.getOrThrow(yield* accounts.resolve(RunId.make('first'), Option.none())).id
+
+  return {
+    fs,
+    config,
+    id,
+    resolve,
+    signIn,
+    hung,
+    hang: Effect.sync(() => {
+      hang = true
+    }),
+  }
+})
+
+test('a run repeats the sign-in check only after the recorded account changes', () =>
+  Effect.gen(function* () {
+    const { fs, config, id, resolve, signIn } = yield* signIns
+
+    expect(yield* resolve('first', id)).toEqual({ label: 'one@example.com', checks: 0 })
+
+    const next = yield* resolve('second', id)
+
+    expect(next.label).toBe('one@example.com')
+    expect(next.checks).toBeGreaterThan(0)
+
+    yield* fs.writeFileString(config, '{')
+
+    const unreadable = yield* resolve('first', id)
+
+    expect(unreadable.label).toBe('one@example.com')
+    expect(unreadable.checks).toBeGreaterThan(0)
+
+    yield* signIn('other@example.com')
+
+    expect((yield* resolve('first', id)).label).toBeUndefined()
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
+
+test('a sign-in check that times out can be retried and never interrupts a confirmed run', () =>
+  Effect.gen(function* () {
+    const { id, resolve, hang, hung } = yield* signIns
+
+    yield* hang
+
+    expect((yield* resolve('first', id)).label).toBe('one@example.com')
+
+    const slow = yield* resolve('second', id).pipe(Effect.flip, Effect.forkChild)
+
+    const expire = Queue.take(hung).pipe(
+      Effect.andThen(TestClock.adjust(0)),
+      Effect.andThen(TestClock.adjust('10 seconds')),
+      Effect.forever,
+    )
+
+    const failure = yield* Effect.raceFirst(Fiber.join(slow), expire)
+
+    expect(failure.reason).toBe('AccountCheckFailed')
+  }).pipe(Effect.scoped, Effect.provide([BunServices.layer, TestClock.layer()]), Effect.runPromise))
