@@ -4,7 +4,6 @@ import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import { ReaderPriority, serverDatabase } from '@harness/agent-loop/thread-database'
 import { activeRun } from '@harness/agent-loop/thread-projections'
-import { runIsObserved } from '@harness/agent-loop/thread-status'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
 import type { ThreadSettingsError, UpdateThreadSettings } from '@harness/contracts/thread-settings'
@@ -47,7 +46,6 @@ import { threadAttachments } from './thread-attachments.ts'
 import {
   attemptReads,
   cancelledBy,
-  clientInputRejection,
   clientSubmission,
   confirmProgress,
   isAnswered,
@@ -69,6 +67,7 @@ import type { RunOwner } from './thread-cancellation.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import { makeThreadEnvironment } from './thread-environment.ts'
+import { makeThreadFollow } from './thread-follow.ts'
 import { makeTitleObserver } from './thread-naming.ts'
 import type { automaticThreadTitle } from './thread-naming.ts'
 import { makeThreadOutputs } from './thread-outputs.ts'
@@ -189,7 +188,14 @@ export const threadExecutionLayer = <E>(
         completions.wake(id)
       }
 
-      const environment = yield* makeThreadEnvironment(database, providers, observe, runtimeLoop)
+      const environment = yield* makeThreadEnvironment(
+        database,
+        providers,
+        observe,
+        home,
+        runtimeLoop,
+      )
+
       const track = trackOverride ?? environment.locks.trackThreadRun
 
       const settle = (
@@ -419,28 +425,13 @@ export const threadExecutionLayer = <E>(
         isRunning: (id) => attempts.has(id),
       })
 
-      const follow = ({ id, after, resume: resumes }: FollowThread) =>
-        outputs.follow({
-          id,
-          after,
-          events: savedEvents(database, id, after).pipe(Effect.mapError(unavailable)),
-          isOwned: (history) => runIsObserved(history, attempts.has(id)),
-          start: Effect.gen(function* () {
-            const found = yield* storedThread(database, id)
-
-            if (Option.isNone(found)) {
-              return yield* new WorkspaceError({ reason: 'NotFound' })
-            }
-
-            if (resumes && clientInputRejection(found) === undefined && !attempts.has(id)) {
-              yield* environment.workingDirectory(found.value)
-
-              yield* Effect.suspend(() =>
-                attempts.has(id) ? Effect.void : Effect.flatMap(continuation(id), Deferred.await),
-              )
-            }
-          }),
-        })
+      const follow = makeThreadFollow({
+        database,
+        outputs,
+        attempts,
+        workingDirectory: environment.workingDirectory,
+        continuation,
+      })
 
       yield* Effect.forkIn(tasks.watch, scope, { startImmediately: true })
 

@@ -14,7 +14,7 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
 
     const schemaReady = sql`
       SELECT 1
-      WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('project', 'origin_input', 'read_sequence', 'coordinator', 'account', 'archived_at', 'title', 'pinned_at')) = 8
+      WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('project', 'origin_input', 'read_sequence', 'coordinator', 'account', 'archived_at', 'title', 'pinned_at', 'read_only')) = 9
         AND NOT EXISTS (SELECT 1 FROM pragma_table_info('threads') WHERE name = 'tool_mode')
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('projects', 'reclaimed_worktrees', 'discarded_worktrees', 'automatic_branches', 'workspace_settings', 'thread_starts','memory_settings','memory_entries')) = 8
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='forget_thread_memory')
@@ -82,6 +82,10 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
 
           if (!named('account')) {
             yield* sql`ALTER TABLE threads ADD COLUMN account TEXT`
+          }
+
+          if (!named('read_only')) {
+            yield* sql`ALTER TABLE threads ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0`
           }
 
           yield* migrateThreadArchives(sql, named('archived_at'))

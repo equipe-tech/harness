@@ -7,7 +7,7 @@ import { DirectoryInstructions } from '@harness/agent-loop/directory-instruction
 import type { ModelCapability } from '@harness/agent-loop/model-provider'
 import { canonicalDatabase } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { ToolRegistry } from '@harness/agent-loop/tool-registry'
+import { readOnlyDefinitions, ToolRegistry } from '@harness/agent-loop/tool-registry'
 import type { Tool } from '@harness/agent-loop/tool-registry'
 import { CommandSessions } from '@harness/tools/command-sessions'
 import { FileMutationLocks } from '@harness/tools/file-mutation-locks'
@@ -47,7 +47,8 @@ export const runtimeToolDefinitions = (
 ) => {
   const registry = renameBranch ? makeWorkTools(renameBranch) : makeWorkTools()
 
-  return Effect.map(registry, ({ definitions }) => {
+  return Effect.map(registry, (built) => {
+    const { definitions } = built
     const catalog = codeModeCatalog(definitions, models)
 
     const worker = renameBranch
@@ -58,6 +59,7 @@ export const runtimeToolDefinitions = (
       hasRecall: catalog.hasRecall,
       coordinator: catalog.coordinator,
       worker: worker.worker,
+      readOnlyWorker: codeModeCatalog(readOnlyDefinitions(built)).worker,
       loop: AgentLoop.make((delegates) => (delegates ? catalog : worker)).pipe(
         Effect.provideServiceEffect(ToolRegistry, registry),
       ),

@@ -7,6 +7,7 @@ import type { Checkout } from '@harness/contracts/workspace-rpc'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Array as Arr, Effect, FileSystem, Option, Schema, Stream } from 'effect'
 
+import { frontMatterBlock, parseYaml } from './front-matter.ts'
 import { git, gitOutput, readCheckout } from './git-checkout.ts'
 
 type FoundSkill = SkillSummary & { readonly entry: string; readonly modelInvocation: boolean }
@@ -49,13 +50,12 @@ const fileHeader = (fs: FileSystem.FileSystem, path: string) =>
     )
 
 const frontMatter = (text: string) =>
-  Effect.try(() => {
-    const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(text)
-
-    return Bun.YAML.parse(
-      header !== null && header[0].length <= headerLimit ? (header[1] ?? '') : '',
-    )
-  })
+  parseYaml(
+    Option.match(
+      Option.filter(frontMatterBlock(text), ({ length }) => length <= headerLimit),
+      { onNone: () => '', onSome: ({ yaml }) => yaml },
+    ),
+  )
 
 const foundSkill = <E>(content: Effect.Effect<string, E>, source: SkillSource, entry: string) =>
   content.pipe(

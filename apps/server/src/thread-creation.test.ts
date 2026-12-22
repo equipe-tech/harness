@@ -37,6 +37,12 @@ const scenario = Effect.gen(function* () {
 
   yield* git(project, ['branch', 'feature'])
 
+  const agents = join(directory, '.agents', 'agents')
+
+  yield* fs.makeDirectory(agents, { recursive: true })
+
+  yield* fs.writeFileString(join(agents, 'explorer.md'), 'Explore.')
+
   const provider = scriptedProvider([() => Stream.make(assistantText('Started.'), responseEnded())])
 
   const catalog = threadCatalogLayer(database)
@@ -197,6 +203,7 @@ test('creates a thread in a new worktree and keeps the project checkout', async 
   ])
 
   expect(observed.detail).toMatchObject({ branch: 'harness/f1f7eee744cf' })
+  expect(observed.stored.systemPrompt).toContain('    <name>explorer</name>')
   expect(observed.dirty).toMatchObject({ reason: 'UncommittedChanges' })
   expect(observed.projectCheckout).toEqual({ git: true, branch: 'main' })
 })

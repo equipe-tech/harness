@@ -5,7 +5,7 @@ import { Clock, Deferred, Duration, Effect, Fiber, Option, Result, Stream } from
 import type { Scope, TxReentrantLock } from 'effect'
 
 import { askTool, decodeAsk } from './ask-tool.ts'
-import { ProviderError, selectModelSettings } from './model-provider.ts'
+import { ProviderError } from './model-provider.ts'
 import type { ModelProvider, ModelRequest, ProviderEvent } from './model-provider.ts'
 import { traceModelResponse } from './model-response-span.ts'
 import { promptCharacters } from './prompt-characters.ts'
@@ -15,12 +15,12 @@ import {
   decodeWorkerMessage,
   delegateToolName,
   messageWorkerTool,
-  selectionRefusal,
   workerMessageEvent,
 } from './task-delegation.ts'
 import type { ResponseItem } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 import type { makeToolPipeline, ToolOutcomeProjection } from './tool-pipeline.ts'
+import type { WorkerDelegation } from './worker-delegation.ts'
 
 export type Run = {
   readonly id: RunId
@@ -110,17 +110,24 @@ export const makeResponseRunner = (
   project: ToolOutcomeProjection,
   publish: (request: ModelRequest, text: string) => Effect.Effect<unknown>,
   observeQuota: typeof QuotaLedger.Service.observe,
-  taskLimit?: number,
+  delegation?: WorkerDelegation,
 ) => {
+  const taskLimit = delegation?.taskLimit
+
   const closeItem = (
     { run, request, stop, executeCall }: Streaming,
     item: ResponseItem,
     scope: Scope.Scope,
     stage: Readonly<
       Record<
-        'question' | 'task' | 'message',
+        'question' | 'message',
         (item: StagedCall) => Effect.Effect<void, ThreadStoreError>
-      >
+      > & {
+        task: (
+          item: StagedCall,
+          plan: WorkerDelegation['plan'],
+        ) => Effect.Effect<void, ThreadStoreError>
+      }
     >,
   ) =>
     Effect.gen(function* () {
@@ -149,13 +156,13 @@ export const makeResponseRunner = (
         return Option.none<ToolFiber>()
       }
 
-      if (taskLimit !== undefined && name === delegateToolName) {
-        yield* stage.task(item)
+      if (delegation !== undefined && name === delegateToolName) {
+        yield* stage.task(item, delegation.plan)
 
         return Option.none<ToolFiber>()
       }
 
-      if (taskLimit !== undefined && name === messageWorkerTool.name) {
+      if (delegation !== undefined && name === messageWorkerTool.name) {
         yield* stage.message(item)
 
         return Option.none<ToolFiber>()
@@ -228,7 +235,10 @@ export const makeResponseRunner = (
           return Effect.void
         }
 
-        const task = ({ toolCallId, arguments: args }: StagedCall) =>
+        const task = (
+          { toolCallId, arguments: args }: StagedCall,
+          plan: WorkerDelegation['plan'],
+        ) =>
           Effect.gen(function* () {
             const decoded = decodeTask(args)
 
@@ -240,25 +250,10 @@ export const makeResponseRunner = (
               return yield* refuse(toolCallId, workerCallLimit)
             }
 
-            const { task: text, model, thinking, speed } = decoded.success
+            const planned = yield* Effect.result(plan(request, decoded.success))
 
-            const selection = {
-              model: model ?? request.model,
-              thinking: thinking ?? request.thinking,
-              speed: speed ?? request.speed,
-            }
-
-            const selected = yield* Effect.result(
-              selectModelSettings(
-                model === undefined
-                  ? provider.models
-                  : provider.models.filter(({ retired }) => retired !== true),
-                selection,
-              ),
-            )
-
-            if (Result.isFailure(selected)) {
-              return yield* refuse(toolCallId, selectionRefusal(selected.failure, selection.model))
+            if (Result.isFailure(planned)) {
+              return yield* refuse(toolCallId, planned.failure.message)
             }
 
             waits.push({
@@ -266,8 +261,7 @@ export const makeResponseRunner = (
               runId: request.runId,
               toolCallId,
               worker: ThreadId.make(crypto.randomUUID()),
-              task: text,
-              settings: selected.success,
+              ...planned.success,
             })
           })
 

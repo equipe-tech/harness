@@ -14,6 +14,7 @@ import {
 } from '@harness/thread-runtime/thread-settings'
 import { Context, Effect, Fiber, FileSystem, Layer, Option } from 'effect'
 
+import { agentCatalog } from './agent-catalog.ts'
 import {
   branchExists,
   cleanCheckout,
@@ -225,15 +226,16 @@ export const threadCreationLayer = <E>(
 
             const { mentions, available } = yield* located(cwd)
 
-            const { instructions, skills } = yield* Effect.all(
+            const { instructions, skills, agents } = yield* Effect.all(
               {
                 instructions: projectPrompt(cwd, personal).pipe(
                   unreadable,
                   Effect.mapError(rejected('InvalidSettings')),
                 ),
                 skills: skillCatalog(available, cwd, home),
+                agents: agentCatalog(fs, cwd, home),
               },
-              { concurrency: 2 },
+              { concurrency: 3 },
             )
 
             const branchPolicy =
@@ -243,7 +245,9 @@ export const threadCreationLayer = <E>(
                   ? 'Reuse this worktree and its selected branch. Do not rename, create or switch branches unless explicitly asked.'
                   : ''
 
-            const systemPrompt = [instructions, branchPolicy, skills].filter(Boolean).join('\n\n')
+            const systemPrompt = [instructions, branchPolicy, skills, agents]
+              .filter(Boolean)
+              .join('\n\n')
 
             const id = yield* catalog
               .create({

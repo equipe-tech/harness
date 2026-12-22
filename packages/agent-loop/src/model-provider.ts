@@ -50,7 +50,10 @@ type ModelConfiguration = {
 
 export class ModelSettings extends Context.Service<
   ModelSettings,
-  ModelConfiguration & { readonly preferredAccount?: string | undefined }
+  ModelConfiguration & {
+    readonly preferredAccount?: string | undefined
+    readonly readOnlyTools?: boolean | undefined
+  }
 >()('@harness/agent-loop/ModelSettings') {}
 
 export type ProviderAccount = {
