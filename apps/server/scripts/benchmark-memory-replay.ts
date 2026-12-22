@@ -4,9 +4,11 @@ import { basename, dirname } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { Effect, Console, FileSystem, Schema } from 'effect'
 import { Command, Flag } from 'effect/cli'
+import { Reactivity } from 'effect/reactivity'
 import { Statement } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
+import { databasePool } from '../../../packages/agent-loop/src/database-pool.ts'
 import { makeThreadHistoryCache } from '../../../packages/agent-loop/src/thread-history-cache.ts'
 import { memoryBytes, memoryMetric } from './benchmark-memory.ts'
 import { histories } from './event-storage-workload.ts'
@@ -167,8 +169,8 @@ const runChild = Effect.gen(function* () {
     throw new Error('Expected a disposable fixture')
   }
 
-  const db = yield* openFixture(path)
-  const result = yield* read(db.reader, true)
+  const { sql } = yield* databasePool(path, true).pipe(Effect.provide(Reactivity.layer))
+  const result = yield* read(sql, true)
 
   verify(result, input)
 
@@ -224,7 +226,9 @@ const pairs = (isolated: boolean) => {
         0.5,
       )
 
-    return round(median(replay) / median(snapshot))
+    const restored = median(snapshot)
+
+    return restored > 0 ? round(median(replay) / restored) : 'below timer resolution'
   }
 
   const summary = () => {
