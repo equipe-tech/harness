@@ -7,6 +7,7 @@ const setup = () => {
   const decision = Promise.withResolvers<boolean>()
 
   const reply = startupReply({
+    waiting: () => events.push('waiting'),
     connect: async () => {
       events.push('pair')
     },
@@ -26,6 +27,18 @@ const setup = () => {
 }
 
 const offer = JSON.stringify({ link: '/pair', socket: '/old', owned: false, upgrade: true })
+
+test('a managed startup waits for the next reply without requesting a restart', async () => {
+  const { events, reply } = setup()
+
+  await reply(JSON.stringify({ starting: true }))
+
+  expect(events).toEqual(['waiting'])
+
+  await reply(JSON.stringify({ link: '/pair', socket: '/next', owned: false, upgrade: false }))
+
+  expect(events).toEqual(['waiting', 'pair'])
+})
 
 test('declining a pending upgrade quits without restarting or opening the old pairing link', async () => {
   const { events, decision, reply } = setup()

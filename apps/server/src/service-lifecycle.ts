@@ -2,7 +2,7 @@ import { delimiter, dirname, isAbsolute, join } from 'node:path'
 
 import { Config, Effect, Fiber, FileSystem, Option } from 'effect'
 
-import { localDatabase, readServerState } from './local-connection.ts'
+import { localDatabase, readServerState, ServerNotRunning } from './local-connection.ts'
 import { desktopBuild, serverPort } from './local-server.ts'
 import { serviceChange } from './service-change.ts'
 import { registration, ServiceError, serviceProgram } from './service-manager.ts'
@@ -97,23 +97,61 @@ export const needsServiceUpgrade = Effect.fnUntraced(function* (
     return false
   }
 
+  return (yield* desktopServicePid(manager, target.entry)) === owner.pid
+})
+
+const desktopServicePid = Effect.fnUntraced(function* (manager: Manager, entry: string) {
   const fs = yield* FileSystem.FileSystem
 
   if (!(yield* fs.exists(manager.file))) {
-    return false
+    return 0
   }
 
   yield* prepareRegistration(manager.file, false)
 
   const file = yield* fs.readFileString(manager.file)
-  const program = installedProgram(target.entry)
+  const program = installedProgram(entry)
 
-  return (
-    file.split('\n').includes(manager.program(program)) &&
-    (yield* manager.inspect).pid === owner.pid &&
-    (yield* manager.matchesProgram(program))
-  )
+  if (!file.split('\n').includes(manager.program(program))) {
+    return 0
+  }
+
+  const { pid } = yield* manager.inspect
+
+  return pid > 0 && (yield* manager.matchesProgram(program)) ? pid : 0
 })
+
+export const waitForDesktopService = Effect.fnUntraced(function* (
+  database: string,
+  manager: Manager,
+  entry: string,
+  waiting: Effect.Effect<void>,
+) {
+  const inspect = desktopServicePid(manager, entry).pipe(Effect.timeout('15 seconds'))
+  const pid = yield* inspect
+
+  if (pid === 0) {
+    return yield* new ServerNotRunning()
+  }
+
+  yield* waiting
+
+  const ready = yield* waitForServer(manager, database, 0)
+
+  if (ready.pid !== pid || (yield* inspect) !== pid) {
+    return yield* new ServerNotRunning()
+  }
+
+  return ready.socket
+})
+
+export const desktopServiceStartup = (entry: string, waiting: Effect.Effect<void>) =>
+  Effect.gen(function* () {
+    const database = yield* localDatabase
+    const manager = yield* registration(database, 'InspectUpgrade')
+
+    return yield* waitForDesktopService(database, manager, entry, waiting)
+  })
 
 export const desktopServiceUpgrade = (target: DesktopTarget) =>
   Effect.gen(function* () {

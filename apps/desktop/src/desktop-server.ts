@@ -5,6 +5,7 @@ import { localDatabase } from '@harness/server/local-connection'
 import { withLocalServer } from '@harness/server/local-server'
 import {
   checkServiceInstall,
+  desktopServiceStartup,
   desktopServiceUpgrade,
   localService,
 } from '@harness/server/service-lifecycle'
@@ -97,13 +98,15 @@ export const connectDesktop = <E>(
           }
         })
 
+      const pending = desktopServiceStartup(entry, send(JSON.stringify({ starting: true })))
+
       const connect = withLocalServer(
         (url, link, socket) => exchange(link, socket, url),
         'Desktop',
       ).pipe(
         Effect.catchIf(
           (failure) => failure._tag === 'ServerOwnershipError' && failure.reason === 'Owned',
-          () => Effect.flatMap(attach, ({ link, socket }) => exchange(link, socket)),
+          () => Effect.flatMap(attach(pending), ({ link, socket }) => exchange(link, socket)),
         ),
       )
 

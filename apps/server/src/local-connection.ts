@@ -64,22 +64,29 @@ export const localServer = Effect.gen(function* () {
   return { url, socket, authorization, http, threadSession }
 })
 
-export const requestPairing = Effect.gen(function* () {
-  const { url, http, socket } = yield* localServer
+export const requestPairingAt = (expectedSocket?: string) =>
+  Effect.gen(function* () {
+    const { url, http, socket } = yield* localServer
 
-  const link = yield* HttpClient.post(new URL('/pairing', url)).pipe(
-    Effect.flatMap(HttpClientResponse.filterStatusOk),
-    Effect.flatMap((response) => response.text),
-    Effect.provide(http),
+    if (expectedSocket !== undefined && socket !== expectedSocket) {
+      return yield* new ServerNotRunning()
+    }
+
+    const link = yield* HttpClient.post(new URL('/pairing', url)).pipe(
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.flatMap((response) => response.text),
+      Effect.provide(http),
+    )
+
+    if (URL.parse(link)?.origin !== url.origin) {
+      return yield* new ServerNotRunning()
+    }
+
+    return { link: Redacted.make(link), socket }
+  }).pipe(
+    Effect.mapError((error) =>
+      error._tag === 'UntrustedServerFile' ? error : new ServerNotRunning(),
+    ),
   )
 
-  if (URL.parse(link)?.origin !== url.origin) {
-    return yield* new ServerNotRunning()
-  }
-
-  return { link: Redacted.make(link), socket }
-}).pipe(
-  Effect.mapError((error) =>
-    error._tag === 'UntrustedServerFile' ? error : new ServerNotRunning(),
-  ),
-)
+export const requestPairing = requestPairingAt()

@@ -304,6 +304,15 @@ const openWindow = () => {
   }
 
   return startupReply({
+    waiting: () => {
+      if (!active && canInteract()) {
+        clearTimeout(startup)
+
+        startup = setTimeout(fail, 660_000)
+
+        void showRestart(window)
+      }
+    },
     quit: () => shutdown(false),
     reportFailure: (message) => {
       clearTimeout(startup)
