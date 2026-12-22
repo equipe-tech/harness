@@ -37,6 +37,7 @@ import type { PlatformError } from 'effect'
 import { sessionKeyLength } from './browser-session.ts'
 import { GitHubConnection } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
+import { GitHubPullRequests } from './github-pull-requests.ts'
 import { GitHubRepositories } from './github-repositories.ts'
 import { keepAwake } from './keep-awake.ts'
 import { localDatabase } from './local-connection.ts'
@@ -47,6 +48,7 @@ import { localProjectFolders } from './project-folders.ts'
 import { getProjectNamingSettings, ProjectNamingStore } from './project-naming-settings.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { makeUsageSync } from './provider-usage-sync.ts'
+import { pullRequestsLayer } from './pull-request-service.ts'
 import { makeRenameBranch } from './rename-branch.ts'
 import { ServerStatusReader } from './server-status.ts'
 import type { LaunchMode } from './server-status.ts'
@@ -297,6 +299,12 @@ const serve = Effect.fnUntraced(function* (
       Layer.provide([folders, catalog, BunServices.layer]),
     ),
     previews: GitHubPreviews.layer.pipe(Layer.provide([catalog, BunServices.layer])),
+    pullRequests: pullRequestsLayer(database).pipe(
+      Layer.provide([
+        GitHubPullRequests.layer.pipe(Layer.provide(BunServices.layer)),
+        BunServices.layer,
+      ]),
+    ),
     projects: ProjectCreation.layer.pipe(Layer.provide([folders, BunServices.layer])),
     socket,
   })

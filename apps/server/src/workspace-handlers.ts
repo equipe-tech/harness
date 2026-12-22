@@ -26,6 +26,7 @@ import { ProjectCreation } from './project-creation.ts'
 import { ProjectFolders } from './project-folders.ts'
 import { ProjectNamingStore } from './project-naming-settings.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
+import { PullRequests } from './pull-requests.ts'
 import { ServerStatusReader } from './server-status.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { ThreadCreation } from './thread-creation.ts'
@@ -94,6 +95,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const repositories = yield* GitHubRepositories
         const previews = yield* GitHubPreviews
         const sources = yield* MentionSources
+        const pullRequests = yield* PullRequests
 
         const changed = (id: ThreadId, change: 'Interactive' | 'Read' = 'Interactive') =>
           Effect.sync(() => execution.changes.publish(id, change))
@@ -183,6 +185,11 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           ListGitHubOrganizations: listForGitHubLogin(github.status, repositories.organizations),
           GetThreadGitHubRemote: ({ id }) => previews.remote(id),
           GetGitHubPreview: previews.preview,
+          RefreshThreadEnvironment: ({ id }) => pullRequests.refresh(id),
+          LinkPullRequest: pullRequests.link,
+          UnlinkPullRequest: pullRequests.unlink,
+          MarkPullRequestReady: pullRequests.markReady,
+          MergePullRequest: pullRequests.merge,
           InspectProjectTarget: ({ path }) => folders.inspect(path),
           BrowseFolders: ({ path }) => folders.browse(path),
           AddProject: live
@@ -266,6 +273,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const github = yield* GitHubConnection
         const repositories = yield* GitHubRepositories
         const projects = yield* ProjectCreation
+        const pullRequests = yield* PullRequests
 
         return {
           WatchWorkspace: (_, { headers }) =>
@@ -273,6 +281,8 @@ export const workspaceHandlers = (live: boolean, port: number) =>
               ? workspaceFrames(workspace, reader.journal, headers[workspaceResumeHeader])
               : workspace.watch,
           ...(reader.background ?? backgroundWatch(execution.background)),
+          WatchPullRequests: () => pullRequests.badges,
+          WatchThreadEnvironment: ({ id }) => pullRequests.watch(id),
           WatchThread: ({ id }, { headers }) =>
             watchThread(watches, execution, id, {
               metadata: headers[threadMetadataHeader] === '1',

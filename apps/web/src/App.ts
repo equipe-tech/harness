@@ -9,6 +9,7 @@ import { styleLength } from '#components/StyleLength'
 
 import { appHead, changedAttention } from './app-attention.ts'
 import { commandUpdates, DeleteBackgroundCommand } from './app-background.ts'
+import { openedBranchChat } from './app-branch-chat.ts'
 import {
   changedModelMenu,
   closedDrawer,
@@ -22,6 +23,7 @@ import {
 } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
 import { desktopUpdateUpdates } from './app-desktop-update.ts'
+import { pullRequestMergeDialog } from './app-environment.ts'
 import { shellLayoutUpdates } from './app-layout.ts'
 import { content, navigation } from './app-navigation.ts'
 import { notificationUpdates } from './app-notifications.ts'
@@ -40,6 +42,9 @@ import {
   startedProjectRename,
   submittedProjectName,
 } from './app-projects.ts'
+import { pullRequestActionUpdates } from './app-pull-request-actions.ts'
+import { pullRequestAgentUpdates } from './app-pull-request-agent.ts'
+import { pullRequestWatchUpdates } from './app-pull-request-watch.ts'
 import { deletionThread, selectedId, startingThread, titledWorkspace } from './app-queries.ts'
 import { changedDraft, savedDraftUpdates } from './app-saved-drafts.ts'
 import {
@@ -78,6 +83,7 @@ import {
   openedDeletion,
 } from './workspace/components/ThreadDeletion.ts'
 import { uploadedChipImage, withChipsOfImages } from './workspace/image-chips.ts'
+import { pullRequestLayers } from './workspace/pull-request-commands.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { restoredDrafts, SaveDraft, SaveNewChatDraft } from './workspace/saved-drafts.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
@@ -108,6 +114,7 @@ export const AppNoDeps = AppDef.make({
     ...threadNavigationUpdates,
     ...startupUpdates,
     StartedChat: startedChat,
+    OpenedBranchChat: openedBranchChat,
     ChangedProjectMenu: changedProjectMenu,
     PickedProjectSource: pickedProjectSource,
     ClosedProjectSource: closedProjectSource,
@@ -297,6 +304,9 @@ export const AppNoDeps = AppDef.make({
         workerPanel: (panel) => ({ ...panel, tray: panel.tray === 'Commands' ? null : 'Commands' }),
       }),
     ...commandUpdates,
+    ...pullRequestWatchUpdates,
+    ...pullRequestActionUpdates,
+    ...pullRequestAgentUpdates,
     RetriedCommands: ($) => $.evolve({ commandAttempt: (attempt) => attempt + 1 }),
     OpenedCommand: ($, { target }) =>
       $.evolve({
@@ -379,6 +389,7 @@ export const AppNoDeps = AppDef.make({
           closed: AppMessage.ClosedDeletion(),
           confirmed: AppMessage.ConfirmedDelete(),
         }),
+        pullRequestMergeDialog(h, state, workspace),
         appProjectDialog(h, model),
         model.preferences.inAppNotifications &&
           notificationToasts(
@@ -414,6 +425,7 @@ export const App = AppNoDeps.pipe(
       SaveShellLayout.layer,
       SaveNewChatDraft.layer,
       ...threadOrganizationLayers,
+      ...pullRequestLayers,
       settingsLayer,
     ).pipe(Layer.provideMerge(WorkspaceClient.layer), Layer.provideMerge(Toaster.layer)),
   ),

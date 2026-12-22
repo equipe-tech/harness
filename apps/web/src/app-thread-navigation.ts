@@ -14,6 +14,7 @@ import {
 } from './app-queries.ts'
 import { isComposing } from './app-sheet.ts'
 import type { AppModel } from './app-state.ts'
+import { leftThread } from './workspace/pull-request-state.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { adjacentThread, sidebarOrder } from './workspace/sidebar-order.ts'
 import { deletingThread, openedThreadChanges } from './workspace/thread-changes.ts'
@@ -45,6 +46,7 @@ export const openedChat = (queries: Queries, project: string | undefined, sendin
   workerPanel: closedPanel,
   settings: null,
   modelMenu: null,
+  pullRequests: leftThread,
 })
 
 const openedThread = (queries: Queries, id: ThreadId | null) => ({
@@ -65,6 +67,7 @@ const openedThread = (queries: Queries, id: ThreadId | null) => ({
   workerPanel: closedPanel,
   settings: null,
   modelMenu: null,
+  pullRequests: leftThread,
 })
 
 const shownThreadId = (workspace: WorkspaceResult, model: AppModel, initial: ThreadId | null) => {

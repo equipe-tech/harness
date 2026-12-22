@@ -1,0 +1,87 @@
+import { Effect } from 'effect'
+import { Component, Mount } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+
+import { buttonClass } from '#components/Button'
+import { inputClass } from '#components/Input'
+
+import { LinkField } from '../pull-request-link-field.ts'
+import type { PullRequestActions, PullRequestView } from '../pull-request-view.ts'
+
+const returnTargets = '.pull-request-link-open, .pull-request-menu-trigger'
+
+export const ReturnLinkFocus = Mount.make('ReturnLinkFocus', {}, (input: HTMLInputElement) =>
+  Effect.acquireRelease(Effect.succeed(Component.noop), () =>
+    Effect.sync(() => {
+      if (input.ownerDocument.activeElement === input) {
+        input
+          .closest('.pull-request-section')
+          ?.querySelector<HTMLElement>(returnTargets)
+          ?.focus({ preventScroll: true })
+      }
+    }),
+  ),
+)
+
+export const linkForm = <M>(
+  h: Html.H<M>,
+  view: PullRequestView,
+  actions: PullRequestActions<M>,
+) => {
+  const form = view.link
+
+  return h.div
+    .key('link')
+    .class('pull-request-link')
+    .children(
+      h.button
+        .key('link-open')
+        .class(`pull-request-link-open ${buttonClass({ variant: 'secondary' })}`)
+        .attrs({ type: 'button', 'aria-expanded': `${form !== null}` })
+        .on('click', actions.openedLink)
+        .children('Link pull request'),
+      form !== null &&
+        h.div
+          .key('link-form')
+          .class('pull-request-link-form')
+          .children(
+            h.input
+              .ref(LinkField)
+              .class(inputClass({ size: 'sm' }))
+              .attrs({
+                'aria-label': 'Pull request to link',
+                'aria-invalid': form.error === null ? undefined : 'true',
+                placeholder: '#123, owner/repo#123 or URL',
+                spellcheck: 'false',
+                autocomplete: 'off',
+                readonly: form.sending ? 'true' : undefined,
+              })
+              .onMount(ReturnLinkFocus({}))
+              .value(form.text)
+              .on('input', ({ value }) => actions.editedLink(value))
+              .on(
+                'keydown',
+                ({ key, composing }) => {
+                  if (composing) {
+                    return undefined
+                  }
+
+                  if (key === 'Enter') {
+                    return actions.submittedLink
+                  }
+
+                  return key === 'Escape' ? actions.cancelledLink : undefined
+                },
+                { preventDefault: true },
+              ),
+            h.button
+              .class(buttonClass({ variant: 'secondary' }))
+              .attrs({ type: 'button', 'aria-busy': `${form.sending}` })
+              .disabled(form.sending)
+              .on('click', actions.submittedLink)
+              .children(form.sending ? 'Linking…' : 'Link'),
+            form.error !== null &&
+              h.p.class('environment-alert').attr('role', 'alert').children(form.error),
+          ),
+    )
+}

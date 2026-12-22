@@ -1,14 +1,17 @@
+import type { PullRequestBadge } from '@harness/contracts/pull-request'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
 
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
+import { titlePullRequest } from './PullRequestMark.ts'
 import { ThreadUsage } from './ThreadUsage.ts'
 
-type TitleBar = {
+type TitleBar<M> = {
   readonly title: string | undefined
   readonly summary: ThreadSummary | undefined
   readonly detail: ThreadDetail | undefined
+  readonly pullRequest?: { readonly badge: PullRequestBadge; readonly opened: M } | undefined
 }
 
 const location = (summary: ThreadSummary | undefined, detail: ThreadDetail | undefined) =>
@@ -31,7 +34,10 @@ const usage = <M>(h: Html.H<M>, detail: ThreadDetail | undefined) => {
   })
 }
 
-export const threadTitleBar = <M>(h: Html.H<M>, { title, summary, detail }: TitleBar) => {
+export const threadTitleBar = <M>(
+  h: Html.H<M>,
+  { title, summary, detail, pullRequest }: TitleBar<M>,
+) => {
   const status = detail?.status ?? summary?.status
   const where = location(summary, detail)
 
@@ -52,6 +58,7 @@ export const threadTitleBar = <M>(h: Html.H<M>, { title, summary, detail }: Titl
           h.span.class('title-where truncate').attrs({ title: detail?.project }).children(where),
         where && h.span.class('desktop-title-divider').attr('aria-hidden', 'true').children('/'),
       ),
+    pullRequest && titlePullRequest(h, pullRequest.badge, pullRequest.opened),
     usage(h, detail),
   ]
 }

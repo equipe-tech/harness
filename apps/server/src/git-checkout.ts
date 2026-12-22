@@ -1,6 +1,6 @@
 import { dirname, isAbsolute, join } from 'node:path'
 
-import { Data, Effect, FileSystem, Stream } from 'effect'
+import { Data, Effect, FileSystem, Option, Stream } from 'effect'
 
 import { makeBranchFilesCache } from './branch-files-cache.ts'
 
@@ -116,12 +116,18 @@ export const hasOtherRef = (project: string, ref: string, head: string) =>
     return holders.split('\n').some((holder) => holder.endsWith('\0') && holder !== `${ref}\0`)
   })
 
+type BranchNamespace = 'refs/heads' | 'refs/remotes/origin'
+
 const branchFilesCache = makeBranchFilesCache(16 * 1024 * 1024)
 const listTree = ['ls-tree', '-r', '-z', '--name-only']
 
-export const branchFiles = (directory: string, branch: string) =>
+export const branchFiles = (
+  directory: string,
+  branch: string,
+  namespace: BranchNamespace = 'refs/heads',
+) =>
   Effect.gen(function* () {
-    const ref = `refs/heads/${branch}^{tree}`
+    const ref = `${namespace}/${branch}^{tree}`
 
     const revisions = yield* git(directory, [
       'rev-parse',
@@ -155,11 +161,75 @@ export const branchFiles = (directory: string, branch: string) =>
     return files
   })
 
-export const branchExists = (directory: string, branch: string) =>
-  git(directory, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`]).pipe(
+const refExists = (directory: string, ref: string) =>
+  git(directory, ['show-ref', '--verify', '--quiet', ref]).pipe(
     Effect.as(true),
     Effect.orElseSucceed(() => false),
   )
+
+export const branchExists = (directory: string, branch: string) =>
+  refExists(directory, `refs/heads/${branch}`)
+
+export const branchNamespace = (directory: string, branch: string) =>
+  Effect.findFirst(['refs/heads', 'refs/remotes/origin'] as const, (namespace) =>
+    refExists(directory, `${namespace}/${branch}`),
+  )
+
+const fetchProcess = (directory: string, branch: string) => {
+  const options = gitProcess(directory)
+
+  return Bun.spawn(
+    [
+      'git',
+      'fetch',
+      '--no-tags',
+      '--no-recurse-submodules',
+      'origin',
+      `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
+    ],
+    {
+      ...options,
+      stdout: 'ignore',
+      stderr: 'pipe',
+      env: { ...options.env, LC_ALL: 'C', GCM_INTERACTIVE: 'never', SSH_ASKPASS_REQUIRE: 'never' },
+    },
+  )
+}
+
+export const fetchOriginBranch = (directory: string, branch: string) => {
+  const failed = (output: string) => new GitFailure({ args: ['fetch', 'origin', branch], output })
+
+  const fetch = Effect.acquireUseRelease(
+    Effect.try({
+      try: () => fetchProcess(directory, branch),
+      catch: (cause) => failed(String(cause)),
+    }),
+    (child) =>
+      Effect.tryPromise({
+        try: () => Promise.all([child.exited, child.stderr.text()]),
+        catch: (cause) => failed(String(cause)),
+      }),
+    (child) => Effect.sync(() => child.kill()),
+  ).pipe(
+    Effect.timeoutOrElse({
+      duration: '30 seconds',
+      orElse: () => Effect.fail(failed('Timed out')),
+    }),
+    Effect.flatMap(([code, stderr]) => {
+      if (code === 0) {
+        return Effect.succeed(true)
+      }
+
+      return stderr.includes("couldn't find remote ref")
+        ? Effect.succeed(false)
+        : Effect.fail(failed(stderr.trim()))
+    }),
+  )
+
+  return git(directory, ['remote', 'get-url', 'origin']).pipe(
+    Effect.matchEffect({ onFailure: () => Effect.succeed(false), onSuccess: () => fetch }),
+  )
+}
 
 export const slugPart = (text: string) =>
   text
@@ -196,15 +266,32 @@ export type WorktreeInspection =
     }
   | { readonly _tag: 'Unavailable' }
 
-const linkedWorktrees = (project: string) =>
+export const worktreeRegistrations = (project: string) =>
   git(project, ['worktree', 'list', '--porcelain', '-z']).pipe(
-    Effect.map((output) =>
-      output
-        .split('\0')
-        .flatMap((line) => (line.startsWith('worktree ') ? [line.slice('worktree '.length)] : []))
-        .slice(1),
+    Effect.map((list) => list.split('\0\0').map((entry) => entry.split('\0'))),
+  )
+
+const registeredPath = ([line]: ReadonlyArray<string>) =>
+  line?.startsWith('worktree ') ? [line.slice('worktree '.length)] : []
+
+const linkedWorktrees = (project: string) =>
+  worktreeRegistrations(project).pipe(
+    Effect.map((entries) => entries.flatMap(registeredPath).slice(1)),
+  )
+
+export const branchHolder = (project: string, branch: string) =>
+  worktreeRegistrations(project).pipe(
+    Effect.map((entries) =>
+      Option.fromUndefinedOr(
+        entries
+          .filter((entry) => entry.includes(`branch refs/heads/${branch}`))
+          .flatMap(registeredPath)[0],
+      ),
     ),
   )
+
+export const checkoutRoot = (directory: string) =>
+  git(directory, ['rev-parse', '--path-format=absolute', '--show-toplevel'])
 
 export const isLinkedWorktree = (project: string, path: string) =>
   linkedWorktrees(project).pipe(
@@ -280,7 +367,9 @@ export const restoreWorktree = (options: {
     yield* fs.makeDirectory(dirname(options.path), { recursive: true })
 
     const branch =
-      options.branch !== null && (yield* branchExists(options.project, options.branch))
+      options.branch !== null &&
+      (yield* branchExists(options.project, options.branch)) &&
+      Option.isNone(yield* branchHolder(options.project, options.branch))
         ? options.branch
         : null
 

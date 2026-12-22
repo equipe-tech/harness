@@ -1,0 +1,40 @@
+import type { PullRequestBadge } from '@harness/contracts/pull-request'
+import type { Html } from 'effect/ui/html'
+
+import { buttonClass } from '#components/Button'
+import { icon } from '#components/Icon'
+
+import { badgeDot, badgeLabel, badgeStack, stateIcons } from '../pull-request-label.ts'
+
+export const pullRequestState = <M>(h: Html.H<M>, state: PullRequestBadge['state']) =>
+  h.span.class('pull-request-state').attr('data-state', state).children(icon(h, stateIcons[state]))
+
+const marks = <M>(h: Html.H<M>, badge: PullRequestBadge) => {
+  const stack = badgeStack(badge)
+  const dot = badgeDot(badge)
+
+  return [
+    pullRequestState(h, badge.state),
+    stack !== undefined &&
+      h.span.class('pull-request-count').attr('aria-hidden', 'true').children(stack),
+    dot !== null &&
+      h.span.class('pull-request-dot').attrs({ 'data-attention': dot, 'aria-hidden': 'true' }),
+  ]
+}
+
+export const rowPullRequest = <M>(h: Html.H<M>, badge: PullRequestBadge) =>
+  h.span
+    .class('row-pull-request')
+    .children(...marks(h, badge), h.span.class('visually-hidden').children(badgeLabel(badge)))
+
+export const titlePullRequest = <M>(h: Html.H<M>, badge: PullRequestBadge, opened: M) => {
+  const label = `Open environment: ${badgeLabel(badge)}`
+
+  const [state, ...rest] = marks(h, badge)
+
+  return h.button
+    .class(`title-pull-request ${buttonClass({ variant: 'ghost', size: 'xs' })}`)
+    .attrs({ type: 'button', 'aria-label': label, title: label })
+    .on('click', opened)
+    .children(state, h.span.attr('aria-hidden', 'true').children(`#${badge.number}`), ...rest)
+}

@@ -106,8 +106,8 @@ const directorySkills = (fs: FileSystem.FileSystem, directory: string, source: S
   )
 }
 
-const branchSkills = (project: string, branch: string) => {
-  const tree = `refs/heads/${branch}:.agents/skills`
+const refSkills = (project: string, ref: string) => {
+  const tree = `${ref}:.agents/skills`
 
   return git(project, ['ls-tree', '-z', '--name-only', tree]).pipe(
     Effect.map((output) => output.split('\0').filter(Boolean)),
@@ -124,10 +124,10 @@ const branchSkills = (project: string, branch: string) => {
   )
 }
 
-const committedBranch = (fs: FileSystem.FileSystem, project: string, checkout: Checkout) =>
+const committedRef = (fs: FileSystem.FileSystem, project: string, checkout: Checkout) =>
   Effect.gen(function* () {
     if (checkout._tag === 'NewWorktree') {
-      return Option.some(checkout.base)
+      return Option.some(`refs/heads/${checkout.base}`)
     }
 
     if (checkout._tag !== 'Branch') {
@@ -136,18 +136,20 @@ const committedBranch = (fs: FileSystem.FileSystem, project: string, checkout: C
 
     const { branch } = yield* readCheckout(project)
 
-    return branch === checkout.branch ? Option.none<string>() : Option.some(checkout.branch)
+    return branch === checkout.branch
+      ? Option.none<string>()
+      : Option.some(`refs/heads/${checkout.branch}`)
   }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
 
-const skillsFrom = (
+export const skillsFrom = (
   fs: FileSystem.FileSystem,
   directory: string,
   home: string,
-  branch: Option.Option<string>,
+  ref: Option.Option<string>,
 ) =>
   Effect.gen(function* () {
-    const project = Option.isSome(branch)
-      ? yield* branchSkills(directory, branch.value)
+    const project = Option.isSome(ref)
+      ? yield* refSkills(directory, ref.value)
       : yield* directorySkills(fs, directory, 'Project')
 
     return [...project, ...(yield* directorySkills(fs, home, 'Personal'))]
@@ -159,8 +161,8 @@ export const listSkills = (
   home: string,
   checkout: Checkout = current,
 ) =>
-  Effect.flatMap(committedBranch(fs, directory, checkout), (branch) =>
-    skillsFrom(fs, directory, home, branch),
+  Effect.flatMap(committedRef(fs, directory, checkout), (ref) =>
+    skillsFrom(fs, directory, home, ref),
   )
 
 export type SkillListing = ReturnType<typeof listSkills>
@@ -219,12 +221,12 @@ export const skillMentionsBeforeCheckout = (
   mentions: ReadonlyArray<SubmittedMention>,
 ) =>
   Effect.gen(function* () {
-    const branch = mentions.some(isSkill)
-      ? yield* committedBranch(fs, project, checkout)
+    const ref = mentions.some(isSkill)
+      ? yield* committedRef(fs, project, checkout)
       : Option.none<string>()
 
-    const committed = Option.isSome(branch)
-      ? yield* skillLocator(skillsFrom(fs, project, home, branch), home, mentions)
+    const committed = Option.isSome(ref)
+      ? yield* skillLocator(skillsFrom(fs, project, home, ref), home, mentions)
       : undefined
 
     return (directory: string) =>

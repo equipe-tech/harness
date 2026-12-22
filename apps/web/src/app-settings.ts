@@ -40,6 +40,7 @@ import {
 } from './settings/quota-alerts.ts'
 import type { SettingsArea } from './settings/settings-area.ts'
 import { accessChanges } from './settings/system-notifications.ts'
+import { leftThread } from './workspace/pull-request-state.ts'
 import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
 import { shownRail } from './workspace/sidebar-rail.ts'
 import { isArchived, isWorker } from './workspace/thread-summary.ts'
@@ -73,6 +74,7 @@ export const openedSettings = ({ chatStart, creating }: AppModel) =>
     panelOpen: false,
     threadOptions: false,
     rail: shownRail,
+    pullRequests: leftThread,
   }) as const
 
 export const pickedSettingsArea = (model: AppModel, area: SettingsArea) => ({

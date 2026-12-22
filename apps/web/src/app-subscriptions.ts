@@ -10,6 +10,7 @@ import { desktopUpdateSubscription } from './app-desktop-update.ts'
 import { draftConnectionSubscription } from './app-draft-outbox.ts'
 import { escapeMessage } from './app-escape.ts'
 import { retiredAlerts, threadStatusSubscription } from './app-notifications.ts'
+import { pullRequestSubscriptions } from './app-pull-request-watch.ts'
 import { selectedId, startingThread, threadListed } from './app-queries.ts'
 import { draftEchoSubscription, draftSaveSubscription } from './app-saved-drafts.ts'
 import { quotaAlertSubscription, quotaObservationSubscription } from './app-settings.ts'
@@ -22,6 +23,7 @@ import { threadChangeSubscriptions } from './app-thread-changes.ts'
 import { threadPrefetch } from './app-thread-prefetch.ts'
 import { notificationChanges } from './settings/preferences.ts'
 import { sidebarTime } from './workspace/components/Sidebar.ts'
+import { shownMergePrompt } from './workspace/pull-request-state.ts'
 import { overlaidSidebarQuery } from './workspace/sidebar-rail.ts'
 import { ThreadHistory } from './workspace/thread-history.ts'
 import { overlaidPanelQuery } from './workspace/worker-panel.ts'
@@ -63,6 +65,14 @@ const escapeShortcut = ({ model, props, queries }: SubscriptionScope) => {
     : [{ key: 'Escape', whileTyping: message._tag === 'PressedEscape', message }]
 }
 
+const stepsThreads = ({ model, props, queries }: SubscriptionScope) =>
+  model.deletion === null &&
+  model.projectSource === null &&
+  shownMergePrompt({
+    ...model,
+    selected: selectedId(queries.workspace, model, props.selected) ?? null,
+  }) === null
+
 export const appSubscriptions = AppDef.subscriptions(({ model, props, queries }) => [
   AsyncResult.isSuccess(queries.workspace) &&
     Subscription.make(
@@ -76,6 +86,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
       Stream.make(AppMessage.ListedCreatedThread({ id: model.created })),
     ),
   commandSubscription(commandThread({ model, props, queries }), model.commandAttempt),
+  ...pullRequestSubscriptions({ model, props, queries }),
   HtmlSubscription.onWindow('focus', AppMessage.ChangedWindowFocus({ focused: true })),
   HtmlSubscription.onWindow('blur', AppMessage.ChangedWindowFocus({ focused: false })),
   HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
@@ -111,7 +122,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
     ...(model.archiveNotice !== null && model.settings === null
       ? [{ key: 'z', mod: true, shift: false, message: AppMessage.RequestedArchiveUndo() }]
       : []),
-    ...(model.deletion === null && model.projectSource === null
+    ...(stepsThreads({ model, props, queries })
       ? threadSteps.map(({ key, step }) => ({
           key,
           alt: true,

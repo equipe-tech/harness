@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 
-import { Data, Effect, FileSystem } from 'effect'
+import { Data, Effect, FileSystem, Option } from 'effect'
 
 import {
   createBranch,
@@ -9,6 +9,7 @@ import {
   hasOtherRef,
   removeWorktree,
   slugPart,
+  worktreeRegistrations,
 } from './git-checkout.ts'
 import { suggestedBranchLimit } from './workspace-name-generation.ts'
 
@@ -21,19 +22,19 @@ type Allocation = {
   readonly ref: string
   readonly head: string
   readonly token: string
+  readonly claim: 'Created' | 'Tracked' | 'Existing'
 }
 
-const registrations = (project: string) =>
-  git(project, ['worktree', 'list', '--porcelain', '-z']).pipe(
-    Effect.map((list) => list.split('\0\0').map((entry) => entry.split('\0'))),
-  )
-
-const originalRef = ({ project, ref, head, token }: Allocation) =>
+const unmovedRef = ({ project, ref, head, token, claim }: Allocation) =>
   Effect.gen(function* () {
     const direct = yield* git(project, ['for-each-ref', '--format=%(objectname)%00%(symref)', ref])
 
     if (direct !== `${head}\0`) {
       return false
+    }
+
+    if (claim === 'Existing') {
+      return true
     }
 
     const entry = yield* git(project, ['reflog', 'show', '-1', '--format=%H %gs', ref, '--'])
@@ -58,8 +59,7 @@ const unchangedCheckout = (allocation: Allocation) =>
     const index = yield* git(allocation.real, ['ls-files', '-v', '-z'])
 
     return (
-      !index.split('\0').some((entry) => /^[a-zS] /u.test(entry)) &&
-      (yield* originalRef(allocation))
+      !index.split('\0').some((entry) => /^[a-zS] /u.test(entry)) && (yield* unmovedRef(allocation))
     )
   })
 
@@ -96,6 +96,23 @@ const releaseCheckout = (allocation: Allocation, entry: ReadonlyArray<string>, r
     return true
   })
 
+const upstreamKeys = (branch: string) =>
+  [`branch.${branch}.remote`, `branch.${branch}.merge`] as const
+
+const track = (project: string, branch: string) => {
+  const [remote, merge] = upstreamKeys(branch)
+
+  return Effect.andThen(
+    git(project, ['config', remote, 'origin']),
+    git(project, ['config', merge, `refs/heads/${branch}`]),
+  )
+}
+
+const untrack = (project: string, branch: string) =>
+  Effect.forEach(upstreamKeys(branch), (key) =>
+    git(project, ['config', '--unset-all', key]).pipe(Effect.ignore),
+  )
+
 const releaseAllocation = (
   allocation: Allocation,
   reserved: (path: string) => Effect.Effect<boolean>,
@@ -103,7 +120,7 @@ const releaseAllocation = (
   Effect.gen(function* () {
     const { project, path, real, ref, head } = allocation
     const fs = yield* FileSystem.FileSystem
-    const entries = yield* registrations(project)
+    const entries = yield* worktreeRegistrations(project)
     const checkout = entries.find(([location]) => location === `worktree ${real}`)
     const owned = yield* reserved(path)
 
@@ -112,15 +129,20 @@ const releaseAllocation = (
     }
 
     if (
+      allocation.claim === 'Existing' ||
       owned ||
       (yield* fs.exists(path)) ||
-      (yield* registrations(project)).some((entry) => entry.includes(`branch ${ref}`))
+      (yield* worktreeRegistrations(project)).some((entry) => entry.includes(`branch ${ref}`))
     ) {
       return
     }
 
-    if ((yield* hasOtherRef(project, ref, head)) && (yield* originalRef(allocation))) {
+    if ((yield* hasOtherRef(project, ref, head)) && (yield* unmovedRef(allocation))) {
       yield* git(project, ['update-ref', '--no-deref', '-d', ref, head])
+
+      if (allocation.claim === 'Tracked') {
+        yield* untrack(project, ref.slice('refs/heads/'.length))
+      }
     }
   }).pipe(Effect.catch(() => Effect.logWarning('Could not release a new worktree allocation.')))
 
@@ -162,6 +184,34 @@ export const branchCandidates = ({ name, automaticName, branches }: BranchChoice
   return Effect.sync(candidates)
 }
 
+const freeLocation = (
+  root: string,
+  directory: string,
+  reserved: (path: string) => Effect.Effect<boolean>,
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = join(root, directory)
+
+    if ((yield* fs.exists(path)) || (yield* reserved(path))) {
+      return Option.none<{ readonly path: string; readonly real: string }>()
+    }
+
+    yield* fs.makeDirectory(root, { recursive: true })
+
+    return Option.some({ path, real: join(yield* fs.realPath(root), directory) })
+  })
+
+const addLockedWorktree = ({ project, real, token }: Allocation, branch: string) =>
+  git(project, ['worktree', 'add', '--lock', '--reason', token, real, branch]).pipe(
+    Effect.uninterruptible,
+  )
+
+const placementToken = () => `harness-placement-${crypto.randomUUID()}`
+
+const noFreeName = () =>
+  new GitFailure({ args: ['worktree', 'add'], output: 'No free worktree name' })
+
 export const allocateWorktree = (
   options: BranchChoice & {
     readonly project: string
@@ -171,22 +221,18 @@ export const allocateWorktree = (
   },
 ) =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
     const candidates = yield* branchCandidates(options)
     const slug = slugPart(options.name ?? '') || crypto.randomUUID()
 
     for (const { branch, suffix } of candidates) {
-      const directory = `${slug}${suffix}`
-      const path = join(options.root, directory)
+      const location = yield* freeLocation(options.root, `${slug}${suffix}`, options.reserved)
 
-      if ((yield* fs.exists(path)) || (yield* options.reserved(path))) {
+      if (Option.isNone(location)) {
         continue
       }
 
-      yield* fs.makeDirectory(options.root, { recursive: true })
-
+      const { path, real } = location.value
       const project = options.project
-      const real = join(yield* fs.realPath(options.root), directory)
       const ref = `refs/heads/${branch}`
 
       const head = yield* git(project, [
@@ -196,15 +242,14 @@ export const allocateWorktree = (
         `refs/heads/${options.base}`,
       ])
 
-      const token = `harness-placement-${crypto.randomUUID()}`
+      const token = placementToken()
+      const allocation = { project, path, real, ref, head, token, claim: 'Created' } as const
 
       yield* Effect.acquireRelease(createBranch(project, ref, head, token), () =>
-        releaseAllocation({ project, path, real, ref, head, token }, options.reserved),
+        releaseAllocation(allocation, options.reserved),
       )
 
-      yield* git(project, ['worktree', 'add', '--lock', '--reason', token, real, branch]).pipe(
-        Effect.uninterruptible,
-      )
+      yield* addLockedWorktree(allocation, branch)
 
       return {
         path,
@@ -212,7 +257,54 @@ export const allocateWorktree = (
       }
     }
 
-    return yield* Effect.fail(
-      new GitFailure({ args: ['worktree', 'add'], output: 'No free worktree name' }),
-    )
+    return yield* noFreeName()
+  })
+
+export const allocateBranchWorktree = (options: {
+  readonly project: string
+  readonly branch: string
+  readonly claim: 'Tracked' | 'Existing'
+  readonly root: string
+  readonly reserved: (path: string) => Effect.Effect<boolean>
+}) =>
+  Effect.gen(function* () {
+    const { project, branch, claim, root, reserved } = options
+    const slug = slugPart(branch) || crypto.randomUUID()
+
+    for (let attempt = 1; attempt <= 50; attempt++) {
+      const directory = attempt === 1 ? slug : `${slug}-${attempt}`
+      const location = yield* freeLocation(root, directory, reserved)
+
+      if (Option.isNone(location)) {
+        continue
+      }
+
+      const { path, real } = location.value
+      const ref = `refs/heads/${branch}`
+
+      const head = yield* git(project, [
+        'show-ref',
+        '--verify',
+        '--hash',
+        claim === 'Tracked' ? `refs/remotes/origin/${branch}` : ref,
+      ])
+
+      const token = placementToken()
+      const allocation = { project, path, real, ref, head, token, claim }
+
+      yield* Effect.acquireRelease(
+        claim === 'Tracked' ? createBranch(project, ref, head, token) : Effect.succeed(''),
+        () => releaseAllocation(allocation, reserved),
+      )
+
+      if (claim === 'Tracked') {
+        yield* track(project, branch)
+      }
+
+      yield* addLockedWorktree(allocation, branch)
+
+      return path
+    }
+
+    return yield* noFreeName()
   })

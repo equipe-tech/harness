@@ -72,7 +72,7 @@ export const isComposing = (
 const optionsControl = (
   h: H,
   state: AppModel,
-  { detail: thread, summary }: Parameters<typeof threadTitleBar>[1],
+  { detail: thread, summary }: Parameters<typeof threadTitleBar<typeof AppMessage.Type>>[1],
 ) =>
   thread !== undefined &&
   !thread.starting &&
@@ -89,7 +89,7 @@ const optionsControl = (
 const sheetHeader = (
   h: H,
   state: AppModel,
-  bar: Parameters<typeof threadTitleBar>[1],
+  bar: Parameters<typeof threadTitleBar<typeof AppMessage.Type>>[1],
   workers = false,
   live = false,
 ) =>
@@ -359,6 +359,15 @@ const homeSheet = (h: H, state: AppModel, listed: string | undefined) => {
   )
 }
 
+const titledPullRequest = (state: AppModel, thread: ThreadDetail | ThreadSummary | undefined) => {
+  const badge =
+    thread === undefined || thread.coordinator !== undefined
+      ? undefined
+      : state.pullRequestBadges[thread.id]
+
+  return badge && { badge, opened: AppMessage.OpenedWorkerOverview() }
+}
+
 export const sheet = (
   h: H,
   workspace: WorkspaceResult,
@@ -396,7 +405,12 @@ export const sheet = (
     sheetHeader(
       h,
       state,
-      { title: summary?.title ?? detail?.title, summary, detail },
+      {
+        title: summary?.title ?? detail?.title,
+        summary,
+        detail,
+        pullRequest: titledPullRequest(state, summary ?? detail),
+      },
       current !== undefined,
       isLive(workspace, thread),
     ),

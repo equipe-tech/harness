@@ -4,6 +4,7 @@ import type { CloneProgress, CloneRepository } from '@harness/contracts/github-r
 import type { ThreadId } from '@harness/contracts/ids'
 import type { CreateProject, ProjectCreation } from '@harness/contracts/project-creation'
 import type { AccountSignIn, ProviderName } from '@harness/contracts/provider-account'
+import type { PullRequestBadge, ThreadEnvironment } from '@harness/contracts/pull-request'
 import {
   threadMetadataHeader,
   threadPatchHeader,
@@ -254,6 +255,43 @@ export class AccountSignInStream extends Context.Service<
   (provider: ProviderName) => Stream.Stream<AccountSignIn, WorkspaceError>
 >()('web/AccountSignInStream') {}
 
+export class PullRequestWatch extends Context.Service<
+  PullRequestWatch,
+  {
+    readonly badges: Stream.Stream<ReadonlyArray<PullRequestBadge>, WorkspaceError>
+    readonly environment: (id: ThreadId) => Stream.Stream<ThreadEnvironment | null, WorkspaceError>
+  }
+>()('web/PullRequestWatch') {}
+
+const interrupted = Stream.suspend(() => Stream.fail(new WorkspaceError({ reason: 'Unavailable' })))
+
+const followed = <A, B>(
+  watch: Stream.Stream<A, WorkspaceError>,
+  unsupported: Stream.Stream<B>,
+): Stream.Stream<A | B, WorkspaceError> =>
+  watch.pipe(
+    Stream.concat(interrupted),
+    Stream.catchDefect((defect) =>
+      typeof defect === 'string' && defect.startsWith('Unknown request tag')
+        ? unsupported
+        : interrupted,
+    ),
+    Stream.retry(watchRetry),
+  )
+
+const pullRequestWatch = (open: OpenWatch) =>
+  Layer.succeed(PullRequestWatch, {
+    badges: followed(
+      open((client, headers) => client.WatchPullRequests(undefined, { headers })),
+      Stream.empty,
+    ),
+    environment: (id) =>
+      followed(
+        open((client, headers) => client.WatchThreadEnvironment({ id }, { headers })),
+        Stream.succeed(null),
+      ),
+  })
+
 export class GitHubSignInStream extends Context.Service<
   GitHubSignInStream,
   Stream.Stream<GitHubSignIn, WorkspaceError>
@@ -402,6 +440,7 @@ export const workspaceWatches = (
         open((client, headers) => client.WatchBackgroundLog({ id, commandId }, { headers })),
     }),
     conversationWatches(open),
+    pullRequestWatch(open),
     Layer.succeed(AccountSignInStream, (provider) =>
       open((client, headers) => client.AddAccount({ provider }, { headers })),
     ),

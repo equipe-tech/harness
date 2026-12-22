@@ -1,0 +1,388 @@
+import { expect, test } from 'bun:test'
+
+import { BunServices } from '@effect/platform-bun'
+import type { PullRequest } from '@harness/contracts/pull-request'
+import { Effect, Layer } from 'effect'
+
+import {
+  checks,
+  offline,
+  pull,
+  reply,
+  repository,
+  run,
+  withGitHub,
+  world,
+} from './github-pull-requests.test-utils.ts'
+import { GitHubPullRequests } from './github-pull-requests.ts'
+
+const app = { owner: 'team', name: 'app' }
+
+const observe = (
+  state: Parameters<typeof withGitHub>[0],
+  query: { readonly branches?: ReadonlyArray<string>; readonly numbers?: ReadonlyArray<number> },
+  target = app,
+) =>
+  withGitHub(state, ({ service }) =>
+    service.observe(target, { branches: query.branches ?? [], numbers: query.numbers ?? [] }),
+  )
+
+const layers = (found: PullRequest | undefined) =>
+  found?.stack === null || found?.stack === undefined
+    ? null
+    : {
+        source: found.stack.source,
+        base: found.stack.base,
+        position: found.stack.position,
+        numbers: found.stack.layers.map(({ number }) => number),
+      }
+
+test('reports the latest run of each check instead of a run that was replaced', async () => {
+  const cancelled = run('validate', 'CANCELLED', '2026-12-01T10:00:00Z')
+  const passed = run('validate', 'SUCCESS', '2026-12-01T10:05:00Z')
+  const skipped = run('diagnose', 'SKIPPED', '2026-12-01T10:00:00Z')
+
+  const state = world({
+    repositories: {
+      'team/app': repository([
+        pull(1, checks([passed, cancelled, skipped])),
+        pull(2, checks([passed, run('validate', 'FAILURE', '2026-12-01T10:09:00Z')])),
+        pull(3, checks([passed, run('lint', null, '2026-12-01T10:00:00Z')])),
+        pull(4),
+      ]),
+    },
+  })
+
+  const result = await observe(state, { numbers: [1, 2, 3, 4] })
+
+  const found = [...result.pullRequests.values()]
+
+  expect(found.map((item) => item.checks)).toEqual(['Passing', 'Failing', 'Pending', 'None'])
+
+  expect(found[0]?.checkRuns).toEqual([
+    {
+      name: 'CI / validate',
+      state: 'Passing',
+      url: 'https://github.com/team/app/runs/validate',
+    },
+    {
+      name: 'CI / diagnose',
+      state: 'Skipped',
+      url: 'https://github.com/team/app/runs/diagnose',
+    },
+  ])
+})
+
+test('does not let a skipped run hide the result of a run that executed', async () => {
+  const failed = run('validate', 'FAILURE', '2026-12-01T10:00:00Z')
+  const skipped = run('validate', 'SKIPPED', '2026-12-01T10:05:00Z')
+  const neutral = run('validate', 'NEUTRAL', '2026-12-01T10:06:00Z')
+
+  const state = world({
+    repositories: {
+      'team/app': repository([
+        pull(1, checks([failed, skipped, neutral])),
+        pull(2, checks([skipped, failed])),
+      ]),
+    },
+  })
+
+  const result = await observe(state, { numbers: [1, 2] })
+
+  expect([...result.pullRequests.values()].map((item) => item.checks)).toEqual([
+    'Failing',
+    'Failing',
+  ])
+})
+
+const passing = (name: string) => run(name, 'SUCCESS', '2026-12-01T10:00:00Z')
+
+test('reads the later pages of checks before it reports their state', async () => {
+  const failed = run('late', 'FAILURE', '2026-12-01T10:00:00Z')
+
+  const state = world({
+    repositories: {
+      'team/app': repository([
+        pull(1, checks([passing('one')], [passing('two')], [passing('three')])),
+        pull(2, checks([passing('one')], [passing('two')], [failed])),
+      ]),
+    },
+  })
+
+  const result = await observe(state, { numbers: [1, 2] })
+
+  const found = [...result.pullRequests.values()]
+
+  expect(found.map((item) => [item.checks, item.checkRuns.length])).toEqual([
+    ['Passing', 3],
+    ['Failing', 3],
+  ])
+})
+
+test('claims neither success nor progress when checks remain after five pages', async () => {
+  const pages = [2, 3, 4, 5, 6].map((page) => [passing(`page ${page}`)])
+
+  const state = world({
+    repositories: { 'team/app': repository([pull(1, checks([passing('page 1')], ...pages))]) },
+  })
+
+  const result = await observe(state, { numbers: [1] })
+
+  expect(result.pullRequests.get(1)?.checks).toBe('None')
+
+  expect(result.pullRequests.get(1)?.checkRuns).toHaveLength(5)
+})
+
+test('shows a native stack from the trunk with the state of each lower layer', async () => {
+  const state = world({
+    repositories: {
+      'team/app': repository(
+        [
+          pull(1, { mergeable: 'CONFLICTING', isMergeQueueEnabled: true }),
+          pull(2, { baseRefName: 'feat/1', mergeStateStatus: 'BLOCKED' }),
+          pull(3, { baseRefName: 'feat/2' }),
+        ],
+        { stacks: [{ number: 7, base: 'main', pulls: [1, 2, 3] }] },
+      ),
+    },
+  })
+
+  const result = await observe(state, { branches: ['feat/3'] })
+
+  const [found] = result.branches.get('feat/3') ?? []
+
+  expect(found?.stack).toMatchObject({ source: 'Native', number: 7, base: 'main', position: 3 })
+
+  expect(found?.stack?.layers.map(({ number, merge }) => [number, merge])).toEqual([
+    [1, 'Conflict'],
+    [2, 'Blocked'],
+    [3, 'Clean'],
+  ])
+
+  expect(found?.usesQueue).toBe(true)
+})
+
+test('shows no stack when GitHub does not return one of the native layers', async () => {
+  const state = world({
+    repositories: {
+      'team/app': repository([pull(2, { baseRefName: 'feat/1' })], {
+        stacks: [{ number: 7, base: 'main', pulls: [9, 2] }],
+      }),
+    },
+  })
+
+  const result = await observe(state, { numbers: [2] })
+
+  expect(result.pullRequests.get(2)?.stack).toBeNull()
+})
+
+test('infers a chain across branches and stops where it splits', async () => {
+  const state = world({
+    repositories: {
+      'team/app': repository([
+        pull(1),
+        pull(2, { baseRefName: 'feat/1' }),
+        pull(3, { baseRefName: 'feat/2' }),
+        pull(4, { baseRefName: 'feat/3' }),
+        pull(5, { baseRefName: 'feat/3' }),
+      ]),
+    },
+  })
+
+  const result = await observe(state, { numbers: [2] })
+
+  expect(layers(result.pullRequests.get(2))).toEqual({
+    source: 'Inferred',
+    base: 'main',
+    position: 2,
+    numbers: [1, 2, 3],
+  })
+})
+
+test('ends an inferred chain when the branches form a cycle', async () => {
+  const state = world({
+    repositories: {
+      'team/app': repository([
+        pull(1, { baseRefName: 'feat/2' }),
+        pull(2, { baseRefName: 'feat/1' }),
+      ]),
+    },
+  })
+
+  const result = await observe(state, { numbers: [1] })
+
+  expect(layers(result.pullRequests.get(1))).toMatchObject({ position: 2, numbers: [2, 1] })
+})
+
+test('does not stack a pull request on a release of the default branch', async () => {
+  const state = world({
+    repositories: {
+      'team/app': repository([
+        pull(1),
+        pull(2, { headRefName: 'main', baseRefName: 'production' }),
+      ]),
+    },
+  })
+
+  const result = await observe(state, { numbers: [1, 2] })
+
+  expect([...result.pullRequests.values()].map((found) => found.stack)).toEqual([null, null])
+})
+
+const fromFork = (number: number, login: string, fields = {}) =>
+  pull(number, {
+    headRefName: 'feat/x',
+    headRepositoryOwner: { login },
+    isCrossRepository: true,
+    ...fields,
+  })
+
+test('matches the branch of a fork in its parent and ignores the same branch of another fork', async () => {
+  const state = world({
+    repositories: {
+      'me/app': repository(
+        [
+          fromFork(1, 'me', {
+            state: 'CLOSED',
+            isCrossRepository: false,
+            updatedAt: '2026-12-09T00:00:00Z',
+          }),
+        ],
+        { parent: 'team/app' },
+      ),
+      'team/app': repository([fromFork(2, 'Me'), fromFork(3, 'someone')]),
+    },
+  })
+
+  const result = await observe(state, { branches: ['feat/x'] }, { owner: 'me', name: 'app' })
+
+  expect(
+    result.branches.get('feat/x')?.map(({ owner, name, number }) => [owner, name, number]),
+  ).toEqual([
+    ['team', 'app', 2],
+    ['me', 'app', 1],
+  ])
+})
+
+test('keeps the pull requests that resolve when another number does not', async () => {
+  const state = world({ repositories: { 'team/app': repository([pull(1)]) } })
+
+  const result = await observe(state, { branches: ['feat/1', 'feat/none'], numbers: [1, 999] })
+
+  expect([...result.pullRequests.keys()]).toEqual([1])
+
+  expect([...result.branches].map(([branch, found]) => [branch, found.length])).toEqual([
+    ['feat/1', 1],
+    ['feat/none', 0],
+  ])
+})
+
+test('reads without stack fields once the repository rejects them', async () => {
+  const state = world({ repositories: { 'team/app': repository([pull(1)]) }, stackless: true })
+
+  const result = await withGitHub(state, ({ service, calls }) =>
+    Effect.gen(function* () {
+      const query = { branches: [], numbers: [1] }
+      const first = yield* service.observe(app, query)
+      const before = (yield* calls).length
+      const second = yield* service.observe(app, query)
+      const after = (yield* calls).length
+
+      return {
+        first: first.pullRequests.get(1)?.number,
+        second: second.pullRequests.get(1)?.number,
+        repeated: after - before,
+      }
+    }),
+  )
+
+  expect(result).toEqual({ first: 1, second: 1, repeated: 2 })
+})
+
+test('offers only the merge methods and rights that the viewer has', async () => {
+  const state = world({
+    repositories: { 'team/app': repository([pull(1)], { permission: 'TRIAGE' }) },
+  })
+
+  const result = await observe(state, { numbers: [1] })
+
+  expect(result.pullRequests.get(1)).toMatchObject({
+    canMerge: false,
+    methods: ['Squash', 'Merge'],
+  })
+})
+
+const holdFor = (answer: ReturnType<typeof reply>) =>
+  withGitHub(world({ script: { query: [answer] } }), ({ service }) =>
+    service.observe(app, { branches: [], numbers: [1] }).pipe(
+      Effect.flip,
+      Effect.map((failure) => failure.hold),
+    ),
+  )
+
+const limitedBody = {
+  data: { rateLimit: { resetAt: '2999-01-01T00:00:00Z' } },
+  errors: [{ type: 'RATE_LIMITED', message: 'API rate limit exceeded' }],
+}
+
+test.each([
+  [
+    'a missing login',
+    reply(4, '', 'To get started with GitHub CLI, please run:  gh auth login'),
+    { reason: 'SignedOut', until: null },
+  ],
+  [
+    'a rejected token',
+    reply(1, { message: 'Bad credentials' }, 'gh: Bad credentials (HTTP 401)'),
+    { reason: 'SignedOut', until: null },
+  ],
+  [
+    'the primary rate limit',
+    reply(1, limitedBody, 'gh: API rate limit exceeded'),
+    { reason: 'RateLimited', until: Date.parse('2999-01-01T00:00:00Z') },
+  ],
+  [
+    'the secondary rate limit',
+    reply(
+      1,
+      { message: 'You have exceeded a secondary rate limit' },
+      'gh: You have exceeded a secondary rate limit (HTTP 403)',
+    ),
+    { reason: 'RateLimited', until: null },
+  ],
+  [
+    'an organization that requires SSO',
+    reply(1, { message: 'Resource protected by SAML enforcement' }, 'gh: SAML (HTTP 403)'),
+    { reason: 'Refused', until: null },
+  ],
+  [
+    'a repository that the viewer cannot see',
+    reply(1, {
+      data: { repository: null },
+      errors: [{ type: 'NOT_FOUND', message: 'Could not resolve to a Repository' }],
+    }),
+    { reason: 'Refused', until: null },
+  ],
+  ['a lost network', offline, { reason: 'Offline', until: null }],
+  ['a server error', reply(1, '<html></html>', 'gh: HTTP 502'), { reason: 'Offline', until: null }],
+  ['an unreadable reply', reply(0, 'not json'), { reason: 'Offline', until: null }],
+])('holds reads after %s', async (_, answer, hold) => {
+  expect<unknown>(await holdFor(answer)).toEqual(hold)
+})
+
+test('holds reads when the GitHub CLI is not installed', async () => {
+  const hold = await Effect.gen(function* () {
+    const service = yield* GitHubPullRequests
+
+    const failure = yield* Effect.flip(service.observe(app, { branches: [], numbers: [1] }))
+
+    return failure.hold
+  }).pipe(
+    Effect.provide(
+      GitHubPullRequests.make('/nonexistent/gh').pipe(Layer.provide(BunServices.layer)),
+    ),
+    Effect.runPromise,
+  )
+
+  expect(hold).toEqual({ reason: 'MissingCli', until: null })
+})

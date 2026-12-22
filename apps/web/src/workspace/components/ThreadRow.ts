@@ -1,4 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import type { PullRequestBadge } from '@harness/contracts/pull-request'
 import { threadTitleLimit } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
@@ -9,10 +10,12 @@ import { icon } from '#components/Icon'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
 import type { InlineRename } from '../inline-rename.ts'
+import { badgeLabel } from '../pull-request-label.ts'
 import { threadActionFailureText } from '../thread-organization.ts'
 import type { ThreadAction, ThreadActionFailure, ThreadMenu } from '../thread-organization.ts'
 import { activityAge, archiveState, isArchived } from '../thread-summary.ts'
 import { inlineRenameField } from './InlineRenameField.ts'
+import { rowPullRequest } from './PullRequestMark.ts'
 import type { ArchiveChange } from './ThreadArchive.ts'
 import { threadRowMenu } from './ThreadRowMenu.ts'
 
@@ -23,6 +26,7 @@ export type ThreadRowState = {
   readonly threadMenu: ThreadMenu | null
   readonly threadRename: InlineRename | null
   readonly threadActionFailure: ThreadActionFailure | null
+  readonly pullRequestBadges: Readonly<Record<string, PullRequestBadge>>
 }
 
 export type ThreadRowActions<M> = {
@@ -156,8 +160,17 @@ const listedRow = <M>(
   position: number,
   count: number,
   archiveDisabled: boolean,
+  badge: PullRequestBadge | undefined,
 ) => {
   const time = age !== null && h.span.class('row-age').children(age)
+
+  const described = [
+    thread.projectName,
+    threadStatusLabel[thread.status],
+    badge && badgeLabel(badge),
+  ]
+    .filter(Boolean)
+    .join(', ')
 
   return item(h, thread, tree, position, count)
     .attr('data-menu-open', menu !== null ? '' : undefined)
@@ -172,13 +185,14 @@ const listedRow = <M>(
           type: 'button',
           'aria-current': selected ? 'true' : 'false',
           'data-status': thread.status,
-          title: `${thread.title} (${thread.projectName}, ${threadStatusLabel[thread.status]})`,
+          title: `${thread.title} (${described})`,
         })
         .on('click', actions.pickedThread(thread.id))
         .children(
           tree && h.span.class('tree-branch').attr('aria-hidden', 'true'),
           providerIcon(h, thread.provider),
           h.span.class('thread-title').children(thread.title),
+          badge && rowPullRequest(h, badge),
           ...(tree
             ? [thread.status === 'Idle' ? time : threadStatus(h, thread.status)]
             : [time, avatar(h, thread)]),
@@ -211,4 +225,5 @@ export const threadRow = <M>(
         position,
         count,
         archiveState(thread, state.archives[thread.id]).archiveDisabled,
+        state.pullRequestBadges[thread.id],
       )

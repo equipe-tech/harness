@@ -4,9 +4,10 @@ import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { makeFileSearch, rankedPathList } from '@harness/tools/files'
 import { Context, Effect, FileSystem, Layer, Option, Semaphore } from 'effect'
 
-import { branchExists, branchFiles } from './git-checkout.ts'
+import { branchLocation } from './existing-branch.ts'
+import { branchExists, branchFiles, branchNamespace } from './git-checkout.ts'
 import { listedProject } from './project-folders.ts'
-import { listSkills } from './skills.ts'
+import { listSkills, skillsFrom } from './skills.ts'
 import { existingWorktree } from './thread-creation.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
@@ -64,6 +65,49 @@ export const mentionSourcesLayer = (home: string) =>
           ),
         )
 
+      const located = (project: string, branch: string) =>
+        branchLocation({ project, branch, catalog, reclaim }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.mapError(unavailable),
+        )
+
+      const inExistingBranch = (project: string, branch: string, query: string) =>
+        Effect.gen(function* () {
+          const location = yield* located(project, branch)
+
+          if (location._tag === 'Checkout') {
+            return location.path === project
+              ? yield* inDirectory(project, query)
+              : yield* inWorktree(project, location.path, query)
+          }
+
+          const namespace = yield* branchNamespace(project, branch)
+
+          if (Option.isNone(namespace)) {
+            return yield* inDirectory(project, query)
+          }
+
+          const files = yield* branchFiles(project, branch, namespace.value).pipe(
+            Effect.mapError(unavailable),
+          )
+
+          return yield* rankedPathList(files, query, fileSearchLimit)
+        })
+
+      const existingBranchSkills = (project: string, branch: string) =>
+        Effect.gen(function* () {
+          const location = yield* located(project, branch)
+
+          if (location._tag === 'Checkout') {
+            return yield* listSkills(fs, location.path, home)
+          }
+
+          const namespace = yield* branchNamespace(project, branch)
+          const ref = Option.map(namespace, (refs) => `${refs}/${branch}`)
+
+          return yield* skillsFrom(fs, project, home, ref)
+        })
+
       const selected = ({ scope, query }: SearchFiles) =>
         Effect.gen(function* () {
           if (scope._tag === 'Thread') {
@@ -93,6 +137,8 @@ export const mentionSourcesLayer = (home: string) =>
               return yield* inBranch(project, checkout.branch, query)
             case 'NewWorktree':
               return yield* inBranch(project, checkout.base, query)
+            case 'BranchWorktree':
+              return yield* inExistingBranch(project, checkout.branch, query)
           }
         })
 
@@ -114,18 +160,26 @@ export const mentionSourcesLayer = (home: string) =>
             : scope.project
         })
 
+      const scopedSkills = (scope: ListSkills['scope']) =>
+        Effect.gen(function* () {
+          const directory = yield* skillDirectory(scope)
+
+          if (scope._tag === 'NewChat' && scope.checkout._tag === 'BranchWorktree') {
+            return yield* existingBranchSkills(directory, scope.checkout.branch)
+          }
+
+          return yield* listSkills(
+            fs,
+            directory,
+            home,
+            scope._tag === 'NewChat' ? scope.checkout : undefined,
+          )
+        })
+
       return MentionSources.of({
         searchFiles: (request) => searches.withPermits(1)(selected(request)),
         listSkills: ({ scope }) =>
-          skillDirectory(scope).pipe(
-            Effect.flatMap((directory) =>
-              listSkills(
-                fs,
-                directory,
-                home,
-                scope._tag === 'NewChat' ? scope.checkout : undefined,
-              ),
-            ),
+          scopedSkills(scope).pipe(
             Effect.map((skills) =>
               skills.map(({ name, description, source }) => ({ name, description, source })),
             ),

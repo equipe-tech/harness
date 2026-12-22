@@ -16,10 +16,11 @@ const nonInteractive = {
 export const gh = (
   command: string,
   args: ReadonlyArray<string>,
-  output: 'stdout' | 'stderr',
+  output: 'stdout' | 'stderr' | 'both',
   options: {
     readonly processGroup?: boolean
     readonly token?: Redacted.Redacted<string> | undefined
+    readonly input?: string
   } = {},
 ) =>
   ChildProcess.make(command, [...args], {
@@ -28,8 +29,9 @@ export const gh = (
       options.token === undefined
         ? nonInteractive
         : { ...nonInteractive, GH_HOST: gitHubHost, GH_TOKEN: options.token, GH_DEBUG: '' },
-    stdin: 'ignore',
-    ...(output === 'stdout' ? { stderr: 'ignore' } : { stdout: 'ignore' }),
+    stdin: options.input === undefined ? 'ignore' : Stream.encodeText(Stream.make(options.input)),
+    stdout: output === 'stderr' ? 'ignore' : 'pipe',
+    stderr: output === 'stdout' ? 'ignore' : 'pipe',
     detached: options.processGroup === true,
     killSignal: 'SIGKILL',
   })

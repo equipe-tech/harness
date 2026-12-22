@@ -28,7 +28,7 @@ const linkedCheckout = Effect.fnUntraced(
 
 const verifyBranch = Effect.fnUntraced(function* (cwd: string, checkout: Checkout) {
   const branch =
-    checkout._tag === 'Branch'
+    checkout._tag === 'Branch' || checkout._tag === 'BranchWorktree'
       ? checkout.branch
       : checkout._tag === 'NewWorktree'
         ? checkout.name
@@ -47,6 +47,11 @@ const verifyBranch = Effect.fnUntraced(function* (cwd: string, checkout: Checkou
   }
 })
 
+const usesWorktree = (checkout: Checkout, project: string, cwd: string) =>
+  checkout._tag === 'Worktree' ||
+  checkout._tag === 'NewWorktree' ||
+  (checkout._tag === 'BranchWorktree' && cwd !== project)
+
 const verifyCheckout = Effect.fnUntraced(function* (
   reclaim: WorktreeReclaim['Service'],
   { project, checkout }: CreateThread,
@@ -54,7 +59,7 @@ const verifyCheckout = Effect.fnUntraced(function* (
 ) {
   const { cwd } = saved
 
-  if (checkout._tag === 'Worktree' || checkout._tag === 'NewWorktree') {
+  if (usesWorktree(checkout, project, cwd)) {
     if (
       saved.project !== project ||
       (checkout._tag === 'Worktree' && checkout.path !== cwd) ||

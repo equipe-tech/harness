@@ -8,6 +8,8 @@ import type { DraftImage, FileRejection } from '../attachment-draft.ts'
 import { FileRejections } from '../attachment-draft.ts'
 import type { ChipNodes } from '../chip-field-surface.ts'
 import { attachChipField } from '../chip-field.ts'
+import { listenForFocus } from '../composer-field.ts'
+import type { ComposerField } from '../composer-field.ts'
 import { attachComposerFocus } from '../composer-focus.ts'
 import { Caret } from '../composer-trigger.ts'
 import { fileName } from '../file-mentions.ts'
@@ -136,6 +138,11 @@ export const ChipEditor = Mount.makeStream(
               (attached) => Effect.sync(attached.detach),
             )
 
+            yield* Effect.acquireRelease(
+              Effect.sync(() => listenForFocus(node, () => field.focus('Kept'))),
+              (stop) => Effect.sync(stop),
+            )
+
             yield* Stream.runForEach(changes, (next) =>
               Effect.sync(() => {
                 extra = next.unchipped ?? 0
@@ -177,6 +184,7 @@ type Field<M> = {
   readonly drawer: FieldDrawer<M> | undefined
   readonly keys?: FieldKeys<M>
   readonly autofocusKey?: string
+  readonly ref?: typeof ComposerField
 }
 
 const changeMessage = <M>(field: Field<M>, change: FieldChange) =>
@@ -201,12 +209,18 @@ const pressedKey = <M>(field: Field<M>, press: Html.KeyPayload) =>
   (press.key === 'Enter' && !press.shift ? field.submit?.() : undefined) ??
   (field.drawer === undefined ? plainKey(field.keys, press) : undefined)
 
+const identified = <M>(h: Html.H<M>, { autofocusKey, ref }: Field<M>) => {
+  const host = messageField(h)
+  const keyed = autofocusKey === undefined ? host : host.key(autofocusKey)
+
+  return ref === undefined ? keyed : keyed.ref(ref)
+}
+
 export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
   const { autofocusKey } = field
-  const host = messageField(h)
   const unchipped = unchippedCount(field.message, field.drop?.images)
 
-  const editor = (autofocusKey === undefined ? host : host.key(autofocusKey))
+  const editor = identified(h, field)
     .class('message-field')
     .attrs({
       role: 'textbox',

@@ -13,6 +13,11 @@ const startupFailureCopy = {
     'That name conflicts with an existing branch. Start a new chat with a different branch name, or resolve the conflict before retrying this chat.',
 }
 
+const startupFailure = (request: CreateThread, reason: keyof typeof startupFailureCopy) =>
+  reason === 'BranchNameConflict' && request.checkout._tag === 'BranchWorktree'
+    ? 'Another worktree already has this branch. Remove that worktree, then retry.'
+    : startupFailureCopy[reason]
+
 const promptText = (
   request: CreateThread | undefined,
   pending: typeof PendingMessage.Type | undefined,
@@ -43,7 +48,7 @@ export const threadStartup = (
   }
 
   return startingConversation(h, text, {
-    failure: startupFailureCopy[retry ?? startup.failure],
+    failure: startupFailure(startup.request, retry ?? startup.failure),
     retry: live
       ? AppMessage.RetriedStartup({
           id,

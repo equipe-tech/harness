@@ -34,6 +34,7 @@ import { ProjectCreation } from './project-creation.ts'
 import type { ProjectFolders } from './project-folders.ts'
 import { ProjectNamingStore } from './project-naming-settings.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
+import { PullRequests } from './pull-requests.ts'
 import { ServerStatusReader } from './server-status.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { ThreadCreation } from './thread-creation.ts'
@@ -249,6 +250,7 @@ type ServeOptions = {
   readonly github?: Layer.Layer<GitHubConnection>
   readonly repositories?: Layer.Layer<GitHubRepositories>
   readonly previews?: Layer.Layer<GitHubPreviews>
+  readonly pullRequests?: Layer.Layer<PullRequests, never, ThreadExecution>
   readonly projects?: Layer.Layer<ProjectCreation>
   readonly socket?: string
 }
@@ -271,6 +273,7 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
     repositories:
       options.repositories ?? GitHubRepositories.readOnly({ listedAt: 0, repositories: [] }),
     previews: options.previews ?? GitHubPreviews.readOnly,
+    pullRequests: options.pullRequests ?? PullRequests.readOnly(),
     projects: choose(options.projects, ProjectCreation.readOnly),
   }
 }
@@ -334,6 +337,7 @@ export const serveWorkspace = (options: ServeOptions) =>
         github,
         repositories,
         layers.previews,
+        layers.pullRequests,
         layers.projects,
       ]),
       Layer.provideMerge(execution),

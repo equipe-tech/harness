@@ -1,0 +1,141 @@
+import type { ThreadId } from '@harness/contracts/ids'
+import { PullRequestBadge } from '@harness/contracts/pull-request'
+import type { ThreadEnvironment } from '@harness/contracts/pull-request'
+import { Effect, Schema, Stream } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
+import { Subscription } from 'effect/ui'
+
+import { AppDef } from './app-definition.ts'
+import { listedThread, selectedId, startingThread } from './app-queries.ts'
+import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
+import { AppMessage } from './app-state.ts'
+import type { AppModel } from './app-state.ts'
+import { followedMerge, pullRequestKey } from './workspace/pull-request-state.ts'
+import type { PullRequestPanel } from './workspace/pull-request-state.ts'
+import { PullRequestWatch } from './workspace/services/WorkspaceClient.ts'
+
+type Scope = {
+  readonly model: AppModel
+  readonly props: { readonly selected: AppModel['selected'] }
+  readonly queries: { readonly workspace: WorkspaceResult; readonly thread: ThreadResult }
+}
+
+const sameBadge = Schema.toEquivalence(PullRequestBadge)
+
+const badgeSubscription = (generation: number) =>
+  Subscription.make('pull-request-badges', [generation], () =>
+    Stream.unwrap(Effect.map(PullRequestWatch, (watch) => watch.badges)).pipe(
+      Stream.map((badges) => AppMessage.ReceivedPullRequestBadges({ badges })),
+      Stream.catch(() => Stream.empty),
+    ),
+  )
+
+const environmentSubscription = (id: ThreadId, attempt: number, generation: number) =>
+  Subscription.make('thread-environment', [id, attempt, generation], ([thread]) =>
+    Stream.unwrap(Effect.map(PullRequestWatch, (watch) => watch.environment(thread))).pipe(
+      Stream.map((value) => AppMessage.ReceivedEnvironment({ id: thread, value, failed: false })),
+      Stream.catch(() =>
+        Stream.make(AppMessage.ReceivedEnvironment({ id: thread, value: null, failed: true })),
+      ),
+    ),
+  )
+
+const showsEnvironment = ({ settings, composing, workerPanel, pullRequests }: AppModel) =>
+  settings === null &&
+  !composing &&
+  ((workerPanel.open && workerPanel.view === 'Overview') || pullRequests.merge !== null)
+
+const watchedThread = ({ model, props, queries }: Scope) => {
+  const id = showsEnvironment(model)
+    ? selectedId(queries.workspace, model, props.selected)
+    : undefined
+
+  return id === undefined ||
+    startingThread(queries, id) ||
+    listedThread(queries.workspace, id)?.coordinator !== undefined
+    ? undefined
+    : id
+}
+
+export const pullRequestSubscriptions = (scope: Scope) => {
+  const { workspace } = scope.queries
+
+  if (!AsyncResult.isSuccess(workspace)) {
+    return []
+  }
+
+  const generation = workspace.value.reconnectGeneration ?? 0
+  const id = watchedThread(scope)
+
+  return [
+    badgeSubscription(generation),
+    id !== undefined && environmentSubscription(id, scope.model.pullRequests.attempt, generation),
+  ]
+}
+
+const receivedBadges = AppDef.update('ReceivedPullRequestBadges', ($, { badges }) => {
+  const previous = $.model.pullRequestBadges
+
+  const next = Object.fromEntries(
+    badges.map((badge) => {
+      const known = previous[badge.id]
+
+      return [badge.id, known !== undefined && sameBadge(known, badge) ? known : badge]
+    }),
+  )
+
+  const unchanged =
+    Object.keys(next).length === Object.keys(previous).length &&
+    Object.entries(next).every(([id, badge]) => previous[id] === badge)
+
+  return unchanged ? $.model : $.evolve({ pullRequestBadges: () => next })
+})
+
+const keptMenu = (
+  { menu }: PullRequestPanel,
+  id: ThreadId,
+  environment: ThreadEnvironment | null,
+) =>
+  menu?.id === id &&
+  environment?.pullRequests.some(
+    ({ pullRequest }) => pullRequestKey(pullRequest) === menu.pullRequest,
+  ) === true
+    ? menu
+    : null
+
+const receivedEnvironment = AppDef.update('ReceivedEnvironment', ($, { id, value, failed }) => {
+  if (selectedId($.queries.workspace, $.model, $.props.selected) !== id) {
+    return $.model
+  }
+
+  const panel = $.model.pullRequests
+  const previous = panel.snapshot?.id === id ? panel.snapshot.value : null
+  const status = failed ? 'Failed' : value === null ? 'Unsupported' : 'Loaded'
+
+  return $.evolve({
+    pullRequests: () => ({
+      ...panel,
+      snapshot: { id, status, value: failed ? previous : value },
+      requests:
+        value === null
+          ? panel.requests
+          : panel.requests.filter((request) => request.id !== id || request.status !== 'Done'),
+      merge: value === null ? panel.merge : followedMerge(panel.merge, id, value),
+      menu: keptMenu(panel, id, failed ? previous : value),
+    }),
+  })
+})
+
+export const pullRequestWatchUpdates = {
+  ReceivedPullRequestBadges: receivedBadges,
+  ReceivedEnvironment: receivedEnvironment,
+  RetriedEnvironment: AppDef.update('RetriedEnvironment', ($) =>
+    $.evolve({
+      pullRequests: () => ({
+        ...$.model.pullRequests,
+        attempt: $.model.pullRequests.attempt + 1,
+        snapshot: null,
+      }),
+    }),
+  ),
+}

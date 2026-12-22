@@ -4,14 +4,20 @@ import { threadCommandContext, threadCommands } from './app-commands.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { commandMessage } from './workspace/composer-commands.ts'
+import { shownMergePrompt } from './workspace/pull-request-state.ts'
 import { showsSidebarOverlay } from './workspace/sidebar-rail.ts'
 import { coversCoordinator } from './workspace/worker-panel.ts'
+
+const showsPullRequestMenu = ({ pullRequests, selected, workerPanel }: AppModel) =>
+  pullRequests.menu?.id === selected && workerPanel.open && workerPanel.view === 'Overview'
 
 const openLayers = (model: AppModel) => [
   model.threadOptions,
   model.threadMenu !== null,
   model.modelMenu !== null,
   model.deletion !== null,
+  shownMergePrompt(model) !== null,
+  showsPullRequestMenu(model),
   model.projectMenu,
   model.projectSource !== null,
   model.projectOptions !== null,

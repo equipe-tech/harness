@@ -1,6 +1,7 @@
 import { DesktopUpdateInstallResult, DesktopUpdateState } from '@harness/contracts/desktop-update'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { InputAttachment } from '@harness/contracts/input-attachment'
+import { PullRequestBadge } from '@harness/contracts/pull-request'
 import {
   ProjectChoice,
   ThreadDeletion,
@@ -36,6 +37,8 @@ import { InlineRename } from './workspace/inline-rename.ts'
 import { ChipTarget, MessageDraft } from './workspace/message-draft.ts'
 import { NewChatDraft } from './workspace/new-chat-draft.ts'
 import { HistoryStep } from './workspace/prompt-history.ts'
+import { pullRequestMessages } from './workspace/pull-request-messages.ts'
+import { emptyPullRequestPanel, PullRequestPanel } from './workspace/pull-request-state.ts'
 import { ThreadStep } from './workspace/sidebar-order.ts'
 import { openRail, SidebarRail } from './workspace/sidebar-rail.ts'
 import { ThreadChange } from './workspace/thread-changes.ts'
@@ -44,12 +47,14 @@ import { ThreadAction, ThreadActionFailure, ThreadMenu } from './workspace/threa
 import { closedWorkerPanel, WorkerPanel } from './workspace/worker-panel.ts'
 
 export const AppMessage = UiSchema.TaggedEnum({
+  ...pullRequestMessages,
   PickedThread: { id: ThreadId },
   HoveredThread: { id: Schema.NullOr(ThreadId) },
   ExpiredPreviousThread: { id: ThreadId },
   RestoredThreadFromHistory: { id: Schema.NullOr(ThreadId) },
   SteppedThread: { step: ThreadStep },
   StartedChat: { project: Schema.optionalKey(Schema.NonEmptyString) },
+  OpenedBranchChat: { project: Schema.NonEmptyString, branch: Schema.NonEmptyString },
   ChangedProjectMenu: { open: Schema.Boolean },
   PickedProjectSource: { source: ProjectSource },
   ClosedProjectSource: {},
@@ -287,6 +292,8 @@ export const AppModel = Schema.Struct({
   commandAttempt: Schema.Natural,
   commandRequest: Schema.Natural,
   workerPanel: WorkerPanel,
+  pullRequestBadges: Schema.Record(Schema.String, PullRequestBadge),
+  pullRequests: PullRequestPanel,
   overlaidPanel: Schema.Boolean,
   overlaidSidebar: Schema.Boolean,
   rail: SidebarRail,
@@ -379,6 +386,8 @@ export const initialModel = (
   commandAttempt: 0,
   commandRequest: 0,
   workerPanel: closedWorkerPanel,
+  pullRequestBadges: {},
+  pullRequests: emptyPullRequestPanel,
   overlaidPanel: false,
   overlaidSidebar: false,
   rail: openRail,

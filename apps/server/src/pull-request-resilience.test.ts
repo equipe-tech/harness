@@ -1,0 +1,205 @@
+import { Database } from 'bun:sqlite'
+import { expect, test } from 'bun:test'
+import { join } from 'node:path'
+
+import { Deferred, Effect, Fiber, FileSystem } from 'effect'
+import { TestClock } from 'effect/testing'
+
+import { makeFollowedCheckouts } from './followed-checkouts.ts'
+import { git } from './git-checkout.ts'
+import { PullRequestHostFailure } from './github-pull-requests.ts'
+import { makePullRequestAudience } from './pull-request-audience.ts'
+import { makePullRequestRepositories } from './pull-request-repositories.ts'
+import { makePullRequestStore } from './pull-request-store.ts'
+import {
+  environment,
+  fakeGitHub,
+  gate,
+  numbers,
+  pullRequest,
+  push,
+  repository,
+  scenario,
+  server,
+  start,
+  worktree,
+} from './pull-request.fixture.ts'
+import { run } from './scenario.test-utils.ts'
+
+const write = (database: string, statement: string, ...values: ReadonlyArray<string>) =>
+  Effect.sync(() => {
+    using db = new Database(database)
+
+    db.run(statement, [...values])
+  })
+
+test('serves without pull requests when its tables cannot be set up', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, project, thread } = yield* server()
+      const id = yield* thread(project)
+
+      yield* write(database, 'CREATE TABLE thread_pull_requests (other TEXT)')
+
+      const { service } = yield* start(database, fakeGitHub())
+
+      yield* service.refresh(id)
+
+      expect(yield* numbers(service)).toEqual(new Map())
+    }),
+  ))
+
+test('skips a saved link it cannot read and keeps the others', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, project, thread } = yield* server()
+      const cwd = yield* worktree(project, 'feat/saved')
+
+      yield* push(cwd, 'feat/saved')
+
+      const id = yield* thread(cwd)
+      const other = yield* thread(project)
+      const github = fakeGitHub()
+
+      github.world.set(3, pullRequest(3, 'feat/saved', 'a'.repeat(40)))
+
+      yield* start(database, github).pipe(
+        Effect.flatMap(({ service }) => service.refresh(id)),
+        Effect.scoped,
+      )
+
+      yield* write(
+        database,
+        "INSERT INTO thread_pull_requests VALUES (?, 'acme', 'widgets', 4, 'Nonsense', NULL, 0, 1)",
+        other,
+      )
+
+      const { service } = yield* start(database, github)
+
+      expect(yield* numbers(service)).toEqual(new Map([[id, 3]]))
+    }),
+  ))
+
+test('forgets the links and observations of a deleted thread', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, project, thread } = yield* server()
+      const id = yield* thread(project)
+      const store = yield* makePullRequestStore(database)
+      const found = pullRequest(5, 'feat/gone', 'a'.repeat(40))
+
+      yield* store.observe(found)
+
+      yield* store.save({
+        thread: id,
+        owner: 'acme',
+        name: 'widgets',
+        number: 5,
+        source: 'Manual',
+        branch: null,
+        dismissed: 0,
+        linkedAt: 1,
+      })
+
+      yield* write(database, 'DELETE FROM threads WHERE id = ?', id)
+
+      yield* store.threads([])
+
+      expect(store.links(id).size).toBe(0)
+
+      expect(store.observation(found)).toBeUndefined()
+    }),
+  ))
+
+test('keeps a thread that was opened while the checkouts were being read', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, project, thread, catalog } = yield* server()
+      const busy = yield* worktree(project, 'feat/busy')
+
+      yield* thread(busy)
+
+      const archived = yield* thread(project)
+
+      yield* catalog.archives.archive(archived, 1)
+
+      const disk = yield* FileSystem.FileSystem
+      const slow = yield* gate
+      const store = yield* makePullRequestStore(database)
+
+      const checkouts = yield* makeFollowedCheckouts({
+        store,
+        repositories: makePullRequestRepositories(),
+        audience: yield* makePullRequestAudience,
+        activity: undefined,
+        moved: () => undefined,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...disk,
+          readFileString: (path, encoding) =>
+            path === join(busy, '.git')
+              ? Effect.andThen(slow.wait, disk.readFileString(path, encoding))
+              : disk.readFileString(path, encoding),
+        }),
+      )
+
+      const scanning = yield* checkouts.scan.pipe(Effect.forkScoped)
+
+      yield* Deferred.await(slow.entered)
+
+      yield* checkouts.checkout(archived)
+
+      yield* Deferred.succeed(slow.released, undefined)
+
+      yield* Fiber.join(scanning)
+
+      expect(checkouts.find(archived)?.id).toBe(archived)
+    }),
+  ))
+
+test('stops reading every repository until a rate limit resets', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { database, directory, project, thread } = yield* server()
+      const gadgets = yield* repository(join(directory, 'gadgets'))
+
+      yield* git(gadgets, ['remote', 'set-url', 'origin', 'https://github.com/acme/gadgets.git'])
+
+      const one = yield* worktree(project, 'feat/one')
+      const two = yield* worktree(gadgets, 'feat/two')
+
+      yield* push(one, 'feat/one')
+
+      yield* push(two, 'feat/two')
+
+      const first = yield* thread(one)
+      const second = yield* thread(two, gadgets)
+      const github = fakeGitHub()
+      const { service } = yield* start(database, github)
+
+      github.behavior.observing = Effect.fail(
+        new PullRequestHostFailure({ hold: { reason: 'RateLimited', until: 60_000 } }),
+      )
+
+      yield* service.refresh(first)
+
+      github.behavior.observing = Effect.void
+
+      yield* service.refresh(second)
+
+      expect(github.queries).toEqual([{ branches: ['feat/one'], numbers: [] }])
+
+      expect(yield* environment(service, second)).toMatchObject({
+        hold: { reason: 'RateLimited', until: 60_000 },
+        checked: false,
+      })
+
+      yield* TestClock.adjust('61 seconds')
+
+      yield* service.refresh(second)
+
+      expect(github.repositories).toEqual(new Set(['acme/widgets', 'acme/gadgets']))
+
+      expect(yield* environment(service, second)).toMatchObject({ hold: null, checked: true })
+    }),
+  ))

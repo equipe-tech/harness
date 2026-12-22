@@ -1,0 +1,346 @@
+import { Database } from 'bun:sqlite'
+import { expect, test } from 'bun:test'
+
+import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import type { PullRequestHold } from '@harness/contracts/pull-request'
+import { Deferred, Effect, Fiber, Layer } from 'effect'
+import { TestClock } from 'effect/testing'
+
+import { git } from './git-checkout.ts'
+import { PullRequestHostFailure } from './github-pull-requests.ts'
+import {
+  commit,
+  environment,
+  fakeGitHub,
+  gate,
+  numbers,
+  pullRequest,
+  push,
+  scenario,
+  server,
+  start,
+  worktree,
+} from './pull-request.fixture.ts'
+import { failure, run } from './scenario.test-utils.ts'
+
+const hold = (reason: PullRequestHold['reason'], until: number | null) =>
+  Effect.fail(new PullRequestHostFailure({ hold: { reason, until } }))
+
+test('reads all branches of a repository at once and never looks up the default branch', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { database, project, thread } = yield* server()
+      const one = yield* worktree(project, 'feat/one')
+      const two = yield* worktree(project, 'feat/two')
+      const local = yield* worktree(project, 'feat/local')
+      const tracked = yield* worktree(project, 'feat/tracked')
+
+      yield* git(tracked, ['branch', '--quiet', '--set-upstream-to=origin/main'])
+
+      const head = yield* commit(one, 'one')
+
+      yield* push(one, 'feat/one')
+
+      yield* push(two, 'feat/two')
+
+      yield* push(tracked, 'feat/tracked')
+
+      const first = yield* thread(one)
+      const second = yield* thread(two)
+      const onDefault = yield* thread(project)
+      const unpushed = yield* thread(local)
+      const renamed = yield* thread(tracked)
+      const github = fakeGitHub()
+
+      github.world.set(1, pullRequest(1, 'feat/one', head))
+
+      github.world.set(2, pullRequest(2, 'feat/two', head))
+
+      github.world.set(3, pullRequest(3, 'main', head, { base: 'release' }))
+
+      github.world.set(4, pullRequest(4, 'feat/local', head))
+
+      github.world.set(5, pullRequest(5, 'feat/tracked', head))
+
+      const { service } = yield* start(database, github)
+
+      yield* service.refresh(first)
+
+      expect(github.queries).toEqual([
+        { branches: ['feat/one', 'feat/tracked', 'feat/two'], numbers: [] },
+      ])
+
+      const badges = yield* numbers(service)
+
+      expect(badges).toEqual(
+        new Map([
+          [first, 1],
+          [second, 2],
+          [renamed, 5],
+        ]),
+      )
+
+      expect(badges.has(onDefault) || badges.has(unpushed)).toBe(false)
+    }),
+  ))
+
+test('keeps a reused branch name from bringing back an old pull request and remembers unlinking', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { database, project, thread } = yield* server()
+      const cwd = yield* worktree(project, 'feat/reused')
+      const old = yield* commit(cwd, 'old')
+      const head = yield* commit(cwd, 'new')
+
+      yield* push(cwd, 'feat/reused')
+
+      const id = yield* thread(cwd)
+      const github = fakeGitHub()
+      const stale = pullRequest(7, 'feat/reused', old, { state: 'Merged' })
+      const landed = pullRequest(8, 'feat/reused', head, { state: 'Merged' })
+
+      github.world.set(7, stale)
+
+      github.world.set(8, landed)
+
+      const { service } = yield* start(database, github)
+      const target = { owner: 'acme', name: 'widgets', number: 8 }
+
+      yield* service.refresh(id)
+
+      expect(yield* numbers(service)).toEqual(new Map([[id, 8]]))
+
+      yield* service.unlink({ id, target })
+
+      yield* service.refresh(id)
+
+      expect(yield* numbers(service)).toEqual(new Map())
+
+      yield* service.link({ id, target: { ...target, owner: 'ACME' } })
+
+      expect((yield* environment(service, id))?.pullRequests).toMatchObject([
+        { source: 'Manual', pullRequest: { number: 8 } },
+      ])
+
+      const unknown = yield* Effect.result(service.link({ id, target: { ...target, number: 99 } }))
+
+      const foreign = yield* Effect.result(
+        service.link({ id, target: { ...target, owner: 'other' } }),
+      )
+
+      expect([failure(unknown), failure(foreign)]).toMatchObject([
+        { _tag: 'PullRequestError', reason: 'Refused' },
+        { _tag: 'PullRequestError', reason: 'Refused' },
+      ])
+    }),
+  ))
+
+test('links a pull request of the parent repository from a fork that was never read', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { database, project, thread } = yield* server()
+      const id = yield* thread(project)
+      const github = fakeGitHub()
+
+      github.parents.set('acme/widgets', { owner: 'upstream', name: 'widgets' })
+
+      github.world.set(5, pullRequest(5, 'patch', 'a'.repeat(40), { owner: 'upstream' }))
+
+      const { service } = yield* start(database, github)
+
+      yield* service.link({ id, target: { owner: 'upstream', name: 'widgets', number: 5 } })
+
+      expect((yield* environment(service, id))?.pullRequests).toMatchObject([
+        { source: 'Manual', pullRequest: { owner: 'upstream', number: 5 } },
+      ])
+
+      const unrelated = yield* Effect.result(
+        service.link({ id, target: { owner: 'stranger', name: 'widgets', number: 5 } }),
+      )
+
+      expect(failure(unrelated)).toMatchObject({ _tag: 'PullRequestError', reason: 'Refused' })
+    }),
+  ))
+
+test('discards a read that started before the pull request was unlinked', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { database, project, thread } = yield* server()
+      const cwd = yield* worktree(project, 'feat/slow')
+
+      yield* push(cwd, 'feat/slow')
+
+      const head = yield* commit(cwd, 'slow')
+      const id = yield* thread(cwd)
+      const sharing = yield* thread(cwd)
+      const github = fakeGitHub()
+      const target = { owner: 'acme', name: 'widgets', number: 9 }
+
+      github.world.set(9, pullRequest(9, 'feat/slow', head, { title: 'First title' }))
+
+      const { service } = yield* start(database, github)
+
+      yield* service.refresh(id)
+
+      yield* service.link({ id, target })
+
+      yield* service.link({ id: sharing, target })
+
+      const slow = yield* gate
+
+      github.behavior.observing = slow.wait
+
+      github.world.set(9, pullRequest(9, 'feat/slow', head, { title: 'Stale title' }))
+
+      const reading = yield* service.refresh(id).pipe(Effect.forkScoped)
+
+      yield* Deferred.await(slow.entered)
+
+      yield* service.unlink({ id, target })
+
+      yield* Deferred.succeed(slow.released, undefined)
+
+      yield* Fiber.join(reading)
+
+      expect(yield* numbers(service)).toEqual(new Map([[sharing, 9]]))
+
+      expect((yield* environment(service, sharing))?.pullRequests).toMatchObject([
+        { pullRequest: { title: 'First title' } },
+      ])
+    }),
+  ))
+
+test('keeps the workspace journal and the saved badges across a restart', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, project, thread, catalog } = yield* server()
+      const cwd = yield* worktree(project, 'feat/kept')
+      const head = yield* commit(cwd, 'kept')
+
+      yield* push(cwd, 'feat/kept')
+
+      const id = yield* thread(cwd)
+      const github = fakeGitHub()
+
+      github.world.set(11, pullRequest(11, 'feat/kept', head))
+
+      const journal = Effect.sync(() => {
+        using db = new Database(database, { readonly: true })
+
+        return db
+          .query(
+            'SELECT epoch, schema_cookie = (SELECT schema_version FROM pragma_schema_version) AS current FROM workspace_change_cursor',
+          )
+          .get()
+      })
+
+      const workers = yield* Layer.build(threadDatabaseWorkers(database))
+
+      const openStore = Effect.provideContext(
+        Layer.build(ThreadStore.sqlite(database)).pipe(Effect.scoped),
+        workers,
+      )
+
+      const restart = Effect.provideContext(start(database, github), workers)
+
+      yield* openStore
+
+      yield* restart.pipe(
+        Effect.flatMap(({ service }) => service.refresh(id)),
+        Effect.scoped,
+      )
+
+      yield* openStore
+
+      const before = yield* journal
+
+      yield* catalog.archives.archive(id, 1)
+
+      const reads = github.queries.length
+      const { service } = yield* restart
+
+      expect(yield* journal).toEqual(before)
+
+      expect(before).toMatchObject({ current: 1 })
+
+      expect(yield* numbers(service)).toEqual(new Map([[id, 11]]))
+
+      yield* service.refresh(id)
+
+      expect(github.queries).toHaveLength(reads)
+
+      const archived = yield* Effect.result(
+        service.unlink({ id, target: { owner: 'acme', name: 'widgets', number: 11 } }),
+      )
+
+      expect(failure(archived)).toMatchObject({ reason: 'Archived' })
+    }),
+  ))
+
+test('keeps the last state while GitHub limits reads and retries after other failures', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { database, project, thread } = yield* server()
+      const cwd = yield* worktree(project, 'feat/held')
+      const head = yield* commit(cwd, 'held')
+
+      yield* push(cwd, 'feat/held')
+
+      const id = yield* thread(cwd)
+      const github = fakeGitHub()
+
+      github.world.set(12, pullRequest(12, 'feat/held', head))
+
+      const { service } = yield* start(database, github)
+
+      yield* service.refresh(id)
+
+      github.behavior.observing = hold('Offline', null)
+
+      yield* service.refresh(id)
+
+      yield* service.refresh(id)
+
+      expect(github.queries).toHaveLength(3)
+
+      github.behavior.observing = hold('RateLimited', 60_000)
+
+      yield* service.refresh(id)
+
+      yield* service.refresh(id)
+
+      expect(github.queries).toHaveLength(4)
+
+      expect(yield* environment(service, id)).toMatchObject({
+        hold: { reason: 'RateLimited', until: 60_000 },
+        pullRequests: [{ pullRequest: { number: 12 } }],
+      })
+
+      github.behavior.observing = Effect.void
+
+      yield* TestClock.adjust('61 seconds')
+
+      yield* service.refresh(id)
+
+      expect(yield* environment(service, id)).toMatchObject({ hold: null })
+
+      github.behavior.merging = hold('SignedOut', null)
+
+      const merged = yield* Effect.result(
+        service.merge({
+          id,
+          target: { owner: 'acme', name: 'widgets', number: 12 },
+          base: 'main',
+          layers: [{ number: 12, head }],
+        }),
+      )
+
+      expect(failure(merged)).toMatchObject({ _tag: 'WorkspaceError', reason: 'Unavailable' })
+
+      expect(yield* environment(service, id)).toMatchObject({
+        hold: { reason: 'SignedOut' },
+        merge: null,
+      })
+    }),
+  ))

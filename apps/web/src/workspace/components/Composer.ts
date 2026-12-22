@@ -22,6 +22,7 @@ import { threadStatus } from '#components/ThreadStatus'
 
 import { attachmentIds, isFull, isUploading } from '../attachment-draft.ts'
 import type { DraftImage, FileRejection, ImageKey } from '../attachment-draft.ts'
+import { ComposerField } from '../composer-field.ts'
 import type { Caret } from '../composer-trigger.ts'
 import type { MessageDraft } from '../message-draft.ts'
 import { modelLabel } from '../model-menu.ts'
@@ -455,6 +456,7 @@ const liveComposer = <M, R>(
         drawer: fieldDrawer(h, controls.drawer),
         keys: controls.keys,
         autofocusKey: thread.id,
+        ref: ComposerField,
       }),
       composerToolbar(
         h,

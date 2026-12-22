@@ -1,11 +1,16 @@
 import { Checkout, CreateThread } from '@harness/contracts/workspace-rpc'
-import { Schema, Struct } from 'effect'
+import { Effect, Schema, Struct } from 'effect'
 
 import { attachmentDraftFields } from './attachment-draft.ts'
+import { withoutFileChips } from './file-mentions.ts'
 import { emptyMessage, MessageDraft } from './message-draft.ts'
 import { ModelSettings } from './model-settings.ts'
 
 export const WorktreeName = Schema.requiredKey(Checkout.cases.NewWorktree.fields.name)
+
+const ExistingBranch = Schema.NullOr(Checkout.cases.BranchWorktree.fields.branch).pipe(
+  Schema.withDecodingDefaultKey(Effect.succeed(null)),
+)
 
 export const newChatTarget = {
   project: Schema.NullOr(Schema.String),
@@ -13,6 +18,7 @@ export const newChatTarget = {
   newWorktree: Schema.Boolean,
   branchName: Schema.NullOr(WorktreeName),
   worktree: Schema.NullOr(Schema.String),
+  existingBranch: ExistingBranch,
 }
 
 export const NewChatDraft = Schema.Struct({
@@ -35,11 +41,35 @@ export const blankNewChatDraft: NewChatDraft = {
   newWorktree: true,
   branchName: null,
   worktree: null,
+  existingBranch: null,
+}
+
+export const branchChatDraft = (
+  draft: NewChatDraft | null,
+  { project, branch }: { readonly project: string; readonly branch: string },
+): NewChatDraft => {
+  const kept = draft ?? blankNewChatDraft
+  const moved = kept.project !== project || kept.existingBranch !== branch
+
+  return {
+    ...kept,
+    ...(moved && { message: withoutFileChips(kept.message) }),
+    project,
+    base: null,
+    branchName: null,
+    worktree: null,
+    existingBranch: branch,
+  }
 }
 
 const draftKeys = Struct.keys(NewChatDraft.fields)
 
-const hasDraft = (model: NewChatDraft) => model.message.text !== '' || model.images.length > 0
+const hasContent = (model: NewChatDraft) => model.message.text !== '' || model.images.length > 0
+
+const hasDraft = (model: NewChatDraft) => hasContent(model) || model.existingBranch !== null
+
+export const holdsOnlyBranch = (draft: NewChatDraft | null) =>
+  draft !== null && draft.existingBranch !== null && !hasContent(draft)
 
 type Composer = NewChatDraft & { readonly sending: boolean }
 

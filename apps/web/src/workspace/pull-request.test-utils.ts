@@ -1,0 +1,79 @@
+import { ThreadId } from '@harness/contracts/ids'
+import type {
+  LinkedPullRequest,
+  PullRequest,
+  PullRequestLayer,
+  ThreadEnvironment,
+} from '@harness/contracts/pull-request'
+
+export const commit = (character: string) => character.repeat(40)
+
+export const layer = (
+  number: number,
+  change: Partial<PullRequestLayer> = {},
+): PullRequestLayer => ({
+  number,
+  title: `Layer ${number}`,
+  url: `https://github.com/acme/app/pull/${number}`,
+  state: 'Open',
+  branch: `feat/layer-${number}`,
+  head: commit('a'),
+  checks: 'Passing',
+  review: 'Approved',
+  unresolved: 0,
+  merge: 'Clean',
+  ...change,
+})
+
+const pullRequest = (change: Partial<PullRequest> = {}): PullRequest => ({
+  ...layer(change.number ?? 236),
+  owner: 'acme',
+  name: 'app',
+  base: 'main',
+  checkRuns: [],
+  additions: 12,
+  deletions: 3,
+  changedFiles: 2,
+  updatedAt: 0,
+  observedAt: 0,
+  stack: null,
+  queue: null,
+  usesQueue: false,
+  canMerge: true,
+  methods: ['Squash'],
+  ...change,
+})
+
+export const linked = (
+  change: Partial<PullRequest> = {},
+  link: Partial<LinkedPullRequest> = {},
+): LinkedPullRequest => ({
+  source: 'Branch',
+  current: true,
+  pullRequest: pullRequest(change),
+  restack: null,
+  layerThreads: [],
+  ...link,
+})
+
+export const environment = (change: Partial<ThreadEnvironment> = {}): ThreadEnvironment => ({
+  id: ThreadId.make('alpha'),
+  cwd: '/work/app',
+  worktree: true,
+  branch: 'feat/layer-236',
+  repository: { owner: 'acme', name: 'app' },
+  changes: {
+    files: [],
+    total: 0,
+    additions: 0,
+    deletions: 0,
+    published: true,
+    ahead: 0,
+    behind: 0,
+  },
+  pullRequests: [linked()],
+  checked: true,
+  merge: null,
+  hold: null,
+  ...change,
+})

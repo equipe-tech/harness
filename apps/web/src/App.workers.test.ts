@@ -68,8 +68,8 @@ const scene = () =>
     .expectMount(blankEditor)
 
 const badge = HtmlLocator.role('button', { name: 'Workers: 1 running, 1 waiting' })
-const panel = HtmlLocator.role('complementary', { name: 'Workers' })
-const separator = HtmlLocator.role('separator', { name: 'Resize the workers panel' })
+const panel = HtmlLocator.role('complementary', { name: 'Environment' })
+const separator = HtmlLocator.role('separator', { name: 'Resize the environment panel' })
 
 const openWorker = (title: string) =>
   scene()
@@ -105,7 +105,7 @@ test('shows elapsed worker run time in the composer tray across tool activity', 
     .toExist()
     .expect(Locator.inside(waitingInTray, Locator.text('for 1m 7s')))
     .toExist()
-    .click(HtmlLocator.role('button', { name: 'Open the workers panel' }))
+    .click(HtmlLocator.role('button', { name: 'Open the environment panel' }))
     .expect(Locator.inside(Locator.inside(overview, waitingRow), Locator.text('12s')))
     .toExist()
 })
@@ -129,7 +129,7 @@ test('shows a running worker beside its running coordinator', () => {
 
 test('ignores Escape while the maximized workers panel covers the running coordinator', () => {
   const runId = RunId.make('run-coordinator')
-  const maximize = HtmlLocator.role('button', { name: 'Maximize the workers panel' })
+  const maximize = HtmlLocator.role('button', { name: 'Maximize the environment panel' })
 
   const view = HtmlScene.start(AppNoDeps, {
     selected: id,
@@ -175,9 +175,9 @@ test('lists every worker in delegation order on the Overview tab', () => {
 
 test('closes only the worker tab and lets the user reopen it from Overview', () => {
   const worker = HtmlLocator.role('button', { name: 'Audit src/api' })
-  const tab = Locator.inside(HtmlLocator.role('navigation', { name: 'Worker views' }), worker)
+  const tab = Locator.inside(HtmlLocator.role('navigation', { name: 'Environment views' }), worker)
   const overview = HtmlLocator.role('region', { name: 'All workers' })
-  const maximize = HtmlLocator.role('button', { name: 'Maximize the workers panel' })
+  const maximize = HtmlLocator.role('button', { name: 'Maximize the environment panel' })
 
   openWorker('Audit src/api')
     .keepPending('worker')

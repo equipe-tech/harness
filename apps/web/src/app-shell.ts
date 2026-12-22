@@ -3,6 +3,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { resizer } from '#components/Resizer'
 
 import { workerActions } from './app-activity.ts'
+import { environmentSections } from './app-environment.ts'
 import { canAcknowledge, openThread } from './app-sheet.ts'
 import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage, commandListFor } from './app-state.ts'
@@ -76,6 +77,7 @@ export const workerDock = (
       detail: worker,
       markRead: canAcknowledge(state, workspace, worker),
       workDisplay: state.preferences.workDisplay,
+      environment: environmentSections(h, workspace, coordinator, state),
     },
     workerActions,
   )

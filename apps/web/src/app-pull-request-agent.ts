@@ -1,0 +1,161 @@
+import type { InputId, ThreadId } from '@harness/contracts/ids'
+import { activePullRequest } from '@harness/contracts/pull-request'
+import type { LinkedPullRequest, ThreadEnvironment } from '@harness/contracts/pull-request'
+import { threadInputLength } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import { AsyncResult } from 'effect/reactivity'
+import { HtmlCommand } from 'effect/ui/html'
+
+import { AppDef } from './app-definition.ts'
+import { listedThread, selectedId } from './app-queries.ts'
+import { changedDraft, savedDraftUpdates } from './app-saved-drafts.ts'
+import { composerThread } from './app-sheet.ts'
+import { AppMessage, idleStop } from './app-state.ts'
+import { FocusComposer } from './workspace/composer-field.ts'
+import { checkedOut } from './workspace/pull-request-action.ts'
+import type { AgentAction } from './workspace/pull-request-action.ts'
+import { agentPrompt, repeats } from './workspace/pull-request-prompts.ts'
+import { environmentOf, linkedByKey } from './workspace/pull-request-state.ts'
+import { blankDraft, pendingMessage } from './workspace/thread-draft.ts'
+import type { ThreadDraft } from './workspace/thread-draft.ts'
+import { isArchived } from './workspace/thread-summary.ts'
+
+type Update = Parameters<typeof requestedComposerFocus>[0]
+
+const emptyDraft = (draft: ThreadDraft) =>
+  draft.message.text.trim() === '' &&
+  draft.message.mentions.length === 0 &&
+  draft.images.length === 0 &&
+  !draft.sending &&
+  draft.submission === null &&
+  draft.awaitingEcho === null &&
+  draft.outbox === null
+
+const submitsDirectly = ($: Update, detail: ThreadDetail, draft: ThreadDraft) =>
+  !$.queries.thread.waiting &&
+  detail.status !== 'Running' &&
+  detail.status !== 'Waiting' &&
+  emptyDraft(draft) &&
+  pendingMessage(draft, detail) === undefined &&
+  $.model.settingsSaves[detail.id]?.saving !== true &&
+  !($.model.stops[detail.id] ?? idleStop).sending
+
+const archivedThread = ($: Update, id: ThreadId) => {
+  const summary = listedThread($.queries.workspace, id)
+
+  return summary === undefined || isArchived(summary, $.model.archives[id])
+}
+
+const writable = ($: Update, id: ThreadId) =>
+  AsyncResult.isSuccess($.queries.workspace) &&
+  !$.queries.workspace.value.preview &&
+  selectedId($.queries.workspace, $.model, $.props.selected) === id &&
+  !archivedThread($, id)
+
+const appended = (draft: ThreadDraft, prompt: string) => {
+  const { text } = draft.message
+
+  return text.trim() === '' ? prompt : `${text.replace(/\n+$/u, '')}\n\n${prompt}`
+}
+
+const focusLater = (id: ThreadId) =>
+  HtmlCommand.waitForPaint(() => AppMessage.RequestedComposerFocus({ id }))
+
+const shownComposer = ($: Update) => {
+  const { workerPanel, overlaidPanel } = $.model
+
+  return $.evolve({
+    workerPanel: () =>
+      overlaidPanel || workerPanel.maximized ? { ...workerPanel, open: false } : workerPanel,
+  })
+}
+
+const noticed = ($: Update, id: ThreadId, text: string) =>
+  $.evolve({ pullRequests: () => ({ ...$.model.pullRequests, menu: null, notice: { id, text } }) })
+
+const refusal = (draft: ThreadDraft) => {
+  if (draft.sending) {
+    return 'Wait for the message to send, then try again.'
+  }
+
+  return draft.outbox !== null || draft.awaitingEcho?.retry !== undefined
+    ? 'A message is still waiting to be delivered. Try again after it is sent.'
+    : undefined
+}
+
+const delivered = ($: Update, id: ThreadId, prompt: string, newInputId: InputId) => {
+  const draft = $.model.drafts[id] ?? blankDraft
+
+  const detail = composerThread($.queries.workspace, $.queries.thread, {
+    ...$.model,
+    selected: id,
+  })
+
+  if (repeats(pendingMessage(draft, detail)?.text, prompt)) {
+    return $.model
+  }
+
+  const refused = refusal(draft)
+
+  if (refused !== undefined) {
+    return noticed($, id, refused)
+  }
+
+  const direct = detail !== undefined && submitsDirectly($, detail, draft)
+  const text = appended(draft, prompt)
+
+  if (!direct && text.length > threadInputLength) {
+    return noticed($, id, 'The message draft is too long to add this request.')
+  }
+
+  const written = draft.message.text.includes(prompt)
+    ? draft
+    : { ...draft, message: { ...draft.message, text }, recall: null }
+
+  return $.combine(
+    ($) => noticed($, id, direct ? 'Sent to the agent.' : 'Added to the message draft.'),
+    ($) => $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: written }) }),
+    changedDraft($.model, id),
+    ($) =>
+      direct
+        ? savedDraftUpdates.SubmittedDraft($, AppMessage.SubmittedDraft({ id, newInputId }))
+        : $.model,
+    ($) => shownComposer($).run(focusLater(id)),
+  )
+}
+
+const targetsCheckout = (
+  action: AgentAction,
+  { pullRequests }: ThreadEnvironment,
+  linked: LinkedPullRequest | undefined,
+) =>
+  action === 'Create'
+    ? checkedOut(pullRequests) === undefined
+    : linked?.current === true && activePullRequest(linked.pullRequest)
+
+const requestedAgentAction = AppDef.update(
+  'RequestedAgentAction',
+  ($, { id, pullRequest, action, newInputId }) => {
+    const environment = environmentOf($.model.pullRequests, id)?.value
+    const linked = linkedByKey($.model.pullRequests, id, pullRequest)
+
+    if (!environment || !writable($, id) || !targetsCheckout(action, environment, linked)) {
+      return $.model
+    }
+
+    const prompt = agentPrompt(action, environment, linked)
+
+    return prompt === undefined ? $.model : delivered($, id, prompt, newInputId)
+  },
+)
+
+const requestedComposerFocus = AppDef.update('RequestedComposerFocus', ($, { id }) =>
+  selectedId($.queries.workspace, $.model, $.props.selected) === id
+    ? $.run(FocusComposer.make({}))
+    : $.model,
+)
+
+export const pullRequestAgentUpdates = {
+  RequestedAgentAction: requestedAgentAction,
+  RequestedComposerFocus: requestedComposerFocus,
+}
