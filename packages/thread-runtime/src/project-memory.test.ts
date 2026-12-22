@@ -509,7 +509,11 @@ test('a shared decision filter ignores wording that appears only in an attachmen
     const log = { thread: sourceId, search: 'harbor' }
 
     expect(yield* lookup({ log })).toMatchObject({ events: [{ sequence: 7, text: 'Harbor map' }] })
-    expect(yield* lookup({ log: { ...log, signal: 'decision' } })).toMatchObject({ events: [] })
+
+    expect(yield* lookup({ log: { ...log, signal: 'decision' } })).toMatchObject({
+      events: [],
+      counts: { user: 0, assistant: 0, tool: 0 },
+    })
   }).pipe(Effect.scoped, Effect.runPromise))
 
 const answer = (text: string) => ({
