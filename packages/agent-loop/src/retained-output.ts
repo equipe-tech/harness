@@ -186,6 +186,14 @@ const expand = (event: ThreadEvent, content: string | undefined) => {
   return { ...event, outcome }
 }
 
+const expandRetained = (
+  event: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,
+  output: typeof Output.Type | undefined,
+) =>
+  output && receipt(event) === output.receipt
+    ? expand(event, Option.getOrUndefined(unpack(output)))
+    : event
+
 const legacy = (filename: string, threadId: ThreadId, event: ThreadEvent, remaining: number) => {
   const text = event._tag === 'ToolCallFinished' ? textOf(event.outcome) : undefined
 
@@ -204,24 +212,22 @@ const legacy = (filename: string, threadId: ThreadId, event: ThreadEvent, remain
 const expandOutputs = Effect.fnUntraced(function* (
   events: ReadonlyArray<ThreadEvent>,
   selected: ReadonlySet<number>,
-  outputs: ReadonlyMap<number, typeof Output.Type>,
+  outputs: ReadonlyMap<number, typeof Output.Type | undefined>,
   id: ThreadId,
   filename?: string,
 ) {
   const result = events.slice()
-  let remaining = readLimit - Array.from(outputs.values()).reduce((sum, row) => sum + row.size, 0)
+
+  let remaining =
+    readLimit - Array.from(outputs.values()).reduce((sum, row) => sum + (row?.size ?? 0), 0)
 
   for (const [index, event] of events.entries()) {
     if (event._tag !== 'ToolCallFinished' || !selected.has(event.sequence)) {
       continue
     }
 
-    const output = outputs.get(event.sequence)
-
-    if (output) {
-      if (receipt(event) === output.receipt) {
-        result[index] = expand(event, Option.getOrUndefined(unpack(output)))
-      }
+    if (outputs.has(event.sequence)) {
+      result[index] = expandRetained(event, outputs.get(event.sequence))
     } else if (filename && remaining > 0) {
       const retained = yield* legacy(filename, id, event, remaining)
 
@@ -293,7 +299,9 @@ export const loadRetainedOutputs = Effect.fnUntraced(function* (
   }
 
   const outputs = new Map(
-    rows.flatMap((row) => Option.toArray(decode(row)).map((output) => [output.sequence, output])),
+    rows.flatMap((row) =>
+      row.sequence === null ? [] : [[row.sequence, Option.getOrUndefined(decode(row))] as const],
+    ),
   )
 
   return yield* expandOutputs(events, new Set(sequences), outputs, id, filename)
