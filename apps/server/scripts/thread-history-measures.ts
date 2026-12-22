@@ -4,14 +4,17 @@ import { memoryBytes, memoryMetric } from './benchmark-memory.ts'
 
 export const round = (value: number) => Math.round(value * 100) / 100
 
-export const distribution = (values: ReadonlyArray<number>) => {
-  const sorted = values.toSorted((left, right) => left - right)
+export const quantile = (values: ReadonlyArray<number>, share: number) =>
+  values.toSorted((left, right) => left - right)[
+    Math.min(values.length - 1, Math.floor(share * values.length))
+  ] ?? Number.NaN
 
-  const at = (share: number) =>
-    round(sorted[Math.min(sorted.length - 1, Math.floor(share * sorted.length))] ?? Number.NaN)
-
-  return { n: sorted.length, min: round(sorted[0] ?? Number.NaN), p50: at(0.5), p95: at(0.95) }
-}
+export const distribution = (values: ReadonlyArray<number>) => ({
+  n: values.length,
+  min: round(quantile(values, 0)),
+  p50: round(quantile(values, 0.5)),
+  p95: round(quantile(values, 0.95)),
+})
 
 export const elapsed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
@@ -24,7 +27,7 @@ export const elapsed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 
 export const megabytes = (bytes: number) => round(bytes / 1_048_576)
 
-export const processUsage = () => {
+export const processTime = () => {
   const cpu = process.cpuUsage()
   const start = performance.now()
 
@@ -32,9 +35,19 @@ export const processUsage = () => {
     const used = process.cpuUsage(cpu)
 
     return {
-      wallMs: round(performance.now() - start),
-      cpuMs: round((used.user + used.system) / 1000),
+      wallMs: performance.now() - start,
+      cpuMs: (used.user + used.system) / 1000,
     }
+  }
+}
+
+export const processUsage = () => {
+  const read = processTime()
+
+  return () => {
+    const { wallMs, cpuMs } = read()
+
+    return { wallMs: round(wallMs), cpuMs: round(cpuMs) }
   }
 }
 

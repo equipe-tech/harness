@@ -227,6 +227,10 @@ _Avoid_: Prompt, permission
 A running process or connection at a provider that caches a prefix of one thread's history. The server can discard it at any time.
 _Avoid_: Provider thread, native session, conversation
 
+**Run checkpoint**:
+A disposable index of event sequences and identifiers that lets a run reconstruct a reduced history after compaction. It contains no message bodies.
+_Avoid_: Cell checkpoint, session snapshot
+
 **Compaction**:
 An event that replaces older entries in the model context with a compiled summary to fit its size. The thread keeps the older events.
 _Avoid_: Summarization, truncation

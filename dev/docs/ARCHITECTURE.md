@@ -82,6 +82,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0086](adr/0086-locate-tool-sources-in-run-checkpoints.md) | Locate tool sources in run checkpoints | Accepted |
 | [0087](adr/0087-size-thread-lock-groups-at-runtime.md) | Size thread lock groups at runtime | Accepted |
 | [0089](adr/0089-compress-large-tool-results.md) | Compress large tool results | Accepted |
+| [0090](adr/0090-keep-replay-checkpoints-small.md) | Keep replay checkpoints small | Accepted |
 
 ADR-0009 and ADR-0011 supersede ADR-0004 and ADR-0008. ADR-0031 supersedes ADR-0006, ADR-0007, and ADR-0010, which superseded ADR-0005. ADR-0033 supersedes items 7 and 11 of ADR-0031. ADR-0034 amends the worker settings rules of ADR-0031 and ADR-0033. ADR-0035 amends the question shape of ADR-0023. ADR-0036 amends the number of ChatGPT credentials in ADR-0016 and the account choice of ADR-0018. ADR-0068 supersedes ADR-0050.
 
@@ -187,7 +188,7 @@ For views too large to compress or containing individually compressed replies, t
 
 A committed append returns its receipt without waiting for a [run checkpoint](../../packages/agent-loop/src/run-checkpoint.ts). One worker per server database saves the latest resident reduction for each queued thread. The queue holds up to 64 distinct thread identifiers and drains on shutdown. A later append can retry a dropped or failed write.
 
-The checkpoint records the cut, earlier sequences still needed, the covered endpoint and count, and identifier fingerprints. A cold run or follower can fetch the earlier events and the range from the cut in one statement that checks the revision and schema. The store validates the returned events and checks later references before using the view. Changes to earlier history clear the checkpoint. A missing, incompatible or damaged index falls back to a full read. [ADR-0081](adr/0081-checkpoint-the-run-history-index.md) describes the format and migration.
+The checkpoint records the cut, earlier sequences still needed, the covered endpoint and count, and identifier fingerprints. A cold run or follower can fetch the earlier events and the range from the cut in one statement that checks the revision and schema. The store validates the returned events and checks later references before using the view. Changes to earlier history clear the checkpoint. A missing, incompatible or damaged index falls back to a full read. [ADR-0081](adr/0081-checkpoint-the-run-history-index.md) describes the format and migration. [ADR-0090](adr/0090-keep-replay-checkpoints-small.md) keeps materialized loop projections in memory. Before a cut, a cold run rebuilds them from the event log.
 
 `ThreadStore.read` always returns the complete history, including for cell replay and cancellation receipts. Standalone stores read the full history for these calls. Reducing a cache entry changes neither the event log nor the compaction policy.
 
