@@ -42,6 +42,7 @@ import { ThreadExecution } from './thread-execution.ts'
 import { ThreadOrganization } from './thread-organization.ts'
 import { browserAssets } from './web-assets.ts'
 import { workspaceHandlers } from './workspace-handlers.ts'
+import { WorkspaceMemory } from './workspace-memory.ts'
 import type { WorkspaceReader } from './workspace.ts'
 
 const securityHeaders = {
@@ -236,6 +237,7 @@ type ServeOptions = {
   readonly workspace: Layer.Layer<WorkspaceReader>
   readonly folders: Layer.Layer<ProjectFolders>
   readonly naming?: Layer.Layer<ProjectNamingStore>
+  readonly memory?: Layer.Layer<WorkspaceMemory>
   readonly sources?: Layer.Layer<MentionSources>
   readonly execution?: Layer.Layer<ThreadExecution>
   readonly status?: Layer.Layer<ServerStatusReader, never, ThreadExecution>
@@ -263,6 +265,7 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
     deletion: choose(options.deletion, ThreadDeletion.readOnly),
     organization: choose(options.organization, ThreadOrganization.readOnly),
     naming: choose(options.naming, ProjectNamingStore.readOnly),
+    memory: choose(options.memory, WorkspaceMemory.readOnly),
     accounts: choose(options.accounts, ProviderAccounts.readOnly),
     github: options.github ?? GitHubConnection.readOnly(GitHubStatus.cases.SignedOut.make({})),
     repositories:
@@ -326,6 +329,7 @@ export const serveWorkspace = (options: ServeOptions) =>
         deletion,
         layers.organization,
         layers.naming,
+        layers.memory,
         accounts,
         github,
         repositories,

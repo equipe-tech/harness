@@ -568,3 +568,41 @@ test('evidence pages continue past an oversized window and a window without reco
     expect(pages[0]).toEqual([])
     expect(pages.flat()).toEqual([10, 9, 8, 7, 5, 3, 1])
   }).pipe(Effect.scoped, Effect.runPromise))
+
+test('a receipt keeps its exact source when its output exceeds the log text limit and names a failed command', () =>
+  Effect.gen(function* () {
+    const { memory, store } = yield* setup
+    const command = ToolCallId.make('tests')
+
+    yield* store.appendBatch(source, [
+      {
+        _tag: 'ItemCompleted',
+        runId,
+        responseId: ResponseId.make('tests'),
+        item: { _tag: 'ToolCall', toolCallId: command, name: 'exec_command', arguments: {} },
+      },
+      {
+        _tag: 'ToolCallFinished',
+        runId,
+        toolCallId: command,
+        outcome: {
+          _tag: 'Completed',
+          content: { exit_code: 1, output: '7'.repeat(9 * 1024 * 1024) },
+        },
+      },
+    ])
+
+    const page = yield* memory.evidence({ project, thread: source })
+    const [receipt] = page.events
+
+    expect(receipt).toMatchObject({
+      label: 'tool result of exec_command',
+      excerpt: 'Call failed',
+    })
+
+    const { sequence } = receipt!.source
+
+    expect((yield* memory.evidence({ project, thread: source, sequence })).events).toEqual([
+      receipt!,
+    ])
+  }).pipe(Effect.scoped, Effect.runPromise))

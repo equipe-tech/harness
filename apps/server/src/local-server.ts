@@ -63,6 +63,7 @@ import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 import { automaticThreadTitle } from './thread-naming.ts'
 import type { ProjectNameSuggestion } from './thread-naming.ts'
 import { threadOrganizationLayer } from './thread-organization.ts'
+import { WorkspaceMemory } from './workspace-memory.ts'
 import { makeWorkspaceNaming } from './workspace-name-generation.ts'
 import { localWorkspace } from './workspace.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
@@ -264,6 +265,7 @@ const serve = Effect.fnUntraced(function* (
     workspace: localWorkspace(database, catalog, { models, tools, accounts, usage }),
     folders,
     naming,
+    memory: Layer.succeed(WorkspaceMemory, threads.memory),
     sources: mentionSourcesLayer(homedir()).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
     ),

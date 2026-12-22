@@ -25,8 +25,8 @@ export const MemorySource = Schema.Struct({
 
 export type MemorySource = typeof MemorySource.Type
 
-const memoryTopicLimit = 80
-const memoryTextLimit = 1200
+export const memoryTopicLimit = 80
+export const memoryTextLimit = 1200
 export const memoryEntryLimit = 64
 
 const field = (limit: number) =>
@@ -58,6 +58,13 @@ export const MemoryView = Schema.Struct({
 })
 
 export type MemoryView = typeof MemoryView.Type
+
+export const MemoryReceipt = Schema.Struct({
+  ...MemoryView.fields,
+  savedId: Schema.NullOr(Schema.NonEmptyString),
+})
+
+export type MemoryReceipt = typeof MemoryReceipt.Type
 
 export const MemoryChange = Schema.Union([
   Schema.Struct({ _tag: Schema.Literal('Configure'), policy: MemoryPolicy }),

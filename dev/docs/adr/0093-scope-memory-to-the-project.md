@@ -25,6 +25,10 @@ Keep user-approved notes separate from the original events. Allow broader recall
 
 The [schema](../../../packages/thread-runtime/src/memory-schema.ts) adds two tables beside the catalog. An empty installation has no notes, private history and no worker access. Archiving a source or changing its history revision hides linked notes from the model. Restoring the same revision can make a note visible again. Deleting the source thread drops linked notes and changes their scope version. Removing a project suspends any saved policy and resets its sharing grants. Local settings and the log have separate lifetimes.
 
+## Workspace access on 2026-12-21
+
+The authenticated [workspace](../../../apps/server/src/workspace-handlers.ts) offers a scoped editor and a source picker. The [picker](../../../apps/web/src/settings/components/MemorySources.ts) can identify a tool receipt by name, sequence and call status. The server keeps arguments and outcome text out of picker responses, including reads of a single sequence. A model's explicit recall of an allowed event follows the history policy above. Preview exposes no notes or evidence and accepts no updates.
+
 ## Alternatives considered
 
 - **Extract notes during every append.** An automatically written summary can discard a future detail and can promote an observation without the user's approval.

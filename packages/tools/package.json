@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./command-exit": "./src/command-exit.ts",
     "./command-session-closure": "./src/command-session-closure.ts",
     "./command-sessions": "./src/command-sessions.ts",
     "./file-mutation-locks": "./src/file-mutation-locks.ts",

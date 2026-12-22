@@ -1,7 +1,14 @@
-import { clipExcerpt, collectLog, readSavedLog } from '@harness/agent-loop/thread-store'
+import {
+  clipExcerpt,
+  collectLog,
+  readSavedLog,
+  outcomeStatus,
+} from '@harness/agent-loop/thread-store'
 import type { ThreadId } from '@harness/contracts/ids'
 import { MemoryError } from '@harness/contracts/memory'
 import type { MemoryEvidence, MemorySource, SourceQuery } from '@harness/contracts/memory'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { exitedWithError } from '@harness/tools/command-exit'
 import { Effect, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
@@ -11,6 +18,23 @@ const windowSize = 128
 const decodeSource = Schema.decodeUnknownEffect(
   Schema.Struct({ revision: Schema.Natural, latest: Schema.Natural }),
 )
+
+const commandTools = new Set(['exec_command', 'background_command', 'write_stdin'])
+
+type Finished = Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>
+
+const callStatus = ({ outcome }: Finished, tool: string | null) =>
+  tool !== null &&
+  commandTools.has(tool) &&
+  outcome._tag === 'Completed' &&
+  exitedWithError(outcome.content)
+    ? 'failed'
+    : outcomeStatus(outcome)
+
+const withoutOutput = (event: ThreadEvent): ThreadEvent =>
+  event._tag === 'ToolCallFinished' && event.outcome._tag === 'Completed'
+    ? { ...event, outcome: { _tag: 'Completed', content: '' } }
+    : event
 
 const missing = () => new MemoryError({ reason: 'MissingSource' })
 
@@ -32,7 +56,9 @@ const readRange = Effect.fnUntraced(function* (
     Effect.catchTag('ToolFailure', () => Effect.succeed(undefined)),
   )
 
-  return events && collectLog(events, range)?.records
+  const records = events && collectLog(events.map(withoutOutput), range)?.records
+
+  return records && { events, records }
 })
 
 const readableRange = Effect.fnUntraced(function* (
@@ -42,15 +68,15 @@ const readableRange = Effect.fnUntraced(function* (
 ) {
   const { through } = range
   let { from } = range
-  let records = yield* readRange(sql, thread, range)
+  let page = yield* readRange(sql, thread, range)
 
-  while (!records && from < through) {
+  while (!page && from < through) {
     from = through - Math.floor((through - from) / 2)
 
-    records = yield* readRange(sql, thread, { from, through })
+    page = yield* readRange(sql, thread, { from, through })
   }
 
-  return { from, records }
+  return { from, ...(page ?? { events: [], records: [] }) }
 })
 
 export const sourcePage = Effect.fnUntraced(function* (
@@ -70,17 +96,33 @@ export const sourcePage = Effect.fnUntraced(function* (
 
   const { revision, latest } = yield* decodeSource(source)
 
-  const { from, records = [] } = yield* readableRange(sql, thread, bounds(latest, before, sequence))
+  const { from, events, records } = yield* readableRange(
+    sql,
+    thread,
+    bounds(latest, before, sequence),
+  )
+
+  const calls = new Map(
+    events.flatMap((event) =>
+      event._tag === 'ToolCallFinished' ? [[event.sequence, event] as const] : [],
+    ),
+  )
 
   const selected = records.slice(-pageSize).reverse()
   const prior = records.length > pageSize ? selected.at(-1)?.sequence : from
 
   return {
-    events: selected.map((entry) => ({
-      source: { thread, sequence: entry.sequence, revision },
-      label: entry.label,
-      excerpt: clipExcerpt(entry.text, sequence === undefined ? 280 : 2000).toWellFormed(),
-    })),
+    events: selected.map((entry) => {
+      const call = calls.get(entry.sequence)
+
+      return {
+        source: { thread, sequence: entry.sequence, revision },
+        label: entry.label,
+        excerpt: call
+          ? `Call ${callStatus(call, entry.tool)}`
+          : clipExcerpt(entry.text, sequence === undefined ? 280 : 2000).toWellFormed(),
+      }
+    }),
     ...(sequence === undefined && prior !== undefined && prior > 1 && { before: prior }),
   } satisfies MemoryEvidence
 })
