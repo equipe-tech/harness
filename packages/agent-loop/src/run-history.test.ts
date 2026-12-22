@@ -606,6 +606,26 @@ test('a detail ahead of the run shares the budget with the run view', () =>
     expect(yield* cache.detail(thread)).toBe(detail)
   }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
+test('a run reuses the events that a detail read after its complete history', () =>
+  Effect.gen(function* () {
+    const { cache, read, insert } = yield* scenario(24_000)
+
+    yield* read()
+
+    yield* cache.watch(thread)
+
+    yield* cache.detail(thread)
+
+    yield* insert(thread, 13, { _tag: 'InputAccepted', inputId: queued, runId: current })
+
+    const detail = yield* cache.detail(thread)
+    const active = yield* read()
+
+    expect(sequencesOf(detail)).toEqual([...complete, 13])
+    expect(active.at(-1)).toBe(detail?.at(-1))
+    expect((yield* cache.detail(thread))?.at(-1)).toBe(detail?.at(-1))
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
 test('a detail that cannot fit beside the run view is complete and leaves the run in place', () =>
   Effect.gen(function* () {
     const { cache, read } = yield* scenario(2500)

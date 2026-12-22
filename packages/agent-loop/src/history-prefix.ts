@@ -63,20 +63,16 @@ export const extendHistory = (
   detail: (Version & Pick<CachedHistory, 'events'>) | undefined,
 ) => {
   const { prefix } = cached
+  const end = prefix?.events.at(-1)?.sequence ?? 0
+  const ahead = detail && (detail.events.at(-1)?.sequence ?? 0) >= end
+  const source = prefix && !ahead ? { ...cached, events: prefix.events } : detail
+  const added = reuseHeld(source, cached, tail.events)
 
-  const added = reuseHeld(
-    prefix ? { ...cached, events: prefix.events } : detail,
-    cached,
-    tail.events,
+  const shared = added.reduce(
+    (sum, event, index) =>
+      event.sequence > end || event === tail.events[index] ? sum : sum + (tail.sizes[index] ?? 0),
+    0,
   )
-
-  const shared = prefix
-    ? added.reduce(
-        (sum, event, index) =>
-          event === tail.events[index] ? sum : sum + (tail.sizes[index] ?? 0),
-        0,
-      )
-    : 0
 
   return {
     ...cached,
