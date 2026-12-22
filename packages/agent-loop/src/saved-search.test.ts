@@ -528,7 +528,7 @@ test('reopening a database without search storage installs it and keeps the post
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
 
 test('a wait receipt stays hidden when the recall of its cell is on the previous search page', () =>
-  isolated((store) =>
+  isolated((store, db) =>
     Effect.gen(function* () {
       const cellId = CellId.make('1')
       const wait = ToolCallId.make('wait')
@@ -559,6 +559,15 @@ test('a wait receipt stays hidden when the recall of its cell is on the previous
       ])
 
       expect(positions(yield* lookup(store, 'harbor'))).toEqual([1])
+
+      expect(
+        db
+          .query(
+            `SELECT through, (SELECT COUNT(*) FROM thread_search_records WHERE source = 'tool')
+            FROM thread_search_state`,
+          )
+          .values(),
+      ).toEqual([[517, 0]])
     }),
   ))
 
