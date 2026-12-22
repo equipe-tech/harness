@@ -56,7 +56,8 @@ const decodeTask = Schema.decodeUnknownSync(
 const yaml = <A>(path: string, decode: (value: unknown) => A) =>
   Effect.promise(async () => decode(Bun.YAML.parse(await Bun.file(path).text())))
 
-const corpus = ({ sessions }: ReturnType<typeof decodeSessions>) => {
+export const corpus = (data: unknown) => {
+  const { sessions } = decodeSessions(data)
   const events: Array<ThreadEventData> = []
   const sources = new Map<number, string>()
   const identifiers = new Set<string>()
@@ -286,12 +287,7 @@ const evaluate = Effect.fnUntraced(function* (
 
   const filename = join(directory, 'threads.sqlite')
 
-  const sessions = yield* yaml(
-    join(root, 'registry', 'personas', persona, 'life_sim.yaml'),
-    decodeSessions,
-  )
-
-  const source = corpus(sessions)
+  const source = yield* yaml(join(root, 'registry', 'personas', persona, 'life_sim.yaml'), corpus)
   const thread = ThreadId.make(persona)
   const storage = yield* open(filename, seed(filename, thread, source))
   const tasks = yield* loadTasks(root, persona, source)
