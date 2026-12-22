@@ -1,0 +1,187 @@
+import { InputId, ThreadId } from '@harness/contracts/ids'
+import { Cache, Effect, Schema, Stream } from 'effect'
+
+import { renderedTurnsEvent, revealTurnEvent } from './components/HistoryWindow.ts'
+import { TimelinePositions } from './services/TimelinePositions.ts'
+import type { ReadingPosition } from './services/TimelinePositions.ts'
+import { cancelTimelineGlide, onTimelineNavigation } from './timeline-glide.ts'
+import { isNearTimelineEnd, turnScrollTarget } from './timeline-scroll.ts'
+
+export const TimelineSelection = Schema.Struct({
+  id: ThreadId,
+  turn: Schema.Natural,
+  retained: Schema.optionalKey(Schema.Boolean),
+  pending: Schema.optionalKey(InputId),
+  input: Schema.optionalKey(InputId),
+})
+
+type Selection = typeof TimelineSelection.Type
+
+const readingPosition = (timeline: HTMLElement): ReadingPosition | null => {
+  if (isNearTimelineEnd(timeline)) {
+    return null
+  }
+
+  const top = timeline.getBoundingClientRect().top
+  const pages = [...timeline.querySelectorAll<HTMLElement>('[data-page]')]
+  const page = pages.find((row) => row.getBoundingClientRect().bottom > top) ?? pages.at(-1)
+  const key = page?.dataset['page']
+
+  if (!page || key === undefined) {
+    return null
+  }
+
+  const entries = page.querySelectorAll<HTMLElement>(':scope > [data-entry]')
+  const entry = [...entries].find((row) => row.getBoundingClientRect().bottom > top)
+
+  return {
+    page: key,
+    entry: entry?.dataset['entry'],
+    offset: (entry ?? page).getBoundingClientRect().top - top,
+  }
+}
+
+const restoreReading = (timeline: HTMLElement, position: ReadingPosition) => {
+  const page = timeline.querySelector<HTMLElement>(`[data-page="${position.page}"]`)
+
+  if (!page) {
+    return false
+  }
+
+  const row =
+    position.entry === undefined
+      ? page
+      : page.querySelector<HTMLElement>(`[data-entry="${position.entry}"]`)
+
+  if (!row) {
+    timeline.scrollTop = timeline.scrollHeight
+
+    return true
+  }
+
+  timeline.scrollTop +=
+    row.getBoundingClientRect().top - timeline.getBoundingClientRect().top - position.offset
+
+  return true
+}
+
+const trackReading = (
+  timeline: HTMLElement,
+  initial: ReadingPosition | null,
+  signal: AbortSignal,
+) => {
+  let reading = initial
+  let waiting: ReadingPosition | null = null
+
+  const capture = () => {
+    if (waiting === null && timeline.clientHeight > 0) {
+      reading = readingPosition(timeline)
+    }
+  }
+
+  const rendered = () => {
+    if (waiting && restoreReading(timeline, waiting)) {
+      waiting = null
+    }
+  }
+
+  onTimelineNavigation(timeline, signal, () => {
+    waiting = null
+  })
+
+  timeline.addEventListener(renderedTurnsEvent, rendered, { signal })
+
+  timeline.addEventListener('scroll', capture, { passive: true, signal })
+
+  const open = (retained = false) => {
+    waiting = null
+
+    if (reading) {
+      if (restoreReading(timeline, reading)) {
+        return
+      }
+
+      waiting = reading
+
+      if (
+        !timeline.dispatchEvent(
+          new CustomEvent(revealTurnEvent, { detail: reading.page, cancelable: true }),
+        )
+      ) {
+        return
+      }
+
+      if (retained) {
+        return
+      }
+
+      waiting = null
+    }
+
+    timeline.scrollTop = timeline.scrollHeight
+
+    reading = null
+  }
+
+  return { open, capture, position: () => reading }
+}
+
+export const trackTimelinePosition = Effect.fnUntraced(function* (
+  timeline: HTMLElement,
+  initial: Selection,
+  changes: Stream.Stream<Selection>,
+) {
+  if (!('querySelector' in timeline)) {
+    return
+  }
+
+  const positions = yield* TimelinePositions
+  const saved = yield* Cache.get(positions, initial.id)
+  const controller = new AbortController()
+  const reader = trackReading(timeline, saved, controller.signal)
+
+  yield* Effect.addFinalizer(() => {
+    controller.abort()
+
+    return Cache.set(positions, initial.id, reader.position())
+  })
+
+  let previous: Selection | undefined
+
+  yield* Stream.runForEach(changes, (current) =>
+    Effect.sync(() => {
+      const last = previous
+
+      previous = current
+
+      if (last === undefined || (last.retained && !current.retained)) {
+        reader.open(current.retained)
+
+        return
+      }
+
+      if (current.pending && current.pending !== last.pending) {
+        cancelTimelineGlide(timeline)
+      }
+
+      if (current.turn === last.turn) {
+        return
+      }
+
+      cancelTimelineGlide(timeline)
+
+      if (current.input !== undefined && current.input !== last.pending) {
+        reader.open()
+
+        return
+      }
+
+      timeline.scrollTo({
+        top: turnScrollTarget(timeline, current.turn) ?? timeline.scrollHeight,
+        behavior: 'instant',
+      })
+
+      reader.capture()
+    }),
+  )
+})

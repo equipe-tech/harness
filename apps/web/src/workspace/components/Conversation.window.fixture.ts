@@ -4,6 +4,7 @@ import { Effect, Schema } from 'effect'
 import { FetchHttpClient } from 'effect/http'
 import { BrowserHost, Html } from 'effect/ui/html'
 
+import { TimelinePositions } from '../services/TimelinePositions.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
 import { turnPreviews } from '../turns.ts'
 import { conversation } from './Conversation.ts'
@@ -73,6 +74,7 @@ const workerHistory = Array.from({ length: 300 }, (_, index): TimelineEntry => (
 const fixtureProps = Schema.Struct({
   count: Schema.Natural,
   completed: Schema.Boolean,
+  reading: Schema.Boolean,
   code: Schema.Boolean,
   worker: Schema.Boolean,
   thoughts: Schema.Boolean,
@@ -114,6 +116,15 @@ const continuation: ReadonlyArray<TimelineEntry> = [
   },
 ]
 
+const finalReply = (sequence: number): TimelineEntry => ({
+  _tag: 'Message',
+  role: 'Assistant',
+  text: 'All done.' + '\n\nMore detail.'.repeat(40),
+  sequence,
+  sentAt: null,
+  final: true,
+})
+
 const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail => ({
   id: ThreadId.make('history'),
   project: '/workspace',
@@ -122,7 +133,7 @@ const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail =>
   provider: 'Codex',
   status: props.completed ? 'Done' : 'Running',
   lastActivityAt: null,
-  sequence: 601 + count,
+  sequence: 601 + count + (props.reading ? 1 : 0),
   runStartedAt: null,
   model: 'codex',
   thinking: 'medium',
@@ -138,6 +149,7 @@ const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail =>
       open: !props.completed,
       steps: Array.from({ length: count }, (_, index) => stepAt(index, props)),
     },
+    ...(props.reading ? [finalReply(602 + count)] : []),
   ],
 })
 
@@ -169,16 +181,32 @@ const codeReply = (thread: ThreadDetail, saved: boolean): ThreadDetail => {
 const Fixture = Html.component({
   name: 'ConversationFixture',
   props: fixtureProps,
-  model: Schema.Struct({ count: Schema.Natural, prompted: Schema.Boolean }),
-  message: Schema.Literals(['Appended', 'Prompted', 'Removed']),
+  model: Schema.Struct({
+    count: Schema.Natural,
+    prompted: Schema.Boolean,
+    away: Schema.Boolean,
+    returned: Schema.Boolean,
+  }),
+  message: Schema.Literals(['Appended', 'Prompted', 'Removed', 'Switched']),
 }).make({
-  init: ($) => ({ count: $.props.count, prompted: false }),
+  init: ($) => ({ count: $.props.count, prompted: false, away: false, returned: false }),
   update: ($, message) =>
-    message === 'Prompted'
-      ? $.evolve({ prompted: true })
-      : $.evolve({ count: (count) => count + (message === 'Appended' ? 1 : -1) }),
-  view: (h, { count, prompted }) => {
+    message === 'Switched'
+      ? $.evolve({ away: (away) => !away, returned: true })
+      : message === 'Prompted'
+        ? $.evolve({ prompted: true })
+        : $.evolve({ count: (count) => count + (message === 'Appended' ? 1 : -1) }),
+  view: (h, { count, prompted, away, returned }) => {
     const previous = detail(count, h.props)
+
+    if (away) {
+      return h.main
+        .class('sheet')
+        .children(
+          h.button.id('back').on('click', 'Switched').children('Back'),
+          conversation(h, { ...previous, id: ThreadId.make('other') }, false, [], 'Full'),
+        )
+    }
 
     if (h.props.code) {
       return h.main
@@ -209,14 +237,17 @@ const Fixture = Html.component({
 
       return h.main
         .class('sheet')
-        .children(conversation(h, worker, false, [], 'Full', 'Worker conversation'))
+        .children(conversation(h, worker, false, [], 'Full', { label: 'Worker conversation' }))
     }
 
     return h.main.class('sheet').children(
+      h.props.reading && h.button.id('switch').on('click', 'Switched').children('Switch'),
       h.button.id('append').on('click', 'Appended').children('Append'),
       h.props.count === 49 && h.button.id('remove').on('click', 'Removed').children('Remove'),
       h.props.completed && h.button.id('prompt').on('click', 'Prompted').children('Prompt'),
-      conversation(h, thread, false, [], h.props.zen ? 'Zen' : 'Full'),
+      conversation(h, thread, false, [], h.props.zen ? 'Zen' : 'Full', {
+        retained: returned && !prompted,
+      }),
       TurnNavigator(h, { props: { turns: turnPreviews(thread.timeline) } }),
       h.div.class('composer-area').children(
         JumpToLatest(h, {
@@ -233,6 +264,7 @@ Effect.gen(function* () {
     {
       count: Number(document.body.dataset['count'] ?? 150),
       completed: document.body.hasAttribute('data-completed'),
+      reading: document.body.hasAttribute('data-reading'),
       code: document.body.hasAttribute('data-code'),
       worker: document.body.hasAttribute('data-worker'),
       thoughts: document.body.hasAttribute('data-thoughts'),
@@ -246,6 +278,7 @@ Effect.gen(function* () {
   yield* Effect.never
 }).pipe(
   Effect.scoped,
+  Effect.provide(TimelinePositions.layer),
   Effect.provide(WorkspaceClient.layer),
   Effect.provide(FetchHttpClient.layer),
   Effect.runFork,

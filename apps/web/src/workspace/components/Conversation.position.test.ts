@@ -1,0 +1,104 @@
+import { beforeAll, expect, test } from 'bun:test'
+
+import { conversationFixture, waitFor } from './Conversation.window.test-utils.ts'
+
+let fixture: string
+
+beforeAll(async () => {
+  fixture = await conversationFixture()
+})
+
+const openConversation = async (page: Bun.WebView) => {
+  await page.navigate(
+    'data:text/html,<title>Reading</title><body data-tall data-reading data-completed>',
+  )
+
+  await page.evaluate(fixture)
+
+  await page.evaluate(`(() => {
+    window.view = () => document.querySelector('.timeline')
+    window.atEnd = () => view().scrollHeight - view().scrollTop - view().clientHeight < 1
+    window.reply = () => view().querySelector('[data-turn="43"] .message-assistant')
+    window.offset = () => reply().getBoundingClientRect().top - view().getBoundingClientRect().top
+    window.click = id => document.getElementById(id).click()
+  })()`)
+}
+
+test('opens a long reply at its end and follows the updated end on return', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
+
+  await openConversation(page)
+
+  expect(await waitFor(page, 'view().scrollTop > 0 && atEnd()')).toBe(true)
+
+  await page.evaluate('click("switch")')
+
+  expect(await waitFor(page, 'document.querySelector("#back") && atEnd()')).toBe(true)
+
+  await page.evaluate('click("back")')
+
+  expect(await waitFor(page, 'document.querySelector("#switch") && atEnd()')).toBe(true)
+
+  await page.evaluate('click("prompt")')
+
+  expect(await waitFor(page, 'view().textContent.includes("Next task") && atEnd()')).toBe(true)
+})
+
+test('restores the visible part of an offscreen reply after another thread and a new turn', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
+
+  await openConversation(page)
+
+  expect(await waitFor(page, 'view().scrollTop > 0 && !reply()')).toBe(true)
+
+  await page.cdp('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+  })
+
+  await page.click('[aria-label="Task 21"]')
+
+  expect(
+    await waitFor(
+      page,
+      `reply() && view().querySelector('[data-turn="41"]') && offset() > 0 && offset() < 250`,
+    ),
+  ).toBe(true)
+
+  await page.evaluate(`new Promise(resolve => {
+    view().addEventListener('scroll', () => resolve(true), { once: true })
+    view().scrollTop += offset() + 93
+  })`)
+
+  expect(await waitFor(page, 'Math.abs(offset() + 93) < 1')).toBe(true)
+
+  await page.evaluate('click("switch")')
+
+  expect(await waitFor(page, 'document.querySelector("#back") && !reply()')).toBe(true)
+
+  await page.evaluate('click("back")')
+
+  expect(
+    await waitFor(
+      page,
+      'reply() && Math.abs(offset() + 93) < 1 && !document.querySelector(".jump-latest").inert',
+    ),
+  ).toBe(true)
+
+  await page.evaluate(`new Promise(resolve => {
+    view().addEventListener('scroll', () => resolve(true), { once: true })
+    view().scrollTop += 60
+  })`)
+
+  await page.evaluate('click("prompt")')
+
+  expect(
+    await waitFor(
+      page,
+      'view().textContent.includes("Next task") && reply() && Math.abs(offset() + 153) < 1',
+    ),
+  ).toBe(true)
+
+  await page.evaluate('document.querySelector(".jump-latest-button").click()')
+
+  expect(await waitFor(page, 'atEnd() && document.querySelector(".jump-latest").inert')).toBe(true)
+})

@@ -335,7 +335,7 @@ const threadView = (
   })
 
   return [
-    conversation(h, data, markRead, workers, display, undefined, pending, retry),
+    conversation(h, data, markRead, workers, display, { pending, retry, retained: thread.waiting }),
     hasMultipleTurns(data.timeline) && h.lazy(turnNavigator, data.timeline, data.id, display),
     area.onMount(InsetTimeline({ pending: pending?.inputId ?? null })),
   ]

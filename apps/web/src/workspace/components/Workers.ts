@@ -290,7 +290,9 @@ const workerView = <M>(h: Html.H<M>, view: PanelView, id: ThreadId) => {
   const { detail } = view
 
   return AsyncResult.isSuccess(detail) && detail.value.id === id
-    ? conversation(h, detail.value, view.markRead, [], view.workDisplay, 'Worker conversation')
+    ? conversation(h, detail.value, view.markRead, [], view.workDisplay, {
+        label: 'Worker conversation',
+      })
     : workspaceNotice(h, view.workspace, detail, id)
 }
 

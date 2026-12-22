@@ -6,6 +6,18 @@ export const cancelTimelineGlide = (timeline: EventTarget) => {
   }
 }
 
+export const onTimelineNavigation = (
+  timeline: HTMLElement,
+  signal: AbortSignal,
+  cancel: () => void,
+) => {
+  timeline.addEventListener(cancelGlideEvent, cancel, { signal })
+
+  for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+    timeline.parentElement?.addEventListener(event, cancel, { passive: true, signal })
+  }
+}
+
 export const timelineGlide = (
   timeline: HTMLElement,
   signal: AbortSignal,
@@ -31,11 +43,7 @@ export const timelineGlide = (
 
   timeline.addEventListener('scrollend', settled, { signal })
 
-  timeline.addEventListener(cancelGlideEvent, cancel, { signal })
-
-  for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
-    timeline.parentElement?.addEventListener(event, cancel, { passive: true, signal })
-  }
+  onTimelineNavigation(timeline, signal, cancel)
 
   return {
     active: () => pending !== undefined,

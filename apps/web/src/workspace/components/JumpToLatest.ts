@@ -8,7 +8,7 @@ import { icon } from '#components/Icon'
 import { followTimeline, releaseFollowEvent } from '../timeline-follow.ts'
 import type { FollowChange } from '../timeline-follow.ts'
 import { timelineGlide } from '../timeline-glide.ts'
-import { turnAnchor } from './Conversation.ts'
+import { turnAnchor } from '../timeline-scroll.ts'
 
 const Progress = Schema.Struct({
   sequence: Schema.Number,
