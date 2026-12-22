@@ -231,7 +231,7 @@ const pairs = (isolated: boolean) => {
         throw new Error('Missing replay for checkpoint comparison.')
       }
 
-      return round(prior.wallMs - sample.wallMs)
+      return prior.wallMs - sample.wallMs
     })
 
     return {

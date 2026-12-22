@@ -18,7 +18,11 @@ import { searchTerms } from './memory-retrieval.ts'
 const profiles = ['alex', 'morgan', 'riley'] as const
 
 const SessionId = Schema.Union([Schema.NonEmptyString, Schema.Natural])
-const identifier = (value: typeof SessionId.Type) => String(value).padStart(6, '0')
+
+const identifier = (value: typeof SessionId.Type) =>
+  /^\d+$/.test(String(value)) ? String(value).padStart(6, '0') : String(value)
+
+const probe = `indexwarmup${crypto.randomUUID().replaceAll('-', '')}`
 
 const decodeSessions = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -95,14 +99,30 @@ const corpus = ({ sessions }: ReturnType<typeof decodeSessions>) => {
 
 type Corpus = ReturnType<typeof corpus>
 
-const loadTasks = Effect.fnUntraced(function* (root: string, persona: string, source: Corpus) {
-  const { facts } = yield* yaml(
-    join(root, 'registry', 'personas', persona, 'facts.yaml'),
-    decodeFacts,
-  )
+export const factLinks = (data: unknown, known: ReadonlySet<string>) => {
+  const { facts } = decodeFacts(data)
+  const links = new Map(facts.map(({ id, source_session_ids }) => [id, source_session_ids]))
 
-  const links = new Map(
-    facts.map(({ id, source_session_ids }) => [id, source_session_ids.map(identifier)]),
+  if (links.size !== facts.length) {
+    throw new Error('Duplicate fact')
+  }
+
+  return (required: ReadonlyArray<number>) =>
+    Array.from(new Set(required), (fact) => {
+      const sessions = links.get(fact)?.map(identifier)
+
+      if (!sessions || sessions.some((id) => !known.has(id))) {
+        throw new Error(`Missing source for fact ${fact}`)
+      }
+
+      return sessions
+    })
+}
+
+const loadTasks = Effect.fnUntraced(function* (root: string, persona: string, source: Corpus) {
+  const evidenceFor = yield* yaml(
+    join(root, 'registry', 'personas', persona, 'facts.yaml'),
+    (data) => factLinks(data, source.identifiers),
   )
 
   return yield* Effect.forEach(
@@ -111,19 +131,8 @@ const loadTasks = Effect.fnUntraced(function* (root: string, persona: string, so
       Effect.gen(function* () {
         const file = String(n).padStart(3, '0') + '.yaml'
         const task = yield* yaml(join(root, 'tests', persona, file), decodeTask)
-        const search = searchTerms(task.test)
 
-        const evidence = task.load_bearing_facts.map((fact) => {
-          const sessions = links.get(fact)
-
-          if (!sessions || sessions.some((id) => !source.identifiers.has(id))) {
-            throw new Error(`Missing source for ${persona} task ${n}`)
-          }
-
-          return sessions
-        })
-
-        return { search, evidence }
+        return { search: searchTerms(task.test), evidence: evidenceFor(task.load_bearing_facts) }
       }),
   )
 })
@@ -214,7 +223,7 @@ const seed = Effect.fnUntraced(function* (filename: string, thread: ThreadId, so
   const before = size.get()?.bytes
   const start = performance.now()
 
-  yield* store.searchLog(thread, { search: 'indexwarmup' }, () => [])
+  yield* store.searchLog(thread, { search: probe }, () => [])
 
   const buildMs = round(performance.now() - start)
   const after = size.get()?.bytes
@@ -257,7 +266,7 @@ const verifyLookup = Effect.fnUntraced(function* (store: ThreadStore['Service'],
     })
 
   const result = yield* store
-    .searchLog(thread, { search: 'indexwarmup' }, () => [])
+    .searchLog(thread, { search: probe }, () => [])
     .pipe(Effect.provideService(Statement.CurrentTransformer, check))
 
   if (!indexed || loaded || result.events.length) {
