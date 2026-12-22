@@ -372,9 +372,7 @@ test('readers share settled summaries but reject reused revision and checkpoint 
       expect(yield* project(second)).toBe(hot)
       expect(yield* project(first)).toBe(hot)
 
-      external.exec(
-        "UPDATE threads SET title = 'Changed'; UPDATE thread_projection_revisions SET workspace = 0",
-      )
+      external.run("UPDATE threads SET title = 'Changed'")
 
       const changed = yield* project(yield* read)
 
@@ -383,11 +381,9 @@ test('readers share settled summaries but reject reused revision and checkpoint 
 
       external.run('UPDATE threads SET title = ?', [`  ${'長'.repeat(200)}`])
 
-      external.exec(`
-        UPDATE thread_projection_revisions SET workspace = 0;
-        DELETE FROM workspace_changes;
-        UPDATE workspace_change_cursor SET sequence = 0;
-      `)
+      external.run('DELETE FROM workspace_changes')
+
+      external.run('UPDATE workspace_change_cursor SET epoch = ?', [checkpoint(hot)?.epoch ?? null])
 
       return { second, hot }
     }).pipe(
@@ -413,13 +409,9 @@ test('readers share settled summaries but reject reused revision and checkpoint 
 
       external.run("UPDATE workspace_change_cursor SET epoch = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'")
 
-      external.run('UPDATE thread_projection_revisions SET workspace = -1')
+      expect((yield* read).revision).toBeDefined()
 
-      expect((yield* read).revision).toBeUndefined()
-
-      external.exec(
-        'UPDATE thread_projection_revisions SET workspace = 0; DROP TRIGGER projection_threads_update',
-      )
+      external.run('DROP TRIGGER workspace_change_threads_update')
 
       const fallback = yield* read
 

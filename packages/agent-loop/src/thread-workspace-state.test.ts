@@ -237,7 +237,7 @@ test('reopening compatible workspace triggers keeps the resume cursor and tracks
       yield* sql`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('live', 1, '{"_tag":"InputQueued","inputId":"a","text":"First"}', 10)`
 
       const [cursor] =
-        yield* sql<WorkspaceCheckpoint>`SELECT epoch, sequence FROM workspace_change_cursor`
+        yield* sql<WorkspaceCheckpoint>`SELECT epoch, (SELECT max(sequence) FROM workspace_changes) AS sequence FROM workspace_change_cursor`
 
       return cursor ?? (yield* Effect.die('Missing workspace cursor'))
     }).pipe(
@@ -348,7 +348,7 @@ test('isolates projection revisions across external commits, rolls back cleanly 
 
       const read = firstRow(yield* snapshot).readSequence
 
-      external.run('DROP TRIGGER IF EXISTS projection_threads_update')
+      external.run('DROP TRIGGER IF EXISTS workspace_change_threads_update')
 
       yield* snapshot
 
@@ -362,7 +362,7 @@ test('isolates projection revisions across external commits, rolls back cleanly 
       const independent = tasks !== null && tasks === (yield* database.taskProgress(null))
 
       external.run(
-        'CREATE TRIGGER projection_threads_update AFTER UPDATE ON threads BEGIN SELECT 1; END',
+        'CREATE TRIGGER workspace_change_threads_update AFTER UPDATE ON threads BEGIN SELECT 1; END',
       )
 
       yield* snapshot

@@ -2,7 +2,8 @@ import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { Effect } from 'effect'
+import { RunId, ThreadId } from '@harness/contracts/ids'
+import { Effect, FileSystem } from 'effect'
 
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import { ThreadStore } from './thread-store.ts'
@@ -157,30 +158,61 @@ test('the journal survives worker reopen and resets after interrupted or substit
     Effect.runPromise,
   ))
 
-test('compaction keeps the entire retained interval and rejects a cursor one change too old', () =>
+test('batched trimming bounds the journal without extending the replay limit', () =>
   withJournal((read, db) =>
     Effect.gen(function* () {
       const cursor = yield* baseline(read)
 
+      const bounds = db.query(
+        'SELECT min(sequence), max(sequence), count(*) FROM workspace_changes',
+      )
+
       db.exec(`
-        WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM ids WHERE n < 4097)
+        WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM ids WHERE n < 4351)
         INSERT INTO threads SELECT 'id-' || n, NULL FROM ids;
       `)
 
-      const current = { ...cursor, sequence: 4097 }
+      expect(bounds.values()).toEqual([[1, 4351, 4351]])
 
-      expect(
-        db.query('SELECT min(sequence), max(sequence), count(*) FROM workspace_changes').values(),
-      ).toEqual([[2, 4097, 4096]])
+      expect(yield* read({ ...cursor, sequence: 254 })).toEqual({
+        cursor: { ...cursor, sequence: 4351 },
+        changes: null,
+      })
 
-      expect(yield* read(cursor)).toEqual({ cursor: current, changes: null })
+      db.exec("INSERT INTO threads VALUES ('id-4352', NULL)")
 
-      const retained = yield* read({ ...cursor, sequence: 1 })
+      expect(bounds.values()).toEqual([[257, 4352, 4096]])
+
+      const current = { ...cursor, sequence: 4352 }
+
+      expect(yield* read({ ...cursor, sequence: 255 })).toEqual({ cursor: current, changes: null })
+
+      const retained = yield* read({ ...cursor, sequence: 256 })
 
       expect(retained?.changes?.length).toBe(4096)
-      expect(retained?.changes?.[0]).toEqual({ kind: 'Thread', id: 'id-2' })
-      expect(retained?.changes?.at(-1)).toEqual({ kind: 'Thread', id: 'id-4097' })
+      expect(retained?.changes?.[0]).toEqual({ kind: 'Thread', id: 'id-257' })
+      expect(retained?.changes?.at(-1)).toEqual({ kind: 'Thread', id: 'id-4352' })
       expect(yield* read(current)).toEqual({ cursor: current, changes: [] })
+    }),
+  ))
+
+test('a deleted journal tail cannot hide a change that reuses its sequence', () =>
+  withJournal((read, db) =>
+    Effect.gen(function* () {
+      db.exec("INSERT INTO threads VALUES ('one', NULL), ('two', NULL)")
+
+      const before = yield* baseline(read)
+
+      db.exec(`
+        DELETE FROM workspace_changes WHERE sequence = 2;
+        UPDATE threads SET title = 'changed' WHERE id = 'one';
+      `)
+
+      const next = yield* baseline(read)
+
+      expect([before.sequence, next.sequence]).toEqual([2, 2])
+      expect(next.epoch).not.toBe(before.epoch)
+      expect(yield* read(before)).toEqual({ cursor: next, changes: null })
     }),
   ))
 
@@ -206,7 +238,7 @@ test('invalid cursors, missing entries and malformed rows never give partial del
 
       expect(yield* read({ ...cursor, sequence: 2 })).toEqual(reset)
 
-      db.exec('UPDATE workspace_change_cursor SET sequence = 9007199254740992')
+      db.exec('UPDATE workspace_changes SET sequence = 9007199254740992 WHERE sequence = 3')
 
       expect(yield* read(current)).toBeNull()
 
@@ -221,7 +253,7 @@ test('a two-key move at the safe integer limit starts a fresh epoch', () =>
     Effect.gen(function* () {
       db.exec(`
         INSERT INTO threads VALUES ('first', NULL);
-        UPDATE workspace_change_cursor SET sequence = 9007199254740989;
+        INSERT INTO workspace_changes VALUES (9007199254740990, 'Thread', 'first');
       `)
 
       const before = yield* baseline(read)
@@ -231,15 +263,13 @@ test('a two-key move at the safe integer limit starts a fresh epoch', () =>
       const next = yield* baseline(read)
 
       expect(next.epoch).not.toBe(before.epoch)
-      expect(next.sequence).toBe(2)
       expect(yield* read(before)).toEqual({ cursor: next, changes: null })
 
-      expect(yield* read({ ...next, sequence: 0 })).toEqual({
-        cursor: next,
-        changes: [
-          { kind: 'Thread', id: 'first' },
-          { kind: 'Thread', id: 'second' },
-        ],
+      db.exec("UPDATE threads SET title = 'changed'")
+
+      expect(yield* read(next)).toEqual({
+        cursor: { ...next, sequence: next.sequence + 1 },
+        changes: [{ kind: 'Thread', id: 'second' }],
       })
     }),
   ))
@@ -460,6 +490,87 @@ test('restoring identical trigger SQL cannot hide an untracked write from a prio
         expect(current.epoch).not.toBe(previous.epoch)
         expect(yield* read(previous)).toEqual({ cursor: current, changes: null })
       }),
+    )
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))
+
+test('opening a database from the previous release retires its counters and requires a snapshot', () =>
+  Effect.gen(function* () {
+    const filename = yield* seedCatalog
+    const epoch = 'a'.repeat(32)
+
+    yield* open(filename, (_read, db) =>
+      Effect.sync(() => {
+        db.exec(`
+          DROP TABLE workspace_change_cursor;
+          CREATE TABLE workspace_change_cursor (
+            singleton INTEGER PRIMARY KEY, sources TEXT, epoch TEXT, sequence INTEGER, schema_cookie INTEGER
+          );
+          INSERT INTO workspace_change_cursor VALUES (1, '', '${epoch}', 7, 0);
+          DROP TRIGGER workspace_change_rotate;
+          CREATE TRIGGER workspace_change_rotate AFTER UPDATE OF sequence ON workspace_change_cursor BEGIN SELECT 1; END;
+          CREATE TRIGGER projection_threads_insert AFTER INSERT ON threads
+            BEGIN UPDATE thread_projection_revisions SET workspace = workspace + 1; END;
+        `)
+      }),
+    )
+
+    yield* open(filename, (read, db) =>
+      Effect.gen(function* () {
+        const cursor = yield* baseline(read)
+
+        expect(yield* read({ epoch, sequence: 7 })).toEqual({ cursor, changes: null })
+
+        db.exec("INSERT INTO threads VALUES ('one', NULL)")
+
+        expect((yield* read(cursor))?.changes).toEqual([{ kind: 'Thread', id: 'one' }])
+
+        expect(db.query('SELECT workspace FROM thread_projection_revisions').values()).toEqual([
+          [0],
+        ])
+      }),
+    )
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))
+
+test('an ordinary append writes three pages after the journal reaches its limit', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = yield* seedCatalog
+    const id = ThreadId.make('0b3f7c1e-5a2d-4e8f-9c61-7d2a4b6e8f10')
+
+    yield* Effect.gen(function* () {
+      const store = yield* ThreadStore
+      using external = new Database(filename)
+
+      const append = store.appendBatch(id, [
+        { _tag: 'ProviderAccountChanged', runId: RunId.make('run') },
+      ])
+
+      yield* append
+
+      external.exec(`
+        WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM ids WHERE n < 4100)
+        INSERT INTO threads SELECT 'id-' || n, NULL FROM ids;
+        PRAGMA wal_checkpoint(TRUNCATE);
+      `)
+
+      yield* Effect.replicateEffect(append, 4)
+
+      const wal = yield* fs.readFile(`${filename}-wal`)
+
+      expect((wal.length - 32) / 4120).toBe(12)
+    }).pipe(
+      Effect.provide(ThreadStore.sqlite(filename)),
+      Effect.provide(threadDatabaseWorkers(filename)),
     )
   }).pipe(
     Effect.scoped,

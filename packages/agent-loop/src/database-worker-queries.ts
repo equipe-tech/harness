@@ -17,6 +17,7 @@ import {
   workerTaskProjection,
 } from './open-task-runs.ts'
 import { workspaceStateTriggers } from './thread-workspace-state.ts'
+import { latestWorkspaceChange } from './workspace-change-journal.ts'
 
 type TaskCache = {
   schemaVersion: number
@@ -144,8 +145,8 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
     .query<{ readonly name: string }, []>(
       `SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events', 'thread_starts', 'thread_workspace_state')
       UNION ALL SELECT name FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'thread_events' AND name IN (${triggerList})
-      UNION ALL SELECT 'journal' FROM pragma_table_info('workspace_change_cursor')
-        WHERE name IN ('epoch', 'sequence') GROUP BY 1 HAVING count(*) = 2
+      UNION ALL SELECT 'journal' FROM pragma_table_info('workspace_change_cursor') state, pragma_table_info('workspace_changes') change
+        WHERE state.name = 'epoch' AND change.name = 'sequence'
       UNION ALL SELECT 'thread_workspace_state.last_terminal' FROM pragma_table_info('thread_workspace_state') WHERE name = 'last_terminal'
       UNION ALL SELECT 'thread_starts.revision' FROM pragma_table_info('thread_starts') WHERE name = 'revision'
       UNION ALL SELECT 'threads.project' FROM pragma_table_info('threads') WHERE name = 'project'
@@ -294,7 +295,11 @@ const resolveWorkspaceCache = (db: Database, cache: WorkerQueryCache): Workspace
 const isCheckpoint = Schema.is(WorkspaceCheckpoint)
 
 const readCheckpoint = (db: Database) => {
-  const rows = db.query('SELECT epoch, sequence FROM workspace_change_cursor LIMIT 2').all()
+  const rows = db
+    .query(
+      `SELECT epoch, ${latestWorkspaceChange} AS sequence FROM workspace_change_cursor LIMIT 2`,
+    )
+    .all()
 
   return rows.length === 1 && isCheckpoint(rows[0]) ? rows[0] : undefined
 }
