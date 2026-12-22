@@ -1,8 +1,7 @@
-import { ThreadId } from '@harness/contracts/ids'
-import type { RunId, ToolCallId } from '@harness/contracts/ids'
+import type { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ResponseDecision, ThreadEventData } from '@harness/contracts/thread-event'
 import { Clock, Deferred, Duration, Effect, Fiber, Option, Result, Stream } from 'effect'
-import type { Scope, TxReentrantLock } from 'effect'
+import type { Scope, Semaphore, TxReentrantLock } from 'effect'
 
 import { askTool, decodeAsk } from './ask-tool.ts'
 import { ProviderError } from './model-provider.ts'
@@ -10,16 +9,11 @@ import type { ModelProvider, ModelRequest, ProviderEvent } from './model-provide
 import { traceModelResponse } from './model-response-span.ts'
 import { promptCharacters } from './prompt-characters.ts'
 import type { QuotaLedger } from './quota-ledger.ts'
-import {
-  decodeTask,
-  decodeWorkerMessage,
-  delegateToolName,
-  messageWorkerTool,
-  workerMessageEvent,
-} from './task-delegation.ts'
 import type { ResponseItem } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 import type { makeToolPipeline, ToolOutcomeProjection } from './tool-pipeline.ts'
+import { workerCallStages } from './worker-calls.ts'
+import type { CallStage, RunWait, StagedCall } from './worker-calls.ts'
 import type { WorkerDelegation } from './worker-delegation.ts'
 
 export type Run = {
@@ -33,6 +27,7 @@ export type Run = {
 export type Streaming = {
   readonly _tag: 'Streaming'
   readonly run: Run
+  readonly gate: Semaphore.Semaphore
   readonly request: ModelRequest
   readonly refresh: Effect.Effect<ModelRequest>
   readonly pendingWorkers: ReadonlySet<ThreadId>
@@ -47,13 +42,6 @@ export type Streaming = {
 type ToolFiber = Fiber.Fiber<void, ThreadStoreError>
 
 type ResponseEnded = Extract<ProviderEvent, { _tag: 'ResponseEnded' }>
-
-type RunWait = Extract<
-  ThreadEventData,
-  { _tag: 'QuestionAsked' | 'TaskDelegated' | 'WorkerMessaged' }
->
-
-type StagedCall = Extract<ResponseItem, { _tag: 'ToolCall' }>
 
 const unsettledWait = {
   QuestionAsked: 'The response did not finish asking the question.',
@@ -112,23 +100,11 @@ export const makeResponseRunner = (
   observeQuota: typeof QuotaLedger.Service.observe,
   delegation?: WorkerDelegation,
 ) => {
-  const taskLimit = delegation?.taskLimit
-
   const closeItem = (
     { run, request, stop, executeCall }: Streaming,
     item: ResponseItem,
     scope: Scope.Scope,
-    stage: Readonly<
-      Record<
-        'question' | 'message',
-        (item: StagedCall) => Effect.Effect<void, ThreadStoreError>
-      > & {
-        task: (
-          item: StagedCall,
-          plan: WorkerDelegation['plan'],
-        ) => Effect.Effect<void, ThreadStoreError>
-      }
-    >,
+    stages: ReadonlyMap<string, CallStage>,
   ) =>
     Effect.gen(function* () {
       const { threadId, runId, responseId } = request
@@ -150,20 +126,10 @@ export const makeResponseRunner = (
 
       run.callIds.add(toolCallId)
 
-      if (name === askTool.name) {
-        yield* stage.question(item)
+      const stage = stages.get(name)
 
-        return Option.none<ToolFiber>()
-      }
-
-      if (delegation !== undefined && name === delegateToolName) {
-        yield* stage.task(item, delegation.plan)
-
-        return Option.none<ToolFiber>()
-      }
-
-      if (delegation !== undefined && name === messageWorkerTool.name) {
-        yield* stage.message(item)
+      if (stage !== undefined) {
+        yield* stage(item)
 
         return Option.none<ToolFiber>()
       }
@@ -201,16 +167,6 @@ export const makeResponseRunner = (
             })
             .pipe(Effect.asVoid)
 
-        const workerCalls = () => waits.filter((wait) => wait._tag !== 'QuestionAsked')
-
-        const atCapacity = () =>
-          taskLimit !== undefined && pendingWorkers.size + workerCalls().length >= taskLimit
-
-        const workerCallLimit =
-          pendingWorkers.size === 0
-            ? `One response can make at most ${taskLimit} worker calls. Make the rest after these return.`
-            : `At most ${taskLimit} worker calls can be pending at once. Make the rest after these return.`
-
         const question = ({ toolCallId, arguments: args }: StagedCall) => {
           const decoded = decodeAsk(args)
 
@@ -235,78 +191,22 @@ export const makeResponseRunner = (
           return Effect.void
         }
 
-        const task = (
-          { toolCallId, arguments: args }: StagedCall,
-          plan: WorkerDelegation['plan'],
-        ) =>
-          Effect.gen(function* () {
-            const decoded = decodeTask(args)
-
-            if (Result.isFailure(decoded)) {
-              return yield* refuse(toolCallId, decoded.failure)
-            }
-
-            if (atCapacity()) {
-              return yield* refuse(toolCallId, workerCallLimit)
-            }
-
-            const planned = yield* Effect.result(plan(request, decoded.success))
-
-            if (Result.isFailure(planned)) {
-              return yield* refuse(toolCallId, planned.failure.message)
-            }
-
-            waits.push({
-              _tag: 'TaskDelegated',
-              runId: request.runId,
-              toolCallId,
-              worker: ThreadId.make(crypto.randomUUID()),
-              ...planned.success,
-            })
-          })
-
-        const message = ({ toolCallId, arguments: args }: StagedCall) =>
-          Effect.gen(function* () {
-            const decoded = decodeWorkerMessage(args)
-
-            if (Option.isNone(decoded)) {
-              return yield* refuse(
-                toolCallId,
-                'Message_worker requires a worker ID and a non-empty text.',
-              )
-            }
-
-            const { worker } = decoded.value
-
-            if (
-              pendingWorkers.has(worker) ||
-              workerCalls().some((call) => call.worker === worker)
-            ) {
-              return yield* refuse(
-                toolCallId,
-                'A worker takes one message at a time. Send the next message after this one returns.',
-              )
-            }
-
-            if (atCapacity()) {
-              return yield* refuse(toolCallId, workerCallLimit)
-            }
-
-            const event = workerMessageEvent(yield* store.readForRun(request.threadId), {
-              runId: request.runId,
-              toolCallId,
-              ...decoded.value,
-            })
-
-            if (Option.isNone(event)) {
-              return yield* refuse(
-                toolCallId,
-                `No worker has the ID ${worker}. Use the worker ID from a delegate or message_worker result, or from a worker that the user mentions.`,
-              )
-            }
-
-            waits.push(event.value)
-          })
+        const stages = new Map<string, CallStage>([
+          [askTool.name, question],
+          ...(delegation === undefined
+            ? []
+            : workerCallStages({
+                store,
+                project,
+                delegation,
+                request,
+                waits,
+                pendingWorkers,
+                gate: phase.gate,
+                cancel: phase.run.cancel,
+                refuse,
+              })),
+        ])
 
         const receive = (event: ProviderEvent) =>
           Effect.gen(function* () {
@@ -345,11 +245,7 @@ export const makeResponseRunner = (
               case 'ItemClosed': {
                 produced = true
 
-                const tool = yield* closeItem(phase, event.item, toolScope, {
-                  question,
-                  task,
-                  message,
-                })
+                const tool = yield* closeItem(phase, event.item, toolScope, stages)
 
                 toolsRan ||= event.item._tag === 'ToolCall'
 

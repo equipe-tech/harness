@@ -186,6 +186,7 @@ export class AgentLoop extends Context.Service<
             const phase: Streaming = {
               _tag: 'Streaming',
               run,
+              gate,
               ...prepared,
               pendingWorkers: new Set(
                 projectPendingCalls(history, run.id).map(({ worker }) => worker),

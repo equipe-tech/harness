@@ -278,11 +278,11 @@ A Markdown file that names a worker role and holds its instructions. A project d
 _Avoid_: Subagent, custom agent, skill, which is a `SKILL.md` that a thread reads
 
 **Task**:
-A unit of work that a coordinator delegates to one worker. It is open until the worker run ends, is cancelled, or pauses, or until the coordinator run stops.
+A unit of work that a coordinator delegates to one worker. It is open until the worker run ends, is cancelled, or pauses, or until the coordinator stops that worker or its own run stops.
 _Avoid_: Job, ticket, dispatch
 
 **Worker call**:
-A `delegate` or `message_worker` tool call of a coordinator. It is pending until the worker replies.
+A `delegate` or `message_worker` tool call of a coordinator. It is pending until the worker replies or its task closes.
 _Avoid_: Dispatch, invocation
 
 **Worker reply**:
@@ -294,8 +294,12 @@ A pending question of a worker. It reaches the coordinator as a worker reply, an
 _Avoid_: Escalation, approval request
 
 **Worker message**:
-A text that a coordinator sends to one of its workers. It answers a worker question, or it delegates a new task to a worker that finished.
+A text that a coordinator sends to one of its workers. It answers a worker question, or it delegates a new task to a worker that finished or was stopped.
 _Avoid_: Mail, steer, follow-up, which names an input delivery
+
+**Worker stop**:
+A `stop_worker` call of a coordinator. It closes the open task of one worker and asks the server to cancel its run. The worker may still finish an operation that is already running.
+_Avoid_: Kill, cancel, which names Stop by a user
 
 **Withdrawn input**:
 A queued input of a worker thread that the server removed before a run accepted it, because no open task holds it. No model request carries its text.

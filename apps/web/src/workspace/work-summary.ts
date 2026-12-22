@@ -72,6 +72,8 @@ const callName = (tool: Tool) => {
       return 'delegated task'
     case 'WorkerMessage':
       return 'worker message'
+    case 'WorkerStop':
+      return 'worker stop'
     case 'Other':
       return name.trim() || 'unknown tool'
     default:
@@ -152,6 +154,7 @@ const verbs: Record<Tool['kind'], readonly [running: string, done: string, bare:
   Question: ['Asking', 'Asked', 'a question'],
   Task: ['Delegated', 'Delegated', 'a task'],
   WorkerMessage: ['Told a worker', 'Told a worker', ''],
+  WorkerStop: ['Stopping', 'Stopped', 'a worker'],
   Other: ['Calling', 'Called', ''],
 }
 

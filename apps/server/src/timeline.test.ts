@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { CellId, InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import { CellId, InputId, ResponseId, RunId, ToolCallId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import type { Schema } from 'effect'
@@ -583,4 +583,24 @@ test('keeps the question of a saved single-question ask call that recorded no Qu
       },
     ],
   })
+})
+
+test('shows a stopped worker as a stop step and its delegated task as cancelled', () => {
+  const worker = ThreadId.make('timeline-worker')
+  const delegate = ToolCallId.make('delegate-call')
+
+  const events: ReadonlyArray<ThreadEventData> = [
+    ...input,
+    call('delegate-call', 'delegate', { task: 'Count the files.' }),
+    { _tag: 'TaskDelegated', runId, toolCallId: delegate, worker, task: 'Count the files.' },
+    call('stop-call', 'stop_worker', { worker }),
+    { _tag: 'TaskFinished', runId, toolCallId: delegate },
+    finished('delegate-call', { _tag: 'Cancelled' }),
+    finished('stop-call', { _tag: 'Completed', content: 'Stop requested.' }),
+  ]
+
+  expect(steps(events)).toEqual([
+    ['Task', 'Cancelled'],
+    ['WorkerStop', 'Completed'],
+  ])
 })

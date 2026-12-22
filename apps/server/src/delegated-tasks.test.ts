@@ -40,7 +40,7 @@ import {
   withOtherProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
-import { pollUntil, run, serve, threadProject } from './scenario.test-utils.ts'
+import { capture, pollUntil, run, serve, threadProject } from './scenario.test-utils.ts'
 import { makeThreadCancellation } from './thread-cancellation.ts'
 import type { RunOwner } from './thread-cancellation.ts'
 import { projectWork } from './timeline.ts'
@@ -73,12 +73,6 @@ const project = Effect.gen(function* () {
 
 const delegate = () =>
   Stream.make(toolCall('delegate', 'summarize', { task }), responseEnded('ToolUse'))
-
-const capture = (requested: Deferred.Deferred<ModelRequest>) => (request: ModelRequest) =>
-  Stream.fromEffect(Deferred.succeed(requested, request)).pipe(
-    Stream.drain,
-    Stream.concat(Stream.make(responseEnded())),
-  )
 
 test('runs a delegated task in a worker thread and returns its result to the same run', async () => {
   const continued = Deferred.makeUnsafe<ModelRequest>()
@@ -1030,6 +1024,55 @@ const unstoppedWorkers: ReadonlyArray<readonly [ThreadId, ReadonlyArray<ThreadEv
   [ThreadId.make('running-worker'), accepted],
   [ThreadId.make('waiting-worker'), asked],
 ]
+
+test('retries a failed worker stop once per tick and gives up after ten attempts', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, cwd } = yield* savedTask(accepted.slice(0, 1), cancelledCoordinator)
+      const other = yield* createCoordinator(database, cwd)
+
+      yield* save(database, other, [
+        ...parked.slice(0, -1),
+        { _tag: 'TaskDelegated', runId, toolCallId, worker: busyWorker, task },
+      ])
+
+      const attempts = yield* Queue.unbounded<InputId>()
+      const coordinator = yield* ownerlessCoordinator(other)
+
+      const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+        ...noCancellation,
+        submit: () => Effect.succeed(taskInput),
+        resume: () => Effect.void,
+        isRunning: (thread) => coordinator.isRunning(thread) || thread === other,
+        withdrawInput: (_, input) =>
+          Queue.offer(attempts, input).pipe(
+            Effect.andThen(Effect.fail(new WorkspaceError({ reason: 'Unavailable' }))),
+          ),
+      })
+
+      yield* Effect.forkScoped(tasks.watch)
+
+      yield* nextMaintenance
+
+      yield* coordinator.reconcileBeforeTick(tasks.wake)
+
+      expect(yield* Queue.clear(attempts)).toEqual([taskInput])
+
+      const perTick: Array<number> = []
+
+      for (let tick = 0; tick < 10; tick++) {
+        yield* nextMaintenance
+
+        yield* TestClock.adjust('1 second')
+
+        yield* coordinator.reconcileBeforeTick(tasks.wake)
+
+        perTick.push((yield* Queue.clear(attempts)).length)
+      }
+
+      expect(perTick).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 1, 0])
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
 
 test('stops at server start each worker run and queued input that no open task of its coordinator holds', async () => {
   const result = await run(

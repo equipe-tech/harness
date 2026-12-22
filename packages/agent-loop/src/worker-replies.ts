@@ -25,6 +25,33 @@ const replyEvents = (
   { _tag: 'ToolCallFinished', runId, toolCallId: call.toolCallId, outcome },
 ]
 
+type CollectedReply = {
+  readonly threadId: ThreadId
+  readonly task: DelegatedTask
+  readonly call: WorkerCall
+  readonly reply: WorkerReply
+}
+
+export const commitWorkerReply = Effect.fnUntraced(function* (
+  store: ThreadStore['Service'],
+  project: ToolOutcomeProjection,
+  { threadId, task, call, reply }: CollectedReply,
+) {
+  const output = captureOutput()
+
+  const outcome = yield* project(reply.outcome, {
+    threadId,
+    runId: call.runId,
+    toolCallId: call.toolCallId,
+  }).pipe(Effect.provideService(RetainToolOutput, output.retain))
+
+  return yield* store.appendBatch(
+    threadId,
+    replyEvents(task, call, reply, outcome),
+    output.forOutcome(outcome),
+  )
+})
+
 export const collectWorkerReplies = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   threadId: ThreadId,
@@ -49,19 +76,12 @@ export const collectWorkerReplies = Effect.fnUntraced(function* (
         return []
       }
 
-      const output = captureOutput()
-
-      const outcome = yield* project(reply.value.outcome, {
+      return yield* commitWorkerReply(store, project, {
         threadId,
-        runId: pending.runId,
-        toolCallId: pending.toolCallId,
-      }).pipe(Effect.provideService(RetainToolOutput, output.retain))
-
-      return yield* store.appendBatch(
-        threadId,
-        replyEvents(task, pending, reply.value, outcome),
-        output.forOutcome(outcome),
-      )
+        task,
+        call: pending,
+        reply: reply.value,
+      })
     }),
   )
 

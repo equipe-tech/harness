@@ -34,6 +34,7 @@ const toolIcons: Record<Tool['kind'], IconName> = {
   Question: 'question',
   Task: 'delegate',
   WorkerMessage: 'delegate',
+  WorkerStop: 'remove',
   Other: 'tool',
 }
 

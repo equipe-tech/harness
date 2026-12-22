@@ -8,7 +8,7 @@ import { Context, Layer, Option, Result, Schema, SchemaIssue } from 'effect'
 
 import { speeds, thinkingLevels } from './model-provider.ts'
 import type { ModelCapability } from './model-provider.ts'
-import { isQueuedInput, submittedInput } from './thread-projections.ts'
+import { isQueuedInput, pendingInput, submittedInput } from './thread-projections.ts'
 import {
   latestResponseSequence,
   projectOpenTasks,
@@ -71,7 +71,7 @@ export const delegateTool = (models: ReadonlyArray<ModelCapability>) =>
   toolDefinition({
     name: delegateToolName,
     description: [
-      'Delegate one task to a worker agent and wait for its reply. The worker starts without this conversation, in the same working directory. The result names the worker. It holds the final message of the worker, or a question that the worker asks before it continues. Answer a question with message_worker. Call delegate several times in one response to run tasks in parallel.',
+      'Delegate one task to a worker agent and wait for its reply. The worker starts without this conversation, in the same working directory. The result names the worker. It holds the final message of the worker, or a question that the worker asks before it continues. Answer a question with message_worker. Call delegate several times in one response to run tasks in parallel. Each reply resumes you when it arrives, and the other calls show as still working.',
       'name sets the role of the worker for all its tasks. worker, the default, has your work tools. readonly can only read, search, find files, and recall. It has no shell, so put any diff it must judge in the task. Other names are agent definitions, .agents/agents/<name>.md in the working directory or ~/.agents/agents. One adds instructions and can set read-only, model, thinking, and speed.',
       'The worker uses your model, thinking level, and speed unless you or its role set them. It keeps them for every later message. Models:',
       ...models.flatMap((model) => (model.retired === true ? [] : [modelChoice(model)])),
@@ -92,7 +92,7 @@ const MessageArguments = Schema.Struct({
 export const messageWorkerTool = toolDefinition({
   name: 'message_worker',
   description:
-    'Send text to one of your workers and wait for its reply. A worker that asked a question takes the text as the answer. A worker that finished takes it as a new task and keeps its conversation. The result has the form of a delegate result. If the answer to a worker question does not follow from the task or from the instructions of the user, call ask first.',
+    'Send text to one of your workers and wait for its reply. A worker that asked a question takes the text as the answer. A worker that finished takes it as a new task and keeps its conversation. A worker that is still working takes no message, so call stop_worker first to redirect it. The result has the form of a delegate result. If the answer to a worker question does not follow from the task or from the instructions of the user, call ask first.',
   inputSchema: MessageArguments,
 })
 
@@ -141,6 +141,9 @@ const projectWorkerSettings = (events: ReadonlyArray<ThreadEvent>, worker: Threa
     (event): event is DelegatedTask & { readonly settings: ThreadSettings } =>
       event._tag === 'TaskDelegated' && event.worker === worker && event.settings !== undefined,
   )?.settings
+
+export const unknownWorker = (worker: ThreadId) =>
+  `No worker has the ID ${worker}. Use the worker ID from a delegate or message_worker result, or from a worker that the user mentions.`
 
 export const decodeWorkerMessage = (input: Schema.Json) =>
   decodeMessage(input).pipe(
@@ -243,7 +246,7 @@ const isReplyEvent = (event: ThreadEvent): event is ReplyEvent =>
   event._tag === 'RunCancelled' ||
   (event._tag === 'RunPaused' && event.pendingEnd === undefined)
 
-const lastAssistantText = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
+export const lastAssistantText = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
   const last = events.findLast(
     (event) =>
       event._tag === 'ItemCompleted' &&
@@ -401,16 +404,18 @@ export const taskContinuation = (
   const since = latestResponseSequence(events, runId)
   const open = projectOpenTasks(events, runId)
   const pending = open.some((task) => task.pending !== undefined)
-  const waiting = open.some((task) => task.pending === undefined)
+  const steered = pending && pendingInput(events).some(({ delivery }) => delivery === 'Interrupt')
 
-  const ready = events.some(
-    (event) =>
-      event.sequence > since &&
-      (event._tag === 'TaskAsked' ||
-        (!pending && event._tag === 'TaskFinished') ||
-        (waiting && event._tag === 'QuestionAnswered')) &&
-      event.runId === runId,
-  )
+  const ready =
+    steered ||
+    events.some(
+      (event) =>
+        event.sequence > since &&
+        (event._tag === 'TaskAsked' ||
+          event._tag === 'TaskFinished' ||
+          (open.length > 0 && event._tag === 'QuestionAnswered')) &&
+        event.runId === runId,
+    )
 
   return ready ? 'Ready' : pending ? 'Waiting' : 'Idle'
 }
@@ -425,28 +430,34 @@ export const projectStoppedTasks = (
     const replied =
       result?._tag === 'ToolCallFinished' &&
       result.runId === runId &&
+      result.toolCallId === calls.at(-1)?.toolCallId &&
       result.outcome._tag !== 'Cancelled'
 
     return replied ? [] : calls.map(workerInput)
   })
 
+export const closeTask = (
+  runId: RunId,
+  { task, pending }: OpenTask,
+): ReadonlyArray<ThreadEventData> => [
+  { _tag: 'TaskFinished', runId, toolCallId: task.toolCallId },
+  ...(pending
+    ? [
+        {
+          _tag: 'ToolCallFinished',
+          runId,
+          toolCallId: pending.toolCallId,
+          outcome: { _tag: 'Cancelled' },
+        } as const,
+      ]
+    : []),
+]
+
 export const closeOpenTasks = (
   events: ReadonlyArray<ThreadEvent>,
   runId: RunId,
 ): ReadonlyArray<ThreadEventData> =>
-  projectOpenTasks(events, runId).flatMap(({ task, pending }): ReadonlyArray<ThreadEventData> => [
-    { _tag: 'TaskFinished', runId, toolCallId: task.toolCallId },
-    ...(pending
-      ? [
-          {
-            _tag: 'ToolCallFinished',
-            runId,
-            toolCallId: pending.toolCallId,
-            outcome: { _tag: 'Cancelled' },
-          } as const,
-        ]
-      : []),
-  ])
+  projectOpenTasks(events, runId).flatMap((task) => closeTask(runId, task))
 
 export const recordRunEnd = (
   store: ThreadStore['Service'],

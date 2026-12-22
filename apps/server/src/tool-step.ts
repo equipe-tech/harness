@@ -89,6 +89,7 @@ export const toolTargets = new Map<string, ToolTarget>([
   ['ask', { keys: [], describe: savedSingleQuestion }],
   ['delegate', described('Task', 'task')],
   ['message_worker', described('WorkerMessage', 'text')],
+  ['stop_worker', described('WorkerStop')],
 ])
 
 export const describeToolCall = (name: string, args: Schema.Json): ToolDescription =>

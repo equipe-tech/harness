@@ -124,7 +124,7 @@ test('fills only pending worker slots and leaves synchronous replies in call ord
       outcome: {
         _tag: 'Completed',
         content:
-          'Worker tests is still working. Do not message it. Its result will update automatically. Answer waiting workers now with message_worker, or ask the user first if needed.',
+          'Worker tests is still working. Do not message it. Its result will update automatically. Answer waiting workers now with message_worker, or ask the user first if needed. To stop or redirect it, call stop_worker. If you have nothing else to do, end your response, and its reply resumes you.',
       },
     },
     questionResult,

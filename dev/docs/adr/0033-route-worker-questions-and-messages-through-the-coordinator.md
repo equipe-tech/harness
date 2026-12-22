@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-07
 
-**Status:** Accepted. Item 4 and the wait rules in items 7, 11, and 15 are superseded by [ADR-0056](0056-resume-the-coordinator-on-worker-questions.md). [ADR-0088](0088-preserve-worker-answers-during-command-session-recovery.md) supersedes the pause rule in item 2 for command session recovery after a committed end.
+**Status:** Accepted. Item 4 and the wait rules in items 7, 11, and 15 are superseded by [ADR-0056](0056-resume-the-coordinator-on-worker-questions.md). [ADR-0088](0088-preserve-worker-answers-during-command-session-recovery.md) supersedes the pause rule in item 2 for command session recovery after a committed end. [ADR-0102](0102-stop-workers-and-resume-on-each-reply.md) supersedes item 11.
 
 **Supersedes:** items 7 and 11 of [ADR-0031](0031-delegate-tasks-to-worker-threads-through-thread-history.md), and its consequences on worker questions and worker messages. Amends items 2, 4, 6, 8, and 10 and the second invariant of the same ADR.
 
@@ -111,3 +111,5 @@ Worker-to-worker messages, delegation from a worker, and a coordinator that work
 
 - 2026-12-07: [ADR-0034](0034-choose-worker-thread-settings-per-task.md) amends item 7. The server no longer copies the settings of the coordinator to an existing worker, and a worker keeps the settings of its first task. The worker input carries the provider account of a worker call only when the saved worker model has the provider of the saved coordinator model.
 - 2026-12-08: A validated user mention is a second source of a worker thread ID. The user can mention a worker of the addressed coordinator, and the server accepts it only when the history of that coordinator delegated a task to the worker, finished workers included. The request projection adds a note with the worker thread ID after the user text. The note dispatches nothing and promises no delivery, so item 13 stands: only a worker call starts or continues a worker. See [ADR-0040](0040-carry-mentions-as-ranges-over-the-input-text.md).
+
+- 2026-12-22: [ADR-0102](0102-stop-workers-and-resume-on-each-reply.md) supersedes item 11 and amends items 1, 5, and 10. `stop_worker` also closes a task, and the server stops its worker as item 10 describes. An `Interrupt` input resumes a coordinator with pending calls. The consequence that a coordinator cancels its own run to stop its workers no longer applies.

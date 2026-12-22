@@ -21,6 +21,7 @@ export const ToolKind = Schema.Literals([
   'Question',
   'Task',
   'WorkerMessage',
+  'WorkerStop',
   'Other',
 ])
 
