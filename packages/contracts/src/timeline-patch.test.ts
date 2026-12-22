@@ -100,3 +100,17 @@ test('several edits address the held timeline and keep every unchanged entry', (
 
   expect(patched?.[1]).toBe(before[2])
 })
+
+test('removing an early entry while a reply arrives sends only the reply', () => {
+  const middle = [message(3, 'Three'), message(4, 'Four'), message(5, 'Five')]
+  const before = [message(1, 'One'), message(2, 'Two'), ...middle]
+  const after = [message(1, 'One'), ...middle, message(6, 'Six')]
+  const patch = diffTimeline(before, after)
+
+  expect(patch).toEqual([
+    { _tag: 'Entries', at: 1, remove: 1, insert: [] },
+    { _tag: 'Entries', at: 5, remove: 0, insert: [message(6, 'Six')] },
+  ])
+
+  expect(patchTimeline(before, patch)).toEqual(after)
+})

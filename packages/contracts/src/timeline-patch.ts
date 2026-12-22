@@ -42,21 +42,27 @@ const changedRange = <A>(before: ReadonlyArray<A>, after: ReadonlyArray<A>): Spl
   return { at, remove: before.length - at - kept, insert: after.slice(at, after.length - kept) }
 }
 
-const replaceEntry = (
+const entryKey = ({ _tag, sequence }: TimelineEntry) => `${_tag}:${sequence}`
+
+const keepEntry = (
   at: number,
   before: TimelineEntry | undefined,
   after: TimelineEntry,
-): Edit => {
-  if (before?._tag !== 'Work' || after._tag !== 'Work' || before.sequence !== after.sequence) {
-    return { _tag: 'Entries', at, remove: 1, insert: [after] }
+): ReadonlyArray<Edit> | undefined => {
+  if (Equal.equals(before, after)) {
+    return []
   }
 
-  return {
-    _tag: 'Steps',
-    entry: at,
-    work: Struct.omit(after, ['_tag', 'steps']),
-    ...changedRange(before.steps, after.steps),
-  }
+  return before?._tag === 'Work' && after._tag === 'Work'
+    ? [
+        {
+          _tag: 'Steps',
+          entry: at,
+          work: Struct.omit(after, ['_tag', 'steps']),
+          ...changedRange(before.steps, after.steps),
+        },
+      ]
+    : undefined
 }
 
 export const diffTimeline = (before: Timeline, after: Timeline): TimelinePatch => {
@@ -65,25 +71,42 @@ export const diffTimeline = (before: Timeline, after: Timeline): TimelinePatch =
   }
 
   const { at, remove, insert } = changedRange(before, after)
-  const replaced = Math.min(remove, insert.length)
+  const end = at + remove
 
-  const edits = insert.slice(0, replaced).flatMap((entry, index) => {
-    const previous = before[at + index]
+  const positions = new Map(
+    before.slice(at, end).map((entry, index) => [entryKey(entry), at + index]),
+  )
 
-    return Equal.equals(previous, entry) ? [] : [replaceEntry(at + index, previous, entry)]
-  })
+  const edits: Array<Edit> = []
+  let next = at
+  let added: Array<TimelineEntry> = []
 
-  return remove === insert.length
-    ? edits
-    : [
-        ...edits,
-        {
-          _tag: 'Entries',
-          at: at + replaced,
-          remove: remove - replaced,
-          insert: insert.slice(replaced),
-        },
-      ]
+  const replaceUntil = (index: number) => {
+    if (index > next || added.length > 0) {
+      edits.push({ _tag: 'Entries', at: next, remove: index - next, insert: added })
+    }
+
+    added = []
+  }
+
+  for (const entry of insert) {
+    const index = positions.get(entryKey(entry)) ?? -1
+    const kept = index < next ? undefined : keepEntry(index, before[index], entry)
+
+    if (kept) {
+      replaceUntil(index)
+
+      edits.push(...kept)
+
+      next = index + 1
+    } else {
+      added.push(entry)
+    }
+  }
+
+  replaceUntil(end)
+
+  return edits
 }
 
 const applySplice = <A>(items: ReadonlyArray<A>, { at, remove, insert }: Splice<A>) =>
