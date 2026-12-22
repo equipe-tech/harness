@@ -1,13 +1,14 @@
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
 
 import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
-import { Config, Data, Effect, Fiber, FileSystem, Option, Schedule } from 'effect'
+import { Config, Deferred, Effect, Fiber, FileSystem, Option } from 'effect'
 
 import { localDatabase, readServerState } from './local-connection.ts'
 import { desktopBuild, serverPort } from './local-server.ts'
 import { registration, ServiceError, serviceProgram } from './service-manager.ts'
 import type { userService } from './service-manager.ts'
 import { prepareRegistration } from './service-registration.ts'
+import { waitForServer } from './service-startup.ts'
 import { stopConfirmedService } from './service-stop.ts'
 
 export type ServiceOperation = 'install' | 'status' | 'restart' | 'uninstall'
@@ -49,36 +50,6 @@ const installFile = Effect.fnUntraced(function* (
 
   yield* fs.rename(draft, manager.file)
 }, Effect.scoped)
-
-class Starting extends Data.TaggedError('Starting') {}
-
-const waitForServer = (manager: Manager, database: string, previous: number) =>
-  Effect.gen(function* () {
-    const state = yield* readServerState(database)
-
-    if (Option.isSome(state) && state.value.pid !== previous) {
-      const { pid } = yield* manager.inspect
-
-      if (pid === state.value.pid) {
-        return state.value
-      }
-    }
-
-    return yield* new Starting()
-  }).pipe(
-    Effect.retry({
-      while: (error) => error._tag === 'Starting',
-      schedule: Schedule.spaced('150 millis'),
-      times: 100,
-    }),
-    Effect.mapError((error) =>
-      error._tag === 'Starting'
-        ? new ServiceError({
-            message: 'Could not confirm startup. Check harness service status and the server port.',
-          })
-        : error,
-    ),
-  )
 
 const describe = (pid: number, url: URL) => `Harness service running at ${url} (pid ${pid}).`
 
@@ -170,6 +141,7 @@ const perform = Effect.fnUntraced(function* (
   action: ServiceOperation,
   database: string,
   manager: Manager,
+  started: Effect.Effect<unknown>,
   target?: DesktopTarget,
 ) {
   const current = yield* inspectService(database, manager, confirmedSocket(action, target))
@@ -185,11 +157,18 @@ const perform = Effect.fnUntraced(function* (
   yield* prepareChange(action, manager)
 
   if (target && action !== 'install') {
-    return yield* changeConfirmedService(action, database, manager, target, current.pid)
+    return yield* changeConfirmedService(action, database, manager, started, target, current.pid)
   }
 
   if (action !== 'uninstall') {
-    return yield* startService(action, manager, database, current, target?.entry ?? Bun.main)
+    return yield* startService(
+      action,
+      manager,
+      database,
+      started,
+      current,
+      target?.entry ?? Bun.main,
+    )
   }
 
   if (current.loaded) {
@@ -205,6 +184,7 @@ const changeConfirmedService = Effect.fnUntraced(function* (
   action: 'uninstall' | 'restart',
   database: string,
   manager: Manager,
+  started: Effect.Effect<unknown>,
   target: DesktopTarget,
   pid: number,
 ) {
@@ -233,6 +213,8 @@ const changeConfirmedService = Effect.fnUntraced(function* (
 
   yield* start
 
+  yield* started
+
   const ready = yield* waitForServer(manager, database, pid)
 
   if (target.upgradeBuild && ready.desktopBuild !== target.upgradeBuild) {
@@ -245,19 +227,8 @@ const changeConfirmedService = Effect.fnUntraced(function* (
   return describe(ready.pid, ready.url)
 })
 
-export const manageService = (
-  action: ServiceOperation,
-  database: string,
-  manager: Manager,
-  target?: DesktopTarget,
-) => {
-  const run = perform(action, database, manager, target)
-
-  if (action === 'status') {
-    return run
-  }
-
-  const change = Effect.flatMap(SqliteFileLock, (lock) => lock.exclusive(() => run)).pipe(
+const lockChange = <A, E, R>(database: string, change: Effect.Effect<A, E, R>) =>
+  Effect.flatMap(SqliteFileLock, (lock) => lock.exclusive(() => change)).pipe(
     Effect.provide(SqliteFileLock.layer(`${database}.service-lock`, 0)),
     Effect.catchTag('SqliteFileLockError', () =>
       Effect.fail(
@@ -268,14 +239,39 @@ export const manageService = (
     ),
   )
 
-  return target
-    ? change.pipe(
+export const manageService = Effect.fnUntraced(function* (
+  action: ServiceOperation,
+  database: string,
+  manager: Manager,
+  target?: DesktopTarget,
+) {
+  if (action === 'status') {
+    return yield* perform(action, database, manager, Effect.void, target)
+  }
+
+  const launched = yield* Deferred.make<void>()
+  const started = Deferred.succeed(launched, undefined)
+  const change = lockChange(database, perform(action, database, manager, started, target))
+
+  if (!target) {
+    return yield* change
+  }
+
+  return yield* Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const fiber = yield* change.pipe(
+        Effect.ensuring(started),
         Effect.forkChild({ uninterruptible: false }),
-        Effect.flatMap(Fiber.join),
-        Effect.uninterruptible,
       )
-    : change
-}
+
+      yield* Deferred.await(launched)
+
+      return yield* restore(Fiber.join(fiber)).pipe(
+        Effect.onInterrupt(() => Fiber.interrupt(fiber)),
+      )
+    }),
+  )
+})
 
 type ServiceState = Effect.Success<ReturnType<typeof inspectService>>
 
@@ -292,6 +288,7 @@ const startService = Effect.fnUntraced(function* (
   action: 'install' | 'restart',
   manager: Manager,
   database: string,
+  started: Effect.Effect<unknown>,
   { loaded, pid, owner }: ServiceState,
   entry: string,
 ) {
@@ -318,6 +315,8 @@ const startService = Effect.fnUntraced(function* (
   }
 
   yield* manager.start
+
+  yield* started
 
   const ready = yield* waitForServer(manager, database, pid)
 

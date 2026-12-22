@@ -5,6 +5,7 @@ import { app, autoUpdater, BrowserWindow, dialog, screen, shell } from 'electron
 
 import { destination, pairingUrl, previewFrame, serviceAction } from './navigation.ts'
 import { desktopMessages, launchRuntime } from './packaged-runtime.ts'
+import { showRestart } from './restart-page.ts'
 import { confirmService, confirmServiceUpgrade } from './service-confirmation.ts'
 import { watchWorkspace } from './smoke.ts'
 import { startupReply } from './startup-reply.ts'
@@ -316,7 +317,11 @@ const openWindow = () => {
     },
     request: (action) => {
       if (canInteract()) {
-        startup = setTimeout(fail, 45_000)
+        if (action === 'restart') {
+          void showRestart(window)
+        } else {
+          startup = setTimeout(fail, 45_000)
+        }
 
         request(action)
       }

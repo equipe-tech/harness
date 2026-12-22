@@ -97,6 +97,30 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
   const other = { ...manager, inspect: Effect.succeed({ loaded: false, pid: 0 }) }
   const conflict = yield* Effect.flip(run('restart', other))
   const afterConflict = child?.pid
+  const starting = Option.getOrThrow(yield* readServerState(database))
+  const resumed = yield* Deferred.make<void>()
+
+  const slow = {
+    ...manager,
+    inspect: Effect.flatMap(Deferred.isDone(resumed), (done) =>
+      done ? Effect.succeed({ loaded: true, pid: process.pid }) : manager.inspect,
+    ),
+    resume: Effect.asVoid(Deferred.succeed(resumed, undefined)),
+  }
+
+  const waiting = yield* manageService('restart', database, slow, {
+    entry,
+    socket: starting.socket,
+  }).pipe(Effect.forkChild)
+
+  yield* Deferred.await(resumed)
+
+  const released = yield* Fiber.interrupt(waiting).pipe(
+    Effect.andThen(run('restart')),
+    Effect.timeoutOption('10 seconds'),
+    Effect.map(Option.isSome),
+  )
+
   const installed = Option.getOrThrow(yield* readServerState(database))
 
   const mismatch = yield* manageService(
@@ -226,6 +250,7 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
       outdated,
       current,
     },
+    released,
     refusedUpgrade: changed._tag,
     preserved,
     replaced: replaced._tag,
@@ -282,6 +307,10 @@ test('install reuses its server and restart refuses a different owner', () => {
   expect(observed.afterConflict).toBe(observed.original)
   expect(observed.restarted).not.toBe(observed.original)
   expect(observed.restarted).not.toBe(observed.replacement)
+})
+
+test('quitting while the new service starts releases the lock for the next restart', () => {
+  expect(observed.released).toBe(true)
 })
 
 test('a new service PID without the approved build cannot complete an upgrade', () => {
