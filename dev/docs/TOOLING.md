@@ -117,6 +117,22 @@ The [offline driver](../scripts/memory-retrieval.ts) projects each case into a t
 
 Each output line gives the number of distinct evidence sessions (`sources`) and how many the scan (`matches`) and the index (`indexed`) recovered. Separate `abstention` cases before counting complete coverage. Only those cases can have zero evidence sessions. Several events from one session count once. The timings `scanMs`, `firstMs` and `repeatMs` start after fixture creation. The first indexed search includes construction and the repeat reuses it. The driver fails if the repeated result changes. This measures retrieval. Answer accuracy and transfer require separate evaluation.
 
+### Compare event retrieval on DolphinBench
+
+Use an external checkout of [DolphinBench](https://github.com/mem0ai/dolphinbench/tree/81cb6f8405b40a9e76089cef650806a80af06ea2) with the `registry/personas` and `tests` directories. The [retrieval driver](../scripts/dolphin-retrieval.ts) reads YAML locally. It sends no prompts to a provider and executes none of the task actions.
+
+```sh
+bun dev/scripts/dolphin-retrieval.ts "$checkout"
+```
+
+The driver stores only session messages as accepted input in a temporary SQLite thread per persona. It preserves session IDs for scoring. It builds the search index, validates the covered sequences, closes the workers and opens the database again. It rotates three methods for each of the 600 prompts. Each uses the same longest 16 distinct words and returns up to five events. `scan` and `memory` start with decoded history. `persisted` uses the store, including the read transaction and any local ranking projection. A separate no-match lookup checks that saved postings can answer without loading payloads.
+
+- `any` counts tasks with at least one required fact linked to a returned session. `all` counts tasks where every required fact has such a link. `found` and `total` count required facts across tasks. Multiple events from the same session cannot increase the score for a fact.
+- `buildMs` measures the first store search after seeding. `indexBytes` measures the increase in SQLite page count times page size. It excludes temporary files and WAL traffic. `lookupMs` covers only the individual retrieval operation.
+- A source session can contain many details. These counts measure source coverage. They say nothing about which detail a provider would choose, whether it would execute the task correctly or what it would cost. Keep them separate from an official DolphinBench score.
+
+For context policy comparisons keep approved notes, history permissions and model settings identical. Start from the normal trigger and no automatic reinsertion. Test each [experiment](adr/0095-isolate-experimental-context-policies.md) in isolation. Compare supported answers, later corrections, unrelated disclosures, cache reads and writes, provider tokens, overflows and total cost. Keep both experiments disabled in production until authorized trials with representative models support a change.
+
 ## Compare real model trials (opt-in)
 
 The [fixture generator](../scripts/code-mode-tasks.ts) and [scorer](../scripts/code-mode-trials.ts) are offline. Neither starts Harness, runs recorded code, looks up accounts or calls a provider. If you already have isolated recordings, skip collection. Never use personal or production databases.

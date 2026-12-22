@@ -15,7 +15,14 @@ import { histories } from './event-storage-workload.ts'
 import { thread } from './event-storage.ts'
 import { makeHistoryStatementCounter } from './history-statement-counter.ts'
 import { fingerprint, openFixture, pairedFixtures, project } from './memory-replay.fixture.ts'
-import { distribution, megabytes, processTime, quantile, round } from './thread-history-measures.ts'
+import {
+  distribution,
+  megabytes,
+  pairedSavings,
+  processTime,
+  quantile,
+  round,
+} from './thread-history-measures.ts'
 
 const options = {
   turns: Flag.Int('turns').pipe(
@@ -233,7 +240,10 @@ const pairs = (isolated: boolean) => {
       snapshot: restored,
       speedup: speedup('wallMs'),
       cpuSpeedup: speedup('cpuMs'),
-      wins: snapshot.filter((sample, i) => sample.wallMs < (replay[i]?.wallMs ?? 0)).length,
+      ...pairedSavings(
+        replay.map(({ wallMs }) => wallMs),
+        snapshot.map(({ wallMs }) => wallMs),
+      ),
     }
   }
 
