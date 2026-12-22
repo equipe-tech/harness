@@ -84,6 +84,9 @@ const collect = (events: ReadonlyArray<ThreadEvent>, query: LogQuery) => {
   return { records, counts, characters }
 }
 
+export const logRoom = (events: ReadonlyArray<ThreadEvent>, query: LogQuery) =>
+  logCharacterLimit - (collect(events, query)?.characters ?? logCharacterLimit)
+
 const preview = (event: RecordText, excerpt = event.text) => ({
   ...event,
   text: clipExcerpt(excerpt, 400).toWellFormed(),

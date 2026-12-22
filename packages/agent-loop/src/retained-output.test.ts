@@ -267,6 +267,26 @@ test('recovers a result saved before retention from its file when the preview ha
     expect(contents(restored)).toEqual([full, full])
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
 
+test('a damaged retained body keeps its preview instead of reading the file beside it', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = join(yield* fs.makeTempDirectoryScoped(), 'damaged.sqlite')
+
+    yield* fs.writeFile(path, new Uint8Array())
+
+    yield* run(path)
+
+    using db = new Database(path)
+
+    db.run("UPDATE thread_tool_outputs SET body = 'text'")
+
+    const context = yield* Layer.build(ThreadStore.sqlite(path))
+    const store = yield* ThreadStore.pipe(Effect.provide(context))
+    const saved = yield* store.read(thread)
+
+    expect(contents(yield* store.evidence(thread, saved))).toEqual(contents(saved))
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
+
 const write = (id: string) => ({
   threadId: ThreadId.make(id),
   recordedAt: 1,

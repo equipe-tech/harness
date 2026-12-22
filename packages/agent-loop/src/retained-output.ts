@@ -186,6 +186,14 @@ const expand = (event: ThreadEvent, content: string | undefined) => {
   return { ...event, outcome }
 }
 
+const expandRetained = (
+  event: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,
+  output: typeof Output.Type | undefined,
+) =>
+  output && receipt(event) === output.receipt
+    ? expand(event, Option.getOrUndefined(unpack(output)))
+    : event
+
 const legacy = (filename: string, threadId: ThreadId, event: ThreadEvent, remaining: number) => {
   const text = event._tag === 'ToolCallFinished' ? textOf(event.outcome) : undefined
 
@@ -204,24 +212,23 @@ const legacy = (filename: string, threadId: ThreadId, event: ThreadEvent, remain
 const expandOutputs = Effect.fnUntraced(function* (
   events: ReadonlyArray<ThreadEvent>,
   selected: ReadonlySet<number>,
-  outputs: ReadonlyMap<number, typeof Output.Type>,
+  outputs: ReadonlyMap<number, typeof Output.Type | undefined>,
   id: ThreadId,
-  filename?: string,
+  filename: string | undefined,
+  limit: number,
 ) {
   const result = events.slice()
-  let remaining = readLimit - Array.from(outputs.values()).reduce((sum, row) => sum + row.size, 0)
+
+  let remaining =
+    limit - Array.from(outputs.values()).reduce((sum, row) => sum + (row?.size ?? 0), 0)
 
   for (const [index, event] of events.entries()) {
     if (event._tag !== 'ToolCallFinished' || !selected.has(event.sequence)) {
       continue
     }
 
-    const output = outputs.get(event.sequence)
-
-    if (output) {
-      if (receipt(event) === output.receipt) {
-        result[index] = expand(event, Option.getOrUndefined(unpack(output)))
-      }
+    if (outputs.has(event.sequence)) {
+      result[index] = expandRetained(event, outputs.get(event.sequence))
     } else if (filename && remaining > 0) {
       const retained = yield* legacy(filename, id, event, remaining)
 
@@ -267,6 +274,7 @@ const loadRetainedOutputs = Effect.fnUntraced(function* (
   from?: number,
   through?: number,
   filename?: string,
+  limit: number = readLimit,
 ) {
   const sequences = previewSequences(events, from, through)
 
@@ -282,7 +290,7 @@ const loadRetainedOutputs = Effect.fnUntraced(function* (
       ON b.thread_id = ${id} AND b.digest = s.digest
   )
   SELECT s.*, b.size, b.body, b.checksum FROM cost
-    LEFT JOIN selected s ON cost.bytes <= ${readLimit}
+    LEFT JOIN selected s ON cost.bytes <= ${limit}
     LEFT JOIN thread_tool_outputs b ON b.thread_id = ${id} AND b.digest = s.digest
     WHERE cost.bytes IS NOT NULL`
 
@@ -293,10 +301,12 @@ const loadRetainedOutputs = Effect.fnUntraced(function* (
   }
 
   const outputs = new Map(
-    rows.flatMap((row) => Option.toArray(decode(row)).map((output) => [output.sequence, output])),
+    rows.flatMap((row) =>
+      row.sequence === null ? [] : [[row.sequence, Option.getOrUndefined(decode(row))] as const],
+    ),
   )
 
-  return yield* expandOutputs(events, new Set(sequences), outputs, id, filename)
+  return yield* expandOutputs(events, new Set(sequences), outputs, id, filename, limit)
 })
 
 export const loadEvidence = Effect.fnUntraced(function* (
@@ -306,6 +316,7 @@ export const loadEvidence = Effect.fnUntraced(function* (
   from?: number,
   through?: number,
   filename?: string,
+  limit: number = readLimit,
 ) {
   const sequences = previewSequences(events, from, through)
 
@@ -316,7 +327,7 @@ export const loadEvidence = Effect.fnUntraced(function* (
         ON b.thread_id = r.thread_id AND b.digest = r.digest
       WHERE r.thread_id = ${id}
         AND r.sequence IN (SELECT value FROM json_each(${JSON.stringify(sequences)}))
-    ) WHERE bytes > ${readLimit}`
+    ) WHERE bytes > ${limit}`
 
-  return yield* loadRetainedOutputs(sql, id, events, fit?.first, through, filename)
+  return yield* loadRetainedOutputs(sql, id, events, fit?.first, through, filename, limit)
 })

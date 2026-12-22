@@ -39,6 +39,8 @@ export { readSavedLog, referencesInRun } from './saved-thread-log.ts'
 
 export type { LogBounds } from './thread-log.ts'
 
+export { logRoom } from './thread-log.ts'
+
 const readError = (cause: unknown) => new ThreadStoreError({ operation: 'read', cause })
 
 const appendError = (cause: unknown) => new ThreadStoreError({ operation: 'append', cause })
@@ -51,6 +53,7 @@ export class ThreadStore extends Context.Service<
       events: ReadonlyArray<ThreadEvent>,
       from?: number,
       through?: number,
+      limit?: number,
     ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ToolFailure>
     readonly readLog: ReturnType<typeof makeLogReader>
     readonly queryLog: Effect.Success<typeof makeThreadLog>
@@ -298,8 +301,8 @@ const makeStore = (
   }
 
   return ThreadStore.of({
-    evidence: (id, events, from, through) =>
-      loadEvidence(sql, id, events, from, through, filename).pipe(
+    evidence: (id, events, from, through, limit) =>
+      loadEvidence(sql, id, events, from, through, filename, limit).pipe(
         Effect.mapError((error) =>
           error._tag === 'ToolFailure'
             ? error

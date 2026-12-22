@@ -5,7 +5,7 @@ import {
   readReferencedInput,
 } from '@harness/agent-loop/thread-recall'
 import type { LogBounds } from '@harness/agent-loop/thread-store'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { logRoom, ThreadStore } from '@harness/agent-loop/thread-store'
 import { compileTool, ToolFailure } from '@harness/agent-loop/tool-registry'
 import { ThreadId } from '@harness/contracts/ids'
 import type { RunId } from '@harness/contracts/ids'
@@ -166,16 +166,12 @@ export const makeRecall = Effect.gen(function* () {
     events: ReadonlyArray<ThreadEvent>,
     log: NonNullable<(typeof recallArguments.Type)['log']>,
   ) {
+    const room = log.search === undefined || log.source === 'user' ? 0 : logRoom(events, log)
+
     const evidence =
-      log.source === 'user'
-        ? events
-        : yield* store.evidence(threadId, events, log.from, log.through)
+      room > 0 ? yield* store.evidence(threadId, events, log.from, log.through, room) : events
 
-    const result = yield* store
-      .queryLog(threadId, evidence, log)
-      .pipe(Effect.catch(() => store.queryLog(threadId, events, log)))
-
-    return JSON.stringify(result)
+    return JSON.stringify(yield* store.queryLog(threadId, evidence, log))
   })
 
   const readLocal = (threadId: ThreadId, { log, ...request }: typeof recallArguments.Type) => {
