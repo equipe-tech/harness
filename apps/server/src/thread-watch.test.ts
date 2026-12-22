@@ -11,6 +11,7 @@ import { runTimed } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { makeThreadOutputs, unseenTextEvents } from './thread-outputs.ts'
 import { watchThread } from './thread-watch.ts'
+import { makeTimelineBases } from './timeline-bases.ts'
 import { projectWork } from './timeline.ts'
 
 const id = ThreadId.make('thread')
@@ -108,7 +109,7 @@ const fixture = (afterRead: Effect.Effect<void> = Effect.void) => {
     watch: watchThread(reader, { changes, tail: outputs.tail }, id),
     watchPatches: watchThread(reader, { changes, tail: outputs.tail }, id, {
       metadata: true,
-      patch: true,
+      patches: makeTimelineBases(),
     }),
     counts: () => [revisionReads, detailReads] as const,
     save: (event: ThreadEvent) => events.push(event),

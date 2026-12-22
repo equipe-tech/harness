@@ -1,0 +1,99 @@
+import { diffTimeline } from '@harness/contracts/timeline-patch'
+import type {
+  ThreadDetail,
+  ThreadFrame,
+  TimelineEntry,
+  WorkStep,
+} from '@harness/contracts/workspace-rpc'
+
+const maxBytes = 32 * 1024 * 1024
+const itemOverheadBytes = 256
+
+type Timeline = ThreadDetail['timeline']
+
+type Watch = { sequence: number }
+
+type Base = { readonly timeline: Timeline; readonly bytes: number }
+
+const itemWeight = (item: TimelineEntry | WorkStep) =>
+  itemOverheadBytes +
+  2 * (('text' in item ? item.text.length : 0) + ('target' in item ? item.target.length : 0))
+
+const timelineWeight = (timeline: Timeline) => {
+  let bytes = 0
+
+  for (const entry of timeline) {
+    bytes += itemWeight(entry)
+
+    if (entry._tag === 'Work') {
+      for (const step of entry.steps) {
+        bytes += itemWeight(step)
+      }
+    }
+  }
+
+  return bytes
+}
+
+export const makeTimelineBases = (limit = maxBytes) => {
+  const bases = new Map<Watch, Base>()
+  let retained = 0
+
+  const release = (watch: Watch) => {
+    retained -= bases.get(watch)?.bytes ?? 0
+
+    bases.delete(watch)
+  }
+
+  const retain = (watch: Watch, timeline: Timeline) => {
+    release(watch)
+
+    const bytes = timelineWeight(timeline)
+
+    if (bytes > limit) {
+      return
+    }
+
+    bases.set(watch, { timeline, bytes })
+
+    retained += bytes
+
+    for (const oldest of bases.keys()) {
+      if (retained <= limit) {
+        break
+      }
+
+      release(oldest)
+    }
+  }
+
+  const open = () => {
+    const watch: Watch = { sequence: 0 }
+
+    const frame = (detail: ThreadDetail): ThreadFrame => {
+      if (detail.sequence < watch.sequence) {
+        release(watch)
+
+        return { _tag: 'Detail', thread: detail }
+      }
+
+      const { timeline, ...thread } = detail
+      const base = bases.get(watch)
+      const from = watch.sequence
+
+      watch.sequence = detail.sequence
+
+      retain(watch, timeline)
+
+      return base
+        ? { _tag: 'Patch', from, thread, timeline: diffTimeline(base.timeline, timeline) }
+        : { _tag: 'Detail', thread: detail }
+    }
+
+    return { frame, close: () => release(watch) }
+  }
+
+  return { open }
+}
+
+export type TimelineBases = ReturnType<typeof makeTimelineBases>

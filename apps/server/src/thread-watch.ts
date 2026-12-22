@@ -2,7 +2,6 @@ import { ThreadReadPolicy } from '@harness/agent-loop/thread-database'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { diffTimeline } from '@harness/contracts/timeline-patch'
 import type { ThreadDetail, ThreadFrame, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Equal, RcMap, Semaphore, Stream } from 'effect'
 
@@ -11,6 +10,7 @@ import { pace, watchChanges } from './thread-changes.ts'
 import type { PendingChanges, ThreadChanges } from './thread-changes.ts'
 import { streamingText, unseenTextEvents } from './thread-outputs.ts'
 import type { ThreadTail } from './thread-outputs.ts'
+import type { TimelineBases } from './timeline-bases.ts'
 import type { ThreadRevision, WorkspaceReader } from './workspace.ts'
 
 type Sent = {
@@ -103,28 +103,6 @@ export const makeThreadWatchReads = Effect.fnUntraced(function* (reader: Reader)
 const checkRun = (detail: ThreadDetail) =>
   detail.runId !== undefined || detail.status === 'Failed' || detail.status === 'Running'
 
-type Base = { readonly sequence: number; readonly timeline?: ThreadDetail['timeline'] }
-
-const detailFrame = (base: Base, detail: ThreadDetail): ThreadFrame => {
-  if (base.timeline === undefined || detail.sequence < base.sequence) {
-    return { _tag: 'Detail', thread: detail }
-  }
-
-  const { timeline, ...thread } = detail
-
-  return {
-    _tag: 'Patch',
-    from: base.sequence,
-    thread,
-    timeline: diffTimeline(base.timeline, timeline),
-  }
-}
-
-const nextBase = ({ sequence }: Base, detail: ThreadDetail): Base =>
-  detail.sequence < sequence
-    ? { sequence }
-    : { sequence: detail.sequence, timeline: detail.timeline }
-
 const carriesText = (frame: ThreadFrame | undefined) =>
   frame?._tag === 'Detail' || frame?._tag === 'Patch'
 
@@ -139,12 +117,12 @@ export const watchThread = (
   reader: Reader & { readonly immediate?: Reader },
   { changes, tail }: Source,
   id: ThreadId,
-  accepts: { readonly metadata: boolean; readonly patch: boolean } = {
+  accepts: { readonly metadata: boolean; readonly patches?: TimelineBases | undefined } = {
     metadata: true,
-    patch: false,
   },
 ) =>
   Stream.suspend(() => {
+    const patches = accepts.patches?.open()
     let idle: IdleThreadView | undefined
     const register = reader.idleThread
     const tick = register ? (wake: () => void) => register({ wake, view: () => idle }) : '2 seconds'
@@ -154,7 +132,6 @@ export const watchThread = (
       const reads = pace(clock, 250_000_000n)
       const text = pace(clock, 50_000_000n)
       let sent: Sent | undefined
-      let base: Base = { sequence: 0 }
 
       const urgent = (pending: PendingChanges) =>
         pending.has('Interactive') || (pending.has('Read') && sent?.status === 'Done')
@@ -257,15 +234,7 @@ export const watchThread = (
 
         const thread = streaming === '' ? detail : { ...detail, streaming }
 
-        if (!accepts.patch) {
-          return { _tag: 'Detail', thread }
-        }
-
-        const frame = detailFrame(base, thread)
-
-        base = nextBase(base, thread)
-
-        return frame
+        return patches ? patches.frame(thread) : { _tag: 'Detail', thread }
       })
 
       return Effect.gen(function* () {
@@ -305,5 +274,5 @@ export const watchThread = (
 
         return { _tag: 'Streaming', from, text: streaming.slice(from) } satisfies ThreadFrame
       })
-    })
+    }).pipe(Stream.ensuring(Effect.sync(() => patches?.close())))
   })
