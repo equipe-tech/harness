@@ -115,14 +115,20 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
 
   yield* fs.rename(hidden, state)
 
-  const resumed = yield* Deferred.make<void>()
+  const resuming = yield* Deferred.make<void>()
+  const launchAllowed = yield* Deferred.make<void>()
 
   const slow = {
     ...manager,
-    inspect: Effect.flatMap(Deferred.isDone(resumed), (done) =>
-      done ? Effect.succeed({ loaded: true, pid: process.pid }) : manager.inspect,
-    ),
-    resume: Effect.asVoid(Deferred.succeed(resumed, undefined)),
+    resume: Effect.gen(function* () {
+      yield* manager.stop
+
+      yield* Deferred.succeed(resuming, undefined)
+
+      yield* Deferred.await(launchAllowed)
+
+      yield* manager.start
+    }),
   }
 
   const waiting = yield* manageService('restart', database, slow, {
@@ -130,10 +136,17 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
     socket: starting.socket,
   }).pipe(Effect.forkChild)
 
-  yield* Deferred.await(resumed)
+  yield* Deferred.await(resuming)
 
-  const released = yield* Fiber.interrupt(waiting).pipe(
-    Effect.andThen(run('restart')),
+  const quit = yield* Fiber.interrupt(waiting).pipe(Effect.forkChild({ startImmediately: true }))
+
+  yield* Deferred.succeed(launchAllowed, undefined)
+
+  yield* Fiber.join(quit)
+
+  const launched = (yield* manager.inspect).pid
+
+  const released = yield* run('restart').pipe(
     Effect.timeoutOption('10 seconds'),
     Effect.map(Option.isSome),
   )
@@ -267,6 +280,7 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
       current,
     },
     released,
+    launched,
     pending: pending._tag,
     sameRegistration: Option.getOrThrow(pendingFile.ino) === Option.getOrThrow(initialFile.ino),
     refusedUpgrade: changed._tag,
@@ -332,7 +346,9 @@ test('install reports a pending start without rewriting the registration or stop
   expect(observed.sameRegistration).toBe(true)
 })
 
-test('quitting while the new service starts releases the lock for the next restart', () => {
+test('quitting during resume finishes the launch before releasing the lock for another restart', () => {
+  expect(observed.launched).toBeGreaterThan(0)
+  expect(observed.launched).not.toBe(observed.original)
   expect(observed.released).toBe(true)
 })
 
