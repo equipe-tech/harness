@@ -11,7 +11,7 @@ import { collectLog, logSignals } from './thread-log.ts'
 import type { LogRecord } from './thread-log.ts'
 import type { FileOperations } from './tool-registry.ts'
 
-const format = 2
+const format = 3
 const batchSize = 512
 const batchBytes = 256 * 1024
 
