@@ -191,6 +191,24 @@ export const makeTurnTimeline = () => {
   }
 }
 
+export const makeTurnWindow = (size: number) => {
+  const recent: Array<TurnRecord> = []
+  let first: TurnRecord | undefined
+
+  return {
+    add: (record: TurnRecord) => {
+      first ??= record
+
+      recent.push(record)
+
+      if (recent.length > size) {
+        recent.shift()
+      }
+    },
+    snapshot: () => ({ first, recent }),
+  }
+}
+
 export const round = (value: number, digits = 3) => Number(value.toFixed(digits))
 
 export const agentMemory = () => {

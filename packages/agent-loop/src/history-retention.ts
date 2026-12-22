@@ -2,6 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { ThreadEvent } from '@harness/contracts/thread-event'
 import { Option, Schema } from 'effect'
 
+import { makeCompleteHistoryReaders } from './complete-history-readers.ts'
 import { compressHistory, decompressHistory, hasCompressedReply } from './history-compression.ts'
 import { followHistory } from './history-lineage.ts'
 import type { RunHistory } from './run-history.ts'
@@ -101,7 +102,29 @@ export const restoreHistory = (entry: HeldHistory): CachedHistory | undefined =>
   return events && { ...data, events, sharedCharacters: 0 }
 }
 
+const joinActive = (active: CachedHistory, complete: Pick<RunHistory, 'events' | 'sizes'>) => {
+  let characters = 0
+  let index = 0
+
+  const events = complete.events.map((event, position) => {
+    const kept = active.events[index]
+
+    if (kept?.sequence !== event.sequence) {
+      characters += complete.sizes[position] ?? 0
+
+      return event
+    }
+
+    index++
+
+    return kept
+  })
+
+  return { events, characters }
+}
+
 export const makeHistoryRetention = (capacity: number) => {
+  const readers = makeCompleteHistoryReaders(idleMillis)
   const details = new Map<ThreadId, Detail>()
   const entries = new Map<ThreadId, CachedHistory>()
   const reserve = new Map<ThreadId, PackedHistory>()
@@ -206,6 +229,8 @@ export const makeHistoryRetention = (capacity: number) => {
     }
 
     prune(now, reserveLimit)
+
+    readers.expire(now)
 
     trimDetails(now)
   }
@@ -374,34 +399,44 @@ export const makeHistoryRetention = (capacity: number) => {
       return complete.events
     }
 
-    let characters = complete.characters
-    let index = 0
+    const prefix = joinActive(active, complete)
 
-    const events = complete.events.map((event, position) => {
-      const kept = active.events[index]
-
-      if (kept?.sequence !== event.sequence) {
-        return event
-      }
-
-      index++
-
-      characters -= complete.sizes[position] ?? 0
-
-      return kept
-    })
-
-    if (characters + weight(active) > available) {
+    if (prefix.characters + weight(active) > available) {
       return complete.events
     }
 
-    followHistory(undefined, events)
+    followHistory(undefined, prefix.events)
 
     forget(id)
 
-    retain(id, { ...active, usedAt: complete.usedAt, prefix: { events, characters } })
+    retain(id, { ...active, usedAt: complete.usedAt, prefix })
 
-    return events
+    return prefix.events
+  }
+
+  const attachPrefix = (
+    id: ThreadId,
+    complete: Pick<CachedHistory, 'events' | 'sizes'>,
+    now: number,
+  ) => {
+    const active = entries.get(id)
+    const prefix = active && joinActive(active, complete)
+
+    if (!prefix || prefix.characters + retained + packed > capacity) {
+      return undefined
+    }
+
+    followHistory(undefined, prefix.events)
+
+    releaseDetail(id)
+
+    entries.set(id, { ...active, prefix })
+
+    retained += prefix.characters
+
+    trimDetails(now)
+
+    return prefix.events
   }
 
   const textAllowance = (rows: ReadonlyArray<SavedRow>) => {
@@ -436,6 +471,8 @@ export const makeHistoryRetention = (capacity: number) => {
     peek: (id: ThreadId) => entries.get(id),
     retain,
     retainPrefix,
+    attachPrefix,
+    readers,
     detail: (id: ThreadId) => details.get(id),
     retainDetail,
     releaseDetail,

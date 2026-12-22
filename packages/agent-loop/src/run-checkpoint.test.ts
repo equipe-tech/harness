@@ -377,11 +377,11 @@ test('a restored format 1 checkpoint requires full history for archived argument
 test('a complete prefix supplies tool sources until the saved revision changes', () =>
   Effect.gen(function* () {
     const { cache, sql } = yield* prepareHistory(archivedCalls)
-    const saved = yield* cache.peek(thread)
+    const saved = yield* cache.read(thread)
     const reused = yield* cache.readForSequence(thread, 8)
 
-    expect(saved?.[7]?._tag).toBe('ToolCallFinished')
-    expect(reused?.find(({ sequence }) => sequence === 8)).toBe(saved?.[7])
+    expect(saved[7]?._tag).toBe('ToolCallFinished')
+    expect(reused?.find(({ sequence }) => sequence === 8)).toBe(saved[7])
 
     yield* sql`UPDATE thread_events SET payload = ${JSON.stringify(inside('recall'))} WHERE sequence = 7`
 
@@ -672,6 +672,8 @@ test('an invalid index falls back to validated events and exposes bad saved payl
     yield* sql`UPDATE thread_history_revisions SET checksum = 'damaged'`
 
     const cache = yield* open
+
+    yield* cache.watch(thread)
 
     expect(sequences(yield* cache.readForRun(thread))).toEqual([1, 6, 7, 8, 9])
     expect(yield* cache.peek(thread)).toHaveLength(9)
