@@ -2,6 +2,7 @@ import { ThreadReadPolicy } from '@harness/agent-loop/thread-database'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { diffTimeline } from '@harness/contracts/timeline-patch'
 import type { ThreadDetail, ThreadFrame, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Equal, RcMap, Semaphore, Stream } from 'effect'
 
@@ -102,6 +103,31 @@ export const makeThreadWatchReads = Effect.fnUntraced(function* (reader: Reader)
 const checkRun = (detail: ThreadDetail) =>
   detail.runId !== undefined || detail.status === 'Failed' || detail.status === 'Running'
 
+type Base = { readonly sequence: number; readonly timeline?: ThreadDetail['timeline'] }
+
+const detailFrame = (base: Base, detail: ThreadDetail): ThreadFrame => {
+  if (base.timeline === undefined || detail.sequence < base.sequence) {
+    return { _tag: 'Detail', thread: detail }
+  }
+
+  const { timeline, ...thread } = detail
+
+  return {
+    _tag: 'Patch',
+    from: base.sequence,
+    thread,
+    timeline: diffTimeline(base.timeline, timeline),
+  }
+}
+
+const nextBase = ({ sequence }: Base, detail: ThreadDetail): Base =>
+  detail.sequence < sequence
+    ? { sequence }
+    : { sequence: detail.sequence, timeline: detail.timeline }
+
+const carriesText = (frame: ThreadFrame | undefined) =>
+  frame?._tag === 'Detail' || frame?._tag === 'Patch'
+
 type Priority = 'Immediate' | 'Paced'
 
 type Source = {
@@ -113,7 +139,10 @@ export const watchThread = (
   reader: Reader & { readonly immediate?: Reader },
   { changes, tail }: Source,
   id: ThreadId,
-  readFrame: 'Metadata' | 'Detail' = 'Metadata',
+  accepts: { readonly metadata: boolean; readonly patch: boolean } = {
+    metadata: true,
+    patch: false,
+  },
 ) =>
   Stream.suspend(() => {
     let idle: IdleThreadView | undefined
@@ -125,6 +154,7 @@ export const watchThread = (
       const reads = pace(clock, 250_000_000n)
       const text = pace(clock, 50_000_000n)
       let sent: Sent | undefined
+      let base: Base = { sequence: 0 }
 
       const urgent = (pending: PendingChanges) =>
         pending.has('Interactive') || (pending.has('Read') && sent?.status === 'Done')
@@ -195,7 +225,7 @@ export const watchThread = (
             return
           }
 
-          if (readFrame === 'Metadata') {
+          if (accepts.metadata) {
             sent = { ...sent, status }
 
             return { _tag: 'Metadata', id, sequence: sent.sequence, status }
@@ -225,7 +255,17 @@ export const watchThread = (
           ahead,
         }
 
-        return { _tag: 'Detail', thread: streaming === '' ? detail : { ...detail, streaming } }
+        const thread = streaming === '' ? detail : { ...detail, streaming }
+
+        if (!accepts.patch) {
+          return { _tag: 'Detail', thread }
+        }
+
+        const frame = detailFrame(base, thread)
+
+        base = nextBase(base, thread)
+
+        return frame
       })
 
       return Effect.gen(function* () {
@@ -239,7 +279,7 @@ export const watchThread = (
         if (immediate || needsRefresh(pending)) {
           const frame = yield* refresh(immediate ? 'Immediate' : 'Paced', pending)
 
-          if (frame?._tag !== 'Detail' && pending.has('Text')) {
+          if (!carriesText(frame) && pending.has('Text')) {
             inbox.wake('Text')
           }
 

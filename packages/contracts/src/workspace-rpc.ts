@@ -60,6 +60,7 @@ import { RunUsage, ThreadMeters } from './thread-meters.ts'
 import { ThreadLocation, ThreadTitle } from './thread-organization.ts'
 import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
 import { TimelineEntry, ToolKind } from './thread-timeline.ts'
+import { TimelinePatch } from './timeline-patch.ts'
 import { WorkspaceError } from './workspace-error.ts'
 import { ThreadFailure, ThreadSummary, WireWorkspace } from './workspace-sync.ts'
 
@@ -135,8 +136,15 @@ export { ContinueWithModel, matchingQuota, ResumeSchedule, SetQuotaResume } from
 
 export const threadMetadataHeader = 'x-harness-thread-metadata'
 
+export const threadPatchHeader = 'x-harness-thread-patch'
+
 export const ThreadFrame = Schema.TaggedUnion({
   Detail: { thread: ThreadDetail },
+  Patch: {
+    from: Schema.Natural,
+    thread: ThreadDetail.mapFields(Struct.omit(['timeline'])),
+    timeline: TimelinePatch,
+  },
   Metadata: { id: ThreadId, sequence: ThreadSequence, status: Schema.Literals(['Done', 'Idle']) },
   Streaming: { from: Schema.Natural, text: Schema.String },
 })

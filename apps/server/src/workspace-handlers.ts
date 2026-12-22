@@ -3,6 +3,7 @@ import type { ProviderName, ProviderUsage } from '@harness/contracts/provider-ac
 import { workspaceRecoverySpan } from '@harness/contracts/server-trace'
 import {
   threadMetadataHeader,
+  threadPatchHeader,
   WorkspaceError,
   WorkspaceLiveRpc,
   WorkspaceRpc,
@@ -271,12 +272,10 @@ export const workspaceHandlers = (live: boolean, port: number) =>
               : workspace.watch,
           ...(reader.background ?? backgroundWatch(execution.background)),
           WatchThread: ({ id }, { headers }) =>
-            watchThread(
-              watches,
-              execution,
-              id,
-              headers[threadMetadataHeader] === '1' ? 'Metadata' : 'Detail',
-            ),
+            watchThread(watches, execution, id, {
+              metadata: headers[threadMetadataHeader] === '1',
+              patch: headers[threadPatchHeader] === '1',
+            }),
           FollowThread: (request) =>
             request.resume
               ? Stream.unwrap(

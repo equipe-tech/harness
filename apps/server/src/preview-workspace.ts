@@ -16,7 +16,8 @@ import { previewDossier, previewDossierWorker } from './preview-dossier.ts'
 import { previewImageBytes } from './preview-images.ts'
 import { withPreviewUsage } from './preview-recorder.ts'
 import { ProjectFolders, projectChoice } from './project-folders.ts'
-import { projectWork, projectWorkers } from './timeline.ts'
+import { projectWorkers } from './thread-workers.ts'
+import { projectWork } from './timeline.ts'
 import { WorkspaceReader } from './workspace.ts'
 
 const thread = (

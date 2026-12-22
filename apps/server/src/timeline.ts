@@ -1,14 +1,22 @@
 import { projectAttachmentWithholdings } from '@harness/agent-loop/thread-projections'
-import { delegatedWorkers } from '@harness/agent-loop/thread-status'
-import { CellId } from '@harness/contracts/ids'
-import type { InputId } from '@harness/contracts/ids'
+import type { CellId, InputId } from '@harness/contracts/ids'
 import type { RecordedAt, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
-import { Match, Option, Schema } from 'effect'
+import { Match } from 'effect'
+import type { Schema } from 'effect'
 
 import { heldPause } from './quota-pause.ts'
+import { waitedCell } from './run-boundary.ts'
+import type { RunBoundary } from './run-boundary.ts'
+import { pauseSettled } from './run-pause.ts'
 import { projectResponses } from './run-usage.ts'
-import { clipTarget, describeToolCall, questionTarget, toolStatus } from './tool-step.ts'
+import {
+  cellStatuses,
+  clipTarget,
+  describeToolCall,
+  questionTarget,
+  toolStatus,
+} from './tool-step.ts'
 
 type Work = Extract<TimelineEntry, { _tag: 'Work' }>
 
@@ -34,18 +42,6 @@ type CellState = Tagged<'CellEnded'>['status'] | 'Running'
 
 const unknownCall: Call = { name: 'Tool call', arguments: null }
 
-const cellStatuses: Record<Tagged<'CellEnded'>['status'], ToolStep['status']> = {
-  Completed: 'Completed',
-  Failed: 'Failed',
-  Interrupted: 'Interrupted',
-  InterruptedByRestart: 'Interrupted',
-}
-
-const decodeWait = Schema.decodeUnknownOption(Schema.Struct({ cell_id: CellId }))
-
-const waitedCell = (args: Schema.Json) =>
-  Option.getOrUndefined(decodeWait(args, { onExcessProperty: 'ignore' }))?.cell_id
-
 const endedBadly = ({ status }: ToolStep) => status === 'Failed' || status === 'Interrupted'
 
 const callKey = ({ runId, toolCallId }: Pick<CallEvent, 'runId' | 'toolCallId'>) =>
@@ -69,11 +65,29 @@ const heldMessages = (history: ReadonlyArray<ThreadEvent>): ReadonlyArray<Timeli
     }),
   )
 
-const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
+type ProjectedWork = Required<Pick<ThreadDetail, 'timeline' | 'runningTools'>> &
+  Pick<ThreadDetail, 'runUsage'>
+
+export type TimelineSeal = RunBoundary &
+  Pick<ProjectedWork, 'timeline' | 'runningTools'> & {
+    readonly queued: ReadonlyMap<InputId, Tagged<'InputQueued'>>
+    readonly boundaryAt: At
+  }
+
+export const emptySeal: TimelineSeal = {
+  index: 0,
+  runs: new Set(),
+  cells: new Set(),
+  timeline: [],
+  runningTools: [],
+  queued: new Map(),
+  boundaryAt: null,
+}
+
+const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSeal) => {
   const entries: Array<Exclude<TimelineEntry, Work> | WorkDraft> = []
-  const { answer, runUsage } = projectResponses(history)
-  const withheld = projectAttachmentWithholdings(history)
-  const queued = new Map<InputId, Tagged<'InputQueued'>>()
+  const { answer, runUsage } = projectResponses(history.slice(sealed.index))
+  const queued = new Map(sealed.queued)
   const calls = new Map<string, Call>()
   const asked = new Map<string, ReadonlyArray<string>>()
   const tools = new Map<string, ToolDraft>()
@@ -82,7 +96,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
   const hidden = new Set<ToolDraft>()
   const collectors = new Set<ToolDraft>()
   let work: WorkDraft | undefined
-  let boundaryAt: At = null
+  let boundaryAt = sealed.boundaryAt
   let limitPause: Tagged<'RunPaused'> | undefined
 
   const closeWork = (at: At) => {
@@ -378,7 +392,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
           {
             _tag: 'AttachmentsWithheld',
             sequence: event.sequence,
-            names: withheld.get(event.sequence) ?? [],
+            names: projectAttachmentWithholdings(history).get(event.sequence) ?? [],
           },
           event.recordedAt,
         )
@@ -418,76 +432,63 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
     return steps.length === 0 ? [] : [{ ...entry, steps }]
   }
 
-  const runningTools = () =>
-    entries.flatMap((entry) =>
+  const runningTools = () => [
+    ...sealed.runningTools,
+    ...entries.flatMap((entry) =>
       entry._tag === 'Work'
         ? entry.steps.flatMap((step) =>
             step._tag === 'Tool' && step.status === 'Running' ? [step.kind] : [],
           )
         : [],
-    )
+    ),
+  ]
+
+  const timeline = () => [...sealed.timeline, ...entries.flatMap(finish)]
 
   return {
     apply,
     stopRun,
-    result: () => ({
-      timeline: [...entries.flatMap(finish), ...heldMessages(history)],
+    seal: (boundary: RunBoundary): TimelineSeal =>
+      work
+        ? sealed
+        : {
+            ...boundary,
+            timeline: timeline(),
+            runningTools: runningTools(),
+            queued: new Map(queued),
+            boundaryAt,
+          },
+    result: (): ProjectedWork => ({
+      timeline: [...timeline(), ...heldMessages(history)],
       runningTools: runningTools(),
       ...(runUsage && { runUsage }),
     }),
   }
 }
 
-const pauseCleanup = new Set<ThreadEvent['_tag']>([
-  'CommandSessionClosed',
-  'CellEnded',
-  'CellOutputLost',
-  'ToolCallFinished',
-  'InputWithdrawn',
-])
-
-const pauseSettled = (
+export const projectTimeline = (
   history: ReadonlyArray<ThreadEvent>,
-  index: number,
-  pause: Tagged<'RunPaused'>,
+  start = emptySeal,
+  boundary: RunBoundary = start,
 ) => {
-  let cursor = index + 1
-  let next = history[cursor]
+  const builder = timelineBuilder(history, start)
+  let sealed = start
 
-  while (next && pauseCleanup.has(next._tag)) {
-    cursor += 1
+  for (const [offset, event] of history.slice(start.index).entries()) {
+    const index = start.index + offset
 
-    next = history[cursor]
-  }
+    if (index === boundary.index && index > start.index) {
+      sealed = builder.seal(boundary)
+    }
 
-  return (
-    next?._tag === 'RunEnded' &&
-    next.runId === pause.runId &&
-    next.failure?.reason === pause.reason &&
-    next.failure.message === pause.message
-  )
-}
-
-export const projectWork = (
-  history: ReadonlyArray<ThreadEvent>,
-): Required<Pick<ThreadDetail, 'timeline' | 'runningTools'>> & Pick<ThreadDetail, 'runUsage'> => {
-  const work = timelineBuilder(history)
-
-  for (const [index, event] of history.entries()) {
     if (event._tag === 'RunPaused' && pauseSettled(history, index, event)) {
-      work.stopRun(event)
+      builder.stopRun(event)
     } else {
-      work.apply(event)
+      builder.apply(event)
     }
   }
 
-  return work.result()
+  return { work: builder.result(), sealed }
 }
 
-export const projectWorkers = (
-  history: ReadonlyArray<ThreadEvent>,
-): Pick<ThreadDetail, 'workers'> => {
-  const workers = delegatedWorkers(history)
-
-  return workers.length === 0 ? {} : { workers }
-}
+export const projectWork = (history: ReadonlyArray<ThreadEvent>) => projectTimeline(history).work
