@@ -1,5 +1,7 @@
 import { Data, Effect, FileSystem, Option } from 'effect'
 
+declare const HARNESS_BROWSER_CLIENT: string
+
 export const web = new URL('../../web/', import.meta.url)
 
 const browserBundle = (entry: 'main' | 'dither-worker', options: Pick<Bun.BuildConfig, 'outdir'>) =>
@@ -25,9 +27,10 @@ const developmentScripts = Effect.promise(async () => {
 
 class WebAssetsChanged extends Data.TaggedError('WebAssetsChanged') {}
 
-const packagedClient = Bun.isStandaloneExecutable
-  ? new URL('../dist/web/', import.meta.url)
-  : undefined
+const packagedClient =
+  typeof HARNESS_BROWSER_CLIENT === 'string'
+    ? new URL(HARNESS_BROWSER_CLIENT, import.meta.url)
+    : undefined
 
 export const browserAssets = (directory = packagedClient) =>
   Effect.gen(function* () {

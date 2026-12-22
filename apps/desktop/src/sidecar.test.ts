@@ -234,11 +234,15 @@ const launchWith = async (args: ReadonlyArray<string>) => {
 
     const published = Promise.withResolvers<boolean>()
 
-    const watcher = watch(home, () => {
+    const check = () => {
       if (existsSync(state)) {
         published.resolve(true)
       }
-    })
+    }
+
+    const watcher = watch(home, check)
+
+    check()
 
     const served = await Promise.race([published.promise, child.exited.then(() => false)])
 
@@ -254,17 +258,22 @@ const launchWith = async (args: ReadonlyArray<string>) => {
   }
 }
 
-let launches: Record<'registered' | 'unrelated', Awaited<ReturnType<typeof launchWith>>>
+let launches: Record<
+  'registered' | 'unrelated' | 'otherScript',
+  Awaited<ReturnType<typeof launchWith>>
+>
 
 beforeAll(async () => {
-  const bun = ['--no-env-file', '--no-install', '/opt/Harness/resources/server/server.js']
+  const bun = ['--no-env-file', '--no-install']
+  const quiet = ['server', '--quiet']
 
-  const [registered, unrelated] = await Promise.all([
-    launchWith([...bun, 'server', '--quiet']),
+  const [registered, unrelated, otherScript] = await Promise.all([
+    launchWith([...bun, '/opt/Harness/resources/server/server.js', ...quiet]),
     launchWith(['test']),
+    launchWith([...bun, '/home/dev/server/tool.js', ...quiet]),
   ])
 
-  launches = { registered, unrelated }
+  launches = { registered, unrelated, otherScript }
 })
 
 test('the server still starts from the command that earlier desktop versions registered', () => {
@@ -273,4 +282,5 @@ test('the server still starts from the command that earlier desktop versions reg
 
 test('the server refuses a Bun command that reaches it through the previous runtime path', () => {
   expect(launches.unrelated).toEqual({ served: false, failed: true })
+  expect(launches.otherScript).toEqual({ served: false, failed: true })
 })

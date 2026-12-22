@@ -18,24 +18,25 @@ type Launch = {
 
 type Program = Pick<Launch, 'executable' | 'entry'>
 
-export const desktopPrograms = (
+export const serviceProgram = (
   executable: string,
   entry: string,
-  standalone: boolean,
-): ReadonlyArray<Program> => {
-  if (!standalone) {
-    return [{ executable, entry }]
+  form: 'Source' | 'Native' | 'Desktop',
+): Program => {
+  if (form === 'Source') {
+    return { executable, entry }
+  }
+
+  if (form === 'Native') {
+    return { executable, entry: undefined }
   }
 
   const resources = dirname(executable)
 
-  return [
-    { executable, entry: undefined },
-    {
-      executable: join(resources, 'runtime', 'bun'),
-      entry: join(resources, 'server', 'server.js'),
-    },
-  ]
+  return {
+    executable: join(resources, 'runtime', 'bun'),
+    entry: join(resources, 'server', 'server.js'),
+  }
 }
 
 const argumentsFor = ({ executable, entry }: Program) => [

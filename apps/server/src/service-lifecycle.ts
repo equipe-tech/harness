@@ -5,7 +5,7 @@ import { Config, Data, Effect, Fiber, FileSystem, Option, Schedule } from 'effec
 
 import { localDatabase, readServerState } from './local-connection.ts'
 import { desktopBuild, serverPort } from './local-server.ts'
-import { desktopPrograms, registration, ServiceError } from './service-manager.ts'
+import { registration, ServiceError, serviceProgram } from './service-manager.ts'
 import type { userService } from './service-manager.ts'
 import { prepareRegistration } from './service-registration.ts'
 import { stopConfirmedService } from './service-stop.ts'
@@ -13,6 +13,12 @@ import { stopConfirmedService } from './service-stop.ts'
 export type ServiceOperation = 'install' | 'status' | 'restart' | 'uninstall'
 
 type Manager = ReturnType<typeof userService>
+
+const installedProgram = (entry: string) => {
+  const compiled = desktopBuild ? 'Desktop' : 'Native'
+
+  return serviceProgram(process.execPath, entry, Bun.isStandaloneExecutable ? compiled : 'Source')
+}
 
 const installFile = Effect.fnUntraced(function* (
   manager: Manager,
@@ -26,8 +32,7 @@ const installFile = Effect.fnUntraced(function* (
 
   const launch = {
     home: manager.home,
-    executable: process.execPath,
-    entry: Bun.isStandaloneExecutable ? undefined : entry,
+    ...installedProgram(entry),
     path: path.split(delimiter).filter(isAbsolute).join(delimiter),
     database,
     port,
@@ -110,11 +115,6 @@ export const needsServiceUpgrade = Effect.fnUntraced(function* (
   manager: Manager,
   target: DesktopTarget,
   build: string,
-  programs: ReturnType<typeof desktopPrograms> = desktopPrograms(
-    process.execPath,
-    target.entry,
-    Bun.isStandaloneExecutable,
-  ),
 ) {
   const owner = Option.getOrUndefined(yield* readServerState(database))
 
@@ -134,11 +134,11 @@ export const needsServiceUpgrade = Effect.fnUntraced(function* (
 
   yield* prepareRegistration(manager.file, false)
 
-  const lines = (yield* fs.readFileString(manager.file)).split('\n')
-  const program = programs.find((candidate) => lines.includes(manager.program(candidate)))
+  const file = yield* fs.readFileString(manager.file)
+  const program = installedProgram(target.entry)
 
   return (
-    program !== undefined &&
+    file.split('\n').includes(manager.program(program)) &&
     (yield* manager.inspect).pid === owner.pid &&
     (yield* manager.matchesProgram(program))
   )

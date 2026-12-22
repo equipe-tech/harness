@@ -43,7 +43,7 @@ if (!server.includes(checksum)) {
   throw new Error('Packaged search executable does not match the server checksum.')
 }
 
-await $`${search} --version`.quiet()
+await $`${join(runtime, 'search', 'rg')} --version`.quiet()
 
 const home = join(homedir(), `.harness-smoke-${crypto.randomUUID()}`)
 const database = join(home, 'threads.sqlite')

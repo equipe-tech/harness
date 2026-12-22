@@ -9,10 +9,19 @@ class InvalidSidecarArguments extends Data.TaggedError('InvalidSidecarArguments'
   readonly args: ReadonlyArray<string>
 }> {}
 
+const serverArguments = (args: ReadonlyArray<string>) => {
+  const [noEnvFile, noInstall, script = '', ...rest] = args
+
+  const registered =
+    noEnvFile === '--no-env-file' &&
+    noInstall === '--no-install' &&
+    script.endsWith('/server/server.js')
+
+  return registered ? rest : args
+}
+
 const sidecarCommand = (args: ReadonlyArray<string>) => {
-  const [noEnvFile, noInstall, , ...bunArguments] = args
-  const registeredWithBun = noEnvFile === '--no-env-file' && noInstall === '--no-install'
-  const [first, flag, ...rest] = registeredWithBun ? bunArguments : args
+  const [first, flag, ...rest] = serverArguments(args)
 
   if (first === 'server' && flag === '--quiet' && rest.length === 0) {
     return Effect.succeed({ _tag: 'Serve' as const })

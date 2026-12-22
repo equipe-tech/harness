@@ -136,17 +136,6 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
 
   const differentEntry = yield* upgrade(manager, { ...target, entry: '/another/server.js' })
 
-  const registeredByEarlierVersion = yield* needsServiceUpgrade(
-    database,
-    manager,
-    target,
-    'new-build',
-    [
-      { executable: '/opt/Harness/harness-server', entry: undefined },
-      { executable: process.execPath, entry },
-    ],
-  )
-
   const previousSocket = yield* upgrade(manager, { ...target, socket: '/previous/server.sock' })
   const state = `${database}.server.json`
 
@@ -233,7 +222,6 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
       differentOwner,
       differentProgram,
       differentEntry,
-      registeredByEarlierVersion,
       previousSocket,
       outdated,
       current,
@@ -273,7 +261,6 @@ test('only a legacy or outdated service from this installation needs a restart b
   expect(observed.upgrades).toEqual({
     legacy: true,
     outdated: true,
-    registeredByEarlierVersion: true,
     current: false,
     differentOwner: false,
     differentProgram: false,

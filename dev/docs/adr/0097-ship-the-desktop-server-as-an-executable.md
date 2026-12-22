@@ -20,14 +20,15 @@ Ship the desktop server as one executable, `harness-server`, compiled ahead of t
 
 1. The [packager](../../../apps/desktop/scripts/package-desktop.ts) and the native CLI share one [compile step](../../../apps/server/scripts/compile-executable.ts). It embeds both workers, QuickJS and the browser client.
 2. Stage and sign ripgrep before compilation. Compile the digest of the staged file into the server. Electron Builder then signs the server with the app's entitlements. Nothing changes the executable after signing.
-3. Keep `runtime/bun` as a link to the server. The [sidecar](../../../apps/desktop/src/sidecar-session.ts) accepts the exact arguments that earlier versions registered and refuses other Bun commands. Do not rewrite an existing registration. New registrations start `harness-server` directly.
-4. Recognize [both launch commands](../../../apps/server/src/service-manager.ts) as this installation when checking for an outdated service.
+3. Keep `runtime/bun` as a link to the server. The [sidecar](../../../apps/desktop/src/sidecar-session.ts) accepts the arguments that earlier versions registered and refuses other Bun commands.
+4. Keep registering [that same command](../../../apps/server/src/service-manager.ts), `runtime/bun` with `server/server.js`. It is the stable service entry point of an installation. An update needs no rewrite, and a release that reverts to the Bun runtime can still start the service.
 5. Keep the bundled workers and QuickJS under `server/`. A service from an earlier version reads them from disk when it starts a worker after an update replaces the app.
-6. Give agent commands only a private copy of the verified ripgrep, as the native CLI does. The desktop app no longer supplies `bun` to commands.
+6. Put only `runtime/search` on the path of agent commands. It holds a link to the verified ripgrep, so search works when the temporary directory forbids execution. The desktop app no longer supplies `bun` to commands.
 
 ## Alternatives considered
 
-- **Rewrite the registration on upgrade.** A user can decline the restart or start the service at login first, so the old path must work anyway.
+- **Register `harness-server` directly.** A reverted release would not contain that path, so the service could not start. An old registration would also need a rewrite or a second accepted command.
+- **Copy ripgrep to a private temporary directory, as the native CLI does.** A temporary directory mounted with `noexec` would hide search from shell commands.
 - **Name the executable `runtime/bun`.** This needs no link but hides what the file is.
 - **Keep Bun beside the executable.** This preserves the old path without argument handling, but adds a second runtime of about 140 MB to every installation.
 - **Compile without ahead-of-time code.** The executable has a similar size but still compiles JavaScript in memory.
@@ -38,7 +39,7 @@ Each release runner compiles its own server, so a compiler failure on one platfo
 
 Between an update and the service restart, a service from an earlier version can still resolve `bun` to the link. That command fails instead of running.
 
-The link, the accepted arguments and the files under `server/` must remain while an installation can update from a version that registered them.
+The link and the accepted arguments are permanent parts of the package layout. The files under `server/` must remain while an installation can update from a version that reads them. The process list shows the service as `runtime/bun`.
 
 ## References
 

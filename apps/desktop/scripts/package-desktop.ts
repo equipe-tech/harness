@@ -5,7 +5,7 @@ import { $ } from 'bun'
 import { Effect, Schema } from 'effect'
 import type { Configuration } from 'electron-builder'
 
-import { readVerifiedRipgrepPath } from '../../../packages/tools/src/ripgrep-binary.ts'
+import { verifiedRipgrep } from '../../../packages/tools/src/ripgrep-binary.ts'
 import { compileExecutable } from '../../server/scripts/compile-executable.ts'
 import manifest from '../package.json'
 
@@ -67,7 +67,7 @@ const config: Configuration = {
     artifactName: `Harness-macos-${arch}.\${ext}`,
     category: 'public.app-category.developer-tools',
     notarize: signed,
-    signIgnore: ['/runtime/rg$'],
+    signIgnore: ['/runtime/rg$', '/runtime/search/rg$'],
     ...(!signed && { identity: '-', hardenedRuntime: false }),
   },
   linux: {
@@ -82,13 +82,11 @@ const hash = async (file: string) =>
   new Bun.CryptoHasher('sha256').update(await Bun.file(file).bytes()).digest('hex')
 
 const stageSearch = async () => {
-  const original = await Effect.runPromise(
-    readVerifiedRipgrepPath.pipe(Effect.provide(BunServices.layer)),
-  )
+  const { bytes } = await Effect.runPromise(verifiedRipgrep.pipe(Effect.provide(BunServices.layer)))
 
   const copy = join(runtime, 'rg')
 
-  await $`cp ${original} ${copy}`
+  await Bun.write(copy, bytes)
 
   await $`chmod 755 ${copy}`
 
@@ -107,9 +105,11 @@ const stageSearch = async () => {
 
 await $`rm -rf ${out} ${project} ${runtime} ${server}`
 
-await $`mkdir -p ${project} ${runtime}`
+await $`mkdir -p ${project} ${join(runtime, 'search')}`
 
 await $`ln -s ../harness-server ${join(runtime, 'bun')}`
+
+await $`ln -s ../rg ${join(runtime, 'search', 'rg')}`
 
 await compileExecutable(join(desktop, 'src/sidecar.ts'), server, {
   HARNESS_DESKTOP_BUILD: JSON.stringify(crypto.randomUUID()),

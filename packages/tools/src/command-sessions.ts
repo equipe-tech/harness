@@ -1,4 +1,4 @@
-import { dirname, resolve } from 'node:path'
+import { resolve } from 'node:path'
 
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { ToolContext, ToolStop, ToolStopped } from '@harness/agent-loop/tool-registry'
@@ -33,7 +33,7 @@ import type {
   Session,
   ThreadSessions,
 } from './command-session.ts'
-import { readVerifiedRipgrepPath, stageCommandRipgrep } from './ripgrep-binary.ts'
+import { commandRipgrepDirectory } from './ripgrep-binary.ts'
 
 type ExecCommand = CommandYieldOptions & {
   readonly cmd: string
@@ -137,11 +137,7 @@ export class CommandSessions extends Context.Service<
             }),
           )
 
-        const ripgrep = Bun.isStandaloneExecutable
-          ? stageCommandRipgrep
-          : Effect.map(readVerifiedRipgrepPath, dirname)
-
-        const ripgrepDirectory = yield* ripgrep.pipe(
+        const ripgrepDirectory = yield* commandRipgrepDirectory.pipe(
           Effect.option,
           Effect.map(Option.getOrUndefined),
         )

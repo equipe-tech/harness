@@ -44,7 +44,7 @@ const verifyRipgrepBinary = Effect.fnUntraced(function* (path: string, checksum:
   return { path, bytes }
 })
 
-const verifiedRipgrep = Effect.gen(function* () {
+export const verifiedRipgrep = Effect.gen(function* () {
   const platform = `${process.platform}-${process.arch}`
 
   const checksum =
@@ -85,4 +85,14 @@ export const stageCommandRipgrep = Effect.gen(function* () {
   yield* fs.writeFile(join(directory, 'rg'), bytes, { flag: 'wx', mode: 0o700 })
 
   return directory
+})
+
+export const commandRipgrepDirectory = Effect.suspend(() => {
+  if (typeof HARNESS_RIPGREP_CHECKSUM === 'string') {
+    return Effect.map(readVerifiedRipgrepPath, (path) => join(dirname(path), 'search'))
+  }
+
+  return Bun.isStandaloneExecutable
+    ? stageCommandRipgrep
+    : Effect.map(readVerifiedRipgrepPath, dirname)
 })
