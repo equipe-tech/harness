@@ -7,8 +7,10 @@ import { ThreadId } from '@harness/contracts/ids'
 import { makeProjectPrompt } from '@harness/thread-runtime/project-prompt'
 import type { RunObserver } from '@harness/thread-runtime/run-observation'
 import { Cause, Console, Effect, Exit, FileSystem, Layer } from 'effect'
+import { Statement } from 'effect/sql'
 
 import { makeThreadEnvironment } from '../src/thread-environment.ts'
+import { localWorkspace } from '../src/workspace.ts'
 import { makeCallTimeline } from './agent-loop-call-metrics.ts'
 import type { CallCheckpoint } from './agent-loop-call-metrics.ts'
 import { concurrentThreads, measureThreads } from './agent-loop-concurrency.ts'
@@ -23,15 +25,16 @@ import {
 import type { SavedThreadState } from './agent-loop-database.ts'
 import { runTurn, withCellWorker } from './agent-loop-runtime.ts'
 import type { CellWorkerVariant, TurnServices } from './agent-loop-runtime.ts'
+import { openTabs } from './agent-loop-tabs.ts'
 import { benchmarkTools } from './agent-loop-tools.ts'
 import type { ToolVariant } from './agent-loop-tools.ts'
 import {
   agentMemory,
   firstTurn,
   makeTurnTimeline,
+  makeTurnWindow,
   summarizeWindow,
 } from './agent-loop-turn-metrics.ts'
-import type { TurnRecord } from './agent-loop-turn-metrics.ts'
 import {
   benchmarkModel,
   execResult,
@@ -40,6 +43,7 @@ import {
   settlementNotesPath,
   turnPrompt,
 } from './agent-loop-workload.ts'
+import { makeHistoryStatementCounter } from './history-statement-counter.ts'
 
 const flags = new Map(
   Bun.argv.flatMap((value, index) =>
@@ -85,16 +89,20 @@ const turns = positive(
 
 const callsPerRun = positive('--calls-per-run', 1)
 const windowSize = positive('--window', 20)
+const tabCount = flags.has('--tabs') ? positive('--tabs') : undefined
 const snapshotDirectory = flags.get('--snapshot-dir')
 
 if (
   concurrency !== undefined &&
   (callsPerRun !== 1 ||
+    tabCount !== undefined ||
     flags.has('--checkpoints') ||
     flags.has('--call-checkpoints') ||
     flags.has('--window'))
 ) {
-  throw new Error('--threads measures all warm turns with one call each and no checkpoints')
+  throw new Error(
+    '--threads measures all warm turns with one call each, no tabs and no checkpoints',
+  )
 }
 
 const defaultCheckpoints = [100, 200, 400, 800, 1600, 3200, 6400]
@@ -164,6 +172,8 @@ type Instruments = {
 }
 
 type ThreadTotals = () => { readonly events: number; readonly compactions: number }
+
+const agentStatements = makeHistoryStatementCounter()
 
 let requestDigest: ScriptedModel['digest'] = () => ({ digested_requests: 0, request_digest: '' })
 
@@ -271,13 +281,17 @@ const measureTurn = (services: TurnServices, instruments: Instruments, turn: num
 
 const checkpoint = (
   database: string,
-  records: ReadonlyArray<TurnRecord>,
+  { first, recent }: ReturnType<ReturnType<typeof makeTurnWindow>['snapshot']>,
   progress: { readonly turn: number; readonly index: number; readonly events: number },
   compactions: number,
+  tabs: Effect.Success<ReturnType<typeof openTabs>> | undefined,
 ) =>
   Effect.gen(function* () {
-    const [first, ...later] = records
-    const recent = (resume === undefined || later.length === 0 ? records : later).slice(-windowSize)
+    if (tabs) {
+      yield* tabs.settle()
+    }
+
+    const later = recent.filter((record) => resume === undefined || record !== first)
 
     Bun.gc(true)
 
@@ -292,13 +306,15 @@ const checkpoint = (
       phase: 'checkpoint',
       turns: progress.turn,
       run_turns: progress.index,
-      ...summarizeWindow(recent),
+      ...summarizeWindow(later.length === 0 ? recent : later),
       resume_first_turn: resume !== undefined && first ? firstTurn(first) : null,
       compactions,
       events: progress.events,
       ...memory,
       ...files,
       ...requestDigest(),
+      agent_statements: agentStatements.snapshot(),
+      ...tabs?.snapshot(),
       snapshot,
     })
   })
@@ -319,6 +335,26 @@ const turnServices = (
     }
 
     return { threads, services }
+  })
+
+const watchedTabs = (database: string) =>
+  tabCount === undefined ? Effect.undefined : openTabs(database, threadId, tabCount)
+
+const createThread = (
+  threads: Effect.Success<ReturnType<typeof benchmarkTools>>['threads'],
+  project: string,
+) =>
+  Effect.gen(function* () {
+    const projectPrompt = yield* makeProjectPrompt
+
+    yield* threads.create({
+      startId: threadId,
+      cwd: project,
+      systemPrompt: yield* projectPrompt(project, ''),
+      model: benchmarkModel.id,
+      thinking: 'low',
+      speed: 'standard',
+    })
   })
 
 const benchmark = (
@@ -346,16 +382,7 @@ const benchmark = (
     const { threads, services } = yield* turnServices(database, home, providers, observe)
 
     if (saved.turns === 0) {
-      const projectPrompt = yield* makeProjectPrompt
-
-      yield* threads.create({
-        startId: threadId,
-        cwd: project,
-        systemPrompt: yield* projectPrompt(project, ''),
-        model: benchmarkModel.id,
-        thinking: 'low',
-        speed: 'standard',
-      })
+      yield* createThread(threads, project)
     }
 
     yield* emit({
@@ -389,7 +416,9 @@ const benchmark = (
       return
     }
 
-    const records: Array<TurnRecord> = []
+    const window = makeTurnWindow(windowSize)
+
+    const tabs = yield* watchedTabs(database)
 
     for (let index = 1; index <= turns; index += 1) {
       const turn = saved.turns + index
@@ -402,12 +431,12 @@ const benchmark = (
 
       events += record.events
 
-      records.push(record)
+      window.add(record)
 
       if (checkpoints.has(index)) {
         const compactions = saved.compactions + instruments.timeline.compactions()
 
-        yield* checkpoint(database, records, { turn, index, events }, compactions)
+        yield* checkpoint(database, window.snapshot(), { turn, index, events }, compactions, tabs)
       }
     }
   })
@@ -436,6 +465,8 @@ const program = Effect.gen(function* () {
       : yield* adoptSnapshot(resume, database, group?.actors ?? [{ id: threadId, cwd: project }])
 
   yield* benchmark(database, project, home, saved, group).pipe(
+    Effect.provideService(Statement.CurrentTransformer, agentStatements.transformer),
+    Effect.provide(localWorkspace(database)),
     Effect.provide(threadDatabaseWorkers(database)),
     withCellWorker(cellWorker, join(root, 'bundle')),
     Effect.scoped,

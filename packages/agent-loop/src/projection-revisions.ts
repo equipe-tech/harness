@@ -4,10 +4,16 @@ import type { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
-const workspace = ['threads', 'thread_starts', 'projects', 'thread_workspace_state']
-const tasks = ['thread_open_task_runs', 'thread_events']
-const sources = [...workspace, ...tasks]
+import { journalDefinitions, journalSchemaSql } from './workspace-change-journal.ts'
+import type { SchemaDefinition } from './workspace-change-journal.ts'
+
+const sources = ['thread_open_task_runs', 'thread_events']
+const actions = ['insert', 'update', 'delete']
 const table = 'thread_projection_revisions'
+
+const retiredTriggers = ['threads', 'thread_starts', 'projects', 'thread_workspace_state'].flatMap(
+  (source) => actions.map((action) => `projection_${source}_${action}`),
+)
 
 const schemaSql = `
   SELECT name, sql FROM sqlite_schema
@@ -15,57 +21,56 @@ const schemaSql = `
      OR (type = 'trigger' AND name GLOB 'projection_*')
 `
 
-type Definition = { readonly name: string; readonly sql: string }
-
 const openRun = (row: string) =>
   `EXISTS (SELECT 1 FROM thread_open_task_runs WHERE thread_id = ${row}.thread_id)`
 
 const triggers = sources.flatMap((source) =>
-  ['insert', 'update', 'delete'].map((action) => {
+  actions.map((action) => {
     const name = `projection_${source}_${action}`
-    const column = workspace.includes(source) ? 'workspace' : 'tasks'
     const rows = action === 'update' ? ['OLD', 'NEW'] : [action === 'insert' ? 'NEW' : 'OLD']
     const condition = source === 'thread_events' ? ` WHEN ${rows.map(openRun).join(' OR ')}` : ''
 
     return {
       source,
-      column,
       name,
       sql: `CREATE TRIGGER ${name} AFTER ${action} ON ${source}${condition}
-            BEGIN UPDATE ${table} SET ${column} = ${column} + 1; END`,
+            BEGIN UPDATE ${table} SET tasks = tasks + 1; END`,
     }
   }),
 )
 
-const coverage = (definitions: ReadonlyArray<Definition>) => {
+const inspectTasks = (definitions: ReadonlyArray<SchemaDefinition>) => {
   const existing = new Map(definitions.map(({ name, sql }) => [name, sql]))
 
   const missing = triggers.filter(
     (entry) => existing.has(entry.source) && existing.get(entry.name) !== entry.sql,
   )
 
-  const covered = {
-    workspace: existing.has(table) && !missing.some(({ column }) => column === 'workspace'),
-    tasks: existing.has(table) && !missing.some(({ column }) => column === 'tasks'),
+  return {
+    covered: existing.has(table) && missing.length === 0,
+    missing,
+    retired: retiredTriggers.filter((name) => existing.has(name)),
   }
-
-  return { covered, missing }
 }
 
 const inspect = (sql: SqlClient.SqlClient) =>
-  Effect.map(sql.unsafe<Definition>(schemaSql), coverage)
+  Effect.map(sql.unsafe<SchemaDefinition>(schemaSql), inspectTasks)
 
 export const projectionRevisionsReady = (sql: SqlClient.SqlClient) =>
-  Effect.map(inspect(sql), ({ covered }) => covered.workspace && covered.tasks)
+  Effect.map(inspect(sql), ({ covered }) => covered)
 
 export const installProjectionRevisions = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
-  const { missing } = yield* inspect(sql)
+  const { missing, retired } = yield* inspect(sql)
 
   yield* sql`CREATE TABLE IF NOT EXISTS thread_projection_revisions (
     id INTEGER PRIMARY KEY CHECK (id = 1), workspace INTEGER NOT NULL, tasks INTEGER NOT NULL
   )`
 
   yield* sql`INSERT OR IGNORE INTO thread_projection_revisions VALUES (1, 0, 0)`
+
+  for (const name of retired) {
+    yield* sql`DROP TRIGGER ${sql(name)}`
+  }
 
   for (const entry of missing) {
     yield* sql`DROP TRIGGER IF EXISTS ${sql(entry.name)}`
@@ -74,37 +79,34 @@ export const installProjectionRevisions = Effect.fnUntraced(function* (sql: SqlC
   }
 })
 
+type Projection = 'workspace' | 'tasks'
+
+type Coverage = Readonly<Record<Projection, boolean>>
+
+const readCoverage = (db: Database): Coverage => ({
+  workspace: journalDefinitions(db.query<SchemaDefinition, []>(journalSchemaSql).all()).covered,
+  tasks: inspectTasks(db.query<SchemaDefinition, []>(schemaSql).all()).covered,
+})
+
 type Stamp = { readonly data: number; readonly schema: number }
 
-type Revisions = { readonly workspace: number; readonly tasks: number }
-
 type ProjectionVersion = Stamp & {
-  readonly covered: ReturnType<typeof coverage>['covered']
-  readonly revisions: Revisions | null
+  readonly covered: Coverage
+  readonly tasks: number | undefined
   readonly cursor: WorkspaceCheckpoint | undefined
 }
 
-const projectionStamp = (projection: keyof Revisions, version: ProjectionVersion) => {
-  const { schema, data, covered, revisions, cursor } = version
-  const counter = revisions?.[projection]
+const projectionStamp = (projection: Projection, version: ProjectionVersion) => {
+  const { schema, data, tasks, cursor } = version
 
-  if (
-    covered[projection] &&
-    counter !== undefined &&
-    Number.isSafeInteger(counter) &&
-    counter >= 0
-  ) {
-    const revision = `${schema}:revision:${counter}`
+  if (projection === 'workspace' && cursor) {
+    const stamp = `${schema}:journal:${cursor.epoch}:${cursor.sequence}`
 
-    if (projection === 'tasks') {
-      return { stamp: revision }
-    }
+    return { stamp, revision: stamp, activeStamp: `${stamp}:data:${data}` }
+  }
 
-    if (cursor) {
-      const stamp = `${revision}:${cursor.epoch}:${cursor.sequence}`
-
-      return { stamp, revision, activeStamp: `${stamp}:data:${data}` }
-    }
+  if (projection === 'tasks' && tasks !== undefined && Number.isSafeInteger(tasks) && tasks >= 0) {
+    return { stamp: `${schema}:revision:${tasks}` }
   }
 
   return { stamp: `${schema}:data:${data}` }
@@ -119,34 +121,27 @@ export const makeProjectionVersion = (
   )
 
   const refresh = db.transaction(
-    (
-      priorSchema: number | undefined,
-      ready: ReturnType<typeof coverage>['covered'] | undefined,
-    ) => {
+    (priorSchema: number | undefined, ready: Coverage | undefined): ProjectionVersion => {
       const current = stamp.get()
 
       if (!current) {
         throw new Error('Missing SQLite version')
       }
 
-      const covered =
-        ready && priorSchema === current.schema
-          ? ready
-          : coverage(db.query<Definition, []>(schemaSql).all()).covered
+      const covered = ready && priorSchema === current.schema ? ready : readCoverage(db)
 
-      const revisions =
-        covered.workspace || covered.tasks
-          ? db
-              .query<Revisions, []>(
-                'SELECT workspace, tasks FROM thread_projection_revisions WHERE id = 1',
-              )
-              .get()
-          : null
+      const revision = covered.tasks
+        ? db
+            .query<{ readonly tasks: number }, []>(
+              'SELECT tasks FROM thread_projection_revisions WHERE id = 1',
+            )
+            .get()
+        : null
 
       return {
         ...current,
         covered,
-        revisions,
+        tasks: revision?.tasks,
         cursor: covered.workspace ? checkpoint(db) : undefined,
       }
     },
@@ -165,7 +160,7 @@ export const makeProjectionVersion = (
   }
 
   return {
-    current: (projection: keyof Revisions) => projectionStamp(projection, read()),
+    current: (projection: Projection) => projectionStamp(projection, read()),
     both: () => {
       const snapshot = read()
 

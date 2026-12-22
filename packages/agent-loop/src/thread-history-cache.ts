@@ -2,20 +2,20 @@ import type { InputId, ThreadId } from '@harness/contracts/ids'
 import { Clock, Effect, Option, RcMap, Schema, Semaphore } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
-import { sharedReplyCharacters } from './history-compression.ts'
+import { completeEvents } from './complete-history.ts'
 import { appendHistory, followHistory } from './history-lineage.ts'
+import { continues, extendHistory, projectHistory, reuseHeld } from './history-prefix.ts'
 import {
   lastSequence,
   makeHistoryRetention,
   omitPrefix,
-  payloadCharacters,
   restoreHistory,
 } from './history-retention.ts'
 import type { CachedHistory } from './history-retention.ts'
 import { historyRevisionCoverage, missingHistoryRevisions } from './history-revisions.ts'
 import { makeReaderAdmission, ReaderPriority, ThreadReadPolicy } from './reader-admission.ts'
 import { makeRunCheckpoints, selectColdHistory } from './run-checkpoint.ts'
-import { needsFullHistory, reduceRunHistory, reopensArchive } from './run-history.ts'
+import { needsFullHistory, reopensArchive } from './run-history.ts'
 import type { RunRead } from './run-history.ts'
 import { readHistoryRows, readSavedHistory } from './saved-thread-history.ts'
 import type { SavedRow } from './saved-thread-history.ts'
@@ -29,57 +29,7 @@ const decodeVersion = Schema.decodeUnknownEffect(HistoryVersion)
 
 type HistoryVersion = typeof HistoryVersion.Type
 
-const appendSizes = (prior: Uint32Array, added: Uint32Array) => {
-  if (added.length === 0) {
-    return prior
-  }
-
-  const sizes = new Uint32Array(prior.length + added.length)
-
-  sizes.set(prior)
-
-  sizes.set(added, prior.length)
-
-  return sizes
-}
-
-const completeEvents = ({ prefix, events }: CachedHistory) => {
-  if (!prefix) {
-    return events
-  }
-
-  const after = prefix.events.at(-1)?.sequence ?? 0
-  const index = events.findIndex((event) => event.sequence > after)
-
-  return index < 0 ? prefix.events : appendHistory(prefix.events, events.slice(index))
-}
-
-const project = (entry: CachedHistory, keepPrefix: boolean) => {
-  const history = reduceRunHistory(entry)
-
-  if (history === entry) {
-    return entry
-  }
-
-  const sharedCharacters = entry.sharedCharacters ? sharedReplyCharacters(history.events) : 0
-
-  const prefix =
-    keepPrefix && (!entry.archive || entry.prefix)
-      ? {
-          events: completeEvents(entry),
-          characters:
-            (entry.prefix?.characters ?? 0) +
-            payloadCharacters(entry) -
-            payloadCharacters(history) -
-            ((entry.sharedCharacters ?? 0) - sharedCharacters),
-        }
-      : undefined
-
-  return { ...entry, ...history, sharedCharacters, prefix }
-}
-
-const continues = (cached: HistoryVersion, version: HistoryVersion | undefined) =>
-  version?.schema === cached.schema && version.revision === cached.revision
+type DetailRead = 'Resident' | 'Once' | 'Watched'
 
 export const makeThreadHistoryCache = (sql: SqlClient.SqlClient, capacity = retainedCharacters) =>
   Effect.flatMap(RcMap.make({ lookup: (_id: ThreadId) => Semaphore.make(1) }), (loads) =>
@@ -149,9 +99,18 @@ const historyReader = (
   ) => {
     histories.forget(threadId)
 
-    const projected = checkCut ? project(entry, histories.fits(entry)) : entry
-    const next = histories.fits(projected) ? projected : omitPrefix(projected)
-    const full = needsFullHistory(next.archive, run)
+    const projected = checkCut ? projectHistory(entry, histories.fits(entry)) : entry
+    const full = needsFullHistory(projected.archive, run)
+
+    if (full) {
+      histories.readers.read(threadId, entry.usedAt)
+    }
+
+    const next =
+      histories.readers.has(threadId) && histories.fits(projected)
+        ? projected
+        : omitPrefix(projected)
+
     const events = full ? completeEvents(next.prefix ? next : entry) : next.events
 
     histories.retain(
@@ -246,6 +205,12 @@ const historyReader = (
     return history.events
   })
 
+  const withPrefix = (threadId: ThreadId, held: NonNullable<ReturnType<typeof histories.get>>) => {
+    const latest = histories.peek(threadId)
+
+    return latest?.prefix && 'events' in held && latest.events === held.events ? latest : held
+  }
+
   const read = Effect.fnUntraced(function* (threadId: ThreadId, run?: RunRead) {
     const held = histories.get(threadId)
 
@@ -257,7 +222,7 @@ const historyReader = (
 
     const cached =
       continues(held, tail.version) && !reopensArchive(held.archive, tail.events)
-        ? restoreHistory(held)
+        ? restoreHistory(withPrefix(threadId, held))
         : undefined
 
     if (!cached) {
@@ -265,25 +230,23 @@ const historyReader = (
     }
 
     const usedAt = yield* Clock.currentTimeMillis
-    const events = appendHistory(cached.events, tail.events)
-
-    const current = {
-      ...cached,
-      events,
-      characters: cached.characters + tail.characters,
-      sizes: appendSizes(cached.sizes, tail.sizes),
-      usedAt,
-    }
+    const current = { ...extendHistory(cached, tail, histories.detail(threadId)), usedAt }
 
     const checkCut = tail.events.some((event) => event._tag === 'HistoryCompacted')
 
     return !checkCut && histories.extendPacked(threadId, held, current)
-      ? events
+      ? current.events
       : remember(threadId, current, run, checkCut)
   })
 
   const load = Effect.fnUntraced(function* (threadId: ThreadId, run?: RunRead) {
-    histories.expire(yield* Clock.currentTimeMillis)
+    const now = yield* Clock.currentTimeMillis
+
+    if (needsFullHistory(histories.get(threadId)?.archive, run) || !run) {
+      histories.readers.read(threadId, now)
+    }
+
+    histories.expire(now)
 
     const request = read(threadId, run).pipe(
       Effect.catchIf(missingHistoryRevisions, () => {
@@ -309,7 +272,25 @@ const historyReader = (
     )
   })
 
-  const reloadDetail = Effect.fnUntraced(function* (threadId: ThreadId, observed?: number) {
+  const attachDetail = (
+    threadId: ThreadId,
+    complete: Pick<CachedHistory, 'revision' | 'schema' | 'events' | 'sizes' | 'usedAt'>,
+  ) => {
+    const active = histories.peek(threadId)
+
+    return active?.archive &&
+      !active.prefix &&
+      continues(active, complete) &&
+      lastSequence(active) <= lastSequence(complete)
+      ? histories.attachPrefix(threadId, complete)
+      : undefined
+  }
+
+  const reloadDetail = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    kind: DetailRead,
+    observed?: number,
+  ) {
     yield* ensureCoverage(observed)
 
     if (trustedSchema === undefined) {
@@ -329,20 +310,26 @@ const historyReader = (
       return
     }
 
-    const { version, events, characters } = loaded
+    const { version, events, sizes, characters } = loaded
 
-    if (version && version.schema === trustedSchema) {
-      histories.retainDetail(threadId, {
-        ...version,
-        events,
-        characters,
-        usedAt: yield* Clock.currentTimeMillis,
-      })
-    } else if (version) {
-      trustedSchema = undefined
+    if (!version) {
+      return events
     }
 
-    return events
+    if (version.schema !== trustedSchema) {
+      trustedSchema = undefined
+
+      return events
+    }
+
+    const usedAt = yield* Clock.currentTimeMillis
+    const attached = attachDetail(threadId, { ...version, events, sizes, usedAt })
+
+    if (kind === 'Watched' && !attached) {
+      histories.retainDetail(threadId, { ...version, events, characters, usedAt })
+    }
+
+    return attached ?? events
   })
 
   const detailBase = (threadId: ThreadId, watched: boolean) => {
@@ -365,13 +352,35 @@ const historyReader = (
     }
   }
 
-  const peek = Effect.fnUntraced(function* (threadId: ThreadId, watched: boolean) {
-    histories.expire(yield* Clock.currentTimeMillis)
+  const extendDetail = (
+    threadId: ThreadId,
+    base: NonNullable<ReturnType<typeof detailBase>>,
+    latest: Pick<CachedHistory, 'events' | 'characters'>,
+    usedAt: number,
+  ) => {
+    if (base === histories.detail(threadId) || latest.events !== base.events) {
+      const { revision, schema } = base
+
+      histories.retainDetail(threadId, { revision, schema, ...latest, usedAt })
+    }
+  }
+
+  const peek = Effect.fnUntraced(function* (threadId: ThreadId, kind: DetailRead) {
+    const now = yield* Clock.currentTimeMillis
+    const watched = kind === 'Watched'
+
+    if (kind !== 'Resident') {
+      histories.readers.read(threadId, now)
+    }
+
+    histories.expire(now)
 
     const base = detailBase(threadId, watched)
 
     if (!base) {
-      return watched ? yield* reloadDetail(threadId) : undefined
+      return watched || (kind === 'Once' && histories.peek(threadId))
+        ? yield* reloadDetail(threadId, kind)
+        : undefined
     }
 
     const tail = yield* select(threadId, lastSequence(base), watched)
@@ -383,19 +392,16 @@ const historyReader = (
 
       histories.releaseDetail(threadId)
 
-      return yield* reloadDetail(threadId, tail.version?.schema)
+      return yield* reloadDetail(threadId, kind, tail.version?.schema)
     }
 
-    const events = appendHistory(base.events, tail.events)
+    const events = appendHistory(
+      base.events,
+      reuseHeld(histories.peek(threadId), tail.version, tail.events),
+    )
 
-    if (watched && (base === histories.detail(threadId) || tail.events.length > 0)) {
-      histories.retainDetail(threadId, {
-        revision: base.revision,
-        schema: base.schema,
-        events,
-        characters: base.characters + tail.characters,
-        usedAt: yield* Clock.currentTimeMillis,
-      })
+    if (watched) {
+      extendDetail(threadId, base, { events, characters: base.characters + tail.characters }, now)
     }
 
     return events
@@ -403,22 +409,28 @@ const historyReader = (
 
   const watchers = RcMap.make({
     lookup: (id: ThreadId) =>
-      Effect.acquireRelease(Semaphore.make(1), () =>
-        Effect.sync(() => histories.releaseDetail(id)),
+      Effect.acquireRelease(
+        Effect.tap(Semaphore.make(1), () => Effect.sync(() => histories.readers.watch(id))),
+        () =>
+          Effect.sync(() => {
+            histories.readers.unwatch(id)
+
+            histories.releaseDetail(id)
+          }),
       ),
   })
 
   return Effect.map(watchers, (watching) => {
     const detail = Effect.fnUntraced(function* (id: ThreadId) {
       if (Option.isSome(yield* Effect.serviceOption(sql.transactionService))) {
-        return yield* peek(id, false)
+        return yield* peek(id, 'Resident')
       }
 
       return yield* RcMap.getOption(watching, id).pipe(
         Effect.flatMap(
           Option.match({
-            onNone: () => peek(id, false),
-            onSome: (permit) => permit.withPermit(peek(id, true)),
+            onNone: () => peek(id, 'Once'),
+            onSome: (permit) => permit.withPermit(peek(id, 'Watched')),
           }),
         ),
         Effect.scoped,
@@ -444,7 +456,7 @@ const historyReader = (
       readForFollow: (threadId: ThreadId, after: number) => load(threadId, { after }),
       readForRun: (threadId: ThreadId, inputId?: InputId) => load(threadId, { inputId }),
       peek: (threadId: ThreadId) =>
-        peek(threadId, false).pipe(
+        peek(threadId, 'Resident').pipe(
           Effect.catchIf(missingHistoryRevisions, () => Effect.sync(discard)),
         ),
     }
