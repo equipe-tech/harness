@@ -188,7 +188,7 @@ const sourceAction = (
     .class(buttonClass({ variant: 'ghost', size: 'xs' }))
     .attrs({ type: 'button', 'aria-expanded': `${expanded}` })
     .disabled(!browsing(model))
-    .on('click', Message.InspectedSource({ inspected: expanded ? null : { id, source } }))
+    .on('click', Message.InspectedSource({ inspected: expanded ? null : id }))
     .children(expanded ? 'Hide source' : 'Source')
 
 const sourceAvailable = (
@@ -199,7 +199,7 @@ const sourceAvailable = (
 const entryRow = (h: H, screen: Screen, entry: MemoryEntry) => {
   const { model, writable, evidence, threads } = screen
   const { id, source } = entry
-  const expanded = model.inspected?.id === id && sameCitation(model.inspected.source, source)
+  const expanded = model.inspected === id
 
   const available = sourceAvailable(entry, threads)
 

@@ -38,12 +38,12 @@ export type EntryDraft = typeof EntryDraft.Type
 
 const Panel = UiSchema.TaggedEnum({
   Browsing: {},
-  Editing: { draft: EntryDraft },
+  Editing: { draft: EntryDraft, cited: Schema.NullOr(MemorySource) },
   Access: { policy: MemoryPolicy },
   Removing: { id: Schema.NullOr(Schema.NonEmptyString) },
 })
 
-const Inspection = Schema.NullOr(Schema.Struct({ id: Schema.NonEmptyString, source: MemorySource }))
+const Inspection = Schema.NullOr(Schema.NonEmptyString)
 
 const Menu = Schema.NullOr(Schema.Literals(['Scope', 'History', 'Thread']))
 
@@ -145,7 +145,7 @@ export const editPolicy = (model: MemoryPageModel, view: MemoryView, policy: Mem
 export const openNote = (view: MemoryView, draft: EntryDraft) => ({
   ...initialMemory(view.project),
   version: view.version,
-  panel: Panel.Editing({ draft }),
+  panel: Panel.Editing({ draft, cited: draft.source }),
   thread: draft.source?.thread ?? null,
 })
 
@@ -156,9 +156,41 @@ export const editNote = (model: MemoryPageModel, fields: Partial<EntryDraft>): M
 
   return {
     ...model,
-    panel: Panel.Editing({ draft: { ...model.panel.draft, ...fields } }),
+    panel: Panel.Editing({ ...model.panel, draft: { ...model.panel.draft, ...fields } }),
     revision: model.revision + 1,
     error: model.error === 'Changed' ? 'Changed' : null,
+  }
+}
+
+export const reviewNote = (model: MemoryPageModel, view: MemoryView): MemoryPageModel => {
+  const { panel } = model
+
+  if (panel._tag !== 'Editing') {
+    return model
+  }
+
+  const { draft, cited } = panel
+  const saved = view.entries.find(({ id }) => id === draft.id)
+
+  if (draft.id && !saved) {
+    return model
+  }
+
+  const reviewed = { ...model, version: view.version, error: null }
+
+  if (!saved || sameCitation(saved.source, cited)) {
+    return reviewed
+  }
+
+  if (!sameCitation(draft.source, cited)) {
+    return { ...reviewed, panel: Panel.Editing({ draft, cited: saved.source }) }
+  }
+
+  return {
+    ...reviewed,
+    panel: Panel.Editing({ draft: { ...draft, source: saved.source }, cited: saved.source }),
+    thread: saved.source?.thread ?? null,
+    pages: [],
   }
 }
 
@@ -168,18 +200,18 @@ export const confirmRemoval = (view: MemoryView, id: string | null) => ({
   panel: Panel.Removing({ id }),
 })
 
-export const sourceQuery = ({
-  project,
-  panel,
-  thread,
-  inspected,
-  pages,
-}: MemoryPageModel): SourceQuery | undefined => {
+export const sourceQuery = (
+  { project, panel, thread, inspected, pages }: MemoryPageModel,
+  view: MemoryView | undefined,
+): SourceQuery | undefined => {
   if (!project) {
     return undefined
   }
 
-  const selected = panel._tag === 'Editing' ? panel.draft.source : inspected?.source
+  const selected =
+    panel._tag === 'Editing'
+      ? panel.draft.source
+      : view?.entries.find(({ id }) => id === inspected)?.source
 
   if (selected) {
     return { project, thread: selected.thread, sequence: selected.sequence }
@@ -255,7 +287,12 @@ export const afterMemorySave = (
     const settled = { ...model, version: receipt.version, sending: null }
 
     if (panel._tag === 'Editing' && receipt.savedId) {
-      return editNote(settled, { id: receipt.savedId })
+      const saved = receipt.entries.find(({ id }) => id === receipt.savedId)
+
+      return editNote(
+        { ...settled, panel: Panel.Editing({ ...panel, cited: saved?.source ?? null }) },
+        { id: receipt.savedId },
+      )
     }
 
     if (panel._tag === 'Access' && !samePolicy(panel.policy, receipt.policy)) {
