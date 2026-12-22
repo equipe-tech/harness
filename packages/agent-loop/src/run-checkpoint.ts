@@ -150,7 +150,7 @@ type Candidate = SavedRow & { readonly checksum: string | null }
 export const selectColdHistory = (sql: SqlClient.SqlClient, id: ThreadId) =>
   sql<Candidate>`
     WITH candidate AS MATERIALIZED (
-      SELECT ${0} AS sequence, NULL AS recordedAt, checkpoint AS payload, checksum, revision,
+      SELECT ${0} AS sequence, NULL AS recordedAt, checkpoint AS payload, NULL AS output_zstd, checksum, revision,
         (SELECT schema_version FROM pragma_schema_version) AS schema
       FROM thread_history_revisions
       WHERE thread_id = ${id} AND typeof(checkpoint) = 'text'
@@ -159,7 +159,7 @@ export const selectColdHistory = (sql: SqlClient.SqlClient, id: ThreadId) =>
     )
     SELECT * FROM candidate
     UNION ALL
-    SELECT sequence, recorded_at AS recordedAt, payload, NULL AS checksum,
+    SELECT sequence, recorded_at AS recordedAt, payload, output_zstd, NULL AS checksum,
       COALESCE((SELECT revision FROM thread_history_revisions WHERE thread_id = ${id}), 0) AS revision,
       (SELECT schema_version FROM pragma_schema_version) AS schema
     FROM thread_events
@@ -182,12 +182,12 @@ const restore = Effect.fnUntraced(function* (
       WHERE thread_id = ${id} AND revision = ${revision}
         AND (SELECT schema_version FROM pragma_schema_version) = ${schema}
     )
-    SELECT sequence, recorded_at AS recordedAt, payload
+    SELECT sequence, recorded_at AS recordedAt, payload, output_zstd
     FROM json_each(${JSON.stringify(data.earlier)}) AS keys
     CROSS JOIN thread_events AS e
     WHERE e.thread_id = (SELECT thread_id FROM current) AND e.sequence = keys.value
     UNION ALL
-    SELECT sequence, recorded_at AS recordedAt, payload
+    SELECT sequence, recorded_at AS recordedAt, payload, output_zstd
     FROM thread_events
     WHERE thread_id = (SELECT thread_id FROM current) AND sequence >= ${cut.firstKept}
     ORDER BY sequence

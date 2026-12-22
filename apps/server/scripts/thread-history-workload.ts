@@ -3,6 +3,8 @@ import { Database } from 'bun:sqlite'
 import { ThreadEventData } from '@harness/contracts/thread-event'
 import { Schema } from 'effect'
 
+import type { StoredPayload } from '../../../packages/agent-loop/src/stored-tool-output.ts'
+
 const decodeEvent = Schema.decodeUnknownSync(ThreadEventData)
 
 const vocabulary =
@@ -150,7 +152,9 @@ export const turnCommits = (turn: number) => {
   return [commit(opening, 2), commit(model, 1), commit(cell, 2), commit(closing, 1)]
 }
 
-type SeededThread = { readonly id: string; readonly payloads: ReadonlyArray<string> }
+export type SeededPayload = string | StoredPayload
+
+type SeededThread = { readonly id: string; readonly payloads: ReadonlyArray<SeededPayload> }
 
 export const seedDatabase = (
   filename: string,
@@ -167,7 +171,7 @@ export const seedDatabase = (
     ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS thread_events (
       thread_id TEXT NOT NULL, sequence INTEGER NOT NULL CHECK (sequence > 0), payload TEXT NOT NULL,
-      recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
+      recorded_at INTEGER, output_zstd BLOB, PRIMARY KEY (thread_id, sequence)
     ) WITHOUT ROWID;
   `)
 
@@ -175,14 +179,19 @@ export const seedDatabase = (
     "INSERT INTO threads VALUES (?, ?, '', 'gpt-6.2-sol', 'medium', 'standard', 0)",
   )
 
-  const insertEvent = database.prepare('INSERT INTO thread_events VALUES (?, ?, ?, ?)')
+  const insertEvent = database.prepare(
+    'INSERT INTO thread_events (thread_id, sequence, payload, recorded_at, output_zstd) VALUES (?, ?, ?, ?, ?)',
+  )
 
   database.transaction(() => {
     for (const { id, payloads } of threads) {
       insertThread.run(id, cwd)
 
-      payloads.forEach((payload, index) => {
-        insertEvent.run(id, index + 1, payload, 1_800_000_000_000 + index)
+      payloads.forEach((row, index) => {
+        const payload = typeof row === 'string' ? row : row.payload
+        const output = typeof row === 'string' ? null : (row.output_zstd ?? null)
+
+        insertEvent.run(id, index + 1, payload, 1_800_000_000_000 + index, output)
       })
     }
   })()
@@ -191,12 +200,12 @@ export const seedDatabase = (
 export const sourceHistories = (path: string, ids: ReadonlyArray<string>) => {
   using database = new Database(path, { readonly: true })
 
-  const select = database.query<{ readonly payload: string }, [string]>(
-    'SELECT payload FROM thread_events WHERE thread_id = ? ORDER BY sequence',
+  const select = database.query<StoredPayload, [string]>(
+    'SELECT * FROM thread_events WHERE thread_id = ? ORDER BY sequence',
   )
 
   return ids.map((id, index) => ({
     id: `source-${index + 1}`,
-    payloads: select.all(id).map(({ payload }) => payload),
+    payloads: select.all(id),
   }))
 }

@@ -71,19 +71,22 @@ test('worker-backed workspace list refreshes the derived title when queued input
 
       const text = `  Restored initial prompt  \n${'x'.repeat(4_194_304)}`
 
-      external.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
-        threadId,
-        1,
-        JSON.stringify({
-          _tag: 'InputQueued',
-          inputId: 'in-1',
-          text,
-          delivery: 'Interrupt',
-          attachments: [],
-          mentions: [],
-        }),
-        100,
-      ])
+      external.run(
+        'INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (?, ?, ?, ?)',
+        [
+          threadId,
+          1,
+          JSON.stringify({
+            _tag: 'InputQueued',
+            inputId: 'in-1',
+            text,
+            delivery: 'Interrupt',
+            attachments: [],
+            mentions: [],
+          }),
+          100,
+        ],
+      )
 
       const snapshot = yield* database.workspaceSnapshot()
       const after = yield* reader.readWorkspace()

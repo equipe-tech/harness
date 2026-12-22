@@ -20,12 +20,12 @@ const seeded = Effect.gen(function* () {
 
   yield* sql`CREATE TABLE thread_events (
     thread_id TEXT NOT NULL, sequence INTEGER NOT NULL, payload TEXT NOT NULL,
-    recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
+    recorded_at INTEGER, output_zstd BLOB, PRIMARY KEY (thread_id, sequence)
   ) WITHOUT ROWID`
 
   yield* installHistoryRevisions(sql)
 
-  yield* sql`INSERT INTO thread_events VALUES ('held', 1, '{"_tag":"RunEnded","runId":"run"}', 1)`
+  yield* sql`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('held', 1, '{"_tag":"RunEnded","runId":"run"}', 1)`
 
   return sql
 })
@@ -152,7 +152,7 @@ test.each(['follower', 'subscriber'] as const)(
 
                   yield* Deferred.await(release)
                 } else {
-                  yield* sql`INSERT INTO thread_events VALUES ('held', 2,
+                  yield* sql`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('held', 2,
                   '{"_tag":"RunCancelled","runId":"other"}', 2)`.pipe(Effect.orDie)
                 }
               }
@@ -291,7 +291,7 @@ test('a cold load rejects corrupt rows after the first batch and migrates a save
 
     yield* sql`WITH RECURSIVE positions(n) AS (
       SELECT 2 UNION ALL SELECT n + 1 FROM positions WHERE n < 1025
-    ) INSERT INTO thread_events
+    ) INSERT INTO thread_events (thread_id, sequence, payload, recorded_at)
       SELECT 'held', n, '{"_tag":"RunEnded","runId":"run"}', n FROM positions`
 
     for (const payload of ['{', 'null', '{"_tag":"RunEnded"}']) {
@@ -381,7 +381,7 @@ test('a workspace peek and a watched extension keep the original agent deadline'
 
     yield* cache.watch(thread)
 
-    yield* sql`INSERT INTO thread_events VALUES ('held', 2, '{"_tag":"RunEnded","runId":"other"}', 2)`
+    yield* sql`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('held', 2, '{"_tag":"RunEnded","runId":"other"}', 2)`
 
     const extended = yield* cache.detail(thread)
 
@@ -410,7 +410,7 @@ test('detail lookups leave new replies uncompressed until a reader retains them'
 
     yield* cache.readForRun(thread)
 
-    yield* sql`INSERT INTO thread_events VALUES ('held', 2, ${savedReply(text)}, 2)`
+    yield* sql`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('held', 2, ${savedReply(text)}, 2)`
 
     for (const events of [yield* cache.peek(thread), yield* cache.detail(thread)]) {
       expect(events?.at(-1)).toMatchObject({ sequence: 2, outcome: { content: text } })
@@ -441,7 +441,7 @@ test('a retained nested reply survives tail reads and a revision replaces its co
 
     const [first] = yield* cache.readForRun(thread)
 
-    yield* sql`INSERT INTO thread_events VALUES ('held', 2, '{"_tag":"RunEnded","runId":"run"}', 2)`
+    yield* sql`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('held', 2, '{"_tag":"RunEnded","runId":"run"}', 2)`
 
     const next = yield* cache.readForFollow(thread, 1)
 
@@ -470,7 +470,7 @@ test('a cold history can retain all large replies without giving the initial row
     const reply = savedReply('value'.repeat(3200))
 
     yield* sql`
-      INSERT INTO thread_events
+      INSERT INTO thread_events (thread_id, sequence, payload, recorded_at)
       SELECT 'held', value + 2, ${reply}, 2 FROM json_each('[0,1,2,3,4,5,6,7,8,9,10,11,12,13]')
     `
 
@@ -508,12 +508,12 @@ test('histories displaced by another run can resume from the tail until a revisi
 
     yield* sql`UPDATE thread_events SET payload = ${item} WHERE thread_id = 'held'`
 
-    yield* sql`INSERT INTO thread_events VALUES ('other', 1, ${item}, 2)`
+    yield* sql`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('other', 1, ${item}, 2)`
 
     const first = yield* read
     const active = yield* cache.readForRun(other)
 
-    yield* sql`INSERT INTO thread_events VALUES ('held', 2, '{"_tag":"RunEnded","runId":"run"}', 3)`
+    yield* sql`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('held', 2, '{"_tag":"RunEnded","runId":"run"}', 3)`
 
     const refreshed = yield* read
 

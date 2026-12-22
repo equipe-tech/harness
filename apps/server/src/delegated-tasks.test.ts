@@ -2438,12 +2438,10 @@ const commitExternalDelegation = (database: string, coordinator: ThreadId) => {
 
   external.transaction(() => {
     for (const [index, event] of parked.entries()) {
-      external.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
-        coordinator,
-        index + 1,
-        JSON.stringify(event),
-        index + 1,
-      ])
+      external.run(
+        'INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (?, ?, ?, ?)',
+        [coordinator, index + 1, JSON.stringify(event), index + 1],
+      )
     }
   })()
 }

@@ -4,7 +4,7 @@ import type {
   WorkspaceStartRow,
   WorkspaceThreadRow,
 } from '@harness/agent-loop/thread-database'
-import { lifecycleEvent } from '@harness/agent-loop/thread-store'
+import { lifecycleEvent, readSavedHistory } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { RecordedAt, StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import type { ThreadAlertPreviewKey } from '@harness/contracts/workspace-rpc'
@@ -251,15 +251,6 @@ const threadQueries = (
         FROM threads t WHERE t.id IN ${sql.in(ids)}`,
   })
 
-  const events = SqlSchema.findAll({
-    Request: ThreadId,
-    Result: EventRow,
-    execute: (id) => sql`
-      SELECT sequence, ${recordedAt} AS recordedAt, payload AS data
-      FROM thread_events WHERE thread_id = ${id} ORDER BY sequence
-    `,
-  })
-
   return {
     starts,
     previews: (keys: ReadonlyArray<ThreadAlertPreviewKey>) =>
@@ -277,7 +268,7 @@ const threadQueries = (
     find,
     session,
     revision,
-    events,
+    events: readSavedHistory(sql, recordedAt),
   }
 }
 

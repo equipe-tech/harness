@@ -100,6 +100,12 @@ const seedThreads = Effect.fnUntraced(function* (
 
   const { sql } = server.writer
 
+  const columns = yield* sql<{ readonly name: string }>`
+    SELECT name FROM pragma_table_info('thread_events') WHERE name <> 'thread_id'
+  `
+
+  const copied = sql.literal(columns.map(({ name }) => name).join(', '))
+
   if (saved.threads <= 1 && actors.length > 1) {
     yield* sql.withTransaction(
       Effect.forEach(
@@ -112,8 +118,8 @@ const seedThreads = Effect.fnUntraced(function* (
             `
 
             yield* sql`
-              INSERT INTO thread_events (thread_id, sequence, payload, recorded_at)
-              SELECT ${id}, sequence, payload, recorded_at
+              INSERT INTO thread_events (thread_id, ${copied})
+              SELECT ${id}, ${copied}
               FROM thread_events WHERE thread_id = ${source} ORDER BY sequence
             `
           }),
@@ -122,8 +128,10 @@ const seedThreads = Effect.fnUntraced(function* (
     )
   }
 
-  const [seed] = yield* server.reader<{ readonly events: number; readonly characters: number }>`
-    SELECT COUNT(*) AS events, COALESCE(SUM(length(payload)), 0) AS characters FROM thread_events
+  const [seed] = yield* server.reader<{ readonly events: number; readonly bytes: number }>`
+    SELECT COUNT(*) AS events, COALESCE(SUM(
+      COALESCE(json_extract(payload, '$.outcome.zstd.bytes'), octet_length(payload))), 0) AS bytes
+    FROM thread_events
   `
 
   const verify = Effect.fnUntraced(function* (initial: number) {

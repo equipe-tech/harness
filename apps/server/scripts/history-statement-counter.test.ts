@@ -34,14 +34,14 @@ test('counts cold loads, checkpoint restores, warm tails and direct reads separa
     ]
 
     yield* sql`CREATE TABLE thread_events (
-      thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER,
+      thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, output_zstd BLOB,
       PRIMARY KEY(thread_id, sequence)
     ) WITHOUT ROWID`
 
     yield* installHistoryRevisions(sql)
 
     for (const [index, event] of events.entries()) {
-      yield* sql`INSERT INTO thread_events VALUES (${id}, ${index + 1}, ${JSON.stringify(event)}, 1)`
+      yield* sql`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (${id}, ${index + 1}, ${JSON.stringify(event)}, 1)`
     }
 
     yield* Effect.gen(function* () {

@@ -94,7 +94,7 @@ const archivedCalls: ReadonlyArray<ThreadEventData> = [
     runId: previous,
     toolCallId: nested,
     nested: { cellId, line: 1 },
-    outcome: { _tag: 'Completed', content: 'Result' },
+    outcome: { _tag: 'Completed', content: 'Result'.repeat(256) },
   },
   { _tag: 'CellEnded', runId: previous, cellId, status: 'Completed' },
   {
@@ -126,7 +126,16 @@ test('recalls archived tool arguments across restart and respects later calls an
       Effect.gen(function* () {
         const store = yield* ThreadStore
 
-        yield* store.appendBatch(thread, archivedCalls)
+        yield* store.appendBatch(thread, [
+          ...archivedCalls.slice(0, -1),
+          {
+            _tag: 'ToolCallFinished',
+            runId: current,
+            toolCallId: ToolCallId.make('active'),
+            outcome: { _tag: 'Completed', content: 'Restored'.repeat(256) },
+          },
+          { _tag: 'RunEnded', runId: current },
+        ])
 
         yield* store.readForRun(thread)
 
@@ -149,10 +158,23 @@ test('recalls archived tool arguments across restart and respects later calls an
             .readForSequence(thread, sequence)
             .pipe(Effect.flatMap((events) => Effect.fromResult(recallEvents(events, { sequence }))))
 
-        yield* store.readForRun(thread)
+        expect(
+          yield* server.reader`SELECT sequence FROM thread_events WHERE output_zstd IS NOT NULL`,
+        ).toEqual([{ sequence: 8 }, { sequence: 16 }])
+
+        const restored = yield* store.readForRun(thread)
+
+        expect(restored.find(({ sequence }) => sequence === 16)).toMatchObject({
+          toolCallId: 'active',
+          outcome: { content: 'Restored'.repeat(256) },
+        })
 
         expect(yield* server.history.peek(thread)).toBeUndefined()
-        expect(yield* recall(8)).toContain('Arguments:\nnotes\n\nOutcome: completed\n\nResult')
+
+        expect(yield* recall(8)).toContain(
+          'Arguments:\nnotes\n\nOutcome: completed\n\n' + 'Result'.repeat(256),
+        )
+
         expect(yield* recall(10)).toContain('Arguments:\nread("notes")')
         expect(yield* server.history.peek(thread)).toBeUndefined()
 
@@ -244,7 +266,7 @@ const prepareHistory = Effect.fnUntraced(function* (events: ReadonlyArray<Thread
   const sql = yield* SqlClient.SqlClient
 
   yield* sql`CREATE TABLE thread_events (
-    thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER,
+    thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, output_zstd BLOB,
     PRIMARY KEY(thread_id, sequence)
   ) WITHOUT ROWID`
 
@@ -257,7 +279,7 @@ const prepareHistory = Effect.fnUntraced(function* (events: ReadonlyArray<Thread
   yield* installHistoryRevisions(sql)
 
   const insert = (sequence: number, event: ThreadEventData) =>
-    sql`INSERT INTO thread_events VALUES (${thread}, ${sequence}, ${JSON.stringify(event)}, 1)`
+    sql`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (${thread}, ${sequence}, ${JSON.stringify(event)}, 1)`
 
   yield* Effect.forEach(events, (event, index) => insert(index + 1, event))
 
@@ -483,7 +505,7 @@ test('a burst queues at most 64 distinct checkpoints and drains them on shutdown
     const cache = yield* open
     const ids = Array.from({ length: 65 }, (_, i) => ThreadId.make(`burst-${i}`))
 
-    yield* sql`INSERT INTO thread_events
+    yield* sql`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at)
       SELECT value, sequence, payload, recorded_at FROM thread_events, json_each(${JSON.stringify(ids)})
       WHERE thread_id = ${thread} ORDER BY value, sequence`
 

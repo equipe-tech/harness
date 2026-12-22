@@ -100,12 +100,10 @@ const scenario = Effect.gen(function* () {
     'TaskProgress',
     () => pool.taskProgress(null),
     () => {
-      external.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
-        parent,
-        2,
-        JSON.stringify({ _tag: 'RunEnded', runId: 'run' }),
-        100,
-      ])
+      external.run(
+        'INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (?, ?, ?, ?)',
+        [parent, 2, JSON.stringify({ _tag: 'RunEnded', runId: 'run' }), 100],
+      )
     },
   )
 

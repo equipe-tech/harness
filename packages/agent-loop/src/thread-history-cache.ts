@@ -116,6 +116,7 @@ const historyReader = (
     const rows = yield* sql<SavedRow>`
       SELECT sequence, recorded_at AS recordedAt,
         CASE WHEN sequence > ${after} THEN payload END AS payload,
+        CASE WHEN sequence > ${after} THEN output_zstd END AS output_zstd,
         COALESCE(
           (SELECT revision FROM thread_history_revisions WHERE thread_id = ${threadId}), 0
         ) AS revision,
