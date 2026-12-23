@@ -76,6 +76,7 @@ const fixtureProps = Schema.Struct({
   completed: Schema.Boolean,
   reading: Schema.Boolean,
   paged: Schema.Boolean,
+  inline: Schema.Boolean,
   returnZen: Schema.Boolean,
   echo: Schema.Boolean,
   code: Schema.Boolean,
@@ -147,6 +148,7 @@ const latestReplies = (
 
 const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail => {
   const replies = latestReplies(602 + count, props)
+  const history = props.zen ? continuation : props.tall ? tallReplies : transcript
 
   return {
     id: ThreadId.make('history'),
@@ -162,7 +164,7 @@ const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail =>
     thinking: 'medium',
     speed: 'standard',
     timeline: [
-      ...(props.zen ? continuation : props.tall ? tallReplies : transcript),
+      ...(props.inline ? history.slice(0, 8) : history),
       task,
       {
         _tag: 'Work',
@@ -325,6 +327,7 @@ Effect.gen(function* () {
       completed: document.body.hasAttribute('data-completed'),
       reading: document.body.hasAttribute('data-reading'),
       paged: document.body.hasAttribute('data-paged'),
+      inline: document.body.hasAttribute('data-inline'),
       returnZen: document.body.hasAttribute('data-return-zen'),
       echo: document.body.hasAttribute('data-echo'),
       code: document.body.hasAttribute('data-code'),

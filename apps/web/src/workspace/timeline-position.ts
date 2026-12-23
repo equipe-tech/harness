@@ -4,6 +4,7 @@ import { Cache, Effect, Schema, Stream } from 'effect'
 import { renderedTurnsEvent, revealTurnEvent } from './components/HistoryWindow.ts'
 import { TimelinePositions } from './services/TimelinePositions.ts'
 import type { ReadingPosition } from './services/TimelinePositions.ts'
+import { releaseFollowEvent } from './timeline-follow.ts'
 import { cancelTimelineGlide, onTimelineNavigation } from './timeline-glide.ts'
 import { isNearTimelineEnd, turnScrollTarget } from './timeline-scroll.ts'
 
@@ -67,6 +68,7 @@ const trackReading = (
   let reading = initial
   let waiting: ReadingPosition | null = null
   let whenVisible: (() => void) | undefined
+  let jumping = false
 
   const capture = () => {
     if (!waiting && !whenVisible && timeline.clientHeight > 0) {
@@ -85,6 +87,22 @@ const trackReading = (
 
     waiting = null
   })
+
+  timeline.addEventListener(
+    releaseFollowEvent,
+    () => {
+      jumping = true
+    },
+    { signal },
+  )
+
+  timeline.addEventListener(
+    'scrollend',
+    () => {
+      jumping = false
+    },
+    { signal },
+  )
 
   timeline.addEventListener(renderedTurnsEvent, rendered, { signal })
 
@@ -151,7 +169,13 @@ const trackReading = (
     signal.addEventListener('abort', () => resizes.disconnect(), { once: true })
   }
 
-  return { open, capture, position: () => reading }
+  const reconcile = () => {
+    if (!jumping) {
+      open()
+    }
+  }
+
+  return { open, reconcile, capture, position: () => reading }
 }
 
 export const trackTimelinePosition = Effect.fnUntraced(function* (
@@ -182,8 +206,14 @@ export const trackTimelinePosition = Effect.fnUntraced(function* (
 
       previous = current
 
-      if (last === undefined || (last.retained && !current.retained)) {
+      if (last === undefined) {
         reader.open(current.retained)
+
+        return
+      }
+
+      if (last.retained && !current.retained) {
+        reader.reconcile()
 
         return
       }

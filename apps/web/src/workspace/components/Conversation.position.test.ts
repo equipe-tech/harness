@@ -244,3 +244,47 @@ test('remembers where the worker was left after a reply grows without scrolling'
     ),
   ).toBe(true)
 })
+
+test('keeps an inline turn jump when the first live snapshot arrives before its first scroll', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
+
+  await openConversation(page, 'data-inline')
+
+  await page.cdp('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
+  })
+
+  expect(await waitFor(page, 'view().scrollTop > 0 && atEnd()')).toBe(true)
+
+  await page.evaluate('click("switch")')
+
+  expect(await waitFor(page, 'document.querySelector("#back")')).toBe(true)
+
+  await page.evaluate('click("back")')
+
+  expect(await waitFor(page, 'document.querySelector("#switch") && atEnd()')).toBe(true)
+
+  const beforeScroll = await page.evaluate(`new Promise(resolve => requestAnimationFrame(() => {
+    const start = view().scrollTop
+    view().addEventListener('harness:release-follow', () => queueMicrotask(() => {
+      click('prompt')
+      resolve(view().scrollTop === start)
+    }), { once: true })
+    document.querySelector('[aria-label="Task 1"]').click()
+  }))`)
+
+  expect(beforeScroll).toBe(true)
+
+  expect(
+    await waitFor(
+      page,
+      `(() => {
+      const turn = view().querySelector('[data-turn="3"]')
+      return view().textContent.includes('Next task') && Math.abs(
+        turn.getBoundingClientRect().top - view().getBoundingClientRect().top -
+        parseFloat(getComputedStyle(turn).scrollMarginBlockStart)
+      ) < 1
+    })()`,
+    ),
+  ).toBe(true)
+})
