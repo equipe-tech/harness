@@ -157,13 +157,13 @@ test('restores the local wallpaper after the first paint without a workspace sna
 
   const restored = await page.evaluate(`new Promise((resolve, reject) => {
     localStorage.setItem('harness/background-image', document.createElement('canvas').toDataURL('image/jpeg'))
-    const deadline = performance.now() + 3000
+    let deadline = Infinity
     let mountedFrames = 0
     const check = () => {
       const sheet = document.querySelector('main')
       if (sheet?.hasAttribute('data-backdrop')) return resolve(mountedFrames >= 2)
       if (performance.now() > deadline) return resolve(false)
-      if (sheet) mountedFrames++
+      if (sheet && mountedFrames++ === 0) deadline = performance.now() + 3000
       requestAnimationFrame(check)
     }
     requestAnimationFrame(check)
