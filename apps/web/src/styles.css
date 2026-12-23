@@ -2218,6 +2218,44 @@ textarea:focus-visible {
   margin-inline-end: 0.3em;
   vertical-align: -0.125em;
 }
+:is(.markdown, .message-user) a.reference-chip {
+  padding: 1px var(--space-1-5);
+  border-radius: var(--rounded-xs);
+  background: var(--control-badge);
+  font-weight: var(--type-weight-medium);
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 150ms var(--ease-out);
+}
+:is(.markdown, .message-user) a.reference-chip:is(:hover, [data-popup-open]) {
+  background: color-mix(in oklch, var(--ink-text) 18%, transparent);
+}
+:is(.markdown, .message-user) a.reference-text {
+  text-decoration: none;
+}
+.reference-text > .reference-label {
+  text-decoration: underline dashed var(--control-link-underline) 1px;
+  text-underline-offset: 3px;
+}
+.reference-text:is(:hover, [data-popup-open]) > .reference-label {
+  text-decoration-color: currentcolor;
+}
+.reference-mark {
+  color: var(--tone, var(--ink-text-muted));
+}
+.reference-mark > .icon {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-inline-end: 0.3em;
+  vertical-align: -0.18em;
+}
+.reference-dot {
+  display: inline-block;
+  margin-inline-start: 0.4em;
+  vertical-align: 0.1em;
+}
 .usage-portal,
 .github-card-portal {
   position: absolute;
@@ -2267,12 +2305,9 @@ textarea:focus-visible {
 .github-card-author > * {
   flex: none;
 }
-.github-card-header .icon {
-  width: 14px;
-  height: 14px;
-}
-.github-card-header code {
-  font-family: var(--type-mono);
+.github-card-header > .reference-mark > .icon {
+  display: block;
+  margin: 0;
 }
 .github-card-repository,
 .github-card-login {
@@ -2282,18 +2317,15 @@ textarea:focus-visible {
   text-overflow: ellipsis;
 }
 .github-card-state {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
+  margin-inline-start: auto;
+  color: var(--tone);
+  font-weight: var(--type-weight-medium);
 }
-.github-card-state[data-state='Open'] > .icon {
+.github-card-author > .diff-added {
+  margin-inline-start: auto;
   color: var(--status-ready);
 }
-.github-card-state[data-state='Merged'] > .icon,
-.github-card-state[data-state='Completed'] > .icon {
-  color: var(--status-merged);
-}
-.github-card-state[data-state='Closed'] > .icon {
+.github-card-author > .diff-removed {
   color: var(--status-failed);
 }
 .github-card-author {
@@ -7057,13 +7089,7 @@ textarea:focus-visible {
   text-decoration: underline;
 }
 .pull-request-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
   min-width: 0;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--rounded-lg);
-  box-shadow: inset 0 0 0 var(--edge-hairline-width) var(--edge-default);
 }
 .pull-request-heading {
   display: flex;
@@ -7071,7 +7097,8 @@ textarea:focus-visible {
   gap: var(--space-2);
 }
 .pull-request-heading > .pull-request-state {
-  margin-block-start: var(--space-0-5);
+  place-items: center;
+  height: var(--type-small-leading);
 }
 .pull-request-title {
   flex: 1;
@@ -7081,6 +7108,7 @@ textarea:focus-visible {
   font-weight: var(--type-weight-medium);
   line-height: var(--type-small-leading);
   overflow-wrap: anywhere;
+  text-align: start;
 }
 .pull-request-menu {
   display: flex;
@@ -7096,7 +7124,7 @@ textarea:focus-visible {
 .pull-request-primary {
   align-self: flex-start;
   max-width: 100%;
-  margin-block: 8px;
+  margin-block: var(--space-2) var(--space-1);
   text-decoration: none;
 }
 .stack-list {

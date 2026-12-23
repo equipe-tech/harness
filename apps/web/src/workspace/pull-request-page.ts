@@ -4,8 +4,6 @@ import type { LinkedPullRequest } from '@harness/contracts/pull-request'
 import type { DiffFile } from '@harness/contracts/pull-request-detail'
 import { Schema } from 'effect'
 
-import { rowLimit } from './diff-lines.ts'
-
 const PagePopover = Schema.Literals(['Stack', 'Merge', 'Reviewers', 'ReviewStep'])
 
 export type PagePopover = typeof PagePopover.Type
@@ -28,11 +26,20 @@ const PageChange = Schema.Struct({
   detail: Schema.String,
 })
 
+export const DiffReveal = Schema.Struct({
+  request: Schema.Natural,
+  block: Schema.Literals(['start', 'nearest']),
+})
+
 export const PullRequestPage = Schema.Struct({
   shown: Schema.NullOr(Schema.Struct({ id: ThreadId, target: PullRequestTarget })),
   popover: PagePopoverChoice,
   file: Schema.NullOr(Schema.String),
-  rows: Schema.Natural,
+  reveal: DiffReveal,
+  rows: Schema.Record(Schema.String, Schema.Natural),
+  folds: Schema.Record(Schema.String, Schema.Boolean),
+  folders: Schema.Record(Schema.String, Schema.Boolean),
+  tree: Schema.NullOr(Schema.Boolean),
   selection: Schema.NullOr(LineRange),
   alsoPost: Schema.Boolean,
   reply: Schema.NullOr(Schema.String),
@@ -45,14 +52,22 @@ export const PullRequestPage = Schema.Struct({
 
 export type PullRequestPage = typeof PullRequestPage.Type
 
-export const emptyPullRequestPage: PullRequestPage = {
-  shown: null,
+const unopenedPage = {
   popover: null,
   file: null,
-  rows: rowLimit,
+  rows: {},
+  folds: {},
+  folders: {},
   selection: null,
   alsoPost: false,
   reply: null,
+}
+
+export const emptyPullRequestPage: PullRequestPage = {
+  ...unopenedPage,
+  shown: null,
+  reveal: { request: 0, block: 'start' },
+  tree: null,
   texts: {},
   viewed: {},
   changes: [],
@@ -60,15 +75,13 @@ export const emptyPullRequestPage: PullRequestPage = {
   revision: 0,
 }
 
-export const leftPage = (page: PullRequestPage): PullRequestPage => ({
+export const openedPage = (
+  page: PullRequestPage,
+  shown: PullRequestPage['shown'],
+): PullRequestPage => ({
   ...page,
-  shown: null,
-  popover: null,
-  file: null,
-  rows: rowLimit,
-  selection: null,
-  alsoPost: false,
-  reply: null,
+  ...unopenedPage,
+  shown,
 })
 
 export const commentSlot = (key: string) => `comment:${key}`
@@ -147,9 +160,6 @@ export const selectedLines = (
   return { path, side, from: line, to: line }
 }
 
-export const shownFile = (files: ReadonlyArray<DiffFile>, path: string | null) =>
-  files.find((file) => file.path === path) ?? files[0]
-
 export const isViewed = ({ viewed }: PullRequestPage, key: string, file: DiffFile) =>
   viewed[viewedSlot(key, file.path)] ?? file.viewed ?? false
 
@@ -157,3 +167,13 @@ export type ShownPullRequest = {
   readonly target: PullRequestTarget
   readonly linked: LinkedPullRequest | undefined
 }
+
+export const revealedFile = (
+  page: PullRequestPage,
+  path: string,
+  block: typeof DiffReveal.Type.block,
+): PullRequestPage => ({
+  ...page,
+  file: path,
+  reveal: { request: page.reveal.request + 1, block },
+})

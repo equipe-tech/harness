@@ -19,7 +19,7 @@ const patch = [
 
 test('numbers both sides of each hunk and keeps the gap between hunks', () => {
   expect(diffBlocks(patch)).toEqual([
-    { _tag: 'Gap', label: 'export const totals' },
+    { _tag: 'Gap', label: 'export const totals', skipped: 11 },
     {
       _tag: 'Context',
       before: [{ number: 12, text: 'open' }],
@@ -42,7 +42,7 @@ test('numbers both sides of each hunk and keeps the gap between hunks', () => {
       before: [{ number: 15, text: 'close' }],
       after: [{ number: 16, text: 'close' }],
     },
-    { _tag: 'Gap', label: '' },
+    { _tag: 'Gap', label: '', skipped: 24 },
     {
       _tag: 'Context',
       before: [{ number: 40, text: 'tail' }],

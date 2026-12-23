@@ -52,3 +52,7 @@ Text from a reviewer can now reach the agent through a message that the person s
 - [ADR-0019](0019-run-tools-without-approvals-or-a-sandbox.md), [ADR-0054](0054-preview-github-links-through-the-gh-cli.md), [ADR-0105](0105-track-pull-requests-beside-the-thread-history.md)
 - [Contract](../../../packages/contracts/src/pull-request-detail.ts)
 - [Detail](../../../apps/server/src/pull-request-detail.ts), [files](../../../apps/server/src/pull-request-files.ts), [writes](../../../apps/server/src/pull-request-changes.ts) and [checkout diff](../../../apps/server/src/checkout-diff.ts)
+
+## Notes
+
+- 2026-12-23: Changes renders its own diff and file tree. We considered `@pierre/diffs` and `@pierre/trees`, which Refined T3 Code uses. Their token colors rely on inline styles, which the server policy blocks, and they render outside Effect UI. The existing Shiki highlighter already emits classes that follow the theme.

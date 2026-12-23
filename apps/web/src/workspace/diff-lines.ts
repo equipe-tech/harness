@@ -15,7 +15,7 @@ export type DiffBlock =
       readonly before: ReadonlyArray<DiffLine>
       readonly after: ReadonlyArray<DiffLine>
     }
-  | { readonly _tag: 'Gap'; readonly label: string }
+  | { readonly _tag: 'Gap'; readonly label: string; readonly skipped: number }
 
 type OpenBlock = {
   readonly _tag: 'Context' | 'Change'
@@ -46,14 +46,17 @@ export const diffBlocks = (patch: string): ReadonlyArray<DiffBlock> => {
     const text = line.slice(1)
 
     if (header !== null) {
+      const start = Number(header[2])
+      const skipped = Math.max(0, start - Math.max(1, after))
+
       before = Number(header[1])
 
-      after = Number(header[2])
+      after = start
 
       open = undefined
 
       if (blocks.length > 0 || before > 1 || after > 1) {
-        blocks.push({ _tag: 'Gap', label: header[3] ?? '' })
+        blocks.push({ _tag: 'Gap', label: header[3] ?? '', skipped })
       }
     } else if (line.startsWith('-')) {
       within('Change').before.push({ number: before++, text })

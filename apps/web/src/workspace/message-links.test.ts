@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { MarkdownParser } from 'effect/ui/html'
 import type { Markdown } from 'effect/ui/html'
 
-import { gitHubUrlTarget, referenceLink } from './github-links.ts'
+import { chipLabel, gitHubUrlTarget, referenceLink } from './github-links.ts'
 import { linkReference, messageLinkParts, withReferenceLinks } from './message-links.ts'
 
 const shown = (text: string) =>
@@ -166,4 +166,16 @@ test('keeps qualified GitHub references intact beside file paths in assistant pr
     ['Text', ' '],
     ['Url', 'src/site.js#L42'],
   ])
+})
+
+test('shortens a bare GitHub URL and keeps a written label', () => {
+  const pull = 'https://github.com/team/app/pull/7'
+
+  expect([
+    chipLabel(pull, pull),
+    chipLabel(`${pull}#issuecomment-5`, `${pull}#issuecomment-5`),
+    chipLabel(pull, '#7'),
+    chipLabel(pull, 'the totals fix'),
+    chipLabel('https://github.com/team/app', 'https://github.com/team/app'),
+  ]).toEqual(['app#7', 'app#7 (comment)', '#7', undefined, undefined])
 })

@@ -35,19 +35,20 @@ const GitHubActor = Schema.Struct({
   avatarUrl: Schema.NullOr(Schema.String),
 })
 
+const itemStates = {
+  Issue: {
+    number: ItemNumber,
+    state: Schema.Literals(['Open', 'Completed', 'NotPlanned']),
+  },
+  PullRequest: {
+    number: ItemNumber,
+    state: Schema.Literals(['Open', 'Draft', 'Merged', 'Closed']),
+  },
+}
+
 export const GitHubPreview = Schema.Struct({
   repository: Schema.String,
-  item: Schema.TaggedUnion({
-    Issue: {
-      number: ItemNumber,
-      state: Schema.Literals(['Open', 'Completed', 'NotPlanned']),
-    },
-    PullRequest: {
-      number: ItemNumber,
-      state: Schema.Literals(['Open', 'Draft', 'Merged', 'Closed']),
-    },
-    Commit: { sha: CommitSha },
-  }),
+  item: Schema.TaggedUnion({ ...itemStates, Commit: { sha: CommitSha } }),
   entry: Schema.Struct({
     action: Schema.Literals([
       'Opened',
@@ -65,3 +66,34 @@ export const GitHubPreview = Schema.Struct({
 })
 
 export type GitHubPreview = typeof GitHubPreview.Type
+
+export const GitHubItemTarget = Schema.Struct({ ...repository, number: ItemNumber })
+
+export type GitHubItemTarget = typeof GitHubItemTarget.Type
+
+export const gitHubItemLimit = 50
+
+export const GitHubItemTargets = Schema.Array(GitHubItemTarget).check(
+  Schema.isMaxLength(gitHubItemLimit),
+)
+
+export const GitHubItemStatus = Schema.Struct({
+  item: Schema.TaggedUnion(itemStates),
+  title: Schema.String,
+  author: Schema.NullOr(GitHubActor),
+  openedAt: Schema.Number,
+  pull: Schema.NullOr(
+    Schema.Struct({
+      checks: Schema.Literals(['None', 'Pending', 'Passing', 'Failing']),
+      review: Schema.Literals(['None', 'Required', 'ChangesRequested', 'Approved']),
+      conflict: Schema.Boolean,
+      queued: Schema.Boolean,
+      additions: Schema.Natural,
+      deletions: Schema.Natural,
+      changedFiles: Schema.Natural,
+    }),
+  ),
+  checkedAt: Schema.Number,
+})
+
+export type GitHubItemStatus = typeof GitHubItemStatus.Type

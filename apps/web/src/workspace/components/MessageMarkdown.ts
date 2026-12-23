@@ -7,7 +7,8 @@ import type { Html } from 'effect/ui/html'
 import { icon } from '#components/Icon'
 
 import { assistantMarkdown, parseAssistantMarkdown } from '../assistant-markdown.ts'
-import { isGitHubUrl } from '../github-links.ts'
+import { chipLabel, isGitHubUrl } from '../github-links.ts'
+import type { GitHubReference } from '../github-links.ts'
 import { messageFileTarget } from '../message-file-target.ts'
 import { linkReference } from '../message-links.ts'
 import { CodeBlock } from './CodeBlock.ts'
@@ -27,6 +28,16 @@ const alignments: Record<Markdown.Alignment, string | undefined> = {
 
 type Views<M> = Markdown.Views<M, HttpClient.HttpClient>
 
+const linkLabel = (link: Markdown.Link, reference: GitHubReference | undefined) => {
+  const [content, ...rest] = link.content
+
+  if (content?._tag !== 'Text' || rest.length > 0) {
+    return undefined
+  }
+
+  return reference === undefined ? chipLabel(link.url, content.value) : content.value
+}
+
 const linkView = <M>(thread: ThreadId, scope: string): Views<M>['Link'] => {
   let occurrence = 0
 
@@ -37,11 +48,14 @@ const linkView = <M>(thread: ThreadId, scope: string): Views<M>['Link'] => {
     const title = Option.getOrUndefined(link.title)
 
     if (reference !== undefined || isGitHubUrl(link.url)) {
+      const label = linkLabel(link, reference)
+
       return GitHubLink(h, {
         key,
         props: {
           thread,
           title,
+          ...(label !== undefined && { label }),
           source:
             reference === undefined
               ? { _tag: 'Url', url: link.url }

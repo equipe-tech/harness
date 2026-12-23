@@ -194,3 +194,40 @@ export const referenceLink = (
         target: { _tag: 'Commit', ...repository, sha: reference.sha },
       }
 }
+
+const subjectLabels = {
+  IssueComment: ' (comment)',
+  ReviewComment: ' (comment)',
+  Review: ' (review)',
+  Commit: ' (commit)',
+}
+
+const targetLabel = (target: GitHubTarget) => {
+  if (target._tag === 'Commit') {
+    return `${target.name}@${target.sha.slice(0, 7)}`
+  }
+
+  const { name, number, subject } = target
+
+  return `${name}#${number}${subject === undefined ? '' : subjectLabels[subject._tag]}`
+}
+
+const isReference = (text: string) => {
+  const [part, ...rest] = referenceParts(text)
+
+  return rest.length === 0 && typeof part === 'object' && part.reference._tag !== 'User'
+}
+
+export const chipLabel = (url: string, text: string) => {
+  const target = gitHubUrlTarget(url)
+
+  if (target === undefined) {
+    return undefined
+  }
+
+  if (text === url || `https://${text}` === url) {
+    return targetLabel(target)
+  }
+
+  return isReference(text) ? text : undefined
+}
