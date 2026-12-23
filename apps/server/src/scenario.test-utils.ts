@@ -1,12 +1,19 @@
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
+import type { ModelRequest, ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { ThreadId } from '@harness/contracts/ids'
+import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, FileSystem, Layer, Result, Schedule } from 'effect'
+import { Context, Deferred, Effect, FileSystem, Layer, Result, Schedule, Stream } from 'effect'
 import type { Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import type { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import {
+  responseEnded,
+  scriptedProvider,
+} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 
 export const run = <A, E>(program: Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>) =>
@@ -41,10 +48,90 @@ export const threadProject = Effect.gen(function* () {
   return { fs, directory, database, cwd, id }
 })
 
-export const serve = (database: string, provider: ReturnType<typeof scriptedProvider>) =>
+export const serve = (
+  database: string,
+  provider: ReturnType<typeof scriptedProvider>,
+  home?: string,
+) =>
   Layer.build(
-    threadExecutionLayer(database, () => provider.layer).pipe(Layer.provide(BunServices.layer)),
+    threadExecutionLayer(database, () => provider.layer, undefined, home).pipe(
+      Layer.provide(BunServices.layer),
+    ),
   ).pipe(Effect.map(Context.get(ThreadExecution)))
+
+type Reply = () => Stream.Stream<ProviderEvent, ProviderError>
+
+const lastText = (request: ModelRequest) =>
+  request.messages.findLast((message) => message._tag === 'UserMessage')?.text ?? ''
+
+export const teamProvider = (
+  coordinator: ReadonlyArray<(request: ModelRequest) => ReturnType<Reply>>,
+  workers: Readonly<Record<string, ReadonlyArray<Reply>>>,
+) => {
+  const turns: Array<ModelRequest> = []
+  const workerTurns = new Map<string, number>()
+  const workerThreads = new Map<string, ThreadId>()
+
+  const route = (request: ModelRequest) => {
+    if (request.tools.some(({ name }) => name === 'delegate')) {
+      const script = coordinator[turns.length]
+
+      turns.push(request)
+
+      return script?.(request) ?? Stream.never
+    }
+
+    const task = lastText(request)
+    const turn = workerTurns.get(task) ?? 0
+
+    workerThreads.set(task, request.threadId)
+
+    workerTurns.set(task, turn + 1)
+
+    return workers[task]?.[turn]?.() ?? Stream.never
+  }
+
+  const worker = (task: string) => workerThreads.get(task) ?? ThreadId.make('unknown')
+
+  return { ...scriptedProvider(Array.from({ length: 24 }, () => route)), turns, worker }
+}
+
+export const savedThreadEvents = (database: string, id: ThreadId) =>
+  Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
+    Effect.provide(ThreadStore.sqlite(database)),
+  )
+
+export const resultOf = (request: ModelRequest, toolCallId: string) => {
+  const found = request.messages.find(
+    (message) => message._tag === 'ToolResult' && message.toolCallId === toolCallId,
+  )
+
+  return found?._tag === 'ToolResult' ? found : undefined
+}
 
 export const pollUntil = <A, E, R>(read: Effect.Effect<A, E, R>, done: (value: A) => boolean) =>
   read.pipe(Effect.repeat({ schedule: Schedule.spaced('20 millis'), until: done }))
+
+export const submitWhenParked = (
+  execution: ThreadExecution['Service'],
+  request: SubmitThreadInput,
+) =>
+  execution.submit(request).pipe(
+    Effect.retry({
+      while: ({ reason }) => reason === 'Busy',
+      schedule: Schedule.spaced('20 millis'),
+    }),
+  )
+
+export const capture = (requested: Deferred.Deferred<ModelRequest>) => (request: ModelRequest) =>
+  Stream.fromEffect(Deferred.succeed(requested, request)).pipe(
+    Stream.drain,
+    Stream.concat(Stream.make(responseEnded())),
+  )
+
+export const runShell = (command: string, cwd: string) =>
+  Effect.promise(async () => {
+    const child = Bun.spawn(['sh', '-c', command], { cwd, stdout: 'pipe', stderr: 'pipe' })
+
+    return { code: await child.exited, stderr: await child.stderr.text() }
+  })

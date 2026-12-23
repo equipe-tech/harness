@@ -170,6 +170,13 @@ export const responseEnded = (
 
 export const stop = () => Stream.make(responseEnded())
 
+export const delegatePair = () =>
+  Stream.make(
+    toolCall('delegate', 'task-files', { task: 'Count the files.' }),
+    toolCall('delegate', 'task-tests', { task: 'Count the tests.' }),
+    responseEnded('ToolUse'),
+  )
+
 export const writeMarker = (filename: string) =>
   Effect.tryPromise({
     try: () => appendFile(filename, 'x'),

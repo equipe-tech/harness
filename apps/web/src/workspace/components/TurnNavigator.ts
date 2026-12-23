@@ -4,8 +4,7 @@ import { Html } from 'effect/ui/html'
 
 import { releaseFollow } from '../timeline-follow.ts'
 import { timelineGlide } from '../timeline-glide.ts'
-import { isNearTimelineEnd } from '../timeline-scroll.ts'
-import { turnScrollTarget } from './Conversation.ts'
+import { isNearTimelineEnd, turnScrollTarget } from '../timeline-scroll.ts'
 import { HistoryWindow, renderedTurnsEvent, revealTurnEvent } from './HistoryWindow.ts'
 
 const Jump = Schema.Struct({ turn: Schema.Number, count: Schema.Number })

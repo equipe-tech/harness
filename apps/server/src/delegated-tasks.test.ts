@@ -22,6 +22,7 @@ import {
   Fiber,
   FiberSet,
   FileSystem,
+  Layer,
   Option,
   Queue,
   Scheduler,
@@ -40,7 +41,7 @@ import {
   withOtherProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
-import { pollUntil, run, serve, threadProject } from './scenario.test-utils.ts'
+import { capture, pollUntil, run, serve, threadProject } from './scenario.test-utils.ts'
 import { makeThreadCancellation } from './thread-cancellation.ts'
 import type { RunOwner } from './thread-cancellation.ts'
 import { projectWork } from './timeline.ts'
@@ -48,7 +49,16 @@ import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const task = 'Summarize the README.'
 
+const noCheckouts = {
+  place: () => Effect.die('unexpected isolated worker'),
+  begin: () => Effect.die('unexpected isolated worker'),
+  settle: () => Effect.void,
+  recover: Effect.void,
+}
+
 const noCancellation = {
+  attemptOf: () => undefined,
+  checkouts: noCheckouts,
   cancel: () => Effect.succeedNone,
   cancelInput: () => Effect.succeedNone,
   withdrawInput: () => Effect.void,
@@ -73,12 +83,6 @@ const project = Effect.gen(function* () {
 
 const delegate = () =>
   Stream.make(toolCall('delegate', 'summarize', { task }), responseEnded('ToolUse'))
-
-const capture = (requested: Deferred.Deferred<ModelRequest>) => (request: ModelRequest) =>
-  Stream.fromEffect(Deferred.succeed(requested, request)).pipe(
-    Stream.drain,
-    Stream.concat(Stream.make(responseEnded())),
-  )
 
 test('runs a delegated task in a worker thread and returns its result to the same run', async () => {
   const continued = Deferred.makeUnsafe<ModelRequest>()
@@ -492,6 +496,26 @@ const watchIdle = Effect.fnUntraced(function* (database: string) {
   return submitted
 })
 
+test('recovers the saved task worktrees when it starts to watch', () =>
+  run(
+    Effect.gen(function* () {
+      const { database } = yield* project
+      const recovered = yield* Deferred.make<void>()
+
+      const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+        ...noCancellation,
+        checkouts: { ...noCheckouts, recover: signal(recovered) },
+        submit: () => Effect.die('unexpected submit'),
+        resume: () => Effect.die('unexpected resume'),
+        isRunning: () => false,
+      })
+
+      yield* Effect.forkScoped(tasks.watch)
+
+      yield* Deferred.await(recovered)
+    }),
+  ))
+
 test('tries a coordinator continuation again on the next tick when the first attempt changed nothing', async () => {
   const result = await run(
     Effect.gen(function* () {
@@ -518,7 +542,7 @@ test('tries a coordinator continuation again on the next tick when the first att
   expect(result.attempts).toEqual([result.id, result.id])
 })
 
-const ownerlessCoordinator = (id: ThreadId) =>
+const ownerlessCoordinator = (id: ThreadId, owned = () => false) =>
   Effect.gen(function* () {
     const checking = yield* Queue.unbounded<void>()
 
@@ -528,7 +552,7 @@ const ownerlessCoordinator = (id: ThreadId) =>
           Queue.offerUnsafe(checking, undefined)
         }
 
-        return false
+        return thread === id && owned()
       },
       reconcileBeforeTick: (wake: Effect.Effect<void>) =>
         Effect.gen(function* () {
@@ -542,6 +566,231 @@ const ownerlessCoordinator = (id: ThreadId) =>
         }),
     }
   })
+
+const isolatedParked = parked.map((event) =>
+  event._tag === 'TaskDelegated' ? { ...event, isolation: { base: 'base' } } : event,
+)
+
+test.each([
+  ['before it submits the task', [], []],
+  ['and stops the run that already took the task', accepted, [worker]],
+])(
+  'continues the coordinator for a worktree that cannot be created %s',
+  async (_name, saved, stopped) => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { database, cwd, id } = yield* savedTask(saved, isolatedParked)
+        const started = yield* Queue.unbounded<ThreadId>()
+        const cancelled = yield* Queue.unbounded<ThreadId>()
+        const { isRunning, reconcileBeforeTick } = yield* ownerlessCoordinator(id)
+
+        const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+          ...noCancellation,
+          cancel: (thread) => Effect.as(Queue.offer(cancelled, thread), Option.none()),
+          checkouts: {
+            ...noCheckouts,
+            place: () => Effect.succeed({ cwd, systemPrompt: '', project: cwd }),
+            begin: () => Effect.succeed(false),
+          },
+          submit: ({ id: thread }) => Effect.as(Queue.offer(started, thread), taskInput),
+          resume: (thread) => Effect.asVoid(Queue.offer(started, thread)),
+          isRunning,
+        })
+
+        yield* Effect.forkScoped(tasks.watch)
+
+        yield* reconcileBeforeTick(tasks.wake)
+
+        return {
+          id,
+          started: yield* Queue.clear(started),
+          cancelled: yield* Queue.clear(cancelled),
+        }
+      }).pipe(Effect.provide(TestClock.layer())),
+    )
+
+    expect(observed.started).toEqual([observed.id])
+    expect(observed.cancelled).toEqual(stopped)
+  },
+)
+
+test('delivers pending calls while the coordinator runs and resumes it only afterwards', async () => {
+  const observed = await run(
+    Effect.gen(function* () {
+      const { database, id } = yield* savedTask([])
+      const submitted = yield* Queue.unbounded<ThreadId>()
+      const resumed = yield* Queue.unbounded<ThreadId>()
+      let running = true
+      let attempts = 0
+      const { isRunning, reconcileBeforeTick } = yield* ownerlessCoordinator(id, () => running)
+
+      const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+        submit: ({ id: thread }) =>
+          Queue.offer(submitted, thread).pipe(
+            Effect.andThen(
+              Effect.suspend(() => {
+                attempts += 1
+
+                return attempts === 1
+                  ? Effect.fail(new WorkspaceError({ reason: 'Busy' }))
+                  : Effect.succeed(taskInput)
+              }),
+            ),
+          ),
+        resume: (thread) => Effect.asVoid(Queue.offer(resumed, thread)),
+        ...noCancellation,
+        isRunning,
+      })
+
+      yield* Effect.forkScoped(tasks.watch)
+
+      yield* reconcileBeforeTick(tasks.wake)
+
+      const first = yield* Queue.clear(submitted)
+
+      yield* TestClock.adjust('1 second')
+
+      yield* reconcileBeforeTick(tasks.wake)
+
+      const retried = yield* Queue.clear(submitted)
+
+      yield* save(database, id, [followUp])
+
+      yield* reconcileBeforeTick(tasks.wake)
+
+      const whileRunning = yield* Queue.clear(resumed)
+
+      running = false
+
+      yield* reconcileBeforeTick(tasks.wake)
+
+      const afterwards = yield* Queue.clear(resumed)
+
+      running = true
+
+      yield* save(database, worker, [...accepted, ...summarized])
+
+      yield* reconcileBeforeTick(tasks.wake)
+
+      return { id, first, retried, whileRunning, afterwards, replied: yield* Queue.clear(resumed) }
+    }).pipe(Effect.provide(TestClock.layer())),
+  )
+
+  expect(observed).toMatchObject({
+    first: [worker],
+    retried: [worker],
+    whileRunning: [],
+    afterwards: [observed.id],
+    replied: [],
+  })
+})
+
+const stoppedCall: ReadonlyArray<ThreadEventData> = [
+  { _tag: 'TaskFinished', runId, toolCallId },
+  { _tag: 'ToolCallFinished', runId, toolCallId, outcome: { _tag: 'Cancelled' } },
+]
+
+const pausedCall: ReadonlyArray<ThreadEventData> = [
+  { _tag: 'RunPaused', runId, reason: 'ProviderFailed', message: 'The provider failed.' },
+]
+
+test('delivers a call that a new coordinator attempt made, and reads nothing new before', async () => {
+  const observed = await run(
+    Effect.gen(function* () {
+      const { database, id } = yield* savedTask([])
+      const submitted = yield* Queue.unbounded<ThreadId>()
+      const second = ThreadId.make('second-worker')
+      let attempt = {}
+      const { isRunning, reconcileBeforeTick } = yield* ownerlessCoordinator(id, () => true)
+
+      const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+        submit: ({ id: thread }) =>
+          Effect.as(Queue.offer(submitted, thread), InputId.make('submitted')),
+        resume: () => Effect.void,
+        ...noCancellation,
+        attemptOf: () => attempt,
+        isRunning,
+      })
+
+      yield* Effect.forkScoped(tasks.watch)
+
+      yield* reconcileBeforeTick(tasks.wake)
+
+      const first = yield* Queue.clear(submitted)
+
+      yield* save(database, id, [
+        {
+          _tag: 'TaskDelegated',
+          runId,
+          toolCallId: ToolCallId.make('second'),
+          worker: second,
+          task,
+        },
+      ])
+
+      yield* reconcileBeforeTick(tasks.wake)
+
+      const sameAttempt = yield* Queue.clear(submitted)
+
+      attempt = {}
+
+      yield* reconcileBeforeTick(tasks.wake)
+
+      return { first, sameAttempt, newAttempt: yield* Queue.clear(submitted), second }
+    }).pipe(Effect.provide(TestClock.layer())),
+  )
+
+  expect(observed).toMatchObject({
+    first: [worker],
+    sameAttempt: [],
+    newAttempt: [observed.second],
+  })
+})
+
+test.each([
+  ['submit', 'a stop closed', [], stoppedCall],
+  ['resume', 'a stop closed', accepted, stoppedCall],
+  ['submit', 'a pause of the coordinator held', [], pausedCall],
+  ['resume', 'a pause of the coordinator held', accepted, pausedCall],
+])(
+  'does not %s a call that %s while its delivery was in flight',
+  async (_name, _cause, saved, held) => {
+    const started = await run(
+      Effect.gen(function* () {
+        const { database, id } = yield* savedTask(saved)
+        const delivered = yield* Queue.unbounded<ThreadId>()
+        const { isRunning, reconcileBeforeTick } = yield* ownerlessCoordinator(id)
+
+        const stop = save(database, id, held).pipe(Effect.orDie)
+
+        const stoppingInFlight = Layer.effect(
+          ThreadCatalog,
+          Effect.map(ThreadCatalog, (catalog) =>
+            ThreadCatalog.of({
+              ...catalog,
+              prepareWorker: (...args) => stop.pipe(Effect.andThen(catalog.prepareWorker(...args))),
+            }),
+          ),
+        ).pipe(Layer.provide(threadCatalogLayer(database)))
+
+        const tasks = yield* makeDelegatedTasks(database, stoppingInFlight, {
+          submit: ({ id: thread }) => Effect.as(Queue.offer(delivered, thread), taskInput),
+          resume: (thread) => Effect.asVoid(Queue.offer(delivered, thread)),
+          ...noCancellation,
+          isRunning,
+        })
+
+        yield* Effect.forkScoped(tasks.watch)
+
+        yield* reconcileBeforeTick(tasks.wake)
+
+        return (yield* Queue.clear(delivered)).filter((thread) => thread === worker)
+      }).pipe(Effect.provide(TestClock.layer())),
+    )
+
+    expect(started).toEqual([])
+  },
+)
 
 test('retries an ownerless worker on the next tick but not on execution wakes', async () => {
   const { id, ...attempts } = await run(
@@ -948,6 +1197,8 @@ test.each(cancellationOwners)(
           const cancellation = yield* cancellationFor(database, (thread) => owner(loop, thread))
 
           const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+            attemptOf: () => undefined,
+            checkouts: noCheckouts,
             submit: () => Effect.succeed(taskInput),
             resume: () => Effect.void,
             cancel: cancellation.cancelRun,
@@ -1031,6 +1282,119 @@ const unstoppedWorkers: ReadonlyArray<readonly [ThreadId, ReadonlyArray<ThreadEv
   [ThreadId.make('waiting-worker'), asked],
 ]
 
+const failingStops = Effect.fnUntraced(function* (busyAt?: number) {
+  const { database, cwd, id } = yield* savedTask(accepted.slice(0, 1), cancelledCoordinator)
+  const other = yield* createCoordinator(database, cwd)
+
+  yield* save(database, other, [
+    ...parked.slice(0, -1),
+    { _tag: 'TaskDelegated', runId, toolCallId, worker: busyWorker, task },
+  ])
+
+  const attempts = yield* Queue.unbounded<InputId>()
+  const coordinator = yield* ownerlessCoordinator(other)
+  let attempted = 0
+
+  const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+    ...noCancellation,
+    submit: () => Effect.succeed(taskInput),
+    resume: () => Effect.void,
+    isRunning: (thread) => coordinator.isRunning(thread) || thread === other,
+    withdrawInput: (_, input) =>
+      Queue.offer(attempts, input).pipe(
+        Effect.andThen(
+          Effect.suspend(() => {
+            attempted += 1
+
+            return Effect.fail(
+              new WorkspaceError({ reason: attempted === busyAt ? 'Busy' : 'Unavailable' }),
+            )
+          }),
+        ),
+      ),
+  })
+
+  yield* Effect.forkScoped(tasks.watch)
+
+  yield* nextMaintenance
+
+  yield* coordinator.reconcileBeforeTick(tasks.wake)
+
+  const started = yield* Queue.clear(attempts)
+
+  const ticks = Effect.fnUntraced(function* (count: number) {
+    const perTick: Array<number> = []
+
+    for (let tick = 0; tick < count; tick++) {
+      yield* nextMaintenance
+
+      yield* TestClock.adjust('1 second')
+
+      yield* coordinator.reconcileBeforeTick(tasks.wake)
+
+      perTick.push((yield* Queue.clear(attempts)).length)
+    }
+
+    return perTick
+  })
+
+  const observe = Effect.gen(function* () {
+    tasks.taskFinished(id, runId)
+
+    yield* coordinator.reconcileBeforeTick(tasks.wake)
+
+    return (yield* Queue.clear(attempts)).length
+  })
+
+  return { database, id, started, ticks, observe }
+})
+
+test.each([
+  ['after ten attempts', undefined, [1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0]],
+  ['after ten counted attempts when one stop was busy', 10, [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0]],
+])('retries a failed worker stop once per tick and gives up %s', (_name, busyAt, expected) =>
+  run(
+    Effect.gen(function* () {
+      const { started, ticks } = yield* failingStops(busyAt)
+
+      expect(started).toEqual([taskInput])
+      expect(yield* ticks(11)).toEqual(expected)
+    }).pipe(Effect.provide(TestClock.layer())),
+  ),
+)
+
+const count = (perTick: ReadonlyArray<number>) =>
+  perTick.reduce((total, attempts) => total + attempts, 0)
+
+test('keeps one stop budget for a closed task that is seen again, and gives a later one its own', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id, started, ticks, observe } = yield* failingStops()
+      const again = ToolCallId.make('again')
+
+      const partly = count(yield* ticks(3))
+      const seenPartly = yield* observe
+      const rest = count(yield* ticks(12))
+      const seenSpent = yield* observe
+      const spent = count(yield* ticks(3))
+
+      yield* save(database, id, [
+        { _tag: 'TaskDelegated', runId, toolCallId: again, worker, task },
+        { _tag: 'TaskFinished', runId, toolCallId: again },
+        { _tag: 'ToolCallFinished', runId, toolCallId: again, outcome: { _tag: 'Cancelled' } },
+      ])
+
+      const later = (yield* observe) + count(yield* ticks(12))
+
+      expect({
+        first: started.length + partly + seenPartly + rest,
+        seenSpent,
+        spent,
+        later,
+      }).toEqual({ first: 10, seenSpent: 0, spent: 0, later: 10 })
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
 test('stops at server start each worker run and queued input that no open task of its coordinator holds', async () => {
   const result = await run(
     Effect.gen(function* () {
@@ -1054,6 +1418,8 @@ test('stops at server start each worker run and queued input that no open task o
       let busy = true
 
       const tasks = yield* makeDelegatedTasks(database, catalog, {
+        attemptOf: () => undefined,
+        checkouts: noCheckouts,
         submit: () => Effect.succeed(taskInput),
         resume: (thread) => Effect.asVoid(Queue.offer(resumed, thread)),
         cancel: (thread, run) => Effect.as(Queue.offer(cancelled, [thread, run]), Option.none()),
@@ -1451,6 +1817,8 @@ test('stops a worker that accepts the task just before cancellation withdraws it
       const cancellation = yield* cancellationFor(database, () => undefined)
 
       const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+        attemptOf: () => undefined,
+        checkouts: noCheckouts,
         submit: () => Effect.succeed(taskInput),
         resume: () => Effect.void,
         cancel: cancellation.cancelRun,
@@ -1839,6 +2207,8 @@ const cancellationsDuring = (
       const stalled = signal(entered).pipe(Effect.andThen(Deferred.await(release)))
 
       const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+        attemptOf: () => undefined,
+        checkouts: noCheckouts,
         submit: () => Effect.as(stalled, taskInput),
         resume: () => Effect.void,
         cancel: (thread) =>
@@ -1895,6 +2265,8 @@ const cancellationOrder = (cancel: TaskOperation) =>
       const release = yield* Deferred.make<void>()
 
       const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+        attemptOf: () => undefined,
+        checkouts: noCheckouts,
         submit: () =>
           Deferred.succeed(entered, undefined).pipe(
             Effect.andThen(Deferred.await(release)),

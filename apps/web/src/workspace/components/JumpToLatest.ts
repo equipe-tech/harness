@@ -8,7 +8,7 @@ import { icon } from '#components/Icon'
 import { anchorFollowEvent, followTimeline, releaseFollowEvent } from '../timeline-follow.ts'
 import type { FollowChange } from '../timeline-follow.ts'
 import { timelineGlide } from '../timeline-glide.ts'
-import { turnAnchor } from './Conversation.ts'
+import { turnAnchor } from '../timeline-scroll.ts'
 
 const Progress = Schema.Struct({
   sequence: Schema.Number,
@@ -82,7 +82,7 @@ export const FollowTimeline = Mount.makeStream(
         const glide = timelineGlide(timeline, listening.signal)
 
         const resizes = new ResizeObserver(() => {
-          if (!glide.active()) {
+          if (timeline.clientHeight > 0 && !glide.active()) {
             follow.resized()
           }
         })

@@ -1,4 +1,5 @@
 import { ThreadId } from '@harness/contracts/ids'
+import type { InputId } from '@harness/contracts/ids'
 import { attachmentWithholdingNotice } from '@harness/contracts/input-attachment'
 import type { ThreadDetail, ThreadSummary, TimelineEntry } from '@harness/contracts/workspace-rpc'
 import { Effect, Function, Schedule, Schema, Stream } from 'effect'
@@ -12,23 +13,21 @@ import { commandOutcome } from '../background-commands.ts'
 import { conversationPages, pageEntries, visibleStep } from '../conversation-pages.ts'
 import type { ConversationEntry } from '../conversation-pages.ts'
 import { limitPause, quotaPaused } from '../quota-pause.ts'
-import { followReadingPlace } from '../reading-place.ts'
 import { retryWait, runActivity } from '../run-activity.ts'
 import { recordedStop, runStopText, unrecordedStopText } from '../run-stop.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
-import { cancelTimelineGlide } from '../timeline-glide.ts'
-import { turnScrollTop } from '../timeline-scroll.ts'
-import { continuationText, latestTurn } from '../turns.ts'
+import { TimelineSelection, trackTimelinePosition } from '../timeline-position.ts'
+import { continuationText, latestTurnEntry } from '../turns.ts'
 import { pendingBubble } from '../workspace-notice.ts'
 import { zenTailNotice } from '../zen-timeline.ts'
 import { answerCard } from './AnswerCard.ts'
 import { CodeWraps } from './CodeBlock.ts'
 import { CopyButton } from './CopyButton.ts'
-import { HistoryWindow, renderedTurnsEvent, revealTurnEvent } from './HistoryWindow.ts'
+import { HistoryWindow } from './HistoryWindow.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
 import { messageTime } from './MessageTime.ts'
 import { ModelContinued } from './ModelContinued.ts'
-import { runFoldRow, RunFolds, RunFoldStates, shownFolds } from './RunFold.ts'
+import { runFoldRow, RunFolds, shownFolds } from './RunFold.ts'
 import { runStopView, unrecordedStopView } from './RunStop.ts'
 import type { StopRetry } from './RunStop.ts'
 import { usageSummary } from './UsageMeter.ts'
@@ -55,51 +54,11 @@ const AcknowledgeThreadRead = Mount.make(
     ).pipe(Effect.as(Component.noop)),
 )
 
-export const turnAnchor = (timeline: HTMLElement, turn: HTMLElement) =>
-  turnScrollTop({
-    scrollTop: timeline.scrollTop,
-    timelineTop: timeline.getBoundingClientRect().top,
-    turnTop: turn.getBoundingClientRect().top,
-    scrollMargin: getComputedStyle(turn).scrollMarginBlockStart,
-  })
-
-export const turnScrollTarget = (timeline: HTMLElement, sequence: number) => {
-  const turn =
-    'querySelector' in timeline
-      ? timeline.querySelector<HTMLElement>(`[data-turn="${sequence}"]`)
-      : null
-
-  return turn === null ? undefined : turnAnchor(timeline, turn)
-}
-
-const scrollToTurn = (timeline: HTMLElement, sequence: number, behavior: ScrollBehavior) => {
-  const top = turnScrollTarget(timeline, sequence)
-
-  if (top === undefined) {
-    return false
-  }
-
-  timeline.scrollTo({ top, behavior })
-
-  return true
-}
-
 export const FollowLatestTurn = Mount.make(
   'FollowLatestTurn',
-  { args: { turn: Schema.Natural, folds: Schema.optionalKey(RunFoldStates) } },
-  (timeline: HTMLElement, _initial, changes) =>
-    followReadingPlace(
-      timeline,
-      changes,
-      { reveal: revealTurnEvent, rendered: renderedTurnsEvent },
-      (turn) => {
-        cancelTimelineGlide(timeline)
-
-        if (!scrollToTurn(timeline, turn, 'instant')) {
-          timeline.scrollTop = timeline.scrollHeight
-        }
-      },
-    ).pipe(Effect.as(Component.noop)),
+  { args: TimelineSelection.fields },
+  (timeline: HTMLElement, initial, changes) =>
+    trackTimelinePosition(timeline, initial, changes).pipe(Effect.as(Component.noop)),
 )
 
 const isActive = ({ status }: ThreadDetail) => status === 'Running' || status === 'Waiting'
@@ -372,7 +331,7 @@ const pageList = <M>(
   })
 }
 
-type Pending = { readonly text: string }
+type Pending = { readonly text: string; readonly inputId?: InputId }
 
 const missingCancellation = <M>(
   h: Html.H<M>,
@@ -455,15 +414,41 @@ const contentView = <M>(
   )
 }
 
+const followSelection = (
+  thread: ThreadDetail,
+  pages: Pages,
+  retained: boolean,
+  pending?: Pending,
+) => {
+  const last = latestTurnEntry(thread.timeline)
+
+  return FollowLatestTurn({
+    id: thread.id,
+    turn: last?.sequence ?? 0,
+    ...shownFolds(pages),
+    ...(retained && { retained }),
+    ...(pending?.inputId && { pending: pending.inputId }),
+    ...(last?._tag === 'Message' && last.inputId && { input: last.inputId }),
+  })
+}
+
 export const conversation = <M>(
   h: Html.H<M>,
   thread: ThreadDetail,
   markRead: boolean,
   workers: Workers,
   workDisplay: WorkDisplay,
-  label = 'Conversation timeline',
-  pending?: Pending,
-  retry?: StopRetry<M>,
+  {
+    label = 'Conversation timeline',
+    pending,
+    retry,
+    retained = false,
+  }: {
+    readonly label?: string
+    readonly pending?: Pending | undefined
+    readonly retry?: StopRetry<M> | undefined
+    readonly retained?: boolean
+  } = {},
 ) =>
   RunFolds(h, {
     key: thread.id,
@@ -486,7 +471,7 @@ export const conversation = <M>(
         .class('timeline')
         .attr('aria-label', label)
         .attr('tabindex', '0')
-        .onMount(FollowLatestTurn({ turn: latestTurn(thread.timeline), ...shownFolds(pages) }))
+        .onMount(followSelection(thread, pages, retained, pending))
         .children(WorkViews(h, { key: thread.id, view: () => blocks }))
     },
   })

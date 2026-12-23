@@ -145,7 +145,7 @@ export class AgentLoop extends Context.Service<
         let deferredOutputLimit: ProviderError | undefined
 
         const withReplies = (history: ReadonlyArray<ThreadEvent>) =>
-          collectWorkerReplies(store, threadId, history, output.project)
+          collectWorkerReplies(store, threadId, history, output.project, delegation?.checkouts)
 
         const failRun = (run: Run, error: ProviderError) =>
           Effect.gen(function* () {
@@ -186,6 +186,7 @@ export class AgentLoop extends Context.Service<
             const phase: Streaming = {
               _tag: 'Streaming',
               run,
+              gate,
               ...prepared,
               pendingWorkers: new Set(
                 projectPendingCalls(history, run.id).map(({ worker }) => worker),

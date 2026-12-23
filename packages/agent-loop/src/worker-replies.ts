@@ -5,6 +5,8 @@ import { Effect, Option } from 'effect'
 
 import { appendHistory } from './history-lineage.ts'
 import { captureOutput } from './retained-output.ts'
+import { isolatedTask, withTaskResult } from './task-checkouts.ts'
+import type { TaskCheckouts } from './task-checkouts.ts'
 import { projectCallReply } from './task-delegation.ts'
 import type { WorkerReply } from './task-delegation.ts'
 import { projectOpenTasks } from './thread-status.ts'
@@ -13,10 +15,17 @@ import type { ThreadStore } from './thread-store.ts'
 import { RetainToolOutput } from './tool-output.ts'
 import type { ToolOutcomeProjection } from './tool-pipeline.ts'
 
+type Unstarted = { readonly _tag: 'Unstarted'; readonly outcome: ToolOutcome }
+
+const unstarted = (message: string): Unstarted => ({
+  _tag: 'Unstarted',
+  outcome: { _tag: 'Failed', message },
+})
+
 const replyEvents = (
   { runId, toolCallId }: DelegatedTask,
   call: WorkerCall,
-  reply: WorkerReply,
+  reply: WorkerReply | Unstarted,
   outcome: ToolOutcome,
 ): ReadonlyArray<ThreadEventData> => [
   reply._tag === 'Asked'
@@ -25,11 +34,49 @@ const replyEvents = (
   { _tag: 'ToolCallFinished', runId, toolCallId: call.toolCallId, outcome },
 ]
 
+type CollectedReply = {
+  readonly threadId: ThreadId
+  readonly task: DelegatedTask
+  readonly call: WorkerCall
+  readonly reply: WorkerReply | Unstarted
+}
+
+const commitWorkerReply = Effect.fnUntraced(function* (
+  store: ThreadStore['Service'],
+  project: ToolOutcomeProjection,
+  checkouts: TaskCheckouts | undefined,
+  { threadId, task, call, reply }: CollectedReply,
+) {
+  const output = captureOutput()
+
+  const finished =
+    reply._tag === 'Stopped'
+      ? yield* withTaskResult(checkouts, threadId, task, reply.outcome)
+      : { outcome: reply.outcome, confirm: Effect.void }
+
+  const outcome = yield* project(finished.outcome, {
+    threadId,
+    runId: call.runId,
+    toolCallId: call.toolCallId,
+  }).pipe(Effect.provideService(RetainToolOutput, output.retain))
+
+  const saved = yield* store.appendBatch(
+    threadId,
+    replyEvents(task, call, reply, outcome),
+    output.forOutcome(outcome),
+  )
+
+  yield* finished.confirm
+
+  return saved
+})
+
 export const collectWorkerReplies = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   threadId: ThreadId,
   history: ReadonlyArray<ThreadEvent>,
   project: ToolOutcomeProjection,
+  checkouts?: TaskCheckouts,
 ) {
   const tasks = projectOpenTasks(history)
 
@@ -43,25 +90,29 @@ export const collectWorkerReplies = Effect.fnUntraced(function* (
         return []
       }
 
-      const reply = projectCallReply(yield* store.read(pending.worker), pending)
+      const failure =
+        task.isolation && checkouts
+          ? yield* checkouts.startFailure(isolatedTask(threadId, pending))
+          : undefined
 
-      if (Option.isNone(reply)) {
+      const reply: Option.Option<WorkerReply | Unstarted> =
+        failure === undefined
+          ? projectCallReply(yield* store.read(pending.worker), pending)
+          : Option.some(unstarted(failure))
+
+      if (
+        Option.isNone(reply) ||
+        (reply.value._tag === 'Stopped' && task.isolation && checkouts === undefined)
+      ) {
         return []
       }
 
-      const output = captureOutput()
-
-      const outcome = yield* project(reply.value.outcome, {
+      return yield* commitWorkerReply(store, project, checkouts, {
         threadId,
-        runId: pending.runId,
-        toolCallId: pending.toolCallId,
-      }).pipe(Effect.provideService(RetainToolOutput, output.retain))
-
-      return yield* store.appendBatch(
-        threadId,
-        replyEvents(task, pending, reply.value, outcome),
-        output.forOutcome(outcome),
-      )
+        task,
+        call: pending,
+        reply: reply.value,
+      })
     }),
   )
 

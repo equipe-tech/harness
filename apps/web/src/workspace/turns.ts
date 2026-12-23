@@ -34,7 +34,9 @@ export const turnsOf = (timeline: Timeline) => {
   }
 }
 
-export const latestTurn = (timeline: Timeline) => timeline.findLast(startsTurn)?.sequence ?? 0
+export const latestTurnEntry = (timeline: Timeline) => timeline.findLast(startsTurn)
+
+export const latestTurn = (timeline: Timeline) => latestTurnEntry(timeline)?.sequence ?? 0
 
 const preview = (text: string) => text.replaceAll(/\s+/gu, ' ').trim().slice(0, previewLength)
 

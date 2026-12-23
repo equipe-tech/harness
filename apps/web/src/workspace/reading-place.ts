@@ -1,7 +1,5 @@
-import { Effect, Stream } from 'effect'
-
 import { anchorFollow } from './timeline-follow.ts'
-import { isTimelineNavigating, timelineGlide } from './timeline-glide.ts'
+import { isTimelineNavigating, onTimelineNavigation } from './timeline-glide.ts'
 import { isNearTimelineEnd } from './timeline-scroll.ts'
 
 type Fold = {
@@ -46,7 +44,7 @@ const holding = (folds: ReadonlyArray<Fold>, entry: number | undefined) =>
     ? undefined
     : folds.find(({ sequence, through }) => sequence <= entry && entry <= through)
 
-const keepReadingPlace = (
+export const keepReadingPlace = (
   timeline: HTMLElement,
   signal: AbortSignal,
   events: { readonly reveal: string; readonly rendered: string },
@@ -207,7 +205,7 @@ const keepReadingPlace = (
     }
   }
 
-  timelineGlide(timeline, signal, () => {
+  onTimelineNavigation(timeline, signal, () => {
     wanted = undefined
   })
 
@@ -304,38 +302,3 @@ const keepReadingPlace = (
     look()
   }
 }
-
-type Shown = { readonly turn: number; readonly folds?: ReadonlyArray<Fold> }
-
-export const followReadingPlace = (
-  timeline: HTMLElement,
-  changes: Stream.Stream<Shown>,
-  events: { readonly reveal: string; readonly rendered: string },
-  showTurn: (turn: number) => void,
-) =>
-  Effect.gen(function* () {
-    const listening = new AbortController()
-
-    const restore =
-      'querySelector' in timeline && typeof ResizeObserver !== 'undefined'
-        ? keepReadingPlace(timeline, listening.signal, events)
-        : undefined
-
-    yield* Effect.addFinalizer(() => Effect.sync(() => listening.abort()))
-
-    let turn: number | undefined
-
-    yield* Stream.runForEach(changes, (next) =>
-      Effect.sync(() => {
-        const turned = next.turn !== turn
-
-        turn = next.turn
-
-        if (turned) {
-          showTurn(turn)
-        }
-
-        restore?.(next.folds ?? [], !turned)
-      }),
-    )
-  })

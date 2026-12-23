@@ -1,8 +1,10 @@
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
+import type { WorkerRole } from '@harness/contracts/worker-role'
 import { Effect, Option } from 'effect'
 
 import { ModelProvider, ModelSettings, selectModelSettings } from './model-provider.ts'
 import type { ModelCapability, ModelRequest } from './model-provider.ts'
+import type { TaskCheckouts } from './task-checkouts.ts'
 import { selectionRefusal, TaskDelegation } from './task-delegation.ts'
 import type { DelegateRequest } from './task-delegation.ts'
 import { ToolFailure, ToolWorkingDirectory } from './tool-registry.ts'
@@ -58,6 +60,21 @@ export const requiredOverrides = (
   return assess({}, [])
 }
 
+const checkIsolation = (checkouts: TaskCheckouts | undefined, role: WorkerRole | undefined) => {
+  if (checkouts === undefined) {
+    return Effect.fail(new ToolFailure({ message: 'Isolated workers are not available here.' }))
+  }
+
+  return role?.readOnly
+    ? Effect.fail(
+        new ToolFailure({
+          message:
+            'A read-only worker changes no files, so it needs no worktree. Omit isolate, or choose a role that can write.',
+        }),
+      )
+    : Effect.void
+}
+
 export const workerDelegation = Effect.gen(function* () {
   const delegation = Option.getOrUndefined(yield* Effect.serviceOption(TaskDelegation))
   const { readOnlyTools } = yield* ModelSettings
@@ -79,6 +96,10 @@ export const workerDelegation = Effect.gen(function* () {
       directories.forThread(request.threadId),
     )
 
+    if (call.isolate) {
+      yield* checkIsolation(delegation.checkouts, chosen.role)
+    }
+
     const planned = workerSelection(request, chosen, call)
 
     const settings = yield* selectWorkerSettings(models, planned).pipe(
@@ -91,7 +112,7 @@ export const workerDelegation = Effect.gen(function* () {
     return { task, settings, ...(chosen.role && { role: chosen.role }) }
   })
 
-  return { taskLimit: delegation.taskLimit, plan }
+  return { taskLimit: delegation.taskLimit, checkouts: delegation.checkouts, plan }
 })
 
 export type WorkerDelegation = NonNullable<Effect.Success<typeof workerDelegation>>

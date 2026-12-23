@@ -14,6 +14,7 @@
     "./model-provider": "./src/model-provider.ts",
     "./quota-ledger": "./src/quota-ledger.ts",
     "./run-cancellation": "./src/run-cancellation.ts",
+    "./task-checkouts": "./src/task-checkouts.ts",
     "./task-delegation": "./src/task-delegation.ts",
     "./thread-database": "./src/thread-database.ts",
     "./thread-input": "./src/thread-input.ts",

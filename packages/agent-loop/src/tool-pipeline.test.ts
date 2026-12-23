@@ -5,7 +5,17 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, Layer, Option, Schema, Stream, TxReentrantLock } from 'effect'
+import {
+  Deferred,
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  Schema,
+  Semaphore,
+  Stream,
+  TxReentrantLock,
+} from 'effect'
 import type { Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -310,6 +320,7 @@ test('keeps provider EOF visible when a settling interrupt yields a tool', async
         {
           _tag: 'Streaming',
           run: { ...run, done, callIds: new Set() },
+          gate: Semaphore.makeUnsafe(1),
           pendingWorkers: new Set(),
           stop,
           compactedForOverflow: false,

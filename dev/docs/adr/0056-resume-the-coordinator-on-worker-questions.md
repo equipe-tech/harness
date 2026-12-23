@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-11
 
-**Status:** Accepted
+**Status:** Accepted. The batch wait for ordinary completions is superseded by [ADR-0102](0102-stop-workers-and-resume-on-each-reply.md).
 
 **Supersedes:** item 4 and the wait rules in items 7, 11, and 15 of [ADR-0033](0033-route-worker-questions-and-messages-through-the-coordinator.md). Amends its worker call limit and input invariant.
 
@@ -34,3 +34,7 @@ The event format and worker delivery keys stay unchanged. Questions can cost add
 
 - [Worker reply collection](../../../packages/agent-loop/src/task-delegation.ts) and [server reconciliation](../../../apps/server/src/delegated-tasks.ts).
 - [Request history](../../../packages/agent-loop/src/tool-history.ts) and [ADR-0011](0011-keep-one-history-and-cache-provider-sessions.md).
+
+## Notes
+
+- 2026-12-22: [ADR-0102](0102-stop-workers-and-resume-on-each-reply.md) supersedes the batch wait. Each completion and each `Interrupt` input resume the coordinator. It amends item 5: `stop_worker` also closes a pending call with a cancelled result.

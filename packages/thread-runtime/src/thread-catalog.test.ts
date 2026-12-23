@@ -561,6 +561,46 @@ test('adds workspace settings to a current catalog and keeps its saved threads',
   expect(Option.getOrThrow(result.thread)).toMatchObject({ cwd: '/project' })
 })
 
+test('adds task worktree storage to a current catalog and keeps its saved projects', async () => {
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const { filename, catalog } = yield* savedCatalog
+
+      {
+        using db = new Database(filename)
+
+        db.run('DROP TABLE task_worktrees')
+      }
+
+      return yield* ThreadCatalog.use((threads) =>
+        Effect.gen(function* () {
+          const worker = ThreadId.make('worker')
+
+          yield* threads.taskWorktrees.save({
+            worker,
+            coordinator: ThreadId.make('coordinator'),
+            repository: '/saved-project/.git',
+            root: '/saved-project',
+            prefix: '',
+            path: '/worktree',
+            head: 'head',
+          })
+
+          return {
+            row: yield* threads.taskWorktrees.find(worker),
+            projects: yield* threads.projects,
+          }
+        }),
+      ).pipe(Effect.provide(catalog))
+    }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds')),
+  )
+
+  expect(result).toMatchObject({
+    row: { path: '/worktree', reported: 'head', ready: false },
+    projects: ['/saved-project'],
+  })
+})
+
 test('upgrades a catalog saved before project names and keeps its saved projects', async () => {
   const result = await Effect.runPromise(
     Effect.gen(function* () {
