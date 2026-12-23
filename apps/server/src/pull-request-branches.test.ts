@@ -191,3 +191,46 @@ test('treats a pull request as current only while the checkout pushes to its hea
       ])
     }),
   ))
+
+test('opens a stack layer in the thread that pushes to its head repository', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, project, thread } = yield* server()
+      const cwd = yield* worktree(project, 'feat/two')
+      const namesake = yield* worktree(project, 'namesake')
+      const head = yield* commit(cwd, 'two')
+      const fork = 'https://github.com/forker/widgets.git'
+
+      yield* push(cwd, 'feat/two')
+
+      yield* git(project, ['config', 'branch.namesake.remote', fork])
+
+      yield* git(project, ['config', 'branch.namesake.pushRemote', fork])
+
+      yield* git(project, ['config', 'branch.namesake.merge', 'refs/heads/feat/one'])
+
+      const id = yield* thread(cwd)
+
+      yield* thread(namesake)
+
+      const github = fakeGitHub()
+
+      const stack = {
+        source: 'Native',
+        number: 3,
+        base: 'main',
+        position: 2,
+        layers: [pullRequest(1, 'feat/one', head), pullRequest(2, 'feat/two', head)],
+      } as const
+
+      github.world.set(2, pullRequest(2, 'feat/two', head, { stack }))
+
+      const { service } = yield* start(database, github)
+
+      yield* service.refresh(id)
+
+      expect((yield* environment(service, id))?.pullRequests[0]?.layerThreads).toEqual([
+        { number: 2, thread: id },
+      ])
+    }),
+  ))

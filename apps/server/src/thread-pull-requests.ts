@@ -164,9 +164,9 @@ export const layerThreads = (
         (right.activeAt ?? 0) - (left.activeAt ?? 0),
     )
 
-  return (stack?.layers ?? []).flatMap(({ number, branch }) => {
-    const found = neighbors.find((other) => currentBranch(other) === branch)
+  return (stack?.layers ?? []).flatMap((layer) => {
+    const found = neighbors.find((other) => pushesTo(other, layer))
 
-    return found === undefined ? [] : [{ number, thread: found.id }]
+    return found === undefined ? [] : [{ number: layer.number, thread: found.id }]
   })
 }
