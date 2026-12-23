@@ -1,9 +1,6 @@
-import { join } from 'node:path'
-
 import { Effect } from 'effect'
 import type { FileSystem } from 'effect'
 
-import { git } from './git-checkout.ts'
 import {
   backupFiles,
   digest,
@@ -11,6 +8,9 @@ import {
   requireMatch,
   UnverifiedBackup,
 } from './worktree-backup-files.ts'
+import { backupRepository } from './worktree-backup-repository.ts'
+
+type Repository = Effect.Success<ReturnType<typeof backupRepository>>
 
 const namespace = (path: string) => `refs/harness/snapshots/${digest(path)}/`
 
@@ -27,9 +27,13 @@ const fileStep = (name: string, row: RegExpExecArray) => {
   return { name, from: entryValue(before, oldBlob), to: entryValue(after, newBlob) }
 }
 
-const treeSteps = Effect.fnUntraced(function* (real: string, head: string, tree: string) {
-  const diff = yield* git(real, [
-    '--no-replace-objects',
+const treeSteps = Effect.fnUntraced(function* (
+  repo: Repository,
+  real: string,
+  head: string,
+  tree: string,
+) {
+  const diff = yield* repo.run(
     'diff-tree',
     '--no-commit-id',
     '--no-renames',
@@ -40,7 +44,7 @@ const treeSteps = Effect.fnUntraced(function* (real: string, head: string, tree:
     head,
     tree,
     '--',
-  ])
+  )
 
   const fields = diff.split('\0')
   const files = []
@@ -70,36 +74,16 @@ type Steps = Effect.Success<ReturnType<typeof treeSteps>>
 const matches = (files: Steps, changes: Changes) =>
   files.length === changes.size && files.every(({ name, to }) => changes.get(name) === to)
 
-const temporaryIndex = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, real: string) {
-  const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-index-' })
-  const index = join(directory, 'index')
-
-  return (...args: ReadonlyArray<string>) =>
-    Effect.tryPromise({
-      try: () =>
-        Bun.$`GIT_INDEX_FILE=${index} git --no-lazy-fetch --no-replace-objects -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.splitIndex=false ${args}`
-          .cwd(real)
-          .quiet()
-          .text(),
-      catch: () => new UnverifiedBackup(),
-    }).pipe(Effect.map((output) => output.trimEnd()))
-})
-
 type Backup = {
   readonly real: string
   readonly head: string
   readonly changes: Changes
 }
 
-const resolveBackup = Effect.fnUntraced(function* (project: string, ref: string) {
-  const revision = yield* git(project, [
-    '--no-replace-objects',
-    'rev-list',
-    '--parents',
-    '-1',
-    ref,
-    '--',
-  ])
+const resolveBackup = Effect.fnUntraced(function* (repo: Repository, ref: string) {
+  yield* repo.privateStore
+
+  const revision = yield* repo.run('rev-list', '--parents', '-1', ref, '--')
 
   const [commit, parent, extra] = revision.split(' ')
 
@@ -115,7 +99,8 @@ export const saveBackup = Effect.fnUntraced(function* (
   path: string,
   { real, head, changes }: Backup,
 ) {
-  const index = yield* temporaryIndex(fs, real)
+  const repo = yield* backupRepository(fs, real, real, head)
+  const index = yield* repo.index
 
   yield* index('read-tree', head)
 
@@ -123,8 +108,8 @@ export const saveBackup = Effect.fnUntraced(function* (
 
   const tree = yield* index('write-tree')
 
-  const files = yield* treeSteps(real, head, tree)
-  const transfer = backupFiles(fs, real, head)
+  const files = yield* treeSteps(repo, real, head, tree)
+  const transfer = backupFiles(fs, real, head, repo.directory)
 
   yield* requireMatch(matches(files, changes))
 
@@ -136,8 +121,7 @@ export const saveBackup = Effect.fnUntraced(function* (
 
   const staged = yield* transfer.stage(index, reverse)
 
-  const commit = yield* git(real, [
-    '--no-replace-objects',
+  const commit = yield* repo.run(
     '-c',
     'user.name=Harness',
     '-c',
@@ -148,13 +132,13 @@ export const saveBackup = Effect.fnUntraced(function* (
     head,
     '-m',
     'Archived worktree changes',
-  ])
+  )
 
   const ref = namespace(path) + commit
 
-  yield* git(real, ['update-ref', '--no-deref', ref, commit, ''])
+  yield* repo.run('update-ref', '--no-deref', ref, commit, '')
 
-  const verify = resolveBackup(real, ref).pipe(
+  const verify = resolveBackup(repo, ref).pipe(
     Effect.flatMap((base) => requireMatch(base === head)),
   )
 
@@ -177,11 +161,24 @@ export const saveBackup = Effect.fnUntraced(function* (
   }
 })
 
-export const backupBase = (project: string, path: string, ref: string) =>
-  ref.startsWith(namespace(path)) &&
-  /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(ref.slice(namespace(path).length))
-    ? resolveBackup(project, ref)
-    : Effect.fail(new UnverifiedBackup())
+export const backupBase = Effect.fnUntraced(function* (
+  fs: FileSystem.FileSystem,
+  project: string,
+  path: string,
+  ref: string,
+) {
+  yield* requireMatch(
+    ref.startsWith(namespace(path)) &&
+      /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(ref.slice(namespace(path).length)),
+  )
+
+  const repo = yield* backupRepository(fs, project, path)
+  const base = yield* resolveBackup(repo, ref)
+
+  yield* repo.restoreBase(base)
+
+  return base
+})
 
 export const restoreBackup = Effect.fnUntraced(function* <E>(
   fs: FileSystem.FileSystem,
@@ -190,20 +187,21 @@ export const restoreBackup = Effect.fnUntraced(function* <E>(
   read: Effect.Effect<Backup, E>,
 ) {
   const { real, head, changes } = checkout
+  const repo = yield* backupRepository(fs, real, real)
 
-  yield* requireMatch((yield* resolveBackup(real, ref)) === head)
+  yield* requireMatch((yield* resolveBackup(repo, ref)) === head)
 
   const commit = ref.slice(ref.lastIndexOf('/') + 1)
-  const files = yield* treeSteps(real, head, commit)
+  const files = yield* treeSteps(repo, real, head, commit)
   const names = new Set(files.map(({ name }) => name))
 
   yield* requireMatch([...changes.keys()].every((name) => names.has(name)))
 
-  const index = yield* temporaryIndex(fs, real)
+  const index = yield* repo.index
 
   yield* index('read-tree', commit)
 
-  const transfer = backupFiles(fs, real, head)
+  const transfer = backupFiles(fs, real, head, repo.directory)
   const staged = yield* transfer.stage(index, files)
 
   yield* transfer.apply(files, staged, ref, true)
@@ -214,5 +212,5 @@ export const restoreBackup = Effect.fnUntraced(function* <E>(
 
   yield* requireMatch(matches(files, restored.changes))
 
-  yield* requireMatch((yield* resolveBackup(real, ref)) === head)
+  yield* requireMatch((yield* resolveBackup(repo, ref)) === head)
 }, Effect.scoped)

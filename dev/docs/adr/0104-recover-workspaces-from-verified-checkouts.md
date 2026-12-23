@@ -18,7 +18,7 @@ The server verifies the checkout separately from the model before executing a sa
 2. Execution serializes recovery by path. The server checks the linked Git metadata, branch token, log and ancestry. It does not run a global prune, fetch or switch to a fallback branch.
 3. The maintenance RPCs bind a repair to the report the user reviewed. An explicit fetch targets only the named branch on a single configured remote. It requires a second review before creating a checkout. A commit or remote-tracking choice produces a detached checkout. A verified move updates the coordinator and workers in one transaction. No repair submits input.
 4. The server applies a persisted retention policy to archived worktrees. The default is immediate reclaim of eligible clean worktrees. Manual reclaim requires a matching revision. Missing paths and orphans are not cleanup targets.
-5. Snapshotting is opt-in. A temporary index captures ordinary tracked and untracked changes. A private ref retains the verified commit. Reclaim records the ref before moving any file, rejects conflicting changes, and uses a non-forced Git removal. Activation follows restoration. Unverifiable work stays on disk.
+5. Snapshotting is opt-in. A temporary index captures ordinary tracked and untracked changes. An owner-only bare repository outside the project retains the verified commit and original files. A mirror of the project cannot publish these snapshots. Reclaim records the ref before moving any file, rejects conflicting changes, and uses a non-forced Git removal. Activation follows restoration. Unverifiable work stays on disk.
 
 ## Alternatives considered
 
@@ -28,7 +28,7 @@ The server verifies the checkout separately from the model before executing a sa
 
 ## Consequences
 
-Restoration can recover committed work without replaying a message or answer. The server cannot recover uncommitted files removed externally unless an independent copy exists. Expired Git history can require manual recovery. Remote-tracking refs reflect the last local fetch. Snapshot refs remain local after restoration and can consume space. Ignored files are not part of the snapshot.
+Restoration can recover committed work without replaying a message or answer. The server cannot recover uncommitted files removed externally unless an independent copy exists. Expired Git history can require manual recovery. Remote-tracking refs reflect the last local fetch. Snapshot refs and transferred originals remain local after restoration and can consume space. Ignored files are not part of the snapshot.
 
 ## References
 

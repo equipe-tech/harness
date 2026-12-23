@@ -7,6 +7,7 @@ import { TestClock } from 'effect/testing'
 
 import { git } from './git-checkout.ts'
 import { run, threadProject } from './scenario.test-utils.ts'
+import { snapshotStore } from './worktree-backup.fixture.ts'
 import { commit } from './worktree-placement.fixture.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
@@ -43,9 +44,10 @@ const scenario = Effect.gen(function* () {
   const thread = { project, cwd: path, id: owner }
   const real = yield* fs.realPath(path)
 
-  const service = (beforeTransfer: Effect.Effect<void> = Effect.void) => {
+  const service = (beforeTransfer: Effect.Effect<void> = Effect.void, remove = fs.remove) => {
     const files = Layer.succeed(FileSystem.FileSystem, {
       ...fs,
+      remove,
       rename: (from, to) =>
         from === join(real, 'draft')
           ? beforeTransfer.pipe(Effect.andThen(fs.rename(from, to)))
@@ -153,7 +155,9 @@ test('cleanup rejects edited bytes and restores the reviewed snapshot after rest
       const removed = !(yield* fs.exists(path))
       const saved = yield* entry
       const ref = Option.getOrThrow(Option.fromNullishOr(saved.snapshot))
-      const backup = yield* git(project, ['show', ref + ':draft'])
+      const repo = yield* snapshotStore(fs, path)
+      const backup = yield* git(repo, ['show', ref + ':draft'])
+      const blob = yield* git(repo, ['rev-parse', ref + ':draft'])
       const restarted = yield* service()
 
       yield* restarted.restore(thread, Effect.void)
@@ -165,6 +169,9 @@ test('cleanup rejects edited bytes and restores the reviewed snapshot after rest
         removed,
         saved,
         backup,
+        mode: (yield* fs.stat(repo)).mode & 0o777,
+        refs: yield* git(project, ['for-each-ref', 'refs/harness/snapshots']),
+        leaked: yield* Effect.isSuccess(git(project, ['cat-file', '-e', blob])),
         tracked: yield* fs.readFileString(tracked),
         draft: yield* fs.readFileString(draft),
         deleted: !(yield* fs.exists(join(path, 'removed'))),
@@ -180,6 +187,9 @@ test('cleanup rejects edited bytes and restores the reviewed snapshot after rest
   expect(observed.removed).toBe(true)
   expect(observed.saved).toMatchObject({ state: 'Reclaimed', eligible: false })
   expect(observed.backup).toBe('later')
+  expect(observed.mode).toBe(0o700)
+  expect(observed.refs).toBe('')
+  expect(observed.leaked).toBe(false)
   expect(observed.tracked).toBe('edited\n')
   expect(observed.draft).toBe('later')
   expect(observed.deleted).toBe(true)
@@ -319,14 +329,15 @@ test('interruption cannot strand changes and a missing snapshot refuses activati
 
       const removed = yield* entry
       const ref = Option.getOrThrow(Option.fromNullOr(removed.snapshot))
-      const commitId = yield* git(project, ['rev-parse', '--verify', ref])
+      const repo = yield* snapshotStore(fs, path)
+      const commitId = yield* git(repo, ['rev-parse', '--verify', ref])
 
-      yield* git(project, ['update-ref', '-d', ref, commitId])
+      yield* git(repo, ['update-ref', '-d', ref, commitId])
 
       const failed = yield* restore.pipe(Effect.flip)
       const pending = yield* entry
 
-      yield* git(project, ['update-ref', ref, commitId, ''])
+      yield* git(repo, ['update-ref', ref, commitId, ''])
 
       yield* git(project, ['worktree', 'add', '-q', path, 'feature'])
 

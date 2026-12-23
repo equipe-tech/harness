@@ -47,7 +47,7 @@ export const makeWorktreeStorage = (context: StorageContext, exclusive: Exclusiv
 
   const restoreSnapshot = Effect.fnUntraced(function* (saved: Saved) {
     const { project, path, head: ref, branch } = saved
-    const base = yield* backupBase(project, path, ref)
+    const base = yield* backupBase(fs, project, path, ref)
 
     if (!(yield* fs.exists(path))) {
       if (branch !== null) {

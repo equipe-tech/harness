@@ -1,9 +1,9 @@
 import { dirname, join } from 'node:path'
 
-import { Data, Effect } from 'effect'
-import type { FileSystem } from 'effect'
+import { Data, Effect, FileSystem } from 'effect'
 
 import { within } from './checkout-access.ts'
+import { requirePrivateDirectory } from './private-file.ts'
 
 export class UnverifiedBackup extends Data.TaggedError('UnverifiedBackup') {}
 
@@ -114,7 +114,12 @@ const ensureParents = Effect.fnUntraced(function* (
   }
 })
 
-export const backupFiles = (fs: FileSystem.FileSystem, real: string, head: string) => {
+export const backupFiles = (
+  fs: FileSystem.FileSystem,
+  real: string,
+  head: string,
+  repository: string,
+) => {
   const read = Effect.fnUntraced(function* (file: string) {
     if (!(yield* present(fs, file))) {
       return 'deleted'
@@ -150,6 +155,23 @@ export const backupFiles = (fs: FileSystem.FileSystem, real: string, head: strin
   const holdingArea = (name: string, ref: string) =>
     join(dirname(real), '.harness-transfer-' + digest(JSON.stringify([real, ref, name])))
 
+  const retain = Effect.fnUntraced(function* (name: string, ref: string, hold: string) {
+    const original = join(hold, 'original')
+
+    const directory = yield* fs.makeTempDirectory({
+      directory: repository,
+      prefix: 'original-' + ref.slice(ref.lastIndexOf('/') + 1) + '-',
+    })
+
+    yield* ensureParents(fs, directory, name)
+
+    yield* fs.link(original, join(directory, name))
+
+    yield* fs.remove(original)
+
+    yield* fs.remove(hold)
+  })
+
   const resume = Effect.fnUntraced(function* (step: FileStep, ref: string) {
     const { name, from, to } = step
     const hold = holdingArea(name, ref)
@@ -161,6 +183,8 @@ export const backupFiles = (fs: FileSystem.FileSystem, real: string, head: strin
     }
 
     yield* requireMatch((yield* fs.realPath(hold)) === hold)
+
+    yield* requirePrivateDirectory(hold).pipe(Effect.provideService(FileSystem.FileSystem, fs))
 
     const original = join(hold, 'original')
     const saved = yield* read(original)
@@ -181,9 +205,7 @@ export const backupFiles = (fs: FileSystem.FileSystem, real: string, head: strin
 
     yield* requireMatch((yield* read(original)) === saved)
 
-    yield* fs.remove(original)
-
-    yield* fs.remove(hold)
+    yield* retain(name, ref, hold)
   })
 
   const replace = Effect.fnUntraced(function* (
@@ -226,19 +248,11 @@ export const backupFiles = (fs: FileSystem.FileSystem, real: string, head: strin
       yield* requireMatch((yield* read(original)) === from)
     }).pipe(
       Effect.tapError(() =>
-        fs
-          .link(original, file)
-          .pipe(
-            Effect.andThen(fs.remove(original)),
-            Effect.andThen(fs.remove(hold)),
-            Effect.ignore,
-          ),
+        fs.link(original, file).pipe(Effect.andThen(retain(name, ref, hold)), Effect.ignore),
       ),
     )
 
-    yield* fs.remove(original)
-
-    yield* fs.remove(hold)
+    yield* retain(name, ref, hold)
   })
 
   const apply = Effect.fnUntraced(function* (
