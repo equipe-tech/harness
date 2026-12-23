@@ -7,6 +7,7 @@ import { Context, Deferred, Effect, Fiber, Layer } from 'effect'
 import { git } from './git-checkout.ts'
 import {
   commit,
+  environment,
   fakeGitHub,
   gate,
   numbers,
@@ -147,5 +148,46 @@ test('follows a differently named upstream only when Git pushes there or a fork 
           [forked, 2],
         ]),
       )
+    }),
+  ))
+
+test('treats a pull request as current only while the checkout pushes to its head branch', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, project, thread } = yield* server()
+      const cwd = yield* worktree(project, 'feat/topic')
+      const head = yield* commit(cwd, 'topic')
+
+      yield* push(cwd, 'feat/topic')
+
+      const id = yield* thread(cwd)
+      const github = fakeGitHub()
+
+      github.world.set(1, pullRequest(1, 'feat/topic', head, { updatedAt: 9 }))
+
+      const { service } = yield* start(database, github)
+
+      yield* service.refresh(id)
+
+      expect((yield* environment(service, id))?.pullRequests).toMatchObject([
+        { source: 'Branch', current: true, pullRequest: { number: 1 } },
+      ])
+
+      yield* git(project, ['remote', 'add', 'fork', 'https://github.com/forker/widgets.git'])
+
+      yield* git(project, ['config', 'branch.feat/topic.pushRemote', 'fork'])
+
+      yield* service.refresh(id)
+
+      const headRepository = { owner: 'Forker', name: 'widgets' }
+
+      github.world.set(2, pullRequest(2, 'feat/topic', head, { headRepository }))
+
+      yield* service.link({ id, target: { owner: 'acme', name: 'widgets', number: 2 } })
+
+      expect((yield* environment(service, id))?.pullRequests).toMatchObject([
+        { source: 'Manual', current: true, pullRequest: { number: 2 } },
+        { source: 'Branch', current: false, pullRequest: { number: 1 } },
+      ])
     }),
   ))

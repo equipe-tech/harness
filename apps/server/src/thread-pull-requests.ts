@@ -4,6 +4,7 @@ import type {
   LinkedPullRequest,
   PullRequest,
   PullRequestBadge,
+  PullRequestLayer,
   PullRequestTarget,
   ThreadEnvironment,
 } from '@harness/contracts/pull-request'
@@ -37,27 +38,17 @@ const rankOf = (link: SavedLink, pullRequest: PullRequest, branch: string | null
   return link.source === 'Manual' ? 1 : 2
 }
 
-const pushedHere = (link: SavedLink, pullRequest: PullRequest, checkout: ThreadCheckout) => {
+const pushesTo = (
+  { head }: ThreadCheckout,
+  { branch, headRepository }: Pick<PullRequestLayer, 'branch' | 'headRepository'>,
+) =>
+  head?.headBranch === branch &&
+  head.repository !== null &&
+  headRepository !== null &&
+  repositoryKey(head.repository) === repositoryKey(headRepository)
+
+const placed = (link: SavedLink, pullRequest: PullRequest, checkout: ThreadCheckout) => {
   const branch = currentBranch(checkout)
-
-  if (branch === null) {
-    return false
-  }
-
-  if (link.source === 'Branch') {
-    return link.branch === branch
-  }
-
-  const repository = checkout.head?.repository ?? null
-
-  return (
-    pullRequest.branch === branch &&
-    repository !== null &&
-    repositoryKey(repository) === repositoryKey(pullRequest)
-  )
-}
-
-const placed = (link: SavedLink, pullRequest: PullRequest, branch: string | null) => {
   const rank = rankOf(link, pullRequest, branch)
   const active = activePullRequest(pullRequest)
 
@@ -65,31 +56,29 @@ const placed = (link: SavedLink, pullRequest: PullRequest, branch: string | null
     return []
   }
 
+  const current = pushesTo(checkout, pullRequest)
+
   const order = [
     -rank,
     rank === 1 ? 0 : Number(active),
+    Number(current),
     rank === 0 ? pullRequest.updatedAt : link.linkedAt,
   ]
 
-  return [{ source: link.source, pullRequest, order }]
+  return [{ source: link.source, current, pullRequest, order }]
 }
 
 export const shownPullRequests = (
   checkout: ThreadCheckout,
   saved: SavedPullRequests,
-): ReadonlyArray<ShownPullRequest> => {
-  const branch = currentBranch(checkout)
-
-  return [...saved.links(checkout.id).values()]
+): ReadonlyArray<ShownPullRequest> =>
+  [...saved.links(checkout.id).values()]
     .flatMap((link) => {
       const pullRequest = saved.observation(link)
 
       return link.dismissed === 1 || pullRequest === undefined
         ? []
-        : placed(link, pullRequest, branch).map((entry) => ({
-            ...entry,
-            current: pushedHere(link, pullRequest, checkout),
-          }))
+        : placed(link, pullRequest, checkout)
     })
     .toSorted((left, right) => {
       const different = left.order.findIndex((value, index) => value !== right.order[index])
@@ -97,7 +86,6 @@ export const shownPullRequests = (
       return (right.order[different] ?? 0) - (left.order[different] ?? 0)
     })
     .map(({ source, current, pullRequest }) => ({ source, current, pullRequest }))
-}
 
 export const unlandedChanges = (
   changes: ThreadEnvironment['changes'],
