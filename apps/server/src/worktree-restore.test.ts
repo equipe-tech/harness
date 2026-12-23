@@ -279,3 +279,37 @@ test('Keep activates a linked checkout with a relative registration and no clean
     }),
   )
 })
+
+test('retention refuses a replacement linked at the archived path even on the same branch', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { fs, project, path, archive, reclaim, pending } = yield* checkout()
+      const moved = path + '-moved'
+
+      yield* reclaim.configure({ hours: 'Keep', snapshotChanges: false })
+
+      yield* archive
+
+      yield* git(project, ['worktree', 'move', path, moved])
+
+      yield* git(moved, ['switch', '--detach'])
+
+      yield* git(project, ['worktree', 'add', path, 'feature'])
+
+      yield* fs.writeFileString(join(project, '.git', 'info', 'exclude'), 'private.local\n')
+
+      yield* fs.writeFileString(join(path, 'private.local'), 'outside the archive')
+
+      yield* reclaim.configure({ hours: 0, snapshotChanges: true })
+
+      yield* reclaim.scheduled
+
+      expect(yield* fs.readFileString(join(path, 'private.local'))).toBe('outside the archive')
+      expect(yield* pending).toBe(false)
+
+      expect((yield* reclaim.storage).entries.find((entry) => entry.path === path)?.eligible).toBe(
+        false,
+      )
+    }),
+  )
+})

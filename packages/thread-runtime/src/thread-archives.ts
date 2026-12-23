@@ -81,10 +81,11 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
       id: ThreadId,
       cwd: Schema.NonEmptyString,
       project: Schema.NullOr(Schema.NonEmptyString),
+      archivedCheckout: Schema.NullOr(Schema.NonEmptyString),
       archivedAt: Schema.NullOr(Schema.Natural),
     }),
     execute: ({ path, real }) => sql`
-      SELECT id, cwd, project, archived_at AS archivedAt FROM threads
+      SELECT id, cwd, project, archived_at AS archivedAt, archived_checkout AS archivedCheckout FROM threads
       WHERE cwd IN (${path}, ${real}) OR instr(cwd, ${path + sep}) = 1 OR instr(cwd, ${real + sep}) = 1
         OR project IN (${path}, ${real}) OR instr(project, ${path + sep}) = 1 OR instr(project, ${real + sep}) = 1
     `,
@@ -92,7 +93,7 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
 
   return {
     withWorkers: (id: ThreadId) => members(id).pipe(Effect.mapError(onFindError)),
-    archive: (id: ThreadId, at: number) =>
+    archive: (id: ThreadId, at: number, checkout: string | null = null) =>
       sql
         .withTransaction(
           Effect.gen(function* () {
@@ -117,7 +118,7 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
             }
 
             const archived = yield* sql<{ readonly id: ThreadId }>`
-              UPDATE threads SET archived_at = ${at}
+              UPDATE threads SET archived_at = ${at}, archived_checkout = ${checkout}
               WHERE (id = ${id} OR coordinator = ${id}) AND archived_at IS NULL
               RETURNING id
             `
@@ -131,7 +132,7 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
           ),
         ),
     unarchive: (id: ThreadId) =>
-      sql`UPDATE threads SET archived_at = NULL WHERE id = ${id} OR coordinator = ${id}`.pipe(
+      sql`UPDATE threads SET archived_at = NULL, archived_checkout = NULL WHERE id = ${id} OR coordinator = ${id}`.pipe(
         Effect.asVoid,
         Effect.mapError(onUpdateError),
       ),

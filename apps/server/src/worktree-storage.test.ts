@@ -10,6 +10,7 @@ import { run, threadProject } from './scenario.test-utils.ts'
 import { snapshotStore } from './worktree-backup.fixture.ts'
 import { commit } from './worktree-placement.fixture.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
+import { archivedCheckout } from './worktree-storage-inspection.ts'
 
 const scenario = Effect.gen(function* () {
   const { fs, directory, database, cwd: project } = yield* threadProject
@@ -62,7 +63,11 @@ const scenario = Effect.gen(function* () {
   }
 
   const reclaim = yield* service()
-  const archive = catalog.archives.archive(owner, 100)
+
+  const archive = archivedCheckout(fs, thread).pipe(
+    Effect.flatMap((identity) => catalog.archives.archive(owner, 100, identity)),
+  )
+
   const restore = reclaim.restore(thread, catalog.archives.unarchive(owner))
 
   const entry = reclaim.storage.pipe(
@@ -93,7 +98,7 @@ test('retention starts at the last archive, and automatic cleanup leaves orphans
 
       const active = yield* fs.exists(path)
 
-      yield* catalog.archives.archive(other, 3_600_100)
+      yield* catalog.archives.archive(other, 3_600_100, yield* archivedCheckout(fs, thread))
 
       yield* reclaim.reclaimIdle
 

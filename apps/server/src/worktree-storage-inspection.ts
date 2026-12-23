@@ -34,6 +34,42 @@ export const checkRepository = Effect.fnUntraced(function* (
   return yield* linkedDirectory(fs, common, real)
 })
 
+const registrationIdentity = Effect.fnUntraced(function* (
+  fs: FileSystem.FileSystem,
+  real: string,
+  admin: string,
+) {
+  const identifiers = yield* Effect.forEach([real, admin], (path) =>
+    Effect.gen(function* () {
+      const info = yield* fs.lstat(path)
+      const inode = yield* Effect.fromOption(info.ino)
+
+      yield* ensureSafe(info.type === 'Directory')
+
+      return [String(info.dev), String(inode), Option.getOrNull(info.birthtime)]
+    }),
+  )
+
+  return revisionOf(identifiers)
+})
+
+export const archivedCheckout = Effect.fnUntraced(
+  function* (
+    fs: FileSystem.FileSystem,
+    { cwd, project }: { readonly cwd: string; readonly project: string | null },
+  ) {
+    if (!project || project === cwd) {
+      return null
+    }
+
+    const real = yield* fs.realPath(cwd)
+    const admin = yield* checkRepository(fs, project, real)
+
+    return yield* registrationIdentity(fs, real, admin)
+  },
+  Effect.orElseSucceed(() => null),
+)
+
 const checkIdle = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, admin: string) {
   for (const marker of [
     'locked',
@@ -212,7 +248,15 @@ export const inspectStorage = Effect.fnUntraced(function* (
     }
   }
 
+  const admin = yield* checkRepository(context.fs, project, real)
+  const archived = yield* registrationIdentity(context.fs, real, admin)
+
+  yield* ensureSafe(users.every((user) => user.archivedCheckout === archived))
+
   const checkout = yield* storageCheckout(context.fs, target, real, policy.snapshotChanges)
+
+  yield* ensureSafe((yield* registrationIdentity(context.fs, real, admin)) === archived)
+
   const { identity, inspection, changes } = checkout
 
   const basis = revisionOf([

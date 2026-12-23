@@ -8,6 +8,7 @@ import { Clock, Context, Effect, FileSystem, Layer, Option } from 'effect'
 import { ThreadExecution } from './thread-execution.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
+import { archivedCheckout } from './worktree-storage-inspection.ts'
 
 export class ThreadArchive extends Context.Service<
   ThreadArchive,
@@ -94,7 +95,17 @@ export const threadArchiveLayer = (database: string) =>
           const members = yield* catalog.archives.withWorkers(id)
           const at = yield* Clock.currentTimeMillis
 
-          yield* withWorkerLocks(database, id, members, catalog.archives.archive(id, at))
+          const archive = Effect.gen(function* () {
+            const thread = yield* catalog.find(id)
+
+            const identity = Option.isSome(thread)
+              ? yield* archivedCheckout(fs, thread.value)
+              : null
+
+            yield* catalog.archives.archive(id, at, identity)
+          })
+
+          yield* withWorkerLocks(database, id, members, archive)
         })
 
       const commitArchive = (id: ThreadId) =>
