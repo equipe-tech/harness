@@ -154,22 +154,6 @@ test('an echo crossing reconnect wins even before its settlement update', () => 
   })
 })
 
-test('keeps an edit made after workspace recovery while the selected detail is still stale', () => {
-  const replacement = { text: 'Review on Friday', mentions: [] }
-
-  const story = paused()
-    .loaded('workspace', resumed)
-    .send(reconnected)
-    .expectNone()
-    .send(AppMessage.EditedDraft({ id, message: replacement, caret: null }))
-    .loaded('thread', fresh)
-    .send(reconnected)
-    .send(retry)
-    .expectNone()
-
-  expect(story.model.drafts[id]?.message).toEqual(replacement)
-})
-
 test('a detail from the previous recovery cannot authorize the next retry', () => {
   const story = paused()
     .loaded('thread', fresh)

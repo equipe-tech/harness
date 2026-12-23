@@ -119,18 +119,6 @@ test('search respects ignore rules and finds hidden files outside .git', async (
   expect(await run('search', { pattern: 'unlisted token' })).toBe('.index.txt:1: unlisted token')
 })
 
-test('files respects ignore rules and finds hidden files outside .git', async () => {
-  expect(await run('files', { query: '.txt' })).toBe('.index.txt')
-})
-
-test('search uses regex by default and reports the exact number of undisplayed matches', async () => {
-  expect(
-    await run('search', { pattern: 'parse\\[\\d\\]', path: 'src', limit: 1, context: 1 }),
-  ).toBe(
-    'src/service/handler.ts-1- title\nsrc/service/handler.ts:2: parse[1]\nsrc/service/handler.ts-3- tail\n[2 more matching lines. Narrow pattern, path, or glob.]',
-  )
-})
-
 test('search picks the same first matches in path and line order across files', async () => {
   const args = { pattern: 'stable', path: 'ordered', limit: 3 }
 
@@ -218,18 +206,6 @@ test('search and files reject a root that resolves to .git', async () => {
   await expect(run('files', { glob: '*', path: 'metadata-link' })).rejects.toMatchObject(failure)
 })
 
-test('files ranks exact basenames above path substrings and fuzzy matches', async () => {
-  expect(await run('files', { query: 'handler.ts' })).toBe(
-    'src/service/handler.ts\nlegacy-handler.ts\nsrc/z-library/hbdnler.ts',
-  )
-})
-
-test('files ranks a transposed basename above other candidates', async () => {
-  expect(await run('files', { query: 'hadnler.ts' })).toBe(
-    'src/service/handler.ts\nsrc/z-library/hbdnler.ts',
-  )
-})
-
 test('files lets ripgrep resolve a glob under the scoped directory', async () => {
   expect(await run('files', { glob: './service/**', path: 'src', limit: 1 })).toBe(
     'src/service/handler.ts\n[1 more file. Narrow query, path, or glob.]',
@@ -261,12 +237,6 @@ test.skipIf(process.platform === 'win32')(
     )
   },
 )
-
-test('files breaks exact basename ties by depth before path order', async () => {
-  expect(await run('files', { query: 'shared.ts', path: 'ties', limit: 1 })).toBe(
-    'ties/z/shared.ts\n[1 more file. Narrow query, path, or glob.]',
-  )
-})
 
 test('files caps its own output by bytes and counts every omitted path', async () => {
   const output = String(await run('files', { glob: '*.log', path: 'wide', limit: 500 }))

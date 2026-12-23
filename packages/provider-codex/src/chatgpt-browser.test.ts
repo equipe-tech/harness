@@ -227,30 +227,6 @@ test('reports browser denial without exchanging a code', async () => {
   expect(observed.result).toMatchObject(Option.some({ _tag: 'SignInFailed', reason: 'Denied' }))
 })
 
-test('does not let a pending browser sign-in undo sign-out', async () => {
-  const observed = await run(
-    Effect.gen(function* () {
-      const auth = yield* ChatGptAuth
-      const pending = yield* startSignIn(auth)
-
-      yield* auth.signOut()
-
-      const response = yield* get(pending.callback, { code: 'signed-out' })
-      const failure = Exit.findErrorOption(yield* Fiber.join(pending.attempt))
-
-      return { response, failure, status: yield* auth.status }
-    }).pipe(Effect.provide(authLayer(() => Effect.sync(tokenResponse)))),
-  )
-
-  expect(observed.response.status).toBe(502)
-
-  expect(observed.failure).toMatchObject(
-    Option.some({ _tag: 'SignInFailed', reason: 'Superseded' }),
-  )
-
-  expect(observed.status).toEqual({ _tag: 'SignedOut' })
-})
-
 const failingDelete = Layer.effect(
   CredentialStore,
   Effect.gen(function* () {

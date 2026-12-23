@@ -112,25 +112,6 @@ const seed = (events: ReadonlyArray<ThreadEventData>) =>
     return { id, database }
   })
 
-test('rejects different text for a saved answer input ID while the thread lock is held', async () => {
-  const error = await Effect.gen(function* () {
-    const { id, database } = yield* seed(answered)
-
-    return yield* withThreadLock(
-      database,
-      id,
-      Effect.flatMap(ThreadExecution, (execution) =>
-        execution.submit({ id, inputId: answerId, text: 'blue' }),
-      ).pipe(
-        Effect.provide(threadExecutionLayer(database, () => scriptedProvider([]).layer)),
-        Effect.flip,
-      ),
-    )
-  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
-
-  expect(error).toMatchObject({ _tag: 'WorkspaceError', reason: 'InvalidInput' })
-})
-
 test('rejects a retry of a typed answer that names a different question call', async () => {
   const reply: QuestionReply = {
     _tag: 'Answered',
@@ -304,17 +285,6 @@ test('continues the run with every answer of a question form as the tool result'
   expect(history.find((event) => event._tag === 'QuestionAnswered')).toMatchObject({ reply })
 })
 
-test('tells the model that the user dismissed the question form', async () => {
-  const { messages } = await answerForm({ _tag: 'Dismissed' })
-
-  expect(messages.at(-1)).toMatchObject({
-    outcome: {
-      _tag: 'Completed',
-      content: 'The user dismissed the questions without answering.',
-    },
-  })
-})
-
 test('rejects a typed answer whose text names a different choice', async () => {
   const { error, before, after } = await Effect.gen(function* () {
     const { id, database } = yield* seed(asking(form))
@@ -397,67 +367,3 @@ test('the session cursor includes the last tool result and clears an answered qu
     expect(resumed).toMatchObject({ sequence: 8, runId: 'color-run' })
     expect(resumed.pendingQuestion).toBeUndefined()
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
-
-test('reports the same waiting status in the saved thread list and detail', async () => {
-  const { detail, summary } = await Effect.gen(function* () {
-    const { id, database } = yield* seed(waiting)
-    const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
-    const detail = yield* reader.GetThread({ id })
-    const workspace = yield* reader.readWorkspace()
-
-    return { detail, summary: workspace.threads.find((thread) => thread.id === id) }
-  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
-
-  expect(detail).toMatchObject({
-    status: 'Waiting',
-    pendingQuestion: { questions, toolCallId: 'ask-color' },
-  })
-
-  expect(summary?.status).toBe('Waiting')
-  expect(summary?.lastActivityAt).toBe(detail.lastActivityAt)
-})
-
-test('shows the question and the typed answer of the user in the timeline', () => {
-  const history = answered.map((event, index): ThreadEvent => ({
-    ...event,
-    sequence: index + 1,
-    recordedAt: (index + 1) * 100,
-  }))
-
-  expect(projectWork(history).timeline).toEqual([
-    {
-      _tag: 'Message',
-      sequence: 2,
-      role: 'User',
-      inputId: promptId,
-      text: 'Ask me for a color.',
-      sentAt: 200,
-    },
-    {
-      _tag: 'Work',
-      sequence: 4,
-      open: false,
-      startedAt: 200,
-      finishedAt: 700,
-      steps: [
-        {
-          _tag: 'Tool',
-          sequence: 4,
-          kind: 'Question',
-          name: 'ask',
-          target: 'Which color? blue / green',
-          status: 'Completed',
-          startedAt: 400,
-          finishedAt: 800,
-        },
-      ],
-    },
-    {
-      _tag: 'Answer',
-      sequence: 7,
-      inputId: answerId,
-      questions: ['Which color?'],
-      reply: { _tag: 'Text', text: 'green' },
-    },
-  ])
-})

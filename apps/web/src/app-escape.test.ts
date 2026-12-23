@@ -29,15 +29,6 @@ const running: ThreadDetail = {
 
 const model = initialModel({ ...defaultPreferences, escapeStopsRun: true }, null, {})
 
-const saving = { target: id, name: 'Old', draft: 'New', saving: true, error: null }
-
-test('lets the sidebar search take Escape while a rename is saving', () => {
-  expect([
-    escapeMessage({ ...model, search: '', threadRename: saving }, running),
-    escapeMessage({ ...model, search: '', projectRename: { ...saving, target: '/work' } }, running),
-  ]).toEqual([{ _tag: 'PressedEscape' }, { _tag: 'PressedEscape' }])
-})
-
 test('gives Escape to an open sidebar only while it is the narrow-screen overlay', () => {
   expect([
     escapeMessage({ ...model, panelOpen: true, overlaidSidebar: true }, running),

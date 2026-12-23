@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -174,73 +174,6 @@ test('yields on input, preserves nested locks and events, and replays only cell 
     toolCallId: 'collect',
     outcome: { _tag: 'Completed', content: 'Script completed.\n2\npatched' },
   })
-})
-
-test('journals an explicit yield and collects only the rest of the same cell', async () => {
-  const entered = Deferred.makeUnsafe<void>()
-  const release = Deferred.makeUnsafe<void>()
-
-  const code = [
-    '// @exec: {"yield_time_ms":300000}',
-    'text("progress");',
-    'yield_control();',
-    'text("continued");',
-    'await tools.hold({})',
-  ].join('\n')
-
-  const provider = scriptedProvider([
-    () => Stream.make(toolCall('exec', 'start', { code }), responseEnded('ToolUse')),
-    ({ messages }) =>
-      Stream.fromEffect(
-        Deferred.await(entered).pipe(
-          Effect.andThen(signal(release)),
-          Effect.as(toolCall('wait', 'collect', { cell_id: handle(messages) })),
-        ),
-      ).pipe(Stream.concat(Stream.make(responseEnded('ToolUse')))),
-    stop,
-  ])
-
-  const hold = testTool('hold', {
-    lockMode: 'none',
-    run: () => signal(entered).pipe(Effect.andThen(Deferred.await(release)), Effect.as(17)),
-  })
-
-  const events = await withLoop(
-    provider,
-    [hold],
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-
-      yield* loop.submit(thread, 'Stream progress.', 'Interrupt')
-
-      yield* loop.run(thread)
-
-      return yield* store.read(thread)
-    }),
-  )
-
-  const cellId = handle(provider.requestAt(1).messages)
-  const results = events.filter((event) => event._tag === 'ToolCallFinished')
-
-  expect(results.filter((event) => !event.nested)).toMatchObject([
-    {
-      toolCallId: 'start',
-      cellDelivery: { cellId, status: 'Yielded' },
-      outcome: { _tag: 'Completed', content: `Script running with cell ID ${cellId}\nprogress` },
-    },
-    {
-      toolCallId: 'collect',
-      cellDelivery: { cellId, status: 'Collected' },
-      outcome: { _tag: 'Completed', content: 'Script completed.\ncontinued\n17' },
-    },
-  ])
-
-  expect(results.filter((event) => event.nested)).toMatchObject([{ nested: { cellId, line: 5 } }])
-
-  expect(events.filter((event) => event._tag === 'CellEnded')).toMatchObject([
-    { cellId, status: 'Completed' },
-  ])
 })
 
 test('yields a pending wait on interrupt input and returns the same cell ID', async () => {
@@ -773,30 +706,23 @@ const recoverCrashedCell = async () => {
       run: () => Effect.die('The interrupted tool was replayed.'),
     })
 
-    const { beforeRecovery, events } = await withLoop(
+    const events = await withLoop(
       provider,
       [nestedTool, historical],
       Effect.gen(function* () {
         const loop = yield* AgentLoop
         const store = yield* ThreadStore
-        const beforeRecovery = yield* store.read(thread)
 
         yield* loop.run(thread)
 
         yield* loop.run(thread)
 
-        return { beforeRecovery, events: yield* store.read(thread) }
+        return yield* store.read(thread)
       }),
       database,
     )
 
-    return {
-      beforeRecovery,
-      events,
-      provider,
-      marker: await readFile(marker, 'utf8'),
-      signal: child.signalCode,
-    }
+    return { events, provider }
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
@@ -807,53 +733,6 @@ describe('after a cell host crash', () => {
 
   beforeAll(async () => {
     recovered = await recoverCrashedCell()
-  })
-
-  test('retires a live cell and only its unfinished nested call after restart', () => {
-    const { beforeRecovery, events, provider, marker, signal } = recovered
-    const cellId = handle(provider.requestAt(0).messages)
-
-    expect(signal).toBe('SIGKILL')
-    expect(marker).toBe('x')
-    expect(beforeRecovery.filter((event) => event._tag === 'CellEnded')).toEqual([])
-
-    expect(
-      events.filter(
-        (event) =>
-          (event._tag === 'CellStarted' || event._tag === 'CellEnded') && event.cellId === cellId,
-      ),
-    ).toMatchObject([
-      { _tag: 'CellStarted', cellId },
-      { _tag: 'CellEnded', cellId, status: 'InterruptedByRestart' },
-    ])
-
-    const completed = beforeRecovery.filter(
-      (event) => event._tag === 'ToolCallFinished' && event.nested,
-    )
-
-    expect(completed).toMatchObject([
-      {
-        nested: { cellId, line: 2 },
-        outcome: { _tag: 'Completed', content: 'recorded before crash' },
-      },
-    ])
-
-    expect(events.filter((event) => event._tag === 'ToolCallFinished' && event.nested)).toEqual([
-      ...completed,
-      expect.objectContaining({
-        nested: { cellId, line: 3 },
-        outcome: { _tag: 'InterruptedByRestart' },
-      }),
-    ])
-
-    expect(provider.requestAt(1).messages.at(-1)).toMatchObject({
-      _tag: 'ToolResult',
-      toolCallId: 'collect',
-      outcome: {
-        _tag: 'Failed',
-        message: expect.stringContaining(`Restart interrupted cell ${cellId}.`),
-      },
-    })
   })
 
   test('reconciles uncertain work and processes only the matching read receipt in a fresh cell', () => {

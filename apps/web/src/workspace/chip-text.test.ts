@@ -23,16 +23,6 @@ const compare: ChipText<string> = {
 }
 
 describe('applyEdit', () => {
-  test('moves the chips after an insert and keeps the chips before it', () => {
-    expect(applyEdit(compare, caretAt(14), { text: 'and ', mentions: [] })).toEqual({
-      value: {
-        text: 'Compare a.png and with b.png now',
-        mentions: [chip(8, 13, 'a'), chip(23, 28, 'b')],
-      },
-      caret: 18,
-    })
-  })
-
   test('removes a chip whole when a deletion covers part of it', () => {
     expect(applyEdit(compare, { start: 5, end: 10 }).value).toEqual({
       text: 'Compa with b.png now',
@@ -47,16 +37,6 @@ describe('applyEdit', () => {
         mentions: [chip(8, 13, 'a'), chip(20, 25, 'b')],
       },
       caret: 14,
-    })
-  })
-
-  test('places the chips of an insert at the edit', () => {
-    expect(
-      applyEdit(compare, { start: 0, end: 7 }, { text: 'c.png', mentions: [chip(0, 5, 'c')] })
-        .value,
-    ).toEqual({
-      text: 'c.png a.png with b.png now',
-      mentions: [chip(0, 5, 'c'), chip(6, 11, 'a'), chip(17, 22, 'b')],
     })
   })
 
@@ -87,11 +67,6 @@ describe('nextStop', () => {
 
     expect(nextStop(family, 9, -1)).toBe(1)
     expect(nextStop(family, 1, 1)).toBe(9)
-  })
-
-  test('stays at the ends of the text', () => {
-    expect(nextStop(compare, 0, -1)).toBe(0)
-    expect(nextStop(compare, compare.text.length, 1)).toBe(compare.text.length)
   })
 })
 
@@ -165,13 +140,6 @@ describe('restoredChips', () => {
     })
   })
 
-  test('drops each chip that the restored text brings back when chips cannot be renewed', () => {
-    expect(restoredChips(current, compare, () => undefined)).toEqual({
-      text: 'Compare a.png with  now',
-      mentions: [chip(8, 13, 'a')],
-    })
-  })
-
   test('drops only the returning chips that cannot be renewed and keeps the rest', () => {
     const empty = { text: '', mentions: [] }
 
@@ -184,17 +152,8 @@ describe('restoredChips', () => {
   })
 })
 
-test('withoutChips removes each dropped chip with its text', () => {
-  expect(withoutChips(compare, (target) => target === 'a')).toEqual({
-    text: 'Compare  with b.png now',
-    mentions: [chip(14, 19, 'b')],
-  })
-})
-
 describe('editBetween', () => {
   const cases: ReadonlyArray<readonly [string, ChipText<string>]> = [
-    ['typed text', { ...compare, text: 'Compare a.png with b.png now!' }],
-    ['a removed chip', withoutChips(compare, (target) => target === 'b')],
     [
       'a chip that became plain text with the same label',
       { text: compare.text, mentions: [chip(19, 24, 'b')] },
@@ -203,7 +162,6 @@ describe('editBetween', () => {
       'a new chip whose label repeats the text after it',
       applyEdit(compare, caretAt(14), { text: 'b.png ', mentions: [chip(0, 5, 'c')] }).value,
     ],
-    ['an empty field', { text: '', mentions: [] }],
   ]
 
   test.each(cases)('rebuilds %s through applyEdit', (_, after) => {

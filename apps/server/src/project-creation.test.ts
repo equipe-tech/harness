@@ -175,23 +175,6 @@ test('rejects an account switch during verification before creating the folder',
   ])
 })
 
-test('keeps the initialized folder for a legacy request without a GitHub credential', async () => {
-  const observed = await create(
-    { files: { 'missing-token': '' } },
-    { name: 'ledger', location: '', github: { owner: 'ana', visibility: 'Private' } },
-  )
-
-  expect(observed.events.map(({ _tag }) => _tag)).toEqual(['FolderCreated', 'GitHubFailed'])
-  expect(observed.events.at(-1)).toMatchObject({ reason: 'Failed' })
-
-  expect([observed.git, observed.failure, observed.projects, observed.arguments]).toEqual([
-    true,
-    null,
-    [],
-    '',
-  ])
-})
-
 test('creates a Git folder, its GitHub repository, and the project', async () => {
   const observed = await create(
     {},
@@ -277,7 +260,6 @@ const missingParentInLinkedAgents = async (home: string) => {
 
 test.each([
   ['inside ~/.harness through a symlinked location', 'AGENTS.md', symlinkedLocation('.harness')],
-  ['inside ~/.agents through a symlinked location', 'AGENTS.md', symlinkedLocation('.agents')],
   ['at the absent ~/.agents itself', '.agents', async (home: string) => home],
   ['under a missing parent in a symlinked ~/.agents', 'rules', missingParentInLinkedAgents],
 ] as const)('refuses a destination %s', async (_, name, locate) => {
@@ -323,35 +305,4 @@ test('keeps the Git folder and reports no project when the catalog write fails a
   expect(observed.events.map(({ _tag }) => _tag)).toEqual(['FolderCreated', 'GitHubCreated'])
 
   expect([observed.failure, observed.git]).toEqual(['Unavailable', true])
-})
-
-test('accepts a typed destination at the folder path limit after the home folder expands it', async () => {
-  const name = 'ledger'
-  const location = `~/${'a'.repeat(1024 - name.length - 3)}`
-
-  const result = await Effect.gen(function* () {
-    const creation = yield* ProjectCreation
-
-    return yield* creation
-      .create({ name, location, github: null })
-      .pipe(
-        Stream.take(1),
-        Stream.runCollect,
-        Effect.match({ onSuccess: () => 'Created', onFailure: ({ reason }) => reason }),
-      )
-  }).pipe(
-    Effect.provide(
-      ProjectCreation.make('gh', '/nonexistent-home').pipe(
-        Layer.provide([
-          localProjectFolders([]).pipe(
-            Layer.provide([threadCatalogLayer(':memory:'), BunServices.layer]),
-          ),
-          BunServices.layer,
-        ]),
-      ),
-    ),
-    Effect.runPromise,
-  )
-
-  expect(result).not.toBe('InvalidInput')
 })

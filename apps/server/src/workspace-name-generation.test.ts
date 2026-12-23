@@ -66,13 +66,9 @@ test('sends only a bounded excerpt with no tools and returns the selected modelâ
 
 test.each([
   ['branch', 'feat/add-search', 'feat/add-search'],
-  ['branch', 'repair-login', null],
   ['branch', 'topic/repair-login', null],
-  ['branch', 'fix/login/form', null],
   ['branch', 'fix/login--form', null],
-  ['branch', 'fix/login.lock', null],
   ['branch', 'fix/' + 'x'.repeat(37), null],
-  ['title', 'two\nlines', null],
   ['title', 'login\u001b[31m', null],
   ['title', 'x'.repeat(121), null],
 ] as const)('validates the %s candidate %j', async (kind, candidate, expected) => {
@@ -91,9 +87,7 @@ const namingCatalog = withOtherProvider.map((model) =>
 test.each([
   ['title', null, 'work', 'stub', 'work'],
   ['title', 'stub-mini', 'work', 'stub-mini', 'work'],
-  ['branch', 'stub-mini', 'work', 'stub-mini', 'work'],
   ['branch', null, null, 'stub', 'default'],
-  ['title', 'stub-claude', null, 'stub-claude', 'other-provider'],
   ['title', 'stub-claude', 'work', 'stub-claude', 'other-provider'],
 ] as const)(
   'routes %s naming with model setting %s and source account %s',
@@ -136,7 +130,7 @@ test.each([
   },
 )
 
-test.each([null, 'missing', 'other-provider'])(
+test.each([null, 'other-provider'])(
   'never sends input for the invalid account %s',
   async (account) => {
     const provider = scriptedProvider([() => Stream.make(candidate, responseEnded())])

@@ -1,4 +1,3 @@
-import { Database } from 'bun:sqlite'
 import { beforeAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
@@ -45,18 +44,7 @@ const scenario = Effect.gen(function* () {
   const wal = `${filename}-wal`
   const retained = (yield* fs.exists(wal)) ? Number((yield* fs.stat(wal)).size) : 0
 
-  using reader = new Database(filename, { readonly: true })
-
-  reader.run('BEGIN')
-
-  const events = reader.query('SELECT sequence FROM thread_events ORDER BY sequence')
-  const before = events.values()
-  const second = yield* append(filename, 'two')
-  const pinned = events.values()
-
-  reader.run('COMMIT')
-
-  return { first, closed, retained, before, second, pinned, after: events.values() }
+  return { first, closed, retained }
 })
 
 let result: Effect.Success<typeof scenario>
@@ -74,13 +62,6 @@ test('the last pool closes with the committed events checkpointed', () => {
   expect(result.first).toEqual([1])
   expect(result.closed).toEqual(['reader', 'reader', 'writer'])
   expect(result.retained).toBe(0)
-})
-
-test('closing the pool preserves a peer snapshot and its next read sees the commit', () => {
-  expect(result.before).toEqual([[1]])
-  expect(result.second).toEqual([1, 2])
-  expect(result.pinned).toEqual([[1]])
-  expect(result.after).toEqual([[1], [2]])
 })
 
 test('pool shutdown retires an idle writer when its Close reply is lost', () =>

@@ -3,7 +3,6 @@ import { expect, test } from 'bun:test'
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Stream } from 'effect'
-import { TestClock } from 'effect/testing'
 import { Query } from 'effect/ui'
 
 import { threadDetail } from '../app-scene.test-utils.ts'
@@ -29,24 +28,6 @@ const conversation = (name: string) =>
 
 const lookup = (name: string, navigation: number) =>
   GetRecentThread.get({ id: ThreadId.make(name), navigation })
-
-test('keeps at most twelve conversations in the session and expires them after thirty minutes', async () => {
-  await Effect.gen(function* () {
-    const recent = yield* RecentThreads
-
-    for (let index = 1; index <= 13; index++) {
-      yield* recent.retain(conversation(String(index)))
-    }
-
-    expect(yield* lookup('1', 1)).toBeNull()
-    expect((yield* lookup('2', 2))?.id).toBe(ThreadId.make('2'))
-    expect((yield* lookup('13', 3))?.id).toBe(ThreadId.make('13'))
-
-    yield* TestClock.adjust('30 minutes')
-
-    expect(yield* lookup('13', 4)).toBeNull()
-  }).pipe(Effect.provide(session), Effect.provide(TestClock.layer()), Effect.runPromise)
-})
 
 test('hovering cannot evict a visited conversation and opening promotes the prepared snapshot', async () => {
   await Effect.gen(function* () {

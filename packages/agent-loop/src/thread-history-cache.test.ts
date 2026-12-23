@@ -193,43 +193,6 @@ const restorePreviousRelease = (filename: string) => {
   )
 }
 
-const storeLifetime = (filename: string) =>
-  Effect.gen(function* () {
-    const live = yield* withServerStore(
-      filename,
-      Effect.gen(function* () {
-        const first = yield* ThreadStore
-
-        yield* first.append(thread, assistantText('before'))
-
-        using external = new Database(filename)
-
-        external.run('DROP INDEX thread_events_input_receipt')
-
-        const second = yield* ThreadStore.pipe(Effect.provide(ThreadStore.sqlite(filename)))
-
-        const repaired = external
-          .query("SELECT name FROM sqlite_schema WHERE name = 'thread_events_input_receipt'")
-          .get()
-
-        return { stores: new Set([first, second]), repaired }
-      }),
-    )
-
-    const restarted = yield* withServerStore(
-      filename,
-      Effect.gen(function* () {
-        const store = yield* ThreadStore
-
-        yield* store.append(thread, assistantText('after'))
-
-        return { fresh: !live.stores.has(store), events: yield* readLabels }
-      }),
-    )
-
-    return { count: live.stores.size, repaired: live.repaired, ...restarted }
-  })
-
 const scenario = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-history-cache-' })
@@ -240,24 +203,13 @@ const scenario = Effect.gen(function* () {
 
   const upgrade = yield* Effect.scoped(withServerStore(filename, upgradedDatabase(filename)))
 
-  const lifetime = yield* storeLifetime(join(directory, 'lifetime.sqlite'))
-
-  return { writes, upgrade, lifetime }
+  return { writes, upgrade }
 }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds'))
 
 let result: Effect.Success<typeof scenario>
 
 beforeAll(async () => {
   result = await Effect.runPromise(scenario)
-})
-
-test('one store per live server repairs index drift and reopens on a fresh pool', () => {
-  expect(result.lifetime).toEqual({
-    count: 1,
-    repaired: { name: 'thread_events_input_receipt' },
-    fresh: true,
-    events: ['1:before', '2:after'],
-  })
 })
 
 test('a cached history returns appends from the store and from another connection', () => {

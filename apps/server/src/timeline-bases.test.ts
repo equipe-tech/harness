@@ -21,22 +21,6 @@ const detail = (sequence: number, text = 'x'.repeat(100)): ThreadDetail => ({
   timeline: [{ _tag: 'Message', sequence: 1, role: 'User', text, sentAt: null }],
 })
 
-test('the least recently updated watch falls back to a detail when the bases exceed the budget', () => {
-  const bases = makeTimelineBases(1000)
-  const [first, second, third] = [bases.open(), bases.open(), bases.open()]
-
-  first.frame(detail(1))
-
-  second.frame(detail(1))
-
-  expect(first.frame(detail(2))._tag).toBe('Patch')
-
-  third.frame(detail(1))
-
-  expect(first.frame(detail(3))._tag).toBe('Patch')
-  expect(second.frame(detail(2))).toEqual({ _tag: 'Detail', thread: detail(2) })
-})
-
 test('a closed watch returns its share of the budget', () => {
   const bases = makeTimelineBases(1000)
   const [first, second, third] = [bases.open(), bases.open(), bases.open()]

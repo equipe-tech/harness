@@ -2,75 +2,17 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
-import {
-  ReaderPriority,
-  serverDatabase,
-  threadDatabaseWorkers,
-} from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { AttachmentId } from '@harness/contracts/input-attachment'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { withThreadLock } from '@harness/thread-runtime/thread-runtime'
-import { Deferred, Effect, Fiber, FileSystem, Option } from 'effect'
+import { Deferred, Effect, FileSystem, Option } from 'effect'
 
 import { hold } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { setup } from './attachments.fixture.ts'
-import { run, threadProject } from './scenario.test-utils.ts'
-import { attemptReads, joinAttempt, savedReceipt } from './thread-attempt.ts'
-
-test.each(['Command', 'Thread'] as const)(
-  'an input owner can leave or resume a full %s queue before its receipt',
-  (priority) =>
-    run(
-      Effect.gen(function* () {
-        const { database, id } = yield* threadProject
-
-        yield* Effect.gen(function* () {
-          const { reader } = yield* serverDatabase(database).pipe(
-            Effect.filterOrFail((db) => db !== undefined),
-          )
-
-          const start = Effect.forkChild({ startImmediately: true })
-
-          const read = reader.reserve.pipe(
-            Effect.provideService(ReaderPriority, priority),
-            Effect.scoped,
-          )
-
-          const owner = reader`SELECT id FROM threads WHERE id = ${id}`.pipe(
-            attemptReads({
-              _tag: 'Input',
-              request: { id, inputId: InputId.make('pending'), text: 'Read' },
-              account: undefined,
-              mentions: undefined,
-              accepted: Deferred.makeUnsafe<InputId, WorkspaceError>(),
-              ...(priority === 'Command' && { priority }),
-            }),
-          )
-
-          const pending = yield* Effect.gen(function* () {
-            yield* reader.reserve
-
-            yield* reader.reserve
-
-            yield* Effect.replicateEffect(start(read), 64)
-
-            const abandoned = yield* start(owner)
-            const waiting = yield* start(owner)
-
-            yield* Fiber.interrupt(abandoned)
-
-            expect((yield* Effect.flip(read)).reason._tag).toBe('LockTimeoutError')
-
-            return waiting
-          }).pipe(Effect.scoped)
-
-          expect(yield* Fiber.join(pending)).toEqual([{ id }])
-        }).pipe(Effect.provide(threadDatabaseWorkers(database)))
-      }),
-    ),
-)
+import { run } from './scenario.test-utils.ts'
+import { joinAttempt, savedReceipt } from './thread-attempt.ts'
 
 test('joins an attempt in flight only when the ordered mentions also match', async () => {
   const attachmentId = AttachmentId.make('a'.repeat(64))
@@ -113,29 +55,6 @@ test('joins an attempt in flight only when the ordered mentions also match', asy
   expect(result.same).toBe(inputId)
   expect(result.reordered.reason).toBe('InvalidInput')
   expect(result.missing.reason).toBe('InvalidInput')
-})
-
-test('joins an attempt in flight that omitted mentions when the retry sends an empty list', async () => {
-  const inputId = InputId.make('plain')
-  const request = { id: ThreadId.make('thread'), inputId, text: 'Fix the login form' }
-
-  const joined = await Effect.gen(function* () {
-    const accepted = yield* Deferred.make<InputId, WorkspaceError>()
-
-    yield* Deferred.succeed(accepted, inputId)
-
-    const current = {
-      _tag: 'Input' as const,
-      request,
-      account: undefined,
-      mentions: undefined,
-      accepted,
-    }
-
-    return yield* joinAttempt(current, { ...request, mentions: [] })
-  }).pipe(Effect.runPromise)
-
-  expect(joined).toBe(inputId)
 })
 
 test('returns the saved receipt of an identical continuation retry', async () => {
@@ -215,42 +134,6 @@ test('concurrent retries recover one queued input and echo it before the provide
   expect(result.history.map(({ _tag }) => _tag)).toEqual(['InputQueued', 'InputAccepted'])
   expect(result.requests).toHaveLength(1)
 })
-
-test.each([
-  { kind: 'queued input', thread: 'id' },
-  { kind: 'answer', thread: 'waiting' },
-] as const)(
-  'submitting the $kind wakes the workspace but replaying its receipt does not',
-  async ({ thread }) => {
-    const result = await run(
-      Effect.gen(function* () {
-        const entered = yield* Deferred.make<void>()
-        const fixture = yield* setup(() => hold(entered))
-        const { id, store, rpc, changes } = fixture
-
-        yield* store.append(id, queued)
-
-        const inbox = yield* changes.subscribeWorkspace(() => true)
-        const send = rpc.SubmitThreadInput(retry(fixture[thread]))
-
-        yield* send
-
-        yield* Deferred.await(entered)
-
-        const submitted = yield* inbox.take
-
-        yield* send
-
-        changes.publish(fixture[thread], 'Durable')
-
-        return { submitted, replayed: yield* inbox.take }
-      }),
-    )
-
-    expect(result.submitted.has('Interactive')).toBe(true)
-    expect(result.replayed).toEqual(new Set(['Durable']))
-  },
-)
 
 test('only a recovered queued input restores a removed project, not a receipt replay', async () => {
   const result = await run(

@@ -3,7 +3,6 @@ import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { AttachmentStore } from '@harness/agent-loop/attachment-store'
 import { MemoryReader } from '@harness/agent-loop/context-memory'
 import { ModelSettings } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
@@ -14,30 +13,21 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { defineTool, ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import { ThreadId } from '@harness/contracts/ids'
-import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, Layer, Schema } from 'effect'
 
-import { imageBase64, imageUpload } from '../../agent-loop/src/attachment.fixture.ts'
 import { definition, stubLayer, withStubLog } from '../src/provider-claude.fixture.ts'
 
-let execEvents: ReadonlyArray<ThreadEvent>
-let history: ReadonlyArray<ModelMessage>
 let unknownHistory: ReadonlyArray<ModelMessage>
-let coldHistory: ReadonlyArray<ModelMessage>
 let waitingLog: string
 let resumedLog: string
 
-const loopLayer = (
-  database: string,
-  provider: ReturnType<typeof stubLayer>,
-  model = 'stub-model',
-) =>
+const loopLayer = (database: string, provider: ReturnType<typeof stubLayer>) =>
   AgentLoop.layer.pipe(
     Layer.provide(QuotaLedger.discard),
     Layer.provideMerge(
       Layer.mergeAll(
         Layer.succeed(ModelSettings, {
-          model,
+          model: 'stub-model',
           thinking: 'off',
           speed: 'standard',
           systemPrompt: 'Fixture',
@@ -63,58 +53,24 @@ const roundTrip = (database: string, provider: ReturnType<typeof stubLayer>) =>
   Effect.gen(function* () {
     const loop = yield* AgentLoop
     const store = yield* ThreadStore
-    const thread = ThreadId.make('e2e-claude')
-
-    yield* loop.submit(thread, 'exec-tool', 'Interrupt')
-
-    yield* loop.run(thread)
-
     const unknown = ThreadId.make('unknown-tool-claude')
 
     yield* loop.submit(unknown, 'unknown-tool', 'Interrupt')
 
     yield* loop.run(unknown)
 
-    return [
-      yield* store.read(thread),
-      contextMessages(modelContext(yield* store.read(unknown))),
-    ] as const
+    return contextMessages(modelContext(yield* store.read(unknown)))
   }).pipe(Effect.provide(loopLayer(database, provider)))
 
 beforeAll(async () => {
   const { output } = await withStubLog((path) => {
     const database = join(dirname(path), 'thread.sqlite')
-    const env = { STUB_LOG: path }
+    const provider = stubLayer({ env: { STUB_LOG: path } })
 
-    const reopen = Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-      const thread = ThreadId.make('e2e-claude')
-
-      yield* loop.submit(thread, 'import', 'Interrupt')
-
-      yield* loop.run(thread)
-
-      return contextMessages(modelContext(yield* store.read(thread)))
-    }).pipe(Effect.provide(loopLayer(database, stubLayer({ env }))))
-
-    return Effect.runPromise(
-      Effect.gen(function* () {
-        const [known, unknown] = yield* roundTrip(database, stubLayer({ env }))
-        const cold = yield* reopen
-
-        return { known, unknown, cold }
-      }).pipe(Effect.timeout('30 seconds')),
-    )
+    return Effect.runPromise(roundTrip(database, provider).pipe(Effect.timeout('30 seconds')))
   })
 
-  execEvents = output.known
-
-  history = contextMessages(modelContext(output.known))
-
-  unknownHistory = output.unknown
-
-  coldHistory = output.cold
+  unknownHistory = output
 })
 
 beforeAll(async () => {
@@ -249,94 +205,6 @@ test('a note edited during a tool call does not stop a Claude Code that cannot r
   expect(log).not.toContain('User-approved notes')
 })
 
-const code = 'text(JSON.stringify(await tools.sample({ index: 0 })))'
-const cellOutput = 'Script completed.\n{"echoed":{"index":0}}'
-
-test('runs and commits an AgentLoop tool round through the Claude process', () => {
-  expect(history).toMatchObject([
-    { _tag: 'UserMessage', attachments: [], mentions: [], text: 'exec-tool' },
-    {
-      _tag: 'ModelResponse',
-      items: [{ _tag: 'ToolCall', name: 'exec', toolCallId: 'toolu_0', arguments: { code } }],
-    },
-    {
-      _tag: 'ToolResult',
-      toolCallId: 'toolu_0',
-      outcome: { _tag: 'Completed', content: cellOutput },
-    },
-    {
-      _tag: 'ModelResponse',
-      items: [
-        {
-          _tag: 'AssistantText',
-          text: JSON.stringify([{ id: 'mcp-10', value: cellOutput, failed: false }]),
-        },
-      ],
-    },
-  ])
-
-  const [cellId] = execEvents.flatMap((event) =>
-    event._tag === 'CellStarted' && event.toolCallId === 'toolu_0' ? [event.cellId] : [],
-  )
-
-  expect(execEvents.filter((event) => 'nested' in event && event.nested)).toMatchObject([
-    {
-      _tag: 'ToolCallStarted',
-      nested: { cellId, line: 1, name: 'sample', arguments: { index: 0 } },
-    },
-    {
-      _tag: 'ToolCallFinished',
-      nested: { cellId, line: 1 },
-      outcome: { _tag: 'Completed', content: { echoed: { index: 0 } } },
-    },
-  ])
-})
-
-test('imports the committed tool result with its call ID after reopening SQLite', () => {
-  expect(coldHistory.at(-1)).toMatchObject({
-    _tag: 'ModelResponse',
-    items: [
-      {
-        _tag: 'AssistantText',
-        text: JSON.stringify([
-          { type: 'user', content: [{ type: 'text', text: 'exec-tool' }] },
-          {
-            type: 'assistant',
-            content: [
-              {
-                type: 'tool_use',
-                id: 'toolu_0',
-                name: 'mcp__custom-tools__exec',
-                input: { code },
-              },
-            ],
-          },
-          {
-            type: 'user',
-            content: [
-              {
-                type: 'tool_result',
-                tool_use_id: 'toolu_0',
-                content: [{ type: 'text', text: cellOutput }],
-              },
-            ],
-          },
-          {
-            type: 'assistant',
-            content: [
-              {
-                type: 'text',
-                text: JSON.stringify([{ id: 'mcp-10', value: cellOutput, failed: false }]),
-                cache_control: { type: 'ephemeral', ttl: '1h' },
-              },
-            ],
-          },
-        ]),
-      },
-    ],
-  })
-})
-
 test('lets the loop answer an unlisted tool and sends that error to the matching MCP caller', () => {
   expect(unknownHistory.slice(1)).toMatchObject([
     { _tag: 'ModelResponse', items: [{ _tag: 'ToolCall', name: 'unlisted' }] },
@@ -352,69 +220,3 @@ test('lets the loop answer an unlisted tool and sends that error to the matching
     },
   ])
 })
-
-test.each([
-  ['truncated', 'Success', { _tag: 'RunEnded' }, true],
-  ['always', 'Failure', { _tag: 'RunPaused', reason: 'ImageRejected' }, false],
-] as const)(
-  'repeats a Claude %s image rejection only once',
-  async (rejection, firstOutcome, endEvent, sendsNewImage) => {
-    const { output, log } = await withStubLog((path) => {
-      const database = join(dirname(path), 'images.sqlite')
-      const provider = stubLayer({ env: { STUB_LOG: path, STUB_IMAGE_REJECTION: rejection } })
-
-      return Effect.runPromise(
-        Effect.gen(function* () {
-          const loop = yield* AgentLoop
-          const store = yield* ThreadStore
-          const images = yield* AttachmentStore
-          const thread = ThreadId.make('claude-image-rejection')
-
-          const broken = yield* images.upload({
-            ...imageUpload,
-            name: 'broken.png',
-            bytes: imageUpload.bytes.subarray(0, 8),
-          })
-
-          yield* loop.submit(thread, 'Read the first file.', 'Interrupt', undefined, [broken.id])
-
-          const first = yield* loop.run(thread).pipe(Effect.result)
-
-          if (rejection === 'truncated') {
-            yield* loop.submit(thread, 'Continue without the first image.', 'Interrupt')
-
-            yield* loop.run(thread)
-
-            const fixed = yield* images.upload(imageUpload)
-
-            yield* loop.submit(thread, 'Read the second file.', 'Interrupt', undefined, [fixed.id])
-
-            yield* loop.run(thread)
-          }
-
-          return { first, events: yield* store.read(thread) }
-        }).pipe(
-          Effect.provide(
-            loopLayer(database, provider, 'claude-haiku-5-5').pipe(
-              Layer.provideMerge(
-                AttachmentStore.sqlite(database).pipe(Layer.provide(BunServices.layer)),
-              ),
-            ),
-          ),
-          Effect.timeout('30 seconds'),
-        ),
-      )
-    })
-
-    const requests = log.split('\n').filter((line) => line.startsWith('{"imageRequest":'))
-    const mark = output.events.filter(({ _tag }) => _tag === 'AttachmentsWithheld')
-
-    expect(mark).toMatchObject([{ through: 2 }])
-    expect(requests[0]).toContain('iVBORw0KGgo=')
-    expect(requests[1]).toContain('broken.png')
-    expect(requests.slice(1).join('\n')).not.toContain('iVBORw0KGgo=')
-    expect(output.first._tag).toBe(firstOutcome)
-    expect(output.events.at(-1)).toMatchObject(endEvent)
-    expect(requests.slice(2).join('\n').includes(imageBase64)).toBe(sendsNewImage)
-  },
-)

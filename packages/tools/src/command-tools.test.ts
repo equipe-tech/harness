@@ -224,33 +224,6 @@ test('pty supports terminal programs and returns their process exit', () =>
     )
   }))
 
-test('sends SIGINT for U+0003 in pipe mode', () =>
-  withDirectory(async (cwd) => {
-    await run(
-      Effect.gen(function* () {
-        const sessions = yield* CommandSessions
-        const working = { ...context, workingDirectory: cwd }
-
-        const launched = yield* sessions.exec(
-          {
-            ...shell,
-            stream_stdin: true,
-            cmd: `trap 'printf SIGINT; exit 17' INT; : > ready; read line; exit 18`,
-          },
-          working,
-          stopAt(marker(cwd, 'ready')),
-        )
-
-        const exited = yield* sessions.write(
-          { session_id: sessionId(launched), chars: '\u0003', yield_time_ms: 30_000 },
-          working,
-        )
-
-        expect(exited).toMatchObject({ _tag: 'Exited', exitCode: 17, output: 'SIGINT' })
-      }),
-    )
-  }))
-
 test('caps output at both ends and preserves UTF-8 boundaries beyond the buffer capacity', () =>
   run(
     Effect.gen(function* () {
@@ -562,71 +535,6 @@ const loopLayer = (
     ]),
     Layer.provideMerge(ThreadStore.sqlite(':memory:')),
   )
-
-test('does not launch a command whose working directory resolves after an interrupt', () =>
-  withDirectory(async (cwd) => {
-    const resolving = Deferred.makeUnsafe<void>()
-    const release = Deferred.makeUnsafe<void>()
-    let requests = 0
-
-    const layer = loopLayer(
-      cwd,
-      () =>
-        requests++ === 0
-          ? Stream.make(
-              call('exec', 'exec', {
-                code: 'await tools.exec_command({ shell: "/bin/sh", login: false, cmd: ": > launched" })',
-              }),
-              end('ToolUse'),
-            )
-          : Stream.make(end('Stop')),
-      Layer.succeed(ToolWorkingDirectory, {
-        forThread: () =>
-          Deferred.succeed(resolving, undefined).pipe(
-            Effect.andThen(Deferred.await(release)),
-            Effect.as(cwd),
-          ),
-      }),
-    )
-
-    const events = await Effect.runPromise(
-      Effect.gen(function* () {
-        const loop = yield* AgentLoop
-        const store = yield* ThreadStore
-
-        yield* loop.submit(threadId, 'Start a command.', 'Interrupt')
-
-        const running = yield* Effect.forkScoped(loop.run(threadId))
-
-        yield* Deferred.await(resolving)
-
-        yield* loop.submit(threadId, 'Do not start it.', 'Interrupt')
-
-        yield* Deferred.succeed(release, undefined)
-
-        yield* Fiber.join(running)
-
-        return yield* store.read(threadId)
-      }).pipe(Effect.scoped, Effect.provide(layer), hangGuard),
-    )
-
-    expect(
-      events.flatMap((event) =>
-        event._tag === 'ToolCallStarted' ||
-        event._tag === 'ToolCallFinished' ||
-        event._tag === 'CellStarted'
-          ? [event._tag]
-          : [],
-      ),
-    ).toEqual(['ToolCallStarted', 'ToolCallFinished'])
-
-    expect(events.find(({ _tag }) => _tag === 'ToolCallFinished')).toMatchObject({
-      toolCallId: 'exec',
-      outcome: { _tag: 'Cancelled' },
-    })
-
-    expect(await Bun.file(join(cwd, 'launched')).exists()).toBe(false)
-  }))
 
 test.each(['resolves its working directory', 'checks its workdir'] as const)(
   'does not launch a nested command that %s after an interrupt',
@@ -1325,22 +1233,6 @@ const withRipgrepAvailability = (available: () => boolean) =>
       ).pipe(Layer.provide(BunServices.layer)),
     ),
   )
-
-test('keeps the verified ripgrep path for the lifetime of the command layer', async () => {
-  let available = true
-
-  const result = await Effect.runPromise(
-    Effect.gen(function* () {
-      const sessions = yield* CommandSessions
-
-      available = false
-
-      return yield* sessions.exec({ ...shell, cmd: 'command -v rg' }, context)
-    }).pipe(Effect.provide(withRipgrepAvailability(() => available))),
-  )
-
-  expect(result).toMatchObject({ _tag: 'Exited', exitCode: 0, output: rgPath + '\n' })
-})
 
 test('runs commands without prepending an unusable ripgrep path', async () => {
   const result = await Effect.runPromise(

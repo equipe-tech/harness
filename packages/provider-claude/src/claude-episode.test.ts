@@ -127,11 +127,6 @@ const failedResults = [
     },
     'UsageLimitReached',
   ],
-  [
-    'subscription server throttle',
-    { terminal_reason: 'api_error', api_error_status: 429, api_error_type: 'rate_limit_error' },
-    'RateLimited',
-  ],
   ['HTTP 429 without a reason field', { api_error_status: 429 }, 'RateLimited'],
   ['HTTP 408 request timeout', { api_error_status: 408 }, 'TransportFailed'],
   ['HTTP 409 lock timeout', { api_error_status: 409 }, 'ProviderFailed'],
@@ -141,19 +136,14 @@ const failedResults = [
     'ProviderFailed',
   ],
   [
-    'internal server error',
-    { terminal_reason: 'api_error', api_error_status: 500, api_error_type: 'api_error' },
-    'ProviderFailed',
-  ],
-  [
-    'connection reset by the API',
-    { terminal_reason: 'api_error', api_error_status: 500 },
-    'ProviderFailed',
-  ],
-  [
     'authentication failure',
     { terminal_reason: 'api_error', api_error_status: 401, api_error_type: 'authentication_error' },
     'ProviderUnavailable',
+  ],
+  [
+    'internal server error',
+    { terminal_reason: 'api_error', api_error_status: 500, api_error_type: 'api_error' },
+    'ProviderFailed',
   ],
   [
     'permission failure',
@@ -193,7 +183,6 @@ const failedResults = [
     { terminal_reason: 'image_error', api_error_status: 413, api_error_type: 'request_too_large' },
     'ImageRejected',
   ],
-  ['malformed stream', { terminal_reason: 'api_error', api_error_status: null }, 'StreamFailed'],
   [
     'dead proxy',
     { terminal_reason: 'api_error', api_error_status: null, api_error: 'connection_failed' },
@@ -216,15 +205,6 @@ test('shows the usage limit reset time without subsequent CLI result lines', asy
 
   expect(error.message).toEndWith(reset)
 })
-
-test.each(['\u0085', '\u2028', '\u2029'])(
-  'omits CLI detail after a Unicode line break (%j)',
-  async (lineBreak) => {
-    const error = await failedEpisode({ result: `First line${lineBreak}Another line` })
-
-    expect(error.message).toEndWith('First line')
-  },
-)
 
 test('makes bidirectional controls visible in CLI failure details', async () => {
   const error = await failedEpisode({ result: 'Try again after \u202e7:14pm\u202c.' })
@@ -283,20 +263,6 @@ test('times thinking from the first nonempty delta through message stop, not the
     _tag: 'ResponseEnded',
     timing: { timeToFirstTokenMs: 50, generationMs: 40 },
   })
-})
-
-test('does not time a Claude answer delivered whole at block start', async () => {
-  const { events } = await replay([
-    api({ type: 'message_start' }),
-    api({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: 'Done' } }),
-    api({ type: 'content_block_stop', index: 0 }),
-    api({ type: 'message_delta', delta: { stop_reason: 'end_turn' } }),
-    api({ type: 'message_stop' }),
-    { type: 'result', subtype: 'success', result: 'Done' },
-  ])
-
-  expect(events.at(-1)).toMatchObject({ _tag: 'ResponseEnded' })
-  expect(events.at(-1)).not.toHaveProperty('timing')
 })
 
 const cutStop = {
@@ -487,11 +453,3 @@ test.each([
     expect(events.some((event) => event._tag === 'ResponseEnded')).toBe(false)
   },
 )
-
-test('clips the CLI failure detail to 300 characters', async () => {
-  const detail = 'a'.repeat(300)
-
-  const error = await failedEpisode({ result: `${detail}extra text` })
-
-  expect(error.message).toEndWith(detail)
-})

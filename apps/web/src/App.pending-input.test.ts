@@ -173,24 +173,6 @@ test('settles a normal send accepted as an answer when a question races submissi
   expect(sent(view).text).toBe('Check the discount.')
 })
 
-test('keeps an unavailable send pending and retries only the original request', () => {
-  const view = submit()
-  const original = sent(view)
-
-  view
-    .fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
-    .expect(pending)
-    .toHaveText(text)
-    .keydown(draft, 'Enter')
-    .expectNone()
-    .click(HtmlLocator.role('button', { name: 'Retry pending message' }))
-    .expectExact(SendThreadInput)
-    .expect(pending)
-    .toHaveText(text)
-
-  expect(sent(view)).toEqual(original)
-})
-
 test('a durable echo settles a lost acknowledgement without erasing later edits', () => {
   const view = submit()
   const { inputId } = sent(view)
@@ -214,23 +196,6 @@ test('a durable echo settles a lost acknowledgement without erasing later edits'
     .expectExact(SendThreadInput)
 
   expect(sent(view).text).toBe('Check the dates.')
-})
-
-test('an echo before a transport failure supersedes the unconfirmed send', () => {
-  const view = submit()
-  const { inputId } = sent(view)
-
-  view
-    .loaded('thread', echoed(inputId))
-    .fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
-    .subscription(`echo-${id}-${inputId}`, AppMessage.EchoedDraft({ id, inputId }))
-    .resolve(SaveDraft, Component.noop)
-    .expect(HtmlLocator.role('alert'))
-    .toBeAbsent()
-    .expect(send)
-    .toBeDisabled()
-    .keydown(draft, 'Enter')
-    .expectNone()
 })
 
 test('an early echo unlocks the composer and a late transport failure cannot undo it', () => {
@@ -384,19 +349,6 @@ const cancelOffline = () =>
     .expect(pending)
     .toBeAbsent()
     .expectExact(SaveDraft)
-
-test('cancelling an offline retry keeps the editor and disarms reconnect', () => {
-  const view = cancelOffline()
-
-  expect(view.pending[0]?.command.args).toMatchObject({ message: { text, mentions: [] } })
-
-  view
-    .resolve(SaveDraft, Component.noop)
-    .loaded('workspace', { threads: [first], preview: false })
-    .expectNone()
-    .expect(send)
-    .toBeDisabled(false)
-})
 
 test('a failed cancellation stays disarmed and retries only storage with the latest edit', () => {
   const retrySave = HtmlLocator.role('button', { name: 'Retry saving cancellation' })

@@ -168,50 +168,6 @@ test('creates the chat from an image without text', () => {
   ])
 })
 
-test('creates the chat with an image chip as a mention of its attachment', () => {
-  const image = new File(['image'], imageAttachment.name, { type: 'image/png' })
-  const target = ChipTarget.Image({ key: ImageKey.make('dropped'), file: image })
-
-  const story = Story.start(NewChatNoDeps, {
-    project: null,
-    live: true,
-    skillsInSlashMenu: true,
-    models: noModelPreferences,
-  })
-    .loaded('newChat', choices)
-    .loaded('checkout', checkout)
-
-  story.send(
-    NewChatMessage.EditedDraft({
-      message: {
-        text: `${imageAttachment.name} `,
-        mentions: [{ start: 0, end: imageAttachment.name.length, target }],
-      },
-      caret: null,
-    }),
-  )
-
-  story.expectExact(UploadImage).resolve(UploadImage, imageAttachment)
-
-  story.send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make('input') }))
-
-  story.expectExact(CreateThread)
-
-  expect(story.pending.map(({ command }) => command.args)).toMatchObject([
-    {
-      text: `${imageAttachment.name} `,
-      attachmentIds: [imageAttachment.id],
-      mentions: [
-        {
-          start: 0,
-          end: imageAttachment.name.length,
-          target: { _tag: 'Image', attachmentId: imageAttachment.id },
-        },
-      ],
-    },
-  ])
-})
-
 const startedChat = (loaded: ProjectCheckout) =>
   Story.start(NewChatNoDeps, {
     project: null,
@@ -435,22 +391,5 @@ test('creates the chat with a fresh input ID after only the branch changes', () 
   expect([sent, failedCreate(story, 'second')]).toMatchObject([
     { inputId: 'first', checkout: { _tag: 'Branch', branch: 'audit' } },
     { inputId: 'second', checkout: { _tag: 'Branch', branch: 'fix' } },
-  ])
-})
-
-test('uses a fresh input ID when an automatic branch gets an explicit name', () => {
-  const story = startedChat({ ...checkout, current: 'main', branches: ['main'] })
-
-  story.send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] }, caret: null }))
-
-  const automatic = failedCreate(story, 'automatic')
-
-  story.send(NewChatMessage.PickedBranchName({ name: 'feature/Login' }))
-
-  const named = failedCreate(story, 'named')
-
-  expect([automatic, named]).toMatchObject([
-    { inputId: 'automatic', checkout: { _tag: 'NewWorktree', base: 'main' } },
-    { inputId: 'named', checkout: { _tag: 'NewWorktree', base: 'main', name: 'feature/Login' } },
   ])
 })

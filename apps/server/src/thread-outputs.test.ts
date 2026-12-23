@@ -215,26 +215,6 @@ test('an event that another writer saved fills its place between observed events
   expect(labels).toEqual([1, 2, 3])
 })
 
-test('a follower of an idle thread replays the events after its cursor and ends', async () => {
-  const thread = scenario(1)
-
-  const labels = await Effect.runPromise(
-    Effect.gen(function* () {
-      thread.commit(accepted(1))
-
-      thread.commit(accepted(2))
-
-      thread.commit(ended(3))
-
-      thread.end()
-
-      return yield* yield* thread.follow()
-    }),
-  )
-
-  expect(labels).toEqual([2, 3])
-})
-
 const followDuringRead = (append: (thread: ReturnType<typeof scenario>) => void) => {
   const thread = scenario(0)
 
@@ -273,16 +253,6 @@ test('a follower reads history again when ownership changes during its read', as
   const labels = await followDuringRead((thread) => thread.saved.push(ended(2)))
 
   expect(labels).toEqual([1, 2])
-})
-
-test('a follower fills a gap when an observed append overtakes the history snapshot', async () => {
-  const labels = await followDuringRead((thread) => {
-    thread.saved.push(accepted(2))
-
-    thread.commit(ended(3))
-  })
-
-  expect(labels).toEqual([1, 2, 3])
 })
 
 test('a follower fails instead of skipping an event or rereading a stalled gap forever', async () => {

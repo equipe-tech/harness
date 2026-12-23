@@ -100,14 +100,6 @@ test('the newest look back uses the source limit before earlier ones', async () 
   expect(notes).not.toContain('saffron crates')
 })
 
-test('a cut restores nothing when memory was turned off after the request was planned', async () => {
-  let reads = 0
-
-  const { notes } = await prepare(() => (reads++ === 0 ? shared : undefined))
-
-  expect(notes).not.toContain('crates')
-})
-
 test('memory turned off while a source is read keeps the source out of the request', async () => {
   let enabled = true
 

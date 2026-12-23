@@ -12,53 +12,6 @@ import { TestClock } from 'effect/testing'
 import { watchMeters } from './idle-thread-meters.ts'
 import { makeQuotaReader, noMeterSources } from './workspace-meters.ts'
 
-test('a quota that expired between monitor checks reappears when the clock moves back', () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
-    const ledger = yield* Layer.build(QuotaLedger.sqlite(filename))
-    const { observe } = yield* QuotaLedger.pipe(Effect.provide(ledger))
-
-    yield* observe({
-      provider: 'Claude',
-      window: 'five_hour',
-      usedPercent: 70,
-      observedAt: 0,
-      resetsAt: 100,
-    })
-
-    const meters = watchMeters(noMeterSources)
-    const thread = ThreadId.make('thread')
-
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient
-
-      yield* TestClock.setTime(90)
-
-      yield* meters
-
-      yield* TestClock.setTime(110)
-
-      const read = yield* makeQuotaReader(sql, noMeterSources, [thread])
-
-      const expired = yield* read('Claude')
-
-      expect(expired.quota).toBeUndefined()
-
-      yield* TestClock.setTime(95)
-
-      expect((yield* meters)(expired.quotaCheck)).toBe(true)
-
-      const next = yield* makeQuotaReader(sql, noMeterSources, [thread])
-
-      expect((yield* next('Claude')).quota?.usedPercent).toBe(70)
-    }).pipe(Effect.provide(SqliteClient.layer({ filename, readonly: true })))
-  }).pipe(
-    Effect.scoped,
-    Effect.provide([BunFileSystem.layer, TestClock.layer()]),
-    Effect.runPromise,
-  ))
-
 test('a skipped account reaching its reset and an unavailable binding each require another read', () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem

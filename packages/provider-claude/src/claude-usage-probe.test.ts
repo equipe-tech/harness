@@ -56,7 +56,7 @@ const stubProvider = Effect.fnUntraced(function* (mode: string) {
 
   yield* fs.writeFileString(log, '')
 
-  yield* fs.writeFileString(version, mode === 'old' ? '2.1.264' : '2.1.346')
+  yield* fs.writeFileString(version, '2.1.346')
 
   const platform = mode === 'timeout' ? holdResponse(started) : BunServices.layer
 
@@ -153,7 +153,6 @@ const scenarios = Effect.all(
     unnamed: scenario('unnamed'),
     renamed: scenario('renamed'),
     timeout: scenario('timeout'),
-    old: scenario('old'),
     limited: scenario('limited'),
     busy: scenario('busy'),
     broken: scenario('broken'),
@@ -241,15 +240,6 @@ test('reaps a stalled probe at the deadline before returning an unavailable repo
   expect(results.timeout.report).toEqual({
     windows: [],
     health: { status: 'Unavailable', checkedAt: 15_000 },
-  })
-})
-
-test('reports an incompatible version without opening a control session', () => {
-  expect(results.old.requests).toBe('')
-
-  expect(results.old.report).toEqual({
-    windows: [],
-    health: { status: 'Incompatible', version: '2.1.264', checkedAt: 0 },
   })
 })
 

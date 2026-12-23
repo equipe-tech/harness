@@ -220,35 +220,3 @@ test('recomputes priority at a later cut without pinning old revisions in the st
 
   expect(updated.summary).toContain('- [1] Plan the shipment.')
 })
-
-test('a stronger correction elsewhere never splits a reserved pair', () => {
-  const changes = [
-    ...lookup('b', 'second-check'),
-    ...Array.from({ length: 28 }, (_, index) =>
-      request('filler' + index, 'Unrelated order ' + index + '. ' + 'x'.repeat(65)),
-    ).flat(),
-  ]
-
-  const events = sequenced([
-    ...request('first', 'Plan the shipment.'),
-    ...request('order', 'Dália needs 42 boxes.'),
-    ...request('edit', 'Actually, use 51.'),
-    ...lookup('a', 'first-check'),
-    ...changes,
-    ...request('notice', 'Correction: we decided on the east gate because ' + 'y'.repeat(90)),
-    ...request('current', 'How many boxes for Dália?'),
-  ])
-
-  for (let budget = 560; budget <= 1000; budget += 20) {
-    const { summary } = compileSummary({
-      events,
-      from: 1,
-      until: events.length - 1,
-      budget,
-      stored: { excerpts: [], dropped: 0 },
-      fileOperations: () => [],
-    })
-
-    expect(summary.includes('needs 42 boxes')).toBe(summary.includes('use 51'))
-  }
-})

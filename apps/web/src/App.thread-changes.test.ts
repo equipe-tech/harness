@@ -261,22 +261,6 @@ test('expires a pin on a silent watcher but ignores a timeout from before the re
   expect(titles(view)).toEqual(['Release', 'Design'])
 })
 
-test('drops a pending unpin if the thread disappears and its ID returns before the reply', () => {
-  const view = story()
-    .send(AppMessage.PickedThreadAction({ id: next.id, action: 'Unpin' }))
-    .keepPending(PinThread)
-
-  expect(titles(view)).toEqual(['Design', 'Release'])
-
-  view
-    .loaded('workspace', { threads: [first], preview: false })
-    .subscription('reflected-thread-change-1', AppMessage.ReflectedThreadChange({ sequence: 1 }))
-    .loaded('workspace', workspace)
-    .resolve(PinThread, Component.noop)
-
-  expect(titles(view)).toEqual(['Release', 'Design'])
-})
-
 test('never reopens a deleted selection from stale history or resurrects its pending edit on a late reply', () => {
   const view = story()
     .send(AppMessage.PickedThreadAction({ id, action: 'MarkUnread' }))

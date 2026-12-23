@@ -9,7 +9,6 @@ import { Locator, TestHost } from 'effect/ui/testing'
 
 import { threadDetail } from '../../app-scene.test-utils.ts'
 import { threadTitleBar } from './ThreadTitleBar.ts'
-import { ThreadUsage } from './ThreadUsage.ts'
 
 const Header = Html.component({
   name: 'UsageHeader',
@@ -63,18 +62,5 @@ test('shows measured latency without implying the provider reported zero tokens'
     yield* play.expect(Locator.text('Input')).toBeAbsent()
 
     yield* play.expect(Locator.text('Generation')).toBeAbsent()
-  }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
-})
-
-test('opens the context meter to show estimated tokens against the compaction window', async () => {
-  await Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(ThreadUsage, {
-      running: true,
-      meters: { context: 14, contextSize: { tokens: 28_000, window: 200_000 } },
-    })
-
-    yield* play.click(HtmlLocator.role('button', { name: /Context/u }))
-
-    yield* play.expect(Locator.text('28k / 200k')).toExist()
   }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 })

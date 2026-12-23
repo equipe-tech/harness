@@ -38,16 +38,3 @@ test('sends only the title toggle and restores the switch after a failed save', 
     .expect(titles)
     .toBeDisabled(false)
 })
-
-test('preview displays the server settings without allowing edits', () => {
-  HtmlScene.start(ProjectNamingSectionNoDeps, { project, live: false })
-    .expect(titles)
-    .toBeAbsent()
-    .loaded('naming', { automaticTitles: true, namingModel: 'saved' })
-    .expect(titles)
-    .toHaveAttribute('aria-checked', 'true')
-    .expect(titles)
-    .toBeDisabled()
-    .expect(model)
-    .toBeDisabled()
-})

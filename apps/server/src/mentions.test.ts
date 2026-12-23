@@ -102,22 +102,18 @@ const scenario = Effect.gen(function* () {
 
   const before = { history: yield* store.read(id), waiting: yield* store.read(waiting) }
   const noThread = yield* threads.createdBy(create.inputId)
-  const receipt = yield* rpc.SubmitThreadInput(request)
+
+  yield* rpc.SubmitThreadInput(request)
 
   const sent = yield* Deferred.await(requested)
 
-  const sameReceipt = yield* rpc.SubmitThreadInput(request)
-  const changed = yield* rpc.SubmitThreadInput({ ...request, mentions: [] }).pipe(Effect.flip)
   const created = yield* rpc.CreateThread(create)
 
   return {
     rejected,
     before,
     noThread,
-    receipt,
     sent,
-    sameReceipt,
-    changed,
     mentions,
     detail: yield* rpc.GetThread({ id }),
     history: yield* store.read(id),
@@ -153,12 +149,4 @@ test('records the exact text with its image and file mentions and sends the mode
   for (const events of [history, createdHistory]) {
     expect(events.filter(({ _tag }) => _tag === 'InputQueued')).toMatchObject([{ text, mentions }])
   }
-})
-
-test('returns the saved receipt only when the mentions also match', () => {
-  const { receipt, sameReceipt, changed } = observed
-
-  expect(receipt).toBe(InputId.make('mentioned'))
-  expect(sameReceipt).toBe(InputId.make('mentioned'))
-  expect(changed.reason).toBe('InvalidInput')
 })

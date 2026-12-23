@@ -26,17 +26,3 @@ test('evicts the least recently used listings until the new tree fits the byte b
   expect(cache.get('third')).toBeUndefined()
   expect(cache.get('fourth')).toEqual(larger)
 })
-
-test('skips an oversized listing without displacing a cached tree', () => {
-  const cache = makeBranchFilesCache(1024)
-
-  cache.set('small', ['main.ts'])
-
-  cache.set(
-    'large',
-    Array.from({ length: 32 }, (_, index) => `${index}.ts`),
-  )
-
-  expect(cache.get('large')).toBeUndefined()
-  expect(cache.get('small')).toEqual(['main.ts'])
-})

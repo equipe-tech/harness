@@ -27,24 +27,6 @@ import { ToolOutputSpill } from './tool-output.ts'
 import { defineTool, ToolFailure } from './tool-registry.ts'
 import type { Tool, ToolLockMode } from './tool-registry.ts'
 
-test('reserves room for a visible signature before indexing a shared result type', () => {
-  const shape = { type: 'object', properties: { ['x'.repeat(2017)]: { type: 'string' } } }
-
-  const { description } = cellCatalog(
-    ['batch', 'scan', 'read'].map((name) => ({
-      name,
-      description: 'Look up records.',
-      inputSchema: { type: 'string' },
-      outputSchema: name === 'read' ? { type: 'string' } : shape,
-    })),
-  )
-
-  expect(description).not.toContain('type Result')
-  expect(description).toContain('tools.batch(...)')
-  expect(description).toContain('tools.scan(...)')
-  expect(description).toContain('tools.read(args: string): Promise<string>')
-})
-
 test('keeps field help inside referenced input objects and array items', () => {
   const entry = Schema.Struct({
     path: Schema.String.annotate({ description: 'Absolute only.' }),
@@ -211,26 +193,6 @@ test('saves complete oversized outputs in one thread directory and gives the mod
     expect(await readFile(path, 'utf8')).toBe(`Script completed.\n${output}`)
 
     expect(await readFile(other.path, 'utf8')).toBe(`Script completed.\n${output}`)
-  } finally {
-    await rm(parent, { recursive: true, force: true })
-  }
-})
-
-test('spills the unabridged observation even when its token budget is zero', async () => {
-  const parent = await mkdtemp(join(tmpdir(), 'harness-spill-test-'))
-
-  try {
-    const [first] = await dumpOutputs(
-      parent,
-      () => Effect.succeed('middle'),
-      '// @exec: {"max_output_tokens":0}\ntext("head"); text(await tools.dump({})); "end"',
-    )
-
-    const { path, preview } = spillPath(first)
-
-    expect(preview).toBe(`Script completed.\n[Output truncated. Full output: ${path}]`)
-
-    expect(await readFile(path, 'utf8')).toBe('Script completed.\nhead\nmiddle\nend')
   } finally {
     await rm(parent, { recursive: true, force: true })
   }

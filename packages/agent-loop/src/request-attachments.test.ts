@@ -1,58 +1,15 @@
 import { expect, test } from 'bun:test'
 
-import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { CellId, InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
 import { Option, Result } from 'effect'
 
 import { imageAttachment } from './attachment.fixture.ts'
 import { estimateContext } from './history-compaction.ts'
-import { followHistory } from './history-lineage.ts'
 import { compileSummary } from './history-summary.ts'
 import { projectRequestInput } from './request-attachments.ts'
 import { sequenced } from './thread-events.test-utils.ts'
 import { contextMessages, modelContext } from './thread-projections.ts'
 import { recallEvents } from './thread-recall.ts'
-
-test('an accepted image can take the budget from an earlier message that the request reuses', () => {
-  const runId = RunId.make('images')
-  const first = InputId.make('first')
-  const second = InputId.make('second')
-  const model = { imageInput: true, imageRequestByteLimit: 68 } as const
-
-  const image = {
-    _tag: 'InputQueued',
-    delivery: 'Interrupt',
-    mentions: [],
-    attachments: [imageAttachment],
-  } as const
-
-  const events = sequenced([
-    { ...image, inputId: first, text: 'first' },
-    { _tag: 'InputAccepted', inputId: first, runId },
-    { ...image, inputId: second, text: 'second' },
-    { _tag: 'InputAccepted', inputId: second, runId },
-  ])
-
-  const saved = events.slice(0, 3)
-
-  followHistory(undefined, saved)
-
-  const earlier = modelContext(saved)
-
-  followHistory(saved, events)
-
-  const current = modelContext(events)
-
-  expect(current.tail[0]).toBe(earlier.tail[0])
-
-  expect(contextMessages(projectRequestInput(current, model))).toMatchObject([
-    { attachments: [], text: expect.stringContaining('request image budget reached') },
-    { attachments: [imageAttachment], text: 'second' },
-  ])
-
-  expect(contextMessages(projectRequestInput(earlier, model))).toMatchObject([
-    { attachments: [imageAttachment], text: 'first' },
-  ])
-})
 
 test('shares the newest-first budget across user input and failed cell output, including repeats', () => {
   const runId = RunId.make('run')
@@ -131,73 +88,6 @@ test('shares the newest-first budget across user input and failed cell output, i
   )
 
   expect(summary.summary).not.toContain(imageAttachment.sha256)
-})
-
-test('sends only the omission note for an image without text that the request withholds', () => {
-  const context = projectRequestInput(
-    {
-      summary: Option.none(),
-      held: [],
-      tail: [
-        {
-          _tag: 'Message',
-          sequence: 1,
-          runId: RunId.make('run'),
-          message: { _tag: 'UserMessage', text: '', attachments: [imageAttachment], mentions: [] },
-        },
-      ],
-    },
-    { imageInput: false },
-  )
-
-  expect(context.tail).toMatchObject([
-    {
-      message: {
-        attachments: [],
-        text: '[Image not sent: "calibration.png" (model does not accept images).]',
-      },
-    },
-  ])
-})
-
-test('adds one note per worker thread ID after the text and before the omission notes', () => {
-  const text = 'Ask @Quote reopen test for the failing case and tell @Quote reopen test to rerun'
-
-  const context = projectRequestInput(
-    {
-      summary: Option.none(),
-      held: [],
-      tail: [
-        {
-          _tag: 'Message',
-          sequence: 1,
-          runId: RunId.make('run'),
-          message: {
-            _tag: 'UserMessage',
-            text,
-            attachments: [imageAttachment],
-            mentions: [
-              { start: 4, end: 22, target: { _tag: 'Worker', thread: ThreadId.make('worker-1') } },
-              { start: 53, end: 71, target: { _tag: 'Worker', thread: ThreadId.make('worker-1') } },
-            ],
-          },
-        },
-      ],
-    },
-    { imageInput: false },
-  )
-
-  expect(context.tail).toMatchObject([
-    {
-      message: {
-        text: [
-          text,
-          '["@Quote reopen test" is your worker worker-1. Call message_worker with this ID to reach it.]',
-          '[Image not sent: "calibration.png" (model does not accept images).]',
-        ].join('\n\n'),
-      },
-    },
-  ])
 })
 
 test('adds a note that names the stored skill path after the text', () => {

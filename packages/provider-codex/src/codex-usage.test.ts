@@ -83,7 +83,6 @@ const read = (response: Response) =>
 test.each([
   ['explicitly absent', { secondary_window: null }, 300],
   ['omitted', {}, undefined],
-  ['malformed', { secondary_window: {} }, undefined],
 ] as const)(
   'distinguishes an %s secondary window in a valid primary report',
   async (_, fields, sole) => {

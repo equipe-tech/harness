@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test'
 
 import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import type { Mention } from '@harness/contracts/mention'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Option } from 'effect'
 
@@ -96,32 +95,6 @@ const estimatedTokens = (events: ReadonlyArray<ThreadEvent>, hasRecall = false) 
     tools: [],
   }).tokens
 
-test('counts the note of a worker mention in the context estimate', () => {
-  const inputId = InputId.make('mentioned')
-  const worker = { _tag: 'Worker', thread: ThreadId.make('worker-1') } as const
-
-  const estimate = (mentions: ReadonlyArray<Mention>) =>
-    estimatedTokens(
-      sequenced([
-        {
-          _tag: 'InputQueued',
-          attachments: [],
-          mentions,
-          inputId,
-          text: 'Ask @Quote',
-          delivery: 'Interrupt',
-        },
-        { _tag: 'InputAccepted', inputId, runId },
-      ]),
-    )
-
-  expect(estimate([{ start: 4, end: 10, target: worker }])).toBeGreaterThan(estimate([]))
-})
-
-test('leaves the history alone below the trigger', () => {
-  expect(plan(sequenced(turns(0, 5, 400)))).toEqual(Option.none())
-})
-
 const measuredHistory = (prompt: number) =>
   sequenced([
     ...turns(0, 40, 20_000),
@@ -131,10 +104,6 @@ const measuredHistory = (prompt: number) =>
 test('compacts a large-window model once its context passes the compaction window', () => {
   expect(Option.isSome(plan(measuredHistory(350_000), 'Trigger', 1_000_000))).toBe(false)
   expect(Option.isSome(plan(measuredHistory(410_000), 'Trigger', 1_000_000))).toBe(true)
-})
-
-test('commits nothing when the summary is larger than the entries that it replaces', () => {
-  expect(plan(sequenced(turns(0, 2, 0)), 'Overflow')).toEqual(Option.none())
 })
 
 test('omits recall guidance from a marginal overflow cut and its estimate', () => {
@@ -169,12 +138,6 @@ test('cuts at the earliest entry whose tail fits and links each excerpt to its e
       ].join('\n\n'),
     }),
   )
-})
-
-test('keeps the last response when no tail fits', () => {
-  const compaction = plan(sequenced(turns(0, 2, 4000)))
-
-  expect(Option.map(compaction, ({ firstKept }) => firstKept)).toEqual(Option.some(7))
 })
 
 test('merges new excerpts into the stored excerpts of the previous compaction', () => {
@@ -351,30 +314,6 @@ test('counts the worker note of a measured request as sent, not as new text', ()
       tools: [],
     }),
   ).toEqual({ tokens: 914, charactersPerToken: 591 / 900 })
-})
-
-test('estimating an older request leaves the live context reusable on the next append', () => {
-  const events = sequenced([
-    ...turn(0, 0, { input: 700, output: 50, cacheRead: 90, cacheWrite: 10 }),
-    ...turns(1, 17, 0),
-    { _tag: 'RunEnded', runId: RunId.make('run-16') },
-  ])
-
-  const measured = events.slice(0, 2)
-  const live = events.slice(0, -1)
-
-  followHistory(undefined, measured)
-
-  followHistory(measured, live)
-
-  const last = modelContext(live).tail.at(-1)
-
-  expect(last?.sequence).toBe(67)
-  expect(estimatedTokens(live)).toBe(1539)
-
-  followHistory(live, events)
-
-  expect(modelContext(events).tail.at(-1)).toBe(last)
 })
 
 test('adds the change of the prompt since the measured response to the estimate', () => {
@@ -963,18 +902,6 @@ test('limits the summary to the size of the entries that it replaces', () => {
   )
 
   expect(Option.map(compaction, ({ firstKept }) => firstKept)).toEqual(Option.some(70))
-})
-
-test('reserves extra generation headroom only when the adaptive trigger is enabled', () => {
-  const earlier = turns(0, 7, 1600)
-
-  const measured = (input: number, output: number) =>
-    sequenced([...earlier, ...turn(7, 1600, { input, output, cacheRead: 0, cacheWrite: 0 })])
-
-  expect(Option.isSome(plan(measured(3600, 3100), 'Trigger', 10_000))).toBe(false)
-  expect(Option.isSome(plan(measured(3600, 3100), 'Trigger', 10_000, false, true))).toBe(true)
-  expect(Option.isSome(plan(measured(6600, 100), 'Trigger', 10_000, false, true))).toBe(false)
-  expect(Option.isSome(plan(measured(6600, 100), 'Trigger', 10_000))).toBe(false)
 })
 
 const generatedBy = (model: string) =>

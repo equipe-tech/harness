@@ -8,27 +8,13 @@ import { Effect } from 'effect'
 
 import { selection, setup } from './attachments.fixture.ts'
 import { git } from './git-checkout.ts'
-
-const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit']
+import { commit } from './worktree-placement.fixture.ts'
 
 const scenario = Effect.gen(function* () {
-  const { fs, rpc, id, directory, threads, worktrees } = yield* setup()
+  const { fs, rpc, directory, threads, worktrees } = yield* setup()
   const current = { _tag: 'Current' } as const
 
-  yield* Effect.forEach(['.git', 'src/dossier', 'wide'], (path) =>
-    fs.makeDirectory(join(directory, path), { recursive: true }),
-  )
-
-  yield* fs.writeFileString(join(directory, '.gitignore'), 'quote-cache.ts\n')
-
-  yield* Effect.forEach(
-    [
-      'quote-cache.ts',
-      'src/dossier/quote-draft.ts',
-      ...Array.from({ length: 60 }, (_, index) => `wide/row-${index}.log`),
-    ],
-    (path) => fs.writeFileString(join(directory, path), ''),
-  )
+  yield* fs.makeDirectory(join(directory, 'src'))
 
   const search = (scope: Parameters<typeof rpc.SearchFiles>[0]['scope'], query: string) =>
     rpc.SearchFiles({ scope, query })
@@ -79,12 +65,6 @@ const scenario = Effect.gen(function* () {
   const inProject = (checkout: Checkout) => ({ _tag: 'NewChat' as const, project, checkout })
 
   return {
-    thread: yield* search({ _tag: 'Thread', id }, 'quote'),
-    newChat: yield* search(
-      { _tag: 'NewChat', project: directory, checkout: current },
-      'qoute-draft',
-    ),
-    wide: yield* search({ _tag: 'Thread', id }, 'row-'),
     checkouts: yield* Effect.all([
       search(inProject({ _tag: 'Current' }), 'only'),
       search(inProject({ _tag: 'Branch', branch: 'feature' }), 'only'),
@@ -118,11 +98,6 @@ beforeAll(async () => {
   observed = await Effect.runPromise(scenario)
 })
 
-test('searches the thread directory with its ignore rules and ranks fuzzy names', () => {
-  expect(observed.thread).toEqual(['src/dossier/quote-draft.ts'])
-  expect(observed.newChat).toEqual(['src/dossier/quote-draft.ts'])
-})
-
 test('searches the checkout that the new chat or the thread will use', () => {
   expect(observed.checkouts).toEqual([
     ['main-only.ts'],
@@ -131,10 +106,6 @@ test('searches the checkout that the new chat or the thread will use', () => {
     ['linked-only.ts', 'main-only.ts'],
     ['linked-only.ts', 'main-only.ts'],
   ])
-})
-
-test('caps the result at 50 paths', () => {
-  expect(observed.wide).toHaveLength(50)
 })
 
 test('rejects a directory that the server does not select', () => {

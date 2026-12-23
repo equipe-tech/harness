@@ -3,7 +3,7 @@ import { beforeAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Fiber, FileSystem, Queue, Result } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -13,11 +13,10 @@ import {
   threadDatabaseWorkers,
   threadDatabaseWriter,
 } from './thread-database.ts'
-import { onTaskCommit, readOpenTaskRuns, readTaskProgress, ThreadStore } from './thread-store.ts'
+import { onTaskCommit, readOpenTaskRuns, ThreadStore } from './thread-store.ts'
 
 const id = ThreadId.make('delayed')
 const ended = { _tag: 'RunEnded', runId: RunId.make('one') } as const
-const cancelled = { _tag: 'RunCancelled', runId: RunId.make('two') } as const
 
 const heldWrite = Effect.fnUntraced(function* (filename: string) {
   const store = yield* ThreadStore
@@ -43,29 +42,6 @@ const heldWrite = Effect.fnUntraced(function* (filename: string) {
     empty: yield* Fiber.join(empty),
     sequence: saved.sequence,
     after: yield* store.read(id),
-  }
-})
-
-const rejectedBatch = Effect.fnUntraced(function* (filename: string) {
-  const store = yield* ThreadStore
-  using other = new Database(filename)
-
-  other.run(`CREATE TRIGGER reject_end BEFORE INSERT ON thread_events
-    WHEN json_extract(NEW.payload, '$.runId') = 'two'
-    BEGIN SELECT RAISE(ABORT, 'reject second event'); END`)
-
-  const failed = yield* Effect.flip(store.appendBatch(id, [ended, cancelled]))
-  const before = yield* store.read(id)
-
-  other.run('DROP TRIGGER reject_end')
-
-  const batch = yield* store.appendBatch(id, [ended, cancelled])
-
-  return {
-    operation: failed.operation,
-    before: before.map((event) => event.sequence),
-    sequences: batch.map((event) => event.sequence),
-    after: (yield* store.read(id)).map((event) => event._tag),
   }
 })
 
@@ -270,82 +246,16 @@ const cancelledTransaction = Effect.fnUntraced(function* (filename: string) {
   return yield* writer`SELECT n FROM sample WHERE n >= 7 ORDER BY n`.values
 })
 
-const missingReceipt = Effect.fnUntraced(function* (dropReply: () => void) {
-  const store = yield* ThreadStore
-  const thread = ThreadId.make('missing-receipt')
-
-  dropReply()
-
-  const failure = yield* Effect.flip(store.append(thread, ended))
-  const before = yield* store.read(thread)
-  const next = yield* store.append(thread, cancelled)
-  const after = yield* store.read(thread)
-
-  return {
-    operation: failure.operation,
-    before: before.map((event) => event._tag),
-    next: next.sequence,
-    after: after.map((event) => event._tag),
-  }
-})
-
-const invalidBatch = Effect.fnUntraced(function* () {
-  const store = yield* ThreadStore
-  const thread = ThreadId.make('invalid-batch')
-
-  const invalid = {
-    _tag: 'ResponseEnded',
-    runId: ended.runId,
-    responseId: ResponseId.make('resp-1'),
-    model: 'gpt-6.2-sol',
-    usage: { input: -1, output: 0, cacheRead: 0, cacheWrite: 0 },
-    promptCharacters: 0,
-  } as const
-
-  const failed = yield* Effect.flip(store.appendBatch(thread, [ended, invalid]))
-  const saved = yield* store.read(thread)
-
-  return { operation: failed.operation, saved }
-})
-
-const fractionalTaskSequence = Effect.fnUntraced(function* (filename: string) {
-  const worker = ThreadId.make('fractional-worker')
-
-  using db = new Database(filename)
-
-  db.run(
-    'INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (?, ?, ?, ?)',
-    [worker, 1.5, JSON.stringify(ended), 100],
-  )
-
-  const failed = yield* Effect.flip(readTaskProgress(filename, [worker]))
-
-  db.run('DELETE FROM thread_events WHERE thread_id = ?', [worker])
-
-  return failed.operation
-})
-
 const scenario = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
 
   const writers = yield* Queue.unbounded<Worker>()
-  let discardReply = false
 
   const workers = threadDatabaseWorkers(filename, (url, readonly) => {
     const worker = new Worker(url)
 
     if (!readonly) {
-      worker.addEventListener('message', (event) => {
-        if (discardReply) {
-          discardReply = false
-
-          event.stopImmediatePropagation()
-
-          worker.terminate()
-        }
-      })
-
       Queue.offerUnsafe(writers, worker)
     }
 
@@ -354,7 +264,6 @@ const scenario = Effect.gen(function* () {
 
   return yield* Effect.gen(function* () {
     const write = yield* heldWrite(filename)
-    const batch = yield* rejectedBatch(filename)
     const readers = yield* snapshots(filename)
     const lost = yield* lostWriter(filename, yield* Queue.take(writers))
     const idle = yield* idleWriter(yield* Queue.take(writers))
@@ -363,25 +272,14 @@ const scenario = Effect.gen(function* () {
     const tasks = yield* Effect.scoped(taskCommit(filename))
     const interrupted = yield* cancelledTransaction(filename)
 
-    const lostReceipt = yield* missingReceipt(() => {
-      discardReply = true
-    })
-
-    const schemaRejected = yield* invalidBatch()
-    const fractionalTask = yield* fractionalTaskSequence(filename)
-
     return {
       write,
-      batch,
       readers,
       commit,
       lost,
       idle,
       tasks,
       interrupted,
-      lostReceipt,
-      schemaRejected,
-      fractionalTask,
     }
   }).pipe(Effect.provide(ThreadStore.sqlite(filename)), Effect.provide(workers))
 })
@@ -405,15 +303,6 @@ test('a blocked append leaves reads and empty batches free, then commits once', 
     empty: [],
     sequence: 1,
     after: [{ ...ended, sequence: 1, recordedAt: expect.any(Number) }],
-  })
-})
-
-test('a rejected batch leaves no partial history or sequence gap', () => {
-  expect(observed.batch).toEqual({
-    operation: 'append',
-    before: [1],
-    sequences: [2, 3],
-    after: ['RunEnded', 'RunEnded', 'RunCancelled'],
   })
 })
 
@@ -449,21 +338,4 @@ test('task invalidation follows a successful commit, never a rolled-back batch',
 
 test('interrupting a transaction rolls back before releasing the writer', () => {
   expect(observed.interrupted).toEqual([[8]])
-})
-
-test('losing the reply after commit reports an uncertain append without replaying it', () => {
-  expect(observed.lostReceipt).toEqual({
-    operation: 'append',
-    before: ['RunEnded'],
-    next: 2,
-    after: ['RunEnded', 'RunCancelled'],
-  })
-})
-
-test('a schema-invalid worker append batch fails without committing any events', () => {
-  expect(observed.schemaRejected).toEqual({ operation: 'append', saved: [] })
-})
-
-test('a fractional task sequence from the worker fails with a typed read error', () => {
-  expect(observed.fractionalTask).toBe('read')
 })

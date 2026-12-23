@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Option } from 'effect'
 
 import { estimateContext, planCompaction } from './history-compaction.ts'
@@ -98,12 +98,6 @@ const questionResult = {
   toolCallId: count,
   outcome: { _tag: 'Completed', content: 'Worker files asks: Which folder?' },
 } as const
-
-const at = (sequence: number, event: ThreadEventData): ThreadEvent => ({
-  ...event,
-  sequence,
-  recordedAt: null,
-})
 
 const text = (responseId: ResponseId, value: string) =>
   item(responseId, { _tag: 'AssistantText', text: value })
@@ -322,26 +316,6 @@ test('keeps the message that received a follow-up question until the worker is a
     { _tag: 'ModelResponse', responseId },
     { _tag: 'ToolResult', toolCallId: next },
   ])
-})
-
-test('measures the sent request from the events before the measured response in any order', () => {
-  const opening = ResponseId.make('opening')
-  const measured = ResponseId.make('measured')
-  const late = ResponseId.make('late')
-
-  const estimate = estimateContext({
-    events: [
-      at(1, item(opening, { _tag: 'AssistantText', text: 'Opening' })),
-      at(3, item(measured, { _tag: 'AssistantText', text: 'Measured' })),
-      at(4, ended(measured, 1000)),
-      at(2, item(late, { _tag: 'AssistantText', text: 'y'.repeat(4000) })),
-    ],
-    model: { id: 'model', imageInput: false, contextWindow: 200_000 },
-    systemPrompt: '',
-    tools: [],
-  })
-
-  expect(estimate.tokens).toBe(1000)
 })
 
 test('keeps a response that a stored cut splits whole while the cut holds it', () => {

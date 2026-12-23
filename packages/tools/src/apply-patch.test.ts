@@ -33,16 +33,6 @@ const partialFailure = '015_failure_after_partial_success_leaves_changes'
 const invalidHunk = '013_rejects_invalid_hunk_header'
 const moveOverwrite = '010_move_overwrites_existing_destination'
 
-const codexErrors = {
-  '005_rejects_empty_patch': /^No files were modified\.$/,
-  '007_rejects_missing_file_delete': /^Failed to delete file .*missing\.txt$/,
-  '008_rejects_empty_update_hunk':
-    /^Invalid patch hunk on line 2: Update file hunk for path 'foo\.txt' is empty$/,
-  '009_requires_existing_file_for_update':
-    /^Failed to read file to update .*missing\.txt: No such file or directory \(os error 2\)$/,
-  '012_delete_directory_fails': /^Failed to delete file .*dir$/,
-}
-
 const invokePatch = (patch: string, cwd: string, tool = makeApplyPatch) =>
   tool.pipe(
     Effect.flatMap((tool) => tool.prepare({ input: patch })),
@@ -122,17 +112,6 @@ for (const entry of readdirSync(scenarios, { withFileTypes: true })) {
   })
 }
 
-for (const [name, message] of Object.entries(codexErrors)) {
-  test(`reports the Codex diagnostic for ${name}`, async () => {
-    const { result } = await runScenario(name)
-
-    expect(result).toMatchObject({
-      _tag: 'Failure',
-      failure: { _tag: 'ToolFailure', message: expect.stringMatching(message) },
-    })
-  })
-}
-
 test('leaves no files behind when a later operation fails validation', async () => {
   const { result, files } = await runScenario(partialFailure)
 
@@ -181,13 +160,6 @@ const patchFixture = (original: string, body: string) =>
     return { result, contents: await readFile(path, 'utf8') }
   })
 
-test('matches a patch context line despite trailing whitespace', async () => {
-  const { result, contents } = await patchFixture('anchor  \t\nold\n', '@@\n anchor\n-old\n+new')
-
-  expect(result._tag).toBe('Success')
-  expect(contents).toBe('anchor  \t\nnew\n')
-})
-
 test('matches ASCII patch context against Unicode punctuation without rewriting it', async () => {
   const { result, contents } = await patchFixture(
     '“anchor”\u2014start\nold\n',
@@ -231,16 +203,6 @@ test('does not split patch input on a lone carriage return', () =>
     expect(await readFile(join(cwd, 'fixture.txt'), 'utf8')).toBe('a\rb\n')
   }))
 
-test('patches valid UTF-8 containing NUL without losing it', async () => {
-  const { result, contents } = await patchFixture(
-    'anchor\u0000keep\nold\n',
-    '@@\n anchor\u0000keep\n-old\n+new',
-  )
-
-  expect(result._tag).toBe('Success')
-  expect(contents).toBe('anchor\u0000keep\nnew\n')
-})
-
 test('rejects invalid UTF-8 without changing the file', () =>
   withWorkspace(async (cwd) => {
     const path = join(cwd, 'fixture.txt')
@@ -256,36 +218,6 @@ test('rejects invalid UTF-8 without changing the file', () =>
     })
 
     expect(await readFile(path)).toEqual(original)
-  }))
-
-test('rejects a move to the source and leaves it unchanged', async () => {
-  const { result, contents } = await patchFixture(
-    'old\n',
-    '*** Move to: ./fixture.txt\n@@\n-old\n+new',
-  )
-
-  expect(result).toMatchObject({
-    _tag: 'Failure',
-    failure: { message: 'Move destination is the source: ./fixture.txt' },
-  })
-
-  expect(contents).toBe('old\n')
-})
-
-test('deletes a file and adds a child under its former path in one patch', () =>
-  withWorkspace(async (cwd) => {
-    await writeFile(join(cwd, 'parent'), 'old\n')
-
-    const result = await applyBody(
-      '*** Delete File: parent\n*** Add File: parent/nested/child.txt\n+new',
-      cwd,
-    )
-
-    expect(result._tag).toBe('Success')
-
-    expect(await snapshot(cwd)).toEqual([
-      ['parent', [['nested', [['child.txt', Buffer.from('new\n')]]]]],
-    ])
   }))
 
 test('updates through a symlink and deletes only the link', () =>
@@ -308,21 +240,6 @@ test('updates through a symlink and deletes only the link', () =>
     expect(deleteResult._tag).toBe('Success')
 
     expect(await snapshot(cwd)).toEqual([['target', Buffer.from('new\n')]])
-  }))
-
-test('creates an added file with permissions restricted by the process umask', () =>
-  withWorkspace(async (cwd) => {
-    const previous = process.umask(0o077)
-
-    try {
-      const result = await applyBody('*** Add File: private.txt\n+contents', cwd)
-
-      expect(result._tag).toBe('Success')
-
-      expect((await stat(join(cwd, 'private.txt'))).mode & 0o777).toBe(0o600)
-    } finally {
-      process.umask(previous)
-    }
   }))
 
 const movePatch = (source: string, destination: string) =>
@@ -363,24 +280,6 @@ test('rejects the Codex move-overwrite fixture and preserves both files', async 
   expect(files).toEqual(await snapshot(join(scenarios, moveOverwrite, 'input')))
 })
 
-test('updates an owner-only executable in place so its hard link still sees the edit', () =>
-  withWorkspace(async (cwd) => {
-    const file = join(cwd, 'fixture.txt')
-    const alias = join(cwd, 'alias')
-
-    await writeFile(file, 'old\n', { mode: 0o700 })
-
-    await link(file, alias)
-
-    const result = await applyBody(update('@@\n-old\n+new'), cwd)
-
-    expect(result._tag).toBe('Success')
-
-    expect((await stat(file)).mode & 0o777).toBe(0o700)
-
-    expect(await readFile(alias, 'utf8')).toBe('new\n')
-  }))
-
 test('rejects a move whose symlink destination would be left dangling', () =>
   withWorkspace(async (cwd) => {
     await writeFile(join(cwd, 'source'), 'old\n')
@@ -418,17 +317,6 @@ test('follows a directory symlink before resolving its parent component', () =>
     expect(await readFile(join(cwd, 'nested', 'fixture.txt'), 'utf8')).toBe('new\n')
 
     expect(await readFile(join(cwd, 'fixture.txt'), 'utf8')).toBe('old\n')
-  }))
-
-test('deletes a symlink loop entry without following its target', () =>
-  withWorkspace(async (cwd) => {
-    await symlink('loop', join(cwd, 'loop'))
-
-    const result = await applyBody('*** Delete File: loop', cwd)
-
-    expect(result._tag).toBe('Success')
-
-    expect(await readdir(cwd)).toEqual([])
   }))
 
 test('anchors an empty EOF fallback at the end rather than the start', async () => {

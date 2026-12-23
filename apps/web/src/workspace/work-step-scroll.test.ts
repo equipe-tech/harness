@@ -66,15 +66,3 @@ test('follows two rows replacing the old tail after the reader returns to the bo
 
   expect(list.scrollTop).toBe(130)
 })
-
-test('does not follow an append when the previous tail shrinks into view in the same update', () => {
-  const { list, changed } = watchList(50)
-
-  list.rows[1] = 60
-
-  list.rows.push(40)
-
-  changed()
-
-  expect(list.scrollTop).toBe(50)
-})

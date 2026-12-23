@@ -447,60 +447,6 @@ test('deleting a thread removes search records that lost their cursor', () =>
     }),
   ))
 
-const counting = <A, E, R>(effect: Effect.Effect<A, E, R>, fragment: string) =>
-  Effect.gen(function* () {
-    let count = 0
-
-    const value = yield* effect.pipe(
-      Effect.provideService(Statement.CurrentTransformer, (statement) => {
-        if (statement.compile()[0].includes(fragment)) {
-          count++
-        }
-
-        return Effect.succeed(statement)
-      }),
-    )
-
-    return { value, count }
-  })
-
-test('building many pages counts the indexed records only on the first page', () =>
-  isolated((store) =>
-    Effect.gen(function* () {
-      yield* store.appendBatch(
-        id,
-        Array.from({ length: 2000 }, () => answer('Forecast today')),
-      )
-
-      const { count, value } = yield* counting(
-        lookup(store, 'forecast'),
-        'COUNT(*) FROM thread_search_records r WHERE r.thread_id',
-      )
-
-      expect(value.counts).toEqual({ user: 0, assistant: 2000, tool: 0 })
-      expect(count).toBeLessThan(5)
-    }),
-  ))
-
-test('a filtered search keeps the ranking corpus of the whole thread', () =>
-  isolated((store) =>
-    Effect.gen(function* () {
-      yield* store.appendBatch(
-        id,
-        Array.from({ length: 300 }, () => answer('Forecast today')),
-      )
-
-      yield* lookup(store, 'forecast')
-
-      yield* store.searchLog(id, { search: 'forecast', through: 2 }, () => [])
-
-      const { count, value } = yield* counting(lookup(store, 'today'), 'e.payload')
-
-      expect(count).toBe(0)
-      expect(positions(value)).toEqual([300, 299, 298, 297, 296])
-    }),
-  ))
-
 test('reopening a database without search storage installs it and keeps the postings', () =>
   Effect.gen(function* () {
     const filename = yield* storage

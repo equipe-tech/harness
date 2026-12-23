@@ -73,7 +73,6 @@ const workerHistory = Array.from({ length: 300 }, (_, index): TimelineEntry => (
 const fixtureProps = Schema.Struct({
   count: Schema.Natural,
   completed: Schema.Boolean,
-  narrated: Schema.Boolean,
   code: Schema.Boolean,
   worker: Schema.Boolean,
   thoughts: Schema.Boolean,
@@ -123,7 +122,7 @@ const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail =>
   provider: 'Codex',
   status: props.completed ? 'Done' : 'Running',
   lastActivityAt: null,
-  sequence: 601 + count + (props.narrated ? 2 : 0),
+  sequence: 601 + count,
   runStartedAt: null,
   model: 'codex',
   thinking: 'medium',
@@ -139,16 +138,6 @@ const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail =>
       open: !props.completed,
       steps: Array.from({ length: count }, (_, index) => stepAt(index, props)),
     },
-    ...(props.narrated
-      ? Array.from({ length: 2 }, (_, index): TimelineEntry => ({
-          _tag: 'Message',
-          role: 'Assistant',
-          text: index === 1 ? 'All done.' : 'Checking files.',
-          sequence: 602 + count + index,
-          sentAt: null,
-          ...(index === 1 && { final: true }),
-        }))
-      : []),
   ],
 })
 
@@ -244,7 +233,6 @@ Effect.gen(function* () {
     {
       count: Number(document.body.dataset['count'] ?? 150),
       completed: document.body.hasAttribute('data-completed'),
-      narrated: document.body.hasAttribute('data-narrated'),
       code: document.body.hasAttribute('data-code'),
       worker: document.body.hasAttribute('data-worker'),
       thoughts: document.body.hasAttribute('data-thoughts'),

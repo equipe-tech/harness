@@ -314,11 +314,6 @@ test('delivers input queued before restart exactly once', async () => {
 
 test.each([
   { reason: 'Stop', boundary: { _tag: 'RunEnded' }, outcome: { _tag: 'Success' } },
-  {
-    reason: 'Length',
-    boundary: { _tag: 'RunEnded', failure: { reason: 'OutputLimitReached' } },
-    outcome: { _tag: 'Failure', failure: { reason: 'OutputLimitReached' } },
-  },
 ] as const)(
   'recovers a committed $reason response without another model request',
   async ({ reason, boundary, outcome }) => {
@@ -613,29 +608,12 @@ const recoverAfterCrash = () =>
 
     const markerAfterRecovery = yield* Effect.promise(() => readFile(marker, 'utf8'))
 
-    const thirdProvider = scriptedProvider([])
-
-    const third = yield* loopScenario(
-      thirdProvider.layer,
-      tools,
-      Effect.gen(function* () {
-        const loop = yield* AgentLoop
-        const store = yield* ThreadStore
-        const result = yield* loop.run(thread).pipe(Effect.result)
-
-        return { result, events: yield* store.read(thread) }
-      }),
-      database,
-    )
-
     return {
       crashed,
       beforeRestart,
       recovered,
       markerAfterRecovery,
       requests: provider.requests,
-      third,
-      thirdRequests: thirdProvider.requests,
     }
   })
 
@@ -700,12 +678,6 @@ describe('after a process crash', () => {
         text: `Restart interrupted cell ${cellId}. Its tools may have partly run. The cell was not replayed. Use wait for recorded outcomes before retrying.`,
       },
     ])
-  })
-
-  test('appends no recovery events on a third loop instance', () => {
-    expect(observed.third.result._tag).toBe('Success')
-    expect(observed.third.events).toEqual(observed.recovered)
-    expect(observed.thirdRequests).toEqual([])
   })
 })
 

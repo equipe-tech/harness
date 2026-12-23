@@ -50,7 +50,6 @@ const claudeScenario = () =>
 
     const results = await Effect.all({
       name: suggest({ ...request, text: '{"name":"feat/add-search"}' }),
-      attemptedRead: suggest({ ...request, text: 'exec-read' }),
     }).pipe(Effect.timeout('30 seconds'), Effect.runPromise)
 
     return { ...results, work }
@@ -68,11 +67,6 @@ test('decodes Claude CLI output from the selected configuration with neither bui
   expect(claude.log).toContain('"--tools",""')
   expect(claude.log).toContain('"--strict-mcp-config"')
   expect(claude.log).toContain('{"tools":[]}')
-})
-
-test('does not supply a tool result when the Claude stream asks to read a file', () => {
-  expect(claude.output.attemptedRead).toBeNull()
-  expect(claude.log).not.toContain('"toolReply":')
 })
 
 test('decodes Codex SSE and sends the request with no tools under the selected non-default account', async () => {

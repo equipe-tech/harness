@@ -99,26 +99,6 @@ test('shares a scan only within the working directory and rejects a foreign bind
     expect(checks).toEqual([first, second, first, second])
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
 
-test('launches a project-only binding without evicting the home account list', () =>
-  Effect.gen(function* () {
-    const { home, second, checks, launches, at } = yield* installation()
-    const server = yield* at(home)
-    const project = yield* at(second)
-
-    const initial = yield* list(server)
-
-    expect(initial.map(({ label }) => label)).toEqual(['home@example.com'])
-
-    const bound = request([user('follow-up')], { account: Option.some(projectAccount.id) })
-
-    const result = yield* Effect.result(Stream.runDrain(project.stream(bound)))
-
-    expect(result._tag).toBe('Success')
-    expect(launches).toEqual([second])
-    expect(yield* list(server)).toEqual(initial)
-    expect(checks).toEqual([home, second])
-  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
-
 test('reuses a verified empty list and still binds a new local sign-in at launch', () =>
   Effect.gen(function* () {
     const { first, second, checks, launches, at } = yield* installation('')

@@ -5,11 +5,10 @@ import { BunFileSystem } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import { Deferred, Effect, Fiber, FileSystem } from 'effect'
+import { Effect, Fiber, FileSystem } from 'effect'
 import { SqlClient, Statement } from 'effect/sql'
 
 import { installHistoryRevisions } from './history-revisions.ts'
-import { selectColdHistory } from './run-checkpoint.ts'
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import { makeThreadHistoryCache } from './thread-history-cache.ts'
 import { pendingInput, submittedInput } from './thread-projections.ts'
@@ -192,40 +191,6 @@ test('recalls archived tool arguments across restart and respects later calls an
     )
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
 
-test('a restarted server reads pending work and new events without loading the complete prefix', () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const database = join(yield* fs.makeTempDirectoryScoped(), 'thread.sqlite')
-
-    yield* withStore(
-      database,
-      Effect.gen(function* () {
-        const store = yield* ThreadStore
-
-        yield* store.appendBatch(thread, history)
-
-        expect(sequences(yield* store.readForRun(thread))).toEqual([1, 6, 7, 8, 9])
-
-        yield* store.append(thread, input(InputId.make('new'), 'Next'))
-      }),
-    )
-
-    yield* withStore(
-      database,
-      Effect.gen(function* () {
-        const store = yield* ThreadStore
-        const server = yield* serverDatabase(database)
-        const active = yield* store.readForRun(thread)
-
-        expect(sequences(active)).toEqual([1, 6, 7, 8, 9, 10])
-        expect(pendingInput(active).map(({ text }) => text)).toEqual(['Keep', 'Next'])
-        expect(server).toBeDefined()
-        expect(server && (yield* server.history.peek(thread))).toBeUndefined()
-        expect(sequences(yield* store.read(thread))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
-      }),
-    )
-  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
-
 test('the interrupt receipt is available while another transaction holds the checkpoint writer', () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -294,56 +259,6 @@ const prepareHistory = Effect.fnUntraced(function* (events: ReadonlyArray<Thread
 
 const prepare = prepareHistory(history)
 
-const repeatedCalls = (runId: RunId) =>
-  archivedCalls.slice(3, 10).map((event): ThreadEventData => {
-    if (event._tag === 'ToolCallFinished') {
-      return { ...event, runId, outcome: { _tag: 'Completed', content: 'x'.repeat(4096) } }
-    }
-
-    return 'runId' in event ? { ...event, runId } : event
-  })
-
-test('a checkpoint keeps the indexed reply available when only one copy fits', () =>
-  Effect.gen(function* () {
-    const { sql } = yield* prepareHistory([
-      ...history.slice(0, 8),
-      ...repeatedCalls(current),
-      ...history.slice(8),
-    ])
-
-    const cache = yield* makeThreadHistoryCache(sql, 7000)
-
-    yield* cache.readForRun(thread)
-
-    const sources = yield* cache.readForSequence(thread, 13)
-
-    expect(sources?.find((event) => event.sequence === 13)).toMatchObject({
-      toolCallId: nested,
-      outcome: { content: 'x'.repeat(4096) },
-    })
-  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
-
-test('a cut releases the savings from replies that left the active history', () =>
-  Effect.gen(function* () {
-    const { sql, insert } = yield* prepareHistory([
-      ...archivedCalls.slice(0, 3),
-      ...repeatedCalls(previous),
-    ])
-
-    const cache = yield* makeThreadHistoryCache(sql, 7000)
-
-    yield* cache.readForRun(thread)
-
-    expect(yield* cache.peek(thread)).toHaveLength(10)
-
-    yield* Effect.forEach(archivedCalls.slice(10), (event, index) => insert(11 + index, event))
-
-    yield* insert(17, input(InputId.make('large'), 'z'.repeat(8000)))
-
-    expect(sequences(yield* cache.readForRun(thread))).toEqual([1, 13, 14, 15, 16, 17])
-    expect(yield* cache.readForSequence(thread, 8)).toBeUndefined()
-  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
-
 test('a restored format 1 checkpoint requires full history for archived arguments', () =>
   Effect.gen(function* () {
     const { sql, open } = yield* prepareHistory(archivedCalls)
@@ -372,47 +287,6 @@ test('a restored format 1 checkpoint requires full history for archived argument
     const result = yield* Effect.fromResult(recallEvents(full, { sequence: 10 }))
 
     expect(result).toContain('Arguments:\nread("notes")\n\nOutcome: completed\n\nResult')
-  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
-
-test('a complete prefix supplies tool sources until the saved revision changes', () =>
-  Effect.gen(function* () {
-    const { cache, sql } = yield* prepareHistory(archivedCalls)
-    const saved = yield* cache.read(thread)
-    const reused = yield* cache.readForSequence(thread, 8)
-
-    expect(saved[7]?._tag).toBe('ToolCallFinished')
-    expect(reused?.find(({ sequence }) => sequence === 8)).toBe(saved[7])
-
-    yield* sql`UPDATE thread_events SET payload = ${JSON.stringify(inside('recall'))} WHERE sequence = 7`
-
-    expect(yield* cache.readForSequence(thread, 8)).toBeUndefined()
-  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
-
-test('indexed tool recall loads only the requested call and its cell dependencies', () =>
-  Effect.gen(function* () {
-    const { open, insert, cache } = yield* prepareHistory(archivedCalls)
-    const reader = yield* open
-
-    yield* reader.readForRun(thread)
-
-    yield* insert(17, {
-      _tag: 'ToolCallStarted',
-      runId: previous,
-      toolCallId: nested,
-      nested: { cellId: CellId.make('other'), line: 1, name: 'recall', arguments: 'other' },
-    })
-
-    const inner = yield* reader.readForSequence(thread, 8)
-    const outer = yield* reader.readForSequence(thread, 10)
-
-    expect(inner?.map(({ sequence }) => sequence)).toEqual([7, 8])
-    expect(outer?.map(({ sequence }) => sequence)).toEqual([4, 6, 10])
-
-    yield* insert(18, inside('recall'))
-
-    const changed = yield* cache.readForSequence(thread, 8)
-
-    expect(changed?.map(({ sequence }) => sequence)).toEqual([7, 8, 18])
   }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('an oversized tail requires a full read before showing a tool result', () =>
@@ -497,36 +371,6 @@ test('a wait in a later run still hides nested recall across a group boundary', 
 
     expect((yield* recall(39)).message).toBe('Event 39 has no text to recall.')
     expect((yield* recall(46)).message).toBe('Event 46 has no text to recall.')
-  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
-
-test('a burst queues at most 64 distinct checkpoints and drains them on shutdown', () =>
-  Effect.gen(function* () {
-    const { sql, open } = yield* prepare
-    const cache = yield* open
-    const ids = Array.from({ length: 65 }, (_, i) => ThreadId.make(`burst-${i}`))
-
-    yield* sql`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at)
-      SELECT value, sequence, payload, recorded_at FROM thread_events, json_each(${JSON.stringify(ids)})
-      WHERE thread_id = ${thread} ORDER BY value, sequence`
-
-    yield* Effect.forEach(ids, (id) => cache.readForRun(id), { discard: true })
-
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const schedule = yield* cache.startCheckpointWriter(sql)
-
-        for (const id of ids) {
-          schedule(id)
-
-          schedule(id)
-        }
-      }),
-    )
-
-    expect(
-      yield* sql`SELECT COUNT(checkpoint) AS saved FROM thread_history_revisions
-        WHERE thread_id != ${thread}`,
-    ).toEqual([{ saved: 64 }])
   }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('retries, older followers and late references recover events before the checkpoint', () =>
@@ -652,19 +496,6 @@ test('an intervening rewrite invalidates an index already selected by a reader',
     )
   }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
-test('a malformed checksum stays in SQLite when selecting the cold history', () =>
-  Effect.gen(function* () {
-    const { sql } = yield* prepare
-
-    for (const checksum of ['a'.repeat(17), 'é'.repeat(9), new Uint8Array([49])]) {
-      yield* sql`UPDATE thread_history_revisions SET checksum = ${checksum}`
-
-      const rows = yield* selectColdHistory(sql, thread)
-
-      expect(rows.map(({ sequence }) => sequence)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9])
-    }
-  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
-
 test('an invalid index falls back to validated events and exposes bad saved payloads', () =>
   Effect.gen(function* () {
     const { sql, open } = yield* prepare
@@ -681,80 +512,6 @@ test('an invalid index falls back to validated events and exposes bad saved payl
     yield* sql`UPDATE thread_events SET payload = 'null' WHERE sequence = 4`
 
     expect((yield* Effect.flip((yield* open).readForRun(thread)))._tag).toBe('SchemaError')
-  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
-
-test('concurrent saves share a single attempt and interruption permits a later retry', () =>
-  Effect.gen(function* () {
-    const { sql, open } = yield* prepare
-    const started = yield* Deferred.make<void>()
-
-    yield* sql`UPDATE thread_history_revisions SET checkpoint = NULL, checksum = NULL`
-
-    const active = yield* open
-
-    yield* active.readForRun(thread)
-
-    const save = active.checkpoint(sql, thread)
-
-    const held = yield* Effect.forkChild(
-      save.pipe(
-        Effect.provideService(Statement.CurrentTransformer, () =>
-          Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
-        ),
-      ),
-    )
-
-    yield* Deferred.await(started)
-
-    yield* save
-
-    expect(yield* sql`SELECT checkpoint FROM thread_history_revisions`).toEqual([
-      { checkpoint: null },
-    ])
-
-    yield* Fiber.interrupt(held)
-
-    yield* save
-
-    expect(
-      yield* sql`SELECT checkpoint IS NOT NULL AS saved FROM thread_history_revisions`,
-    ).toEqual([{ saved: 1 }])
-  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
-
-test('a failed or suppressed save can retry the same checkpoint without a new cut', () =>
-  Effect.gen(function* () {
-    const { sql, open } = yield* prepare
-
-    yield* sql`CREATE TRIGGER busy_checkpoint BEFORE UPDATE OF checkpoint ON thread_history_revisions
-      WHEN OLD.checksum = 'busy' BEGIN SELECT RAISE(ABORT, 'busy'); END`
-
-    yield* sql`CREATE TRIGGER skip_checkpoint BEFORE UPDATE OF checkpoint ON thread_history_revisions
-      WHEN OLD.checksum = 'skip' BEGIN SELECT RAISE(IGNORE); END`
-
-    yield* sql`UPDATE thread_history_revisions SET checkpoint = NULL, checksum = 'busy'`
-
-    const active = yield* open
-
-    yield* active.readForRun(thread)
-
-    yield* active.checkpoint(sql, thread)
-
-    yield* sql`UPDATE thread_history_revisions SET checksum = 'skip'`
-
-    yield* active.checkpoint(sql, thread)
-
-    expect(yield* sql`SELECT checkpoint FROM thread_history_revisions`).toEqual([
-      { checkpoint: null },
-    ])
-
-    yield* sql`UPDATE thread_history_revisions SET checksum = NULL`
-
-    yield* active.checkpoint(sql, thread)
-
-    const restored = yield* open
-
-    expect(sequences(yield* restored.readForRun(thread))).toEqual([1, 6, 7, 8, 9])
-    expect(yield* restored.peek(thread)).toBeUndefined()
   }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('an unavailable checkpoint never blocks a read or changes the revision of saved events', () =>

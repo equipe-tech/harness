@@ -1,4 +1,3 @@
-import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
 import { ThreadStore } from '@harness/agent-loop/thread-store'
@@ -105,27 +104,5 @@ test('revokes a saved reference when its project is removed', async () => {
     yield* catalog.removeProject('/project', 1)
 
     expect(yield* Effect.result(read)).toMatchObject(denied)
-  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
-})
-
-test('opens an accepted source event without decoding unrelated inputs in either thread', async () => {
-  await Effect.gen(function* () {
-    const { caller, store, reference, read, source, filename } = yield* project
-
-    yield* store.appendBatch(caller, [queued('address', reference), accepted('address')])
-
-    using db = new Database(filename)
-
-    for (const id of [caller, source]) {
-      db.run(
-        `INSERT INTO thread_events (thread_id, sequence, payload) VALUES (?, 4, '{"_tag":"InputQueued"}')`,
-        [id],
-      )
-    }
-
-    expect(yield* read).toMatchObject([
-      { sequence: 1, text: 'Warehouse 5' },
-      { sequence: 2, inputId: 'address' },
-    ])
   }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
 })

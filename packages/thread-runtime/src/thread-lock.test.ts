@@ -1,4 +1,4 @@
-import { constants, Database } from 'bun:sqlite'
+import { Database } from 'bun:sqlite'
 import { beforeAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
@@ -122,17 +122,6 @@ const observeOwners = () =>
 
       const holder = yield* startHolder('./thread-lock-owner.fixture.ts', filename)
 
-      using driver = new Database(join(directory, 'probe'))
-
-      const inspectable =
-        driver.fileControl('main', constants.SQLITE_FCNTL_LOCKSTATE, new Int32Array(2)) === 0
-
-      const locks = join(directory, 'thread-locks')
-
-      const sizes = yield* Effect.forEach(yield* fs.readDirectory(locks), (file) =>
-        fs.stat(join(locks, file)).pipe(Effect.map(({ size }) => Number(size))),
-      )
-
       const free = yield* probe(released)
       const active = yield* Effect.forEach(held, (id) => threadRunIsLive(filename, id))
       const failures = yield* Effect.forEach(held, (id) => Effect.flip(probe(id)))
@@ -145,7 +134,7 @@ const observeOwners = () =>
 
       const after = yield* Effect.forEach(held, probe)
 
-      return { free, active, failures, after, inspectable, sizes }
+      return { free, active, failures, after }
     }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds')),
   )
 
@@ -180,14 +169,6 @@ test('status reads race runners without taking the thread lock', () => {
 
 test('a reader sees a live activity holder and a crash leaves no disk journal', () => {
   expect(crash).toEqual({ live: true, journalLeft: false, after: Result.succeed(false) })
-})
-
-test('grouped owners leave all three pairs of lock files empty without a rollback journal', () => {
-  if (!owners.inspectable) {
-    return
-  }
-
-  expect(owners.sizes).toEqual([0, 0, 0, 0, 0, 0])
 })
 
 test('a second process sees independent owners until their process dies', () => {

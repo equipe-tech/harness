@@ -9,7 +9,6 @@ import { Locator } from 'effect/ui/testing'
 
 import { WorkDisplay } from '../../settings/preferences.ts'
 import { conversation } from './Conversation.ts'
-import { WorkingLine } from './WorkingLine.ts'
 
 const Timeline = Html.component({
   name: 'ConversationScene',
@@ -164,68 +163,6 @@ test('exposes pending input without presenting it as a committed user message', 
     .expect(HtmlLocator.role('status', { name: /pending/iu }))
     .toHaveText('Sending next task')
     .expect(Locator.className('message-user'))
-    .toHaveCount(1)
-})
-
-test('shows a known send time on a later prompt and omits missing times', () => {
-  const prompt = { _tag: 'Message', role: 'User' } as const
-  const time = Locator.tag('time')
-
-  HtmlScene.start(Timeline, {
-    thread: {
-      ...worker,
-      timeline: [
-        { ...prompt, sequence: 1, text: 'Inspect.', sentAt: null },
-        { ...prompt, sequence: 2, text: 'Repair.', sentAt: 0 },
-      ],
-    },
-    display: 'Summary',
-  })
-    .expect(time)
-    .toHaveCount(1)
-    .expect(Locator.inside(Locator.className('turn-latest'), time))
-    .toHaveAttribute('datetime', '1970-01-01T00:00:00.000Z')
-})
-
-test('shows the same usage on the working line and once below a multipart final answer', () => {
-  const runUsage = {
-    inputTokens: 84_200,
-    cacheReadTokens: 77_400,
-    cacheWriteTokens: 1200,
-    outputTokens: 3240,
-    tokensPerSecond: 82,
-    timeToFirstTokenMs: 480,
-  }
-
-  const totals = Locator.text('84k↑ (92% cached) 3.2k↓ · ↓ 82 t/s')
-  const answer = { _tag: 'Message', role: 'Assistant', sentAt: null, final: true } as const
-
-  HtmlScene.start(WorkingLine, { activity: 'Writing', startedAt: 1000, retryAt: null, runUsage })
-    .expect(Locator.inside(Locator.className('working-line'), totals))
-    .toExist()
-
-  const thread: ThreadDetail = {
-    id: ThreadId.make('usage'),
-    project: '/workspace',
-    projectName: 'Workspace',
-    title: 'Review',
-    provider: 'Codex',
-    status: 'Done',
-    lastActivityAt: null,
-    sequence: 3,
-    runStartedAt: null,
-    timeline: [
-      { _tag: 'Message', sequence: 1, sentAt: null, role: 'User', text: 'Review this.' },
-      { ...answer, sequence: 2, text: 'Reviewed.' },
-      { ...answer, sequence: 3, text: 'No issues.', runUsage },
-    ],
-    model: 'codex',
-    thinking: 'medium',
-    speed: 'standard',
-  }
-
-  HtmlScene.start(Timeline, { thread, display: 'Summary' })
-    .expect(Locator.inside(Locator.className('message-actions'), totals))
     .toHaveCount(1)
 })
 

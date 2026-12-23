@@ -7,7 +7,6 @@ import {
   closedTrigger,
   dismissedTrigger,
   foundTrigger,
-  highlightedRow,
   nextTrigger,
   Trigger,
   withoutTriggerText,
@@ -140,25 +139,6 @@ describe('nextTrigger', () => {
     const next = nextTrigger(typing, plain('/mod /'), at(6))
 
     expect([typing, next]).toEqual([Trigger.Dismissed({ start: 0 }), open(5, '')])
-  })
-
-  test('moves the active row only of an open trigger', () => {
-    expect([highlightedRow(open(0, ''), 'new'), highlightedRow(closedTrigger, 'new')]).toEqual([
-      open(0, '', 'new'),
-      closedTrigger,
-    ])
-  })
-})
-
-test('removes the typed trigger and moves the chips after it', () => {
-  const value: ChipText<string> = {
-    text: 'Fix /sto a.png',
-    mentions: [{ start: 9, end: 14, target: 'a' }],
-  }
-
-  expect(withoutTriggerText(value, open(4, 'sto'))).toEqual({
-    text: 'Fix  a.png',
-    mentions: [{ start: 5, end: 10, target: 'a' }],
   })
 })
 

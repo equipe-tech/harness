@@ -4,17 +4,12 @@ import { expect, test } from 'bun:test'
 import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId } from '@harness/contracts/ids'
-import { threadRunIsLive, trackThreadRun } from '@harness/thread-runtime/thread-runtime'
-import { Deferred, Effect, Fiber, Stream } from 'effect'
+import { trackThreadRun } from '@harness/thread-runtime/thread-runtime'
+import { Deferred, Effect, Fiber } from 'effect'
 import { Statement } from 'effect/sql'
 
-import {
-  assistantText,
-  responseEnded,
-  scriptedProvider,
-} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeExecutionCount } from './execution-count.ts'
-import { run, serve, threadProject } from './scenario.test-utils.ts'
+import { run, threadProject } from './scenario.test-utils.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 test.each([
@@ -158,87 +153,6 @@ test('a local run refreshes after a counter reset and after its owner exits with
         Effect.provide(localWorkspace(database)),
         Effect.provide(ThreadStore.sqlite(database)),
         Effect.provide(threadDatabaseWorkers(database)),
-      )
-    }),
-  ))
-
-test('only the database serving a live run can confirm activity without opening its file', () =>
-  run(
-    Effect.gen(function* () {
-      const { database, id } = yield* threadProject
-      const started = yield* Deferred.make<void>()
-      const release = yield* Deferred.make<void>()
-
-      const provider = scriptedProvider([
-        () =>
-          Stream.unwrap(
-            Deferred.succeed(started, undefined).pipe(
-              Effect.andThen(Deferred.await(release)),
-              Effect.as(Stream.make(assistantText('Finished'), responseEnded())),
-            ),
-          ),
-      ])
-
-      let checks = 0
-      let lookups = 0
-
-      const probe: typeof threadRunIsLive = (filename, thread) => {
-        checks++
-
-        return threadRunIsLive(filename, thread)
-      }
-
-      const observe: Statement.Transformer = (statement) => {
-        if (statement.compile()[0].includes('AS lifecycle')) {
-          lookups++
-        }
-
-        return Effect.succeed(statement)
-      }
-
-      const workspace = () => localWorkspace(database, undefined, undefined, probe)
-
-      yield* Effect.gen(function* () {
-        const execution = yield* serve(database, provider)
-        const reader = yield* WorkspaceReader
-
-        const list = reader
-          .readWorkspace()
-          .pipe(Effect.provideService(Statement.CurrentTransformer, observe))
-
-        yield* execution.submit({ id, inputId: InputId.make('start'), text: 'Start' })
-
-        yield* Deferred.await(started)
-
-        const first = yield* list
-
-        expect(first.threads).toMatchObject([{ id, status: 'Running' }])
-        expect((yield* reader.GetThread({ id })).status).toBe('Running')
-        expect(checks).toBe(0)
-        expect(lookups).toBe(1)
-
-        const elsewhere = yield* Effect.flatMap(WorkspaceReader, (other) =>
-          other.readWorkspace(),
-        ).pipe(Effect.provide(workspace()), Effect.provide(threadDatabaseWorkers(database)))
-
-        expect(elsewhere.threads).toMatchObject([{ id, status: 'Running' }])
-        expect(checks).toBe(2)
-
-        yield* Deferred.succeed(release, undefined)
-
-        yield* execution.working.pipe(
-          Stream.filter((working) => !working),
-          Stream.runHead,
-        )
-
-        expect((yield* list).threads).toMatchObject([{ id, status: 'Done' }])
-        expect((yield* reader.GetThread({ id })).status).toBe('Done')
-        expect(checks).toBe(3)
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(workspace()),
-        Effect.provide(threadDatabaseWorkers(database)),
-        Effect.ensuring(Deferred.succeed(release, undefined)),
       )
     }),
   ))

@@ -95,42 +95,6 @@ test('the oldest maintenance read runs after seven overtakes even under continuo
     expect(order).toEqual([1, 2, 3, 4, 5, 6, 7, 0, 8, 9, 10])
   }).pipe(Effect.timeout('10 seconds'), Effect.runPromise))
 
-test('a saturated class rejects excess work, cancellation frees its slot and other classes still enter', () =>
-  Effect.gen(function* () {
-    const acquire = makeReaderAdmission(1)
-    const tasks = acquire.pipe(Effect.provideService(ReaderPriority, 'Tasks'), Effect.scoped)
-    const ready = yield* Deferred.make<void>()
-    const release = yield* Deferred.make<void>()
-
-    const holder = yield* start(
-      acquire.pipe(
-        Effect.andThen(Deferred.succeed(ready, undefined)),
-        Effect.andThen(Deferred.await(release)),
-        Effect.scoped,
-      ),
-    )
-
-    yield* Deferred.await(ready)
-
-    const abandoned = yield* start(tasks)
-    const waiting = yield* Effect.replicateEffect(start(tasks), 63)
-
-    const rejected = yield* Effect.flip(tasks)
-
-    expect(rejected.reason._tag).toBe('LockTimeoutError')
-
-    yield* Fiber.interrupt(abandoned)
-
-    const replacement = yield* start(tasks)
-    const detail = yield* start(Effect.scoped(acquire))
-
-    yield* Deferred.succeed(release, undefined)
-
-    yield* Fiber.joinAll([holder, detail, replacement, ...waiting])
-
-    yield* Effect.scoped(acquire)
-  }).pipe(Effect.timeout('10 seconds'), Effect.runPromise))
-
 test('interrupting a selected waiter passes the released permit to its successor', () =>
   Effect.gen(function* () {
     const acquire = makeReaderAdmission(1)

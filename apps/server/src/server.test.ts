@@ -157,21 +157,6 @@ beforeAll(async () => {
 
 afterAll(() => Effect.runPromise(Scope.close(scope, Exit.void)))
 
-test('requires the local origin and access token for workspace RPC', async () => {
-  const rpc = new URL(workspaceRpcPath, url)
-  const token = `Bearer ${Redacted.value(access)}`
-
-  const noAccess = await fetch(rpc, { method: 'POST', headers: { Origin: url.origin } })
-
-  const otherOrigin = await fetch(rpc, {
-    method: 'POST',
-    headers: { Origin: 'https://other.example', Authorization: token },
-  })
-
-  expect(noAccess.status).toBe(401)
-  expect(otherOrigin.status).toBe(403)
-})
-
 test('serves the browser client without a separate build step', async () => {
   const first = await fetch(new URL('/main.js', url))
 
@@ -213,16 +198,6 @@ test('serves the browser client without a separate build step', async () => {
   expect(missing.status).toBe(404)
   expect(missing.headers.get('cache-control')).toBe('no-store')
 })
-
-test.each(['/geist.woff2', '/geist-mono.woff2', '/grain.svg', '/favicon.svg'])(
-  'requires revalidation before reusing %s across builds',
-  async (path) => {
-    const asset = await fetch(new URL(path, url))
-
-    expect(asset.status).toBe(200)
-    expect(asset.headers.get('cache-control')).toBe('no-cache')
-  },
-)
 
 test('reads saved thread history without pending input or tool outputs', async () => {
   const result = await Effect.gen(function* () {

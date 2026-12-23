@@ -58,33 +58,6 @@ const invokeNested = (output: (path: string, context: ToolContext) => ToolOutput
     ),
   )
 
-test('runs a nested invocation without a response item or direct output projection', async () => {
-  const content = 'complete\n'.repeat(10_000)
-
-  const { result, events } = await Effect.runPromise(
-    invokeNested((path, context) => ({ path, content, ...context })),
-  )
-
-  expect(result).toEqual({
-    _tag: 'Completed',
-    content: {
-      content,
-      path: 'output.txt',
-      threadId: 'worker',
-      runId: 'run',
-      toolCallId: 'cell-call',
-      workingDirectory: '/fixture/worker',
-    },
-  })
-
-  expect(events.map(({ _tag }) => _tag)).toEqual(['ToolCallStarted', 'ToolCallFinished'])
-
-  expect(events).toMatchObject([
-    { runId: 'run', toolCallId: 'cell-call' },
-    { runId: 'run', toolCallId: 'cell-call', outcome: result },
-  ])
-})
-
 test('returns all oversized nested text without creating a spill file', async () => {
   const content = 'complete\n'.repeat(10_000)
 

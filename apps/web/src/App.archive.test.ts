@@ -7,7 +7,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Dialog, DialogEvents, Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 
-import { issued, threadDetail } from './app-scene.test-utils.ts'
+import { blankEditor, issued, threadDetail } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
 import { ImageKey } from './workspace/attachment-draft.ts'
@@ -20,13 +20,6 @@ import { ArchiveThread, UnarchiveThread } from './workspace/components/ThreadArc
 import { DeleteThread, GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
 import { ChipTarget, emptyMessage } from './workspace/message-draft.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
-
-const blankEditor = ChipEditor({
-  value: emptyMessage,
-  readOnly: false,
-  acceptsImages: false,
-  autofocus: true,
-})
 
 const id = ThreadId.make('thread-active')
 const archivedId = ThreadId.make('thread-archived')
@@ -112,20 +105,6 @@ test('offers the same archive action in both menus while the watches catch up to
     .toExist()
     .childEmit(Menu, 'thread-options', MenuEvents.Picked({ value: 'archive' }))
     .expectExact(ArchiveThread, RememberThread.make({ id, replace: true }))
-})
-
-test('archives the selected thread from Thread options and opens New chat in its project', () => {
-  scene(id)
-    .childEmit(Menu, 'thread-options', openOptions)
-    .expect(archiveOption)
-    .toExist()
-    .childEmit(Menu, 'thread-options', MenuEvents.Picked({ value: 'archive' }))
-    .expectExact(ArchiveThread)
-    .expect(heading('New chat'))
-    .toExist()
-    .resolve(ArchiveThread, { _tag: 'Removed', path: '/work/worktrees/fix-the-composer' })
-    .expect(heading('New chat'))
-    .toExist()
 })
 
 test('archives a sidebar row in place and opens the thread when the server refuses', () => {

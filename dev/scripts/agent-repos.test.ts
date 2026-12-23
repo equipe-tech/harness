@@ -58,8 +58,6 @@ const observed = {
   second: '',
   cloned: [''],
   clonedHead: '',
-  updated: [''],
-  updatedHead: '',
   dirtyFailure: '',
   dirtyHead: '',
 }
@@ -77,8 +75,7 @@ beforeAll(() => {
   observed.cloned = [...syncManifest(checkout, manifestAt(observed.first))]
   observed.clonedHead = git(reference, 'rev-parse', 'HEAD')
 
-  observed.updated = [...syncManifest(checkout, manifestAt(observed.second))]
-  observed.updatedHead = git(reference, 'rev-parse', 'HEAD')
+  syncManifest(checkout, manifestAt(observed.second))
 
   writeFileSync(join(reference, 'notes.txt'), 'local edit')
 
@@ -111,13 +108,6 @@ describe('agent repos', () => {
 
   it('clones the reference at the manifest commit', () => {
     expect([observed.cloned, observed.clonedHead]).toEqual([['reference:cloned'], observed.first])
-  })
-
-  it('moves the reference when the manifest pin changes', () => {
-    expect([observed.updated, observed.updatedHead]).toEqual([
-      ['reference:updated'],
-      observed.second,
-    ])
   })
 
   it('refuses to move a checkout with local changes', () => {

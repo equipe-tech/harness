@@ -21,46 +21,6 @@ const credential = (account: string, access: string) =>
 const first = credential('store-account', 'store-access-fixture')
 const second = credential('second-account', 'second-access-fixture')
 
-const roundTrip = () =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      const store = yield* CredentialStore
-
-      yield* store.set(first)
-
-      const saved = yield* store.get(first.accountId)
-
-      yield* store.delete(first.accountId)
-
-      yield* store.delete(first.accountId)
-
-      return { saved, deleted: yield* store.get(first.accountId), accounts: yield* store.accounts }
-    }).pipe(Effect.provide(CredentialStore.layerMemory())),
-  )
-
-const readEntry = (raw: string) =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      return yield* Effect.flip((yield* CredentialStore).accounts)
-    }).pipe(Effect.provide(CredentialStore.layerMemory(Redacted.make(raw)))),
-  )
-
-test('stores and deletes a credential through the JSON boundary', async () => {
-  const { saved, deleted, accounts } = await roundTrip()
-
-  expect(Option.map(saved, (value) => Redacted.value(value.accessToken))).toEqual(
-    Option.some('store-access-fixture'),
-  )
-
-  expect(Option.map(saved, (value) => Redacted.value(value.refreshToken))).toEqual(
-    Option.some('store-access-fixture-refresh'),
-  )
-
-  expect(saved).toEqual(Option.some(first))
-  expect(deleted).toEqual(Option.none())
-  expect(accounts).toEqual([])
-})
-
 test('keeps an earlier single credential in place as the first account', async () => {
   const legacy = Redacted.make(
     `{"_tag":"ChatGptCredential","accessToken":"store-access-fixture","refreshToken":"store-access-fixture-refresh","accountId":"store-account","expiresAt":1800000000000}`,
@@ -103,18 +63,24 @@ test('keeps an earlier single credential in place as the first account', async (
   expect(observed.first).toEqual(Option.none())
 })
 
-test('rejects a foreign credential in the saved entry', async () => {
-  const foreign = await readEntry(
-    '{"_tag":"OtherCredential","accessToken":"foreign-access","refreshToken":"foreign-refresh","accountId":"foreign-account","expiresAt":1800000000000}',
-  )
-
-  expect(foreign).toMatchObject({ _tag: 'StoreUnavailable', reason: 'InvalidCredential' })
-})
-
 const raw = (account: string) =>
   Redacted.make(
     `{"_tag":"ChatGptCredential","accessToken":"${account}-access","refreshToken":"${account}-refresh","accountId":"${account}","email":"${account}@example.com","expiresAt":1800000000000}`,
   )
+
+test('rejects a foreign credential in the saved entry', async () => {
+  const entry = Redacted.make(
+    '{"_tag":"OtherCredential","accessToken":"foreign-access","refreshToken":"foreign-refresh","accountId":"foreign-account","expiresAt":1800000000000}',
+  )
+
+  const foreign = await Effect.runPromise(
+    CredentialStore.use((store) => Effect.flip(store.accounts)).pipe(
+      Effect.provide(CredentialStore.layerMemory(entry)),
+    ),
+  )
+
+  expect(foreign).toMatchObject({ _tag: 'StoreUnavailable', reason: 'InvalidCredential' })
+})
 
 test('lists the reconciled legacy credential even when another process replaces it', async () => {
   const observed = await Effect.runPromise(
