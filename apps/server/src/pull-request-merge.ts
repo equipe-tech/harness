@@ -27,6 +27,12 @@ const decodeMutation = Schema.decodeUnknownOption(
   Schema.Struct({ result: Schema.Record(Schema.String, Schema.Unknown) }),
 )
 
+const decodeEnqueue = Schema.decodeUnknownOption(
+  Schema.Struct({
+    result: Schema.Struct({ mergeQueueEntry: Schema.Struct({ id: Schema.NonEmptyString }) }),
+  }),
+)
+
 const decodeAsyncMerge = Schema.decodeUnknownOption(
   Schema.Struct({
     status: Schema.Literals(['pending', 'merged', 'enqueued', 'failed']),
@@ -168,6 +174,7 @@ export const pullRequestWrites = (transport: GitHubTransport, reader: PullReques
     mutation: {
       readonly document: string
       readonly input: Readonly<Record<string, string>>
+      readonly acknowledged: (data: unknown) => Option.Option<unknown>
       readonly outcome: A
     },
     target: PullRequestTarget,
@@ -175,7 +182,7 @@ export const pullRequestWrites = (transport: GitHubTransport, reader: PullReques
   ) =>
     transport.graphql(mutation.document, { input: mutation.input }).pipe(
       Effect.flatMap((reply) =>
-        Option.isSome(decodeMutation(reply.data))
+        Option.isSome(mutation.acknowledged(reply.data))
           ? Effect.succeed(mutation.outcome)
           : Effect.fail(reply.failure),
       ),
@@ -196,7 +203,12 @@ export const pullRequestWrites = (transport: GitHubTransport, reader: PullReques
 
       if (record.isDraft) {
         yield* mutate(
-          { document: markReadyMutation, input: { pullRequestId: record.id }, outcome: true },
+          {
+            document: markReadyMutation,
+            input: { pullRequestId: record.id },
+            acknowledged: decodeMutation,
+            outcome: true,
+          },
           target,
           (fresh) => (fresh.isDraft ? Option.none() : Option.some(true)),
         )
@@ -312,10 +324,11 @@ export const pullRequestWrites = (transport: GitHubTransport, reader: PullReques
 
       const outcome = yield* mutate<'Merged' | 'Queued'>(
         method === null
-          ? { document: enqueueMutation, input, outcome: 'Queued' }
+          ? { document: enqueueMutation, input, acknowledged: decodeEnqueue, outcome: 'Queued' }
           : {
               document: mergeMutation,
               input: { ...input, mergeMethod: method.toUpperCase() },
+              acknowledged: decodeMutation,
               outcome: 'Merged',
             },
         target,

@@ -59,6 +59,8 @@ const merge = (state: World, { queued = false, ...request }: Confirmed) =>
 
 const accepted = reply(0, { data: { result: { pullRequest: { id: 'PR_1' } } } })
 
+const enqueued = reply(0, { data: { result: { mergeQueueEntry: { id: 'MQE_1' } } } })
+
 const pending = reply(0, { status: 'pending', details: { uuid: 'u-1' } })
 
 test.each([
@@ -83,7 +85,7 @@ test.each([
 test('lets the merge queue decide about a blocked pull request', async () => {
   const queued = { isMergeQueueEnabled: true, mergeStateStatus: 'BLOCKED' }
 
-  const result = await merge(single(queued, { enqueuePullRequest: [accepted] }), {
+  const result = await merge(single(queued, { enqueuePullRequest: [enqueued] }), {
     target: target(1),
     base: 'main',
     head: commit(1),
@@ -99,7 +101,7 @@ test.each([
 ])(
   'sends no write after a confirmation of %s when the queue mode changed',
   async (_name, queued, isMergeQueueEnabled) => {
-    const script = { mergePullRequest: [accepted], enqueuePullRequest: [accepted] }
+    const script = { mergePullRequest: [accepted], enqueuePullRequest: [enqueued] }
 
     const result = await merge(single({ isMergeQueueEnabled }, script), {
       target: target(1),
@@ -190,7 +192,7 @@ test('merges one pull request with the head that the person saw', async () => {
 
 test('adds the pull request to the merge queue when the base requires one', async () => {
   const result = await merge(
-    single({ isMergeQueueEnabled: true }, { enqueuePullRequest: [accepted] }),
+    single({ isMergeQueueEnabled: true }, { enqueuePullRequest: [enqueued] }),
     { target: target(1), base: 'main', method: 'Merge', head: commit(1), queued: true },
   )
 
@@ -201,6 +203,19 @@ test('adds the pull request to the merge queue when the base requires one', asyn
   })
 
   expect(JSON.stringify(result.writes[0]?.input)).not.toContain('mergeMethod')
+})
+
+test('reports no queued pull request for a reply without a queue entry', async () => {
+  const empty = reply(0, { data: { result: { mergeQueueEntry: null } } })
+
+  const result = await merge(
+    single({ isMergeQueueEnabled: true }, { enqueuePullRequest: [empty] }),
+    { target: target(1), base: 'main', head: commit(1), queued: true },
+  )
+
+  expect(result.outcome).toMatchObject({ reason: 'Refused' })
+
+  expect(result.writes).toHaveLength(1)
 })
 
 test.each([
