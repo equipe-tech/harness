@@ -446,7 +446,7 @@ test('gives the worker its worktree when a post-checkout hook fails', async () =
   )
 })
 
-test('keeps the files of a worktree that lost its Git link and still starts the next task', async () => {
+test('keeps the files of a worktree that lost its Git link and says how to start again', async () => {
   await run(
     Effect.gen(function* () {
       const { fs, id, committed, record, delegate, checkouts, report } = yield* fixture
@@ -466,7 +466,22 @@ test('keeps the files of a worktree that lost its Git link and still starts the 
       const again = yield* record({ ...task, toolCallId: ToolCallId.make('again') }, {})
 
       expect(yield* Effect.flip(checkouts.begin(id, again, again))).toBeDefined()
+
+      yield* Effect.flip(checkouts.begin(id, again, again))
+
+      expect(yield* checkouts.begin(id, again, again)).toBe(false)
+
+      expect(yield* checkouts.startFailure({ ...task, toolCallId: again.toolCallId })).toEndWith(
+        `\nThe directory ${worktree} holds the worker's files. Move it aside first, then call message_worker to try again.`,
+      )
+
       expect(yield* read(worktree, 'partial.txt')).toBe('partial\n')
+
+      yield* fs.rename(worktree, `${worktree}-aside`)
+
+      const retried = yield* record({ ...task, toolCallId: ToolCallId.make('retried') }, {})
+
+      expect(yield* checkouts.begin(id, retried, retried)).toBe(true)
     }),
   )
 })
@@ -515,7 +530,7 @@ test('gives the next command every change that no recorded reply reported', asyn
       const second = yield* next(task, 'second')
       const start = yield* git(worktree, ['rev-parse', 'HEAD'])
 
-      const note = `This command also includes changes of earlier tasks of this worker that no reply reported to you. If you already applied them, replace ${base} with ${start} in the command.`
+      const note = `Replace ${base} with ${start} in it only if every one of these earlier changes is already in your checkout`
 
       expect(yield* checkouts.describe(second)).toContain(note)
 
@@ -556,6 +571,80 @@ test('reports a failed save, not an unchanged worktree, when the worktree is gon
       expect(yield* report(task)).toBe(
         `Could not save the result of worker worker: The worktree ${worktree} is gone.`,
       )
+    }),
+  )
+})
+
+test('lists every earlier file that the replacement of the base would leave out', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { id, committed, delegate, next, report, checkouts } = yield* fixture
+
+      yield* committed
+
+      const { task, base, worktree } = yield* delegate(id, 'worker')
+
+      yield* write(worktree, { 'one.txt': 'one\n' })
+
+      const second = yield* next(task, 'second')
+
+      yield* write(worktree, { 'two.txt': 'two\n' })
+
+      const third = yield* next(second, 'third')
+      const start = yield* git(worktree, ['rev-parse', 'HEAD'])
+      const earlier = `Earlier changes (2), all listed by git diff --name-status ${base} ${start}:\nA one.txt\nA two.txt`
+
+      expect(yield* checkouts.describe(third)).toContain(earlier)
+
+      yield* write(worktree, { 'three.txt': 'three\n' })
+
+      const reply = yield* report(third)
+
+      expect(reply).toContain('do not run the command unchanged')
+      expect(reply).toContain(earlier)
+      expect(reply.indexOf('git diff --binary')).toBeLessThan(reply.indexOf(earlier))
+    }),
+  )
+})
+
+test('keeps a file written after a reply through an archive, a restart, and the next task', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { fs, database, id, committed, delegate, next, told, checkouts } = yield* fixture
+
+      yield* committed
+
+      const { task, worktree } = yield* delegate(id, 'worker')
+
+      yield* write(worktree, { 'a.txt': 'replied\n' })
+
+      yield* told(task)
+
+      yield* write(worktree, { 'late.txt': 'late\n' })
+
+      const { runId, toolCallId } = task
+
+      yield* Effect.flatMap(ThreadStore, (store) =>
+        store.appendBatch(id, [
+          { _tag: 'TaskFinished', runId, toolCallId },
+          { _tag: 'RunCancelled', runId },
+        ]),
+      ).pipe(Effect.provide(ThreadStore.sqlite(database)))
+
+      yield* Effect.flatMap(ThreadCatalog, (catalog) => catalog.archives.archive(id, 1)).pipe(
+        Effect.provide(threadCatalogLayer(database)),
+      )
+
+      yield* checkouts.release(id)
+
+      expect(yield* fs.exists(worktree)).toBe(false)
+
+      yield* checkouts.recover
+
+      const second = yield* next(task, 'second')
+
+      expect(yield* read(worktree, 'late.txt')).toBe('late\n')
+      expect(yield* checkouts.describe(second)).toContain('\nA late.txt')
     }),
   )
 })

@@ -14,6 +14,7 @@ import { git } from './git-checkout.ts'
 import { isolatedPrompt } from './task-prompt.ts'
 import {
   captureResult,
+  carriedWork,
   changedFiles,
   createRef,
   integrationCommand,
@@ -52,9 +53,6 @@ const callKey = ({
   readonly runId: RunId
   readonly toolCallId: ToolCallId
 }) => JSON.stringify([worker, runId, toolCallId])
-
-const earlierNote = (base: string, start: string) =>
-  `This command also includes changes of earlier tasks of this worker that no reply reported to you. If you already applied them, replace ${base} with ${start} in the command.`
 
 const unclean = (path: string) => (error: unknown) =>
   Effect.logWarning('Could not clean up a task worktree.', { path, error })
@@ -145,21 +143,30 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
   const prepared = (row: TaskWorktree, call: string) =>
     ensure(row).pipe(
       Effect.as(true),
-      Effect.catch((error) => {
-        const attempt = (attempts.get(call) ?? 0) + 1
+      Effect.catch((error) =>
+        Effect.gen(function* () {
+          const attempt = (attempts.get(call) ?? 0) + 1
 
-        attempts.set(call, attempt)
+          attempts.set(call, attempt)
 
-        return attempt < startAttempts
-          ? Effect.fail(error)
-          : catalog.taskWorktrees
-              .setFailure(
-                row.worker,
-                call,
-                `Worker ${row.worker} could not start. Git could not create its worktree in ${startAttempts} attempts: ${failureText(error)}\nCall message_worker to try again.`,
-              )
-              .pipe(Effect.as(false))
-      }),
+          if (attempt < startAttempts) {
+            return yield* Effect.fail(error)
+          }
+
+          const retry =
+            row.ready && (yield* fs.exists(row.path))
+              ? `The directory ${row.path} holds the worker's files. Move it aside first, then call message_worker to try again.`
+              : 'Call message_worker to try again.'
+
+          yield* catalog.taskWorktrees.setFailure(
+            row.worker,
+            call,
+            `Worker ${row.worker} could not start. Git could not create its worktree in ${startAttempts} attempts: ${failureText(error)}\n${retry}`,
+          )
+
+          return false
+        }),
+      ),
     )
 
   const capture = Effect.fnUntraced(function* (task: IsolatedTask, partial: boolean) {
@@ -182,7 +189,12 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
       message: `harness: ${partial ? 'partial result' : 'result'} of worker ${task.worker}`,
     })
 
-    yield* catalog.taskWorktrees.setHead(task.worker, result)
+    if (
+      worktree !== undefined &&
+      Option.getOrUndefined(yield* readRef(worktree, 'HEAD')) === result
+    ) {
+      yield* catalog.taskWorktrees.setHead(task.worker, result)
+    }
 
     return Option.some({ row, base: base.value, ref: refs.result, result })
   })
@@ -336,7 +348,7 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
 
       const { row, base, ref, result } = captured.value
       const { count, lines } = yield* changedFiles(row.repository, base, result)
-      const start = Option.getOrUndefined(yield* readRef(row.repository, taskRefs(task).start))
+      const earlier = yield* carriedWork(row.repository, taskRefs(task), base)
 
       const text = [
         `Worker ${task.worker} ran in its own worktree, isolated from your checkout.${partial ? ' Its result is partial, because it did not finish.' : ''}`,
@@ -345,7 +357,7 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
           ? ['Changed files: none.']
           : [
               `To integrate, run this command in your checkout:\n${integrationCommand(row.root, base, result)}\nIf it fails, run git status before you continue, because some files can already be changed or deleted. Add --reject after apply to apply what fits and write the rest to .rej files.`,
-              ...(start === undefined ? [] : [earlierNote(base, start)]),
+              ...(earlier === undefined ? [] : [earlier]),
               `Changed files (${count}):\n${lines.join('\n')}`,
             ]),
         'The worker does not see changes that you made after its first snapshot.',
@@ -375,8 +387,8 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
         return `It works in its own worktree ${path}. Its new task has not started there.`
       }
 
-      const start = Option.getOrUndefined(yield* readRef(repository, refs.start))
-      const earlier = start === undefined ? '' : `\n${earlierNote(base, start)}`
+      const carried = yield* carriedWork(repository, refs, base)
+      const earlier = carried === undefined ? '' : `\n${carried}`
 
       return `It works in its own worktree ${path}, from base ${base}. Its partial work is saved as ${refs.result} after it stops. If that ref is missing then, the save failed and the files stay in the worktree. To integrate it, run this command in your checkout:\n${integrationCommand(root, base, refs.result)}${earlier}`
     }).pipe(Effect.orElseSucceed(() => 'It works in its own worktree.'))

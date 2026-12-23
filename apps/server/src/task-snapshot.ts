@@ -239,3 +239,22 @@ export const changedFiles = (repository: string, base: string, result: string) =
       }
     }),
   )
+
+const earlierNote = (
+  base: string,
+  start: string,
+  { count, lines }: Effect.Success<ReturnType<typeof changedFiles>>,
+) =>
+  `This command also includes changes of earlier tasks of this worker that no reply reported to you. If you already applied any of them, do not run the command unchanged. Replace ${base} with ${start} in it only if every one of these earlier changes is already in your checkout, because that leaves all of them out. If only some are there, add the missing ones yourself.\nEarlier changes (${count}), all listed by git diff --name-status ${base} ${start}:\n${lines.join('\n')}`
+
+export const carriedWork = Effect.fnUntraced(function* (
+  repository: string,
+  refs: ReturnType<typeof taskRefs>,
+  base: string,
+) {
+  const start = Option.getOrUndefined(yield* readRef(repository, refs.start))
+
+  return start === undefined
+    ? undefined
+    : earlierNote(base, start, yield* changedFiles(repository, base, start))
+})
