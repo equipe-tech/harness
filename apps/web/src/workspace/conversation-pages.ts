@@ -2,7 +2,7 @@ import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/w
 import { Function } from 'effect'
 
 import type { WorkDisplay } from '../settings/preferences.ts'
-import { foldSettledRuns, unfolded } from './run-folds.ts'
+import { foldSettledRuns, isExpanded, unfolded } from './run-folds.ts'
 import type { RunBlock, RunFold, RunFoldChoices } from './run-folds.ts'
 import { isMessage, turnsOf } from './turns.ts'
 import { zenTranscript, zenWorkNotices } from './zen-timeline.ts'
@@ -26,6 +26,8 @@ type Page = {
   readonly continued: boolean
   readonly rows: ReadonlyArray<ConversationEntry>
 }
+
+type Section = (choices: RunFoldChoices) => ReadonlyArray<Page>
 
 const pageSize = 4
 
@@ -69,26 +71,27 @@ const paginate = (
   timeline: ThreadDetail['timeline'],
   mode: 'Coordinator' | 'Worker' | 'Zen',
   display: WorkDisplay,
-  choices: RunFoldChoices,
   question: Pick<ThreadDetail, 'pendingQuestion'> = {},
 ) => {
   const transcript = mode === 'Zen' ? zenTranscript(timeline) : timeline
   const { lead, turns } = turnsOf(transcript)
   const shownSteps = mode === 'Worker' ? allSteps : visibleSteps
-
-  const blocksOf =
-    mode === 'Zen' ? unfolded : foldSettledRuns(turns, { display, choices, shownSteps })
-
+  const blocksOf = mode === 'Zen' ? unfolded : foldSettledRuns(turns, shownSteps)
   const latest = turns.pop()
 
-  const pages = (blocks: ReadonlyArray<RunBlock>, turn?: number) => {
+  const pages = (
+    entries: ThreadDetail['timeline'],
+    turn: number | undefined,
+    continued: boolean,
+    fold?: RunFold,
+  ) => {
     const result: Array<Page> = []
     let rows: Array<ConversationEntry> = []
 
     const startPage = (key: string) => {
       rows = []
 
-      result.push({ key, turn, continued: result.length > 0, rows })
+      result.push({ key, turn, continued: continued || result.length > 0, rows })
     }
 
     const add = (entry: ConversationEntry) => {
@@ -111,41 +114,81 @@ const paginate = (
       }
     }
 
-    for (const { fold, entries } of blocks) {
-      if (fold === undefined) {
-        entries.forEach(addEntry)
-
-        continue
-      }
-
+    if (fold !== undefined) {
       startPage(`fold-${fold.sequence}`)
 
       rows.push(fold)
-
-      if (fold.expanded) {
-        entries.forEach(addEntry)
-      }
-
-      rows = []
     }
+
+    entries.forEach(addEntry)
 
     return result
   }
 
-  return {
-    first: transcript.find(isMessage),
-    history: groupPages([
-      ...pages(unfolded(lead)),
-      ...turns.flatMap((turn) => pages(blocksOf(turn), turn[0]?.sequence)),
-    ]),
-    latest: groupPages(latest === undefined ? [] : pages(blocksOf(latest))),
-    sequence: latest?.[0]?.sequence,
+  const sections = (blocks: ReadonlyArray<RunBlock>, turn?: number) => {
+    const result: Array<Section> = []
+    let plain: Array<TimelineEntry> = []
+    let continued = false
+
+    const closePlain = () => {
+      const closed = pages(plain, turn, continued)
+
+      plain = []
+
+      continued ||= closed.length > 0
+
+      result.push(() => closed)
+    }
+
+    for (const { fold, entries } of blocks) {
+      if (fold === undefined) {
+        plain.push(...entries)
+
+        continue
+      }
+
+      closePlain()
+
+      const follows = continued
+      const collapsed: RunFold = { ...fold, expanded: false }
+      const expanded: RunFold = { ...fold, expanded: true }
+
+      const foldPages = Function.memoize((row: RunFold) =>
+        pages(row.expanded ? entries : [], turn, follows, row),
+      )
+
+      result.push((choices) =>
+        foldPages(isExpanded(fold.sequence, display, choices) ? expanded : collapsed),
+      )
+
+      continued = true
+    }
+
+    closePlain()
+
+    return result
   }
+
+  const first = transcript.find(isMessage)
+
+  const history = [
+    ...sections(unfolded(lead)),
+    ...turns.flatMap((turn) => sections(blocksOf(turn), turn[0]?.sequence)),
+  ]
+
+  const tail = latest === undefined ? [] : sections(blocksOf(latest))
+
+  return (choices: RunFoldChoices) => ({
+    first,
+    history: groupPages(history.flatMap((section) => section(choices))),
+    latest: groupPages(tail.flatMap((section) => section(choices))),
+    sequence: latest?.[0]?.sequence,
+  })
 }
 
 const cachedPages = (mode: Parameters<typeof paginate>[1], display: WorkDisplay) =>
   Function.memoize((timeline: ThreadDetail['timeline']) =>
-    Function.memoize((choices: RunFoldChoices) => paginate(timeline, mode, display, choices)),
+    Function.memoize(paginate(timeline, mode, display)),
   )
 
 const cachedDisplay = (display: WorkDisplay) => ({
@@ -169,7 +212,7 @@ export const conversationPages = (
   if (display === 'Zen') {
     return thread.pendingQuestion === undefined
       ? zenPages(thread.timeline)(noChoices)
-      : paginate(thread.timeline, 'Zen', display, noChoices, thread)
+      : paginate(thread.timeline, 'Zen', display, thread)(noChoices)
   }
 
   const pages = displayPages[display]

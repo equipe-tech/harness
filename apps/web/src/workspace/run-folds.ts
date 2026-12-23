@@ -26,12 +26,17 @@ export const RunFoldChoices = Schema.Record(Schema.String, RunFoldChoice)
 
 export type RunFoldChoices = typeof RunFoldChoices.Type
 
-export type RunBlock = { readonly fold: RunFold | undefined; readonly entries: Timeline }
+export type RunBlock = {
+  readonly fold: Omit<RunFold, 'expanded'> | undefined
+  readonly entries: Timeline
+}
 
-type FoldView = {
-  readonly display: WorkDisplay
-  readonly choices: RunFoldChoices
-  readonly shownSteps: (work: Work) => ReadonlyArray<WorkStep> | undefined
+type ShownSteps = (work: Work) => ReadonlyArray<WorkStep> | undefined
+
+export const isExpanded = (sequence: number, display: WorkDisplay, choices: RunFoldChoices) => {
+  const choice = choices[sequence]
+
+  return choice?.display === display ? choice.expanded : display === 'Full'
 }
 
 const isFinalAnswer = (entry: TimelineEntry) => isAssistantMessage(entry) && entry.final === true
@@ -108,7 +113,7 @@ const endTime = (segment: Timeline, after: TimelineEntry | undefined) => {
   return segment.map(knownEnd).findLast((time) => time !== null) ?? null
 }
 
-const foldDetail = (segment: Timeline, shownSteps: FoldView['shownSteps']) => {
+const foldDetail = (segment: Timeline, shownSteps: ShownSteps) => {
   const calls = segment
     .flatMap((entry) => (entry._tag === 'Work' ? (shownSteps(entry) ?? []) : []))
     .filter((step) => step._tag === 'Tool')
@@ -129,8 +134,8 @@ const segmentFold = (
   turn: Timeline,
   from: number,
   to: number,
-  { display, choices, shownSteps }: FoldView,
-): RunFold | undefined => {
+  shownSteps: ShownSteps,
+): RunBlock['fold'] => {
   const segment = turn.slice(from, to)
   const [first] = segment
 
@@ -142,8 +147,6 @@ const segmentFold = (
     return undefined
   }
 
-  const choice = choices[first.sequence]
-
   const duration = workDuration({
     startedAt: startTime(turn[from - 1], first),
     finishedAt: endTime(segment, turn[to]),
@@ -153,13 +156,12 @@ const segmentFold = (
     _tag: 'RunFold',
     sequence: first.sequence,
     through: segment.at(-1)?.sequence ?? first.sequence,
-    expanded: choice?.display === display ? choice.expanded : display === 'Full',
     title: duration === undefined ? 'Worked' : `Worked for ${duration}`,
     detail: foldDetail(segment, shownSteps),
   }
 }
 
-const turnBlocks = (turn: Timeline, view: FoldView) => {
+const turnBlocks = (turn: Timeline, shownSteps: ShownSteps) => {
   const answered = turn.findLastIndex(isFinalAnswer)
   const limit = answered < 0 ? turn.length : answered
   const blocks: Array<RunBlock> = []
@@ -167,7 +169,7 @@ const turnBlocks = (turn: Timeline, view: FoldView) => {
 
   const close = (to: number) => {
     if (from < to) {
-      blocks.push({ fold: segmentFold(turn, from, to, view), entries: turn.slice(from, to) })
+      blocks.push({ fold: segmentFold(turn, from, to, shownSteps), entries: turn.slice(from, to) })
     }
   }
 
@@ -192,8 +194,8 @@ export const unfolded = (entries: Timeline): ReadonlyArray<RunBlock> => [
   { fold: undefined, entries },
 ]
 
-export const foldSettledRuns = (turns: ReadonlyArray<Timeline>, view: FoldView) => {
+export const foldSettledRuns = (turns: ReadonlyArray<Timeline>, shownSteps: ShownSteps) => {
   const settled = settledTurns(turns)
 
-  return (turn: Timeline) => (settled.has(turn) ? turnBlocks(turn, view) : unfolded(turn))
+  return (turn: Timeline) => (settled.has(turn) ? turnBlocks(turn, shownSteps) : unfolded(turn))
 }

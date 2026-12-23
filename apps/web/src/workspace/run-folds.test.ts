@@ -220,6 +220,34 @@ test('toggles a fold without moving other pages or rebuilding unchanged ones', (
   expect(conversationPages(finished, 'Summary', opened)).toBe(expanded)
 })
 
+test('reuses the pages of unrelated folds and turns when one fold is toggled', () => {
+  const finished = thread([
+    user(1),
+    said(2),
+    work(3),
+    final(4),
+    user(5),
+    said(6),
+    work(7),
+    final(8),
+    user(9),
+    said(10),
+    work(11),
+    final(12),
+  ])
+
+  const collapsed = pagesOf(conversationPages(finished, 'Summary'))
+
+  const reused = (expanded: boolean) =>
+    pagesOf(conversationPages(finished, 'Summary', { 6: { display: 'Summary', expanded } })).map(
+      (page, index) => page === collapsed[index],
+    )
+
+  expect(reused(true)).toEqual([true, true, true, true, false, true, true, true, true])
+
+  expect(reused(false)).toEqual([true, true, true, true, true, true, true, true, true])
+})
+
 test('reports failed and stopped calls and failed background commands on the fold', () => {
   const failed = {
     _tag: 'BackgroundFinished',
