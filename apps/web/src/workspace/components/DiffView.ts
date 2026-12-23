@@ -183,13 +183,14 @@ const tool = <M>(
 const progress = <M>(h: Html.H<M>, view: DiffView<M>) => {
   const { files, total } = view.files
   const viewed = files.filter((file) => viewedFile(view, file)).length
+  const scope = files.length < total ? `${files.length} loaded files` : `${total}`
 
   return h.p
     .class('diff-progress')
     .children(
       h.span.children(counted(total, 'file')),
       view.github !== null &&
-        h.span.class('diff-progress-viewed').children(`${viewed} of ${total} viewed`),
+        h.span.class('diff-progress-viewed').children(`${viewed} of ${scope} viewed`),
     )
 }
 
