@@ -141,10 +141,8 @@ const stages: ReadonlyArray<ReadonlyArray<ReadonlyArray<string>>> = [
     ['bun', 'scripts/hooks/secret-scan.ts', range],
     ['bash', 'scripts/verify.sh'],
   ],
-  [
-    ['bun', 'scripts/ci/run-tests.ts', 'core'],
-    ['bun', 'scripts/ci/run-tests.ts', 'browser'],
-  ],
+  [['bun', 'scripts/ci/run-tests.ts', 'core']],
+  [['bun', 'scripts/ci/run-tests.ts', 'browser']],
 ]
 
 const repositoryVariables = new Set(
