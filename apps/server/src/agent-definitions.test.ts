@@ -2,13 +2,41 @@ import { expect, test } from 'bun:test'
 import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
+import type { ModelCapability } from '@harness/agent-loop/model-provider'
 import { AgentDefinitions } from '@harness/agent-loop/worker-role'
+import type { ThreadSettings } from '@harness/contracts/thread-settings'
 import { ByteSize, Effect, FileSystem, Result } from 'effect'
 
 import { agentCatalog } from './agent-catalog.ts'
 import { agentDefinitionsLayer } from './agent-definitions.ts'
 
 type Roots = { readonly project: string; readonly home: string }
+
+const small: ModelCapability = {
+  id: 'small',
+  name: 'Small',
+  provider: 'Codex',
+  thinkingLevels: ['low'],
+  speeds: ['standard'],
+  imageInput: false,
+  contextWindow: 1024,
+}
+
+const models: ReadonlyArray<ModelCapability> = [
+  small,
+  { ...small, id: 'large', thinkingLevels: ['high'], speeds: ['standard', 'fast'] },
+  { ...small, id: 'old', retired: true },
+  { ...small, id: 'unthinking', thinkingLevels: [] },
+]
+
+const coordinator: ThreadSettings = { model: 'small', thinking: 'low', speed: 'standard' }
+
+const catalogOf = (
+  fs: FileSystem.FileSystem,
+  project: string,
+  home: string,
+  selection = coordinator,
+) => agentCatalog(fs, project, home, models, selection)
 
 const scenario = <A, E>(
   files: Readonly<Record<string, string>>,
@@ -102,7 +130,7 @@ test('lists the usable definitions of a new thread with the project file first',
       'home/notes.txt': 'Not a definition.',
     },
     ({ project, home }) =>
-      Effect.flatMap(FileSystem.FileSystem, (fs) => agentCatalog(fs, project, home)),
+      Effect.flatMap(FileSystem.FileSystem, (fs) => catalogOf(fs, project, home)),
   )
 
   expect(catalog.slice(catalog.indexOf('<available_agents>'))).toBe(
@@ -140,7 +168,7 @@ test('gives project definitions the prompt budget before personal ones', async (
       'project/reviewer.md': 'Review.',
     },
     ({ project, home }) =>
-      Effect.flatMap(FileSystem.FileSystem, (fs) => agentCatalog(fs, project, home)),
+      Effect.flatMap(FileSystem.FileSystem, (fs) => catalogOf(fs, project, home)),
   )
 
   expect(listedNames(catalog).slice(0, 3)).toEqual(['reviewer', 'zeta', 'a000'])
@@ -154,7 +182,7 @@ test('reads at most 100 definition files for a new thread, project files first',
     { ...personalFiles(105, 'Help.'), 'project/zeta.md': 'Check.' },
     ({ project, home }) =>
       Effect.flatMap(FileSystem.FileSystem, (fs) =>
-        agentCatalog(
+        catalogOf(
           {
             ...fs,
             readDirectory: (path) =>
@@ -257,7 +285,7 @@ test.each([
 
       return {
         found: yield* Effect.result(find('reviewer')(roots)),
-        catalog: yield* agentCatalog(fs, roots.project, roots.home),
+        catalog: yield* catalogOf(fs, roots.project, roots.home),
       }
     }),
   )
@@ -291,7 +319,7 @@ test('follows links that stay inside the project or home directory', async () =>
 
       return {
         found: yield* find('reviewer')({ project: alias, home }),
-        catalog: yield* agentCatalog(fs, alias, home),
+        catalog: yield* catalogOf(fs, alias, home),
       }
     }),
   )
@@ -370,6 +398,40 @@ test.each(replacements)('refuses a file that %s', async (_, reason, wrap) => {
   expect(Result.isFailure(found) ? found.failure.message : found).toContain(reason)
 })
 
+test.each([
+  ['names no settings', '', coordinator, undefined],
+  ['names an absent model', 'model: absent', coordinator, 'model'],
+  ['names a retired model', 'model: old', { ...coordinator, model: 'old' }, 'model'],
+  ['names a model with no thinking levels', 'model: unthinking', coordinator, 'model'],
+  ['inherits a retired model', '', { ...coordinator, model: 'old' }, undefined],
+  ['names a model that refuses the inherited level', 'model: large', coordinator, 'thinking'],
+  [
+    'names a model with a level that it accepts',
+    'model: large\nthinking: high',
+    coordinator,
+    undefined,
+  ],
+  [
+    'names a level and speed that the model refuses',
+    'thinking: high\nspeed: fast',
+    coordinator,
+    'thinking, speed',
+  ],
+] as const)(
+  'marks what an agent needs overridden when it %s',
+  async (_, header, selection, overrides) => {
+    const catalog = await scenario(
+      { 'project/reviewer.md': `---\n${header}\n---\nReview.` },
+      ({ project, home }) =>
+        Effect.flatMap(FileSystem.FileSystem, (fs) => catalogOf(fs, project, home, selection)),
+    )
+
+    expect(listedNames(catalog)).toEqual(['reviewer'])
+    expect(/<requires_override>(.*)<\/requires_override>/u.exec(catalog)?.[1]).toBe(overrides)
+    expect(catalog.includes('does not work with the settings')).toBe(overrides !== undefined)
+  },
+)
+
 test('leaves the block out of a new thread when the definitions cannot be listed', async () => {
   const catalog = await scenario({ 'home/explorer.md': 'Explore.' }, ({ project, home }) =>
     Effect.gen(function* () {
@@ -379,7 +441,7 @@ test('leaves the block out of a new thread when the definitions cannot be listed
 
       yield* fs.writeFileString(join(project, '.agents', 'agents'), 'Not a folder.')
 
-      return yield* agentCatalog(fs, project, home)
+      return yield* catalogOf(fs, project, home)
     }),
   )
 
