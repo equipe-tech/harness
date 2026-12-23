@@ -13,7 +13,7 @@ import { Mime } from 'effect/http'
 
 import { within } from './checkout-access.ts'
 import { checkDesktopReport, desktopRevealPath, readDesktopReport } from './desktop-report.ts'
-import { messageFileHandle } from './message-file-handle.ts'
+import { openNoFollow, readFilePrefix } from './no-follow-file.ts'
 import { existingWorktree } from './thread-creation.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
@@ -205,7 +205,7 @@ const openMessageFile = (fs: FileSystem.FileSystem, target: FileTarget) =>
       return yield* denied()
     }
 
-    const file = yield* messageFileHandle(path)
+    const file = yield* openNoFollow(path)
     const stat = Effect.tryPromise({ try: () => file.stat({ bigint: true }), catch: denied })
     const info = yield* stat
 
@@ -239,20 +239,10 @@ const readContent = Effect.fnUntraced(function* ({
   revealPath,
 }: OpenFile): Effect.fn.Return<MessageFile, WorkspaceError> {
   const size = Number(info.size)
-  const bytes = new Uint8Array(size)
-  let offset = 0
+  const bytes = yield* readFilePrefix(file, size).pipe(Effect.mapError(unavailable))
 
-  while (offset < size) {
-    const { bytesRead: count } = yield* Effect.tryPromise({
-      try: () => file.read(bytes.subarray(offset)),
-      catch: unavailable,
-    })
-
-    if (count === 0) {
-      return yield* target.scope === 'Desktop' ? denied() : unavailable()
-    }
-
-    offset += count
+  if (bytes.length !== size) {
+    return yield* target.scope === 'Desktop' ? denied() : unavailable()
   }
 
   const name = basename(path)

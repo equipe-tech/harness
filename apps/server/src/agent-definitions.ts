@@ -7,19 +7,11 @@ import {
   isDefinitionName,
 } from '@harness/agent-loop/worker-role'
 import type { AgentDefinition } from '@harness/agent-loop/worker-role'
-import {
-  Array as Arr,
-  ByteSize,
-  Effect,
-  FileSystem,
-  Layer,
-  Option,
-  Schema,
-  SchemaIssue,
-} from 'effect'
+import { Array as Arr, Effect, FileSystem, Layer, Option, Schema, SchemaIssue } from 'effect'
 
 import { within } from './checkout-access.ts'
 import { frontMatterBlock, parseYaml } from './front-matter.ts'
+import { openNoFollow, readFilePrefix } from './no-follow-file.ts'
 
 const definitionLimit = 64 * 1024
 
@@ -126,30 +118,12 @@ const resolveWithin = (fs: FileSystem.FileSystem, root: string, path: string) =>
   Effect.gen(function* () {
     const real = yield* fs.realPath(path)
 
-    if (!within(yield* fs.realPath(root), real)) {
+    if (!within(root, real)) {
       return yield* invalidDefinition(path)('It links outside its project or home directory.')
     }
 
     return real
   })
-
-const readBounded = (handle: FileSystem.File) =>
-  Effect.gen(function* () {
-    const bytes = new Uint8Array(definitionLimit + 1)
-    let length = 0
-    let count = -1
-
-    while (count !== 0 && length < bytes.length) {
-      count = yield* handle.read(bytes.subarray(length))
-
-      length += count
-    }
-
-    return bytes.subarray(0, length)
-  })
-
-const sameFile = (left: FileSystem.File.Info, right: FileSystem.File.Info) =>
-  left.dev === right.dev && Option.getOrUndefined(left.ino) === Option.getOrUndefined(right.ino)
 
 const readContent = (fs: FileSystem.FileSystem, root: string, file: string) =>
   Effect.gen(function* () {
@@ -157,27 +131,28 @@ const readContent = (fs: FileSystem.FileSystem, root: string, file: string) =>
     const tooLarge = () => invalid('It is larger than 64 KiB.')
     const path = yield* resolveWithin(fs, root, file)
 
-    if ((yield* fs.stat(path)).type !== 'File') {
+    const handle = yield* openNoFollow(path)
+    const opened = yield* Effect.tryPromise(() => handle.stat({ bigint: true }))
+
+    if (!opened.isFile()) {
       return yield* invalid('It is not a file.')
     }
 
-    const handle = yield* fs.open(path)
-    const opened = yield* handle.stat
-    const entry = yield* fs.stat(path)
-
-    if ((yield* fs.realPath(path)) !== path || !sameFile(entry, opened)) {
-      return yield* invalid('It changed while it was opened.')
-    }
-
-    if (opened.type !== 'File') {
-      return yield* invalid('It is not a file.')
-    }
-
-    if (ByteSize.isGreaterThan(opened.size, ByteSize.bytes(definitionLimit))) {
+    if (opened.size > definitionLimit) {
       return yield* tooLarge()
     }
 
-    const bytes = yield* readBounded(handle)
+    const entry = yield* fs.stat(path)
+
+    if (
+      entry.dev !== opened.dev ||
+      !Option.contains(entry.ino, opened.ino) ||
+      (yield* fs.realPath(path)) !== path
+    ) {
+      return yield* invalid('It changed while it was opened.')
+    }
+
+    const bytes = yield* readFilePrefix(handle, definitionLimit + 1)
 
     if (bytes.length > definitionLimit) {
       return yield* tooLarge()
@@ -186,34 +161,38 @@ const readContent = (fs: FileSystem.FileSystem, root: string, file: string) =>
     return new TextDecoder().decode(bytes)
   }).pipe(
     Effect.scoped,
-    Effect.catchTag('PlatformError', () =>
-      Effect.fail(invalidDefinition(file)('It could not be read.')),
+    Effect.mapError((error) =>
+      error instanceof AgentDefinitionError
+        ? error
+        : invalidDefinition(file)('It could not be read.'),
     ),
   )
 
 const readDefinition = (fs: FileSystem.FileSystem, root: string, file: string) =>
   Effect.flatMap(readContent(fs, root, file), (text) => parseDefinition(file, text))
 
-const folderDefinitions = (fs: FileSystem.FileSystem, root: string) => {
-  const folder = join(root, agentsFolder)
+const folderDefinitions = (fs: FileSystem.FileSystem, directory: string) => {
+  const folder = join(directory, agentsFolder)
 
-  return resolveWithin(fs, root, folder).pipe(
-    Effect.flatMap((path) => fs.readDirectory(path)),
+  return Effect.gen(function* () {
+    const root = yield* fs.realPath(directory)
+    const path = yield* resolveWithin(fs, root, folder)
+    const entries = yield* fs.readDirectory(path)
+
+    return entries
+      .flatMap((entry) => {
+        const name = entry.slice(0, -extension.length)
+
+        return entry.endsWith(extension) && isDefinitionName(name)
+          ? [{ name, root, file: join(folder, entry) }]
+          : []
+      })
+      .toSorted((left, right) => left.name.localeCompare(right.name))
+  }).pipe(
     Effect.catchTag('PlatformError', ({ reason }) =>
       reason._tag === 'NotFound'
-        ? Effect.succeed<ReadonlyArray<string>>([])
+        ? Effect.succeed([])
         : Effect.fail(invalidDefinition(folder)('It could not be listed.')),
-    ),
-    Effect.map((entries) =>
-      entries
-        .flatMap((entry) => {
-          const name = entry.slice(0, -extension.length)
-
-          return entry.endsWith(extension) && isDefinitionName(name)
-            ? [{ name, root, file: join(folder, entry) }]
-            : []
-        })
-        .toSorted((left, right) => left.name.localeCompare(right.name)),
     ),
   )
 }

@@ -5,7 +5,7 @@ import { BunServices } from '@effect/platform-bun'
 import type { ModelCapability } from '@harness/agent-loop/model-provider'
 import { AgentDefinitions } from '@harness/agent-loop/worker-role'
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
-import { ByteSize, Effect, FileSystem, Result } from 'effect'
+import { Effect, FileSystem, Result } from 'effect'
 
 import { agentCatalog } from './agent-catalog.ts'
 import { agentDefinitionsLayer } from './agent-definitions.ts'
@@ -187,10 +187,10 @@ test('reads at most 100 definition files for a new thread, project files first',
             ...fs,
             readDirectory: (path) =>
               Effect.map(fs.readDirectory(path), (entries) => entries.toSorted().toReversed()),
-            open: (path, options) => {
+            stat: (path) => {
               opened.push(path)
 
-              return fs.open(path, options)
+              return fs.stat(path)
             },
           },
           project,
@@ -219,27 +219,15 @@ const findThrough = (wrap: Wrap) => (roots: Roots) =>
     )
   })
 
-test('stops reading one byte past the limit when a file grew after it was checked', async () => {
-  let delivered = 0
-
+test('refuses a definition that grows past the limit after the handle size check', async () => {
   const found = await scenario(
-    { 'project/reviewer.md': 'x'.repeat(256 * 1024) },
+    { 'project/reviewer.md': 'Review.' },
     findThrough((fs) => ({
-      open: (path, options) =>
-        Effect.map(fs.open(path, options), (handle) => ({
-          ...handle,
-          stat: Effect.map(handle.stat, (info) => ({ ...info, size: ByteSize.bytes(1) })),
-          read: (buffer: Uint8Array) =>
-            Effect.tap(handle.read(buffer.subarray(0, 4096)), (count) =>
-              Effect.sync(() => {
-                delivered += count
-              }),
-            ),
-        })),
+      stat: (path) =>
+        fs.writeFileString(path, 'x'.repeat(256 * 1024)).pipe(Effect.andThen(fs.stat(path))),
     })),
   )
 
-  expect(delivered).toBe(65_537)
   expect(Result.isFailure(found) ? found.failure.message : found).toContain('larger than 64 KiB')
 })
 
@@ -346,56 +334,65 @@ const restoreFolder = (fs: FileSystem.FileSystem, project: string) =>
     yield* fs.rename(`${folder}-moved`, folder)
   })
 
-const replacements: ReadonlyArray<readonly [string, string, Wrap]> = [
-  [
-    'is linked outside after it was resolved',
-    'changed while it was opened',
-    (fs, { project }) => {
-      let swapped = false
+const swapDuringOpen: Wrap = (fs, { project }) => {
+  let swapped = false
 
-      return {
-        realPath: (path) =>
-          Effect.tap(fs.realPath(path), () => {
-            if (swapped || !path.endsWith('reviewer.md')) {
-              return Effect.void
-            }
-
-            swapped = true
-
-            return linkOutside(fs, project)
-          }),
+  return {
+    realPath: (path) => {
+      if (!path.endsWith('reviewer.md')) {
+        return fs.realPath(path)
       }
-    },
-  ],
-  [
-    'is linked outside only while it is opened',
-    'changed while it was opened',
-    (fs, { project }) => ({
-      open: (path, options) =>
-        linkOutside(fs, project).pipe(
-          Effect.andThen(fs.open(path, options)),
-          Effect.tap(() => restoreFolder(fs, project)),
-        ),
-    }),
-  ],
-  [
-    'becomes a folder before it is opened',
-    'It is not a file',
-    (fs) => ({
-      open: (path, options) =>
-        fs
-          .remove(path)
-          .pipe(Effect.andThen(fs.makeDirectory(path)), Effect.andThen(fs.open(path, options))),
-    }),
-  ],
-]
 
-test.each(replacements)('refuses a file that %s', async (_, reason, wrap) => {
+      if (swapped) {
+        return restoreFolder(fs, project).pipe(Effect.andThen(fs.realPath(path)))
+      }
+
+      swapped = true
+
+      return fs.realPath(path).pipe(Effect.tap(() => linkOutside(fs, project)))
+    },
+  }
+}
+
+test('refuses a parent link restored between the identity and path checks', async () => {
   const found = await scenario({ 'project/reviewer.md': 'Review.' }, (roots) =>
-    outsideOf(roots.project).pipe(Effect.andThen(findThrough(wrap)(roots))),
+    outsideOf(roots.project).pipe(Effect.andThen(findThrough(swapDuringOpen)(roots))),
   )
 
-  expect(Result.isFailure(found) ? found.failure.message : found).toContain(reason)
+  expect(Result.isFailure(found)).toBe(true)
+})
+
+test('refuses a different file at the same path after opening a definition', async () => {
+  const found = await scenario(
+    { 'project/reviewer.md': 'Review.' },
+    findThrough((fs) => ({
+      stat: (path) =>
+        fs
+          .rename(path, path + '.old')
+          .pipe(
+            Effect.andThen(fs.writeFileString(path, 'Replacement.')),
+            Effect.andThen(fs.stat(path)),
+          ),
+    })),
+  )
+
+  expect(Result.isFailure(found) ? found.failure.message : found).toContain(
+    'changed while it was opened',
+  )
+})
+
+test('refuses a definition that is a directory', async () => {
+  const found = await scenario({}, (roots) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+
+      yield* fs.makeDirectory(join(roots.project, agentFile), { recursive: true })
+
+      return yield* Effect.result(find('reviewer')(roots))
+    }),
+  )
+
+  expect(Result.isFailure(found) ? found.failure.message : found).toContain('It is not a file')
 })
 
 test.each([

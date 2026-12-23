@@ -57,7 +57,7 @@ The marks of the block are saved with the system prompt. A later change of the t
 
 A project cannot link to personal definitions, and personal definitions cannot link to files outside the home directory, such as a dotfiles checkout on another volume. When a definition folder cannot be listed, a new thread has no `<available_agents>` block, also for the files of the other folder.
 
-The check is on resolved paths. A process that swaps a link in and out between the checks can still get past it, because Node offers no open call that stays below a directory, as in [ADR-0049](0049-load-directory-instructions-when-tools-touch-a-subdirectory.md). Such a process already runs as the server user.
+Harness resolves each root once per listing. It opens the resolved file without following links in any path component, using the same kernel checks as [message file previews](0062-scope-message-file-previews-to-the-thread.md). A link inserted after resolution cannot redirect the read. If the platform lacks these checks, Harness refuses the definition.
 
 Older builds ignore the `role` field and the `read_only` column. After a rollback, a pending read-only delegation can start as a normal worker, and an existing read-only worker runs with every tool. A worker thread that an older build creates stays writable after an upgrade.
 
