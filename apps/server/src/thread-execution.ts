@@ -418,6 +418,7 @@ export const threadExecutionLayer = <E>(
             Effect.tap(() => Effect.sync(() => changes.publish(id, 'Durable'))),
           ),
         isRunning: (id) => attempts.has(id),
+        attemptOf: (id) => attempts.get(id),
       })
 
       const follow = makeThreadFollow({

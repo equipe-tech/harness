@@ -37,7 +37,9 @@ export const makeQueuedAppend = (
       const write = member.input
       const result = results[index]
 
-      if (result?._tag === 'Committed' && result.receipts.length === write.events.length) {
+      if (result?._tag === 'Superseded') {
+        replies.set(member, Exit.succeed([]))
+      } else if (result?._tag === 'Committed' && result.receipts.length === write.events.length) {
         const reply = yield* Effect.exit(
           Effect.sync(() => {
             committed?.(write)

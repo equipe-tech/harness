@@ -118,10 +118,10 @@ export const observeRun = Layer.effectContext(
         ),
       commitCell: (threadId, data, writes, stopped) =>
         append(threadId, store.commitCell(threadId, data, writes, stopped)),
-      appendBatch: (threadId, events, lastOutput) =>
+      appendBatch: (threadId, events, lastOutput, unless) =>
         appends.withPermit(
           store
-            .appendBatch(threadId, events, lastOutput)
+            .appendBatch(threadId, events, lastOutput, unless)
             .pipe(
               Effect.tap(Effect.forEach((event) => committed(threadId, event), { discard: true })),
               Effect.uninterruptible,

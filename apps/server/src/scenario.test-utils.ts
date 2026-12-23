@@ -1,11 +1,14 @@
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
+import type { ModelRequest } from '@harness/agent-loop/model-provider'
+import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, FileSystem, Layer, Result, Schedule } from 'effect'
+import { Context, Deferred, Effect, FileSystem, Layer, Result, Schedule, Stream } from 'effect'
 import type { Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import { responseEnded } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import type { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 
@@ -48,3 +51,20 @@ export const serve = (database: string, provider: ReturnType<typeof scriptedProv
 
 export const pollUntil = <A, E, R>(read: Effect.Effect<A, E, R>, done: (value: A) => boolean) =>
   read.pipe(Effect.repeat({ schedule: Schedule.spaced('20 millis'), until: done }))
+
+export const submitWhenParked = (
+  execution: ThreadExecution['Service'],
+  request: SubmitThreadInput,
+) =>
+  execution.submit(request).pipe(
+    Effect.retry({
+      while: ({ reason }) => reason === 'Busy',
+      schedule: Schedule.spaced('20 millis'),
+    }),
+  )
+
+export const capture = (requested: Deferred.Deferred<ModelRequest>) => (request: ModelRequest) =>
+  Stream.fromEffect(Deferred.succeed(requested, request)).pipe(
+    Stream.drain,
+    Stream.concat(Stream.make(responseEnded())),
+  )

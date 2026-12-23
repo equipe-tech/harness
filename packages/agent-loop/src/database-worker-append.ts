@@ -13,6 +13,9 @@ import { storeEventPayload } from './stored-tool-output.ts'
 const maxSequenceSql =
   'SELECT COALESCE(MAX(sequence), 0) AS maxSeq FROM thread_events WHERE thread_id = ?'
 
+const supersededSql =
+  "SELECT 1 FROM thread_events WHERE thread_id = ? AND sequence > ? AND json_extract(payload, '$._tag') IN (SELECT value FROM json_each(?)) LIMIT 1"
+
 const insertEventSql =
   'INSERT INTO thread_events (thread_id, sequence, payload, recorded_at, output_zstd) VALUES (?, ?, ?, ?, ?)'
 
@@ -83,13 +86,25 @@ const insertBatch = (
   return { _tag: 'Committed', receipts }
 }
 
+const guardedInsert = (
+  db: Database,
+  member: Extract<ReturnType<typeof prepare>, { _tag: 'Ready' }>,
+): AppendResult => {
+  const guard = member.write.unless
+
+  return guard &&
+    db.query(supersededSql).get(guard.threadId, guard.after, JSON.stringify(guard.tags))
+    ? { _tag: 'Superseded' }
+    : insertBatch(db, member)
+}
+
 const saveMember = (db: Database, member: ReturnType<typeof prepare>, shared: boolean) => {
   if (member._tag === 'Rejected') {
     return member
   }
 
   if (!shared) {
-    return insertBatch(db, member)
+    return guardedInsert(db, member)
   }
 
   db.query('SAVEPOINT append_thread').run()
@@ -97,7 +112,7 @@ const saveMember = (db: Database, member: ReturnType<typeof prepare>, shared: bo
   let result: AppendResult
 
   try {
-    result = insertBatch(db, member)
+    result = guardedInsert(db, member)
   } catch (error) {
     if (!db.inTransaction) {
       throw error

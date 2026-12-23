@@ -119,7 +119,7 @@ export type ModelToolHistory = {
 
 const working = ({ worker }: WorkerCall): ToolOutcome => ({
   _tag: 'Completed',
-  content: `Worker ${worker} is still working. Do not message it. Its result will update automatically. Answer waiting workers now with message_worker, or ask the user first if needed.`,
+  content: `Worker ${worker} is still working. Do not message it. Its result will update automatically. Answer waiting workers now with message_worker, or ask the user first if needed. To stop or redirect it, call stop_worker. If you have nothing else to do, end your response, and its reply resumes you.`,
 })
 
 const unseenReplies = (
@@ -143,7 +143,7 @@ const unseenReplies = (
             key,
             toolCallId: call.toolCallId,
             sequence: result.sequence,
-            late: call.sequence < since,
+            late: call.sequence < since && result.outcome._tag !== 'Cancelled',
           },
         ]
       : []
