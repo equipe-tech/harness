@@ -204,7 +204,12 @@ test('opens at the end or saved offset when a conversation mounted behind Settin
     true,
   )
 
-  await page.evaluate('document.body.style.display = ""')
+  await page.evaluate(`new Promise(resolve => requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      document.body.style.display = ''
+      resolve(true)
+    })
+  }))`)
 
   expect(await waitFor(page, 'Math.abs(answerTop() + 80) < 1')).toBe(true)
 })

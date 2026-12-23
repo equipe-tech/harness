@@ -76,7 +76,7 @@ export const FollowTimeline = Mount.makeStream(
         const glide = timelineGlide(timeline, listening.signal)
 
         const resizes = new ResizeObserver(() => {
-          if (!glide.active()) {
+          if (timeline.clientHeight > 0 && !glide.active()) {
             follow.resized()
           }
         })
