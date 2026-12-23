@@ -1,0 +1,71 @@
+import type { ThreadId } from '@harness/contracts/ids'
+import type {
+  MergeOutcome,
+  MergePullRequest,
+  PullRequestBadge,
+  PullRequestError,
+  PullRequestTarget,
+  ThreadEnvironment,
+} from '@harness/contracts/pull-request'
+import type {
+  DiffFiles,
+  PullRequestChange,
+  PullRequestDetail,
+} from '@harness/contracts/pull-request-detail'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Context, Effect, Layer, Stream } from 'effect'
+
+import { readOnly } from './workspace-unavailable.ts'
+
+type LinkChange = { readonly id: ThreadId; readonly target: PullRequestTarget }
+
+export class PullRequests extends Context.Service<
+  PullRequests,
+  {
+    readonly badges: Stream.Stream<ReadonlyArray<PullRequestBadge>, WorkspaceError>
+    readonly watch: (id: ThreadId) => Stream.Stream<ThreadEnvironment, WorkspaceError>
+    readonly refresh: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
+    readonly detail: (
+      subject: LinkChange,
+    ) => Effect.Effect<PullRequestDetail, WorkspaceError | PullRequestError>
+    readonly files: (
+      subject: LinkChange,
+    ) => Effect.Effect<DiffFiles, WorkspaceError | PullRequestError>
+    readonly checkoutFiles: (id: ThreadId) => Effect.Effect<DiffFiles, WorkspaceError>
+    readonly change: (
+      request: LinkChange & { readonly change: PullRequestChange },
+    ) => Effect.Effect<void, WorkspaceError | PullRequestError>
+    readonly link: (change: LinkChange) => Effect.Effect<void, WorkspaceError | PullRequestError>
+    readonly unlink: (change: LinkChange) => Effect.Effect<void, WorkspaceError>
+    readonly markReady: (
+      change: LinkChange & { readonly head: string },
+    ) => Effect.Effect<void, WorkspaceError | PullRequestError>
+    readonly merge: (
+      request: MergePullRequest,
+    ) => Effect.Effect<MergeOutcome, WorkspaceError | PullRequestError>
+  }
+>()('@harness/server/PullRequests') {
+  static readonly readOnly = (
+    badges: ReadonlyArray<PullRequestBadge> = [],
+    environments: ReadonlyMap<string, ThreadEnvironment> = new Map(),
+  ) =>
+    Layer.succeed(PullRequests, {
+      badges: Stream.concat(Stream.make(badges), Stream.never),
+      watch: (id) => {
+        const environment = environments.get(id)
+
+        return environment === undefined
+          ? Stream.fail(new WorkspaceError({ reason: 'NotFound' }))
+          : Stream.concat(Stream.make(environment), Stream.never)
+      },
+      refresh: () => Effect.void,
+      detail: readOnly,
+      files: readOnly,
+      checkoutFiles: readOnly,
+      change: readOnly,
+      link: readOnly,
+      unlink: readOnly,
+      markReady: readOnly,
+      merge: readOnly,
+    })
+}

@@ -17,15 +17,17 @@ import { contextLabel } from './components/Composer.ts'
 import { modelMenu } from './model-menu.ts'
 import type { ChosenModel } from './model-settings.ts'
 import {
-  NewChatMessage,
   baseBranch,
   canNameWorktree,
-  isPath,
   isWorktreeName,
+  orderedBranches,
+} from './new-chat-checkout.ts'
+import {
+  NewChatMessage,
+  isPath,
   menuEvents,
   menuState,
   modelSettings,
-  orderedBranches,
   projectHint,
   projectsOf,
 } from './new-chat-state.ts'
@@ -161,18 +163,24 @@ export const projectMenu = (
   })
 }
 
+const missingLabel = (model: NewChatModel) => ({
+  label:
+    model.worktree === null
+      ? `Missing branch: ${model.base}`
+      : `Missing worktree: ${model.worktree}`,
+  detail: undefined,
+})
+
+const existingBranchPlace = (checkout: ProjectCheckout, branch: string) =>
+  checkout.current === branch ? 'current checkout' : 'worktree'
+
 const branchLabel = (
   checkout: ProjectCheckout,
   model: NewChatModel,
   choice: Checkout | undefined,
 ) => {
   if (choice === undefined) {
-    const label =
-      model.worktree === null
-        ? `Missing branch: ${model.base}`
-        : `Missing worktree: ${model.worktree}`
-
-    return { label, detail: undefined }
+    return missingLabel(model)
   }
 
   if (choice._tag === 'Worktree') {
@@ -181,6 +189,10 @@ const branchLabel = (
     const label = worktree ? (worktree.branch ?? worktree.name) : choice.path
 
     return { label, detail: 'worktree' }
+  }
+
+  if (choice._tag === 'BranchWorktree') {
+    return { label: choice.branch, detail: existingBranchPlace(checkout, choice.branch) }
   }
 
   if (choice._tag === 'NewWorktree') {
@@ -193,6 +205,12 @@ const branchLabel = (
 
   return { label, detail: undefined }
 }
+
+export const offersBranches = (checkout: ProjectCheckout, choice: Checkout | undefined) =>
+  checkout.branches.length > 0 ||
+  checkout.worktrees.length > 0 ||
+  choice === undefined ||
+  choice._tag === 'BranchWorktree'
 
 export const branchMenu = (
   h: H,
@@ -241,6 +259,10 @@ export const branchMenu = (
   ]
 
   const checked = (value: string) => {
+    if (model.existingBranch !== null) {
+      return false
+    }
+
     if (value === 'current') {
       return choice?._tag === 'Current'
     }

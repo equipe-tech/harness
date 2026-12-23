@@ -553,10 +553,13 @@ test('keeps a thread archived when Git cannot restore its worktree', async () =>
           name: 'harness/busy-branch',
         })
 
-        const elsewhere = join(yield* fs.makeTempDirectoryScoped(), 'elsewhere')
         const outcome = yield* archive.archive(id)
 
-        yield* git(project, ['worktree', 'add', '--quiet', elsewhere, 'harness/busy-branch'])
+        const path = yield* cwdOf(id)
+
+        yield* git(project, ['worktree', 'add', '--quiet', '--detach', path])
+
+        yield* fs.remove(path, { recursive: true })
 
         const refused = yield* archive.unarchive(id).pipe(Effect.flip)
         const listed = yield* reader.readWorkspace()

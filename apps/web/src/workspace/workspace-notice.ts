@@ -17,7 +17,9 @@ export const pendingBubble = <M>(h: Html.H<M>, text: string) =>
     .children(text)
 
 export const preparation = (request: CreateThread | undefined) =>
-  request?.checkout._tag === 'NewWorktree' ? 'Preparing worktree…' : 'Starting chat…'
+  request?.checkout._tag === 'NewWorktree' || request?.checkout._tag === 'BranchWorktree'
+    ? 'Preparing worktree…'
+    : 'Starting chat…'
 
 export const startingConversation = <M, R = never>(
   h: Html.H<M>,

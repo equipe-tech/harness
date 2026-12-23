@@ -113,6 +113,21 @@ _Avoid_: Worker reply, which is the message that returns to the coordinator
 **Automatic branch**:
 A branch Harness names and creates for a new worktree when the user does not choose a name. The catalog records its owner and initial commit.
 
+**Environment**:
+The place where a thread works and its state there: the checkout, its changes, and its pull requests.
+_Avoid_: Sandbox, workspace
+
+**Linked pull request**:
+A pull request that Harness shows on a thread, because the thread's branch is its head or because a person linked it.
+
+**Pull request stack**:
+A chain of pull requests in which each one targets the branch of the one below it. Each pull request in it is a layer.
+_Avoid_: Train, chain
+
+**Review conversation**:
+A group of review comments on one place in the diff of a pull request, which a person can resolve.
+_Avoid_: Thread, review thread
+
 **Archived thread**:
 A thread set aside from the sidebar that does not run. Its history stays complete. A new message unarchives it.
 _Avoid_: Deleted thread, settled thread

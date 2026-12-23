@@ -357,7 +357,7 @@ test('opens commands from Overview in a closable tab without enabling deletion i
 
     yield* play.expect(HtmlLocator.role('button', { name: 'Workers: 1 running' })).toExist()
 
-    yield* play.click(HtmlLocator.role('button', { name: 'Open the workers panel' }))
+    yield* play.click(HtmlLocator.role('button', { name: 'Open the environment panel' }))
 
     yield* play.expect(commandButton('Delete Tests (#42)')).toBeDisabled()
 
@@ -410,7 +410,7 @@ test('stays in Overview after the open command disappears and returns', async ()
       { selected: id },
     )
 
-    yield* play.click(HtmlLocator.role('button', { name: 'Open the workers panel' }))
+    yield* play.click(HtmlLocator.role('button', { name: 'Open the environment panel' }))
 
     yield* play.click(openBuild)
 
@@ -420,7 +420,9 @@ test('stays in Overview after the open command disappears and returns', async ()
 
     yield* play.expect(overview).toHaveAttribute('aria-pressed', 'true')
 
-    yield* play.expect(HtmlLocator.role('button', { name: 'Close the workers panel' })).toExist()
+    yield* play
+      .expect(HtmlLocator.role('button', { name: 'Close the environment panel' }))
+      .toExist()
 
     yield* play.expect(commandButton('View log for Tests (#42)')).toExist()
 
@@ -2087,7 +2089,7 @@ test('saves the latest draft half a second after the first unsaved edit', async 
 
 const workerId = ThreadId.make('mounted-worker')
 const workerNote = 'Reading src/api.'
-const maximize = HtmlLocator.role('button', { name: 'Maximize the workers panel' })
+const maximize = HtmlLocator.role('button', { name: 'Maximize the environment panel' })
 
 const worker: ThreadDetail = {
   ...snapshot,
@@ -2224,7 +2226,7 @@ test('acknowledges coordinator output only after the narrow workers overlay clos
 
     visible = true
 
-    yield* play.click(HtmlLocator.role('button', { name: 'Close the workers panel' }))
+    yield* play.click(HtmlLocator.role('button', { name: 'Close the environment panel' }))
 
     yield* play.expect(transcript).toHaveText(`${answer}${merged}`)
 

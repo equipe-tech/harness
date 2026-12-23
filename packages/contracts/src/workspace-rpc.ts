@@ -28,17 +28,8 @@ import { memoryRpcs } from './memory-rpc.ts'
 import { ListSkills, SearchFiles, SkillSummary } from './mention-sources.ts'
 import { MessageFile } from './message-file.ts'
 import { CreateProject, GitHubOrganizations, ProjectCreation } from './project-creation.ts'
-import {
-  FolderPath,
-  ProjectChoice,
-  ProjectDefaults,
-  ProjectFolder,
-  ProjectName,
-  ProjectNamingChange,
-  ProjectNamingSettings,
-  ProjectSummary,
-  ProjectTarget,
-} from './project-folders.ts'
+import { ProjectChoice } from './project-folders.ts'
+import { projectRpcs } from './project-rpc.ts'
 import {
   AccountChoice,
   AccountSignIn,
@@ -47,6 +38,8 @@ import {
   ProviderUsage,
 } from './provider-account.ts'
 import { Quota } from './provider-quota.ts'
+import { pullRequestDetailRpcs } from './pull-request-detail.ts'
+import { pullRequestLiveRpcs, pullRequestRpcs } from './pull-request.ts'
 import { Questions } from './question.ts'
 import { ContinueWithModel, QuotaPause, SetQuotaResume } from './quota-resume.ts'
 import { ServerStatus } from './server-status.ts'
@@ -361,52 +354,9 @@ export const WorkspaceRpc = RpcGroup.make(
     success: GitHubPreview,
     error: WorkspaceError,
   }),
-  Rpc.make('InspectProjectTarget', {
-    payload: { path: FolderPath },
-    success: ProjectTarget,
-    error: WorkspaceError,
-  }),
-  Rpc.make('BrowseFolders', {
-    payload: { path: Schema.String.check(Schema.isMaxLength(1024)) },
-    success: Schema.Array(ProjectFolder),
-    error: WorkspaceError,
-  }),
-  Rpc.make('AddProject', {
-    payload: { path: FolderPath },
-    success: ProjectChoice,
-    error: WorkspaceError,
-  }),
-  Rpc.make('ListProjects', { success: Schema.Array(ProjectSummary), error: WorkspaceError }),
-  Rpc.make('RenameProject', {
-    payload: { path: Schema.NonEmptyString, name: ProjectName },
-    success: ProjectChoice,
-    error: WorkspaceError,
-  }),
-  Rpc.make('RemoveProject', {
-    payload: { path: Schema.NonEmptyString },
-    error: WorkspaceError,
-  }),
-  Rpc.make('GetProjectDefaults', { success: ProjectDefaults, error: WorkspaceError }),
-  Rpc.make('GetProjectNamingSettings', {
-    payload: { project: FolderPath },
-    success: ProjectNamingSettings,
-    error: WorkspaceError,
-  }),
-  Rpc.make('UpdateProjectNamingSetting', {
-    payload: { project: FolderPath, change: ProjectNamingChange },
-    success: ProjectNamingSettings,
-    error: WorkspaceError,
-  }),
-  Rpc.make('SetProjectNamingSettings', {
-    payload: { project: FolderPath, ...ProjectNamingSettings.fields },
-    success: ProjectNamingSettings,
-    error: WorkspaceError,
-  }),
-  Rpc.make('SetDefaultFolder', {
-    payload: { path: FolderPath },
-    success: ProjectDefaults,
-    error: WorkspaceError,
-  }),
+  ...projectRpcs,
+  ...pullRequestRpcs,
+  ...pullRequestDetailRpcs,
   Rpc.make('SearchFiles', {
     payload: SearchFiles,
     success: Schema.Array(Schema.NonEmptyString),
@@ -458,6 +408,7 @@ export const WorkspaceRpc = RpcGroup.make(
 ).middleware(WorkspaceAccess)
 
 export const WorkspaceLiveRpc = RpcGroup.make(
+  ...pullRequestLiveRpcs,
   WatchBackgroundCommands,
   WatchBackgroundLog,
   Rpc.make('WatchWorkspace', { success: WireWorkspace, error: WorkspaceError, stream: true }),

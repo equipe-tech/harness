@@ -1,11 +1,7 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { InputAttachment } from '@harness/contracts/input-attachment'
 import { CreateThread, ProjectChoice, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type {
-  Checkout,
-  NewChat as NewChatData,
-  ProjectCheckout,
-} from '@harness/contracts/workspace-rpc'
+import type { NewChat as NewChatData, ProjectCheckout } from '@harness/contracts/workspace-rpc'
 import { Option, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { UiSchema } from 'effect/ui'
@@ -29,13 +25,14 @@ import { openDrawer } from './components/ComposerDrawer.ts'
 import { CommandName, commandRows } from './composer-commands.ts'
 import type { ComposerCommand } from './composer-commands.ts'
 import { Caret, closedTrigger, Trigger } from './composer-trigger.ts'
-import { fileChip, fileDrawer, fileQuery, withoutFileChips } from './file-mentions.ts'
+import { fileChip, fileDrawer, fileQuery } from './file-mentions.ts'
 import type { FileSearch } from './file-mentions.ts'
 import { inputRetry } from './input-retry.ts'
 import { ChipTarget, MessageDraft, withLengthNotice } from './message-draft.ts'
 import { accountSettings, draftQuota, pickerAccounts } from './model-accounts.ts'
 import { chosenModel, ModelSettings, modelSummary, pickedModel } from './model-settings.ts'
 import type { ChosenModel } from './model-settings.ts'
+import { checkoutChoice, currentCheckout } from './new-chat-checkout.ts'
 import { NewChatDraft, WorktreeName } from './new-chat-draft.ts'
 import { listsSkills, skillDrawer, slashDrawer } from './skill-mentions.ts'
 import type { SkillList } from './skill-mentions.ts'
@@ -45,8 +42,6 @@ const Menu = Schema.Literals(['Project', 'Branch', 'Machine', 'Model'])
 type Menu = typeof Menu.Type
 
 const Reason = WorkspaceError.fields.reason
-
-export const isWorktreeName = Schema.is(WorktreeName)
 
 export const NewChatMessage = UiSchema.TaggedEnum({
   EditedDraft: { message: MessageDraft, caret: Caret, rejected: FileRejections },
@@ -130,6 +125,8 @@ export const failureCopy = {
   InvalidInput: 'This message or folder could not be accepted.',
   ReadOnly: 'This workspace is read-only.',
   BranchNameConflict: 'That branch name conflicts with an existing branch. Choose another name.',
+  RemoteMissing:
+    'No Git remote of this project points to the repository of this branch. Add it, then try again.',
   UncommittedChanges: 'Commit or stash the changes in this checkout before switching branches.',
   WorkerThread: 'A worker takes messages only from its coordinator.',
   Archived: 'This thread is archived.',
@@ -185,63 +182,10 @@ export const chosenProject = (
   return paths.find((path) => path === initial) ?? paths[0]
 }
 
-export const baseBranch = (checkout: ProjectCheckout, model: Pick<NewChatModel, 'base'>) => {
-  if (model.base !== null) {
-    return checkout.branches.find((branch) => branch === model.base) ?? null
-  }
-
-  return checkout.current !== null && checkout.branches.includes(checkout.current)
-    ? checkout.current
-    : (checkout.branches[0] ?? null)
-}
-
-export const checkoutChoice = (
-  checkout: ProjectCheckout | undefined,
-  model: Pick<NewChatModel, 'base' | 'newWorktree' | 'worktree'>,
-): Checkout | undefined => {
-  if (checkout === undefined) {
-    return undefined
-  }
-
-  if (model.worktree !== null) {
-    return checkout.worktrees.some(({ path }) => path === model.worktree)
-      ? { _tag: 'Worktree', path: model.worktree }
-      : undefined
-  }
-
-  const base = baseBranch(checkout, model)
-
-  if (base === null) {
-    return model.base === null ? { _tag: 'Current' } : undefined
-  }
-
-  if (model.newWorktree) {
-    return { _tag: 'NewWorktree', base }
-  }
-
-  return base === checkout.current ? { _tag: 'Current' } : { _tag: 'Branch', branch: base }
-}
-
-export const requestedCheckout = (checkout: ProjectCheckout | undefined, model: NewChatModel) => {
-  const choice = checkoutChoice(checkout, model)
-
-  return choice?._tag === 'NewWorktree' && model.branchName !== null
-    ? { ...choice, name: model.branchName }
-    : choice
-}
-
 type NewChatLoaded = {
   readonly newChat: AsyncResult.AsyncResult<NewChatData, WorkspaceError>
   readonly checkout: AsyncResult.AsyncResult<ProjectCheckout, WorkspaceError>
 }
-
-export const currentCheckout = (
-  checkout: NewChatLoaded['checkout'],
-  project: string | undefined,
-) =>
-  AsyncResult.isSuccess(checkout) && !checkout.waiting && checkout.value.project === project
-    ? checkout.value
-    : undefined
 
 const newChatScope = (model: NewChatModel, loaded: NewChatLoaded, initial: string | null) => {
   const project = AsyncResult.isSuccess(loaded.newChat)
@@ -282,66 +226,6 @@ export const newChatSkillList = (
 }
 
 export const closedMenu = { open: null, search: '' }
-
-const unchipped = (model: NewChatModel, moved: boolean) =>
-  moved ? { message: withoutFileChips(model.message) } : {}
-
-export const projectPick = (
-  model: NewChatModel,
-  shown: string | null | undefined,
-  project: string,
-  initial: string | null,
-) => ({
-  ...unchipped(model, project !== shown),
-  error: null,
-  ...(project !== shown && { branchName: null }),
-  project,
-  pickedFor: initial,
-  base: null,
-  worktree: null,
-})
-
-export const canNameWorktree = (model: NewChatModel) =>
-  model.newWorktree && model.worktree === null && !model.sending
-
-export const checkoutPick = (model: NewChatModel, value: string | null) => {
-  if (value === 'current') {
-    return {
-      ...unchipped(model, true),
-      base: null,
-      branchName: null,
-      newWorktree: false,
-      worktree: null,
-    }
-  }
-
-  if (value === 'worktree:new') {
-    return {
-      ...unchipped(model, true),
-      branchName: null,
-      newWorktree: !model.newWorktree || model.worktree !== null,
-      worktree: null,
-    }
-  }
-
-  if (value?.startsWith('existing:')) {
-    const worktree = value.slice('existing:'.length)
-
-    return { ...unchipped(model, worktree !== model.worktree), branchName: null, worktree }
-  }
-
-  if (value?.startsWith('branch:')) {
-    const base = value.slice('branch:'.length)
-
-    return {
-      ...unchipped(model, base !== model.base || model.worktree !== null),
-      base,
-      worktree: null,
-    }
-  }
-
-  return {}
-}
 
 type MenuState = { readonly open: boolean; readonly search: string }
 
@@ -448,11 +332,6 @@ export const sendBlocked = (model: NewChatModel, available: boolean) =>
   model.sending ||
   isUploading(model) ||
   !hasSendableContent({ text: model.message.text, images: model.images })
-
-export const orderedBranches = (checkout: ProjectCheckout, base: string | null) =>
-  base === null
-    ? checkout.branches
-    : [base, ...checkout.branches.filter((branch) => branch !== base)]
 
 export const projectHint = (projects: ReadonlyArray<ProjectChoice>, project: ProjectChoice) =>
   projects.filter(({ name }) => name === project.name).length > 1

@@ -1,6 +1,8 @@
 import { Schema } from 'effect'
 
-const WorktreeName = Schema.NonEmptyString.check(
+import { GitHubRemote } from './github-links.ts'
+
+const BranchName = Schema.NonEmptyString.check(
   Schema.isTrimmed(),
   Schema.isPattern(/^[^ ~^:?*[\\\p{Cc}\p{Cs}\p{Zl}\p{Zp}]+$/u),
   Schema.makeFilter(
@@ -20,8 +22,9 @@ const WorktreeName = Schema.NonEmptyString.check(
 export const Checkout = Schema.TaggedUnion({
   Current: {},
   Branch: { branch: Schema.NonEmptyString },
-  NewWorktree: { base: Schema.NonEmptyString, name: Schema.optionalKey(WorktreeName) },
+  NewWorktree: { base: Schema.NonEmptyString, name: Schema.optionalKey(BranchName) },
   Worktree: { path: Schema.NonEmptyString },
+  BranchWorktree: { branch: BranchName, repository: Schema.optionalKey(GitHubRemote) },
 })
 
 export type Checkout = typeof Checkout.Type

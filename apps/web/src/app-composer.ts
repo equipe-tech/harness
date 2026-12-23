@@ -23,7 +23,7 @@ import {
   openedChat,
 } from './app-thread-navigation.ts'
 import type { PickedImage } from './workspace/attachment-draft.ts'
-import { CancelThreadRun, UploadImage } from './workspace/components/Composer.ts'
+import { CancelThreadRun } from './workspace/components/Composer.ts'
 import { hasDrawerChoice } from './workspace/components/ComposerDrawer.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
 import {
@@ -31,6 +31,7 @@ import {
   startedArchiveChange,
   withoutArchiveError,
 } from './workspace/components/ThreadArchive.ts'
+import { UploadImage } from './workspace/components/UploadImage.ts'
 import { commandMessage } from './workspace/composer-commands.ts'
 import {
   closedTrigger,
@@ -42,6 +43,7 @@ import {
 } from './workspace/composer-trigger.ts'
 import type { Trigger } from './workspace/composer-trigger.ts'
 import { editedChips } from './workspace/image-chips.ts'
+import { holdsOnlyBranch } from './workspace/new-chat-draft.ts'
 import { movedRecall, steppedPrompt } from './workspace/prompt-history.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
@@ -252,9 +254,19 @@ export const startupUpdates = {
   ),
 }
 
-export const startedChat = AppDef.update('StartedChat', ($, { project }) =>
-  $.evolve({ ...openedChat($.queries, project, $.model.creating !== null), ...navigated }),
-)
+export const startedChat = AppDef.update('StartedChat', ($, { project }) => {
+  const opened = { ...openedChat($.queries, project, $.model.creating !== null), ...navigated }
+
+  return holdsOnlyBranch($.model.newChatDraft)
+    ? $.evolve({
+        ...opened,
+        chatStart: (start) => start + 1,
+        newChatDraft: null,
+        newChatRevision: (revision) => revision + 1,
+        newChatSave: 'Dirty',
+      })
+    : $.evolve(opened)
+})
 
 export const requestedStop = AppDef.update('RequestedStop', ($, { id, runId }) =>
   startingThread($.queries, id) || stopBlocksRun($.model.stops[id] ?? idleStop, runId)

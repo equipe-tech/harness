@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test'
 
 import type { NewChat } from '@harness/contracts/workspace-rpc'
 
-import { checkoutChoice, chosenProject } from './new-chat-state.ts'
+import { checkoutChoice } from './new-chat-checkout.ts'
+import { chosenProject } from './new-chat-state.ts'
 
 const data: NewChat = {
   quotas: {},
@@ -42,7 +43,7 @@ test('does not retarget a restored draft when its project is no longer listed', 
 })
 
 test('starts in the current checkout of a repository without commits', () => {
-  const model = { base: null, newWorktree: true, worktree: null }
+  const model = { base: null, newWorktree: true, worktree: null, existingBranch: null }
 
   const unborn = { project: '/work/ledger', current: 'main', branches: [], worktrees: [] }
 

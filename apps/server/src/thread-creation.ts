@@ -15,6 +15,7 @@ import {
 import { Context, Effect, Fiber, FileSystem, Layer, Option } from 'effect'
 
 import { agentCatalog } from './agent-catalog.ts'
+import { fetchBranchAhead, placeOnBranch } from './existing-branch.ts'
 import {
   branchExists,
   cleanCheckout,
@@ -92,7 +93,10 @@ export const threadCreationLayer = <E>(
 
       const nameBranch = suggest && automaticBranchName(catalog, reclaim, execution, fs, suggest)
 
-      const checkout = ({ project, checkout: choice, inputId }: CreateThread) =>
+      const checkout = (
+        { project, checkout: choice, inputId }: CreateThread,
+        fetched: Option.Option<string>,
+      ) =>
         Effect.gen(function* () {
           if (choice._tag === 'Current') {
             return { cwd: project, automaticBranch: undefined }
@@ -103,6 +107,21 @@ export const threadCreationLayer = <E>(
               cwd: yield* existingWorktree(catalog, reclaim, project, choice.path),
               automaticBranch: undefined,
             }
+          }
+
+          if (choice._tag === 'BranchWorktree') {
+            const cwd = yield* placeOnBranch({
+              project,
+              branch: choice.branch,
+              repository: choice.repository,
+              root: worktrees(project),
+              catalog,
+              reclaim,
+              fetched,
+              inputId,
+            })
+
+            return { cwd, automaticBranch: undefined }
           }
 
           const branches = yield* localBranches(project).pipe(
@@ -208,6 +227,8 @@ export const threadCreationLayer = <E>(
             return yield* new WorkspaceError({ reason: 'InvalidSettings' })
           }
 
+          const fetched = yield* fetchBranchAhead(request.project, request.checkout)
+
           const placed = Effect.gen(function* () {
             const personal = yield* personalInstructions(home).pipe(
               unreadable,
@@ -222,7 +243,7 @@ export const threadCreationLayer = <E>(
               request.mentions ?? [],
             )
 
-            const { cwd, automaticBranch } = yield* checkout(request)
+            const { cwd, automaticBranch } = yield* checkout(request, fetched)
 
             const { mentions, available } = yield* located(cwd)
 

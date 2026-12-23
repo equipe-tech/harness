@@ -5,6 +5,7 @@ import { AppMessage, commandListFor } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { activeCommand } from './workspace/background-commands.ts'
 import { commandTray } from './workspace/components/BackgroundCommands.ts'
+import { composerPullRequest } from './workspace/components/PullRequestMark.ts'
 import { commandBadge, workerBadge, workerTray } from './workspace/components/Workers.ts'
 import type { WorkerActions } from './workspace/components/Workers.ts'
 import { isActiveWorker } from './workspace/worker-panel.ts'
@@ -46,6 +47,15 @@ const commandSlots = (h: H, thread: ThreadDetail, state: AppModel, live: boolean
     : { commands: commandBadge(h, commands.length, workerActions) }
 }
 
+const pullRequestPill = (h: H, { id, coordinator }: ThreadDetail, state: AppModel) => {
+  const badge = coordinator === undefined ? state.pullRequestBadges[id] : undefined
+
+  return (
+    badge &&
+    composerPullRequest(h, badge, AppMessage.OpenedPullRequestView({ view: 'PullRequest' }))
+  )
+}
+
 export const activitySlots = (
   h: H,
   thread: ThreadDetail,
@@ -54,17 +64,24 @@ export const activitySlots = (
   live: boolean,
 ) => {
   if (thread.archivedAt !== undefined) {
-    return { badge: undefined, commands: undefined, tray: undefined }
+    return { pullRequest: undefined, badge: undefined, commands: undefined, tray: undefined }
   }
+
+  const pullRequest = pullRequestPill(h, thread, state)
 
   const { workerPanel: panel, sidebarNow: now } = state
   const { commands, tray } = commandSlots(h, thread, state, live)
 
   if (!workers.some(isActiveWorker)) {
-    return { badge: undefined, commands, tray }
+    return { pullRequest, badge: undefined, commands, tray }
   }
 
   return panel.tray === 'Workers'
-    ? { badge: undefined, commands, tray: workerTray(h, workers, panel, now, workerActions) }
-    : { badge: workerBadge(h, workers, workerActions), commands, tray }
+    ? {
+        pullRequest,
+        badge: undefined,
+        commands,
+        tray: workerTray(h, workers, panel, now, workerActions),
+      }
+    : { pullRequest, badge: workerBadge(h, workers, workerActions), commands, tray }
 }

@@ -49,9 +49,12 @@ const closedWorkerPanel = AppDef.update('ClosedWorkerPanel', ($) => {
   const panel = $.model.workerPanel
   const next = { ...closedPanel(panel), tray: panel.tray }
 
-  return panel.resize === null
-    ? $.evolve({ workerPanel: next })
-    : $.evolve({ workerPanel: next }).run(savedPanelWidth(next))
+  const closed = $.evolve({
+    workerPanel: next,
+    pullRequests: (pullRequests) => ({ ...pullRequests, menu: null }),
+  })
+
+  return panel.resize === null ? closed : closed.run(savedPanelWidth(next))
 })
 
 export const shellLayoutUpdates = {

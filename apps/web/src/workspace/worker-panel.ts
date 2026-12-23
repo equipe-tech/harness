@@ -9,11 +9,13 @@ export const panelWidthLimits = { min: 320, max: 640, step: 16 }
 
 export const overlaidPanelQuery = '(max-width: 1020px)'
 
+export const PullRequestView = Schema.Literals(['PullRequest', 'Changes'])
+
 export const WorkerPanel = Schema.Struct({
   tray: Schema.NullOr(Schema.Literals(['Workers', 'Commands'])),
   open: Schema.Boolean,
   worker: Schema.NullOr(ThreadId),
-  view: Schema.Literals(['Overview', 'Worker', 'Command']),
+  view: Schema.Literals(['Overview', ...PullRequestView.literals, 'Worker', 'Command']),
   command: Schema.NullOr(CommandTarget),
   maximized: Schema.Boolean,
   width: Schema.Number,
@@ -51,6 +53,14 @@ export const openedOverview = (panel: WorkerPanel): WorkerPanel => ({
   open: true,
   view: 'Overview',
 })
+
+export const openedPullRequestView = (
+  panel: WorkerPanel,
+  view: typeof PullRequestView.Type,
+): WorkerPanel => ({ ...panel, tray: null, open: true, view })
+
+export const showsPullRequest = ({ open, view }: WorkerPanel) =>
+  open && (view === 'PullRequest' || view === 'Changes')
 
 export const closedCommandTab = (panel: WorkerPanel): WorkerPanel => ({
   ...panel,

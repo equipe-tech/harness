@@ -9,6 +9,7 @@ import { styleLength } from '#components/StyleLength'
 
 import { appHead, changedAttention } from './app-attention.ts'
 import { commandUpdates, DeleteBackgroundCommand } from './app-background.ts'
+import { openedBranchChat } from './app-branch-chat.ts'
 import {
   changedModelMenu,
   closedDrawer,
@@ -22,6 +23,7 @@ import {
 } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
 import { desktopUpdateUpdates } from './app-desktop-update.ts'
+import { pullRequestMergeDialog } from './app-environment.ts'
 import { shellLayoutUpdates } from './app-layout.ts'
 import { content, navigation } from './app-navigation.ts'
 import { notificationUpdates } from './app-notifications.ts'
@@ -40,6 +42,10 @@ import {
   startedProjectRename,
   submittedProjectName,
 } from './app-projects.ts'
+import { pullRequestActionUpdates } from './app-pull-request-actions.ts'
+import { pullRequestAgentUpdates } from './app-pull-request-agent.ts'
+import { pullRequestPageUpdates } from './app-pull-request-page.ts'
+import { pullRequestWatchUpdates } from './app-pull-request-watch.ts'
 import { deletionThread, selectedId, startingThread, titledWorkspace } from './app-queries.ts'
 import { changedDraft, savedDraftUpdates } from './app-saved-drafts.ts'
 import {
@@ -56,7 +62,9 @@ import { threadChangeUpdates } from './app-thread-changes.ts'
 import { navigated, threadNavigationUpdates } from './app-thread-navigation.ts'
 import { threadOrganizationUpdates } from './app-thread-organization.ts'
 import { RenameProject } from './projects/project-commands.ts'
+import { GetDiffFiles } from './queries/GetDiffFiles.ts'
 import { GetNewChat } from './queries/GetNewChat.ts'
+import { GetPullRequestDetail } from './queries/GetPullRequestDetail.ts'
 import { GetThread } from './queries/GetThread.ts'
 import { ListSkills } from './queries/ListSkills.ts'
 import { SearchFiles } from './queries/SearchFiles.ts'
@@ -64,7 +72,7 @@ import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { defaultPreferences, notificationPreferences } from './settings/preferences.ts'
 import { AnnounceQuota } from './settings/quota-alerts.ts'
 import { addedImages, failedImage, removedImage } from './workspace/attachment-draft.ts'
-import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
+import { CancelThreadRun, SendThreadInput } from './workspace/components/Composer.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
 import {
   ArchiveThread,
@@ -77,7 +85,9 @@ import {
   GetThreadDeletion,
   openedDeletion,
 } from './workspace/components/ThreadDeletion.ts'
+import { UploadImage } from './workspace/components/UploadImage.ts'
 import { uploadedChipImage, withChipsOfImages } from './workspace/image-chips.ts'
+import { pullRequestLayers } from './workspace/pull-request-commands.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { restoredDrafts, SaveDraft, SaveNewChatDraft } from './workspace/saved-drafts.ts'
 import { TimelinePositions } from './workspace/services/TimelinePositions.ts'
@@ -109,6 +119,7 @@ export const AppNoDeps = AppDef.make({
     ...threadNavigationUpdates,
     ...startupUpdates,
     StartedChat: startedChat,
+    OpenedBranchChat: openedBranchChat,
     ChangedProjectMenu: changedProjectMenu,
     PickedProjectSource: pickedProjectSource,
     ClosedProjectSource: closedProjectSource,
@@ -298,6 +309,10 @@ export const AppNoDeps = AppDef.make({
         workerPanel: (panel) => ({ ...panel, tray: panel.tray === 'Commands' ? null : 'Commands' }),
       }),
     ...commandUpdates,
+    ...pullRequestWatchUpdates,
+    ...pullRequestActionUpdates,
+    ...pullRequestAgentUpdates,
+    ...pullRequestPageUpdates,
     RetriedCommands: ($) => $.evolve({ commandAttempt: (attempt) => attempt + 1 }),
     OpenedCommand: ($, { target }) =>
       $.evolve({
@@ -355,7 +370,12 @@ export const AppNoDeps = AppDef.make({
     const { workspace, thread } = h.queries
     const state = { ...model, selected: selectedId(workspace, model, h.props.selected) ?? null }
     const titled = titledWorkspace(workspace, state)
-    const dock = workerDock(h, workspace, thread, h.queries.worker, state)
+
+    const dock = workerDock(h, workspace, thread, h.queries.worker, state, {
+      detail: h.queries.pullRequestDetail,
+      files: h.queries.diffFiles,
+    })
+
     const maximized = dock !== undefined && model.workerPanel.maximized
 
     return h.div
@@ -380,6 +400,7 @@ export const AppNoDeps = AppDef.make({
           closed: AppMessage.ClosedDeletion(),
           confirmed: AppMessage.ConfirmedDelete(),
         }),
+        pullRequestMergeDialog(h, state, workspace),
         appProjectDialog(h, model),
         model.preferences.inAppNotifications &&
           notificationToasts(
@@ -399,6 +420,8 @@ export const App = AppNoDeps.pipe(
       WatchWorkspace.layer,
       DeleteBackgroundCommand.layer,
       GetNewChat.layer,
+      GetPullRequestDetail.layer,
+      GetDiffFiles.layer,
       GetThread.layer,
       TimelinePositions.layer,
       SearchFiles.layer,
@@ -416,6 +439,7 @@ export const App = AppNoDeps.pipe(
       SaveShellLayout.layer,
       SaveNewChatDraft.layer,
       ...threadOrganizationLayers,
+      ...pullRequestLayers,
       settingsLayer,
     ).pipe(Layer.provideMerge(WorkspaceClient.layer), Layer.provideMerge(Toaster.layer)),
   ),

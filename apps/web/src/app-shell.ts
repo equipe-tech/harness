@@ -1,8 +1,13 @@
+import type { Scope } from 'effect'
+import type { HttpClient } from 'effect/http'
 import { AsyncResult } from 'effect/reactivity'
 
 import { resizer } from '#components/Resizer'
 
 import { workerActions } from './app-activity.ts'
+import { environmentSections } from './app-environment.ts'
+import type { PageQueries } from './app-pull-request-page-view.ts'
+import { pullRequestTabs } from './app-pull-request-view.ts'
 import { canAcknowledge, openThread } from './app-sheet.ts'
 import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage, commandListFor } from './app-state.ts'
@@ -52,6 +57,7 @@ export const workerDock = (
   thread: ThreadResult,
   worker: ThreadResult,
   state: AppModel,
+  pullRequest: PageQueries,
 ) => {
   const coordinator = openThread(thread, state.selected)
 
@@ -64,7 +70,7 @@ export const workerDock = (
     return undefined
   }
 
-  return workerPanel(
+  return workerPanel<typeof AppMessage.Type, HttpClient.HttpClient | Scope.Scope>(
     h,
     {
       id: coordinator.id,
@@ -76,6 +82,8 @@ export const workerDock = (
       detail: worker,
       markRead: canAcknowledge(state, workspace, worker),
       workDisplay: state.preferences.workDisplay,
+      environment: environmentSections(h, workspace, coordinator, state),
+      pullRequest: pullRequestTabs(h, workspace, coordinator, state, pullRequest),
     },
     workerActions,
   )

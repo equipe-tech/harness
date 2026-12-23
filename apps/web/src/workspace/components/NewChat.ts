@@ -38,6 +38,14 @@ import {
 import { editedChips, uploadedChipImage, withChipsOfImages } from '../image-chips.ts'
 import { emptyMessage } from '../message-draft.ts'
 import {
+  canNameWorktree,
+  checkoutChoice,
+  checkoutPick,
+  currentCheckout,
+  projectPick,
+  requestedCheckout,
+} from '../new-chat-checkout.ts'
+import {
   blankNewChatDraft,
   changedNewChatDraft,
   NewChatDraft,
@@ -47,6 +55,7 @@ import {
   branchMenu,
   machineMenu,
   modelChoiceMenu,
+  offersBranches,
   projectMenu,
   projectSources,
 } from '../new-chat-menus.ts'
@@ -54,13 +63,9 @@ import { newChatQueries } from '../new-chat-queries.ts'
 import {
   NewChatMessage,
   NewChatModel,
-  canNameWorktree,
   chatChoices,
-  checkoutChoice,
-  checkoutPick,
   chosenProject,
   closedMenu,
-  currentCheckout,
   composerNotice,
   initialNewChat,
   modelSettings,
@@ -68,8 +73,6 @@ import {
   newChatDrawer,
   newChatModel,
   pickedChatSettings,
-  projectPick,
-  requestedCheckout,
   sendBlocked,
 } from '../new-chat-state.ts'
 import { newChatSubmission } from '../new-chat-submission.ts'
@@ -85,10 +88,10 @@ import {
   fieldDrop,
   imageDropArea,
   sendButton,
-  UploadImage,
 } from './Composer.ts'
 import type { ImageControls } from './Composer.ts'
 import { fieldDrawer, hasDrawerChoice } from './ComposerDrawer.ts'
+import { UploadImage } from './UploadImage.ts'
 import { usageMeter } from './UsageMeter.ts'
 
 export const NewChatEvents = UiSchema.TaggedEnum({
@@ -332,9 +335,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
       ],
       context: [
         projectMenu(h, data, model, project, availableFolders(h.queries.folders)),
-        loaded &&
-          (loaded.branches.length > 0 || loaded.worktrees.length > 0 || checkout === undefined) &&
-          branchMenu(h, loaded, model, checkout),
+        loaded && offersBranches(loaded, checkout) && branchMenu(h, loaded, model, checkout),
         machineMenu(h, data, model),
         sendButton(h, {
           sending: model.sending,
@@ -385,6 +386,7 @@ const updateChat = NewChatDef.update({
       ? $.evolve({
           message: emptyMessage,
           branchName: null,
+          existingBranch: null,
           trigger: closedTrigger,
           submitted: null,
           sending: false,

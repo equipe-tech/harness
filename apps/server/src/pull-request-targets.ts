@@ -1,0 +1,90 @@
+import type { GitHubRemote } from '@harness/contracts/github-links'
+import { activePullRequest } from '@harness/contracts/pull-request'
+import type { PullRequest } from '@harness/contracts/pull-request'
+
+import { repositoryKey } from './checkout-refs.ts'
+import type { ReadFacts } from './pull-request-schedule.ts'
+import { pullRequestKey } from './pull-request-store.ts'
+import type { ThreadCheckout } from './thread-checkouts.ts'
+import type { SavedPullRequests } from './thread-pull-requests.ts'
+
+export type ReadTarget = {
+  readonly key: string
+  readonly repository: GitHubRemote
+  readonly branch?: string
+  readonly number?: number
+  readonly facts: ReadFacts
+}
+
+export const branchKey = (repository: string, branch: string) => `${repository}|${branch}`
+
+const checking = (pullRequest: PullRequest) =>
+  pullRequest.checks === 'Pending' ||
+  (pullRequest.stack?.layers.some(
+    (layer) => activePullRequest(layer) && layer.checks === 'Pending',
+  ) ??
+    false)
+
+const factsOf = (
+  checkout: ThreadCheckout,
+  pullRequests: ReadonlyArray<PullRequest>,
+  ended: boolean,
+): ReadFacts => ({
+  watched: false,
+  urgent: pullRequests.some(checking),
+  activeAt: Math.max(checkout.activeAt ?? 0, ...pullRequests.map(({ updatedAt }) => updatedAt)),
+  ended,
+})
+
+export const readTargets = (
+  checkout: ThreadCheckout,
+  saved: SavedPullRequests,
+): ReadonlyArray<ReadTarget> => {
+  if (checkout.archivedAt !== null || checkout.coordinator !== null) {
+    return []
+  }
+
+  const links = [...saved.links(checkout.id).values()].flatMap((link) =>
+    link.dismissed === 0 ? [{ link, pullRequest: saved.observation(link) }] : [],
+  )
+
+  const numbered = links.map(({ link: { owner, name, number }, pullRequest }) => ({
+    key: pullRequestKey({ owner, name, number }),
+    repository: { owner, name },
+    number,
+    facts: factsOf(
+      checkout,
+      pullRequest === undefined ? [] : [pullRequest],
+      pullRequest !== undefined && !activePullRequest(pullRequest),
+    ),
+  }))
+
+  const { head } = checkout
+
+  if (head === null || head.repository === null || head.onDefault) {
+    return numbered
+  }
+
+  const onBranch = links.flatMap(({ link, pullRequest }) =>
+    link.branch === head.headBranch || pullRequest?.branch === head.headBranch ? [pullRequest] : [],
+  )
+
+  if (!head.published && onBranch.length === 0) {
+    return numbered
+  }
+
+  const known = onBranch.filter((pullRequest) => pullRequest !== undefined)
+
+  const ended =
+    !known.some(activePullRequest) && known.some((pullRequest) => pullRequest.head === head.head)
+
+  return [
+    ...numbered,
+    {
+      key: branchKey(repositoryKey(head.repository), head.headBranch),
+      repository: head.repository,
+      branch: head.headBranch,
+      facts: factsOf(checkout, known, ended),
+    },
+  ]
+}

@@ -12,7 +12,8 @@ import {
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { ImageKey } from './workspace/attachment-draft.ts'
-import { SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
+import { SendThreadInput } from './workspace/components/Composer.ts'
+import { UploadImage } from './workspace/components/UploadImage.ts'
 import { ChipTarget } from './workspace/message-draft.ts'
 import { SaveDraft } from './workspace/saved-drafts.ts'
 

@@ -18,7 +18,7 @@ import { clientInputRejection, savedEvents, storedThread } from './thread-attemp
 import type { ContinuationClaim } from './thread-attempt.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import type { MeterSources } from './workspace-meters.ts'
-import { unavailable } from './workspace-unavailable.ts'
+import { readOnly, unavailable } from './workspace-unavailable.ts'
 import type { WorktreeReclaim } from './worktree-reclaim.ts'
 
 export type QuotaSources = Pick<MeterSources, 'models'> & {
@@ -349,8 +349,6 @@ const setup = Effect.fnUntraced(function* (
 
   return { set, holds, continueWith }
 })
-
-const readOnly = () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' }))
 
 export const makeQuotaResumes = (
   database: string,

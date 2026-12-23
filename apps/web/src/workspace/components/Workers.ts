@@ -1,6 +1,7 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
@@ -16,12 +17,14 @@ import { commandGlyph, sameCommand, targetOf } from '../background-commands.ts'
 import type { CommandList, CommandTarget } from '../background-commands.ts'
 import { activityAge } from '../thread-summary.ts'
 import { workingElapsed } from '../work-summary.ts'
-import { panelWidthLimits, shownWorker } from '../worker-panel.ts'
+import { panelWidthLimits, showsPullRequest, shownWorker } from '../worker-panel.ts'
 import type { WorkerPanel } from '../worker-panel.ts'
 import { workspaceNotice } from '../workspace-notice.ts'
 import { activityRow, overviewHeading, trayHeading } from './ActivityRow.ts'
 import { commandDetail, commandOverview } from './BackgroundCommands.ts'
 import { conversation } from './Conversation.ts'
+import { backToChat, panelTab, pullRequestBar, pullRequestTabList } from './PullRequestTabs.ts'
+import type { PullRequestTabs } from './PullRequestTabs.ts'
 
 type Status = ThreadSummary['status']
 
@@ -110,8 +113,8 @@ export const workersOpener = <M>(h: Html.H<M>, actions: WorkerActions<M>) =>
     .class(`toggle-workers ${buttonClass({ variant: 'ghost', iconOnly: true })}`)
     .attrs({
       type: 'button',
-      'aria-label': 'Open the workers panel',
-      title: 'Workers and commands',
+      'aria-label': 'Open the environment panel',
+      title: 'Environment',
     })
     .on('click', actions.openedOverview)
     .children(icon(h, 'panelRight'))
@@ -206,7 +209,8 @@ const panelResizer = <M>(h: Html.H<M>, panel: WorkerPanel, actions: WorkerAction
   resizer(
     h,
     {
-      label: panel.view === 'Command' ? 'Resize the commands panel' : 'Resize the workers panel',
+      label:
+        panel.view === 'Command' ? 'Resize the commands panel' : 'Resize the environment panel',
       placement: 'panel-resizer',
       width: panel.width,
       ...panelWidthLimits,
@@ -215,12 +219,6 @@ const panelResizer = <M>(h: Html.H<M>, panel: WorkerPanel, actions: WorkerAction
     },
     resizerActions(actions),
   )
-
-const tab = <M>(h: Html.H<M>, pressed: boolean, open: M) =>
-  h.button
-    .class('worker-tab-select')
-    .attrs({ type: 'button', 'aria-pressed': `${pressed}` })
-    .on('click', open)
 
 const activityTab = <M>(
   h: Html.H<M>,
@@ -235,7 +233,7 @@ const activityTab = <M>(
     .key(label)
     .class('worker-tab')
     .children(
-      tab(h, active, open)
+      panelTab(h, active, open)
         .attr('title', title)
         .children(threadStatus(h, status), h.span.class('truncate').children(title)),
       h.button
@@ -246,14 +244,15 @@ const activityTab = <M>(
         .children(icon(h, 'close')),
     )
 
-const overview = <M>(
+const overview = <M, R>(
   h: Html.H<M>,
-  { workers, list, panel, now, markRead }: PanelView,
+  { workers, list, panel, now, markRead, environment }: PanelView<M, R>,
   actions: WorkerActions<M>,
 ) =>
   h.div
     .class('worker-overview')
     .children(
+      environment,
       (workers.length > 0 || !list?.commands.length) &&
         h.section
           .attr('aria-label', 'All workers')
@@ -274,7 +273,7 @@ const overview = <M>(
       list && commandOverview(h, { list, panel, now, live: markRead }, actions),
     )
 
-type PanelView = {
+type PanelView<M, R> = {
   readonly id: ThreadId
   readonly list: CommandList | null
   readonly workers: ReadonlyArray<ThreadSummary>
@@ -284,9 +283,11 @@ type PanelView = {
   readonly detail: Result<ThreadDetail>
   readonly markRead: boolean
   readonly workDisplay: WorkDisplay
+  readonly environment?: View.Input<M, R>
+  readonly pullRequest?: PullRequestTabs<M, R> | undefined
 }
 
-const workerView = <M>(h: Html.H<M>, view: PanelView, id: ThreadId) => {
+const workerView = <M, R>(h: Html.H<M>, view: PanelView<M, R>, id: ThreadId) => {
   const { detail } = view
 
   return AsyncResult.isSuccess(detail) && detail.value.id === id
@@ -296,42 +297,73 @@ const workerView = <M>(h: Html.H<M>, view: PanelView, id: ThreadId) => {
     : workspaceNotice(h, view.workspace, detail, id)
 }
 
-const panelActions = <M>(h: Html.H<M>, panel: WorkerPanel, actions: WorkerActions<M>) => {
+const panelActions = <M, R>(
+  h: Html.H<M>,
+  { panel, pullRequest }: PanelView<M, R>,
+  actions: WorkerActions<M>,
+) => {
   const commands = panel.view === 'Command'
+  const leads = pullRequest !== undefined && showsPullRequest(panel) && panel.maximized
 
   return h.div.class('worker-actions').children(
+    pullRequest && pullRequestBar(h, panel, pullRequest),
+    !leads &&
+      h.button
+        .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
+        .attrs({
+          type: 'button',
+          'aria-label': commands ? 'Maximize the commands panel' : 'Maximize the environment panel',
+          'aria-pressed': `${panel.maximized}`,
+        })
+        .on('click', actions.toggledMaximized)
+        .children(icon(h, panel.maximized ? 'collapse' : 'expand')),
     h.button
       .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
       .attrs({
         type: 'button',
-        'aria-label': commands ? 'Maximize the commands panel' : 'Maximize the workers panel',
-        'aria-pressed': `${panel.maximized}`,
-      })
-      .on('click', actions.toggledMaximized)
-      .children(icon(h, panel.maximized ? 'collapse' : 'expand')),
-    h.button
-      .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-      .attrs({
-        type: 'button',
-        'aria-label': commands ? 'Close the commands panel' : 'Close the workers panel',
+        'aria-label': commands ? 'Close the commands panel' : 'Close the environment panel',
       })
       .on('click', actions.closedPanel)
       .children(icon(h, 'close')),
   )
 }
 
-const panelSelection = ({ panel, list, workers }: PanelView) => {
+const panelSelection = <M, R>({ panel, list, workers, pullRequest: tabs }: PanelView<M, R>) => {
   const command = list?.commands.find((item) => sameCommand(item, panel.command))
   const selected = panel.view === 'Command' ? command : undefined
   const worker = workers.find(({ id }) => id === panel.worker)
   const shown = shownWorker(panel) === worker?.id ? worker : undefined
 
-  return { command, selected, worker, shown }
+  const pullRequest = showsPullRequest(panel) ? tabs : undefined
+
+  return { command, selected, worker, shown, pullRequest }
 }
 
-export const workerPanel = <M>(h: Html.H<M>, view: PanelView, actions: WorkerActions<M>) => {
+const panelBody = <M, R>(
+  h: Html.H<M>,
+  view: PanelView<M, R>,
+  { selected, shown, pullRequest }: ReturnType<typeof panelSelection<M, R>>,
+  actions: WorkerActions<M>,
+) => {
+  if (selected) {
+    return commandDetail(h, view.id, selected, view.now)
+  }
+
+  if (shown) {
+    return workerView(h, view, shown.id)
+  }
+
+  return pullRequest ? pullRequest.body() : overview(h, view, actions)
+}
+
+export const workerPanel = <M, R>(
+  h: Html.H<M>,
+  view: PanelView<M, R>,
+  actions: WorkerActions<M>,
+) => {
   const { panel } = view
-  const { command, selected, worker, shown } = panelSelection(view)
+  const selection = panelSelection(view)
+  const { command, selected, worker, shown, pullRequest } = selection
 
   return h.div
     .class('worker-dock')
@@ -340,18 +372,20 @@ export const workerPanel = <M>(h: Html.H<M>, view: PanelView, actions: WorkerAct
       !panel.maximized && panelResizer(h, panel, actions),
       h.aside
         .class('worker-panel')
-        .attr('aria-label', selected ? 'Background commands' : 'Workers')
+        .attr('aria-label', selected ? 'Background commands' : 'Environment')
         .children(
           h.header.class('worker-tabs').children(
+            pullRequest && panel.maximized && backToChat(h, actions.toggledMaximized),
             h.nav
               .class('worker-tab-list')
-              .attr('aria-label', 'Worker views')
+              .attr('aria-label', 'Environment views')
               .children(
                 h.div.class('worker-tab').children(
-                  tab(h, !selected && !shown, actions.openedOverview)
+                  panelTab(h, !selected && !shown && !pullRequest, actions.openedOverview)
                     .attr('data-worker-overview', '')
                     .children('Overview'),
                 ),
+                view.pullRequest && pullRequestTabList(h, panel, view.pullRequest),
                 worker &&
                   activityTab(
                     h,
@@ -373,13 +407,9 @@ export const workerPanel = <M>(h: Html.H<M>, view: PanelView, actions: WorkerAct
                     'Close command tab',
                   ),
               ),
-            panelActions(h, panel, actions),
+            panelActions(h, view, actions),
           ),
-          selected
-            ? commandDetail(h, view.id, selected, view.now)
-            : shown
-              ? workerView(h, view, shown.id)
-              : overview(h, view, actions),
+          panelBody(h, view, selection, actions),
         ),
     )
 }

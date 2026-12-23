@@ -237,6 +237,39 @@ test('rejects a foreign repository at a still registered worktree path and retri
   )
 })
 
+test('resumes a thread on an existing branch worktree only while it holds that branch', async () => {
+  await run(
+    Effect.gen(function* () {
+      const scenario = yield* placement()
+      const { project, root, provider } = scenario
+      const path = join(root, 'selected')
+
+      yield* git(project, ['worktree', 'add', '-b', 'selected', path])
+
+      const checkout = { _tag: 'BranchWorktree', branch: 'selected' } as const
+      const { id, restart } = yield* placed(scenario, checkout, path)
+
+      yield* git(path, ['switch', '-c', 'other'])
+
+      const { settled, retry } = yield* restart
+
+      expect(yield* settled).toMatchObject({
+        id,
+        status: 'Failed',
+        startup: { failure: 'InvalidSettings' },
+      })
+
+      expect(provider.requests).toEqual([])
+
+      yield* git(path, ['switch', 'selected'])
+
+      expect(yield* retry).toBe(id)
+      expect(yield* settled).toMatchObject({ id, cwd: path, status: 'Done' })
+      expect(provider.requests.map(({ threadId }) => threadId)).toEqual([id])
+    }),
+  )
+})
+
 test('refuses to resume a new worktree redirected to another linked checkout', async () => {
   await run(
     Effect.gen(function* () {

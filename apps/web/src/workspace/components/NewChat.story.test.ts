@@ -10,8 +10,8 @@ import { noModelPreferences } from '../../settings/model-preferences.ts'
 import { ImageKey } from '../attachment-draft.ts'
 import { ChipTarget } from '../message-draft.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
-import { UploadImage } from './Composer.ts'
 import { CreateThread, NewChatEvents, NewChatNoDeps } from './NewChat.ts'
+import { UploadImage } from './UploadImage.ts'
 
 const choices: NewChat = {
   quotas: {},

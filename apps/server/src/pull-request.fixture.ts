@@ -1,0 +1,272 @@
+import { join } from 'node:path'
+
+import { BunServices } from '@effect/platform-bun'
+import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import type { GitHubRemote } from '@harness/contracts/github-links'
+import type { ThreadId } from '@harness/contracts/ids'
+import { PullRequestError } from '@harness/contracts/pull-request'
+import type { PullRequest, ThreadEnvironment } from '@harness/contracts/pull-request'
+import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import { Context, Deferred, Effect, FileSystem, Layer, Queue, Stream } from 'effect'
+import type { Scope } from 'effect'
+
+import { makeExecutionCount } from './execution-count.ts'
+import { git } from './git-checkout.ts'
+import { GitHubPullRequests } from './github-pull-requests.ts'
+import type { MergeStart, PullRequestHostFailure } from './github-pull-requests.ts'
+import { pullRequestsLayer } from './pull-request-service.ts'
+import { PullRequests } from './pull-requests.ts'
+import { runTimed } from './scenario.test-utils.ts'
+import { ThreadExecution } from './thread-execution.ts'
+
+export const scenario = <A, E>(
+  program: Effect.Effect<A, E, BunServices.BunServices | Scope.Scope>,
+) => Effect.runPromise(runTimed(program.pipe(Effect.provide(BunServices.layer))))
+
+export const commit = (cwd: string, message: string) =>
+  git(cwd, ['commit', '--quiet', '--allow-empty', '-m', message]).pipe(
+    Effect.andThen(git(cwd, ['rev-parse', 'HEAD'])),
+  )
+
+export const push = (cwd: string, branch: string) =>
+  git(cwd, ['update-ref', `refs/remotes/origin/${branch}`, 'HEAD'])
+
+export const repository = Effect.fnUntraced(function* (directory: string) {
+  const fs = yield* FileSystem.FileSystem
+
+  yield* fs.makeDirectory(directory, { recursive: true })
+
+  yield* git(directory, ['init', '--quiet', '--initial-branch=main'])
+
+  yield* git(directory, ['config', 'user.email', 'fixture@example.com'])
+
+  yield* git(directory, ['config', 'user.name', 'Fixture'])
+
+  yield* git(directory, ['config', 'commit.gpgsign', 'false'])
+
+  yield* git(directory, ['config', 'push.default', 'simple'])
+
+  yield* git(directory, ['remote', 'add', 'origin', 'https://github.com/acme/widgets.git'])
+
+  yield* commit(directory, 'start')
+
+  yield* push(directory, 'main')
+
+  yield* git(directory, ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main'])
+
+  return directory
+})
+
+export const worktree = (project: string, branch: string) => {
+  const cwd = join(project, '..', branch.replaceAll('/', '-'))
+
+  return git(project, ['worktree', 'add', '--quiet', '-b', branch, cwd, 'main']).pipe(
+    Effect.as(cwd),
+  )
+}
+
+export const pullRequest = (
+  number: number,
+  branch: string,
+  head: string,
+  changes: Partial<PullRequest> = {},
+): PullRequest => ({
+  owner: 'acme',
+  name: 'widgets',
+  number,
+  title: `Change ${number}`,
+  url: `https://github.com/acme/widgets/pull/${number}`,
+  state: 'Open',
+  branch,
+  headRepository: { owner: 'acme', name: 'widgets' },
+  head,
+  checks: 'Passing',
+  review: 'None',
+  unresolved: 0,
+  merge: 'Clean',
+  base: 'main',
+  checkRuns: [],
+  additions: 1,
+  deletions: 0,
+  changedFiles: 1,
+  updatedAt: number,
+  observedAt: 1,
+  stack: null,
+  queue: null,
+  usesQueue: false,
+  canMerge: true,
+  methods: ['Squash'],
+  ...changes,
+})
+
+type Query = {
+  readonly branches: ReadonlyArray<string>
+  readonly numbers: ReadonlyArray<number>
+}
+
+type Behavior = {
+  observing: Effect.Effect<void, PullRequestHostFailure>
+  merging: Effect.Effect<MergeStart, PullRequestHostFailure>
+}
+
+export const fakeGitHub = () => {
+  const world = new Map<number, PullRequest>()
+  const queries: Array<Query> = []
+  const parents = new Map<string, GitHubRemote>()
+  const renames = new Map<string, GitHubRemote>()
+  const repositories = new Set<string>()
+  const merges: Array<unknown> = []
+  const changes: Array<unknown> = []
+
+  const behavior: Behavior = {
+    observing: Effect.void,
+    merging: Effect.succeed({ outcome: 'Merged' }),
+  }
+
+  const layer = Layer.succeed(GitHubPullRequests, {
+    observe: ({ owner, name }, query) =>
+      Effect.suspend(() => {
+        repositories.add(`${owner}/${name}`)
+
+        queries.push({
+          branches: query.branches.toSorted(),
+          numbers: query.numbers.toSorted((left, right) => left - right),
+        })
+
+        const found = [...world.values()]
+
+        const answer = {
+          repository: renames.get(`${owner}/${name}`) ?? { owner, name },
+          defaultBranch: 'main',
+          parent: parents.get(`${owner}/${name}`) ?? null,
+          branches: new Map(
+            query.branches.map((branch) => [
+              branch,
+              found.filter((entry) => entry.branch === branch),
+            ]),
+          ),
+          pullRequests: new Map(
+            found.flatMap((entry) =>
+              query.numbers.includes(entry.number) ? [[entry.number, entry] as const] : [],
+            ),
+          ),
+        }
+
+        return Effect.as(behavior.observing, answer)
+      }),
+    detail: () => Effect.die('Unexpected detail read'),
+    files: () => Effect.die('Unexpected file read'),
+    change: (target, change) =>
+      Effect.sync(() => {
+        changes.push({ target, change })
+      }),
+    markReady: () =>
+      Effect.fail(new PullRequestError({ reason: 'Changed', detail: 'The head moved.' })),
+    merge: (request) =>
+      Effect.suspend(() => {
+        merges.push(request)
+
+        return behavior.merging
+      }),
+  })
+
+  return { world, queries, parents, renames, repositories, merges, changes, behavior, layer }
+}
+
+export const gate = Effect.gen(function* () {
+  const entered = yield* Deferred.make<void>()
+  const released = yield* Deferred.make<void>()
+
+  return {
+    entered,
+    released,
+    wait: Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(released))),
+  }
+})
+
+export const server = Effect.fnUntraced(function* () {
+  const fs = yield* FileSystem.FileSystem
+
+  const directory = yield* fs.realPath(
+    yield* fs.makeTempDirectoryScoped({ prefix: 'harness-pull-requests-' }),
+  )
+
+  const database = join(directory, 'threads.sqlite')
+  const project = yield* repository(join(directory, 'project'))
+
+  yield* Layer.build(ThreadStore.sqlite(database))
+
+  const catalog = Context.get(yield* Layer.build(threadCatalogLayer(database)), ThreadCatalog)
+
+  const thread = (cwd: string, root = project) =>
+    catalog.create({
+      cwd,
+      ...(cwd !== root && { project: root }),
+      systemPrompt: 'Fixture system prompt.',
+      model: 'stub',
+      thinking: 'low',
+      speed: 'standard',
+    })
+
+  return { directory, database, project, catalog, thread }
+})
+
+export const running = Effect.fnUntraced(function* (database: string) {
+  const workers = yield* Layer.build(threadDatabaseWorkers(database))
+
+  const storage = yield* serverDatabase(database).pipe(
+    Effect.filterOrFail((found) => found !== undefined),
+    Effect.provideContext(workers),
+  )
+
+  const { counted } = yield* makeExecutionCount(storage)
+
+  return { workers, counted }
+})
+
+export const start = Effect.fnUntraced(function* (
+  database: string,
+  github: ReturnType<typeof fakeGitHub>,
+) {
+  const context = yield* Layer.build(
+    pullRequestsLayer(database).pipe(
+      Layer.provideMerge(ThreadExecution.readOnly),
+      Layer.provide([github.layer, BunServices.layer]),
+    ),
+  )
+
+  return {
+    service: Context.get(context, PullRequests),
+    changes: Context.get(context, ThreadExecution).changes,
+  }
+})
+
+export const follow = <A, E>(stream: Stream.Stream<A, E>) =>
+  Effect.gen(function* () {
+    const queue = yield* Queue.unbounded<A>()
+
+    yield* stream.pipe(
+      Stream.runForEach((value) => Queue.offer(queue, value)),
+      Effect.forkScoped,
+    )
+
+    const until = (accepts: (value: A) => boolean) =>
+      Queue.take(queue).pipe(Effect.repeat({ until: accepts }))
+
+    return { next: Queue.take(queue), until }
+  })
+
+const current = <A, E>(stream: Stream.Stream<A, E>) =>
+  stream.pipe(
+    Stream.runHead,
+    Effect.map((head) => (head._tag === 'Some' ? head.value : undefined)),
+  )
+
+export const environment = (service: PullRequests['Service'], id: ThreadId) =>
+  current<ThreadEnvironment, unknown>(service.watch(id))
+
+export const numbers = (service: PullRequests['Service']) =>
+  current(service.badges).pipe(
+    Effect.map((badges) => new Map(badges?.map((badge) => [badge.id, badge.number]))),
+  )

@@ -1,0 +1,215 @@
+import { InputId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
+import type { ThreadEnvironment } from '@harness/contracts/pull-request'
+import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import type { HttpClient } from 'effect/http'
+import { AsyncResult } from 'effect/reactivity'
+
+import { pullRequestActions, pullRequestView } from './app-environment.ts'
+import { failedQuery, pageView } from './app-pull-request-page-view.ts'
+import type { PageQueries, PageScope } from './app-pull-request-page-view.ts'
+import type { H, WorkspaceResult } from './app-sheet.ts'
+import { AppMessage } from './app-state.ts'
+import type { AppModel } from './app-state.ts'
+import { diffView } from './workspace/components/DiffView.ts'
+import type { DiffActions } from './workspace/components/DiffView.ts'
+import { verdictControls } from './workspace/components/PullRequestControls.ts'
+import { missingPullRequest, pullRequestPage } from './workspace/components/PullRequestPage.ts'
+import { stackPopover } from './workspace/components/PullRequestStackPopover.ts'
+import type { PullRequestTabs } from './workspace/components/PullRequestTabs.ts'
+import { counted } from './workspace/count-label.ts'
+import type { PageActions, PageView } from './workspace/pull-request-page-view.ts'
+import { lineSlot, viewedSlot } from './workspace/pull-request-page.ts'
+import { environmentOf, shownPullRequest } from './workspace/pull-request-state.ts'
+
+const newInputId = () => InputId.make(crypto.randomUUID())
+
+const pageActions = (
+  id: ThreadId,
+  project: string,
+  preview: boolean,
+): PageActions<typeof AppMessage.Type> => ({
+  base: pullRequestActions(id, project, preview),
+  shown: (target) => AppMessage.ShownPullRequest({ id, target }),
+  popover: (popover) => AppMessage.ChangedPagePopover({ popover }),
+  mergedWith: (pullRequest, method) => AppMessage.OpenedMergeDialog({ id, pullRequest, method }),
+  changed: (target, slot, change) =>
+    AppMessage.RequestedPullRequestChange({ id, target, slot, change }),
+  replied: (conversation) => AppMessage.OpenedReply({ conversation }),
+  edited: (slot, text) => AppMessage.EditedPageText({ slot, text }),
+  helped: (conversation) =>
+    AppMessage.RequestedConversationHelp({ id, conversation, newInputId: newInputId() }),
+  openedDiff: (path) => AppMessage.OpenedConversationDiff({ path }),
+  refreshed: AppMessage.RefreshedPullRequestPage({ id }),
+})
+
+const diffActions: DiffActions<typeof AppMessage.Type> = {
+  picked: (path) => AppMessage.PickedDiffFile({ path }),
+  selected: (id, line) => AppMessage.SelectedDiffLine({ id, ...line }),
+  cleared: AppMessage.ClearedDiffSelection(),
+  edited: (slot, text) => AppMessage.EditedPageText({ slot, text }),
+  submitted: (id) => AppMessage.SubmittedLineComment({ id, newInputId: newInputId() }),
+  toggledPost: AppMessage.ToggledGitHubPost(),
+  showedMore: AppMessage.ShownMoreLines(),
+}
+
+const warning = (h: H, text: string) =>
+  h.p.class('environment-alert page-missing').attr('role', 'alert').children(text)
+
+const progress = (h: H, text: string) => h.p.class('environment-note page-missing').children(text)
+
+const reviewedDiff = (id: ThreadId, { key, target, linked }: PageView) => ({
+  key,
+  url: linked.pullRequest.url,
+  viewed: (path: string, viewed: boolean) =>
+    AppMessage.RequestedPullRequestChange({
+      id,
+      target,
+      slot: viewedSlot(key, path),
+      change: { _tag: 'View', path, viewed },
+    }),
+})
+
+const diffSubject = (id: ThreadId, view: PageView | undefined) =>
+  view === undefined
+    ? { slot: lineSlot(id, undefined), agent: true, github: null }
+    : {
+        slot: lineSlot(id, view.key),
+        agent: view.linked.current,
+        github: reviewedDiff(id, view),
+      }
+
+const diffBody = (h: H, scope: PageScope, view: PageView | undefined, shown: boolean) => {
+  const { thread, workspace, state, queries, wide } = scope
+  const { files } = queries
+  const { id } = thread
+
+  if (failedQuery(files)) {
+    return warning(h, 'Could not load the changes.')
+  }
+
+  if (!AsyncResult.isSuccess(files) || (shown && view === undefined)) {
+    return progress(h, 'Loading changes…')
+  }
+
+  return diffView(
+    h,
+    {
+      id,
+      files: files.value,
+      page: state.pullRequests.page,
+      wide,
+      live: pullRequestView(workspace, thread, state).live,
+      ...diffSubject(id, view),
+    },
+    diffActions,
+  )
+}
+
+const createRequest = ({ id, live, archived, snapshot }: ReturnType<typeof pullRequestView>) =>
+  live && !archived && snapshot?.current === true
+    ? AppMessage.RequestedAgentAction({
+        id,
+        pullRequest: null,
+        action: 'Create',
+        newInputId: newInputId(),
+      })
+    : undefined
+
+const missingNote = ({ changes }: ThreadEnvironment) =>
+  changes === null || changes.total === 0
+    ? ''
+    : `${counted(changes.total, 'file')} with uncommitted changes`
+
+const missingBody = (h: H, { thread, workspace, state }: PageScope) => {
+  const view = pullRequestView(workspace, thread, state)
+  const environment = view.snapshot?.value ?? null
+
+  if (view.snapshot?.status === 'Failed' && environment === null) {
+    return warning(h, 'Could not load pull requests.')
+  }
+
+  if (environment?.checked !== true) {
+    return progress(h, 'Checking pull requests…')
+  }
+
+  const { branch } = environment
+
+  return missingPullRequest(h, {
+    title: branch === null ? 'No pull request yet' : `No pull request for ${branch}`,
+    note: missingNote(environment),
+    asking: view.asking('Create', undefined),
+    asked: createRequest(view),
+  })
+}
+
+const pullRequestBody = (
+  h: H,
+  scope: PageScope,
+  view: PageView | undefined,
+  shown: boolean,
+  actions: PageActions<typeof AppMessage.Type>,
+) => {
+  if (view !== undefined) {
+    return pullRequestPage(h, view, actions)
+  }
+
+  if (!shown) {
+    return missingBody(h, scope)
+  }
+
+  return failedQuery(scope.queries.detail)
+    ? warning(h, 'Could not load the pull request.')
+    : progress(h, 'Loading the pull request…')
+}
+
+const noBadge = { number: undefined, state: undefined }
+
+const tabFacts = (view: PageView | undefined, { state, thread: { id } }: PageScope) => {
+  const pullRequest = view?.linked.pullRequest
+  const { number, state: status } = pullRequest ?? state.pullRequestBadges[id] ?? noBadge
+
+  return {
+    number,
+    state: status,
+    changes: pullRequest ?? environmentOf(state.pullRequests, id)?.value?.changes ?? null,
+  }
+}
+
+const barOf = (h: H, view: PageView, actions: PageActions<typeof AppMessage.Type>) => ({
+  url: view.linked.pullRequest.url,
+  stack: stackPopover(h, view, actions),
+  refresh: view.live ? actions.refreshed : undefined,
+  controls: view.wide && verdictControls(h, view, actions),
+})
+
+export const pullRequestTabs = (
+  h: H,
+  workspace: WorkspaceResult,
+  thread: ThreadDetail,
+  state: AppModel,
+  queries: PageQueries,
+): PullRequestTabs<typeof AppMessage.Type, HttpClient.HttpClient> | undefined => {
+  const { id, project, coordinator } = thread
+  const supported = environmentOf(state.pullRequests, id)?.status !== 'Unsupported'
+
+  if (coordinator !== undefined || !AsyncResult.isSuccess(workspace) || !supported) {
+    return undefined
+  }
+
+  const wide = state.workerPanel.maximized && !state.overlaidPanel
+  const scope: PageScope = { workspace, thread, state, queries, wide }
+  const shown = shownPullRequest(state.pullRequests, id, state.pullRequestBadges[id]?.number)
+  const view = shown && pageView(scope, shown)
+  const actions = pageActions(id, project, workspace.value.preview)
+
+  return {
+    ...tabFacts(view, scope),
+    opened: (next) => AppMessage.OpenedPullRequestView({ view: next }),
+    bar: view && barOf(h, view, actions),
+    body: () =>
+      state.workerPanel.view === 'Changes'
+        ? diffBody(h, scope, view, shown !== undefined)
+        : pullRequestBody(h, scope, view, shown !== undefined, actions),
+  }
+}

@@ -1,19 +1,14 @@
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
-import {
-  AttachmentName,
-  ImageMediaType,
-  InputAttachment,
-} from '@harness/contracts/input-attachment'
+import { ImageMediaType } from '@harness/contracts/input-attachment'
 import {
   hasInputContent,
   SubmitThreadInput,
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Effect, Schema } from 'effect'
+import { Effect } from 'effect'
 import { Command } from 'effect/ui'
 import type { View } from 'effect/ui'
-import { HtmlFiles } from 'effect/ui/html'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
@@ -22,6 +17,7 @@ import { threadStatus } from '#components/ThreadStatus'
 
 import { attachmentIds, isFull, isUploading } from '../attachment-draft.ts'
 import type { DraftImage, FileRejection, ImageKey } from '../attachment-draft.ts'
+import { ComposerField } from '../composer-field.ts'
 import type { Caret } from '../composer-trigger.ts'
 import type { MessageDraft } from '../message-draft.ts'
 import { modelLabel } from '../model-menu.ts'
@@ -65,51 +61,6 @@ export class CancelThreadRun extends Command.Service<CancelThreadRun>()(
       const client = yield* WorkspaceClient
 
       return (request) => client.CancelThreadRun(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
-}
-
-export class UploadImage extends Command.Service<UploadImage>()('workspace/UploadImage', {
-  args: { file: Schema.instanceOf(File) },
-  success: InputAttachment,
-  error: WorkspaceError,
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-      const scope = yield* Effect.scope
-      const uploads = new WeakMap<File, Effect.Effect<InputAttachment, WorkspaceError>>()
-
-      const upload = Effect.fnUntraced(function* (file: File) {
-        const name = yield* Schema.decodeUnknownEffect(AttachmentName)(file.name).pipe(
-          Effect.mapError(() => new WorkspaceError({ reason: 'InvalidInput' })),
-        )
-
-        const bytes = yield* HtmlFiles.readAsBytes(file).pipe(Effect.mapError(workspaceFailure))
-
-        return yield* client
-          .UploadAttachment({ name, mediaType: file.type, bytes })
-          .pipe(Effect.mapError(workspaceFailure))
-      })
-
-      return Effect.fnUntraced(function* ({ file }) {
-        const existing = uploads.get(file)
-
-        if (existing !== undefined) {
-          return yield* existing
-        }
-
-        const result = yield* upload(file).pipe(
-          Effect.onError(() => Effect.sync(() => uploads.delete(file))),
-          Effect.cached,
-        )
-
-        uploads.set(file, result)
-
-        yield* Effect.forkIn(result, scope, { startImmediately: true })
-
-        return yield* result
-      })
     }),
   )
 }
@@ -460,6 +411,7 @@ const liveComposer = <M, R>(
         drawer: fieldDrawer(h, controls.drawer),
         keys: controls.keys,
         autofocusKey: thread.id,
+        ref: ComposerField,
       }),
       composerToolbar(
         h,

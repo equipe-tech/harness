@@ -1,0 +1,385 @@
+import type {
+  PullRequest,
+  PullRequestHold,
+  ThreadEnvironment,
+} from '@harness/contracts/pull-request'
+import { Clock, Effect, Fiber, Result, Semaphore } from 'effect'
+
+import { repositoryKey } from './checkout-refs.ts'
+import { GitHubPullRequests, PullRequestHostFailure } from './github-pull-requests.ts'
+import type { PullRequestObservations } from './github-pull-requests.ts'
+import type { PullRequestAudience } from './pull-request-audience.ts'
+import type { PullRequestRepositories, Repository } from './pull-request-repositories.ts'
+import { backedOff, readBlocked, readDue, readSoon, settled } from './pull-request-schedule.ts'
+import type { ReadState } from './pull-request-schedule.ts'
+import { pullRequestKey } from './pull-request-store.ts'
+import type { PullRequestStore } from './pull-request-store.ts'
+import { branchKey, readTargets } from './pull-request-targets.ts'
+import type { ReadTarget } from './pull-request-targets.ts'
+import type { ThreadCheckout } from './thread-checkouts.ts'
+import { linkable } from './thread-pull-requests.ts'
+
+export type Merge = NonNullable<ThreadEnvironment['merge']> & { readonly repository: string }
+
+type Query = {
+  readonly branches: ReadonlyArray<string>
+  readonly numbers: ReadonlyArray<number>
+}
+
+type Sources = {
+  readonly store: PullRequestStore
+  readonly repositories: PullRequestRepositories
+  readonly audience: PullRequestAudience
+  readonly checkouts: () => ReadonlyArray<ThreadCheckout>
+  readonly claims: (checkout: ThreadCheckout) => boolean
+}
+
+const unknown = { watched: false, urgent: false, activeAt: 0, ended: true }
+
+const unasked: ReadonlySet<string> = new Set()
+
+const tracksBranch = (checkout: ThreadCheckout, state: Repository, branch: string) => {
+  const { archivedAt, coordinator, head } = checkout
+
+  return (
+    archivedAt === null &&
+    coordinator === null &&
+    head?.headBranch === branch &&
+    !head.onDefault &&
+    head.repository !== null &&
+    repositoryKey(head.repository) === state.key
+  )
+}
+
+export const makePullRequestReads = Effect.fnUntraced(function* ({
+  store,
+  repositories,
+  audience,
+  checkouts,
+  claims,
+}: Sources) {
+  const github = yield* GitHubPullRequests
+  const scope = yield* Effect.scope
+  const readAt = new Map<string, number>()
+  const answered = new Set<string>()
+  const requests = new Set<string>()
+  const floors = new Map<string, number>()
+  const merges = new Map<string, Merge>()
+  const publishing = yield* Semaphore.make(1)
+  const lapses = new Set<number>()
+  let latestEpoch = 0
+  let limit: PullRequestHold | undefined
+
+  const limited = (now: number) => (limit !== undefined && (limit.until ?? 0) > now ? limit : null)
+
+  const announceLapses = (now: number) => {
+    const passed = [...lapses].filter((until) => until <= now)
+
+    for (const until of passed) {
+      lapses.delete(until)
+    }
+
+    if (passed.length > 0) {
+      audience.publish()
+    }
+  }
+
+  const merging = ({ repository, number }: ReadTarget) =>
+    number !== undefined &&
+    [...merges.values()].some(
+      (merge) =>
+        merge.state === 'Running' &&
+        merge.repository === repositoryKey(repository) &&
+        merge.number === number,
+    )
+
+  const combined = (
+    target: ReadTarget,
+    watched: boolean,
+    other: ReadTarget | undefined,
+  ): ReadTarget => {
+    const { facts } = target
+    const known = other?.facts ?? unknown
+
+    return {
+      ...target,
+      facts: {
+        watched: watched || known.watched,
+        urgent: merging(target) || facts.urgent || known.urgent,
+        activeAt: Math.max(facts.activeAt ?? 0, known.activeAt ?? 0),
+        ended: facts.ended && known.ended,
+      },
+    }
+  }
+
+  const targets = () => {
+    const found = new Map<string, ReadTarget>()
+
+    for (const checkout of checkouts()) {
+      const watched = audience.watched().has(checkout.id)
+
+      for (const target of readTargets(checkout, store)) {
+        found.set(target.key, combined(target, watched, found.get(target.key)))
+      }
+    }
+
+    return [...found.values()]
+  }
+
+  const readState = ({ key }: ReadTarget, asked: ReadonlySet<string>): ReadState => {
+    const moved = requests.has(key) ? 'Auto' : undefined
+
+    return { readAt: readAt.get(key), request: asked.has(key) ? 'Manual' : moved }
+  }
+
+  const failed = Effect.fnUntraced(function* (state: Repository, hold: PullRequestHold) {
+    const now = yield* Clock.currentTimeMillis
+
+    state.backoff = backedOff(state.backoff, hold, now)
+
+    if (hold.until !== null && hold.until > now) {
+      lapses.add(hold.until)
+
+      if (hold.reason === 'RateLimited' && hold.until > (limit?.until ?? 0)) {
+        limit = hold
+      }
+    }
+
+    audience.publish()
+  })
+
+  const observed = Effect.fnUntraced(
+    function* (pullRequest: PullRequest, epoch: number) {
+      const key = pullRequestKey(pullRequest)
+
+      if ((floors.get(key) ?? 0) > epoch) {
+        return false
+      }
+
+      yield* store.observe(pullRequest)
+
+      floors.set(key, Math.max(epoch, floors.get(key) ?? 0))
+
+      readAt.set(key, yield* Clock.currentTimeMillis)
+
+      return true
+    },
+    (effect) => publishing.withPermit(effect),
+  )
+
+  const link = Effect.fnUntraced(function* (
+    { id, head }: ThreadCheckout,
+    branch: string,
+    pullRequest: PullRequest,
+  ) {
+    const saved = store.links(id).has(pullRequestKey(pullRequest))
+
+    if (saved || !linkable(pullRequest, head?.head ?? null)) {
+      return
+    }
+
+    const { owner, name, number } = pullRequest
+
+    yield* store.save({
+      thread: id,
+      owner,
+      name,
+      number,
+      source: 'Branch',
+      branch,
+      dismissed: 0,
+      linkedAt: yield* Clock.currentTimeMillis,
+    })
+  })
+
+  const matched = Effect.fnUntraced(function* (
+    state: Repository,
+    branch: string,
+    found: ReadonlyArray<PullRequest>,
+    epoch: number,
+  ) {
+    const followers =
+      branch === state.defaultBranch
+        ? []
+        : checkouts().filter(
+            (checkout) => tracksBranch(checkout, state, branch) && claims(checkout),
+          )
+
+    for (const pullRequest of found) {
+      if (yield* observed(pullRequest, epoch)) {
+        yield* Effect.forEach(followers, (checkout) => link(checkout, branch, pullRequest), {
+          discard: true,
+        })
+      }
+    }
+  })
+
+  const apply = Effect.fnUntraced(function* (
+    state: Repository,
+    query: Query,
+    epoch: number,
+    result: PullRequestObservations,
+  ) {
+    state.backoff = settled
+
+    state.canonical = result.repository
+
+    state.defaultBranch = result.defaultBranch
+
+    state.parent = result.parent === null ? undefined : repositoryKey(result.parent)
+
+    for (const pullRequest of result.pullRequests.values()) {
+      yield* observed(pullRequest, epoch)
+    }
+
+    for (const branch of query.branches) {
+      yield* matched(state, branch, result.branches.get(branch) ?? [], epoch)
+    }
+
+    if (
+      query.branches.includes(result.defaultBranch) ||
+      repositoryKey(result.repository) !== state.key
+    ) {
+      audience.requestScan()
+    }
+
+    audience.publish()
+  })
+
+  const observe = Effect.fnUntraced(function* (state: Repository, query: Query) {
+    const held = limited(yield* Clock.currentTimeMillis)
+
+    if (held !== null) {
+      return Result.fail(new PullRequestHostFailure({ hold: held }))
+    }
+
+    const epoch = ++latestEpoch
+    const result = yield* Effect.result(github.observe(state.repository, query))
+
+    for (const branch of query.branches) {
+      answered.add(branchKey(state.key, branch))
+    }
+
+    yield* Effect.uninterruptible(
+      Result.isFailure(result)
+        ? failed(state, result.failure.hold)
+        : apply(state, query, epoch, result.success),
+    )
+
+    return result
+  })
+
+  const read = (state: Repository, asked = unasked) =>
+    state.lock.withPermit(
+      Effect.gen(function* () {
+        state.queued = false
+
+        const now = yield* Clock.currentTimeMillis
+        const connected = audience.connected()
+        const mine = targets().filter(({ repository }) => repositoryKey(repository) === state.key)
+
+        const due = new Set(
+          mine.filter((target) => readDue(target.facts, readState(target, asked), connected, now)),
+        )
+
+        if (due.size === 0) {
+          return
+        }
+
+        const manual = [...due].some(({ key }) => asked.has(key))
+        const blocked = readBlocked(state.backoff, manual, now) ? state.backoff.hold : null
+        const held = limited(now) ?? blocked
+
+        if (held !== null) {
+          return yield* new PullRequestHostFailure({ hold: held })
+        }
+
+        const selected = mine.filter(
+          (target) =>
+            due.has(target) || readSoon(target.facts, readState(target, asked), connected, now),
+        )
+
+        for (const { key } of selected) {
+          requests.delete(key)
+
+          readAt.set(key, now)
+        }
+
+        const result = yield* observe(state, {
+          branches: selected.flatMap(({ branch }) => (branch === undefined ? [] : [branch])),
+          numbers: selected.flatMap(({ number }) => (number === undefined ? [] : [number])),
+        })
+
+        yield* Effect.fromResult(result)
+      }),
+    )
+
+  const reading = (state: Repository, asked = unasked) =>
+    read(state, asked).pipe(
+      Effect.as(true),
+      Effect.catchTag('PullRequestHostFailure', () => Effect.succeed(false)),
+      Effect.catchCause((cause) =>
+        Effect.as(Effect.logWarning('Could not save pull requests.', cause), false),
+      ),
+      Effect.forkIn(scope),
+    )
+
+  const refresh = Effect.fnUntraced(function* (checkout: ThreadCheckout) {
+    const wanted = readTargets(checkout, store)
+    const asked = new Set(wanted.map(({ key }) => key))
+    const states = new Set(wanted.map(({ repository }) => repositories.state(repository)))
+    const fibers = yield* Effect.forEach(states, (state) => reading(state, asked))
+
+    return (yield* Fiber.joinAll(fibers)).every(Boolean)
+  })
+
+  const dispatch = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis
+    const connected = audience.connected()
+
+    announceLapses(now)
+
+    for (const target of limited(now) === null ? targets() : []) {
+      const state = repositories.state(target.repository)
+
+      if (
+        !state.queued &&
+        readDue(target.facts, readState(target, unasked), connected, now) &&
+        !readBlocked(state.backoff, false, now)
+      ) {
+        state.queued = true
+
+        yield* reading(state)
+      }
+    }
+  })
+
+  return {
+    dispatch,
+    refresh,
+    merges,
+    failed,
+    limit: limited,
+    lookup: (state: Repository, number: number) =>
+      state.lock.withPermit(observe(state, { branches: [], numbers: [number] })),
+    discover: (state: Repository) =>
+      state.lock.withPermit(
+        observe(state, { branches: [], numbers: [] }).pipe(Effect.flatMap(Effect.fromResult)),
+      ),
+    want: (checkout: ThreadCheckout) => {
+      for (const { key } of readTargets(checkout, store)) {
+        requests.add(key)
+      }
+    },
+    invalidate: (keys: ReadonlyArray<string>) => {
+      for (const key of keys) {
+        floors.set(key, ++latestEpoch)
+      }
+    },
+    checked: (checkout: ThreadCheckout) =>
+      checkout.read &&
+      readTargets(checkout, store).every(
+        ({ branch, key, facts }) => branch === undefined || facts.ended || answered.has(key),
+      ),
+  }
+})

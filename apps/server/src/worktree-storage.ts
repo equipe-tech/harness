@@ -7,7 +7,7 @@ import { releaseAutomaticBranch, reopenWorktree } from './automatic-branch.ts'
 import type { BranchOwnership } from './automatic-branch.ts'
 import { conflict, linkedHead, localGit, repository } from './checkout-repair-path.ts'
 import { confirmDetached, confirmedCheckout, recoveredDetached } from './checkout-repair-refs.ts'
-import { branchExists, removeWorktree } from './git-checkout.ts'
+import { branchExists, branchHolder, removeWorktree } from './git-checkout.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { backupBase, backupRef, restoreBackup, saveBackup } from './worktree-backup.ts'
 import {
@@ -36,6 +36,14 @@ const ownsRevision = (ownership: BranchOwnership | undefined, revision: Saved) =
 const changed = () => new WorkspaceError({ reason: 'DeletionChanged' })
 
 const ensureCurrent = (matches: boolean) => (matches ? Effect.void : Effect.fail(changed()))
+
+const heldElsewhere = (project: string, branch: string) =>
+  Effect.map(branchHolder(project, branch), Option.isSome)
+
+const freeBranch = (project: string, branch: string) =>
+  Effect.gen(function* () {
+    return (yield* branchExists(project, branch)) && !(yield* heldElsewhere(project, branch))
+  })
 
 export const makeWorktreeStorage = (context: StorageContext, exclusive: Exclusive) => {
   const { fs, catalog } = context
@@ -77,6 +85,10 @@ export const makeWorktreeStorage = (context: StorageContext, exclusive: Exclusiv
 
     if (!(yield* fs.exists(path))) {
       if (branch !== null) {
+        if (yield* heldElsewhere(project, branch)) {
+          return yield* conflict()
+        }
+
         yield* verifyTip(project, branch, base)
       }
 
@@ -104,11 +116,7 @@ export const makeWorktreeStorage = (context: StorageContext, exclusive: Exclusiv
     const { project, path, head, branch } = saved
     const original = Option.getOrUndefined(yield* branches.find(path))
 
-    if (
-      branch !== null &&
-      !ownsRevision(original, saved) &&
-      (yield* branchExists(project, branch))
-    ) {
+    if (branch !== null && !ownsRevision(original, saved) && (yield* freeBranch(project, branch))) {
       yield* verifyTip(project, branch, head)
     }
 
@@ -150,7 +158,7 @@ export const makeWorktreeStorage = (context: StorageContext, exclusive: Exclusiv
     const observation = { project, path, head, branch: current.branch }
 
     if (current.branch === null && branch !== null) {
-      if (yield* branchExists(project, branch)) {
+      if (yield* freeBranch(project, branch)) {
         return yield* conflict()
       }
 
