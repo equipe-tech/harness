@@ -19,7 +19,12 @@ import {
   pathInfo,
   repository,
 } from './checkout-repair-path.ts'
-import { confirmDetached, confirmedCheckout, recoveryRefs } from './checkout-repair-refs.ts'
+import {
+  confirmDetached,
+  confirmedCheckout,
+  recoveredDetached,
+  recoveryRefs,
+} from './checkout-repair-refs.ts'
 import { registrations } from './checkout-repair-registrations.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
@@ -27,7 +32,10 @@ type Thread = SavedThread & { readonly id: ThreadId }
 
 type CheckoutRepair = {
   readonly ensure: (thread: Thread) => Effect.Effect<void, WorkspaceError>
-  readonly inspect: (thread: Thread) => Effect.Effect<CheckoutReport, WorkspaceError>
+  readonly inspect: (
+    thread: Thread,
+    mode?: 'DetachedRepair',
+  ) => Effect.Effect<CheckoutReport, WorkspaceError>
   readonly repair: (thread: Thread, request: RepairCheckout) => Effect.Effect<void, WorkspaceError>
 }
 
@@ -286,7 +294,7 @@ export const makeCheckoutRepair = (
     return assessment(thread, (yield* matchesProject(thread.cwd)) ? null : 'WorktreeConflict', {})
   })
 
-  const examine = Effect.fnUntraced(function* (thread: Thread) {
+  const examine = Effect.fnUntraced(function* (thread: Thread, mode?: 'DetachedRepair') {
     const { project, cwd } = thread
 
     if (!project || project === cwd) {
@@ -309,6 +317,10 @@ export const makeCheckoutRepair = (
     const current = yield* linkedHead(fs, common, real)
     const saved = history.latest ?? history.ownership
 
+    if (mode === 'DetachedRepair' && !(yield* recoveredDetached(fs, current))) {
+      return yield* conflict()
+    }
+
     if (saved && !(yield* confirmedCheckout(fs, common, current, saved, history.ownership))) {
       const { alternate } = yield* registrations(fs, project, common, real, saved.branch)
 
@@ -326,8 +338,11 @@ export const makeCheckoutRepair = (
     }
   })
 
-  const inspect = Effect.fn('CheckoutRepair.inspect')(function* (thread: Thread) {
-    return yield* examine(thread).pipe(
+  const inspect = Effect.fn('CheckoutRepair.inspect')(function* (
+    thread: Thread,
+    mode?: 'DetachedRepair',
+  ) {
+    return yield* examine(thread, mode).pipe(
       Effect.map(({ report }) => report),
       Effect.catch((error) =>
         Schema.is(CheckoutFailure)(error.reason)

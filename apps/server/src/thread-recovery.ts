@@ -26,7 +26,15 @@ const linkedCheckout = Effect.fnUntraced(
   Effect.orElseSucceed(() => false),
 )
 
-const verifyBranch = Effect.fnUntraced(function* (cwd: string, checkout: Checkout) {
+type PlacedThread = SavedThread & { readonly id: ThreadId }
+
+const verifyBranch = Effect.fnUntraced(function* (
+  reclaim: WorktreeReclaim['Service'],
+  thread: PlacedThread,
+  checkout: Checkout,
+) {
+  const { cwd } = thread
+
   const branch =
     checkout._tag === 'Branch'
       ? checkout.branch
@@ -39,8 +47,16 @@ const verifyBranch = Effect.fnUntraced(function* (cwd: string, checkout: Checkou
   }
 
   const head = yield* git(cwd, ['symbolic-ref', '--quiet', 'HEAD']).pipe(
-    Effect.mapError(() => new WorkspaceError({ reason: 'InvalidSettings' })),
+    Effect.orElseSucceed(() => null),
   )
+
+  if (head === null && checkout._tag === 'NewWorktree') {
+    const report = yield* reclaim.recovery.inspect(thread, 'DetachedRepair')
+
+    if (report.failure === null && report.head !== null) {
+      return
+    }
+  }
 
   if (head !== `refs/heads/${branch}` || !(yield* branchExists(cwd, branch))) {
     return yield* new WorkspaceError({ reason: 'InvalidSettings' })
@@ -50,7 +66,7 @@ const verifyBranch = Effect.fnUntraced(function* (cwd: string, checkout: Checkou
 const verifyCheckout = Effect.fnUntraced(function* (
   reclaim: WorktreeReclaim['Service'],
   { project, checkout }: CreateThread,
-  saved: SavedThread,
+  saved: PlacedThread,
 ) {
   const { cwd } = saved
 
@@ -66,7 +82,7 @@ const verifyCheckout = Effect.fnUntraced(function* (
     return yield* new WorkspaceError({ reason: 'InvalidSettings' })
   }
 
-  yield* verifyBranch(cwd, checkout)
+  yield* verifyBranch(reclaim, saved, checkout)
 })
 
 export const recoverPlacedThread = Effect.fnUntraced(function* (
@@ -99,7 +115,7 @@ export const recoverPlacedThread = Effect.fnUntraced(function* (
 
       yield* execution.checkout.use(thread.cwd)
 
-      yield* verifyCheckout(reclaim, request, saved.value)
+      yield* verifyCheckout(reclaim, request, thread)
     }),
   )
 

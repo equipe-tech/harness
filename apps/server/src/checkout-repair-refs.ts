@@ -132,13 +132,17 @@ export const confirmDetached = (fs: FileSystem.FileSystem, current: Current) => 
   return fs.writeFileString(file, value, { flag: 'wx' }).pipe(Effect.mapError(fileError))
 }
 
-const recoveredDetached = Effect.fnUntraced(function* (
+export const recoveredDetached = Effect.fnUntraced(function* (
   fs: FileSystem.FileSystem,
   current: Current,
 ) {
   const { file, value } = detachedReceipt(current)
 
-  return (yield* pathInfo(fs, file))?.type === 'File' && (yield* metadata(fs, file)) === value
+  return (
+    current.branch === null &&
+    (yield* pathInfo(fs, file))?.type === 'File' &&
+    (yield* metadata(fs, file)) === value
+  )
 })
 
 const checkoutTransition = (log: string, saved: Saved, current: Current) => {
@@ -192,7 +196,7 @@ export const confirmedCheckout = Effect.fnUntraced(function* (
     return true
   }
 
-  return current.branch === null && (yield* recoveredDetached(fs, current))
+  return yield* recoveredDetached(fs, current)
 })
 
 export const recoveryRefs = Effect.fnUntraced(function* (
