@@ -8,9 +8,10 @@ import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 
 import { counted } from '../count-label.ts'
-import { openFiles, fittingFiles } from '../diff-files.ts'
+import { eagerFiles, fittingFiles, lineCount, openFiles } from '../diff-files.ts'
 import { fileName } from '../file-mentions.ts'
-import { DiffReveal, isViewed } from '../pull-request-page.ts'
+import { DiffReveal, isViewed, rowsOf } from '../pull-request-page.ts'
+import { DiffBodyWindow } from './DiffBodyWindow.ts'
 import type { DiffLineActions, DiffScope } from './DiffComment.ts'
 import { diffFileTree, fileState, openConversations } from './DiffFileTree.ts'
 import type { DiffTreeActions } from './DiffFileTree.ts'
@@ -118,11 +119,38 @@ const fileHeading = <M>(
   )
 }
 
+const rowSize = 20
+
+const fileBody = <M>(
+  h: Html.H<M>,
+  view: DiffView<M>,
+  file: DiffFile,
+  eager: boolean,
+  actions: DiffActions<M>,
+) => {
+  const { page, github } = view
+  const { path } = file
+
+  return DiffBodyWindow(h, {
+    key: `diff-body:${path}`,
+    props: {
+      size: rowSize * Math.min(lineCount(file), rowsOf(page, path)),
+      eager: eager || page.file === path,
+      retained: page.selection?.path === path,
+    },
+    view: ({ body, resting }) =>
+      body(h.div.class('diff-body')).children(
+        !resting && diffTable(h, { ...view, posts: github !== null }, file, actions),
+      ),
+  })
+}
+
 const fileSection = <M>(
   h: Html.H<M>,
   view: DiffView<M>,
   file: DiffFile,
   open: boolean,
+  eager: boolean,
   actions: DiffActions<M>,
 ) => {
   const { path } = file
@@ -135,10 +163,7 @@ const fileSection = <M>(
 
   return (current === path ? section.onMount(RevealDiffFile(reveal)) : section).children(
     fileHeading(h, view, file, open, actions),
-    open &&
-      h.div
-        .class('diff-body')
-        .children(diffTable(h, { ...view, posts: view.github !== null }, file, actions)),
+    open && fileBody(h, view, file, eager, actions),
   )
 }
 
@@ -233,6 +258,7 @@ export const diffView = <M>(h: Html.H<M>, view: DiffView<M>, actions: DiffAction
   }
 
   const open = openFiles(files, page, github?.key)
+  const eager = eagerFiles(files, open)
   const tree = page.tree ?? wide
 
   return h.div
@@ -261,7 +287,9 @@ export const diffView = <M>(h: Html.H<M>, view: DiffView<M>, actions: DiffAction
               .class('diff-stack')
               .attr('aria-label', 'Diffs')
               .children(
-                files.map((file) => fileSection(h, view, file, open.has(file.path), actions)),
+                files.map((file) =>
+                  fileSection(h, view, file, open.has(file.path), eager.has(file.path), actions),
+                ),
               ),
             omittedFiles(h, view),
           ),

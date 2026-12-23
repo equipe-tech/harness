@@ -85,7 +85,7 @@ export const openConversationCounts = (
 
 const lineCounts = new WeakMap<DiffFile, number>()
 
-const lineCount = (file: DiffFile) => {
+export const lineCount = (file: DiffFile) => {
   const cached = lineCounts.get(file)
 
   if (cached !== undefined) {
@@ -136,3 +136,6 @@ export const openFiles = (
 
   return open
 }
+
+export const eagerFiles = (files: ReadonlyArray<DiffFile>, open: ReadonlySet<string>) =>
+  new Set(fittingFiles(files.filter(({ path }) => open.has(path))))
