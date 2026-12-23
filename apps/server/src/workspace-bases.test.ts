@@ -99,3 +99,27 @@ test('a resumed watch skips two publications, resets once and continues from the
     expect(next.sync).toMatchObject({ _tag: 'Delta', from: reset.sync?.cursor })
     expect(next.threads.map((row) => row.title)).toEqual(['next'])
   }).pipe(runTimed, Effect.runPromise))
+
+test('publication charges the sum of older lists even when all incremental readers pause', () =>
+  Effect.gen(function* () {
+    const { publish, acquireBase } = makeWorkspaceBases()
+    const first = yield* acquireBase
+    const second = yield* acquireBase
+    const padding = 'x'.repeat(2 * 1024 * 1024)
+    const a = list('a', padding)
+    const b = list('b', padding)
+    const c = list('c')
+
+    publish(a, true)
+
+    first(a)
+
+    publish(b, true)
+
+    second(b)
+
+    publish(c, true)
+
+    expect(first(c).base === undefined).toBe(true)
+    expect(second(c).base === b).toBe(true)
+  }).pipe(Effect.scoped, Effect.runPromise))
