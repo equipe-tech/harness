@@ -145,28 +145,67 @@ export const recoveredDetached = Effect.fnUntraced(function* (
   )
 })
 
+const previousBranch = (message: string, branch: string | null, from: string) => {
+  if (message.startsWith('checkout:')) {
+    const move = /^checkout: moving from (\S+) to (\S+)$/u.exec(message)
+
+    if (move?.[2] !== (branch ?? 'HEAD')) {
+      return undefined
+    }
+
+    return move[1] === from ? null : move[1]
+  }
+
+  if (message.startsWith('Branch:')) {
+    const rename = /^Branch: renamed refs\/heads\/(\S+) to refs\/heads\/(\S+)$/u.exec(message)
+
+    return rename?.[2] === branch ? rename[1] : undefined
+  }
+
+  return branch
+}
+
+const renameRemoval = (line: string | undefined, message: string, head: string, empty: string) =>
+  message.startsWith('Branch: renamed ') &&
+  line?.startsWith(`${head} ${empty} `) &&
+  line.endsWith(`\t${message}`)
+
 const checkoutTransition = (log: string, saved: Saved, current: Current) => {
   const lines = log.trimEnd().split('\n')
-  const start = lines.findIndex((line) => line.split(' ', 3)[1] === saved.head)
+  const empty = '0'.repeat(current.head.length)
+  let { branch, head } = current
 
-  if (start < 0 || lines.at(-1)?.split(' ', 3)[1] !== current.head) {
-    return false
+  while (lines.length > 0) {
+    const line = lines.pop() ?? ''
+    const [from, to] = line.split(' ', 3)
+
+    if (to !== head || !isOid(from)) {
+      return false
+    }
+
+    if (head === saved.head && branch === saved.branch) {
+      return true
+    }
+
+    const message = line.slice(line.indexOf('\t') + 1)
+    const previous = previousBranch(message, branch, from)
+
+    if (previous === undefined) {
+      return false
+    }
+
+    branch = previous
+
+    if (from === empty) {
+      if (!renameRemoval(lines.pop(), message, head, empty)) {
+        return false
+      }
+    } else {
+      head = from
+    }
   }
 
-  if (saved.branch === current.branch) {
-    return true
-  }
-
-  const from = saved.branch ?? saved.head
-  const to = current.branch ?? 'HEAD'
-
-  return lines
-    .slice(start + 1)
-    .some(
-      (line) =>
-        line.endsWith(`\tcheckout: moving from ${from} to ${to}`) ||
-        line.endsWith(`\tBranch: renamed refs/heads/${from} to refs/heads/${to}`),
-    )
+  return false
 }
 
 export const confirmedCheckout = Effect.fnUntraced(function* (
