@@ -25,6 +25,21 @@ export const migrateThreadStorage = Effect.fnUntraced(function* (sql: SqlClient.
     ) WITHOUT ROWID
   `
 
+  const unusedDirectory = sql`NOT EXISTS (
+    SELECT 1 FROM threads WHERE project = project_directories.path
+      OR (project IS NULL AND cwd = project_directories.path)
+  )`
+
+  yield* sql`DELETE FROM project_directories WHERE ${unusedDirectory}`
+
+  yield* sql`
+    CREATE TRIGGER IF NOT EXISTS forget_project_directory AFTER DELETE ON threads
+    BEGIN
+      DELETE FROM project_directories
+      WHERE path = COALESCE(OLD.project, OLD.cwd) AND ${unusedDirectory};
+    END
+  `
+
   yield* sql`
     CREATE TABLE IF NOT EXISTS storage_events (
       sequence INTEGER PRIMARY KEY,

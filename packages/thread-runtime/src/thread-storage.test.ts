@@ -143,3 +143,58 @@ test('skips identical observations and clears revisions on last deletion and pat
     expect(yield* storage.latest('/tree')).toEqual(Option.none())
   }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
 })
+
+test('keeps the directory identity through the last archived worktree user, then allows reuse', async () => {
+  await Effect.gen(function* () {
+    const { catalog, thread } = yield* startProject
+    const { storage, deletions } = catalog
+    const main = yield* catalog.create({ ...thread, project: undefined })
+    const linked = yield* catalog.create({ ...thread, cwd: '/tree', origin: undefined })
+
+    yield* storage.bindDirectory('/project', 'original')
+
+    yield* catalog.archives.archive(linked, 7)
+
+    yield* deletions.remove(main, [{ id: main, sequence: 0 }], null)
+
+    yield* storage.bindDirectory('/project', 'replacement')
+
+    expect(yield* storage.directory('/project')).toEqual(Option.some('original'))
+
+    yield* deletions.remove(linked, [{ id: linked, sequence: 0 }], null)
+
+    expect(yield* storage.directory('/project')).toEqual(Option.none())
+
+    yield* catalog.create({ ...thread, project: undefined })
+
+    yield* storage.bindDirectory('/project', 'replacement')
+
+    expect(yield* storage.directory('/project')).toEqual(Option.some('replacement'))
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('upgrades directory identities without dropping a saved main checkout', async () => {
+  await Effect.gen(function* () {
+    const { catalog, filename, thread } = yield* startProject
+    const id = yield* catalog.create({ ...thread, project: undefined })
+
+    yield* catalog.storage.bindDirectory('/project', 'original')
+
+    using db = new Database(filename)
+
+    db.run('DROP TRIGGER IF EXISTS forget_project_directory')
+
+    db.run("INSERT INTO project_directories VALUES ('/unused', 'stale')")
+
+    yield* ThreadCatalog.use(({ storage, deletions }) =>
+      Effect.gen(function* () {
+        expect(yield* storage.directory('/unused')).toEqual(Option.none())
+        expect(yield* storage.directory('/project')).toEqual(Option.some('original'))
+
+        yield* deletions.remove(id, [{ id, sequence: 0 }], null)
+
+        expect(yield* storage.directory('/project')).toEqual(Option.none())
+      }),
+    ).pipe(Effect.provide(threadCatalogLayer(filename)))
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
+})
