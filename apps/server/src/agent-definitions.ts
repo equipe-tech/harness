@@ -7,18 +7,11 @@ import {
   isDefinitionName,
 } from '@harness/agent-loop/worker-role'
 import type { AgentDefinition } from '@harness/agent-loop/worker-role'
-import {
-  Array as Arr,
-  Effect,
-  FileSystem,
-  Layer,
-  Option,
-  Schema,
-  SchemaIssue,
-  Stream,
-} from 'effect'
+import { Array as Arr, Effect, FileSystem, Layer, Option, Schema, SchemaIssue } from 'effect'
 
+import { within } from './checkout-access.ts'
 import { frontMatterBlock, parseYaml } from './front-matter.ts'
+import { openNoFollow, readFilePrefix } from './no-follow-file.ts'
 
 const definitionLimit = 64 * 1024
 
@@ -121,48 +114,85 @@ const parseDefinition = (file: string, text: string) =>
     return definitionFrom(header, instructions)
   })
 
-const readDefinition = (fs: FileSystem.FileSystem, file: string) =>
+const resolveWithin = (fs: FileSystem.FileSystem, root: string, path: string) =>
+  Effect.gen(function* () {
+    const real = yield* fs.realPath(path)
+
+    if (!within(root, real)) {
+      return yield* invalidDefinition(path)('It links outside its project or home directory.')
+    }
+
+    return real
+  })
+
+const readContent = (fs: FileSystem.FileSystem, root: string, file: string) =>
   Effect.gen(function* () {
     const invalid = invalidDefinition(file)
-    const unreadable = () => invalid('It could not be read.')
-    const { type } = yield* fs.stat(file).pipe(Effect.mapError(unreadable))
+    const tooLarge = () => invalid('It is larger than 64 KiB.')
+    const path = yield* resolveWithin(fs, root, file)
 
-    if (type !== 'File') {
+    const handle = yield* openNoFollow(path)
+    const opened = yield* Effect.tryPromise(() => handle.stat({ bigint: true }))
+
+    if (!opened.isFile()) {
       return yield* invalid('It is not a file.')
     }
 
-    const chunks = yield* fs
-      .stream(file, { bytesToRead: definitionLimit + 1 })
-      .pipe(Stream.runCollect, Effect.mapError(unreadable))
-
-    const bytes = Buffer.concat(chunks)
-
-    if (bytes.length > definitionLimit) {
-      return yield* invalid('It is larger than 64 KiB.')
+    if (opened.size > definitionLimit) {
+      return yield* tooLarge()
     }
 
-    return yield* parseDefinition(file, new TextDecoder().decode(bytes))
-  })
+    const entry = yield* fs.stat(path)
 
-const folderDefinitions = (fs: FileSystem.FileSystem, root: string) => {
-  const folder = join(root, agentsFolder)
+    if (
+      entry.dev !== opened.dev ||
+      !Option.contains(entry.ino, opened.ino) ||
+      (yield* fs.realPath(path)) !== path
+    ) {
+      return yield* invalid('It changed while it was opened.')
+    }
 
-  return fs.readDirectory(folder).pipe(
+    const bytes = yield* readFilePrefix(handle, definitionLimit + 1)
+
+    if (bytes.length > definitionLimit) {
+      return yield* tooLarge()
+    }
+
+    return new TextDecoder().decode(bytes)
+  }).pipe(
+    Effect.scoped,
+    Effect.mapError((error) =>
+      error instanceof AgentDefinitionError
+        ? error
+        : invalidDefinition(file)('It could not be read.'),
+    ),
+  )
+
+const readDefinition = (fs: FileSystem.FileSystem, root: string, file: string) =>
+  Effect.flatMap(readContent(fs, root, file), (text) => parseDefinition(file, text))
+
+const folderDefinitions = (fs: FileSystem.FileSystem, directory: string) => {
+  const folder = join(directory, agentsFolder)
+
+  return Effect.gen(function* () {
+    const root = yield* fs.realPath(directory)
+    const path = yield* resolveWithin(fs, root, folder)
+    const entries = yield* fs.readDirectory(path)
+
+    return entries
+      .flatMap((entry) => {
+        const name = entry.slice(0, -extension.length)
+
+        return entry.endsWith(extension) && isDefinitionName(name)
+          ? [{ name, root, file: join(folder, entry) }]
+          : []
+      })
+      .toSorted((left, right) => left.name.localeCompare(right.name))
+  }).pipe(
     Effect.catchTag('PlatformError', ({ reason }) =>
       reason._tag === 'NotFound'
-        ? Effect.succeed<ReadonlyArray<string>>([])
+        ? Effect.succeed([])
         : Effect.fail(invalidDefinition(folder)('It could not be listed.')),
-    ),
-    Effect.map((entries) =>
-      entries
-        .flatMap((entry) => {
-          const name = entry.slice(0, -extension.length)
-
-          return entry.endsWith(extension) && isDefinitionName(name)
-            ? [{ name, file: join(folder, entry) }]
-            : []
-        })
-        .toSorted((left, right) => left.name.localeCompare(right.name)),
     ),
   )
 }
@@ -173,7 +203,7 @@ const findDefinition = (fs: FileSystem.FileSystem, directory: string, home: stri
       const found = (yield* folderDefinitions(fs, root)).find((entry) => entry.name === name)
 
       if (found !== undefined) {
-        return Option.some(yield* readDefinition(fs, found.file))
+        return Option.some(yield* readDefinition(fs, found.root, found.file))
       }
     }
 
@@ -192,8 +222,8 @@ export const listAgentDefinitions = (fs: FileSystem.FileSystem, directory: strin
 
     const loaded = yield* Effect.forEach(
       files.slice(0, listingLimit),
-      ({ name, file }) =>
-        readDefinition(fs, file).pipe(
+      ({ name, root, file }) =>
+        readDefinition(fs, root, file).pipe(
           Effect.map((definition) => ({ name, definition })),
           Effect.option,
         ),

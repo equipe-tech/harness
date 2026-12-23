@@ -43,6 +43,8 @@ const scenario = Effect.gen(function* () {
 
   yield* fs.writeFileString(join(agents, 'explorer.md'), 'Explore.')
 
+  yield* fs.writeFileString(join(agents, 'stale.md'), '---\nmodel: absent\n---\nReview.')
+
   const provider = scriptedProvider([() => Stream.make(assistantText('Started.'), responseEnded())])
 
   const catalog = threadCatalogLayer(database)
@@ -203,7 +205,12 @@ test('creates a thread in a new worktree and keeps the project checkout', async 
   ])
 
   expect(observed.detail).toMatchObject({ branch: 'harness/f1f7eee744cf' })
-  expect(observed.stored.systemPrompt).toContain('    <name>explorer</name>')
+  expect(observed.stored.systemPrompt).toContain('    <name>explorer</name>\n  </agent>')
+
+  expect(observed.stored.systemPrompt).toContain(
+    '    <name>stale</name>\n    <requires_override>model</requires_override>',
+  )
+
   expect(observed.dirty).toMatchObject({ reason: 'UncommittedChanges' })
   expect(observed.projectCheckout).toEqual({ git: true, branch: 'main' })
 })
