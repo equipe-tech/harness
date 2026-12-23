@@ -80,6 +80,11 @@ const fixtureProps = Schema.Struct({
   middle: Schema.Boolean,
   tall: Schema.Boolean,
   zen: Schema.Boolean,
+  summary: Schema.Boolean,
+  intermediate: Schema.Natural,
+  answer: Schema.Natural,
+  trailing: Schema.Natural,
+  answers: Schema.Boolean,
 })
 
 const thoughtStep = (index: number, long: boolean): WorkStep => ({
@@ -115,6 +120,54 @@ const continuation: ReadonlyArray<TimelineEntry> = [
   },
 ]
 
+const paragraphs = (count: number) => '\n\nMore detail.'.repeat(count)
+
+const narration = (count: number, props: typeof fixtureProps.Type) =>
+  Array.from({ length: props.intermediate + 1 }, (_, index): TimelineEntry => {
+    const answer = index === props.intermediate
+
+    return {
+      _tag: 'Message',
+      role: 'Assistant',
+      text: answer
+        ? 'All done.' + paragraphs(props.answer)
+        : 'Checking files.' + paragraphs(props.tall ? 40 : 0),
+      sequence: 602 + count + index,
+      sentAt: null,
+      ...(answer && props.completed && { final: true }),
+    }
+  })
+
+const trailingCommands = (count: number, props: typeof fixtureProps.Type) =>
+  Array.from({ length: props.trailing }, (_, index): TimelineEntry => ({
+    _tag: 'BackgroundFinished',
+    sequence: 603 + count + props.intermediate + index,
+    name: 'Checks',
+    status: 'completed',
+  }))
+
+const reply = (sequence: number, text: string) =>
+  ({ _tag: 'Message', role: 'Assistant', text, sequence, sentAt: null }) as const
+
+const answeredRun = (completed: boolean): ReadonlyArray<TimelineEntry> => {
+  return [
+    ...Array.from({ length: 4 }, (_, index): ReadonlyArray<TimelineEntry> => [
+      reply(1000 + index * 2, 'Asking.'),
+      {
+        _tag: 'Answer',
+        sequence: 1001 + index * 2,
+        questions: ['Which?'],
+        reply: { _tag: 'Text', text: 'That one.' },
+      },
+    ]).flat(),
+    ...Array.from({ length: 70 }, (_, index) => reply(1100 + index, 'Checking files.')),
+    ...Array.from({ length: 80 }, (_, index) => ({
+      ...reply(1200 + index, 'Answer part ' + index + '.'),
+      ...(completed && { final: true as const }),
+    })),
+  ]
+}
+
 const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail => ({
   id: ThreadId.make('history'),
   project: '/workspace',
@@ -123,7 +176,7 @@ const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail =>
   provider: 'Codex',
   status: props.completed ? 'Done' : 'Running',
   lastActivityAt: null,
-  sequence: 601 + count + (props.narrated ? 2 : 0),
+  sequence: 601 + count + (props.narrated ? props.intermediate + 1 : 0),
   runStartedAt: null,
   model: 'codex',
   thinking: 'medium',
@@ -139,16 +192,9 @@ const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail =>
       open: !props.completed,
       steps: Array.from({ length: count }, (_, index) => stepAt(index, props)),
     },
-    ...(props.narrated
-      ? Array.from({ length: 2 }, (_, index): TimelineEntry => ({
-          _tag: 'Message',
-          role: 'Assistant',
-          text: index === 1 ? 'All done.' : 'Checking files.',
-          sequence: 602 + count + index,
-          sentAt: null,
-          ...(index === 1 && { final: true }),
-        }))
-      : []),
+    ...(props.answers ? answeredRun(props.completed) : []),
+    ...(props.narrated && !props.answers ? narration(count, props) : []),
+    ...(props.completed ? trailingCommands(count, props) : []),
   ],
 })
 
@@ -180,16 +226,26 @@ const codeReply = (thread: ThreadDetail, saved: boolean): ThreadDetail => {
 const Fixture = Html.component({
   name: 'ConversationFixture',
   props: fixtureProps,
-  model: Schema.Struct({ count: Schema.Natural, prompted: Schema.Boolean }),
-  message: Schema.Literals(['Appended', 'Prompted', 'Removed']),
+  model: Schema.Struct({
+    count: Schema.Natural,
+    prompted: Schema.Boolean,
+    finished: Schema.Boolean,
+  }),
+  message: Schema.Literals(['Appended', 'Prompted', 'Removed', 'Finished']),
 }).make({
-  init: ($) => ({ count: $.props.count, prompted: false }),
-  update: ($, message) =>
-    message === 'Prompted'
+  init: ($) => ({ count: $.props.count, prompted: false, finished: false }),
+  update: ($, message) => {
+    if (message === 'Finished') {
+      return $.evolve({ finished: true })
+    }
+
+    return message === 'Prompted'
       ? $.evolve({ prompted: true })
-      : $.evolve({ count: (count) => count + (message === 'Appended' ? 1 : -1) }),
-  view: (h, { count, prompted }) => {
-    const previous = detail(count, h.props)
+      : $.evolve({ count: (count) => count + (message === 'Appended' ? 1 : -1) })
+  },
+  view: (h, { count, prompted, finished }) => {
+    const previous = detail(count, finished ? { ...h.props, completed: true } : h.props)
+    const display = h.props.summary ? 'Summary' : 'Full'
 
     if (h.props.code) {
       return h.main
@@ -227,7 +283,8 @@ const Fixture = Html.component({
       h.button.id('append').on('click', 'Appended').children('Append'),
       h.props.count === 49 && h.button.id('remove').on('click', 'Removed').children('Remove'),
       h.props.completed && h.button.id('prompt').on('click', 'Prompted').children('Prompt'),
-      conversation(h, thread, false, [], h.props.zen ? 'Zen' : 'Full'),
+      h.props.narrated && h.button.id('finish').on('click', 'Finished').children('Finish'),
+      conversation(h, thread, false, [], h.props.zen ? 'Zen' : display),
       TurnNavigator(h, { props: { turns: turnPreviews(thread.timeline) } }),
       h.div.class('composer-area').children(
         JumpToLatest(h, {
@@ -251,6 +308,11 @@ Effect.gen(function* () {
       middle: document.body.hasAttribute('data-middle'),
       tall: document.body.hasAttribute('data-tall'),
       zen: document.body.hasAttribute('data-zen'),
+      summary: document.body.hasAttribute('data-summary'),
+      intermediate: Number(document.body.dataset['intermediate'] ?? 1),
+      answer: Number(document.body.dataset['answer'] ?? 0),
+      trailing: Number(document.body.dataset['trailing'] ?? 0),
+      answers: document.body.hasAttribute('data-answers'),
     },
     document.body,
   )

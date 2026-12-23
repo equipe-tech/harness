@@ -68,9 +68,15 @@ export const FollowTimeline = Mount.makeStream(
           return
         }
 
-        const follow = followTimeline(timeline, latestTurnOf(timeline), (change) =>
-          Queue.offerUnsafe(queue, change),
-        )
+        const follow = followTimeline(timeline, latestTurnOf(timeline), (change) => {
+          if (change !== 'Missed') {
+            timeline.toggleAttribute('data-following', change === 'Resumed')
+          }
+
+          Queue.offerUnsafe(queue, change)
+        })
+
+        timeline.toggleAttribute('data-following', true)
 
         const listening = new AbortController()
         const glide = timelineGlide(timeline, listening.signal)
@@ -109,6 +115,8 @@ export const FollowTimeline = Mount.makeStream(
             listening.abort()
 
             resizes.disconnect()
+
+            timeline.removeAttribute('data-following')
           }),
         )
 

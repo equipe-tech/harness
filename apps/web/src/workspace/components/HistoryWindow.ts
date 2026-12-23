@@ -369,7 +369,7 @@ const TrackHistory = Mount.makeStream(
 
         list.addEventListener('focusout', () => queueMicrotask(focused), { signal })
 
-        if (kind === 'History') {
+        if (external) {
           viewport.addEventListener(revealTurnEvent, reveal, { signal })
         }
 
@@ -427,7 +427,7 @@ const TrackHistory = Mount.makeStream(
 
             measured(true)
 
-            if (kind === 'History') {
+            if (external) {
               viewport.dispatchEvent(new Event(renderedTurnsEvent))
             }
           }),

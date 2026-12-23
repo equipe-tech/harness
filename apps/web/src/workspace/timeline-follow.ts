@@ -111,7 +111,7 @@ export const followTimeline = (
       settle(followsTimeline(follow.following, follow.top, timeline))
     },
     released: () => {
-      follow.held = true
+      follow.held = isNearTimelineEnd(timeline)
       follow.jump = undefined
 
       settle(false)

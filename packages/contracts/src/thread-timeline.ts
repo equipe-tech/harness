@@ -70,6 +70,7 @@ export const TimelineEntry = Schema.TaggedUnion({
     mentions: Schema.optionalKey(Schema.Array(Mention)),
     sentAt: RecordedAt,
     queued: Schema.optionalKey(Schema.Literal(true)),
+    joined: Schema.optionalKey(Schema.Literal(true)),
   },
   Answer: {
     sequence: ThreadSequence,
@@ -102,6 +103,7 @@ export const TimelineEntry = Schema.TaggedUnion({
     background: Schema.optionalKey(Schema.Literal(true)),
     at: Schema.optionalKey(Schema.Natural),
     model: Schema.optionalKey(Schema.NonEmptyString),
+    joined: Schema.optionalKey(Schema.Literal(true)),
   },
 })
 
