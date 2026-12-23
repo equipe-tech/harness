@@ -268,6 +268,23 @@ test('matches the branch of a fork in its parent and ignores the same branch of 
   ])
 })
 
+test('finds the open pull request of the fork behind newer ones with the same branch name', async () => {
+  const others = Array.from({ length: 101 }, (_, index) => fromFork(index + 2, `other${index}`))
+
+  const state = world({
+    repositories: {
+      'me/app': repository([], { parent: 'team/app' }),
+      'team/app': repository([...others, fromFork(1, 'me')]),
+    },
+  })
+
+  const result = await observe(state, { branches: ['feat/x'] }, { owner: 'me', name: 'app' })
+
+  expect(result.branches.get('feat/x')?.map(({ owner, number }) => [owner, number])).toEqual([
+    ['team', 1],
+  ])
+})
+
 test('keeps the pull requests that resolve when another number does not', async () => {
   const state = world({ repositories: { 'team/app': repository([pull(1)]) } })
 

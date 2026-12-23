@@ -146,6 +146,20 @@ const pageOf = (found: Repository, { variables }: typeof Query.Type) => {
   return { repository: { object: { statusCheckRollup: { contexts } } } }
 }
 
+const openHeads = (found: Repository, { query, variables }: typeof Query.Type) => {
+  const size = Number(/first: (\d+), after: \$after/u.exec(query)?.[1])
+  const start = Number(variables['after'] ?? 0)
+
+  const matches = found.pulls.filter(
+    (node) => node['headRefName'] === variables['branch'] && node['state'] === 'OPEN',
+  )
+
+  const pageInfo = { hasNextPage: start + size < matches.length, endCursor: String(start + size) }
+  const pullRequests = { pageInfo, nodes: matches.slice(start, start + size) }
+
+  return { repository: { pullRequests } }
+}
+
 const evaluate = (state: World, input: string, previous: number) => {
   const request = decodeQuery(input)
   const key = `${String(request.variables['owner'])}/${String(request.variables['name'])}`
@@ -161,6 +175,10 @@ const evaluate = (state: World, input: string, previous: number) => {
 
   if (request.query.includes('object(oid:')) {
     return answer(0, JSON.stringify({ data: pageOf(found, request) }), '')
+  }
+
+  if (request.query.includes('after: $after')) {
+    return answer(0, JSON.stringify({ data: openHeads(found, request) }), '')
   }
 
   const { errors, aliases } = resolve(drifted(state, found, previous), request)

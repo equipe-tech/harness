@@ -4,6 +4,7 @@ import type { PullRequest, PullRequestTarget } from '@harness/contracts/pull-req
 import { Clock, Effect, Option, Schema } from 'effect'
 
 import type { GitHubReply, GitHubTransport } from './github-graphql.ts'
+import { branchPages, ownedBy } from './pull-request-branch-pages.ts'
 import { checkPages } from './pull-request-check-pages.ts'
 import { pullRequestOf, repositorySettings } from './pull-request-node.ts'
 import type { PullRequestRecord, RepositorySettings } from './pull-request-node.ts'
@@ -94,9 +95,6 @@ const answerOf = (reply: GitHubReply, aliases: ReadonlyArray<PullRequestAlias>) 
 const recordsFor = ({ results }: Found, kind: 'branches' | 'numbers') =>
   results.flatMap(({ alias, records }) => (alias.kind === kind ? (records ?? []) : []))
 
-const ownedBy = (owner: string) => (record: PullRequestRecord) =>
-  record.headRepositoryOwner?.login.toLowerCase() === owner.toLowerCase()
-
 const newestActive = (left: PullRequest, right: PullRequest) =>
   Number(activePullRequest(right)) - Number(activePullRequest(left)) ||
   right.updatedAt - left.updatedAt
@@ -163,6 +161,19 @@ export const pullRequestReader = (transport: GitHubTransport) => {
       } satisfies Found
     })
 
+  const completeBranches = branchPages(transport)
+
+  const branchLookup = (repository: GitHubRemote, wants: PullRequestWants, owner: string) =>
+    Effect.gen(function* () {
+      const found = yield* lookup(repository, wants)
+
+      const results = yield* completeBranches(repository, found.results, owner, (numbers) =>
+        lookup(repository, { numbers }).pipe(Effect.map((more) => recordsFor(more, 'numbers'))),
+      )
+
+      return { settings: found.settings, results } satisfies Found
+    })
+
   const resolve = (
     { repository, found }: Holder,
     candidates: ReadonlyArray<PullRequestRecord>,
@@ -190,10 +201,14 @@ export const pullRequestReader = (transport: GitHubTransport) => {
       return placement.place
     })
 
-  const forkParent = (parent: GitHubRemote | null, branches: ReadonlyArray<string>) =>
+  const forkParent = (
+    parent: GitHubRemote | null,
+    branches: ReadonlyArray<string>,
+    owner: string,
+  ) =>
     parent === null || branches.length === 0
       ? Effect.succeedNone
-      : lookup(parent, { branches }).pipe(
+      : branchLookup(parent, { branches }, owner).pipe(
           Effect.map((found) => Option.some({ repository: parent, found })),
           Effect.catchIf(
             (failure) => failure.hold.reason === 'Refused',
@@ -236,8 +251,14 @@ export const pullRequestReader = (transport: GitHubTransport) => {
       const branches = [...new Set(query.branches)]
       const numbers = [...new Set(query.numbers)]
       const observedAt = yield* Clock.currentTimeMillis
-      const primary = yield* lookup(repository, { branches, numbers, bases: branches })
-      const upstream = yield* forkParent(primary.settings.parent, branches)
+
+      const primary = yield* branchLookup(
+        repository,
+        { branches, numbers, bases: branches },
+        repository.owner,
+      )
+
+      const upstream = yield* forkParent(primary.settings.parent, branches, repository.owner)
       const owned = ownedBy(repository.owner)
 
       const direct = yield* placeHolder(

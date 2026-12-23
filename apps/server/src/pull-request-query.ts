@@ -13,6 +13,8 @@ export type PullRequestAlias =
 
 const aliasesPerRequest = 20
 
+export const newestCount = 5
+
 export const pullRequestChunks = (wants: PullRequestWants) => {
   const aliases: ReadonlyArray<PullRequestAlias> = [
     ...(wants.branches ?? []).map((value) => ({ kind: 'branches' as const, value })),
@@ -59,10 +61,20 @@ export const checkPageQuery = `query($owner: String!, $name: String!, $head: Git
   }
 }`
 
+export const openHeadsQuery = `query($owner: String!, $name: String!, $branch: String!, $after: String) {
+  rateLimit { resetAt }
+  repository(owner: $owner, name: $name) {
+    pullRequests(headRefName: $branch, states: OPEN, first: 100, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      pageInfo { hasNextPage endCursor }
+      nodes { number headRepositoryOwner { login } }
+    }
+  }
+}`
+
 const stackFields =
   'stack { number size baseRefName entries(first: 50) { nodes { position pullRequest { number } } } }'
 
-const newest = 'first: 5, orderBy: { field: UPDATED_AT, direction: DESC }'
+const newest = `first: ${newestCount}, orderBy: { field: UPDATED_AT, direction: DESC }`
 
 const selection = (kind: PullRequestAlias['kind'], alias: string, selected: string) => {
   switch (kind) {
@@ -155,6 +167,23 @@ const Rollup = Schema.Struct({
 export const CheckPage = Schema.Struct({
   repository: Schema.Struct({
     object: Schema.NullOr(Schema.Struct({ statusCheckRollup: Schema.NullOr(Rollup) })),
+  }),
+})
+
+export const OpenHeadsPage = Schema.Struct({
+  repository: Schema.Struct({
+    pullRequests: Schema.Struct({
+      pageInfo: Schema.Struct({
+        hasNextPage: Schema.Boolean,
+        endCursor: Schema.NullOr(Schema.String),
+      }),
+      nodes: Schema.Array(
+        Schema.Struct({
+          number: Schema.Int.check(Schema.isGreaterThan(0)),
+          headRepositoryOwner: Schema.NullOr(Login),
+        }),
+      ),
+    }),
   }),
 })
 
