@@ -41,7 +41,7 @@ const stored = ($: Update, id: ThreadId, link: LinkForm | null) => {
 const submittedLink = AppDef.update('SubmittedPullRequestLink', ($, { id }) => {
   const link = $.model.pullRequests.links[id]
 
-  if (link === undefined || link.sending || !writable($, id)) {
+  if (link === undefined || link.submission !== null || !writable($, id)) {
     return $.model
   }
 
@@ -52,15 +52,34 @@ const submittedLink = AppDef.update('SubmittedPullRequestLink', ($, { id }) => {
     return stored($, id, { ...link, error: reference.error })
   }
 
-  return stored($, id, { ...link, error: null, sending: true }).run(
-    LinkThreadPullRequest.make({ id, target: reference.target }).pipe(
-      Command.match({
-        onSuccess: () => AppMessage.SettledPullRequestLink({ id, error: null }),
-        onFailure: (error) =>
-          AppMessage.SettledPullRequestLink({ id, error: requestFailure(error) }),
-      }),
-    ),
-  )
+  const submission = $.model.pullRequests.submissions + 1
+
+  return stored($, id, { ...link, error: null, submission })
+    .evolve({ pullRequests: (panel) => ({ ...panel, submissions: submission }) })
+    .run(
+      LinkThreadPullRequest.make({ id, target: reference.target }).pipe(
+        Command.match({
+          onSuccess: () => AppMessage.SettledPullRequestLink({ id, submission, error: null }),
+          onFailure: (error) =>
+            AppMessage.SettledPullRequestLink({ id, submission, error: requestFailure(error) }),
+        }),
+      ),
+    )
+})
+
+const settledLink = AppDef.update('SettledPullRequestLink', ($, { id, submission, error }) => {
+  const link = $.model.pullRequests.links[id]
+  const awaited = link?.submission === submission ? link : undefined
+
+  if (error !== null) {
+    return awaited === undefined ? $.model : stored($, id, { ...awaited, submission: null, error })
+  }
+
+  const form = awaited === undefined ? $ : stored($, id, null)
+
+  return form.evolve({
+    pullRequests: (panel) => ({ ...panel, notice: { id, text: 'Pull request linked.' } }),
+  })
 })
 
 export const pullRequestLinkUpdates = {
@@ -68,33 +87,21 @@ export const pullRequestLinkUpdates = {
     const link = $.model.pullRequests.links[id]
 
     if (link !== undefined) {
-      return link.sending ? $.model : stored($, id, null)
+      return link.submission !== null ? $.model : stored($, id, null)
     }
 
-    return stored($, id, { text: '', error: null, sending: false }).run(
+    return stored($, id, { text: '', error: null, submission: null }).run(
       HtmlCommand.focus(LinkField, () => Component.noop),
     )
   }),
   EditedPullRequestLink: AppDef.update('EditedPullRequestLink', ($, { id, text }) => {
     const link = $.model.pullRequests.links[id]
 
-    return link === undefined || link.sending
+    return link === undefined || link.submission !== null
       ? $.model
       : stored($, id, { ...link, text, error: null })
   }),
   SubmittedPullRequestLink: submittedLink,
   CancelledPullRequestLink: cancelledLink,
-  SettledPullRequestLink: AppDef.update('SettledPullRequestLink', ($, { id, error }) => {
-    const link = $.model.pullRequests.links[id]
-
-    if (link?.sending !== true) {
-      return $.model
-    }
-
-    return error === null
-      ? stored($, id, null).evolve({
-          pullRequests: (panel) => ({ ...panel, notice: { id, text: 'Pull request linked.' } }),
-        })
-      : stored($, id, { ...link, sending: false, error })
-  }),
+  SettledPullRequestLink: settledLink,
 }

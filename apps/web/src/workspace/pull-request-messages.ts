@@ -48,7 +48,11 @@ export const pullRequestMessages = {
   EditedPullRequestLink: { id: ThreadId, text: Schema.String },
   SubmittedPullRequestLink: { id: ThreadId },
   CancelledPullRequestLink: { id: ThreadId },
-  SettledPullRequestLink: { id: ThreadId, error: Schema.NullOr(Schema.String) },
+  SettledPullRequestLink: {
+    id: ThreadId,
+    submission: Schema.Natural,
+    error: Schema.NullOr(Schema.String),
+  },
   OpenedMergeDialog: subject,
   PickedMergeMethod: { method: MergePullRequest.fields.method.schema },
   ReviewedMergeChange: {},

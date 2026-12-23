@@ -707,8 +707,48 @@ test('keeps the link error of one thread while the form opens on another', () =>
   expect(view.model.pullRequests.links[id]).toEqual({
     text: 'other/tool#7',
     error: 'Not found.',
-    sending: false,
+    submission: null,
   })
+})
+
+const resubmitted = () => {
+  const view = linkOpened()
+
+  view
+    .resolve(HtmlCommand.Focus, { found: true })
+    .send(AppMessage.EditedPullRequestLink({ id, text: 'other/tool#7' }))
+    .send(AppMessage.SubmittedPullRequestLink({ id }))
+    .keepPending(LinkThreadPullRequest)
+    .send(AppMessage.CancelledPullRequestLink({ id }))
+    .send(AppMessage.OpenedLinkForm({ id }))
+    .resolve(HtmlCommand.Focus, { found: true })
+    .send(AppMessage.EditedPullRequestLink({ id, text: 'other/tool#8' }))
+    .send(AppMessage.SubmittedPullRequestLink({ id }))
+    .keepPending(LinkThreadPullRequest)
+
+  return view
+}
+
+const pendingSecond = { text: 'other/tool#8', error: null, submission: 2 }
+
+test('keeps the reply of a cancelled link out of the next submission', () => {
+  const view = resubmitted()
+
+  view.fail(
+    LinkThreadPullRequest,
+    new PullRequestError({ reason: 'Refused', detail: 'Not found.' }),
+  )
+
+  expect(view.model.pullRequests.links[id]).toEqual(pendingSecond)
+})
+
+test('reports a late link of a cancelled submission without closing the next one', () => {
+  const view = resubmitted()
+
+  view.resolve(LinkThreadPullRequest, Component.noop)
+
+  expect(view.model.pullRequests.links[id]).toEqual(pendingSecond)
+  expect(view.model.pullRequests.notice).toEqual({ id, text: 'Pull request linked.' })
 })
 
 const primaryButton = HtmlLocator.role('button', { name: 'Fix checks' })

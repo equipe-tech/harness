@@ -29,7 +29,7 @@ const EnvironmentSnapshot = Schema.Struct({
 const LinkForm = Schema.Struct({
   text: Schema.String,
   error: Schema.NullOr(Schema.String),
-  sending: Schema.Boolean,
+  submission: Schema.NullOr(Schema.Natural),
 })
 
 export type LinkForm = typeof LinkForm.Type
@@ -59,6 +59,7 @@ export const PullRequestPanel = Schema.Struct({
   requests: Schema.Array(PullRequestRequest),
   menu: Schema.NullOr(Schema.Struct({ id: ThreadId, pullRequest: Schema.String })),
   links: Schema.Record(Schema.String, LinkForm),
+  submissions: Schema.Natural,
   merge: Schema.NullOr(MergePrompt),
   method: MergeMethodChoice,
   notice: Schema.NullOr(Schema.Struct({ id: ThreadId, text: Schema.String })),
@@ -72,6 +73,7 @@ export const emptyPullRequestPanel: PullRequestPanel = {
   requests: [],
   menu: null,
   links: {},
+  submissions: 0,
   merge: null,
   method: null,
   notice: null,

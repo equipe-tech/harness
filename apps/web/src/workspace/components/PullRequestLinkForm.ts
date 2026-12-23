@@ -29,6 +29,7 @@ export const linkForm = <M>(
   actions: PullRequestActions<M>,
 ) => {
   const form = view.link
+  const sending = form !== null && form.submission !== null
 
   return h.div
     .key('link')
@@ -54,7 +55,7 @@ export const linkForm = <M>(
                 placeholder: '#123, owner/repo#123 or URL',
                 spellcheck: 'false',
                 autocomplete: 'off',
-                readonly: form.sending ? 'true' : undefined,
+                readonly: sending ? 'true' : undefined,
               })
               .onMount(ReturnLinkFocus({}))
               .value(form.text)
@@ -76,10 +77,10 @@ export const linkForm = <M>(
               ),
             h.button
               .class(buttonClass({ variant: 'secondary' }))
-              .attrs({ type: 'button', 'aria-busy': `${form.sending}` })
-              .disabled(form.sending)
+              .attrs({ type: 'button', 'aria-busy': `${sending}` })
+              .disabled(sending)
               .on('click', actions.submittedLink)
-              .children(form.sending ? 'Linking…' : 'Link'),
+              .children(sending ? 'Linking…' : 'Link'),
             form.error !== null &&
               h.p.class('environment-alert').attr('role', 'alert').children(form.error),
           ),
