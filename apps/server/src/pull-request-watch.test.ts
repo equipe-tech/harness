@@ -158,6 +158,7 @@ test('keeps a started merge after the client leaves and reports its failure', ()
         target: { owner: 'acme', name: 'widgets', number: 21 },
         base: 'main',
         head,
+        queued: false,
       } as const
 
       const client = yield* service.merge(request).pipe(Effect.forkScoped)
@@ -166,7 +167,7 @@ test('keeps a started merge after the client leaves and reports its failure', ()
 
       yield* Fiber.interrupt(client)
 
-      expect(github.merges).toEqual([{ target: request.target, base: 'main', head }])
+      expect(github.merges).toEqual([{ target: request.target, base: 'main', head, queued: false }])
 
       const panel = yield* follow(service.watch(id))
 

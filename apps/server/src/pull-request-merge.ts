@@ -106,7 +106,7 @@ const targetBlock = (record: PullRequestRecord, head: string, queued: boolean) =
 
 const objection = (
   placed: Option.Option.Value<Inspection>,
-  { base, head }: Pick<MergePullRequest, 'base' | 'head'>,
+  { base, head, queued }: Pick<MergePullRequest, 'base' | 'head' | 'queued'>,
 ) => {
   const { record, native, usesQueue } = placed
 
@@ -118,7 +118,7 @@ const objection = (
     return refused('GitHub returned an incomplete stack.')
   }
 
-  if ((record.stack?.baseRefName ?? record.baseRefName) !== base) {
+  if ((record.stack?.baseRefName ?? record.baseRefName) !== base || usesQueue !== queued) {
     return changed()
   }
 
@@ -298,11 +298,13 @@ export const pullRequestWrites = (transport: GitHubTransport, reader: PullReques
   const land = (target: PullRequestTarget, record: PullRequestRecord, method: MergeMethod | null) =>
     Effect.gen(function* () {
       if (record.stack) {
-        const body = { sha: record.headRefOid, merge_action: 'default' }
+        const sha = record.headRefOid
 
         return yield* mergeStack(
           target,
-          method === null ? body : { ...body, merge_method: method.toLowerCase() },
+          method === null
+            ? { sha, merge_action: 'merge_queue' }
+            : { sha, merge_action: 'direct_merge', merge_method: method.toLowerCase() },
         )
       }
 
@@ -335,7 +337,7 @@ export const pullRequestWrites = (transport: GitHubTransport, reader: PullReques
     Effect.gen(function* () {
       const first = yield* cleared(request)
 
-      const { record, settings, usesQueue } =
+      const { record, settings } =
         first.native === null
           ? first
           : yield* cleared(
@@ -343,7 +345,7 @@ export const pullRequestWrites = (transport: GitHubTransport, reader: PullReques
               first.native.layers.map((layer) => layer.number),
             )
 
-      if (usesQueue) {
+      if (request.queued) {
         return yield* land(request.target, record, null)
       }
 

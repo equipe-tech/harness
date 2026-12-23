@@ -38,10 +38,12 @@ const stacked = (script: World['script'], top = {}, bottom = {}) =>
 
 const landing = (script: World['script'], top = {}) => stacked(script, top, { state: 'MERGED' })
 
-const merge = (state: World, request: Omit<MergePullRequest, 'id'>) =>
+type Confirmed = Omit<MergePullRequest, 'id' | 'queued'> & { readonly queued?: boolean }
+
+const merge = (state: World, { queued = false, ...request }: Confirmed) =>
   withGitHub(state, ({ service, calls }) =>
     Effect.gen(function* () {
-      const outcome = yield* service.merge(request).pipe(
+      const outcome = yield* service.merge({ ...request, queued }).pipe(
         Effect.match({
           onFailure: (failure) =>
             failure._tag === 'PullRequestError'
@@ -85,10 +87,30 @@ test('lets the merge queue decide about a blocked pull request', async () => {
     target: target(1),
     base: 'main',
     head: commit(1),
+    queued: true,
   })
 
   expect(result.outcome).toBe('Queued')
 })
+
+test.each([
+  ['the queue', true, false],
+  ['a direct merge', false, true],
+])(
+  'sends no write after a confirmation of %s when the queue mode changed',
+  async (_name, queued, isMergeQueueEnabled) => {
+    const script = { mergePullRequest: [accepted], enqueuePullRequest: [accepted] }
+
+    const result = await merge(single({ isMergeQueueEnabled }, script), {
+      target: target(1),
+      base: 'main',
+      head: commit(1),
+      queued,
+    })
+
+    expect(result).toMatchObject({ outcome: { reason: 'Changed' }, writes: [] })
+  },
+)
 
 test('sends no write for a stack with an open layer below the pull request', async () => {
   const result = await merge(stacked({ PUT: [pending] }), {
@@ -128,7 +150,7 @@ test('sends no write when a head moved since the person saw it', async () => {
   const result = await withGitHub(single({ isDraft: true }), ({ service, calls }) =>
     Effect.gen(function* () {
       const merged = yield* Effect.flip(
-        service.merge({ target: target(1), base: 'main', head: stale }),
+        service.merge({ target: target(1), base: 'main', head: stale, queued: false }),
       )
 
       const ready = yield* Effect.flip(service.markReady(target(1), stale))
@@ -169,7 +191,7 @@ test('merges one pull request with the head that the person saw', async () => {
 test('adds the pull request to the merge queue when the base requires one', async () => {
   const result = await merge(
     single({ isMergeQueueEnabled: true }, { enqueuePullRequest: [accepted] }),
-    { target: target(1), base: 'main', method: 'Merge', head: commit(1) },
+    { target: target(1), base: 'main', method: 'Merge', head: commit(1), queued: true },
   )
 
   expect(result.outcome).toBe('Queued')
@@ -182,14 +204,15 @@ test('adds the pull request to the merge queue when the base requires one', asyn
 })
 
 test.each([
-  [false, { sha: commit(2), merge_action: 'default', merge_method: 'merge' }],
-  [true, { sha: commit(2), merge_action: 'default' }],
+  [false, { sha: commit(2), merge_action: 'direct_merge', merge_method: 'merge' }],
+  [true, { sha: commit(2), merge_action: 'merge_queue' }],
 ])('merges the last open layer of a native stack with queue %p', async (queued, input) => {
   const result = await merge(landing({ PUT: [pending] }, { isMergeQueueEnabled: queued }), {
     target: target(2),
     base: 'main',
     method: 'Merge',
     head: commit(2),
+    queued,
   })
 
   expect(result).toEqual({
@@ -293,7 +316,12 @@ const followStack = (polls: World['script'][string], expectedPolls: number, elap
             : clock.sleep(duration),
       }
 
-      const start = yield* service.merge({ target: target(2), base: 'main', head: commit(2) })
+      const start = yield* service.merge({
+        target: target(2),
+        base: 'main',
+        head: commit(2),
+        queued: false,
+      })
 
       if (!('completion' in start)) {
         return yield* Effect.die('The merge did not start')

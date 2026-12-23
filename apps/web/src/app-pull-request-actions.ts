@@ -186,7 +186,7 @@ const confirmedMerge = AppDef.update('ConfirmedMerge', ($) => {
     return $.model
   }
 
-  const { id, target: merged, method, head } = prompt
+  const { id, target: merged, method, head, queued } = prompt
   const key = pullRequestKey(prompt.target)
   const linked = idle($, id, key)
 
@@ -199,6 +199,7 @@ const confirmedMerge = AppDef.update('ConfirmedMerge', ($) => {
     target: merged,
     base: prompt.base,
     head,
+    queued,
     ...(method !== null && { method }),
   }
 

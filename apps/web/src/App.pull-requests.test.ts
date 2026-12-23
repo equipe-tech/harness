@@ -257,6 +257,7 @@ const sent = (head: string) => ({
   target: { owner: 'acme', name: 'app', number: 236 },
   base: 'main',
   head,
+  queued: false,
   method: 'Squash',
 })
 
