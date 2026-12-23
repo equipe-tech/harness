@@ -4,6 +4,7 @@ import {
   threadDatabaseReader,
   threadDatabaseWriter,
 } from '@harness/agent-loop/thread-database'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { PullRequest, PullRequestTarget } from '@harness/contracts/pull-request'
 import { Context, Effect, Equal, Layer, Option, Schema } from 'effect'
@@ -76,6 +77,8 @@ export const makePullRequestStore = Effect.fnUntraced(function* (database: strin
       PRIMARY KEY (owner, name, number)
     ) STRICT, WITHOUT ROWID
   `
+
+  yield* Layer.build(ThreadStore.sqlite(database))
 
   yield* sql`DELETE FROM thread_pull_requests WHERE thread_id NOT IN (SELECT id FROM threads)`
 

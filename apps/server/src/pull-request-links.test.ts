@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
-import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
+import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { PullRequestHold } from '@harness/contracts/pull-request'
 import { Deferred, Effect, Fiber, Layer } from 'effect'
@@ -360,6 +360,41 @@ test('discards a read that started before the pull request was unlinked', () =>
       ])
     }),
   ))
+
+test.each([
+  ['a database that already has threads', 2],
+  ['a new database', 0],
+])('keeps incremental workspace reads working after the first setup on %s', (_, saved) =>
+  run(
+    Effect.gen(function* () {
+      const { database, project, thread, catalog } = yield* server()
+
+      yield* Effect.forEach(Array.from({ length: saved }), () => thread(project))
+
+      const workers = yield* Layer.build(threadDatabaseWorkers(database))
+      const inServer = Effect.provideContext(workers)
+
+      const storage = yield* serverDatabase(database).pipe(
+        inServer,
+        Effect.filterOrFail((found) => found !== undefined),
+      )
+
+      yield* Layer.build(ThreadStore.sqlite(database)).pipe(inServer)
+
+      yield* start(database, fakeGitHub()).pipe(inServer)
+
+      const setUp = yield* storage.workspaceChanges()
+      const id = yield* thread(project)
+
+      yield* catalog.archives.archive(id, 1)
+
+      expect((yield* storage.workspaceChanges(setUp?.cursor))?.changes).toContainEqual({
+        kind: 'Thread',
+        id,
+      })
+    }),
+  ),
+)
 
 test('keeps the workspace journal and the saved badges across a restart', () =>
   run(
