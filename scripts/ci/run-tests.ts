@@ -105,6 +105,8 @@ const runSuite = async (
 
   await mkdir(output, { recursive: true })
 
+  await rm(report, { force: true })
+
   await writeFile(
     join(output, 'selection.txt'),
     selection.files.map((file) => `${file}\n`).join(''),

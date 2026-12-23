@@ -21,6 +21,22 @@ test('assigns the slowest files to the least loaded shards deterministically', (
   ])
 })
 
+test('gives every planned shard a file even when recorded durations are zero', () => {
+  const durations = parseDurations(
+    JSON.stringify({
+      'slow.test.ts': 50_000,
+      'zero-1.test.ts': 0,
+      'zero-2.test.ts': 0,
+    }),
+  )
+
+  expect(assignShards(['zero-2.test.ts', 'slow.test.ts', 'zero-1.test.ts'], durations, 3)).toEqual([
+    ['slow.test.ts'],
+    ['zero-1.test.ts'],
+    ['zero-2.test.ts'],
+  ])
+})
+
 test('sizes shard counts from estimated total duration and caps by file count', () => {
   const durations = parseDurations(
     JSON.stringify({
@@ -39,6 +55,7 @@ test('sizes shard counts from estimated total duration and caps by file count', 
 describe('shards prove', () => {
   let missing = { exitCode: -1, stderr: '' }
   let complete = { exitCode: -1, stdout: '' }
+  let missingPlan = { exitCode: -1, stderr: '' }
 
   beforeAll(async () => {
     const directory = await mkdtemp(join(tmpdir(), 'harness-shards-'))
@@ -83,16 +100,29 @@ describe('shards prove', () => {
       ])
 
       complete = { exitCode: completeRun.exitCode ?? -1, stdout: completeRun.stdout.toString() }
+
+      await rm(planDir, { recursive: true, force: true })
+
+      const noPlanRun = Bun.spawnSync([
+        process.execPath,
+        'scripts/ci/shards.ts',
+        'prove',
+        directory,
+      ])
+
+      missingPlan = { exitCode: noPlanRun.exitCode ?? -1, stderr: noPlanRun.stderr.toString() }
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
   })
 
-  test('proves complete shard coverage and rejects missing planned files', () => {
+  test('proves complete shard coverage and rejects missing planned files or missing plan', () => {
     expect(missing.exitCode).toBe(1)
     expect(missing.stderr).toContain('core: no shard ran b.test.ts')
     expect(complete.exitCode).toBe(0)
     expect(complete.stdout).toContain('core: every one of the 2 selected files ran')
     expect(complete.stdout).toContain('browser: 0 selected files (skipped)')
+    expect(missingPlan.exitCode).toBe(1)
+    expect(missingPlan.stderr).toContain('No plan artifact')
   })
 })

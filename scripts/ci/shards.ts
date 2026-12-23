@@ -120,9 +120,21 @@ export const assignShards = (
   const shards = Array.from({ length: count }, () => ({ files: new Array<string>(), load: 0 }))
 
   for (const { file, weight } of weighted) {
-    const target = shards.reduce((lightest, shard) =>
-      shard.load < lightest.load ? shard : lightest,
-    )
+    const target = shards.reduce((lightest, shard) => {
+      if (lightest.files.length === 0 && shard.files.length > 0) {
+        return lightest
+      }
+
+      if (shard.files.length === 0 && lightest.files.length > 0) {
+        return shard
+      }
+
+      if (shard.load !== lightest.load) {
+        return shard.load < lightest.load ? shard : lightest
+      }
+
+      return shard.files.length < lightest.files.length ? shard : lightest
+    })
 
     target.files.push(file)
 
@@ -176,66 +188,45 @@ type ShardResult = {
 
 const coverageGaps = (
   shards: ReadonlyArray<ShardResult>,
-  planned?: PlannedSelections,
+  planned: PlannedSelections,
 ): ReadonlyArray<string> => {
   const gaps: Array<string> = []
 
-  if (planned !== undefined) {
-    for (const [suite, selection] of planned) {
-      const members = shards.filter((shard) => shard.suite === suite)
-
-      if (selection.length === 0) {
-        if (members.some((shard) => shard.selection.length > 0)) {
-          gaps.push(`${suite}: shards ran files that were not planned`)
-        }
-
-        continue
-      }
-
-      if (members.length === 0) {
-        gaps.push(`${suite}: planned ${String(selection.length)} file(s) but no shard ran`)
-
-        continue
-      }
-
-      const expectedKey = selection.join('\n')
-
-      if (members.some((shard) => shard.selection.join('\n') !== expectedKey)) {
-        gaps.push(`${suite}: the shards disagree with the planned selection`)
-      }
-
-      const ran = new Set(members.flatMap((shard) => [...filesOfReport(shard.report ?? '')]))
-
-      for (const file of selection) {
-        if (!ran.has(file)) {
-          gaps.push(`${suite}: no shard ran ${file}`)
-        }
-      }
-    }
-
-    for (const suite of new Set(shards.map((shard) => shard.suite))) {
-      if (!planned.has(suite)) {
-        gaps.push(`${suite}: unexpected shard result outside the plan`)
-      }
-    }
-
-    return gaps
-  }
-
-  for (const suite of new Set(shards.map((shard) => shard.suite))) {
+  for (const [suite, selection] of planned) {
     const members = shards.filter((shard) => shard.suite === suite)
-    const selections = new Set(members.map((shard) => shard.selection.join('\n')))
 
-    if (selections.size !== 1) {
-      gaps.push(`${suite}: the shards disagree on the selection`)
+    if (selection.length === 0) {
+      if (members.some((shard) => shard.selection.length > 0)) {
+        gaps.push(`${suite}: shards ran files that were not planned`)
+      }
+
+      continue
+    }
+
+    if (members.length === 0) {
+      gaps.push(`${suite}: planned ${String(selection.length)} file(s) but no shard ran`)
+
+      continue
+    }
+
+    const expectedKey = selection.join('\n')
+
+    if (members.some((shard) => shard.selection.join('\n') !== expectedKey)) {
+      gaps.push(`${suite}: the shards disagree with the planned selection`)
     }
 
     const ran = new Set(members.flatMap((shard) => [...filesOfReport(shard.report ?? '')]))
 
-    for (const file of members[0]?.selection ?? []) {
+    for (const file of selection) {
       if (!ran.has(file)) {
         gaps.push(`${suite}: no shard ran ${file}`)
       }
+    }
+  }
+
+  for (const suite of new Set(shards.map((shard) => shard.suite))) {
+    if (!planned.has(suite)) {
+      gaps.push(`${suite}: unexpected shard result outside the plan`)
     }
   }
 
@@ -308,8 +299,8 @@ const main = async ([command, ...args]: ReadonlyArray<string>) => {
   if (command === 'prove') {
     const planned = await readPlan(directory)
 
-    if (shards.length === 0 && planned === undefined) {
-      throw new Error(`No shard results under ${directory}`)
+    if (planned === undefined) {
+      throw new Error(`No plan artifact under ${directory}`)
     }
 
     const gaps = coverageGaps(shards, planned)
@@ -318,21 +309,11 @@ const main = async ([command, ...args]: ReadonlyArray<string>) => {
       throw new Error(`Shard coverage is incomplete:\n${gaps.join('\n')}`)
     }
 
-    if (planned !== undefined) {
-      for (const [suite, selection] of planned) {
-        process.stdout.write(
-          selection.length === 0
-            ? `${suite}: 0 selected files (skipped)\n`
-            : `${suite}: every one of the ${String(selection.length)} selected files ran\n`,
-        )
-      }
-
-      return
-    }
-
-    for (const suite of new Set(shards.map((shard) => shard.suite))) {
+    for (const [suite, selection] of planned) {
       process.stdout.write(
-        `${suite}: every one of the ${String(shards.find((shard) => shard.suite === suite)?.selection.length)} selected files ran\n`,
+        selection.length === 0
+          ? `${suite}: 0 selected files (skipped)\n`
+          : `${suite}: every one of the ${String(selection.length)} selected files ran\n`,
       )
     }
 
