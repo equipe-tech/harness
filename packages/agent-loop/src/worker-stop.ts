@@ -19,7 +19,6 @@ import type { ThreadStore } from './thread-store.ts'
 import { RetainToolOutput } from './tool-output.ts'
 import type { ToolOutcomeProjection } from './tool-pipeline.ts'
 import { toolDefinition } from './tool-registry.ts'
-import { commitWorkerReply } from './worker-replies.ts'
 
 const StopArguments = Schema.Struct({
   worker: Schema.String.annotate({
@@ -116,18 +115,16 @@ export const commitWorkerStop = Effect.fnUntraced(function* (
   }
 
   const events = yield* store.read(worker)
-  const { task, pending } = open
+  const { pending } = open
   const reply = pending && Option.getOrUndefined(projectCallReply(events, pending))
 
-  if (pending && reply?._tag === 'Stopped') {
-    yield* commitWorkerReply(store, project, { threadId, task, call: pending, reply })
-
+  if (reply?._tag === 'Stopped') {
     yield* record({
       _tag: 'Completed',
-      content: `Worker ${worker} had already finished, so nothing was stopped. Its result is at the original call.`,
+      content: `Worker ${worker} had already finished, so nothing was stopped. Its result will arrive at the original call.`,
     })
 
-    return true
+    return false
   }
 
   yield* record(

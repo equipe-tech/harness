@@ -32,7 +32,7 @@ type CollectedReply = {
   readonly reply: WorkerReply
 }
 
-export const commitWorkerReply = Effect.fnUntraced(function* (
+const commitWorkerReply = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   project: ToolOutcomeProjection,
   { threadId, task, call, reply }: CollectedReply,

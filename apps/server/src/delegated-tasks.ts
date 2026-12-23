@@ -45,6 +45,7 @@ type TaskExecution = WorkerCancellation & {
 type WatchReason = 'Wake' | 'Tick'
 
 type Watch = {
+  readonly sequence: number
   readonly revision: string
   readonly workers: ReadonlyArray<ThreadId>
   readonly retryOnTick: ReadonlySet<number>
@@ -76,6 +77,23 @@ export const makeDelegatedTasks = <E>(
 
     const stops = makeWorkerStops(execution, read)
 
+    const whilePending = <E2>(
+      coordinator: ThreadId,
+      { sequence }: WorkerCall,
+      start: Effect.Effect<unknown, E2>,
+    ) =>
+      Effect.gen(function* () {
+        const tasks = projectOpenTasks(yield* read(coordinator))
+
+        if (!tasks.some(({ pending }) => pending?.sequence === sequence)) {
+          return 'Closed' as const
+        }
+
+        yield* start
+
+        return 'Pending' as const
+      })
+
     const deliver = (
       coordinator: ThreadId,
       task: OpenTask,
@@ -103,9 +121,9 @@ export const makeDelegatedTasks = <E>(
         }
 
         if (submittedInput(events, inputId) === undefined) {
-          yield* execution.submit({ id: worker, inputId, text, attachmentIds: [] }, call.account)
+          const request = { id: worker, inputId, text, attachmentIds: [] }
 
-          return 'Pending'
+          return yield* whilePending(coordinator, call, execution.submit(request, call.account))
         }
 
         if (projectPendingQuestion(events) !== undefined) {
@@ -116,9 +134,7 @@ export const makeDelegatedTasks = <E>(
           return 'Running'
         }
 
-        yield* execution.resume(worker)
-
-        return 'Pending'
+        return yield* whilePending(coordinator, call, execution.resume(worker))
       }).pipe(
         Effect.catch((error) =>
           Effect.as(
@@ -166,6 +182,7 @@ export const makeDelegatedTasks = <E>(
           (deliveries.includes('Replied') || taskContinuation(events) === 'Ready')
 
         return {
+          sequence,
           revision,
           workers,
           retryOnTick: new Set(
@@ -241,7 +258,7 @@ export const makeDelegatedTasks = <E>(
       ),
     )
 
-    const currentWatch = (id: ThreadId, sequence: number, reason: WatchReason) =>
+    const currentWatch = (id: ThreadId, sequence: number, reason: WatchReason, running: boolean) =>
       Effect.gen(function* () {
         const prior = watched.get(id)
 
@@ -251,7 +268,7 @@ export const makeDelegatedTasks = <E>(
 
         if (
           prior.running.every(execution.isRunning) &&
-          prior.revision === (yield* revisionOf(sequence, prior.workers))
+          prior.revision === (yield* revisionOf(running ? prior.sequence : sequence, prior.workers))
         ) {
           return prior
         }
@@ -261,15 +278,12 @@ export const makeDelegatedTasks = <E>(
 
     const watchCoordinator = (id: ThreadId, sequence: number, reason: WatchReason) =>
       Effect.gen(function* () {
-        if (execution.isRunning(id)) {
-          return
-        }
-
-        const current = yield* currentWatch(id, sequence, reason)
+        const running = execution.isRunning(id)
+        const current = yield* currentWatch(id, sequence, reason, running)
 
         watched.set(id, current)
 
-        if (current.resumable && (!current.resumed || reason === 'Tick')) {
+        if (!running && current.resumable && (!current.resumed || reason === 'Tick')) {
           watched.set(id, { ...current, resumed: true })
 
           yield* execution.resume(id)

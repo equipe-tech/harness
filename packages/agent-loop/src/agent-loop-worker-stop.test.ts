@@ -24,17 +24,19 @@ import type { ModelRequest } from './model-provider.ts'
 import { projectStoppedTasks, TaskDelegation } from './task-delegation.ts'
 import { projectOpenTasks, projectPendingCalls } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
+import type { ThreadStoreError } from './thread-store.ts'
 import { messageInputId, taskInputId } from './worker-input-id.ts'
 import { commitWorkerStop } from './worker-stop.ts'
 
 const withDelegation = <A, E>(
   provider: ReturnType<typeof scriptedProvider>,
   program: Effect.Effect<A, E, AgentLoop | ThreadStore>,
-  filename?: string,
+  store?: string | Layer.Layer<ThreadStore, ThreadStoreError>,
+  taskLimit = 2,
 ) =>
   program.pipe(
     Effect.provide(
-      loopLayer(provider.layer, [], filename).pipe(Layer.provide(TaskDelegation.layer(2))),
+      loopLayer(provider.layer, [], store).pipe(Layer.provide(TaskDelegation.layer(taskLimit))),
     ),
     Effect.timeout('30 seconds'),
     Effect.runPromise,
@@ -206,7 +208,41 @@ test('closes a task that waits for an answer and reports its worker as stopped',
   )
 })
 
-test('delivers the real reply of a worker that finished before the stop', async () => {
+const stopAfterReply = (
+  streaming: Deferred.Deferred<void>,
+  finished: Deferred.Deferred<void>,
+  events: () => ReturnType<ReturnType<typeof calls>>,
+) =>
+  Stream.fromEffect(signal(streaming).pipe(Effect.andThen(Deferred.await(finished)))).pipe(
+    Stream.drain,
+    Stream.concat(Stream.suspend(events)),
+  )
+
+const finishDuringResponse = Effect.fnUntraced(function* (
+  streaming: Deferred.Deferred<void>,
+  finished: Deferred.Deferred<void>,
+  files: ThreadId,
+  input: string,
+) {
+  const coordinator = yield* steer(input).pipe(Effect.forkScoped)
+
+  yield* Deferred.await(streaming)
+
+  yield* runTask(files, 'task-files', 'Count the files.')
+
+  yield* signal(finished)
+
+  return yield* Fiber.join(coordinator)
+})
+
+const finishedResult = (worker: ThreadId) => ({
+  outcome: { _tag: 'Completed', content: `Worker ${worker} finished:\n\nSeven files.` },
+})
+
+const alreadyFinished = (worker: ThreadId) =>
+  `Worker ${worker} had already finished, so nothing was stopped. Its result will arrive at the original call.`
+
+test('delivers the real reply of a worker that finished before the stop after the response ends', async () => {
   const streaming = Deferred.makeUnsafe<void>()
   const finished = Deferred.makeUnsafe<void>()
   let files = ThreadId.make('unknown')
@@ -214,11 +250,10 @@ test('delivers the real reply of a worker that finished before the stop', async 
   const provider = scriptedProvider([
     delegatePair,
     () =>
-      Stream.fromEffect(signal(streaming).pipe(Effect.andThen(Deferred.await(finished)))).pipe(
-        Stream.drain,
-        Stream.concat(
-          Stream.make(toolCall('stop_worker', 'stop', { worker: files }), responseEnded('ToolUse')),
-        ),
+      stopAfterReply(
+        streaming,
+        finished,
+        calls(() => toolCall('stop_worker', 'stop', { worker: files })),
       ),
     answer('Seven files.'),
     answer('Waiting for the tests.'),
@@ -231,37 +266,200 @@ test('delivers the real reply of a worker that finished before the stop', async 
 
       files = (yield* startPair).files
 
-      const coordinator = yield* steer('Stop counting the files.').pipe(Effect.forkScoped)
-
-      yield* Deferred.await(streaming)
-
-      yield* runTask(files, 'task-files', 'Count the files.')
-
-      yield* signal(finished)
-
-      const added = yield* Fiber.join(coordinator)
+      const added = yield* finishDuringResponse(streaming, finished, files, 'Stop counting.')
 
       expect(results(added)).toMatchObject([
-        { _tag: 'TaskFinished', toolCallId: 'task-files' },
-        {
-          _tag: 'ToolCallFinished',
-          toolCallId: 'task-files',
-          outcome: { _tag: 'Completed', content: `Worker ${files} finished:\n\nSeven files.` },
-        },
         {
           _tag: 'ToolCallFinished',
           toolCallId: 'stop',
-          outcome: {
-            _tag: 'Completed',
-            content: `Worker ${files} had already finished, so nothing was stopped. Its result is at the original call.`,
-          },
+          outcome: { _tag: 'Completed', content: alreadyFinished(files) },
         },
+        { _tag: 'TaskFinished', toolCallId: 'task-files' },
+        { _tag: 'ToolCallFinished', toolCallId: 'task-files', ...finishedResult(files) },
       ])
+
+      expect(resultOf(provider.requestAt(3), 'task-files')).toMatchObject(finishedResult(files))
 
       expect(projectStoppedTasks(yield* store.read(thread), provider.requestAt(0).runId)).toEqual(
         [],
       )
     }).pipe(Effect.scoped),
+  )
+})
+
+test('resumes for a finished worker after a stop in a response that delegates again', async () => {
+  const streaming = Deferred.makeUnsafe<void>()
+  const finished = Deferred.makeUnsafe<void>()
+  let files = ThreadId.make('unknown')
+
+  const provider = scriptedProvider([
+    delegatePair,
+    () =>
+      stopAfterReply(
+        streaming,
+        finished,
+        calls(
+          () => toolCall('stop_worker', 'stop', { worker: files }),
+          () => toolCall('message_worker', 'again', { worker: files, text: 'Count again.' }),
+          () => toolCall('delegate', 'extra', { task: 'Count the lines.' }),
+        ),
+      ),
+    answer('Seven files.'),
+    answer('Waiting for the others.'),
+  ])
+
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+
+      files = (yield* startPair).files
+
+      yield* finishDuringResponse(streaming, finished, files, 'Stop counting.')
+
+      expect(provider.requests).toHaveLength(3)
+
+      yield* loop.run(thread)
+
+      expect(provider.requests).toHaveLength(4)
+      expect(resultOf(provider.requestAt(3), 'task-files')).toMatchObject(finishedResult(files))
+
+      expect(resultOf(provider.requestAt(3), 'again')).toMatchObject({
+        outcome: {
+          _tag: 'Failed',
+          message:
+            'A worker takes one message at a time. Send the next message after this one returns.',
+        },
+      })
+    }).pipe(Effect.scoped),
+    undefined,
+    4,
+  )
+})
+
+test('keeps the result of a finished worker through a compaction that held its call', async () => {
+  const streaming = Deferred.makeUnsafe<void>()
+  const finished = Deferred.makeUnsafe<void>()
+  let files = ThreadId.make('unknown')
+
+  const provider = scriptedProvider([
+    calls(() => toolCall('delegate', 'task-files', { task: 'Count the files.' })),
+    answer('This report is long. '.repeat(200)),
+    () =>
+      stopAfterReply(
+        streaming,
+        finished,
+        calls(() => toolCall('stop_worker', 'stop', { worker: files })),
+      ),
+    answer('Seven files.'),
+    answer('There are seven files.'),
+  ])
+
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      const store = yield* ThreadStore
+
+      const loop = yield* AgentLoop
+
+      yield* loop.submit(thread, 'Measure the project.', 'Interrupt')
+
+      yield* loop.run(thread)
+
+      const [pending] = projectPendingCalls(yield* store.read(thread))
+
+      files = pending?.worker ?? files
+
+      yield* steer('How far are you?')
+
+      yield* finishDuringResponse(streaming, finished, files, 'Stop counting.')
+
+      expect((yield* store.read(thread)).map(({ _tag }) => _tag)).toContain('HistoryCompacted')
+      expect(resultOf(provider.requestAt(4), 'task-files')).toMatchObject(finishedResult(files))
+    }).pipe(Effect.scoped),
+  )
+})
+
+const stopWriteHeld = (
+  writing: Deferred.Deferred<void>,
+  write: Deferred.Deferred<void>,
+  cancelled: () => void,
+) => {
+  let held = false
+
+  return Layer.effect(
+    ThreadStore,
+    Effect.map(ThreadStore, (store) =>
+      ThreadStore.of({
+        ...store,
+        appendBatch: (threadId, events, outputs) => {
+          const has = (tag: string) => events.some(({ _tag }) => _tag === tag)
+          const append = store.appendBatch(threadId, events, outputs)
+
+          if (has('RunCancelled')) {
+            cancelled()
+          }
+
+          if (held || !has('TaskFinished')) {
+            return append
+          }
+
+          held = true
+
+          return Effect.uninterruptible(
+            signal(writing).pipe(Effect.andThen(Deferred.await(write)), Effect.andThen(append)),
+          )
+        },
+      }),
+    ),
+  ).pipe(Layer.provide(ThreadStore.sqlite(':memory:')))
+}
+
+test('cancels only after a stop that is between its history read and its write', async () => {
+  const writing = Deferred.makeUnsafe<void>()
+  const write = Deferred.makeUnsafe<void>()
+  let files = ThreadId.make('unknown')
+  let cancelled = false
+
+  const provider = scriptedProvider([
+    delegatePair,
+    calls(() => toolCall('stop_worker', 'stop', { worker: files })),
+  ])
+
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      files = (yield* startPair).files
+
+      const coordinator = yield* steer('Stop counting.').pipe(Effect.forkScoped)
+
+      yield* Deferred.await(writing)
+
+      const cancel = yield* loop.cancel(thread).pipe(Effect.forkScoped({ startImmediately: true }))
+
+      yield* Effect.yieldNow.pipe(Effect.repeat({ until: () => cancelled, times: 100 }))
+
+      yield* signal(write)
+
+      yield* Fiber.join(cancel)
+
+      yield* Fiber.join(coordinator)
+
+      const events = yield* store.read(thread)
+
+      const ids = (tag: 'TaskFinished' | 'ToolCallFinished') =>
+        events.flatMap((event) => (event._tag === tag ? [String(event.toolCallId)] : [])).sort()
+
+      expect(events.map(({ _tag }) => _tag)).toContain('RunCancelled')
+      expect(ids('TaskFinished')).toEqual(['task-files', 'task-tests'])
+      expect(ids('ToolCallFinished')).toEqual(['stop', 'task-files', 'task-tests'])
+    }).pipe(Effect.scoped),
+    stopWriteHeld(writing, write, () => {
+      cancelled = true
+    }),
   )
 })
 
