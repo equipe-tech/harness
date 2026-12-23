@@ -1,11 +1,62 @@
+import type { ThreadSettings } from '@harness/contracts/thread-settings'
 import { Effect, Option } from 'effect'
 
 import { ModelProvider, ModelSettings, selectModelSettings } from './model-provider.ts'
-import type { ModelRequest } from './model-provider.ts'
+import type { ModelCapability, ModelRequest } from './model-provider.ts'
 import { selectionRefusal, TaskDelegation } from './task-delegation.ts'
 import type { DelegateRequest } from './task-delegation.ts'
 import { ToolFailure, ToolWorkingDirectory } from './tool-registry.ts'
 import { AgentDefinitions, resolveWorkerRole } from './worker-role.ts'
+
+type SettingChoices = {
+  readonly [Field in keyof ThreadSettings]?: ThreadSettings[Field] | undefined
+}
+
+const workerSelection = (
+  coordinator: ThreadSettings,
+  role: SettingChoices,
+  call: SettingChoices,
+) => {
+  const named = call.model ?? role.model
+
+  const selection = {
+    model: named ?? coordinator.model,
+    thinking: call.thinking ?? role.thinking ?? coordinator.thinking,
+    speed: call.speed ?? role.speed ?? coordinator.speed,
+  }
+
+  return { named, selection }
+}
+
+const selectWorkerSettings = (
+  models: ReadonlyArray<ModelCapability>,
+  { named, selection }: ReturnType<typeof workerSelection>,
+) =>
+  selectModelSettings(
+    named === undefined ? models : models.filter(({ retired }) => retired !== true),
+    selection,
+  )
+
+export const requiredOverrides = (
+  models: ReadonlyArray<ModelCapability>,
+  coordinator: ThreadSettings,
+  role: SettingChoices,
+) => {
+  const assess = (
+    call: SettingChoices,
+    required: ReadonlyArray<keyof ThreadSettings>,
+  ): Effect.Effect<ReadonlyArray<keyof ThreadSettings>> =>
+    selectWorkerSettings(models, workerSelection(coordinator, role, call)).pipe(
+      Effect.as(required),
+      Effect.catchTag('InvalidModelSelection', ({ field, choices }) =>
+        field === 'model' || choices.length === 0
+          ? Effect.succeed([...required, 'model' as const])
+          : assess({ ...call, [field]: choices[0] }, [...required, field]),
+      ),
+    )
+
+  return assess({}, [])
+}
 
 export const workerDelegation = Effect.gen(function* () {
   const delegation = Option.getOrUndefined(yield* Effect.serviceOption(TaskDelegation))
@@ -19,30 +70,21 @@ export const workerDelegation = Effect.gen(function* () {
   const directories = yield* ToolWorkingDirectory
   const { models } = yield* ModelProvider
 
-  const plan = Effect.fnUntraced(function* (
-    request: ModelRequest,
-    { task, name, model, thinking, speed }: DelegateRequest,
-  ) {
+  const plan = Effect.fnUntraced(function* (request: ModelRequest, call: DelegateRequest) {
+    const { task, name } = call
+
     const chosen = yield* resolveWorkerRole(
       name,
       definitions,
       directories.forThread(request.threadId),
     )
 
-    const named = model ?? chosen.model
+    const planned = workerSelection(request, chosen, call)
 
-    const selection = {
-      model: named ?? request.model,
-      thinking: thinking ?? chosen.thinking ?? request.thinking,
-      speed: speed ?? chosen.speed ?? request.speed,
-    }
-
-    const settings = yield* selectModelSettings(
-      named === undefined ? models : models.filter(({ retired }) => retired !== true),
-      selection,
-    ).pipe(
+    const settings = yield* selectWorkerSettings(models, planned).pipe(
       Effect.mapError(
-        (failure) => new ToolFailure({ message: selectionRefusal(failure, selection.model) }),
+        (failure) =>
+          new ToolFailure({ message: selectionRefusal(failure, planned.selection.model) }),
       ),
     )
 

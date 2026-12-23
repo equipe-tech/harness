@@ -23,13 +23,15 @@ Harness runs tools without approvals or an operating system sandbox, under [ADR-
 5. `TaskDelegated` records the role: its name, whether it is read-only, and the instructions of its definition. A new task for an existing worker copies the role of its first task. A later edit of the file never changes a delegated worker. An event without a role means the default worker.
 6. The server appends the instructions to the saved system prompt of the coordinator under a `# Worker role` heading when it creates the worker thread. A read-only worker also gets a sentence that says it has no shell and must report what it could not verify.
 7. The `threads` table gains a `read_only` column. Each run of a worker builds its tools from that column. A read-only worker gets the tools that are marked read-only, which are `read`, `search`, `files`, and `recall`, with `exec`, `wait`, and `ask`. A tool without the mark is left out, so a new tool stays unavailable until someone marks it. The same set bounds nested calls, `api()`, and the context estimate.
-8. The system prompt of a new thread lists the usable agent definitions in an `<available_agents>` block, with project files before personal files, each group in name order. A project file shadows a personal file of the same name, also when the project file is broken. To bound the work of thread creation, Harness reads at most the first 100 files in that order, and the block counts the others without naming them. A name past that limit still works in `delegate`.
+8. The system prompt of a new thread lists the usable agent definitions in an `<available_agents>` block, with project files before personal files, each group in name order. A project file shadows a personal file of the same name, also when the project file is broken. To bound the work of thread creation, Harness reads at most the first 100 files in that order, and the block counts the others without naming them. A name past that limit still works in `delegate`. Each entry is assessed by the rules of items 3 and 4 against the settings and the models that the thread starts with. An entry that `delegate` would refuse by name alone carries `<requires_override>`, which lists the arguments to set: `model`, `thinking`, or `speed`. It never quotes a value from the file. When the model has to change, the mark names only `model`, because the accepted thinking level and speed depend on the model that the coordinator then chooses.
+9. A project definition must resolve inside the working directory of the coordinator, and a personal definition inside the home directory. Harness resolves links in the `.agents/agents` folder and in each file, both for the block and for `delegate`, and follows a link only when its target stays inside that root. A file that links outside is broken, so a project file still shadows a personal one. A folder that links outside counts as a folder that cannot be listed. Harness checks the type and size of the opened file, reads at most one byte past 64 KiB from it, and refuses a file whose path changed while it was opened.
 
 ## Invariants
 
 - A read-only worker thread never offers a tool that is not marked read-only, in any run.
 - A worker thread keeps the role of its first task.
 - A `delegate` call that names a role Harness cannot load creates no worker.
+- A link under `.agents/agents` that points outside its root never adds a role or an entry of the block.
 
 ## Alternatives considered
 
@@ -51,13 +53,20 @@ Only `readonly` sets permissions. Harness ignores permission fields of other too
 
 A definition in a project comes from the repository, as `AGENTS.md` does. It can add instructions and choose settings for the workers of that project.
 
+The marks of the block are saved with the system prompt. A later change of the thread settings or of the available models does not update them, and `delegate` then reports what it refuses.
+
+A project cannot link to personal definitions, and personal definitions cannot link to files outside the home directory, such as a dotfiles checkout on another volume. When a definition folder cannot be listed, a new thread has no `<available_agents>` block, also for the files of the other folder.
+
+Harness resolves each root once per listing. It opens the resolved file without following links in any path component, using the same kernel checks as [message file previews](0062-scope-message-file-previews-to-the-thread.md). A link inserted after resolution cannot redirect the read. If the platform lacks these checks, Harness refuses the definition.
+
 Older builds ignore the `role` field and the `read_only` column. After a rollback, a pending read-only delegation can start as a normal worker, and an existing read-only worker runs with every tool. A worker thread that an older build creates stays writable after an upgrade.
 
 ## References
 
 - [ADR-0019](0019-run-tools-without-approvals-or-a-sandbox.md), [ADR-0031](0031-delegate-tasks-to-worker-threads-through-thread-history.md), [ADR-0033](0033-route-worker-questions-and-messages-through-the-coordinator.md), [ADR-0034](0034-choose-worker-thread-settings-per-task.md), and [ADR-0048](0048-list-model-invocable-skills-in-the-system-prompt.md).
 - [`packages/agent-loop/src/worker-role.ts`](../../../packages/agent-loop/src/worker-role.ts) resolves a role.
-- [`packages/agent-loop/src/worker-delegation.ts`](../../../packages/agent-loop/src/worker-delegation.ts) chooses the settings of a task.
+- [`packages/agent-loop/src/worker-delegation.ts`](../../../packages/agent-loop/src/worker-delegation.ts) chooses the settings of a task and names the overrides that a definition needs.
+- [`apps/server/src/agent-catalog.ts`](../../../apps/server/src/agent-catalog.ts) renders the `<available_agents>` block.
 - [`apps/server/src/agent-definitions.ts`](../../../apps/server/src/agent-definitions.ts) reads definition files.
 - [`packages/thread-runtime/src/thread-runtime.ts`](../../../packages/thread-runtime/src/thread-runtime.ts) saves the restriction of a worker thread.
 - [`apps/server/src/worker-roles.test.ts`](../../../apps/server/src/worker-roles.test.ts) proves the restriction through code mode.

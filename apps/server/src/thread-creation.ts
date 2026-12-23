@@ -164,7 +164,7 @@ export const threadCreationLayer = <E>(
         Effect.gen(function* () {
           yield* listedProject(catalog, request.project)
 
-          const chosen = yield* Effect.gen(function* () {
+          const { models, ...chosen } = yield* Effect.gen(function* () {
             const resolveSettings = recovering ? resolveStoredModelSettings : resolveModelSettings
 
             const selection = yield* resolveSettings(request).pipe(
@@ -187,7 +187,7 @@ export const threadCreationLayer = <E>(
               request.account ?? null,
             ).pipe(Effect.mapError(rejected('InvalidAccount')))
 
-            return { ...selection, ...(account !== null && { account }) }
+            return { ...selection, models, ...(account !== null && { account }) }
           }).pipe(
             Effect.provide(providers(request.project)),
             Effect.mapError((error) =>
@@ -233,7 +233,7 @@ export const threadCreationLayer = <E>(
                   Effect.mapError(rejected('InvalidSettings')),
                 ),
                 skills: skillCatalog(available, cwd, home),
-                agents: agentCatalog(fs, cwd, home),
+                agents: agentCatalog(fs, cwd, home, models, chosen),
               },
               { concurrency: 3 },
             )
