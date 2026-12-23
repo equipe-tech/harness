@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import type { ModelRequest, ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
-import { ThreadStore, ThreadStoreError } from '@harness/agent-loop/thread-store'
+import type { ModelRequest } from '@harness/agent-loop/model-provider'
+import { ThreadStoreError } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { ThreadSequence } from '@harness/contracts/thread-event'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
@@ -15,59 +15,20 @@ import {
   hold,
   loopLayer,
   responseEnded,
-  scriptedProvider,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import {
   capture,
   pollUntil,
+  resultOf,
   run,
+  savedThreadEvents,
   serve,
   submitWhenParked,
+  teamProvider,
   threadProject,
 } from './scenario.test-utils.ts'
 import { makeWorkerStops } from './worker-stops.ts'
-
-type Reply = () => Stream.Stream<ProviderEvent, ProviderError>
-
-const lastText = (request: ModelRequest) =>
-  request.messages.findLast((message) => message._tag === 'UserMessage')?.text ?? ''
-
-const teamProvider = (
-  coordinator: ReadonlyArray<(request: ModelRequest) => ReturnType<Reply>>,
-  workers: Readonly<Record<string, Reply>>,
-) => {
-  const turns: Array<ModelRequest> = []
-  const workerThreads = new Map<string, ThreadId>()
-
-  const route = (request: ModelRequest) => {
-    if (request.tools.some(({ name }) => name === 'delegate')) {
-      const script = coordinator[turns.length]
-
-      turns.push(request)
-
-      return script?.(request) ?? Stream.never
-    }
-
-    workerThreads.set(lastText(request), request.threadId)
-
-    return workers[lastText(request)]?.() ?? Stream.never
-  }
-
-  const worker = (task: string) => workerThreads.get(task) ?? ThreadId.make('unknown')
-
-  return { ...scriptedProvider(Array.from({ length: 16 }, () => route)), turns, worker }
-}
-
-const events = (database: string, id: ThreadId) =>
-  Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
-    Effect.provide(ThreadStore.sqlite(database)),
-  )
-
-const resultOf = (request: ModelRequest, toolCallId: string) =>
-  request.messages.find(
-    (message) => message._tag === 'ToolResult' && message.toolCallId === toolCallId,
-  )
 
 const tags = (history: ReadonlyArray<ThreadEvent>, tag: ThreadEvent['_tag']) =>
   history.filter(({ _tag }) => _tag === tag)
@@ -94,9 +55,9 @@ test('stops only the named worker and runs its new task while the sibling keeps 
       capture(continued),
     ],
     {
-      'Count the files.': () => hold(files),
-      'Count the tests.': () => hold(tests),
-      'Count the lines.': finished('Nine lines.'),
+      'Count the files.': [() => hold(files)],
+      'Count the tests.': [() => hold(tests)],
+      'Count the lines.': [finished('Nine lines.')],
     },
   )
 
@@ -121,8 +82,8 @@ test('stops only the named worker and runs its new task while the sibling keeps 
 
       return {
         last,
-        files: yield* events(database, provider.worker('Count the files.')),
-        tests: yield* events(database, provider.worker('Count the tests.')),
+        files: yield* savedThreadEvents(database, provider.worker('Count the files.')),
+        tests: yield* savedThreadEvents(database, provider.worker('Count the tests.')),
       }
     }),
   )
@@ -158,12 +119,14 @@ test('cancels the run of a stopped worker that waits for an answer', async () =>
       finished('Waiting for the tests.'),
     ],
     {
-      'Count the files.': () =>
-        Stream.make(
-          toolCall('ask', 'question', { questions: [{ question: 'Which folder?' }] }),
-          responseEnded('ToolUse'),
-        ),
-      'Count the tests.': () => hold(tests),
+      'Count the files.': [
+        () =>
+          Stream.make(
+            toolCall('ask', 'question', { questions: [{ question: 'Which folder?' }] }),
+            responseEnded('ToolUse'),
+          ),
+      ],
+      'Count the tests.': [() => hold(tests)],
     },
   )
 
@@ -177,7 +140,7 @@ test('cancels the run of a stopped worker that waits for an answer', async () =>
       yield* Deferred.await(tests)
 
       return yield* pollUntil(
-        Effect.suspend(() => events(database, provider.worker('Count the files.'))),
+        Effect.suspend(() => savedThreadEvents(database, provider.worker('Count the files.'))),
         (saved) => saved.at(-1)?._tag === 'RunCancelled',
       )
     }),
@@ -200,7 +163,7 @@ test('resumes a parked coordinator with input that was queued before a restart',
         ),
       capture(continued),
     ],
-    { 'Count the files.': () => hold(working) },
+    { 'Count the files.': [() => hold(working)] },
   )
 
   const last = await run(
@@ -307,6 +270,7 @@ const stopRecords = ({ worker = running, readable = true } = {}) => {
     {
       cancel: () => Effect.fail(new WorkspaceError({ reason: 'Unavailable' })),
       withdrawInput: () => Effect.void,
+      checkouts: { settle: () => Effect.void },
     },
     (id) => {
       if (id === coordinatorId) {

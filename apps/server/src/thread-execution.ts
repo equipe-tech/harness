@@ -99,6 +99,7 @@ export class ThreadExecution extends Context.Service<
       request: UpdateThreadSettings,
     ) => Effect.Effect<void, WorkspaceError | ThreadSettingsError>
     readonly closeCommandSessions: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<void>
+    readonly releaseTaskWorktrees?: (coordinator: ThreadId) => Effect.Effect<void>
     readonly withIdleCheckout: CommandSessions['Service']['withIdleCheckout']
     readonly activeRuns: Effect.Effect<number>
     readonly working: Stream.Stream<boolean>
@@ -176,6 +177,7 @@ export const threadExecutionLayer = <E>(
         observe,
         home,
         runtimeLoop,
+        catalogLayer,
       )
 
       const checkDirectory = recovery?.ensure ?? environment.workingDirectory
@@ -419,6 +421,7 @@ export const threadExecutionLayer = <E>(
           ),
         isRunning: (id) => attempts.has(id),
         attemptOf: (id) => attempts.get(id),
+        checkouts: environment.taskWorktrees,
       })
 
       const follow = makeThreadFollow({
@@ -476,6 +479,7 @@ export const threadExecutionLayer = <E>(
         follow,
         updateSettings,
         closeCommandSessions: environment.closeCommandSessions,
+        releaseTaskWorktrees: environment.taskWorktrees.release,
         withIdleCheckout: environment.withIdleCheckout,
         activeRuns,
         working,

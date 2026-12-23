@@ -8,6 +8,7 @@ import { Context, Layer, Option, Result, Schema, SchemaIssue } from 'effect'
 
 import { speeds, thinkingLevels } from './model-provider.ts'
 import type { ModelCapability } from './model-provider.ts'
+import type { TaskCheckouts } from './task-checkouts.ts'
 import { isQueuedInput, pendingInput, submittedInput } from './thread-projections.ts'
 import {
   latestResponseSequence,
@@ -25,10 +26,10 @@ const defaultTaskLimit = 8
 
 export class TaskDelegation extends Context.Service<
   TaskDelegation,
-  { readonly taskLimit: number }
+  { readonly taskLimit: number; readonly checkouts?: TaskCheckouts }
 >()('@harness/agent-loop/TaskDelegation') {
-  static readonly layer = (taskLimit = defaultTaskLimit) =>
-    Layer.succeed(TaskDelegation, { taskLimit })
+  static readonly layer = (taskLimit = defaultTaskLimit, checkouts?: TaskCheckouts) =>
+    Layer.succeed(TaskDelegation, { taskLimit, ...(checkouts && { checkouts }) })
 }
 
 const DelegateArguments = Schema.Struct({
@@ -58,6 +59,11 @@ const DelegateArguments = Schema.Struct({
         'The speed for the worker. Omit it to use that of the role, else yours. The model must accept it.',
     }),
   ),
+  isolate: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description: 'Give the worker its own Git worktree.',
+    }),
+  ),
 })
 
 export const delegateToolName = 'delegate'
@@ -71,8 +77,9 @@ export const delegateTool = (models: ReadonlyArray<ModelCapability>) =>
   toolDefinition({
     name: delegateToolName,
     description: [
-      'Delegate one task to a worker agent and wait for its reply. The worker starts without this conversation, in the same working directory. The result names the worker. It holds the final message of the worker, or a question that the worker asks before it continues. Answer a question with message_worker. Call delegate several times in one response to run tasks in parallel. Each reply resumes you when it arrives, and the other calls show as still working.',
+      'Delegate one task to a worker agent and wait for its reply. The worker starts without this conversation, in the same working directory unless isolate is set. The result names the worker. It holds the final message of the worker, or a question that the worker asks before it continues. Answer a question with message_worker. Call delegate several times in one response to run tasks in parallel. Each reply resumes you when it arrives, and the other calls show as still working.',
       'name sets the role of the worker for all its tasks. worker, the default, has your work tools. readonly can only read, search, find files, and recall. It has no shell, so put any diff it must judge in the task. Other names are agent definitions, .agents/agents/<name>.md in the working directory or ~/.agents/agents. One adds instructions and can set read-only, model, thinking, and speed.',
+      'Set isolate when several workers write files at once. Each gets a Git worktree with a snapshot of your checkout, without ignored files such as installed dependencies. Its reply says how to integrate its changes.',
       'The worker uses your model, thinking level, and speed unless you or its role set them. It keeps them for every later message. Models:',
       ...models.flatMap((model) => (model.retired === true ? [] : [modelChoice(model)])),
     ].join('\n'),
@@ -198,6 +205,7 @@ export const workerMessageEvent = (
     task: text,
     ...(settings && { settings }),
     ...(first.role && { role: first.role }),
+    ...(first.isolation && { isolation: {} }),
   })
 }
 

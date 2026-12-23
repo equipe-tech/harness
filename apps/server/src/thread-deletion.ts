@@ -103,6 +103,8 @@ export const threadDeletionLayer = (database: string) =>
 
           yield* execution.closeCommandSessions(removed)
 
+          yield* execution.releaseTaskWorktrees?.(id) ?? Effect.void
+
           yield* retention.forgetThreads(removed)
 
           return pending === null ? keptOutcome(impact.worktree) : yield* worktrees.discard(pending)

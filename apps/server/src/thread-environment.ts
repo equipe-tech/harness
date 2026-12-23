@@ -7,6 +7,7 @@ import {
   makeThreadLocks,
   makeThreadRuntime,
   runtimeConfiguration,
+  threadCatalogLayer,
   workToolServices,
 } from '@harness/thread-runtime/thread-runtime'
 import type { RuntimeLoop, SavedThread } from '@harness/thread-runtime/thread-runtime'
@@ -27,6 +28,7 @@ import type { Scope } from 'effect'
 
 import { agentDefinitionsLayer } from './agent-definitions.ts'
 import { makeCheckoutAccess } from './checkout-access.ts'
+import { makeTaskWorktrees } from './task-worktrees.ts'
 
 const invalidSettings = () => new WorkspaceError({ reason: 'InvalidSettings' })
 
@@ -36,6 +38,7 @@ export const makeThreadEnvironment = <E>(
   observe: RunObserver['Service'],
   home: string,
   runtimeLoop?: RuntimeLoop,
+  catalog = threadCatalogLayer(database),
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -44,10 +47,13 @@ export const makeThreadEnvironment = <E>(
     const tools = yield* Layer.build(workToolServices(database, commands))
     const sessions = Context.get(tools, CommandSessions)
     const worker = Context.add(tools, RunObserver, observe)
+    const taskWorktrees = yield* makeTaskWorktrees(database, catalog, home, sessions.closeThread)
 
     const coordinator = Context.merge(
       worker,
-      yield* Layer.build(Layer.merge(TaskDelegation.layer(), agentDefinitionsLayer(home))),
+      yield* Layer.build(
+        Layer.merge(TaskDelegation.layer(undefined, taskWorktrees), agentDefinitionsLayer(home)),
+      ),
     )
 
     const build = makeThreadRuntime(database, runtimeLoop)
@@ -105,6 +111,7 @@ export const makeThreadEnvironment = <E>(
       background: sessions.background,
       workingDirectory,
       runtime,
+      taskWorktrees,
       withIdleCheckout: sessions.withIdleCheckout,
       closeCommandSessions: (ids: ReadonlyArray<ThreadId>) =>
         Effect.forEach(ids, sessions.closeThread, { discard: true }),

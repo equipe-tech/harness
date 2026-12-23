@@ -12,9 +12,12 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Option } from 'effect'
 
+import type { TaskWorktrees } from './task-worktrees.ts'
+
 export type Cancellation = Effect.Effect<Option.Option<CancelledRun>, WorkspaceError>
 
 export type WorkerCancellation = {
+  readonly checkouts: Pick<TaskWorktrees, 'settle'>
   readonly cancel: (id: ThreadId, runId: RunId) => Cancellation
   readonly withdrawInput: (id: ThreadId, inputId: InputId) => Effect.Effect<void, WorkspaceError>
 }
@@ -106,6 +109,10 @@ export const makeWorkerStops = (
       )
 
       yield* stopStaleWork(worker, events, live, attempt.reason)
+
+      if (live.length === 0) {
+        yield* execution.checkouts.settle(stop.coordinator, worker)
+      }
 
       if (attempt.reason === 'Closed') {
         records.set(worker, { ...attempt, settled: true })

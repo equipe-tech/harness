@@ -9,6 +9,7 @@ import type { ModelProvider, ModelRequest, ProviderEvent } from './model-provide
 import { traceModelResponse } from './model-response-span.ts'
 import { promptCharacters } from './prompt-characters.ts'
 import type { QuotaLedger } from './quota-ledger.ts'
+import { snapshotWaits } from './task-checkouts.ts'
 import type { ResponseItem } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 import type { makeToolPipeline, ToolOutcomeProjection } from './tool-pipeline.ts'
@@ -153,6 +154,7 @@ export const makeResponseRunner = (
         let { request } = phase
         let ended = Option.none<ReturnType<typeof responseEndEvent>>()
         const waits: Array<RunWait> = []
+        const isolated = new Set<ToolCallId>()
         let account = Option.getOrUndefined(request.account)
         let toolsRan = false
         let produced = false
@@ -202,6 +204,7 @@ export const makeResponseRunner = (
                 request,
                 waits,
                 pendingWorkers,
+                isolated,
                 gate: phase.gate,
                 cancel: phase.run.cancel,
                 refuse,
@@ -298,6 +301,7 @@ export const makeResponseRunner = (
           produced,
           toolsRan,
           interrupted,
+          isolated,
           waits: waits.map((wait): RunWait =>
             wait._tag !== 'QuestionAsked' && account !== undefined ? { ...wait, account } : wait,
           ),
@@ -322,7 +326,7 @@ export const makeResponseRunner = (
     closeCells: Effect.Effect<void>,
   ) {
     const { request, stop } = phase
-    const { waits, ended: end, response } = settled
+    const { waits, isolated, ended: end, response } = settled
 
     if (waitingForSiblings(phase, settled)) {
       yield* releaseSession(request)
@@ -345,9 +349,16 @@ export const makeResponseRunner = (
       if (Result.isSuccess(released)) {
         yield* closeCells
 
-        yield* store.appendBatch(request.threadId, [end.value, ...waits])
+        const events = yield* snapshotWaits(
+          delegation?.checkouts,
+          request.threadId,
+          waits,
+          isolated,
+        )
 
-        return true
+        yield* store.appendBatch(request.threadId, [end.value, ...events])
+
+        return events.some(({ _tag }) => _tag !== 'ToolCallFinished')
       }
 
       failure = released.failure

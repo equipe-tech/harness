@@ -7,6 +7,8 @@ import { Deferred, Effect, Option, Schema } from 'effect'
 import type { AppendGuard } from './database-protocol.ts'
 import { captureOutput } from './retained-output.ts'
 import { inputRun } from './run-cancellation.ts'
+import { isolatedTask } from './task-checkouts.ts'
+import type { TaskCheckouts } from './task-checkouts.ts'
 import {
   closeTask,
   lastAssistantText,
@@ -54,13 +56,23 @@ const unfinishedText = (events: ReadonlyArray<ThreadEvent>, task: OpenTask) => {
   return run === undefined ? undefined : lastAssistantText(events, run)
 }
 
-const stopRequested = (worker: ThreadId, text: string | undefined) =>
-  [
-    `Stop requested for worker ${worker}. Its task is closed. The worker may still finish an operation that is already running, and it can share your working directory, so check the files before you rely on them. Call message_worker to give it a new task. It keeps its history.`,
+const stopRequested = (
+  worker: ThreadId,
+  text: string | undefined,
+  checkout: string | undefined,
+) => {
+  const stopping = `Stop requested for worker ${worker}. Its task is closed. The worker may still finish an operation that is already running`
+  const next = 'Call message_worker to give it a new task. It keeps its history.'
+
+  return [
+    checkout === undefined
+      ? `${stopping}, and it can share your working directory, so check the files before you rely on them. ${next}`
+      : `${stopping}. ${checkout}\n\n${next}`,
     text === undefined
       ? 'It wrote no message for this task.'
       : `Unfinished last message of the worker:\n\n${text}`,
   ].join('\n\n')
+}
 
 type StopCall = {
   readonly threadId: ThreadId
@@ -68,12 +80,13 @@ type StopCall = {
   readonly toolCallId: ToolCallId
   readonly worker: ThreadId
   readonly cancel: Deferred.Deferred<void>
+  readonly checkouts?: TaskCheckouts | undefined
 }
 
 export const commitWorkerStop = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   project: ToolOutcomeProjection,
-  { threadId, runId, toolCallId, worker, cancel }: StopCall,
+  { threadId, runId, toolCallId, worker, cancel, checkouts }: StopCall,
 ) {
   const record = Effect.fnUntraced(function* (
     outcome: ToolOutcome,
@@ -122,6 +135,11 @@ export const commitWorkerStop = Effect.fnUntraced(function* (
   }
 
   const close = Effect.fnUntraced(function* (task: OpenTask) {
+    const checkout =
+      open.task.isolation && checkouts
+        ? yield* checkouts.describe(isolatedTask(threadId, open.task))
+        : undefined
+
     while (true) {
       const events = yield* store.read(worker)
 
@@ -137,7 +155,10 @@ export const commitWorkerStop = Effect.fnUntraced(function* (
       }
 
       const stopped = yield* record(
-        { _tag: 'Completed', content: stopRequested(worker, unfinishedText(events, task)) },
+        {
+          _tag: 'Completed',
+          content: stopRequested(worker, unfinishedText(events, task), checkout),
+        },
         closeTask(runId, task),
         { threadId: worker, after: events.at(-1)?.sequence ?? 0, tags: runStops },
       )

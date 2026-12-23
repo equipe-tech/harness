@@ -231,6 +231,9 @@ export const ThreadEventData = Schema.Union([
     task: Schema.NonEmptyString,
     settings: Schema.optionalKey(ThreadSettings),
     role: Schema.optionalKey(WorkerRole),
+    isolation: Schema.optionalKey(
+      Schema.Struct({ base: Schema.optionalKey(Schema.NonEmptyString) }),
+    ),
     account: Schema.optionalKey(Schema.NonEmptyString),
   }),
   Schema.TaggedStruct('WorkerMessaged', {
