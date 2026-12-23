@@ -10,7 +10,7 @@ import { GitHubPullRequests } from './github-pull-requests.ts'
 import type { MergeStart, PullRequestHostFailure } from './github-pull-requests.ts'
 import { pullRequestKey } from './pull-request-store.ts'
 import type { PullRequestSync } from './pull-request-sync.ts'
-import { shownPullRequests } from './thread-pull-requests.ts'
+import { mergeConcerns, shownPullRequests } from './thread-pull-requests.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 type LinkChange = { readonly id: ThreadId; readonly target: PullRequestTarget }
@@ -57,14 +57,10 @@ export const makePullRequestActions = Effect.fnUntraced(function* (sync: PullReq
   const dismissFailures = (id: ThreadId) => {
     const checkout = sync.checkouts.find(id)
 
-    const shown = new Set(
-      (checkout ? shownPullRequests(checkout, sync.store) : []).map(({ pullRequest }) =>
-        repositoryKey(pullRequest),
-      ),
-    )
+    const shown = checkout ? shownPullRequests(checkout, sync.store) : []
 
     for (const [key, merge] of sync.reads.merges) {
-      if (merge.state === 'Failed' && shown.has(merge.repository)) {
+      if (merge.state === 'Failed' && mergeConcerns(merge, shown)) {
         sync.reads.merges.delete(key)
       }
     }

@@ -8,6 +8,7 @@ import { git } from './git-checkout.ts'
 import type { PullRequestHostFailure } from './github-pull-requests.ts'
 import {
   commit,
+  environment,
   fakeGitHub,
   follow,
   gate,
@@ -135,8 +136,9 @@ test('sends badges again only when something visible changes', () =>
 test('keeps a started merge after the client leaves and reports its failure', () =>
   run(
     Effect.gen(function* () {
-      const { service, head, id, github } = yield* published
+      const { service, head, id, github, project, thread } = yield* published
       const starting = yield* gate
+      const other = yield* thread(project)
 
       const completion = yield* Deferred.make<never, PullRequestError | PullRequestHostFailure>()
 
@@ -146,6 +148,10 @@ test('keeps a started merge after the client leaves and reports its failure', ()
       })
 
       yield* service.refresh(id)
+
+      github.world.set(22, pullRequest(22, 'feat/elsewhere', head))
+
+      yield* service.link({ id: other, target: { owner: 'acme', name: 'widgets', number: 22 } })
 
       const request = {
         id,
@@ -182,6 +188,10 @@ test('keeps a started merge after the client leaves and reports its failure', ()
       const failed = yield* panel.until((value) => value.merge?.state === 'Failed')
 
       expect(failed.merge).toEqual({ number: 21, state: 'Failed', detail: 'Branch protection.' })
+
+      yield* service.refresh(other)
+
+      expect((yield* environment(service, id))?.merge).toMatchObject({ state: 'Failed' })
 
       yield* service.refresh(id)
 

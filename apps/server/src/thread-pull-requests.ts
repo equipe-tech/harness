@@ -130,18 +130,19 @@ export const badgeOf = (
   ]
 }
 
+export const mergeConcerns = (merge: Merge, shown: ReadonlyArray<ShownPullRequest>) =>
+  shown.some(
+    ({ pullRequest }) =>
+      merge.repository === repositoryKey(pullRequest) &&
+      (merge.number === pullRequest.number ||
+        pullRequest.stack?.layers.some(({ number }) => number === merge.number) === true),
+  )
+
 export const shownMerge = (
   merges: ReadonlyArray<Merge>,
   shown: ReadonlyArray<ShownPullRequest>,
 ): ThreadEnvironment['merge'] => {
-  const found = merges.find((merge) =>
-    shown.some(
-      ({ pullRequest }) =>
-        merge.repository === repositoryKey(pullRequest) &&
-        (merge.number === pullRequest.number ||
-          pullRequest.stack?.layers.some(({ number }) => number === merge.number) === true),
-    ),
-  )
+  const found = merges.find((merge) => mergeConcerns(merge, shown))
 
   if (found === undefined) {
     return null
