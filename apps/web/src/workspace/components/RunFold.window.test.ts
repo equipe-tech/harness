@@ -123,6 +123,8 @@ test.each([1, 70])(
 
     expect(await waitFor(page, 'atEnd() && jump.inert')).toBe(true)
 
+    await page.evaluate('frames()')
+
     await page.evaluate('document.querySelector("#finish").click()')
 
     expect(await waitFor(page, 'fold() && atEnd() && jump.inert')).toBe(true)
