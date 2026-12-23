@@ -120,6 +120,15 @@ const splitRows = <M>(
     )
   })
 
+const contextSelection = (
+  selection: LineRange | null,
+  before: DiffLine | undefined,
+  after: DiffLine,
+): LineRange | null =>
+  selection !== null && before !== undefined && isSelected(selection, 'Before', before.number)
+    ? { ...selection, side: 'After', from: after.number, to: after.number }
+    : selection
+
 const unifiedRows = <M>(
   h: Html.H<M>,
   actions: DiffLineActions<M>,
@@ -127,12 +136,17 @@ const unifiedRows = <M>(
   { before, after, _tag }: Exclude<DiffBlock, { _tag: 'Gap' }>,
 ) => {
   if (_tag === 'Context') {
-    return after.map((line) =>
-      h.tr.children(
-        numberCell(h, actions, cells, 'After', line, false),
-        codeCell(h, cells, 'After', line, false),
-      ),
-    )
+    return after.map((line, index) => {
+      const shown = {
+        ...cells,
+        selection: contextSelection(cells.selection, before[index], line),
+      }
+
+      return h.tr.children(
+        numberCell(h, actions, shown, 'After', line, false),
+        codeCell(h, shown, 'After', line, false),
+      )
+    })
   }
 
   const rows = (side: DiffSide, lines: ReadonlyArray<DiffLine>) =>
