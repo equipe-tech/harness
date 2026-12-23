@@ -192,7 +192,7 @@ export const repository = Effect.fnUntraced(function* (fs: FileSystem.FileSystem
   return yield* fs.realPath(common).pipe(Effect.mapError(fileError))
 })
 
-const linkedDirectory = Effect.fnUntraced(function* (
+export const linkedDirectory = Effect.fnUntraced(function* (
   fs: FileSystem.FileSystem,
   common: string,
   path: string,

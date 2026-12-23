@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
@@ -254,6 +254,28 @@ test('a deleted branch restores the exact commit with a verified detached receip
       expect(yield* catalog.storage.latest(path)).toEqual(
         Option.some({ path, project, head, branch: null }),
       )
+    }),
+  )
+})
+
+test('Keep activates a linked checkout with a relative registration and no cleanup eligibility', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { fs, path, archive, restore, reclaim, saved } = yield* checkout()
+      const admin = yield* git(path, ['rev-parse', '--absolute-git-dir'])
+      const real = yield* fs.realPath(path)
+
+      yield* reclaim.configure({ hours: 'Keep', snapshotChanges: false })
+
+      yield* archive
+
+      yield* fs.writeFileString(join(admin, 'gitdir'), relative(admin, join(real, '.git')) + '\n')
+
+      yield* fs.writeFileString(join(admin, 'locked'), 'Keep this checkout')
+
+      yield* restore
+
+      expect((yield* saved()).archivedAt).toBeNull()
     }),
   )
 })

@@ -6,6 +6,7 @@ import { Data, Effect, Option } from 'effect'
 import type { FileSystem } from 'effect'
 
 import { within } from './checkout-access.ts'
+import { linkedDirectory, repository } from './checkout-repair-path.ts'
 import { git, isLinkedWorktree } from './git-checkout.ts'
 import { backupChanges } from './worktree-backup-files.ts'
 
@@ -28,25 +29,9 @@ export const checkRepository = Effect.fnUntraced(function* (
   project: string,
   real: string,
 ) {
-  yield* ensureSafe(yield* isLinkedWorktree(project, real))
+  const common = yield* repository(fs, project)
 
-  const common = yield* git(project, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
-  const admin = yield* git(real, ['rev-parse', '--absolute-git-dir'])
-  const root = yield* git(real, ['rev-parse', '--show-toplevel'])
-
-  yield* ensureSafe(root === real && dirname(admin) === join(common, 'worktrees'))
-
-  yield* ensureSafe((yield* fs.realPath(admin)) === admin)
-
-  yield* ensureSafe((yield* fs.lstat(join(real, '.git'))).type === 'File')
-
-  yield* ensureSafe((yield* fs.lstat(join(admin, 'index'))).type === 'File')
-
-  yield* ensureSafe(
-    (yield* fs.readFileString(join(admin, 'gitdir'))).trimEnd() === join(real, '.git'),
-  )
-
-  return admin
+  return yield* linkedDirectory(fs, common, real)
 })
 
 const checkIdle = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, admin: string) {
@@ -110,6 +95,10 @@ export const storageCheckout = Effect.fnUntraced(function* (
   const directory = yield* fs.lstat(real)
   const inode = yield* Effect.fromOption(directory.ino)
   const admin = yield* checkRepository(fs, project, real)
+
+  yield* ensureSafe(yield* isLinkedWorktree(project, real))
+
+  yield* ensureSafe((yield* git(real, ['rev-parse', '--show-toplevel'])) === real)
 
   yield* checkIdle(fs, admin)
 
