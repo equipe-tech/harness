@@ -18,14 +18,14 @@ const agentEntry = ({ name, definition: { description, readOnly } }: NamedAgentD
 
 export const agentCatalog = (fs: FileSystem.FileSystem, directory: string, home: string) =>
   listAgentDefinitions(fs, directory, home).pipe(
-    Effect.map((agents) => {
+    Effect.map(({ agents, unread }) => {
       const entries = fittingEntries(agents.map(agentEntry))
 
       if (entries.length === 0) {
         return ''
       }
 
-      const omitted = agents.length - entries.length
+      const omitted = agents.length - entries.length + unread
 
       return [
         'The following agent definitions give a worker its own instructions. If you have the delegate tool, pass one of these names as its name argument when the description matches the task.',
@@ -33,7 +33,7 @@ export const agentCatalog = (fs: FileSystem.FileSystem, directory: string, home:
         '<available_agents>',
         ...entries,
         '</available_agents>',
-        ...(omitted > 0 ? [`${omitted} more agents are not listed.`] : []),
+        ...(omitted > 0 ? [`${omitted} more agent definitions are not listed.`] : []),
       ].join('\n')
     }),
     Effect.orElseSucceed(() => ''),

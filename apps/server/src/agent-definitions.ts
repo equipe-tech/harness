@@ -7,11 +7,22 @@ import {
   isDefinitionName,
 } from '@harness/agent-loop/worker-role'
 import type { AgentDefinition } from '@harness/agent-loop/worker-role'
-import { Array as Arr, Effect, FileSystem, Layer, Option, Schema, SchemaIssue } from 'effect'
+import {
+  Array as Arr,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Schema,
+  SchemaIssue,
+  Stream,
+} from 'effect'
 
 import { frontMatterBlock, parseYaml } from './front-matter.ts'
 
 const definitionLimit = 64 * 1024
+
+const listingLimit = 100
 
 const agentsFolder = join('.agents', 'agents')
 
@@ -114,19 +125,23 @@ const readDefinition = (fs: FileSystem.FileSystem, file: string) =>
   Effect.gen(function* () {
     const invalid = invalidDefinition(file)
     const unreadable = () => invalid('It could not be read.')
-    const { type, size } = yield* fs.stat(file).pipe(Effect.mapError(unreadable))
+    const { type } = yield* fs.stat(file).pipe(Effect.mapError(unreadable))
 
     if (type !== 'File') {
       return yield* invalid('It is not a file.')
     }
 
-    if (Number(size) > definitionLimit) {
+    const chunks = yield* fs
+      .stream(file, { bytesToRead: definitionLimit + 1 })
+      .pipe(Stream.runCollect, Effect.mapError(unreadable))
+
+    const bytes = Buffer.concat(chunks)
+
+    if (bytes.length > definitionLimit) {
       return yield* invalid('It is larger than 64 KiB.')
     }
 
-    const text = yield* fs.readFileString(file).pipe(Effect.mapError(unreadable))
-
-    return yield* parseDefinition(file, text)
+    return yield* parseDefinition(file, new TextDecoder().decode(bytes))
   })
 
 const folderDefinitions = (fs: FileSystem.FileSystem, root: string) => {
@@ -139,13 +154,15 @@ const folderDefinitions = (fs: FileSystem.FileSystem, root: string) => {
         : Effect.fail(invalidDefinition(folder)('It could not be listed.')),
     ),
     Effect.map((entries) =>
-      entries.flatMap((entry) => {
-        const name = entry.slice(0, -extension.length)
+      entries
+        .flatMap((entry) => {
+          const name = entry.slice(0, -extension.length)
 
-        return entry.endsWith(extension) && isDefinitionName(name)
-          ? [{ name, file: join(folder, entry) }]
-          : []
-      }),
+          return entry.endsWith(extension) && isDefinitionName(name)
+            ? [{ name, file: join(folder, entry) }]
+            : []
+        })
+        .toSorted((left, right) => left.name.localeCompare(right.name)),
     ),
   )
 }
@@ -171,10 +188,10 @@ export const listAgentDefinitions = (fs: FileSystem.FileSystem, directory: strin
     const files = Arr.dedupeWith(
       [...project, ...personal],
       (left, right) => left.name === right.name,
-    ).toSorted((left, right) => left.name.localeCompare(right.name))
+    )
 
     const loaded = yield* Effect.forEach(
-      files,
+      files.slice(0, listingLimit),
       ({ name, file }) =>
         readDefinition(fs, file).pipe(
           Effect.map((definition) => ({ name, definition })),
@@ -183,7 +200,7 @@ export const listAgentDefinitions = (fs: FileSystem.FileSystem, directory: strin
       { concurrency: 8 },
     )
 
-    return Arr.getSomes(loaded)
+    return { agents: Arr.getSomes(loaded), unread: files.length - loaded.length }
   })
 
 export const agentDefinitionsLayer = (home: string) =>
@@ -191,6 +208,7 @@ export const agentDefinitionsLayer = (home: string) =>
     AgentDefinitions,
     Effect.map(FileSystem.FileSystem, (fs) => ({
       find: (directory: string, name: string) => findDefinition(fs, directory, home, name),
-      list: (directory: string) => listAgentDefinitions(fs, directory, home),
+      list: (directory: string) =>
+        Effect.map(listAgentDefinitions(fs, directory, home), ({ agents }) => agents),
     })),
   )

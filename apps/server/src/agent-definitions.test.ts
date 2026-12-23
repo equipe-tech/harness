@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentDefinitions } from '@harness/agent-loop/worker-role'
-import { Effect, FileSystem, Result } from 'effect'
+import { ByteSize, Effect, FileSystem, Result, Stream } from 'effect'
 
 import { agentCatalog } from './agent-catalog.ts'
 import { agentDefinitionsLayer } from './agent-definitions.ts'
@@ -109,16 +109,110 @@ test('lists the usable definitions of a new thread with the project file first',
     [
       '<available_agents>',
       '  <agent>',
-      '    <name>explorer</name>',
-      '  </agent>',
-      '  <agent>',
       '    <name>reviewer</name>',
       '    <description>Find &lt;bugs&gt;</description>',
       '    <read_only>true</read_only>',
       '  </agent>',
+      '  <agent>',
+      '    <name>explorer</name>',
+      '  </agent>',
       '</available_agents>',
     ].join('\n'),
   )
+})
+
+const listedNames = (catalog: string) =>
+  Array.from(catalog.matchAll(/<name>([^<]*)<\/name>/gu), ([, name]) => name)
+
+const personalFiles = (count: number, text: string) =>
+  Object.fromEntries(
+    Array.from({ length: count }, (_, index) => [
+      `home/a${String(index).padStart(3, '0')}.md`,
+      text,
+    ]),
+  )
+
+test('gives project definitions the prompt budget before personal ones', async () => {
+  const catalog = await scenario(
+    {
+      ...personalFiles(40, `---\ndescription: ${'d'.repeat(1024)}\n---\nHelp.`),
+      'project/zeta.md': 'Check.',
+      'project/reviewer.md': 'Review.',
+    },
+    ({ project, home }) =>
+      Effect.flatMap(FileSystem.FileSystem, (fs) => agentCatalog(fs, project, home)),
+  )
+
+  expect(listedNames(catalog).slice(0, 3)).toEqual(['reviewer', 'zeta', 'a000'])
+  expect(listedNames(catalog).length).toBeLessThan(42)
+})
+
+test('reads at most 100 definition files for a new thread, project files first', async () => {
+  const opened: Array<string> = []
+
+  const catalog = await scenario(
+    { ...personalFiles(105, 'Help.'), 'project/zeta.md': 'Check.' },
+    ({ project, home }) =>
+      Effect.flatMap(FileSystem.FileSystem, (fs) =>
+        agentCatalog(
+          {
+            ...fs,
+            readDirectory: (path) =>
+              Effect.map(fs.readDirectory(path), (entries) => entries.toSorted().toReversed()),
+            stream: (path, options) => {
+              opened.push(path)
+
+              return fs.stream(path, options)
+            },
+          },
+          project,
+          home,
+        ),
+      ),
+  )
+
+  expect(opened).toHaveLength(100)
+  expect(listedNames(catalog)).toHaveLength(100)
+  expect(listedNames(catalog)[0]).toBe('zeta')
+  expect(listedNames(catalog).at(-1)).toBe('a098')
+  expect(catalog).toEndWith('</available_agents>\n6 more agent definitions are not listed.')
+})
+
+test('stops reading one byte past the limit when a file grew after it was checked', async () => {
+  let delivered = 0
+
+  const found = await scenario(
+    { 'project/reviewer.md': 'x'.repeat(256 * 1024) },
+    ({ project, home }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+
+        const grown: FileSystem.FileSystem = {
+          ...fs,
+          stat: (path) =>
+            Effect.map(fs.stat(path), (info) => ({ ...info, size: ByteSize.bytes(1) })),
+          stream: (path, options) =>
+            fs.stream(path, options).pipe(
+              Stream.tap((chunk) =>
+                Effect.sync(() => {
+                  delivered += chunk.length
+                }),
+              ),
+            ),
+        }
+
+        return yield* Effect.flatMap(AgentDefinitions, (definitions) =>
+          definitions.find(project, 'reviewer'),
+        ).pipe(
+          Effect.result,
+          Effect.provide(agentDefinitionsLayer(home)),
+          Effect.provideService(FileSystem.FileSystem, grown),
+        )
+      }),
+  )
+
+  expect(delivered).toBe(65_537)
+  expect(Result.isFailure(found) ? found.failure.message : found).toContain('larger than 64 KiB')
 })
 
 test('leaves the block out of a new thread when the definitions cannot be listed', async () => {

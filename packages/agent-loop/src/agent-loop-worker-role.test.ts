@@ -187,6 +187,7 @@ test('takes each setting from the call, then the definition, then the coordinato
             thinking: 'low',
             speed: 'fast',
           }),
+          delegation('partial', { name: 'reviewer', speed: 'fast' }),
           delegation('inherited', { name: 'plain' }),
           delegation('default', { name: 'worker' }),
           delegation('retired', { name: 'stale' }),
@@ -216,6 +217,7 @@ test('takes each setting from the call, then the definition, then the coordinato
   expect(tasks.map(({ settings, role }) => ({ settings, role }))).toEqual([
     { settings: { model: 'other', thinking: 'high', speed: 'standard' }, role: reviewing },
     { settings: inherited, role: reviewing },
+    { settings: { model: 'other', thinking: 'high', speed: 'fast' }, role: reviewing },
     { settings: inherited, role: { name: 'plain', readOnly: false, instructions: 'Help.' } },
     { settings: inherited, role: undefined },
   ])
