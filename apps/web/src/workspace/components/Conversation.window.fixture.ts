@@ -1,4 +1,4 @@
-import { ThreadId } from '@harness/contracts/ids'
+import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
 import { FetchHttpClient } from 'effect/http'
@@ -75,6 +75,7 @@ const fixtureProps = Schema.Struct({
   count: Schema.Natural,
   completed: Schema.Boolean,
   reading: Schema.Boolean,
+  echo: Schema.Boolean,
   code: Schema.Boolean,
   worker: Schema.Boolean,
   thoughts: Schema.Boolean,
@@ -178,7 +179,12 @@ const codeReply = (thread: ThreadDetail, saved: boolean): ThreadDetail => {
   }
 }
 
-const nextTurn = (previous: ThreadDetail, reading: boolean): ThreadDetail => {
+const localPrompt = { inputId: InputId.make('local'), text: 'Next task' }
+
+const nextTurn = (
+  previous: ThreadDetail,
+  { reading, echo }: typeof fixtureProps.Type,
+): ThreadDetail => {
   const sequence = previous.sequence + 1
 
   return {
@@ -186,11 +192,14 @@ const nextTurn = (previous: ThreadDetail, reading: boolean): ThreadDetail => {
     sequence: reading ? sequence + 1 : sequence,
     timeline: [
       ...previous.timeline,
-      { ...task, sequence, text: 'Next task' },
+      { ...task, sequence, ...(echo ? localPrompt : { text: 'Next task' }) },
       ...(reading ? [finalReply(sequence + 1)] : []),
     ],
   }
 }
+
+const pendingPrompt = (echo: boolean, prompted: boolean) =>
+  echo && !prompted ? localPrompt : undefined
 
 const Fixture = Html.component({
   name: 'ConversationFixture',
@@ -231,7 +240,7 @@ const Fixture = Html.component({
         )
     }
 
-    const thread = prompted ? nextTurn(previous, h.props.reading) : previous
+    const thread = prompted ? nextTurn(previous, h.props) : previous
 
     if (h.props.worker) {
       const worker: ThreadDetail = {
@@ -253,6 +262,7 @@ const Fixture = Html.component({
       h.props.completed && h.button.id('prompt').on('click', 'Prompted').children('Prompt'),
       conversation(h, thread, false, [], h.props.zen ? 'Zen' : 'Full', {
         retained: returned && !prompted,
+        pending: pendingPrompt(h.props.echo, prompted),
       }),
       TurnNavigator(h, { props: { turns: turnPreviews(thread.timeline) } }),
       h.div.class('composer-area').children(
@@ -271,6 +281,7 @@ Effect.gen(function* () {
       count: Number(document.body.dataset['count'] ?? 150),
       completed: document.body.hasAttribute('data-completed'),
       reading: document.body.hasAttribute('data-reading'),
+      echo: document.body.hasAttribute('data-echo'),
       code: document.body.hasAttribute('data-code'),
       worker: document.body.hasAttribute('data-worker'),
       thoughts: document.body.hasAttribute('data-thoughts'),

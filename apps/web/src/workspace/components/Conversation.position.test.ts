@@ -8,9 +8,9 @@ beforeAll(async () => {
   fixture = await conversationFixture()
 })
 
-const openConversation = async (page: Bun.WebView) => {
+const openConversation = async (page: Bun.WebView, attributes = '') => {
   await page.navigate(
-    'data:text/html,<title>Reading</title><body data-tall data-reading data-completed>',
+    `data:text/html,<title>Reading</title><body data-tall data-reading data-completed ${attributes}>`,
   )
 
   await page.evaluate(fixture)
@@ -108,4 +108,28 @@ test('restores the visible part of an offscreen reply after another thread and a
   await page.evaluate('document.querySelector(".jump-latest-button").click()')
 
   expect(await waitFor(page, 'atEnd() && document.querySelector(".jump-latest").inert')).toBe(true)
+})
+
+test('aligns a local prompt when its matching echo replaces pending input above a long reply', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
+
+  await openConversation(page, 'data-echo')
+
+  expect(await waitFor(page, 'view().querySelector(".message-pending") && atEnd()')).toBe(true)
+
+  await page.evaluate('click("prompt")')
+
+  expect(
+    await waitFor(
+      page,
+      `(() => {
+      const turn = view().querySelector('.turn-latest')
+      return !view().querySelector('.message-pending') && turn.textContent.includes('Next task') &&
+        turn.clientHeight > view().clientHeight && Math.abs(
+          turn.getBoundingClientRect().top - view().getBoundingClientRect().top -
+          parseFloat(getComputedStyle(turn).scrollMarginBlockStart)
+        ) < 1
+    })()`,
+    ),
+  ).toBe(true)
 })
