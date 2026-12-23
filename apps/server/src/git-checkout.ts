@@ -240,7 +240,7 @@ export const slugPart = (text: string) =>
     .slice(0, 40)
     .replace(/-+$/u, '')
 
-const inputHash = (inputId: string) =>
+export const inputHash = (inputId: string) =>
   new Bun.CryptoHasher('sha256').update(inputId).digest('hex').slice(0, 12)
 
 export const provisionalBranch = (inputId: string) => `harness/${inputHash(inputId)}`

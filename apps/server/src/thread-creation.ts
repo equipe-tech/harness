@@ -113,6 +113,7 @@ export const threadCreationLayer = <E>(
               catalog,
               reclaim,
               fetched,
+              inputId,
             })
 
             return { cwd, automaticBranch: undefined }

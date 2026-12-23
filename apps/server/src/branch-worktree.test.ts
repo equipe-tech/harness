@@ -74,8 +74,8 @@ const scenario = Effect.gen(function* () {
       return { id, ...Option.getOrThrow(yield* threads.find(id)) }
     })
 
-  const refused = (branch: string) =>
-    Effect.map(Effect.flip(start(branch)), (error) => 'reason' in error && error.reason)
+  const refused = (branch: string, inputId = branch) =>
+    Effect.map(Effect.flip(start(branch, inputId)), (error) => 'reason' in error && error.reason)
 
   const worktrees = git(project, ['worktree', 'list', '--porcelain'])
 
@@ -264,6 +264,42 @@ test('reuses the checkout that holds the branch unless Harness does not know it'
       expect(main.cwd).toBe(project)
       expect(yield* refused('elsewhere')).toBe('BranchNameConflict')
       expect((yield* worktrees).match(/^worktree /gmu)).toHaveLength(3)
+    }),
+  )
+})
+
+test('takes back only the clean worktree that a stopped start of the same request left', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { project, root, start, refused, worktrees, fs } = yield* scenario
+      const path = join(root, 'shared')
+      const draft = join(path, 'draft.txt')
+
+      yield* git(project, ['branch', 'shared'])
+
+      yield* git(project, [
+        'worktree',
+        'add',
+        '--quiet',
+        '--lock',
+        '--reason',
+        'harness-placement-8322e87d2458',
+        path,
+        'shared',
+      ])
+
+      expect(yield* refused('shared', 'another')).toBe('BranchNameConflict')
+
+      yield* fs.writeFileString(draft, 'unsaved')
+
+      expect(yield* refused('shared', 'stopped')).toBe('BranchNameConflict')
+      expect(yield* fs.readFileString(draft)).toBe('unsaved')
+
+      yield* fs.remove(draft)
+
+      expect((yield* start('shared', 'stopped')).cwd).toBe(path)
+      expect((yield* worktrees).match(/^worktree /gmu)).toHaveLength(2)
+      expect(yield* worktrees).not.toContain('locked')
     }),
   )
 })

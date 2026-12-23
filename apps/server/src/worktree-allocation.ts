@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 import { Data, Effect, FileSystem, Option } from 'effect'
 
@@ -7,6 +7,7 @@ import {
   git,
   GitFailure,
   hasOtherRef,
+  inputHash,
   removeWorktree,
   slugPart,
   worktreeRegistrations,
@@ -41,6 +42,8 @@ const unmovedRef = ({ project, ref, head, token, claim }: Allocation) =>
 
     return entry === `${head} ${token}`
   })
+
+const placementToken = (owner: string = crypto.randomUUID()) => `harness-placement-${owner}`
 
 const unchangedCheckout = (allocation: Allocation) =>
   Effect.gen(function* () {
@@ -207,8 +210,6 @@ const addLockedWorktree = ({ project, real, token }: Allocation, branch: string)
     Effect.uninterruptible,
   )
 
-const placementToken = () => `harness-placement-${crypto.randomUUID()}`
-
 const noFreeName = () =>
   new GitFailure({ args: ['worktree', 'add'], output: 'No free worktree name' })
 
@@ -260,15 +261,56 @@ export const allocateWorktree = (
     return yield* noFreeName()
   })
 
+export const adoptBranchWorktree = (options: {
+  readonly project: string
+  readonly branch: string
+  readonly inputId: string
+  readonly root: string
+  readonly reserved: (path: string) => Effect.Effect<boolean>
+}) =>
+  Effect.gen(function* () {
+    const { project, branch, inputId, root, reserved } = options
+    const fs = yield* FileSystem.FileSystem
+    const ref = `refs/heads/${branch}`
+    const token = placementToken(inputHash(inputId))
+
+    const entry = (yield* worktreeRegistrations(project)).find(
+      (lines) => lines.includes(`branch ${ref}`) && lines.includes(`locked ${token}`),
+    )
+
+    const real = entry?.[0]?.slice('worktree '.length)
+
+    if (real === undefined || dirname(real) !== (yield* fs.realPath(root))) {
+      return Option.none<string>()
+    }
+
+    const path = join(root, basename(real))
+    const head = yield* git(project, ['show-ref', '--verify', '--hash', ref])
+    const allocation = { project, path, real, ref, head, token, claim: 'Existing' } as const
+
+    const intact =
+      !(yield* reserved(path)) &&
+      (yield* unchangedCheckout(allocation).pipe(Effect.orElseSucceed(() => false)))
+
+    if (!intact) {
+      return Option.none<string>()
+    }
+
+    yield* Effect.acquireRelease(Effect.void, () => releaseAllocation(allocation, reserved))
+
+    return Option.some(path)
+  })
+
 export const allocateBranchWorktree = (options: {
   readonly project: string
   readonly branch: string
+  readonly inputId: string
   readonly claim: 'Tracked' | 'Existing'
   readonly root: string
   readonly reserved: (path: string) => Effect.Effect<boolean>
 }) =>
   Effect.gen(function* () {
-    const { project, branch, claim, root, reserved } = options
+    const { project, branch, inputId, claim, root, reserved } = options
     const slug = slugPart(branch) || crypto.randomUUID()
 
     for (let attempt = 1; attempt <= 50; attempt++) {
@@ -289,7 +331,7 @@ export const allocateBranchWorktree = (options: {
         claim === 'Tracked' ? `refs/remotes/origin/${branch}` : ref,
       ])
 
-      const token = placementToken()
+      const token = placementToken(inputHash(inputId))
       const allocation = { project, path, real, ref, head, token, claim }
 
       yield* Effect.acquireRelease(

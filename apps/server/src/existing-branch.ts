@@ -10,7 +10,7 @@ import {
   fetchOriginBranch,
   localBranches,
 } from './git-checkout.ts'
-import { allocateBranchWorktree } from './worktree-allocation.ts'
+import { adoptBranchWorktree, allocateBranchWorktree } from './worktree-allocation.ts'
 import type { WorktreeReclaim } from './worktree-reclaim.ts'
 
 type BranchCheckout = {
@@ -75,10 +75,15 @@ export const fetchBranchAhead = (project: string, checkout: Checkout) =>
   })
 
 export const placeOnBranch = (
-  options: BranchCheckout & { readonly root: string; readonly fetched: boolean },
+  options: BranchCheckout & {
+    readonly root: string
+    readonly fetched: boolean
+    readonly inputId: string
+  },
 ) =>
   Effect.gen(function* () {
-    const { project, branch, root, reclaim, fetched } = options
+    const { project, branch, root, reclaim, fetched, inputId } = options
+    const { reserved } = reclaim
 
     const location = yield* branchLocation(options).pipe(
       Effect.mapError((error) =>
@@ -91,7 +96,13 @@ export const placeOnBranch = (
     }
 
     if (location._tag === 'Foreign') {
-      return yield* rejected('BranchNameConflict')
+      const own = yield* adoptBranchWorktree({ project, branch, inputId, root, reserved }).pipe(
+        Effect.mapError(() => rejected('Unavailable')),
+      )
+
+      return yield* Effect.fromOption(own).pipe(
+        Effect.mapError(() => rejected('BranchNameConflict')),
+      )
     }
 
     const local = yield* branchExists(project, branch)
@@ -104,7 +115,8 @@ export const placeOnBranch = (
       project,
       branch,
       root,
+      inputId,
       claim: local ? 'Existing' : 'Tracked',
-      reserved: reclaim.reserved,
+      reserved,
     }).pipe(Effect.mapError(() => rejected('Unavailable')))
   })
