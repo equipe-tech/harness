@@ -4,7 +4,7 @@ import type { DiffFile } from '@harness/contracts/pull-request-detail'
 
 import { diffTree, openFiles } from './diff-files.ts'
 import type { DiffEntry } from './diff-files.ts'
-import { emptyPullRequestPage } from './pull-request-page.ts'
+import { emptyPullRequestPage, viewedSlot } from './pull-request-page.ts'
 
 const file = (path: string, lines = 1, viewed = false): DiffFile => ({
   path,
@@ -44,6 +44,18 @@ test('opens files until the row budget ends and folds the viewed ones', () => {
   const files = [file('a.ts', 1000), file('b.ts', 10, true), file('c.ts', 600), file('d.ts', 5)]
 
   expect([...openFiles(files, emptyPullRequestPage, 'acme/app#1')]).toEqual(['a.ts', 'c.ts'])
+})
+
+test('charges a file that is no longer viewed against the row budget', () => {
+  const key = 'acme/app#1'
+  const files = [file('a.ts', 1500, true), file('b.ts', 1500, true), file('c.ts', 5)]
+
+  const page = {
+    ...emptyPullRequestPage,
+    viewed: { [viewedSlot(key, 'a.ts')]: false, [viewedSlot(key, 'b.ts')]: false },
+  }
+
+  expect([...openFiles(files, page, key)]).toEqual(['a.ts'])
 })
 
 test('lets an explicit choice override the budget and the viewed mark', () => {

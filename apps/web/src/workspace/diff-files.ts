@@ -129,7 +129,7 @@ export const openFiles = (
       open.add(file.path)
     }
 
-    if (file.viewed !== true) {
+    if (file.viewed !== true || !viewed) {
       room -= lineCount(file)
     }
   }
