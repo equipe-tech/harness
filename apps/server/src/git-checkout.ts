@@ -122,7 +122,7 @@ export const hasOtherRef = (project: string, ref: string, head: string) =>
     return holders.split('\n').some((holder) => holder.endsWith('\0') && holder !== `${ref}\0`)
   })
 
-type BranchNamespace = 'refs/heads' | `refs/remotes/${string}`
+export type BranchNamespace = 'refs/heads' | `refs/remotes/${string}`
 
 const branchFilesCache = makeBranchFilesCache(16 * 1024 * 1024)
 const listTree = ['ls-tree', '-r', '-z', '--name-only']
@@ -167,7 +167,7 @@ export const branchFiles = (
     return files
   })
 
-const refExists = (directory: string, ref: string) =>
+export const refExists = (directory: string, ref: string) =>
   git(directory, ['show-ref', '--verify', '--quiet', ref]).pipe(
     Effect.as(true),
     Effect.orElseSucceed(() => false),

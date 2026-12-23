@@ -135,6 +135,7 @@ export const threadCreationLayer = <E>(
 
             const created = yield* allocateWorktree({
               ...choice,
+              remote: Option.getOrUndefined(fetched),
               automaticName: provisionalBranch(inputId),
               project,
               root: worktrees(project),

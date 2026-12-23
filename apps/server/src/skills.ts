@@ -7,6 +7,7 @@ import type { Checkout } from '@harness/contracts/workspace-rpc'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Array as Arr, Effect, FileSystem, Option, Schema, Stream } from 'effect'
 
+import { baseNamespace } from './branch-remote.ts'
 import { frontMatterBlock, parseYaml } from './front-matter.ts'
 import { git, gitOutput, readCheckout } from './git-checkout.ts'
 
@@ -127,7 +128,7 @@ const refSkills = (project: string, ref: string) => {
 const committedRef = (fs: FileSystem.FileSystem, project: string, checkout: Checkout) =>
   Effect.gen(function* () {
     if (checkout._tag === 'NewWorktree') {
-      return Option.some(`refs/heads/${checkout.base}`)
+      return Option.some(`${yield* baseNamespace(project, checkout)}/${checkout.base}`)
     }
 
     if (checkout._tag !== 'Branch') {

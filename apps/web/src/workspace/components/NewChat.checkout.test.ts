@@ -100,22 +100,57 @@ test('blocks a missing base until a listed branch replaces it without losing the
   })
 })
 
-test('blocks a missing worktree until a listed path replaces it', () => {
+test('blocks a missing worktree until a listed branch replaces it', () => {
   const saved = { ...draft, branchName: null, worktree: '/trees/removed' }
 
   const view = missingCheckout(saved, /\/trees\/removed/)
     .expect(HtmlLocator.role('option', { name: 'review' }))
-    .toExist()
-    .childEmit(Combobox, 'branch', checkoutPicked('existing:/trees/review'))
-    .emitted(NewChatEvents.ChangedDraft({ draft: { ...saved, worktree: '/trees/review' } }))
+    .toBeAbsent()
+    .childEmit(Combobox, 'branch', checkoutPicked('branch:main'))
+    .emitted(NewChatEvents.ChangedDraft({ draft: { ...saved, base: 'main', worktree: null } }))
     .expect(send)
     .toBeDisabled(false)
     .keydown(editor, 'Enter')
     .expectExact(CreateThread)
 
   expect(view.pending.at(-1)?.command.args).toHaveProperty('checkout', {
-    _tag: 'Worktree',
-    path: '/trees/review',
+    _tag: 'NewWorktree',
+    base: 'main',
+  })
+})
+
+test('starts from the remote only when picked in a project with a remote', () => {
+  const opened = (loaded: ProjectCheckout) =>
+    HtmlScene.start(NewChatNoDeps, { ...props, draft })
+      .loaded('newChat', choices)
+      .loaded('checkout', loaded)
+      .expectMount(
+        ChipEditor({
+          value: draft.message,
+          readOnly: false,
+          acceptsImages: false,
+          autofocus: true,
+        }),
+      )
+      .childEmit(Combobox, 'branch', ComboboxEvents.RequestedOpen({ reason: 'trigger-press' }))
+
+  const option = HtmlLocator.role('option', { name: /^Start from remote/ })
+
+  opened(checkout).expect(option).toBeAbsent()
+
+  const view = opened({ ...checkout, hasRemote: true })
+    .expect(option)
+    .toHaveAttribute('aria-checked', 'false')
+    .childEmit(Combobox, 'branch', checkoutPicked('worktree:remote'))
+    .emitted(NewChatEvents.ChangedDraft({ draft: { ...draft, fromRemote: true } }))
+    .keydown(editor, 'Enter')
+    .expectExact(CreateThread)
+
+  expect(view.pending.at(-1)?.command.args).toHaveProperty('checkout', {
+    _tag: 'NewWorktree',
+    base: 'release',
+    name: 'feature/login',
+    fromRemote: true,
   })
 })
 

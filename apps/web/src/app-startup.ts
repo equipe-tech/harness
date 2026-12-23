@@ -15,6 +15,16 @@ const startupFailureCopy = {
 }
 
 const startupFailure = ({ checkout }: CreateThread, reason: keyof typeof startupFailureCopy) => {
+  if (checkout._tag === 'NewWorktree' && checkout.fromRemote === true) {
+    if (reason === 'RemoteMissing') {
+      return `Could not find ${checkout.base} on a Git remote of this project. Push it, then retry, or start a new chat without Start from remote.`
+    }
+
+    if (reason === 'Unavailable') {
+      return 'Could not start from the remote. Check the remote and your access, then retry.'
+    }
+  }
+
   if (checkout._tag !== 'BranchWorktree') {
     return startupFailureCopy[reason]
   }

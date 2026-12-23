@@ -5,9 +5,10 @@ import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { makeFileSearch, rankedPathList } from '@harness/tools/files'
 import { Context, Effect, FileSystem, Layer, Option, Semaphore } from 'effect'
 
-import { branchRemote } from './branch-remote.ts'
+import { baseNamespace, branchRemote } from './branch-remote.ts'
 import { branchLocation } from './existing-branch.ts'
 import { branchExists, branchFiles, branchNamespace } from './git-checkout.ts'
+import type { BranchNamespace } from './git-checkout.ts'
 import { listedProject } from './project-folders.ts'
 import { listSkills, personalSkills, skillsFrom } from './skills.ts'
 import { existingWorktree } from './thread-creation.ts'
@@ -37,13 +38,13 @@ export class MentionSources extends Context.Service<
 
 type BranchChoice = Extract<Checkout, { readonly _tag: 'BranchWorktree' }>
 
-const inBranch = (project: string, branch: string, query: string) =>
+const inBranch = (project: string, branch: string, query: string, namespace?: BranchNamespace) =>
   Effect.gen(function* () {
     if (!(yield* branchExists(project, branch))) {
       return yield* new WorkspaceError({ reason: 'NotFound' })
     }
 
-    const files = yield* branchFiles(project, branch).pipe(Effect.mapError(unavailable))
+    const files = yield* branchFiles(project, branch, namespace).pipe(Effect.mapError(unavailable))
 
     return yield* rankedPathList(files, query, fileSearchLimit)
   })
@@ -150,7 +151,12 @@ export const mentionSourcesLayer = (home: string) =>
             case 'Branch':
               return yield* inBranch(project, checkout.branch, query)
             case 'NewWorktree':
-              return yield* inBranch(project, checkout.base, query)
+              return yield* inBranch(
+                project,
+                checkout.base,
+                query,
+                yield* baseNamespace(project, checkout),
+              )
             case 'BranchWorktree':
               return yield* inExistingBranch(project, checkout, query)
           }

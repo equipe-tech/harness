@@ -190,6 +190,52 @@ test('fetches without holding the worktree lock and rechecks the branch under it
   )
 })
 
+test('starts a new worktree from the fetched remote base and leaves the local base alone', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { project, commitFile, creation, request, threads, sources } = yield* scenario
+      const local = yield* git(project, ['rev-parse', 'main'])
+      const ahead = yield* commitFile('main', 'ahead.txt', 'from origin')
+
+      yield* git(project, ['push', '--quiet', 'origin', 'main'])
+
+      yield* git(project, ['reset', '--quiet', '--hard', local])
+
+      yield* git(project, ['update-ref', 'refs/remotes/origin/main', local])
+
+      yield* git(project, ['branch', 'unpublished'])
+
+      const checkout = { _tag: 'NewWorktree', base: 'main', fromRemote: true } as const
+
+      const id = yield* creation.create({
+        ...request,
+        inputId: InputId.make('from-remote'),
+        checkout,
+      })
+
+      const { cwd } = Option.getOrThrow(yield* threads.find(id))
+
+      const missing = yield* creation
+        .create({
+          ...request,
+          inputId: InputId.make('unpublished'),
+          checkout: { ...checkout, base: 'unpublished' },
+        })
+        .pipe(Effect.flip)
+
+      const { searchFiles } = yield* sources
+
+      expect(yield* git(cwd, ['rev-parse', 'HEAD'])).toBe(ahead)
+      expect(yield* git(project, ['rev-parse', 'main'])).toBe(local)
+      expect(missing).toMatchObject({ reason: 'RemoteMissing' })
+
+      expect(
+        yield* searchFiles({ scope: { _tag: 'NewChat', project, checkout }, query: 'ahead' }),
+      ).toEqual(['ahead.txt'])
+    }),
+  )
+})
+
 test('restores an archived thread detached when another worktree took its branch', async () => {
   await run(
     Effect.gen(function* () {

@@ -765,7 +765,9 @@ New chat sends `CreateThread` with `background: true`. The catalog saves the ser
 
 The server keeps naming settings in `workspace_settings`, keyed by project path. Defaults are automatic titles on and no model override. The server ignores the legacy `branchNaming` field and omits it on the next write. `UpdateProjectNamingSetting` accepts one field and value for a listed project. The server merges the edit with the stored settings in one transaction and returns the result. Editing titles cannot restore a naming model removed in another tab. The legacy full-record `SetProjectNamingSettings` rejects live writes with `InvalidSettings`; older tabs must reload to edit. `GetProjectNamingSettings` reads the current settings. Preview reads return the defaults and writes fail with `ReadOnly`.
 
-The New chat branch chooser keeps its search separate from the checkout choice. Only picking an exact name adds `name` to a `NewWorktree` request; choosing automatic naming omits it.
+The New chat branch chooser keeps its search separate from the checkout choice. Only picking an exact name adds `name` to a `NewWorktree` request; choosing automatic naming omits it. The chooser does not list previous worktrees, but a saved draft that already targets one still works.
+
+Start from remote adds `fromRemote` to a `NewWorktree` request. The chooser offers it only when the project has a Git remote. Before taking the worktree lock, the [server](../../apps/server/src/existing-branch.ts) fetches the base from the remote it tracks, else the only remote, else `origin`. The new branch starts at the fetched commit without an upstream, and the local base does not move. A base that is not on the remote fails with `RemoteMissing`. A failed fetch never falls back to the local base. File and skill suggestions read the last fetched base, or the local base before the first fetch.
 
 ### Thread and branch naming
 

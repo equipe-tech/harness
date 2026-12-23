@@ -18,9 +18,19 @@ export const baseBranch = (checkout: ProjectCheckout, model: Pick<NewChatModel, 
     : (checkout.branches[0] ?? null)
 }
 
+const newWorktree = (
+  { hasRemote }: ProjectCheckout,
+  { fromRemote }: Pick<NewChatModel, 'fromRemote'>,
+  base: string,
+): Checkout => ({
+  _tag: 'NewWorktree',
+  base,
+  ...(fromRemote && hasRemote === true && { fromRemote }),
+})
+
 export const checkoutChoice = (
   checkout: ProjectCheckout | undefined,
-  model: Pick<NewChatModel, 'base' | 'newWorktree' | 'worktree' | 'existingBranch'>,
+  model: Pick<NewChatModel, 'base' | 'newWorktree' | 'fromRemote' | 'worktree' | 'existingBranch'>,
 ): Checkout | undefined => {
   if (checkout === undefined) {
     return undefined
@@ -43,7 +53,7 @@ export const checkoutChoice = (
   }
 
   if (model.newWorktree) {
-    return { _tag: 'NewWorktree', base }
+    return newWorktree(checkout, model, base)
   }
 
   return base === checkout.current ? { _tag: 'Current' } : { _tag: 'Branch', branch: base }
@@ -98,6 +108,15 @@ const pickedMode = (model: NewChatModel, value: string) => {
     }
   }
 
+  if (value === 'worktree:remote') {
+    return {
+      ...unchipped(model, true),
+      newWorktree: true,
+      fromRemote: !canNameWorktree(model) || !model.fromRemote,
+      worktree: null,
+    }
+  }
+
   return value === 'worktree:new'
     ? {
         ...unchipped(model, true),
@@ -109,12 +128,6 @@ const pickedMode = (model: NewChatModel, value: string) => {
 }
 
 const pickedTarget = (model: NewChatModel, value: string) => {
-  if (value.startsWith('existing:')) {
-    const worktree = value.slice('existing:'.length)
-
-    return { ...unchipped(model, worktree !== model.worktree), branchName: null, worktree }
-  }
-
   if (value.startsWith('branch:')) {
     const base = value.slice('branch:'.length)
 
