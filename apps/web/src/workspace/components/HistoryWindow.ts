@@ -11,6 +11,7 @@ const HistoryWindowProps = Schema.Struct({
   kind: Schema.Literals(['History', 'Latest', 'Steps', 'Rail']),
   count: Schema.Natural,
   keys: Schema.optionalKey(Schema.Array(Schema.String)),
+  entries: Schema.optionalKey(Schema.Array(Indices)),
   candidates: Schema.optionalKey(Indices),
   firstStep: Schema.optionalKey(Schema.Natural),
   active: Schema.optional(Schema.Natural),
@@ -340,7 +341,16 @@ const TrackHistory = Mount.makeStream(
         }
 
         const reveal = (event: Event) => {
-          const index = 'detail' in event ? current.keys?.indexOf(String(event.detail)) : undefined
+          if (!('detail' in event)) {
+            return
+          }
+
+          const { detail } = event
+
+          const index =
+            typeof detail === 'number' && current.entries
+              ? current.entries.findIndex((entries) => entries.includes(detail))
+              : current.keys?.indexOf(String(detail))
 
           if (index === undefined || index < 0) {
             return

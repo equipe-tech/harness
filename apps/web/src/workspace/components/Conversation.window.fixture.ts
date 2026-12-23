@@ -161,7 +161,7 @@ const answeredRun = (completed: boolean): ReadonlyArray<TimelineEntry> => {
         reply: { _tag: 'Text', text: 'That one.' },
       },
     ]).flat(),
-    ...Array.from({ length: 70 }, (_, index) => reply(1100 + index, 'Checking files.')),
+    ...Array.from({ length: 71 }, (_, index) => reply(1100 + index, 'Checking files.')),
     ...Array.from({ length: 80 }, (_, index) => ({
       ...reply(1200 + index, 'Answer part ' + index + '.'),
       ...(completed && { final: true as const }),

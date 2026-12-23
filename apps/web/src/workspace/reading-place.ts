@@ -10,7 +10,7 @@ type Fold = {
   readonly expanded: boolean
 }
 
-type Seen = { readonly entry: number; readonly page: string; readonly top: number }
+type Seen = { readonly entry: number; readonly top: number }
 
 type Focus = {
   readonly node: HTMLElement
@@ -21,7 +21,7 @@ type Focus = {
 
 type Wanted = {
   readonly selector: string
-  readonly page: string
+  readonly reveal: string | number
   readonly top: number | undefined
 }
 
@@ -31,7 +31,7 @@ const controls = (entry: HTMLElement) => [entry, ...entry.querySelectorAll<HTMLE
 
 const foldPlace = (fold: number, top?: number): Wanted => ({
   selector: `[data-fold="${fold}"]`,
-  page: `fold-${fold}`,
+  reveal: `fold-${fold}`,
   top,
 })
 
@@ -75,9 +75,7 @@ const keepReadingPlace = (
       }
 
       if (top + node.offsetHeight > 0) {
-        const page = node.closest<HTMLElement>('[data-page]')?.dataset['page'] ?? ''
-
-        next.push({ entry: Number(node.dataset['entry']), page, top })
+        next.push({ entry: Number(node.dataset['entry']), top })
       }
     }
 
@@ -96,7 +94,7 @@ const keepReadingPlace = (
     const node = find(wanted.selector)
 
     if (node === null) {
-      timeline.dispatchEvent(new CustomEvent(events.reveal, { detail: wanted.page }))
+      timeline.dispatchEvent(new CustomEvent(events.reveal, { detail: wanted.reveal }))
 
       return
     }
@@ -139,7 +137,7 @@ const keepReadingPlace = (
     wanted =
       fold?.expanded === false
         ? foldPlace(fold.sequence)
-        : { selector: `[data-entry="${first.entry}"]`, page: first.page, top: first.top }
+        : { selector: `[data-entry="${first.entry}"]`, reveal: first.entry, top: first.top }
   }
 
   const keepLatestTurn = () => {

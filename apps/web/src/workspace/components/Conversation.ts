@@ -9,7 +9,7 @@ import { icon } from '#components/Icon'
 
 import type { WorkDisplay } from '../../settings/preferences.ts'
 import { commandOutcome } from '../background-commands.ts'
-import { conversationPages, visibleStep } from '../conversation-pages.ts'
+import { conversationPages, pageEntries, visibleStep } from '../conversation-pages.ts'
 import type { ConversationEntry } from '../conversation-pages.ts'
 import { limitPause, quotaPaused } from '../quota-pause.ts'
 import { followReadingPlace } from '../reading-place.ts'
@@ -351,6 +351,7 @@ const pageList = <M>(
       kind,
       count: items.length,
       keys,
+      entries: pageEntries(items),
       candidates: retry ? withRetry(retry.stop) : candidates,
     },
     view: ({ list, indices }) =>

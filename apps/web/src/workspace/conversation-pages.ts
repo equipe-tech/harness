@@ -52,6 +52,10 @@ const visibleSteps = ({ steps }: Extract<TimelineEntry, { _tag: 'Work' }>) => {
   return visible.length > 0 ? visible : undefined
 }
 
+const rowSequences = Function.memoize(({ rows }: Page) => rows.map(({ sequence }) => sequence))
+
+export const pageEntries = Function.memoize((items: ReadonlyArray<Page>) => items.map(rowSequences))
+
 const groupPages = (items: ReadonlyArray<Page>) => {
   const candidates = items.flatMap(({ rows }, index) => (rows.some(mayHaveControls) ? [index] : []))
   const index = items.findLastIndex(({ rows }) => rows.some((row) => row._tag === 'RunStopped'))
