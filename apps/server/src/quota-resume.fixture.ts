@@ -2,6 +2,7 @@ import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId } from '@harness/contracts/ids'
 import type { ProviderUsage } from '@harness/contracts/provider-account'
+import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Stream } from 'effect'
 
 import {
@@ -9,6 +10,7 @@ import {
   responseEnded,
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { makeCheckoutRecovery } from './checkout-recovery.ts'
 import type { QuotaSources } from './quota-resume.ts'
 import { threadProject } from './scenario.test-utils.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
@@ -40,7 +42,15 @@ export const fixture = Effect.fnUntraced(function* (
   usage: QuotaSources['usage'],
   provider: ReturnType<typeof scriptedProvider> = scriptedProvider([answer]),
 ) {
-  const { database, id } = yield* threadProject
+  const { database, id, cwd, fs, directory } = yield* threadProject
+  const catalog = yield* Layer.build(threadCatalogLayer(database))
+
+  const recovery = yield* makeCheckoutRecovery(
+    Context.get(catalog, ThreadCatalog),
+    fs,
+    () => directory,
+  )
+
   const service = yield* Effect.provide(ModelProvider, provider.layer)
 
   const connected = Layer.succeed(ModelProvider, {
@@ -49,10 +59,17 @@ export const fixture = Effect.fnUntraced(function* (
   })
 
   const start = Layer.build(
-    threadExecutionLayer(database, () => connected, undefined, undefined, undefined, undefined, {
-      models: service.models,
-      usage,
-    }),
+    threadExecutionLayer(
+      database,
+      () => connected,
+      Layer.succeedContext(catalog),
+      directory,
+      undefined,
+      undefined,
+      { models: service.models, usage },
+      undefined,
+      recovery,
+    ),
   ).pipe(Effect.map(Context.get(ThreadExecution)))
 
   const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
@@ -77,5 +94,18 @@ export const fixture = Effect.fnUntraced(function* (
   const events = store.read(id)
   const request = { ...target, change: schedule }
 
-  return { start, seed, target, request, detail, events, database, provider, store, reader }
+  return {
+    start,
+    seed,
+    target,
+    request,
+    detail,
+    events,
+    database,
+    provider,
+    store,
+    reader,
+    cwd,
+    fs,
+  }
 })
