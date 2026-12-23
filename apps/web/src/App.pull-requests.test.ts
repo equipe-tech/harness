@@ -360,6 +360,74 @@ test('unlinks the pull request once', () => {
   expect(view.model.pullRequests.notice).toEqual({ id, text: 'Unlinked.' })
 })
 
+const unlink = AppMessage.RequestedPullRequestUnlink({ id, pullRequest: 'acme/app#236' })
+const gone = environment({ pullRequests: [] })
+
+const unlinking = () => {
+  const view = overview().send(received(environment())).send(unlink)
+
+  view.keepPending(UnlinkThreadPullRequest)
+
+  return view
+}
+
+test('keeps Unlink blocked until the stream removes the pull request', () => {
+  const view = unlinking()
+    .resolve(UnlinkThreadPullRequest, Component.noop)
+    .send(received(environment()))
+    .send(unlink)
+
+  expect(view.pending).toEqual([])
+
+  view.send(received(gone)).send(received(environment())).send(unlink)
+
+  expect(view.pending).toHaveLength(1)
+})
+
+test('unlinks a pull request linked again when the removal arrived before the reply', () => {
+  const view = unlinking()
+    .send(received(gone))
+    .resolve(UnlinkThreadPullRequest, Component.noop)
+    .send(received(environment()))
+    .send(unlink)
+
+  expect(view.pending).toHaveLength(1)
+})
+
+test('lets a new watch release an unlink that it confirms', () => {
+  const view = unlinking()
+    .resolve(UnlinkThreadPullRequest, Component.noop)
+    .send(AppMessage.StartedEnvironmentWatch({ id }))
+    .send(unlink)
+
+  expect(view.pending).toEqual([])
+
+  view.send(received(environment())).send(unlink)
+
+  expect(view.pending).toHaveLength(1)
+})
+
+test('sends Mark as ready once while the stream still shows a draft', () => {
+  const draft = environment({ pullRequests: [linked({ state: 'Draft' })] })
+  const ready = AppMessage.RequestedPullRequestReady({ id, pullRequest: 'acme/app#236' })
+  const view = overview().send(received(draft)).send(ready)
+
+  view.resolve(ReadyPullRequest, Component.noop).send(received(draft)).send(ready)
+
+  expect(view.pending).toEqual([])
+})
+
+test('offers Merge again when a started merge fails', () => {
+  const view = mergeReady().send(AppMessage.ConfirmedMerge())
+
+  view
+    .resolve(SendPullRequestMerge, 'Started')
+    .send(received(environment({ merge: { number: 236, state: 'Failed' } })))
+    .send(AppMessage.OpenedMergeDialog({ id, pullRequest: 'acme/app#236' }))
+
+  expect(view.model.pullRequests.merge?.target.number).toBe(236)
+})
+
 test('validates a link inline and keeps the text when linking fails', () => {
   const field = HtmlLocator.role('textbox', { name: 'Pull request to link' })
 

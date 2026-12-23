@@ -10,8 +10,8 @@ import { listedThread, selectedId, startingThread } from './app-queries.ts'
 import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
-import { followedMerge, pullRequestKey } from './workspace/pull-request-state.ts'
-import type { PullRequestPanel } from './workspace/pull-request-state.ts'
+import { awaits, followedMerge, pullRequestKey } from './workspace/pull-request-state.ts'
+import type { PullRequestPanel, PullRequestRequest } from './workspace/pull-request-state.ts'
 import { PullRequestWatch } from './workspace/services/WorkspaceClient.ts'
 
 type Scope = {
@@ -104,6 +104,15 @@ const keptMenu = (
     ? menu
     : null
 
+const released = (
+  request: PullRequestRequest,
+  value: ThreadEnvironment,
+  previous: ThreadEnvironment | null,
+) =>
+  request.status === 'Confirming' ||
+  (request.status === 'Done' &&
+    !(awaits(value, request) && (previous === null || awaits(previous, request))))
+
 const receivedEnvironment = AppDef.update('ReceivedEnvironment', ($, { id, value, failed }) => {
   if (selectedId($.queries.workspace, $.model, $.props.selected) !== id) {
     return $.model
@@ -120,7 +129,9 @@ const receivedEnvironment = AppDef.update('ReceivedEnvironment', ($, { id, value
       requests:
         value === null
           ? panel.requests
-          : panel.requests.filter((request) => request.id !== id || request.status !== 'Done'),
+          : panel.requests.filter(
+              (request) => request.id !== id || !released(request, value, previous),
+            ),
       merge: value === null ? panel.merge : followedMerge(panel.merge, id, value),
       menu: keptMenu(panel, id, failed ? previous : value),
     }),
@@ -131,11 +142,17 @@ const startedWatch = AppDef.update('StartedEnvironmentWatch', ($, { id }) => {
   const panel = $.model.pullRequests
   const { snapshot } = panel
 
-  return snapshot?.id !== id || !snapshot.current
-    ? $.model
-    : $.evolve({
-        pullRequests: () => ({ ...panel, snapshot: { ...snapshot, current: false } }),
-      })
+  return $.evolve({
+    pullRequests: () => ({
+      ...panel,
+      snapshot: snapshot?.id === id ? { ...snapshot, current: false } : snapshot,
+      requests: panel.requests.map((request) =>
+        request.id === id && request.status === 'Done'
+          ? { ...request, status: 'Confirming' as const }
+          : request,
+      ),
+    }),
+  })
 })
 
 export const pullRequestWatchUpdates = {

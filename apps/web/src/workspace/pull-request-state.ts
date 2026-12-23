@@ -1,10 +1,11 @@
 import { ThreadId } from '@harness/contracts/ids'
+import { activePullRequest } from '@harness/contracts/pull-request'
 import {
   MergePullRequest,
   PullRequestTarget,
   ThreadEnvironment,
 } from '@harness/contracts/pull-request'
-import type { LinkedPullRequest } from '@harness/contracts/pull-request'
+import type { LinkedPullRequest, PullRequest } from '@harness/contracts/pull-request'
 import { Schema } from 'effect'
 
 const MergeMethodChoice = Schema.NullOr(MergePullRequest.fields.method.schema)
@@ -13,7 +14,7 @@ export const PullRequestRequest = Schema.Struct({
   id: ThreadId,
   pullRequest: Schema.String,
   kind: Schema.Literals(['Ready', 'Merge', 'Unlink', 'Refresh']),
-  status: Schema.Literals(['Pending', 'Done', 'Failed']),
+  status: Schema.Literals(['Pending', 'Done', 'Confirming', 'Failed']),
   detail: Schema.String,
 })
 
@@ -147,6 +148,27 @@ export const withRequest = (
   ),
   next,
 ]
+
+type Merge = (typeof ThreadEnvironment.Type)['merge']
+
+const unreflected = {
+  Ready: ({ state }: PullRequest) => state === 'Draft',
+  Merge: (pullRequest: PullRequest, merge: Merge) =>
+    activePullRequest(pullRequest) &&
+    pullRequest.queue === null &&
+    (merge?.state !== 'Failed' || merge.number !== pullRequest.number),
+  Unlink: () => true,
+  Refresh: () => false,
+}
+
+export const awaits = (
+  { pullRequests, merge }: typeof ThreadEnvironment.Type,
+  { pullRequest: key, kind }: PullRequestRequest,
+) =>
+  pullRequests.some(
+    ({ pullRequest }) =>
+      pullRequestKey(pullRequest) === key && unreflected[kind](pullRequest, merge),
+  )
 
 export const landingOf = ({ pullRequest }: LinkedPullRequest): typeof Landing.Type => ({
   base: pullRequest.stack?.source === 'Native' ? pullRequest.stack.base : pullRequest.base,

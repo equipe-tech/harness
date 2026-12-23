@@ -1,9 +1,8 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { activePullRequest } from '@harness/contracts/pull-request'
 import type {
   LinkedPullRequest,
   MergePullRequest,
-  PullRequest,
+  ThreadEnvironment,
 } from '@harness/contracts/pull-request'
 import { AsyncResult } from 'effect/reactivity'
 import { Command } from 'effect/ui'
@@ -21,7 +20,9 @@ import {
 } from './workspace/pull-request-commands.ts'
 import { requestFailure } from './workspace/pull-request-failure.ts'
 import {
+  awaits,
   currentEnvironment,
+  environmentOf,
   landingOf,
   linkedByKey,
   methodFor,
@@ -52,18 +53,20 @@ const settled = (
   detail: string,
 ) => withRequest(panel.requests, { ...request, detail })
 
-const awaited = {
-  Ready: ({ state }: PullRequest) => state === 'Draft',
-  Merge: (pullRequest: PullRequest) => activePullRequest(pullRequest) && pullRequest.queue === null,
-  Unlink: () => true,
-}
+const holds = (request: PullRequestRequest, environment: ThreadEnvironment) =>
+  request.status === 'Pending' ||
+  request.status === 'Confirming' ||
+  (request.status === 'Done' && awaits(environment, request))
 
-const busy = (panel: PullRequestPanel, { pullRequest }: LinkedPullRequest, id: ThreadId) =>
-  (['Ready', 'Merge', 'Unlink'] as const).some((kind) => {
-    const status = requestOf(panel, id, pullRequestKey(pullRequest), kind)?.status
+const busy = (panel: PullRequestPanel, { pullRequest }: LinkedPullRequest, id: ThreadId) => {
+  const environment = environmentOf(panel, id)?.value
 
-    return status === 'Pending' || (status === 'Done' && awaited[kind](pullRequest))
+  return (['Ready', 'Merge', 'Unlink'] as const).some((kind) => {
+    const request = requestOf(panel, id, pullRequestKey(pullRequest), kind)
+
+    return !!environment && request !== undefined && holds(request, environment)
   })
+}
 
 const target = ({ pullRequest: { owner, name, number } }: LinkedPullRequest) => ({
   owner,

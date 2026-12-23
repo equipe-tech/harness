@@ -40,7 +40,7 @@ export const requestFor = (view: PullRequestView, key: string, kind: PullRequest
   view.requests.find((request) => request.pullRequest === key && request.kind === kind)
 
 export const isBusy = (status: PullRequestRequest['status'] | undefined) =>
-  status === 'Pending' || status === 'Done'
+  status === 'Pending' || status === 'Done' || status === 'Confirming'
 
 const elsewhereMessage = <M>(
   { thread, branch }: Extract<PullRequestAction, { _tag: 'Elsewhere' }>,
