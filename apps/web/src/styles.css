@@ -2594,6 +2594,36 @@ textarea:focus-visible {
 .work-summary:has(.work-duration) {
   width: 100%;
 }
+.run-fold {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--control-height-xs);
+  padding-block: var(--space-1) var(--space-2);
+  color: var(--ink-text-muted);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+  text-align: start;
+  scroll-margin-block-start: var(--timeline-start);
+}
+.run-fold:hover {
+  color: var(--ink-text);
+}
+.run-fold:focus-visible {
+  outline-offset: var(--control-focus-width);
+}
+.run-fold-label {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.run-fold-detail {
+  color: var(--ink-text-faint);
+  font-variant-numeric: tabular-nums;
+}
 .work-steps {
   display: flex;
   flex-direction: column;

@@ -69,7 +69,7 @@ export const answerCard = <M>(h: Html.H<M>, answer: Answer, worker: boolean) =>
   h.section
     .key(`answer-${answer.sequence}`)
     .class('answer-card')
-    .attr('aria-label', 'Answers')
+    .attrs({ 'aria-label': 'Answers', 'data-entry': String(answer.sequence) })
     .children(
       h.p
         .class('answer-heading')

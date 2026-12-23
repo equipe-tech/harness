@@ -25,6 +25,8 @@ export const elapsedText = (milliseconds: number) => {
 const counted = (one: string, many: (count: number) => string) => (count: number) =>
   count === 1 ? one : many(count)
 
+export const callTotal = counted('1 call', (count) => `${count} calls`)
+
 const phrases: Record<NonTool, (count: number) => string> = {
   Thought: counted('1 thought', (count) => `${count} thoughts`),
   WorkerQuestion: counted('got 1 worker question', (count) => `got ${count} worker questions`),
@@ -33,7 +35,7 @@ const phrases: Record<NonTool, (count: number) => string> = {
   Instructions: counted('loaded instructions', (count) => `loaded instructions ${count} times`),
 }
 
-const toolStatus = ({ status }: Tool, active: boolean) =>
+export const toolStatus = ({ status }: Tool, active: boolean) =>
   status === 'Running' && !active ? 'Interrupted' : status
 
 const stopWords: Record<Tool['status'], string | undefined> = {
@@ -45,12 +47,19 @@ const stopWords: Record<Tool['status'], string | undefined> = {
   Interrupted: 'interrupted',
 }
 
+export const stoppedCounts = (statuses: ReadonlyArray<Tool['status']>) =>
+  Object.entries(stopWords).flatMap(([stopped, word]) => {
+    const count = statuses.filter((status) => status === stopped).length
+
+    return word === undefined || count === 0 ? [] : [`${count} ${word}`]
+  })
+
 const frequentTools = (calls: ReadonlyMap<string, number>) => {
   const ranked = [...calls].sort((a, b) => b[1] - a[1])
   const total = ranked.reduce((sum, [, count]) => sum + count, 0)
 
   return [
-    total === 1 ? '1 call' : `${total} calls`,
+    callTotal(total),
     ...ranked.slice(0, 3).map(([name, count]) => (count === 1 ? name : `${name} ×${count}`)),
     ...(ranked.length > 3 ? [`+${ranked.length - 3} more`] : []),
   ]
@@ -85,7 +94,7 @@ const countStep = (counts: Map<string, number>, key: string) => {
 
 export const workTitle = ({ open, steps }: Work, active: boolean) => {
   const events = new Map<string, number>()
-  const stopped = new Map<string, number>()
+  const statuses: Array<Tool['status']> = []
   const calls = new Map<string, number>()
 
   for (const step of steps) {
@@ -97,11 +106,7 @@ export const workTitle = ({ open, steps }: Work, active: boolean) => {
 
     countStep(calls, callName(step))
 
-    const word = stopWords[toolStatus(step, active)]
-
-    if (word !== undefined) {
-      countStep(stopped, word)
-    }
+    statuses.push(toolStatus(step, active))
   }
 
   const summary = [
@@ -111,11 +116,7 @@ export const workTitle = ({ open, steps }: Work, active: boolean) => {
 
       return count === undefined ? [] : [phrase(count)]
     }),
-    ...Object.values(stopWords).flatMap((word) => {
-      const count = word === undefined ? undefined : stopped.get(word)
-
-      return count === undefined ? [] : [`${count} ${word}`]
-    }),
+    ...stoppedCounts(statuses),
   ].join(' · ')
 
   if (summary === '') {

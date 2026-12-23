@@ -1,10 +1,11 @@
 import { projectAttachmentWithholdings } from '@harness/agent-loop/thread-projections'
-import type { CellId, InputId } from '@harness/contracts/ids'
+import type { CellId, InputId, RunId } from '@harness/contracts/ids'
 import type { RecordedAt, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
 import { Function, Match } from 'effect'
 import type { Schema } from 'effect'
 
+import { acceptedInputEntry } from './accepted-input-entry.ts'
 import { heldPause } from './quota-pause.ts'
 import { waitedCell } from './run-boundary.ts'
 import type { RunBoundary } from './run-boundary.ts'
@@ -96,6 +97,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
   const cells = new Map<ToolDraft, CellState>()
   const hidden = new Set<ToolDraft>()
   const collectors = new Set<ToolDraft>()
+  const inputRuns = new Set<RunId>()
   let work: WorkDraft | undefined
   let boundaryAt = sealed.boundaryAt
   let limitPause: Tagged<'RunPaused'> | undefined
@@ -204,30 +206,12 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
       },
       InputAccepted: (event) => {
         const input = queued.get(event.inputId)
+        const joined = inputRuns.has(event.runId)
 
-        if (input?.continuation) {
-          pushEntry(
-            {
-              _tag: 'RunContinued',
-              sequence: event.sequence,
-              ...(input.background && { background: true }),
-              ...(event.recordedAt !== null && { at: event.recordedAt }),
-              ...(input.model && { model: input.model }),
-            },
-            event.recordedAt,
-          )
+        inputRuns.add(event.runId)
 
-          queued.delete(event.inputId)
-        } else if (input) {
-          const { text, attachments, mentions } = input
-
-          pushMessage(event, {
-            role: 'User',
-            inputId: event.inputId,
-            text,
-            ...(attachments.length > 0 && { attachments }),
-            ...(mentions.length > 0 && { mentions }),
-          })
+        if (input) {
+          pushEntry(acceptedInputEntry(event, input, joined), event.recordedAt)
 
           queued.delete(event.inputId)
         }
@@ -352,6 +336,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
             inputId: event.inputId,
             questions: asked.get(callKey(event)) ?? [],
             reply: event.reply ?? { _tag: 'Text', text: event.text },
+            ...(event.recordedAt !== null && { at: event.recordedAt }),
           },
           event.recordedAt,
         )

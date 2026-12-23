@@ -258,7 +258,7 @@ export const userMessage = <M>(
     return h.div
       .key(String(sequence))
       .class('user-message')
-      .attr('data-queued', queued ? '' : undefined)
+      .attrs({ 'data-queued': queued ? '' : undefined, 'data-entry': String(sequence) })
       .children(body, actions(fold?.toggle))
   }
 
