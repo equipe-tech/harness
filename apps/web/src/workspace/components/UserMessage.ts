@@ -10,7 +10,7 @@ import { buttonClass } from '#components/Button'
 import { icon, providerIcon } from '#components/Icon'
 
 import { fileName } from '../file-mentions.ts'
-import { chipLabel, isGitHubUrl } from '../github-links.ts'
+import { isGitHubUrl } from '../github-links.ts'
 import type { messageLinkParts } from '../message-links.ts'
 import { userMessageParts } from '../user-message-parts.ts'
 import { CopyButton } from './CopyButton.ts'
@@ -47,12 +47,12 @@ const linkView = <M>(
       part._tag === 'Url'
         ? {
             thread,
-            label: chipLabel(part.url, part.url) ?? part.url,
+            text: part.url,
             source: { _tag: 'Url', url: part.url },
           }
         : {
             thread,
-            label: part.label,
+            text: part.label,
             source: { _tag: 'Reference', reference: part.reference },
           },
   })

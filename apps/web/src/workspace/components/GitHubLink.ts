@@ -11,6 +11,7 @@ import { GetGitHubItem } from '../../queries/GetGitHubItem.ts'
 import { GetGitHubPreview } from '../../queries/GetGitHubPreview.ts'
 import { GetThreadGitHubRemote } from '../../queries/GetThreadGitHubRemote.ts'
 import { itemView, newestItem, openedPreview, withItem } from '../github-item-view.ts'
+import { linkFace, namesLocalRepository } from '../github-link-label.ts'
 import {
   GitHubReference,
   gitHubUrlTarget,
@@ -29,7 +30,10 @@ const GitHubLinkSource = Schema.TaggedUnion({
 
 type GitHubLinkSource = typeof GitHubLinkSource.Type
 
-const GitHubLinkMessage = UiSchema.TaggedEnum({ RequestedOpenCard: {}, RequestedCloseCard: {} })
+const GitHubLinkMessage = UiSchema.TaggedEnum({
+  RequestedOpenCard: {},
+  RequestedCloseCard: {},
+})
 
 type RemoteEntries = ReadonlyArray<{
   readonly result: AsyncResult.AsyncResult<GitHubRemote | null, WorkspaceError>
@@ -53,6 +57,24 @@ const resolvedLink = (source: GitHubLinkSource, remote: RemoteEntries) => {
     : undefined
 }
 
+const readsRemote = (source: GitHubLinkSource, text: string) =>
+  source._tag === 'Url' ? namesLocalRepository(source.url, text) : needsRemote(source.reference)
+
+const knownRemote = (remote: RemoteEntries) => {
+  const result = remote[0]?.result
+
+  if (result === undefined || AsyncResult.isFailure(result)) {
+    return null
+  }
+
+  return AsyncResult.isSuccess(result) ? result.value : undefined
+}
+
+const faceOf = (source: GitHubLinkSource, text: string, remote: RemoteEntries) =>
+  source._tag === 'Url'
+    ? linkFace(source.url, text, knownRemote(remote))
+    : { label: text, chip: true, verified: true }
+
 const loaded = <A, E>(
   entries: ReadonlyArray<{ readonly result: AsyncResult.AsyncResult<A, E> }>,
 ) => {
@@ -63,11 +85,16 @@ const loaded = <A, E>(
     : undefined
 }
 
+const shownView = (
+  { verified }: ReturnType<typeof faceOf>,
+  newest: ReturnType<typeof newestItem>,
+) => (verified && newest !== undefined ? itemView(newest.item, newest.pull) : undefined)
+
 const GitHubLinkNoDeps = Html.component({
   name: 'GitHubLink',
   props: Schema.Struct({
     thread: ThreadId,
-    label: Schema.optionalKey(Schema.String),
+    text: Schema.String,
     title: Schema.optional(Schema.String),
     source: GitHubLinkSource,
   }),
@@ -77,10 +104,7 @@ const GitHubLinkNoDeps = Html.component({
   queries: {
     remote: {
       queryMany: GetThreadGitHubRemote,
-      args: ({ props }) =>
-        props.source._tag === 'Reference' && needsRemote(props.source.reference)
-          ? [{ id: props.thread }]
-          : [],
+      args: ({ props }) => (readsRemote(props.source, props.text) ? [{ id: props.thread }] : []),
     },
     status: {
       queryMany: GetGitHubItem,
@@ -105,7 +129,8 @@ const GitHubLinkNoDeps = Html.component({
   },
   view: (h, { open }) => {
     const link = resolvedLink(h.props.source, h.queries.remote)
-    const label = h.props.label ?? h.slots.label
+    const face = faceOf(h.props.source, h.props.text, h.queries.remote)
+    const label = face.label ?? h.slots.label
 
     if (link === undefined) {
       return h.span.children(label)
@@ -115,11 +140,10 @@ const GitHubLinkNoDeps = Html.component({
     const status = loaded(h.queries.status)
     const fetched = loaded(h.queries.preview)
     const newest = newestItem(status, fetched)
-    const view = newest && itemView(newest.item, newest.pull)
 
     const anchor = referenceAnchor(
       h,
-      { ...link, view, title: h.props.title, chip: h.props.label !== undefined },
+      { ...link, view: shownView(face, newest), title: h.props.title, chip: face.chip },
       label,
     )
 

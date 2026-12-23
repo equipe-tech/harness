@@ -133,7 +133,8 @@ export const previewGitHubItems = (now: number) => {
   }
 
   return Layer.succeed(GitHubPreviews, {
-    remote: () => Effect.succeed(null),
+    remote: (id) =>
+      Effect.succeed(id === 'case-references' ? { owner: 'equipe-tech', name: 'harness' } : null),
     items: (targets) => Effect.succeed(targets.map(find)),
     preview,
   })
