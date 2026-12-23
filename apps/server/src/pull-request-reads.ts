@@ -194,8 +194,8 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     for (const pullRequest of found) {
       const repository = repositoryKey(pullRequest)
 
-      if (repository !== state.key) {
-        state.parents.add(repository)
+      if (repository !== state.key && repository !== state.parent) {
+        state.aliases.add(repository)
       }
 
       if (yield* observed(pullRequest, epoch)) {
@@ -220,9 +220,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
       limit = undefined
     }
 
-    if (result.parent !== null) {
-      state.parents.add(repositoryKey(result.parent))
-    }
+    state.parent = result.parent === null ? undefined : repositoryKey(result.parent)
 
     for (const pullRequest of result.pullRequests.values()) {
       yield* observed(pullRequest, epoch)
@@ -355,11 +353,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
       state.lock.withPermit(observe(state, { branches: [], numbers: [number] })),
     discover: (state: Repository) =>
       state.lock.withPermit(
-        Effect.suspend(() =>
-          state.defaultBranch === undefined
-            ? Effect.asVoid(observe(state, { branches: [], numbers: [] }))
-            : Effect.void,
-        ),
+        observe(state, { branches: [], numbers: [] }).pipe(Effect.flatMap(Effect.fromResult)),
       ),
     want: (checkout: ThreadCheckout) => {
       for (const { key } of readTargets(checkout, store)) {

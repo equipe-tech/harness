@@ -84,7 +84,11 @@ export const makePullRequestSync = Effect.fnUntraced(function* (database: string
     run,
     refresh,
     lookup: (target: PullRequestTarget) => reads.lookup(repositories.state(target), target.number),
-    discover: (repository: GitHubRemote) => reads.discover(repositories.state(repository)),
+    discover: (repository: GitHubRemote) => {
+      const state = repositories.state(repository)
+
+      return Effect.as(reads.discover(state), state)
+    },
     failed: (repository: GitHubRemote, hold: PullRequestHold) =>
       reads.failed(repositories.state(repository), hold),
   }

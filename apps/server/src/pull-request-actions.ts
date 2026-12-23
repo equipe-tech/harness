@@ -1,3 +1,4 @@
+import type { GitHubRemote } from '@harness/contracts/github-links'
 import type { ThreadId } from '@harness/contracts/ids'
 import { PullRequestError } from '@harness/contracts/pull-request'
 import type { MergePullRequest, PullRequestTarget } from '@harness/contracts/pull-request'
@@ -103,6 +104,30 @@ export const makePullRequestActions = Effect.fnUntraced(function* (sync: PullReq
       sync.audience.wake()
     }).pipe(Effect.mapError(unavailable))
 
+  const related = Effect.fnUntraced(function* (
+    remotes: ReadonlyArray<GitHubRemote>,
+    wanted: string,
+  ) {
+    const answers = yield* Effect.forEach(remotes, (remote) =>
+      Effect.result(
+        Effect.map(
+          sync.discover(remote),
+          ({ parent, aliases }) => parent === wanted || aliases.has(wanted),
+        ),
+      ),
+    )
+
+    if (answers.some((answer) => Result.isSuccess(answer) && answer.success)) {
+      return true
+    }
+
+    if (answers.some(Result.isFailure)) {
+      return yield* unavailable()
+    }
+
+    return false
+  })
+
   const link = Effect.fnUntraced(function* (change: LinkChange) {
     const { id, target } = change
 
@@ -121,17 +146,7 @@ export const makePullRequestActions = Effect.fnUntraced(function* (sync: PullReq
     const repositories = [...remotes.values()].filter((remote) => remote !== null)
     const direct = repositories.some((remote) => repositoryKey(remote) === wanted)
 
-    if (!direct) {
-      yield* Effect.forEach(repositories, sync.discover, { discard: true }).pipe(
-        Effect.mapError(unavailable),
-      )
-    }
-
-    const known =
-      direct ||
-      repositories.some((remote) => sync.repositories.find(remote)?.parents.has(wanted) === true)
-
-    if (!known) {
+    if (!direct && !(yield* related(repositories, wanted))) {
       return yield* refused('That repository is not a remote of this project.')
     }
 

@@ -10,7 +10,8 @@ export type Repository = {
   readonly key: string
   readonly repository: GitHubRemote
   readonly lock: Semaphore.Semaphore
-  readonly parents: Set<string>
+  readonly aliases: Set<string>
+  parent: string | undefined
   queued: boolean
   backoff: Backoff
   defaultBranch: string | undefined
@@ -32,7 +33,8 @@ export const makePullRequestRepositories = () => {
       key: repositoryKey(repository),
       repository,
       lock: Semaphore.makeUnsafe(1),
-      parents: new Set(),
+      aliases: new Set(),
+      parent: undefined,
       queued: false,
       backoff: settled,
       defaultBranch: undefined,

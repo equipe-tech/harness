@@ -161,6 +161,16 @@ test('links a pull request of the parent repository from a fork that was never r
       )
 
       expect(failure(unrelated)).toMatchObject({ _tag: 'PullRequestError', reason: 'Refused' })
+
+      github.parents.delete('acme/widgets')
+
+      github.world.set(6, pullRequest(6, 'other', 'b'.repeat(40), { owner: 'upstream' }))
+
+      const detached = yield* Effect.result(
+        service.link({ id, target: { owner: 'upstream', name: 'widgets', number: 6 } }),
+      )
+
+      expect(failure(detached)).toMatchObject({ _tag: 'PullRequestError', reason: 'Refused' })
     }),
   ))
 
