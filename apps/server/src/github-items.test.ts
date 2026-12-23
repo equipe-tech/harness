@@ -10,10 +10,13 @@ const failure = new GitHubFailure({ hold: { reason: 'Offline', until: null }, de
 
 const read = async (data: unknown) => {
   const sent: Array<GitHubInput> = []
+  const queries: Array<string> = []
 
   const items = gitHubItems({
-    graphql: (_, variables) =>
+    graphql: (query, variables) =>
       Effect.sync(() => {
+        queries.push(query)
+
         sent.push(variables)
 
         return { body: null, data, errors: [], status: null, failure }
@@ -29,13 +32,21 @@ const read = async (data: unknown) => {
     Effect.runPromise,
   )
 
-  return { sent, result }
+  const bindings = queries.flatMap((query) =>
+    [
+      ...query.matchAll(
+        /(i\d+): repository\(owner: \$(\w+), name: \$(\w+)\)\s*\{\s*item: issueOrPullRequest\(number: \$(\w+)\)/gu,
+      ),
+    ].map((match) => match.slice(1)),
+  )
+
+  return { sent, bindings, result }
 }
 
 const author = { login: 'ayla', avatarUrl: 'https://evil.example/a.png' }
 
 test('reads every reference in one request and keeps the order around a missing one', async () => {
-  const { sent, result } = await read({
+  const { sent, bindings, result } = await read({
     i0: {
       item: {
         __typename: 'PullRequest',
@@ -70,6 +81,12 @@ test('reads every reference in one request and keeps the order around a missing 
 
   expect(sent).toEqual([
     { o0: 'team', r0: 'app', n0: 7, o1: 'team', r1: 'docs', n1: 8, o2: 'team', r2: 'app', n2: 9 },
+  ])
+
+  expect(bindings).toEqual([
+    ['i0', 'o0', 'r0', 'n0'],
+    ['i1', 'o1', 'r1', 'n1'],
+    ['i2', 'o2', 'r2', 'n2'],
   ])
 
   expect(result).toMatchObject([
