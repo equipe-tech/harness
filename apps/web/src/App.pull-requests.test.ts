@@ -462,6 +462,24 @@ test('validates a link inline and keeps the text when linking fails', () => {
     .toBeAbsent()
 })
 
+test('links another pull request when one is already linked', () => {
+  const field = HtmlLocator.role('textbox', { name: 'Pull request to link' })
+
+  opened()
+    .subscription(environmentKey, received(environment()))
+    .mounted(ReturnFocus)
+    .click(HtmlLocator.role('button', { name: 'Link another pull request' }))
+    .resolve(HtmlCommand.Focus, { found: true })
+    .mounted(ReturnLinkFocus)
+    .type(field, 'other/tool#7')
+    .keydown(field, 'Enter')
+    .resolve(LinkThreadPullRequest, Component.noop)
+    .expect(Locator.inside(section, Locator.text('Pull request linked.')))
+    .toExist()
+    .expect(field)
+    .toBeAbsent()
+})
+
 test('leaves out pull requests and changes on a server without them', () => {
   const view = opened().subscription(environmentKey, received(null))
 

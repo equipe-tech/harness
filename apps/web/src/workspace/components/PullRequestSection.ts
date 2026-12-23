@@ -166,7 +166,7 @@ const otherCards = <M>(
     )
 
 const offersLink = (view: PullRequestView, { checked, pullRequests }: ThreadEnvironment) =>
-  checked && pullRequests.length === 0 && view.live && !view.archived
+  (checked || pullRequests.length > 0) && view.live && !view.archived
 
 const loadedSection = <M>(
   h: Html.H<M>,
@@ -196,7 +196,7 @@ const loadedSection = <M>(
     primaryControl(h, view, scope, actions),
     primary && stackList(h, primary, actions),
     otherCards(h, view, others, actions),
-    offersLink(view, environment) && linkForm(h, view, actions),
+    offersLink(view, environment) && linkForm(h, view, linked.length > 0, actions),
   ]
 }
 
