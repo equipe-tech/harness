@@ -49,16 +49,16 @@ const decodeAsyncMerge = Schema.decodeUnknownOption(
 
 const completionWindow = 5 * 60_000
 
-const refused = (detail: string, reason: PullRequestError['reason'] = 'Refused') =>
+export const refused = (detail: string, reason: PullRequestError['reason'] = 'Refused') =>
   new PullRequestError({ reason, detail })
 
-const changed = () =>
+export const changed = () =>
   refused('The pull request changed. Review it again before you continue.', 'Changed')
 
 const unsupported = () =>
   refused('GitHub cannot merge this stack from here. Merge it on GitHub.', 'Unsupported')
 
-const unconfirmed = () =>
+export const unconfirmed = () =>
   refused('GitHub did not confirm the request. Check the pull request before you try again.')
 
 const baseOf = (record: PullRequestRecord) => record.stack?.baseRefName ?? record.baseRefName

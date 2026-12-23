@@ -11,6 +11,7 @@ export const writeBrowserClient = async (client: string) => {
     'pair.html',
     'src/styles.css',
     'src/math.css',
+    'src/pull-request.css',
     'src/mermaid.css',
     'src/message-file.css',
     'src/tokens.css',

@@ -20,6 +20,8 @@ export type RepositorySettings = {
   readonly methods: ReadonlyArray<MergeMethod>
 }
 
+const summaryLength = 200
+
 const writers = new Set(['WRITE', 'MAINTAIN', 'ADMIN'])
 
 export const repositorySettings = (node: typeof RepositoryNode.Type): RepositorySettings => {
@@ -86,6 +88,13 @@ const statusState = (state: string): PullRequestCheck['state'] => {
   }
 }
 
+const checkFacts = (title: string | null | undefined, started: number, finished: number) => {
+  const summary = title?.replaceAll(/\s+/gu, ' ').trim().slice(0, summaryLength)
+  const seconds = Math.round((finished - started) / 1000)
+
+  return { ...(summary && { summary }), ...(seconds >= 0 && { seconds }) }
+}
+
 const checkRun = (context: CheckContext) => {
   if (context.__typename === 'StatusContext') {
     return {
@@ -112,6 +121,7 @@ const checkRun = (context: CheckContext) => {
         workflow === undefined || workflow === '' ? context.name : `${workflow} / ${context.name}`,
       state: runState(context.status, context.conclusion),
       url: secureUrl(context.detailsUrl),
+      ...checkFacts(context.title, started, finished),
     },
   }
 }

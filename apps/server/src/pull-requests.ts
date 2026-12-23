@@ -7,6 +7,11 @@ import type {
   PullRequestTarget,
   ThreadEnvironment,
 } from '@harness/contracts/pull-request'
+import type {
+  DiffFiles,
+  PullRequestChange,
+  PullRequestDetail,
+} from '@harness/contracts/pull-request-detail'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Context, Effect, Layer, Stream } from 'effect'
 
@@ -20,6 +25,16 @@ export class PullRequests extends Context.Service<
     readonly badges: Stream.Stream<ReadonlyArray<PullRequestBadge>, WorkspaceError>
     readonly watch: (id: ThreadId) => Stream.Stream<ThreadEnvironment, WorkspaceError>
     readonly refresh: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
+    readonly detail: (
+      subject: LinkChange,
+    ) => Effect.Effect<PullRequestDetail, WorkspaceError | PullRequestError>
+    readonly files: (
+      subject: LinkChange,
+    ) => Effect.Effect<DiffFiles, WorkspaceError | PullRequestError>
+    readonly checkoutFiles: (id: ThreadId) => Effect.Effect<DiffFiles, WorkspaceError>
+    readonly change: (
+      request: LinkChange & { readonly change: PullRequestChange },
+    ) => Effect.Effect<void, WorkspaceError | PullRequestError>
     readonly link: (change: LinkChange) => Effect.Effect<void, WorkspaceError | PullRequestError>
     readonly unlink: (change: LinkChange) => Effect.Effect<void, WorkspaceError>
     readonly markReady: (
@@ -44,6 +59,10 @@ export class PullRequests extends Context.Service<
           : Stream.concat(Stream.make(environment), Stream.never)
       },
       refresh: () => Effect.void,
+      detail: readOnly,
+      files: readOnly,
+      checkoutFiles: readOnly,
+      change: readOnly,
       link: readOnly,
       unlink: readOnly,
       markReady: readOnly,

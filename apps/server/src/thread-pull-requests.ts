@@ -1,5 +1,9 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { activePullRequest, pullRequestAttention } from '@harness/contracts/pull-request'
+import {
+  activePullRequest,
+  blockingLayer,
+  pullRequestAttention,
+} from '@harness/contracts/pull-request'
 import type {
   LinkedPullRequest,
   PullRequest,
@@ -109,13 +113,17 @@ export const unlandedChanges = (
 export const badgeOf = (
   id: ThreadId,
   [primary, ...others]: ReadonlyArray<ShownPullRequest>,
+  stale: boolean,
 ): ReadonlyArray<PullRequestBadge> => {
   if (primary === undefined) {
     return []
   }
 
   const { pullRequest } = primary
-  const { number, state, checks, stack } = pullRequest
+  const { number, state, checks, review, merge, stack, checkRuns } = pullRequest
+
+  const ran = (wanted: PullRequest['checkRuns'][number]['state']) =>
+    checkRuns.filter((run) => run.state === wanted).length
 
   return [
     {
@@ -124,11 +132,29 @@ export const badgeOf = (
       state,
       checks,
       attention: pullRequestAttention(pullRequest),
+      review,
+      merge,
+      failing: ran('Failing'),
+      running: ran('Pending'),
+      passed: ran('Passing'),
+      blocker: blockingLayer(pullRequest)?.number ?? null,
+      stale,
       ...(stack && { stack: { position: stack.position, size: stack.layers.length } }),
       others: others.length,
     },
   ]
 }
+
+export const reachablePullRequest = (
+  shown: ReadonlyArray<ShownPullRequest>,
+  target: PullRequestTarget,
+) =>
+  shown.some(
+    ({ pullRequest }) =>
+      repositoryKey(pullRequest) === repositoryKey(target) &&
+      (pullRequest.number === target.number ||
+        pullRequest.stack?.layers.some(({ number }) => number === target.number) === true),
+  )
 
 export const mergeConcerns = (merge: Merge, shown: ReadonlyArray<ShownPullRequest>) =>
   shown.some(

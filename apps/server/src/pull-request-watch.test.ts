@@ -128,7 +128,21 @@ test('sends badges again only when something visible changes', () =>
       yield* service.refresh(id)
 
       expect(yield* badges.next).toEqual([
-        { id, number: 21, state: 'Open', checks: 'Failing', attention: 'Checks', others: 0 },
+        {
+          id,
+          number: 21,
+          state: 'Open',
+          checks: 'Failing',
+          attention: 'Checks',
+          review: 'None',
+          merge: 'Clean',
+          failing: 0,
+          running: 0,
+          passed: 0,
+          blocker: null,
+          stale: false,
+          others: 0,
+        },
       ])
     }),
   ))

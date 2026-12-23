@@ -4,6 +4,7 @@ import type { Html } from 'effect/ui/html'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 
+import { counted } from '../count-label.ts'
 import { CopyButton } from './CopyButton.ts'
 
 type Location = {
@@ -25,8 +26,6 @@ const fileStates: Record<
   Untracked: { letter: 'U', label: 'Untracked' },
   Conflicted: { letter: '!', label: 'Conflicted' },
 }
-
-const counted = (count: number, one: string) => `${count} ${count === 1 ? one : `${one}s`}`
 
 const row = <M>(h: Html.H<M>, name: IconName, text: string, title?: string) =>
   h.div

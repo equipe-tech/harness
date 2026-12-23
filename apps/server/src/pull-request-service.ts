@@ -45,17 +45,26 @@ const makePullRequests = (database: string) =>
 
     yield* Effect.forkScoped(sync.run)
 
-    const badges = Effect.sync((): ReadonlyArray<PullRequestBadge> =>
+    const holdOf = (repositories: Parameters<typeof sync.repositories.holdOf>[0], now: number) =>
+      (repositories.some(Boolean) ? sync.reads.limit(now) : null) ??
+      sync.repositories.holdOf(repositories, now)
+
+    const badges = Effect.map(Clock.currentTimeMillis, (now): ReadonlyArray<PullRequestBadge> =>
       sync.checkouts
         .list()
         .filter(({ coordinator }) => coordinator === null)
         .toSorted((left, right) => left.id.localeCompare(right.id))
-        .flatMap((checkout) => badgeOf(checkout.id, shownPullRequests(checkout, sync.store))),
-    )
+        .flatMap((checkout) => {
+          const shown = shownPullRequests(checkout, sync.store)
 
-    const holdOf = (repositories: Parameters<typeof sync.repositories.holdOf>[0], now: number) =>
-      (repositories.some(Boolean) ? sync.reads.limit(now) : null) ??
-      sync.repositories.holdOf(repositories, now)
+          const hold = holdOf(
+            shown.map(({ pullRequest }) => pullRequest),
+            now,
+          )
+
+          return badgeOf(checkout.id, shown, hold !== null)
+        }),
+    )
 
     const environment = (id: ThreadId, watch: Effect.Success<ReturnType<typeof session>>) =>
       Effect.flatMap(Clock.currentTimeMillis, (now) => {

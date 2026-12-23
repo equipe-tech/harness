@@ -112,6 +112,10 @@ A pull request that Harness shows on a thread, because the thread's branch is it
 A chain of pull requests in which each one targets the branch of the one below it. Each pull request in it is a layer.
 _Avoid_: Train, chain
 
+**Review conversation**:
+A group of review comments on one place in the diff of a pull request, which a person can resolve.
+_Avoid_: Thread, review thread
+
 **Archived thread**:
 A thread set aside from the sidebar that does not run. Its history stays complete. A new message unarchives it.
 _Avoid_: Deleted thread, settled thread

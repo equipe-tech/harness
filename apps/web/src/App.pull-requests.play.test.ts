@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import type { ThreadEnvironment } from '@harness/contracts/pull-request'
+import type { PullRequestBadge, ThreadEnvironment } from '@harness/contracts/pull-request'
 import { WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Queue, Stream } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
@@ -42,12 +42,19 @@ const live = <A>(value: A) => Stream.succeed(value).pipe(Stream.concat(Stream.ne
 const panel = HtmlLocator.role('complementary', { name: 'Environment' })
 const fixChecks = Locator.inside(panel, HtmlLocator.role('button', { name: 'Fix checks' }))
 
-const badge = {
+const badge: PullRequestBadge = {
   id,
   number: 236,
   state: 'Open' as const,
   checks: 'Failing' as const,
   attention: null,
+  review: 'None',
+  merge: 'Clean',
+  failing: 0,
+  running: 0,
+  passed: 0,
+  blocker: null,
+  stale: false,
   others: 0,
 }
 

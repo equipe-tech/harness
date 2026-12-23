@@ -107,6 +107,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0099](0099-derive-the-workspace-cursor-from-the-journal.md) | Derive the workspace cursor from the change journal | Accepted |
 | [0100](0100-recheck-the-claude-account-when-it-changes.md) | Recheck the Claude account when it changes | Accepted |
 | [0101](0101-track-pull-requests-beside-the-thread-history.md) | Track pull requests beside the thread history | Accepted |
+| [0102](0102-review-pull-requests-in-the-thread.md) | Review pull requests in the thread | Accepted |
 
 ## When to write an ADR
 

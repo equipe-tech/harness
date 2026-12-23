@@ -3,6 +3,8 @@ import type { PullRequestBadge, PullRequestHold } from '@harness/contracts/pull-
 
 import type { IconName } from '#components/Icon'
 
+import { counted } from './count-label.ts'
+
 type State = PullRequestBadge['state']
 
 export const stateNames: Record<State, string> = {
@@ -47,6 +49,61 @@ export const badgeLabel = (badge: PullRequestBadge) => {
   ]
     .filter(Boolean)
     .join(', ')
+}
+
+const activeStatus = (badge: PullRequestBadge) => {
+  const { state, merge, checks, review, blocker, failing, running, passed } = badge
+
+  if (merge === 'Conflict') {
+    return { tone: 'Failed', text: 'Conflicts' } as const
+  }
+
+  if (checks === 'Failing') {
+    return { tone: 'Failed', text: `${failing} failing` } as const
+  }
+
+  if (review === 'ChangesRequested') {
+    return { tone: 'Waiting', text: 'Changes requested' } as const
+  }
+
+  if (state === 'Draft') {
+    return { tone: 'Quiet', text: 'Draft' } as const
+  }
+
+  if (blocker !== null) {
+    return { tone: 'Failed', text: `Blocked by #${blocker}` } as const
+  }
+
+  if (merge === 'Behind') {
+    return { tone: 'Waiting', text: 'Behind base' } as const
+  }
+
+  if (checks === 'Pending') {
+    return { tone: 'Running', text: `${running} running` } as const
+  }
+
+  if (review === 'Required') {
+    return { tone: 'Waiting', text: 'Review required' } as const
+  }
+
+  return {
+    tone: 'Ready',
+    text: passed === 0 ? 'Open' : `${counted(passed, 'check')} passed`,
+  } as const
+}
+
+export const badgeStatus = (badge: PullRequestBadge) => {
+  if (badge.stale) {
+    return { tone: 'Quiet', text: 'Not updated' } as const
+  }
+
+  if (badge.state === 'Merged') {
+    return { tone: 'Merged', text: 'Merged' } as const
+  }
+
+  return badge.state === 'Closed'
+    ? ({ tone: 'Failed', text: 'Closed' } as const)
+    : activeStatus(badge)
 }
 
 export const holdText = (

@@ -190,6 +190,10 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           UnlinkPullRequest: pullRequests.unlink,
           MarkPullRequestReady: pullRequests.markReady,
           MergePullRequest: pullRequests.merge,
+          GetPullRequestDetail: pullRequests.detail,
+          GetPullRequestFiles: pullRequests.files,
+          GetCheckoutFiles: ({ id }) => pullRequests.checkoutFiles(id),
+          ChangePullRequest: pullRequests.change,
           InspectProjectTarget: ({ path }) => folders.inspect(path),
           BrowseFolders: ({ path }) => folders.browse(path),
           AddProject: live

@@ -117,6 +117,7 @@ export const fakeGitHub = () => {
   const renames = new Map<string, GitHubRemote>()
   const repositories = new Set<string>()
   const merges: Array<unknown> = []
+  const changes: Array<unknown> = []
 
   const behavior: Behavior = {
     observing: Effect.void,
@@ -154,6 +155,12 @@ export const fakeGitHub = () => {
 
         return Effect.as(behavior.observing, answer)
       }),
+    detail: () => Effect.die('Unexpected detail read'),
+    files: () => Effect.die('Unexpected file read'),
+    change: (target, change) =>
+      Effect.sync(() => {
+        changes.push({ target, change })
+      }),
     markReady: () =>
       Effect.fail(new PullRequestError({ reason: 'Changed', detail: 'The head moved.' })),
     merge: (request) =>
@@ -164,7 +171,7 @@ export const fakeGitHub = () => {
       }),
   })
 
-  return { world, queries, parents, renames, repositories, merges, behavior, layer }
+  return { world, queries, parents, renames, repositories, merges, changes, behavior, layer }
 }
 
 export const gate = Effect.gen(function* () {

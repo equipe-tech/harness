@@ -140,14 +140,14 @@ const composerSlots = (
   workers: ReadonlyArray<ThreadSummary>,
   live: boolean,
 ) => {
-  const { badge, commands, tray } = activitySlots(h, thread, workers, state, live)
+  const { pullRequest, badge, commands, tray } = activitySlots(h, thread, workers, state, live)
 
   const jump = JumpToLatest(h, {
     key: `latest-${thread.id}`,
     props: { progress: visibleProgress(thread, state.preferences.workDisplay) },
   })
 
-  return { above: h.div.class('composer-pills').children(jump, badge, commands), tray }
+  return { above: h.div.class('composer-pills').children(jump, pullRequest, badge, commands), tray }
 }
 
 const questionArea = (

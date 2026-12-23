@@ -8,6 +8,10 @@ import {
 import type { LinkedPullRequest, PullRequest } from '@harness/contracts/pull-request'
 import { Schema } from 'effect'
 
+import { primaryPullRequest } from './pull-request-action.ts'
+import { emptyPullRequestPage, leftPage, PullRequestPage } from './pull-request-page.ts'
+import type { ShownPullRequest } from './pull-request-page.ts'
+
 const MergeMethodChoice = Schema.NullOr(MergePullRequest.fields.method.schema)
 
 export const PullRequestRequest = Schema.Struct({
@@ -64,6 +68,7 @@ export const PullRequestPanel = Schema.Struct({
   merge: Schema.NullOr(MergePrompt),
   method: MergeMethodChoice,
   notice: Schema.NullOr(Schema.Struct({ id: ThreadId, text: Schema.String })),
+  page: PullRequestPage,
 })
 
 export type PullRequestPanel = typeof PullRequestPanel.Type
@@ -78,6 +83,7 @@ export const emptyPullRequestPanel: PullRequestPanel = {
   merge: null,
   method: null,
   notice: null,
+  page: emptyPullRequestPage,
 }
 
 export const environmentOf = ({ snapshot }: PullRequestPanel, id: ThreadId) =>
@@ -93,6 +99,7 @@ export const leftThread = (panel: PullRequestPanel): PullRequestPanel => ({
   ...panel,
   menu: null,
   merge: panel.merge?.sending === true ? panel.merge : null,
+  page: leftPage(panel.page),
 })
 
 export const shownMergePrompt = ({
@@ -127,6 +134,30 @@ export const linkedByKey = (
   environmentOf(panel, id)?.value?.pullRequests.find(
     ({ pullRequest }) => pullRequestKey(pullRequest) === key,
   )
+
+export const shownPullRequest = (
+  panel: PullRequestPanel,
+  id: ThreadId,
+  badged: number | undefined,
+): ShownPullRequest | undefined => {
+  const { shown } = panel.page
+
+  if (shown?.id === id) {
+    const { target } = shown
+
+    return { target, linked: linkedByKey(panel, id, pullRequestKey(target)) }
+  }
+
+  const linked = primaryPullRequest(environmentOf(panel, id)?.value?.pullRequests ?? [], badged)
+
+  if (linked === undefined) {
+    return undefined
+  }
+
+  const { owner, name, number } = linked.pullRequest
+
+  return { target: { owner, name, number }, linked }
+}
 
 export const requestOf = (
   { requests }: PullRequestPanel,

@@ -2,10 +2,13 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 
+import { detailArgs, filesArgs } from './app-pull-request-queries.ts'
 import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { isComposing } from './app-sheet.ts'
 import type { AppModel } from './app-state.ts'
+import { GetDiffFiles } from './queries/GetDiffFiles.ts'
 import { GetNewChat } from './queries/GetNewChat.ts'
+import { GetPullRequestDetail } from './queries/GetPullRequestDetail.ts'
 import { GetRecentThread } from './queries/GetRecentThread.ts'
 import { GetThread } from './queries/GetThread.ts'
 import { ListSkills } from './queries/ListSkills.ts'
@@ -177,6 +180,19 @@ export const workspaceQueries = {
         ? { id, preview: workspace.value.preview }
         : undefined
     },
+  },
+  pullRequestDetail: {
+    query: GetPullRequestDetail,
+    restore: false as const,
+    args: (scope: Selection) =>
+      detailArgs(scope, selectedId(scope.queries.workspace, scope.model, scope.props.selected)),
+  },
+  diffFiles: {
+    query: GetDiffFiles,
+    dropPrevious: true as const,
+    restore: false as const,
+    args: (scope: Selection) =>
+      filesArgs(scope, selectedId(scope.queries.workspace, scope.model, scope.props.selected)),
   },
   files: {
     query: SearchFiles,

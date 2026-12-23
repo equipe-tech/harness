@@ -1,11 +1,14 @@
 import type {
   LinkedPullRequest,
   PullRequest,
+  PullRequestTarget,
   ThreadEnvironment,
 } from '@harness/contracts/pull-request'
+import type { PullRequestActivity } from '@harness/contracts/pull-request-detail'
 import { threadInputLength } from '@harness/contracts/workspace-rpc'
 
 import type { AgentAction } from './pull-request-action.ts'
+import type { LineRange } from './pull-request-page.ts'
 
 const listLimit = 20
 
@@ -13,7 +16,7 @@ const nameLimit = 200
 
 const quoted = (name: string) => `\`${name.replaceAll(/[`\r\n]+/gu, ' ').slice(0, nameLimit)}\``
 
-const named = ({ number, owner, name }: PullRequest) =>
+const named = ({ number, owner, name }: PullRequestTarget) =>
   `pull request #${number} of \`${owner}/${name}\``
 
 const branches = ({ branch, base }: PullRequest) =>
@@ -88,6 +91,56 @@ const requests: Record<Exclude<AgentAction, 'Create'>, Request> = {
     'Fix what is right and push. Reply on a thread only after the fix is pushed, and do not resolve threads you did not address.',
   ],
 }
+
+const placeOf = ({ path, from, to, side }: LineRange) =>
+  `${quoted(path)}, ${from === to ? `line ${from}` : `lines ${from} to ${to}`}${side === 'Before' ? ' of the old version' : ''}`
+
+const quotedText = (text: string) =>
+  text
+    .trim()
+    .split('\n')
+    .map((line) => `> ${line}`)
+
+export const linePrompt = (
+  range: LineRange,
+  body: string,
+  target: PullRequestTarget | undefined,
+) => {
+  const [first = '', ...rest] = body.trim().split('\n')
+
+  return fitted(
+    [
+      `On ${placeOf(range)}: ${first}`,
+      ...rest,
+      '',
+      target === undefined
+        ? 'This is about the local changes of this checkout.'
+        : `This is about the diff of ${named(target)}.`,
+    ],
+    [safety],
+  )
+}
+
+export const conversationPrompt = (
+  pullRequest: PullRequest,
+  { id, path, line, comments }: Extract<PullRequestActivity, { readonly _tag: 'Conversation' }>,
+) =>
+  fitted(
+    [
+      `Address the review conversation ${quoted(id)} of ${named(pullRequest)}.`,
+      branches(pullRequest),
+      `It is on ${quoted(path)}${line === null ? '' : `, line ${line}`}:`,
+      ...comments.flatMap(({ author, body }) => [
+        `From ${author === null ? 'a deleted account' : quoted(author)}:`,
+        ...quotedText(body),
+      ]),
+    ],
+    [
+      'Fix what is right and push. Reply on the conversation only after the fix is pushed.',
+      safety,
+      untrusted,
+    ],
+  )
 
 const createRequest = (branch: string | null) => [
   'Create a pull request for the work in this checkout.',

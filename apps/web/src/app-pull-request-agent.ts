@@ -83,7 +83,15 @@ const refusal = (draft: ThreadDraft) => {
     : undefined
 }
 
-const delivered = ($: Update, id: ThreadId, prompt: string, newInputId: InputId) => {
+const revealedComposer = (id: ThreadId) => ($: Update) => shownComposer($).run(focusLater(id))
+
+export const delivered = (
+  $: Update,
+  id: ThreadId,
+  prompt: string,
+  newInputId: InputId,
+  accepted: (next: Update) => ReturnType<typeof shownComposer> = revealedComposer(id),
+) => {
   const draft = $.model.drafts[id] ?? blankDraft
 
   const detail = composerThread($.queries.workspace, $.queries.thread, {
@@ -120,7 +128,7 @@ const delivered = ($: Update, id: ThreadId, prompt: string, newInputId: InputId)
       direct
         ? savedDraftUpdates.SubmittedDraft($, AppMessage.SubmittedDraft({ id, newInputId }))
         : $.model,
-    ($) => shownComposer($).run(focusLater(id)),
+    accepted,
   )
 }
 

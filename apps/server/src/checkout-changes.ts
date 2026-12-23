@@ -80,7 +80,7 @@ const countLines = (numstat: string) => {
   return { additions, deletions }
 }
 
-const emptyTree = (cwd: string) =>
+export const emptyTree = (cwd: string) =>
   readGitOutput(cwd, ['hash-object', '-t', 'tree', '/dev/null']).pipe(
     Effect.map((output) => output.trim()),
   )

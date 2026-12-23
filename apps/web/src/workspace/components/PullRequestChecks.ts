@@ -4,9 +4,10 @@ import type { Html } from 'effect/ui/html'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 
+import { durationLabel } from '../pull-request-facts.ts'
 import { outbound } from './ExternalLink.ts'
 
-const checkStates: Record<
+export const checkStates: Record<
   PullRequestCheck['state'],
   { readonly rank: number; readonly icon: IconName; readonly label: string }
 > = {
@@ -24,6 +25,42 @@ const checkName = <M>(h: Html.H<M>, { name, url }: PullRequestCheck) =>
         .attrs({ ...outbound, href: url, title: name })
         .children(name)
 
+export const worstCheck = (checkRuns: ReadonlyArray<PullRequestCheck>) => {
+  const has = (wanted: PullRequestCheck['state']) => checkRuns.some(({ state }) => state === wanted)
+
+  if (has('Failing')) {
+    return 'Failing'
+  }
+
+  if (has('Pending')) {
+    return 'Pending'
+  }
+
+  return has('Passing') ? 'Passing' : 'Skipped'
+}
+
+export const checkRows = <M>(h: Html.H<M>, checkRuns: ReadonlyArray<PullRequestCheck>) =>
+  h.ul
+    .class('check-list')
+    .children(
+      checkRuns
+        .toSorted((a, b) => checkStates[a.state].rank - checkStates[b.state].rank)
+        .map((check, index) =>
+          h.li
+            .key(`${index}-${check.name}`)
+            .children(
+              h.span
+                .class('check-state')
+                .attr('data-check', check.state)
+                .children(icon(h, checkStates[check.state].icon)),
+              h.span.class('visually-hidden').children(`${checkStates[check.state].label}: `),
+              checkName(h, check),
+              check.seconds !== undefined &&
+                h.span.class('check-duration').children(durationLabel(check.seconds)),
+            ),
+        ),
+    )
+
 export const pullRequestChecks = <M>(h: Html.H<M>, { number, checkRuns }: PullRequest) => {
   const ran = checkRuns.filter(({ state }) => state !== 'Skipped')
 
@@ -33,13 +70,7 @@ export const pullRequestChecks = <M>(h: Html.H<M>, { number, checkRuns }: PullRe
 
   const passed = ran.filter(({ state }) => state === 'Passing').length
 
-  const worst = ran.some(({ state }) => state === 'Failing')
-    ? 'Failing'
-    : ran.some(({ state }) => state === 'Pending')
-      ? 'Pending'
-      : 'Passing'
-
-  const rows = checkRuns.toSorted((a, b) => checkStates[a.state].rank - checkStates[b.state].rank)
+  const worst = worstCheck(checkRuns)
 
   return h.details
     .key(`checks-${number}`)
@@ -55,21 +86,6 @@ export const pullRequestChecks = <M>(h: Html.H<M>, { number, checkRuns }: PullRe
           ran.length === 0 ? `${checkRuns.length} skipped` : `${passed} of ${ran.length} passed`,
         ),
       ),
-      h.ul
-        .class('check-list')
-        .children(
-          rows.map((check, index) =>
-            h.li
-              .key(`${index}-${check.name}`)
-              .children(
-                h.span
-                  .class('check-state')
-                  .attr('data-check', check.state)
-                  .children(icon(h, checkStates[check.state].icon)),
-                h.span.class('visually-hidden').children(`${checkStates[check.state].label}: `),
-                checkName(h, check),
-              ),
-          ),
-        ),
+      checkRows(h, checkRuns),
     )
 }

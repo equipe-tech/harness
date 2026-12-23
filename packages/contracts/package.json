@@ -18,6 +18,7 @@
     "./project-creation": "./src/project-creation.ts",
     "./project-folders": "./src/project-folders.ts",
     "./pull-request": "./src/pull-request.ts",
+    "./pull-request-detail": "./src/pull-request-detail.ts",
     "./provider-account": "./src/provider-account.ts",
     "./provider-quota": "./src/provider-quota.ts",
     "./question": "./src/question.ts",

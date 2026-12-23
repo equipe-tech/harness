@@ -6,6 +6,7 @@ import type {
 } from '@harness/contracts/pull-request'
 import { Effect, Layer, Stream } from 'effect'
 
+import { previewPages } from './preview-pull-request-pages.ts'
 import { PullRequests } from './pull-requests.ts'
 import { badgeOf } from './thread-pull-requests.ts'
 import { WorkspaceReader } from './workspace.ts'
@@ -40,7 +41,11 @@ const check = (name: string, state: PullRequest['checkRuns'][number]['state']) =
   url: null,
 })
 
-const passing = [check('verify', 'Passing'), check('test', 'Passing'), check('e2e', 'Skipped')]
+const passing = [
+  { ...check('verify', 'Passing'), seconds: 72 },
+  { ...check('test', 'Passing'), seconds: 48 },
+  check('e2e', 'Skipped'),
+]
 
 const pullRequest = (
   previewTime: number,
@@ -253,6 +258,11 @@ export const previewPullRequests = (previewTime: number) => {
 
   const fixtures = new Map(environments.map((entry) => [entry.id, entry]))
 
+  const pages = previewPages(
+    environments.flatMap(({ pullRequests }) => pullRequests.map((entry) => entry.pullRequest)),
+    previewTime,
+  )
+
   return Layer.effect(
     PullRequests,
     Effect.gen(function* () {
@@ -269,12 +279,14 @@ export const previewPullRequests = (previewTime: number) => {
               Stream.never,
             )
 
-      return { ...service, watch }
+      return { ...service, ...pages, watch }
     }),
   ).pipe(
     Layer.provide(
       PullRequests.readOnly(
-        environments.flatMap(({ id, pullRequests }) => badgeOf(id, pullRequests)),
+        environments.flatMap(({ id, pullRequests, hold }) =>
+          badgeOf(id, pullRequests, hold !== null),
+        ),
         fixtures,
       ),
     ),

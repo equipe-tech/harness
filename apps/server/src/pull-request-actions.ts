@@ -2,20 +2,24 @@ import type { GitHubRemote } from '@harness/contracts/github-links'
 import type { ThreadId } from '@harness/contracts/ids'
 import { PullRequestError } from '@harness/contracts/pull-request'
 import type { MergePullRequest, PullRequestTarget } from '@harness/contracts/pull-request'
+import type { PullRequestChange } from '@harness/contracts/pull-request-detail'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Cause, Clock, Effect, Exit, Fiber, Option, Result } from 'effect'
 
+import { readCheckoutDiff } from './checkout-diff.ts'
 import { readGitRemotes, repositoryKey } from './checkout-refs.ts'
 import { GitHubPullRequests } from './github-pull-requests.ts'
 import type { MergeStart, PullRequestHostFailure } from './github-pull-requests.ts'
 import { pullRequestKey } from './pull-request-store.ts'
 import type { PullRequestSync } from './pull-request-sync.ts'
-import { mergeConcerns, shownPullRequests } from './thread-pull-requests.ts'
+import { mergeConcerns, reachablePullRequest, shownPullRequests } from './thread-pull-requests.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 type LinkChange = { readonly id: ThreadId; readonly target: PullRequestTarget }
 
 const refused = (detail: string) => new PullRequestError({ reason: 'Refused', detail })
+
+const quietChanges = new Set<PullRequestChange['_tag']>(['Comment', 'Reply', 'View'])
 
 const unfinished = 'The merge did not finish. Check the pull request on GitHub.'
 
@@ -54,6 +58,14 @@ export const makePullRequestActions = Effect.fnUntraced(function* (sync: PullReq
     }
   })
 
+  const reachable = Effect.fnUntraced(function* ({ id, target }: LinkChange) {
+    const checkout = yield* sync.checkouts.checkout(id)
+
+    if (!reachablePullRequest(shownPullRequests(checkout, sync.store), target)) {
+      return yield* refused('This pull request is not linked to the thread.')
+    }
+  })
+
   const dismissFailures = (id: ThreadId) => {
     const checkout = sync.checkouts.find(id)
 
@@ -75,6 +87,28 @@ export const makePullRequestActions = Effect.fnUntraced(function* (sync: PullReq
     failure._tag === 'PullRequestHostFailure'
       ? hostFailed(change.target, failure)
       : reread(change.id).pipe(Effect.andThen(Effect.fail(failure)))
+
+  const reading = <A>(
+    subject: LinkChange,
+    read: Effect.Effect<A, PullRequestError | PullRequestHostFailure>,
+  ) =>
+    reachable(subject).pipe(
+      Effect.andThen(read),
+      Effect.catchTag('PullRequestHostFailure', (failure) => hostFailed(subject.target, failure)),
+    )
+
+  const detail = (subject: LinkChange) => reading(subject, github.detail(subject.target))
+
+  const files = (subject: LinkChange) => reading(subject, github.files(subject.target))
+
+  const checkoutFiles = Effect.fnUntraced(function* (id: ThreadId) {
+    const { cwd, head } = yield* sync.checkouts.checkout(id)
+    const observed = head?.repository && sync.repositories.find(head.repository)?.defaultBranch
+
+    return yield* readCheckoutDiff(cwd, head?.remote ?? null, observed ?? undefined).pipe(
+      Effect.mapError(unavailable),
+    )
+  })
 
   const saveLink = (
     { id, target }: LinkChange,
@@ -201,6 +235,36 @@ export const makePullRequestActions = Effect.fnUntraced(function* (sync: PullReq
     )
   })
 
+  const change = Effect.fnUntraced(function* ({
+    change: requested,
+    ...subject
+  }: LinkChange & { readonly change: PullRequestChange }) {
+    yield* actionable(subject.id)
+
+    yield* reachable(subject)
+
+    const keys = [pullRequestKey(subject.target)]
+    const quiet = quietChanges.has(requested._tag)
+
+    yield* detached(
+      Effect.gen(function* () {
+        const result = yield* Effect.result(github.change(subject.target, requested))
+
+        if (!quiet) {
+          sync.reads.invalidate(keys)
+        }
+
+        if (Result.isFailure(result)) {
+          return yield* rejected(subject, result.failure)
+        }
+
+        if (!quiet) {
+          yield* reread(subject.id)
+        }
+      }),
+    )
+  })
+
   const complete = (
     { id, target }: MergePullRequest,
     completion: NonNullable<MergeStart['completion']>,
@@ -298,5 +362,5 @@ export const makePullRequestActions = Effect.fnUntraced(function* (sync: PullReq
       return sync.refresh(id)
     })
 
-  return { refresh, link, unlink, markReady, merge }
+  return { refresh, detail, files, checkoutFiles, change, link, unlink, markReady, merge }
 })

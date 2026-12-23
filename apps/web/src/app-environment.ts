@@ -24,7 +24,7 @@ import type { PullRequestActions, PullRequestView } from './workspace/pull-reque
 import { blankDraft, pendingMessage } from './workspace/thread-draft.ts'
 import { isArchived } from './workspace/thread-summary.ts'
 
-const actions = (
+export const pullRequestActions = (
   id: ThreadId,
   project: string,
   preview: boolean,
@@ -56,7 +56,7 @@ const actions = (
   openedConnections: AppMessage.PickedSettingsArea({ area: 'Connections' }),
 })
 
-const pullRequestView = (
+export const pullRequestView = (
   workspace: WorkspaceResult,
   thread: ThreadDetail,
   state: AppModel,
@@ -107,7 +107,7 @@ export const environmentSections = (
   const pullRequests = pullRequestSection(
     h,
     pullRequestView(workspace, thread, state),
-    actions(id, project, workspace.value.preview),
+    pullRequestActions(id, project, workspace.value.preview),
   )
 
   return [location, changesSection(h, environment), pullRequests]

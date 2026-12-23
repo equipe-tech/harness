@@ -13,6 +13,7 @@ import type { AppModel } from './app-state.ts'
 import { awaits, followedMerge, pullRequestKey } from './workspace/pull-request-state.ts'
 import type { PullRequestPanel, PullRequestRequest } from './workspace/pull-request-state.ts'
 import { PullRequestWatch } from './workspace/services/WorkspaceClient.ts'
+import { showsPullRequest } from './workspace/worker-panel.ts'
 
 type Scope = {
   readonly model: AppModel
@@ -44,7 +45,9 @@ const environmentSubscription = (id: ThreadId, attempt: number, generation: numb
 const showsEnvironment = ({ settings, composing, workerPanel, pullRequests }: AppModel) =>
   settings === null &&
   !composing &&
-  ((workerPanel.open && workerPanel.view === 'Overview') || pullRequests.merge !== null)
+  ((workerPanel.open && workerPanel.view === 'Overview') ||
+    showsPullRequest(workerPanel) ||
+    pullRequests.merge !== null)
 
 const watchedThread = ({ model, props, queries }: Scope) => {
   const id = showsEnvironment(model)

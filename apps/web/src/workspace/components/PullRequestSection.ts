@@ -20,7 +20,6 @@ import { outbound } from './ExternalLink.ts'
 import { clockTime } from './MessageTime.ts'
 import { pullRequestCard } from './PullRequestCard.ts'
 import { linkForm } from './PullRequestLinkForm.ts'
-import { stackList } from './PullRequestStackList.ts'
 
 const actionButton = <M>(h: Html.H<M>, label: string, pending: boolean, message: M | undefined) => {
   const button = h.button
@@ -194,7 +193,6 @@ const loadedSection = <M>(
       : pullRequestCard(h, view, primary, secondaryActions(scope), actions),
     mergeFailure(h, environment),
     primaryControl(h, view, scope, actions),
-    primary && stackList(h, primary, actions),
     otherCards(h, view, others, actions),
     offersLink(view, environment) && linkForm(h, view, linked.length > 0, actions),
   ]

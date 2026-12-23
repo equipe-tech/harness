@@ -37,6 +37,7 @@ import {
   ProviderUsage,
 } from './provider-account.ts'
 import { Quota } from './provider-quota.ts'
+import { pullRequestDetailRpcs } from './pull-request-detail.ts'
 import { pullRequestLiveRpcs, pullRequestRpcs } from './pull-request.ts'
 import { Questions } from './question.ts'
 import { ContinueWithModel, QuotaPause, SetQuotaResume } from './quota-resume.ts'
@@ -353,6 +354,7 @@ export const WorkspaceRpc = RpcGroup.make(
   }),
   ...projectRpcs,
   ...pullRequestRpcs,
+  ...pullRequestDetailRpcs,
   Rpc.make('SearchFiles', {
     payload: SearchFiles,
     success: Schema.Array(Schema.NonEmptyString),

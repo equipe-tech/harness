@@ -39,6 +39,7 @@ import { ChipTarget, MessageDraft } from './workspace/message-draft.ts'
 import { NewChatDraft } from './workspace/new-chat-draft.ts'
 import { HistoryStep } from './workspace/prompt-history.ts'
 import { pullRequestMessages } from './workspace/pull-request-messages.ts'
+import { pullRequestPageMessages } from './workspace/pull-request-page-messages.ts'
 import { emptyPullRequestPanel, PullRequestPanel } from './workspace/pull-request-state.ts'
 import { ThreadStep } from './workspace/sidebar-order.ts'
 import { openRail, SidebarRail } from './workspace/sidebar-rail.ts'
@@ -191,6 +192,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedCommandTab: {},
   OpenedWorker: { id: ThreadId },
   OpenedWorkerOverview: {},
+  ...pullRequestPageMessages,
   ClosedWorkerTab: {},
   ClosedWorkerPanel: {},
   ToggledWorkerPanelSize: {},

@@ -2,11 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { PullRequestError } from '@harness/contracts/pull-request'
-import type {
-  PullRequestBadge,
-  PullRequestStack,
-  ThreadEnvironment,
-} from '@harness/contracts/pull-request'
+import type { PullRequestBadge, ThreadEnvironment } from '@harness/contracts/pull-request'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
@@ -32,7 +28,7 @@ import {
   SendPullRequestMerge,
   UnlinkThreadPullRequest,
 } from './workspace/pull-request-commands.ts'
-import { commit, environment, layer, linked } from './workspace/pull-request.test-utils.ts'
+import { commit, environment, linked } from './workspace/pull-request.test-utils.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { SaveDraft } from './workspace/saved-drafts.ts'
 
@@ -70,6 +66,13 @@ const badge = (thread: ThreadId, change: Partial<PullRequestBadge> = {}): PullRe
   state: 'Open',
   checks: 'Passing',
   attention: null,
+  review: 'None',
+  merge: 'Clean',
+  failing: 0,
+  running: 0,
+  passed: 0,
+  blocker: null,
+  stale: false,
   others: 0,
   ...change,
 })
@@ -148,45 +151,15 @@ test('watches the environment only while the overview of the selected thread is 
   expect(watched()).toBe(false)
 })
 
-test('orders the environment sections and the stack with the top layer first', () => {
-  const stack: PullRequestStack = {
-    source: 'Native',
-    base: 'main',
-    position: 2,
-    layers: [layer(227), layer(236)],
-  }
-
-  const view = opened().subscription(
-    environmentKey,
-    received(environment({ pullRequests: [linked({ stack }, { layerThreads: [] })] })),
-  )
-
+test('orders the environment sections with the pull request last', () => {
+  const view = opened().subscription(environmentKey, received(environment()))
   const sections = view.all(Locator.inside(panel, HtmlLocator.role('region')))
-
-  const layers = view.all(
-    Locator.inside(section, HtmlLocator.role('link', { name: /^Open .* on GitHub$/u })),
-  )
 
   expect(sections.slice(0, 3).map(({ attrs }) => attrs?.['aria-label'])).toEqual([
     'Location',
     'Changes',
     'Pull request',
   ])
-
-  expect(layers.map(({ attrs }) => attrs?.['aria-label'])).toEqual([
-    'Open #236 on GitHub',
-    'Open #227 on GitHub',
-  ])
-
-  view
-    .expect(Locator.inside(panel, Locator.text('No uncommitted changes')))
-    .toExist()
-    .expect(
-      Locator.inside(section, HtmlLocator.role('button', { name: 'Open #227 in a new thread' })),
-    )
-    .toExist()
-    .expect(Locator.inside(section, HtmlLocator.role('link', { name: 'Merge stack on GitHub' })))
-    .toHaveAttribute('href', 'https://github.com/acme/app/pull/236')
 })
 
 test('keeps a changed-file list and the sync state', () => {
@@ -621,23 +594,6 @@ test('refuses an agent action for the pull request of another branch', () => {
 
   expect(view.pending).toEqual([])
   expect(view.model.drafts[id]).toBeUndefined()
-})
-
-test('marks no layer as this thread when the pull request is of another branch', () => {
-  const stack: PullRequestStack = {
-    source: 'Native',
-    base: 'main',
-    position: 2,
-    layers: [layer(227), layer(236)],
-  }
-
-  opened()
-    .subscription(
-      environmentKey,
-      received(environment({ pullRequests: [linked({ stack }, { current: false })] })),
-    )
-    .expect(Locator.inside(section, Locator.text('This thread')))
-    .toBeAbsent()
 })
 
 const changes = {

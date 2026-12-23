@@ -6946,8 +6946,7 @@ textarea:focus-visible {
   color: var(--control-destructive-ink);
 }
 .check-link:hover,
-.pull-request-title:hover,
-button.stack-name:hover {
+.pull-request-title:hover {
   text-decoration: underline;
 }
 .pull-request-card {
@@ -7014,37 +7013,10 @@ button.stack-name:hover {
 .stack-layer[aria-current='true'] {
   background: var(--state-selected);
 }
-.stack-name {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-width: 0;
-  text-align: start;
-}
 .pull-request-number {
   flex: none;
   color: var(--ink-text-muted);
   font: var(--type-weight-regular) var(--type-mini-size) / var(--type-mini-leading) var(--type-mono);
-}
-.stack-current {
-  flex: none;
-  color: var(--ink-text-muted);
-  font-size: var(--type-mini-size);
-  line-height: var(--type-mini-leading);
-}
-.stack-mark {
-  display: grid;
-  flex: none;
-  color: var(--ink-text-faint);
-}
-.stack-mark[data-mark='Conflict'],
-.stack-mark[data-mark='Checks'] {
-  color: var(--status-failed);
-}
-.stack-mark[data-mark='Changes'],
-.stack-mark[data-mark='Unresolved'] {
-  color: var(--status-waiting);
 }
 .stack-trunk {
   color: var(--ink-text-muted);

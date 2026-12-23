@@ -44,6 +44,7 @@ import {
 } from './app-projects.ts'
 import { pullRequestActionUpdates } from './app-pull-request-actions.ts'
 import { pullRequestAgentUpdates } from './app-pull-request-agent.ts'
+import { pullRequestPageUpdates } from './app-pull-request-page.ts'
 import { pullRequestWatchUpdates } from './app-pull-request-watch.ts'
 import { deletionThread, selectedId, startingThread, titledWorkspace } from './app-queries.ts'
 import { changedDraft, savedDraftUpdates } from './app-saved-drafts.ts'
@@ -61,7 +62,9 @@ import { threadChangeUpdates } from './app-thread-changes.ts'
 import { navigated, threadNavigationUpdates } from './app-thread-navigation.ts'
 import { threadOrganizationUpdates } from './app-thread-organization.ts'
 import { RenameProject } from './projects/project-commands.ts'
+import { GetDiffFiles } from './queries/GetDiffFiles.ts'
 import { GetNewChat } from './queries/GetNewChat.ts'
+import { GetPullRequestDetail } from './queries/GetPullRequestDetail.ts'
 import { GetThread } from './queries/GetThread.ts'
 import { ListSkills } from './queries/ListSkills.ts'
 import { SearchFiles } from './queries/SearchFiles.ts'
@@ -307,6 +310,7 @@ export const AppNoDeps = AppDef.make({
     ...pullRequestWatchUpdates,
     ...pullRequestActionUpdates,
     ...pullRequestAgentUpdates,
+    ...pullRequestPageUpdates,
     RetriedCommands: ($) => $.evolve({ commandAttempt: (attempt) => attempt + 1 }),
     OpenedCommand: ($, { target }) =>
       $.evolve({
@@ -364,7 +368,12 @@ export const AppNoDeps = AppDef.make({
     const { workspace, thread } = h.queries
     const state = { ...model, selected: selectedId(workspace, model, h.props.selected) ?? null }
     const titled = titledWorkspace(workspace, state)
-    const dock = workerDock(h, workspace, thread, h.queries.worker, state)
+
+    const dock = workerDock(h, workspace, thread, h.queries.worker, state, {
+      detail: h.queries.pullRequestDetail,
+      files: h.queries.diffFiles,
+    })
+
     const maximized = dock !== undefined && model.workerPanel.maximized
 
     return h.div
@@ -409,6 +418,8 @@ export const App = AppNoDeps.pipe(
       WatchWorkspace.layer,
       DeleteBackgroundCommand.layer,
       GetNewChat.layer,
+      GetPullRequestDetail.layer,
+      GetDiffFiles.layer,
       GetThread.layer,
       SearchFiles.layer,
       ListSkills.layer,

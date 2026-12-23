@@ -7,10 +7,18 @@ import type {
   PullRequestHold,
   PullRequestTarget,
 } from '@harness/contracts/pull-request'
+import type {
+  DiffFiles,
+  PullRequestChange,
+  PullRequestDetail,
+} from '@harness/contracts/pull-request-detail'
 import { Context, Data, Effect, Layer } from 'effect'
 
 import { gitHubTransport } from './github-graphql.ts'
 import type { GitHubFailure } from './github-graphql.ts'
+import { pullRequestChanges } from './pull-request-changes.ts'
+import { pullRequestDetails } from './pull-request-detail.ts'
+import { pullRequestFiles } from './pull-request-files.ts'
 import { pullRequestReader } from './pull-request-lookup.ts'
 import { pullRequestWrites } from './pull-request-merge.ts'
 
@@ -50,6 +58,14 @@ export class GitHubPullRequests extends Context.Service<
       repository: GitHubRemote,
       query: PullRequestQuery,
     ) => Effect.Effect<PullRequestObservations, PullRequestHostFailure>
+    readonly detail: (
+      target: PullRequestTarget,
+    ) => Effect.Effect<PullRequestDetail, PullRequestError | PullRequestHostFailure>
+    readonly files: (target: PullRequestTarget) => Effect.Effect<DiffFiles, PullRequestHostFailure>
+    readonly change: (
+      target: PullRequestTarget,
+      change: PullRequestChange,
+    ) => Effect.Effect<void, PullRequestError | PullRequestHostFailure>
     readonly markReady: (
       target: PullRequestTarget,
       head: string,
@@ -66,10 +82,17 @@ export class GitHubPullRequests extends Context.Service<
         const transport = yield* gitHubTransport(command)
         const reader = pullRequestReader(transport)
         const writes = pullRequestWrites(transport, reader)
+        const detail = pullRequestDetails(transport, reader)
+        const files = pullRequestFiles(transport)
+        const change = pullRequestChanges(transport)
 
         return {
           observe: (repository, query) =>
             Effect.mapError(reader.observe(repository, query), hostFailure),
+          detail: (target) => detail(target).pipe(Effect.catchTag('GitHubFailure', failAsHost)),
+          files: (target) => Effect.mapError(files(target), hostFailure),
+          change: (target, requested) =>
+            change(target, requested).pipe(Effect.catchTag('GitHubFailure', failAsHost)),
           markReady: (target, head) =>
             writes.markReady(target, head).pipe(Effect.catchTag('GitHubFailure', failAsHost)),
           merge: (request) =>

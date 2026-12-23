@@ -1,0 +1,304 @@
+import type { InputId, ThreadId } from '@harness/contracts/ids'
+import type { PullRequestTarget } from '@harness/contracts/pull-request'
+import type { PullRequestChange, PullRequestDetail } from '@harness/contracts/pull-request-detail'
+import { AsyncResult } from 'effect/reactivity'
+import { Command, Component } from 'effect/ui'
+import { HtmlCommand } from 'effect/ui/html'
+
+import { AppDef } from './app-definition.ts'
+import { delivered } from './app-pull-request-agent.ts'
+import { writable } from './app-pull-request-link.ts'
+import { AppMessage } from './app-state.ts'
+import { rowLimit } from './workspace/diff-lines.ts'
+import { SendPullRequestChange, RefreshEnvironment } from './workspace/pull-request-commands.ts'
+import { requestFailure } from './workspace/pull-request-failure.ts'
+import { LineField, ReplyField } from './workspace/pull-request-page-fields.ts'
+import {
+  lineSlot,
+  selectedLines,
+  sendingChange,
+  settledChange,
+  startedChange,
+  withoutText,
+} from './workspace/pull-request-page.ts'
+import type { PullRequestPage } from './workspace/pull-request-page.ts'
+import { conversationPrompt, linePrompt } from './workspace/pull-request-prompts.ts'
+import { pullRequestKey, shownPullRequest } from './workspace/pull-request-state.ts'
+import { openedPullRequestView } from './workspace/worker-panel.ts'
+
+const openedView = AppDef.update('OpenedPullRequestView', ($, { view }) =>
+  $.evolve({ workerPanel: (panel) => openedPullRequestView(panel, view) }),
+)
+
+type Update = Parameters<typeof openedView>[0]
+
+const paged = ($: Update, change: (page: PullRequestPage) => PullRequestPage) =>
+  $.evolve({
+    pullRequests: () => ({ ...$.model.pullRequests, page: change($.model.pullRequests.page) }),
+  })
+
+const refreshed = AppDef.update('RefreshedPullRequestPage', ($, { id }) =>
+  writable($, id)
+    ? paged($, (page) => ({ ...page, revision: page.revision + 1 })).run(
+        RefreshEnvironment.make({ id }).pipe(
+          Command.match({ onSuccess: () => Component.noop, onFailure: () => Component.noop }),
+        ),
+      )
+    : $.model,
+)
+
+const shownOf = ($: Update, id: ThreadId) =>
+  shownPullRequest($.model.pullRequests, id, $.model.pullRequestBadges[id]?.number)
+
+const sentText = (change: PullRequestChange) =>
+  change._tag === 'Comment' || change._tag === 'Reply' ? change.body : undefined
+
+const optimistic = (page: PullRequestPage, slot: string, change: PullRequestChange) =>
+  change._tag === 'View' ? { ...page, viewed: { ...page.viewed, [slot]: change.viewed } } : page
+
+const requested = AppDef.update('RequestedPullRequestChange', ($, { id, target, slot, change }) => {
+  const { page } = $.model.pullRequests
+
+  if (!writable($, id) || sendingChange(page, slot)) {
+    return $.model
+  }
+
+  const settle = (error: string | null) =>
+    AppMessage.SettledPullRequestChange({ slot, sequence: page.sequence, change, error })
+
+  return paged($, (current) => optimistic(startedChange(current, slot), slot, change)).run(
+    SendPullRequestChange.make({ id, target, change }).pipe(
+      Command.match({
+        onSuccess: () => settle(null),
+        onFailure: (error) => settle(requestFailure(error)),
+      }),
+    ),
+  )
+})
+
+const accepted = (page: PullRequestPage, slot: string, change: PullRequestChange) => {
+  const text = sentText(change)
+  const next = text === undefined ? page : withoutText(page, slot, text)
+
+  if (change._tag === 'View') {
+    return next
+  }
+
+  return {
+    ...next,
+    revision: page.revision + 1,
+    reply:
+      change._tag === 'Reply' &&
+      page.reply === change.conversation &&
+      next.texts[slot] === undefined
+        ? null
+        : page.reply,
+  }
+}
+
+const reverted = (page: PullRequestPage, slot: string, change: PullRequestChange) =>
+  change._tag === 'View' ? { ...page, viewed: { ...page.viewed, [slot]: !change.viewed } } : page
+
+const settled = AppDef.update('SettledPullRequestChange', ($, { slot, sequence, change, error }) =>
+  paged($, (page) => {
+    const next = settledChange(page, sequence, error)
+
+    return error === null ? accepted(next, slot, change) : reverted(next, slot, change)
+  }),
+)
+
+const conversationOf = (detail: PullRequestDetail, conversation: string) =>
+  detail.activity.find((entry) => entry._tag === 'Conversation' && entry.id === conversation)
+
+const requestedHelp = AppDef.update(
+  'RequestedConversationHelp',
+  ($, { id, conversation, newInputId }) => {
+    const { pullRequestDetail: detail } = $.queries
+    const shown = shownOf($, id)
+
+    if (!writable($, id) || shown?.linked?.current !== true || !AsyncResult.isSuccess(detail)) {
+      return $.model
+    }
+
+    const found = conversationOf(detail.value, conversation)
+
+    return found?._tag === 'Conversation' &&
+      pullRequestKey(detail.value.pullRequest) === pullRequestKey(shown.target)
+      ? delivered($, id, conversationPrompt(shown.linked.pullRequest, found), newInputId)
+      : $.model
+  },
+)
+
+const clearedLine = ($: Update, slot: string, body: string) =>
+  paged($, (page) => ({ ...withoutText(page, slot, body), selection: null, alsoPost: false }))
+
+const lineDraft = ($: Update, id: ThreadId) => {
+  const { page } = $.model.pullRequests
+  const { diffFiles: files } = $.queries
+  const shown = shownOf($, id)
+  const slot = lineSlot(id, shown && pullRequestKey(shown.target))
+  const body = page.texts[slot]?.trim() ?? ''
+
+  const ready = writable($, id) && body !== '' && !sendingChange(page, slot) && !files.waiting
+
+  return ready && page.selection !== null && AsyncResult.isSuccess(files)
+    ? { range: page.selection, body, slot, shown, head: files.value.head }
+    : undefined
+}
+
+type LineDraft = NonNullable<ReturnType<typeof lineDraft>>
+
+const postedLine = (
+  $: Update,
+  id: ThreadId,
+  { range, body, slot, head }: LineDraft,
+  target: PullRequestTarget,
+  deliver: boolean,
+  newInputId: InputId,
+) => {
+  const { sequence } = $.model.pullRequests.page
+
+  if (head === null) {
+    return $.model
+  }
+
+  const settle = (error: string | null) =>
+    AppMessage.SettledLinePost({
+      id,
+      sequence,
+      post: { range, body, target, deliver, newInputId },
+      error,
+    })
+
+  return paged($, (page) => startedChange(page, slot)).run(
+    SendPullRequestChange.make({
+      id,
+      target,
+      change: { _tag: 'LineComment', ...range, head, body },
+    }).pipe(
+      Command.match({
+        onSuccess: () => settle(null),
+        onFailure: (error) => settle(requestFailure(error)),
+      }),
+    ),
+  )
+}
+
+const submittedLine = AppDef.update('SubmittedLineComment', ($, { id, newInputId }) => {
+  const draft = lineDraft($, id)
+
+  if (draft === undefined) {
+    return $.model
+  }
+
+  const { range, body, slot, shown } = draft
+  const deliver = shown === undefined || shown.linked?.current === true
+
+  return shown !== undefined && (!deliver || $.model.pullRequests.page.alsoPost)
+    ? postedLine($, id, draft, shown.target, deliver, newInputId)
+    : delivered($, id, linePrompt(range, body, shown?.target), newInputId, (next) =>
+        clearedLine(next, slot, body),
+      )
+})
+
+const settledLine = AppDef.update('SettledLinePost', ($, { id, sequence, post, error }) => {
+  const { range, body, target, deliver, newInputId } = post
+  const slot = lineSlot(id, pullRequestKey(target))
+
+  const next = paged($, (page) => {
+    const current = settledChange(page, sequence, error)
+
+    return error === null
+      ? { ...current, revision: current.revision + 1, alsoPost: false }
+      : current
+  })
+
+  if (error !== null) {
+    return next
+  }
+
+  return $.combine(
+    () => next,
+    ($) =>
+      deliver
+        ? delivered($, id, linePrompt(range, body, target), newInputId, (accepted$) =>
+            clearedLine(accepted$, slot, body),
+          )
+        : clearedLine($, slot, body),
+  )
+})
+
+const pickedFile = ($: Update, path: string) =>
+  paged($, (page) => ({ ...page, file: path, rows: rowLimit, selection: null }))
+
+export const pullRequestPageUpdates = {
+  OpenedPullRequestView: openedView,
+  ShownPullRequest: AppDef.update('ShownPullRequest', ($, { id, target }) =>
+    $.evolve({
+      workerPanel: (panel) =>
+        panel.view === 'Changes' ? panel : openedPullRequestView(panel, 'PullRequest'),
+      pullRequests: () => ({
+        ...$.model.pullRequests,
+        page: {
+          ...$.model.pullRequests.page,
+          shown: { id, target },
+          popover: null,
+          file: null,
+          rows: rowLimit,
+          selection: null,
+          alsoPost: false,
+          reply: null,
+        },
+      }),
+    }),
+  ),
+  ChangedPagePopover: AppDef.update('ChangedPagePopover', ($, { popover }) =>
+    paged($, (page) => ({ ...page, popover })),
+  ),
+  PickedDiffFile: AppDef.update('PickedDiffFile', ($, { path }) => pickedFile($, path)),
+  OpenedConversationDiff: AppDef.update('OpenedConversationDiff', ($, { path }) =>
+    $.combine(
+      ($) => pickedFile($, path),
+      ($) => $.evolve({ workerPanel: (panel) => openedPullRequestView(panel, 'Changes') }),
+    ),
+  ),
+  ShownMoreLines: AppDef.update('ShownMoreLines', ($) =>
+    paged($, (page) => ({ ...page, rows: page.rows + rowLimit })),
+  ),
+  SelectedDiffLine: AppDef.update('SelectedDiffLine', ($, { id, ...line }) => {
+    const shown = shownOf($, id)
+    const slot = lineSlot(id, shown && pullRequestKey(shown.target))
+
+    return sendingChange($.model.pullRequests.page, slot)
+      ? $.model
+      : paged($, (page) => ({ ...page, selection: selectedLines(page.selection, line) })).run(
+          HtmlCommand.focus(LineField, () => Component.noop),
+        )
+  }),
+  ClearedDiffSelection: AppDef.update('ClearedDiffSelection', ($) =>
+    paged($, (page) => ({ ...page, selection: null, alsoPost: false })),
+  ),
+  ToggledGitHubPost: AppDef.update('ToggledGitHubPost', ($) =>
+    paged($, (page) => ({ ...page, alsoPost: !page.alsoPost })),
+  ),
+  OpenedReply: AppDef.update('OpenedReply', ($, { conversation }) =>
+    $.combine(
+      ($) => paged($, (page) => ({ ...page, reply: conversation })),
+      ($) =>
+        conversation === null
+          ? $.model
+          : $.evolve({
+              workerPanel: (panel) => openedPullRequestView(panel, 'PullRequest'),
+            }).run(HtmlCommand.focus(ReplyField, () => Component.noop)),
+    ),
+  ),
+  EditedPageText: AppDef.update('EditedPageText', ($, { slot, text }) =>
+    paged($, (page) => ({ ...page, texts: { ...page.texts, [slot]: text } })),
+  ),
+  RequestedPullRequestChange: requested,
+  SettledPullRequestChange: settled,
+  RefreshedPullRequestPage: refreshed,
+  RequestedConversationHelp: requestedHelp,
+  SubmittedLineComment: submittedLine,
+  SettledLinePost: settledLine,
+}

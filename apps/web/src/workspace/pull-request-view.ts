@@ -1,11 +1,13 @@
+import type { GitHubRemote } from '@harness/contracts/github-links'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { LinkedPullRequest } from '@harness/contracts/pull-request'
 
-import type { StackActions } from './components/PullRequestStackList.ts'
 import type { AgentAction, PullRequestAction } from './pull-request-action.ts'
 import type { LinkForm, PullRequestPanel, PullRequestRequest } from './pull-request-state.ts'
 
-export type PullRequestActions<M> = StackActions<M> & {
+export type PullRequestActions<M> = {
+  readonly pickedThread: (id: ThreadId) => M
+  readonly openedBranch: ((branch: string, repository: GitHubRemote | null) => M) | false
   readonly asked: (action: AgentAction, pullRequest: string | null) => M
   readonly madeReady: (pullRequest: string) => M
   readonly openedMerge: (pullRequest: string) => M

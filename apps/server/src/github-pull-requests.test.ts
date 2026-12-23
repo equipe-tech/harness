@@ -65,11 +65,13 @@ test('reports the latest run of each check instead of a run that was replaced', 
       name: 'CI / validate',
       state: 'Passing',
       url: 'https://github.com/team/app/runs/validate',
+      seconds: 0,
     },
     {
       name: 'CI / diagnose',
       state: 'Skipped',
       url: 'https://github.com/team/app/runs/diagnose',
+      seconds: 0,
     },
   ])
 })

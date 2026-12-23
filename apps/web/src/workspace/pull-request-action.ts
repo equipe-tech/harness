@@ -58,7 +58,7 @@ export const primaryPullRequest = (
   linked.find(({ pullRequest }) => activePullRequest(pullRequest)) ??
   linked[0]
 
-const mergeLanding = (pullRequest: PullRequest): ReadonlyArray<PullRequestLayer> =>
+export const mergeLanding = (pullRequest: PullRequest): ReadonlyArray<PullRequestLayer> =>
   pullRequest.stack?.source === 'Native'
     ? [...openLayersBelow(pullRequest), pullRequest]
     : [pullRequest]
@@ -112,7 +112,7 @@ const hostedHere = ({ source, pullRequest }: LinkedPullRequest, repository: GitH
   `${repository?.owner}/${repository?.name}`.toLowerCase() ===
     `${pullRequest.owner}/${pullRequest.name}`.toLowerCase()
 
-const elsewhere = (
+export const elsewhere = (
   linked: LinkedPullRequest,
   repository: GitHubRemote | null,
 ): ReadonlyArray<Elsewhere> => {

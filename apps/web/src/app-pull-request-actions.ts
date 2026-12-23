@@ -162,28 +162,32 @@ const settledRequest = AppDef.update(
   },
 )
 
-const openedMergeDialog = AppDef.update('OpenedMergeDialog', ($, { id, pullRequest: key }) => {
-  const linked = idleOnCurrent($, id, key)
-  const panel = $.model.pullRequests
+const openedMergeDialog = AppDef.update(
+  'OpenedMergeDialog',
+  ($, { id, pullRequest: key, method }) => {
+    const linked = idleOnCurrent($, id, key)
+    const panel = $.model.pullRequests
 
-  if (linked === undefined || !mergeable(linked)) {
-    return changed($, { menu: null })
-  }
+    if (linked === undefined || !mergeable(linked)) {
+      return changed($, { menu: null })
+    }
 
-  return changed($, {
-    menu: null,
-    notice: null,
-    merge: {
-      id,
-      target: target(linked),
-      ...landingOf(linked),
-      method: methodFor(linked.pullRequest, panel.method),
-      changed: false,
-      sending: false,
-      error: null,
-    },
-  })
-})
+    return changed($, {
+      menu: null,
+      notice: null,
+      page: { ...panel.page, popover: null },
+      merge: {
+        id,
+        target: target(linked),
+        ...landingOf(linked),
+        method: methodFor(linked.pullRequest, method ?? panel.method),
+        changed: false,
+        sending: false,
+        error: null,
+      },
+    })
+  },
+)
 
 const confirmedMerge = AppDef.update('ConfirmedMerge', ($) => {
   const panel = $.model.pullRequests

@@ -11,6 +11,13 @@ const badge = (change: Partial<PullRequestBadge> = {}): PullRequestBadge => ({
   state: 'Open',
   checks: 'Passing',
   attention: null,
+  review: 'None',
+  merge: 'Clean',
+  failing: 0,
+  running: 0,
+  passed: 0,
+  blocker: null,
+  stale: false,
   others: 0,
   ...change,
 })

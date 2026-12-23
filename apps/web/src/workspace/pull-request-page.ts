@@ -1,0 +1,159 @@
+import { ThreadId } from '@harness/contracts/ids'
+import { PullRequestTarget } from '@harness/contracts/pull-request'
+import type { LinkedPullRequest } from '@harness/contracts/pull-request'
+import type { DiffFile } from '@harness/contracts/pull-request-detail'
+import { Schema } from 'effect'
+
+import { rowLimit } from './diff-lines.ts'
+
+const PagePopover = Schema.Literals(['Stack', 'Merge', 'Reviewers', 'ReviewStep'])
+
+export type PagePopover = typeof PagePopover.Type
+
+export const PagePopoverChoice = Schema.NullOr(PagePopover)
+
+export const LineRange = Schema.Struct({
+  path: Schema.NonEmptyString,
+  side: Schema.Literals(['Before', 'After']),
+  from: Schema.Int,
+  to: Schema.Int,
+})
+
+export type LineRange = typeof LineRange.Type
+
+const PageChange = Schema.Struct({
+  slot: Schema.String,
+  sequence: Schema.Natural,
+  status: Schema.Literals(['Pending', 'Failed']),
+  detail: Schema.String,
+})
+
+export const PullRequestPage = Schema.Struct({
+  shown: Schema.NullOr(Schema.Struct({ id: ThreadId, target: PullRequestTarget })),
+  popover: PagePopoverChoice,
+  file: Schema.NullOr(Schema.String),
+  rows: Schema.Natural,
+  selection: Schema.NullOr(LineRange),
+  alsoPost: Schema.Boolean,
+  reply: Schema.NullOr(Schema.String),
+  texts: Schema.Record(Schema.String, Schema.String),
+  viewed: Schema.Record(Schema.String, Schema.Boolean),
+  changes: Schema.Array(PageChange),
+  sequence: Schema.Natural,
+  revision: Schema.Natural,
+})
+
+export type PullRequestPage = typeof PullRequestPage.Type
+
+export const emptyPullRequestPage: PullRequestPage = {
+  shown: null,
+  popover: null,
+  file: null,
+  rows: rowLimit,
+  selection: null,
+  alsoPost: false,
+  reply: null,
+  texts: {},
+  viewed: {},
+  changes: [],
+  sequence: 0,
+  revision: 0,
+}
+
+export const leftPage = (page: PullRequestPage): PullRequestPage => ({
+  ...page,
+  shown: null,
+  popover: null,
+  file: null,
+  rows: rowLimit,
+  selection: null,
+  alsoPost: false,
+  reply: null,
+})
+
+export const commentSlot = (key: string) => `comment:${key}`
+
+export const replySlot = (conversation: string) => `reply:${conversation}`
+
+export const resolveSlot = (conversation: string) => `resolve:${conversation}`
+
+export const lineSlot = (id: ThreadId, key: string | undefined) => `line:${id}:${key ?? 'local'}`
+
+export const actionSlot = (key: string) => `action:${key}`
+
+export const viewedSlot = (key: string, path: string) => `viewed:${key}:${path}`
+
+export const changeOf = ({ changes }: PullRequestPage, slot: string) =>
+  changes.find((change) => change.slot === slot)
+
+export const sendingChange = (page: PullRequestPage, slot: string) =>
+  changeOf(page, slot)?.status === 'Pending'
+
+export const startedChange = (page: PullRequestPage, slot: string): PullRequestPage => ({
+  ...page,
+  popover: null,
+  sequence: page.sequence + 1,
+  changes: [
+    ...page.changes.filter((change) => change.slot !== slot),
+    { slot, sequence: page.sequence, status: 'Pending', detail: '' },
+  ],
+})
+
+export const settledChange = (
+  page: PullRequestPage,
+  sequence: number,
+  error: string | null,
+): PullRequestPage => ({
+  ...page,
+  changes:
+    error === null
+      ? page.changes.filter((change) => change.sequence !== sequence)
+      : page.changes.map((change) =>
+          change.sequence === sequence
+            ? { ...change, status: 'Failed' as const, detail: error }
+            : change,
+        ),
+})
+
+export const withoutText = (page: PullRequestPage, slot: string, sent: string): PullRequestPage =>
+  page.texts[slot]?.trim() === sent
+    ? {
+        ...page,
+        texts: Object.fromEntries(Object.entries(page.texts).filter(([key]) => key !== slot)),
+      }
+    : page
+
+export const selectedLines = (
+  selection: LineRange | null,
+  {
+    path,
+    side,
+    line,
+    extend,
+  }: Pick<LineRange, 'path' | 'side'> & {
+    readonly line: number
+    readonly extend: boolean
+  },
+): LineRange => {
+  if (extend && selection?.path === path && selection.side === side) {
+    return {
+      path,
+      side,
+      from: Math.min(selection.from, line),
+      to: line < selection.from ? selection.to : line,
+    }
+  }
+
+  return { path, side, from: line, to: line }
+}
+
+export const shownFile = (files: ReadonlyArray<DiffFile>, path: string | null) =>
+  files.find((file) => file.path === path) ?? files[0]
+
+export const isViewed = ({ viewed }: PullRequestPage, key: string, file: DiffFile) =>
+  viewed[viewedSlot(key, file.path)] ?? file.viewed ?? false
+
+export type ShownPullRequest = {
+  readonly target: PullRequestTarget
+  readonly linked: LinkedPullRequest | undefined
+}

@@ -8,7 +8,7 @@ import { WorkspaceError } from './workspace-error.ts'
 
 const PullRequestNumber = Schema.Int.check(Schema.isGreaterThan(0))
 
-const CommitId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40,64}$/u))
+export const CommitId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40,64}$/u))
 
 export const PullRequestTarget = Schema.Struct({
   owner: GitHubSegment,
@@ -26,7 +26,7 @@ const PullRequestAttention = Schema.Literals(['Conflict', 'Checks', 'Review', 'B
 
 type PullRequestAttention = typeof PullRequestAttention.Type
 
-const MergeMethod = Schema.Literals(['Merge', 'Squash', 'Rebase'])
+export const MergeMethod = Schema.Literals(['Merge', 'Squash', 'Rebase'])
 
 export type MergeMethod = typeof MergeMethod.Type
 
@@ -34,6 +34,8 @@ const PullRequestCheck = Schema.Struct({
   name: Schema.NonEmptyString,
   state: Schema.Literals(['Pending', 'Passing', 'Failing', 'Skipped']),
   url: Schema.NullOr(Schema.String),
+  summary: Schema.optionalKey(Schema.String),
+  seconds: Schema.optionalKey(Schema.Natural),
 })
 
 export type PullRequestCheck = typeof PullRequestCheck.Type
@@ -89,6 +91,13 @@ export const PullRequestBadge = Schema.Struct({
   state: PullRequestState,
   checks: ChecksState,
   attention: Schema.NullOr(PullRequestAttention),
+  review: PullRequestLayer.fields.review,
+  merge: PullRequestLayer.fields.merge,
+  failing: Schema.Natural,
+  running: Schema.Natural,
+  passed: Schema.Natural,
+  blocker: Schema.NullOr(PullRequestNumber),
+  stale: Schema.Boolean,
   stack: Schema.optionalKey(
     Schema.Struct({ position: PullRequestNumber, size: PullRequestNumber }),
   ),

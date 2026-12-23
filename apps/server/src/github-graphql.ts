@@ -25,7 +25,7 @@ export type GitHubReply = {
   readonly failure: GitHubFailure
 }
 
-type GitHubInput = Readonly<Record<string, string | number | Readonly<Record<string, string>>>>
+export type GitHubInput = Readonly<Record<string, Schema.Json>>
 
 type Output = { readonly stdout: string; readonly stderr: string; readonly code: number }
 
@@ -199,7 +199,7 @@ export const gitHubTransport = (command: string) =>
         JSON.stringify({ query, variables }),
       )
 
-    const rest = (method: 'GET' | 'PUT', path: string, body?: GitHubInput) =>
+    const rest = (method: 'GET' | 'POST' | 'PUT', path: string, body?: GitHubInput) =>
       send(
         [
           'api',
