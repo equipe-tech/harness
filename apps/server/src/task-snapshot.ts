@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 
 import type { IsolatedTask } from '@harness/agent-loop/task-checkouts'
+import type { ThreadId } from '@harness/contracts/ids'
 import { ByteSize, Data, Effect, FileSystem, Option } from 'effect'
 
 import { git } from './git-checkout.ts'
@@ -27,6 +28,7 @@ export const taskRefs = ({ worker, runId, toolCallId }: IsolatedTask) => {
     .slice(0, 16)
 
   return {
+    start: `refs/harness/tasks/${worker}/${task}/start`,
     base: `refs/harness/tasks/${worker}/${task}/base`,
     result: `refs/harness/tasks/${worker}/${task}/result`,
   }
@@ -45,19 +47,23 @@ export const createRef = (repository: string, ref: string, commit: string) =>
     ),
   )
 
-const treeOf = (directory: string, commit: string) =>
+export const treeOf = (directory: string, commit: string) =>
   git(directory, ['rev-parse', '--verify', `${commit}^{tree}`])
 
 const stagedTree = Effect.fnUntraced(function* (directory: string, index?: string) {
   const env = index === undefined ? undefined : { GIT_INDEX_FILE: index }
 
-  yield* git(directory, ['add', '-A'], undefined, env)
+  yield* git(directory, ['add', '-A', '--sparse'], undefined, env)
 
   const entries = yield* git(directory, ['ls-files', '--stage', '-z'], undefined, env)
 
-  if (/(?:^|\0)160000 /u.test(entries)) {
+  const nested = entries
+    .split('\0')
+    .flatMap((entry) => (entry.startsWith('160000 ') ? [entry.slice(entry.indexOf('\t') + 1)] : []))
+
+  if (nested.length > 0) {
     return yield* new TaskCheckoutRefused({
-      message: 'isolate does not support submodules or nested repositories.',
+      message: `isolate does not support submodules or nested repositories: ${nested.slice(0, 5).join(', ')}.`,
     })
   }
 
@@ -157,7 +163,7 @@ export const snapshotCheckout = Effect.fnUntraced(function* (directory: string, 
 export const captureResult = Effect.fnUntraced(function* (
   repository: string,
   worktree: string | undefined,
-  { base, ref, message }: { readonly base: string; readonly ref: string; readonly message: string },
+  { head, ref, message }: { readonly head: string; readonly ref: string; readonly message: string },
 ) {
   const saved = yield* readRef(repository, ref)
   const tree = worktree === undefined ? undefined : yield* stagedTree(worktree)
@@ -165,7 +171,7 @@ export const captureResult = Effect.fnUntraced(function* (
   const commit = Option.isSome(saved)
     ? saved.value
     : worktree === undefined || tree === undefined
-      ? base
+      ? head
       : yield* commitTree(worktree, tree, yield* readRef(worktree, 'HEAD'), message)
 
   const result = yield* createRef(repository, ref, commit)
@@ -175,6 +181,30 @@ export const captureResult = Effect.fnUntraced(function* (
   }
 
   return result
+})
+
+export const preserveWorktree = Effect.fnUntraced(function* (
+  worktree: string,
+  saved: string,
+  worker: ThreadId,
+) {
+  const tree = yield* stagedTree(worktree)
+  const parent = yield* readRef(worktree, 'HEAD')
+
+  const commit = yield* commitTree(
+    worktree,
+    tree,
+    parent,
+    `harness: unsaved work of worker ${worker}`,
+  )
+
+  if (commit !== saved) {
+    yield* createRef(worktree, `refs/harness/tasks/${worker}/removed/${commit}`, commit)
+
+    yield* git(worktree, ['update-ref', '--no-deref', 'HEAD', commit])
+  }
+
+  return commit
 })
 
 const quoted = (path: string) => `'${path.replaceAll("'", String.raw`'\''`)}'`

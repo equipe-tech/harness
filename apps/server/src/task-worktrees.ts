@@ -6,24 +6,28 @@ import { projectRunTasks, projectThreadRun } from '@harness/agent-loop/thread-st
 import type { DelegatedTask } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
-import type { ThreadId } from '@harness/contracts/ids'
+import type { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, FileSystem, Layer, Option, RcMap, Semaphore } from 'effect'
 
 import { git } from './git-checkout.ts'
-import { escapeXml } from './prompt-listing.ts'
+import { isolatedPrompt } from './task-prompt.ts'
 import {
   captureResult,
   changedFiles,
   createRef,
   integrationCommand,
+  preserveWorktree,
   readRef,
   snapshotCheckout,
   TaskCheckoutRefused,
   taskRefs,
+  treeOf,
 } from './task-snapshot.ts'
 
-type TaskWorktree = Parameters<ThreadCatalog['Service']['taskWorktrees']['save']>[0]
+type TaskWorktree = NonNullable<
+  Effect.Success<ReturnType<ThreadCatalog['Service']['taskWorktrees']['find']>>
+>
 
 const failureText = (error: unknown) => {
   if (typeof error !== 'object' || error === null) {
@@ -37,19 +41,23 @@ const failureText = (error: unknown) => {
   return 'message' in error ? String(error.message).replace(/\.$/u, '') : String(error)
 }
 
-const isolatedPrompt = (prompt: string, { root, path, prefix }: TaskWorktree, cwd: string) => {
-  const logical = prefix === '' ? cwd : cwd.slice(0, -(prefix.length + 1))
+const startAttempts = 3
 
-  const rewritten = [...new Set([root, logical])].reduce(
-    (text, from) =>
-      text
-        .replaceAll(`${from}/`, `${path}/`)
-        .replaceAll(`${escapeXml(from)}/`, `${escapeXml(path)}/`),
-    prompt,
-  )
+const callKey = ({
+  worker,
+  runId,
+  toolCallId,
+}: {
+  readonly worker: ThreadId
+  readonly runId: RunId
+  readonly toolCallId: ToolCallId
+}) => JSON.stringify([worker, runId, toolCallId])
 
-  return `${rewritten}\n\n# Isolated worktree\n\nYou work in your own Git worktree at ${path}. It started as a branchless snapshot of ${root}, with its uncommitted and untracked files. Do not edit files in ${root}. Ignored files, such as installed dependencies and .env, are absent. You do not need to commit. Harness saves your result.`
-}
+const earlierNote = (base: string, start: string) =>
+  `This command also includes changes of earlier tasks of this worker that no reply reported to you. If you already applied them, replace ${base} with ${start} in the command.`
+
+const unclean = (path: string) => (error: unknown) =>
+  Effect.logWarning('Could not clean up a task worktree.', { path, error })
 
 export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
   database: string,
@@ -95,13 +103,13 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
       return row.path
     }
 
-    if (row.ready && (yield* fs.exists(row.path))) {
-      return yield* new TaskCheckoutRefused({
-        message: `The worktree ${row.path} lost its .git file.`,
-      })
+    if (!row.ready) {
+      return undefined
     }
 
-    return undefined
+    const lost = (yield* fs.exists(row.path)) ? 'lost its .git file' : 'is gone'
+
+    return yield* new TaskCheckoutRefused({ message: `The worktree ${row.path} ${lost}.` })
   })
 
   const ensure = Effect.fnUntraced(function* (row: TaskWorktree) {
@@ -132,6 +140,28 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
     yield* catalog.taskWorktrees.setReady(row.worker, true)
   })
 
+  const attempts = new Map<string, number>()
+
+  const prepared = (row: TaskWorktree, call: string) =>
+    ensure(row).pipe(
+      Effect.as(true),
+      Effect.catch((error) => {
+        const attempt = (attempts.get(call) ?? 0) + 1
+
+        attempts.set(call, attempt)
+
+        return attempt < startAttempts
+          ? Effect.fail(error)
+          : catalog.taskWorktrees
+              .setFailure(
+                row.worker,
+                call,
+                `Worker ${row.worker} could not start. Git could not create its worktree in ${startAttempts} attempts: ${failureText(error)}\nCall message_worker to try again.`,
+              )
+              .pipe(Effect.as(false))
+      }),
+    )
+
   const capture = Effect.fnUntraced(function* (task: IsolatedTask, partial: boolean) {
     const row = yield* saved(task.worker)
     const refs = taskRefs(task)
@@ -143,8 +173,11 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
 
     yield* closeCommandSessions(task.worker)
 
-    const result = yield* captureResult(row.repository, yield* checkedOut(row), {
-      base: base.value,
+    const done = Option.isSome(yield* readRef(row.repository, refs.result))
+    const worktree = done && !(yield* present(row)) ? undefined : yield* checkedOut(row)
+
+    const result = yield* captureResult(row.repository, worktree, {
+      head: row.head,
       ref: refs.result,
       message: `harness: ${partial ? 'partial result' : 'result'} of worker ${task.worker}`,
     })
@@ -199,7 +232,22 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
       yield* captureLatest(coordinator, tasks)
 
       if (remove && (yield* present(row))) {
-        yield* git(row.repository, ['worktree', 'remove', row.path])
+        yield* closeCommandSessions(worker)
+
+        const { head } = yield* saved(worker)
+
+        yield* catalog.taskWorktrees.setHead(
+          worker,
+          yield* preserveWorktree(row.path, head, worker),
+        )
+
+        yield* git(row.repository, [
+          '-c',
+          'status.showUntrackedFiles=all',
+          'worktree',
+          'remove',
+          row.path,
+        ])
 
         yield* catalog.taskWorktrees.setReady(worker, false)
       }
@@ -209,16 +257,16 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
     Effect.gen(function* () {
       const thread = Option.getOrUndefined(yield* catalog.find(row.coordinator))
 
-      yield* sweep(row.coordinator, row.worker, thread === undefined || thread.archivedAt !== null)
+      const remove = thread === undefined || thread.archivedAt !== null
 
-      if (thread === undefined && !(yield* present(yield* saved(row.worker)))) {
+      yield* sweep(row.coordinator, row.worker, remove).pipe(Effect.catch(unclean(row.path)))
+
+      const { ready, path } = yield* saved(row.worker)
+
+      if (thread === undefined && !(ready && (yield* fs.exists(path)))) {
         yield* catalog.taskWorktrees.forget(row.worker)
       }
-    }).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning('Could not clean up a task worktree.', { path: row.path, error }),
-      ),
-    )
+    }).pipe(Effect.catch(unclean(row.path)))
 
   const snapshot: TaskCheckouts['snapshot'] = (task) =>
     Effect.gen(function* () {
@@ -247,7 +295,6 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
         prefix,
         path,
         head: base,
-        ready: false,
       })
 
       return base
@@ -263,41 +310,60 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
       ),
     )
 
+  const unsaved = (worker: ThreadId) => (error: unknown) =>
+    Effect.gen(function* () {
+      const path = (yield* saved(worker)).path
+      const kept = (yield* fs.exists(path)) ? ` Its files are in ${path}.` : ''
+
+      return `Could not save the result of worker ${worker}: ${failureText(error)}.${kept}`
+    }).pipe(
+      Effect.orElseSucceed(
+        () => `Could not save the result of worker ${worker}: ${failureText(error)}.`,
+      ),
+      Effect.map((text) => ({ text, confirm: Effect.void })),
+    )
+
   const finish: TaskCheckouts['finish'] = (task, partial) =>
     Effect.gen(function* () {
       const captured = yield* capture(task, partial)
 
       if (Option.isNone(captured)) {
-        return `Worker ${task.worker} never started in its worktree, so it saved no result.`
+        return {
+          text: `Worker ${task.worker} never started in its worktree, so it saved no result.`,
+          confirm: Effect.void,
+        }
       }
 
       const { row, base, ref, result } = captured.value
       const { count, lines } = yield* changedFiles(row.repository, base, result)
+      const start = Option.getOrUndefined(yield* readRef(row.repository, taskRefs(task).start))
 
-      return [
+      const text = [
         `Worker ${task.worker} ran in its own worktree, isolated from your checkout.${partial ? ' Its result is partial, because it did not finish.' : ''}`,
         `Worktree: ${row.path}\nBase: ${base}\nResult: ${result}\nRef: ${ref}`,
         ...(count === 0
           ? ['Changed files: none.']
           : [
+              `To integrate, run this command in your checkout:\n${integrationCommand(row.root, base, result)}\nIf it fails, run git status before you continue, because some files can already be changed or deleted. Add --reject after apply to apply what fits and write the rest to .rej files.`,
+              ...(start === undefined ? [] : [earlierNote(base, start)]),
               `Changed files (${count}):\n${lines.join('\n')}`,
-              `To integrate, run this command in your checkout:\n${integrationCommand(row.root, base, result)}\nIf it fails, nothing changed. Add --reject after apply to apply what fits and write the rest to .rej files.`,
             ]),
         'The worker does not see changes that you made after its first snapshot.',
       ].join('\n\n')
-    }).pipe(
-      serialized(task.worker),
-      Effect.catch((error) =>
-        catalog.taskWorktrees.find(task.worker).pipe(
-          Effect.map((row) => row?.path),
-          Effect.orElseSucceed(() => undefined),
-          Effect.map(
-            (path) =>
-              `Could not save the result of worker ${task.worker}: ${failureText(error)}${path === undefined ? '' : `. Its files are in ${path}.`}`,
-          ),
-        ),
-      ),
-    )
+
+      const confirm =
+        count === 0
+          ? Effect.void
+          : catalog.taskWorktrees
+              .setReported(task.worker, result)
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning('Could not record a reported worker result.', { error }),
+                ),
+              )
+
+      return { text, confirm }
+    }).pipe(serialized(task.worker), Effect.catch(unsaved(task.worker)))
 
   const describe: TaskCheckouts['describe'] = (task) =>
     Effect.gen(function* () {
@@ -309,13 +375,25 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
         return `It works in its own worktree ${path}. Its new task has not started there.`
       }
 
-      return `It works in its own worktree ${path}, from base ${base}. Its partial work is saved as ${refs.result} after it stops. To integrate it then, run this command in your checkout:\n${integrationCommand(root, base, refs.result)}`
+      const start = Option.getOrUndefined(yield* readRef(repository, refs.start))
+      const earlier = start === undefined ? '' : `\n${earlierNote(base, start)}`
+
+      return `It works in its own worktree ${path}, from base ${base}. Its partial work is saved as ${refs.result} after it stops. If that ref is missing then, the save failed and the files stay in the worktree. To integrate it, run this command in your checkout:\n${integrationCommand(root, base, refs.result)}${earlier}`
     }).pipe(Effect.orElseSucceed(() => 'It works in its own worktree.'))
+
+  const startFailure: TaskCheckouts['startFailure'] = (call) =>
+    saved(call.worker).pipe(
+      Effect.map((row) =>
+        row.failedCall === callKey(call) ? (row.failure ?? undefined) : undefined,
+      ),
+      Effect.orElseSucceed(() => undefined),
+    )
 
   return {
     snapshot,
     finish,
     describe,
+    startFailure,
     place: (coordinator: ThreadId, worker: ThreadId) =>
       Effect.gen(function* () {
         const row = yield* saved(worker)
@@ -323,20 +401,25 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
 
         return {
           cwd: join(row.path, row.prefix),
-          systemPrompt: isolatedPrompt(thread.systemPrompt, row, thread.cwd),
+          systemPrompt: yield* isolatedPrompt(thread, row, home).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+          ),
           project: thread.project ?? thread.cwd,
         }
       }),
-    begin: (coordinator: ThreadId, task: DelegatedTask) =>
+    begin: (coordinator: ThreadId, task: DelegatedTask, call: Parameters<typeof callKey>[0]) =>
       Effect.gen(function* () {
         const row = yield* saved(task.worker)
+        const key = callKey(call)
 
-        yield* ensure(row)
+        if (row.failedCall === key || !(yield* prepared(row, key))) {
+          return false
+        }
 
         const refs = taskRefs(isolatedTask(coordinator, task))
 
         if (Option.isSome(yield* readRef(row.repository, refs.base))) {
-          return
+          return true
         }
 
         const { tasks } = yield* delegations(coordinator, task.worker)
@@ -350,7 +433,15 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
           ),
         )
 
-        yield* createRef(row.repository, refs.base, (yield* saved(task.worker)).head)
+        const { head, reported } = yield* saved(task.worker)
+
+        if ((yield* treeOf(row.repository, head)) !== (yield* treeOf(row.repository, reported))) {
+          yield* createRef(row.repository, refs.start, head)
+        }
+
+        yield* createRef(row.repository, refs.base, reported)
+
+        return true
       }).pipe(serialized(task.worker)),
     settle: (coordinator: ThreadId, worker: ThreadId) => sweep(coordinator, worker, false),
     release: (coordinator: ThreadId) =>

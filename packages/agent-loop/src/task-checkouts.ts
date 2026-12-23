@@ -17,7 +17,11 @@ export type IsolatedTask = {
 export type TaskCheckouts = {
   readonly snapshot: (task: IsolatedTask) => Effect.Effect<string, ToolFailure>
   readonly describe: (task: IsolatedTask) => Effect.Effect<string>
-  readonly finish: (task: IsolatedTask, partial: boolean) => Effect.Effect<string>
+  readonly finish: (
+    task: IsolatedTask,
+    partial: boolean,
+  ) => Effect.Effect<{ readonly text: string; readonly confirm: Effect.Effect<void> }>
+  readonly startFailure: (call: IsolatedTask) => Effect.Effect<string | undefined>
 }
 
 export const isolatedTask = (
@@ -61,19 +65,23 @@ export const withTaskResult = (
   task: DelegatedTask,
   outcome: ToolOutcome,
 ) => {
+  const unchanged = { outcome, confirm: Effect.void }
+
   if (checkouts === undefined || task.isolation === undefined) {
-    return Effect.succeed(outcome)
+    return Effect.succeed(unchanged)
   }
 
   return checkouts.finish(isolatedTask(coordinator, task), outcome._tag !== 'Completed').pipe(
-    Effect.map((result): ToolOutcome => {
+    Effect.map(({ text, confirm }) => {
       if (outcome._tag === 'Completed') {
-        return { ...outcome, content: `${result}\n\n${String(outcome.content)}` }
+        const content = `${text}\n\n${String(outcome.content)}`
+
+        return { outcome: { ...outcome, content }, confirm }
       }
 
       return outcome._tag === 'Failed'
-        ? { ...outcome, message: `${result}\n\n${outcome.message}` }
-        : outcome
+        ? { outcome: { ...outcome, message: `${text}\n\n${outcome.message}` }, confirm }
+        : unchanged
     }),
   )
 }

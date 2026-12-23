@@ -567,6 +567,53 @@ const ownerlessCoordinator = (id: ThreadId, owned = () => false) =>
     }
   })
 
+const isolatedParked = parked.map((event) =>
+  event._tag === 'TaskDelegated' ? { ...event, isolation: { base: 'base' } } : event,
+)
+
+test.each([
+  ['before it submits the task', [], []],
+  ['and stops the run that already took the task', accepted, [worker]],
+])(
+  'continues the coordinator for a worktree that cannot be created %s',
+  async (_name, saved, stopped) => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { database, cwd, id } = yield* savedTask(saved, isolatedParked)
+        const started = yield* Queue.unbounded<ThreadId>()
+        const cancelled = yield* Queue.unbounded<ThreadId>()
+        const { isRunning, reconcileBeforeTick } = yield* ownerlessCoordinator(id)
+
+        const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+          ...noCancellation,
+          cancel: (thread) => Effect.as(Queue.offer(cancelled, thread), Option.none()),
+          checkouts: {
+            ...noCheckouts,
+            place: () => Effect.succeed({ cwd, systemPrompt: '', project: cwd }),
+            begin: () => Effect.succeed(false),
+          },
+          submit: ({ id: thread }) => Effect.as(Queue.offer(started, thread), taskInput),
+          resume: (thread) => Effect.asVoid(Queue.offer(started, thread)),
+          isRunning,
+        })
+
+        yield* Effect.forkScoped(tasks.watch)
+
+        yield* reconcileBeforeTick(tasks.wake)
+
+        return {
+          id,
+          started: yield* Queue.clear(started),
+          cancelled: yield* Queue.clear(cancelled),
+        }
+      }).pipe(Effect.provide(TestClock.layer())),
+    )
+
+    expect(observed.started).toEqual([observed.id])
+    expect(observed.cancelled).toEqual(stopped)
+  },
+)
+
 test('delivers pending calls while the coordinator runs and resumes it only afterwards', async () => {
   const observed = await run(
     Effect.gen(function* () {

@@ -112,6 +112,9 @@ export const makeDelegatedTasks = <E>(
         return 'Pending' as const
       })
 
+    const startable = (coordinator: ThreadId, { task }: OpenTask, call: WorkerCall) =>
+      task.isolation ? execution.checkouts.begin(coordinator, task, call) : Effect.succeed(true)
+
     const deliver = (
       coordinator: ThreadId,
       task: OpenTask,
@@ -136,8 +139,10 @@ export const makeDelegatedTasks = <E>(
           return 'Replied'
         }
 
-        if (task.task.isolation) {
-          yield* execution.checkouts.begin(coordinator, task.task)
+        if (!(yield* startable(coordinator, task, call))) {
+          yield* stops.stopStaleWork(worker, events, [], 'Delivery')
+
+          return 'Replied'
         }
 
         if (submittedInput(events, inputId) === undefined) {

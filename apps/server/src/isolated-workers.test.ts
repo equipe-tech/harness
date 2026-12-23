@@ -220,7 +220,9 @@ test('saves the partial work of a stopped worker before the same worker takes it
 
       expect(content(last, 'stop')).toContain('refs/harness/tasks/')
       expect(content(last, 'stop')).not.toContain('share your working directory')
-      expect(report(last, 'redirect')).toContain('Changed files (1):\nA more.txt\n')
+      expect(report(last, 'redirect')).toContain('Changed files (2):\nA more.txt\nA partial.txt\n')
+
+      expect(report(last, 'redirect')).toContain('changes of earlier tasks of this worker')
 
       const refs = yield* harnessRefs(root)
 
@@ -230,6 +232,7 @@ test('saves the partial work of a stopped worker before the same worker takes it
 
       expect(commits.map((files) => files.split('\n')).sort((a, b) => a.length - b.length)).toEqual(
         [
+          ['shared.txt'],
           ['shared.txt'],
           ['partial.txt', 'shared.txt'],
           ['partial.txt', 'shared.txt'],
@@ -339,7 +342,7 @@ test('saves cancelled work, removes the worktree on archive, and recreates it fo
 
       const last = yield* Deferred.await(continued)
 
-      expect(report(last, 'again')).toContain('Changed files (1):\nA more.txt\n')
+      expect(report(last, 'again')).toContain('Changed files (2):\nA more.txt\nA partial.txt\n')
       expect(yield* fs.readFileString(join(worktree(worker), 'more.txt'))).toBe('partial\n')
       expect((yield* savedThreadEvents(database, worker)).at(-1)?._tag).toBe('RunEnded')
 

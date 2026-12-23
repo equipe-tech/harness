@@ -13,6 +13,9 @@ const TaskWorktree = Schema.Struct({
   prefix: Schema.String,
   path: Schema.NonEmptyString,
   head: Schema.NonEmptyString,
+  reported: Schema.NonEmptyString,
+  failedCall: Schema.NullOr(Schema.String),
+  failure: Schema.NullOr(Schema.String),
   ready: Schema.BooleanFromBit,
 })
 
@@ -25,6 +28,9 @@ export const createTaskWorktrees = (sql: SqlClient.SqlClient) => sql`
     prefix TEXT NOT NULL,
     path TEXT NOT NULL,
     head TEXT NOT NULL,
+    reported TEXT NOT NULL,
+    failedCall TEXT,
+    failure TEXT,
     ready INTEGER NOT NULL DEFAULT 0
   ) WITHOUT ROWID
 `
@@ -54,10 +60,15 @@ export const storedTaskWorktrees = (sql: SqlClient.SqlClient) => {
       prefix,
       path,
       head,
-    }: typeof TaskWorktree.Type) =>
+    }: Pick<
+      typeof TaskWorktree.Type,
+      'worker' | 'coordinator' | 'repository' | 'root' | 'prefix' | 'path' | 'head'
+    >) =>
       sql`
-        INSERT INTO task_worktrees (worker, coordinator, repository, root, prefix, path, head)
-        VALUES (${worker}, ${coordinator}, ${repository}, ${root}, ${prefix}, ${path}, ${head})
+        INSERT INTO task_worktrees
+          (worker, coordinator, repository, root, prefix, path, head, reported)
+        VALUES
+          (${worker}, ${coordinator}, ${repository}, ${root}, ${prefix}, ${path}, ${head}, ${head})
         ON CONFLICT (worker) DO NOTHING
       `.pipe(Effect.asVoid, Effect.mapError(onUpdateError)),
     setHead: (worker: ThreadId, head: string) =>
@@ -65,6 +76,16 @@ export const storedTaskWorktrees = (sql: SqlClient.SqlClient) => {
         Effect.asVoid,
         Effect.mapError(onUpdateError),
       ),
+    setReported: (worker: ThreadId, reported: string) =>
+      sql`UPDATE task_worktrees SET reported = ${reported} WHERE worker = ${worker}`.pipe(
+        Effect.asVoid,
+        Effect.mapError(onUpdateError),
+      ),
+    setFailure: (worker: ThreadId, failedCall: string, failure: string) =>
+      sql`
+        UPDATE task_worktrees SET failedCall = ${failedCall}, failure = ${failure}
+        WHERE worker = ${worker}
+      `.pipe(Effect.asVoid, Effect.mapError(onUpdateError)),
     setReady: (worker: ThreadId, ready: boolean) =>
       sql`UPDATE task_worktrees SET ready = ${ready ? 1 : 0} WHERE worker = ${worker}`.pipe(
         Effect.asVoid,

@@ -41,6 +41,8 @@ const withDelegation = <A, E>(
 const recording = () => {
   const snapshots: Array<string> = []
   const finished: Array<readonly [string, boolean, ReadonlyArray<string>]> = []
+  const confirmed: Array<ReadonlyArray<string>> = []
+  const failures = new Map<string, string>()
 
   const checkouts = (history: Effect.Effect<ReadonlyArray<string>>): TaskCheckouts => ({
     snapshot: ({ toolCallId }) =>
@@ -56,11 +58,16 @@ const recording = () => {
       Effect.map(history, (tags) => {
         finished.push([toolCallId, partial, tags])
 
-        return `Result of ${toolCallId}.`
+        const confirm = Effect.map(history, (recorded) => {
+          confirmed.push(recorded)
+        })
+
+        return { text: `Result of ${toolCallId}.`, confirm }
       }),
+    startFailure: ({ toolCallId }) => Effect.sync(() => failures.get(toolCallId)),
   })
 
-  return { snapshots, finished, checkouts }
+  return { snapshots, finished, confirmed, failures, checkouts }
 }
 
 const delegate = (
@@ -227,6 +234,8 @@ test('saves the result before the task finishes and puts it ahead of the worker 
       expect(seen).toContain('TaskDelegated')
       expect(seen).not.toContain('TaskFinished')
       expect(yield* tags(store)).toContain('TaskFinished')
+      expect(port.confirmed).toHaveLength(1)
+      expect(port.confirmed[0]).toContain('TaskFinished')
 
       expect(provider.requestAt(2).messages).toContainEqual(
         expect.objectContaining({
@@ -241,6 +250,43 @@ test('saves the result before the task finishes and puts it ahead of the worker 
       )
     }),
     port.checkouts(Effect.suspend(() => history)),
+  )
+})
+
+test('settles a task that cannot start with one failed result', async () => {
+  const port = recording()
+
+  const provider = scriptedProvider([calls(() => delegate('first')), says('It did not start.')])
+
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* start
+
+      port.failures.set('first', 'Git could not create the worktree.')
+
+      yield* loop.run(thread)
+
+      yield* loop.run(thread)
+
+      const events = yield* store.read(thread)
+
+      expect(events.filter(({ _tag }) => _tag === 'TaskFinished')).toHaveLength(1)
+
+      expect(events.filter(({ _tag }) => _tag === 'ToolCallFinished')).toMatchObject([
+        {
+          toolCallId: 'first',
+          outcome: { _tag: 'Failed', message: 'Git could not create the worktree.' },
+        },
+      ])
+
+      expect(provider.requests).toHaveLength(2)
+      expect(port.finished).toEqual([])
+    }),
+    port.checkouts(Effect.succeed([])),
   )
 })
 

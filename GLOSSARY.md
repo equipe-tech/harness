@@ -103,7 +103,7 @@ The linked worktree of a worker that its coordinator delegated with `isolate`. I
 _Avoid_: Worktree, which names the checkout of a thread. Sandbox
 
 **Task snapshot**:
-The commit of a coordinator's checkout, with uncommitted and untracked files, that an isolated task starts from. It is the base of the task.
+The commit of a coordinator's checkout, with uncommitted and untracked files, that the first isolated task of a worker starts from. It is the base of that task.
 _Avoid_: Stash, checkpoint
 
 **Task result**:

@@ -17,18 +17,20 @@ ADR-0031 rejected a worktree for each worker because a project need not be a Git
 `delegate` takes `isolate: true`. Such a worker runs in its own linked Git worktree that starts from a snapshot of the coordinator's checkout, and its reply tells the coordinator how to apply its changes. The default stays the shared directory.
 
 1. After the tools of the response finished, and before it records the delegation, the loop asks an optional checkout port for a snapshot. `TaskDelegated` records its commit as `isolation.base`. A failed snapshot is a tool error for that call, and the other delegations of the response go ahead. A loop without the port and a read-only role refuse `isolate`.
-2. The snapshot holds the tracked, staged, and untracked content of the checkout, without ignored files. It is built in a copy of the index, so the index, `HEAD`, stash, files, and configuration of the coordinator do not change. It is refused outside a Git working tree, with unmerged files, with submodules or nested repositories, and with more than 4096 untracked files or 128 MiB of them.
-3. Snapshots and results are commits under `refs/harness/tasks/<worker>/<task>/base` and `result`. They are never branches. Each ref is created once.
-4. The server keeps one row per isolated worker in `task_worktrees` and writes it before it adds the worktree, under `~/.harness/task-worktrees/<repository>/<worker>`. The worker's working directory is that worktree, plus the subdirectory of the coordinator. Its system prompt is the coordinator's, with paths into the coordinator's checkout rewritten, and a note about the isolation.
-5. A result is saved before `TaskFinished`, for a worker that finished, failed, or was cancelled. The server closes the command sessions of the worker first. The reply starts with the worktree path, the base, the result, up to 50 changed files, and one command that applies the difference to the coordinator's checkout without a commit. A result that cannot be saved is reported in the reply with the path and reason, and the task still finishes. It does not block the worker's next task, whose result then holds those changes too.
+2. The snapshot holds the tracked, staged, and untracked content of the checkout, without ignored files. It is built in a copy of the index, so the index, `HEAD`, stash, files, and configuration of the coordinator do not change. It is refused outside a Git working tree, with unmerged files, with submodules or nested repositories, and with more than 4096 untracked files or 128 MiB of them. In a sparse checkout it keeps the files outside the sparse patterns.
+3. Snapshots and results are commits under `refs/harness/tasks/<worker>/<task>/`, in `base`, `result`, and `start` when the worktree holds work that the base does not. Files that no result holds are saved under `refs/harness/tasks/<worker>/removed/` before a removal. None of these are branches. Each ref is created once.
+4. The server keeps one row per isolated worker in `task_worktrees` and writes it before it adds the worktree, under `~/.harness/task-worktrees/<repository>/<worker>`. The worker's working directory is that worktree, plus the subdirectory of the coordinator. Its system prompt is the coordinator's, with paths into the coordinator's checkout rewritten, and a note about the isolation. A linked path to the project is rewritten as the repository root only when it resolves to that root. A repository that holds the home directory gets no rewritten path.
+5. A result is saved before `TaskFinished`, for a worker that finished, failed, or was cancelled. The server closes the command sessions of the worker first. The reply starts with the worktree path, the base, the result, one command that applies the difference to the coordinator's checkout without a commit, and up to 50 changed files. The command comes first, so a bounded tool result keeps it. A result that cannot be saved is reported in the reply with the path and reason, and the task still finishes. That includes a worktree that is gone and a repository that the worker nested in it, whose path the reason names. It does not block the worker's next task.
 6. A task that closes without a reply, through `stop_worker`, Cancel, or a run end, gets its result after the server stopped the worker. The server also saves a missing result before the worker's next task and at startup.
-7. `message_worker` keeps the worktree of the worker. The redelegation copies the isolation. The server records its base when it delivers the task, after it saved the result of the previous one, so the next result holds only the changes of that task. The worker does not see changes that the coordinator made after the first snapshot.
-8. Archive and deletion save missing results and remove the worktree without `--force`. The refs stay. A later delivery recreates a removed worktree from the last result. New chat does not offer task worktrees.
+7. `message_worker` keeps the worktree of the worker. The redelegation copies the isolation. The server keeps the last reported result of each worker, which starts as the first snapshot. It moves only after the loop recorded a reply that carries the command for that result. The base of a new task is the last reported result, so its command holds every change that no recorded reply reported. When that includes work of earlier tasks, the reply says so and names the commit from which this task started. A `stop_worker` result gives a command for a result that does not exist yet, so it never counts as reported. The worker does not see changes that the coordinator made after the first snapshot.
+8. Archive and deletion save missing results and remove the worktree without `--force`. Before a removal, also at startup for a deleted thread, the server saves every tracked and untracked file that no result holds. It keeps a worktree whose files it cannot save, and it removes with `status.showUntrackedFiles=all`. The refs stay. A later delivery recreates a removed worktree from the last result. New chat does not offer task worktrees.
+9. The server tries three times to create a worktree. It then records the reason for that call and stops any run of the worker. The loop settles the call with a failed result that carries the Git error. `message_worker` tries again.
 
 ## Invariants
 
 - A worker whose first delegation was isolated never runs in the coordinator's checkout.
 - A task has at most one result commit.
+- A change that a worker saved stays in its next command until a recorded reply reports it.
 - Harness removes a task worktree that a worker used only with `git worktree remove`, without `--force`.
 - Harness never moves a branch, `HEAD`, or the index of the coordinator.
 
@@ -49,7 +51,15 @@ Isolation is not a sandbox. A worker can still change the coordinator's checkout
 
 Ignored files, such as installed dependencies and `.env`, are absent from the worktree, so a worker may have to install dependencies before it can run tests. Removing a worktree also removes the ignored files that the worker created.
 
-Refs accumulate and Harness does not delete them. `git push --mirror` would publish them, with every untracked file that a snapshot holds.
+A command can repeat changes that the coordinator already has. This happens after a stop, after Cancel, and when the server stops between the recording of a reply and the update of the last reported result. `git apply` then rejects the repeated part, and the reply names the commit that leaves it out.
+
+`git apply` can stop after it changed some files, for example when an ignored file keeps a directory that the patch replaces. `git apply --check` does not detect this, so the reply asks the coordinator to check `git status`.
+
+On a case-insensitive file system, `git apply` rejects a result that renames a file only by letter case, and changes nothing. The coordinator must rename the file itself.
+
+Every untracked file that is not ignored, which can include secrets, becomes a Git object under `refs/harness` through a snapshot, a result, or a save before removal. Harness never deletes these refs, so Git keeps the objects, and `git push --mirror` would publish them.
+
+Thread deletion keeps the refs. The deletion confirmation of [ADR-0058](0058-bind-deletion-to-reviewed-work.md) does not list them or the worker results that the user never applied. `git for-each-ref refs/harness` lists them.
 
 Git hooks and filters can run while Harness adds, updates, or reads these worktrees. A `post-checkout` hook that fails is logged and the worktree is used. Tracked files and the files that a worker creates have no size limit. A change that is marked `assume-unchanged` is not in the snapshot.
 
