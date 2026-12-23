@@ -2,7 +2,7 @@ import { serverDatabase } from '@harness/agent-loop/thread-database'
 import type { GitHubRemote } from '@harness/contracts/github-links'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { PullRequestHold, PullRequestTarget } from '@harness/contracts/pull-request'
-import { Effect, Fiber } from 'effect'
+import { Effect } from 'effect'
 
 import { executionActivity } from './execution-count.ts'
 import { makeFollowedCheckouts } from './followed-checkouts.ts'
@@ -24,7 +24,7 @@ export const makePullRequestSync = Effect.fnUntraced(function* (database: string
     audience,
     activity: server && executionActivity(server),
     moved: (checkout) => {
-      reads.want(checkout, 'Auto')
+      reads.want(checkout)
     },
   })
 
@@ -66,11 +66,13 @@ export const makePullRequestSync = Effect.fnUntraced(function* (database: string
       return
     }
 
-    const fibers = yield* Effect.forEach(reads.want(found, 'Manual'), reads.reading)
-
-    yield* Fiber.awaitAll(fibers)
+    const complete = yield* reads.refresh(found)
 
     audience.publish()
+
+    if (!complete) {
+      return yield* unavailable()
+    }
   })
 
   return {

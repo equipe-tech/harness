@@ -24,7 +24,7 @@ import {
   start,
   worktree,
 } from './pull-request.fixture.ts'
-import { run } from './scenario.test-utils.ts'
+import { failure, run } from './scenario.test-utils.ts'
 
 const write = (database: string, statement: string, ...values: ReadonlyArray<string>) =>
   Effect.sync(() => {
@@ -181,11 +181,16 @@ test('stops reading every repository until a rate limit resets', () =>
         new PullRequestHostFailure({ hold: { reason: 'RateLimited', until: 60_000 } }),
       )
 
-      yield* service.refresh(first)
+      const limited = yield* Effect.result(service.refresh(first))
 
       github.behavior.observing = Effect.void
 
-      yield* service.refresh(second)
+      const elsewhere = yield* Effect.result(service.refresh(second))
+
+      expect([failure(limited), failure(elsewhere)]).toMatchObject([
+        { _tag: 'WorkspaceError', reason: 'Unavailable' },
+        { _tag: 'WorkspaceError', reason: 'Unavailable' },
+      ])
 
       expect(github.queries).toEqual([{ branches: ['feat/one'], numbers: [] }])
 

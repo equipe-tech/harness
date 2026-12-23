@@ -12,7 +12,7 @@ export type ReadFacts = {
 
 export type ReadRequest = 'Auto' | 'Manual'
 
-type ReadState = {
+export type ReadState = {
   readonly readAt: number | undefined
   readonly request: ReadRequest | undefined
 }

@@ -331,27 +331,33 @@ test('keeps the last state while GitHub limits reads and retries after other fai
       yield* push(cwd, 'feat/held')
 
       const id = yield* thread(cwd)
+      const onDefault = yield* thread(project)
       const github = fakeGitHub()
 
       github.world.set(12, pullRequest(12, 'feat/held', head))
 
       const { service } = yield* start(database, github)
+      const refused = { _tag: 'WorkspaceError', reason: 'Unavailable' } as const
 
       yield* service.refresh(id)
 
       github.behavior.observing = hold('Offline', null)
 
-      yield* service.refresh(id)
+      const offline = yield* Effect.result(service.refresh(id))
+      const retried = yield* Effect.result(service.refresh(id))
 
-      yield* service.refresh(id)
+      expect([failure(offline), failure(retried)]).toMatchObject([refused, refused])
 
       expect(github.queries).toHaveLength(3)
 
       github.behavior.observing = hold('RateLimited', 60_000)
 
-      yield* service.refresh(id)
+      const limited = yield* Effect.result(service.refresh(id))
+      const stillLimited = yield* Effect.result(service.refresh(id))
 
-      yield* service.refresh(id)
+      expect([failure(limited), failure(stillLimited)]).toMatchObject([refused, refused])
+
+      yield* service.refresh(onDefault)
 
       expect(github.queries).toHaveLength(4)
 
@@ -385,5 +391,18 @@ test('keeps the last state while GitHub limits reads and retries after other fai
         hold: { reason: 'SignedOut' },
         merge: null,
       })
+
+      github.behavior.merging = Effect.succeed({ outcome: 'Merged' })
+
+      github.behavior.observing = hold('Offline', null)
+
+      expect(
+        yield* service.merge({
+          id,
+          target: { owner: 'acme', name: 'widgets', number: 12 },
+          base: 'main',
+          layers: [{ number: 12, head }],
+        }),
+      ).toBe('Merged')
     }),
   ))

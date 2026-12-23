@@ -3,7 +3,7 @@ import type {
   PullRequestHold,
   ThreadEnvironment,
 } from '@harness/contracts/pull-request'
-import { Clock, Effect, Result } from 'effect'
+import { Clock, Effect, Fiber, Result } from 'effect'
 
 import { repositoryKey } from './checkout-refs.ts'
 import { GitHubPullRequests, PullRequestHostFailure } from './github-pull-requests.ts'
@@ -11,7 +11,7 @@ import type { PullRequestObservations } from './github-pull-requests.ts'
 import type { PullRequestAudience } from './pull-request-audience.ts'
 import type { PullRequestRepositories, Repository } from './pull-request-repositories.ts'
 import { backedOff, readBlocked, readDue, readSoon, settled } from './pull-request-schedule.ts'
-import type { ReadRequest } from './pull-request-schedule.ts'
+import type { ReadState } from './pull-request-schedule.ts'
 import { pullRequestKey } from './pull-request-store.ts'
 import type { PullRequestStore } from './pull-request-store.ts'
 import { branchKey, readTargets } from './pull-request-targets.ts'
@@ -39,6 +39,8 @@ type Sources = {
 
 const unknown = { watched: false, urgent: false, activeAt: 0, ended: true }
 
+const unasked: ReadonlySet<string> = new Set()
+
 const tracksBranch = (checkout: ThreadCheckout, state: Repository, branch: string) => {
   const { archivedAt, coordinator, head } = checkout
 
@@ -63,7 +65,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
   const scope = yield* Effect.scope
   const readAt = new Map<string, number>()
   const answered = new Set<string>()
-  const requests = new Map<string, ReadRequest>()
+  const requests = new Set<string>()
   const generations = new Map<string, number>()
   const merges = new Map<string, Merge>()
   let generation = 0
@@ -113,10 +115,11 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     return [...found.values()]
   }
 
-  const readState = ({ key }: ReadTarget) => ({
-    readAt: readAt.get(key),
-    request: requests.get(key),
-  })
+  const readState = ({ key }: ReadTarget, asked: ReadonlySet<string>): ReadState => {
+    const moved = requests.has(key) ? 'Auto' : undefined
+
+    return { readAt: readAt.get(key), request: asked.has(key) ? 'Manual' : moved }
+  }
 
   const failed = Effect.fnUntraced(function* (state: Repository, hold: PullRequestHold) {
     const now = yield* Clock.currentTimeMillis
@@ -253,7 +256,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     return result
   })
 
-  const read = (state: Repository) =>
+  const read = (state: Repository, asked = unasked) =>
     state.lock.withPermit(
       Effect.gen(function* () {
         state.queued = false
@@ -263,17 +266,24 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
         const mine = targets().filter(({ repository }) => repositoryKey(repository) === state.key)
 
         const due = new Set(
-          mine.filter((target) => readDue(target.facts, readState(target), connected, now)),
+          mine.filter((target) => readDue(target.facts, readState(target, asked), connected, now)),
         )
 
-        const manual = [...due].some(({ key }) => requests.get(key) === 'Manual')
-
-        if (due.size === 0 || limited(now) !== null || readBlocked(state.backoff, manual, now)) {
+        if (due.size === 0) {
           return
         }
 
+        const manual = [...due].some(({ key }) => asked.has(key))
+        const blocked = readBlocked(state.backoff, manual, now) ? state.backoff.hold : null
+        const held = limited(now) ?? blocked
+
+        if (held !== null) {
+          return yield* new PullRequestHostFailure({ hold: held })
+        }
+
         const selected = mine.filter(
-          (target) => due.has(target) || readSoon(target.facts, readState(target), connected, now),
+          (target) =>
+            due.has(target) || readSoon(target.facts, readState(target, asked), connected, now),
         )
 
         for (const { key } of selected) {
@@ -282,18 +292,33 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
           readAt.set(key, now)
         }
 
-        yield* observe(state, {
+        const result = yield* observe(state, {
           branches: selected.flatMap(({ branch }) => (branch === undefined ? [] : [branch])),
           numbers: selected.flatMap(({ number }) => (number === undefined ? [] : [number])),
         })
+
+        yield* Effect.fromResult(result)
       }),
     )
 
-  const reading = (state: Repository) =>
-    read(state).pipe(
-      Effect.catchCause((cause) => Effect.logWarning('Could not save pull requests.', cause)),
+  const reading = (state: Repository, asked = unasked) =>
+    read(state, asked).pipe(
+      Effect.as(true),
+      Effect.catchTag('PullRequestHostFailure', () => Effect.succeed(false)),
+      Effect.catchCause((cause) =>
+        Effect.as(Effect.logWarning('Could not save pull requests.', cause), false),
+      ),
       Effect.forkIn(scope),
     )
+
+  const refresh = Effect.fnUntraced(function* (checkout: ThreadCheckout) {
+    const wanted = readTargets(checkout, store)
+    const asked = new Set(wanted.map(({ key }) => key))
+    const states = new Set(wanted.map(({ repository }) => repositories.state(repository)))
+    const fibers = yield* Effect.forEach(states, (state) => reading(state, asked))
+
+    return (yield* Fiber.joinAll(fibers)).every(Boolean)
+  })
 
   const dispatch = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis
@@ -304,8 +329,8 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
 
       if (
         !state.queued &&
-        readDue(target.facts, readState(target), connected, now) &&
-        !readBlocked(state.backoff, requests.get(target.key) === 'Manual', now)
+        readDue(target.facts, readState(target, unasked), connected, now) &&
+        !readBlocked(state.backoff, false, now)
       ) {
         state.queued = true
 
@@ -316,7 +341,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
 
   return {
     dispatch,
-    reading,
+    refresh,
     merges,
     failed,
     limit: () => limit?.hold ?? null,
@@ -330,14 +355,10 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
             : Effect.void,
         ),
       ),
-    want: (checkout: ThreadCheckout, request: ReadRequest) => {
-      const wanted = readTargets(checkout, store)
-
-      for (const { key } of wanted) {
-        requests.set(key, request === 'Manual' ? request : (requests.get(key) ?? request))
+    want: (checkout: ThreadCheckout) => {
+      for (const { key } of readTargets(checkout, store)) {
+        requests.add(key)
       }
-
-      return new Set(wanted.map(({ repository }) => repositories.state(repository)))
     },
     invalidate: (keys: ReadonlyArray<string>) => {
       for (const key of keys) {
