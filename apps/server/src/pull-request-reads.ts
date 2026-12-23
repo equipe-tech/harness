@@ -3,7 +3,7 @@ import type {
   PullRequestHold,
   ThreadEnvironment,
 } from '@harness/contracts/pull-request'
-import { Clock, Effect, Fiber, Result } from 'effect'
+import { Clock, Effect, Fiber, Result, Semaphore } from 'effect'
 
 import { repositoryKey } from './checkout-refs.ts'
 import { GitHubPullRequests, PullRequestHostFailure } from './github-pull-requests.ts'
@@ -66,9 +66,10 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
   const readAt = new Map<string, number>()
   const answered = new Set<string>()
   const requests = new Set<string>()
-  const generations = new Map<string, number>()
+  const floors = new Map<string, number>()
   const merges = new Map<string, Merge>()
-  let generation = 0
+  const publishing = yield* Semaphore.make(1)
+  let latestEpoch = 0
   let limit: { readonly hold: PullRequestHold; readonly until: number } | undefined
 
   const limited = (now: number) => (limit !== undefined && limit.until > now ? limit.hold : null)
@@ -133,19 +134,24 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     audience.publish()
   })
 
-  const observed = Effect.fnUntraced(function* (pullRequest: PullRequest, epoch: number) {
-    const key = pullRequestKey(pullRequest)
+  const observed = Effect.fnUntraced(
+    function* (pullRequest: PullRequest, epoch: number) {
+      const key = pullRequestKey(pullRequest)
 
-    if ((generations.get(key) ?? 0) > epoch) {
-      return false
-    }
+      if ((floors.get(key) ?? 0) > epoch) {
+        return false
+      }
 
-    yield* store.observe(pullRequest)
+      yield* store.observe(pullRequest)
 
-    readAt.set(key, yield* Clock.currentTimeMillis)
+      floors.set(key, Math.max(epoch, floors.get(key) ?? 0))
 
-    return true
-  })
+      readAt.set(key, yield* Clock.currentTimeMillis)
+
+      return true
+    },
+    (effect) => publishing.withPermit(effect),
+  )
 
   const link = Effect.fnUntraced(function* (
     { id, head }: ThreadCheckout,
@@ -240,7 +246,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
       return Result.fail(new PullRequestHostFailure({ hold: held }))
     }
 
-    const epoch = ++generation
+    const epoch = ++latestEpoch
     const result = yield* Effect.result(github.observe(state.repository, query))
 
     for (const branch of query.branches) {
@@ -362,7 +368,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     },
     invalidate: (keys: ReadonlyArray<string>) => {
       for (const key of keys) {
-        generations.set(key, ++generation)
+        floors.set(key, ++latestEpoch)
       }
     },
     checked: (checkout: ThreadCheckout) =>

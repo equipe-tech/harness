@@ -9,6 +9,7 @@ import { TestClock } from 'effect/testing'
 
 import { git } from './git-checkout.ts'
 import { PullRequestHostFailure } from './github-pull-requests.ts'
+import { makePullRequestStore } from './pull-request-store.ts'
 import {
   commit,
   environment,
@@ -203,6 +204,67 @@ test('reads and links with the remotes of the worktree that the thread runs in',
       yield* service.link({ id: second, target })
 
       expect(yield* numbers(service)).toEqual(new Map([[second, 5]]))
+    }),
+  ))
+
+test('keeps the newer state when a slower read of the fork finishes last', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { database, project, thread } = yield* server()
+      const cwd = yield* worktree(project, 'feat/upstream')
+      const head = yield* commit(cwd, 'upstream')
+
+      yield* push(cwd, 'feat/upstream')
+
+      const forked = yield* thread(cwd)
+      const numbered = yield* thread(project)
+      const github = fakeGitHub()
+      const target = { owner: 'upstream', name: 'widgets', number: 9 }
+      const open = pullRequest(9, 'feat/upstream', head, { owner: 'upstream' })
+
+      github.parents.set('acme/widgets', { owner: 'upstream', name: 'widgets' })
+
+      github.world.set(9, open)
+
+      const before = yield* makePullRequestStore(database)
+
+      yield* before.observe(open)
+
+      yield* before.save({
+        thread: numbered,
+        ...target,
+        source: 'Manual',
+        branch: null,
+        dismissed: 0,
+        linkedAt: 1,
+      })
+
+      const { service } = yield* start(database, github)
+      const slow = yield* gate
+
+      github.behavior.observing = slow.wait
+
+      const reading = yield* service.refresh(forked).pipe(Effect.forkScoped)
+
+      yield* Deferred.await(slow.entered)
+
+      github.behavior.observing = Effect.void
+
+      github.world.set(9, { ...open, state: 'Merged' })
+
+      yield* service.refresh(numbered)
+
+      yield* Deferred.succeed(slow.released, undefined)
+
+      yield* Fiber.join(reading)
+
+      expect((yield* environment(service, numbered))?.pullRequests).toMatchObject([
+        { pullRequest: { state: 'Merged' } },
+      ])
+
+      const saved = yield* makePullRequestStore(database)
+
+      expect(saved.observation(target)?.state).toBe('Merged')
     }),
   ))
 
