@@ -40,10 +40,13 @@ const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com
 
 const answered = () => Stream.make(assistantText('Done.'), responseEnded())
 
+let templateDir: string | undefined
 let templateRepo: string | undefined
 
 beforeAll(async () => {
   const directory = await mkdtemp(join(tmpdir(), 'harness-repo-template-'))
+
+  templateDir = directory
 
   await Effect.runPromise(
     Effect.gen(function* () {
@@ -61,8 +64,10 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  if (templateRepo) {
-    await rm(templateRepo, { recursive: true, force: true })
+  if (templateDir) {
+    await rm(templateDir, { recursive: true, force: true })
+
+    templateDir = undefined
 
     templateRepo = undefined
   }

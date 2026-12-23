@@ -149,7 +149,7 @@ export const serveBrowserFixture = (
         const styleLink = css ? '<link rel="stylesheet" href="/fixture.css">' : ''
 
         return new Response(
-          `<head><meta charset="utf-8">${head}${styleLink}</head>${body}<script defer src="/fixture.js"></script></body>`,
+          `<!doctype html><head><meta charset="utf-8">${head}${styleLink}</head>${body}<script defer src="/fixture.js"></script></body>`,
           { headers: { 'content-type': 'text/html; charset=utf-8' } },
         )
       },

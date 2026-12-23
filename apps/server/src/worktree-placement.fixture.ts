@@ -31,15 +31,21 @@ const seedTemplateRepo = () => {
   templateRepo ??= (async () => {
     const directory = await mkdtemp(join(tmpdir(), 'harness-placement-template-'))
 
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        yield* git(directory, ['init', '--quiet', '--initial-branch=main'])
+    try {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          yield* git(directory, ['init', '--quiet', '--initial-branch=main'])
 
-        yield* git(directory, [...commit, '--allow-empty', '-m', 'Seed'])
-      }).pipe(Effect.provide(BunServices.layer)),
-    )
+          yield* git(directory, [...commit, '--allow-empty', '-m', 'Seed'])
+        }).pipe(Effect.provide(BunServices.layer)),
+      )
 
-    return directory
+      return directory
+    } catch (error) {
+      await rm(directory, { recursive: true, force: true })
+
+      throw error
+    }
   })()
 
   return templateRepo
