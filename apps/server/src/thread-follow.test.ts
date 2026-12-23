@@ -107,7 +107,7 @@ test('continues a saved run for a follower that asks to resume and refuses a mis
   )
 
   expect(result.idle.at(-1)).toBe('RunPaused')
-  expect(result.refused).toBe('InvalidSettings')
+  expect(result.refused).toBe('WorkingDirectoryMissing')
   expect(result.resumed.at(-1)).toBe('RunEnded')
   expect(result.resumed).not.toContain('InputQueued')
 })

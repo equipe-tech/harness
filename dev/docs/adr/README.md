@@ -107,6 +107,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0099](0099-derive-the-workspace-cursor-from-the-journal.md) | Derive the workspace cursor from the change journal | Accepted |
 | [0100](0100-recheck-the-claude-account-when-it-changes.md) | Recheck the Claude account when it changes | Accepted |
 | [0101](0101-give-workers-a-role.md) | Give workers a role | Accepted |
+| [0104](0104-recover-workspaces-from-verified-checkouts.md) | Recover workspaces from verified checkouts | Accepted |
 
 ## When to write an ADR
 

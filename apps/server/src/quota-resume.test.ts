@@ -513,10 +513,10 @@ test('holds a message sent while a resume is scheduled until the bound run conti
     }).pipe(Effect.provide(TestClock.layer())),
   ))
 
-test('continues the paused run once on another model and drops the scheduled resume', () =>
+test('keeps the quota pause scheduled until a model switch succeeds after checkout repair', () =>
   run(
     Effect.gen(function* () {
-      const { start, seed, detail, events, request, target, provider } = yield* fixture(
+      const { start, seed, detail, events, request, target, provider, fs, cwd } = yield* fixture(
         recover,
         scriptedProvider([answer], withOtherProvider),
       )
@@ -539,6 +539,22 @@ test('continues the paused run once on another model and drops the scheduled res
       expect(
         yield* execution.continueWithModel({ ...choice, model: 'stub' }).pipe(Effect.flip),
       ).toMatchObject({ reason: 'InvalidSettings' })
+
+      const pause = (yield* detail).quotaResume
+      const before = yield* events
+
+      expect(pause?.schedule).toMatchObject({ resetsAt: 2000, token: expect.any(String) })
+
+      yield* fs.rename(cwd, cwd + '-moved')
+
+      expect(yield* Effect.flip(execution.continueWithModel(choice))).toMatchObject({
+        reason: 'WorkingDirectoryMissing',
+      })
+
+      expect((yield* detail).quotaResume).toEqual(pause)
+      expect(yield* events).toEqual(before)
+
+      yield* fs.rename(cwd + '-moved', cwd)
 
       yield* execution.continueWithModel(choice)
 

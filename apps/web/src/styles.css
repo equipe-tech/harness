@@ -1084,9 +1084,11 @@ textarea:focus-visible {
   min-width: 0;
   text-align: end;
 }
+.checkout-viewport,
 .deletion-viewport {
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 }
+.checkout-viewport .dialog,
 .deletion-viewport .dialog {
   max-height: 100%;
   overflow: auto;
@@ -3261,6 +3263,38 @@ textarea:focus-visible {
   font-size: var(--type-mini-size);
   line-height: var(--type-mini-leading);
 }
+.checkout-status {
+  display: grid;
+  gap: var(--space-1);
+}
+.checkout-recovery {
+  width: min(100%, var(--conversation));
+  max-height: 28dvh;
+  margin: 0 auto var(--space-2);
+  padding: var(--space-3);
+  overflow-y: auto;
+  border-radius: var(--rounded-xl);
+  background: var(--surface-tray);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.checkout-recovery,
+.checkout-viewport .dialog {
+  overflow-wrap: anywhere;
+}
+.checkout-recovery .dialog-mono {
+  color: var(--ink-text-muted);
+}
+.checkout-actions,
+.checkout-path {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-block-start: var(--space-1);
+}
+.question-area:has(.checkout-recovery) .question-card {
+  max-height: 47dvh;
+}
 .quota-limit {
   --quota-limit-gap: calc(var(--space-2) + var(--space-0-5));
   display: flex;
@@ -4630,6 +4664,49 @@ textarea:focus-visible {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+}
+.storage-page {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.storage-project {
+  margin: 0;
+  font-weight: var(--type-weight-medium);
+}
+.storage-total {
+  flex: none;
+}
+.storage-worktree {
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  border-block-start: var(--edge-hairline-width) solid var(--edge-soft);
+}
+.storage-worktree > .settings-row-text {
+  flex-basis: 240px;
+}
+.storage-worktree > .settings-row-control {
+  flex-wrap: wrap;
+  margin-inline-start: auto;
+}
+.storage-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  padding-block: var(--space-2);
+}
+.storage-preview > .settings-row-control {
+  justify-content: flex-end;
+}
+@container sheet (max-width: 480px) {
+  .storage-page .settings-row:has(> .settings-select) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-2);
+  }
+  .storage-page .settings-select-trigger {
+    width: 100%;
+  }
 }
 .settings-link-row {
   justify-content: flex-start;

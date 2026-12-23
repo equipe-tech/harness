@@ -11,6 +11,7 @@ import { GetProviderUsage } from '../../queries/GetProviderUsage.ts'
 import { GetThread } from '../../queries/GetThread.ts'
 import { WatchWorkspace } from '../../queries/WatchWorkspace.ts'
 import { pickerModels } from '../../settings/model-preferences.ts'
+import { accountGuidance, checkoutFailureText } from '../checkout-failure.ts'
 import { pickerAccounts } from '../model-accounts.ts'
 import { modelLabel, modelMenu } from '../model-menu.ts'
 import { chosenModel, ModelSettings, modelSummary, pickedModel } from '../model-settings.ts'
@@ -93,7 +94,7 @@ const failureCopy = new Map<SettingsFailure, string>([
   ['InvalidModel', 'This model is not available.'],
   ['InvalidThinking', 'This thinking level is not available for the model.'],
   ['InvalidSpeed', 'This speed is not available for the model.'],
-  ['InvalidAccount', 'This account is no longer connected.'],
+  ['InvalidAccount', accountGuidance],
   ['InvalidSettings', 'This thread folder is no longer available.'],
   ['NotFound', 'This thread is no longer available.'],
   ['Busy', 'This thread is busy. Try again.'],
@@ -102,7 +103,7 @@ const failureCopy = new Map<SettingsFailure, string>([
 ])
 
 export const settingsFailureText = (reason: SettingsFailure) =>
-  failureCopy.get(reason) ?? 'Could not change the model. Try again.'
+  checkoutFailureText(reason) ?? failureCopy.get(reason) ?? 'Could not change the model. Try again.'
 
 export const ThreadModelMenuMessage = UiSchema.TaggedEnum({
   RequestedOpenMenu: {},

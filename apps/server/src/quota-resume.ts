@@ -19,6 +19,7 @@ import type { ContinuationClaim } from './thread-attempt.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import type { MeterSources } from './workspace-meters.ts'
 import { unavailable } from './workspace-unavailable.ts'
+import type { WorktreeReclaim } from './worktree-reclaim.ts'
 
 export type QuotaSources = Pick<MeterSources, 'models'> & {
   readonly usage: (
@@ -30,6 +31,7 @@ export type QuotaSources = Pick<MeterSources, 'models'> & {
 type Target = Omit<SetQuotaResume, 'change'>
 
 type Execution = {
+  readonly recovery: WorktreeReclaim['Service']['recovery'] | undefined
   readonly changes: ThreadChanges
   readonly busy: (id: ThreadId) => boolean
   readonly continuation: (
@@ -256,6 +258,15 @@ const setup = Effect.fnUntraced(function* (
 
     if (model === pause.model || !sources.models.some((choice) => choice.id === model)) {
       return yield* new WorkspaceError({ reason: 'InvalidSettings' })
+    }
+
+    if (execution.recovery) {
+      const thread = yield* storedThread(database, id).pipe(
+        Effect.flatMap(Effect.fromOption),
+        Effect.catchTag('NoSuchElementError', () => Effect.fail(stale())),
+      )
+
+      yield* execution.recovery.ensure({ ...thread, id })
     }
 
     const job = yield* store.find(id)
