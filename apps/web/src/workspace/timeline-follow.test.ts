@@ -138,3 +138,51 @@ test('drops a Jump to latest that the reader interrupts', () => {
 
   expect(jumps).toHaveLength(1)
 })
+
+test('keeps a turn jump from just above the end paused while a resize reaches the end', () => {
+  const { view, follow, changes } = followed()
+
+  view.scrollTop = 970
+
+  follow.scrolled()
+
+  follow.released()
+
+  follow.progressed()
+
+  view.clientHeight = 620
+
+  follow.resized()
+
+  expect(changes).toEqual(['Paused', 'Missed'])
+})
+
+test('resumes when the reader scrolls down to the end after a jump that did not move', () => {
+  const { view, follow, changes } = followed()
+
+  view.scrollTop = 970
+
+  follow.scrolled()
+
+  follow.released()
+
+  view.scrollTop = 1000
+
+  follow.scrolled()
+
+  expect(changes).toEqual(['Paused', 'Resumed'])
+})
+
+test('resumes when the view reaches the end after a fold moved the reader', () => {
+  const { view, follow, changes } = followed()
+
+  view.scrollTop = 400
+
+  follow.anchored()
+
+  view.clientHeight = 1200
+
+  follow.resized()
+
+  expect(changes).toEqual(['Paused', 'Resumed'])
+})
