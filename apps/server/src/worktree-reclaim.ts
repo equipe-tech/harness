@@ -21,7 +21,6 @@ import { within } from './checkout-access.ts'
 import { makeCheckoutRecovery } from './checkout-recovery.ts'
 import { inspectWorktree, isLinkedWorktree, removeWorktree } from './git-checkout.ts'
 import type { WorktreeInspection } from './git-checkout.ts'
-import { backupRef } from './worktree-backup.ts'
 import { worktreeSnapshot } from './worktree-snapshot.ts'
 import { checkRepository } from './worktree-storage-inspection.ts'
 import { makeWorktreeStorage } from './worktree-storage.ts'
@@ -176,25 +175,25 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
         return Effect.gen(function* () {
           const saved = yield* archives.reclaimed(path)
 
-          if (Option.isSome(saved) && saved.value.project !== project) {
-            return yield* new WorktreeRestoreError({ path, cause: 'Foreign reclaim record' })
+          if (Option.isSome(saved)) {
+            if (saved.value.project !== project) {
+              return yield* new WorktreeRestoreError({ path, cause: 'Foreign reclaim record' })
+            }
+
+            const observation = yield* management.reopenSaved(saved.value)
+
+            return { saved: saved.value, observation }
           }
 
           if (yield* fs.exists(path)) {
             const real = yield* Effect.fromOption(yield* canonical(project, path))
 
             yield* checkRepository(fs, project, real)
-
-            if (Option.isSome(saved) && backupRef(path, saved.value.head)) {
-              yield* management.reopenSaved(saved.value)
-            }
-          } else if (Option.isSome(saved)) {
-            yield* management.reopenSaved(saved.value)
           } else {
             yield* recoverArchived(thread)
           }
 
-          return saved
+          return null
         }).pipe(
           Effect.mapError((cause) =>
             cause instanceof WorktreeRestoreError
@@ -214,19 +213,29 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
         return exclusive(
           Effect.uninterruptibleMask((interruptible) =>
             Effect.gen(function* () {
-              const saved = yield* reopen(project, thread)
+              const restored = yield* reopen(project, thread)
 
-              yield* interruptible(activate)
-
-              if (Option.isSome(saved)) {
-                yield* management
-                  .finishRestore(saved.value)
-                  .pipe(
-                    Effect.mapError(
-                      (cause) => new WorktreeRestoreError({ path: thread.cwd, cause }),
-                    ),
-                  )
+              if (!restored) {
+                return yield* interruptible(activate)
               }
+
+              const { saved, observation } = restored
+
+              yield* archives
+                .commitRestore(
+                  saved,
+                  catalog.storage.remember(observation),
+                  interruptible(activate),
+                )
+                .pipe(
+                  Effect.mapError((cause) =>
+                    cause._tag === 'ActivationFailed'
+                      ? cause.error
+                      : new WorktreeRestoreError({ path: thread.cwd, cause }),
+                  ),
+                )
+
+              yield* management.logRestore(saved)
             }),
           ),
         )

@@ -4,10 +4,18 @@ import type { WorktreeOutcome } from '@harness/contracts/workspace-rpc'
 import { Clock, Effect, Equal, FileSystem, Option } from 'effect'
 
 import { releaseAutomaticBranch, reopenWorktree } from './automatic-branch.ts'
-import { git, removeWorktree } from './git-checkout.ts'
+import type { BranchOwnership } from './automatic-branch.ts'
+import { conflict, linkedHead, localGit, repository } from './checkout-repair-path.ts'
+import { confirmDetached, confirmedCheckout, recoveredDetached } from './checkout-repair-refs.ts'
+import { branchExists, removeWorktree } from './git-checkout.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { backupBase, backupRef, restoreBackup, saveBackup } from './worktree-backup.ts'
-import { inspectStorage, storageCheckout, storageUsers } from './worktree-storage-inspection.ts'
+import {
+  checkRepository,
+  inspectStorage,
+  storageCheckout,
+  storageUsers,
+} from './worktree-storage-inspection.ts'
 import type { StorageContext, StorageTarget } from './worktree-storage-inspection.ts'
 import { storageReport } from './worktree-storage-report.ts'
 
@@ -19,6 +27,11 @@ type Saved = StorageTarget & {
   readonly head: string
   readonly branch: string | null
 }
+
+const ownsRevision = (ownership: BranchOwnership | undefined, revision: Saved) =>
+  ownership?.branch === revision.branch &&
+  ownership.project === revision.project &&
+  ownership.head === revision.head
 
 const changed = () => new WorkspaceError({ reason: 'DeletionChanged' })
 
@@ -45,44 +58,125 @@ export const makeWorktreeStorage = (context: StorageContext, exclusive: Exclusiv
       ),
     )
 
+  const verifyTip = Effect.fnUntraced(function* (project: string, branch: string, head: string) {
+    const tip = yield* localGit(
+      project,
+      ['rev-parse', '--verify', 'refs/heads/' + branch],
+      'WorktreeConflict',
+    )
+
+    if (tip !== head) {
+      return yield* conflict()
+    }
+  })
+
   const restoreSnapshot = Effect.fnUntraced(function* (saved: Saved) {
     const { project, path, head: ref, branch } = saved
     const base = yield* backupBase(fs, project, path, ref)
+    const observation = { project, path, head: base, branch }
 
     if (!(yield* fs.exists(path))) {
       if (branch !== null) {
-        const tip = yield* git(project, ['rev-parse', '--verify', 'refs/heads/' + branch])
-
-        yield* ensureCurrent(tip === base)
+        yield* verifyTip(project, branch, base)
       }
 
-      yield* reopenWorktree(branches, { project, path, head: base, branch }).pipe(
+      yield* reopenWorktree(branches, observation).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
       )
     }
 
     const { real } = yield* storageUsers(context, saved)
-    const read = storageCheckout(fs, saved, real, true)
-    const checkout = yield* read
 
-    yield* ensureCurrent(checkout.branch === branch && checkout.head === base)
+    const read = storageCheckout(fs, saved, real, true, base).pipe(
+      Effect.tap((checkout) =>
+        checkout.branch === branch && checkout.head === base
+          ? Effect.void
+          : Effect.fail(conflict()),
+      ),
+    )
 
-    yield* restoreBackup(fs, ref, checkout, read)
+    yield* restoreBackup(fs, ref, yield* read, read)
+
+    return observation
+  })
+
+  const createClean = Effect.fnUntraced(function* (saved: Saved) {
+    const { project, path, head, branch } = saved
+    const original = Option.getOrUndefined(yield* branches.find(path))
+
+    if (
+      branch !== null &&
+      !ownsRevision(original, saved) &&
+      (yield* branchExists(project, branch))
+    ) {
+      yield* verifyTip(project, branch, head)
+    }
+
+    yield* reopenWorktree(branches, saved).pipe(Effect.provideService(FileSystem.FileSystem, fs))
+  })
+
+  const verifyDetached = Effect.fnUntraced(function* (
+    current: Effect.Success<ReturnType<typeof linkedHead>>,
+    present: boolean,
+  ) {
+    if (!present) {
+      yield* confirmDetached(fs, current)
+    }
+
+    if (!(yield* recoveredDetached(fs, current))) {
+      return yield* conflict()
+    }
+  })
+
+  const restoreClean = Effect.fnUntraced(function* (saved: Saved) {
+    const { project, path, head, branch } = saved
+    const present = yield* fs.exists(path)
+
+    if (!present) {
+      yield* createClean(saved)
+    }
+
+    const { real } = yield* storageUsers(context, saved)
+
+    yield* checkRepository(fs, project, real)
+
+    const common = yield* repository(fs, project)
+    const current = yield* linkedHead(fs, common, real)
+
+    if (current.head !== head) {
+      return yield* conflict()
+    }
+
+    const observation = { project, path, head, branch: current.branch }
+
+    if (current.branch === null && branch !== null) {
+      if (yield* branchExists(project, branch)) {
+        return yield* conflict()
+      }
+
+      yield* verifyDetached(current, present)
+
+      return observation
+    }
+
+    const ownership = Option.getOrUndefined(yield* branches.find(path))
+
+    if (current.branch !== branch && !ownsRevision(ownership, observation)) {
+      return yield* conflict()
+    }
+
+    if (!(yield* confirmedCheckout(fs, common, current, observation, ownership))) {
+      return yield* conflict()
+    }
+
+    return observation
   })
 
   const reopenSaved = (saved: Saved) =>
-    Effect.gen(function* () {
-      const { path, head } = saved
-      const ref = backupRef(path, head)
-
-      if (ref !== null) {
-        yield* restoreSnapshot(saved)
-      } else {
-        yield* reopenWorktree(branches, saved).pipe(
-          Effect.provideService(FileSystem.FileSystem, fs),
-        )
-      }
-    }).pipe(
+    (backupRef(saved.path, saved.head) !== null
+      ? restoreSnapshot(saved)
+      : restoreClean(saved)
+    ).pipe(
       Effect.tapError(() =>
         logFailure(
           saved.path,
@@ -92,10 +186,7 @@ export const makeWorktreeStorage = (context: StorageContext, exclusive: Exclusiv
       Effect.uninterruptible,
     )
 
-  const finishRestore = ({ path, head }: Saved) =>
-    archives
-      .forgetReclaim(path)
-      .pipe(Effect.andThen(log(path, 'Restored', backupRef(path, head) ?? '')))
+  const logRestore = ({ path, head }: Saved) => log(path, 'Restored', backupRef(path, head) ?? '')
 
   const recoverRemoval = Effect.fnUntraced(function* (
     target: StorageTarget,
@@ -111,16 +202,29 @@ export const makeWorktreeStorage = (context: StorageContext, exclusive: Exclusiv
     }
 
     const { real } = yield* storageUsers(context, target)
-    const current = yield* storageCheckout(fs, target, real, true)
 
-    yield* ensureCurrent(
-      Equal.equals(current.identity, plan.identity) &&
-        current.head === plan.head &&
-        current.branch === plan.branch &&
-        current.inspection.index === plan.inspection.index,
+    const read = storageCheckout(fs, target, real, true).pipe(
+      Effect.tap((current) =>
+        ensureCurrent(
+          Equal.equals(current.identity, plan.identity) &&
+            current.head === plan.head &&
+            current.branch === plan.branch &&
+            current.inspection.index === plan.inspection.index,
+        ),
+      ),
     )
 
+    yield* read
+
     yield* backup.rollback
+
+    const restored = yield* read
+
+    yield* ensureCurrent(
+      [...plan.changes].every(([name, value]) => restored.changes.get(name) === value),
+    )
+
+    yield* archives.forgetReclaim(target.path)
   })
 
   const execute = (target: StorageTarget, plan: Plan) =>
@@ -262,6 +366,6 @@ export const makeWorktreeStorage = (context: StorageContext, exclusive: Exclusiv
     clean,
     reclaim,
     reopenSaved,
-    finishRestore,
+    logRestore,
   }
 }

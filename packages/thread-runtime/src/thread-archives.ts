@@ -7,6 +7,7 @@ import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
 import { onFindError, onUpdateError } from './thread-catalog-error.ts'
+import type { ThreadCatalogError } from './thread-catalog-error.ts'
 import { storedThreadSettings, ThreadSettingsOpenRun } from './thread-settings.ts'
 
 export const WorktreeRevision = Schema.Struct({
@@ -62,6 +63,16 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
     Result: WorktreeRevision,
     execute: (path) =>
       sql`SELECT path, project, branch, head FROM reclaimed_worktrees WHERE path = ${path}`,
+  })
+
+  const clearRestored = SqlSchema.findOne({
+    Request: WorktreeRevision,
+    Result: Schema.Unknown,
+    execute: ({ path, project, branch, head }) => sql`
+      DELETE FROM reclaimed_worktrees
+      WHERE path = ${path} AND project = ${project} AND branch IS ${branch} AND head = ${head}
+      RETURNING path
+    `,
   })
 
   const worktreeUsers = SqlSchema.findAll({
@@ -134,6 +145,28 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
           head = excluded.head
       `.pipe(Effect.asVoid, Effect.mapError(onUpdateError)),
     reclaimed: (path: string) => reclaimed(path).pipe(Effect.mapError(onFindError)),
+    commitRestore: <E>(
+      saved: typeof WorktreeRevision.Type,
+      remember: Effect.Effect<void, ThreadCatalogError>,
+      activate: Effect.Effect<void, E>,
+    ) =>
+      sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* remember
+
+            yield* activate.pipe(
+              Effect.mapError((error) => ({ _tag: 'ActivationFailed', error }) as const),
+            )
+
+            yield* clearRestored(saved)
+          }),
+        )
+        .pipe(
+          Effect.mapError((cause) =>
+            cause._tag === 'ActivationFailed' ? cause : onUpdateError(cause),
+          ),
+        ),
     forgetReclaim: (path: string) =>
       sql`DELETE FROM reclaimed_worktrees WHERE path = ${path}`.pipe(
         Effect.asVoid,

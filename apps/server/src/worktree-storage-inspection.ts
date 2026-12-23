@@ -68,6 +68,7 @@ const storageHead = Effect.fnUntraced(function* (
   fs: FileSystem.FileSystem,
   real: string,
   admin: string,
+  verifiedSnapshotBase?: string,
 ) {
   const head = yield* git(real, ['rev-parse', '--verify', 'HEAD'])
   const ref = (yield* fs.readFileString(join(admin, 'HEAD'))).trimEnd()
@@ -75,6 +76,10 @@ const storageHead = Effect.fnUntraced(function* (
 
   if (branch === null) {
     yield* ensureSafe(ref === head)
+
+    if (head === verifiedSnapshotBase) {
+      return { branch, head }
+    }
 
     const holders = yield* git(real, [
       'for-each-ref',
@@ -100,6 +105,7 @@ export const storageCheckout = Effect.fnUntraced(function* (
   { project, path }: StorageTarget,
   real: string,
   snapshotChanges: boolean,
+  verifiedSnapshotBase?: string,
 ) {
   const directory = yield* fs.lstat(real)
   const inode = yield* Effect.fromOption(directory.ino)
@@ -107,7 +113,7 @@ export const storageCheckout = Effect.fnUntraced(function* (
 
   yield* checkIdle(fs, admin)
 
-  const { branch, head } = yield* storageHead(fs, real, admin)
+  const { branch, head } = yield* storageHead(fs, real, admin, verifiedSnapshotBase)
   const entries = yield* git(real, ['ls-files', '--stage', '-v', '-z'])
 
   yield* ensureSafe(!entries.includes('�') && !/(?:^|\0)(?:[a-zS] |. 160000 )/u.test(entries))
