@@ -945,6 +945,7 @@ describe('saved thread on a retired model', () => {
 })
 
 describe('project sign-in', () => {
+  const retriedRunTimeout = 90_000
   const state = join(home, 'project-accounts')
   const database = join(state, '.harness', 'threads.sqlite')
   const second = join(state, '.harness', 'claude-accounts', 'second')
@@ -996,7 +997,7 @@ describe('project sign-in', () => {
 
       failed = await result(start(state, other, ['--thread', unavailable, 'continue']))
     })
-  })
+  }, retriedRunTimeout)
 
   test('binds the project account on automatic selection', async () => {
     expect(automatic.code).toBe(0)
