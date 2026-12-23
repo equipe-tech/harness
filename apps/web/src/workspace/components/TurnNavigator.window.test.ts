@@ -101,3 +101,58 @@ test('marks the historical Zen continuation current after its first page unmount
 
   expect(await page.evaluate(`timeline.querySelector('[data-turn="3"]')`)).toBeNull()
 })
+
+test('finishes a smooth rail jump in a short conversation while the latest run folds', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
+
+  await page.navigate(
+    'data:text/html,<body data-short data-tall data-narrated data-summary data-count="2" data-answer="40">',
+  )
+
+  await page.cdp('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
+  })
+
+  await page.evaluate(fixture)
+
+  await page.evaluate(`(() => {
+    window.timeline = document.querySelector('.timeline')
+    timeline.style.overflowAnchor = 'none'
+    window.fold = () => timeline.querySelector('.turn-latest .run-fold')
+  })()`)
+
+  expect(
+    await waitFor(
+      page,
+      'timeline.scrollTop > 0 && document.querySelector(".turn-dash[aria-current]")',
+    ),
+  ).toBe(true)
+
+  await page.evaluate('timeline.scrollTop = timeline.scrollHeight')
+
+  expect(await waitFor(page, "document.querySelector('.jump-latest').inert")).toBe(true)
+
+  await page.evaluate(`(() => {
+    const from = timeline.scrollTop
+    window.folding = false
+    timeline.addEventListener('scroll', () => {
+      if (folding || timeline.scrollTop > from - 100) return
+      window.folding = true
+      document.querySelector('#finish').click()
+    })
+    document.querySelector('[aria-label="Task 2"]').click()
+  })()`)
+
+  expect(
+    await waitFor(
+      page,
+      `fold() && Math.abs(
+        timeline.querySelector('[data-turn="5"]').getBoundingClientRect().top -
+        timeline.getBoundingClientRect().top -
+        parseFloat(getComputedStyle(timeline.querySelector('[data-turn="5"]')).scrollMarginBlockStart)
+      ) < 1`,
+    ),
+  ).toBe(true)
+
+  expect(await page.evaluate("timeline.querySelector('[data-history-window]')")).toBeNull()
+})

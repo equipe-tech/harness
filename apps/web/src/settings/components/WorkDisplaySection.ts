@@ -9,10 +9,10 @@ const WorkDisplaySelect = makeSelect({ value: WorkDisplay })
 const modes = WorkDisplay.literals.map((value) => ({ value, label: value }))
 
 const descriptions: Record<WorkDisplay, string> = {
-  Summary: 'Keep work details collapsed by default.',
-  Recent: 'Show the latest six steps while work is in progress.',
-  Full: 'Show every step while work is in progress.',
-  Zen: 'Show final answers, questions, and errors without intermediate updates.',
+  Summary: 'Keep work collapsed, and fold it into one row after a successful run.',
+  Recent: 'Show the latest six live steps, and fold the work after a successful run.',
+  Full: 'Show every live step, and start finished run folds expanded.',
+  Zen: 'Show live activity, final answers, questions, and errors without intermediate updates.',
 }
 
 export const workDisplaySection = <M>(
