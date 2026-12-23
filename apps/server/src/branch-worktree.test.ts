@@ -463,7 +463,18 @@ test('offers files and skills from the remote branch before it is checked out', 
   await run(
     Effect.gen(function* () {
       const scoped = yield* scenario
-      const { project, publishOnly } = scoped
+      const { project, publishOnly, fs } = scoped
+
+      const writeSkill = Effect.fnUntraced(function* (root: string, name: string) {
+        const directory = join(root, '.agents', 'skills', name)
+
+        yield* fs.makeDirectory(directory, { recursive: true })
+
+        yield* fs.writeFileString(
+          join(directory, 'SKILL.md'),
+          `---\nname: ${name}\ndescription: Local\n---\n`,
+        )
+      })
 
       yield* git(project, ['push', '--quiet', 'origin', 'main'])
 
@@ -473,7 +484,9 @@ test('offers files and skills from the remote branch before it is checked out', 
         '---\nname: release\ndescription: Ship it\n---\n',
       )
 
-      yield* git(project, ['fetch', '--quiet', 'origin'])
+      yield* writeSkill(project, 'current-only')
+
+      yield* writeSkill(dirname(project), 'mine')
 
       const sources = yield* scoped.sources
 
@@ -483,8 +496,16 @@ test('offers files and skills from the remote branch before it is checked out', 
         checkout: { _tag: 'BranchWorktree', branch: 'remote-skill' },
       } as const
 
+      const mine = { name: 'mine', description: 'Local', source: 'Personal' } as const
+
+      expect(yield* sources.listSkills({ scope })).toEqual([mine])
+      expect(yield* sources.searchFiles({ scope, query: 'SKILL' })).toEqual([])
+
+      yield* git(project, ['fetch', '--quiet', 'origin'])
+
       expect(yield* sources.listSkills({ scope })).toEqual([
         { name: 'release', description: 'Ship it', source: 'Project' },
+        mine,
       ])
 
       expect(yield* sources.searchFiles({ scope, query: 'SKILL' })).toEqual([

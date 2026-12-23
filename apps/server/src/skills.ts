@@ -141,6 +141,9 @@ const committedRef = (fs: FileSystem.FileSystem, project: string, checkout: Chec
       : Option.some(`refs/heads/${checkout.branch}`)
   }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
 
+export const personalSkills = (fs: FileSystem.FileSystem, home: string) =>
+  directorySkills(fs, home, 'Personal')
+
 export const skillsFrom = (
   fs: FileSystem.FileSystem,
   directory: string,
@@ -152,7 +155,7 @@ export const skillsFrom = (
       ? yield* refSkills(directory, ref.value)
       : yield* directorySkills(fs, directory, 'Project')
 
-    return [...project, ...(yield* directorySkills(fs, home, 'Personal'))]
+    return [...project, ...(yield* personalSkills(fs, home))]
   })
 
 export const listSkills = (

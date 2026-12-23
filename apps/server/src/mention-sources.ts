@@ -9,7 +9,7 @@ import { branchRemote } from './branch-remote.ts'
 import { branchLocation } from './existing-branch.ts'
 import { branchExists, branchFiles, branchNamespace } from './git-checkout.ts'
 import { listedProject } from './project-folders.ts'
-import { listSkills, skillsFrom } from './skills.ts'
+import { listSkills, personalSkills, skillsFrom } from './skills.ts'
 import { existingWorktree } from './thread-creation.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
@@ -95,7 +95,7 @@ export const mentionSourcesLayer = (home: string) =>
           const namespace = yield* previewNamespace(project, choice)
 
           if (Option.isNone(namespace)) {
-            return yield* inDirectory(project, query)
+            return []
           }
 
           const files = yield* branchFiles(project, branch, namespace.value).pipe(
@@ -115,9 +115,11 @@ export const mentionSourcesLayer = (home: string) =>
           }
 
           const namespace = yield* previewNamespace(project, choice)
-          const ref = Option.map(namespace, (refs) => `${refs}/${branch}`)
 
-          return yield* skillsFrom(fs, project, home, ref)
+          return yield* Option.match(namespace, {
+            onNone: () => personalSkills(fs, home),
+            onSome: (refs) => skillsFrom(fs, project, home, Option.some(`${refs}/${branch}`)),
+          })
         })
 
       const selected = ({ scope, query }: SearchFiles) =>
