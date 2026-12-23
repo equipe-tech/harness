@@ -262,6 +262,10 @@ const resolveFrom = (specifier: string, from: string): string | undefined => {
   return home && target ? resolveFilePath(join(home.directory, target)) : undefined
 }
 
+const explicitDependencies = new Map<string, ReadonlyArray<string>>([
+  ['apps/server/src/web-assets.ts', ['apps/web/src/main.ts', 'apps/web/src/dither-worker.ts']],
+])
+
 const dependencyCache = new Map<string, ReadonlyArray<string>>()
 
 const scanDependencies = (path: string): ReadonlyArray<string> => {
@@ -292,6 +296,7 @@ const scanDependencies = (path: string): ReadonlyArray<string> => {
       return target !== undefined && isWorkspaceModule(target) ? [target] : []
     }),
     ...rooted.filter(isWorkspaceModule),
+    ...(explicitDependencies.get(path) ?? []),
   ]
 }
 
@@ -393,6 +398,16 @@ export const selectTests = (
     }
   }
 
+  const deletedModules = moduleChanges.filter((path) => !existsSync(join(root, path)))
+
+  if (deletedModules.length > 0) {
+    return {
+      mode: 'all',
+      reason: `deleted module(s) may still be imported: ${deletedModules.join(', ')}`,
+      files,
+    }
+  }
+
   const dependents = new Map<string, Array<string>>()
 
   for (const module of reachableFrom(files)) {
@@ -427,9 +442,10 @@ export const selectTests = (
 }
 
 export const changedSince = (base: string): ReadonlyArray<string> => {
-  const result = Bun.spawnSync(['git', 'diff', '--name-only', '--no-renames', `${base}...HEAD`], {
-    cwd: root,
-  })
+  const result = Bun.spawnSync(
+    ['git', 'diff', '--name-only', '--no-renames', '-z', `${base}...HEAD`],
+    { cwd: root },
+  )
 
   if (result.exitCode !== 0) {
     throw new Error(`git diff failed: ${result.stderr.toString()}`)
@@ -437,7 +453,7 @@ export const changedSince = (base: string): ReadonlyArray<string> => {
 
   return result.stdout
     .toString()
-    .split('\n')
+    .split('\0')
     .filter((line) => line !== '')
 }
 

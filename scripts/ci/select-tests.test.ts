@@ -70,3 +70,18 @@ test('resolves package subpath imports when tracing web module changes', () => {
   expect(selection.mode).toBe('selected')
   expect(selection.files).toContain('apps/web/src/App.workers.test.ts')
 })
+
+test('selects the server test when the computed dither worker entry changes', () => {
+  const selection = selectTests('core', ['apps/web/src/dither-worker.ts'])
+
+  expect(selection.mode).toBe('selected')
+  expect(selection.files).toContain('apps/server/src/server.test.ts')
+})
+
+test('fails closed to the full suite when a workspace module is deleted', () => {
+  const coreAll = selectTests('core', undefined)
+  const selection = selectTests('core', ['apps/web/src/components/deleted-helper.ts'])
+
+  expect(selection.mode).toBe('all')
+  expect(selection.files).toEqual(coreAll.files)
+})
