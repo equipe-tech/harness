@@ -240,3 +240,14 @@ test('reports failed and stopped calls and failed background commands on the fol
 
   expect(details([user(1), said(2), failed, final(7)])).toEqual(['1 failed'])
 })
+
+const late = (sequence: number, status: 'completed' | 'error') =>
+  ({ _tag: 'BackgroundFinished', sequence, name: 'Lint', status }) as const
+
+test('keeps command outcomes after the final reply visible and out of the fold', () => {
+  const timeline = [user(1), said(2), work(3), final(4), late(5, 'error'), late(6, 'completed')]
+
+  expect(rows(conversationPages(thread(timeline), 'Summary'))).toEqual([1, 'fold 2', 4, 5, 6])
+
+  expect(details(timeline)).toEqual(['1 call'])
+})
