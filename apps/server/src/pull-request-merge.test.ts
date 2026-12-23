@@ -308,6 +308,22 @@ test('confirms a merge whose reply was lost by reading the pull request again', 
   expect(result.writes).toHaveLength(1)
 })
 
+test.each([
+  ['head', { headRefOid: commit(9) }],
+  ['base', { baseRefName: 'next' }],
+])('does not confirm a lost merge against another %s', async (_name, fields) => {
+  const state = {
+    ...single({}, { mergePullRequest: [{ ...offline, merges: 1 }] }),
+    drift: { from: 1, pull: 1, fields },
+  }
+
+  const result = await merge(state, { target: target(1), base: 'main', head: commit(1) })
+
+  expect(result.outcome).toMatchObject({ reason: 'Refused' })
+
+  expect(result.writes).toHaveLength(1)
+})
+
 const followStack = (polls: World['script'][string], expectedPolls: number, elapsed = 0) =>
   withGitHub(landing({ PUT: [pending], GET: polls }), ({ service }) =>
     Effect.gen(function* () {

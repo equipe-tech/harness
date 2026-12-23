@@ -61,7 +61,13 @@ const unsupported = () =>
 const unconfirmed = () =>
   refused('GitHub did not confirm the request. Check the pull request before you try again.')
 
-const landed = (record: PullRequestRecord) => {
+const baseOf = (record: PullRequestRecord) => record.stack?.baseRefName ?? record.baseRefName
+
+const landedAs = (confirmed: PullRequestRecord) => (record: PullRequestRecord) => {
+  if (record.headRefOid !== confirmed.headRefOid || baseOf(record) !== baseOf(confirmed)) {
+    return Option.none()
+  }
+
   if (record.state === 'MERGED') {
     return Option.some('Merged' as const)
   }
@@ -124,7 +130,7 @@ const objection = (
     return refused('GitHub returned an incomplete stack.')
   }
 
-  if ((record.stack?.baseRefName ?? record.baseRefName) !== base || usesQueue !== queued) {
+  if (baseOf(record) !== base || usesQueue !== queued) {
     return changed()
   }
 
@@ -265,7 +271,11 @@ export const pullRequestWrites = (transport: GitHubTransport, reader: PullReques
       }
     })
 
-  const mergeStack = (target: PullRequestTarget, body: Readonly<Record<string, string>>) =>
+  const mergeStack = (
+    target: PullRequestTarget,
+    body: Readonly<Record<string, string>>,
+    confirm: ReturnType<typeof landedAs>,
+  ) =>
     Effect.gen(function* () {
       const path = `repos/${target.owner}/${target.name}/pulls/${target.number}/merge-async`
 
@@ -303,7 +313,7 @@ export const pullRequestWrites = (transport: GitHubTransport, reader: PullReques
         : yield* unconfirmed()
     }).pipe(
       Effect.catchTag('GitHubFailure', (failure) =>
-        Effect.map(settle(failure, target, landed), (outcome) => ({ outcome })),
+        Effect.map(settle(failure, target, confirm), (outcome) => ({ outcome })),
       ),
     )
 
@@ -317,6 +327,7 @@ export const pullRequestWrites = (transport: GitHubTransport, reader: PullReques
           method === null
             ? { sha, merge_action: 'merge_queue' }
             : { sha, merge_action: 'direct_merge', merge_method: method.toLowerCase() },
+          landedAs(record),
         )
       }
 
@@ -332,7 +343,7 @@ export const pullRequestWrites = (transport: GitHubTransport, reader: PullReques
               outcome: 'Merged',
             },
         target,
-        landed,
+        landedAs(record),
       )
 
       return { outcome }
