@@ -23,7 +23,7 @@ const Timeline = Html.component({
   init: () => ({}),
   update: ($) => $.model,
   view: (h) =>
-    conversation(h, h.props.thread, false, [], h.props.display, undefined, h.props.pending),
+    conversation(h, h.props.thread, false, [], h.props.display, { pending: h.props.pending }),
 })
 
 const worker: ThreadDetail = {

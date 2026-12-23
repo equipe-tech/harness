@@ -84,7 +84,9 @@ test.each([1, 70])(
 
     await open(page, `data-tall data-answer="40" data-intermediate="${intermediate}"`)
 
-    await page.evaluate('timeline.scrollTop += offset(answer()) + 200')
+    expect(await waitFor(page, 'atEnd() && jump.inert && offset(answer()) < -200')).toBe(true)
+
+    await page.evaluate('frames().then(() => { timeline.scrollTop += offset(answer()) + 200 })')
 
     expect(await waitFor(page, '!jump.inert')).toBe(true)
 

@@ -10,10 +10,12 @@ import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
 import { WorkDisplay } from '../../settings/preferences.ts'
+import { TimelinePositions } from '../services/TimelinePositions.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
 import { conversation } from './Conversation.ts'
 
-const platform = Layer.merge(
+const platform = Layer.mergeAll(
+  TimelinePositions.layer,
   TestHost.layer(),
   WorkspaceClient.layer.pipe(Layer.provideMerge(FetchHttpClient.layer)),
 )
