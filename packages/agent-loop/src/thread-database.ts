@@ -108,6 +108,7 @@ const eventSchema = (reader: SqlClient.SqlClient, writer: SqlClient.SqlClient) =
 const openServerDatabase = Effect.fnUntraced(function* (
   filename: string,
   start?: StartDatabaseWorker,
+  projectionIntervalMs?: number,
 ) {
   const changes = yield* Reactivity.make
   const tasks = 'open-task-runs'
@@ -148,7 +149,7 @@ const openServerDatabase = Effect.fnUntraced(function* (
 
   yield* writer.sql`SELECT 1 FROM sqlite_schema LIMIT 1`
 
-  const reader = yield* databasePool(filename, true, start)
+  const reader = yield* databasePool(filename, true, start, undefined, projectionIntervalMs)
   const histories = yield* makeThreadHistoryCache(reader.sql)
   const scheduleCheckpoint = yield* histories.startCheckpointWriter(writer.sql)
 
@@ -179,8 +180,12 @@ class ServerDatabase extends Context.Service<
   Effect.Success<ReturnType<typeof openServerDatabase>>
 >()('@harness/agent-loop/ServerDatabase') {}
 
-export const threadDatabaseWorkers = (filename: string, start?: StartDatabaseWorker) =>
-  Layer.effect(ServerDatabase, openServerDatabase(filename, start)).pipe(
+export const threadDatabaseWorkers = (
+  filename: string,
+  start?: StartDatabaseWorker,
+  projectionIntervalMs?: number,
+) =>
+  Layer.effect(ServerDatabase, openServerDatabase(filename, start, projectionIntervalMs)).pipe(
     Layer.provide(Reactivity.layer),
   )
 

@@ -1,19 +1,17 @@
-import { beforeAll, expect, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 
-import { conversationFixture, waitFor } from './Conversation.window.test-utils.ts'
+import { waitFor } from '../../browser.test-utils.ts'
+import { conversationBrowser } from './Conversation.window.test-utils.ts'
 
-let fixture: string
-
-beforeAll(async () => {
-  fixture = await conversationFixture()
-})
+const openPage = conversationBrowser()
 
 test('keeps a cut URL inert until keyboard expansion and preserves the full link across scrolling', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
-
-  await page.navigate('data:text/html,<title>Prompts</title><body data-long-prompts>')
-
-  await page.evaluate(fixture)
+  const page = await openPage({
+    width: 360,
+    height: 640,
+    head: '<title>Prompts</title>',
+    body: '<body data-long-prompts>',
+  })
 
   await page.evaluate(`(() => {
     window.timeline = document.querySelector('.timeline')
@@ -66,11 +64,11 @@ test('keeps a cut URL inert until keyboard expansion and preserves the full link
 })
 
 test('keeps only the expanded prompt open when the next turn moves it into history', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
-
-  await page.navigate('data:text/html,<body data-long-prompts data-completed>')
-
-  await page.evaluate(fixture)
+  const page = await openPage({
+    width: 360,
+    height: 640,
+    body: '<body data-long-prompts data-completed>',
+  })
 
   await page.evaluate('document.querySelector(".turn-latest .prompt-fold").click()')
 
@@ -94,11 +92,11 @@ test('keeps only the expanded prompt open when the next turn moves it into histo
 })
 
 test('carries wrapping only to the matching saved block, not the next draft', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
-
-  await page.navigate('data:text/html,<body data-code data-count="1">')
-
-  await page.evaluate(fixture)
+  const page = await openPage({
+    width: 1060,
+    height: 720,
+    body: '<body data-code data-count="1">',
+  })
 
   await page.evaluate(`(() => {
     window.wraps = () => [...document.querySelectorAll('.turn-latest [aria-label="Wrap lines"]')]

@@ -1,21 +1,11 @@
 import { beforeAll, expect, test } from 'bun:test'
 
+import { browserFixture } from '../../browser.test-utils.ts'
+
 let fixture: string
 
 beforeAll(async () => {
-  const build = await Bun.build({
-    entrypoints: [Bun.fileURLToPath(import.meta.resolve('./InsetTimeline.fixture.ts'))],
-    target: 'browser',
-    format: 'iife',
-  })
-
-  const [bundle] = build.outputs
-
-  if (!bundle) {
-    throw new Error('Missing timeline fixture bundle')
-  }
-
-  fixture = await bundle.text()
+  fixture = await browserFixture(import.meta.resolve('./InsetTimeline.fixture.ts'))
 })
 
 test('sending above the end reveals the pending message without resizing the composer', async () => {

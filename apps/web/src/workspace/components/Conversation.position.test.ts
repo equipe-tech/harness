@@ -1,19 +1,23 @@
-import { beforeAll, expect, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 
-import { conversationFixture, waitFor } from './Conversation.window.test-utils.ts'
+import { waitFor } from '../../browser.test-utils.ts'
+import { conversationBrowser } from './Conversation.window.test-utils.ts'
 
-let fixture: string
+const openPage = conversationBrowser()
 
-beforeAll(async () => {
-  fixture = await conversationFixture()
-})
-
-const openConversation = async (page: Bun.WebView, attributes = '') => {
-  await page.navigate(
-    `data:text/html,<title>Reading</title><body data-tall data-reading data-completed ${attributes}>`,
-  )
-
-  await page.evaluate(fixture)
+const openConversation = async (
+  attributes = '',
+  width = 360,
+  height = 640,
+  reducedMotion?: 'reduce' | 'no-preference',
+) => {
+  const page = await openPage({
+    width,
+    height,
+    head: '<title>Reading</title>',
+    body: `<body data-tall data-reading data-completed ${attributes}>`,
+    ...(reducedMotion !== undefined && { reducedMotion }),
+  })
 
   await page.evaluate(`(() => {
     window.view = () => document.querySelector('.timeline')
@@ -22,12 +26,12 @@ const openConversation = async (page: Bun.WebView, attributes = '') => {
     window.offset = () => reply().getBoundingClientRect().top - view().getBoundingClientRect().top
     window.click = id => document.getElementById(id).click()
   })()`)
+
+  return page
 }
 
 test('opens a long reply at its end and follows the updated end on return', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
-
-  await openConversation(page)
+  const page = await openConversation()
 
   expect(await waitFor(page, 'view().scrollTop > 0 && atEnd()')).toBe(true)
 
@@ -52,15 +56,9 @@ test('opens a long reply at its end and follows the updated end on return', asyn
 })
 
 test('restores the visible part of an offscreen reply after another thread and a new turn', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
-
-  await openConversation(page)
+  const page = await openConversation('', 1060, 720, 'reduce')
 
   expect(await waitFor(page, 'view().scrollTop > 0 && !reply()')).toBe(true)
-
-  await page.cdp('Emulation.setEmulatedMedia', {
-    features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
-  })
 
   await page.click('[aria-label="Task 21"]')
 
@@ -111,9 +109,7 @@ test('restores the visible part of an offscreen reply after another thread and a
 })
 
 test('aligns a local prompt when its matching echo replaces pending input above a long reply', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
-
-  await openConversation(page, 'data-echo')
+  const page = await openConversation('data-echo')
 
   expect(await waitFor(page, 'view().querySelector(".message-pending") && atEnd()')).toBe(true)
 
@@ -135,9 +131,7 @@ test('aligns a local prompt when its matching echo replaces pending input above 
 })
 
 const restoreLatestPage = async (attributes: string) => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
-
-  await openConversation(page, attributes)
+  const page = await openConversation(attributes)
 
   await page.evaluate(`(() => {
     window.latest = () => view().querySelector('[data-history-window="Latest"]')
@@ -175,9 +169,7 @@ test('restores an unmounted reply on a different page after switching to Zen', (
   restoreLatestPage('data-paged data-return-zen'))
 
 test('opens at the end or saved offset when a conversation mounted behind Settings becomes visible', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
-
-  await openConversation(page, 'style="display:none"')
+  const page = await openConversation('style="display:none"')
 
   expect(await waitFor(page, 'view() && view().clientHeight === 0')).toBe(true)
 
@@ -215,9 +207,7 @@ test('opens at the end or saved offset when a conversation mounted behind Settin
 })
 
 test('remembers where the worker was left after a reply grows without scrolling', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
-
-  await openConversation(page, 'data-worker')
+  const page = await openConversation('data-worker')
 
   expect(await waitFor(page, 'view().scrollTop > 0 && atEnd()')).toBe(true)
 
@@ -251,13 +241,7 @@ test('remembers where the worker was left after a reply grows without scrolling'
 })
 
 test('keeps an inline turn jump when the first live snapshot arrives before its first scroll', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
-
-  await openConversation(page, 'data-inline')
-
-  await page.cdp('Emulation.setEmulatedMedia', {
-    features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
-  })
+  const page = await openConversation('data-inline', 1060, 720, 'no-preference')
 
   expect(await waitFor(page, 'view().scrollTop > 0 && atEnd()')).toBe(true)
 
@@ -295,9 +279,7 @@ test('keeps an inline turn jump when the first live snapshot arrives before its 
 })
 
 test('remembers the newly visible reply after one scroll into an unmounted range', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
-
-  await openConversation(page, 'data-paged data-return-zen')
+  const page = await openConversation('data-paged data-return-zen')
 
   expect(await waitFor(page, 'view().scrollTop > 0 && atEnd()')).toBe(true)
 

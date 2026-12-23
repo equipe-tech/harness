@@ -443,7 +443,7 @@ const handleInbound = async (message: WorkerInbound) => {
         self.postMessage(notice),
       )
 
-      monitoring = setInterval(probe, projectionIntervalMs)
+      monitoring = setInterval(probe, message.intervalMs ?? projectionIntervalMs)
     }
 
     return

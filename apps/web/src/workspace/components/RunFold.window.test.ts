@@ -1,19 +1,16 @@
-import { beforeAll, expect, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 
-import { conversationFixture, waitFor } from './Conversation.window.test-utils.ts'
+import { waitFor } from '../../browser.test-utils.ts'
+import { conversationBrowser } from './Conversation.window.test-utils.ts'
 
-let fixture: string
+const openPage = conversationBrowser()
 
-beforeAll(async () => {
-  fixture = await conversationFixture()
-})
-
-const open = async (page: Bun.WebView, attributes: string) => {
-  await page.navigate(
-    `data:text/html,<body data-narrated data-summary data-count="2" ${attributes}>`,
-  )
-
-  await page.evaluate(fixture)
+const open = async (attributes: string, width = 1060, height = 720) => {
+  const page = await openPage({
+    width,
+    height,
+    body: `<body data-narrated data-summary data-count="2" ${attributes}>`,
+  })
 
   await page.evaluate(`(() => {
     window.timeline = document.querySelector('.timeline')
@@ -27,12 +24,12 @@ const open = async (page: Bun.WebView, attributes: string) => {
     window.frames = () => new Promise((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   })()`)
+
+  return page
 }
 
 test('keeps the clicked row in place when a followed run expands, and follows again once closed', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
-
-  await open(page, 'data-completed data-tall data-answer="11"')
+  const page = await open('data-completed data-tall data-answer="11"')
 
   await page.evaluate('timeline.scrollTop = timeline.scrollHeight')
 
@@ -56,9 +53,7 @@ test('keeps the clicked row in place when a followed run expands, and follows ag
 })
 
 test('keeps the clicked row in place when expanding moves the turn into a virtual list', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
-
-  await open(page, 'data-completed data-intermediate="70"')
+  const page = await open('data-completed data-intermediate="70"')
 
   expect(await waitFor(page, 'fold() && jump.inert')).toBe(true)
 
@@ -80,9 +75,7 @@ test('keeps the clicked row in place when expanding moves the turn into a virtua
 test.each([1, 70])(
   'keeps a paused reader on the final answer when the run folds %i intermediate messages',
   async (intermediate) => {
-    await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
-
-    await open(page, `data-tall data-answer="40" data-intermediate="${intermediate}"`)
+    const page = await open(`data-tall data-answer="40" data-intermediate="${intermediate}"`)
 
     expect(await waitFor(page, 'atEnd() && jump.inert && offset(answer()) < -200')).toBe(true)
 
@@ -105,9 +98,7 @@ test.each([1, 70])(
 test.each([1, 70])(
   'brings the fold to a reader whose place was among %i messages that folded',
   async (intermediate) => {
-    await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
-
-    await open(page, `data-tall data-answer="40" data-intermediate="${intermediate}"`)
+    const page = await open(`data-tall data-answer="40" data-intermediate="${intermediate}"`)
 
     await page.evaluate('timeline.scrollTop += offset(latest()) + 500')
 
@@ -124,16 +115,15 @@ test.each([1, 70])(
 test.each([1, 70])(
   'stays at the end of the answer when the followed run folds %i intermediate messages',
   async (intermediate) => {
-    await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
-
-    await open(
-      page,
+    const page = await open(
       `data-tall data-answer="40" data-trailing="3" data-intermediate="${intermediate}"`,
     )
 
     await page.evaluate('timeline.scrollTop = timeline.scrollHeight')
 
     expect(await waitFor(page, 'atEnd() && jump.inert')).toBe(true)
+
+    await page.evaluate('frames()')
 
     await page.evaluate('document.querySelector("#finish").click()')
 
@@ -167,9 +157,7 @@ test.each([
 ])(
   'keeps the place of a reader on %s when a virtualized latest turn folds',
   async (_, entry, expected) => {
-    await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
-
-    await open(page, 'data-answers')
+    const page = await open('data-answers')
 
     expect(await readAt(page, entry)).toBe(true)
 
@@ -188,9 +176,7 @@ test.each([
 )
 
 test('moves keyboard focus to the fold when its content folds or collapses', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
-
-  await open(page, '')
+  const page = await open('', 360, 640)
 
   await page.evaluate('latest().querySelector(".work-summary").focus()')
 
@@ -212,9 +198,7 @@ test('moves keyboard focus to the fold when its content folds or collapses', asy
 })
 
 test('restores the focused copy button after revealing a repaginated answer', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
-
-  await open(page, 'data-answers')
+  const page = await open('data-answers')
 
   expect(await readAt(page, 1240)).toBe(true)
 
@@ -233,20 +217,20 @@ test('restores the focused copy button after revealing a repaginated answer', as
   ).toBe(true)
 })
 
-const focusLongFold = async (page: Bun.WebView) => {
-  await open(page, 'data-completed data-intermediate="110"')
+const focusLongFold = async () => {
+  const page = await open('data-completed data-intermediate="110"')
 
   await page.click('.turn-latest .run-fold')
 
   expect(
     await waitFor(page, 'fold()?.ariaExpanded === "true" && document.activeElement === fold()'),
   ).toBe(true)
+
+  return page
 }
 
 test('reveals the focused fold when a new turn moves it into virtual history', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
-
-  await focusLongFold(page)
+  const page = await focusLongFold()
 
   await page.evaluate('document.querySelector("#prompt").click()')
 
@@ -259,9 +243,7 @@ test('reveals the focused fold when a new turn moves it into virtual history', a
 })
 
 test('cancels pending focus restoration when focus moves outside the conversation', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
-
-  await focusLongFold(page)
+  const page = await focusLongFold()
 
   await page.evaluate(`(() => {
     timeline.addEventListener('harness:reveal-turn', () => {

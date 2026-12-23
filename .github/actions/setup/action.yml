@@ -1,5 +1,11 @@
 name: Setup
-description: Install the project version of Bun and restore node_modules.
+description: Install the project version of Bun and optionally restore node_modules.
+
+inputs:
+  install:
+    description: Restore or install node_modules.
+    required: false
+    default: 'true'
 
 runs:
   using: composite
@@ -9,6 +15,7 @@ runs:
         bun-version-file: package.json
     - name: Restore node_modules
       id: modules
+      if: inputs.install == 'true'
       uses: actions/cache/restore@v6
       with:
         path: |
@@ -17,11 +24,11 @@ runs:
           packages/*/node_modules
         key: modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'bunfig.toml') }}
     - name: Install dependencies
-      if: steps.modules.outputs.cache-hit != 'true'
+      if: inputs.install == 'true' && steps.modules.outputs.cache-hit != 'true'
       shell: bash
       run: bun install --frozen-lockfile --ignore-scripts
     - name: Save node_modules outside pull requests
-      if: steps.modules.outputs.cache-hit != 'true' && contains(fromJSON('["push","workflow_dispatch"]'), github.event_name)
+      if: inputs.install == 'true' && steps.modules.outputs.cache-hit != 'true' && contains(fromJSON('["push","workflow_dispatch"]'), github.event_name)
       uses: actions/cache/save@v6
       with:
         path: |
@@ -29,3 +36,6 @@ runs:
           apps/*/node_modules
           packages/*/node_modules
         key: ${{ steps.modules.outputs.cache-primary-key }}
+    - name: Record the end of setup
+      shell: bash
+      run: echo "SETUP_FINISHED_AT=$(date +%s)" >> "$GITHUB_ENV"

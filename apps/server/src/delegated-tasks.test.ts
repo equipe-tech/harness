@@ -2445,6 +2445,8 @@ test('a real reader notice submits an external delegation before the idle safety
           return yield* Effect.die('Missing database workers')
         }
 
+        yield* storage.reader`SELECT 1`
+
         const notices = yield* Queue.unbounded<void>()
 
         yield* storage.monitor('tasks', () => Queue.offerUnsafe(notices, undefined))
@@ -2463,7 +2465,7 @@ test('a real reader notice submits an external delegation before the idle safety
 
         expect(yield* Queue.take(submitted)).toBe(worker)
         expect(yield* nextMaintenance).toBe(6000)
-      }).pipe(Effect.scoped, Effect.provide(threadDatabaseWorkers(database)))
+      }).pipe(Effect.scoped, Effect.provide(threadDatabaseWorkers(database, undefined, 250)))
     }).pipe(Effect.provide(TestClock.layer())),
   ))
 
@@ -2505,6 +2507,8 @@ test('an outstanding request on the monitor reader cannot stall an external dele
           return yield* Effect.die('Missing database workers')
         }
 
+        yield* storage.reader`SELECT 1`
+
         const submitted = yield* watchIdle(database)
 
         yield* TestClock.adjust('5 seconds')
@@ -2526,21 +2530,28 @@ test('an outstanding request on the monitor reader cannot stall an external dele
       }).pipe(
         Effect.scoped,
         Effect.provide(
-          threadDatabaseWorkers(database, (url, readonly) => {
-            if (!readonly) {
-              return new Worker(url)
-            }
-
-            const reader = new Reader(url)
-
-            reader.addEventListener('message', (event: MessageEvent<{ readonly _tag: string }>) => {
-              if (event.data._tag === 'ProjectionChanged') {
-                event.stopImmediatePropagation()
+          threadDatabaseWorkers(
+            database,
+            (url, readonly) => {
+              if (!readonly) {
+                return new Worker(url)
               }
-            })
 
-            return reader
-          }),
+              const reader = new Reader(url)
+
+              reader.addEventListener(
+                'message',
+                (event: MessageEvent<{ readonly _tag: string }>) => {
+                  if (event.data._tag === 'ProjectionChanged') {
+                    event.stopImmediatePropagation()
+                  }
+                },
+              )
+
+              return reader
+            },
+            500,
+          ),
         ),
       )
     }).pipe(Effect.provide(TestClock.layer())),

@@ -1,23 +1,18 @@
-import { beforeAll, expect, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 
-import { conversationFixture, waitFor } from './Conversation.window.test-utils.ts'
+import { waitFor } from '../../browser.test-utils.ts'
+import { conversationBrowser } from './Conversation.window.test-utils.ts'
 
-let fixture: string
-
-beforeAll(async () => {
-  fixture = await conversationFixture()
-})
+const openPage = conversationBrowser()
 
 test('aligns the chosen turn after tall preceding replies are measured with reduced motion', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
-
-  await page.navigate('data:text/html,<title>Reduced motion</title><body data-tall>')
-
-  await page.cdp('Emulation.setEmulatedMedia', {
-    features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+  const page = await openPage({
+    width: 1060,
+    height: 720,
+    head: '<title>Reduced motion</title>',
+    body: '<body data-tall>',
+    reducedMotion: 'reduce',
   })
-
-  await page.evaluate(fixture)
 
   await page.evaluate(`(() => {
     window.timeline = document.querySelector('.timeline')
@@ -38,11 +33,7 @@ test('aligns the chosen turn after tall preceding replies are measured with redu
 })
 
 test('keeps the reading position when a mounted reply above it wraps onto more lines', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
-
-  await page.navigate('data:text/html,<title>Reflow</title>')
-
-  await page.evaluate(fixture)
+  const page = await openPage({ width: 1060, height: 720, head: '<title>Reflow</title>' })
 
   await page.evaluate(`(() => {
     window.timeline = document.querySelector('.timeline')
@@ -75,11 +66,12 @@ test('keeps the reading position when a mounted reply above it wraps onto more l
 })
 
 test('keeps an expanded recent thought through both work range changes', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
-
-  await page.navigate('data:text/html,<title>Range</title><body data-count="54" data-thoughts>')
-
-  await page.evaluate(fixture)
+  const page = await openPage({
+    width: 360,
+    height: 640,
+    head: '<title>Range</title>',
+    body: '<body data-count="54" data-thoughts>',
+  })
 
   await page.evaluate(`(() => {
     window.rangeButton = document.querySelector('.work-range')
@@ -119,11 +111,12 @@ test('keeps an expanded recent thought through both work range changes', async (
 })
 
 test('keeps the focused thought when an append starts windowing the 49th step', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
-
-  await page.navigate('data:text/html,<title>Append</title><body data-count="48" data-middle>')
-
-  await page.evaluate(fixture)
+  const page = await openPage({
+    width: 360,
+    height: 640,
+    head: '<title>Append</title>',
+    body: '<body data-count="48" data-middle>',
+  })
 
   await page.evaluate('window.list = document.querySelector(".work-steps-full")')
 
@@ -145,11 +138,12 @@ test('keeps the focused thought when an append starts windowing the 49th step', 
 })
 
 test('removes virtual gaps and set positions when the full list shrinks to 48 steps', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
-
-  await page.navigate('data:text/html,<title>Shrink</title><body data-count="49">')
-
-  await page.evaluate(fixture)
+  const page = await openPage({
+    width: 360,
+    height: 640,
+    head: '<title>Shrink</title>',
+    body: '<body data-count="49">',
+  })
 
   await page.evaluate(`(() => {
     window.list = document.querySelector('.work-steps-full')
@@ -174,11 +168,12 @@ test('removes virtual gaps and set positions when the full list shrinks to 48 st
 })
 
 test('finds the first Tab stop past batches of short thoughts without scrolling', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
-
-  await page.navigate('data:text/html,<title>First thought</title><body data-middle>')
-
-  await page.evaluate(fixture)
+  const page = await openPage({
+    width: 360,
+    height: 640,
+    head: '<title>First thought</title>',
+    body: '<body data-middle>',
+  })
 
   await page.evaluate(`(() => {
     window.list = document.querySelector('.work-steps-full')
@@ -199,11 +194,12 @@ test('finds the first Tab stop past batches of short thoughts without scrolling'
 })
 
 test('tabs in both directions through sparse thought controls without mounting every work step', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
-
-  await page.navigate('data:text/html,<title>Thoughts</title><body data-thoughts>')
-
-  await page.evaluate(fixture)
+  const page = await openPage({
+    width: 360,
+    height: 640,
+    head: '<title>Thoughts</title>',
+    body: '<body data-thoughts>',
+  })
 
   await page.evaluate(`(() => {
     window.list = document.querySelector('.work-steps-full')
@@ -235,11 +231,12 @@ test('tabs in both directions through sparse thought controls without mounting e
 })
 
 test('keeps an explicit work expansion when a new prompt moves the block into history', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
-
-  await page.navigate('data:text/html,<title>New prompt</title><body data-completed>')
-
-  await page.evaluate(fixture)
+  const page = await openPage({
+    width: 360,
+    height: 640,
+    head: '<title>New prompt</title>',
+    body: '<body data-completed>',
+  })
 
   await page.evaluate('document.querySelector(".turn-latest .work-summary").click()')
 
@@ -259,11 +256,12 @@ test('keeps an explicit work expansion when a new prompt moves the block into hi
 })
 
 test('keeps an expanded historical work block open when scrolled away and back without focus', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
-
-  await page.navigate('data:text/html,<title>Expansion</title><body data-worker>')
-
-  await page.evaluate(fixture)
+  const page = await openPage({
+    width: 360,
+    height: 640,
+    head: '<title>Expansion</title>',
+    body: '<body data-worker>',
+  })
 
   await page.evaluate(`(() => {
     window.worker = document.querySelector('.timeline')
@@ -304,11 +302,7 @@ test('keeps an expanded historical work block open when scrolled away and back w
 })
 
 test('reaches an unmounted turn from the rail, then returns to live work without mounting the full history', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
-
-  await page.navigate('data:text/html,<title>History</title>')
-
-  await page.evaluate(fixture)
+  const page = await openPage({ width: 1060, height: 720, head: '<title>History</title>' })
 
   await page.evaluate(`(() => {
     window.timeline = document.querySelector('.timeline')
@@ -355,11 +349,7 @@ test('reaches an unmounted turn from the rail, then returns to live work without
 })
 
 test('scrolls full work on a narrow sheet, follows an append at the bottom and leaves a reader in place', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
-
-  await page.navigate('data:text/html,<title>Steps</title>')
-
-  await page.evaluate(fixture)
+  const page = await openPage({ width: 360, height: 640, head: '<title>Steps</title>' })
 
   await page.evaluate(`(() => {
     window.list = document.querySelector('.work-steps-full')
@@ -390,11 +380,12 @@ test('scrolls full work on a narrow sheet, follows an append at the bottom and l
 })
 
 test('keeps the middle of a work-only worker history reachable by scrolling without the turn rail', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
-
-  await page.navigate('data:text/html,<title>Worker</title><body data-worker>')
-
-  await page.evaluate(fixture)
+  const page = await openPage({
+    width: 360,
+    height: 640,
+    head: '<title>Worker</title>',
+    body: '<body data-worker>',
+  })
 
   await page.evaluate(`(() => {
     window.worker = document.querySelector('[aria-label="Worker conversation"]')

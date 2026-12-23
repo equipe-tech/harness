@@ -294,8 +294,9 @@ export const databasePool = Effect.fnUntraced(function* (
   readonly: boolean,
   startWorker: StartDatabaseWorker = (url) => new Worker(url),
   committed?: (request: AppendInput) => void,
+  projectionIntervalMs?: number,
 ) {
-  const monitor = makeProjectionMonitor()
+  const monitor = makeProjectionMonitor(projectionIntervalMs)
   const size = readonly ? 2 : 1
 
   const pool = yield* Pool.make({
