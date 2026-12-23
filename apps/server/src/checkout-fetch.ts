@@ -1,5 +1,5 @@
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect } from 'effect'
+import { Effect, Redacted } from 'effect'
 
 import { localGit } from './checkout-repair-path.ts'
 import { gitProcess } from './git-checkout.ts'
@@ -14,15 +14,25 @@ export const fetchSource = Effect.fnUntraced(
 
     const url = yield* localGit(project, ['remote', 'get-url', remote])
 
-    return { remote, identity: new Bun.CryptoHasher('sha256').update(url).digest('hex') }
+    return {
+      remote,
+      url: Redacted.make(url),
+      identity: new Bun.CryptoHasher('sha256').update(url).digest('hex'),
+    }
   },
   Effect.orElseSucceed(() => null),
 )
 
 const unreachable = () => new WorkspaceError({ reason: 'RemoteUnavailable' })
 
+type Source = NonNullable<Effect.Success<ReturnType<typeof fetchSource>>>
+
 export const fetchCheckoutBranch = Effect.fnUntraced(
-  function* (project: string, branch: string, remote: string) {
+  function* (project: string, branch: string, { remote, url }: Source) {
+    const alias = `harness-fetch-${crypto.randomUUID()}:`
+    const env: NodeJS.ProcessEnv = gitProcess(project).env
+    const index = Number(env.GIT_CONFIG_COUNT ?? 0)
+
     const child = yield* Effect.acquireRelease(
       Effect.try({
         try: () =>
@@ -33,8 +43,6 @@ export const fetchCheckoutBranch = Effect.fnUntraced(
               'core.hooksPath=/dev/null',
               '-c',
               'fetch.prune=false',
-              '-c',
-              'remote.' + remote + '.prune=false',
               'fetch',
               '--no-prune',
               '--no-tags',
@@ -43,7 +51,7 @@ export const fetchCheckoutBranch = Effect.fnUntraced(
               '--no-auto-maintenance',
               '--refmap=',
               '--',
-              remote,
+              alias,
               'refs/heads/' + branch + ':refs/remotes/' + remote + '/' + branch,
             ],
             {
@@ -51,7 +59,13 @@ export const fetchCheckoutBranch = Effect.fnUntraced(
               stdin: 'ignore',
               stdout: 'ignore',
               stderr: 'pipe',
-              env: { ...gitProcess(project).env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' },
+              env: {
+                ...env,
+                LC_ALL: 'C',
+                GIT_CONFIG_COUNT: String(index + 1),
+                [`GIT_CONFIG_KEY_${index}`]: `url.${Redacted.value(url)}.insteadOf`,
+                [`GIT_CONFIG_VALUE_${index}`]: alias,
+              },
             },
           ),
         catch: unreachable,
