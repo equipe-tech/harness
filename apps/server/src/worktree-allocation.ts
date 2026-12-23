@@ -2,6 +2,8 @@ import { basename, dirname, join } from 'node:path'
 
 import { Data, Effect, FileSystem, Option } from 'effect'
 
+import { restoreUpstream, upstreamSettings, writeUpstream } from './branch-upstream.ts'
+import type { UpstreamSetting } from './branch-upstream.ts'
 import {
   createBranch,
   git,
@@ -24,6 +26,7 @@ type Allocation = {
   readonly head: string
   readonly token: string
   readonly claim: 'Created' | 'Tracked' | 'Existing'
+  readonly upstream?: ReadonlyArray<UpstreamSetting>
 }
 
 const unmovedRef = ({ project, ref, head, token, claim }: Allocation) =>
@@ -99,29 +102,12 @@ const releaseCheckout = (allocation: Allocation, entry: ReadonlyArray<string>, r
     return true
   })
 
-const upstreamKeys = (branch: string) =>
-  [`branch.${branch}.remote`, `branch.${branch}.merge`] as const
-
-const track = (project: string, branch: string) => {
-  const [remote, merge] = upstreamKeys(branch)
-
-  return Effect.andThen(
-    git(project, ['config', remote, 'origin']),
-    git(project, ['config', merge, `refs/heads/${branch}`]),
-  )
-}
-
-const untrack = (project: string, branch: string) =>
-  Effect.forEach(upstreamKeys(branch), (key) =>
-    git(project, ['config', '--unset-all', key]).pipe(Effect.ignore),
-  )
-
 const releaseAllocation = (
   allocation: Allocation,
   reserved: (path: string) => Effect.Effect<boolean>,
 ) =>
   Effect.gen(function* () {
-    const { project, path, real, ref, head } = allocation
+    const { project, path, real, ref, head, upstream = [] } = allocation
     const fs = yield* FileSystem.FileSystem
     const entries = yield* worktreeRegistrations(project)
     const checkout = entries.find(([location]) => location === `worktree ${real}`)
@@ -143,9 +129,7 @@ const releaseAllocation = (
     if ((yield* hasOtherRef(project, ref, head)) && (yield* unmovedRef(allocation))) {
       yield* git(project, ['update-ref', '--no-deref', '-d', ref, head])
 
-      if (allocation.claim === 'Tracked') {
-        yield* untrack(project, ref.slice('refs/heads/'.length))
-      }
+      yield* restoreUpstream(project, upstream)
     }
   }).pipe(Effect.catch(() => Effect.logWarning('Could not release a new worktree allocation.')))
 
@@ -332,16 +316,15 @@ export const allocateBranchWorktree = (options: {
       ])
 
       const token = placementToken(inputHash(inputId))
-      const allocation = { project, path, real, ref, head, token, claim }
+      const upstream = claim === 'Tracked' ? yield* upstreamSettings(project, branch) : []
+      const allocation = { project, path, real, ref, head, token, claim, upstream }
 
       yield* Effect.acquireRelease(
         claim === 'Tracked' ? createBranch(project, ref, head, token) : Effect.succeed(''),
         () => releaseAllocation(allocation, reserved),
       )
 
-      if (claim === 'Tracked') {
-        yield* track(project, branch)
-      }
+      yield* writeUpstream(project, upstream)
 
       yield* addLockedWorktree(allocation, branch)
 

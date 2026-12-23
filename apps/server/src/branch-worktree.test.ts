@@ -337,8 +337,18 @@ test('rolls back the worktree and only a branch that the failed request created'
 
       yield* publishOnly('fetched', 'AGENTS.md/unreadable', 'x')
 
+      yield* publishOnly('configured', 'AGENTS.md/unreadable', 'x')
+
+      yield* git(project, ['config', 'branch.configured.remote', 'fork'])
+
+      yield* git(project, ['config', 'branch.configured.merge', 'refs/heads/earlier'])
+
       expect(yield* refused('kept')).toBe('InvalidSettings')
       expect(yield* refused('fetched')).toBe('InvalidSettings')
+      expect(yield* refused('configured')).toBe('InvalidSettings')
+      expect(yield* branchExists(project, 'configured')).toBe(false)
+      expect(yield* git(project, ['config', 'branch.configured.remote'])).toBe('fork')
+      expect(yield* git(project, ['config', 'branch.configured.merge'])).toBe('refs/heads/earlier')
       expect((yield* worktrees).match(/^worktree /gmu)).toHaveLength(1)
       expect(yield* git(project, ['rev-parse', 'refs/heads/kept'])).toBe(local)
       expect(yield* branchExists(project, 'fetched')).toBe(false)
