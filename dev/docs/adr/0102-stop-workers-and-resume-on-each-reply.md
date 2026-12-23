@@ -25,8 +25,8 @@ A coordinator stops one worker with the model-facing `stop_worker` tool, and eac
 5. An unknown worker and a worker without an open task get a tool error. A stop for a worker that the same response already sends work to also gets one. The opposite order works: after `stop_worker`, `message_worker` in the same response delegates a new task to that worker, and the stop frees its place in the worker call limit.
 6. The server needs no new path. It stops the worker of a task that closed without a worker reply, as for Cancel. It cancels only a run that holds no input of an open task, so the stop cannot cancel a newer task.
 7. A coordinator run continues when a task finishes or asks a question, when the user answers its question, or when an `Interrupt` input waits. Pending calls show as still working in the model request, as ADR-0056 item 2 describes. A `FollowUp` input, such as a background completion report, waits for the run to end. A pending question of the coordinator still takes the next input as its answer, and a paused coordinator still needs an explicit retry.
-8. The server retries a stop that fails. A busy thread or database reader repeats without a bound, as before. Any other failure repeats on the next ticks, up to ten attempts.
-9. The server delivers and retries pending calls while the coordinator runs, and continues the coordinator only after it parks. While it runs, progress of a worker or a due retry causes a new read, and the events of the coordinator do not. Before the server submits input to a worker or resumes it, it reads the coordinator history again and skips a call that is no longer pending.
+8. The server retries a stop that fails. A busy thread or database reader repeats without a bound, as before. Any other failure repeats on the next ticks, up to ten attempts for each closed task. Seeing the same closed task again, for example when a sibling finishes, neither restarts nor refills them. A task of that worker that closes later gets its own ten. The server holds the count in memory, so a server start begins a new one.
+9. The server delivers and retries pending calls while the coordinator runs, and continues the coordinator only after it parks. While it runs, progress of a worker or a due retry causes a new read, and the events of the coordinator do not. Before the server submits input to a worker or resumes it, it reads the coordinator history again. Both reads skip a call that is no longer pending and every call of a paused coordinator.
 
 ## Invariants
 
@@ -53,7 +53,7 @@ A batch of workers can cost one model request for each completion instead of one
 
 Stop is a request. The server cancels the worker run after the stop is committed, so a worker can still change files while the coordinator continues. After ten failed attempts the worker run keeps going until the next delivery to that worker or the next server start.
 
-The server reads the coordinator history and then submits, without the gate of the loop. A stop that commits between these two steps does not prevent the start. The server cancels that run when it handles the closed task, after the delivery, so the worker can run tools until then.
+The server reads the coordinator history and then submits, without the gate of the loop. A stop that commits between these two steps does not prevent the start. The server cancels that run when it handles the closed task, after the delivery, so the worker can run tools until then. A pause of the coordinator that commits there does not prevent the start either, and that worker runs on.
 
 Cancel of a running coordinator can now wait for a delivery in flight, as Cancel of a parked one already did.
 

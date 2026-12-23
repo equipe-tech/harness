@@ -1,6 +1,5 @@
 import {
   projectCallReply,
-  projectStoppedTasks,
   taskContinuation,
   taskInputs,
   workerInput,
@@ -29,7 +28,7 @@ import type { Layer } from 'effect'
 
 import { storedThread } from './thread-attempt.ts'
 import { pace } from './thread-changes.ts'
-import { isFailedRun, makeWorkerStops } from './worker-stops.ts'
+import { isFailedRun, makeWorkerStops, stoppedTasks } from './worker-stops.ts'
 import type { Cancellation, WorkerCancellation } from './worker-stops.ts'
 
 type TaskExecution = WorkerCancellation & {
@@ -53,6 +52,11 @@ type Watch = {
   readonly resumable: boolean
   readonly resumed: boolean
 }
+
+const deliverableCalls = (events: ReadonlyArray<ThreadEvent>) =>
+  (isFailedRun(events) ? [] : projectOpenTasks(events)).flatMap((task) =>
+    task.pending ? [{ task, call: task.pending }] : [],
+  )
 
 export const makeDelegatedTasks = <E>(
   database: string,
@@ -83,10 +87,10 @@ export const makeDelegatedTasks = <E>(
       start: Effect.Effect<unknown, E2>,
     ) =>
       Effect.gen(function* () {
-        const tasks = projectOpenTasks(yield* read(coordinator))
+        const calls = deliverableCalls(yield* read(coordinator))
 
-        if (!tasks.some(({ pending }) => pending?.sequence === sequence)) {
-          return 'Closed' as const
+        if (!calls.some(({ call }) => call.sequence === sequence)) {
+          return 'Skipped' as const
         }
 
         yield* start
@@ -162,9 +166,7 @@ export const makeDelegatedTasks = <E>(
 
         const paused = isFailedRun(events)
 
-        const pending = (paused ? [] : projectOpenTasks(events)).flatMap((task) =>
-          task.pending ? [{ task, call: task.pending }] : [],
-        )
+        const pending = deliverableCalls(events)
 
         const calls = pending.map(({ call }) => call)
         const workers = calls.map(({ worker }) => worker)
@@ -201,11 +203,10 @@ export const makeDelegatedTasks = <E>(
       events: ReadonlyArray<ThreadEvent>,
       runId: RunId,
     ) => {
-      const workers = new Set(projectStoppedTasks(events, runId).map(({ worker }) => worker))
-
       return Effect.forEach(
-        workers,
-        (worker) => stops.stopWorker(worker, { coordinator, reason: 'Closed' }, events),
+        stoppedTasks(events, runId),
+        ([worker, task]) =>
+          stops.stopClosedTask(worker, { coordinator, reason: 'Closed', task }, events),
         {
           concurrency: 'unbounded',
           discard: true,

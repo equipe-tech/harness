@@ -1,5 +1,9 @@
 import type { CancelledRun } from '@harness/agent-loop/run-cancellation'
-import { projectStaleWork, taskInputs } from '@harness/agent-loop/task-delegation'
+import {
+  projectStaleWork,
+  projectStoppedTasks,
+  taskInputs,
+} from '@harness/agent-loop/task-delegation'
 import { projectOpenTasks, projectThreadRun } from '@harness/agent-loop/thread-status'
 import { isReaderAdmissionFailure } from '@harness/agent-loop/thread-store'
 import type { ThreadStoreError } from '@harness/agent-loop/thread-store'
@@ -18,6 +22,7 @@ export type WorkerCancellation = {
 type WorkerStop = {
   readonly coordinator: ThreadId
   readonly reason: 'Closed' | 'Recovery'
+  readonly task?: InputId | undefined
   readonly failures?: number
 }
 
@@ -26,11 +31,22 @@ const stopAttempts = 10
 export const isFailedRun = (events: ReadonlyArray<ThreadEvent>) =>
   projectThreadRun(events).failure !== undefined
 
+export const stoppedTasks = (
+  events: ReadonlyArray<ThreadEvent>,
+  runId = projectThreadRun(events).lastRunId,
+) =>
+  new Map(
+    runId === undefined
+      ? []
+      : projectStoppedTasks(events, runId).map(({ worker, inputId }) => [worker, inputId] as const),
+  )
+
 export const makeWorkerStops = (
   execution: WorkerCancellation,
   read: (id: ThreadId) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>,
 ) => {
   const stopping = new Map<ThreadId, WorkerStop>()
+  const abandoned = new Map<ThreadId, InputId>()
 
   const stopStaleWork = (
     worker: ThreadId,
@@ -61,23 +77,30 @@ export const makeWorkerStops = (
       return Option.isSome(stopped) ? stopped.value.events : yield* read(worker)
     })
 
-  const stopWorker = (worker: ThreadId, stop: WorkerStop, history?: ReadonlyArray<ThreadEvent>) =>
-    Effect.gen(function* () {
-      const events = yield* read(worker)
+  const stopWorker = (worker: ThreadId, stop: WorkerStop, history?: ReadonlyArray<ThreadEvent>) => {
+    let attempt = stop
 
-      const live = projectOpenTasks(history ?? (yield* read(stop.coordinator))).flatMap((task) =>
+    return Effect.gen(function* () {
+      const events = yield* read(worker)
+      const coordinator = history ?? (yield* read(stop.coordinator))
+
+      attempt = { ...stop, task: stop.task ?? stoppedTasks(coordinator).get(worker) }
+
+      const live = projectOpenTasks(coordinator).flatMap((task) =>
         task.task.worker === worker ? taskInputs(task) : [],
       )
 
       yield* stopStaleWork(worker, events, live, stop.reason)
 
       stopping.delete(worker)
+
+      abandoned.delete(worker)
     }).pipe(
       Effect.catchIf(
         (error) =>
           (error._tag === 'WorkspaceError' && error.reason === 'Busy') ||
           isReaderAdmissionFailure(error),
-        () => Effect.sync(() => stopping.set(worker, stop)),
+        () => Effect.sync(() => stopping.set(worker, attempt)),
       ),
       Effect.catch((error) => {
         const failures = (stop.failures ?? 0) + 1
@@ -88,15 +111,33 @@ export const makeWorkerStops = (
           failures,
         }).pipe(
           Effect.andThen(
-            Effect.sync(() =>
-              failures < stopAttempts
-                ? stopping.set(worker, { ...stop, failures })
-                : stopping.delete(worker),
-            ),
+            Effect.sync(() => {
+              if (failures < stopAttempts) {
+                stopping.set(worker, { ...attempt, failures })
+
+                return
+              }
+
+              stopping.delete(worker)
+
+              if (attempt.task !== undefined) {
+                abandoned.set(worker, attempt.task)
+              }
+            }),
           ),
         )
       }),
     )
+  }
+
+  const stopClosedTask = (
+    worker: ThreadId,
+    stop: WorkerStop & { readonly task: InputId },
+    history: ReadonlyArray<ThreadEvent>,
+  ) =>
+    stopping.get(worker)?.task === stop.task || abandoned.get(worker) === stop.task
+      ? Effect.void
+      : stopWorker(worker, stop, history)
 
   const due = (tick: boolean) =>
     Array.from(stopping).filter(([, stop]) => tick || stop.failures === undefined)
@@ -104,6 +145,7 @@ export const makeWorkerStops = (
   return {
     stopStaleWork,
     stopWorker,
+    stopClosedTask,
     due,
     pending: (worker: ThreadId) => stopping.get(worker),
     size: () => stopping.size,

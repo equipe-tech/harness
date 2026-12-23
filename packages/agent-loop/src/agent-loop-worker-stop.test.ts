@@ -463,6 +463,41 @@ test('cancels only after a stop that is between its history read and its write',
   )
 })
 
+test('reports no message for a new task that its worker has not taken, not the last report', async () => {
+  let files = ThreadId.make('unknown')
+
+  const provider = scriptedProvider([
+    delegatePair,
+    answer('Seven files.'),
+    answer('Waiting for the tests.'),
+    calls(() => toolCall('message_worker', 'again', { worker: files, text: 'Count again.' })),
+    calls(() => toolCall('stop_worker', 'stop', { worker: files })),
+    answer('Waiting for the tests.'),
+  ])
+
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+
+      files = (yield* startPair).files
+
+      yield* runTask(files, 'task-files', 'Count the files.')
+
+      yield* loop.run(thread)
+
+      yield* steer('Count the files again.')
+
+      const added = yield* steer('Never mind.')
+
+      expect(results(added).at(-1)).toMatchObject({
+        toolCallId: 'stop',
+        outcome: { content: `${requested(files)}\n\nIt wrote no message for this task.` },
+      })
+    }).pipe(Effect.scoped),
+  )
+})
+
 test('gives a stopped worker a new task in the same response and frees its call slot', async () => {
   let files = ThreadId.make('unknown')
 

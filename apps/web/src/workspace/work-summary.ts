@@ -154,7 +154,7 @@ const verbs: Record<Tool['kind'], readonly [running: string, done: string, bare:
   Question: ['Asking', 'Asked', 'a question'],
   Task: ['Delegated', 'Delegated', 'a task'],
   WorkerMessage: ['Told a worker', 'Told a worker', ''],
-  WorkerStop: ['Stopping', 'Stopped', 'a worker'],
+  WorkerStop: ['Requesting', 'Requested', 'a worker stop'],
   Other: ['Calling', 'Called', ''],
 }
 

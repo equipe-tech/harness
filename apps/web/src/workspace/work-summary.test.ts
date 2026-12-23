@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 
 import type { WorkStep } from '@harness/contracts/workspace-rpc'
 
-import { workDuration, workTitle } from './work-summary.ts'
+import { toolLabel, workDuration, workTitle } from './work-summary.ts'
 
 type Tool = Extract<WorkStep, { _tag: 'Tool' }>
 
@@ -41,4 +41,8 @@ test('includes stopped calls in the totals and counts their outcomes separately'
     '7 calls · edit ×3 · command ×2 · read · +1 more · 1 thought · 1 failed · 1 cancelled · 2 interrupted',
     '1h 2m',
   ])
+})
+
+test('calls a finished stop_worker call a requested stop, not a stopped worker', () => {
+  expect(toolLabel(tool({ kind: 'WorkerStop' }), false).verb).toBe('Requested a worker stop')
 })
