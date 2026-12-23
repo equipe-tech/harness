@@ -399,3 +399,30 @@ test('a late cancellation failure cannot mark a new send of the same input as ca
     .click(HtmlLocator.role('button', { name: 'Retry pending message' }))
     .expectExact(SendThreadInput)
 })
+
+test('removing a pending attachment cancels its retry and sends the edited text with a new ID', () => {
+  const file = new File([imageUpload.bytes], imageUpload.name, { type: imageUpload.mediaType })
+
+  const view = scene({ ...thread, imageInput: true })
+    .mounted(ChipEditor, typed(text))
+    .change(HtmlLocator.label('Add attachment'), { files: [file] })
+    .expectMount(PreviewImage({ file }))
+    .resolve(UploadImage, imageAttachment)
+    .keydown(draft, 'Enter')
+    .resolve(SaveDraft, Component.noop)
+    .expectExact(SendThreadInput)
+
+  const original = sent(view)
+
+  view
+    .fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
+    .click(HtmlLocator.role('button', { name: 'Remove calibration.png' }))
+    .expect(pending)
+    .toBeAbsent()
+    .keydown(draft, 'Enter')
+    .resolve(SaveDraft, Component.noop)
+    .expectExact(SendThreadInput)
+
+  expect(sent(view)).toEqual({ id, text, inputId: expect.any(String) })
+  expect(sent(view).inputId).not.toBe(original.inputId)
+})
