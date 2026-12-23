@@ -170,13 +170,13 @@ const Fixture = Html.component({
   name: 'ConversationFixture',
   props: fixtureProps,
   model: Schema.Struct({ count: Schema.Natural, prompted: Schema.Boolean }),
-  message: Schema.Literals(['Appended', 'Prompted']),
+  message: Schema.Literals(['Appended', 'Prompted', 'Removed']),
 }).make({
   init: ($) => ({ count: $.props.count, prompted: false }),
   update: ($, message) =>
     message === 'Prompted'
       ? $.evolve({ prompted: true })
-      : $.evolve({ count: (count) => count + 1 }),
+      : $.evolve({ count: (count) => count + (message === 'Appended' ? 1 : -1) }),
   view: (h, { count, prompted }) => {
     const previous = detail(count, h.props)
 
@@ -214,6 +214,7 @@ const Fixture = Html.component({
 
     return h.main.class('sheet').children(
       h.button.id('append').on('click', 'Appended').children('Append'),
+      h.props.count === 49 && h.button.id('remove').on('click', 'Removed').children('Remove'),
       h.props.completed && h.button.id('prompt').on('click', 'Prompted').children('Prompt'),
       conversation(h, thread, false, [], h.props.zen ? 'Zen' : 'Full'),
       TurnNavigator(h, { props: { turns: turnPreviews(thread.timeline) } }),
