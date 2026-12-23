@@ -2,9 +2,11 @@ import { expect, test } from 'bun:test'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import type { ModelRequest, ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, ThreadId } from '@harness/contracts/ids'
-import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { ThreadStore, ThreadStoreError } from '@harness/agent-loop/thread-store'
+import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { ThreadSequence } from '@harness/contracts/thread-event'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Stream } from 'effect'
 
 import {
@@ -24,6 +26,7 @@ import {
   submitWhenParked,
   threadProject,
 } from './scenario.test-utils.ts'
+import { makeWorkerStops } from './worker-stops.ts'
 
 type Reply = () => Stream.Stream<ProviderEvent, ProviderError>
 
@@ -236,3 +239,195 @@ test('resumes a parked coordinator with input that was queued before a restart',
     outcome: { content: expect.stringContaining('is still working.') },
   })
 })
+
+const coordinatorId = ThreadId.make('coordinator')
+const stoppedWorker = ThreadId.make('stopped')
+const coordinatorRun = RunId.make('coordinator-run')
+
+const saved = (data: ReadonlyArray<ThreadEventData>): ReadonlyArray<ThreadEvent> =>
+  data.map((event, index) => ({
+    ...event,
+    sequence: ThreadSequence.make(index + 1),
+    recordedAt: 0,
+  }))
+
+const coordinatorInput = InputId.make('measure')
+
+const closed = (...calls: ReadonlyArray<string>) =>
+  saved([
+    {
+      _tag: 'InputQueued',
+      inputId: coordinatorInput,
+      text: 'Measure.',
+      delivery: 'Interrupt',
+      attachments: [],
+      mentions: [],
+    },
+    { _tag: 'InputAccepted', runId: coordinatorRun, inputId: coordinatorInput },
+    ...calls.flatMap((call): ReadonlyArray<ThreadEventData> => {
+      const toolCallId = ToolCallId.make(call)
+
+      return [
+        {
+          _tag: 'TaskDelegated',
+          runId: coordinatorRun,
+          toolCallId,
+          worker: stoppedWorker,
+          task: call,
+        },
+        { _tag: 'TaskFinished', runId: coordinatorRun, toolCallId },
+        {
+          _tag: 'ToolCallFinished',
+          runId: coordinatorRun,
+          toolCallId,
+          outcome: { _tag: 'Cancelled' },
+        },
+      ]
+    }),
+  ])
+
+const taskInput = (call: string) => InputId.make(`task:${call}`)
+
+const running = saved([
+  {
+    _tag: 'InputQueued',
+    inputId: taskInput('a'),
+    text: 'a',
+    delivery: 'Interrupt',
+    attachments: [],
+    mentions: [],
+  },
+  { _tag: 'InputAccepted', runId: RunId.make('worker-run'), inputId: taskInput('a') },
+])
+
+const stopRecords = ({ worker = running, readable = true } = {}) => {
+  const state = { coordinator: closed('a'), reads: 0 }
+
+  const stops = makeWorkerStops(
+    {
+      cancel: () => Effect.fail(new WorkspaceError({ reason: 'Unavailable' })),
+      withdrawInput: () => Effect.void,
+    },
+    (id) => {
+      if (id === coordinatorId) {
+        return Effect.succeed(state.coordinator)
+      }
+
+      state.reads += 1
+
+      return readable
+        ? Effect.succeed(worker)
+        : Effect.fail(new ThreadStoreError({ operation: 'read', cause: 'unreadable' }))
+    },
+  )
+
+  const close = (call: string) =>
+    stops.stopClosedTask(
+      stoppedWorker,
+      { coordinator: coordinatorId, reason: 'Closed', task: taskInput(call) },
+      state.coordinator,
+    )
+
+  const retry = Effect.suspend(() => {
+    const stop = stops.pending(stoppedWorker)
+
+    return stop ? stops.stopWorker(stoppedWorker, stop) : Effect.void
+  })
+
+  const queued = () => {
+    const stop = stops.pending(stoppedWorker)
+
+    return stop && { task: stop.task, failures: stop.failures }
+  }
+
+  return { state, stops, close, retry, queued }
+}
+
+test('reads the worker of a cleaned up closed task once, until a later task closes', () =>
+  Effect.gen(function* () {
+    const { state, close } = stopRecords({ worker: [] })
+
+    yield* close('a')
+
+    yield* close('a')
+
+    expect(state.reads).toBe(1)
+
+    state.coordinator = closed('a', 'b')
+
+    yield* close('b')
+
+    expect(state.reads).toBe(2)
+  }).pipe(Effect.runPromise))
+
+test('starts the stop of a later task at once while an earlier one still retries', () =>
+  Effect.gen(function* () {
+    const { state, close, queued } = stopRecords()
+
+    yield* close('a')
+
+    yield* close('a')
+
+    state.coordinator = closed('a', 'b')
+
+    yield* close('b')
+
+    expect({ reads: state.reads, queued: queued() }).toMatchObject({
+      reads: 2,
+      queued: { task: taskInput('b'), failures: 1 },
+    })
+  }).pipe(Effect.runPromise))
+
+test('counts a retry against the task that closed last, not the task that queued it', () =>
+  Effect.gen(function* () {
+    const { state, close, retry, queued } = stopRecords()
+
+    yield* close('a')
+
+    yield* retry
+
+    expect(queued()).toEqual({ task: taskInput('a'), failures: 2 })
+
+    state.coordinator = closed('a', 'b')
+
+    yield* retry
+
+    expect(queued()).toEqual({ task: taskInput('b'), failures: 1 })
+  }).pipe(Effect.runPromise))
+
+test('keeps the spent budget of a recovery whose worker cannot be read', () =>
+  Effect.gen(function* () {
+    const { state, stops, close, retry, queued } = stopRecords({ readable: false })
+
+    yield* stops.stopWorker(stoppedWorker, { coordinator: coordinatorId, reason: 'Recovery' })
+
+    yield* retry.pipe(Effect.repeat({ times: 12 }))
+
+    yield* close('a')
+
+    expect({ reads: state.reads, queued: queued() }).toEqual({ reads: 10, queued: undefined })
+  }).pipe(Effect.runPromise))
+
+test('stops a paused run that recovery left once its closed task is scanned', () =>
+  Effect.gen(function* () {
+    const paused = saved([
+      ...running,
+      {
+        _tag: 'RunPaused',
+        runId: RunId.make('worker-run'),
+        reason: 'ProviderFailed',
+        message: 'Failed.',
+      },
+    ])
+
+    const { state, stops, close, queued } = stopRecords({ worker: paused })
+
+    yield* stops.stopWorker(stoppedWorker, { coordinator: coordinatorId, reason: 'Recovery' })
+
+    yield* close('a')
+
+    expect({ reads: state.reads, queued: queued() }).toEqual({
+      reads: 2,
+      queued: { task: taskInput('a'), failures: 1 },
+    })
+  }).pipe(Effect.runPromise))

@@ -4,9 +4,10 @@ import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Effect, FileSystem, Option } from 'effect'
+import { Effect, FileSystem, Layer, Option } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import { threadDatabaseWorkers } from './thread-database.ts'
 import { readInputReceiptEvents, readOpenTaskRuns, ThreadStore } from './thread-store.ts'
 
 const id = ThreadId.make('old-thread')
@@ -410,4 +411,32 @@ test('stores the Effect clock time when appending an event', () => {
     },
     { _tag: 'RunEnded', runId: RunId.make('new-run'), sequence: 2, recordedAt: 1_800_000_000_000 },
   ])
+})
+
+test.each([
+  ['in a transaction', (_filename: string) => Layer.empty],
+  ['through the database worker', threadDatabaseWorkers],
+])('writes nothing %s after the other thread saved a guarded event', async (_name, workers) => {
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+      const other = ThreadId.make('other-thread')
+      const ended = { _tag: 'RunEnded', runId: RunId.make('run') } as const
+
+      return yield* Effect.gen(function* () {
+        const store = yield* ThreadStore
+        const guard = { threadId: other, tags: ['RunEnded' as const] }
+
+        yield* store.append(other, ended)
+
+        const late = yield* store.appendBatch(id, [ended], undefined, { ...guard, after: 0 })
+        const current = yield* store.appendBatch(id, [ended], undefined, { ...guard, after: 1 })
+
+        return { late, current: current.length, saved: (yield* store.read(id)).length }
+      }).pipe(Effect.provide(ThreadStore.sqlite(filename)), Effect.provide(workers(filename)))
+    }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds')),
+  )
+
+  expect(result).toEqual({ late: [], current: 1, saved: 1 })
 })

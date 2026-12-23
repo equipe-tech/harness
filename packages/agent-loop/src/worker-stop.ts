@@ -4,6 +4,7 @@ import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-eve
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Deferred, Effect, Option, Schema } from 'effect'
 
+import type { AppendGuard } from './database-protocol.ts'
 import { captureOutput } from './retained-output.ts'
 import { inputRun } from './run-cancellation.ts'
 import {
@@ -43,6 +44,8 @@ export const decodeStopTarget = (input: Schema.Json) =>
     Option.map((worker) => ThreadId.make(worker)),
   )
 
+const runStops = ['RunEnded', 'RunCancelled', 'RunPaused'] as const
+
 const unfinishedText = (events: ReadonlyArray<ThreadEvent>, task: OpenTask) => {
   const run = taskInputs(task)
     .flatMap((inputId) => Option.toArray(inputRun(events, inputId)))
@@ -75,6 +78,7 @@ export const commitWorkerStop = Effect.fnUntraced(function* (
   const record = Effect.fnUntraced(function* (
     outcome: ToolOutcome,
     closing: ReadonlyArray<ThreadEventData> = [],
+    unless?: AppendGuard,
   ) {
     const output = captureOutput()
 
@@ -82,11 +86,14 @@ export const commitWorkerStop = Effect.fnUntraced(function* (
       Effect.provideService(RetainToolOutput, output.retain),
     )
 
-    yield* store.appendBatch(
+    const saved = yield* store.appendBatch(
       threadId,
       [...closing, { _tag: 'ToolCallFinished', runId, toolCallId, outcome: projected }],
       output.forOutcome(projected),
+      unless,
     )
+
+    return saved.length > 0
   })
 
   if (Deferred.isDoneUnsafe(cancel)) {
@@ -114,23 +121,32 @@ export const commitWorkerStop = Effect.fnUntraced(function* (
     return false
   }
 
-  const events = yield* store.read(worker)
-  const { pending } = open
-  const reply = pending && Option.getOrUndefined(projectCallReply(events, pending))
+  const close = Effect.fnUntraced(function* (task: OpenTask) {
+    while (true) {
+      const events = yield* store.read(worker)
 
-  if (reply?._tag === 'Stopped') {
-    yield* record({
-      _tag: 'Completed',
-      content: `Worker ${worker} had already finished, so nothing was stopped. Its result will arrive at the original call.`,
-    })
+      const reply = task.pending && Option.getOrUndefined(projectCallReply(events, task.pending))
 
-    return false
-  }
+      if (reply?._tag === 'Stopped') {
+        yield* record({
+          _tag: 'Completed',
+          content: `Worker ${worker} had already finished, so nothing was stopped. Its result will arrive at the original call.`,
+        })
 
-  yield* record(
-    { _tag: 'Completed', content: stopRequested(worker, unfinishedText(events, open)) },
-    closeTask(runId, open),
-  )
+        return false
+      }
 
-  return true
+      const stopped = yield* record(
+        { _tag: 'Completed', content: stopRequested(worker, unfinishedText(events, task)) },
+        closeTask(runId, task),
+        { threadId: worker, after: events.at(-1)?.sequence ?? 0, tags: runStops },
+      )
+
+      if (stopped) {
+        return true
+      }
+    }
+  })
+
+  return yield* close(open)
 })

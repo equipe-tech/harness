@@ -39,12 +39,14 @@ type TaskExecution = WorkerCancellation & {
   readonly resume: (id: ThreadId) => Effect.Effect<void>
   readonly cancelInput: (id: ThreadId, inputId: InputId) => Cancellation
   readonly isRunning: (id: ThreadId) => boolean
+  readonly attemptOf: (id: ThreadId) => object | undefined
 }
 
 type WatchReason = 'Wake' | 'Tick'
 
 type Watch = {
   readonly sequence: number
+  readonly attempt: object | undefined
   readonly revision: string
   readonly workers: ReadonlyArray<ThreadId>
   readonly retryOnTick: ReadonlySet<number>
@@ -160,7 +162,11 @@ export const makeDelegatedTasks = <E>(
         ),
       )
 
-    const inspect = (id: ThreadId, sequence: number, attempted?: ReadonlySet<number>) =>
+    const inspect = (
+      id: ThreadId,
+      { sequence, attempt }: Pick<Watch, 'sequence' | 'attempt'>,
+      attempted?: ReadonlySet<number>,
+    ) =>
       Effect.gen(function* () {
         const events = yield* read(id)
 
@@ -185,6 +191,7 @@ export const makeDelegatedTasks = <E>(
 
         return {
           sequence,
+          attempt,
           revision,
           workers,
           retryOnTick: new Set(
@@ -262,19 +269,22 @@ export const makeDelegatedTasks = <E>(
     const currentWatch = (id: ThreadId, sequence: number, reason: WatchReason, running: boolean) =>
       Effect.gen(function* () {
         const prior = watched.get(id)
+        const seen = { sequence, attempt: execution.attemptOf(id) }
 
         if (prior === undefined || (reason === 'Tick' && prior.retryOnTick.size > 0)) {
-          return yield* inspect(id, sequence)
+          return yield* inspect(id, seen)
         }
+
+        const held = running && prior.attempt === seen.attempt
 
         if (
           prior.running.every(execution.isRunning) &&
-          prior.revision === (yield* revisionOf(running ? prior.sequence : sequence, prior.workers))
+          prior.revision === (yield* revisionOf(held ? prior.sequence : sequence, prior.workers))
         ) {
           return prior
         }
 
-        return yield* inspect(id, sequence, prior.retryOnTick)
+        return yield* inspect(id, seen, prior.retryOnTick)
       })
 
     const watchCoordinator = (id: ThreadId, sequence: number, reason: WatchReason) =>

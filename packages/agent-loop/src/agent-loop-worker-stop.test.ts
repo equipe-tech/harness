@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -643,6 +644,154 @@ test('records a stop after a cancellation as cancelled and closes no task', asyn
         { _tag: 'ToolCallFinished', toolCallId: 'stop', outcome: { _tag: 'Cancelled' } },
       ])
     }),
+  )
+})
+
+test('leaves the task open when its worker finishes between the stop read and its write', async () => {
+  let files = ThreadId.make('unknown')
+  const provider = scriptedProvider([delegatePair, answer('Seven files.')])
+
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      files = (yield* startPair).files
+
+      const before = yield* store.read(thread)
+      let finished = false
+
+      const finish = runTask(files, 'task-files', 'Count the files.').pipe(
+        Effect.provideService(AgentLoop, loop),
+        Effect.provideService(ThreadStore, store),
+        Effect.orDie,
+      )
+
+      const racing = ThreadStore.of({
+        ...store,
+        appendBatch: (...batch) => {
+          if (finished) {
+            return store.appendBatch(...batch)
+          }
+
+          finished = true
+
+          return Effect.andThen(finish, store.appendBatch(...batch))
+        },
+      })
+
+      yield* commitWorkerStop(racing, Effect.succeed, {
+        threadId: thread,
+        runId: provider.requestAt(0).runId,
+        toolCallId: ToolCallId.make('stop'),
+        worker: files,
+        cancel: Deferred.makeUnsafe<void>(),
+      })
+
+      expect((yield* store.read(thread)).slice(before.length)).toMatchObject([
+        {
+          _tag: 'ToolCallFinished',
+          toolCallId: 'stop',
+          outcome: { _tag: 'Completed', content: alreadyFinished(files) },
+        },
+      ])
+
+      expect(projectPendingCalls(yield* store.read(thread))).toMatchObject([
+        { toolCallId: 'task-files' },
+        { toolCallId: 'task-tests' },
+      ])
+    }),
+  )
+})
+
+test('saves nothing of a stop when the database rejects its result', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'harness-stop-'))
+
+  const database = join(directory, 'threads.sqlite')
+  const provider = scriptedProvider([delegatePair])
+
+  try {
+    await withDelegation(
+      provider,
+      Effect.gen(function* () {
+        const store = yield* ThreadStore
+        const { files } = yield* startPair
+        const before = yield* store.read(thread)
+
+        yield* Effect.sync(() => {
+          const db = new Database(database)
+
+          db.run(`CREATE TRIGGER reject_stop_result BEFORE INSERT ON thread_events
+            WHEN json_extract(NEW.payload, '$.toolCallId') = 'stop'
+            BEGIN SELECT RAISE(ABORT, 'rejected'); END`)
+
+          db.close()
+        })
+
+        yield* Effect.flip(
+          commitWorkerStop(store, Effect.succeed, {
+            threadId: thread,
+            runId: provider.requestAt(0).runId,
+            toolCallId: ToolCallId.make('stop'),
+            worker: files,
+            cancel: Deferred.makeUnsafe<void>(),
+          }),
+        )
+
+        expect(yield* store.read(thread)).toEqual(before)
+      }),
+      database,
+    )
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('keeps a stop and discards its redirect when an input interrupts the response', async () => {
+  const holding = Deferred.makeUnsafe<void>()
+  let files = ThreadId.make('unknown')
+
+  const provider = scriptedProvider([
+    delegatePair,
+    () =>
+      Stream.make(
+        toolCall('stop_worker', 'stop', { worker: files }),
+        toolCall('message_worker', 'redirect', { worker: files, text: 'Count the tests.' }),
+      ).pipe(Stream.concat(hold(holding))),
+    answer('Waiting for the tests.'),
+  ])
+
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      files = (yield* startPair).files
+
+      const coordinator = yield* steer('Count something else.').pipe(Effect.forkScoped)
+
+      yield* Deferred.await(holding)
+
+      yield* loop.submit(thread, 'Never mind.', 'Interrupt')
+
+      yield* Fiber.join(coordinator)
+
+      const events = yield* store.read(thread)
+
+      expect(projectOpenTasks(events).map(({ task }) => task.toolCallId)).toEqual([
+        ToolCallId.make('task-tests'),
+      ])
+
+      expect(
+        events.flatMap((event) =>
+          event._tag === 'ToolCallFinished' && event.toolCallId === 'redirect'
+            ? [event.outcome._tag]
+            : [],
+        ),
+      ).toEqual(['Cancelled'])
+    }).pipe(Effect.scoped),
   )
 })
 

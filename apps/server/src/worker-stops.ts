@@ -24,6 +24,7 @@ type WorkerStop = {
   readonly reason: 'Closed' | 'Recovery'
   readonly task?: InputId | undefined
   readonly failures?: number
+  readonly settled?: boolean
 }
 
 const stopAttempts = 10
@@ -45,8 +46,15 @@ export const makeWorkerStops = (
   execution: WorkerCancellation,
   read: (id: ThreadId) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>,
 ) => {
-  const stopping = new Map<ThreadId, WorkerStop>()
-  const abandoned = new Map<ThreadId, InputId>()
+  const records = new Map<ThreadId, WorkerStop>()
+
+  const pending = (worker: ThreadId) => {
+    const stop = records.get(worker)
+
+    return stop?.settled ? undefined : stop
+  }
+
+  const unsettled = () => Array.from(records).filter(([, stop]) => !stop.settled)
 
   const stopStaleWork = (
     worker: ThreadId,
@@ -81,29 +89,38 @@ export const makeWorkerStops = (
     let attempt = stop
 
     return Effect.gen(function* () {
-      const events = yield* read(worker)
       const coordinator = history ?? (yield* read(stop.coordinator))
+      const latest = history === undefined ? stoppedTasks(coordinator).get(worker) : undefined
 
-      attempt = { ...stop, task: stop.task ?? stoppedTasks(coordinator).get(worker) }
+      if (latest !== undefined && latest !== stop.task) {
+        attempt =
+          stop.task === undefined
+            ? { ...stop, task: latest }
+            : { coordinator: stop.coordinator, reason: 'Closed', task: latest }
+      }
 
-      const live = projectOpenTasks(coordinator).flatMap((task) =>
-        task.task.worker === worker ? taskInputs(task) : [],
+      const events = yield* read(worker)
+
+      const live = projectOpenTasks(coordinator).flatMap((open) =>
+        open.task.worker === worker ? taskInputs(open) : [],
       )
 
-      yield* stopStaleWork(worker, events, live, stop.reason)
+      yield* stopStaleWork(worker, events, live, attempt.reason)
 
-      stopping.delete(worker)
-
-      abandoned.delete(worker)
+      if (attempt.reason === 'Closed') {
+        records.set(worker, { ...attempt, settled: true })
+      } else {
+        records.delete(worker)
+      }
     }).pipe(
       Effect.catchIf(
         (error) =>
           (error._tag === 'WorkspaceError' && error.reason === 'Busy') ||
           isReaderAdmissionFailure(error),
-        () => Effect.sync(() => stopping.set(worker, attempt)),
+        () => Effect.sync(() => records.set(worker, attempt)),
       ),
       Effect.catch((error) => {
-        const failures = (stop.failures ?? 0) + 1
+        const failures = (attempt.failures ?? 0) + 1
 
         return Effect.logWarning('Could not cancel a worker run.', {
           worker,
@@ -111,19 +128,9 @@ export const makeWorkerStops = (
           failures,
         }).pipe(
           Effect.andThen(
-            Effect.sync(() => {
-              if (failures < stopAttempts) {
-                stopping.set(worker, { ...attempt, failures })
-
-                return
-              }
-
-              stopping.delete(worker)
-
-              if (attempt.task !== undefined) {
-                abandoned.set(worker, attempt.task)
-              }
-            }),
+            Effect.sync(() =>
+              records.set(worker, { ...attempt, failures, settled: failures >= stopAttempts }),
+            ),
           ),
         )
       }),
@@ -134,20 +141,17 @@ export const makeWorkerStops = (
     worker: ThreadId,
     stop: WorkerStop & { readonly task: InputId },
     history: ReadonlyArray<ThreadEvent>,
-  ) =>
-    stopping.get(worker)?.task === stop.task || abandoned.get(worker) === stop.task
-      ? Effect.void
-      : stopWorker(worker, stop, history)
+  ) => (records.get(worker)?.task === stop.task ? Effect.void : stopWorker(worker, stop, history))
 
   const due = (tick: boolean) =>
-    Array.from(stopping).filter(([, stop]) => tick || stop.failures === undefined)
+    unsettled().filter(([, stop]) => tick || stop.failures === undefined)
 
   return {
     stopStaleWork,
     stopWorker,
     stopClosedTask,
     due,
-    pending: (worker: ThreadId) => stopping.get(worker),
-    size: () => stopping.size,
+    pending,
+    size: () => unsettled().length,
   }
 }

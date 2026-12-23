@@ -50,6 +50,7 @@ import { localWorkspace, WorkspaceReader } from './workspace.ts'
 const task = 'Summarize the README.'
 
 const noCancellation = {
+  attemptOf: () => undefined,
   cancel: () => Effect.succeedNone,
   cancelInput: () => Effect.succeedNone,
   withdrawInput: () => Effect.void,
@@ -618,6 +619,59 @@ const pausedCall: ReadonlyArray<ThreadEventData> = [
   { _tag: 'RunPaused', runId, reason: 'ProviderFailed', message: 'The provider failed.' },
 ]
 
+test('delivers a call that a new coordinator attempt made, and reads nothing new before', async () => {
+  const observed = await run(
+    Effect.gen(function* () {
+      const { database, id } = yield* savedTask([])
+      const submitted = yield* Queue.unbounded<ThreadId>()
+      const second = ThreadId.make('second-worker')
+      let attempt = {}
+      const { isRunning, reconcileBeforeTick } = yield* ownerlessCoordinator(id, () => true)
+
+      const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+        submit: ({ id: thread }) =>
+          Effect.as(Queue.offer(submitted, thread), InputId.make('submitted')),
+        resume: () => Effect.void,
+        ...noCancellation,
+        attemptOf: () => attempt,
+        isRunning,
+      })
+
+      yield* Effect.forkScoped(tasks.watch)
+
+      yield* reconcileBeforeTick(tasks.wake)
+
+      const first = yield* Queue.clear(submitted)
+
+      yield* save(database, id, [
+        {
+          _tag: 'TaskDelegated',
+          runId,
+          toolCallId: ToolCallId.make('second'),
+          worker: second,
+          task,
+        },
+      ])
+
+      yield* reconcileBeforeTick(tasks.wake)
+
+      const sameAttempt = yield* Queue.clear(submitted)
+
+      attempt = {}
+
+      yield* reconcileBeforeTick(tasks.wake)
+
+      return { first, sameAttempt, newAttempt: yield* Queue.clear(submitted), second }
+    }).pipe(Effect.provide(TestClock.layer())),
+  )
+
+  expect(observed).toMatchObject({
+    first: [worker],
+    sameAttempt: [],
+    newAttempt: [observed.second],
+  })
+})
+
 test.each([
   ['submit', 'a stop closed', [], stoppedCall],
   ['resume', 'a stop closed', accepted, stoppedCall],
@@ -1068,6 +1122,7 @@ test.each(cancellationOwners)(
           const cancellation = yield* cancellationFor(database, (thread) => owner(loop, thread))
 
           const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+            attemptOf: () => undefined,
             submit: () => Effect.succeed(taskInput),
             resume: () => Effect.void,
             cancel: cancellation.cancelRun,
@@ -1287,6 +1342,7 @@ test('stops at server start each worker run and queued input that no open task o
       let busy = true
 
       const tasks = yield* makeDelegatedTasks(database, catalog, {
+        attemptOf: () => undefined,
         submit: () => Effect.succeed(taskInput),
         resume: (thread) => Effect.asVoid(Queue.offer(resumed, thread)),
         cancel: (thread, run) => Effect.as(Queue.offer(cancelled, [thread, run]), Option.none()),
@@ -1684,6 +1740,7 @@ test('stops a worker that accepts the task just before cancellation withdraws it
       const cancellation = yield* cancellationFor(database, () => undefined)
 
       const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+        attemptOf: () => undefined,
         submit: () => Effect.succeed(taskInput),
         resume: () => Effect.void,
         cancel: cancellation.cancelRun,
@@ -2072,6 +2129,7 @@ const cancellationsDuring = (
       const stalled = signal(entered).pipe(Effect.andThen(Deferred.await(release)))
 
       const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+        attemptOf: () => undefined,
         submit: () => Effect.as(stalled, taskInput),
         resume: () => Effect.void,
         cancel: (thread) =>
@@ -2128,6 +2186,7 @@ const cancellationOrder = (cancel: TaskOperation) =>
       const release = yield* Deferred.make<void>()
 
       const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+        attemptOf: () => undefined,
         submit: () =>
           Deferred.succeed(entered, undefined).pipe(
             Effect.andThen(Deferred.await(release)),
