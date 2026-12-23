@@ -2,8 +2,10 @@ import { expect, test } from 'bun:test'
 import { dirname, join } from 'node:path'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
-import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { RunObserver } from '@harness/thread-runtime/run-observation'
 import {
   harnessRuntimeLayer,
@@ -157,5 +159,72 @@ test('refuses a redirected spill directory and retains the deletion for retry af
       expect(yield* reopened.remove(id, impact)).toEqual({ _tag: 'None' })
       expect(yield* fs.exists(second)).toBe(false)
       expect(yield* catalog.find(worker)).toEqual(Option.none())
+    }),
+  ))
+
+test('removes task worktrees only after the deletion is committed', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+      const catalog = Context.get(yield* Layer.build(threadCatalogLayer(database)), ThreadCatalog)
+      const released: Array<boolean> = []
+
+      const readOnly = Context.get(yield* Layer.build(ThreadExecution.readOnly), ThreadExecution)
+
+      const deletion = Context.get(
+        yield* Layer.build(
+          threadDeletionLayer(database).pipe(
+            Layer.provide([
+              Layer.succeed(ThreadExecution, {
+                ...readOnly,
+                releaseTaskWorktrees: (coordinator) =>
+                  catalog.find(coordinator).pipe(
+                    Effect.flatMap((found) =>
+                      Effect.sync(() => {
+                        released.push(Option.isSome(found))
+                      }),
+                    ),
+                    Effect.orDie,
+                  ),
+              }),
+              worktreeReclaimLayer(),
+            ]),
+            Layer.provide(threadCatalogLayer(database)),
+          ),
+        ),
+        ThreadDeletion,
+      )
+
+      const append = (events: ReadonlyArray<ThreadEventData>) =>
+        Effect.flatMap(ThreadStore, (store) => store.appendBatch(id, events)).pipe(
+          Effect.provide(ThreadStore.sqlite(database)),
+        )
+
+      const runId = RunId.make('open-run')
+      const inputId = InputId.make('input')
+
+      yield* append([
+        {
+          _tag: 'InputQueued',
+          inputId,
+          text: 'Run.',
+          delivery: 'Interrupt',
+          attachments: [],
+          mentions: [],
+        },
+        { _tag: 'InputAccepted', runId, inputId },
+        { _tag: 'RunPaused', runId, reason: 'ProviderFailed', message: 'Failed.' },
+      ])
+
+      const refused = yield* deletion.impact(id)
+
+      expect((yield* Effect.flip(deletion.remove(id, refused))).reason).toBe('OpenRun')
+      expect(released).toEqual([])
+
+      yield* append([{ _tag: 'RunCancelled', runId }])
+
+      yield* deletion.remove(id, yield* deletion.impact(id))
+
+      expect(released).toEqual([false])
     }),
   ))

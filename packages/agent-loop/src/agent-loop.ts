@@ -8,7 +8,8 @@ import type { Stream } from 'effect'
 
 import { AttachmentStore } from './attachment-store.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
-import { codeModeCatalog, codeModeTools } from './code-mode-tools.ts'
+import { codeModeTools, loopCatalog } from './code-mode-tools.ts'
+import type { LoopCatalog } from './code-mode-tools.ts'
 import { instructionLoader } from './directory-instructions.ts'
 import { appendHistory } from './history-lineage.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
@@ -24,7 +25,7 @@ import { recoverRun, runStartReader } from './run-recovery.ts'
 import { makeModelRequest } from './run-request.ts'
 import { makeResponseRunner, responseFailure } from './run-response.ts'
 import type { Run, Streaming } from './run-response.ts'
-import { recordRunEnd, taskContinuation, TaskDelegation } from './task-delegation.ts'
+import { recordRunEnd, taskContinuation } from './task-delegation.ts'
 import { makeTextDeltas } from './text-deltas.ts'
 import type { TextDelta } from './text-deltas.ts'
 import {
@@ -46,9 +47,8 @@ import type { ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
 import { makeToolPipeline } from './tool-pipeline.ts'
 import { registryFileOperations, ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
+import { workerDelegation } from './worker-delegation.ts'
 import { collectWorkerReplies } from './worker-replies.ts'
-
-type Catalog = (delegates: boolean) => ReturnType<typeof codeModeCatalog>
 
 type AgentLoopError = ProviderError | ThreadStoreError
 
@@ -87,12 +87,12 @@ export class AgentLoop extends Context.Service<
     readonly deltas: Stream.Stream<TextDelta>
   }
 >()('@harness/agent-loop/AgentLoop') {
-  static readonly make = (provided?: Catalog) =>
+  static readonly make = (provided?: LoopCatalog) =>
     Effect.gen(function* () {
       const store = yield* ThreadStore
       const readRunStart = yield* runStartReader(store)
       const attachments = Option.getOrUndefined(yield* Effect.serviceOption(AttachmentStore))
-      const delegation = Option.getOrUndefined(yield* Effect.serviceOption(TaskDelegation))
+      const delegation = yield* workerDelegation
       const provider = yield* ModelProvider
       const quota = yield* QuotaLedger
       const registry = yield* ToolRegistry
@@ -106,9 +106,7 @@ export class AgentLoop extends Context.Service<
       const pausedRuns = new Map<ThreadId, Run>()
       const model = Option.fromUndefinedOr(provider.models.find(({ id }) => id === settings.model))
 
-      const catalog =
-        provided?.(!!delegation) ??
-        codeModeCatalog(registry.definitions, delegation && provider.models)
+      const catalog = loopCatalog(registry, settings, delegation && provider.models, provided)
 
       const tools = delegation ? catalog.coordinator : catalog.worker
       const workTools = catalog.workTools(registry)
@@ -138,7 +136,7 @@ export class AgentLoop extends Context.Service<
         output.project,
         deltas.publish,
         quota.observe,
-        delegation?.taskLimit,
+        delegation,
       )
 
       const runThread = (threadId: ThreadId, control: ThreadControl) => {
@@ -147,7 +145,7 @@ export class AgentLoop extends Context.Service<
         let deferredOutputLimit: ProviderError | undefined
 
         const withReplies = (history: ReadonlyArray<ThreadEvent>) =>
-          collectWorkerReplies(store, threadId, history, output.project)
+          collectWorkerReplies(store, threadId, history, output.project, delegation?.checkouts)
 
         const failRun = (run: Run, error: ProviderError) =>
           Effect.gen(function* () {
@@ -188,6 +186,7 @@ export class AgentLoop extends Context.Service<
             const phase: Streaming = {
               _tag: 'Streaming',
               run,
+              gate,
               ...prepared,
               pendingWorkers: new Set(
                 projectPendingCalls(history, run.id).map(({ worker }) => worker),
@@ -493,7 +492,7 @@ export class AgentLoop extends Context.Service<
       })
     })
 
-  static readonly layerWithCatalog = (catalog?: Catalog) =>
+  static readonly layerWithCatalog = (catalog?: LoopCatalog) =>
     Layer.effect(AgentLoop, AgentLoop.make(catalog))
 
   static readonly layer = AgentLoop.layerWithCatalog()

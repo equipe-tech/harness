@@ -13,8 +13,10 @@ import { runLifecycleTags } from '@harness/agent-loop/thread-status'
 import { lifecycleEvent, ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
+import { workerRolePrompt } from '@harness/agent-loop/worker-role'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { ThreadSettings } from '@harness/contracts/thread-settings'
+import type { WorkerRole } from '@harness/contracts/worker-role'
 import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
 import { closeLostCommandSessions } from '@harness/tools/command-session-closure'
 import { CommandSessions } from '@harness/tools/command-sessions'
@@ -28,6 +30,7 @@ import type { RuntimeLoop } from './runtime-tools.ts'
 import { storedMemory } from './saved-memory.ts'
 import { storedProjects } from './saved-projects.ts'
 import type { ProjectHasFailedStart, SavedProject } from './saved-projects.ts'
+import { storedTaskWorktrees } from './task-worktrees.ts'
 import { storedThreadArchives } from './thread-archives.ts'
 import type { ThreadArchives } from './thread-archives.ts'
 import { storedThreadBranches } from './thread-branches.ts'
@@ -59,7 +62,14 @@ const SavedThread = Schema.Struct({
   coordinator: Schema.NullOr(ThreadId),
   project: Schema.NullOr(Schema.NonEmptyString),
   archivedAt: Schema.NullOr(Schema.Natural),
-})
+  readOnly: Schema.BooleanFromBit.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
+}).pipe(
+  Schema.encodeKeys({
+    systemPrompt: 'system_prompt',
+    archivedAt: 'archived_at',
+    readOnly: 'read_only',
+  }),
+)
 
 export type SavedThread = typeof SavedThread.Type
 
@@ -83,7 +93,7 @@ export class ThreadCatalog extends Context.Service<
     readonly prepareWorker: (
       id: ThreadId,
       coordinator: ThreadId,
-      settings?: ThreadSettings,
+      task?: Parameters<typeof workerColumns>[0],
     ) => Effect.Effect<void, ThreadCatalogError>
     readonly createdBy: (
       origin: InputId,
@@ -122,19 +132,48 @@ export class ThreadCatalog extends Context.Service<
     readonly storage: ReturnType<typeof storedThreadStorage>
     readonly branches: ThreadBranches
     readonly deletions: ThreadDeletions
+    readonly taskWorktrees: ReturnType<typeof storedTaskWorktrees>
     readonly organization: ThreadOrganization
   }
 >()('@harness/thread-runtime/ThreadCatalog') {}
+
+type WorkerTask = {
+  readonly settings?: ThreadSettings | undefined
+  readonly role?: WorkerRole | undefined
+}
+
+type WorkerCheckout = {
+  readonly cwd: string
+  readonly systemPrompt: string
+  readonly project: string
+}
+
+const checkoutColumns = (checkout: WorkerCheckout | undefined) =>
+  checkout ?? { cwd: null, systemPrompt: null, project: null }
+
+const workerColumns = ({
+  settings,
+  role,
+  checkout,
+}: WorkerTask & { readonly checkout?: WorkerCheckout | undefined } = {}) => {
+  const chosen: Partial<ThreadSettings> = settings ?? {}
+  const { model = null, thinking = null, speed = null } = chosen
+
+  return {
+    model,
+    thinking,
+    speed,
+    prompt: role ? workerRolePrompt(role) : '',
+    readOnly: role?.readOnly ? 1 : 0,
+    ...checkoutColumns(checkout),
+  }
+}
 
 const findStoredThread = (sql: SqlClient.SqlClient) =>
   SqlSchema.findOneOption({
     Request: ThreadId,
     Result: SavedThread,
-    execute: (id) => sql`
-    SELECT cwd, system_prompt AS systemPrompt, model, thinking, speed, account, coordinator,
-      project, archived_at AS archivedAt
-    FROM threads WHERE id = ${id}
-  `,
+    execute: (id) => sql`SELECT * FROM threads WHERE id = ${id}`,
   })
 
 export const readStoredThread = (filename: string, id: ThreadId) =>
@@ -249,18 +288,22 @@ const makeThreadCatalog = Effect.gen(function* () {
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'create', cause })),
       )
     },
-    prepareWorker: (id, coordinator, settings) =>
-      sql`
-        INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, account, project, coordinator)
-        SELECT ${id}, cwd, system_prompt, COALESCE(${settings?.model ?? null}, model),
-          COALESCE(${settings?.thinking ?? null}, thinking),
-          COALESCE(${settings?.speed ?? null}, speed), account, project, ${coordinator}
+    prepareWorker: (id, coordinator, task) => {
+      const { cwd, systemPrompt, project, ...columns } = workerColumns(task)
+      const { model, thinking, speed, prompt, readOnly } = columns
+
+      return sql`
+        INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, account, project, coordinator, read_only)
+        SELECT ${id}, COALESCE(${cwd}, cwd), COALESCE(${systemPrompt}, system_prompt) || ${prompt},
+          COALESCE(${model}, model), COALESCE(${thinking}, thinking), COALESCE(${speed}, speed),
+          account, COALESCE(${project}, project), ${coordinator}, ${readOnly}
         FROM threads WHERE id = ${coordinator}
         ON CONFLICT (id) DO NOTHING
       `.pipe(
         Effect.asVoid,
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'create', cause })),
-      ),
+      )
+    },
     createdBy: (origin) =>
       byOrigin(origin).pipe(
         Effect.map(Option.map(({ id }) => id)),
@@ -277,7 +320,7 @@ const makeThreadCatalog = Effect.gen(function* () {
     worktrees: (project) =>
       sql<{ readonly cwd: string }>`
         SELECT cwd FROM threads WHERE project = ${project} AND cwd <> ${project}
-          AND cwd NOT IN (SELECT path FROM reclaimed_worktrees)
+          AND coordinator IS NULL AND cwd NOT IN (SELECT path FROM reclaimed_worktrees)
         GROUP BY cwd ORDER BY cwd
       `.pipe(
         Effect.map((rows) => rows.map(({ cwd }) => cwd)),
@@ -298,6 +341,7 @@ const makeThreadCatalog = Effect.gen(function* () {
     archives: storedThreadArchives(sql),
     branches,
     deletions: storedThreadDeletions(sql, output.purge),
+    taskWorktrees: storedTaskWorktrees(sql),
     organization: storedThreadOrganization(sql),
   })
 })
@@ -406,8 +450,9 @@ export { runtimeToolDefinitions, workToolServices } from './runtime-tools.ts'
 export type { RuntimeLoop } from './runtime-tools.ts'
 
 export const runtimeConfiguration = (
-  thread: Omit<typeof ModelSettings.Service, 'preferredAccount'> & {
+  thread: Omit<typeof ModelSettings.Service, 'preferredAccount' | 'readOnlyTools'> & {
     readonly account?: string | null | undefined
+    readonly readOnly?: boolean | undefined
   },
 ): typeof ModelSettings.Service => ({
   model: thread.model,
@@ -415,6 +460,7 @@ export const runtimeConfiguration = (
   speed: thread.speed,
   systemPrompt: thread.systemPrompt,
   ...(typeof thread.account === 'string' && { preferredAccount: thread.account }),
+  ...(thread.readOnly && { readOnlyTools: true }),
 })
 
 export const makeThreadRuntime = (filename: string, loop: RuntimeLoop = workLoop) => {

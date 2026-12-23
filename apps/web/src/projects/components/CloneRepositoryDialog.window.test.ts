@@ -1,32 +1,14 @@
 import { beforeAll, expect, test } from 'bun:test'
 
+import { browserFixture } from '../../browser.test-utils.ts'
+
 let fixture: string
 
 beforeAll(async () => {
-  const build = await Bun.build({
-    entrypoints: [
-      Bun.fileURLToPath(import.meta.resolve('./CloneRepositoryDialog.window.fixture.ts')),
-    ],
-    target: 'browser',
-    format: 'iife',
-  })
-
-  const [bundle] = build.outputs
-
-  if (!bundle) {
-    throw new Error('Missing clone dialog fixture bundle')
-  }
-
-  const tokens = await Bun.file(new URL('../../tokens.css', import.meta.url)).text()
-
-  const styles = await Bun.file(new URL('../../styles.css', import.meta.url)).text()
-
-  fixture = `(() => {
-    const sheet = new CSSStyleSheet()
-    sheet.replaceSync(${JSON.stringify(tokens + styles)})
-    document.adoptedStyleSheets = [sheet];
-    ${await bundle.text()}
-  })()`
+  fixture = await browserFixture(import.meta.resolve('./CloneRepositoryDialog.window.fixture.ts'), [
+    'tokens',
+    'styles',
+  ])
 })
 
 const search = 'document.querySelector(\'input[aria-controls="clone-repository-list"]\')'

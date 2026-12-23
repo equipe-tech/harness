@@ -23,8 +23,15 @@ export type AppendReceipt = {
   readonly cell?: CellReceipt
 }
 
+export type AppendGuard = {
+  readonly threadId: ThreadId
+  readonly after: number
+  readonly tags: ReadonlyArray<ThreadEventData['_tag']>
+}
+
 export type AppendInput = {
   readonly threadId: ThreadId
+  readonly unless?: AppendGuard | undefined
   readonly events: ReadonlyArray<ThreadEventData>
   readonly lastOutput?: RetainedOutput | undefined
   readonly cell?: { readonly _tag: 'Snapshot' } | typeof CellCommit.Type
@@ -34,6 +41,7 @@ export type AppendWrite = AppendInput & { readonly recordedAt: number }
 
 export type AppendResult =
   | { readonly _tag: 'Committed'; readonly receipts: ReadonlyArray<AppendReceipt> }
+  | { readonly _tag: 'Superseded' }
   | { readonly _tag: 'Rejected'; readonly error: SerializedSqlError }
 
 export type WorkspaceStartRow = {
@@ -126,7 +134,11 @@ export type WorkerRequest =
 export type WorkerInbound =
   | WorkerInit
   | WorkerRequest
-  | { readonly _tag: 'Monitor'; readonly enabled: boolean }
+  | {
+      readonly _tag: 'Monitor'
+      readonly enabled: boolean
+      readonly intervalMs?: number | undefined
+    }
 
 export const projectionIntervalMs = 5000
 

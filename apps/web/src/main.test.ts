@@ -1,6 +1,9 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 
+import { sharedBrowserPage } from './browser.test-utils.ts'
+
 let server: Bun.Server<undefined>
+const openPage = sharedBrowserPage()
 
 beforeAll(async () => {
   const build = await Bun.build({
@@ -36,9 +39,11 @@ beforeAll(async () => {
 afterAll(() => server.stop(true))
 
 const sessionTab = async (action: string, paired = true) => {
-  await using page = new Bun.WebView({ backend: 'chrome' })
+  const page = await openPage()
 
   await page.navigate(server.url.href)
+
+  await page.evaluate('localStorage.clear()')
 
   return await page.evaluate(`(async () => {
     const session = 'harness/session'
@@ -151,9 +156,11 @@ test('a tokenless tab can save but cannot delete the draft of a newly paired ses
 })
 
 test('restores the local wallpaper after the first paint without a workspace snapshot', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360 })
+  const page = await openPage(360)
 
   await page.navigate(server.url.href)
+
+  await page.evaluate('localStorage.clear()')
 
   const restored = await page.evaluate(`new Promise((resolve, reject) => {
     localStorage.setItem('harness/background-image', document.createElement('canvas').toDataURL('image/jpeg'))
@@ -174,9 +181,11 @@ test('restores the local wallpaper after the first paint without a workspace sna
 })
 
 test('direct pairing isolates pending drafts even when two databases share thread IDs', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome' })
+  const page = await openPage()
 
   await page.navigate(server.url.href)
+
+  await page.evaluate('localStorage.clear()')
 
   const result = await page.evaluate(`(async () => {
     const { openTab } = await import('/access.js')

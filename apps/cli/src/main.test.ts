@@ -55,6 +55,9 @@ const command = native ? [join(portable, 'harness')] : [process.execPath, join(h
 const project = join(home, 'project ')
 const neighboringProject = join(home, 'project')
 const cwd = join(project, 'subdir')
+const resumeProject = join(home, 'resume-project ')
+const resumeNeighboringProject = join(home, 'resume-project')
+const resumeCwd = join(resumeProject, 'subdir')
 const other = join(home, 'elsewhere')
 const bin = join(home, 'bin')
 const resumeHome = join(home, 'resume')
@@ -236,10 +239,10 @@ const withServer = async <A>(
   }
 }
 
-const disableAutomaticTitles = (stateDirectory: string) =>
+const disableAutomaticTitles = (stateDirectory: string, directory = cwd) =>
   Effect.gen(function* () {
     const client = yield* ServerClient
-    const { path } = yield* client.AddProject({ path: cwd })
+    const { path } = yield* client.AddProject({ path: directory })
 
     yield* client.UpdateProjectNamingSetting({
       project: path,
@@ -350,40 +353,83 @@ const observeCancellationFailure = async () => {
   }
 }
 
+const sharedState = join(home, 'shared')
+let sharedServerPromise: Promise<Awaited<ReturnType<typeof serve>>> | undefined
+
+const ensureSharedServer = () => {
+  sharedServerPromise ??= serve(sharedState)
+
+  return sharedServerPromise
+}
+
 const stageCli = async () => {
+  const stubBuild = Bun.build({
+    entrypoints: [provider],
+    outdir: home,
+    target: 'bun',
+    naming: 'claude-stub.js',
+  })
+
   if (native) {
-    await cp(new URL('../dist/native/', import.meta.url), portable, { recursive: true })
+    await Promise.all([
+      cp(new URL('../dist/native/', import.meta.url), portable, { recursive: true }),
+      stubBuild,
+    ])
 
     return
   }
 
   await Promise.all([
+    stubBuild,
     Bun.build({ entrypoints: [entrypoint], outdir: home, target: 'bun', naming: 'harness.js' }),
-    writeFile(join(home, 'database-worker.ts'), `import ${JSON.stringify(databaseWorker)}\n`),
-    writeFile(join(home, 'cell-worker.ts'), `import ${JSON.stringify(cellWorker)}\n`),
+    Bun.build({
+      entrypoints: [databaseWorker],
+      outdir: home,
+      target: 'bun',
+      naming: 'database-worker.ts',
+    }),
+    Bun.build({
+      entrypoints: [cellWorker],
+      outdir: home,
+      target: 'bun',
+      naming: 'cell-worker.ts',
+    }),
   ])
 }
 
-beforeAll(async () => {
-  await Promise.all([
-    mkdir(cwd, { recursive: true }),
-    mkdir(neighboringProject),
-    mkdir(other),
-    mkdir(bin),
-    stageCli(),
-  ])
-
-  const git = Bun.spawnSync(['git', 'init', '-q', project])
+const initProject = async (root: string, sub: string, neighbor: string) => {
+  const git = Bun.spawnSync(['git', 'init', '-q', root])
 
   if (!git.success) {
     throw new Error(git.stderr.toString())
   }
 
   await Promise.all([
-    writeFile(join(project, 'AGENTS.md'), 'Root project instruction.'),
-    writeFile(join(neighboringProject, 'AGENTS.md'), 'Unrelated project instruction.'),
-    writeFile(join(cwd, 'AGENTS.md'), 'Nested project instruction.'),
-    writeFile(join(cwd, 'marker.txt'), 'marker from the project'),
+    writeFile(join(root, 'AGENTS.md'), 'Root project instruction.'),
+    writeFile(join(neighbor, 'AGENTS.md'), 'Unrelated project instruction.'),
+    writeFile(join(sub, 'AGENTS.md'), 'Nested project instruction.'),
+    writeFile(join(sub, 'marker.txt'), 'marker from the project'),
+  ])
+}
+
+const scheduleScenario = (task: () => Promise<void>) => {
+  beforeAll(task)
+}
+
+beforeAll(async () => {
+  await Promise.all([
+    mkdir(cwd, { recursive: true }),
+    mkdir(neighboringProject),
+    mkdir(resumeCwd, { recursive: true }),
+    mkdir(resumeNeighboringProject),
+    mkdir(other),
+    mkdir(bin),
+    stageCli(),
+  ])
+
+  await Promise.all([
+    initProject(project, cwd, neighboringProject),
+    initProject(resumeProject, resumeCwd, resumeNeighboringProject),
     writeFile(
       join(bin, 'claude'),
       `#!/bin/sh
@@ -400,7 +446,7 @@ for argument in "$@"; do
   fi
   previous="$argument"
 done
-exec ${JSON.stringify(process.execPath)} ${JSON.stringify(provider)} "$@"
+exec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(home, 'claude-stub.js'))} "$@"
 `,
       { mode: 0o700 },
     ),
@@ -408,6 +454,12 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(provider)} "$@"
 })
 
 afterAll(async () => {
+  if (sharedServerPromise) {
+    const server = await sharedServerPromise.catch(() => undefined)
+
+    await server?.close().catch(() => undefined)
+  }
+
   servers.forEach(stop)
 
   await rm(home, { recursive: true, force: true })
@@ -452,7 +504,7 @@ describe('an image attachment', () => {
   let refusedName: Awaited<ReturnType<typeof result>>
   let exchanges: string
 
-  beforeAll(async () => {
+  scheduleScenario(async () => {
     await writeFile(file, imageUpload.bytes)
 
     const env = { STUB_LOG: log }
@@ -526,27 +578,26 @@ describe('an image attachment', () => {
 })
 
 describe('an image without a prompt', () => {
-  const state = join(home, 'image-only')
   const file = join(home, 'image-only.png')
 
   let created: Awaited<ReturnType<typeof result>>
   let blank: Awaited<ReturnType<typeof result>>
   let blankWithImage: Awaited<ReturnType<typeof result>>
 
-  beforeAll(async () => {
-    await writeFile(file, imageUpload.bytes)
+  scheduleScenario(async () => {
+    await Promise.all([writeFile(file, imageUpload.bytes), ensureSharedServer()])
 
-    await withServer(state, {}, async () => {
-      created = await result(start(state, cwd, ['--model', 'claude-haiku-5-5', '--attach', file]))
+    created = await result(
+      start(sharedState, cwd, ['--model', 'claude-haiku-5-5', '--attach', file]),
+    )
 
-      const thread = threadFrom(created.err)
+    const thread = threadFrom(created.err)
 
-      blank = await result(start(state, other, ['--thread', thread, '  ']))
+    blank = await result(start(sharedState, other, ['--thread', thread, '  ']))
 
-      blankWithImage = await result(
-        start(state, other, ['--thread', thread, '  ', '--attach', file]),
-      )
-    })
+    blankWithImage = await result(
+      start(sharedState, other, ['--thread', thread, '  ', '--attach', file]),
+    )
   })
 
   test('rejects a blank prompt unless it has an image', () => {
@@ -584,7 +635,7 @@ describe('a pending question', () => {
     return db.query('SELECT read_sequence FROM threads WHERE id = ?').values(id)
   }
 
-  beforeAll(() =>
+  scheduleScenario(() =>
     withServer(state, { STUB_LOG: log }, async () => {
       asked = await result(start(state, cwd, ['--model', 'claude-opus-5-6', 'ask-multiline']))
 
@@ -703,14 +754,14 @@ describe('thread resume', () => {
   let firstInput: ThreadEvent | undefined
   let resumedHistory: ReadonlyArray<ThreadEvent>
 
-  beforeAll(async () => {
+  scheduleScenario(async () => {
     const database = join(resumeHome, '.harness', 'threads.sqlite')
 
     await withServer(resumeHome, {}, async () => {
-      await disableAutomaticTitles(resumeHome)
+      await disableAutomaticTitles(resumeHome, resumeCwd)
 
       created = await result(
-        start(resumeHome, cwd, ['--model', 'claude-opus-5-6', '    first run\n']),
+        start(resumeHome, resumeCwd, ['--model', 'claude-opus-5-6', '    first run\n']),
       )
 
       id = threadFrom(created.err)
@@ -720,9 +771,9 @@ describe('thread resume', () => {
       createdPrompt = await readFile(promptFile, 'utf8')
     })
 
-    await writeFile(join(cwd, 'AGENTS.md'), 'Updated project instruction.')
+    await writeFile(join(resumeCwd, 'AGENTS.md'), 'Updated project instruction.')
 
-    await withServer(resumeHome, { TMPDIR: cwd }, async () => {
+    await withServer(resumeHome, { TMPDIR: resumeCwd }, async () => {
       resumed = await result(start(resumeHome, other, ['--thread', id, 'exec-read']))
 
       resumedPrompt = await readFile(promptFile, 'utf8')
@@ -740,7 +791,7 @@ describe('thread resume', () => {
   test('resumes with the original working directory and project instructions', () => {
     expect(created.code).toBe(0)
     expect(resumed.code).toBe(0)
-    expect(resumed.err).toContain(`Thread ${id} in ${cwd}`)
+    expect(resumed.err).toContain(`Thread ${id} in ${resumeCwd}`)
 
     expect(idle).toMatchObject({
       code: 0,
@@ -748,7 +799,7 @@ describe('thread resume', () => {
       err: expect.stringContaining('Nothing to run.'),
     })
 
-    expect(launches.trimEnd().split('\n')).toEqual([cwd, cwd])
+    expect(launches.trimEnd().split('\n')).toEqual([resumeCwd, resumeCwd])
 
     expect(createdPrompt).toContain('Root project instruction.')
     expect(createdPrompt).toContain('Nested project instruction.')
@@ -770,7 +821,7 @@ describe('thread resume', () => {
     )
 
     expect(resumed.err.trimEnd().split('\n')).toEqual([
-      `Thread ${id} in ${cwd}`,
+      `Thread ${id} in ${resumeCwd}`,
       'Input accepted.',
       String.raw`Call exec (toolu_1): {"code":"text(await tools.read({ path: \"marker.txt\" }))"}`,
       `Cell ${cell} started.`,
@@ -796,16 +847,15 @@ describe.each([
   ['--thinking', 'high'],
   ['--speed', 'fast'],
 ])('open run settings %s', (flag, value) => {
-  const state = join(home, `open-settings${flag}`)
   let resumed: Awaited<ReturnType<typeof result>>
   let saved: Option.Option<StoredThread>
 
-  beforeAll(async () => {
-    const { id, catalog } = await seedOpenRun(state, 'gpt-6.2-sol', 'cli-settings-fixture')
+  scheduleScenario(async () => {
+    await ensureSharedServer()
 
-    resumed = await withServer(state, {}, () =>
-      result(start(state, other, ['--thread', id, flag, value])),
-    )
+    const { id, catalog } = await seedOpenRun(sharedState, 'gpt-6.2-sol', 'cli-settings-fixture')
+
+    resumed = await result(start(sharedState, other, ['--thread', id, flag, value]))
 
     saved = await Effect.runPromise(
       ThreadCatalog.use((service) => service.find(id)).pipe(Effect.provide(catalog)),
@@ -839,7 +889,7 @@ describe('account selection', () => {
   let history: ReadonlyArray<ThreadEvent>
   let launches: ReadonlyArray<{ readonly configDirectory?: string }>
 
-  beforeAll(async () => {
+  scheduleScenario(async () => {
     await mkdir(second, { recursive: true })
 
     await writeFile(join(second, 'stub-email'), 'second@example.com')
@@ -912,16 +962,17 @@ describe('account selection', () => {
 })
 
 describe('saved thread on a retired model', () => {
-  const state = join(home, 'retired-model')
   let unchanged: Awaited<ReturnType<typeof result>>
   let selected: Awaited<ReturnType<typeof result>>
 
-  beforeAll(async () => {
-    const { id } = await seedThread(state, 'claude-opus-5-5')
+  scheduleScenario(async () => {
+    await ensureSharedServer()
 
-    await withServer(state, {}, async () => {
-      unchanged = await result(
-        start(state, other, [
+    const { id } = await seedThread(sharedState, 'claude-opus-5-5')
+
+    const [unchangedRun, selectedRun] = await Promise.all([
+      result(
+        start(sharedState, other, [
           '--thread',
           id,
           '--model',
@@ -930,10 +981,13 @@ describe('saved thread on a retired model', () => {
           'standard',
           'continue',
         ]),
-      )
+      ),
+      result(start(sharedState, cwd, ['--model', 'claude-opus-5-5', 'new'])),
+    ])
 
-      selected = await result(start(state, cwd, ['--model', 'claude-opus-5-5', 'new']))
-    })
+    unchanged = unchangedRun
+
+    selected = selectedRun
   })
 
   test('resumes when the flags repeat its settings but refuses the model for a new thread', () => {
@@ -945,10 +999,10 @@ describe('saved thread on a retired model', () => {
 })
 
 describe('project sign-in', () => {
-  const retriedRunTimeout = 90_000
   const state = join(home, 'project-accounts')
   const database = join(state, '.harness', 'threads.sqlite')
   const second = join(state, '.harness', 'claude-accounts', 'second')
+  const broken = join(state, '.harness', 'claude-accounts', 'broken')
   const first = 'bc1551d5f280886d2c32b6a466e71146'
   const saved = '11829fd4ed0f5af8f61196d9b5eecec9'
   const env = { STUB_HOME_EMAIL: 'home@example.com', STUB_DEFAULT_EMAIL: 'first@example.com' }
@@ -956,7 +1010,9 @@ describe('project sign-in', () => {
   let automatic: Awaited<ReturnType<typeof result>>
   let resumed: Awaited<ReturnType<typeof result>>
   let explicit: Awaited<ReturnType<typeof result>>
+  let probeFailedResult: Awaited<ReturnType<typeof result>>
   let failed: Awaited<ReturnType<typeof result>>
+  let probeFailed: ThreadId
   let unavailable: ThreadId
   let switched: Awaited<ReturnType<typeof result>>
 
@@ -965,12 +1021,14 @@ describe('project sign-in', () => {
       event._tag === 'ProviderAccountBound' ? [event.account] : [],
     )
 
-  beforeAll(async () => {
+  scheduleScenario(async () => {
     await mkdir(second, { recursive: true })
 
     await writeFile(join(second, 'stub-email'), '')
 
     id = (await seedThread(state, 'claude-opus-5-6', cwd, saved)).id
+
+    probeFailed = (await seedThread(state, 'claude-opus-5-6', cwd, 'unavailable')).id
 
     unavailable = (await seedThread(state, 'claude-opus-5-6', cwd, 'unavailable')).id
 
@@ -993,11 +1051,28 @@ describe('project sign-in', () => {
         start(state, cwd, ['--model', 'claude-opus-5-6', '--account', 'other@example.com', 'new']),
       )
 
-      await mkdir(join(state, '.harness', 'claude-accounts', 'broken'))
+      await mkdir(broken)
+
+      const probeChild = start(state, other, ['--thread', probeFailed, 'continue'])
+      let cancelled = false
+
+      probeFailedResult = await result(probeChild, {
+        stderr: collect(probeChild.stderr, (text) => {
+          if (!cancelled && text.includes('Model request failed (AccountCheckFailed). Retry 1')) {
+            cancelled = true
+
+            probeChild.kill('SIGINT')
+          }
+        }),
+      })
+
+      await rm(broken, { recursive: true, force: true })
+
+      await symlink('missing', broken)
 
       failed = await result(start(state, other, ['--thread', unavailable, 'continue']))
     })
-  }, retriedRunTimeout)
+  })
 
   test('binds the project account on automatic selection', async () => {
     expect(automatic.code).toBe(0)
@@ -1019,24 +1094,48 @@ describe('project sign-in', () => {
   })
 
   test('never switches a saved account after incomplete discovery', async () => {
+    expect(probeFailedResult.code).toBe(130)
+    expect(probeFailedResult.err).toContain('Model request failed (AccountCheckFailed). Retry 1')
+
+    expect(await bindings(probeFailed)).toEqual(['unavailable'])
+
+    const probeHistory = await readHistory(database, probeFailed)
+
+    expect(
+      probeHistory.some(
+        (event) =>
+          event._tag === 'ResponseRetryScheduled' &&
+          event.reason === 'AccountCheckFailed' &&
+          event.attempt === 1,
+      ),
+    ).toBe(true)
+
     expect(failed.code).toBe(1)
 
     expect(await bindings(unavailable)).toEqual(['unavailable'])
+
+    const discoveryHistory = await readHistory(database, unavailable)
+
+    expect(discoveryHistory.at(-1)).toMatchObject({
+      _tag: 'RunPaused',
+      reason: 'ProviderUnavailable',
+    })
   })
 })
 
 describe('unavailable saved directory', () => {
-  const state = join(home, 'unavailable-directory')
   const directory = join(home, 'removed-project')
   let resumed: Awaited<ReturnType<typeof result>>
   let history: ReadonlyArray<ThreadEvent>
   let saved: Option.Option<StoredThread>
 
-  beforeAll(async () => {
-    const { id, catalog, store } = await seedThread(state, 'claude-opus-5-6', directory)
+  scheduleScenario(async () => {
+    await ensureSharedServer()
 
-    resumed = await withServer(state, {}, () =>
-      result(start(state, other, ['--thread', id, '--thinking', 'high', 'new input'])),
+    const { id, catalog, store } = await seedThread(sharedState, 'claude-opus-5-6', directory)
+
+    resumed = await result(
+      start(sharedState, other, ['--thread', id, '--thinking', 'high', 'new input']),
     )
 
     history = await Effect.runPromise(
@@ -1061,17 +1160,16 @@ describe('unavailable saved directory', () => {
 })
 
 describe('an unreadable attachment on resume', () => {
-  const state = join(home, 'unreadable-attachment')
-  const flags = ['--thinking', 'high', '--attach', join(state, 'missing.png')]
+  const flags = ['--thinking', 'high', '--attach', join(sharedState, 'missing.png')]
   let resumed: Awaited<ReturnType<typeof result>>
   let saved: Option.Option<StoredThread>
 
-  beforeAll(async () => {
-    const { id, catalog } = await seedThread(state, 'claude-opus-5-6')
+  scheduleScenario(async () => {
+    await ensureSharedServer()
 
-    resumed = await withServer(state, {}, () =>
-      result(start(state, other, ['--thread', id, ...flags, 'Read the image.'])),
-    )
+    const { id, catalog } = await seedThread(sharedState, 'claude-opus-5-6')
+
+    resumed = await result(start(sharedState, other, ['--thread', id, ...flags, 'Read the image.']))
 
     saved = await Effect.runPromise(
       ThreadCatalog.use((service) => service.find(id)).pipe(Effect.provide(catalog)),
@@ -1085,12 +1183,13 @@ describe('an unreadable attachment on resume', () => {
 })
 
 describe('an interrupt before the recovered input has a run', () => {
-  const state = join(home, 'early-interrupt')
   let interrupted: Awaited<ReturnType<typeof result>>
   let history: ReadonlyArray<ThreadEvent>
 
-  beforeAll(async () => {
-    const { id, store } = await seedThread(state, 'claude-opus-5-6')
+  scheduleScenario(async () => {
+    await ensureSharedServer()
+
+    const { id, store } = await seedThread(sharedState, 'claude-opus-5-6')
 
     await Effect.runPromise(
       ThreadStore.use((events) =>
@@ -1105,16 +1204,14 @@ describe('an interrupt before the recovered input has a run', () => {
       ).pipe(Effect.provide(store)),
     )
 
-    await withServer(state, {}, async () => {
-      const child = start(state, other, ['--thread', id])
+    const child = start(sharedState, other, ['--thread', id])
 
-      interrupted = await result(child, {
-        stderr: collect(child.stderr, (text) => {
-          if (text === `Thread ${id} in ${cwd}\n`) {
-            process.kill(-child.pid, 'SIGINT')
-          }
-        }),
-      })
+    interrupted = await result(child, {
+      stderr: collect(child.stderr, (text) => {
+        if (text === `Thread ${id} in ${cwd}\n`) {
+          process.kill(-child.pid, 'SIGINT')
+        }
+      }),
     })
 
     history = await Effect.runPromise(
@@ -1137,14 +1234,15 @@ describe('an interrupt before the recovered input has a run', () => {
 })
 
 describe('open run recovery', () => {
-  const state = join(home, 'open-recovery')
   let recovered: Awaited<ReturnType<typeof result>>
   let history: ReadonlyArray<ThreadEvent>
 
-  beforeAll(async () => {
-    const { id, store } = await seedOpenRun(state, 'claude-opus-5-6')
+  scheduleScenario(async () => {
+    await ensureSharedServer()
 
-    recovered = await withServer(state, {}, () => result(start(state, other, ['--thread', id])))
+    const { id, store } = await seedOpenRun(sharedState, 'claude-opus-5-6')
+
+    recovered = await result(start(sharedState, other, ['--thread', id]))
 
     history = await Effect.runPromise(
       ThreadStore.use((service) => service.read(id)).pipe(Effect.provide(store)),
@@ -1174,16 +1272,12 @@ describe('active thread', () => {
   let streaming: Awaited<ReturnType<typeof startStreamingThread>>
   let concurrency: Awaited<ReturnType<typeof observeConcurrency>>
 
-  beforeAll(async () => {
+  scheduleScenario(async () => {
     streaming = await startStreamingThread(concurrencyHome)
-  })
 
-  beforeAll(async () => {
-    concurrency = await observeConcurrency(streaming)
-  })
-
-  afterAll(async () => {
-    if (streaming) {
+    try {
+      concurrency = await observeConcurrency(streaming)
+    } finally {
       stop(streaming.child)
 
       await streaming.server.close()
@@ -1205,7 +1299,7 @@ describe('active thread', () => {
 describe('cancellation write failure', () => {
   let cancellation: Awaited<ReturnType<typeof observeCancellationFailure>>
 
-  beforeAll(async () => {
+  scheduleScenario(async () => {
     cancellation = await observeCancellationFailure()
   })
 
@@ -1226,7 +1320,7 @@ describe('server ownership', () => {
   let threads: unknown
   let linked: string
 
-  beforeAll(async () => {
+  scheduleScenario(async () => {
     const directory = join(state, '.harness')
     const target = join(state, 'linked')
 
@@ -1292,7 +1386,7 @@ describe('browser pairing', () => {
     return response.status
   }
 
-  beforeAll(async () => {
+  scheduleScenario(async () => {
     await mkdir(openers, { recursive: true })
 
     await Promise.all(
@@ -1355,7 +1449,7 @@ describe('session key file', () => {
   let target: Buffer
   let refusal: string
 
-  beforeAll(async () => {
+  scheduleScenario(async () => {
     await mkdir(join(linked, '.harness'), { recursive: true, mode: 0o700 })
 
     await writeFile(join(linked, 'foreign-key'), foreignKey, { mode: 0o600 })

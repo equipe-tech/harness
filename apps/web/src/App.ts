@@ -90,6 +90,7 @@ import { uploadedChipImage, withChipsOfImages } from './workspace/image-chips.ts
 import { pullRequestLayers } from './workspace/pull-request-commands.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { restoredDrafts, SaveDraft, SaveNewChatDraft } from './workspace/saved-drafts.ts'
+import { TimelinePositions } from './workspace/services/TimelinePositions.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import { restoredShell, SaveShellLayout } from './workspace/shell-layout.ts'
 import { shownRail, showsSidebarOverlay } from './workspace/sidebar-rail.ts'
@@ -422,6 +423,7 @@ export const App = AppNoDeps.pipe(
       GetPullRequestDetail.layer,
       GetDiffFiles.layer,
       GetThread.layer,
+      TimelinePositions.layer,
       SearchFiles.layer,
       ListSkills.layer,
       CreateThread.layer,

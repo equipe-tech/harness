@@ -1,44 +1,17 @@
-import { beforeAll, expect, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 
-import { waitFor } from './Conversation.window.test-utils.ts'
+import { serveBrowserFixture, waitFor } from '../../browser.test-utils.ts'
 
-let fixture: string
-let css: string
-
-beforeAll(async () => {
-  const build = await Bun.build({
-    entrypoints: [Bun.fileURLToPath(import.meta.resolve('./ChipEditor.submit.fixture.ts'))],
-    target: 'browser',
-    format: 'iife',
-  })
-
-  const [bundle] = build.outputs
-
-  if (!bundle) {
-    throw new Error('Missing chip editor fixture bundle')
-  }
-
-  fixture = await bundle.text()
-
-  const tokens = await Bun.file(new URL('../../tokens.css', import.meta.url)).text()
-
-  const styles = await Bun.file(new URL('../../styles.css', import.meta.url)).text()
-
-  css = encodeURIComponent(tokens + styles)
+const openPage = serveBrowserFixture(import.meta.resolve('./ChipEditor.submit.fixture.ts'), {
+  stylesheets: ['tokens', 'styles'],
 })
 
 test('reveals a restored draft without taking focus or scrolling its parent', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 740 })
-
-  await page.navigate(`data:text/html,<!doctype html><style>${css}</style><body data-long>
-    <input><section style="height:160px;overflow:auto"><div style="height:320px"></div><main></main></section>`)
-
-  await page.evaluate(`(() => {
-    document.querySelector('input').focus()
-    document.querySelector('section').scrollTop = 80
-  })()`)
-
-  await page.evaluate(`(() => { ${fixture} })()`)
+  const page = await openPage({
+    width: 360,
+    height: 740,
+    body: `<body data-long><input><section style="height:160px;overflow:auto"><div style="height:320px"></div><main></main></section><script>document.querySelector('input').focus();document.querySelector('section').scrollTop = 80</script>`,
+  })
 
   const restored = await page.evaluate(`(() => {
     const field = document.querySelector('[role=textbox]')
@@ -53,11 +26,7 @@ test('reveals a restored draft without taking focus or scrolling its parent', as
 })
 
 test('preserves manual scroll when a mention disappears while the toolbar has focus', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 740 })
-
-  await page.navigate(`data:text/html,<!doctype html><style>${css}</style><body data-long>`)
-
-  await page.evaluate(`(() => { ${fixture} })()`)
+  const page = await openPage({ width: 360, height: 740, body: '<body data-long>' })
 
   await page.evaluate(`(() => {
     const field = document.querySelector('[role=textbox]')
@@ -90,11 +59,7 @@ test('preserves manual scroll when a mention disappears while the toolbar has fo
 })
 
 test('undo reveals the earlier focus of a backward selection across multiple screens', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 740 })
-
-  await page.navigate(`data:text/html,<!doctype html><style>${css}</style><body data-long>`)
-
-  await page.evaluate(`(() => { ${fixture} })()`)
+  const page = await openPage({ width: 360, height: 740, body: '<body data-long>' })
 
   const restored = await page.evaluate(`(() => {
     const field = document.querySelector('[role=textbox]')
@@ -125,11 +90,7 @@ test('undo reveals the earlier focus of a backward selection across multiple scr
 })
 
 test('keeps the edited line visible across wrapping, blank lines and history', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 740 })
-
-  await page.navigate(`data:text/html,<!doctype html><style>${css}</style><body>`)
-
-  await page.evaluate(`(() => { ${fixture} })()`)
+  const page = await openPage({ width: 360, height: 740 })
 
   const visibility = await page.evaluate(`(() => {
     const field = document.querySelector('[role=textbox]')
@@ -177,19 +138,11 @@ test('keeps the edited line visible across wrapping, blank lines and history', a
 test.each(['h1', '[role=textbox]'])(
   'places an image dropped on %s at the text caret, not under the pointer',
   async (target) => {
-    using server = Bun.serve({
-      port: 0,
-      fetch: () =>
-        new Response('<!doctype html><title>Chip editor</title><body data-drop>', {
-          headers: { 'content-type': 'text/html' },
-        }),
+    const page = await openPage({
+      width: 360,
+      head: '<title>Chip editor</title>',
+      body: '<body data-drop>',
     })
-
-    await using page = new Bun.WebView({ backend: 'chrome', width: 360 })
-
-    await page.navigate(server.url.href)
-
-    await page.evaluate(`(() => { ${fixture} })()`)
 
     const submission = await page.evaluate(`new Promise((resolve) => {
       document.addEventListener('submitted', ({ detail }) => resolve({
@@ -233,11 +186,7 @@ test.each([
 ])(
   'includes the last edit and its mention when $action immediately follows input',
   async ({ submit }) => {
-    await using page = new Bun.WebView({ backend: 'chrome', width: 360 })
-
-    await page.navigate('data:text/html,<title>Chip editor</title>')
-
-    await page.evaluate(`(() => { ${fixture} })()`)
+    const page = await openPage({ width: 360, head: '<title>Chip editor</title>' })
 
     const submission = await page.evaluate(`new Promise((resolve) => {
       document.addEventListener('submitted', event => resolve(event.detail), { once: true })

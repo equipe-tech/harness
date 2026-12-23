@@ -16,6 +16,7 @@
   "type": "module",
   "scripts": {
     "build:native": "bun apps/cli/scripts/compile-native.ts",
+    "check:changed": "bun scripts/ci/check-changed.ts",
     "commitlint": "commitlint",
     "desktop": "bun run --cwd apps/desktop build && bun apps/desktop/src/launch.ts",
     "dev": "bun apps/server/src/main.ts",
@@ -23,7 +24,7 @@
     "fix": "bun lint --fix && bun fmt",
     "prepare": "git config --unset-all core.hooksPath; hk install",
     "repos:sync": "bun dev/scripts/agent-repos.ts",
-    "test": "bun test --parallel --isolate=modules --randomize",
+    "test": "bun scripts/ci/run-tests.ts",
     "test:native": "bun run build:native && HARNESS_TEST_NATIVE=1 bun test ./apps/cli/src/main.test.ts",
     "verify": "bash scripts/verify.sh"
   },

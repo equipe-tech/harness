@@ -1,7 +1,6 @@
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
-import { getOrUndefined, isSome } from 'effect/Option'
 import type { Option } from 'effect/Option'
 import type { Json } from 'effect/Schema'
 
@@ -84,7 +83,10 @@ if (process.env.STUB_PROBE) {
   process.exit(0)
 }
 
-const Schema = await import('effect/Schema')
+const [{ getOrUndefined, isSome }, Schema] = await Promise.all([
+  import('effect/Option'),
+  import('effect/Schema'),
+])
 
 const McpContent = Schema.Union([
   Schema.Struct({ type: Schema.Literal('text'), text: Schema.String }),

@@ -75,6 +75,7 @@ export type FileOperations = (call: {
 
 export type Tool = {
   readonly definition: ToolDefinition
+  readonly readOnly?: boolean
   readonly yieldOnStop?: boolean
   readonly fileOperations: (input: Schema.Json, nested?: boolean) => ReadonlyArray<FileOperation>
   readonly prepare: (
@@ -122,6 +123,7 @@ export const toolDefinition = <A, O>({
 
 type ToolSpec<A, O extends ToolOutput> = DefinitionInput<A, O> & {
   readonly lockMode: ToolLockMode | ((args: A) => ToolLockMode)
+  readonly readOnly?: boolean
   readonly yieldOnStop?: boolean
   readonly allowExtraArguments?: boolean
   readonly fileOperations?: (args: A) => ReadonlyArray<FileOperation>
@@ -138,6 +140,7 @@ export const compileTool = <A, O extends ToolOutput = ToolOutput>(spec: ToolSpec
     name,
     inputSchema,
     lockMode,
+    readOnly = false,
     yieldOnStop = false,
     scriptInputKey,
     allowExtraArguments,
@@ -162,6 +165,7 @@ export const compileTool = <A, O extends ToolOutput = ToolOutput>(spec: ToolSpec
 
   const bind = (run: RunTool<A, O>): Tool => ({
     definition,
+    readOnly,
     yieldOnStop,
     fileOperations: operations,
     prepare: (input, nested) =>
@@ -256,3 +260,10 @@ export class ToolRegistry extends Context.Service<
   static readonly layer = (tools: ReadonlyArray<Tool>) =>
     Layer.succeed(ToolRegistry, ToolRegistry.make(tools))
 }
+
+export const readOnlyDefinitions = (
+  registry: Pick<ToolRegistry['Service'], 'definitions' | 'get'>,
+) =>
+  registry.definitions.filter(({ name }) =>
+    Option.exists(registry.get(name), ({ readOnly }) => readOnly === true),
+  )

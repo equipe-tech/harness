@@ -8,8 +8,7 @@ import type {
 } from '@harness/contracts/workspace-repair'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { SavedThread, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import { Clock, Effect, Option, RcMap, Semaphore } from 'effect'
-import type { FileSystem } from 'effect'
+import { Clock, Effect, FileSystem, Option, RcMap, Semaphore } from 'effect'
 
 import {
   projectRegistration,
@@ -28,6 +27,7 @@ import {
 } from './checkout-repair-path.ts'
 import { confirmedCheckout } from './checkout-repair-refs.ts'
 import { makeCheckoutRepair } from './checkout-repair.ts'
+import { presentWorktree } from './task-allocation.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 type Thread = SavedThread & { readonly id: ThreadId }
@@ -222,9 +222,29 @@ export const makeCheckoutRecovery = Effect.fnUntraced(function* (
     }
   })
 
+  const taskWorktree = (thread: Thread) =>
+    thread.coordinator === null
+      ? Effect.succeed(undefined)
+      : catalog.taskWorktrees.find(thread.id).pipe(Effect.mapError(unavailable))
+
   const prepare = Effect.fnUntraced(function* (thread: Thread) {
     if (thread.archivedAt !== null) {
       return yield* new WorkspaceError({ reason: 'Archived' })
+    }
+
+    const task = yield* taskWorktree(thread)
+
+    if (task) {
+      if (task.coordinator !== thread.coordinator || join(task.path, task.prefix) !== thread.cwd) {
+        return yield* conflict()
+      }
+
+      return yield* presentWorktree(task).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.filterOrFail(Boolean),
+        Effect.mapError(conflict),
+        Effect.asVoid,
+      )
     }
 
     const report = yield* engine.inspect(thread)
@@ -297,7 +317,12 @@ export const makeCheckoutRecovery = Effect.fnUntraced(function* (
 
   const observe = (thread: Thread) =>
     thread.project
-      ? locked(thread, Effect.flatMap(engine.inspect(thread), remember)).pipe(Effect.ignore)
+      ? locked(
+          thread,
+          Effect.flatMap(taskWorktree(thread), (task) =>
+            task ? Effect.void : Effect.flatMap(engine.inspect(thread), remember),
+          ),
+        ).pipe(Effect.ignore)
       : Effect.void
 
   return {

@@ -1,3 +1,6 @@
+import { afterAll } from 'bun:test'
+import { cp, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
@@ -21,6 +24,44 @@ import type { ProjectNameSuggestion } from './thread-naming.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
 export const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit']
+
+let templateRepo: Promise<string> | undefined
+
+const seedTemplateRepo = () => {
+  templateRepo ??= (async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'harness-placement-template-'))
+
+    try {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          yield* git(directory, ['init', '--quiet', '--initial-branch=main'])
+
+          yield* git(directory, [...commit, '--allow-empty', '-m', 'Seed'])
+        }).pipe(Effect.provide(BunServices.layer)),
+      )
+
+      return directory
+    } catch (error) {
+      await rm(directory, { recursive: true, force: true })
+
+      throw error
+    }
+  })()
+
+  return templateRepo
+}
+
+afterAll(async () => {
+  if (templateRepo) {
+    const directory = await templateRepo.catch(() => undefined)
+
+    if (directory) {
+      await rm(directory, { recursive: true, force: true })
+    }
+
+    templateRepo = undefined
+  }
+})
 
 type Placement = {
   readonly provider?: ReturnType<typeof scriptedProvider>
@@ -97,9 +138,9 @@ export const placement = Effect.fnUntraced(function* ({
     ),
   )
 
-  yield* git(project, ['init', '--quiet', '--initial-branch=main'])
+  const template = yield* Effect.promise(seedTemplateRepo)
 
-  yield* git(project, [...commit, '--allow-empty', '-m', 'Seed'])
+  yield* Effect.promise(() => cp(template, project, { recursive: true }))
 
   const threads = Context.get(services, ThreadCatalog)
 

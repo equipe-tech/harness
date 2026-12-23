@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { imageBase64 } from '../../../packages/agent-loop/src/attachment.fixture.ts'
-import { waitFor } from './workspace/components/Conversation.window.test-utils.ts'
+import { waitFor } from './browser.test-utils.ts'
 
 test('uploads a second heading drop while the first is pending and removes its thumbnail and chip', async () => {
   const {

@@ -14,6 +14,7 @@ import {
 } from '@harness/thread-runtime/thread-settings'
 import { Context, Effect, Fiber, FileSystem, Layer, Option } from 'effect'
 
+import { agentCatalog } from './agent-catalog.ts'
 import { fetchBranchAhead, placeOnBranch } from './existing-branch.ts'
 import {
   branchExists,
@@ -182,7 +183,7 @@ export const threadCreationLayer = <E>(
         Effect.gen(function* () {
           yield* listedProject(catalog, request.project)
 
-          const chosen = yield* Effect.gen(function* () {
+          const { models, ...chosen } = yield* Effect.gen(function* () {
             const resolveSettings = recovering ? resolveStoredModelSettings : resolveModelSettings
 
             const selection = yield* resolveSettings(request).pipe(
@@ -205,7 +206,7 @@ export const threadCreationLayer = <E>(
               request.account ?? null,
             ).pipe(Effect.mapError(rejected('InvalidAccount')))
 
-            return { ...selection, ...(account !== null && { account }) }
+            return { ...selection, models, ...(account !== null && { account }) }
           }).pipe(
             Effect.provide(providers(request.project)),
             Effect.mapError((error) =>
@@ -246,15 +247,16 @@ export const threadCreationLayer = <E>(
 
             const { mentions, available } = yield* located(cwd)
 
-            const { instructions, skills } = yield* Effect.all(
+            const { instructions, skills, agents } = yield* Effect.all(
               {
                 instructions: projectPrompt(cwd, personal).pipe(
                   unreadable,
                   Effect.mapError(rejected('InvalidSettings')),
                 ),
                 skills: skillCatalog(available, cwd, home),
+                agents: agentCatalog(fs, cwd, home, models, chosen),
               },
-              { concurrency: 2 },
+              { concurrency: 3 },
             )
 
             const branchPolicy =
@@ -264,7 +266,9 @@ export const threadCreationLayer = <E>(
                   ? 'Reuse this worktree and its selected branch. Do not rename, create or switch branches unless explicitly asked.'
                   : ''
 
-            const systemPrompt = [instructions, branchPolicy, skills].filter(Boolean).join('\n\n')
+            const systemPrompt = [instructions, branchPolicy, skills, agents]
+              .filter(Boolean)
+              .join('\n\n')
 
             const id = yield* catalog
               .create({

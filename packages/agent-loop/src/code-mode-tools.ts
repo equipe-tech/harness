@@ -15,8 +15,15 @@ import { delegateTool, delegateToolName, messageWorkerTool } from './task-delega
 import { recallToolName } from './thread-recall.ts'
 import type { ToolOutputSpill } from './tool-output.ts'
 import type { ToolInvocation, ToolOutcomeProjection } from './tool-pipeline.ts'
-import { catalogFileOperations, compileTool, ToolFailure, ToolRegistry } from './tool-registry.ts'
+import {
+  catalogFileOperations,
+  compileTool,
+  readOnlyDefinitions,
+  ToolFailure,
+  ToolRegistry,
+} from './tool-registry.ts'
 import type { Tool, ToolCallIdentity, ToolDefinition, ToolStop } from './tool-registry.ts'
+import { stopWorkerTool } from './worker-stop.ts'
 
 const defaultYieldMs = 10_000
 const defaultMaxTokens = 10_000
@@ -180,13 +187,18 @@ const wait = compileTool({
   allowExtraArguments: true,
 })
 
-const parkingToolNames = new Set([askTool.name, delegateToolName, messageWorkerTool.name])
+const threadToolNames = new Set([
+  askTool.name,
+  delegateToolName,
+  messageWorkerTool.name,
+  stopWorkerTool.name,
+])
 
 export const codeModeCatalog = (
   definitions: ReadonlyArray<ToolDefinition>,
   models?: ReadonlyArray<ModelCapability>,
 ) => {
-  const work = definitions.filter(({ name }) => !parkingToolNames.has(name))
+  const work = definitions.filter(({ name }) => !threadToolNames.has(name))
   const { description, catalog } = cellCatalog(work)
   const names = new Set(catalog.map(({ name }) => name))
 
@@ -202,7 +214,7 @@ export const codeModeCatalog = (
   const worker: ReadonlyArray<ToolDefinition> = [exec.definition, wait.definition, askTool]
 
   const coordinator: ReadonlyArray<ToolDefinition> = models
-    ? [...worker, delegateTool(models), messageWorkerTool]
+    ? [...worker, delegateTool(models), messageWorkerTool, stopWorkerTool]
     : worker
 
   const operations = catalogFileOperations(names)
@@ -230,6 +242,18 @@ export const codeModeCatalog = (
     directCallError,
   }
 }
+
+export type LoopCatalog = (delegates: boolean) => ReturnType<typeof codeModeCatalog>
+
+export const loopCatalog = (
+  registry: ToolRegistry['Service'],
+  { readOnlyTools }: { readonly readOnlyTools?: boolean | undefined },
+  models: ReadonlyArray<ModelCapability> | undefined,
+  provided: LoopCatalog | undefined,
+) =>
+  readOnlyTools
+    ? codeModeCatalog(readOnlyDefinitions(registry))
+    : (provided?.(models !== undefined) ?? codeModeCatalog(registry.definitions, models))
 
 export const codeModeTools = (
   cells: typeof CodeModeCells.Service,

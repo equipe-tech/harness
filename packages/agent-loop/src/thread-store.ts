@@ -8,6 +8,7 @@ import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { storedCells } from './cell-persistence.ts'
 import type { CellPersistence } from './cell-persistence.ts'
+import type { AppendGuard } from './database-protocol.ts'
 import { openEventDatabase } from './event-schema.ts'
 import { eventWriter } from './event-writer.ts'
 import { projectedTasks, taskProgress } from './open-task-runs.ts'
@@ -70,6 +71,7 @@ export class ThreadStore extends Context.Service<
       threadId: ThreadId,
       events: ReadonlyArray<ThreadEventData>,
       lastOutput?: RetainedOutput,
+      unless?: AppendGuard,
     ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
     readonly read: (
       threadId: ThreadId,
@@ -263,19 +265,28 @@ const makeStore = (
   const read = (threadId: ThreadId) =>
     (database ? database.history.read(threadId) : saved(threadId)).pipe(Effect.mapError(readError))
 
+  const superseded = ({ threadId, after, tags }: AppendGuard) =>
+    sql`
+      SELECT 1 FROM thread_events
+      WHERE thread_id = ${threadId} AND sequence > ${after}
+        AND json_extract(payload, '$._tag') IN ${sql.in(tags)}
+      LIMIT 1
+    `.pipe(Effect.map((rows) => rows.length > 0))
+
   const commit = (
     threadId: ThreadId,
     events: ReadonlyArray<ThreadEventData>,
     lastOutput?: RetainedOutput,
+    unless?: AppendGuard,
   ) => {
     if (events.length === 0) {
       return Effect.succeed([])
     }
 
     const append = database
-      ? database.writer.append({ threadId, events, lastOutput }).pipe(
+      ? database.writer.append({ threadId, events, lastOutput, unless }).pipe(
           Effect.map((saved) =>
-            events.map((event, index) => {
+            (saved.length === 0 ? [] : events).map((event, index) => {
               const receipt = saved[index]
 
               if (receipt === undefined) {
@@ -287,13 +298,19 @@ const makeStore = (
           ),
         )
       : sql.withTransaction(
-          Effect.forEach(events, (event) => write(threadId, event)).pipe(
-            Effect.tap((saved) =>
-              lastOutput
-                ? saveOutput(sql, threadId, Arr.getUnsafe(saved, saved.length - 1), lastOutput)
-                : Effect.void,
-            ),
-          ),
+          Effect.gen(function* () {
+            if (unless && (yield* superseded(unless))) {
+              return []
+            }
+
+            const saved = yield* Effect.forEach(events, (event) => write(threadId, event))
+
+            if (lastOutput) {
+              yield* saveOutput(sql, threadId, Arr.getUnsafe(saved, saved.length - 1), lastOutput)
+            }
+
+            return saved
+          }),
         )
 
     return append.pipe(

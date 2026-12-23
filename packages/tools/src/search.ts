@@ -252,6 +252,7 @@ const searchTool = compileTool({
   inputSchema: searchArguments,
   outputSchema: Schema.String,
   lockMode: 'shared',
+  readOnly: true,
 })
 
 export const makeSearch = ({ resolveTarget, run }: Ripgrep): Tool =>

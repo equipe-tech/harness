@@ -8,7 +8,12 @@ import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect, FileSystem, Layer, Option, Schema } from 'effect'
 
-import { ThreadCatalog, threadCatalogLayer } from './thread-runtime.ts'
+import {
+  readStoredThread,
+  runtimeConfiguration,
+  ThreadCatalog,
+  threadCatalogLayer,
+} from './thread-runtime.ts'
 
 const savedCatalog = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
@@ -37,6 +42,73 @@ test('reads an up-to-date catalog while another connection holds the write lock'
   )
 
   expect(projects).toEqual(['/saved-project'])
+})
+
+test('keeps the workers of an older catalog writable and new read-only workers restricted', async () => {
+  const settings = { model: 'test', thinking: 'low', speed: 'standard' }
+  const writer = ThreadId.make('saved-writer')
+  const reader = ThreadId.make('new-reader')
+
+  const result = await Effect.gen(function* () {
+    const { filename, catalog } = yield* savedCatalog
+
+    const coordinator = yield* ThreadCatalog.use((threads) =>
+      Effect.gen(function* () {
+        const id = yield* threads.create({ cwd: '/project', systemPrompt: 'Prompt.', ...settings })
+
+        yield* threads.prepareWorker(writer, id)
+
+        return id
+      }),
+    ).pipe(Effect.provide(catalog))
+
+    {
+      using db = new Database(filename)
+
+      db.run('ALTER TABLE threads DROP COLUMN read_only')
+    }
+
+    const unmigrated = yield* readStoredThread(filename, writer)
+
+    yield* ThreadCatalog.use((threads) =>
+      threads.prepareWorker(reader, coordinator, {
+        role: { name: 'readonly', readOnly: true },
+      }),
+    ).pipe(Effect.provide(catalog))
+
+    const reopened = yield* ThreadCatalog.use((threads) =>
+      Effect.all([threads.find(writer), threads.find(reader)]),
+    ).pipe(Effect.provide(catalog))
+
+    return [unmigrated, ...reopened].map((found) => {
+      const thread = Option.getOrThrow(found)
+
+      return {
+        readOnly: thread.readOnly,
+        readOnlyTools: runtimeConfiguration({ ...thread, thinking: 'low', speed: 'standard' })
+          .readOnlyTools,
+        systemPrompt: thread.systemPrompt,
+      }
+    })
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+
+  const writable = { readOnly: false, readOnlyTools: undefined, systemPrompt: 'Prompt.' }
+
+  expect(result).toEqual([
+    writable,
+    writable,
+    {
+      readOnly: true,
+      readOnlyTools: true,
+      systemPrompt:
+        'Prompt.\n\n# Worker role: readonly\n\nYou are a read-only worker. You have no shell and cannot change files. Report what you could not verify.',
+    },
+  ])
 })
 
 test('guards a settings update using saved values rather than an earlier snapshot', async () => {
@@ -280,6 +352,7 @@ test('drops the saved tool mode and creates threads in a catalog saved before co
     coordinator: null,
     project: null,
     archivedAt: null,
+    readOnly: false,
   })
 
   expect(Option.getOrThrow(result.created)).toMatchObject({ thinking: 'medium', coordinator: null })
@@ -304,7 +377,9 @@ test('gives a new worker the requested settings and keeps them for a known worke
       speed: 'standard',
     })
 
-    yield* catalog.prepareWorker(worker, id, { model: 'second', thinking: 'high', speed: 'fast' })
+    yield* catalog.prepareWorker(worker, id, {
+      settings: { model: 'second', thinking: 'high', speed: 'fast' },
+    })
 
     yield* catalog.updateSettings(id, { model: 'third', thinking: 'medium', speed: 'standard' })
 
@@ -484,6 +559,46 @@ test('adds workspace settings to a current catalog and keeps its saved threads',
   expect(Option.getOrThrow(result.folder)).toBe('/work')
 
   expect(Option.getOrThrow(result.thread)).toMatchObject({ cwd: '/project' })
+})
+
+test('adds task worktree storage to a current catalog and keeps its saved projects', async () => {
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const { filename, catalog } = yield* savedCatalog
+
+      {
+        using db = new Database(filename)
+
+        db.run('DROP TABLE task_worktrees')
+      }
+
+      return yield* ThreadCatalog.use((threads) =>
+        Effect.gen(function* () {
+          const worker = ThreadId.make('worker')
+
+          yield* threads.taskWorktrees.save({
+            worker,
+            coordinator: ThreadId.make('coordinator'),
+            repository: '/saved-project/.git',
+            root: '/saved-project',
+            prefix: '',
+            path: '/worktree',
+            head: 'head',
+          })
+
+          return {
+            row: yield* threads.taskWorktrees.find(worker),
+            projects: yield* threads.projects,
+          }
+        }),
+      ).pipe(Effect.provide(catalog))
+    }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds')),
+  )
+
+  expect(result).toMatchObject({
+    row: { path: '/worktree', reported: 'head', ready: false },
+    projects: ['/saved-project'],
+  })
 })
 
 test('upgrades a catalog saved before project names and keeps its saved projects', async () => {

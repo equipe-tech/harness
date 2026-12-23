@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { CellId, InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import { CellId, InputId, ResponseId, RunId, ToolCallId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import type { Schema } from 'effect'
@@ -615,6 +615,35 @@ test('keeps the question of a saved single-question ask call that recorded no Qu
         target: 'Round each line or the total?',
         status: 'Failed',
       },
+    ],
+  })
+})
+
+test('sends a stop_worker call as a named Other step that older clients can read', () => {
+  const worker = ThreadId.make('timeline-worker')
+  const delegate = ToolCallId.make('delegate-call')
+
+  const running: ReadonlyArray<ThreadEventData> = [
+    ...input,
+    call('delegate-call', 'delegate', { task: 'Count the files.' }),
+    { _tag: 'TaskDelegated', runId, toolCallId: delegate, worker, task: 'Count the files.' },
+    call('stop-call', 'stop_worker', { worker }),
+    started('stop-call'),
+  ]
+
+  const stopped: ReadonlyArray<ThreadEventData> = [
+    ...running,
+    { _tag: 'TaskFinished', runId, toolCallId: delegate },
+    finished('delegate-call', { _tag: 'Cancelled' }),
+    finished('stop-call', { _tag: 'Completed', content: 'Stop requested.' }),
+  ]
+
+  expect(projectWork(history(running)).runningTools).toEqual(['Task', 'Other'])
+
+  expect(projectWork(history(stopped)).timeline.at(-1)).toMatchObject({
+    steps: [
+      { kind: 'Task', name: 'delegate', status: 'Cancelled' },
+      { kind: 'Other', name: 'stop_worker', target: '', status: 'Completed' },
     ],
   })
 })

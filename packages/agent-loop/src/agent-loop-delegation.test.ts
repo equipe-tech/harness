@@ -6,6 +6,7 @@ import { Effect, Layer, Option, Stream } from 'effect'
 
 import {
   assistantText,
+  delegatePair,
   loopLayer,
   responseEnded,
   scriptedProvider,
@@ -57,6 +58,7 @@ test('parks the run for delegated tasks and continues it with each worker result
   const provider = scriptedProvider([
     delegateThree,
     answer('Looking.', 'Seven files.'),
+    answer('Waiting for the tests.'),
     answer('Nine tests.'),
     stop,
   ])
@@ -82,6 +84,7 @@ test('parks the run for delegated tasks and continues it with each worker result
         'ask',
         'delegate',
         'message_worker',
+        'stop_worker',
       ])
 
       expect(projectPendingCalls(parked)).toMatchObject([
@@ -115,11 +118,27 @@ test('parks the run for delegated tasks and continues it with each worker result
 
       yield* loop.run(thread)
 
-      expect(provider.requests).toHaveLength(2)
+      expect(provider.requests).toHaveLength(3)
 
-      expect(projectPendingCalls(yield* store.read(thread))).toMatchObject([
-        { toolCallId: 'task-tests' },
-      ])
+      expect(provider.requestAt(2).messages).toContainEqual(
+        expect.objectContaining({
+          _tag: 'ToolResult',
+          toolCallId: 'task-tests',
+          outcome: {
+            _tag: 'Completed',
+            content: expect.stringContaining(`Worker ${tests.worker} is still working.`),
+          },
+        }),
+      )
+
+      const waiting = yield* store.read(thread)
+
+      expect(projectPendingCalls(waiting)).toMatchObject([{ toolCallId: 'task-tests' }])
+
+      yield* loop.run(thread)
+
+      expect(provider.requests).toHaveLength(3)
+      expect(yield* store.read(thread)).toEqual(waiting)
 
       yield* loop.submit(tests.worker, tests.task, 'Interrupt', taskInputId(tests.toolCallId))
 
@@ -127,7 +146,7 @@ test('parks the run for delegated tasks and continues it with each worker result
 
       yield* loop.run(thread)
 
-      const continued = provider.requestAt(3)
+      const continued = provider.requestAt(4)
 
       expect(continued.runId).toBe(provider.requestAt(0).runId)
 
@@ -156,6 +175,11 @@ test('parks the run for delegated tasks and continues it with each worker result
           toolCallId: 'sample',
           outcome: { _tag: 'Completed', content: 'Script completed.\nsampled' },
         },
+        { _tag: 'ModelResponse' },
+        {
+          _tag: 'RunNote',
+          text: 'A previous worker call has now returned. Check the updated tool results at the original calls for new replies.',
+        },
       ])
 
       const finished = yield* store.read(thread)
@@ -166,7 +190,7 @@ test('parks the run for delegated tasks and continues it with each worker result
   )
 })
 
-test('answers a question and waits for the task when one response asks and delegates', async () => {
+test('resumes on the answer at once while the task of the same response is still pending', async () => {
   const provider = scriptedProvider([
     () =>
       Stream.make(
@@ -174,6 +198,7 @@ test('answers a question and waits for the task when one response asks and deleg
         toolCall('ask', 'question', { questions: [{ question: 'Which folder?' }] }),
         responseEnded('ToolUse'),
       ),
+    answer('Counting in the source folder.'),
     answer('Seven files.'),
     stop,
   ])
@@ -202,12 +227,22 @@ test('answers a question and waits for the task when one response asks and deleg
 
       const answered = yield* store.read(thread)
 
-      expect(answered.slice(parked.length)).toMatchObject([
+      expect(answered.slice(parked.length, parked.length + 2)).toMatchObject([
         { _tag: 'QuestionAnswered', toolCallId: 'question', text: 'The source folder.' },
         { _tag: 'ToolCallFinished', toolCallId: 'question' },
       ])
 
-      expect(provider.requests).toHaveLength(1)
+      expect(provider.requests).toHaveLength(2)
+
+      expect(provider.requestAt(1).messages.slice(2)).toMatchObject([
+        {
+          _tag: 'ToolResult',
+          toolCallId: 'task-files',
+          outcome: { content: expect.stringContaining('is still working.') },
+        },
+        { _tag: 'ToolResult', toolCallId: 'question' },
+      ])
+
       expect(projectPendingCalls(answered)).toMatchObject([{ toolCallId: 'task-files' }])
 
       if (files === undefined) {
@@ -225,7 +260,7 @@ test('answers a question and waits for the task when one response asks and deleg
 
       yield* loop.run(thread)
 
-      expect(provider.requestAt(2).messages.slice(2)).toMatchObject([
+      expect(provider.requestAt(3).messages.slice(2)).toMatchObject([
         {
           _tag: 'ToolResult',
           toolCallId: 'task-files',
@@ -239,6 +274,8 @@ test('answers a question and waits for the task when one response asks and deleg
           toolCallId: 'question',
           outcome: { _tag: 'Completed', content: 'The source folder.' },
         },
+        { _tag: 'ModelResponse' },
+        { _tag: 'RunNote' },
       ])
     }),
   )
@@ -457,13 +494,6 @@ const delegateFiles = () =>
     responseEnded('ToolUse'),
   )
 
-const delegatePair = () =>
-  Stream.make(
-    toolCall('delegate', 'task-files', { task: 'Count the files.' }),
-    toolCall('delegate', 'task-tests', { task: 'Count the tests.' }),
-    responseEnded('ToolUse'),
-  )
-
 const askFolder = () =>
   Stream.make(
     toolCall('ask', 'question', {
@@ -618,6 +648,7 @@ test('answers a worker before its sibling returns and keeps both results on the 
         responseEnded('ToolUse'),
       ),
     answer('Seven files.'),
+    answer('Waiting for the tests.'),
     answer('Nine tests.'),
     stop,
   ])
@@ -657,7 +688,7 @@ test('answers a worker before its sibling returns and keeps both results on the 
 
       yield* loop.run(thread)
 
-      expect(provider.requests).toHaveLength(4)
+      expect(provider.requests).toHaveLength(5)
 
       yield* loop.submit(sibling.worker, sibling.task, 'Interrupt', taskInputId(sibling.toolCallId))
 
@@ -665,22 +696,33 @@ test('answers a worker before its sibling returns and keeps both results on the 
 
       yield* loop.run(thread)
 
-      const last = provider.requestAt(5)
+      const answeredFirst = provider.requestAt(4)
+      const last = provider.requestAt(6)
 
+      expect(answeredFirst.runId).toBe(provider.requestAt(0).runId)
       expect(last.runId).toBe(provider.requestAt(0).runId)
 
-      expect(last.messages.filter(({ _tag }) => _tag === 'ToolResult')).toMatchObject([
+      expect(answeredFirst.messages.filter(({ _tag }) => _tag === 'ToolResult')).toMatchObject([
         {
           toolCallId: 'task-files',
           outcome: { content: expect.stringContaining('Which folder?') },
         },
         {
           toolCallId: 'task-tests',
-          outcome: { content: `Worker ${sibling.worker} finished:\n\nNine tests.` },
+          outcome: { content: expect.stringContaining('is still working.') },
         },
         { toolCallId: 'reply', outcome: { content: `Worker ${worker} finished:\n\nSeven files.` } },
         { toolCallId: 'extra', outcome: { _tag: 'Failed' } },
       ])
+
+      expect(last.messages).toContainEqual({
+        _tag: 'ToolResult',
+        toolCallId: ToolCallId.make('task-tests'),
+        outcome: {
+          _tag: 'Completed',
+          content: `Worker ${sibling.worker} finished:\n\nNine tests.`,
+        },
+      })
 
       expect((yield* store.read(thread)).at(-1)).toMatchObject({ _tag: 'RunEnded' })
     }),

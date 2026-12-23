@@ -356,6 +356,8 @@ const TrackHistory = Mount.makeStream(
             return
           }
 
+          event.preventDefault()
+
           pinned = index
 
           render()

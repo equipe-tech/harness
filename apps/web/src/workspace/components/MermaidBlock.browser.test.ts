@@ -1,35 +1,25 @@
 import { beforeAll, expect, test } from 'bun:test'
 
-import { waitFor } from './Conversation.window.test-utils.ts'
+import { browserFixture, sharedBrowserPage, waitFor } from '../../browser.test-utils.ts'
 
 let fixture: string
 let html: string
+const openPage = sharedBrowserPage()
 
 beforeAll(async () => {
-  const build = await Bun.build({
-    entrypoints: [Bun.fileURLToPath(import.meta.resolve('./MermaidBlock.browser.fixture.ts'))],
-    target: 'browser',
-    format: 'iife',
-  })
-
-  const [bundle] = build.outputs
-
-  if (!bundle) {
-    throw new Error('Missing diagram fixture bundle')
-  }
-
-  const css = await Promise.all(
-    ['tokens', 'styles', 'mermaid'].map((name) =>
+  const [code, ...css] = await Promise.all([
+    browserFixture(import.meta.resolve('./MermaidBlock.browser.fixture.ts')),
+    ...['tokens', 'styles', 'mermaid'].map((name) =>
       Bun.file(new URL(`../../${name}.css`, import.meta.url)).text(),
     ),
-  )
+  ])
 
   const policy = "default-src 'none'; style-src 'self'; img-src blob:; connect-src blob:"
 
   html = encodeURIComponent(`<!doctype html><style>${css.join('\n')}</style>
     <meta http-equiv="Content-Security-Policy" content="${policy}"><body class="markdown">`)
 
-  fixture = await bundle.text()
+  fixture = code
 })
 
 const mount = async (page: Bun.WebView, code: string, draft?: string) => {
@@ -59,7 +49,7 @@ const mount = async (page: Bun.WebView, code: string, draft?: string) => {
 }
 
 test('renders a chart as a themed blob and keeps its exact source available', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360 })
+  const page = await openPage(360)
 
   const code = 'xychart-beta\n x-axis [Jan, Feb]\n bar [10, 20]\n'
 
@@ -110,7 +100,7 @@ test('renders a chart as a themed blob and keeps its exact source available', as
 const wrap = '[aria-label="Wrap lines"]'
 
 test('carries a streamed wrap choice into saved Mermaid source and lets the user reverse it', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome' })
+  const page = await openPage()
 
   await mount(page, 'flowchart LR\n A --> B', 'flowchart LR\n A\n')
 
@@ -130,7 +120,7 @@ test('carries a streamed wrap choice into saved Mermaid source and lets the user
 })
 
 test('keeps the original code instead of a broken image on invalid syntax', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome' })
+  const page = await openPage()
 
   await mount(page, 'not-a-diagram <img src=x>')
 
@@ -146,7 +136,7 @@ test('keeps the original code instead of a broken image on invalid syntax', asyn
 })
 
 test('expands an inert flowchart, fits it after zoom and returns focus on Escape', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
+  const page = await openPage(360, 640)
 
   await mount(page, 'flowchart LR\n A --> B\n click B "https://example.org"')
 

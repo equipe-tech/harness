@@ -19,7 +19,7 @@ import { makeThreadEnvironment } from './thread-environment.ts'
 test('keeps the model settings and delegation rights of overlapping owners separate', () =>
   run(
     Effect.gen(function* () {
-      const { database, id } = yield* threadProject
+      const { database, id, directory } = yield* threadProject
       const thread = Option.getOrThrow(yield* storedThread(database, id))
       const provider = scriptedProvider([stop, stop], withOtherProvider)
 
@@ -29,6 +29,7 @@ test('keeps the model settings and delegation rights of overlapping owners separ
         database,
         () => provider.layer,
         () => undefined,
+        directory,
         tools.loop,
       )
 
@@ -90,7 +91,14 @@ test('releases old directories while active runs and recent visits keep their pr
     Effect.gen(function* () {
       const { fs, directory, database, id, cwd } = yield* threadProject
       const thread = Option.getOrThrow(yield* storedThread(database, id))
-      const { runtime } = yield* makeThreadEnvironment(database, providers, () => undefined)
+
+      const { runtime } = yield* makeThreadEnvironment(
+        database,
+        providers,
+        () => undefined,
+        directory,
+      )
+
       const visit = (path: string) => Effect.scoped(runtime({ ...thread, cwd: path }))
       const path = (index: number) => join(directory, String(index))
 
@@ -132,7 +140,7 @@ test('releases old directories while active runs and recent visits keep their pr
 test('retries a failed provider build on the next run', () =>
   run(
     Effect.gen(function* () {
-      const { database, id } = yield* threadProject
+      const { database, id, directory } = yield* threadProject
       const thread = Option.getOrThrow(yield* storedThread(database, id))
       const provider = scriptedProvider([])
       let attempts = 0
@@ -140,7 +148,12 @@ test('retries a failed provider build on the next run', () =>
       const providers = () =>
         ++attempts === 1 ? Layer.effect(ModelProvider, Effect.fail('Unavailable')) : provider.layer
 
-      const { runtime } = yield* makeThreadEnvironment(database, providers, () => undefined)
+      const { runtime } = yield* makeThreadEnvironment(
+        database,
+        providers,
+        () => undefined,
+        directory,
+      )
 
       const failed = yield* Effect.result(Effect.scoped(runtime(thread)))
 

@@ -15,6 +15,7 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
     UNION ALL SELECT 'threads.coordinator' FROM pragma_table_info('threads') WHERE name = 'coordinator'
     UNION ALL SELECT 'threads.account' FROM pragma_table_info('threads') WHERE name = 'account'
     UNION ALL SELECT 'threads.archived_at' FROM pragma_table_info('threads') WHERE name = 'archived_at'
+    UNION ALL SELECT 'threads.read_only' FROM pragma_table_info('threads') WHERE name = 'read_only'
     UNION ALL SELECT 'thread_events.recorded_at' FROM pragma_table_info('thread_events') WHERE name = 'recorded_at'
     UNION ALL SELECT 'projects.name' FROM pragma_table_info('projects') WHERE name = 'name'
     UNION ALL SELECT 'threads.title' FROM pragma_table_info('threads') WHERE name = 'title'
@@ -40,6 +41,7 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
         coordinator: names.has('threads.coordinator'),
         account: names.has('threads.account'),
         archived: names.has('threads.archived_at'),
+        readOnly: names.has('threads.read_only'),
         recordedAt: names.has('thread_events.recorded_at'),
         projectNames: names.has('projects.name'),
         titles: names.has('threads.title'),
@@ -78,6 +80,7 @@ export const savedColumns = (
     coordinator: saved(tables.coordinator, 't.coordinator'),
     account: saved(tables.account, 't.account'),
     archivedAt: saved(tables.archived, 't.archived_at'),
+    readOnly: saved(tables.readOnly, 't.read_only'),
     recordedAt: saved(tables.recordedAt, 'recorded_at'),
     savedTitle: saved(tables.titles, 't.title'),
     pinnedAt: saved(tables.pins, 't.pinned_at'),

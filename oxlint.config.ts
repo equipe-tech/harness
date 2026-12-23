@@ -184,7 +184,7 @@ export default {
       files: [
         'packages/tools/src/patch-files/patch-plan.ts',
         'apps/server/src/server-vitals.ts',
-        'apps/server/src/message-file-handle.ts',
+        'apps/server/src/no-follow-file.ts',
       ],
       rules: { 'no-restricted-imports': runtimeImports('!node:fs/promises') },
     },

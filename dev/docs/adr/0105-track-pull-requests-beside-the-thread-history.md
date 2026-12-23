@@ -1,4 +1,4 @@
-# ADR-0101: Track pull requests beside the thread history
+# ADR-0105: Track pull requests beside the thread history
 
 **Date:** 2026-12-22
 
