@@ -278,6 +278,41 @@ test('keeps the newer state when a slower read of the fork finishes last', () =>
     }),
   ))
 
+test('refuses to confirm a link when the thread was deleted while GitHub answered', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { database, project, thread } = yield* server()
+      const id = yield* thread(project)
+      const github = fakeGitHub()
+      const slow = yield* gate
+
+      github.world.set(5, pullRequest(5, 'patch', 'a'.repeat(40)))
+
+      github.behavior.observing = slow.wait
+
+      const { service } = yield* start(database, github)
+
+      const linking = yield* service
+        .link({ id, target: { owner: 'acme', name: 'widgets', number: 5 } })
+        .pipe(Effect.result, Effect.forkScoped)
+
+      yield* Deferred.await(slow.entered)
+
+      yield* Effect.sync(() => {
+        using db = new Database(database)
+
+        db.run('DELETE FROM threads WHERE id = ?', [id])
+      })
+
+      yield* Deferred.succeed(slow.released, undefined)
+
+      expect(failure(yield* Fiber.join(linking))).toMatchObject({
+        _tag: 'WorkspaceError',
+        reason: 'NotFound',
+      })
+    }),
+  ))
+
 test('discards a read that started before the pull request was unlinked', () =>
   scenario(
     Effect.gen(function* () {

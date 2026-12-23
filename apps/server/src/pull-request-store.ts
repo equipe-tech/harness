@@ -199,9 +199,13 @@ export const makePullRequestStore = Effect.fnUntraced(function* (database: strin
         RETURNING thread_id
       `
 
-      if (rows.length > 0) {
+      const written = rows.length > 0
+
+      if (written) {
         remember(link)
       }
+
+      return written
     })
 
   return {

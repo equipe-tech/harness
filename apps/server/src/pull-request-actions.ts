@@ -84,21 +84,27 @@ export const makePullRequestActions = Effect.fnUntraced(function* (sync: PullReq
       const key = pullRequestKey(target)
       const saved = sync.store.links(id).get(key)
 
-      yield* sync.store.save({
-        thread: id,
-        owner: target.owner,
-        name: target.name,
-        number: target.number,
-        source: change.dismissed === 0 ? 'Manual' : (saved?.source ?? 'Manual'),
-        branch: change.branch ?? saved?.branch ?? null,
-        dismissed: change.dismissed,
-        linkedAt: yield* Clock.currentTimeMillis,
-      })
+      const written = yield* sync.store
+        .save({
+          thread: id,
+          owner: target.owner,
+          name: target.name,
+          number: target.number,
+          source: change.dismissed === 0 ? 'Manual' : (saved?.source ?? 'Manual'),
+          branch: change.branch ?? saved?.branch ?? null,
+          dismissed: change.dismissed,
+          linkedAt: yield* Clock.currentTimeMillis,
+        })
+        .pipe(Effect.mapError(unavailable))
+
+      if (!written) {
+        return yield* new WorkspaceError({ reason: 'NotFound' })
+      }
 
       sync.audience.publish()
 
       sync.audience.wake()
-    }).pipe(Effect.mapError(unavailable))
+    })
 
   const related = Effect.fnUntraced(function* (
     remotes: ReadonlyArray<GitHubRemote>,
