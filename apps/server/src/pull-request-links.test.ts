@@ -137,6 +137,38 @@ test('keeps a reused branch name from bringing back an old pull request and reme
     }),
   ))
 
+test('keeps an unlinked pull request hidden after a restart', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { database, project, thread } = yield* server()
+      const cwd = yield* worktree(project, 'feat/dismissed')
+      const head = yield* commit(cwd, 'dismissed')
+
+      yield* push(cwd, 'feat/dismissed')
+
+      const id = yield* thread(cwd)
+      const github = fakeGitHub()
+      const target = { owner: 'acme', name: 'widgets', number: 13 }
+
+      github.world.set(13, pullRequest(13, 'feat/dismissed', head))
+
+      yield* start(database, github).pipe(
+        Effect.flatMap(({ service }) =>
+          service.refresh(id).pipe(Effect.andThen(service.unlink({ id, target }))),
+        ),
+        Effect.scoped,
+      )
+
+      const { service } = yield* start(database, github)
+
+      yield* service.refresh(id)
+
+      expect(yield* numbers(service)).toEqual(new Map())
+
+      expect((yield* environment(service, id))?.pullRequests).toEqual([])
+    }),
+  ))
+
 test('links a pull request of the parent repository from a fork that was never read', () =>
   scenario(
     Effect.gen(function* () {
