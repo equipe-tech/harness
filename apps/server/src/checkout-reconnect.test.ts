@@ -12,6 +12,7 @@ import { run, serve } from './scenario.test-utils.ts'
 import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { WorkspaceMaintenance } from './workspace-maintenance.ts'
+import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
 const checkout = Effect.gen(function* () {
   const scenario = yield* ownedCheckout
@@ -156,6 +157,57 @@ test('reconnects an archived family after a Git move without activating it or by
 
       expect(Option.getOrThrow(yield* threads.find(worker)).archivedAt).toBeNull()
       expect((yield* maintenance.inspect(id)).failure).toBeNull()
+    }),
+  )
+})
+
+test('a renamed project keeps its original managed placement across restart and reclaim', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { database, catalog, fs, threads, id, project, cwd, root, thread } = yield* checkout
+      const renamed = join(root, '..', 'renamed-project')
+
+      const worktrees = (path: string) =>
+        path === project ? root : join(root, '..', 'renamed-root')
+
+      const open = () =>
+        Layer.build(
+          threadArchiveLayer(database).pipe(
+            Layer.provideMerge(worktreeReclaimLayer(worktrees)),
+            Layer.provide([catalog, ThreadExecution.readOnly]),
+          ),
+        )
+
+      const original = Context.get(yield* open(), WorktreeReclaim)
+
+      yield* fs.rename(project, renamed)
+
+      const report = yield* original.recovery.inspect(thread)
+
+      yield* original.recovery.repair(thread, {
+        id,
+        revision: report.revision,
+        action: { _tag: 'Reconnect', path: renamed },
+      })
+
+      const services = yield* open()
+      const reclaim = Context.get(services, WorktreeReclaim)
+      const archive = Context.get(services, ThreadArchive)
+      const saved = { ...Option.getOrThrow(yield* threads.find(id)), id }
+
+      yield* git(renamed, ['worktree', 'remove', cwd])
+
+      yield* reclaim.recovery.ensure(saved)
+
+      expect(yield* git(cwd, ['branch', '--show-current'])).toBe('fix/answer')
+
+      expect(yield* archive.archive(id)).toEqual({ _tag: 'Removed', path: cwd })
+
+      expect(yield* fs.exists(cwd)).toBe(false)
+
+      yield* archive.unarchive(id)
+
+      expect(yield* git(cwd, ['branch', '--show-current'])).toBe('fix/answer')
     }),
   )
 })

@@ -82,6 +82,16 @@ export const reconnectCheckout = (sql: SqlClient.SqlClient) => {
 
       yield* register
 
+      if (path !== nextPath) {
+        yield* sql`DELETE FROM worktree_placements WHERE path = ${path}`
+      } else if (project && nextProject && project !== nextProject) {
+        yield* sql`
+          INSERT INTO worktree_placements (path, project, original_project)
+          VALUES (${path}, ${nextProject}, ${project})
+          ON CONFLICT (path) DO UPDATE SET project = excluded.project
+        `
+      }
+
       yield* sql`
         UPDATE thread_starts SET revision = revision + 1,
           request = CASE json_extract(request, '$.checkout._tag')

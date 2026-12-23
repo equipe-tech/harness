@@ -9,6 +9,7 @@ import { within } from './checkout-access.ts'
 import { linkedDirectory, repository } from './checkout-repair-path.ts'
 import { git, isLinkedWorktree } from './git-checkout.ts'
 import { backupChanges } from './worktree-backup-files.ts'
+import { placementRoot } from './worktree-root.ts'
 
 export type StorageTarget = { readonly project: string; readonly path: string }
 
@@ -209,7 +210,9 @@ export const storageUsers = Effect.fnUntraced(function* (
   const { project, path } = target
 
   yield* ensureSafe(
-    resolve(path) === path && dirname(path) === worktrees(project) && project !== path,
+    resolve(path) === path &&
+      dirname(path) === (yield* placementRoot(catalog, worktrees, project, path)) &&
+      project !== path,
   )
 
   const real = yield* Effect.fromOption(yield* canonical(project, path))

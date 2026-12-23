@@ -21,6 +21,7 @@ import { within } from './checkout-access.ts'
 import { makeCheckoutRecovery } from './checkout-recovery.ts'
 import { inspectWorktree, isLinkedWorktree, removeWorktree } from './git-checkout.ts'
 import type { WorktreeInspection } from './git-checkout.ts'
+import { placementRoot } from './worktree-root.ts'
 import { worktreeSnapshot } from './worktree-snapshot.ts'
 import { checkRepository } from './worktree-storage-inspection.ts'
 import { makeWorktreeStorage } from './worktree-storage.ts'
@@ -73,11 +74,6 @@ export class WorktreeReclaim extends Context.Service<
 const kept = (path: string, reason: Extract<WorktreeOutcome, { _tag: 'Kept' }>['reason']) =>
   ({ _tag: 'Kept', path, reason }) as const
 
-const managedProject = (
-  worktrees: (project: string) => string,
-  { project, cwd }: ThreadCheckout,
-) => (project !== null && cwd !== project && within(worktrees(project), cwd) ? project : null)
-
 const unavailableInspection: WorktreeInspection = { _tag: 'Unavailable' }
 
 const concurrentPlacements = 2
@@ -104,9 +100,24 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
 
       const exclusive = reserve(concurrentPlacements)
 
+      const managedProject = Effect.fnUntraced(function* ({ project, cwd }: ThreadCheckout) {
+        if (!project || project === cwd) {
+          return null
+        }
+
+        const root = yield* placementRoot(catalog, worktrees, project, cwd)
+
+        return within(root, cwd) ? project : null
+      })
+
       const canonical = (project: string, path: string) =>
         Effect.gen(function* () {
-          const root = worktrees(project)
+          const root = yield* placementRoot(catalog, worktrees, project, path)
+
+          if (!within(root, path)) {
+            return Option.none<string>()
+          }
+
           const real = yield* fs.realPath(path)
           const expected = join(yield* fs.realPath(root), relative(root, path))
 
@@ -145,13 +156,15 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
       const management = makeWorktreeStorage({ fs, catalog, worktrees, canonical }, exclusive)
       const recovery = yield* makeCheckoutRecovery(catalog, fs, worktrees)
 
-      const reclaim = (thread: ThreadCheckout) => {
-        const project = managedProject(worktrees, thread)
-
-        return project === null
-          ? Effect.succeed<WorktreeOutcome>({ _tag: 'None' })
-          : management.reclaim({ project, path: thread.cwd })
-      }
+      const reclaim = (thread: ThreadCheckout) =>
+        managedProject(thread).pipe(
+          Effect.flatMap((project) =>
+            project === null
+              ? Effect.succeed<WorktreeOutcome>({ _tag: 'None' })
+              : management.reclaim({ project, path: thread.cwd }),
+          ),
+          Effect.orElseSucceed(() => kept(thread.cwd, 'Unavailable')),
+        )
 
       const recoverArchived = Effect.fnUntraced(function* (thread: ThreadCheckout) {
         const { id, cwd: path, project } = thread
@@ -204,15 +217,17 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
       }
 
       const restore = <E>(thread: ThreadCheckout, activate: Effect.Effect<void, E>) => {
-        const project = managedProject(worktrees, thread)
-
-        if (project === null) {
-          return exclusive(activate)
-        }
-
         return exclusive(
           Effect.uninterruptibleMask((interruptible) =>
             Effect.gen(function* () {
+              const project = yield* managedProject(thread).pipe(
+                Effect.mapError((cause) => new WorktreeRestoreError({ path: thread.cwd, cause })),
+              )
+
+              if (project === null) {
+                return yield* interruptible(activate)
+              }
+
               const restored = yield* reopen(project, thread)
 
               if (!restored) {
@@ -268,7 +283,7 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
         deleted: ReadonlyArray<ThreadId>,
       ): Effect.Effect<DiscardPlan> =>
         Effect.gen(function* () {
-          const project = managedProject(worktrees, thread)
+          const project = yield* managedProject(thread).pipe(Effect.orElseSucceed(() => null))
           const path = thread.cwd
 
           if (project === null) {
@@ -305,7 +320,7 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
 
       const discard = ({ path, project, losses, revision }: PendingDiscard) =>
         Effect.gen(function* () {
-          if (managedProject(worktrees, { project, cwd: path }) === null) {
+          if ((yield* managedProject({ project, cwd: path })) === null) {
             return kept(path, 'Unavailable')
           }
 

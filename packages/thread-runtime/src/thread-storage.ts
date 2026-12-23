@@ -25,6 +25,31 @@ export const migrateThreadStorage = Effect.fnUntraced(function* (sql: SqlClient.
     ) WITHOUT ROWID
   `
 
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS worktree_placements (
+      path TEXT PRIMARY KEY NOT NULL,
+      project TEXT NOT NULL,
+      original_project TEXT NOT NULL
+    ) WITHOUT ROWID
+  `
+
+  yield* sql`
+    CREATE TRIGGER IF NOT EXISTS forget_unused_placement AFTER DELETE ON threads
+    BEGIN
+      DELETE FROM worktree_placements WHERE path = OLD.cwd
+        AND NOT EXISTS (SELECT 1 FROM threads WHERE cwd = OLD.cwd)
+        AND NOT EXISTS (SELECT 1 FROM discarded_worktrees WHERE path = OLD.cwd);
+    END
+  `
+
+  yield* sql`
+    CREATE TRIGGER IF NOT EXISTS forget_discarded_placement AFTER DELETE ON discarded_worktrees
+    BEGIN
+      DELETE FROM worktree_placements WHERE path = OLD.path
+        AND NOT EXISTS (SELECT 1 FROM threads WHERE cwd = OLD.path);
+    END
+  `
+
   const unusedDirectory = sql`NOT EXISTS (
     SELECT 1 FROM threads WHERE project = project_directories.path
       OR (project IS NULL AND cwd = project_directories.path)
@@ -177,6 +202,14 @@ export const storedThreadStorage = (sql: SqlClient.SqlClient) => {
   })
 
   return {
+    placement: (project: string, path: string) =>
+      sql<{ readonly original: string }>`
+        SELECT original_project AS original FROM worktree_placements
+        WHERE path = ${path} AND project = ${project}
+      `.pipe(
+        Effect.map((rows) => rows[0]?.original ?? project),
+        Effect.mapError(onFindError),
+      ),
     directory: (path: string) =>
       directory(path).pipe(
         Effect.map(Option.map((row) => row.identity)),

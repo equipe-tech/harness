@@ -10,6 +10,7 @@ import { Effect, Option } from 'effect'
 
 import { unavailable } from './workspace-unavailable.ts'
 import { backupRef } from './worktree-backup.ts'
+import { placementRoot } from './worktree-root.ts'
 import { inspectStorage, openRunPaths, revisionOf } from './worktree-storage-inspection.ts'
 import type { StorageContext, StorageTarget } from './worktree-storage-inspection.ts'
 
@@ -28,10 +29,10 @@ const diskUsage = (path: string, kind: 'size' | 'free') =>
 type Row = StorageTarget & { readonly branch: string | null; readonly archivedAt: number | null }
 
 const entrySize = Effect.fnUntraced(function* (
-  { worktrees, canonical }: StorageContext,
+  { worktrees, canonical, catalog }: StorageContext,
   { project, path }: StorageTarget,
 ) {
-  if (dirname(path) !== worktrees(project)) {
+  if (dirname(path) !== (yield* placementRoot(catalog, worktrees, project, path))) {
     return null
   }
 

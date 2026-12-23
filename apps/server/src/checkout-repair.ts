@@ -27,6 +27,7 @@ import {
 } from './checkout-repair-refs.ts'
 import { registrations } from './checkout-repair-registrations.ts'
 import { unavailable } from './workspace-unavailable.ts'
+import { placementRoot } from './worktree-root.ts'
 
 type Thread = SavedThread & { readonly id: ThreadId }
 
@@ -301,7 +302,8 @@ export const makeCheckoutRepair = (
       return yield* inspectDirectory(thread)
     }
 
-    const { real, present } = yield* checkoutLocation(fs, root(project), cwd)
+    const placement = yield* placementRoot(catalog, root, project, cwd)
+    const { real, present } = yield* checkoutLocation(fs, placement, cwd)
     const common = yield* repository(fs, project)
 
     if (!(yield* matchesProject(project))) {
