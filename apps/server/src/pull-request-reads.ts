@@ -69,10 +69,23 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
   const floors = new Map<string, number>()
   const merges = new Map<string, Merge>()
   const publishing = yield* Semaphore.make(1)
+  const lapses = new Set<number>()
   let latestEpoch = 0
-  let limit: { readonly hold: PullRequestHold; readonly until: number } | undefined
+  let limit: PullRequestHold | undefined
 
-  const limited = (now: number) => (limit !== undefined && limit.until > now ? limit.hold : null)
+  const limited = (now: number) => (limit !== undefined && (limit.until ?? 0) > now ? limit : null)
+
+  const announceLapses = (now: number) => {
+    const passed = [...lapses].filter((until) => until <= now)
+
+    for (const until of passed) {
+      lapses.delete(until)
+    }
+
+    if (passed.length > 0) {
+      audience.publish()
+    }
+  }
 
   const merging = ({ repository, number }: ReadTarget) =>
     number !== undefined &&
@@ -127,8 +140,12 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
 
     state.backoff = backedOff(state.backoff, hold, now)
 
-    if (hold.reason === 'RateLimited' && hold.until !== null && hold.until > now) {
-      limit = { hold, until: Math.max(hold.until, limit?.until ?? 0) }
+    if (hold.until !== null && hold.until > now) {
+      lapses.add(hold.until)
+
+      if (hold.reason === 'RateLimited' && hold.until > (limit?.until ?? 0)) {
+        limit = hold
+      }
     }
 
     audience.publish()
@@ -215,10 +232,6 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     state.backoff = settled
 
     state.defaultBranch = result.defaultBranch
-
-    if (limited(yield* Clock.currentTimeMillis) === null) {
-      limit = undefined
-    }
 
     state.parent = result.parent === null ? undefined : repositoryKey(result.parent)
 
@@ -328,6 +341,8 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     const now = yield* Clock.currentTimeMillis
     const connected = audience.connected()
 
+    announceLapses(now)
+
     for (const target of limited(now) === null ? targets() : []) {
       const state = repositories.state(target.repository)
 
@@ -348,7 +363,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     refresh,
     merges,
     failed,
-    limit: () => limit?.hold ?? null,
+    limit: limited,
     lookup: (state: Repository, number: number) =>
       state.lock.withPermit(observe(state, { branches: [], numbers: [number] })),
     discover: (state: Repository) =>

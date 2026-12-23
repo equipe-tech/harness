@@ -47,11 +47,12 @@ export const makePullRequestRepositories = () => {
 
   const holdOf = (
     repositories: ReadonlyArray<GitHubRemote | null | undefined>,
+    now: number,
   ): PullRequestHold | null => {
     for (const repository of repositories) {
       const hold = repository ? find(repository)?.backoff.hold : undefined
 
-      if (hold) {
+      if (hold && (hold.until === null || hold.until > now)) {
         return hold
       }
     }

@@ -53,12 +53,12 @@ const makePullRequests = (database: string) =>
         .flatMap((checkout) => badgeOf(checkout.id, shownPullRequests(checkout, sync.store))),
     )
 
-    const holdOf = (repositories: Parameters<typeof sync.repositories.holdOf>[0]) =>
-      (repositories.some(Boolean) ? sync.reads.limit() : null) ??
-      sync.repositories.holdOf(repositories)
+    const holdOf = (repositories: Parameters<typeof sync.repositories.holdOf>[0], now: number) =>
+      (repositories.some(Boolean) ? sync.reads.limit(now) : null) ??
+      sync.repositories.holdOf(repositories, now)
 
     const environment = (id: ThreadId, watch: Effect.Success<ReturnType<typeof session>>) =>
-      Effect.suspend(() => {
+      Effect.flatMap(Clock.currentTimeMillis, (now) => {
         const checkout = sync.checkouts.find(id)
 
         if (checkout === undefined) {
@@ -87,7 +87,10 @@ const makePullRequests = (database: string) =>
           })),
           checked: sync.reads.checked(checkout),
           merge: shownMerge([...sync.reads.merges.values()], shown),
-          hold: holdOf([checkout.head?.repository, ...shown.map(({ pullRequest }) => pullRequest)]),
+          hold: holdOf(
+            [checkout.head?.repository, ...shown.map(({ pullRequest }) => pullRequest)],
+            now,
+          ),
         } satisfies ThreadEnvironment)
       })
 

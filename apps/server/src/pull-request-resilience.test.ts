@@ -9,6 +9,7 @@ import { makeFollowedCheckouts } from './followed-checkouts.ts'
 import { git } from './git-checkout.ts'
 import { PullRequestHostFailure } from './github-pull-requests.ts'
 import { makePullRequestAudience } from './pull-request-audience.ts'
+import { makePullRequestReads } from './pull-request-reads.ts'
 import { makePullRequestRepositories } from './pull-request-repositories.ts'
 import { makePullRequestStore } from './pull-request-store.ts'
 import {
@@ -154,6 +155,72 @@ test('keeps a thread that was opened while the checkouts were being read', () =>
       yield* Fiber.join(scanning)
 
       expect(checkouts.find(archived)?.id).toBe(archived)
+    }),
+  ))
+
+test('shows no rate limit on the panel once it has expired', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { database, project, thread } = yield* server()
+      const id = yield* thread(project)
+      const github = fakeGitHub()
+      const { service } = yield* start(database, github)
+
+      github.behavior.observing = Effect.fail(
+        new PullRequestHostFailure({ hold: { reason: 'RateLimited', until: 60_000 } }),
+      )
+
+      yield* Effect.result(
+        service.link({ id, target: { owner: 'acme', name: 'widgets', number: 1 } }),
+      )
+
+      expect(yield* environment(service, id)).toMatchObject({ hold: { until: 60_000 } })
+
+      yield* TestClock.adjust('61 seconds')
+
+      expect(yield* environment(service, id)).toMatchObject({ hold: null })
+    }),
+  ))
+
+test('tells watchers once when a rate limit expires', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { database } = yield* server()
+      const audience = yield* makePullRequestAudience
+      const repositories = makePullRequestRepositories()
+
+      const reads = yield* makePullRequestReads({
+        store: yield* makePullRequestStore(database),
+        repositories,
+        audience,
+        checkouts: () => [],
+        claims: () => true,
+      }).pipe(Effect.provide(fakeGitHub().layer))
+
+      let published = 0
+
+      yield* audience.listen(() => {
+        published += 1
+      })
+
+      yield* reads.failed(repositories.state({ owner: 'acme', name: 'widgets' }), {
+        reason: 'RateLimited',
+        until: 60_000,
+      })
+
+      yield* TestClock.adjust('59 seconds')
+
+      yield* reads.dispatch
+
+      const whileLimited = published
+
+      yield* TestClock.adjust('1 second')
+
+      yield* reads.dispatch
+
+      yield* reads.dispatch
+
+      expect([whileLimited, published]).toEqual([1, 2])
     }),
   ))
 
