@@ -223,9 +223,9 @@ export const threadExecutionLayer = <E>(
           return reject(current, unavailable())
         })
 
-      const own = (first: Attempt) =>
+      const own = (id: ThreadId, owner: { current: Attempt }) =>
         Effect.gen(function* () {
-          const id = threadOf(first)
+          const first = owner.current
           const found = yield* storedThread(database, id)
 
           if (Option.isNone(found)) {
@@ -252,8 +252,6 @@ export const threadExecutionLayer = <E>(
             )
           }
 
-          let current = first
-
           owners.set(id, {
             cancel: (runId) => loop.cancel(id, runId),
             cancelInput: (inputId) => loop.cancelInput(id, inputId),
@@ -261,14 +259,19 @@ export const threadExecutionLayer = <E>(
           })
 
           while (true) {
+            const { current } = owner
+
+            const run = attempt(current, found.value).pipe(
+              Effect.provideContext(context),
+              Effect.exit,
+              Effect.flatMap((exit) => settle(current, exit, inbox, current !== first)),
+            )
+
             const retain = yield* track(
               database,
               id,
               (current === first ? Effect.void : checkDirectory(thread)).pipe(
-                Effect.andThen(attempt(current, found.value)),
-                Effect.provideContext(context),
-                Effect.exit,
-                Effect.flatMap((exit) => settle(current, exit, inbox, current !== first)),
+                Effect.andThen(run),
                 attemptReads(current),
                 counted(id),
               ),
@@ -279,7 +282,7 @@ export const threadExecutionLayer = <E>(
             yield* rememberDirectory(thread)
 
             if (!retain || inbox === undefined) {
-              return current
+              return
             }
 
             const next = yield* pauses.next(id, inbox)
@@ -288,29 +291,30 @@ export const threadExecutionLayer = <E>(
               return
             }
 
-            current = next.value
+            owner.current = next.value
           }
-        }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(() => owners.delete(threadOf(first)))))
+        }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(() => owners.delete(id))))
 
-      const start = (current: Attempt): Effect.Effect<void> => {
-        const id = threadOf(current)
+      const start = (first: Attempt): Effect.Effect<void> => {
+        const id = threadOf(first)
+        const owner = { current: first }
 
         return RcMap.get(ownerTurns, id).pipe(
           Effect.flatMap((turn) =>
-            turn.withPermit(environment.locks.withThreadLock(database, id, own(current))),
+            turn.withPermit(environment.locks.withThreadLock(database, id, own(id, owner))),
           ),
           Effect.scoped,
           Effect.provideService(FileSystem.FileSystem, fs),
           Effect.onExit((exit) =>
             Effect.gen(function* () {
-              if (Exit.isFailure(exit) && !(yield* isAnswered(current))) {
-                yield* reject(current, rejection(exit.cause))
+              const { current } = owner
+
+              if (attempts.get(id) === current) {
+                attempts.delete(id)
               }
 
-              const finished = Exit.isSuccess(exit) ? exit.value : current
-
-              if (attempts.get(id) === finished) {
-                attempts.delete(id)
+              if (Exit.isFailure(exit) && !(yield* isAnswered(current))) {
+                yield* reject(current, rejection(exit.cause))
               }
 
               yield* tasks.wake
@@ -324,7 +328,7 @@ export const threadExecutionLayer = <E>(
           ),
           Effect.exit,
           Effect.interruptible,
-          attemptReads(current),
+          attemptReads(first),
           Effect.provideService(ReaderPriority, 'Thread'),
           Effect.forkIn(scope),
           Effect.asVoid,
