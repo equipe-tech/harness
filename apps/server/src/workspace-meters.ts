@@ -21,13 +21,14 @@ export type MeterSources = {
     readonly hasRecall?: boolean
     readonly coordinator: ReadonlyArray<ToolDefinition>
     readonly worker: ReadonlyArray<ToolDefinition>
+    readonly readOnlyWorker: ReadonlyArray<ToolDefinition>
   }
   readonly accounts: Effect.Effect<ReadonlyArray<ProviderAccount>>
 }
 
 export const noMeterSources: MeterSources = {
   models: [],
-  tools: { coordinator: [], worker: [] },
+  tools: { coordinator: [], worker: [], readOnlyWorker: [] },
   accounts: Effect.succeed([]),
 }
 
@@ -41,6 +42,7 @@ type MeteredRow = {
   readonly model: string
   readonly systemPrompt: string | null
   readonly coordinator: string | null
+  readonly readOnly?: boolean | null
 }
 
 export const meteredModel = (
@@ -57,6 +59,14 @@ export const memoryCharacters = (
   { tools }: MeterSources,
   memory: VisibleMemory | undefined,
 ) => approvedContext(memory, compactionWindow(model), tools.hasRecall ?? false)?.characters ?? 0
+
+const meteredTools = ({ coordinator, readOnly }: MeteredRow, { tools }: MeterSources) => {
+  if (coordinator === null) {
+    return tools.coordinator
+  }
+
+  return readOnly ? tools.readOnlyWorker : tools.worker
+}
 
 export const contextMeter = (
   row: MeteredRow,
@@ -78,7 +88,7 @@ export const contextMeter = (
     systemPrompt: row.systemPrompt,
     hasRecall: sources.tools.hasRecall ?? false,
     memoryCharacters: memoryCharacters(model, sources, memory),
-    tools: sources.tools[row.coordinator === null ? 'coordinator' : 'worker'],
+    tools: meteredTools(row, sources),
   })
 
   return {

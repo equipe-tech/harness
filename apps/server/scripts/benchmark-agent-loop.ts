@@ -331,7 +331,7 @@ const turnServices = (
     const services: TurnServices = {
       database,
       home,
-      environment: yield* makeThreadEnvironment(database, providers, observe, loop),
+      environment: yield* makeThreadEnvironment(database, providers, observe, home, loop),
     }
 
     return { threads, services }

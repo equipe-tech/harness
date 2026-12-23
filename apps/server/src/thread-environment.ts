@@ -25,6 +25,7 @@ import {
 } from 'effect'
 import type { Scope } from 'effect'
 
+import { agentDefinitionsLayer } from './agent-definitions.ts'
 import { makeCheckoutAccess } from './checkout-access.ts'
 
 const invalidSettings = () => new WorkspaceError({ reason: 'InvalidSettings' })
@@ -33,6 +34,7 @@ export const makeThreadEnvironment = <E>(
   database: string,
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
   observe: RunObserver['Service'],
+  home: string,
   runtimeLoop?: RuntimeLoop,
 ) =>
   Effect.gen(function* () {
@@ -42,7 +44,11 @@ export const makeThreadEnvironment = <E>(
     const tools = yield* Layer.build(workToolServices(database, commands))
     const sessions = Context.get(tools, CommandSessions)
     const worker = Context.add(tools, RunObserver, observe)
-    const coordinator = Context.merge(worker, yield* Layer.build(TaskDelegation.layer()))
+
+    const coordinator = Context.merge(
+      worker,
+      yield* Layer.build(Layer.merge(TaskDelegation.layer(), agentDefinitionsLayer(home))),
+    )
 
     const build = makeThreadRuntime(database, runtimeLoop)
 

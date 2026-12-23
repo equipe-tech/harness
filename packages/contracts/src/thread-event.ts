@@ -8,6 +8,7 @@ import { Mentions } from './mention.ts'
 import { legacyQuestion, QuestionReply, Questions } from './question.ts'
 import { ThreadSettings } from './thread-settings.ts'
 import { ToolOutcome, TurnItem } from './turn-item.ts'
+import { WorkerRole } from './worker-role.ts'
 
 export const Delivery = Schema.Literals(['Interrupt', 'FollowUp'])
 
@@ -229,6 +230,7 @@ export const ThreadEventData = Schema.Union([
     worker: ThreadId,
     task: Schema.NonEmptyString,
     settings: Schema.optionalKey(ThreadSettings),
+    role: Schema.optionalKey(WorkerRole),
     account: Schema.optionalKey(Schema.NonEmptyString),
   }),
   Schema.TaggedStruct('WorkerMessaged', {

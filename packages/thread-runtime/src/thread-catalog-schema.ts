@@ -9,13 +9,24 @@ import { migrateThreadOrganization } from './thread-organization.ts'
 import { migrateThreadStorage } from './thread-storage.ts'
 import { migrateWorkspaceSettings } from './workspace-settings.ts'
 
+const migrateWorkerColumns = (sql: SqlClient.SqlClient, named: (column: string) => boolean) =>
+  Effect.gen(function* () {
+    if (!named('coordinator')) {
+      yield* sql`ALTER TABLE threads ADD COLUMN coordinator TEXT`
+    }
+
+    if (!named('read_only')) {
+      yield* sql`ALTER TABLE threads ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0`
+    }
+  })
+
 export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
     const startRevision = sql`SELECT 1 FROM pragma_table_info('thread_starts') WHERE name = 'revision'`
 
     const schemaReady = sql`
       SELECT 1
-      WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('project', 'origin_input', 'read_sequence', 'coordinator', 'account', 'archived_at', 'title', 'pinned_at', 'archived_checkout')) = 9
+      WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('project', 'origin_input', 'read_sequence', 'coordinator', 'account', 'archived_at', 'title', 'pinned_at', 'read_only', 'archived_checkout')) = 10
         AND NOT EXISTS (SELECT 1 FROM pragma_table_info('threads') WHERE name = 'tool_mode')
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('projects', 'reclaimed_worktrees', 'discarded_worktrees', 'automatic_branches', 'workspace_settings', 'thread_starts','memory_settings','memory_entries')) = 8
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='forget_thread_memory')
@@ -80,13 +91,11 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
             yield* sql`ALTER TABLE threads ADD COLUMN read_sequence INTEGER NOT NULL DEFAULT 0`
           }
 
-          if (!named('coordinator')) {
-            yield* sql`ALTER TABLE threads ADD COLUMN coordinator TEXT`
-          }
-
           if (!named('account')) {
             yield* sql`ALTER TABLE threads ADD COLUMN account TEXT`
           }
+
+          yield* migrateWorkerColumns(sql, named)
 
           if (!named('archived_checkout')) {
             yield* sql`ALTER TABLE threads ADD COLUMN archived_checkout TEXT`

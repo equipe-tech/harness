@@ -53,3 +53,5 @@ No limit restricts the models that a coordinator chooses. A spend limit per work
 - [`packages/agent-loop/src/run-response.ts`](../../../packages/agent-loop/src/run-response.ts) validates the settings.
 - [`apps/server/src/thread-execution.ts`](../../../apps/server/src/thread-execution.ts) passes the provider account to a worker input.
 - [`packages/thread-runtime/src/thread-runtime.ts`](../../../packages/thread-runtime/src/thread-runtime.ts) creates the worker thread with its settings.
+
+2026-12-22: [ADR-0101](0101-give-workers-a-role.md) adds agent definitions to the order of settings. An omitted value takes the value of the definition of the worker role, and then the value of the coordinator.

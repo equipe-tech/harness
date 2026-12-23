@@ -257,6 +257,7 @@ const filesTool = compileTool({
   inputSchema: filesArguments,
   outputSchema: Schema.String,
   lockMode: 'shared',
+  readOnly: true,
 })
 
 export const makeFiles = (ripgrep: Ripgrep): Tool =>

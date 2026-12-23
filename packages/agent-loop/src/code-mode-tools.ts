@@ -15,7 +15,13 @@ import { delegateTool, delegateToolName, messageWorkerTool } from './task-delega
 import { recallToolName } from './thread-recall.ts'
 import type { ToolOutputSpill } from './tool-output.ts'
 import type { ToolInvocation, ToolOutcomeProjection } from './tool-pipeline.ts'
-import { catalogFileOperations, compileTool, ToolFailure, ToolRegistry } from './tool-registry.ts'
+import {
+  catalogFileOperations,
+  compileTool,
+  readOnlyDefinitions,
+  ToolFailure,
+  ToolRegistry,
+} from './tool-registry.ts'
 import type { Tool, ToolCallIdentity, ToolDefinition, ToolStop } from './tool-registry.ts'
 
 const defaultYieldMs = 10_000
@@ -230,6 +236,18 @@ export const codeModeCatalog = (
     directCallError,
   }
 }
+
+export type LoopCatalog = (delegates: boolean) => ReturnType<typeof codeModeCatalog>
+
+export const loopCatalog = (
+  registry: ToolRegistry['Service'],
+  { readOnlyTools }: { readonly readOnlyTools?: boolean | undefined },
+  models: ReadonlyArray<ModelCapability> | undefined,
+  provided: LoopCatalog | undefined,
+) =>
+  readOnlyTools
+    ? codeModeCatalog(readOnlyDefinitions(registry))
+    : (provided?.(models !== undefined) ?? codeModeCatalog(registry.definitions, models))
 
 export const codeModeTools = (
   cells: typeof CodeModeCells.Service,

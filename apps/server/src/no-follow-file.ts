@@ -40,8 +40,29 @@ const openFromRoot = async (path: string) => {
   }
 }
 
-export const messageFileHandle = (path: string) =>
+export const openNoFollow = (path: string) =>
   Effect.acquireRelease(
     Effect.tryPromise(() => openFromRoot(path)),
     (file) => Effect.promise(() => file.close()),
   )
+
+export const readFilePrefix = (
+  file: { readonly read: (buffer: Uint8Array) => Promise<{ readonly bytesRead: number }> },
+  limit: number,
+) =>
+  Effect.gen(function* () {
+    const bytes = new Uint8Array(limit)
+    let length = 0
+
+    while (length < limit) {
+      const { bytesRead } = yield* Effect.tryPromise(() => file.read(bytes.subarray(length)))
+
+      if (bytesRead === 0) {
+        break
+      }
+
+      length += bytesRead
+    }
+
+    return bytes.subarray(0, length)
+  })

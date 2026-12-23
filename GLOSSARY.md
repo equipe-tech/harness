@@ -273,6 +273,14 @@ _Avoid_: Orchestrator, parent, lead
 An agent that works on the tasks of one coordinator in its own thread. Its final message is the result of a task.
 _Avoid_: Subagent, child
 
+**Worker role**:
+What a worker may do and how it should work, chosen by the `name` of a `delegate` call. `worker`, the default, has the work tools of an ordinary worker. `readonly` can only read, search, find files, and recall. Any other name is an agent definition. A worker keeps the role of its first task.
+_Avoid_: Agent type, persona, profile
+
+**Agent definition**:
+A Markdown file that names a worker role and holds its instructions. A project definition lives in `.agents/agents` under the working directory of the coordinator, and a personal definition lives in `~/.agents/agents` on the server machine. Its front matter is optional and can set a description, read-only access, and thread settings.
+_Avoid_: Subagent, custom agent, skill, which is a `SKILL.md` that a thread reads
+
 **Task**:
 A unit of work that a coordinator delegates to one worker. It is open until the worker run ends, is cancelled, or pauses, or until the coordinator run stops.
 _Avoid_: Job, ticket, dispatch

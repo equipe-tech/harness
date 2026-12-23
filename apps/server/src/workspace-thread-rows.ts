@@ -36,6 +36,7 @@ const SavedThread = Schema.Struct({
   speed: Schema.NonEmptyString,
   account: Schema.NullOr(Schema.String),
   systemPrompt: Schema.NullOr(Schema.String),
+  readOnly: Schema.NullOr(Schema.BooleanFromBit),
 })
 
 const ActivityRow = Schema.Struct({
@@ -216,7 +217,7 @@ const threadQueries = (
     Request: Schema.Array(ThreadId),
     Result: SavedThread,
     execute: (ids) => sql`SELECT ${threadFields}, t.speed, ${account} AS account,
-      ${columns.resume} AS resume,
+      ${columns.resume} AS resume, ${columns.readOnly} AS readOnly,
       t.system_prompt AS systemPrompt FROM threads t WHERE t.id IN ${sql.in(ids)}`,
   })
 

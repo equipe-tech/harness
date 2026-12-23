@@ -133,6 +133,7 @@ const recallTool = compileTool({
   inputSchema: recallArguments,
   outputSchema: Schema.String,
   lockMode: 'none',
+  readOnly: true,
 })
 
 export const makeRecall = Effect.gen(function* () {

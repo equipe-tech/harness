@@ -36,25 +36,33 @@ const DelegateArguments = Schema.Struct({
     description:
       'What the worker must do. State the goal, the relevant files, and the result to return.',
   }),
+  name: Schema.optionalKey(
+    Schema.String.annotate({
+      description: 'The worker role: worker (default), readonly, or an agent definition name.',
+    }),
+  ),
   model: Schema.optionalKey(
     Schema.String.annotate({
-      description: 'The model ID for the worker. Omit it to use your model.',
+      description: 'The model ID for the worker. Omit it to use that of the role, else yours.',
     }),
   ),
   thinking: Schema.optionalKey(
     Schema.Literals(thinkingLevels).annotate({
       description:
-        'The thinking level for the worker. Omit it to use your thinking level. The model must accept it.',
+        'The thinking level for the worker. Omit it to use that of the role, else yours. The model must accept it.',
     }),
   ),
   speed: Schema.optionalKey(
     Schema.Literals(speeds).annotate({
-      description: 'The speed for the worker. Omit it to use your speed. The model must accept it.',
+      description:
+        'The speed for the worker. Omit it to use that of the role, else yours. The model must accept it.',
     }),
   ),
 })
 
 export const delegateToolName = 'delegate'
+
+export type DelegateRequest = typeof DelegateArguments.Type
 
 const modelChoice = ({ id, provider, thinkingLevels, speeds }: ModelCapability) =>
   `- ${id} (${provider}). Thinking: ${thinkingLevels.join(', ')}. Speed: ${speeds.join(', ')}.`
@@ -64,7 +72,8 @@ export const delegateTool = (models: ReadonlyArray<ModelCapability>) =>
     name: delegateToolName,
     description: [
       'Delegate one task to a worker agent and wait for its reply. The worker starts without this conversation, in the same working directory. The result names the worker. It holds the final message of the worker, or a question that the worker asks before it continues. Answer a question with message_worker. Call delegate several times in one response to run tasks in parallel.',
-      'The worker uses your model, thinking level, and speed unless you set them. It keeps them for every later message. Models:',
+      'name sets the role of the worker for all its tasks. worker, the default, has your work tools. readonly can only read, search, find files, and recall. It has no shell, so put any diff it must judge in the task. Other names are agent definitions, .agents/agents/<name>.md in the working directory or ~/.agents/agents. One adds instructions and can set read-only, model, thinking, and speed.',
+      'The worker uses your model, thinking level, and speed unless you or its role set them. It keeps them for every later message. Models:',
       ...models.flatMap((model) => (model.retired === true ? [] : [modelChoice(model)])),
     ].join('\n'),
     inputSchema: DelegateArguments,
@@ -164,7 +173,11 @@ export const workerMessageEvent = (
     'worker' | 'text'
   >,
 ): Option.Option<WorkerCallData> => {
-  if (!events.some((event) => event._tag === 'TaskDelegated' && event.worker === worker)) {
+  const first = events.find(
+    (event): event is DelegatedTask => event._tag === 'TaskDelegated' && event.worker === worker,
+  )
+
+  if (first === undefined) {
     return Option.none()
   }
 
@@ -181,6 +194,7 @@ export const workerMessageEvent = (
     worker,
     task: text,
     ...(settings && { settings }),
+    ...(first.role && { role: first.role }),
   })
 }
 

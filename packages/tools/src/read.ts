@@ -351,6 +351,7 @@ export const read = defineTool({
   inputSchema: readArguments,
   outputSchema: Schema.String,
   lockMode: 'shared',
+  readOnly: true,
   fileOperations: ({ path }) => [{ operation: 'Read', path: fileIdentity(path) }],
   run: (args, { workingDirectory }) =>
     Effect.tryPromise({

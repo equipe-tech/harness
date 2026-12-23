@@ -1,39 +1,8 @@
 import { Effect } from 'effect'
 
+import { escapeXml, fittingEntries, shortDescription } from './prompt-listing.ts'
 import { skillPath } from './skills.ts'
 import type { SkillListing } from './skills.ts'
-
-const descriptionLimit = 1024
-
-const entriesLimit = 32 * 1024
-
-const escapeXml = (text: string) =>
-  text
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&apos;')
-
-const shortDescription = (text: string) =>
-  text.length > descriptionLimit ? `${text.slice(0, descriptionLimit - 1)}…` : text
-
-const fitting = (entries: ReadonlyArray<string>) => {
-  const kept: Array<string> = []
-  let size = 0
-
-  for (const entry of entries) {
-    size += entry.length + 1
-
-    if (size > entriesLimit) {
-      break
-    }
-
-    kept.push(entry)
-  }
-
-  return kept
-}
 
 export const skillCatalog = (available: SkillListing, directory: string, home: string) =>
   Effect.map(available, (skills) => {
@@ -42,7 +11,7 @@ export const skillCatalog = (available: SkillListing, directory: string, home: s
         skill.modelInvocation && skills.findIndex(({ name }) => name === skill.name) === index,
     )
 
-    const entries = fitting(
+    const entries = fittingEntries(
       visible.map((skill) =>
         [
           '  <skill>',

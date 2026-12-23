@@ -23,7 +23,9 @@
     "./thread-store": "./src/thread-store.ts",
     "./tool-output": "./src/tool-output.ts",
     "./tool-pipeline": "./src/tool-pipeline.ts",
-    "./tool-registry": "./src/tool-registry.ts"
+    "./tool-registry": "./src/tool-registry.ts",
+    "./worker-delegation": "./src/worker-delegation.ts",
+    "./worker-role": "./src/worker-role.ts"
   },
   "dependencies": {
     "@effect/platform-bun": "catalog:",
