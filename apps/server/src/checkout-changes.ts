@@ -83,10 +83,15 @@ const emptyTree = (cwd: string) =>
     Effect.map((output) => output.trim()),
   )
 
-const localOnly = (cwd: string, head: string) =>
-  readGitOutput(cwd, ['rev-list', '--count', head, '--not', '--remotes']).pipe(
-    Effect.map((output) => Number(output.trim())),
-  )
+const unsentCommits = (cwd: string, head: string, branch: string, remotes: ReadonlyArray<string>) =>
+  readGitOutput(cwd, [
+    'rev-list',
+    '--count',
+    head,
+    '--not',
+    ...remotes.map((remote) => `--exclude=${remote}/${branch}`),
+    '--remotes',
+  ]).pipe(Effect.map((output) => Number(output.trim())))
 
 const publication = (cwd: string, branch: string | null) =>
   Effect.gen(function* () {
@@ -97,13 +102,9 @@ const publication = (cwd: string, branch: string | null) =>
     }
 
     const refs = yield* readGitRefs(cwd)
+    const remotes = yield* readGitRemotes(cwd)
 
-    const { remoteRef, head } = branchHead(
-      branch,
-      refs,
-      yield* readGitRemotes(cwd),
-      () => undefined,
-    )
+    const { remoteRef, head, headBranch } = branchHead(branch, refs, remotes, () => undefined)
 
     if (head === null) {
       return unpublished
@@ -112,7 +113,10 @@ const publication = (cwd: string, branch: string | null) =>
     if (remoteRef === null) {
       return refs.tracking.size === 0
         ? unpublished
-        : { ...unpublished, ahead: yield* localOnly(cwd, head) }
+        : {
+            ...unpublished,
+            ahead: yield* unsentCommits(cwd, head, headBranch, [...remotes.keys()]),
+          }
     }
 
     const counts = yield* readGitOutput(cwd, [

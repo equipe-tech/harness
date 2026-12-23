@@ -190,29 +190,44 @@ const firstOf = <A>(
   return null
 }
 
-const trackedRef = (headBranch: string, remotes: ReadonlyArray<string>, refs: GitRefs) => {
-  const name = firstOf(remotes, (remote) => {
-    const candidate = `${remote}/${headBranch}`
-
-    return refs.tracking.has(candidate) ? candidate : null
-  })
+const trackedRef = (name: string, refs: GitRefs) => {
+  const remoteHead = refs.tracking.get(name) ?? null
 
   return {
-    remoteRef: name === null ? null : `${trackingPrefix}${name}`,
-    remoteHead: name === null ? null : (refs.tracking.get(name) ?? null),
+    remoteRef: remoteHead === null ? null : `${trackingPrefix}${name}`,
+    remoteHead,
   }
 }
 
-const preferredRemotes = (local: LocalBranch | undefined) => [
+const defaultRemote = (remotes: GitRemotes) => {
+  const [only, ...others] = remotes.keys()
+
+  return only !== undefined && others.length === 0 ? only : 'origin'
+}
+
+const preferredRemotes = (local: LocalBranch | undefined, remotes: GitRemotes) => [
   local?.pushRemote,
   local?.upstream?.remote,
-  'origin',
+  defaultRemote(remotes),
 ]
 
 const isUrlRemote = (upstream: Upstream | undefined, remotes: GitRemotes) =>
   upstream !== undefined &&
   !remotes.has(upstream.remote) &&
   gitHubRepository(upstream.remote) !== null
+
+const publication = (
+  headBranch: string,
+  upstream: Upstream | undefined,
+  pushName: string | undefined,
+  refs: GitRefs,
+  remotes: GitRemotes,
+) => {
+  const tracked = trackedRef(`${pushName}/${headBranch}`, refs)
+  const pushedToUrl = upstream?.remote === pushName && isUrlRemote(upstream, remotes)
+
+  return { ...tracked, published: tracked.remoteRef !== null || pushedToUrl }
+}
 
 const headName = (
   branch: string,
@@ -245,7 +260,8 @@ export const branchHead = (
   observedDefault: (repository: GitHubRemote) => string | undefined,
 ): BranchHead => {
   const local = refs.branches.get(branch)
-  const preferred = preferredRemotes(local)
+  const preferred = preferredRemotes(local, remotes)
+  const pushName = preferred.find((name) => name !== undefined)
   const remote = firstOf(preferred, (name) => (remotes.has(name) ? name : null))
 
   const repository = firstOf(preferred, (name) =>
@@ -254,15 +270,13 @@ export const branchHead = (
 
   const defaults = defaultNames(preferred, refs, repository, observedDefault)
   const headBranch = headName(branch, local?.upstream, remotes, defaults)
-  const tracked = trackedRef(headBranch, [remote ?? 'origin', ...remotes.keys()], refs)
 
   return {
     headBranch,
     head: local?.head ?? null,
     repository,
     remote,
-    ...tracked,
-    published: tracked.remoteRef !== null || isUrlRemote(local?.upstream, remotes),
+    ...publication(headBranch, local?.upstream, pushName, refs, remotes),
     onDefault: defaults.has(headBranch),
   }
 }

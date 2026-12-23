@@ -154,3 +154,36 @@ test('reads unpublished, ahead, unborn, detached and non-git checkouts', () =>
       expect(yield* readCheckoutChanges(plain)).toBeNull()
     }),
   ))
+
+test('counts a branch as published only by the ref of the remote that it pushes to', () =>
+  run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-changes-' })
+      const cwd = yield* repository(join(root, 'project'))
+
+      yield* git(cwd, ['switch', '--quiet', '-c', 'feat/topic'])
+
+      yield* commit(cwd, 'topic')
+
+      yield* push(cwd, 'feat/topic')
+
+      yield* git(cwd, ['remote', 'add', 'fork', 'https://github.com/forker/widgets.git'])
+
+      yield* git(cwd, ['config', 'remote.pushDefault', 'fork'])
+
+      expect(yield* readCheckoutChanges(cwd)).toMatchObject({
+        published: false,
+        ahead: 1,
+        behind: 0,
+      })
+
+      yield* git(cwd, ['update-ref', 'refs/remotes/fork/feat/topic', 'HEAD'])
+
+      expect(yield* readCheckoutChanges(cwd)).toMatchObject({
+        published: true,
+        ahead: 0,
+        behind: 0,
+      })
+    }),
+  ))
