@@ -178,6 +178,20 @@ const codeReply = (thread: ThreadDetail, saved: boolean): ThreadDetail => {
   }
 }
 
+const nextTurn = (previous: ThreadDetail, reading: boolean): ThreadDetail => {
+  const sequence = previous.sequence + 1
+
+  return {
+    ...previous,
+    sequence: reading ? sequence + 1 : sequence,
+    timeline: [
+      ...previous.timeline,
+      { ...task, sequence, text: 'Next task' },
+      ...(reading ? [finalReply(sequence + 1)] : []),
+    ],
+  }
+}
+
 const Fixture = Html.component({
   name: 'ConversationFixture',
   props: fixtureProps,
@@ -217,15 +231,7 @@ const Fixture = Html.component({
         )
     }
 
-    const sequence = previous.sequence + 1
-
-    const thread: ThreadDetail = prompted
-      ? {
-          ...previous,
-          sequence,
-          timeline: [...previous.timeline, { ...task, sequence, text: 'Next task' }],
-        }
-      : previous
+    const thread = prompted ? nextTurn(previous, h.props.reading) : previous
 
     if (h.props.worker) {
       const worker: ThreadDetail = {

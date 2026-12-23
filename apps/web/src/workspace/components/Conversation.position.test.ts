@@ -41,7 +41,14 @@ test('opens a long reply at its end and follows the updated end on return', asyn
 
   await page.evaluate('click("prompt")')
 
-  expect(await waitFor(page, 'view().textContent.includes("Next task") && atEnd()')).toBe(true)
+  expect(
+    await waitFor(
+      page,
+      `view().textContent.includes("Next task") && atEnd() &&
+       view().querySelector('.turn-latest .user-message').getBoundingClientRect().bottom <
+       view().getBoundingClientRect().top`,
+    ),
+  ).toBe(true)
 })
 
 test('restores the visible part of an offscreen reply after another thread and a new turn', async () => {
