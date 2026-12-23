@@ -138,11 +138,12 @@ export const storageCheckout = Effect.fnUntraced(function* (
   return { real, head, branch, identity, changes, inspection }
 })
 
-const checkOpenRuns = Effect.fnUntraced(function* (
+export const openRunPaths = Effect.fnUntraced(function* (
   fs: FileSystem.FileSystem,
   catalog: ThreadCatalog['Service'],
-  real: string,
 ) {
+  const paths = new Set<string>()
+
   for (const directory of yield* catalog.openRunDirectories) {
     const cwd = yield* fs.realPath(directory).pipe(
       Effect.catchIf(
@@ -151,21 +152,22 @@ const checkOpenRuns = Effect.fnUntraced(function* (
       ),
     )
 
-    if (cwd === real || within(real, cwd)) {
-      return yield* new UnsafeCheckout({ reason: 'Shared' })
-    }
+    paths.add(cwd)
   }
+
+  return paths
 })
 
 export type StorageContext = {
   readonly fs: FileSystem.FileSystem
+  readonly openRuns?: ReturnType<typeof openRunPaths>
   readonly catalog: ThreadCatalog['Service']
   readonly worktrees: (project: string) => string
   readonly canonical: (project: string, path: string) => Effect.Effect<Option.Option<string>>
 }
 
 export const storageUsers = Effect.fnUntraced(function* (
-  { fs, catalog, canonical, worktrees }: StorageContext,
+  { fs, catalog, canonical, worktrees, openRuns }: StorageContext,
   target: StorageTarget,
 ) {
   const { project, path } = target
@@ -184,7 +186,11 @@ export const storageUsers = Effect.fnUntraced(function* (
     return yield* new UnsafeCheckout({ reason: 'Shared' })
   }
 
-  yield* checkOpenRuns(fs, catalog, real)
+  for (const cwd of yield* openRuns ?? openRunPaths(fs, catalog)) {
+    if (cwd === real || within(real, cwd)) {
+      return yield* new UnsafeCheckout({ reason: 'Shared' })
+    }
+  }
 
   return { real, users }
 })

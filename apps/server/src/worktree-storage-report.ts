@@ -10,7 +10,7 @@ import { Effect, Option } from 'effect'
 
 import { unavailable } from './workspace-unavailable.ts'
 import { backupRef } from './worktree-backup.ts'
-import { inspectStorage, revisionOf } from './worktree-storage-inspection.ts'
+import { inspectStorage, openRunPaths, revisionOf } from './worktree-storage-inspection.ts'
 import type { StorageContext, StorageTarget } from './worktree-storage-inspection.ts'
 
 const diskUsage = (path: string, kind: 'size' | 'free') =>
@@ -135,7 +135,10 @@ export const storageReport = (context: StorageContext) =>
     const rows = yield* storage.entries
     const projects = yield* catalog.projects
 
-    const entries = yield* Effect.forEach(rows, (row) => inspectEntry(context, policy, row), {
+    const openRuns = yield* Effect.cached(openRunPaths(fs, catalog))
+    const report = { ...context, openRuns }
+
+    const entries = yield* Effect.forEach(rows, (row) => inspectEntry(report, policy, row), {
       concurrency: 2,
     })
 
