@@ -37,7 +37,7 @@ hooks {
   ["pre-push"] {
     steps {
       ["ci"] {
-        check = "bun scripts/hooks/pre-push.ts"
+        check = "bun scripts/hooks/pre-push.ts -- {{files}}"
       }
     }
   }
