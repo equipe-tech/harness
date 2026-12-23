@@ -216,13 +216,19 @@ test('restores the focused copy button after revealing a repaginated answer', as
 
   expect(await readAt(page, 1240)).toBe(true)
 
-  await page.evaluate(`(() => {
-    window.copy = () => latest().querySelector('[data-entry="1240"] .copy-action button')
-    copy().focus({ preventScroll: true })
-    document.querySelector('#finish').click()
-  })()`)
+  const button = '[data-entry="1240"] .copy-action button'
 
-  expect(await waitFor(page, 'fold() && copy() && document.activeElement === copy()')).toBe(true)
+  await page.evaluate(`latest().querySelector('${button}').focus({ preventScroll: true })`)
+
+  expect(
+    await page.evaluate(`document.activeElement.matches('[data-page="1239"] ${button}')`),
+  ).toBe(true)
+
+  await page.evaluate('document.querySelector("#finish").click()')
+
+  expect(
+    await waitFor(page, `document.activeElement.matches('[data-page="1240"] ${button}')`),
+  ).toBe(true)
 })
 
 const focusLongFold = async (page: Bun.WebView) => {
