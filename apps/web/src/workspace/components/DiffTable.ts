@@ -9,6 +9,7 @@ import { rowLimit, splitAfter } from '../diff-lines.ts'
 import type { DiffBlock, DiffLine, DiffSide } from '../diff-lines.ts'
 import { diffRows } from '../diff-rows.ts'
 import type { CodePiece, DiffRows } from '../diff-rows.ts'
+import { rowsOf } from '../pull-request-page.ts'
 import type { LineRange } from '../pull-request-page.ts'
 import { lineComment } from './DiffComment.ts'
 import type { DiffLineActions, DiffScope } from './DiffComment.ts'
@@ -145,7 +146,7 @@ const unifiedRows = <M>(
   return [...rows('Before', before), ...rows('After', after)]
 }
 
-const rowsOf = <M>(
+const tableRows = <M>(
   h: Html.H<M>,
   actions: DiffLineActions<M>,
   cells: Cells,
@@ -176,12 +177,12 @@ const diffPart = <M>(
   const cells = { id, path: file.path, selection, code }
 
   if (selection === null) {
-    return rowsOf(h, actions, cells, blocks, split)
+    return tableRows(h, actions, cells, blocks, split)
   }
 
   const [above, below] = splitAfter(blocks, selection.side, selection.to)
 
-  return rowsOf(h, actions, cells, part === 'Above' ? above : below, split)
+  return tableRows(h, actions, cells, part === 'Above' ? above : below, split)
 }
 
 const patchTable = <M>(
@@ -235,7 +236,7 @@ export const diffTable = <M>(
       .children(patch === null ? 'This file is too large or binary.' : 'No text changes')
   }
 
-  const limit = view.page.rows[path] ?? rowLimit
+  const limit = rowsOf(view.page, path)
   const { omitted } = diffRows(file, limit)
 
   return [

@@ -18,6 +18,7 @@ import {
   lineSlot,
   openedPage,
   revealedFile,
+  rowsOf,
   selectedLines,
   sendingChange,
   settledChange,
@@ -269,7 +270,7 @@ export const pullRequestPageUpdates = {
   ShownMoreLines: AppDef.update('ShownMoreLines', ($, { path }) =>
     paged($, (page) => ({
       ...page,
-      rows: { ...page.rows, [path]: (page.rows[path] ?? rowLimit) + rowLimit },
+      rows: { ...page.rows, [path]: rowsOf(page, path) + rowLimit },
     })),
   ),
   FoldedDiffFiles: AppDef.update('FoldedDiffFiles', ($, { paths, open }) =>

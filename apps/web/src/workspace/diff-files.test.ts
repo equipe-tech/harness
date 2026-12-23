@@ -4,7 +4,7 @@ import type { DiffFile } from '@harness/contracts/pull-request-detail'
 
 import { diffTree, openFiles } from './diff-files.ts'
 import type { DiffEntry } from './diff-files.ts'
-import { emptyPullRequestPage, viewedSlot } from './pull-request-page.ts'
+import { emptyPullRequestPage, rowsOf, viewedSlot } from './pull-request-page.ts'
 
 const file = (path: string, lines = 1, viewed = false): DiffFile => ({
   path,
@@ -63,4 +63,12 @@ test('lets an explicit choice override the budget and the viewed mark', () => {
   const page = { ...emptyPullRequestPage, folds: { 'a.ts': false, 'b.ts': true, 'c.ts': true } }
 
   expect([...openFiles(files, page, 'acme/app#1')]).toEqual(['b.ts', 'c.ts'])
+})
+
+test('gives a file named like an object member the default row limit and fold', () => {
+  const files = [file('a.ts', 1500), file('constructor')]
+
+  expect(rowsOf(emptyPullRequestPage, 'constructor')).toBe(1500)
+
+  expect([...openFiles(files, emptyPullRequestPage, undefined)]).toEqual(['a.ts'])
 })

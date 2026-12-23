@@ -1,7 +1,7 @@
 import type { DiffFile, PullRequestActivity } from '@harness/contracts/pull-request-detail'
 
 import { rowLimit } from './diff-lines.ts'
-import { isViewed } from './pull-request-page.ts'
+import { foldOf, isViewed } from './pull-request-page.ts'
 import type { PullRequestPage } from './pull-request-page.ts'
 
 type DiffFolder = {
@@ -125,7 +125,7 @@ export const openFiles = (
   for (const file of files) {
     const viewed = key !== undefined && isViewed(page, key, file)
 
-    if (page.folds[file.path] ?? (!viewed && room > 0)) {
+    if (foldOf(page, file.path) ?? (!viewed && room > 0)) {
       open.add(file.path)
     }
 

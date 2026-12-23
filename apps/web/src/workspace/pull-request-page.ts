@@ -4,6 +4,8 @@ import type { LinkedPullRequest } from '@harness/contracts/pull-request'
 import type { DiffFile } from '@harness/contracts/pull-request-detail'
 import { Schema } from 'effect'
 
+import { rowLimit } from './diff-lines.ts'
+
 const PagePopover = Schema.Literals(['Stack', 'Merge', 'Reviewers', 'ReviewStep'])
 
 export type PagePopover = typeof PagePopover.Type
@@ -159,6 +161,12 @@ export const selectedLines = (
 
   return { path, side, from: line, to: line }
 }
+
+export const foldOf = ({ folds }: PullRequestPage, path: string) =>
+  Object.hasOwn(folds, path) ? folds[path] : undefined
+
+export const rowsOf = ({ rows }: PullRequestPage, path: string) =>
+  (Object.hasOwn(rows, path) ? rows[path] : undefined) ?? rowLimit
 
 export const isViewed = ({ viewed }: PullRequestPage, key: string, file: DiffFile) =>
   viewed[viewedSlot(key, file.path)] ?? file.viewed ?? false
