@@ -275,6 +275,7 @@ export const pullRequestReader = (transport: GitHubTransport) => {
       const numbered = recordsFor(primary, 'numbers').map(direct.pullRequest)
 
       return {
+        repository: { owner: primary.settings.owner, name: primary.settings.name },
         defaultBranch: primary.settings.defaultBranch,
         parent: primary.settings.parent,
         branches: new Map(

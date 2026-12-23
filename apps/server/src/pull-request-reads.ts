@@ -206,12 +206,6 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
           )
 
     for (const pullRequest of found) {
-      const repository = repositoryKey(pullRequest)
-
-      if (repository !== state.key && repository !== state.parent) {
-        state.aliases.add(repository)
-      }
-
       if (yield* observed(pullRequest, epoch)) {
         yield* Effect.forEach(followers, (checkout) => link(checkout, branch, pullRequest), {
           discard: true,
@@ -228,6 +222,8 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
   ) {
     state.backoff = settled
 
+    state.canonical = result.repository
+
     state.defaultBranch = result.defaultBranch
 
     state.parent = result.parent === null ? undefined : repositoryKey(result.parent)
@@ -240,7 +236,10 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
       yield* matched(state, branch, result.branches.get(branch) ?? [], epoch)
     }
 
-    if (query.branches.includes(result.defaultBranch)) {
+    if (
+      query.branches.includes(result.defaultBranch) ||
+      repositoryKey(result.repository) !== state.key
+    ) {
       audience.requestScan()
     }
 

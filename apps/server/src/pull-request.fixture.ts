@@ -114,6 +114,7 @@ export const fakeGitHub = () => {
   const world = new Map<number, PullRequest>()
   const queries: Array<Query> = []
   const parents = new Map<string, GitHubRemote>()
+  const renames = new Map<string, GitHubRemote>()
   const repositories = new Set<string>()
   const merges: Array<unknown> = []
 
@@ -135,6 +136,7 @@ export const fakeGitHub = () => {
         const found = [...world.values()]
 
         const answer = {
+          repository: renames.get(`${owner}/${name}`) ?? { owner, name },
           defaultBranch: 'main',
           parent: parents.get(`${owner}/${name}`) ?? null,
           branches: new Map(
@@ -162,7 +164,7 @@ export const fakeGitHub = () => {
       }),
   })
 
-  return { world, queries, parents, repositories, merges, behavior, layer }
+  return { world, queries, parents, renames, repositories, merges, behavior, layer }
 }
 
 export const gate = Effect.gen(function* () {

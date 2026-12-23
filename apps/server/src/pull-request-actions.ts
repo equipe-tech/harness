@@ -114,7 +114,7 @@ export const makePullRequestActions = Effect.fnUntraced(function* (sync: PullReq
       Effect.result(
         Effect.map(
           sync.discover(remote),
-          ({ parent, aliases }) => parent === wanted || aliases.has(wanted),
+          ({ parent, canonical }) => parent === wanted || repositoryKey(canonical) === wanted,
         ),
       ),
     )

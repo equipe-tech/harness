@@ -206,6 +206,39 @@ test('links a pull request of the parent repository from a fork that was never r
     }),
   ))
 
+test('follows the branch of a renamed repository whose remote keeps the old name', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { database, project, thread } = yield* server()
+      const cwd = yield* worktree(project, 'feat/renamed')
+      const head = yield* commit(cwd, 'renamed')
+
+      yield* push(cwd, 'feat/renamed')
+
+      const id = yield* thread(cwd)
+      const github = fakeGitHub()
+      const renamed = { owner: 'acme', name: 'gadgets' }
+
+      github.renames.set('acme/widgets', renamed)
+
+      github.world.set(
+        7,
+        pullRequest(7, 'feat/renamed', head, { ...renamed, headRepository: renamed }),
+      )
+
+      const { service } = yield* start(database, github)
+
+      yield* service.refresh(id)
+
+      yield* service.refresh(id)
+
+      expect(yield* environment(service, id)).toMatchObject({
+        repository: renamed,
+        pullRequests: [{ current: true, pullRequest: { number: 7 } }],
+      })
+    }),
+  ))
+
 test('reads and links with the remotes of the worktree that the thread runs in', () =>
   scenario(
     Effect.gen(function* () {

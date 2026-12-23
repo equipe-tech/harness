@@ -24,6 +24,7 @@ type PullRequestQuery = {
 }
 
 export type PullRequestObservations = {
+  readonly repository: GitHubRemote
   readonly defaultBranch: string
   readonly parent: GitHubRemote | null
   readonly branches: ReadonlyMap<string, ReadonlyArray<PullRequest>>

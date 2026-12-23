@@ -37,7 +37,7 @@ export const makeFollowedCheckouts = Effect.fnUntraced(function* ({
   const fs = yield* FileSystem.FileSystem
   const scanning = yield* Semaphore.make(1)
 
-  const scanner = makeCheckoutScan((repository) => repositories.find(repository)?.defaultBranch)
+  const scanner = makeCheckoutScan(repositories.find)
 
   let checkouts = new Map(
     (yield* store.threads([])).map((row) => [row.id, uncheckedThread(row)] as const),

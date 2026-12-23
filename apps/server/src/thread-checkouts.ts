@@ -4,6 +4,7 @@ import { Clock, Effect } from 'effect'
 import { branchHead, hasWorktreeConfig, readGitRefs, readGitRemotes } from './checkout-refs.ts'
 import type { BranchHead, GitRefs, GitRemotes } from './checkout-refs.ts'
 import { readCheckout } from './git-checkout.ts'
+import type { Repository } from './pull-request-repositories.ts'
 import type { ThreadRow } from './pull-request-store.ts'
 
 export type ThreadCheckout = ThreadRow & {
@@ -22,8 +23,17 @@ export const uncheckedThread = (row: ThreadRow): ThreadCheckout => ({
 })
 
 export const makeCheckoutScan = (
-  observedDefault: (repository: GitHubRemote) => string | undefined,
+  observed: (
+    repository: GitHubRemote,
+  ) => Pick<Repository, 'defaultBranch' | 'canonical'> | undefined,
 ) => {
+  const defaultOf = (repository: GitHubRemote) => observed(repository)?.defaultBranch
+
+  const followed = (head: BranchHead): BranchHead => ({
+    ...head,
+    repository: head.repository && (observed(head.repository)?.canonical ?? head.repository),
+  })
+
   const cached = new Map<
     string,
     { readonly at: number; readonly remotes: GitRemotes; readonly perWorktree: boolean }
@@ -111,7 +121,7 @@ export const makeCheckoutScan = (
           head:
             branch === null || found === undefined
               ? null
-              : branchHead(branch, found.refs, found.remotes, observedDefault),
+              : followed(branchHead(branch, found.refs, found.remotes, defaultOf)),
         }
       })
     })
