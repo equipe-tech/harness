@@ -92,6 +92,20 @@ test.each([0o770, 0o1777])(
   },
 )
 
+test('rejects a replaceable unit even if its own mode is private', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { fs, directory, file } = yield* existingUnit
+
+      yield* fs.chmod(directory, 0o777)
+
+      expect((yield* Effect.flip(prepareRegistration(file, true)))._tag).toBe('ServiceError')
+      expect((yield* Effect.flip(prepareRegistration(file, false)))._tag).toBe('ServiceError')
+      expect((yield* fs.stat(directory)).mode & 0o777).toBe(0o777)
+    }),
+  )
+})
+
 test('rejects a writable unit in a trusted directory', async () => {
   await run(
     Effect.gen(function* () {
@@ -131,7 +145,7 @@ test('rejects a symlink in place of a unit even when its target is missing', asy
   )
 })
 
-test.each(['parent', 'file'] as const)('rejects a foreign-owned %s', async (entry) => {
+test.each(['parent', 'directory', 'file'] as const)('rejects a foreign-owned %s', async (entry) => {
   await run(
     Effect.gen(function* () {
       const paths = yield* existingUnit
