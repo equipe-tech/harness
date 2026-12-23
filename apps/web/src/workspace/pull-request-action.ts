@@ -73,16 +73,23 @@ const merge = (pullRequest: PullRequest) => ({
 
 const landsAlone = (pullRequest: PullRequest) => mergeLanding(pullRequest).length === 1
 
+const queueDecides = ({ usesQueue, review, merge: state }: PullRequest) =>
+  usesQueue &&
+  (review === 'None' || review === 'Approved') &&
+  (state === 'Blocked' || state === 'Behind')
+
 export const mergeable = ({ pullRequest, restack }: LinkedPullRequest) =>
   pullRequest.state === 'Open' &&
   restack === null &&
   pullRequest.queue === null &&
   pullRequest.canMerge &&
   landsAlone(pullRequest) &&
-  pullRequest.merge === 'Clean'
+  (pullRequest.merge === 'Clean' || queueDecides(pullRequest))
 
 const behind = (pullRequest: PullRequest) =>
-  pullRequest.queue === null && mergeLanding(pullRequest).some(({ merge: m }) => m === 'Behind')
+  !pullRequest.usesQueue &&
+  pullRequest.queue === null &&
+  mergeLanding(pullRequest).some(({ merge: m }) => m === 'Behind')
 
 const agentRepairs = ({ pullRequest, restack }: LinkedPullRequest) => [
   ...(restack === null ? [] : [agent('Restack')]),
@@ -150,7 +157,7 @@ const waitingState = (pullRequest: PullRequest): PullRequestAction => {
     return waiting('Waiting for review')
   }
 
-  if (merges('Blocked')) {
+  if (!pullRequest.usesQueue && merges('Blocked')) {
     return waiting('Blocked by repository rules')
   }
 

@@ -119,6 +119,16 @@ const cases: ReadonlyArray<readonly [string, ActionScope, string]> = [
   ['a mergeable pull request', scope(), 'Merge'],
   ['a merge queue', of(linked({ usesQueue: true })), 'Add to queue'],
   [
+    'a pull request that only a merge queue can take',
+    of(linked({ usesQueue: true, merge: 'Blocked' })),
+    'Add to queue',
+  ],
+  [
+    'a branch behind the base of a merge queue',
+    of(linked({ usesQueue: true, merge: 'Behind' })),
+    'Add to queue',
+  ],
+  [
     'a native stack with an open layer below',
     of(linked({ stack: stack('Native', layer(227)) })),
     'Merge stack on GitHub',
@@ -213,4 +223,8 @@ test('keeps the other legal actions beside the primary one', () => {
   const stacked = of(linked({ stack: stack('Native', layer(227)) }))
 
   expect(secondaryActions({ ...stacked, changes: dirty }).map(actionLabel)).toEqual([])
+
+  const unapproved = of(linked({ usesQueue: true, review: 'ChangesRequested', merge: 'Blocked' }))
+
+  expect(secondaryActions(unapproved)).toEqual([])
 })

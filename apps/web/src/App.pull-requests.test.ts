@@ -274,6 +274,30 @@ test('sends one merge for a double activation, with what the dialog shows', () =
   expect(view.model.pullRequests.merge).toBeNull()
 })
 
+test.each(['Blocked', 'Behind'] as const)(
+  'adds a %s pull request to the merge queue after one confirmation',
+  (merge) => {
+    const queued = environment({ pullRequests: [linked({ usesQueue: true, merge })] })
+    const view = story()
+
+    view.send(AppMessage.OpenedWorkerOverview()).send(received(queued))
+
+    view
+      .send(AppMessage.OpenedMergeDialog({ id, pullRequest: 'acme/app#236' }))
+      .send(AppMessage.ConfirmedMerge())
+
+    expect(view.pending.map(({ command }) => command.args)).toEqual([
+      {
+        id,
+        target: { owner: 'acme', name: 'app', number: 236 },
+        base: 'main',
+        head: commit('a'),
+        queued: true,
+      },
+    ])
+  },
+)
+
 test('asks to confirm again when the head changes under the dialog', () => {
   const view = mergeReady()
 
