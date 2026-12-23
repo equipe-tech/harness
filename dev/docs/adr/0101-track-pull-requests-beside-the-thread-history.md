@@ -33,7 +33,7 @@ The server tracks the pull requests of each thread in its own tables, reads them
 - A pull request read never holds a run lock, a thread lock or a database transaction.
 - A failed or slow GitHub read never delays a thread, the sidebar or the panel's local content.
 - The server sends no merge unless a fresh read matches the base branch and the head commit that the person saw. GitHub enforces the head at the write, not the base.
-- The server sends no merge that would land more than one open layer.
+- The server sends no merge when its last read shows that more than one open layer would land.
 - Reading the state of a checkout never takes a Git lock or rewrites the index.
 
 ## Rollout
