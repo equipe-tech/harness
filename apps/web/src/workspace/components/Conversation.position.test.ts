@@ -208,3 +208,39 @@ test('opens at the end or saved offset when a conversation mounted behind Settin
 
   expect(await waitFor(page, 'Math.abs(answerTop() + 80) < 1')).toBe(true)
 })
+
+test('remembers where the worker was left after a reply grows without scrolling', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
+
+  await openConversation(page, 'data-worker')
+
+  expect(await waitFor(page, 'view().scrollTop > 0 && atEnd()')).toBe(true)
+
+  await page.evaluate(`new Promise(resolve => requestAnimationFrame(() => {
+    window.before = view().scrollTop
+    const content = view().querySelector('.timeline-content')
+    const height = content.clientHeight
+    const observer = new ResizeObserver(() => {
+      if (content.clientHeight <= height) return
+      observer.disconnect()
+      resolve(true)
+    })
+    observer.observe(content)
+    click('append')
+  }))`)
+
+  expect(await page.evaluate('view().scrollTop === before && !atEnd()')).toBe(true)
+
+  await page.evaluate('click("switch")')
+
+  expect(await waitFor(page, 'document.querySelector("#back")')).toBe(true)
+
+  await page.evaluate('click("back")')
+
+  expect(
+    await waitFor(
+      page,
+      `view().querySelector('[data-entry="603"]') && Math.abs(view().scrollTop - before) < 1`,
+    ),
+  ).toBe(true)
+})

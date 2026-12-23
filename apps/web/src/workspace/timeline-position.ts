@@ -133,12 +133,20 @@ const trackReading = (
 
   if (typeof ResizeObserver !== 'undefined') {
     const resizes = new ResizeObserver(() => {
-      if (timeline.clientHeight > 0) {
-        whenVisible?.()
+      if (whenVisible) {
+        whenVisible()
+      } else {
+        capture()
       }
     })
 
+    const content = timeline.querySelector(':scope > .timeline-content')
+
     resizes.observe(timeline)
+
+    if (content) {
+      resizes.observe(content)
+    }
 
     signal.addEventListener('abort', () => resizes.disconnect(), { once: true })
   }

@@ -227,6 +227,32 @@ const pendingPrompt = (echo: boolean, prompted: boolean) =>
 const readingMode = (props: typeof fixtureProps.Type, returned: boolean) =>
   props.zen || (returned && props.returnZen) ? 'Zen' : 'Full'
 
+const fixtureMessage = Schema.Literals(['Appended', 'Prompted', 'Removed', 'Switched'])
+
+const workerView = (
+  h: Html.H<typeof fixtureMessage.Type>,
+  thread: ThreadDetail,
+  reading: boolean,
+  appended: boolean,
+) => {
+  const worker: ThreadDetail = {
+    ...thread,
+    status: 'Done',
+    coordinator: ThreadId.make('parent'),
+    timeline: reading
+      ? [task, finalReply(602), ...(appended ? [finalReply(603)] : [])]
+      : workerHistory,
+  }
+
+  return h.main
+    .class('sheet')
+    .children(
+      reading && h.button.id('switch').on('click', 'Switched').children('Switch'),
+      reading && h.button.id('append').on('click', 'Appended').children('Append'),
+      conversation(h, worker, false, [], 'Full', { label: 'Worker conversation' }),
+    )
+}
+
 const Fixture = Html.component({
   name: 'ConversationFixture',
   props: fixtureProps,
@@ -236,7 +262,7 @@ const Fixture = Html.component({
     away: Schema.Boolean,
     returned: Schema.Boolean,
   }),
-  message: Schema.Literals(['Appended', 'Prompted', 'Removed', 'Switched']),
+  message: fixtureMessage,
 }).make({
   init: ($) => ({ count: $.props.count, prompted: false, away: false, returned: false }),
   update: ($, message) =>
@@ -269,16 +295,7 @@ const Fixture = Html.component({
     const thread = prompted ? nextTurn(previous, h.props) : previous
 
     if (h.props.worker) {
-      const worker: ThreadDetail = {
-        ...thread,
-        status: 'Done',
-        coordinator: ThreadId.make('parent'),
-        timeline: workerHistory,
-      }
-
-      return h.main
-        .class('sheet')
-        .children(conversation(h, worker, false, [], 'Full', { label: 'Worker conversation' }))
+      return workerView(h, thread, h.props.reading, count > h.props.count)
     }
 
     return h.main.class('sheet').children(
