@@ -305,6 +305,34 @@ test('folds a file marked as viewed that was opened by hand and opens it again w
   expect(shown()).toEqual([path])
 })
 
+test('restores a file opened by hand when GitHub refuses the viewed mark, unless it was folded since', () => {
+  const path = 'src/totals.ts'
+
+  const mark = AppMessage.RequestedPullRequestChange({
+    id,
+    target,
+    slot: viewedSlot(key, path),
+    change: { _tag: 'View', path, viewed: true },
+  })
+
+  const refused = new PullRequestError({ reason: 'Refused', detail: 'Locked.' })
+
+  const view = changes()
+    .send(AppMessage.FoldedDiffFiles({ paths: [path], open: true }))
+    .send(mark)
+    .fail(SendPullRequestChange, refused)
+
+  expect(view.model.pullRequests.page.folds).toEqual({ [path]: true })
+
+  view
+    .send(mark)
+    .keepPending(SendPullRequestChange)
+    .send(AppMessage.FoldedDiffFiles({ paths: [path], open: false }))
+    .fail(SendPullRequestChange, refused)
+
+  expect(view.model.pullRequests.page.folds).toEqual({ [path]: false })
+})
+
 const select = (line: number) =>
   AppMessage.SelectedDiffLine({ id, path: 'src/totals.ts', side: 'After', line, extend: true })
 

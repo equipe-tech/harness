@@ -1,7 +1,6 @@
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { PullRequestTarget } from '@harness/contracts/pull-request'
 import type { PullRequestChange, PullRequestDetail } from '@harness/contracts/pull-request-detail'
-import { Record } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
@@ -16,12 +15,14 @@ import { requestFailure } from './workspace/pull-request-failure.ts'
 import { LineField, ReplyField } from './workspace/pull-request-page-fields.ts'
 import {
   lineSlot,
+  markedViewed,
   openedPage,
   revealedFile,
   rowsOf,
   selectedLines,
   sendingChange,
   settledChange,
+  settledViewed,
   startedChange,
   withoutText,
 } from './workspace/pull-request-page.ts'
@@ -60,11 +61,12 @@ const sentText = (change: PullRequestChange) =>
 
 const optimistic = (page: PullRequestPage, slot: string, change: PullRequestChange) =>
   change._tag === 'View'
-    ? {
-        ...(change.viewed ? revealedFile(page, change.path, 'nearest') : page),
-        viewed: { ...page.viewed, [slot]: change.viewed },
-        folds: Record.remove(page.folds, change.path),
-      }
+    ? markedViewed(
+        change.viewed ? revealedFile(page, change.path, 'nearest') : page,
+        slot,
+        change.path,
+        change.viewed,
+      )
     : page
 
 const requested = AppDef.update('RequestedPullRequestChange', ($, { id, target, slot, change }) => {
@@ -92,7 +94,7 @@ const accepted = (page: PullRequestPage, slot: string, change: PullRequestChange
   const next = text === undefined ? page : withoutText(page, slot, text)
 
   if (change._tag === 'View') {
-    return next
+    return settledViewed(next, slot, change.path, false, change.viewed)
   }
 
   return {
@@ -108,7 +110,7 @@ const accepted = (page: PullRequestPage, slot: string, change: PullRequestChange
 }
 
 const reverted = (page: PullRequestPage, slot: string, change: PullRequestChange) =>
-  change._tag === 'View' ? { ...page, viewed: { ...page.viewed, [slot]: !change.viewed } } : page
+  change._tag === 'View' ? settledViewed(page, slot, change.path, true, change.viewed) : page
 
 const settled = AppDef.update('SettledPullRequestChange', ($, { slot, sequence, change, error }) =>
   paged($, (page) => {

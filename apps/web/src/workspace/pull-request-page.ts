@@ -2,7 +2,7 @@ import { ThreadId } from '@harness/contracts/ids'
 import { PullRequestTarget } from '@harness/contracts/pull-request'
 import type { LinkedPullRequest } from '@harness/contracts/pull-request'
 import type { DiffFile } from '@harness/contracts/pull-request-detail'
-import { Schema } from 'effect'
+import { Record, Schema } from 'effect'
 
 import { rowLimit } from './diff-lines.ts'
 
@@ -40,6 +40,7 @@ export const PullRequestPage = Schema.Struct({
   reveal: DiffReveal,
   rows: Schema.Record(Schema.String, Schema.Natural),
   folds: Schema.Record(Schema.String, Schema.Boolean),
+  collapsed: Schema.Record(Schema.String, Schema.Boolean),
   folders: Schema.Record(Schema.String, Schema.Boolean),
   tree: Schema.NullOr(Schema.Boolean),
   selection: Schema.NullOr(LineRange),
@@ -59,6 +60,7 @@ const unopenedPage = {
   file: null,
   rows: {},
   folds: {},
+  collapsed: {},
   folders: {},
   selection: null,
   alsoPost: false,
@@ -167,6 +169,47 @@ export const foldOf = ({ folds }: PullRequestPage, path: string) =>
 
 export const rowsOf = ({ rows }: PullRequestPage, path: string) =>
   (Object.hasOwn(rows, path) ? rows[path] : undefined) ?? rowLimit
+
+export const markedViewed = (
+  page: PullRequestPage,
+  slot: string,
+  path: string,
+  viewed: boolean,
+): PullRequestPage => {
+  const fold = foldOf(page, path)
+  const collapsed = Record.remove(page.collapsed, slot)
+
+  return {
+    ...page,
+    viewed: { ...page.viewed, [slot]: viewed },
+    folds: Record.remove(page.folds, path),
+    collapsed: fold === undefined ? collapsed : { ...collapsed, [slot]: fold },
+  }
+}
+
+export const settledViewed = (
+  page: PullRequestPage,
+  slot: string,
+  path: string,
+  refused: boolean,
+  viewed: boolean,
+): PullRequestPage => {
+  const fold = page.collapsed[slot]
+  const settled = { ...page, collapsed: Record.remove(page.collapsed, slot) }
+
+  if (!refused) {
+    return settled
+  }
+
+  return {
+    ...settled,
+    viewed: { ...page.viewed, [slot]: !viewed },
+    folds:
+      fold === undefined || foldOf(page, path) !== undefined
+        ? page.folds
+        : { ...page.folds, [path]: fold },
+  }
+}
 
 export const isViewed = ({ viewed }: PullRequestPage, key: string, file: DiffFile) =>
   viewed[viewedSlot(key, file.path)] ?? file.viewed ?? false
