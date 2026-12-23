@@ -483,6 +483,31 @@ const overview = () => {
   return view
 }
 
+test.each([
+  ['agent request', asked('Checks')],
+  ['Mark as ready', AppMessage.RequestedPullRequestReady({ id, pullRequest: 'acme/app#236' })],
+])('sends no %s from a snapshot of an earlier watch', (_name, request) => {
+  const saved = environment({ pullRequests: [linked({ state: 'Draft', checks: 'Failing' })] })
+  const view = overview().send(received(saved))
+
+  view.send(AppMessage.StartedEnvironmentWatch({ id })).send(request)
+
+  expect(view.pending).toEqual([])
+  expect(view.model.drafts[id]).toBeUndefined()
+})
+
+test('confirms a merge only with a snapshot of the present watch', () => {
+  const view = mergeReady().send(AppMessage.StartedEnvironmentWatch({ id }))
+
+  view.send(AppMessage.ConfirmedMerge())
+
+  expect(view.pending).toEqual([])
+
+  view.send(received(environment())).send(AppMessage.ConfirmedMerge())
+
+  expect(view.pending.map(({ command }) => command.args)).toEqual([sent(commit('a'))])
+})
+
 test('refuses an agent action for the pull request of another branch', () => {
   const view = overview().send(
     received(environment({ pullRequests: [linked({ checks: 'Failing' }, { current: false })] })),

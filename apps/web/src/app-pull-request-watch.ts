@@ -37,6 +37,7 @@ const environmentSubscription = (id: ThreadId, attempt: number, generation: numb
       Stream.catch(() =>
         Stream.make(AppMessage.ReceivedEnvironment({ id: thread, value: null, failed: true })),
       ),
+      Stream.prepend([AppMessage.StartedEnvironmentWatch({ id: thread })]),
     ),
   )
 
@@ -115,7 +116,7 @@ const receivedEnvironment = AppDef.update('ReceivedEnvironment', ($, { id, value
   return $.evolve({
     pullRequests: () => ({
       ...panel,
-      snapshot: { id, status, value: failed ? previous : value },
+      snapshot: { id, status, value: failed ? previous : value, current: !failed },
       requests:
         value === null
           ? panel.requests
@@ -126,8 +127,20 @@ const receivedEnvironment = AppDef.update('ReceivedEnvironment', ($, { id, value
   })
 })
 
+const startedWatch = AppDef.update('StartedEnvironmentWatch', ($, { id }) => {
+  const panel = $.model.pullRequests
+  const { snapshot } = panel
+
+  return snapshot?.id !== id || !snapshot.current
+    ? $.model
+    : $.evolve({
+        pullRequests: () => ({ ...panel, snapshot: { ...snapshot, current: false } }),
+      })
+})
+
 export const pullRequestWatchUpdates = {
   ReceivedPullRequestBadges: receivedBadges,
+  StartedEnvironmentWatch: startedWatch,
   ReceivedEnvironment: receivedEnvironment,
   RetriedEnvironment: AppDef.update('RetriedEnvironment', ($) =>
     $.evolve({

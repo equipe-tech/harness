@@ -16,6 +16,7 @@ export const pullRequestMessages = {
     value: Schema.NullOr(ThreadEnvironment),
     failed: Schema.Boolean,
   },
+  StartedEnvironmentWatch: { id: ThreadId },
   RetriedEnvironment: {},
   RequestedAgentAction: {
     id: ThreadId,

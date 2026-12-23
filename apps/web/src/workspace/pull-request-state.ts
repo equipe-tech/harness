@@ -23,6 +23,7 @@ const EnvironmentSnapshot = Schema.Struct({
   id: ThreadId,
   status: Schema.Literals(['Loaded', 'Failed', 'Unsupported']),
   value: Schema.NullOr(ThreadEnvironment),
+  current: Schema.Boolean,
 })
 
 const LinkForm = Schema.Struct({
@@ -78,6 +79,12 @@ export const emptyPullRequestPanel: PullRequestPanel = {
 
 export const environmentOf = ({ snapshot }: PullRequestPanel, id: ThreadId) =>
   snapshot?.id === id ? snapshot : null
+
+export const currentEnvironment = (panel: PullRequestPanel, id: ThreadId) => {
+  const snapshot = environmentOf(panel, id)
+
+  return snapshot?.current === true ? snapshot.value : null
+}
 
 export const leftThread = (panel: PullRequestPanel): PullRequestPanel => ({
   ...panel,

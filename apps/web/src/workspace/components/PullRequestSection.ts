@@ -87,7 +87,7 @@ const commandControl = <M>(
 
   const label = (status === 'Pending' ? busyLabels[action._tag] : undefined) ?? actionLabel(action)
 
-  return actionButton(h, label, pending, actionMessage(action, key, actions))
+  return actionButton(h, label, pending, actionMessage(view, action, key, actions))
 }
 
 const primaryControl = <M>(

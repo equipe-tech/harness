@@ -53,7 +53,10 @@ const elsewhereMessage = <M>(
   return actions.openedBranch === false ? undefined : actions.openedBranch(branch)
 }
 
-export const actionMessage = <M>(
+const namesCheckout = ({ _tag }: PullRequestAction) =>
+  _tag === 'Agent' || _tag === 'Ready' || _tag === 'Merge'
+
+const messageFor = <M>(
   action: PullRequestAction,
   key: string | null,
   actions: PullRequestActions<M>,
@@ -73,3 +76,11 @@ export const actionMessage = <M>(
       return undefined
   }
 }
+
+export const actionMessage = <M>(
+  { snapshot }: PullRequestView,
+  action: PullRequestAction,
+  key: string | null,
+  actions: PullRequestActions<M>,
+) =>
+  snapshot?.current !== true && namesCheckout(action) ? undefined : messageFor(action, key, actions)

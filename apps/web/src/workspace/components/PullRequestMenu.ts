@@ -43,13 +43,18 @@ export const menuChoices = <M>(
   const writable = view.live && !view.archived
 
   return [
-    ...(writable ? extra : []).map((action) => ({
-      value: actionLabel(action),
-      label: actionLabel(action),
-      icon: actionIcons[action._tag === 'Agent' ? action.action : action._tag] ?? 'pullRequest',
-      message: actionMessage(action, key, actions),
-      disabled: action._tag === 'Agent' && view.asking(action.action, linked),
-    })),
+    ...(writable ? extra : []).map((action) => {
+      const message = actionMessage(view, action, key, actions)
+
+      return {
+        value: actionLabel(action),
+        label: actionLabel(action),
+        icon: actionIcons[action._tag === 'Agent' ? action.action : action._tag] ?? 'pullRequest',
+        message,
+        disabled:
+          message === undefined || (action._tag === 'Agent' && view.asking(action.action, linked)),
+      }
+    }),
     {
       value: 'copy',
       label: 'Copy link',

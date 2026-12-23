@@ -15,7 +15,7 @@ import { FocusComposer } from './workspace/composer-field.ts'
 import { checkedOut } from './workspace/pull-request-action.ts'
 import type { AgentAction } from './workspace/pull-request-action.ts'
 import { agentPrompt, repeats } from './workspace/pull-request-prompts.ts'
-import { environmentOf, linkedByKey } from './workspace/pull-request-state.ts'
+import { currentEnvironment, linkedByKey } from './workspace/pull-request-state.ts'
 import { blankDraft, pendingMessage } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { isArchived } from './workspace/thread-summary.ts'
@@ -136,7 +136,7 @@ const targetsCheckout = (
 const requestedAgentAction = AppDef.update(
   'RequestedAgentAction',
   ($, { id, pullRequest, action, newInputId }) => {
-    const environment = environmentOf($.model.pullRequests, id)?.value
+    const environment = currentEnvironment($.model.pullRequests, id)
     const linked = linkedByKey($.model.pullRequests, id, pullRequest)
 
     if (!environment || !writable($, id) || !targetsCheckout(action, environment, linked)) {

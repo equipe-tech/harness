@@ -21,6 +21,7 @@ import {
 } from './workspace/pull-request-commands.ts'
 import { requestFailure } from './workspace/pull-request-failure.ts'
 import {
+  currentEnvironment,
   landingOf,
   linkedByKey,
   methodFor,
@@ -78,6 +79,9 @@ const idle = ($: Update, id: ThreadId, key: string) => {
     : undefined
 }
 
+const idleOnCurrent = ($: Update, id: ThreadId, key: string) =>
+  currentEnvironment($.model.pullRequests, id) === null ? undefined : idle($, id, key)
+
 const pending = ($: Update, id: ThreadId, pullRequest: string, kind: PullRequestRequest['kind']) =>
   changed($, {
     requests: settled($.model.pullRequests, { id, pullRequest, kind, status: 'Pending' }, ''),
@@ -92,7 +96,7 @@ const answered = (id: ThreadId, pullRequest: string, kind: 'Ready' | 'Unlink' | 
 })
 
 const requestedReady = AppDef.update('RequestedPullRequestReady', ($, { id, pullRequest: key }) => {
-  const linked = idle($, id, key)
+  const linked = idleOnCurrent($, id, key)
 
   return linked === undefined || linked.pullRequest.state !== 'Draft'
     ? $.model
@@ -156,7 +160,7 @@ const settledRequest = AppDef.update(
 )
 
 const openedMergeDialog = AppDef.update('OpenedMergeDialog', ($, { id, pullRequest: key }) => {
-  const linked = idle($, id, key)
+  const linked = idleOnCurrent($, id, key)
   const panel = $.model.pullRequests
 
   if (linked === undefined || !mergeable(linked)) {
@@ -188,7 +192,7 @@ const confirmedMerge = AppDef.update('ConfirmedMerge', ($) => {
 
   const { id, target: merged, method, head, queued } = prompt
   const key = pullRequestKey(prompt.target)
-  const linked = idle($, id, key)
+  const linked = idleOnCurrent($, id, key)
 
   if (linked === undefined || !mergeable(linked)) {
     return $.model
