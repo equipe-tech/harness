@@ -22,8 +22,9 @@
   --worker-panel: 420px;
   --sheet-min: 400px;
   --shell-gap: var(--space-2);
-  --title-bar: 56px;
-  --window-controls-inset: env(titlebar-area-x, 0px);
+  --title-bar: env(titlebar-area-height, 50px);
+  --window-controls-inset: env(titlebar-area-x, var(--space-2));
+  --window-controls-height: env(titlebar-area-height, 0px);
   --theme-sidebar-text: var(--ink-text);
   --theme-sidebar-muted: var(--ink-text-muted);
   --theme-sidebar-hover: var(--state-hover);
@@ -319,7 +320,7 @@ textarea:focus-visible {
 }
 
 .notification-toasts {
-  --toast-top: max(var(--title-bar), env(safe-area-inset-top));
+  --toast-top: max(56px, env(safe-area-inset-top));
   position: fixed;
   inset: var(--toast-top) env(safe-area-inset-right) auto auto;
   width: min(416px, calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right)));
@@ -420,9 +421,7 @@ textarea:focus-visible {
   display: grid;
   grid-template-columns: var(--rail) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
-  gap: var(--shell-gap);
   height: 100dvh;
-  padding: var(--space-2);
 }
 
 .shell[data-chat-width='wide'] :is(.timeline-content, .timeline-loading) {
@@ -852,10 +851,7 @@ textarea:focus-visible {
 .sheet,
 .worker-panel,
 .access-panel {
-  border-radius: var(--rounded-2xl);
   background: var(--surface-sheet);
-  outline: var(--edge-hairline-width) solid var(--edge-default);
-  outline-offset: calc(-1 * var(--edge-hairline-width));
 }
 
 .sheet {
@@ -875,10 +871,7 @@ textarea:focus-visible {
   align-items: center;
   gap: 10px;
   height: var(--title-bar);
-  padding-inline: var(--space-6);
-}
-.sheet-home .sheet-header {
-  display: none;
+  padding-inline: var(--space-3);
 }
 .desktop-rail-header,
 .desktop-title-divider,
@@ -4600,12 +4593,9 @@ textarea:focus-visible {
 
 .settings-sheet {
   display: block;
-  padding: var(--space-12) var(--space-2);
+  padding: 0 var(--space-2) var(--space-12);
   overflow-y: auto;
   scrollbar-width: thin;
-}
-.settings-header {
-  display: none;
 }
 .settings-page {
   display: flex;
@@ -6005,6 +5995,9 @@ textarea:focus-visible {
 .access-panel {
   max-width: 440px;
   padding: var(--space-6);
+  border-radius: var(--rounded-2xl);
+  outline: var(--edge-hairline-width) solid var(--edge-default);
+  outline-offset: calc(-1 * var(--edge-hairline-width));
 }
 .access-panel code {
   padding: 1px var(--space-1);
@@ -6017,10 +6010,11 @@ textarea:focus-visible {
 @media (min-width: 761px) {
   .shell > .sidebar {
     width: var(--rail-open);
+    margin-block-start: var(--title-bar);
+    border-inline-end: var(--edge-hairline-width) solid var(--edge-default);
   }
   .shell-rail-collapsed {
     --rail: 0px;
-    padding-inline-start: 0;
   }
   .shell-rail-collapsed > .sidebar {
     visibility: hidden;
@@ -6029,16 +6023,11 @@ textarea:focus-visible {
   .shell-rail-collapsed > .rail-resizer:not(:hover, :focus-visible, [data-resizing]) .resizer-grip {
     background: transparent;
   }
-  .shell-rail-collapsed .sheet-home .sheet-header {
-    display: flex;
-  }
 }
 
 @media (min-width: 761px) and (prefers-reduced-motion: no-preference) {
   .shell-rail-animated {
-    transition:
-      grid-template-columns 220ms var(--ease-out),
-      padding-inline-start 220ms var(--ease-out);
+    transition: grid-template-columns 220ms var(--ease-out);
   }
   .shell-rail-animated > .sidebar {
     transition: opacity 150ms var(--ease-out) 220ms;
@@ -6135,23 +6124,18 @@ textarea:focus-visible {
     top: var(--space-2);
     right: var(--space-2);
   }
-  .settings-sheet {
-    padding-block-start: 0;
-  }
   .settings-header {
     margin-inline: calc(-1 * var(--space-2));
   }
   .keys {
     display: none;
   }
-  .sheet-header,
-  .sheet-home .sheet-header {
+  .sheet-header {
     display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr) auto auto auto;
+    grid-template: var(--title-bar) auto / auto auto minmax(0, 1fr) auto auto auto;
     gap: 0;
     height: auto;
-    min-height: var(--title-bar);
-    padding: var(--space-2);
+    padding: 0 var(--space-2) 0 var(--window-controls-inset);
   }
   .title-text {
     display: contents;
@@ -6183,6 +6167,7 @@ textarea:focus-visible {
     grid-row: 2;
     white-space: normal;
     overflow-wrap: anywhere;
+    app-region: no-drag;
   }
   .timeline,
   .composer-area {
@@ -6748,163 +6733,126 @@ textarea:focus-visible {
   }
 }
 
-@container not style(--window-controls-inset: 0px) {
-  .shell,
-  .access {
-    --title-bar: env(titlebar-area-height);
-  }
-  .shell {
-    gap: 0;
-    padding: 0;
-  }
-  .shell > .sheet,
-  .shell .worker-panel {
-    border-radius: 0;
-    outline: none;
-  }
-  .sheet-header,
-  .sheet-home .sheet-header,
-  .worker-tabs {
-    min-height: var(--title-bar);
+.sheet-header,
+.worker-tabs {
+  min-height: var(--title-bar);
+  app-region: drag;
+}
+.sheet-header :is(button, .metrics, .thread-options),
+.worker-tabs :is(.worker-tab-list, .worker-actions) {
+  app-region: no-drag;
+}
+.settings-header {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  margin-block-end: var(--space-4);
+  background: var(--surface-sheet);
+}
+.desktop-settings-label {
+  display: block;
+  color: var(--ink-text-muted);
+}
+.access::before {
+  position: fixed;
+  inset: 0 0 auto;
+  height: var(--title-bar);
+  app-region: drag;
+  content: '';
+}
+
+@media (min-width: 761px) {
+  .shell:not(.shell-rail-collapsed) > .desktop-rail-header {
+    display: flex;
+    grid-area: 1 / 1;
+    align-self: start;
+    align-items: center;
+    height: var(--title-bar);
+    padding-inline-start: calc(
+      var(--window-controls-inset) + var(--control-height-sm) + var(--space-2)
+    );
+    gap: 0.7cap;
+    container: rail-header / inline-size;
+    border-inline-end: var(--edge-hairline-width) solid var(--edge-default);
+    color: var(--ink-text);
+    font-weight: var(--type-weight-semibold);
+    letter-spacing: -0.02em;
     app-region: drag;
   }
-  .sheet-header :is(button, .metrics, .thread-options),
-  .worker-tabs :is(.worker-tab-list, .worker-actions) {
-    app-region: no-drag;
+  .desktop-rail-header > .brand-mark {
+    inline-size: 1.7cap;
+    block-size: 1.7cap;
+    flex: none;
   }
-  .settings-sheet {
-    padding-block-start: 0;
+  @container rail-header (max-width: 76px) {
+    .desktop-rail-name {
+      display: none;
+    }
   }
-  .settings-header {
-    position: sticky;
-    inset-block-start: 0;
-    z-index: 1;
-    margin-block-end: var(--space-4);
-    background: var(--surface-sheet);
+  .shell:not(.shell-rail-collapsed):has(> .sidebar) .toggle-rail {
+    position: fixed;
+    inset-block-start: calc((var(--title-bar) - var(--control-height-sm)) / 2);
+    inset-inline-start: var(--window-controls-inset);
+    margin: 0;
   }
-  .desktop-settings-label {
+  .shell:is(.shell-workers-maximized, :has(.settings-menu)) > .desktop-rail-header {
+    padding-inline-start: max(var(--window-controls-inset), var(--space-4));
+  }
+  .shell-rail-collapsed .sheet-header,
+  .shell:not(:has(> .sidebar)) .sheet-header {
+    padding-inline-start: var(--window-controls-inset);
+  }
+  .title-where {
+    order: -2;
+    max-width: 45%;
+  }
+  .desktop-title-divider {
     display: block;
-    color: var(--ink-text-muted);
+    order: -1;
+    color: var(--ink-text-faint);
   }
-  .access::before {
+  .rail-resizer {
+    margin-block-start: var(--title-bar);
+  }
+  .shell:not(.shell-rail-collapsed) > .rail-resizer {
+    margin-inline-end: 0;
+  }
+}
+
+@media (min-width: 1021px) {
+  .worker-panel {
+    border-inline-start: var(--edge-hairline-width) solid var(--edge-default);
+  }
+  .shell-rail-collapsed.shell-workers-maximized .worker-tabs {
+    padding-inline-start: max(var(--window-controls-inset), var(--space-3));
+  }
+}
+
+@media (max-width: 1020px) {
+  .shell-workers > .desktop-rail-header {
+    visibility: hidden;
+  }
+  .shell-workers::before {
     position: fixed;
     inset: 0 0 auto;
-    height: var(--title-bar);
+    height: var(--window-controls-height);
     app-region: drag;
     content: '';
   }
-
-  @media (min-width: 761px) {
-    .shell > .sidebar {
-      margin-block-start: var(--title-bar);
-      border-inline-end: var(--edge-hairline-width) solid var(--edge-default);
-    }
-    .shell:not(.shell-rail-collapsed) > .desktop-rail-header {
-      display: flex;
-      grid-area: 1 / 1;
-      align-self: start;
-      align-items: center;
-      height: var(--title-bar);
-      padding-inline-start: calc(
-        var(--window-controls-inset) + var(--control-height-sm) + var(--space-2)
-      );
-      gap: 0.7cap;
-      container: rail-header / inline-size;
-      border-inline-end: var(--edge-hairline-width) solid var(--edge-default);
-      color: var(--ink-text);
-      font-weight: var(--type-weight-semibold);
-      letter-spacing: -0.02em;
-      app-region: drag;
-    }
-    .desktop-rail-header > .brand-mark {
-      inline-size: 1.7cap;
-      block-size: 1.7cap;
-      flex: none;
-    }
-    @container rail-header (max-width: 76px) {
-      .desktop-rail-name {
-        display: none;
-      }
-    }
-    .shell:not(.shell-rail-collapsed):has(> .sidebar) .toggle-rail {
-      position: fixed;
-      inset-block-start: calc((var(--title-bar) - var(--control-height-sm)) / 2);
-      inset-inline-start: var(--window-controls-inset);
-      margin: 0;
-    }
-    .shell:is(.shell-workers-maximized, :has(.settings-menu)) > .desktop-rail-header {
-      padding-inline-start: var(--window-controls-inset);
-    }
-    .sheet-header,
-    .sheet-home .sheet-header {
-      display: flex;
-      padding-inline: var(--space-3);
-    }
-    .shell-rail-collapsed .sheet-header,
-    .shell:not(:has(> .sidebar)) .sheet-header {
-      padding-inline-start: var(--window-controls-inset);
-    }
-    .title-where {
-      order: -2;
-      max-width: 45%;
-    }
-    .desktop-title-divider {
-      display: block;
-      order: -1;
-      color: var(--ink-text-faint);
-    }
-    .rail-resizer {
-      margin-block-start: var(--title-bar);
-    }
-    .shell:not(.shell-rail-collapsed) > .rail-resizer {
-      margin-inline-end: 0;
-    }
+  .shell-workers > .worker-dock {
+    inset: var(--window-controls-height) 0 0;
   }
+}
 
-  @media (min-width: 1021px) {
-    .worker-panel {
-      border-inline-start: var(--edge-hairline-width) solid var(--edge-default);
-    }
-    .shell-rail-collapsed.shell-workers-maximized .worker-tabs {
-      padding-inline-start: var(--window-controls-inset);
-    }
+@media (max-width: 760px) {
+  .shell > .sidebar {
+    inset-block-start: var(--window-controls-height);
   }
-
-  @media (max-width: 1020px) {
-    .shell-workers > .desktop-rail-header {
-      visibility: hidden;
-    }
-    .shell-workers::before {
-      position: fixed;
-      inset: 0 0 auto;
-      height: var(--title-bar);
-      app-region: drag;
-      content: '';
-    }
-    .shell-workers > .worker-dock {
-      inset: var(--title-bar) 0 0;
-    }
+  .sidebar-scrim ~ .sheet {
+    isolation: isolate;
   }
-
-  @media (max-width: 760px) {
-    .shell > .sidebar {
-      inset-block-start: var(--title-bar);
-    }
-    .sidebar-scrim ~ .sheet {
-      isolation: isolate;
-    }
-    .sheet-header,
-    .sheet-home .sheet-header {
-      grid-template-rows: var(--title-bar) auto;
-      padding-block: 0;
-      padding-inline-start: var(--window-controls-inset);
-    }
-    .desktop-settings-label {
-      grid-column: 3;
-    }
-    .title-where {
-      app-region: no-drag;
-    }
+  .desktop-settings-label {
+    grid-column: 3;
   }
 }
 
