@@ -585,22 +585,31 @@ test('keeps the question of a saved single-question ask call that recorded no Qu
   })
 })
 
-test('shows a stopped worker as a stop step and its delegated task as cancelled', () => {
+test('sends a stop_worker call as a named Other step that older clients can read', () => {
   const worker = ThreadId.make('timeline-worker')
   const delegate = ToolCallId.make('delegate-call')
 
-  const events: ReadonlyArray<ThreadEventData> = [
+  const running: ReadonlyArray<ThreadEventData> = [
     ...input,
     call('delegate-call', 'delegate', { task: 'Count the files.' }),
     { _tag: 'TaskDelegated', runId, toolCallId: delegate, worker, task: 'Count the files.' },
     call('stop-call', 'stop_worker', { worker }),
+    started('stop-call'),
+  ]
+
+  const stopped: ReadonlyArray<ThreadEventData> = [
+    ...running,
     { _tag: 'TaskFinished', runId, toolCallId: delegate },
     finished('delegate-call', { _tag: 'Cancelled' }),
     finished('stop-call', { _tag: 'Completed', content: 'Stop requested.' }),
   ]
 
-  expect(steps(events)).toEqual([
-    ['Task', 'Cancelled'],
-    ['WorkerStop', 'Completed'],
-  ])
+  expect(projectWork(history(running)).runningTools).toEqual(['Task', 'Other'])
+
+  expect(projectWork(history(stopped)).timeline.at(-1)).toMatchObject({
+    steps: [
+      { kind: 'Task', name: 'delegate', status: 'Cancelled' },
+      { kind: 'Other', name: 'stop_worker', target: '', status: 'Completed' },
+    ],
+  })
 })
