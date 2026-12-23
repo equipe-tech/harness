@@ -288,3 +288,41 @@ test('keeps an inline turn jump when the first live snapshot arrives before its 
     ),
   ).toBe(true)
 })
+
+test('remembers the newly visible reply after one scroll into an unmounted range', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
+
+  await openConversation(page, 'data-paged data-return-zen')
+
+  expect(await waitFor(page, 'view().scrollTop > 0 && atEnd()')).toBe(true)
+
+  await page.evaluate(`(() => {
+    const list = view().querySelector('[data-history-window="Latest"]')
+    const line = () => view().getBoundingClientRect().top
+    const visible = () => [...list.querySelectorAll('[data-entry]')].find(node => {
+      const box = node.getBoundingClientRect()
+      return box.bottom > line() && box.top < line() + view().clientHeight
+    })
+    view().addEventListener('harness:rendered-turns', () => {
+      const row = visible()
+      if (window.restored || !row || !row.matches('.message-assistant')) return
+      const entry = row.dataset.entry
+      const offset = row.getBoundingClientRect().top - line()
+      window.restored = () => {
+        const target = view().querySelector('[data-entry="' + entry + '"]')
+        return target && Math.abs(target.getBoundingClientRect().top - line() - offset) < 1
+      }
+      click('switch')
+    })
+    view().scrollTop += list.getBoundingClientRect().top - line() + list.clientHeight / 2
+    window.inGap = !visible()
+  })()`)
+
+  expect(await page.evaluate('inGap')).toBe(true)
+
+  expect(await waitFor(page, 'document.querySelector("#back")')).toBe(true)
+
+  await page.evaluate('click("back")')
+
+  expect(await waitFor(page, 'document.querySelector("#switch") && restored()')).toBe(true)
+})

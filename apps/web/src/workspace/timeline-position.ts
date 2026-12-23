@@ -18,27 +18,33 @@ export const TimelineSelection = Schema.Struct({
 
 type Selection = typeof TimelineSelection.Type
 
-const readingPosition = (timeline: HTMLElement): ReadingPosition | null => {
+const readingPosition = (timeline: HTMLElement): ReadingPosition | null | undefined => {
   if (isNearTimelineEnd(timeline)) {
     return null
   }
 
-  const top = timeline.getBoundingClientRect().top
-  const pages = [...timeline.querySelectorAll<HTMLElement>('[data-page]')]
-  const page = pages.find((row) => row.getBoundingClientRect().bottom > top) ?? pages.at(-1)
+  const viewport = timeline.getBoundingClientRect()
+
+  const visible = (row: HTMLElement) => {
+    const box = row.getBoundingClientRect()
+
+    return box.bottom > viewport.top && box.top < viewport.bottom
+  }
+
+  const page = [...timeline.querySelectorAll<HTMLElement>('[data-page]')].find(visible)
   const key = page?.dataset['page']
 
   if (!page || key === undefined) {
-    return null
+    return undefined
   }
 
   const entries = page.querySelectorAll<HTMLElement>(':scope > [data-entry]')
-  const entry = [...entries].find((row) => row.getBoundingClientRect().bottom > top)
+  const entry = [...entries].find(visible)
 
   return {
     page: key,
     entry: entry?.dataset['entry'],
-    offset: (entry ?? page).getBoundingClientRect().top - top,
+    offset: (entry ?? page).getBoundingClientRect().top - viewport.top,
   }
 }
 
@@ -69,14 +75,25 @@ const trackReading = (
   let waiting: ReadingPosition | null = null
   let whenVisible: (() => void) | undefined
   let jumping = false
+  let unmounted = false
 
   const capture = () => {
     if (!waiting && !whenVisible && timeline.clientHeight > 0) {
-      reading = readingPosition(timeline)
+      const current = readingPosition(timeline)
+
+      unmounted = current === undefined
+
+      if (current !== undefined) {
+        reading = current
+      }
     }
   }
 
   const rendered = () => {
+    if (unmounted) {
+      capture()
+    }
+
     if (waiting && timeline.clientHeight > 0 && restoreReading(timeline, waiting)) {
       waiting = null
     }
@@ -109,6 +126,8 @@ const trackReading = (
   timeline.addEventListener('scroll', capture, { passive: true, signal })
 
   const open = (retained = false) => {
+    unmounted = false
+
     waiting = null
 
     if (timeline.clientHeight === 0) {
