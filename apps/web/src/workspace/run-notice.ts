@@ -2,6 +2,7 @@ import type { RunId } from '@harness/contracts/ids'
 import type { ThreadDetail, WorkspaceError } from '@harness/contracts/workspace-rpc'
 
 import { attachmentFailureCopy, limitNotice, uploadFailureText } from './attachment-draft.ts'
+import { accountGuidance, checkoutCopy, repairableFailure } from './checkout-failure.ts'
 import { threadChangeFailureText } from './components/ThreadArchive.ts'
 import { settingsFailureText } from './components/ThreadModelMenu.ts'
 import type { SettingsFailure } from './components/ThreadModelMenu.ts'
@@ -12,13 +13,14 @@ type Reason = WorkspaceError['reason']
 
 const draftError: Record<NonNullable<ThreadDraft['error']>, string> = {
   ...attachmentFailureCopy,
+  ...checkoutCopy,
   Unsaved: 'Message not sent. Free up browser storage or allow site data, then try again.',
   Unavailable: 'Could not confirm the send. Try again to check the same message.',
   NotFound: 'This thread no longer exists.',
   Unauthorized: 'Unlock Harness again to send a message.',
   Busy: 'This thread is already running.',
-  InvalidSettings: 'This thread’s model settings or working directory are unavailable.',
-  InvalidAccount: 'This thread’s account is no longer connected.',
+  InvalidSettings: 'Check this thread’s settings before retrying.',
+  InvalidAccount: accountGuidance,
   InvalidInput: 'This message could not be accepted.',
   ReadOnly: 'This workspace is read-only.',
   BranchNameConflict: 'That branch name conflicts with an existing branch.',
@@ -31,12 +33,13 @@ const draftError: Record<NonNullable<ThreadDraft['error']>, string> = {
 
 const stopError: Record<Reason, string> = {
   ...attachmentFailureCopy,
+  ...checkoutCopy,
   Unavailable: 'Could not stop the run. Try again.',
   NotFound: 'This thread no longer exists.',
   Unauthorized: 'Unlock Harness again to stop the run.',
   Busy: 'Another process is changing this run. Try again in a moment.',
-  InvalidSettings: 'This thread’s model settings or working directory are unavailable.',
-  InvalidAccount: 'Could not stop the run. Try again.',
+  InvalidSettings: 'Check this thread’s settings before retrying.',
+  InvalidAccount: accountGuidance,
   InvalidInput: 'Could not stop the run. Try again.',
   ReadOnly: 'This workspace is read-only.',
   UncommittedChanges: 'Could not stop the run. Try again.',
@@ -67,8 +70,19 @@ const stateNotice = (thread: NoticeThread, draft: DraftState, stop: StopState) =
   return draft.error === null ? limitNotice(draft) : draftError[draft.error]
 }
 
+const waitingForReconnect = ({ outbox, sending }: ThreadDraft, navigation: number) =>
+  !sending &&
+  outbox &&
+  outbox !== 'Manual' &&
+  outbox.navigation === navigation &&
+  outbox.disconnected
+
 export const outboxNotice = (draft: ThreadDraft, navigation: number) => {
-  const { outbox, sending, message, submission } = draft
+  const { message, submission } = draft
+
+  if (draft.awaitingEcho?.retry?.status === 'Retrying') {
+    return withLengthNotice('Retrying the pending message…', message)
+  }
 
   if (submission?.cancellation) {
     return withLengthNotice(
@@ -79,11 +93,7 @@ export const outboxNotice = (draft: ThreadDraft, navigation: number) => {
     )
   }
 
-  return !sending &&
-    outbox &&
-    outbox !== 'Manual' &&
-    outbox.navigation === navigation &&
-    outbox.disconnected
+  return waitingForReconnect(draft, navigation)
     ? withLengthNotice(
         'Message pending. We’ll retry once on reconnect unless you edit or cancel.',
         message,
@@ -101,9 +111,15 @@ export const composerNotice = (
   settings: SettingsFailure | null,
   archive: Reason | null,
 ) => {
+  const recovery = repairableFailure(settings ?? draft.error)
+
   if (archive !== null) {
-    return threadChangeFailureText(archive, 'archive')
+    return { recovery, notice: threadChangeFailureText(archive, 'archive') }
   }
 
-  return settings === null ? runNotice(thread, draft, stop) : settingsFailureText(settings)
+  if (settings !== null) {
+    return { recovery, notice: recovery ? undefined : settingsFailureText(settings) }
+  }
+
+  return { recovery, notice: runNotice(thread, recovery ? { ...draft, error: null } : draft, stop) }
 }

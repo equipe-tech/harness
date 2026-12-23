@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { Checkout } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, Layer, Stream } from 'effect'
+import { Context, Effect, Layer, Option, Stream } from 'effect'
 
 import { git, switchBranch } from './git-checkout.ts'
 import { run, serve } from './scenario.test-utils.ts'
@@ -12,7 +12,7 @@ import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { watchThread } from './thread-watch.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
-import { placement } from './worktree-placement.fixture.ts'
+import { commit, placement } from './worktree-placement.fixture.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
 
 const placed = Effect.fnUntraced(function* (
@@ -81,6 +81,52 @@ const placed = Effect.fnUntraced(function* (
 })
 
 const selectedBranch = { _tag: 'Branch', branch: 'main' } as const
+
+test('retries a named startup only at the verified detached repair head', async () => {
+  await run(
+    Effect.gen(function* () {
+      const scenario = yield* placement()
+      const { project, root, provider, fs, threads, reclaim } = scenario
+      const path = join(root, 'selected')
+      const checkout = { _tag: 'NewWorktree', base: 'main', name: 'selected' } as const
+
+      yield* fs.remove(root)
+
+      yield* fs.makeDirectory(root)
+
+      yield* git(project, ['worktree', 'add', '-b', 'selected', path])
+
+      const { id, restart } = yield* placed(scenario, checkout, path)
+      const thread = { ...Option.getOrThrow(yield* threads.find(id)), id }
+      const head = yield* git(path, ['rev-parse', 'HEAD'])
+
+      yield* threads.storage.remember({ project, path, head, branch: 'selected' })
+
+      yield* git(project, ['worktree', 'remove', path])
+
+      const { settled, retry } = yield* restart
+
+      expect((yield* settled).startup?.failure).toBe('InvalidSettings')
+
+      const { revision } = yield* reclaim.recovery.inspect(thread)
+
+      yield* reclaim.recovery.repair(thread, { id, revision, action: { _tag: 'Commit' } })
+
+      yield* git(path, [...commit, '--allow-empty', '-m', 'Unreviewed'])
+
+      yield* retry
+
+      expect((yield* settled).startup?.failure).toBe('InvalidSettings')
+      expect(provider.requests).toEqual([])
+
+      yield* git(path, ['switch', '--detach', head])
+
+      expect(yield* retry).toBe(id)
+      expect(yield* settled).toMatchObject({ id, cwd: path, status: 'Done' })
+      expect(provider.requests.map(({ threadId }) => threadId)).toEqual([id])
+    }),
+  )
+})
 
 test('exposes the accepted prompt after restart without running it again on a changed branch', async () => {
   await run(

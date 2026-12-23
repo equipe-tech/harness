@@ -1,0 +1,385 @@
+import { dirname } from 'node:path'
+
+import type { ThreadId } from '@harness/contracts/ids'
+import { CheckoutFailure } from '@harness/contracts/workspace-repair'
+import type { CheckoutReport, RepairCheckout } from '@harness/contracts/workspace-repair'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { SavedThread, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import { Effect, Option, Schema } from 'effect'
+import type { FileSystem } from 'effect'
+
+import { fetchCheckoutBranch, fetchSource } from './checkout-fetch.ts'
+import {
+  checkoutLocation,
+  conflict,
+  directoryIdentity,
+  fileError,
+  linkedHead,
+  localGit,
+  pathInfo,
+  repository,
+} from './checkout-repair-path.ts'
+import {
+  confirmDetached,
+  confirmedCheckout,
+  recoveredDetached,
+  recoveryRefs,
+} from './checkout-repair-refs.ts'
+import { registrations } from './checkout-repair-registrations.ts'
+import { unavailable } from './workspace-unavailable.ts'
+import { placementRoot } from './worktree-root.ts'
+
+type Thread = SavedThread & { readonly id: ThreadId }
+
+type CheckoutRepair = {
+  readonly ensure: (thread: Thread) => Effect.Effect<void, WorkspaceError>
+  readonly inspect: (
+    thread: Thread,
+    mode?: 'DetachedRepair',
+  ) => Effect.Effect<CheckoutReport, WorkspaceError>
+  readonly repair: (thread: Thread, request: RepairCheckout) => Effect.Effect<void, WorkspaceError>
+}
+
+type Catalog = ThreadCatalog['Service']
+
+type Recovery = {
+  readonly common: string
+  readonly project: string
+  readonly real: string
+  readonly branch: string | null
+  readonly refs: Effect.Success<ReturnType<typeof recoveryRefs>>
+  readonly source: Effect.Success<ReturnType<typeof fetchSource>>
+  readonly stale: string | null
+}
+
+const assessment = (
+  thread: Thread,
+  failure: CheckoutFailure | null,
+  fields: Partial<Pick<CheckoutReport, 'branch' | 'head' | 'remote' | 'alternate' | 'fetchFrom'>>,
+  recovery: Recovery | null = null,
+  evidence?: unknown,
+) => {
+  const report = {
+    id: thread.id,
+    path: thread.cwd,
+    project: thread.project,
+    failure,
+    branch: null,
+    head: null,
+    remote: null,
+    alternate: null,
+    ...fields,
+  }
+
+  const revision = new Bun.CryptoHasher('sha256')
+    .update(JSON.stringify([report, thread.coordinator, recovery, evidence]))
+    .digest('hex')
+
+  return { report: { ...report, revision }, recovery }
+}
+
+const checkoutOwner = Effect.fnUntraced(function* (catalog: Catalog, thread: Thread) {
+  if (thread.coordinator === null) {
+    return thread.id
+  }
+
+  const owner = Option.getOrUndefined(
+    yield* catalog.find(thread.coordinator).pipe(Effect.mapError(unavailable)),
+  )
+
+  if (owner?.cwd !== thread.cwd || owner.project !== thread.project || owner.coordinator !== null) {
+    return yield* conflict()
+  }
+
+  return thread.coordinator
+})
+
+const records = Effect.fnUntraced(function* (catalog: Catalog, thread: Thread) {
+  const path = thread.cwd
+
+  const ownership = Option.getOrUndefined(
+    yield* catalog.branches.find(path).pipe(Effect.mapError(unavailable)),
+  )
+
+  const latest = Option.getOrUndefined(
+    yield* catalog.storage.latest(path).pipe(Effect.mapError(unavailable)),
+  )
+
+  if (
+    [ownership, latest].some(
+      (entry) => entry && (entry.path !== path || entry.project !== thread.project),
+    )
+  ) {
+    return yield* conflict()
+  }
+
+  return { ownership, latest }
+})
+
+type Records = Effect.Success<ReturnType<typeof records>>
+
+const recoverySource = Effect.fnUntraced(function* (
+  catalog: Catalog,
+  thread: Thread,
+  { ownership, latest }: Records,
+) {
+  if (ownership && ownership.owner !== (yield* checkoutOwner(catalog, thread))) {
+    return yield* conflict()
+  }
+
+  const reclaimed = Option.getOrUndefined(
+    yield* catalog.archives.reclaimed(thread.cwd).pipe(Effect.mapError(unavailable)),
+  )
+
+  if (reclaimed && (reclaimed.path !== thread.cwd || reclaimed.project !== thread.project)) {
+    return yield* conflict()
+  }
+
+  return latest ?? reclaimed ?? ownership
+})
+
+const missing = Effect.fnUntraced(function* (
+  catalog: Catalog,
+  fs: FileSystem.FileSystem,
+  thread: Thread,
+  project: string,
+  common: string,
+  real: string,
+  history: Records,
+) {
+  const saved = yield* recoverySource(catalog, thread, history)
+  const { ownership } = history
+
+  if (!saved) {
+    return assessment(thread, 'BranchMissing', {})
+  }
+
+  const gitDirectory = yield* localGit(project, [
+    'rev-parse',
+    '--path-format=absolute',
+    '--git-common-dir',
+  ])
+
+  if (gitDirectory !== common) {
+    return yield* new WorkspaceError({ reason: 'RepositoryUnavailable' })
+  }
+
+  const { branch } = saved
+  const { stale, alternate } = yield* registrations(fs, project, common, real, branch)
+  const refs = yield* recoveryRefs(fs, common, saved, ownership)
+  const fields = { branch, head: refs.head, remote: refs.remote?.ref ?? null, alternate }
+  const info = yield* fs.stat(common).pipe(Effect.mapError(fileError))
+
+  const evidence = {
+    saved,
+    ownership,
+    dev: String(info.dev),
+    ino: String(Option.getOrNull(info.ino)),
+  }
+
+  if (alternate !== null) {
+    return assessment(thread, 'WorktreeConflict', fields, null, evidence)
+  }
+
+  const source = refs.fetchable ? yield* fetchSource(project) : null
+  const recovery = { project, common, real, branch, refs, stale, source }
+
+  return assessment(
+    thread,
+    refs.tip ? 'WorktreeMissing' : 'BranchMissing',
+    source ? { ...fields, fetchFrom: source.remote } : fields,
+    recovery,
+    evidence,
+  )
+})
+
+const select = (recovery: Recovery, action: RepairCheckout['action']['_tag']) => {
+  const { refs, branch } = recovery
+
+  switch (action) {
+    case 'Restore':
+      return branch && refs.tip ? { branch, head: refs.tip } : null
+    case 'Commit':
+      return refs.head ? { branch: null, head: refs.head } : null
+    case 'Remote':
+      return refs.remote ? { branch: null, head: refs.remote.head } : null
+    case 'Fetch':
+    case 'Reconnect':
+      return null
+  }
+}
+
+const prepareLocation = Effect.fnUntraced(function* (
+  fs: FileSystem.FileSystem,
+  recovery: Recovery,
+) {
+  const { project, real, common, stale } = recovery
+  const parent = dirname(real)
+
+  yield* fs.makeDirectory(parent, { recursive: true }).pipe(Effect.mapError(fileError))
+
+  if (
+    (yield* repository(fs, project)) !== common ||
+    (yield* fs.realPath(parent).pipe(Effect.mapError(fileError))) !== parent ||
+    (yield* pathInfo(fs, real))
+  ) {
+    return yield* conflict()
+  }
+
+  if (stale) {
+    yield* localGit(project, ['worktree', 'remove', '--', real], 'WorktreeConflict')
+
+    if (yield* pathInfo(fs, real)) {
+      return yield* conflict()
+    }
+  }
+})
+
+const recreate = Effect.fnUntraced(function* (
+  fs: FileSystem.FileSystem,
+  state: ReturnType<typeof assessment>,
+  action: RepairCheckout['action']['_tag'],
+) {
+  const { report, recovery } = state
+
+  if (!recovery) {
+    return yield* new WorkspaceError({ reason: report.failure ?? 'WorktreeConflict' })
+  }
+
+  const selected = select(recovery, action)
+
+  if (!selected) {
+    return yield* new WorkspaceError({ reason: 'BranchMissing' })
+  }
+
+  const { project, real, common } = recovery
+
+  yield* prepareLocation(fs, recovery)
+
+  const target =
+    selected.branch === null
+      ? ['--detach', '--', real, selected.head]
+      : ['--', real, selected.branch]
+
+  yield* localGit(project, ['worktree', 'add', '--no-guess-remote', ...target], 'WorktreeConflict')
+
+  const actual = yield* linkedHead(fs, common, real)
+
+  if (actual.branch !== selected.branch || actual.head !== selected.head) {
+    return yield* conflict()
+  }
+
+  if (actual.branch === null) {
+    yield* confirmDetached(fs, actual)
+  }
+}, Effect.uninterruptible)
+
+export const makeCheckoutRepair = (
+  catalog: Catalog,
+  fs: FileSystem.FileSystem,
+  root: (project: string) => string,
+): CheckoutRepair => {
+  const matchesProject = Effect.fnUntraced(function* (path: string) {
+    const saved = yield* catalog.storage.directory(path).pipe(Effect.mapError(unavailable))
+
+    return Option.isNone(saved) || saved.value === (yield* directoryIdentity(fs, path))
+  })
+
+  const inspectDirectory = Effect.fnUntraced(function* (thread: Thread) {
+    const info = yield* pathInfo(fs, thread.cwd)
+
+    if (info?.type !== 'Directory') {
+      return assessment(thread, 'WorkingDirectoryMissing', {})
+    }
+
+    return assessment(thread, (yield* matchesProject(thread.cwd)) ? null : 'WorktreeConflict', {})
+  })
+
+  const examine = Effect.fnUntraced(function* (thread: Thread, mode?: 'DetachedRepair') {
+    const { project, cwd } = thread
+
+    if (!project || project === cwd) {
+      return yield* inspectDirectory(thread)
+    }
+
+    const placement = yield* placementRoot(catalog, root, project, cwd)
+    const { real, present } = yield* checkoutLocation(fs, placement, cwd)
+    const common = yield* repository(fs, project)
+
+    if (!(yield* matchesProject(project))) {
+      return assessment(thread, 'RepositoryUnavailable', {})
+    }
+
+    const history = yield* records(catalog, thread)
+
+    if (!present) {
+      return yield* missing(catalog, fs, thread, project, common, real, history)
+    }
+
+    const current = yield* linkedHead(fs, common, real)
+    const saved = history.latest ?? history.ownership
+
+    if (mode === 'DetachedRepair' && !(yield* recoveredDetached(fs, current))) {
+      return yield* conflict()
+    }
+
+    if (saved && !(yield* confirmedCheckout(fs, common, current, saved, history.ownership))) {
+      const { alternate } = yield* registrations(fs, project, common, real, saved.branch)
+
+      return assessment(thread, 'WorktreeConflict', { alternate })
+    }
+
+    return assessment(thread, null, { branch: current.branch, head: current.head })
+  })
+
+  const ensure = Effect.fn('CheckoutRepair.ensure')(function* (thread: Thread) {
+    const state = yield* examine(thread)
+
+    if (state.report.failure !== null) {
+      yield* recreate(fs, state, 'Restore')
+    }
+  })
+
+  const inspect = Effect.fn('CheckoutRepair.inspect')(function* (
+    thread: Thread,
+    mode?: 'DetachedRepair',
+  ) {
+    return yield* examine(thread, mode).pipe(
+      Effect.map(({ report }) => report),
+      Effect.catch((error) =>
+        Schema.is(CheckoutFailure)(error.reason)
+          ? Effect.succeed(assessment(thread, error.reason, {}).report)
+          : Effect.fail(error),
+      ),
+    )
+  })
+
+  const repair = Effect.fn('CheckoutRepair.repair')(function* (
+    thread: Thread,
+    request: RepairCheckout,
+  ) {
+    if (request.id !== thread.id || request.action._tag === 'Reconnect') {
+      return yield* new WorkspaceError({ reason: 'InvalidInput' })
+    }
+
+    const state = yield* examine(thread)
+
+    if (state.report.revision !== request.revision) {
+      return yield* new WorkspaceError({ reason: 'Busy' })
+    }
+
+    if (request.action._tag === 'Fetch') {
+      const { recovery } = state
+
+      if (!recovery?.source || !recovery.branch) {
+        return yield* new WorkspaceError({ reason: 'InvalidInput' })
+      }
+
+      return yield* fetchCheckoutBranch(recovery.project, recovery.branch, recovery.source)
+    }
+
+    yield* recreate(fs, state, request.action._tag)
+  })
+
+  return { ensure, inspect, repair }
+}

@@ -426,3 +426,25 @@ test('removing a pending attachment cancels its retry and sends the edited text 
   expect(sent(view)).toEqual({ id, text, inputId: expect.any(String) })
   expect(sent(view).inputId).not.toBe(original.inputId)
 })
+
+test('keeps a checkout rejection editable and retries the same input only on request', () => {
+  const recovery = HtmlLocator.role('group', { name: 'Checkout recovery' })
+  const view = submit()
+  const original = sent(view)
+
+  view
+    .expect(recovery)
+    .toBeAbsent()
+    .fail(SendThreadInput, new WorkspaceError({ reason: 'BranchMissing' }))
+    .resolve(SaveDraft, Component.noop)
+    .expect(recovery)
+    .toExist()
+    .expectNone()
+    .keydown(draft, 'Enter')
+    .resolve(SaveDraft, Component.noop)
+    .expectExact(SendThreadInput)
+    .expect(recovery)
+    .toBeAbsent()
+
+  expect(sent(view)).toEqual(original)
+})

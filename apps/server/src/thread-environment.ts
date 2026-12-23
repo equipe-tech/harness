@@ -74,7 +74,8 @@ export const makeThreadEnvironment = <E>(
     const workingDirectory = (thread: SavedThread) =>
       fs.stat(thread.cwd).pipe(
         Effect.filterOrFail(({ type }) => type === 'Directory'),
-        Effect.mapError(invalidSettings),
+        Effect.asVoid,
+        Effect.mapError(() => new WorkspaceError({ reason: 'WorkingDirectoryMissing' })),
       )
 
     const runtime = (thread: SavedThread) =>
@@ -90,7 +91,7 @@ export const makeThreadEnvironment = <E>(
 
         const selection = yield* resolveStoredModelSettings(thread).pipe(
           Effect.provideContext(provider),
-          Effect.mapError(invalidSettings),
+          Effect.mapError(() => new WorkspaceError({ reason: 'ModelUnavailable' })),
         )
 
         const settings = runtimeConfiguration({ ...thread, ...selection })

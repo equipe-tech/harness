@@ -109,6 +109,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0101](0101-give-workers-a-role.md) | Give workers a role | Accepted |
 | [0102](0102-stop-workers-and-resume-on-each-reply.md) | Stop workers and resume on each reply | Accepted |
 | [0103](0103-isolate-a-worker-in-its-own-worktree.md) | Isolate a worker in its own worktree | Accepted |
+| [0104](0104-recover-workspaces-from-verified-checkouts.md) | Recover workspaces from verified checkouts | Accepted |
 
 ## When to write an ADR
 

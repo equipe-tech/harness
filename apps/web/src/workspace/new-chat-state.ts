@@ -6,7 +6,7 @@ import type {
   NewChat as NewChatData,
   ProjectCheckout,
 } from '@harness/contracts/workspace-rpc'
-import { Schema } from 'effect'
+import { Option, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { UiSchema } from 'effect/ui'
 
@@ -24,6 +24,7 @@ import {
   uploadFailureText,
   PickedImages,
 } from './attachment-draft.ts'
+import { accountGuidance, checkoutCopy } from './checkout-failure.ts'
 import { openDrawer } from './components/ComposerDrawer.ts'
 import { CommandName, commandRows } from './composer-commands.ts'
 import type { ComposerCommand } from './composer-commands.ts'
@@ -116,12 +117,16 @@ export const initialNewChat = (draft: NewChatDraft, project: string | null): New
 
 export const failureCopy = {
   ...attachmentFailureCopy,
+  ...checkoutCopy,
+  WorkingDirectoryMissing: 'The working folder is missing. Choose an existing project.',
+  WorktreeMissing: 'That worktree is missing. Choose another checkout.',
+  BranchMissing: 'That branch is missing. Choose an available branch.',
   Unavailable: 'Could not start the chat. Try again to send the same message.',
   NotFound: 'This project or worktree is no longer available.',
   Unauthorized: 'Unlock Harness again to start a chat.',
   Busy: 'This thread is already running.',
   InvalidSettings: 'The model, branch, project folder, or an AGENTS.md file is unavailable.',
-  InvalidAccount: 'This account is no longer connected. Choose another account.',
+  InvalidAccount: accountGuidance,
   InvalidInput: 'This message or folder could not be accepted.',
   ReadOnly: 'This workspace is read-only.',
   BranchNameConflict: 'That branch name conflicts with an existing branch. Choose another name.',
@@ -132,10 +137,21 @@ export const failureCopy = {
   DeletionChanged: 'Could not start the thread. Try again.',
 }
 
-export const composerNotice = (model: NewChatModel, saveFailed: boolean | undefined) => {
+export const composerNotice = (
+  model: NewChatModel,
+  saveFailed: boolean | undefined,
+  checkout: NewChatLoaded['checkout'],
+) => {
+  const reason = Option.getOrUndefined(AsyncResult.error(checkout))?.reason
+  const failure = model.error ?? reason
+
   const notice = withLengthNotice(
     uploadFailureText(model.uploadErrors) ??
-      (model.error === null ? undefined : failureCopy[model.error]) ??
+      (model.error === null && reason === 'Unavailable'
+        ? 'Could not inspect this project. Check folder access or choose another project.'
+        : failure === undefined
+          ? undefined
+          : failureCopy[failure]) ??
       limitNotice(model),
     model.message,
   )
@@ -277,6 +293,7 @@ export const projectPick = (
   initial: string | null,
 ) => ({
   ...unchipped(model, project !== shown),
+  error: null,
   ...(project !== shown && { branchName: null }),
   project,
   pickedFor: initial,

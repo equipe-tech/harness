@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import { InputId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { Question } from '@harness/contracts/question'
 import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 
 import { AnswerThreadQuestion, QuestionCardMessage, QuestionCardNoDeps } from './QuestionCard.ts'
@@ -186,4 +187,48 @@ test('sends nothing while the question is not live', () => {
   story.send(QuestionCardMessage.PressedDismiss({ newInputId: InputId.make('dismiss') }))
 
   expect(story.pending).toEqual([])
+})
+
+test('preserves the form on a failed dismissal and offers checkout repair only for folder errors', () => {
+  const field = HtmlLocator.role('textbox')
+  const dismiss = HtmlLocator.role('button', { name: 'Dismiss' })
+  const recovery = HtmlLocator.role('group', { name: 'Checkout recovery' })
+
+  const view = HtmlScene.start(QuestionCardNoDeps, {
+    id,
+    toolCallId,
+    questions: questions.slice(-1),
+    live: true,
+  })
+    .type(field, 'Keep my answer')
+    .click(dismiss)
+    .expect(HtmlLocator.role('button', { name: 'Dismissing…' }))
+    .toBeDisabled()
+
+  const request = view.pending.at(-1)?.command.args
+
+  view
+    .fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'WorktreeMissing' }))
+    .expect(recovery)
+    .toExist()
+    .expect(field)
+    .toHaveValue('Keep my answer')
+    .expectNone()
+    .click(dismiss)
+    .expectExact(AnswerThreadQuestion)
+
+  expect(view.pending.at(-1)?.command.args).toEqual(request)
+
+  view
+    .fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'ModelUnavailable' }))
+    .expect(recovery)
+    .toBeAbsent()
+    .expect(HtmlLocator.role('alert'))
+    .toExist()
+    .click(HtmlLocator.role('button', { name: 'Submit' }))
+    .fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'WorkingDirectoryMissing' }))
+    .expect(recovery)
+    .toExist()
+    .expect(field)
+    .toHaveValue('Keep my answer')
 })

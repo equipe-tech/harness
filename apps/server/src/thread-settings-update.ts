@@ -11,6 +11,7 @@ import {
 } from '@harness/thread-runtime/thread-settings'
 import { Effect, FileSystem, Layer, Option } from 'effect'
 
+import { fileError } from './checkout-repair-path.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 const invalidSelectionReasons = {
@@ -55,10 +56,19 @@ export const threadSettingsUpdate =
         return yield* new WorkspaceError({ reason: 'WorkerThread' })
       }
 
-      yield* fs.stat(cwd).pipe(
-        Effect.filterOrFail(({ type }) => type === 'Directory'),
-        Effect.mapError(() => new WorkspaceError({ reason: 'InvalidSettings' })),
-      )
+      const directory = yield* fs
+        .stat(cwd)
+        .pipe(
+          Effect.mapError((error) =>
+            error.reason._tag === 'NotFound'
+              ? new WorkspaceError({ reason: 'WorkingDirectoryMissing' })
+              : fileError(error),
+          ),
+        )
+
+      if (directory.type !== 'Directory') {
+        return yield* new WorkspaceError({ reason: 'WorkingDirectoryMissing' })
+      }
 
       yield* withThreadLock(
         database,

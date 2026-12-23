@@ -7,7 +7,19 @@ import { createTaskWorktrees } from './task-worktrees.ts'
 import { migrateThreadArchives } from './thread-archives.ts'
 import { migrateThreadBranches } from './thread-branches.ts'
 import { migrateThreadOrganization } from './thread-organization.ts'
+import { migrateThreadStorage } from './thread-storage.ts'
 import { migrateWorkspaceSettings } from './workspace-settings.ts'
+
+const migrateWorkerColumns = (sql: SqlClient.SqlClient, named: (column: string) => boolean) =>
+  Effect.gen(function* () {
+    if (!named('coordinator')) {
+      yield* sql`ALTER TABLE threads ADD COLUMN coordinator TEXT`
+    }
+
+    if (!named('read_only')) {
+      yield* sql`ALTER TABLE threads ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0`
+    }
+  })
 
 export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
@@ -15,10 +27,13 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
 
     const schemaReady = sql`
       SELECT 1
-      WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('project', 'origin_input', 'read_sequence', 'coordinator', 'account', 'archived_at', 'title', 'pinned_at', 'read_only')) = 9
+      WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('project', 'origin_input', 'read_sequence', 'coordinator', 'account', 'archived_at', 'title', 'pinned_at', 'read_only', 'archived_checkout')) = 10
         AND NOT EXISTS (SELECT 1 FROM pragma_table_info('threads') WHERE name = 'tool_mode')
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('projects', 'reclaimed_worktrees', 'discarded_worktrees', 'automatic_branches', 'workspace_settings', 'thread_starts','memory_settings','memory_entries', 'task_worktrees')) = 9
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='forget_thread_memory')
+        AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('storage_events', 'worktree_revisions', 'project_directories', 'worktree_placements')) = 4
+        AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'trigger'
+          AND name IN ('trim_storage_events', 'reset_worktree_revision', 'reset_branch_revision', 'forget_worktree_revision', 'rename_branch_revision', 'forget_project_directory')) = 6
         AND EXISTS (SELECT 1 FROM pragma_table_info('discarded_worktrees') WHERE name = 'revision')
         AND EXISTS (${startRevision})
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name IN ('threads_origin_input', 'threads_coordinator', 'threads_project_cwd_archived')) = 3
@@ -77,16 +92,14 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
             yield* sql`ALTER TABLE threads ADD COLUMN read_sequence INTEGER NOT NULL DEFAULT 0`
           }
 
-          if (!named('coordinator')) {
-            yield* sql`ALTER TABLE threads ADD COLUMN coordinator TEXT`
-          }
-
           if (!named('account')) {
             yield* sql`ALTER TABLE threads ADD COLUMN account TEXT`
           }
 
-          if (!named('read_only')) {
-            yield* sql`ALTER TABLE threads ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0`
+          yield* migrateWorkerColumns(sql, named)
+
+          if (!named('archived_checkout')) {
+            yield* sql`ALTER TABLE threads ADD COLUMN archived_checkout TEXT`
           }
 
           yield* createTaskWorktrees(sql)
@@ -96,6 +109,8 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
           yield* migrateThreadBranches(sql)
 
           yield* migrateWorkspaceSettings(sql)
+
+          yield* migrateThreadStorage(sql)
 
           yield* migrateThreadOrganization(sql, named)
 

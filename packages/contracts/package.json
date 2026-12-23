@@ -29,6 +29,7 @@
     "./turn-item": "./src/turn-item.ts",
     "./worker-role": "./src/worker-role.ts",
     "./workspace-rpc": "./src/workspace-rpc.ts",
+    "./workspace-repair": "./src/workspace-repair.ts",
     "./workspace-sync": "./src/workspace-sync.ts"
   },
   "dependencies": {
