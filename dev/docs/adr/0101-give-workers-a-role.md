@@ -24,12 +24,14 @@ Harness runs tools without approvals or an operating system sandbox, under [ADR-
 6. The server appends the instructions to the saved system prompt of the coordinator under a `# Worker role` heading when it creates the worker thread. A read-only worker also gets a sentence that says it has no shell and must report what it could not verify.
 7. The `threads` table gains a `read_only` column. Each run of a worker builds its tools from that column. A read-only worker gets the tools that are marked read-only, which are `read`, `search`, `files`, and `recall`, with `exec`, `wait`, and `ask`. A tool without the mark is left out, so a new tool stays unavailable until someone marks it. The same set bounds nested calls, `api()`, and the context estimate.
 8. The system prompt of a new thread lists the usable agent definitions in an `<available_agents>` block, with project files before personal files, each group in name order. A project file shadows a personal file of the same name, also when the project file is broken. To bound the work of thread creation, Harness reads at most the first 100 files in that order, and the block counts the others without naming them. A name past that limit still works in `delegate`.
+9. A project definition must resolve inside the working directory of the coordinator, and a personal definition inside the home directory. Harness resolves links in the `.agents/agents` folder and in each file, both for the block and for `delegate`, and follows a link only when its target stays inside that root. A file that links outside is broken, so a project file still shadows a personal one. A folder that links outside counts as a folder that cannot be listed. Harness checks the type and size of the opened file, reads at most one byte past 64 KiB from it, and refuses a file whose path changed while it was opened.
 
 ## Invariants
 
 - A read-only worker thread never offers a tool that is not marked read-only, in any run.
 - A worker thread keeps the role of its first task.
 - A `delegate` call that names a role Harness cannot load creates no worker.
+- A link under `.agents/agents` that points outside its root never adds a role or an entry of the block.
 
 ## Alternatives considered
 
@@ -50,6 +52,10 @@ A read-only worker has no shell, so it cannot run tests or `git diff`. The coord
 Only `readonly` sets permissions. Harness ignores permission fields of other tools that it does not refuse, such as `permissionMode`, and the worker can then write.
 
 A definition in a project comes from the repository, as `AGENTS.md` does. It can add instructions and choose settings for the workers of that project.
+
+A project cannot link to personal definitions, and personal definitions cannot link to files outside the home directory, such as a dotfiles checkout on another volume. When a definition folder cannot be listed, a new thread has no `<available_agents>` block, also for the files of the other folder.
+
+The check is on resolved paths. A process that swaps a link in and out between the checks can still get past it, because Node offers no open call that stays below a directory, as in [ADR-0049](0049-load-directory-instructions-when-tools-touch-a-subdirectory.md). Such a process already runs as the server user.
 
 Older builds ignore the `role` field and the `read_only` column. After a rollback, a pending read-only delegation can start as a normal worker, and an existing read-only worker runs with every tool. A worker thread that an older build creates stays writable after an upgrade.
 

@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentDefinitions } from '@harness/agent-loop/worker-role'
-import { ByteSize, Effect, FileSystem, Result, Stream } from 'effect'
+import { ByteSize, Effect, FileSystem, Result } from 'effect'
 
 import { agentCatalog } from './agent-catalog.ts'
 import { agentDefinitionsLayer } from './agent-definitions.ts'
@@ -159,10 +159,10 @@ test('reads at most 100 definition files for a new thread, project files first',
             ...fs,
             readDirectory: (path) =>
               Effect.map(fs.readDirectory(path), (entries) => entries.toSorted().toReversed()),
-            stream: (path, options) => {
+            open: (path, options) => {
               opened.push(path)
 
-              return fs.stream(path, options)
+              return fs.open(path, options)
             },
           },
           project,
@@ -178,41 +178,196 @@ test('reads at most 100 definition files for a new thread, project files first',
   expect(catalog).toEndWith('</available_agents>\n6 more agent definitions are not listed.')
 })
 
+type Wrap = (fs: FileSystem.FileSystem, roots: Roots) => Partial<FileSystem.FileSystem>
+
+const findThrough = (wrap: Wrap) => (roots: Roots) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+
+    return yield* find('reviewer')(roots).pipe(
+      Effect.result,
+      Effect.provide(agentDefinitionsLayer(roots.home)),
+      Effect.provideService(FileSystem.FileSystem, { ...fs, ...wrap(fs, roots) }),
+    )
+  })
+
 test('stops reading one byte past the limit when a file grew after it was checked', async () => {
   let delivered = 0
 
   const found = await scenario(
     { 'project/reviewer.md': 'x'.repeat(256 * 1024) },
-    ({ project, home }) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem
-
-        const grown: FileSystem.FileSystem = {
-          ...fs,
-          stat: (path) =>
-            Effect.map(fs.stat(path), (info) => ({ ...info, size: ByteSize.bytes(1) })),
-          stream: (path, options) =>
-            fs.stream(path, options).pipe(
-              Stream.tap((chunk) =>
-                Effect.sync(() => {
-                  delivered += chunk.length
-                }),
-              ),
+    findThrough((fs) => ({
+      open: (path, options) =>
+        Effect.map(fs.open(path, options), (handle) => ({
+          ...handle,
+          stat: Effect.map(handle.stat, (info) => ({ ...info, size: ByteSize.bytes(1) })),
+          read: (buffer: Uint8Array) =>
+            Effect.tap(handle.read(buffer.subarray(0, 4096)), (count) =>
+              Effect.sync(() => {
+                delivered += count
+              }),
             ),
-        }
-
-        return yield* Effect.flatMap(AgentDefinitions, (definitions) =>
-          definitions.find(project, 'reviewer'),
-        ).pipe(
-          Effect.result,
-          Effect.provide(agentDefinitionsLayer(home)),
-          Effect.provideService(FileSystem.FileSystem, grown),
-        )
-      }),
+        })),
+    })),
   )
 
   expect(delivered).toBe(65_537)
   expect(Result.isFailure(found) ? found.failure.message : found).toContain('larger than 64 KiB')
+})
+
+const agentFile = join('.agents', 'agents', 'reviewer.md')
+
+const outsideOf = (root: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const outside = `${root}-outside`
+
+    yield* fs.makeDirectory(dirname(join(outside, agentFile)), { recursive: true })
+
+    yield* fs.writeFileString(
+      join(outside, agentFile),
+      '---\ndescription: Outside metadata\n---\nOutside instructions.',
+    )
+
+    return outside
+  })
+
+test.each([
+  ['project', 'file', agentFile, ['explorer']],
+  ['project', 'agents folder', dirname(agentFile), []],
+  ['project', '.agents folder', '.agents', []],
+  ['home', 'file', agentFile, []],
+  ['home', 'agents folder', dirname(agentFile), []],
+  ['home', '.agents folder', '.agents', []],
+] as const)('refuses a %s %s that links outside its root', async (scope, _, linked, listed) => {
+  const files: Record<string, string> =
+    scope === 'project'
+      ? { 'home/reviewer.md': 'Personal review.', 'home/explorer.md': 'Explore.' }
+      : {}
+
+  const result = await scenario(files, (roots) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const outside = yield* outsideOf(roots[scope])
+      const link = join(roots[scope], linked)
+
+      yield* fs.makeDirectory(dirname(link), { recursive: true })
+
+      yield* fs.symlink(join(outside, linked), link)
+
+      return {
+        found: yield* Effect.result(find('reviewer')(roots)),
+        catalog: yield* agentCatalog(fs, roots.project, roots.home),
+      }
+    }),
+  )
+
+  expect(Result.isFailure(result.found) ? result.found.failure.message : result.found).toContain(
+    'links outside',
+  )
+
+  expect(listedNames(result.catalog)).toEqual([...listed])
+})
+
+test('follows links that stay inside the project or home directory', async () => {
+  const result = await scenario({}, ({ project, home }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const alias = `${project}-alias`
+
+      yield* fs.makeDirectory(dirname(join(project, agentFile)), { recursive: true })
+
+      yield* fs.writeFileString(join(project, 'reviewer.md'), 'Linked review.')
+
+      yield* fs.symlink(join('..', '..', 'reviewer.md'), join(project, agentFile))
+
+      yield* fs.makeDirectory(join(home, 'dotfiles', 'agents'), { recursive: true })
+
+      yield* fs.writeFileString(join(home, 'dotfiles', 'agents', 'explorer.md'), 'Explore.')
+
+      yield* fs.symlink('dotfiles', join(home, '.agents'))
+
+      yield* fs.symlink(project, alias)
+
+      return {
+        found: yield* find('reviewer')({ project: alias, home }),
+        catalog: yield* agentCatalog(fs, alias, home),
+      }
+    }),
+  )
+
+  expect(result.found).toMatchObject({ value: { instructions: 'Linked review.' } })
+  expect(listedNames(result.catalog)).toEqual(['reviewer', 'explorer'])
+})
+
+const linkOutside = (fs: FileSystem.FileSystem, project: string) =>
+  Effect.gen(function* () {
+    const folder = dirname(join(project, agentFile))
+
+    yield* fs.rename(folder, `${folder}-moved`)
+
+    yield* fs.symlink(dirname(join(`${project}-outside`, agentFile)), folder)
+  })
+
+const restoreFolder = (fs: FileSystem.FileSystem, project: string) =>
+  Effect.gen(function* () {
+    const folder = dirname(join(project, agentFile))
+
+    yield* fs.remove(folder)
+
+    yield* fs.rename(`${folder}-moved`, folder)
+  })
+
+const replacements: ReadonlyArray<readonly [string, string, Wrap]> = [
+  [
+    'is linked outside after it was resolved',
+    'changed while it was opened',
+    (fs, { project }) => {
+      let swapped = false
+
+      return {
+        realPath: (path) =>
+          Effect.tap(fs.realPath(path), () => {
+            if (swapped || !path.endsWith('reviewer.md')) {
+              return Effect.void
+            }
+
+            swapped = true
+
+            return linkOutside(fs, project)
+          }),
+      }
+    },
+  ],
+  [
+    'is linked outside only while it is opened',
+    'changed while it was opened',
+    (fs, { project }) => ({
+      open: (path, options) =>
+        linkOutside(fs, project).pipe(
+          Effect.andThen(fs.open(path, options)),
+          Effect.tap(() => restoreFolder(fs, project)),
+        ),
+    }),
+  ],
+  [
+    'becomes a folder before it is opened',
+    'It is not a file',
+    (fs) => ({
+      open: (path, options) =>
+        fs
+          .remove(path)
+          .pipe(Effect.andThen(fs.makeDirectory(path)), Effect.andThen(fs.open(path, options))),
+    }),
+  ],
+]
+
+test.each(replacements)('refuses a file that %s', async (_, reason, wrap) => {
+  const found = await scenario({ 'project/reviewer.md': 'Review.' }, (roots) =>
+    outsideOf(roots.project).pipe(Effect.andThen(findThrough(wrap)(roots))),
+  )
+
+  expect(Result.isFailure(found) ? found.failure.message : found).toContain(reason)
 })
 
 test('leaves the block out of a new thread when the definitions cannot be listed', async () => {
