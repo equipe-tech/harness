@@ -13,6 +13,7 @@ import { pullRequestSection } from './workspace/components/PullRequestSection.ts
 import { mergeable } from './workspace/pull-request-action.ts'
 import { agentPrompt, repeats } from './workspace/pull-request-prompts.ts'
 import {
+  currentEnvironment,
   environmentOf,
   linkedByKey,
   panelOf,
@@ -135,6 +136,7 @@ export const pullRequestMergeDialog = (h: H, state: AppModel, workspace: Workspa
       prompt: shownMergePrompt(state),
       methods: linked?.pullRequest.methods ?? [],
       allowed: linked !== undefined && mergeable(linked),
+      current: prompt !== null && currentEnvironment(state.pullRequests, prompt.id) !== null,
       leftBehind: leftBehind(state, prompt?.id),
       offline: offline(workspace),
     },

@@ -10,6 +10,7 @@ type MergeDialog = {
   readonly prompt: MergePrompt | null
   readonly methods: ReadonlyArray<MergeMethod>
   readonly allowed: boolean
+  readonly current: boolean
   readonly leftBehind: boolean
   readonly offline: boolean
 }
@@ -74,6 +75,31 @@ const methodChoice = <M>(
         ),
   })
 
+const warnings = <M>(
+  h: Html.H<M>,
+  { prompt, allowed, leftBehind }: MergeDialog & { readonly prompt: MergePrompt },
+) => [
+  leftBehind &&
+    h.p
+      .key('left-behind')
+      .class('dialog-note dialog-warning')
+      .children('This checkout has work that is not in the pull request.'),
+  prompt.changed &&
+    h.p
+      .key('changed')
+      .class('dialog-note dialog-warning')
+      .attr('role', 'alert')
+      .children('The pull request changed. Review it and confirm again.'),
+  !prompt.changed &&
+    !allowed &&
+    !prompt.sending &&
+    h.p
+      .key('refused')
+      .class('dialog-note dialog-warning')
+      .attr('role', 'alert')
+      .children('This pull request cannot be merged right now.'),
+]
+
 type Dialog = Parameters<NonNullable<Parameters<typeof AlertDialog>[1]['view']>>[0]
 
 const content = <M>(
@@ -82,7 +108,7 @@ const content = <M>(
   view: MergeDialog & { readonly prompt: MergePrompt },
   actions: MergeDialogActions<M>,
 ) => {
-  const { prompt, allowed, leftBehind, offline } = view
+  const { prompt, allowed, current, offline } = view
   const { sending, changed, target, title, error } = prompt
 
   return [
@@ -106,22 +132,7 @@ const content = <M>(
               ),
           ),
         methodChoice(h, view, actions),
-        leftBehind &&
-          h.p
-            .class('dialog-note dialog-warning')
-            .children('This checkout has work that is not in the pull request.'),
-        changed &&
-          h.p
-            .class('dialog-note dialog-warning')
-            .attr('role', 'alert')
-            .children('The pull request changed. Review it and confirm again.'),
-        !changed &&
-          !allowed &&
-          !sending &&
-          h.p
-            .class('dialog-note dialog-warning')
-            .attr('role', 'alert')
-            .children('This pull request cannot be merged right now.'),
+        warnings(h, view),
       ),
     h.div.class('dialog-footer').children(
       h.div
@@ -143,7 +154,7 @@ const content = <M>(
               .key('confirm')
               .class(buttonClass({}))
               .attrs({ type: 'button', 'aria-busy': `${sending}` })
-              .disabled(sending || !allowed)
+              .disabled(sending || !allowed || !current)
               .on('click', actions.confirmed)
               .children(confirmLabel(prompt)),
       ),

@@ -594,6 +594,24 @@ test('confirms a merge only with a snapshot of the present watch', () => {
   expect(view.pending.map(({ command }) => command.args)).toEqual([sent(commit('a'))])
 })
 
+test('disables the merge confirmation until the present watch answers', () => {
+  const confirm = Locator.inside(
+    HtmlLocator.role('alertdialog'),
+    HtmlLocator.role('button', { name: 'Merge' }),
+  )
+
+  opened()
+    .subscription(environmentKey, received(environment()))
+    .mounted(ReturnFocus)
+    .click(Locator.inside(section, HtmlLocator.role('button', { name: 'Merge' })))
+    .subscription(environmentKey, AppMessage.StartedEnvironmentWatch({ id }))
+    .expect(confirm)
+    .toBeDisabled()
+    .subscription(environmentKey, received(environment()))
+    .click(confirm)
+    .keepPending(SendPullRequestMerge)
+})
+
 test('refuses an agent action for the pull request of another branch', () => {
   const view = overview().send(
     received(environment({ pullRequests: [linked({ checks: 'Failing' }, { current: false })] })),

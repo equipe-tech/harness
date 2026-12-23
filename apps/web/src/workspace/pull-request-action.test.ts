@@ -208,6 +208,14 @@ test('never aims an agent action at the checkout for the pull request of another
   ])
 })
 
+test('offers no new thread for a pull request whose fork was deleted', () => {
+  const orphan = of(
+    linked({ checks: 'Failing', headRepository: null }, { current: false, layerThreads: [] }),
+  )
+
+  expect(actionLabel(pullRequestAction(orphan))).toBe('Its branch is not checked out here')
+})
+
 test('keeps the other legal actions beside the primary one', () => {
   const draft = of(linked({ state: 'Draft', checks: 'Failing', merge: 'Conflict' }))
 

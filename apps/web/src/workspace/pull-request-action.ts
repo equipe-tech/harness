@@ -119,7 +119,7 @@ const elsewhere = (
   const { number, branch, headRepository } = linked.pullRequest
   const thread = linked.layerThreads.find((layer) => layer.number === number)?.thread
 
-  return thread !== undefined || hostedHere(linked, repository)
+  return thread !== undefined || (headRepository !== null && hostedHere(linked, repository))
     ? [{ _tag: 'Elsewhere', number, branch, repository: headRepository, thread }]
     : []
 }

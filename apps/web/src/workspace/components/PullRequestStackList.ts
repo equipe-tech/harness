@@ -108,7 +108,7 @@ const layerRow = <M>(
           .attrs({ 'data-mark': mark.key, title: mark.label })
           .children(icon(h, mark.icon), h.span.class('visually-hidden').children(mark.label)),
       ),
-      offered && actions.openedBranch !== false
+      offered && layer.headRepository !== null && actions.openedBranch !== false
         ? newThreadButton(h, layer, actions.openedBranch(layer.branch, layer.headRepository))
         : undefined,
       h.a

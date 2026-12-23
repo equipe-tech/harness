@@ -11,4 +11,4 @@ const reasons: Partial<Record<WorkspaceError['reason'], string>> = {
 export const requestFailure = (error: WorkspaceError | PullRequestError) =>
   error._tag === 'PullRequestError'
     ? error.detail
-    : (reasons[error.reason] ?? 'Could not reach Harness. Try again.')
+    : (reasons[error.reason] ?? 'Harness or GitHub did not answer. Try again.')
