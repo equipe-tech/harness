@@ -1,5 +1,7 @@
 import { beforeAll, expect, test } from 'bun:test'
 
+import { waitFor } from './Conversation.window.test-utils.ts'
+
 let fixture: string
 let pageUrl: string
 
@@ -50,6 +52,19 @@ test('renders native math, preserves selection and restores literal source on re
 
   const namespace = 'http://www.w3.org/1998/Math/MathML'
 
+  const shows = (source: string, typeset: boolean) =>
+    waitFor(
+      page,
+      `(() => {
+      const root = document.querySelector('p .math-typeset')?.shadowRoot
+      return document.querySelector('.math-display .math-typeset')?.shadowRoot?.querySelector('math') &&
+        document.querySelector('p .math-source').textContent === ${JSON.stringify(source)} &&
+        root && (root.querySelector('math') !== null) === ${typeset}
+    })()`,
+    )
+
+  expect(await shows('$x^2$', true)).toBe(true)
+
   expect(await read()).toEqual({
     inline: namespace,
     display: namespace,
@@ -57,12 +72,14 @@ test('renders native math, preserves selection and restores literal source on re
     selection: 'A $x^2$.',
   })
 
-  const change = async (tex: string) => {
+  const change = async (tex: string, typeset: boolean) => {
     await page.evaluate(`(() => {
       const input = document.querySelector('input')
       input.value = ${JSON.stringify(tex)}
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })()`)
+
+    expect(await shows('$' + tex + '$', typeset)).toBe(true)
 
     return read()
   }
@@ -72,7 +89,9 @@ test('renders native math, preserves selection and restores literal source on re
     String.raw`\frac{<img src=x>}`,
     'x'.repeat(4097),
   ]) {
-    expect(await change(tex)).toEqual({
+    await change('z', true)
+
+    expect(await change(tex, false)).toEqual({
       inline: null,
       display: namespace,
       unsafe: false,
@@ -80,7 +99,7 @@ test('renders native math, preserves selection and restores literal source on re
     })
   }
 
-  expect(await change(String.raw`\pmb{y}`)).toEqual({
+  expect(await change(String.raw`\pmb{y}`, true)).toEqual({
     inline: namespace,
     display: namespace,
     unsafe: false,
