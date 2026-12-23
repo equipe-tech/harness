@@ -173,7 +173,7 @@ const diffPart = <M>(
   selection: LineRange | null,
   part: 'Above' | 'Below',
 ) => {
-  const { blocks, code } = diffRows(file, limit)
+  const { blocks, code } = diffRows(file, limit, split)
   const cells = { id, path: file.path, selection, code }
 
   if (selection === null) {
@@ -237,7 +237,7 @@ export const diffTable = <M>(
   }
 
   const limit = rowsOf(view.page, path)
-  const { omitted } = diffRows(file, limit)
+  const { omitted } = diffRows(file, limit, view.split)
 
   return [
     patchTable(h, view, file, limit, actions),

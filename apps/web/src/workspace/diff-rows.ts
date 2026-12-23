@@ -133,19 +133,25 @@ const codeLines = (path: string, blocks: ReadonlyArray<DiffBlock>): CodeLines =>
   }
 }
 
-const prepared = new WeakMap<DiffFile, { readonly limit: number; readonly rows: DiffRows }>()
+type Prepared = { readonly limit: number; readonly split: boolean; readonly rows: DiffRows }
 
-export const diffRows = (file: DiffFile, limit: number): DiffRows => {
+const prepared = new WeakMap<DiffFile, Prepared>()
+
+export const diffRows = (file: DiffFile, limit: number, split: boolean): DiffRows => {
   const cached = prepared.get(file)
 
-  if (cached?.limit === limit) {
+  if (cached?.limit === limit && cached.split === split) {
     return cached.rows
   }
 
-  const { shown, omitted } = firstRows(diffBlocks(file.patch ?? ''), limit)
-  const rows = { blocks: shown, omitted, code: codeLines(file.path, shown) }
+  const { shown, omitted } = firstRows(diffBlocks(file.patch ?? ''), limit, split)
 
-  prepared.set(file, { limit, rows })
+  const rows =
+    omitted === 0 && cached?.rows.omitted === 0
+      ? cached.rows
+      : { blocks: shown, omitted, code: codeLines(file.path, shown) }
+
+  prepared.set(file, { limit, split, rows })
 
   return rows
 }

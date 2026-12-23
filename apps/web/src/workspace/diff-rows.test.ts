@@ -11,7 +11,7 @@ const file = {
 }
 
 test('splits a changed line into its syntax and its changed words without losing text', () => {
-  const { code } = diffRows(file, 1500)
+  const { code } = diffRows(file, 1500, true)
   const before = code.Before.get(15) ?? []
   const after = code.After.get(15) ?? []
 

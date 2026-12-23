@@ -77,7 +77,7 @@ test('opens the comment right after the last selected line and keeps every other
 })
 
 test('bounds the rows of a long file and counts what it leaves out', () => {
-  const { shown, omitted } = firstRows(diffBlocks(patch), 3)
+  const { shown, omitted } = firstRows(diffBlocks(patch), 3, true)
 
   expect(shown).toHaveLength(3)
 
@@ -88,4 +88,23 @@ test('bounds the rows of a long file and counts what it leaves out', () => {
   })
 
   expect(omitted).toBe(6)
+})
+
+test('counts both sides of a change when one column shows them', () => {
+  const change = diffBlocks('@@ -1,3 +1,2 @@\n-one\n-two\n-three\n+uno\n+dos')
+
+  expect(firstRows(change, 4, false)).toEqual({
+    shown: [
+      {
+        _tag: 'Change',
+        before: [
+          { number: 1, text: 'one' },
+          { number: 2, text: 'two' },
+          { number: 3, text: 'three' },
+        ],
+        after: [{ number: 1, text: 'uno' }],
+      },
+    ],
+    omitted: 1,
+  })
 })
