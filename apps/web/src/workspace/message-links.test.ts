@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { MarkdownParser } from 'effect/ui/html'
 import type { Markdown } from 'effect/ui/html'
 
-import { chipLabel, gitHubUrlTarget, referenceLink } from './github-links.ts'
+import { chipLabel, gitHubUrlTarget, referenceLink, statusTargets } from './github-links.ts'
 import { linkReference, messageLinkParts, withReferenceLinks } from './message-links.ts'
 
 const shown = (text: string) =>
@@ -178,4 +178,14 @@ test('shortens a bare GitHub URL and keeps a written label', () => {
     chipLabel(pull, 'the totals fix'),
     chipLabel('https://github.com/team/app', 'https://github.com/team/app'),
   ]).toEqual(['app#7', 'app#7 (comment)', '#7', undefined, undefined])
+})
+
+const read = (number: number) =>
+  statusTargets(gitHubUrlTarget(`https://github.com/team/app/pull/${number}`))
+
+test('reads no status for a number outside the GraphQL integer range', () => {
+  expect([read(2_147_483_647), read(2_147_483_648)]).toEqual([
+    [{ owner: 'team', name: 'app', number: 2_147_483_647 }],
+    [],
+  ])
 })

@@ -11,7 +11,13 @@ import { GetGitHubItem } from '../../queries/GetGitHubItem.ts'
 import { GetGitHubPreview } from '../../queries/GetGitHubPreview.ts'
 import { GetThreadGitHubRemote } from '../../queries/GetThreadGitHubRemote.ts'
 import { itemView, newestItem, openedPreview, withItem } from '../github-item-view.ts'
-import { GitHubReference, gitHubUrlTarget, needsRemote, referenceLink } from '../github-links.ts'
+import {
+  GitHubReference,
+  gitHubUrlTarget,
+  needsRemote,
+  referenceLink,
+  statusTargets,
+} from '../github-links.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
 import { gitHubCard } from './GitHubCard.ts'
 import { referenceAnchor } from './GitHubReferenceAnchor.ts'
@@ -79,13 +85,8 @@ const GitHubLinkNoDeps = Html.component({
     status: {
       queryMany: GetGitHubItem,
       debounce: '400 millis',
-      args: ({ props, queries }) => {
-        const target = resolvedLink(props.source, queries.remote)?.target
-
-        return target?._tag === 'Item'
-          ? [{ owner: target.owner, name: target.name, number: target.number }]
-          : []
-      },
+      args: ({ props, queries }) =>
+        statusTargets(resolvedLink(props.source, queries.remote)?.target),
     },
     preview: {
       queryMany: GetGitHubPreview,

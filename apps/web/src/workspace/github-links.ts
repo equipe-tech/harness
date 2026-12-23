@@ -1,3 +1,4 @@
+import { GitHubItemTarget } from '@harness/contracts/github-links'
 import type { GitHubRemote, GitHubSubject, GitHubTarget } from '@harness/contracts/github-links'
 import { GitHubSegment } from '@harness/contracts/github-repositories'
 import { Schema } from 'effect'
@@ -101,6 +102,20 @@ export const gitHubUrlTarget = (url: string): GitHubTarget | undefined => {
   return kind === 'commit' && id !== undefined
     ? commitTarget(path.repository, id)
     : itemTarget(path.repository, path.rest, path.hash)
+}
+
+const isItemTarget = Schema.is(GitHubItemTarget)
+
+export const statusTargets = (
+  target: GitHubTarget | undefined,
+): ReadonlyArray<GitHubItemTarget> => {
+  if (target?._tag !== 'Item') {
+    return []
+  }
+
+  const { owner, name, number } = target
+
+  return [{ owner, name, number }].filter(isItemTarget)
 }
 
 const isCommitLike = (sha: string) => /\d/u.test(sha) && /[a-f]/u.test(sha)

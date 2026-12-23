@@ -67,7 +67,12 @@ export const GitHubPreview = Schema.Struct({
 
 export type GitHubPreview = typeof GitHubPreview.Type
 
-export const GitHubItemTarget = Schema.Struct({ ...repository, number: ItemNumber })
+const largestGraphQLInteger = 2_147_483_647
+
+export const GitHubItemTarget = Schema.Struct({
+  ...repository,
+  number: ItemNumber.check(Schema.isLessThanOrEqualTo(largestGraphQLInteger)),
+})
 
 export type GitHubItemTarget = typeof GitHubItemTarget.Type
 
