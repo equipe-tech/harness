@@ -76,6 +76,7 @@ const fixtureProps = Schema.Struct({
   completed: Schema.Boolean,
   reading: Schema.Boolean,
   paged: Schema.Boolean,
+  returnZen: Schema.Boolean,
   echo: Schema.Boolean,
   code: Schema.Boolean,
   worker: Schema.Boolean,
@@ -223,6 +224,9 @@ const nextTurn = (
 const pendingPrompt = (echo: boolean, prompted: boolean) =>
   echo && !prompted ? localPrompt : undefined
 
+const readingMode = (props: typeof fixtureProps.Type, returned: boolean) =>
+  props.zen || (returned && props.returnZen) ? 'Zen' : 'Full'
+
 const Fixture = Html.component({
   name: 'ConversationFixture',
   props: fixtureProps,
@@ -282,7 +286,7 @@ const Fixture = Html.component({
       h.button.id('append').on('click', 'Appended').children('Append'),
       h.props.count === 49 && h.button.id('remove').on('click', 'Removed').children('Remove'),
       h.props.completed && h.button.id('prompt').on('click', 'Prompted').children('Prompt'),
-      conversation(h, thread, false, [], h.props.zen ? 'Zen' : 'Full', {
+      conversation(h, thread, false, [], readingMode(h.props, returned), {
         retained: returned && !prompted,
         pending: pendingPrompt(h.props.echo, prompted),
       }),
@@ -304,6 +308,7 @@ Effect.gen(function* () {
       completed: document.body.hasAttribute('data-completed'),
       reading: document.body.hasAttribute('data-reading'),
       paged: document.body.hasAttribute('data-paged'),
+      returnZen: document.body.hasAttribute('data-return-zen'),
       echo: document.body.hasAttribute('data-echo'),
       code: document.body.hasAttribute('data-code'),
       worker: document.body.hasAttribute('data-worker'),

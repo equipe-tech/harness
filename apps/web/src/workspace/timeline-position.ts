@@ -42,21 +42,15 @@ const readingPosition = (timeline: HTMLElement): ReadingPosition | null => {
 }
 
 const restoreReading = (timeline: HTMLElement, position: ReadingPosition) => {
-  const page = timeline.querySelector<HTMLElement>(`[data-page="${position.page}"]`)
-
-  if (!page) {
-    return false
-  }
-
-  const row =
+  const selector =
     position.entry === undefined
-      ? page
-      : page.querySelector<HTMLElement>(`[data-entry="${position.entry}"]`)
+      ? `[data-page="${position.page}"]`
+      : `[data-page] > [data-entry="${position.entry}"]`
+
+  const row = timeline.querySelector<HTMLElement>(selector)
 
   if (!row) {
-    timeline.scrollTop = timeline.scrollHeight
-
-    return true
+    return false
   }
 
   timeline.scrollTop +=
@@ -105,7 +99,10 @@ const trackReading = (
 
       if (
         !timeline.dispatchEvent(
-          new CustomEvent(revealTurnEvent, { detail: reading.page, cancelable: true }),
+          new CustomEvent(revealTurnEvent, {
+            detail: reading.entry ?? Number(reading.page),
+            cancelable: true,
+          }),
         )
       ) {
         return

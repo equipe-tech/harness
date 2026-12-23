@@ -134,10 +134,10 @@ test('aligns a local prompt when its matching echo replaces pending input above 
   ).toBe(true)
 })
 
-test('restores a page outside the initial window of the latest turn', async () => {
+const restoreLatestPage = async (attributes: string) => {
   await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
 
-  await openConversation(page, 'data-paged')
+  await openConversation(page, attributes)
 
   await page.evaluate(`(() => {
     window.latest = () => view().querySelector('[data-history-window="Latest"]')
@@ -166,4 +166,10 @@ test('restores a page outside the initial window of the latest turn', async () =
   await page.evaluate('click("back")')
 
   expect(await waitFor(page, 'target() && Math.abs(position() + 12) < 1')).toBe(true)
-})
+}
+
+test('restores a page outside the initial window of the latest turn', () =>
+  restoreLatestPage('data-paged'))
+
+test('restores an unmounted reply on a different page after switching to Zen', () =>
+  restoreLatestPage('data-paged data-return-zen'))

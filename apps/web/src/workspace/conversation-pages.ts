@@ -48,7 +48,17 @@ const groupPages = (items: ReadonlyArray<Page>) => {
 
   const withRetry = (stop: number) => (last?.sequence === stop ? active : candidates)
 
-  return { items, keys: items.map(({ key }) => key), candidates, withRetry }
+  const entryPages: Record<string, number> = {}
+
+  for (const [page, { rows }] of items.entries()) {
+    for (const entry of rows) {
+      if (entry._tag === 'Message' || entry._tag === 'Work') {
+        entryPages[entry.sequence] = page
+      }
+    }
+  }
+
+  return { items, keys: items.map(({ key }) => key), entryPages, candidates, withRetry }
 }
 
 const paginate = (

@@ -280,7 +280,7 @@ const pageList = <M>(
   thread: ThreadDetail,
   workers: Workers,
   display: WorkDisplay,
-  { items, keys, candidates, withRetry }: Pages['history'],
+  { items, keys, entryPages, candidates, withRetry }: Pages['history'],
   first: Message | undefined,
   kind: 'History' | 'Latest',
   retry: StopRetry<M> | undefined,
@@ -306,6 +306,7 @@ const pageList = <M>(
       kind,
       count: items.length,
       keys,
+      entryPages,
       candidates: retry ? withRetry(retry.stop) : candidates,
     },
     view: ({ list, indices }) =>
