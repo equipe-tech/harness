@@ -1,22 +1,15 @@
 import { beforeAll, expect, test } from 'bun:test'
 
+import { browserFixture } from '../../browser.test-utils.ts'
+
 let fixture: string
 let pageUrl: string
 
 beforeAll(async () => {
-  const build = await Bun.build({
-    entrypoints: [Bun.fileURLToPath(import.meta.resolve('./MathFormula.fixture.ts'))],
-    target: 'browser',
-    format: 'iife',
-  })
-
-  const [bundle] = build.outputs
-
-  if (!bundle) {
-    throw new Error('Missing math fixture bundle')
-  }
-
-  const css = await Bun.file(new URL('../../math.css', import.meta.url)).text()
+  const [code, css] = await Promise.all([
+    browserFixture(import.meta.resolve('./MathFormula.fixture.ts')),
+    Bun.file(new URL('../../math.css', import.meta.url)).text(),
+  ])
 
   pageUrl =
     'data:text/html,' +
@@ -24,7 +17,7 @@ beforeAll(async () => {
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-math'">
     <style nonce="math">${css}</style><body>`)
 
-  fixture = await bundle.text()
+  fixture = code
 })
 
 test('renders native math, preserves selection and restores literal source on rejected updates', async () => {

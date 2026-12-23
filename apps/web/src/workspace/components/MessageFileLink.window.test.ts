@@ -1,34 +1,16 @@
 import { beforeAll, expect, test } from 'bun:test'
 
-import { waitFor } from './Conversation.window.test-utils.ts'
+import { browserFixture, sharedBrowserPage, waitFor } from '../../browser.test-utils.ts'
 
 let fixture: string
+const openPage = sharedBrowserPage()
 
 beforeAll(async () => {
-  const build = await Bun.build({
-    entrypoints: [Bun.fileURLToPath(import.meta.resolve('./MessageFileLink.window.fixture.ts'))],
-    target: 'browser',
-    format: 'iife',
-  })
-
-  const [bundle] = build.outputs
-
-  if (!bundle) {
-    throw new Error('Missing message file fixture bundle')
-  }
-
-  const css = await Promise.all(
-    ['tokens', 'styles', 'message-file'].map((name) =>
-      Bun.file(new URL(`../../${name}.css`, import.meta.url)).text(),
-    ),
-  )
-
-  fixture = `(() => {
-    const sheet = new CSSStyleSheet()
-    sheet.replaceSync(${JSON.stringify(css.join('\n'))})
-    document.adoptedStyleSheets = [sheet];
-    ${await bundle.text()}
-  })()`
+  fixture = await browserFixture(import.meta.resolve('./MessageFileLink.window.fixture.ts'), [
+    'tokens',
+    'styles',
+    'message-file',
+  ])
 })
 
 const pageUrl =
@@ -48,7 +30,7 @@ const mount = async (page: Bun.WebView) => {
 }
 
 test('isolates HTML in an opaque scriptless frame and strips navigation and network sources', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
+  const page = await openPage(360, 640)
 
   await mount(page)
 
@@ -67,7 +49,7 @@ test('isolates HTML in an opaque scriptless frame and strips navigation and netw
 })
 
 test('brings a distant line into view and returns keyboard focus on Escape', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
+  const page = await openPage(360, 640)
 
   await mount(page)
 
@@ -93,7 +75,7 @@ test('brings a distant line into view and returns keyboard focus on Escape', asy
 })
 
 test('loads raster images inline and in the dialog and releases the PDF URL on close', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
+  const page = await openPage(360, 640)
 
   await mount(page)
 

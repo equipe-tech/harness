@@ -1,21 +1,18 @@
-import { beforeAll, expect, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 
-import { conversationFixture, waitFor } from './Conversation.window.test-utils.ts'
+import { waitFor } from '../../browser.test-utils.ts'
+import { conversationBrowser } from './Conversation.window.test-utils.ts'
 
-let fixture: string
+const openPage = conversationBrowser()
 
-beforeAll(async () => {
-  fixture = await conversationFixture()
-})
-
-const interruptGlide = async (page: Bun.WebView, selector: string) => {
-  await page.navigate('data:text/html,<title>Retarget</title><body data-completed data-tall>')
-
-  await page.cdp('Emulation.setEmulatedMedia', {
-    features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
+const interruptGlide = async (selector: string) => {
+  const page = await openPage({
+    width: 1060,
+    height: 720,
+    head: '<title>Retarget</title>',
+    body: '<body data-completed data-tall>',
+    reducedMotion: 'no-preference',
   })
-
-  await page.evaluate(fixture)
 
   await page.evaluate(`(() => {
     window.timeline = document.querySelector('.timeline')
@@ -46,12 +43,12 @@ const interruptGlide = async (page: Bun.WebView, selector: string) => {
   })()`)
 
   expect(await waitFor(page, 'interrupted && settled')).toBe(true)
+
+  return page
 }
 
 test('aligns the second offscreen turn when its rail jump interrupts a glide', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
-
-  await interruptGlide(page, '[aria-label="Task 21"]')
+  const page = await interruptGlide('[aria-label="Task 21"]')
 
   expect(await page.evaluate('unmounted')).toBe(true)
 
@@ -64,9 +61,7 @@ test('aligns the second offscreen turn when its rail jump interrupts a glide', a
 })
 
 test('stays with the new prompt when it interrupts a smooth rail jump', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
-
-  await interruptGlide(page, '#prompt')
+  const page = await interruptGlide('#prompt')
 
   expect(
     await waitFor(
@@ -77,11 +72,12 @@ test('stays with the new prompt when it interrupts a smooth rail jump', async ()
 })
 
 test('marks the historical Zen continuation current after its first page unmounts', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
-
-  await page.navigate('data:text/html,<title>Zen</title><body data-zen>')
-
-  await page.evaluate(fixture)
+  const page = await openPage({
+    width: 1060,
+    height: 720,
+    head: '<title>Zen</title>',
+    body: '<body data-zen>',
+  })
 
   await page.evaluate(`(() => {
     window.timeline = document.querySelector('.timeline')
@@ -103,17 +99,12 @@ test('marks the historical Zen continuation current after its first page unmount
 })
 
 test('finishes a smooth rail jump in a short conversation while the latest run folds', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
-
-  await page.navigate(
-    'data:text/html,<body data-short data-tall data-narrated data-summary data-count="2" data-answer="40">',
-  )
-
-  await page.cdp('Emulation.setEmulatedMedia', {
-    features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
+  const page = await openPage({
+    width: 1060,
+    height: 720,
+    body: '<body data-short data-tall data-narrated data-summary data-count="2" data-answer="40">',
+    reducedMotion: 'no-preference',
   })
-
-  await page.evaluate(fixture)
 
   await page.evaluate(`(() => {
     window.timeline = document.querySelector('.timeline')

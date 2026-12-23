@@ -5,7 +5,7 @@ import type { ProjectionNotice, WorkerInbound } from './database-protocol.ts'
 
 type Listener = { readonly projection: 'workspace' | 'tasks'; readonly notify: () => void }
 
-export const makeProjectionMonitor = () => {
+export const makeProjectionMonitor = (intervalMs = projectionIntervalMs) => {
   const readers = new Map<Worker, () => boolean>()
   const listeners = new Set<Listener>()
   let active: Worker | undefined
@@ -34,7 +34,7 @@ export const makeProjectionMonitor = () => {
 
     active = next
 
-    active?.postMessage({ _tag: 'Monitor', enabled: true } satisfies WorkerInbound)
+    active?.postMessage({ _tag: 'Monitor', enabled: true, intervalMs } satisfies WorkerInbound)
   }
 
   return {
@@ -72,7 +72,7 @@ export const makeProjectionMonitor = () => {
           const listener = { projection, notify }
 
           if (listeners.size === 0) {
-            fallback = setInterval(checkReader, projectionIntervalMs)
+            fallback = setInterval(checkReader, intervalMs)
           }
 
           listeners.add(listener)

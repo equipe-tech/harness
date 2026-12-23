@@ -1,31 +1,17 @@
-import { beforeAll, expect, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 
-let fixture: string
+import { serveBrowserFixture } from '../../browser.test-utils.ts'
 
-beforeAll(async () => {
-  const build = await Bun.build({
-    entrypoints: [Bun.fileURLToPath(import.meta.resolve('./WorkBlock.focus.fixture.ts'))],
-    target: 'browser',
-    format: 'iife',
-  })
-
-  const [bundle] = build.outputs
-
-  if (!bundle) {
-    throw new Error('Missing work block fixture bundle')
-  }
-
-  fixture = await bundle.text()
-})
+const openPage = serveBrowserFixture(import.meta.resolve('./WorkBlock.focus.fixture.ts'))
 
 test.each([{ keys: ['Tab', 'Enter', 'Enter', 'Tab'], focused: '.work-steps-full' }])(
   'moves focus from $focused to the work block when a single tool replaces its summary',
   async ({ keys, focused }) => {
-    await using page = new Bun.WebView({ backend: 'chrome', width: 360 })
-
-    await page.navigate('data:text/html,<title>Single tool focus</title><body data-single>')
-
-    await page.evaluate(`(() => { ${fixture} })()`)
+    const page = await openPage({
+      width: 360,
+      head: '<title>Single tool focus</title>',
+      body: '<body data-single>',
+    })
 
     for (const key of keys) {
       await page.press(key)
@@ -48,11 +34,7 @@ test.each([
 ])(
   'preserves focus on live close ($focused, expanded: $expanded)',
   async ({ keys, focused, expected, expanded }) => {
-    await using page = new Bun.WebView({ backend: 'chrome', width: 360 })
-
-    await page.navigate('data:text/html,<title>Work range focus</title>')
-
-    await page.evaluate(`(() => { ${fixture} })()`)
+    const page = await openPage({ width: 360, head: '<title>Work range focus</title>' })
 
     for (const key of ['Tab', 'Tab', ...keys]) {
       await page.press(key)

@@ -126,7 +126,11 @@ export type WorkerRequest =
 export type WorkerInbound =
   | WorkerInit
   | WorkerRequest
-  | { readonly _tag: 'Monitor'; readonly enabled: boolean }
+  | {
+      readonly _tag: 'Monitor'
+      readonly enabled: boolean
+      readonly intervalMs?: number | undefined
+    }
 
 export const projectionIntervalMs = 5000
 

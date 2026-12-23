@@ -1,4 +1,6 @@
-import { expect, test } from 'bun:test'
+import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
@@ -38,17 +40,44 @@ const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com
 
 const answered = () => Stream.make(assistantText('Done.'), responseEnded())
 
+let templateRepo: string | undefined
+
+beforeAll(async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'harness-repo-template-'))
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* git(directory, ['init', '--quiet', '--initial-branch=main'])
+
+      yield* Effect.promise(() => writeFile(join(directory, '.gitignore'), 'node_modules/\n'))
+
+      yield* git(directory, ['add', '.gitignore'])
+
+      yield* git(directory, [...commit, '--quiet', '--message', 'Ignore dependencies'])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  templateRepo = directory
+})
+
+afterAll(async () => {
+  if (templateRepo) {
+    await rm(templateRepo, { recursive: true, force: true })
+
+    templateRepo = undefined
+  }
+})
+
 const gitProject = (fs: FileSystem.FileSystem, prefix: string) =>
   Effect.gen(function* () {
     const project = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix }))
+    const template = templateRepo
 
-    yield* git(project, ['init', '--quiet', '--initial-branch=main'])
+    if (!template) {
+      return yield* Effect.die('Missing template repository')
+    }
 
-    yield* fs.writeFileString(join(project, '.gitignore'), 'node_modules/\n')
-
-    yield* git(project, ['add', '.gitignore'])
-
-    yield* git(project, [...commit, '--quiet', '--message', 'Ignore dependencies'])
+    yield* Effect.promise(() => cp(template, project, { recursive: true }))
 
     return project
   })
