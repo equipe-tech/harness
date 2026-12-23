@@ -62,20 +62,24 @@ const settledTurns = (turns: ReadonlyArray<Timeline>) => {
   return settled
 }
 
+const knownStart = (entry: TimelineEntry) => {
+  if (entry._tag === 'Work') {
+    return entry.startedAt
+  }
+
+  return entry._tag === 'Message' ? entry.sentAt : null
+}
+
 const startTime = (before: TimelineEntry | undefined, first: TimelineEntry) => {
   if (before !== undefined && isUserMessage(before) && before.sentAt !== null) {
     return before.sentAt
   }
 
-  if (before?._tag === 'RunContinued' && before.at !== undefined) {
+  if ((before?._tag === 'RunContinued' || before?._tag === 'Answer') && before.at !== undefined) {
     return before.at
   }
 
-  if (first._tag === 'Work') {
-    return first.startedAt
-  }
-
-  return first._tag === 'Message' ? first.sentAt : null
+  return knownStart(first)
 }
 
 const knownEnd = (entry: TimelineEntry) => {

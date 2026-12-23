@@ -77,6 +77,7 @@ export const TimelineEntry = Schema.TaggedUnion({
     inputId: Schema.optionalKey(InputId),
     questions: Schema.Array(Schema.String),
     reply: Schema.Union([QuestionReply, Schema.TaggedStruct('Text', { text: Schema.String })]),
+    at: Schema.optionalKey(Schema.Natural),
   },
   AttachmentsWithheld: { sequence: ThreadSequence, names: Schema.Array(AttachmentName) },
   Work: {

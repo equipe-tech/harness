@@ -485,6 +485,8 @@ test('keeps work open across a background completion until the user answers', ()
     startedAt: 200,
     finishedAt: 800,
   })
+
+  expect(projectWork(answered).timeline.at(-1)).toMatchObject({ _tag: 'Answer', at: 800 })
 })
 
 test('closes the work block and records the reason when the run pauses', () => {

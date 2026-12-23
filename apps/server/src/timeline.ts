@@ -336,6 +336,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
             inputId: event.inputId,
             questions: asked.get(callKey(event)) ?? [],
             reply: event.reply ?? { _tag: 'Text', text: event.text },
+            ...(event.recordedAt !== null && { at: event.recordedAt }),
           },
           event.recordedAt,
         )
