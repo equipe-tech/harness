@@ -30,6 +30,15 @@ const input: ReadonlyArray<ThreadEventData> = [
   { _tag: 'InputAccepted', runId, inputId: InputId.make('timeline-input') },
 ]
 
+const interrupt = (inputId: InputId): ThreadEventData => ({
+  _tag: 'InputQueued',
+  attachments: [],
+  mentions: [],
+  inputId,
+  text: 'Also check the tax.',
+  delivery: 'Interrupt',
+})
+
 const call = (id: string, name: string, args: Schema.Json): ThreadEventData => ({
   _tag: 'ItemCompleted',
   runId,
@@ -476,6 +485,8 @@ test('keeps work open across a background completion until the user answers', ()
     startedAt: 200,
     finishedAt: 800,
   })
+
+  expect(projectWork(answered).timeline.at(-1)).toMatchObject({ _tag: 'Answer', at: 800 })
 })
 
 test('closes the work block and records the reason when the run pauses', () => {
@@ -527,6 +538,29 @@ test('shows one failed stop for a settled pause but keeps failures separated by 
   expect(
     stops(pause, { _tag: 'CommandSessionClosed', runId, sessionId: 1, reason: 'Lost' }, end),
   ).toEqual([{ _tag: 'RunStopped', sequence: 3, cause: 'Failed', reason: 'StreamFailed', at: 300 }])
+})
+
+test('marks only an input that joins a run which already accepted one', () => {
+  const steering = InputId.make('timeline-steering')
+  const later = InputId.make('timeline-later')
+  const nextRun = RunId.make('timeline-next-run')
+
+  const { timeline } = projectWork(
+    history([
+      ...input,
+      interrupt(steering),
+      { _tag: 'InputAccepted', runId, inputId: steering },
+      { _tag: 'RunEnded', runId },
+      interrupt(later),
+      { _tag: 'InputAccepted', runId: nextRun, inputId: later },
+    ]),
+  )
+
+  expect(timeline.map((entry) => entry._tag === 'Message' && (entry.joined ?? false))).toEqual([
+    false,
+    true,
+    false,
+  ])
 })
 
 test('shows a continuation as a marker instead of an empty user message', () => {

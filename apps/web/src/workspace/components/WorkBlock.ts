@@ -254,7 +254,12 @@ const workPanel = (
 
   return h.div
     .class('work')
-    .attrs({ tabindex: '-1', 'data-view': view.toLowerCase(), 'data-live': live ? '' : undefined })
+    .attrs({
+      tabindex: '-1',
+      'data-entry': String(props.work.sequence),
+      'data-view': view.toLowerCase(),
+      'data-live': live ? '' : undefined,
+    })
     .children(
       summaryButton(h, props, expanded),
       h.div
@@ -296,7 +301,7 @@ export const WorkBlock = Html.component({
     if (only !== undefined) {
       return h.div
         .class('work')
-        .attr('tabindex', '-1')
+        .attrs({ tabindex: '-1', 'data-entry': String(work.sequence) })
         .children(
           h.ol
             .class('work-steps work-single')

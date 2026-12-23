@@ -3,9 +3,14 @@ import { followsTimeline, isNearTimelineEnd, keepsLatestPrompt } from './timelin
 export type FollowChange = 'Paused' | 'Resumed' | 'Missed'
 
 export const releaseFollowEvent = 'harness:release-follow'
+export const anchorFollowEvent = 'harness:anchor-follow'
 
 export const releaseFollow = (timeline: EventTarget) => {
   timeline.dispatchEvent(new Event(releaseFollowEvent))
+}
+
+export const anchorFollow = (timeline: EventTarget) => {
+  timeline.dispatchEvent(new Event(anchorFollowEvent))
 }
 
 type TimelineViewport = {
@@ -23,7 +28,7 @@ type LatestTurn = {
 type Follow = {
   measured: boolean
   following: boolean
-  held: boolean
+  hold: 'None' | 'AtEnd' | 'Away'
   jump: ScrollBehavior | undefined
   missed: boolean
   top: number
@@ -38,7 +43,7 @@ export const followTimeline = (
   const follow: Follow = {
     measured: false,
     following: true,
-    held: false,
+    hold: 'None',
     jump: undefined,
     missed: false,
     top: 0,
@@ -53,13 +58,24 @@ export const followTimeline = (
       follow.jump = undefined
       follow.missed = false
 
+      if (following) {
+        follow.hold = 'None'
+      }
+
       report(following ? 'Resumed' : 'Paused')
     }
   }
 
+  const release = (hold: Follow['hold']) => {
+    follow.hold = hold
+    follow.jump = undefined
+
+    settle(false)
+  }
+
   const grew = () => {
     if (!follow.following) {
-      if (!follow.held && isNearTimelineEnd(timeline)) {
+      if (follow.hold === 'None' && isNearTimelineEnd(timeline)) {
         settle(true)
       } else if (follow.jump !== undefined) {
         timeline.scrollTo({ top: timeline.scrollHeight, behavior: follow.jump })
@@ -101,20 +117,27 @@ export const followTimeline = (
         return
       }
 
-      if (follow.held) {
-        follow.held = isNearTimelineEnd(timeline)
-        follow.top = timeline.scrollTop
+      if (follow.hold !== 'None') {
+        const near = isNearTimelineEnd(timeline)
+        const returned = follow.hold === 'Away' && near && timeline.scrollTop > follow.top
 
-        return
+        if (!returned) {
+          follow.hold = near ? follow.hold : 'None'
+          follow.top = timeline.scrollTop
+
+          return
+        }
+
+        follow.hold = 'None'
       }
 
       settle(followsTimeline(follow.following, follow.top, timeline))
     },
     released: () => {
-      follow.held = true
-      follow.jump = undefined
-
-      settle(false)
+      release(isNearTimelineEnd(timeline) ? 'AtEnd' : 'Away')
+    },
+    anchored: () => {
+      release('None')
     },
     resized: () => {
       const turn = latest.turn()
@@ -131,7 +154,7 @@ export const followTimeline = (
       settle(isNearTimelineEnd(timeline))
     },
     jumped: (behavior: ScrollBehavior) => {
-      follow.held = false
+      follow.hold = 'None'
       follow.jump = follow.following ? undefined : behavior
       follow.top = timeline.scrollTop
 

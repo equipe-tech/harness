@@ -1,0 +1,201 @@
+import type { TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
+import { Schema } from 'effect'
+
+import { WorkDisplay } from '../settings/preferences.ts'
+import { isAssistantMessage, isUserMessage } from './turns.ts'
+import { callTotal, stoppedCounts, toolStatus, workDuration } from './work-summary.ts'
+
+type Timeline = ReadonlyArray<TimelineEntry>
+
+type Work = Extract<TimelineEntry, { _tag: 'Work' }>
+
+export type RunFold = {
+  readonly _tag: 'RunFold'
+  readonly sequence: number
+  readonly through: number
+  readonly expanded: boolean
+  readonly title: string
+  readonly detail: string | undefined
+}
+
+export const RunFoldChoice = Schema.Struct({ display: WorkDisplay, expanded: Schema.Boolean })
+
+export type RunFoldChoice = typeof RunFoldChoice.Type
+
+export const RunFoldChoices = Schema.Record(Schema.String, RunFoldChoice)
+
+export type RunFoldChoices = typeof RunFoldChoices.Type
+
+export type RunBlock = {
+  readonly fold: Omit<RunFold, 'expanded'> | undefined
+  readonly entries: Timeline
+}
+
+type ShownSteps = (work: Work) => ReadonlyArray<WorkStep> | undefined
+
+export const isExpanded = (sequence: number, display: WorkDisplay, choices: RunFoldChoices) => {
+  const choice = choices[sequence]
+
+  return choice?.display === display ? choice.expanded : display === 'Full'
+}
+
+const isFinalAnswer = (entry: TimelineEntry) => isAssistantMessage(entry) && entry.final === true
+
+const isIntermediate = (entry: TimelineEntry) =>
+  entry._tag === 'Work' ||
+  entry._tag === 'BackgroundFinished' ||
+  (isAssistantMessage(entry) && entry.final !== true)
+
+const joinsEarlierTurn = ([start]: Timeline) =>
+  (start?._tag === 'Message' || start?._tag === 'RunContinued') && start.joined === true
+
+const settledTurns = (turns: ReadonlyArray<Timeline>) => {
+  const settled = new Set<Timeline>()
+  let carried = false
+
+  for (const turn of turns.toReversed()) {
+    const done: boolean =
+      turn.some(isFinalAnswer) || (carried && !turn.some(({ _tag }) => _tag === 'RunStopped'))
+
+    if (done) {
+      settled.add(turn)
+    }
+
+    carried = done && joinsEarlierTurn(turn)
+  }
+
+  return settled
+}
+
+const knownStart = (entry: TimelineEntry) => {
+  if (entry._tag === 'Work') {
+    return entry.startedAt
+  }
+
+  return entry._tag === 'Message' ? entry.sentAt : null
+}
+
+const startTime = (before: TimelineEntry | undefined, first: TimelineEntry) => {
+  if (before !== undefined && isUserMessage(before) && before.sentAt !== null) {
+    return before.sentAt
+  }
+
+  if ((before?._tag === 'RunContinued' || before?._tag === 'Answer') && before.at !== undefined) {
+    return before.at
+  }
+
+  return knownStart(first)
+}
+
+const knownEnd = (entry: TimelineEntry) => {
+  if (entry._tag === 'Work') {
+    return entry.finishedAt
+  }
+
+  return entry._tag === 'Message' ? entry.sentAt : null
+}
+
+const endTime = (segment: Timeline, after: TimelineEntry | undefined) => {
+  if (after?._tag === 'Message' && after.final === true && after.sentAt !== null) {
+    return after.sentAt
+  }
+
+  if (after?._tag === 'Answer') {
+    const asked = segment
+      .flatMap((entry) => (entry._tag === 'Work' ? entry.steps : []))
+      .findLast((step) => step._tag === 'Tool' && step.kind === 'Question')
+
+    if (asked?._tag === 'Tool') {
+      return asked.startedAt
+    }
+  }
+
+  return segment.map(knownEnd).findLast((time) => time !== null) ?? null
+}
+
+const foldDetail = (segment: Timeline, shownSteps: ShownSteps) => {
+  const calls = segment
+    .flatMap((entry) => (entry._tag === 'Work' ? (shownSteps(entry) ?? []) : []))
+    .filter((step) => step._tag === 'Tool')
+
+  const failedCommands = segment.flatMap((entry) =>
+    entry._tag === 'BackgroundFinished' && entry.status === 'error' ? ['Failed' as const] : [],
+  )
+
+  const parts = [
+    ...(calls.length > 0 ? [callTotal(calls.length)] : []),
+    ...stoppedCounts([...calls.map((call) => toolStatus(call, false)), ...failedCommands]),
+  ]
+
+  return parts.length > 0 ? parts.join(' · ') : undefined
+}
+
+const segmentFold = (
+  turn: Timeline,
+  from: number,
+  to: number,
+  shownSteps: ShownSteps,
+): RunBlock['fold'] => {
+  const segment = turn.slice(from, to)
+  const [first] = segment
+
+  const visible = segment.filter(
+    (entry) => entry._tag !== 'Work' || shownSteps(entry) !== undefined,
+  )
+
+  if (first === undefined || (visible.length < 2 && !segment.some(isAssistantMessage))) {
+    return undefined
+  }
+
+  const duration = workDuration({
+    startedAt: startTime(turn[from - 1], first),
+    finishedAt: endTime(segment, turn[to]),
+  })
+
+  return {
+    _tag: 'RunFold',
+    sequence: first.sequence,
+    through: segment.at(-1)?.sequence ?? first.sequence,
+    title: duration === undefined ? 'Worked' : `Worked for ${duration}`,
+    detail: foldDetail(segment, shownSteps),
+  }
+}
+
+const turnBlocks = (turn: Timeline, shownSteps: ShownSteps) => {
+  const answered = turn.findLastIndex(isFinalAnswer)
+  const limit = answered < 0 ? turn.length : answered
+  const blocks: Array<RunBlock> = []
+  let from = 0
+
+  const close = (to: number) => {
+    if (from < to) {
+      blocks.push({ fold: segmentFold(turn, from, to, shownSteps), entries: turn.slice(from, to) })
+    }
+  }
+
+  for (const [index, entry] of turn.entries()) {
+    if (index < limit && isIntermediate(entry)) {
+      continue
+    }
+
+    close(index)
+
+    blocks.push({ fold: undefined, entries: [entry] })
+
+    from = index + 1
+  }
+
+  close(turn.length)
+
+  return blocks
+}
+
+export const unfolded = (entries: Timeline): ReadonlyArray<RunBlock> => [
+  { fold: undefined, entries },
+]
+
+export const foldSettledRuns = (turns: ReadonlyArray<Timeline>, shownSteps: ShownSteps) => {
+  const settled = settledTurns(turns)
+
+  return (turn: Timeline) => (settled.has(turn) ? turnBlocks(turn, shownSteps) : unfolded(turn))
+}
