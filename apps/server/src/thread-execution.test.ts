@@ -282,6 +282,7 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
           snapshot.timeline.some((entry) => entry._tag === 'Message' && entry.text === finalText),
       ),
       Stream.runHead,
+      Effect.map(Option.getOrThrow),
     )
 
     yield* rpc.SubmitThreadInput(request)
