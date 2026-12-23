@@ -17,7 +17,7 @@ export const isMessage = (entry: TimelineEntry): entry is Message => entry._tag 
 export const isUserMessage = (entry: TimelineEntry): entry is Message =>
   isMessage(entry) && entry.role === 'User'
 
-const isAssistantMessage = (entry: TimelineEntry): entry is Message =>
+export const isAssistantMessage = (entry: TimelineEntry): entry is Message =>
   isMessage(entry) && entry.role === 'Assistant'
 
 const startsTurn = (entry: TimelineEntry) => isUserMessage(entry) || entry._tag === 'RunContinued'

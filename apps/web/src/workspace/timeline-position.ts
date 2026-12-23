@@ -2,15 +2,21 @@ import { InputId, ThreadId } from '@harness/contracts/ids'
 import { Cache, Effect, Schema, Stream } from 'effect'
 
 import { renderedTurnsEvent, revealTurnEvent } from './components/HistoryWindow.ts'
+import { RunFoldStates } from './components/RunFold.ts'
+import { keepReadingPlace } from './reading-place.ts'
 import { TimelinePositions } from './services/TimelinePositions.ts'
 import type { ReadingPosition } from './services/TimelinePositions.ts'
-import { releaseFollowEvent } from './timeline-follow.ts'
-import { cancelTimelineGlide, onTimelineNavigation } from './timeline-glide.ts'
+import {
+  cancelTimelineGlide,
+  isTimelineNavigating,
+  onTimelineNavigation,
+} from './timeline-glide.ts'
 import { isNearTimelineEnd, turnScrollTarget } from './timeline-scroll.ts'
 
 export const TimelineSelection = Schema.Struct({
   id: ThreadId,
   turn: Schema.Natural,
+  folds: Schema.optionalKey(RunFoldStates),
   retained: Schema.optionalKey(Schema.Boolean),
   pending: Schema.optionalKey(InputId),
   input: Schema.optionalKey(InputId),
@@ -74,7 +80,6 @@ const trackReading = (
   let reading = initial
   let waiting: ReadingPosition | null = null
   let whenVisible: (() => void) | undefined
-  let jumping = false
   let unmounted = false
 
   const capture = () => {
@@ -105,22 +110,6 @@ const trackReading = (
     waiting = null
   })
 
-  timeline.addEventListener(
-    releaseFollowEvent,
-    () => {
-      jumping = true
-    },
-    { signal },
-  )
-
-  timeline.addEventListener(
-    'scrollend',
-    () => {
-      jumping = false
-    },
-    { signal },
-  )
-
   timeline.addEventListener(renderedTurnsEvent, rendered, { signal })
 
   timeline.addEventListener('scroll', capture, { passive: true, signal })
@@ -148,7 +137,7 @@ const trackReading = (
       if (
         !timeline.dispatchEvent(
           new CustomEvent(revealTurnEvent, {
-            detail: reading.entry ?? Number(reading.page),
+            detail: reading.entry === undefined ? reading.page : Number(reading.entry),
             cancelable: true,
           }),
         )
@@ -189,7 +178,7 @@ const trackReading = (
   }
 
   const reconcile = () => {
-    if (!jumping) {
+    if (!isTimelineNavigating(timeline)) {
       open()
     }
   }
@@ -211,11 +200,56 @@ export const trackTimelinePosition = Effect.fnUntraced(function* (
   const controller = new AbortController()
   const reader = trackReading(timeline, saved, controller.signal)
 
+  const keepPlace =
+    typeof ResizeObserver === 'undefined'
+      ? undefined
+      : keepReadingPlace(timeline, controller.signal, {
+          reveal: revealTurnEvent,
+          rendered: renderedTurnsEvent,
+        })
+
   yield* Effect.addFinalizer(() => {
     controller.abort()
 
     return Cache.set(positions, initial.id, reader.position())
   })
+
+  const select = (current: Selection, last: Selection | undefined) => {
+    if (last === undefined) {
+      reader.open(current.retained)
+
+      return
+    }
+
+    if (last.retained && !current.retained) {
+      reader.reconcile()
+
+      return
+    }
+
+    if (current.pending && current.pending !== last.pending) {
+      cancelTimelineGlide(timeline)
+    }
+
+    if (current.turn === last.turn) {
+      return
+    }
+
+    cancelTimelineGlide(timeline)
+
+    if (current.input !== undefined && current.input !== last.pending) {
+      reader.open()
+
+      return
+    }
+
+    timeline.scrollTo({
+      top: turnScrollTarget(timeline, current.turn) ?? timeline.scrollHeight,
+      behavior: 'instant',
+    })
+
+    reader.capture()
+  }
 
   let previous: Selection | undefined
 
@@ -225,40 +259,14 @@ export const trackTimelinePosition = Effect.fnUntraced(function* (
 
       previous = current
 
-      if (last === undefined) {
-        reader.open(current.retained)
+      keepPlace?.(
+        current.folds ?? [],
+        last?.turn === current.turn &&
+          last.retained === current.retained &&
+          last.pending === current.pending,
+      )
 
-        return
-      }
-
-      if (last.retained && !current.retained) {
-        reader.reconcile()
-
-        return
-      }
-
-      if (current.pending && current.pending !== last.pending) {
-        cancelTimelineGlide(timeline)
-      }
-
-      if (current.turn === last.turn) {
-        return
-      }
-
-      cancelTimelineGlide(timeline)
-
-      if (current.input !== undefined && current.input !== last.pending) {
-        reader.open()
-
-        return
-      }
-
-      timeline.scrollTo({
-        top: turnScrollTarget(timeline, current.turn) ?? timeline.scrollHeight,
-        behavior: 'instant',
-      })
-
-      reader.capture()
+      select(current, last)
     }),
   )
 })

@@ -10,7 +10,7 @@ import { icon } from '#components/Icon'
 
 import type { WorkDisplay } from '../../settings/preferences.ts'
 import { commandOutcome } from '../background-commands.ts'
-import { conversationPages, visibleStep } from '../conversation-pages.ts'
+import { conversationPages, pageEntries, visibleStep } from '../conversation-pages.ts'
 import type { ConversationEntry } from '../conversation-pages.ts'
 import { limitPause, quotaPaused } from '../quota-pause.ts'
 import { retryWait, runActivity } from '../run-activity.ts'
@@ -27,6 +27,7 @@ import { HistoryWindow } from './HistoryWindow.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
 import { messageTime } from './MessageTime.ts'
 import { ModelContinued } from './ModelContinued.ts'
+import { runFoldRow, RunFolds, shownFolds } from './RunFold.ts'
 import { runStopView, unrecordedStopView } from './RunStop.ts'
 import type { StopRetry } from './RunStop.ts'
 import { usageSummary } from './UsageMeter.ts'
@@ -181,7 +182,7 @@ const entryView = <M>(
   h: Html.H<M>,
   thread: ThreadDetail,
   workers: Workers,
-  entry: ConversationEntry,
+  entry: Exclude<ConversationEntry, { _tag: 'RunFold' }>,
   display: WorkDisplay,
   first: Message | undefined,
   retry: StopRetry<M> | undefined,
@@ -242,7 +243,10 @@ const entriesView = <M>(
       return []
     }
 
-    const row = entryView(h, thread, workers, entry, display, first, retry)
+    const row =
+      entry._tag === 'RunFold'
+        ? runFoldRow(h, entry, display)
+        : entryView(h, thread, workers, entry, display, first, retry)
 
     if (entry === first && first.sentAt !== null) {
       return [messageTime(h, first.sentAt).key('started').class('timeline-time'), row]
@@ -258,7 +262,7 @@ const streamingView = <M>(h: Html.H<M>, thread: ThreadDetail) =>
     .class('message message-assistant')
     .attrs({ 'aria-label': 'Assistant', 'aria-busy': 'true' })
 
-const workingView = <M>(h: Html.H<M>, thread: ThreadDetail) =>
+const workingView = <M>(h: Html.H<M>, thread: ThreadDetail, display: WorkDisplay) =>
   thread.status === 'Running' &&
   WorkingLine(h, {
     key: `working-${thread.id}`,
@@ -266,7 +270,7 @@ const workingView = <M>(h: Html.H<M>, thread: ThreadDetail) =>
       activity: runActivity(thread),
       retryAt: retryWait(thread),
       startedAt: thread.runStartedAt,
-      ...(thread.runUsage && { runUsage: thread.runUsage }),
+      ...(display !== 'Zen' && thread.runUsage && { runUsage: thread.runUsage }),
     },
   })
 
@@ -280,7 +284,7 @@ const pageList = <M>(
   thread: ThreadDetail,
   workers: Workers,
   display: WorkDisplay,
-  { items, keys, entryPages, candidates, withRetry }: Pages['history'],
+  { items, keys, candidates, withRetry }: Pages['history'],
   first: Message | undefined,
   kind: 'History' | 'Latest',
   retry: StopRetry<M> | undefined,
@@ -306,7 +310,7 @@ const pageList = <M>(
       kind,
       count: items.length,
       keys,
-      entryPages,
+      entries: pageEntries(items),
       candidates: retry ? withRetry(retry.stop) : candidates,
     },
     view: ({ list, indices }) =>
@@ -355,7 +359,8 @@ const tailView = <M>(
 ) => [
   display === 'Zen'
     ? notice !== undefined && h.p.key('run-notice').class('workspace-notice').children(notice)
-    : [streamingView(h, thread), workingView(h, thread)],
+    : streamingView(h, thread),
+  workingView(h, thread, display),
   stopped !== undefined && unrecordedStopView(h, stopped, retry),
   missingCancellation(h, thread, retry),
 ]
@@ -377,9 +382,9 @@ const contentView = <M>(
   display: WorkDisplay,
   pending: Pending | undefined,
   retry: StopRetry<M> | undefined,
+  { first, history, latest, sequence }: Pages,
 ) => {
   const content = h.div.class('timeline-content')
-  const { first, history, latest, sequence } = conversationPages(thread, display)
   const notice = display === 'Zen' ? zenTailNotice(thread) : undefined
   const stopped = unrecordedStopText(thread)
 
@@ -390,7 +395,7 @@ const contentView = <M>(
   const tail = [
     ...tailView(h, thread, display, notice, stopped, retry),
     pending !== undefined && pendingBubble(h, pending.text),
-  ].flat()
+  ]
 
   return content.children(
     h.span
@@ -409,12 +414,18 @@ const contentView = <M>(
   )
 }
 
-const followSelection = (thread: ThreadDetail, retained: boolean, pending?: Pending) => {
+const followSelection = (
+  thread: ThreadDetail,
+  pages: Pages,
+  retained: boolean,
+  pending?: Pending,
+) => {
   const last = latestTurnEntry(thread.timeline)
 
   return FollowLatestTurn({
     id: thread.id,
     turn: last?.sequence ?? 0,
+    ...shownFolds(pages),
     ...(retained && { retained }),
     ...(pending?.inputId && { pending: pending.inputId }),
     ...(last?._tag === 'Message' && last.inputId && { input: last.inputId }),
@@ -438,24 +449,29 @@ export const conversation = <M>(
     readonly retry?: StopRetry<M> | undefined
     readonly retained?: boolean
   } = {},
-) => {
-  const content = contentView(h, thread, workers, workDisplay, pending, retry)
-
-  const messages = PromptFolds(h, {
+) =>
+  RunFolds(h, {
     key: thread.id,
-    view: () =>
-      markRead && thread.sequence > 0 && thread.status !== 'Running'
-        ? content.onMount(AcknowledgeThreadRead({ id: thread.id, sequence: thread.sequence }))
-        : content,
+    view: ({ folds: { choices } }) => {
+      const pages = conversationPages(thread, workDisplay, choices)
+      const content = contentView(h, thread, workers, workDisplay, pending, retry, pages)
+
+      const messages = PromptFolds(h, {
+        key: thread.id,
+        view: () =>
+          markRead && thread.sequence > 0 && thread.status !== 'Running'
+            ? content.onMount(AcknowledgeThreadRead({ id: thread.id, sequence: thread.sequence }))
+            : content,
+      })
+
+      const blocks = CodeWraps(h, { key: thread.id, view: () => messages })
+
+      return h.section
+        .key(thread.id)
+        .class('timeline')
+        .attr('aria-label', label)
+        .attr('tabindex', '0')
+        .onMount(followSelection(thread, pages, retained, pending))
+        .children(WorkViews(h, { key: thread.id, view: () => blocks }))
+    },
   })
-
-  const blocks = CodeWraps(h, { key: thread.id, view: () => messages })
-
-  return h.section
-    .key(thread.id)
-    .class('timeline')
-    .attr('aria-label', label)
-    .attr('tabindex', '0')
-    .onMount(followSelection(thread, retained, pending))
-    .children(WorkViews(h, { key: thread.id, view: () => blocks }))
-}
