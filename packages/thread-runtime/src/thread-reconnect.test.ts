@@ -1,0 +1,178 @@
+import { Database } from 'bun:sqlite'
+import { expect, test } from 'bun:test'
+
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { RunId, ThreadId } from '@harness/contracts/ids'
+import { Effect, Option } from 'effect'
+
+import { startProject } from './thread-starts.fixture.ts'
+
+const observed = { path: '/old', project: '/project', branch: 'topic', head: 'later' }
+const automaticBranch = { branch: 'topic', head: 'initial', token: 'owner' }
+const target = { nextPath: '/new', nextProject: '/moved' }
+const rejected = { _tag: 'ThreadCatalogError', operation: 'update' }
+
+const checkout = Effect.gen(function* () {
+  const { filename, catalog, thread } = yield* startProject
+  const id = yield* catalog.create({ ...thread, cwd: '/old', automaticBranch })
+  const request = { id, path: '/old', project: '/project', ...target }
+  const worker = ThreadId.make('worker')
+
+  yield* catalog.prepareWorker(worker, id)
+
+  yield* catalog.storage.remember(observed)
+
+  return { filename, catalog, thread, id, worker, request }
+})
+
+test('moves only the coordinator and workers with both revisions, even with an open run', async () => {
+  await Effect.gen(function* () {
+    const { filename, catalog, thread, id, worker, request } = yield* checkout
+    const { storage, branches } = catalog
+    const other = yield* catalog.create({ ...thread, cwd: '/other', origin: undefined })
+
+    yield* ThreadStore.use((store) =>
+      store.append(id, {
+        _tag: 'InputAccepted',
+        inputId: thread.origin,
+        runId: RunId.make('parked'),
+      }),
+    ).pipe(Effect.provide(ThreadStore.sqlite(filename)))
+
+    yield* storage.reconnect(request)
+
+    for (const member of [id, worker]) {
+      expect(Option.getOrThrow(yield* catalog.find(member))).toMatchObject({
+        cwd: '/new',
+        project: '/moved',
+      })
+    }
+
+    expect(Option.getOrThrow(yield* catalog.find(other)).cwd).toBe('/other')
+    expect(yield* catalog.openRunDirectories).toEqual(['/new'])
+    expect(yield* branches.find('/old')).toEqual(Option.none())
+    expect(yield* storage.latest('/old')).toEqual(Option.none())
+
+    expect(yield* branches.find('/new')).toEqual(
+      Option.some({ ...automaticBranch, path: '/new', project: '/moved', owner: id }),
+    )
+
+    expect(yield* storage.latest('/new')).toEqual(
+      Option.some({ path: '/new', project: '/moved', branch: 'topic', head: 'later' }),
+    )
+
+    expect(yield* storage.reconnect(request).pipe(Effect.flip)).toMatchObject(rejected)
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('keeps the old saved main project and its name without assigning a worktree', async () => {
+  await Effect.gen(function* () {
+    const { catalog, thread } = yield* startProject
+    const id = yield* catalog.create({ ...thread, project: undefined })
+
+    yield* catalog.renameProject('/project', 'Original')
+
+    yield* catalog.storage.reconnect({
+      id,
+      path: '/project',
+      project: null,
+      nextPath: '/main',
+      nextProject: null,
+    })
+
+    expect(Option.getOrThrow(yield* catalog.find(id))).toMatchObject({
+      cwd: '/main',
+      project: null,
+    })
+
+    expect(yield* catalog.storage.entries).toEqual([])
+
+    expect(yield* catalog.savedProjects).toEqual([
+      { path: '/main', name: null },
+      { path: '/project', name: 'Original' },
+    ])
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('rejects a stale checkout, worker, archived owner, occupied target or shared source', async () => {
+  await Effect.gen(function* () {
+    const { catalog, id, worker, thread, request } = yield* checkout
+    const { reconnect } = catalog.storage
+
+    for (const change of [{ project: null }, { path: '/other' }, { id: worker }]) {
+      expect(yield* reconnect({ ...request, ...change }).pipe(Effect.flip)).toMatchObject(rejected)
+    }
+
+    yield* catalog.archives.archive(id, 10)
+
+    expect(yield* reconnect(request).pipe(Effect.flip)).toMatchObject(rejected)
+
+    yield* catalog.archives.unarchive(id)
+
+    yield* catalog.create({ ...thread, origin: undefined, cwd: '/new' })
+
+    expect(yield* reconnect(request).pipe(Effect.flip)).toMatchObject(rejected)
+
+    yield* catalog.create({ ...thread, origin: undefined, cwd: '/old' })
+
+    expect(yield* reconnect({ ...request, nextPath: '/free' }).pipe(Effect.flip)).toMatchObject(
+      rejected,
+    )
+
+    expect(Option.getOrThrow(yield* catalog.find(id)).cwd).toBe('/old')
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('refuses a starting coordinator and paths reserved by reclaim or pending discard', async () => {
+  await Effect.gen(function* () {
+    const { catalog, reserve, thread } = yield* startProject
+    const { id } = yield* reserve
+    const request = { id, path: '/old', project: '/project', ...target }
+    const move = catalog.storage.reconnect(request)
+
+    yield* catalog.create({ ...thread, cwd: '/old', startId: id })
+
+    expect(yield* Effect.flip(move)).toMatchObject(rejected)
+
+    yield* catalog.starts.settle(id, null)
+
+    yield* catalog.archives.recordReclaim(observed)
+
+    expect(yield* Effect.flip(move)).toMatchObject(rejected)
+
+    yield* catalog.archives.forgetReclaim('/old')
+
+    const occupant = yield* catalog.create({ ...thread, cwd: '/new', origin: undefined })
+
+    yield* catalog.deletions.remove(occupant, [{ id: occupant, sequence: 0 }], {
+      path: '/new',
+      project: '/project',
+      losses: [],
+      revision: null,
+    })
+
+    expect(yield* Effect.flip(move)).toMatchObject(rejected)
+
+    yield* catalog.deletions.forgetDiscard('/new')
+
+    yield* move
+
+    expect(Option.getOrThrow(yield* catalog.find(id)).cwd).toBe('/new')
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('rolls back the family and automatic branch if moving the observed revision fails', async () => {
+  await Effect.gen(function* () {
+    const { filename, catalog, id, worker, request } = yield* checkout
+    using db = new Database(filename)
+
+    db.run(`CREATE TRIGGER reject_move BEFORE UPDATE ON worktree_revisions
+      BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+
+    expect(yield* catalog.storage.reconnect(request).pipe(Effect.flip)).toMatchObject(rejected)
+    expect(Option.getOrThrow(yield* catalog.find(id)).cwd).toBe('/old')
+    expect(Option.getOrThrow(yield* catalog.find(worker)).cwd).toBe('/old')
+    expect(Option.getOrThrow(yield* catalog.branches.find('/old')).owner).toBe(id)
+    expect(yield* catalog.storage.latest('/old')).toEqual(Option.some(observed))
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
+})

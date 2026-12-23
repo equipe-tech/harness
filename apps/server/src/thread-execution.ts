@@ -16,7 +16,6 @@ import type {
   SubmitThreadInput,
   ThreadOutput,
 } from '@harness/contracts/workspace-rpc'
-import type { RunObserver } from '@harness/thread-runtime/run-observation'
 import { threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import type { RuntimeLoop, trackThreadRun } from '@harness/thread-runtime/thread-runtime'
 import type { CommandSessions } from '@harness/tools/command-sessions'
@@ -49,7 +48,6 @@ import {
   cancelledBy,
   clientInputRejection,
   clientSubmission,
-  confirmProgress,
   isAnswered,
   joinAttempt,
   makeContinuations,
@@ -71,10 +69,11 @@ import type { ThreadChanges } from './thread-changes.ts'
 import { makeThreadEnvironment } from './thread-environment.ts'
 import { makeTitleObserver } from './thread-naming.ts'
 import type { automaticThreadTitle } from './thread-naming.ts'
-import { makeThreadOutputs } from './thread-outputs.ts'
+import { executionObserver, makeThreadOutputs } from './thread-outputs.ts'
 import type { ThreadTail } from './thread-outputs.ts'
 import { threadSettingsUpdate } from './thread-settings-update.ts'
 import { unavailable } from './workspace-unavailable.ts'
+import type { WorktreeReclaim } from './worktree-reclaim.ts'
 
 export class ThreadExecution extends Context.Service<
   ThreadExecution,
@@ -140,6 +139,7 @@ export const threadExecutionLayer = <E>(
   runtimeLoop?: RuntimeLoop,
   quota?: QuotaSources,
   trackOverride?: typeof trackThreadRun,
+  recovery?: WorktreeReclaim['Service']['recovery'],
 ) =>
   Layer.effect(
     ThreadExecution,
@@ -159,27 +159,9 @@ export const threadExecutionLayer = <E>(
       const attempt = runAttempt(database, fs, home)
       const { counted, activeRuns, working } = yield* makeExecutionCount(storage)
 
-      const observe: RunObserver['Service'] = (output) => {
-        if (output._tag === 'InputHandoff') {
-          observeTitle(output)
-
-          return
-        }
-
-        outputs.observe(output)
-
-        if (output._tag === 'EventAppended') {
-          confirmProgress(attempts.get(output.threadId), output.event)
-        }
-
-        if (output._tag === 'EventAppended' && output.event._tag === 'TaskFinished') {
-          tasks.taskFinished(output.threadId, output.event.runId)
-        }
-
-        if (output._tag !== 'TextClosed') {
-          changes.publish(output.threadId, output._tag === 'TextDelta' ? 'Text' : 'Durable')
-        }
-      }
+      const observe = executionObserver(outputs, changes, attempts, observeTitle, (id, runId) =>
+        tasks.taskFinished(id, runId),
+      )
 
       const ownershipChanged = (id: ThreadId) => {
         outputs.ownershipChanged(id, attempts.has(id))
@@ -190,6 +172,8 @@ export const threadExecutionLayer = <E>(
       }
 
       const environment = yield* makeThreadEnvironment(database, providers, observe, runtimeLoop)
+      const checkDirectory = recovery?.ensure ?? environment.workingDirectory
+      const rememberDirectory = recovery?.observe ?? (() => Effect.void)
       const track = trackOverride ?? environment.locks.trackThreadRun
 
       const settle = (
@@ -248,6 +232,10 @@ export const threadExecutionLayer = <E>(
             return yield* new WorkspaceError({ reason: 'NotFound' })
           }
 
+          const thread = { ...found.value, id }
+
+          yield* checkDirectory(thread)
+
           const context = yield* environment.runtime(found.value)
           const loop = Context.get(context, AgentLoop)
 
@@ -276,7 +264,8 @@ export const threadExecutionLayer = <E>(
             const retain = yield* track(
               database,
               id,
-              attempt(current, found.value).pipe(
+              (current === first ? Effect.void : checkDirectory(thread)).pipe(
+                Effect.andThen(attempt(current, found.value)),
                 Effect.provideContext(context),
                 Effect.exit,
                 Effect.flatMap((exit) => settle(current, exit, inbox, current !== first)),
@@ -286,6 +275,8 @@ export const threadExecutionLayer = <E>(
             ).pipe(Effect.catchTag('ThreadLockError', () => Effect.as(drop(current), false)))
 
             yield* tasks.wake
+
+            yield* rememberDirectory(thread)
 
             if (!retain || inbox === undefined) {
               return current
@@ -433,7 +424,7 @@ export const threadExecutionLayer = <E>(
             }
 
             if (resumes && clientInputRejection(found) === undefined && !attempts.has(id)) {
-              yield* environment.workingDirectory(found.value)
+              yield* checkDirectory({ ...found.value, id })
 
               yield* Effect.suspend(() =>
                 attempts.has(id) ? Effect.void : Effect.flatMap(continuation(id), Deferred.await),
@@ -447,6 +438,7 @@ export const threadExecutionLayer = <E>(
       const updateSettings = threadSettingsUpdate(database, providers, catalogLayer, fs)
 
       const quotaResumes = yield* makeQuotaResumes(database, quota, {
+        recovery,
         changes,
         busy: (id) => attempts.has(id),
         continuation,

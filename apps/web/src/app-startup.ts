@@ -3,6 +3,7 @@ import type { CreateThread, ThreadDetail } from '@harness/contracts/workspace-rp
 import type { H } from './app-sheet.ts'
 import { AppMessage, startupRetry } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { checkoutRecovery } from './workspace/components/CheckoutRecovery.ts'
 import { failureCopy } from './workspace/new-chat-state.ts'
 import type { PendingMessage } from './workspace/thread-draft.ts'
 import { preparation, startingConversation } from './workspace/workspace-notice.ts'
@@ -42,15 +43,24 @@ export const threadStartup = (
     return startingConversation(h, text, preparation(startup?.request))
   }
 
+  const reason = retry ?? startup.failure
+
+  if (!live) {
+    return startingConversation(h, text, {
+      failure: startupFailureCopy[reason],
+      retry: undefined,
+      remove: undefined,
+    })
+  }
+
   return startingConversation(h, text, {
-    failure: startupFailureCopy[retry ?? startup.failure],
-    retry: live
-      ? AppMessage.RetriedStartup({
-          id,
-          inputId: startup.request.inputId,
-          revision: startup.revision,
-        })
-      : undefined,
-    remove: live ? AppMessage.RequestedDelete({ id }) : undefined,
+    failure: startupFailureCopy[reason],
+    recovery: checkoutRecovery(h, id, reason),
+    retry: AppMessage.RetriedStartup({
+      id,
+      inputId: startup.request.inputId,
+      revision: startup.revision,
+    }),
+    remove: AppMessage.RequestedDelete({ id }),
   })
 }

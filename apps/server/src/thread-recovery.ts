@@ -88,7 +88,16 @@ export const recoverPlacedThread = Effect.fnUntraced(function* (
         return yield* new WorkspaceError({ reason: 'NotFound' })
       }
 
-      yield* execution.checkout.use(saved.value.cwd)
+      const thread = { ...saved.value, id }
+
+      if (
+        thread.project &&
+        (yield* reclaim.recovery.inspect(thread)).failure === 'WorktreeMissing'
+      ) {
+        yield* reclaim.recovery.ensure(thread)
+      }
+
+      yield* execution.checkout.use(thread.cwd)
 
       yield* verifyCheckout(reclaim, request, saved.value)
     }),

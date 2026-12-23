@@ -9,18 +9,11 @@ import type { SqlClient } from 'effect/sql'
 import { onFindError, onUpdateError } from './thread-catalog-error.ts'
 import { storedThreadSettings, ThreadSettingsOpenRun } from './thread-settings.ts'
 
-const ReclaimedWorktree = Schema.Struct({
+export const WorktreeRevision = Schema.Struct({
   path: Schema.NonEmptyString,
   project: Schema.NonEmptyString,
   branch: Schema.NullOr(Schema.NonEmptyString),
   head: Schema.NonEmptyString,
-})
-
-type ReclaimedWorktree = typeof ReclaimedWorktree.Type
-
-const ProjectWorktree = Schema.Struct({
-  project: Schema.NonEmptyString,
-  path: Schema.NonEmptyString,
 })
 
 export const migrateThreadArchives = (sql: SqlClient.SqlClient, archivedColumn: boolean) =>
@@ -64,20 +57,9 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
       SELECT id FROM threads WHERE id = ${id} OR coordinator = ${id} ORDER BY id
     `.pipe(Effect.map((rows) => rows.map((row) => row.id)))
 
-  const idleWorktrees = SqlSchema.findAll({
-    Request: Schema.Void,
-    Result: ProjectWorktree,
-    execute: () => sql`
-      SELECT project, cwd AS path FROM threads
-      WHERE project IS NOT NULL AND cwd <> project
-      GROUP BY project, cwd HAVING SUM(archived_at IS NULL) = 0
-      ORDER BY project, cwd
-    `,
-  })
-
   const reclaimed = SqlSchema.findOneOption({
     Request: Schema.String,
-    Result: ReclaimedWorktree,
+    Result: WorktreeRevision,
     execute: (path) =>
       sql`SELECT path, project, branch, head FROM reclaimed_worktrees WHERE path = ${path}`,
   })
@@ -142,10 +124,9 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
         Effect.asVoid,
         Effect.mapError(onUpdateError),
       ),
-    idleWorktrees: idleWorktrees(undefined).pipe(Effect.mapError(onFindError)),
     worktreeUsers: (path: string, real: string) =>
       worktreeUsers({ path, real }).pipe(Effect.mapError(onFindError)),
-    recordReclaim: ({ path, project, branch, head }: ReclaimedWorktree) =>
+    recordReclaim: ({ path, project, branch, head }: typeof WorktreeRevision.Type) =>
       sql`
         INSERT INTO reclaimed_worktrees (path, project, branch, head)
         VALUES (${path}, ${project}, ${branch}, ${head})

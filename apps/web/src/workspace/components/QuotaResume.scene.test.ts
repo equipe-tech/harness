@@ -147,7 +147,9 @@ test('continues the paused run on a connected model from the other provider', ()
     .toHaveText('Continue with GPT-PICKED')
     .click(continueWith)
 
-  expect(scene.pending.at(-1)?.command.args).toEqual({
+  const original = scene.pending.at(-1)?.command.args
+
+  expect(original).toEqual({
     ...target,
     inputId: expect.any(String),
     model: 'gpt-picked',
@@ -163,4 +165,12 @@ test('continues the paused run on a connected model from the other provider', ()
     .toHaveText('Could not continue with the other model. Try again.')
     .expect(continueWith)
     .toBeDisabled(false)
+    .click(continueWith)
+    .fail(ContinueOnModel, new WorkspaceError({ reason: 'BranchMissing' }))
+    .expect(HtmlLocator.role('group', { name: 'Checkout recovery' }))
+    .toExist()
+    .click(continueWith)
+    .expectExact(ContinueOnModel)
+
+  expect(scene.pending.at(-1)?.command.args).toEqual(original)
 })
