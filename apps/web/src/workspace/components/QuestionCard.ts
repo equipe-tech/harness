@@ -17,7 +17,9 @@ import { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
+import { accountGuidance, checkoutFailureText } from '../checkout-failure.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { checkoutRecovery } from './CheckoutRecovery.ts'
 
 export class AnswerThreadQuestion extends Command.Service<AnswerThreadQuestion>()(
   'workspace/AnswerThreadQuestion',
@@ -60,13 +62,22 @@ type Reason = WorkspaceError['reason']
 
 const failureCopy = new Map<Reason, string>([
   ['InvalidInput', 'This answer could not be accepted. The question may be closed.'],
+  ['InvalidSettings', 'Check this thread’s working folder and model settings before retrying.'],
+  ['InvalidAccount', accountGuidance],
+  ['Busy', 'This thread is busy. Try again in a moment.'],
+  ['Archived', 'Unarchive the thread before replying.'],
+  ['OpenRun', 'Another run is active. Wait for it to finish before retrying.'],
   ['NotFound', 'This thread no longer exists.'],
   ['Unauthorized', 'Unlock Harness again to answer.'],
   ['ReadOnly', 'This workspace is read-only.'],
 ])
 
-const failureText = (reason: Reason) =>
-  failureCopy.get(reason) ?? 'Could not send the answer. Try again.'
+const failureText = (reason: Reason, dismissed: boolean) =>
+  checkoutFailureText(reason) ??
+  failureCopy.get(reason) ??
+  (dismissed
+    ? 'Could not dismiss the question. Try again.'
+    : 'Could not send the answer. Try again.')
 
 export const QuestionCardMessage = UiSchema.TaggedEnum({
   PickedTab: { index: Schema.Number },
@@ -160,7 +171,7 @@ const tooLong = ({ questions }: Props, model: Model) =>
 
 const noticeOf = (props: Props, model: Model) => {
   if (model.failure !== null) {
-    return failureText(model.failure)
+    return failureText(model.failure, model.dismissed)
   }
 
   return tooLong(props, model) ? 'Shorten your answers to send them.' : undefined
@@ -260,9 +271,11 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
       return h.div.class('question-area')
     }
 
+    const recovery = h.props.live && checkoutRecovery(h, h.props.id, model.failure)
+    const notice = noticeOf(h.props, model)
+
     return h.div.class('question-area').children(
-      noticeOf(h.props, model) !== undefined &&
-        h.p.class('composer-notice').attr('role', 'alert').children(noticeOf(h.props, model)),
+      recovery || (notice && h.p.class('composer-notice').attr('role', 'alert').children(notice)),
       h.div
         .class('question-card')
         .attr('aria-busy', `${model.sending}`)
@@ -327,20 +340,22 @@ const questionActions = (h: H, props: Props, model: Model) => {
   const { live } = props
   const last = model.active === props.questions.length - 1
   const answered = answeredAt(model.drafts, model.active)
+  const dismissing = model.sending && model.dismissed
+  const submitting = last && model.sending && !model.dismissed
 
   return h.div.class('question-actions').children(
     h.button
       .class(buttonClass({ variant: 'ghost' }))
-      .attr('type', 'button')
+      .attrs({ type: 'button', 'aria-busy': `${dismissing}` })
       .disabled(!live || model.sending)
       .on('click', () => QuestionCardMessage.PressedDismiss({ newInputId: freshInputId() }))
-      .children('Dismiss'),
+      .children(dismissing ? 'Dismissing…' : 'Dismiss'),
     h.button
       .class(buttonClass({}))
-      .attrs({ type: 'button', 'aria-busy': `${last && model.sending}` })
+      .attrs({ type: 'button', 'aria-busy': `${submitting}` })
       .disabled(last && (!live || model.sending || replyOf(props, model) === undefined))
       .on('click', () => QuestionCardMessage.PressedPrimary({ newInputId: freshInputId() }))
-      .children(primaryLabel(last, answered)),
+      .children(submitting ? 'Submitting…' : primaryLabel(last, answered)),
   )
 }
 

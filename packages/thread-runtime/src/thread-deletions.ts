@@ -99,8 +99,6 @@ export const storedThreadDeletions = (
               yield* sql`DELETE FROM thread_events WHERE thread_id IN ${sql.in(removed)}`
             }
 
-            yield* sql`DELETE FROM threads WHERE id = ${id} OR coordinator = ${id}`
-
             if (discard !== null) {
               yield* sql`
                 INSERT INTO discarded_worktrees (path, project, losses, revision)
@@ -109,6 +107,8 @@ export const storedThreadDeletions = (
                   losses = excluded.losses, revision = excluded.revision
               `
             }
+
+            yield* sql`DELETE FROM threads WHERE id = ${id} OR coordinator = ${id}`
 
             yield* Effect.forEach(removed, purge, { discard: true })
 

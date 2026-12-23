@@ -7,7 +7,7 @@ import {
   WatchBackgroundCommands,
   WatchBackgroundLog,
 } from './background-command.ts'
-import { ProjectCheckout } from './checkout.ts'
+import { checkoutRpcs } from './checkout-rpc.ts'
 import { GitHubSignIn, GitHubStatus } from './github-connection.ts'
 import { GitHubPreview, GitHubRemote, GitHubTarget } from './github-links.ts'
 import {
@@ -264,6 +264,7 @@ const GitHubRepositoryRequest = Schema.UndefinedOr(
 )
 
 export const WorkspaceRpc = RpcGroup.make(
+  ...checkoutRpcs,
   ...memoryRpcs,
   DeleteBackgroundCommand,
   GetThreadAlertPreviews,
@@ -404,11 +405,6 @@ export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('SetDefaultFolder', {
     payload: { path: FolderPath },
     success: ProjectDefaults,
-    error: WorkspaceError,
-  }),
-  Rpc.make('GetProjectCheckout', {
-    payload: { project: Schema.NonEmptyString },
-    success: ProjectCheckout,
     error: WorkspaceError,
   }),
   Rpc.make('SearchFiles', {

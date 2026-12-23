@@ -2,9 +2,12 @@ import type { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { TurnItem } from '@harness/contracts/turn-item'
 import type { ThreadOutput, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { RunOutput } from '@harness/thread-runtime/run-observation'
+import type { RunObserver, RunOutput } from '@harness/thread-runtime/run-observation'
 import { Effect, Option, Queue, Stream } from 'effect'
 
+import { confirmProgress } from './thread-attempt.ts'
+import type { Attempt } from './thread-attempt.ts'
+import type { ThreadChanges } from './thread-changes.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 type Signal = RunOutput | { readonly _tag: 'OwnershipChanged' }
@@ -395,5 +398,35 @@ export const makeThreadOutputs = () => {
 
       signal(id, { _tag: 'OwnershipChanged' })
     },
+  }
+}
+
+export const executionObserver = (
+  outputs: ReturnType<typeof makeThreadOutputs>,
+  changes: ThreadChanges,
+  attempts: ReadonlyMap<ThreadId, Attempt>,
+  observeTitle: RunObserver['Service'],
+  taskFinished: (id: ThreadId, runId: RunId) => void,
+): RunObserver['Service'] => {
+  return (output) => {
+    if (output._tag === 'InputHandoff') {
+      observeTitle(output)
+
+      return
+    }
+
+    outputs.observe(output)
+
+    if (output._tag === 'EventAppended') {
+      confirmProgress(attempts.get(output.threadId), output.event)
+    }
+
+    if (output._tag === 'EventAppended' && output.event._tag === 'TaskFinished') {
+      taskFinished(output.threadId, output.event.runId)
+    }
+
+    if (output._tag !== 'TextClosed') {
+      changes.publish(output.threadId, output._tag === 'TextDelta' ? 'Text' : 'Durable')
+    }
   }
 }

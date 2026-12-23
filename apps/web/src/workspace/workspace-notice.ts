@@ -2,6 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { CreateThread, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Option } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
@@ -18,12 +19,17 @@ export const pendingBubble = <M>(h: Html.H<M>, text: string) =>
 export const preparation = (request: CreateThread | undefined) =>
   request?.checkout._tag === 'NewWorktree' ? 'Preparing worktree…' : 'Starting chat…'
 
-export const startingConversation = <M>(
+export const startingConversation = <M, R = never>(
   h: Html.H<M>,
   text: string | undefined,
   status:
     | string
-    | { readonly failure: string; readonly retry: M | undefined; readonly remove: M | undefined },
+    | {
+        readonly failure: string
+        readonly recovery?: View.Content<M, R> | undefined
+        readonly retry: M | undefined
+        readonly remove: M | undefined
+      },
 ) =>
   h.section
     .class('timeline')
@@ -33,7 +39,8 @@ export const startingConversation = <M>(
         text !== undefined && pendingBubble(h, text),
         typeof status === 'string'
           ? h.p.class('workspace-notice').attr('role', 'status').children(status)
-          : h.p.class('workspace-notice').attr('role', 'alert').children(status.failure),
+          : (status.recovery ??
+              h.p.class('workspace-notice').attr('role', 'alert').children(status.failure)),
         typeof status !== 'string' &&
           status.retry !== undefined &&
           h.div.children(

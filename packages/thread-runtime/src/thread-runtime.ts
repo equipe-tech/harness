@@ -42,6 +42,7 @@ import { markSavedThreadRead } from './thread-read-sequence.ts'
 import { storedThreadSettings } from './thread-settings.ts'
 import type { ThreadSettingsOpenRun } from './thread-settings.ts'
 import { storedThreadStarts } from './thread-starts.ts'
+import { storedThreadStorage } from './thread-storage.ts'
 import { storedWorkspaceSettings } from './workspace-settings.ts'
 
 const StoredThread = Schema.Struct({
@@ -118,6 +119,7 @@ export class ThreadCatalog extends Context.Service<
     readonly memory: ReturnType<typeof storedMemory>
     readonly archives: ThreadArchives
     readonly starts: ReturnType<typeof storedThreadStarts>
+    readonly storage: ReturnType<typeof storedThreadStorage>
     readonly branches: ThreadBranches
     readonly deletions: ThreadDeletions
     readonly organization: ThreadOrganization
@@ -215,6 +217,7 @@ const makeThreadCatalog = Effect.gen(function* () {
 
   return ThreadCatalog.of({
     starts: storedThreadStarts(sql, savedProjects.includes),
+    storage: storedThreadStorage(sql),
     create: ({ startId, project, origin, account, automaticBranch, ...thread }) => {
       const id = startId ?? ThreadId.make(crypto.randomUUID())
 

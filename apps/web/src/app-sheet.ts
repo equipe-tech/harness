@@ -443,6 +443,7 @@ const renderDraft = (
   const context = threadCommandContext(thread, state, summary)
   const { stop, archive } = context
   const stopping = stopBlocksRun(stop, runId)
+  const { recovery, notice } = composerNotice(thread, draft, stop, save.failure, archive.error)
 
   return {
     message: draft.message,
@@ -457,11 +458,10 @@ const renderDraft = (
     sending: draft.sending,
     running: thread.status === 'Running',
     ...retryActions(id, draft, retry),
+    recovery,
     stopping,
     picker: state.preferences.models.picker,
-    notice:
-      outboxNotice(draft, state.manualNavigation) ??
-      composerNotice(thread, draft, stop, save.failure, archive.error),
+    notice: outboxNotice(draft, state.manualNavigation) ?? notice,
     edit: (message: MessageDraft, caret: Caret, rejected: ReadonlyArray<FileRejection>) =>
       AppMessage.EditedDraft({ id, message, caret, rejected }),
     moved: (caret: Caret) => AppMessage.MovedCaret({ id, caret }),

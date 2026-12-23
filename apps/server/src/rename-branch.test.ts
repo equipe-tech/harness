@@ -13,6 +13,7 @@ import { run, threadProject } from './scenario.test-utils.ts'
 import { allocateWorktree } from './worktree-allocation.ts'
 import { waitingForName } from './worktree-placement.fixture.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
+import { archivedCheckout } from './worktree-storage-inspection.ts'
 
 const commit = [
   '-c',
@@ -81,7 +82,10 @@ const scenario = Effect.gen(function* () {
 
   const thread = { project, cwd: path }
 
-  const archive = catalog.archives.archive(owner, 1).pipe(Effect.andThen(reclaim.reclaim(thread)))
+  const archive = archivedCheckout(fs, thread).pipe(
+    Effect.flatMap((identity) => catalog.archives.archive(owner, 1, identity)),
+    Effect.andThen(reclaim.reclaim(thread)),
+  )
 
   const restore = reclaim.restore(thread, catalog.archives.unarchive(owner))
 
