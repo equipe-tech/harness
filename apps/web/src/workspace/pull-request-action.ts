@@ -65,6 +65,8 @@ export const mergeLanding = (pullRequest: PullRequest): ReadonlyArray<PullReques
 
 const agent = (action: AgentAction) => ({ _tag: 'Agent' as const, action })
 
+export const waitingForReview = 'Waiting for review'
+
 const waiting = (text: string) => ({ _tag: 'Waiting' as const, text })
 
 const merge = (pullRequest: PullRequest) => ({
@@ -155,7 +157,7 @@ const waitingState = (pullRequest: PullRequest): PullRequestAction => {
   }
 
   if (landing.some(({ review }) => review === 'Required')) {
-    return waiting('Waiting for review')
+    return waiting(waitingForReview)
   }
 
   if (!pullRequest.usesQueue && merges('Blocked')) {

@@ -4,6 +4,7 @@ import type { Scope } from 'effect'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { waitingForReview } from '../pull-request-action.ts'
 import type { PullRequestAction } from '../pull-request-action.ts'
 import { stateNames } from '../pull-request-label.ts'
 import { pullRequestKey } from '../pull-request-state.ts'
@@ -34,10 +35,10 @@ const reviewTones = {
 
 const reviewFact = (
   { review, unresolved }: PullRequest,
-  waiting: boolean,
+  waiting: string | undefined,
 ): CardFact | undefined => {
   const text = [
-    review === 'Required' && waiting ? undefined : reviewNames[review],
+    review === 'Required' && waiting === waitingForReview ? undefined : reviewNames[review],
     unresolved > 0 && `${unresolved} unresolved ${unresolved === 1 ? 'comment' : 'comments'}`,
   ]
     .filter(Boolean)
@@ -73,7 +74,7 @@ const facts = (
     restack === null ? undefined : { tone: 'Progress' as const, text: restackTexts[restack] },
     mergeFacts(pullRequest),
     blocker && { tone: 'Failed' as const, text: `Blocked by #${blocker.number}` },
-    reviewFact(pullRequest, waiting !== undefined),
+    reviewFact(pullRequest, waiting),
     waiting === undefined ? undefined : { tone: 'Quiet' as const, text: waiting },
   ].filter((fact) => fact !== undefined)
 }
