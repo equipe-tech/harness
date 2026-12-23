@@ -208,3 +208,68 @@ test('moves keyboard focus to the fold when its content folds or collapses', asy
 
   expect(await page.evaluate('document.activeElement === fold()')).toBe(true)
 })
+
+test('restores the focused copy button after revealing a repaginated answer', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
+
+  await open(page, 'data-answers')
+
+  expect(await readAt(page, 1240)).toBe(true)
+
+  await page.evaluate(`(() => {
+    window.copy = () => latest().querySelector('[data-entry="1240"] .copy-action button')
+    copy().focus({ preventScroll: true })
+    document.querySelector('#finish').click()
+  })()`)
+
+  expect(await waitFor(page, 'fold() && copy() && document.activeElement === copy()')).toBe(true)
+})
+
+const focusLongFold = async (page: Bun.WebView) => {
+  await open(page, 'data-completed data-intermediate="110"')
+
+  await page.click('.turn-latest .run-fold')
+
+  expect(
+    await waitFor(page, 'fold()?.ariaExpanded === "true" && document.activeElement === fold()'),
+  ).toBe(true)
+}
+
+test('reveals the focused fold when a new turn moves it into virtual history', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
+
+  await focusLongFold(page)
+
+  await page.evaluate('document.querySelector("#prompt").click()')
+
+  expect(
+    await waitFor(
+      page,
+      `document.activeElement.matches('[data-history-window="History"] [data-fold="602"]')`,
+    ),
+  ).toBe(true)
+})
+
+test('cancels pending focus restoration when focus moves outside the conversation', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
+
+  await focusLongFold(page)
+
+  await page.evaluate(`(() => {
+    timeline.addEventListener('harness:reveal-turn', () => {
+      const other = document.querySelector('#append')
+      other.focus()
+      other.blur()
+    }, { once: true })
+    document.querySelector('#prompt').click()
+  })()`)
+
+  expect(
+    await waitFor(
+      page,
+      `timeline.querySelector('[data-history-window="History"] [data-fold="602"]')`,
+    ),
+  ).toBe(true)
+
+  expect(await page.evaluate('document.activeElement === document.body')).toBe(true)
+})

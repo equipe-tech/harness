@@ -35,6 +35,12 @@ const foldPlace = (fold: number, top?: number): Wanted => ({
   top,
 })
 
+const entryPlace = (entry: number, top?: number): Wanted => ({
+  selector: `[data-entry="${entry}"]`,
+  reveal: entry,
+  top,
+})
+
 const holding = (folds: ReadonlyArray<Fold>, entry: number | undefined) =>
   entry === undefined
     ? undefined
@@ -48,12 +54,12 @@ const keepReadingPlace = (
   let seen: ReadonlyArray<Seen> = []
   let focus: Focus | undefined
   let wanted: Wanted | undefined
+  let pendingFocus: { place: Wanted; control: number } | undefined
   let latestTop: number | undefined
 
   const find = (selector: string) => timeline.querySelector<HTMLElement>(selector)
   const latestNode = () => find(':scope > .timeline-content > .turn-latest')
   const entryNode = (entry: number) => find(`[data-entry="${entry}"]`)
-  const foldNode = (fold: number | undefined) => find(`[data-fold="${fold}"]`)
 
   const offsetOf = (node: HTMLElement) =>
     node.getBoundingClientRect().top - timeline.getBoundingClientRect().top
@@ -135,9 +141,7 @@ const keepReadingPlace = (
     const fold = holding(folds, first.entry)
 
     wanted =
-      fold?.expanded === false
-        ? foldPlace(fold.sequence)
-        : { selector: `[data-entry="${first.entry}"]`, reveal: first.entry, top: first.top }
+      fold?.expanded === false ? foldPlace(fold.sequence) : entryPlace(first.entry, first.top)
   }
 
   const keepLatestTurn = () => {
@@ -162,22 +166,45 @@ const keepReadingPlace = (
     }
   }
 
-  const refocus = (folds: ReadonlyArray<Fold>) => {
+  const restoreFocus = () => {
     const { activeElement, body } = timeline.ownerDocument
 
-    if (focus === undefined || focus.node.isConnected || activeElement !== body) {
+    if (pendingFocus === undefined || activeElement !== body) {
+      return
+    }
+
+    const { place, control } = pendingFocus
+    const row = find(place.selector)
+
+    if (row !== null) {
+      pendingFocus = undefined
+
+      const target = controls(row)[control] ?? row
+
+      target.focus({ preventScroll: true })
+    }
+  }
+
+  const refocus = (folds: ReadonlyArray<Fold>) => {
+    if (focus === undefined || focus.node.isConnected) {
       return
     }
 
     const { fold, entry, control } = focus
-    const same = entry === undefined ? null : entryNode(entry)
+    const group = holding(folds, entry)
+    const button = fold ?? (group?.expanded === false ? group.sequence : undefined)
 
-    const target =
-      same === null
-        ? foldNode(fold ?? holding(folds, entry)?.sequence)
-        : (controls(same)[control] ?? same)
+    if (button !== undefined) {
+      pendingFocus = { place: foldPlace(button), control: 0 }
+    } else if (entry !== undefined) {
+      pendingFocus = { place: entryPlace(entry), control }
+    }
 
-    target?.focus({ preventScroll: true })
+    restoreFocus()
+
+    if (pendingFocus !== undefined) {
+      timeline.dispatchEvent(new CustomEvent(events.reveal, { detail: pendingFocus.place.reveal }))
+    }
   }
 
   timelineGlide(timeline, signal, () => {
@@ -202,9 +229,17 @@ const keepReadingPlace = (
     { capture: true, signal },
   )
 
-  timeline.addEventListener(
+  timeline.ownerDocument.addEventListener(
     'focusin',
     (event) => {
+      pendingFocus = undefined
+
+      focus = undefined
+
+      if (!event.composedPath().includes(timeline)) {
+        return
+      }
+
       const node = within(focusable, event)
 
       if (node === undefined) {
@@ -238,6 +273,8 @@ const keepReadingPlace = (
   timeline.addEventListener('scroll', look, { passive: true, signal })
 
   timeline.addEventListener(events.rendered, showWanted, { signal })
+
+  timeline.addEventListener(events.rendered, restoreFocus, { signal })
 
   const resizes = new ResizeObserver(() => {
     showWanted()
