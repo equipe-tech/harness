@@ -82,6 +82,17 @@ const reasons: Record<WorkspaceError['reason'], string> = {
   Unauthorized: 'The Harness server rejected the access token.',
   Busy: 'The thread is busy with another run.',
   InvalidSettings: 'The Harness server rejected the thread settings.',
+  WorkingDirectoryMissing: 'The saved working directory is missing. Reconnect it in Harness.',
+  RepositoryUnavailable:
+    'The project repository is unavailable. Check its location and permissions.',
+  WorktreeMissing: 'The worktree is missing. Restore it in Harness before retrying.',
+  WorktreeConflict: 'The checkout does not match this thread. Review its location in Harness.',
+  RemoteUnavailable: 'Could not fetch the branch. Check the remote and your access.',
+  RemoteBranchMissing: 'The original branch is not on the remote. Choose another recovery source.',
+  BranchMissing: 'The original branch could not be verified. Choose a recovery source in Harness.',
+  PermissionDenied: 'The server cannot access this checkout. Check its permissions.',
+  InsufficientDiskSpace: 'Free disk space on the server and retry.',
+  ModelUnavailable: 'The saved model is unavailable. Choose a different model.',
   InvalidAccount: 'The account is no longer connected to the provider of the model.',
   InvalidInput: 'The Harness server rejected the input.',
   InvalidAttachmentType: 'Attach a PNG, JPEG, GIF, or WebP image.',
@@ -117,7 +128,8 @@ const savedDirectoryMessage = (cwd: string) =>
   })
 
 export const threadErrorMessage = (error: WorkspaceError, cwd: string | undefined) =>
-  error.reason === 'InvalidSettings' && cwd !== undefined
+  (error.reason === 'InvalidSettings' || error.reason === 'WorkingDirectoryMissing') &&
+  cwd !== undefined
     ? Effect.map(savedDirectoryMessage(cwd), (message) => message ?? workspaceErrorMessage(error))
     : Effect.succeed(workspaceErrorMessage(error))
 

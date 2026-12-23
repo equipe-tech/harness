@@ -7,6 +7,7 @@ import {
   WatchBackgroundCommands,
   WatchBackgroundLog,
 } from './background-command.ts'
+import { checkoutRpcs } from './checkout-rpc.ts'
 import { GitHubSignIn, GitHubStatus } from './github-connection.ts'
 import { GitHubPreview, GitHubRemote, GitHubTarget } from './github-links.ts'
 import {
@@ -256,6 +257,7 @@ const GitHubRepositoryRequest = Schema.UndefinedOr(
 )
 
 export const WorkspaceRpc = RpcGroup.make(
+  ...checkoutRpcs,
   ...memoryRpcs,
   DeleteBackgroundCommand,
   GetThreadAlertPreviews,

@@ -30,6 +30,7 @@
     "./timeline-patch": "./src/timeline-patch.ts",
     "./turn-item": "./src/turn-item.ts",
     "./workspace-rpc": "./src/workspace-rpc.ts",
+    "./workspace-repair": "./src/workspace-repair.ts",
     "./workspace-sync": "./src/workspace-sync.ts"
   },
   "dependencies": {

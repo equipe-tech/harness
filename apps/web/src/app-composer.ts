@@ -23,7 +23,7 @@ import {
   openedChat,
 } from './app-thread-navigation.ts'
 import type { PickedImage } from './workspace/attachment-draft.ts'
-import { CancelThreadRun, UploadImage } from './workspace/components/Composer.ts'
+import { CancelThreadRun } from './workspace/components/Composer.ts'
 import { hasDrawerChoice } from './workspace/components/ComposerDrawer.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
 import {
@@ -31,6 +31,7 @@ import {
   startedArchiveChange,
   withoutArchiveError,
 } from './workspace/components/ThreadArchive.ts'
+import { UploadImage } from './workspace/components/UploadImage.ts'
 import { commandMessage } from './workspace/composer-commands.ts'
 import {
   closedTrigger,

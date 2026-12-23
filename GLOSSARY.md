@@ -195,6 +195,10 @@ _Avoid_: Event, block, part
 The steps of a run between two messages in the timeline: reasoning, tool calls, retries, compactions, and loaded directory instructions. It folds to a one-line summary when its run moves on.
 _Avoid_: Tool log, activity, turn
 
+**Run fold**:
+The timeline row that groups the work and intermediate assistant messages of a run that ended successfully, placed before its final answer. It is presentation only: the browser derives it from the server's final answer marker and never writes it to history. It can contain work blocks, each of which covers only the steps between two messages.
+_Avoid_: Turn fold, round, work block
+
 **Input attachment**:
 An image supplied with a user message. Its name and digest remain in thread history even if a request does not send the bytes.
 

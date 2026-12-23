@@ -9,7 +9,7 @@ export class GitFailure extends Data.TaggedError('GitFailure')<{
   readonly output: string
 }> {}
 
-const gitProcess = (cwd: string) =>
+export const gitProcess = (cwd: string) =>
   ({
     cwd,
     stdin: 'ignore',

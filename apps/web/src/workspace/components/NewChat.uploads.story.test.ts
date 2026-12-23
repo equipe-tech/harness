@@ -12,8 +12,8 @@ import { DraftImage, ImageKey } from '../attachment-draft.ts'
 import { blankNewChatDraft } from '../new-chat-draft.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
 import { ChipEditor } from './ChipEditor.ts'
-import { UploadImage } from './Composer.ts'
 import { CreateThread, NewChatEvents, NewChatNoDeps } from './NewChat.ts'
+import { UploadImage } from './UploadImage.ts'
 
 test('restoring New chat resumes only the unfinished image and sends both attachment IDs in order', () => {
   const first = DraftImage.Uploaded({

@@ -1,7 +1,6 @@
 import { Schema } from 'effect'
 import { Rpc } from 'effect/rpc'
 
-import { ProjectCheckout } from './checkout.ts'
 import {
   FolderPath,
   ProjectChoice,
@@ -60,11 +59,6 @@ export const projectRpcs = [
   Rpc.make('SetDefaultFolder', {
     payload: { path: FolderPath },
     success: ProjectDefaults,
-    error: WorkspaceError,
-  }),
-  Rpc.make('GetProjectCheckout', {
-    payload: { project: Schema.NonEmptyString },
-    success: ProjectCheckout,
     error: WorkspaceError,
   }),
 ] as const

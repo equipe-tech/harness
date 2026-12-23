@@ -35,6 +35,7 @@ import { ThreadExecution } from './thread-execution.ts'
 import { ThreadOrganization } from './thread-organization.ts'
 import { makeThreadWatchReads, watchThread } from './thread-watch.ts'
 import { makeTimelineBases } from './timeline-bases.ts'
+import { WorkspaceMaintenance } from './workspace-maintenance.ts'
 import { WorkspaceMemory } from './workspace-memory.ts'
 import { workspaceFrames } from './workspace-stream.ts'
 import { makeWorkspaceFeed } from './workspace-watch.ts'
@@ -86,6 +87,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const folders = yield* ProjectFolders
         const naming = yield* ProjectNamingStore
         const memory = yield* WorkspaceMemory
+        const maintenance = yield* WorkspaceMaintenance
         const creation = yield* ThreadCreation
         const archive = yield* ThreadArchive
         const deletion = yield* ThreadDeletion
@@ -104,6 +106,11 @@ export const workspaceHandlers = (live: boolean, port: number) =>
 
         return {
           GetMemory: ({ project }) => memory.read(project),
+          GetCheckout: ({ id }) => maintenance.inspect(id),
+          RepairCheckout: maintenance.repair,
+          GetStorage: () => maintenance.storage,
+          SetStoragePolicy: maintenance.configure,
+          CleanStorage: maintenance.clean,
           UpdateMemory: memory.update,
           GetMemoryEvidence: memory.evidence,
           GetServerStatus: () => status.read(port),

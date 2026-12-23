@@ -1,0 +1,281 @@
+import { expect, test } from 'bun:test'
+
+import { ThreadId } from '@harness/contracts/ids'
+import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
+
+import { conversationPages } from './conversation-pages.ts'
+
+type Tool = Extract<WorkStep, { _tag: 'Tool' }>
+
+const user = (sequence: number, sentAt = 1000) =>
+  ({ _tag: 'Message', sequence, role: 'User', text: 'Go.', sentAt }) as const
+
+const joined = (sequence: number) => ({ ...user(sequence), joined: true }) as const
+
+const said = (sequence: number) =>
+  ({ _tag: 'Message', sequence, role: 'Assistant', text: 'Looking.', sentAt: null }) as const
+
+const final = (sequence: number, sentAt: number | null = null) =>
+  ({ ...said(sequence), sentAt, final: true }) as const
+
+const tool = (sequence: number, step: Partial<Tool> = {}): Tool => ({
+  _tag: 'Tool',
+  sequence,
+  kind: 'Read',
+  name: 'read',
+  target: 'src',
+  status: 'Completed',
+  startedAt: null,
+  finishedAt: null,
+  ...step,
+})
+
+const work = (
+  sequence: number,
+  steps: ReadonlyArray<WorkStep> = [tool(sequence)],
+  startedAt: number | null = null,
+  finishedAt: number | null = null,
+) => ({ _tag: 'Work', sequence, steps, open: false, startedAt, finishedAt }) as const
+
+const thread = (
+  timeline: ReadonlyArray<TimelineEntry>,
+  coordinator?: ThreadDetail['coordinator'],
+): ThreadDetail => ({
+  id: ThreadId.make('thread'),
+  ...(coordinator && { coordinator }),
+  project: '/workspace',
+  projectName: 'Workspace',
+  title: 'Inspect',
+  provider: 'Codex',
+  status: 'Done',
+  lastActivityAt: null,
+  sequence: 100,
+  runStartedAt: null,
+  model: 'codex',
+  thinking: 'medium',
+  speed: 'standard',
+  timeline,
+})
+
+const pagesOf = ({ history, latest }: ReturnType<typeof conversationPages>) => [
+  ...history.items,
+  ...latest.items,
+]
+
+const keys = (pages: ReturnType<typeof conversationPages>) => pagesOf(pages).map(({ key }) => key)
+
+const rows = (pages: ReturnType<typeof conversationPages>) =>
+  pagesOf(pages)
+    .flatMap((page) => page.rows)
+    .map((row) => (row._tag === 'RunFold' ? `fold ${row.sequence}` : row.sequence))
+
+const folds = (pages: ReturnType<typeof conversationPages>) =>
+  pagesOf(pages)
+    .flatMap((page) => page.rows)
+    .filter((row) => row._tag === 'RunFold')
+
+const details = (timeline: ReadonlyArray<TimelineEntry>) =>
+  folds(conversationPages(thread(timeline), 'Summary')).map(({ detail }) => detail)
+
+test('folds a finished run behind one row and leaves every part of the final answer visible', () => {
+  const pages = conversationPages(
+    thread([user(1), said(2), work(3), said(4), work(5), final(6, 93_000), final(7, 94_000)]),
+    'Summary',
+  )
+
+  expect(rows(pages)).toEqual([1, 'fold 2', 6, 7])
+
+  expect(folds(pages)).toEqual([
+    {
+      _tag: 'RunFold',
+      sequence: 2,
+      through: 5,
+      expanded: false,
+      title: 'Worked for 1m 32s',
+      detail: '2 calls',
+    },
+  ])
+
+  expect(pages.latest.candidates).toEqual([0, 1, 2])
+})
+
+test('leaves running and stopped runs itemized, also before a later successful run', () => {
+  const running = thread([user(1), said(2), work(3), said(4)])
+
+  const stopped = thread([
+    user(1),
+    said(2),
+    work(3),
+    { _tag: 'RunStopped', sequence: 4, cause: 'Cancelled' },
+    user(5),
+    final(6),
+  ])
+
+  expect(rows(conversationPages(running, 'Summary'))).toEqual([1, 2, 3, 4])
+
+  expect(rows(conversationPages(stopped, 'Summary'))).toEqual([1, 2, 3, 4, 5, 6])
+})
+
+test('folds every turn of a steered run once its last turn has the final answer', () => {
+  const steered = thread([user(1), said(2), work(3), joined(4), said(5), work(6), final(7)])
+
+  expect(rows(conversationPages(steered, 'Recent'))).toEqual([1, 'fold 2', 4, 'fold 5', 7])
+})
+
+test('keeps the only reply of a run without a final answer when a later run succeeds', () => {
+  const separate = thread([user(1), said(2), user(3), said(4), final(5)])
+
+  expect(rows(conversationPages(separate, 'Recent'))).toEqual([1, 2, 3, 'fold 4', 5])
+})
+
+test('keeps an answer between two folds and does not count the wait for it', () => {
+  const question = tool(4, { kind: 'Question', startedAt: 11_000 })
+
+  const pages = conversationPages(
+    thread([
+      user(1),
+      said(2),
+      work(3, [tool(3), question], 2000, 500_000),
+      {
+        _tag: 'Answer',
+        sequence: 5,
+        questions: ['Which?'],
+        reply: { _tag: 'Text', text: 'A' },
+        at: 600_000,
+      },
+      { ...said(6), sentAt: 610_000 },
+      work(7, [tool(7)], 611_000, 615_000),
+      final(8, 620_000),
+    ]),
+    'Summary',
+  )
+
+  expect(rows(pages)).toEqual([1, 'fold 2', 5, 'fold 6', 8])
+
+  expect(folds(pages).map(({ title }) => title)).toEqual(['Worked for 10s', 'Worked for 20s'])
+})
+
+test('does not fold a single visible work block', () => {
+  const hidden = work(3, [tool(3, { kind: 'Question' })])
+  const timeline = [user(1), work(2), hidden, final(4)]
+
+  expect(rows(conversationPages(thread(timeline), 'Summary'))).toEqual([1, 2, 4])
+
+  expect(rows(conversationPages(thread(timeline, ThreadId.make('parent')), 'Summary'))).toEqual([
+    1,
+    'fold 2',
+    4,
+  ])
+})
+
+test('expands folds in Full and applies a choice only in the display where it was made', () => {
+  const finished = thread([user(1), said(2), work(3), final(4)])
+  const closedInFull = { 2: { display: 'Full', expanded: false } } as const
+  const openedInSummary = { 2: { display: 'Summary', expanded: true } } as const
+
+  expect(rows(conversationPages(finished, 'Full'))).toEqual([1, 'fold 2', 2, 3, 4])
+
+  expect(rows(conversationPages(finished, 'Full', closedInFull))).toEqual([1, 'fold 2', 4])
+
+  expect(rows(conversationPages(finished, 'Summary', openedInSummary))).toEqual([
+    1,
+    'fold 2',
+    2,
+    3,
+    4,
+  ])
+
+  expect(rows(conversationPages(finished, 'Recent', openedInSummary))).toEqual([1, 'fold 2', 4])
+
+  expect(rows(conversationPages(finished, 'Zen', openedInSummary))).toEqual([1, 4])
+})
+
+test('toggles a fold without moving other pages or rebuilding unchanged ones', () => {
+  const block = work(3)
+
+  const finished = thread([
+    user(1),
+    said(2),
+    block,
+    said(4),
+    work(5),
+    said(6),
+    final(7),
+    user(8),
+    final(9),
+  ])
+
+  const opened = { 2: { display: 'Summary', expanded: true } } as const
+  const collapsed = conversationPages(finished, 'Summary')
+  const expanded = conversationPages(finished, 'Summary', opened)
+
+  expect(keys(collapsed)).toEqual(['1', 'fold-2', '7', '8'])
+
+  expect(keys(expanded)).toEqual(['1', 'fold-2', '5', '7', '8'])
+
+  expect(pagesOf(expanded)[1]?.rows[2]).toBe(block)
+
+  expect(conversationPages(finished, 'Summary')).toBe(collapsed)
+
+  expect(conversationPages(finished, 'Summary', opened)).toBe(expanded)
+})
+
+test('reuses the pages of unrelated folds and turns when one fold is toggled', () => {
+  const finished = thread([
+    user(1),
+    said(2),
+    work(3),
+    final(4),
+    user(5),
+    said(6),
+    work(7),
+    final(8),
+    user(9),
+    said(10),
+    work(11),
+    final(12),
+  ])
+
+  const collapsed = pagesOf(conversationPages(finished, 'Summary'))
+
+  const reused = (expanded: boolean) =>
+    pagesOf(conversationPages(finished, 'Summary', { 6: { display: 'Summary', expanded } })).map(
+      (page, index) => page === collapsed[index],
+    )
+
+  expect(reused(true)).toEqual([true, true, true, true, false, true, true, true, true])
+
+  expect(reused(false)).toEqual([true, true, true, true, true, true, true, true, true])
+})
+
+test('reports failed and stopped calls and failed background commands on the fold', () => {
+  const failed = {
+    _tag: 'BackgroundFinished',
+    sequence: 4,
+    name: 'Lint',
+    status: 'error',
+  } as const
+
+  const calls = work(3, [
+    tool(3, { status: 'Failed' }),
+    tool(5, { status: 'Cancelled' }),
+    tool(6, { status: 'Running' }),
+  ])
+
+  expect(details([user(1), said(2), calls, failed, final(7)])).toEqual([
+    '3 calls · 2 failed · 1 cancelled · 1 interrupted',
+  ])
+
+  expect(details([user(1), said(2), failed, final(7)])).toEqual(['1 failed'])
+})
+
+const late = (sequence: number, status: 'completed' | 'error') =>
+  ({ _tag: 'BackgroundFinished', sequence, name: 'Lint', status }) as const
+
+test('keeps command outcomes after the final reply visible and out of the fold', () => {
+  const timeline = [user(1), said(2), work(3), final(4), late(5, 'error'), late(6, 'completed')]
+
+  expect(rows(conversationPages(thread(timeline), 'Summary'))).toEqual([1, 'fold 2', 4, 5, 6])
+
+  expect(details(timeline)).toEqual(['1 call'])
+})

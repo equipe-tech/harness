@@ -108,6 +108,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0100](0100-recheck-the-claude-account-when-it-changes.md) | Recheck the Claude account when it changes | Accepted |
 | [0101](0101-track-pull-requests-beside-the-thread-history.md) | Track pull requests beside the thread history | Accepted |
 | [0102](0102-review-pull-requests-in-the-thread.md) | Review pull requests in the thread | Accepted |
+| [0104](0104-recover-workspaces-from-verified-checkouts.md) | Recover workspaces from verified checkouts | Accepted |
 
 ## When to write an ADR
 

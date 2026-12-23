@@ -26,6 +26,7 @@ import { ProjectsPage } from './settings/components/ProjectsPage.ts'
 import { ProvidersPage } from './settings/components/ProvidersPage.ts'
 import { ServerPage } from './settings/components/ServerPage.ts'
 import { settingsMenu } from './settings/components/SettingsMenu.ts'
+import { StoragePage } from './settings/components/StoragePage.ts'
 import { threadsPage } from './settings/components/ThreadsPage.ts'
 import { updatesPage } from './settings/components/UpdatesPage.ts'
 import { UsagePage } from './settings/components/UsagePage.ts'
@@ -157,17 +158,11 @@ const archivedThreads = (workspace: WorkspaceResult) =>
         .toSorted((left, right) => (right.archivedAt ?? 0) - (left.archivedAt ?? 0))
     : []
 
-const serverPage = (h: H, workspace: WorkspaceResult) =>
-  ServerPage(h, {
-    props: {
-      live:
-        AsyncResult.isSuccess(workspace) &&
-        !workspace.value.preview &&
-        !workspace.waiting &&
-        !workspace.value.reconnecting,
-      nativeControls: navigator.userAgent.includes('HarnessServiceControls'),
-    },
-  })
+const liveServer = (workspace: WorkspaceResult) =>
+  AsyncResult.isSuccess(workspace) &&
+  !workspace.value.preview &&
+  !workspace.waiting &&
+  !workspace.value.reconnecting
 
 const memoryPage = (h: H, workspace: WorkspaceResult) => {
   const snapshot = AsyncResult.isSuccess(workspace) ? workspace.value : undefined
@@ -185,7 +180,7 @@ const memoryPage = (h: H, workspace: WorkspaceResult) => {
 
 const workspacePage = (
   h: H,
-  area: 'Projects' | 'Threads' | 'Usage' | 'Server' | 'Updates',
+  area: 'Projects' | 'Threads' | 'Storage' | 'Usage' | 'Server' | 'Updates',
   workspace: WorkspaceResult,
   state: AppModel,
   live: boolean,
@@ -196,10 +191,17 @@ const workspacePage = (
         props: { live, project: state.settingsProject },
         onEmit: { OpenedProject: ({ project }) => AppMessage.PickedSettingsProject({ project }) },
       })
+    case 'Storage':
+      return StoragePage(h, { props: { live: liveServer(workspace) } })
     case 'Usage':
       return appUsage(h, state, 'Settings')
     case 'Server':
-      return serverPage(h, workspace)
+      return ServerPage(h, {
+        props: {
+          live: liveServer(workspace),
+          nativeControls: navigator.userAgent.includes('HarnessServiceControls'),
+        },
+      })
     case 'Updates':
       return updatesPage(h, state.desktopUpdate, (action) =>
         AppMessage.RequestedDesktopUpdate({ action }),

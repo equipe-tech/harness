@@ -75,6 +75,7 @@ export const projectPick = (
   initial: string | null,
 ) => ({
   ...unchipped(model, project !== shown),
+  error: null,
   ...(project !== shown && { branchName: null }),
   project,
   pickedFor: initial,

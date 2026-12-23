@@ -583,7 +583,7 @@ test('protects a reclaimed worktree path from new threads and foreign checkouts'
 
   expect(observed.stale).toMatchObject({ _tag: 'WorkspaceError', reason: 'NotFound' })
   expect(observed.foreign).toBe(observed.expected)
-  expect(observed.occupied).toMatchObject({ _tag: 'WorkspaceError', reason: 'Unavailable' })
+  expect(observed.occupied).toMatchObject({ _tag: 'WorkspaceError', reason: 'WorktreeConflict' })
   expect(observed.restored).toEqual({ git: true, branch: 'harness/aaa4bfda2f46' })
   expect(observed.threads).toBe(2)
 })

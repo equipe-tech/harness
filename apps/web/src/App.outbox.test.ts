@@ -433,3 +433,24 @@ test('a saved image-only outbox keeps the upload and label for manual retry afte
     imageNames: 'calibration.png',
   })
 })
+
+test('keeps a restored attachment with its text across checkout repair without automatic redelivery', () => {
+  const submitted = { id, inputId, text, mentions, attachmentIds: [imageAttachment.id] }
+
+  const story = Story.start(AppNoDeps, {
+    selected: id,
+    initialDrafts: [{ thread: id, message, submitted, pending: true }],
+  })
+    .loaded('workspace', resumed)
+    .loaded('thread', { ...fresh, imageInput: true })
+    .send(retry)
+    .fail(SendThreadInput, new WorkspaceError({ reason: 'WorktreeMissing' }))
+    .loaded('workspace', offline)
+    .loaded('workspace', resumed)
+    .send(reconnected)
+    .expectNone()
+    .send(retry)
+    .expectExact(SendThreadInput)
+
+  expect(story.pending[0]?.command.args).toEqual(submitted)
+})

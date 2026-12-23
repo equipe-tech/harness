@@ -17,10 +17,11 @@ import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import type { FieldChange } from './workspace/components/ChipEditor.ts'
-import { SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
+import { SendThreadInput } from './workspace/components/Composer.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { PreviewImage } from './workspace/components/PreviewImage.ts'
+import { UploadImage } from './workspace/components/UploadImage.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { SaveDraft } from './workspace/saved-drafts.ts'
 
@@ -425,4 +426,26 @@ test('removing a pending attachment cancels its retry and sends the edited text 
 
   expect(sent(view)).toEqual({ id, text, inputId: expect.any(String) })
   expect(sent(view).inputId).not.toBe(original.inputId)
+})
+
+test('keeps a checkout rejection editable and retries the same input only on request', () => {
+  const recovery = HtmlLocator.role('group', { name: 'Checkout recovery' })
+  const view = submit()
+  const original = sent(view)
+
+  view
+    .expect(recovery)
+    .toBeAbsent()
+    .fail(SendThreadInput, new WorkspaceError({ reason: 'BranchMissing' }))
+    .resolve(SaveDraft, Component.noop)
+    .expect(recovery)
+    .toExist()
+    .expectNone()
+    .keydown(draft, 'Enter')
+    .resolve(SaveDraft, Component.noop)
+    .expectExact(SendThreadInput)
+    .expect(recovery)
+    .toBeAbsent()
+
+  expect(sent(view)).toEqual(original)
 })

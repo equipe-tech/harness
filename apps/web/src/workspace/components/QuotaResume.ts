@@ -1,4 +1,5 @@
 import { InputId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
 import type { ProviderUsage } from '@harness/contracts/provider-account'
 import {
   ContinueWithModel,
@@ -22,8 +23,11 @@ import { GetNewChat } from '../../queries/GetNewChat.ts'
 import { GetProviderUsage } from '../../queries/GetProviderUsage.ts'
 import { ModelPreferences } from '../../settings/model-preferences.ts'
 import { quotaMoment, quotaTimestamp } from '../../settings/quota-window.ts'
+import { accountGuidance, checkoutFailureText } from '../checkout-failure.ts'
+import { inputRetry } from '../input-retry.ts'
 import { otherProviderModel, quotaPaused, usageLimitOwner } from '../quota-pause.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { checkoutRecovery } from './CheckoutRecovery.ts'
 import { quotaWindows } from './QuotaWindows.ts'
 
 export class ChangeQuotaResume extends Command.Service<ChangeQuotaResume>()(
@@ -68,12 +72,17 @@ const QuotaResumeProps = Schema.Struct({
   preferences: ModelPreferences,
 })
 
-const FailedAction = Schema.Literals(['Resume', 'Continue'])
+const Failure = Schema.Struct({
+  action: Schema.Literals(['Resume', 'Continue']),
+  reason: WorkspaceError.fields.reason,
+})
+
+const retriedContinuation = inputRetry(ContinueWithModel)
 
 const QuotaResumeMessage = UiSchema.TaggedEnum({
   ClickedChange: {},
   ClickedContinue: { inputId: InputId },
-  Failed: { action: FailedAction },
+  Failed: Failure.fields,
   ClickedAccount: {},
   ChangedResets: { open: Schema.Boolean },
 })
@@ -82,6 +91,16 @@ const failures = {
   Resume: 'Could not change the resume. Try again.',
   Continue: 'Could not continue with the other model. Try again.',
 } as const
+
+const failureNotice = <M>(h: Html.H<M>, id: ThreadId, { action, reason }: typeof Failure.Type) =>
+  checkoutRecovery(h, id, reason) ??
+  h.p
+    .attr('role', 'alert')
+    .children(
+      reason === 'InvalidAccount'
+        ? accountGuidance
+        : (checkoutFailureText(reason) ?? failures[action]),
+    )
 
 const QuotaResumeEvents = UiSchema.TaggedEnum({ RequestedAccount: {} })
 
@@ -157,7 +176,8 @@ export const QuotaResumeNoDeps = Html.component({
   props: QuotaResumeProps,
   model: Schema.Struct({
     pending: Schema.Boolean,
-    failed: Schema.NullOr(FailedAction),
+    failed: Schema.NullOr(Failure),
+    continuation: Schema.NullOr(ContinueWithModel),
     resets: Schema.Boolean,
   }),
   message: QuotaResumeMessage,
@@ -167,7 +187,7 @@ export const QuotaResumeNoDeps = Html.component({
     choices: { query: GetNewChat, args: () => ({}) },
   },
 }).make({
-  init: () => ({ pending: false, failed: null, resets: false }),
+  init: () => ({ pending: false, failed: null, continuation: null, resets: false }),
   update: {
     ClickedChange: ($) => {
       const resetsAt = resetTime($.props, $.queries.usage)
@@ -188,7 +208,7 @@ export const QuotaResumeNoDeps = Html.component({
             : { _tag: 'Schedule', resetsAt },
         }).pipe(
           Command.match({
-            onFailure: () => QuotaResumeMessage.Failed({ action: 'Resume' }),
+            onFailure: ({ reason }) => QuotaResumeMessage.Failed({ action: 'Resume', reason }),
             onSuccess: () => Component.noop,
           }),
         ),
@@ -204,24 +224,26 @@ export const QuotaResumeNoDeps = Html.component({
       const { id, runId, stopSequence } = $.props
       const { model, thinking, speed } = target
 
-      return $.evolve({ pending: true, failed: null }).run(
-        ContinueOnModel.make({
-          id,
-          runId,
-          stopSequence,
-          inputId,
-          model,
-          thinking,
-          speed,
-        }).pipe(
+      const continuation = retriedContinuation($.model.continuation, {
+        id,
+        runId,
+        stopSequence,
+        inputId,
+        model,
+        thinking,
+        speed,
+      })
+
+      return $.evolve({ pending: true, failed: null, continuation }).run(
+        ContinueOnModel.make(continuation).pipe(
           Command.match({
-            onFailure: () => QuotaResumeMessage.Failed({ action: 'Continue' }),
+            onFailure: ({ reason }) => QuotaResumeMessage.Failed({ action: 'Continue', reason }),
             onSuccess: () => Component.noop,
           }),
         ),
       )
     },
-    Failed: ($, { action }) => $.evolve({ pending: false, failed: action }),
+    Failed: ($, { action, reason }) => $.evolve({ pending: false, failed: { action, reason } }),
     ClickedAccount: ($) => $.emit(QuotaResumeEvents.RequestedAccount()),
     ChangedResets: ($, { open }) => $.evolve({ resets: open }),
   },
@@ -267,7 +289,7 @@ export const QuotaResumeNoDeps = Html.component({
               .children(`Continue with ${target.name}`),
           pauseAction(h, h.props, h.queries.usage, pending, QuotaResumeMessage.ClickedChange()),
         ),
-        failed && h.p.attr('role', 'alert').children(failures[failed]),
+        failed && failureNotice(h, h.props.id, failed),
       )
   },
 })

@@ -65,6 +65,7 @@ import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 import { automaticThreadTitle } from './thread-naming.ts'
 import type { ProjectNameSuggestion } from './thread-naming.ts'
 import { threadOrganizationLayer } from './thread-organization.ts'
+import { WorkspaceMaintenance } from './workspace-maintenance.ts'
 import { WorkspaceMemory } from './workspace-memory.ts'
 import { makeWorkspaceNaming } from './workspace-name-generation.ts'
 import { localWorkspace } from './workspace.ts'
@@ -236,7 +237,11 @@ const serve = Effect.fnUntraced(function* (
   const renameBranch = makeRenameBranch(threads, worktrees)
   const tools = yield* runtimeToolDefinitions(database, models, renameBranch)
 
-  yield* Effect.forkScoped(worktrees.reclaimIdle)
+  yield* Effect.forkScoped(
+    worktrees.reclaimIdle.pipe(
+      Effect.andThen(Effect.forever(Effect.andThen(Effect.sleep('1 hour'), worktrees.scheduled))),
+    ),
+  )
 
   const archive = threadArchiveLayer(database).pipe(
     Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
@@ -279,6 +284,8 @@ const serve = Effect.fnUntraced(function* (
       titleOnHandoff,
       tools.loop,
       { models, usage },
+      undefined,
+      worktrees.recovery,
     ).pipe(
       Layer.tap((execution) =>
         Effect.forkScoped(keepAwake(Context.get(execution, ThreadExecution).working)),
@@ -289,6 +296,9 @@ const serve = Effect.fnUntraced(function* (
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
     ),
     archive,
+    maintenance: WorkspaceMaintenance.layer(database).pipe(
+      Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
+    ),
     deletion,
     organization: threadOrganizationLayer(database).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),

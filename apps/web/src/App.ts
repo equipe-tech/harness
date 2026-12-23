@@ -72,7 +72,7 @@ import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { defaultPreferences, notificationPreferences } from './settings/preferences.ts'
 import { AnnounceQuota } from './settings/quota-alerts.ts'
 import { addedImages, failedImage, removedImage } from './workspace/attachment-draft.ts'
-import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
+import { CancelThreadRun, SendThreadInput } from './workspace/components/Composer.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
 import {
   ArchiveThread,
@@ -85,6 +85,7 @@ import {
   GetThreadDeletion,
   openedDeletion,
 } from './workspace/components/ThreadDeletion.ts'
+import { UploadImage } from './workspace/components/UploadImage.ts'
 import { uploadedChipImage, withChipsOfImages } from './workspace/image-chips.ts'
 import { pullRequestLayers } from './workspace/pull-request-commands.ts'
 import { RememberThread } from './workspace/remember-thread.ts'

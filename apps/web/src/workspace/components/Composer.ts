@@ -1,19 +1,14 @@
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
-import {
-  AttachmentName,
-  ImageMediaType,
-  InputAttachment,
-} from '@harness/contracts/input-attachment'
+import { ImageMediaType } from '@harness/contracts/input-attachment'
 import {
   hasInputContent,
   SubmitThreadInput,
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Effect, Schema } from 'effect'
+import { Effect } from 'effect'
 import { Command } from 'effect/ui'
 import type { View } from 'effect/ui'
-import { HtmlFiles } from 'effect/ui/html'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
@@ -28,6 +23,7 @@ import type { MessageDraft } from '../message-draft.ts'
 import { modelLabel } from '../model-menu.ts'
 import { quotaPaused } from '../quota-pause.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { checkoutRecovery } from './CheckoutRecovery.ts'
 import { chipEditor, imageDropZone } from './ChipEditor.ts'
 import type { FieldKeys } from './ChipEditor.ts'
 import { composerDrawer, fieldDrawer } from './ComposerDrawer.ts'
@@ -65,51 +61,6 @@ export class CancelThreadRun extends Command.Service<CancelThreadRun>()(
       const client = yield* WorkspaceClient
 
       return (request) => client.CancelThreadRun(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
-}
-
-export class UploadImage extends Command.Service<UploadImage>()('workspace/UploadImage', {
-  args: { file: Schema.instanceOf(File) },
-  success: InputAttachment,
-  error: WorkspaceError,
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-      const scope = yield* Effect.scope
-      const uploads = new WeakMap<File, Effect.Effect<InputAttachment, WorkspaceError>>()
-
-      const upload = Effect.fnUntraced(function* (file: File) {
-        const name = yield* Schema.decodeUnknownEffect(AttachmentName)(file.name).pipe(
-          Effect.mapError(() => new WorkspaceError({ reason: 'InvalidInput' })),
-        )
-
-        const bytes = yield* HtmlFiles.readAsBytes(file).pipe(Effect.mapError(workspaceFailure))
-
-        return yield* client
-          .UploadAttachment({ name, mediaType: file.type, bytes })
-          .pipe(Effect.mapError(workspaceFailure))
-      })
-
-      return Effect.fnUntraced(function* ({ file }) {
-        const existing = uploads.get(file)
-
-        if (existing !== undefined) {
-          return yield* existing
-        }
-
-        const result = yield* upload(file).pipe(
-          Effect.onError(() => Effect.sync(() => uploads.delete(file))),
-          Effect.cached,
-        )
-
-        uploads.set(file, result)
-
-        yield* Effect.forkIn(result, scope, { startImmediately: true })
-
-        return yield* result
-      })
     }),
   )
 }
@@ -288,6 +239,7 @@ const continueButton = <M>(h: Html.H<M>, send: Send) =>
     .children(icon(h, 'play'))
 
 type Frame<M, R, S> = {
+  readonly recovery?: View.Content<M, R> | undefined
   readonly resume?: View.Content<M, R> | undefined
   readonly label: string
   readonly drawer: Drawer<M> | undefined
@@ -310,6 +262,7 @@ export const composerFrame = <M, R = never, S = never>(h: Html.H<M>, frame: Fram
     .attr('aria-label', frame.label)
     .children(
       frame.above,
+      frame.recovery,
       frame.notice &&
         h.p
           .class('composer-notice')
@@ -336,6 +289,7 @@ type Controls<M> = {
   readonly quota: Omit<QuotaControls<M>, 'retry'>
   readonly message: MessageDraft
   readonly blocked: boolean
+  readonly recovery: WorkspaceError['reason'] | undefined
   readonly retry: M | undefined
   readonly cancelRetry: M | undefined
   readonly retryCancellation: M | undefined
@@ -436,6 +390,7 @@ const liveComposer = <M, R>(
     drawer: controls.drawer,
     label: 'Reply',
     live: true,
+    recovery: checkoutRecovery(h, thread.id, controls.recovery ?? null),
     notice: controls.notice,
     noticeAction: cancellationAction(h, controls.retryCancellation),
     resume: quotaResume(h, thread, controls.now, {

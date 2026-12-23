@@ -5,7 +5,7 @@ import { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
-import { followTimeline, releaseFollowEvent } from '../timeline-follow.ts'
+import { anchorFollowEvent, followTimeline, releaseFollowEvent } from '../timeline-follow.ts'
 import type { FollowChange } from '../timeline-follow.ts'
 import { timelineGlide } from '../timeline-glide.ts'
 import { turnAnchor } from './Conversation.ts'
@@ -68,9 +68,15 @@ export const FollowTimeline = Mount.makeStream(
           return
         }
 
-        const follow = followTimeline(timeline, latestTurnOf(timeline), (change) =>
-          Queue.offerUnsafe(queue, change),
-        )
+        const follow = followTimeline(timeline, latestTurnOf(timeline), (change) => {
+          if (change !== 'Missed') {
+            timeline.toggleAttribute('data-following', change === 'Resumed')
+          }
+
+          Queue.offerUnsafe(queue, change)
+        })
+
+        timeline.toggleAttribute('data-following', true)
 
         const listening = new AbortController()
         const glide = timelineGlide(timeline, listening.signal)
@@ -88,9 +94,15 @@ export const FollowTimeline = Mount.makeStream(
           signal: listening.signal,
         })
 
-        timeline.addEventListener(releaseFollowEvent, glide.cancel, { signal: listening.signal })
+        for (const event of [releaseFollowEvent, anchorFollowEvent]) {
+          timeline.addEventListener(event, glide.cancel, { signal: listening.signal })
+        }
 
         timeline.addEventListener(releaseFollowEvent, follow.released, {
+          signal: listening.signal,
+        })
+
+        timeline.addEventListener(anchorFollowEvent, follow.anchored, {
           signal: listening.signal,
         })
 
@@ -109,6 +121,8 @@ export const FollowTimeline = Mount.makeStream(
             listening.abort()
 
             resizes.disconnect()
+
+            timeline.removeAttribute('data-following')
           }),
         )
 
