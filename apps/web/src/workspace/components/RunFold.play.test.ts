@@ -83,19 +83,23 @@ const receive = HtmlLocator.role('button', { name: 'Receive update' })
 const intermediate = Locator.text('Looking.')
 const answer = Locator.text('Ten dollars.')
 const latestFold = Locator.inside(Locator.className('turn-latest'), fold)
+const tokens = Locator.className('run-usage')
+const runUsage = { inputTokens: 400, outputTokens: 70, cacheReadTokens: 300, cacheWriteTokens: 20 }
 
 test('folds a run when it ends, reopens it in place and keeps the choice in history', async () => {
   await Effect.gen(function* () {
     const play = yield* HtmlPlay.make(Timeline, {
       display: 'Summary',
       updates: [
-        thread('Running', running),
+        { ...thread('Running', running), runUsage },
         thread('Done', finished),
         thread('Running', [...finished, user(6, 'And in euros?')]),
       ],
     })
 
     yield* play.expect(intermediate).toExist()
+
+    yield* play.expect(tokens).toExist()
 
     yield* play.expect(fold).toBeAbsent()
 
@@ -134,12 +138,14 @@ test('shows live activity without the draft in Zen and drops it when the run end
     const play = yield* HtmlPlay.make(Timeline, {
       display: 'Zen',
       updates: [
-        thread('Running', running.slice(0, 3), 'Partial estimate'),
+        { ...thread('Running', running.slice(0, 3), 'Partial estimate'), runUsage },
         thread('Done', finished),
       ],
     })
 
     yield* play.expect(activity).toExist()
+
+    yield* play.expect(tokens).toBeAbsent()
 
     yield* play.expect(Locator.text('Partial estimate')).toBeAbsent()
 

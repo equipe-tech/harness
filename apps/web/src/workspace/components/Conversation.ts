@@ -303,7 +303,7 @@ const streamingView = <M>(h: Html.H<M>, thread: ThreadDetail) =>
     .class('message message-assistant')
     .attrs({ 'aria-label': 'Assistant', 'aria-busy': 'true' })
 
-const workingView = <M>(h: Html.H<M>, thread: ThreadDetail) =>
+const workingView = <M>(h: Html.H<M>, thread: ThreadDetail, display: WorkDisplay) =>
   thread.status === 'Running' &&
   WorkingLine(h, {
     key: `working-${thread.id}`,
@@ -311,7 +311,7 @@ const workingView = <M>(h: Html.H<M>, thread: ThreadDetail) =>
       activity: runActivity(thread),
       retryAt: retryWait(thread),
       startedAt: thread.runStartedAt,
-      ...(thread.runUsage && { runUsage: thread.runUsage }),
+      ...(display !== 'Zen' && thread.runUsage && { runUsage: thread.runUsage }),
     },
   })
 
@@ -400,7 +400,7 @@ const tailView = <M>(
   display === 'Zen'
     ? notice !== undefined && h.p.key('run-notice').class('workspace-notice').children(notice)
     : streamingView(h, thread),
-  workingView(h, thread),
+  workingView(h, thread, display),
   stopped !== undefined && unrecordedStopView(h, stopped, retry),
   missingCancellation(h, thread, retry),
 ]
