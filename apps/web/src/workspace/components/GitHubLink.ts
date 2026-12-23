@@ -1,21 +1,28 @@
-import type { GitHubPreview, GitHubRemote } from '@harness/contracts/github-links'
+import type { GitHubRemote } from '@harness/contracts/github-links'
 import { ThreadId } from '@harness/contracts/ids'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Component, UiSchema } from 'effect/ui'
+import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { PreviewCard } from 'effect/ui/kit'
 
-import { gitHubMark, icon } from '#components/Icon'
-import type { IconName } from '#components/Icon'
-
-import { pushedLabel } from '../../projects/repository-list.ts'
+import { GetGitHubItem } from '../../queries/GetGitHubItem.ts'
 import { GetGitHubPreview } from '../../queries/GetGitHubPreview.ts'
 import { GetThreadGitHubRemote } from '../../queries/GetThreadGitHubRemote.ts'
-import { GitHubReference, gitHubUrlTarget, needsRemote, referenceLink } from '../github-links.ts'
+import { itemView, movedStatus, newestItem, openedPreview, withItem } from '../github-item-view.ts'
+import { linkFace, namesLocalRepository } from '../github-link-label.ts'
+import {
+  GitHubReference,
+  gitHubUrlTarget,
+  needsRemote,
+  referenceLink,
+  statusTargets,
+} from '../github-links.ts'
+import { RecordGitHubItem } from '../record-github-item.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
-import { outbound } from './ExternalLink.ts'
+import { gitHubCard } from './GitHubCard.ts'
+import { referenceAnchor } from './GitHubReferenceAnchor.ts'
 
 const GitHubLinkSource = Schema.TaggedUnion({
   Url: { url: Schema.String },
@@ -24,13 +31,11 @@ const GitHubLinkSource = Schema.TaggedUnion({
 
 type GitHubLinkSource = typeof GitHubLinkSource.Type
 
-const GitHubLinkMessage = UiSchema.TaggedEnum({ RequestedOpenCard: {}, RequestedCloseCard: {} })
-
-type H = Html.H<typeof GitHubLinkMessage.Type>
-
-type Item = GitHubPreview['item']
-
-type Entry = GitHubPreview['entry']
+export const GitHubLinkMessage = UiSchema.TaggedEnum({
+  RequestedOpenCard: {},
+  RequestedCloseCard: {},
+  ReadItem: {},
+})
 
 type RemoteEntries = ReadonlyArray<{
   readonly result: AsyncResult.AsyncResult<GitHubRemote | null, WorkspaceError>
@@ -54,105 +59,44 @@ const resolvedLink = (source: GitHubLinkSource, remote: RemoteEntries) => {
     : undefined
 }
 
-type ItemState = { readonly icon: IconName; readonly label: string }
+const readsRemote = (source: GitHubLinkSource, text: string) =>
+  source._tag === 'Url' ? namesLocalRepository(source.url, text) : needsRemote(source.reference)
 
-const issueStates = {
-  Open: { icon: 'issueOpen', label: 'Open' },
-  Completed: { icon: 'circleCheck', label: 'Closed' },
-  NotPlanned: { icon: 'issueNotPlanned', label: 'Not planned' },
-} satisfies Record<Extract<Item, { _tag: 'Issue' }>['state'], ItemState>
+const knownRemote = (remote: RemoteEntries) => {
+  const result = remote[0]?.result
 
-const pullRequestStates = {
-  Open: { icon: 'pullRequest', label: 'Open' },
-  Draft: { icon: 'pullRequestDraft', label: 'Draft' },
-  Merged: { icon: 'pullRequestMerged', label: 'Merged' },
-  Closed: { icon: 'pullRequestClosed', label: 'Closed' },
-} satisfies Record<Extract<Item, { _tag: 'PullRequest' }>['state'], ItemState>
-
-const actions: Record<Entry['action'], string> = {
-  Opened: 'opened',
-  Commented: 'commented',
-  Approved: 'approved',
-  RequestedChanges: 'requested changes',
-  Reviewed: 'reviewed',
-  Committed: 'committed',
-}
-
-const separator = (h: H) => h.span.attr('aria-hidden', 'true').children('·')
-
-const itemLabel = (h: H, item: Exclude<Item, { _tag: 'Commit' }>) => {
-  const state = item._tag === 'Issue' ? issueStates[item.state] : pullRequestStates[item.state]
-
-  return [
-    h.span.children(`#${item.number}`),
-    separator(h),
-    h.span
-      .class('github-card-state')
-      .attr('data-state', item.state)
-      .children(icon(h, state.icon), state.label),
-  ]
-}
-
-const cardHeader = (h: H, { repository, item }: GitHubPreview) =>
-  h.div
-    .class('github-card-header')
-    .children(
-      h.span.class('github-card-repository').children(repository),
-      item._tag === 'Commit'
-        ? [icon(h, 'commit'), h.code.children(item.sha.slice(0, 7))]
-        : itemLabel(h, item),
-    )
-
-const avatar = (h: H, author: Entry['author']) =>
-  author?.avatarUrl === null || author?.avatarUrl === undefined
-    ? h.span.class('github-avatar').attr('aria-hidden', 'true')
-    : h.img
-        .class('github-avatar')
-        .attrs({ src: author.avatarUrl, alt: '', referrerpolicy: 'no-referrer' })
-
-const cardAuthor = (h: H, { entry, checkedAt }: GitHubPreview) =>
-  h.div
-    .class('github-card-author')
-    .children(
-      avatar(h, entry.author),
-      h.span.class('github-card-login').children(entry.author?.login ?? 'ghost'),
-      h.span.children(actions[entry.action]),
-      separator(h),
-      h.time
-        .attr('datetime', new Date(entry.at).toISOString())
-        .children(pushedLabel(entry.at, checkedAt)),
-    )
-
-const cardText = (h: H, { entry }: GitHubPreview) =>
-  entry.text !== '' &&
-  h.p
-    .class(entry.action === 'Opened' || entry.action === 'Committed' ? 'github-card-title' : '')
-    .children(entry.text)
-
-const cardBody = (h: H, preview: GitHubPreview) =>
-  preview.entry.action === 'Opened' || preview.entry.action === 'Committed'
-    ? [cardHeader(h, preview), cardText(h, preview), cardAuthor(h, preview)]
-    : [cardHeader(h, preview), cardAuthor(h, preview), cardText(h, preview)]
-
-const cardContent = (
-  h: H,
-  url: string,
-  preview: AsyncResult.AsyncResult<GitHubPreview, WorkspaceError> | undefined,
-) => {
-  if (preview !== undefined && AsyncResult.isSuccess(preview)) {
-    return cardBody(h, preview.value)
+  if (result === undefined || AsyncResult.isFailure(result)) {
+    return null
   }
 
-  return preview !== undefined && AsyncResult.isFailure(preview)
-    ? h.p.class('github-card-status').children(url)
-    : h.p.class('github-card-status').children('Loading…')
+  return AsyncResult.isSuccess(result) ? result.value : undefined
 }
 
-const GitHubLinkNoDeps = Html.component({
+const faceOf = (source: GitHubLinkSource, text: string, remote: RemoteEntries) =>
+  source._tag === 'Url'
+    ? linkFace(source.url, text, knownRemote(remote))
+    : { label: text, chip: true, verified: true }
+
+const loaded = <A, E>(
+  entries: ReadonlyArray<{ readonly result: AsyncResult.AsyncResult<A, E> }>,
+) => {
+  const result = entries[0]?.result
+
+  return result !== undefined && AsyncResult.isSuccess(result)
+    ? (result.value ?? undefined)
+    : undefined
+}
+
+const shownView = (
+  { verified }: ReturnType<typeof faceOf>,
+  newest: ReturnType<typeof newestItem>,
+) => (verified && newest !== undefined ? itemView(newest.item, newest.pull) : undefined)
+
+export const GitHubLinkNoDeps = Html.component({
   name: 'GitHubLink',
   props: Schema.Struct({
     thread: ThreadId,
-    label: Schema.optionalKey(Schema.String),
+    text: Schema.String,
     title: Schema.optional(Schema.String),
     source: GitHubLinkSource,
   }),
@@ -162,10 +106,14 @@ const GitHubLinkNoDeps = Html.component({
   queries: {
     remote: {
       queryMany: GetThreadGitHubRemote,
-      args: ({ props }) =>
-        props.source._tag === 'Reference' && needsRemote(props.source.reference)
-          ? [{ id: props.thread }]
-          : [],
+      args: ({ props }) => (readsRemote(props.source, props.text) ? [{ id: props.thread }] : []),
+    },
+    status: {
+      queryMany: GetGitHubItem,
+      debounce: '400 millis',
+      args: ({ props, queries }) =>
+        statusTargets(resolvedLink(props.source, queries.remote)?.target),
+      onChange: () => GitHubLinkMessage.ReadItem(),
     },
     preview: {
       queryMany: GetGitHubPreview,
@@ -174,6 +122,7 @@ const GitHubLinkNoDeps = Html.component({
 
         return target === undefined ? [] : [target]
       },
+      onChange: () => GitHubLinkMessage.ReadItem(),
     },
   },
 }).make({
@@ -181,23 +130,49 @@ const GitHubLinkNoDeps = Html.component({
   update: {
     RequestedOpenCard: ($) => $.evolve({ open: true }),
     RequestedCloseCard: ($) => $.evolve({ open: false }),
+    ReadItem: ($) => {
+      const { remote, status, preview } = $.queries
+      const [target] = statusTargets(resolvedLink($.props.source, remote)?.target)
+      const moved = movedStatus(loaded(status), loaded(preview))
+
+      return target === undefined || moved === undefined
+        ? $.model
+        : $.run(RecordGitHubItem.make({ target, status: moved }).pipe(Command.asNoop))
+    },
   },
   view: (h, { open }) => {
     const link = resolvedLink(h.props.source, h.queries.remote)
-    const label = h.props.label ?? h.slots.label
+    const face = faceOf(h.props.source, h.props.text, h.queries.remote)
+    const label = face.label ?? h.slots.label
 
     if (link === undefined) {
       return h.span.children(label)
     }
 
-    const anchor = h.a
-      .class('message-link')
-      .attrs({ ...outbound, href: link.url, title: h.props.title })
-      .children(gitHubMark(h), label)
+    const { url, target } = link
+    const status = loaded(h.queries.status)
+    const fetched = loaded(h.queries.preview)
+    const newest = newestItem(status, fetched)
 
-    if (link.target === undefined) {
+    const anchor = referenceAnchor(
+      h,
+      { ...link, view: shownView(face, newest), title: h.props.title, chip: face.chip },
+      label,
+    )
+
+    if (target === undefined) {
       return anchor
     }
+
+    const preview = fetched ?? openedPreview(target, status)
+    const failed = h.queries.preview.some(({ result }) => AsyncResult.isFailure(result))
+
+    const card = gitHubCard(
+      h,
+      preview && withItem(preview, newest?.item),
+      newest?.pull,
+      failed && url,
+    )
 
     return PreviewCard(h, {
       key: 'preview',
@@ -219,11 +194,7 @@ const GitHubLinkNoDeps = Html.component({
             ?.children(
               previewCard
                 .positioner(h.div.class('github-card-positioner'))
-                .children(
-                  previewCard
-                    .popup(h.div.class('github-card'))
-                    .children(cardContent(h, link.url, h.queries.preview[0]?.result)),
-                ),
+                .children(previewCard.popup(h.div.class('github-card')).children(card)),
             ),
         ),
     })
@@ -232,8 +203,11 @@ const GitHubLinkNoDeps = Html.component({
 
 export const GitHubLink = GitHubLinkNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(GetThreadGitHubRemote.layer, GetGitHubPreview.layer).pipe(
-      Layer.provide(WorkspaceClient.layer),
-    ),
+    Layer.mergeAll(
+      GetThreadGitHubRemote.layer,
+      GetGitHubItem.layer,
+      GetGitHubPreview.layer,
+      RecordGitHubItem.layer,
+    ).pipe(Layer.provide(WorkspaceClient.layer)),
   ),
 )

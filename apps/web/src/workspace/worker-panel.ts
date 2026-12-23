@@ -19,6 +19,7 @@ export const WorkerPanel = Schema.Struct({
   command: Schema.NullOr(CommandTarget),
   maximized: Schema.Boolean,
   width: Schema.Number,
+  splitDiff: Schema.Boolean,
   resize: Schema.NullOr(WidthDrag),
 })
 
@@ -32,12 +33,14 @@ export const closedWorkerPanel: WorkerPanel = {
   command: null,
   maximized: false,
   width: 420,
+  splitDiff: true,
   resize: null,
 }
 
 export const closedPanel = (panel: WorkerPanel): WorkerPanel => ({
   ...closedWorkerPanel,
   width: panel.width,
+  splitDiff: panel.splitDiff,
 })
 
 export const openedWorker = (panel: WorkerPanel, worker: ThreadId): WorkerPanel => ({

@@ -12,6 +12,7 @@ import { outbound } from './ExternalLink.ts'
 import { commentForm, pullRequestActivity, remarkBody } from './PullRequestActivity.ts'
 import { verdictControls } from './PullRequestControls.ts'
 import { initial, pullRequestFacts } from './PullRequestFacts.ts'
+import { pullRequestTitle } from './PullRequestMark.ts'
 
 const stateChip = <M>(h: Html.H<M>, { state }: PullRequest) =>
   h.span
@@ -32,14 +33,14 @@ const heading = <M>(h: Html.H<M>, { linked, detail, now }: PageView) => {
         .attrs({ ...outbound, href: url })
         .children(`${name} #${number}`),
     ),
-    h.h2.children(title),
+    h.h2.children(pullRequestTitle(h, title)),
     h.div
       .class('page-meta')
       .children(
         author !== undefined && [initial(h, author), h.span.class('page-author').children(author)],
         detail !== null && now !== null && h.span.children(`· ${age(detail.createdAt, now)} ·`),
         h.span.class('page-branch truncate').attr('title', branch).children(branch),
-        icon(h, 'chevronRight'),
+        icon(h, 'arrowRight'),
         h.span.class('page-branch truncate').attr('title', base).children(base),
       ),
   )

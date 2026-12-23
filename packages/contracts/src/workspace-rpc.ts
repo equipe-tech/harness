@@ -9,7 +9,13 @@ import {
 } from './background-command.ts'
 import { checkoutRpcs } from './checkout-rpc.ts'
 import { GitHubSignIn, GitHubStatus } from './github-connection.ts'
-import { GitHubPreview, GitHubRemote, GitHubTarget } from './github-links.ts'
+import {
+  GitHubItemStatus,
+  GitHubItemTargets,
+  GitHubPreview,
+  GitHubRemote,
+  GitHubTarget,
+} from './github-links.ts'
 import {
   CloneProgress,
   CloneRepository,
@@ -347,6 +353,11 @@ export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('GetThreadGitHubRemote', {
     payload: { id: ThreadId },
     success: Schema.NullOr(GitHubRemote),
+    error: WorkspaceError,
+  }),
+  Rpc.make('GetGitHubItems', {
+    payload: { items: GitHubItemTargets },
+    success: Schema.Array(Schema.NullOr(GitHubItemStatus)),
     error: WorkspaceError,
   }),
   Rpc.make('GetGitHubPreview', {

@@ -39,6 +39,35 @@ export const worstCheck = (checkRuns: ReadonlyArray<PullRequestCheck>) => {
   return has('Passing') ? 'Passing' : 'Skipped'
 }
 
+const barStates = ['Failing', 'Pending', 'Skipped', 'Passing'] as const
+
+export const checkBar = <M>(h: Html.H<M>, checkRuns: ReadonlyArray<PullRequestCheck>) => {
+  const sorted = barStates.flatMap((state) => {
+    const start = barStates
+      .slice(0, barStates.indexOf(state))
+      .reduce((total, before) => total + checkRuns.filter((run) => run.state === before).length, 0)
+
+    const count = checkRuns.filter((run) => run.state === state).length
+
+    return count === 0 ? [] : [{ state, start, count }]
+  })
+
+  return h.svg
+    .class('check-bar')
+    .attrs({
+      viewBox: `0 0 ${checkRuns.length} 1`,
+      preserveAspectRatio: 'none',
+      'aria-hidden': 'true',
+    })
+    .children(
+      sorted.map(({ state, start, count }) =>
+        h.rect
+          .key(state)
+          .attrs({ 'data-check': state, x: String(start), width: String(count), height: '1' }),
+      ),
+    )
+}
+
 export const checkRows = <M>(h: Html.H<M>, checkRuns: ReadonlyArray<PullRequestCheck>) =>
   h.ul
     .class('check-list')
@@ -74,10 +103,9 @@ export const pullRequestChecks = <M>(h: Html.H<M>, { number, checkRuns }: PullRe
 
   return h.details
     .key(`checks-${number}`)
-    .class('environment-disclosure')
+    .class('environment-disclosure pull-request-checks')
     .children(
       h.summary.children(
-        icon(h, 'chevronRight'),
         h.span
           .class('check-state')
           .attr('data-check', worst)
@@ -85,6 +113,7 @@ export const pullRequestChecks = <M>(h: Html.H<M>, { number, checkRuns }: PullRe
         h.span.children(
           ran.length === 0 ? `${checkRuns.length} skipped` : `${passed} of ${ran.length} passed`,
         ),
+        icon(h, 'chevronRight'),
       ),
       checkRows(h, checkRuns),
     )

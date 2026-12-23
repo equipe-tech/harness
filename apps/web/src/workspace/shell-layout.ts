@@ -13,6 +13,7 @@ export const ShellLayout = Schema.Struct({
   sidebarWidth: Schema.Finite,
   sidebarCollapsed: Schema.Boolean,
   panelWidth: Schema.Finite,
+  splitDiff: Schema.optionalKey(Schema.Boolean),
 })
 
 type ShellLayout = typeof ShellLayout.Type
@@ -38,11 +39,15 @@ export const loadShellLayout = layoutStore.pipe(
 )
 
 export const restoredShell = (layout: ShellLayout | null): Shell => {
-  const { sidebarWidth, sidebarCollapsed, panelWidth } = layout ?? defaultLayout
+  const { sidebarWidth, sidebarCollapsed, panelWidth, splitDiff } = layout ?? defaultLayout
 
   return {
     rail: { ...openRail, width: clampWidth(railLimits, sidebarWidth), collapsed: sidebarCollapsed },
-    workerPanel: { ...closedWorkerPanel, width: clampWidth(panelWidthLimits, panelWidth) },
+    workerPanel: {
+      ...closedWorkerPanel,
+      width: clampWidth(panelWidthLimits, panelWidth),
+      splitDiff: splitDiff ?? closedWorkerPanel.splitDiff,
+    },
   }
 }
 
@@ -71,3 +76,6 @@ export const savedRail = ({ width, collapsed }: SidebarRail) =>
 
 export const savedPanelWidth = ({ width }: WorkerPanel) =>
   SaveShellLayout.make({ panelWidth: width }).pipe(Command.asNoop)
+
+export const savedDiffLayout = (splitDiff: boolean) =>
+  SaveShellLayout.make({ splitDiff }).pipe(Command.asNoop)

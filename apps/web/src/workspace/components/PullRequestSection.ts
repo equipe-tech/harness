@@ -24,7 +24,7 @@ import { linkForm } from './PullRequestLinkForm.ts'
 const actionButton = <M>(h: Html.H<M>, label: string, pending: boolean, message: M | undefined) => {
   const button = h.button
     .key('primary')
-    .class(`pull-request-primary ${buttonClass({})}`)
+    .class(`pull-request-primary ${buttonClass({ size: 'xs' })}`)
     .attrs({ type: 'button', 'aria-busy': `${pending}` })
     .disabled(pending || message === undefined)
     .onMount(
@@ -37,7 +37,7 @@ const actionButton = <M>(h: Html.H<M>, label: string, pending: boolean, message:
 const externalControl = <M>(h: Html.H<M>, label: string, href: string) =>
   h.a
     .key('primary')
-    .class(`pull-request-primary ${buttonClass({})}`)
+    .class(`pull-request-primary ${buttonClass({ size: 'xs' })}`)
     .attrs({ ...outbound, href })
     .children(label)
 
@@ -97,11 +97,7 @@ const primaryControl = <M>(
 ) => {
   const action = pullRequestAction(scope)
 
-  if (action._tag === 'Waiting') {
-    return h.p.key('primary').class('environment-note').children(action.text)
-  }
-
-  if (action._tag === 'None' || !view.live || view.archived) {
+  if (action._tag === 'None' || action._tag === 'Waiting' || !view.live || view.archived) {
     return undefined
   }
 
@@ -184,15 +180,20 @@ const loadedSection = <M>(
     merging: environment.merge?.state === 'Running',
   }
 
+  const action = pullRequestAction(scope)
+
   const others = linked.filter((item) => item !== primary)
 
   return [
     holdLine(h, environment, actions),
     primary === undefined
       ? emptyLine(h, environment.checked)
-      : pullRequestCard(h, view, primary, secondaryActions(scope), actions),
+      : pullRequestCard(h, view, primary, secondaryActions(scope), actions, {
+          waiting: action._tag === 'Waiting' ? action.text : undefined,
+          control: primaryControl(h, view, scope, actions),
+        }),
+    primary === undefined && primaryControl(h, view, scope, actions),
     mergeFailure(h, environment),
-    primaryControl(h, view, scope, actions),
     otherCards(h, view, others, actions),
     offersLink(view, environment) && linkForm(h, view, linked.length > 0, actions),
   ]
@@ -223,6 +224,16 @@ const sectionContent = <M>(h: Html.H<M>, view: PullRequestView, actions: PullReq
   ]
 }
 
+const stackPosition = <M>(h: Html.H<M>, { snapshot, badged }: PullRequestView) => {
+  const stack = primaryPullRequest(snapshot?.value?.pullRequests ?? [], badged)?.pullRequest.stack
+
+  return (
+    !!stack &&
+    stack.layers.length > 1 &&
+    h.span.class('stack-position').children(`${stack.position} of ${stack.layers.length} in stack`)
+  )
+}
+
 export const pullRequestSection = <M>(
   h: Html.H<M>,
   view: PullRequestView,
@@ -232,7 +243,7 @@ export const pullRequestSection = <M>(
     .class('environment-section pull-request-section')
     .attr('aria-label', 'Pull request')
     .children(
-      h.h2.children('Pull request'),
+      h.h2.children('Pull request', stackPosition(h, view)),
       sectionContent(h, view, actions),
       h.p
         .key('notice')

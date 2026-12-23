@@ -1,4 +1,6 @@
 import type {
+  GitHubItemStatus,
+  GitHubItemTarget,
   GitHubPreview,
   GitHubRemote,
   GitHubSubject,
@@ -11,7 +13,10 @@ import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Clock, Context, Effect, Layer, Option, Schema } from 'effect'
 
 import { git } from './git-checkout.ts'
+import { gitHubActor } from './github-actor.ts'
 import { gitHubApi, gitHubRemote } from './github-cli.ts'
+import { gitHubTransport } from './github-graphql.ts'
+import { gitHubItems } from './github-items.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 const User = Schema.NullOr(Schema.Struct({ login: Schema.String, avatar_url: Schema.String }))
@@ -85,26 +90,8 @@ const excerpt = (body: string | null | undefined) => {
   return text.length > excerptLength ? `${text.slice(0, excerptLength - 1).trimEnd()}…` : text
 }
 
-const avatarUrl = (raw: string) => {
-  const url = URL.parse(raw)
-
-  if (
-    url === null ||
-    url.protocol !== 'https:' ||
-    url.hostname !== 'avatars.githubusercontent.com'
-  ) {
-    return null
-  }
-
-  url.searchParams.set('s', '40')
-
-  return url.href
-}
-
 const actor = (user: typeof User.Type) =>
-  user === null
-    ? null
-    : { login: user.login.replace(/\[bot\]$/u, ''), avatarUrl: avatarUrl(user.avatar_url) }
+  user === null ? null : gitHubActor(user.login, user.avatar_url)
 
 const timeOf = (value: string | null | undefined) => {
   const time = value === null || value === undefined ? Number.NaN : Date.parse(value)
@@ -167,11 +154,15 @@ export class GitHubPreviews extends Context.Service<
   GitHubPreviews,
   {
     readonly remote: (id: ThreadId) => Effect.Effect<GitHubRemote | null, WorkspaceError>
+    readonly items: (
+      items: ReadonlyArray<GitHubItemTarget>,
+    ) => Effect.Effect<ReadonlyArray<GitHubItemStatus | null>, WorkspaceError>
     readonly preview: (target: GitHubTarget) => Effect.Effect<GitHubPreview, WorkspaceError>
   }
 >()('@harness/server/GitHubPreviews') {
   static readonly readOnly = Layer.succeed(GitHubPreviews, {
     remote: () => Effect.succeed(null),
+    items: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     preview: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
   })
 
@@ -181,6 +172,7 @@ export class GitHubPreviews extends Context.Service<
       Effect.gen(function* () {
         const catalog = yield* ThreadCatalog
         const api = yield* gitHubApi(command)
+        const items = gitHubItems(yield* gitHubTransport(command))
 
         const remote = (id: ThreadId) =>
           catalog.find(id).pipe(
@@ -314,7 +306,7 @@ export class GitHubPreviews extends Context.Service<
             }
           })
 
-        return { remote, preview }
+        return { remote, items, preview }
       }),
     )
 
