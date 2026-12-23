@@ -11,7 +11,9 @@ import { Effect, FileSystem } from 'effect'
 
 import { git } from './git-checkout.ts'
 import { run, runShell, threadProject } from './scenario.test-utils.ts'
+import { taskRefs } from './task-snapshot.ts'
 import { makeTaskWorktrees } from './task-worktrees.ts'
+import type { TaskWorktrees } from './task-worktrees.ts'
 
 const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit']
 const binary = new Uint8Array([0, 1, 2, 3, 0, 255])
@@ -649,6 +651,431 @@ test('keeps a file written after a reply through an archive, a restart, and the 
   )
 })
 
+const finishRun = (database: string, { coordinator, runId, toolCallId }: IsolatedTask) =>
+  Effect.flatMap(ThreadStore, (store) =>
+    store.appendBatch(coordinator, [
+      { _tag: 'TaskFinished', runId, toolCallId },
+      { _tag: 'RunCancelled', runId },
+    ]),
+  ).pipe(Effect.provide(ThreadStore.sqlite(database)))
+
+const starts = (checkouts: TaskWorktrees, task: DelegatedTask, coordinator: ThreadId) =>
+  Effect.forEach([1, 2, 3, 4], () =>
+    checkouts
+      .begin(coordinator, task, task)
+      .pipe(Effect.match({ onFailure: () => 'retry', onSuccess: String })),
+  )
+
+const bounded = ['retry', 'retry', 'false', 'false']
+
+const registered = (root: string) =>
+  git(root, ['worktree', 'list', '--porcelain']).pipe(
+    Effect.map((list) => list.split('\n').filter((line) => line.startsWith('worktree '))),
+  )
+
+test.each([
+  [
+    'a link to the coordinator checkout',
+    (worktree: string, root: string) =>
+      Effect.flatMap(FileSystem.FileSystem, (fs) =>
+        fs.remove(worktree, { recursive: true }).pipe(Effect.andThen(fs.symlink(root, worktree))),
+      ),
+  ],
+  [
+    'the Git link of another worker',
+    (worktree: string) =>
+      Effect.flatMap(FileSystem.FileSystem, (fs) =>
+        fs
+          .readFileString(join(worktree, '../other/.git'))
+          .pipe(Effect.flatMap((link) => fs.writeFileString(join(worktree, '.git'), link))),
+      ),
+  ],
+  [
+    'an old Git link to its worktree that has moved',
+    (worktree: string, root: string) =>
+      Effect.gen(function* () {
+        const link = yield* Effect.flatMap(FileSystem.FileSystem, (fs) =>
+          fs.readFileString(join(worktree, '.git')),
+        )
+
+        yield* git(root, ['worktree', 'move', worktree, `${worktree}-moved`])
+
+        yield* write(worktree, { '.git': link })
+      }),
+  ],
+])('refuses a worktree path that holds %s, and changes nothing there', async (_name, replace) => {
+  await run(
+    Effect.gen(function* () {
+      const { database, fs, root, id, committed, delegate, record, report, checkouts } =
+        yield* fixture
+
+      yield* committed
+
+      const other = yield* delegate(id, 'other')
+      const { task, worktree } = yield* delegate(id, 'worker')
+
+      yield* replace(worktree, root)
+
+      yield* write(root, { 'a.txt': 'staged by the user\n', 'untracked.txt': 'mine\n' })
+
+      yield* git(root, ['add', 'a.txt'])
+
+      const state = Effect.all([
+        coordinatorState(root),
+        git(root, ['for-each-ref', 'refs/harness/tasks/worker']),
+        read(worktree, 'a.txt'),
+      ])
+
+      const otherIndex = fs.readFile(join(root, '.git/worktrees/other/index'))
+      const before = yield* state
+      const borrowed = yield* otherIndex
+
+      const unsaved = yield* report(task)
+
+      expect(unsaved).toStartWith('Could not save the result of worker worker: ')
+      expect(unsaved).toEndWith('that Harness created for this worker.')
+      expect(yield* state).toEqual(before)
+      expect(yield* otherIndex).toEqual(borrowed)
+
+      yield* finishRun(database, task)
+
+      yield* finishRun(database, other.task)
+
+      const again = yield* record({ ...task, toolCallId: ToolCallId.make('again') }, {})
+
+      yield* checkouts.release(id)
+
+      expect(yield* starts(checkouts, again, id)).toEqual(bounded)
+      expect(yield* state).toEqual(before)
+    }),
+  )
+})
+
+test.each([
+  ['loose files', (path: string) => write(path, { 'precious.txt': 'precious\n' }), 'precious\n'],
+  [
+    'a worktree that someone else added',
+    (path: string, root: string) =>
+      git(root, ['worktree', 'add', '--quiet', '--detach', path, 'HEAD']).pipe(
+        Effect.andThen(write(path, { 'precious.txt': 'precious\n' })),
+      ),
+    'precious\n',
+  ],
+  [
+    'a link to another directory',
+    (path: string) =>
+      Effect.flatMap(FileSystem.FileSystem, (fs) =>
+        fs.makeDirectory(`${path}-target`).pipe(Effect.andThen(fs.symlink(`${path}-target`, path))),
+      ),
+    null,
+  ],
+])(
+  'never removes or fills %s at the path of a removed worktree',
+  async (_name, occupy, precious) => {
+    await run(
+      Effect.gen(function* () {
+        const { database, fs, root, id, committed, delegate, record, checkouts } = yield* fixture
+
+        yield* committed
+
+        const { task, worktree } = yield* delegate(id, 'worker')
+
+        yield* finishRun(database, task)
+
+        yield* checkouts.release(id)
+
+        expect(yield* fs.exists(worktree)).toBe(false)
+
+        yield* occupy(worktree, root)
+
+        const held = yield* fs.readDirectory(worktree)
+        const next = { ...task, toolCallId: ToolCallId.make('again') }
+
+        expect(yield* starts(checkouts, yield* record(next, {}), id)).toEqual(bounded)
+        expect(yield* fs.readDirectory(worktree)).toEqual(held)
+        expect(yield* read(worktree, 'precious.txt')).toBe(precious)
+        expect(yield* checkouts.startFailure(next)).toContain(`Move what is at ${worktree} aside`)
+      }),
+    )
+  },
+)
+
+test.each([
+  ['', (_lock: string) => Effect.void],
+  [
+    ' while its index is locked',
+    (lock: string) => Effect.flatMap(FileSystem.FileSystem, (fs) => fs.writeFileString(lock, '')),
+  ],
+])('returns a saved result without touching the index%s', async (_name, hold) => {
+  await run(
+    Effect.gen(function* () {
+      const { fs, id, committed, delegate, report } = yield* fixture
+
+      yield* committed
+
+      const { task, worktree } = yield* delegate(id, 'worker')
+
+      yield* write(worktree, { 'a.txt': 'result\n' })
+
+      const first = yield* report(task)
+
+      yield* write(worktree, { 'a.txt': 'staged by the user\n', 'later.txt': 'later\n' })
+
+      yield* git(worktree, ['add', 'a.txt'])
+
+      const directory = yield* git(worktree, ['rev-parse', '--absolute-git-dir'])
+
+      yield* hold(join(directory, 'index.lock'))
+
+      const index = yield* fs.readFile(join(directory, 'index'))
+
+      expect(yield* report(task)).toBe(first)
+      expect(yield* fs.readFile(join(directory, 'index'))).toEqual(index)
+    }),
+  )
+})
+
+test.each([
+  [
+    'finishes moving HEAD to a result that was saved before a crash',
+    (_worktree: string) => Effect.void,
+    'HEAD',
+  ],
+  [
+    'leaves HEAD alone when the index no longer holds the saved result',
+    (worktree: string) =>
+      write(worktree, { 'a.txt': 'staged by the user\n' }).pipe(
+        Effect.andThen(git(worktree, ['add', 'a.txt'])),
+      ),
+    'HEAD^',
+  ],
+])('%s', async (_name, stage, expected) => {
+  await run(
+    Effect.gen(function* () {
+      const { id, committed, delegate, report } = yield* fixture
+
+      yield* committed
+
+      const { task, worktree } = yield* delegate(id, 'worker')
+
+      yield* write(worktree, { 'a.txt': 'result\n' })
+
+      yield* report(task)
+
+      const kept = yield* git(worktree, ['rev-parse', expected])
+      const parent = yield* git(worktree, ['rev-parse', 'HEAD^'])
+
+      yield* git(worktree, ['update-ref', '--no-deref', 'HEAD', parent])
+
+      yield* stage(worktree)
+
+      yield* report(task)
+
+      expect(yield* git(worktree, ['rev-parse', 'HEAD'])).toBe(kept)
+    }),
+  )
+})
+
+test('bounds a next task whose ref cannot be written', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { id, root, committed, delegate, record, checkouts } = yield* fixture
+
+      yield* committed
+
+      const { task } = yield* delegate(id, 'worker')
+      const again = { ...task, toolCallId: ToolCallId.make('again') }
+      const delegated = yield* record(again, {})
+
+      yield* write(root, { [`.git/${taskRefs(again).base}.lock`]: '' })
+
+      expect(yield* starts(checkouts, delegated, id)).toEqual(bounded)
+      expect(yield* checkouts.startFailure(again)).toContain('.lock')
+    }),
+  )
+})
+
+test('refuses a worker whose thread was saved outside its worktree', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { database, id, committed, record, checkouts } = yield* fixture
+
+      yield* committed
+
+      const task: IsolatedTask = {
+        coordinator: id,
+        worker: ThreadId.make('worker'),
+        runId: RunId.make('run'),
+        toolCallId: ToolCallId.make('task'),
+      }
+
+      const delegated = yield* record(task, { base: yield* checkouts.snapshot(task) })
+
+      yield* Effect.flatMap(ThreadCatalog, (catalog) =>
+        catalog.prepareWorker(task.worker, id),
+      ).pipe(Effect.provide(threadCatalogLayer(database)))
+
+      expect(yield* checkouts.begin(id, delegated, delegated)).toBe(false)
+      expect(yield* checkouts.startFailure(task)).toContain('outside its worktree')
+    }),
+  )
+})
+
+const refuseReady = (database: string, sql: string) =>
+  Effect.sync(() => {
+    const db = new Database(database)
+
+    db.run(sql)
+
+    db.close()
+  })
+
+const unready = Effect.gen(function* () {
+  const project = yield* fixture
+  const { database, fs, home, id, committed, record, checkouts } = project
+
+  yield* committed
+
+  const task: IsolatedTask = {
+    coordinator: id,
+    worker: ThreadId.make('worker'),
+    runId: RunId.make('run'),
+    toolCallId: ToolCallId.make('task'),
+  }
+
+  const delegated = yield* record(task, { base: yield* checkouts.snapshot(task) })
+  const worktree = join(home, '.harness/task-worktrees/project/worker')
+
+  yield* refuseReady(
+    database,
+    `CREATE TRIGGER refuse_ready BEFORE UPDATE OF ready ON task_worktrees
+      BEGIN SELECT RAISE(ABORT, 'no'); END`,
+  )
+
+  yield* Effect.flip(checkouts.begin(id, delegated, delegated))
+
+  expect(yield* fs.exists(join(worktree, '.git'))).toBe(true)
+
+  yield* refuseReady(database, 'DROP TRIGGER refuse_ready')
+
+  return { ...project, delegated, worktree }
+})
+
+test('starts again from a worktree that was added but never marked ready', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { fs, root, id, checkouts, delegated, worktree } = yield* unready
+
+      expect(yield* checkouts.begin(id, delegated, delegated)).toBe(true)
+      expect(yield* fs.exists(join(worktree, 'a.txt'))).toBe(true)
+      expect(yield* registered(root)).toHaveLength(2)
+    }),
+  )
+})
+
+test.each([
+  [
+    'the claim of an unfinished add',
+    'harness task worktree of worker',
+    initial['a.txt'],
+    ': none.',
+  ],
+  ['a lock of the user', 'on a removable drive', null, ' (1):\nD a.txt'],
+])(
+  'treats a ready worktree with %s by what the lock says',
+  async (_name, reason, file, changed) => {
+    await run(
+      Effect.gen(function* () {
+        const { fs, root, id, committed, delegate, next, told, report } = yield* fixture
+
+        yield* committed
+
+        const { task, worktree } = yield* delegate(id, 'worker')
+
+        yield* told(task)
+
+        yield* git(root, ['worktree', 'lock', '--reason', reason, worktree])
+
+        yield* fs.remove(join(worktree, 'a.txt'))
+
+        const second = yield* next(task, 'second')
+
+        expect(yield* read(worktree, 'a.txt')).toBe(file)
+        expect(yield* report(second)).toContain(`Changed files${changed}`)
+      }),
+    )
+  },
+)
+
+test('saves no result from a ready worktree that still carries the lock of its add', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { fs, root, id, committed, delegate, report } = yield* fixture
+
+      yield* committed
+
+      const { task, worktree } = yield* delegate(id, 'worker')
+
+      yield* git(root, [
+        'worktree',
+        'lock',
+        '--reason',
+        'harness task worktree of worker',
+        worktree,
+      ])
+
+      yield* fs.remove(join(worktree, 'a.txt'))
+
+      expect(yield* report(task)).toStartWith('Could not save the result of worker worker: ')
+      expect(yield* git(root, ['for-each-ref', 'refs/harness/tasks/worker/*/result'])).toBe('')
+    }),
+  )
+})
+
+test('records no deletion from a recreation that stopped before its end', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { database, fs, root, id, committed, delegate, record, next, told, report, checkouts } =
+        yield* fixture
+
+      yield* committed
+
+      const { task, worktree } = yield* delegate(id, 'worker')
+
+      yield* told(task)
+
+      yield* finishRun(database, task)
+
+      yield* fs.remove(worktree, { recursive: true })
+
+      yield* write(root, {
+        '.git/hooks/post-checkout':
+          '#!/bin/sh\nrm a.txt\nmkdir "$(git rev-parse --git-dir)/harness-worker"\n',
+      })
+
+      yield* fs.chmod(join(root, '.git/hooks/post-checkout'), 0o755)
+
+      const second = { ...task, toolCallId: ToolCallId.make('second') }
+      const delegated = yield* record(second, {})
+
+      yield* Effect.flip(checkouts.begin(id, delegated, delegated))
+
+      yield* fs.remove(join(root, '.git/hooks/post-checkout'))
+
+      yield* finishRun(database, second)
+
+      yield* checkouts.release(id)
+
+      expect(yield* fs.exists(worktree)).toBe(false)
+
+      const third = yield* next(second, 'third')
+
+      expect(yield* read(worktree, 'a.txt')).toBe(initial['a.txt'])
+      expect(yield* report(third)).toContain('Changed files: none.')
+    }),
+  )
+})
+
 const deleteThread = (database: string, id: ThreadId) =>
   Effect.sync(() => {
     const db = new Database(database)
@@ -730,6 +1157,111 @@ test('keeps a worktree that gains a file after its save, whatever Git hides from
       yield* checkouts.recover
 
       expect(yield* read(worktree, 'late.txt')).toBe('late\n')
+    }),
+  )
+})
+
+test('starts again from a worktree that an interrupted add left locked', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { root, id, checkouts, delegated, worktree } = yield* unready
+
+      yield* git(root, ['worktree', 'remove', worktree])
+
+      yield* git(root, [
+        'worktree',
+        'add',
+        '--quiet',
+        '--lock',
+        '--reason',
+        'harness task worktree of worker',
+        '--detach',
+        worktree,
+        'HEAD',
+      ])
+
+      expect(yield* checkouts.begin(id, delegated, delegated)).toBe(true)
+      expect(yield* registered(root)).toHaveLength(2)
+    }),
+  )
+})
+
+test('keeps the record of a worktree that it cannot remove after its thread is deleted', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { database, fs, root, id, checkouts, worktree } = yield* unready
+
+      yield* git(root, ['worktree', 'lock', worktree])
+
+      yield* deleteThread(database, id)
+
+      yield* checkouts.recover
+
+      expect(yield* fs.exists(worktree)).toBe(true)
+
+      yield* git(root, ['worktree', 'unlock', worktree])
+
+      yield* checkouts.recover
+
+      expect(yield* fs.exists(worktree)).toBe(false)
+    }),
+  )
+})
+
+test('counts only failures in a row against one call', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { fs, id, committed, record, delegate, checkouts } = yield* fixture
+
+      yield* committed
+
+      const { task, worktree } = yield* delegate(id, 'worker')
+      const delegated = yield* record(task, {})
+
+      const start = checkouts
+        .begin(id, delegated, delegated)
+        .pipe(Effect.match({ onFailure: () => 'retry', onSuccess: String }))
+
+      const away = fs
+        .rename(worktree, `${worktree}-aside`)
+        .pipe(Effect.andThen(write(worktree, { 'file.txt': 'in the way\n' })))
+
+      const back = fs
+        .remove(worktree, { recursive: true })
+        .pipe(Effect.andThen(fs.rename(`${worktree}-aside`, worktree)))
+
+      yield* away
+
+      const first = [yield* start, yield* start]
+
+      yield* back
+
+      const between = yield* start
+
+      yield* away
+
+      expect([...first, between, yield* start, yield* start]).toEqual([
+        'retry',
+        'retry',
+        'true',
+        'retry',
+        'retry',
+      ])
+    }),
+  )
+})
+
+test('removes, after its thread is deleted, a worktree that was added but never marked ready', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { database, fs, root, id, checkouts, worktree } = yield* unready
+
+      yield* deleteThread(database, id)
+
+      yield* checkouts.recover
+
+      expect(yield* fs.exists(worktree)).toBe(false)
+      expect(yield* registered(root)).toHaveLength(1)
     }),
   )
 })
@@ -830,7 +1362,7 @@ test('gives up after three attempts to create a worktree and records why', async
       const failure = yield* checkouts.startFailure(task)
 
       expect(failure).toStartWith(
-        'Worker worker could not start. Git could not create its worktree in 3 attempts: ',
+        'Worker worker could not start. Harness could not prepare its worktree in 3 attempts: ',
       )
 
       expect(failure).toContain('smudge filter broken failed')

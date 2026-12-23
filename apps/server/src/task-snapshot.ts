@@ -21,6 +21,18 @@ const identity = {
   GIT_COMMITTER_EMAIL: 'harness@localhost',
 }
 
+export const failureText = (error: unknown) => {
+  if (typeof error !== 'object' || error === null) {
+    return String(error)
+  }
+
+  if ('output' in error) {
+    return String(error.output)
+  }
+
+  return 'message' in error ? String(error.message).replace(/\.$/u, '') : String(error)
+}
+
 export const taskRefs = ({ worker, runId, toolCallId }: IsolatedTask) => {
   const task = new Bun.CryptoHasher('sha256')
     .update(JSON.stringify([runId, toolCallId]))
@@ -160,17 +172,31 @@ export const snapshotCheckout = Effect.fnUntraced(function* (directory: string, 
   return { root, repository, prefix: prefix.replace(/\/$/u, ''), commit }
 }, Effect.scoped)
 
+const finishHead = (worktree: string, result: string) =>
+  git(worktree, ['diff-index', '--cached', '--quiet', result]).pipe(
+    Effect.andThen(git(worktree, ['update-ref', '--no-deref', 'HEAD', result, `${result}^`])),
+    Effect.ignore,
+  )
+
 export const captureResult = Effect.fnUntraced(function* (
   repository: string,
   worktree: string | undefined,
   { head, ref, message }: { readonly head: string; readonly ref: string; readonly message: string },
 ) {
   const saved = yield* readRef(repository, ref)
+
+  if (Option.isSome(saved)) {
+    if (worktree !== undefined) {
+      yield* finishHead(worktree, saved.value)
+    }
+
+    return saved.value
+  }
+
   const tree = worktree === undefined ? undefined : yield* stagedTree(worktree)
 
-  const commit = Option.isSome(saved)
-    ? saved.value
-    : worktree === undefined || tree === undefined
+  const commit =
+    worktree === undefined || tree === undefined
       ? head
       : yield* commitTree(worktree, tree, yield* readRef(worktree, 'HEAD'), message)
 

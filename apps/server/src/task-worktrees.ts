@@ -6,17 +6,26 @@ import { projectRunTasks, projectThreadRun } from '@harness/agent-loop/thread-st
 import type { DelegatedTask } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
-import type { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, FileSystem, Layer, Option, RcMap, Semaphore } from 'effect'
 
 import { git } from './git-checkout.ts'
+import {
+  createAllocation,
+  discardAllocation,
+  inspectAllocation,
+  lostLink,
+  presentWorktree,
+  refusedWorktree,
+} from './task-allocation.ts'
 import { isolatedPrompt } from './task-prompt.ts'
 import {
   captureResult,
   carriedWork,
   changedFiles,
   createRef,
+  failureText,
   integrationCommand,
   preserveWorktree,
   readRef,
@@ -25,34 +34,11 @@ import {
   taskRefs,
   treeOf,
 } from './task-snapshot.ts'
+import { makeTaskStarts } from './task-start.ts'
 
 type TaskWorktree = NonNullable<
   Effect.Success<ReturnType<ThreadCatalog['Service']['taskWorktrees']['find']>>
 >
-
-const failureText = (error: unknown) => {
-  if (typeof error !== 'object' || error === null) {
-    return String(error)
-  }
-
-  if ('output' in error) {
-    return String(error.output)
-  }
-
-  return 'message' in error ? String(error.message).replace(/\.$/u, '') : String(error)
-}
-
-const startAttempts = 3
-
-const callKey = ({
-  worker,
-  runId,
-  toolCallId,
-}: {
-  readonly worker: ThreadId
-  readonly runId: RunId
-  readonly toolCallId: ToolCallId
-}) => JSON.stringify([worker, runId, toolCallId])
 
 const unclean = (path: string) => (error: unknown) =>
   Effect.logWarning('Could not clean up a task worktree.', { path, error })
@@ -93,81 +79,46 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
     return Option.getOrThrow(yield* catalog.find(coordinator))
   })
 
-  const present = ({ ready, path }: TaskWorktree) =>
-    ready ? fs.exists(join(path, '.git')) : Effect.succeed(false)
+  const onDisk = Effect.provideService(FileSystem.FileSystem, fs)
+  const inspect = (row: TaskWorktree) => onDisk(inspectAllocation(row))
+  const present = (row: TaskWorktree) => onDisk(presentWorktree(row))
+  const lost = (row: TaskWorktree) => onDisk(lostLink(row))
 
   const checkedOut = Effect.fnUntraced(function* (row: TaskWorktree) {
     if (yield* present(row)) {
       return row.path
     }
 
-    if (!row.ready) {
-      return undefined
-    }
-
-    const lost = (yield* fs.exists(row.path)) ? 'lost its .git file' : 'is gone'
-
-    return yield* new TaskCheckoutRefused({ message: `The worktree ${row.path} ${lost}.` })
+    return row.ready ? yield* onDisk(refusedWorktree(row)) : undefined
   })
 
   const ensure = Effect.fnUntraced(function* (row: TaskWorktree) {
-    if (yield* present(row)) {
+    const state = yield* inspect(row)
+
+    if (state === 'Foreign') {
+      return yield* onDisk(refusedWorktree(row))
+    }
+
+    if (state === 'Owned' && row.ready) {
       return
     }
 
-    if (!row.ready) {
-      yield* fs.remove(row.path, { recursive: true, force: true })
+    if (row.ready) {
+      yield* catalog.taskWorktrees.setReady(row.worker, false)
     }
 
-    yield* git(row.repository, ['worktree', 'add', '--force', '--detach', row.path, row.head]).pipe(
-      Effect.catch((error) =>
-        fs
-          .exists(join(row.path, '.git'))
-          .pipe(
-            Effect.flatMap((added) =>
-              added
-                ? Effect.logWarning('A Git hook failed in a new task worktree.', { error })
-                : Effect.fail(error),
-            ),
-          ),
-      ),
-    )
+    if (state !== 'Absent') {
+      yield* discardAllocation(row, state)
+    }
+
+    yield* onDisk(createAllocation(row, row.head))
 
     yield* fs.makeDirectory(join(row.path, row.prefix), { recursive: true })
 
     yield* catalog.taskWorktrees.setReady(row.worker, true)
   })
 
-  const attempts = new Map<string, number>()
-
-  const prepared = (row: TaskWorktree, call: string) =>
-    ensure(row).pipe(
-      Effect.as(true),
-      Effect.catch((error) =>
-        Effect.gen(function* () {
-          const attempt = (attempts.get(call) ?? 0) + 1
-
-          attempts.set(call, attempt)
-
-          if (attempt < startAttempts) {
-            return yield* Effect.fail(error)
-          }
-
-          const retry =
-            row.ready && (yield* fs.exists(row.path))
-              ? `The directory ${row.path} holds the worker's files. Move it aside first, then call message_worker to try again.`
-              : 'Call message_worker to try again.'
-
-          yield* catalog.taskWorktrees.setFailure(
-            row.worker,
-            call,
-            `Worker ${row.worker} could not start. Git could not create its worktree in ${startAttempts} attempts: ${failureText(error)}\n${retry}`,
-          )
-
-          return false
-        }),
-      ),
-    )
+  const starts = makeTaskStarts(catalog)
 
   const capture = Effect.fnUntraced(function* (task: IsolatedTask, partial: boolean) {
     const row = yield* saved(task.worker)
@@ -243,27 +194,49 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
 
       yield* captureLatest(coordinator, tasks)
 
-      if (remove && (yield* present(row))) {
-        yield* closeCommandSessions(worker)
-
-        const { head } = yield* saved(worker)
-
-        yield* catalog.taskWorktrees.setHead(
-          worker,
-          yield* preserveWorktree(row.path, head, worker),
-        )
-
-        yield* git(row.repository, [
-          '-c',
-          'status.showUntrackedFiles=all',
-          'worktree',
-          'remove',
-          row.path,
-        ])
-
-        yield* catalog.taskWorktrees.setReady(worker, false)
+      if (remove) {
+        yield* reclaim(yield* saved(worker))
       }
     }).pipe(serialized(worker))
+
+  const reclaim = Effect.fnUntraced(function* (row: TaskWorktree) {
+    const state = yield* inspect(row)
+
+    if (state === 'Absent') {
+      return
+    }
+
+    if (state === 'Foreign') {
+      yield* Effect.logWarning('Kept a path that is not a task worktree of its worker.', {
+        path: row.path,
+      })
+
+      return
+    }
+
+    if (!row.ready) {
+      yield* discardAllocation(row, state)
+
+      return
+    }
+
+    yield* closeCommandSessions(row.worker)
+
+    yield* catalog.taskWorktrees.setHead(
+      row.worker,
+      yield* preserveWorktree(row.path, row.head, row.worker),
+    )
+
+    yield* git(row.repository, [
+      '-c',
+      'status.showUntrackedFiles=all',
+      'worktree',
+      'remove',
+      row.path,
+    ])
+
+    yield* catalog.taskWorktrees.setReady(row.worker, false)
+  })
 
   const tidy = (row: TaskWorktree) =>
     Effect.gen(function* () {
@@ -273,12 +246,51 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
 
       yield* sweep(row.coordinator, row.worker, remove).pipe(Effect.catch(unclean(row.path)))
 
-      const { ready, path } = yield* saved(row.worker)
+      const current = yield* saved(row.worker)
+      const state = yield* inspect(current)
 
-      if (thread === undefined && !(ready && (yield* fs.exists(path)))) {
+      const kept =
+        state === 'Owned' ||
+        state === 'Unfinished' ||
+        (current.ready && (yield* fs.exists(current.path)))
+
+      if (thread === undefined && !kept) {
         yield* catalog.taskWorktrees.forget(row.worker)
       }
     }).pipe(Effect.catch(unclean(row.path)))
+
+  const prepare = Effect.fnUntraced(function* (
+    coordinator: ThreadId,
+    row: TaskWorktree,
+    task: DelegatedTask,
+  ) {
+    yield* ensure(row)
+
+    const refs = taskRefs(isolatedTask(coordinator, task))
+
+    if (Option.isSome(yield* readRef(row.repository, refs.base))) {
+      return
+    }
+
+    const { tasks } = yield* delegations(coordinator, task.worker)
+
+    yield* captureLatest(
+      coordinator,
+      tasks.filter(({ sequence }) => sequence < task.sequence),
+    ).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning('Could not save the previous result of a worker.', { error }),
+      ),
+    )
+
+    const { head, reported } = yield* saved(task.worker)
+
+    if ((yield* treeOf(row.repository, head)) !== (yield* treeOf(row.repository, reported))) {
+      yield* createRef(row.repository, refs.start, head)
+    }
+
+    yield* createRef(row.repository, refs.base, reported)
+  })
 
   const snapshot: TaskCheckouts['snapshot'] = (task) =>
     Effect.gen(function* () {
@@ -324,8 +336,10 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
 
   const unsaved = (worker: ThreadId) => (error: unknown) =>
     Effect.gen(function* () {
-      const path = (yield* saved(worker)).path
-      const kept = (yield* fs.exists(path)) ? ` Its files are in ${path}.` : ''
+      const row = yield* saved(worker)
+
+      const kept =
+        (yield* present(row)) || (yield* lost(row)) ? ` Its files are in ${row.path}.` : ''
 
       return `Could not save the result of worker ${worker}: ${failureText(error)}.${kept}`
     }).pipe(
@@ -395,9 +409,7 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
 
   const startFailure: TaskCheckouts['startFailure'] = (call) =>
     saved(call.worker).pipe(
-      Effect.map((row) =>
-        row.failedCall === callKey(call) ? (row.failure ?? undefined) : undefined,
-      ),
+      Effect.flatMap((row) => onDisk(starts.failure(row, call))),
       Effect.orElseSucceed(() => undefined),
     )
 
@@ -419,41 +431,11 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
           project: thread.project ?? thread.cwd,
         }
       }),
-    begin: (coordinator: ThreadId, task: DelegatedTask, call: Parameters<typeof callKey>[0]) =>
+    begin: (coordinator: ThreadId, task: DelegatedTask, call: Parameters<typeof starts.start>[1]) =>
       Effect.gen(function* () {
         const row = yield* saved(task.worker)
-        const key = callKey(call)
 
-        if (row.failedCall === key || !(yield* prepared(row, key))) {
-          return false
-        }
-
-        const refs = taskRefs(isolatedTask(coordinator, task))
-
-        if (Option.isSome(yield* readRef(row.repository, refs.base))) {
-          return true
-        }
-
-        const { tasks } = yield* delegations(coordinator, task.worker)
-
-        yield* captureLatest(
-          coordinator,
-          tasks.filter(({ sequence }) => sequence < task.sequence),
-        ).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning('Could not save the previous result of a worker.', { error }),
-          ),
-        )
-
-        const { head, reported } = yield* saved(task.worker)
-
-        if ((yield* treeOf(row.repository, head)) !== (yield* treeOf(row.repository, reported))) {
-          yield* createRef(row.repository, refs.start, head)
-        }
-
-        yield* createRef(row.repository, refs.base, reported)
-
-        return true
+        return yield* onDisk(starts.start(row, call, prepare(coordinator, row, task)))
       }).pipe(serialized(task.worker)),
     settle: (coordinator: ThreadId, worker: ThreadId) => sweep(coordinator, worker, false),
     release: (coordinator: ThreadId) =>
