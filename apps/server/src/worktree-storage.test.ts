@@ -297,6 +297,44 @@ test('an edit at the file handoff survives cleanup and subsequent sweeps', async
   expect(observed.updated).toMatchObject({ state: 'Archived', eligible: false })
 })
 
+test('restart recovers a held draft before activating the existing checkout', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { fs, path, thread, service, archive, catalog } = yield* scenario
+      const draft = join(path, 'draft')
+      let held = ''
+
+      const reclaim = yield* service(Effect.void, (file, options) => {
+        if (file.endsWith('/original')) {
+          held = file
+
+          return fs.remove(join(path, 'missing'))
+        }
+
+        return fs.remove(file, options)
+      })
+
+      yield* fs.writeFileString(draft, 'preserved')
+
+      yield* archive
+
+      yield* reclaim.configure({ hours: 0, snapshotChanges: true })
+
+      expect((yield* reclaim.reclaim(thread))._tag).toBe('Kept')
+      expect(yield* fs.exists(path)).toBe(true)
+      expect(yield* fs.exists(draft)).toBe(false)
+      expect(yield* fs.readFileString(held)).toBe('preserved')
+
+      const restarted = yield* service()
+
+      yield* restarted.restore(thread, catalog.archives.unarchive(thread.id))
+
+      expect(yield* fs.readFileString(draft)).toBe('preserved')
+      expect(yield* fs.exists(held)).toBe(false)
+    }),
+  )
+})
+
 test('interruption cannot strand changes and a missing snapshot refuses activation', async () => {
   const observed = await run(
     Effect.gen(function* () {
