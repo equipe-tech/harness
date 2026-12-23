@@ -116,7 +116,7 @@ export const hasOtherRef = (project: string, ref: string, head: string) =>
     return holders.split('\n').some((holder) => holder.endsWith('\0') && holder !== `${ref}\0`)
   })
 
-type BranchNamespace = 'refs/heads' | 'refs/remotes/origin'
+type BranchNamespace = 'refs/heads' | `refs/remotes/${string}`
 
 const branchFilesCache = makeBranchFilesCache(16 * 1024 * 1024)
 const listTree = ['ls-tree', '-r', '-z', '--name-only']
@@ -170,12 +170,16 @@ const refExists = (directory: string, ref: string) =>
 export const branchExists = (directory: string, branch: string) =>
   refExists(directory, `refs/heads/${branch}`)
 
-export const branchNamespace = (directory: string, branch: string) =>
-  Effect.findFirst(['refs/heads', 'refs/remotes/origin'] as const, (namespace) =>
-    refExists(directory, `${namespace}/${branch}`),
+export const branchNamespace = (directory: string, branch: string, remote: Option.Option<string>) =>
+  Effect.findFirst(
+    [
+      'refs/heads' as const,
+      ...Option.toArray(remote).map((name) => `refs/remotes/${name}` as const),
+    ],
+    (namespace) => refExists(directory, `${namespace}/${branch}`),
   )
 
-const fetchProcess = (directory: string, branch: string) => {
+const fetchProcess = (directory: string, remote: string, branch: string) => {
   const options = gitProcess(directory)
 
   return Bun.spawn(
@@ -184,8 +188,8 @@ const fetchProcess = (directory: string, branch: string) => {
       'fetch',
       '--no-tags',
       '--no-recurse-submodules',
-      'origin',
-      `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
+      remote,
+      `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`,
     ],
     {
       ...options,
@@ -196,12 +200,12 @@ const fetchProcess = (directory: string, branch: string) => {
   )
 }
 
-export const fetchOriginBranch = (directory: string, branch: string) => {
-  const failed = (output: string) => new GitFailure({ args: ['fetch', 'origin', branch], output })
+export const fetchRemoteBranch = (directory: string, remote: string, branch: string) => {
+  const failed = (output: string) => new GitFailure({ args: ['fetch', remote, branch], output })
 
   const fetch = Effect.acquireUseRelease(
     Effect.try({
-      try: () => fetchProcess(directory, branch),
+      try: () => fetchProcess(directory, remote, branch),
       catch: (cause) => failed(String(cause)),
     }),
     (child) =>
@@ -226,7 +230,7 @@ export const fetchOriginBranch = (directory: string, branch: string) => {
     }),
   )
 
-  return git(directory, ['remote', 'get-url', 'origin']).pipe(
+  return git(directory, ['remote', 'get-url', remote]).pipe(
     Effect.matchEffect({ onFailure: () => Effect.succeed(false), onSuccess: () => fetch }),
   )
 }

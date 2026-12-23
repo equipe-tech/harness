@@ -1,13 +1,15 @@
+import type { GitHubRemote } from '@harness/contracts/github-links'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { Checkout } from '@harness/contracts/workspace-rpc'
 import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Effect, FileSystem, Option } from 'effect'
 
+import { branchRemote, followsRepository } from './branch-remote.ts'
 import {
   branchExists,
   branchHolder,
   checkoutRoot,
-  fetchOriginBranch,
+  fetchRemoteBranch,
   localBranches,
 } from './git-checkout.ts'
 import { adoptBranchWorktree, allocateBranchWorktree } from './worktree-allocation.ts'
@@ -52,7 +54,15 @@ const nests = (left: string, right: string) =>
 export const fetchBranchAhead = (project: string, checkout: Checkout) =>
   Effect.gen(function* () {
     if (checkout._tag !== 'BranchWorktree' || (yield* branchExists(project, checkout.branch))) {
-      return false
+      return Option.none<string>()
+    }
+
+    const remote = yield* branchRemote(project, checkout.repository).pipe(
+      Effect.mapError(() => rejected('Unavailable')),
+    )
+
+    if (Option.isNone(remote)) {
+      return yield* rejected('RemoteMissing')
     }
 
     const branches = yield* localBranches(project).pipe(
@@ -63,7 +73,7 @@ export const fetchBranchAhead = (project: string, checkout: Checkout) =>
       return yield* rejected('BranchNameConflict')
     }
 
-    const found = yield* fetchOriginBranch(project, checkout.branch).pipe(
+    const found = yield* fetchRemoteBranch(project, remote.value, checkout.branch).pipe(
       Effect.mapError(() => rejected('Unavailable')),
     )
 
@@ -71,19 +81,31 @@ export const fetchBranchAhead = (project: string, checkout: Checkout) =>
       return yield* rejected('InvalidSettings')
     }
 
-    return true
+    return remote
   })
 
 export const placeOnBranch = (
   options: BranchCheckout & {
     readonly root: string
-    readonly fetched: boolean
+    readonly repository: GitHubRemote | undefined
+    readonly fetched: Option.Option<string>
     readonly inputId: string
   },
 ) =>
   Effect.gen(function* () {
-    const { project, branch, root, reclaim, fetched, inputId } = options
+    const { project, branch, repository, root, reclaim, fetched, inputId } = options
     const { reserved } = reclaim
+    const local = yield* branchExists(project, branch)
+
+    if (local && repository !== undefined) {
+      const follows = yield* followsRepository(project, branch, repository).pipe(
+        Effect.mapError(() => rejected('Unavailable')),
+      )
+
+      if (!follows) {
+        return yield* rejected('BranchNameConflict')
+      }
+    }
 
     const location = yield* branchLocation(options).pipe(
       Effect.mapError((error) =>
@@ -105,9 +127,9 @@ export const placeOnBranch = (
       )
     }
 
-    const local = yield* branchExists(project, branch)
+    const remote = local ? undefined : Option.getOrUndefined(fetched)
 
-    if (!local && !fetched) {
+    if (!local && remote === undefined) {
       return yield* rejected('Unavailable')
     }
 
@@ -116,7 +138,7 @@ export const placeOnBranch = (
       branch,
       root,
       inputId,
-      claim: local ? 'Existing' : 'Tracked',
+      remote,
       reserved,
     }).pipe(Effect.mapError(() => rejected('Unavailable')))
   })

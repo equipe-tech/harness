@@ -1,9 +1,11 @@
 import type { ListSkills, SearchFiles, SkillSummary } from '@harness/contracts/mention-sources'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { Checkout } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { makeFileSearch, rankedPathList } from '@harness/tools/files'
 import { Context, Effect, FileSystem, Layer, Option, Semaphore } from 'effect'
 
+import { branchRemote } from './branch-remote.ts'
 import { branchLocation } from './existing-branch.ts'
 import { branchExists, branchFiles, branchNamespace } from './git-checkout.ts'
 import { listedProject } from './project-folders.ts'
@@ -33,6 +35,8 @@ export class MentionSources extends Context.Service<
   })
 }
 
+type BranchChoice = Extract<Checkout, { readonly _tag: 'BranchWorktree' }>
+
 const inBranch = (project: string, branch: string, query: string) =>
   Effect.gen(function* () {
     if (!(yield* branchExists(project, branch))) {
@@ -43,6 +47,12 @@ const inBranch = (project: string, branch: string, query: string) =>
 
     return yield* rankedPathList(files, query, fileSearchLimit)
   })
+
+const previewNamespace = (project: string, { branch, repository }: BranchChoice) =>
+  branchRemote(project, repository).pipe(
+    Effect.mapError(unavailable),
+    Effect.flatMap((remote) => branchNamespace(project, branch, remote)),
+  )
 
 export const mentionSourcesLayer = (home: string) =>
   Layer.effect(
@@ -71,8 +81,9 @@ export const mentionSourcesLayer = (home: string) =>
           Effect.mapError(unavailable),
         )
 
-      const inExistingBranch = (project: string, branch: string, query: string) =>
+      const inExistingBranch = (project: string, choice: BranchChoice, query: string) =>
         Effect.gen(function* () {
+          const { branch } = choice
           const location = yield* located(project, branch)
 
           if (location._tag === 'Checkout') {
@@ -81,7 +92,7 @@ export const mentionSourcesLayer = (home: string) =>
               : yield* inWorktree(project, location.path, query)
           }
 
-          const namespace = yield* branchNamespace(project, branch)
+          const namespace = yield* previewNamespace(project, choice)
 
           if (Option.isNone(namespace)) {
             return yield* inDirectory(project, query)
@@ -94,15 +105,16 @@ export const mentionSourcesLayer = (home: string) =>
           return yield* rankedPathList(files, query, fileSearchLimit)
         })
 
-      const existingBranchSkills = (project: string, branch: string) =>
+      const existingBranchSkills = (project: string, choice: BranchChoice) =>
         Effect.gen(function* () {
+          const { branch } = choice
           const location = yield* located(project, branch)
 
           if (location._tag === 'Checkout') {
             return yield* listSkills(fs, location.path, home)
           }
 
-          const namespace = yield* branchNamespace(project, branch)
+          const namespace = yield* previewNamespace(project, choice)
           const ref = Option.map(namespace, (refs) => `${refs}/${branch}`)
 
           return yield* skillsFrom(fs, project, home, ref)
@@ -138,7 +150,7 @@ export const mentionSourcesLayer = (home: string) =>
             case 'NewWorktree':
               return yield* inBranch(project, checkout.base, query)
             case 'BranchWorktree':
-              return yield* inExistingBranch(project, checkout.branch, query)
+              return yield* inExistingBranch(project, checkout, query)
           }
         })
 
@@ -165,7 +177,7 @@ export const mentionSourcesLayer = (home: string) =>
           const directory = yield* skillDirectory(scope)
 
           if (scope._tag === 'NewChat' && scope.checkout._tag === 'BranchWorktree') {
-            return yield* existingBranchSkills(directory, scope.checkout.branch)
+            return yield* existingBranchSkills(directory, scope.checkout)
           }
 
           return yield* listSkills(

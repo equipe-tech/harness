@@ -39,7 +39,10 @@ const actions = (
   openedMerge: (pullRequest) => AppMessage.OpenedMergeDialog({ id, pullRequest }),
   archived: AppMessage.RequestedArchive({ id }),
   pickedThread: (thread) => AppMessage.PickedThread({ id: thread }),
-  openedBranch: !preview && ((branch) => AppMessage.OpenedBranchChat({ project, branch })),
+  openedBranch:
+    !preview &&
+    ((branch, repository) =>
+      AppMessage.OpenedBranchChat({ project, branch, ...(repository && { repository }) })),
   changedMenu: (pullRequest, open) => AppMessage.ChangedPullRequestMenu({ id, pullRequest, open }),
   copiedLink: (url) => AppMessage.CopiedPullRequestLink({ id, url }),
   refreshed: (pullRequest) => AppMessage.RequestedPullRequestRefresh({ id, pullRequest }),

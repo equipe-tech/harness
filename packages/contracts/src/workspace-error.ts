@@ -15,6 +15,7 @@ export class WorkspaceError extends Schema.TaggedError<WorkspaceError>()('Worksp
     'ReadOnly',
     'UncommittedChanges',
     'BranchNameConflict',
+    'RemoteMissing',
     'WorkerThread',
     'Archived',
     'OpenRun',

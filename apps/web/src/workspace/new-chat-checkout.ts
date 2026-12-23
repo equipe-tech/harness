@@ -27,7 +27,7 @@ export const checkoutChoice = (
   }
 
   if (model.existingBranch !== null) {
-    return { _tag: 'BranchWorktree', branch: model.existingBranch }
+    return { _tag: 'BranchWorktree', ...model.existingBranch }
   }
 
   if (model.worktree !== null) {

@@ -55,7 +55,8 @@ const props = {
 }
 
 test('opens a branch chat with the typed text and submits a branch the list lacks', () => {
-  const draft = branchChatDraft(typed, { project: '/atlas', branch: 'contributor/fix' })
+  const repository = { owner: 'contributor', name: 'atlas' }
+  const draft = branchChatDraft(typed, { project: '/atlas', branch: 'contributor/fix', repository })
 
   const story = Story.start(NewChatNoDeps, { ...props, draft })
     .loaded('newChat', choices)
@@ -68,7 +69,7 @@ test('opens a branch chat with the typed text and submits a branch the list lack
   expect(request).toMatchObject({
     text: 'Review @notes.md now',
     project: '/atlas',
-    checkout: { _tag: 'BranchWorktree', branch: 'contributor/fix' },
+    checkout: { _tag: 'BranchWorktree', branch: 'contributor/fix', repository },
   })
 
   expect(request).not.toHaveProperty('mentions')
@@ -141,10 +142,12 @@ const loaded = (saved: unknown) =>
   }).pipe(Effect.provide(KeyValueStore.layerMemory), Effect.runPromise)
 
 test('restores a saved branch choice and reads drafts saved without one', async () => {
-  expect(await loaded({ ...stored, existingBranch: 'contributor/fix' })).toHaveProperty(
-    'existingBranch',
-    'contributor/fix',
-  )
+  const saved = {
+    branch: 'contributor/fix',
+    repository: { owner: 'contributor', name: 'atlas' },
+  }
+
+  expect(await loaded({ ...stored, existingBranch: saved })).toHaveProperty('existingBranch', saved)
 
   expect(await loaded(stored)).toMatchObject({
     existingBranch: null,

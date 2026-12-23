@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { basename, dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
+import type { GitHubRemote } from '@harness/contracts/github-links'
 import { InputId } from '@harness/contracts/ids'
 import { Checkout } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
@@ -61,12 +62,12 @@ const scenario = Effect.gen(function* () {
     return head
   })
 
-  const start = (branch: string, inputId = branch) =>
+  const start = (branch: string, inputId = branch, repository?: GitHubRemote) =>
     Effect.gen(function* () {
       const id = yield* creation.create({
         ...request,
         inputId: InputId.make(inputId),
-        checkout: { _tag: 'BranchWorktree', branch },
+        checkout: { _tag: 'BranchWorktree', branch, ...(repository && { repository }) },
       })
 
       yield* Stream.runDrain(execution.follow({ id, after: 0, resume: false }))
@@ -74,12 +75,57 @@ const scenario = Effect.gen(function* () {
       return { id, ...Option.getOrThrow(yield* threads.find(id)) }
     })
 
-  const refused = (branch: string, inputId = branch) =>
-    Effect.map(Effect.flip(start(branch, inputId)), (error) => 'reason' in error && error.reason)
+  const refused = (branch: string, inputId = branch, repository?: GitHubRemote) =>
+    Effect.map(
+      Effect.flip(start(branch, inputId, repository)),
+      (error) => 'reason' in error && error.reason,
+    )
 
   const worktrees = git(project, ['worktree', 'list', '--porcelain'])
 
-  return { ...placed, origin, commitFile, publishOnly, start, refused, worktrees }
+  const addSshRemote = Effect.fnUntraced(function* (remote: string, repository: string) {
+    const host = join(dirname(project), 'host')
+    const bare = join(host, repository)
+    const ssh = join(dirname(project), 'ssh.sh')
+
+    yield* git(project, ['init', '--quiet', '--bare', '--initial-branch=main', bare])
+
+    yield* fs.writeFileString(
+      ssh,
+      `#!/bin/sh\nfor last; do :; done\npath=\${last#*\\'}\nexec git-upload-pack "${host}\${path%\\'}"\n`,
+      { mode: 0o755 },
+    )
+
+    yield* git(project, ['config', 'core.sshCommand', ssh])
+
+    yield* git(project, ['config', 'ssh.variant', 'ssh'])
+
+    yield* git(project, ['remote', 'add', remote, `ssh://git@github.com/${repository}`])
+
+    return bare
+  })
+
+  const sources = Layer.build(
+    mentionSourcesLayer(dirname(project)).pipe(
+      Layer.provide([
+        Layer.succeed(ThreadCatalog, threads),
+        Layer.succeed(WorktreeReclaim, placed.reclaim),
+        BunServices.layer,
+      ]),
+    ),
+  ).pipe(Effect.map(Context.get(MentionSources)))
+
+  return {
+    ...placed,
+    origin,
+    commitFile,
+    publishOnly,
+    start,
+    refused,
+    worktrees,
+    addSshRemote,
+    sources,
+  }
 })
 
 const gatedFetch = Effect.fnUntraced(function* (project: string) {
@@ -357,10 +403,67 @@ test('rolls back the worktree and only a branch that the failed request created'
   )
 })
 
+test('opens a branch from the remote of its repository and never from another one', async () => {
+  await run(
+    Effect.gen(function* () {
+      const scoped = yield* scenario
+      const { project, commitFile, start, refused, worktrees, addSshRemote, fs } = scoped
+      const repository = { owner: 'Contributor', name: 'Atlas' }
+      const fork = yield* addSshRemote('fork', 'contributor/atlas')
+
+      yield* commitFile('layer', 'upstream.txt', 'from origin')
+
+      yield* git(project, ['push', '--quiet', 'origin', 'layer'])
+
+      yield* git(project, ['branch', '--quiet', '-D', 'layer'])
+
+      const head = yield* commitFile('layer', 'fork.txt', 'from the fork')
+
+      yield* git(project, ['push', '--quiet', fork, 'layer'])
+
+      yield* git(project, ['branch', '--quiet', '-D', 'layer'])
+
+      expect(yield* refused('layer', 'unknown', { owner: 'gone', name: 'atlas' })).toBe(
+        'RemoteMissing',
+      )
+
+      expect(yield* branchExists(project, 'layer')).toBe(false)
+
+      yield* git(project, ['fetch', '--quiet', 'fork'])
+
+      const sources = yield* scoped.sources
+
+      const scope = {
+        _tag: 'NewChat',
+        project,
+        checkout: { _tag: 'BranchWorktree', branch: 'layer', repository },
+      } as const
+
+      expect(yield* sources.searchFiles({ scope, query: 'txt' })).toEqual(['fork.txt'])
+
+      const { cwd } = yield* start('layer', 'from-fork', repository)
+
+      expect(yield* fs.readFileString(join(cwd, 'fork.txt'))).toBe('from the fork')
+      expect(yield* git(cwd, ['rev-parse', 'HEAD'])).toBe(head)
+
+      expect(yield* git(cwd, ['rev-parse', '--abbrev-ref', 'layer@{upstream}'])).toBe('fork/layer')
+
+      expect((yield* start('layer', 'again', repository)).cwd).toBe(cwd)
+
+      expect(yield* refused('layer', 'other', { owner: 'other', name: 'atlas' })).toBe(
+        'BranchNameConflict',
+      )
+
+      expect((yield* worktrees).match(/^worktree /gmu)).toHaveLength(2)
+    }),
+  )
+})
+
 test('offers files and skills from the remote branch before it is checked out', async () => {
   await run(
     Effect.gen(function* () {
-      const { project, publishOnly, threads, reclaim } = yield* scenario
+      const scoped = yield* scenario
+      const { project, publishOnly } = scoped
 
       yield* git(project, ['push', '--quiet', 'origin', 'main'])
 
@@ -372,18 +475,7 @@ test('offers files and skills from the remote branch before it is checked out', 
 
       yield* git(project, ['fetch', '--quiet', 'origin'])
 
-      const sources = Context.get(
-        yield* Layer.build(
-          mentionSourcesLayer(dirname(project)).pipe(
-            Layer.provide([
-              Layer.succeed(ThreadCatalog, threads),
-              Layer.succeed(WorktreeReclaim, reclaim),
-              BunServices.layer,
-            ]),
-          ),
-        ),
-        MentionSources,
-      )
+      const sources = yield* scoped.sources
 
       const scope = {
         _tag: 'NewChat',

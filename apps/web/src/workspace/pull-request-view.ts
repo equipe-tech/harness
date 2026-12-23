@@ -43,14 +43,14 @@ export const isBusy = (status: PullRequestRequest['status'] | undefined) =>
   status === 'Pending' || status === 'Done' || status === 'Confirming'
 
 const elsewhereMessage = <M>(
-  { thread, branch }: Extract<PullRequestAction, { _tag: 'Elsewhere' }>,
+  { thread, branch, repository }: Extract<PullRequestAction, { _tag: 'Elsewhere' }>,
   actions: PullRequestActions<M>,
 ) => {
   if (thread !== undefined) {
     return actions.pickedThread(thread)
   }
 
-  return actions.openedBranch === false ? undefined : actions.openedBranch(branch)
+  return actions.openedBranch === false ? undefined : actions.openedBranch(branch, repository)
 }
 
 const namesCheckout = ({ _tag }: PullRequestAction) =>

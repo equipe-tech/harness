@@ -1,5 +1,5 @@
 import { Checkout, CreateThread } from '@harness/contracts/workspace-rpc'
-import { Effect, Schema, Struct } from 'effect'
+import { Effect, Equal, Schema, Struct } from 'effect'
 
 import { attachmentDraftFields } from './attachment-draft.ts'
 import { withoutFileChips } from './file-mentions.ts'
@@ -8,7 +8,9 @@ import { ModelSettings } from './model-settings.ts'
 
 export const WorktreeName = Schema.requiredKey(Checkout.cases.NewWorktree.fields.name)
 
-const ExistingBranch = Schema.NullOr(Checkout.cases.BranchWorktree.fields.branch).pipe(
+const { branch, repository } = Checkout.cases.BranchWorktree.fields
+
+const ExistingBranch = Schema.NullOr(Schema.Struct({ branch, repository })).pipe(
   Schema.withDecodingDefaultKey(Effect.succeed(null)),
 )
 
@@ -44,12 +46,14 @@ export const blankNewChatDraft: NewChatDraft = {
   existingBranch: null,
 }
 
+type BranchTarget = NonNullable<(typeof ExistingBranch)['Type']> & { readonly project: string }
+
 export const branchChatDraft = (
   draft: NewChatDraft | null,
-  { project, branch }: { readonly project: string; readonly branch: string },
+  { project, ...existingBranch }: BranchTarget,
 ): NewChatDraft => {
   const kept = draft ?? blankNewChatDraft
-  const moved = kept.project !== project || kept.existingBranch !== branch
+  const moved = kept.project !== project || !Equal.equals(kept.existingBranch, existingBranch)
 
   return {
     ...kept,
@@ -58,7 +62,7 @@ export const branchChatDraft = (
     base: null,
     branchName: null,
     worktree: null,
-    existingBranch: branch,
+    existingBranch,
   }
 }
 

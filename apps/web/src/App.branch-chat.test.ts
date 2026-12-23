@@ -15,7 +15,13 @@ test('opens New chat on the project of a branch and keeps the typed text', () =>
 
   const story = Story.start(AppNoDeps, { selected: null, initialNewChatDraft: typed })
     .keepPending('workspace')
-    .send(AppMessage.OpenedBranchChat({ project: '/atlas', branch: 'contributor/fix' }))
+    .send(
+      AppMessage.OpenedBranchChat({
+        project: '/atlas',
+        branch: 'contributor/fix',
+        repository: { owner: 'contributor', name: 'atlas' },
+      }),
+    )
 
   expect(story.model).toMatchObject({
     composing: true,
@@ -24,7 +30,10 @@ test('opens New chat on the project of a branch and keeps the typed text', () =>
     newChatSave: 'Dirty',
     newChatDraft: {
       project: '/atlas',
-      existingBranch: 'contributor/fix',
+      existingBranch: {
+        branch: 'contributor/fix',
+        repository: { owner: 'contributor', name: 'atlas' },
+      },
       message: { text: 'Fix the failing check' },
     },
   })
@@ -33,7 +42,7 @@ test('opens New chat on the project of a branch and keeps the typed text', () =>
 const branchOnly = {
   ...blankNewChatDraft,
   project: '/atlas',
-  existingBranch: 'contributor/fix',
+  existingBranch: { branch: 'contributor/fix' },
 }
 
 const startedNewChat = (draft: typeof branchOnly) =>
@@ -50,5 +59,5 @@ test('drops a branch choice without content on an explicit New chat', () => {
 
   expect(
     startedNewChat({ ...branchOnly, message: { text: 'Keep this', mentions: [] } }).newChatDraft,
-  ).toMatchObject({ existingBranch: 'contributor/fix', message: { text: 'Keep this' } })
+  ).toMatchObject({ existingBranch: { branch: 'contributor/fix' }, message: { text: 'Keep this' } })
 })

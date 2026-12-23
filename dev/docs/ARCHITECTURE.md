@@ -691,7 +691,7 @@ The frontend uses a thin browser entry, Effect UI queries, and feature-owned vie
 
 The [pull request service](../../apps/server/src/pull-request-service.ts) links threads to pull requests by the branch of their checkout and publishes a badge stream and an environment stream. It keeps links and the last observation of each pull request in its own tables. The [synchronizer](../../apps/server/src/pull-request-sync.ts) reads checkouts and GitHub on its own fibers. It observes which threads run, but adds nothing to a run. The [GitHub layer](../../apps/server/src/github-pull-requests.ts) sends every read and write through the `gh` CLI. If its tables cannot be prepared, the server starts without pull requests.
 
-A new thread can also start in a worktree on an [existing branch](../../apps/server/src/existing-branch.ts). Harness reuses a checkout that already has the branch, or fetches a branch that exists only on `origin` before it takes the worktree lock. It never renames or deletes a branch that it did not create.
+A new thread can also start in a worktree on an [existing branch](../../apps/server/src/existing-branch.ts). Harness reuses a checkout that already has the branch, or fetches a branch that only a remote has before it takes the worktree lock. It fetches from `origin`, or from the remote of the head repository when a pull request names one. It refuses a repository that no remote points to and a local branch that follows another repository. It never renames or deletes a branch that it did not create.
 
 ### The thread environment in the web UI
 

@@ -14,10 +14,10 @@ const configValues = (project: string, key: string) =>
     Effect.orElseSucceed((): ReadonlyArray<string> => []),
   )
 
-export const upstreamSettings = (project: string, branch: string) =>
+export const upstreamSettings = (project: string, branch: string, remote: string) =>
   Effect.forEach(
     [
-      [`branch.${branch}.remote`, 'origin'],
+      [`branch.${branch}.remote`, remote],
       [`branch.${branch}.merge`, `refs/heads/${branch}`],
     ] as const,
     ([key, written]) =>

@@ -92,7 +92,10 @@ export const threadCreationLayer = <E>(
 
       const nameBranch = suggest && automaticBranchName(catalog, reclaim, execution, fs, suggest)
 
-      const checkout = ({ project, checkout: choice, inputId }: CreateThread, fetched: boolean) =>
+      const checkout = (
+        { project, checkout: choice, inputId }: CreateThread,
+        fetched: Option.Option<string>,
+      ) =>
         Effect.gen(function* () {
           if (choice._tag === 'Current') {
             return { cwd: project, automaticBranch: undefined }
@@ -109,6 +112,7 @@ export const threadCreationLayer = <E>(
             const cwd = yield* placeOnBranch({
               project,
               branch: choice.branch,
+              repository: choice.repository,
               root: worktrees(project),
               catalog,
               reclaim,

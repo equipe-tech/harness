@@ -120,6 +120,8 @@ export const failureCopy = {
   InvalidInput: 'This message or folder could not be accepted.',
   ReadOnly: 'This workspace is read-only.',
   BranchNameConflict: 'That branch name conflicts with an existing branch. Choose another name.',
+  RemoteMissing:
+    'No Git remote of this project points to the repository of this branch. Add it, then try again.',
   UncommittedChanges: 'Commit or stash the changes in this checkout before switching branches.',
   WorkerThread: 'A worker takes messages only from its coordinator.',
   Archived: 'This thread is archived.',

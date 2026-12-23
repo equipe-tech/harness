@@ -289,12 +289,13 @@ export const allocateBranchWorktree = (options: {
   readonly project: string
   readonly branch: string
   readonly inputId: string
-  readonly claim: 'Tracked' | 'Existing'
+  readonly remote: string | undefined
   readonly root: string
   readonly reserved: (path: string) => Effect.Effect<boolean>
 }) =>
   Effect.gen(function* () {
-    const { project, branch, inputId, claim, root, reserved } = options
+    const { project, branch, inputId, remote, root, reserved } = options
+    const claim: Allocation['claim'] = remote === undefined ? 'Existing' : 'Tracked'
     const slug = slugPart(branch) || crypto.randomUUID()
 
     for (let attempt = 1; attempt <= 50; attempt++) {
@@ -312,11 +313,13 @@ export const allocateBranchWorktree = (options: {
         'show-ref',
         '--verify',
         '--hash',
-        claim === 'Tracked' ? `refs/remotes/origin/${branch}` : ref,
+        remote === undefined ? ref : `refs/remotes/${remote}/${branch}`,
       ])
 
       const token = placementToken(inputHash(inputId))
-      const upstream = claim === 'Tracked' ? yield* upstreamSettings(project, branch) : []
+
+      const upstream = remote === undefined ? [] : yield* upstreamSettings(project, branch, remote)
+
       const allocation = { project, path, real, ref, head, token, claim, upstream }
 
       yield* Effect.acquireRelease(

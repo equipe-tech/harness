@@ -1,3 +1,4 @@
+import type { GitHubRemote } from '@harness/contracts/github-links'
 import type { ThreadId } from '@harness/contracts/ids'
 import { activePullRequest } from '@harness/contracts/pull-request'
 import type { LinkedPullRequest, PullRequestLayer } from '@harness/contracts/pull-request'
@@ -12,7 +13,7 @@ import { pullRequestState } from './PullRequestMark.ts'
 
 export type StackActions<M> = {
   readonly pickedThread: (id: ThreadId) => M
-  readonly openedBranch: ((branch: string) => M) | false
+  readonly openedBranch: ((branch: string, repository: GitHubRemote | null) => M) | false
 }
 
 type Mark = { readonly key: string; readonly icon: IconName; readonly label: string }
@@ -108,7 +109,7 @@ const layerRow = <M>(
           .children(icon(h, mark.icon), h.span.class('visually-hidden').children(mark.label)),
       ),
       offered && actions.openedBranch !== false
-        ? newThreadButton(h, layer, actions.openedBranch(layer.branch))
+        ? newThreadButton(h, layer, actions.openedBranch(layer.branch, layer.headRepository))
         : undefined,
       h.a
         .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))

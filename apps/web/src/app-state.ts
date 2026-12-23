@@ -1,4 +1,5 @@
 import { DesktopUpdateInstallResult, DesktopUpdateState } from '@harness/contracts/desktop-update'
+import { GitHubRemote } from '@harness/contracts/github-links'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { InputAttachment } from '@harness/contracts/input-attachment'
 import { PullRequestBadge } from '@harness/contracts/pull-request'
@@ -54,7 +55,11 @@ export const AppMessage = UiSchema.TaggedEnum({
   RestoredThreadFromHistory: { id: Schema.NullOr(ThreadId) },
   SteppedThread: { step: ThreadStep },
   StartedChat: { project: Schema.optionalKey(Schema.NonEmptyString) },
-  OpenedBranchChat: { project: Schema.NonEmptyString, branch: Schema.NonEmptyString },
+  OpenedBranchChat: {
+    project: Schema.NonEmptyString,
+    branch: Schema.NonEmptyString,
+    repository: Schema.optionalKey(GitHubRemote),
+  },
   ChangedProjectMenu: { open: Schema.Boolean },
   PickedProjectSource: { source: ProjectSource },
   ClosedProjectSource: {},
