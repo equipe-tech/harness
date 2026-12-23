@@ -32,7 +32,8 @@ export type PullRequestAction =
   | Elsewhere
   | { readonly _tag: 'OpenBlocker'; readonly number: number }
   | { readonly _tag: 'Waiting'; readonly text: string }
-  | { readonly _tag: 'Merge'; readonly count: number; readonly queue: boolean }
+  | { readonly _tag: 'Merge'; readonly queue: boolean }
+  | { readonly _tag: 'MergeOnGitHub'; readonly url: string }
   | { readonly _tag: 'None' }
 
 export type ActionScope = {
@@ -56,7 +57,7 @@ export const primaryPullRequest = (
   linked.find(({ pullRequest }) => activePullRequest(pullRequest)) ??
   linked[0]
 
-export const mergeLanding = (pullRequest: PullRequest): ReadonlyArray<PullRequestLayer> =>
+const mergeLanding = (pullRequest: PullRequest): ReadonlyArray<PullRequestLayer> =>
   pullRequest.stack?.source === 'Native'
     ? [...openLayersBelow(pullRequest), pullRequest]
     : [pullRequest]
@@ -67,17 +68,18 @@ const waiting = (text: string) => ({ _tag: 'Waiting' as const, text })
 
 const merge = (pullRequest: PullRequest) => ({
   _tag: 'Merge' as const,
-  count: mergeLanding(pullRequest).length,
   queue: pullRequest.usesQueue,
 })
+
+const landsAlone = (pullRequest: PullRequest) => mergeLanding(pullRequest).length === 1
 
 export const mergeable = ({ pullRequest, restack }: LinkedPullRequest) =>
   pullRequest.state === 'Open' &&
   restack === null &&
   pullRequest.queue === null &&
   pullRequest.canMerge &&
-  blockingLayer(pullRequest) === undefined &&
-  mergeLanding(pullRequest).every((layer) => layer.merge === 'Clean')
+  landsAlone(pullRequest) &&
+  pullRequest.merge === 'Clean'
 
 const behind = (pullRequest: PullRequest) =>
   pullRequest.queue === null && mergeLanding(pullRequest).some(({ merge: m }) => m === 'Behind')
@@ -156,7 +158,13 @@ const waitingState = (pullRequest: PullRequest): PullRequestAction => {
     return waiting('Checking mergeability')
   }
 
-  return pullRequest.canMerge ? merge(pullRequest) : waiting('You cannot merge this pull request')
+  if (!pullRequest.canMerge) {
+    return waiting('You cannot merge this pull request')
+  }
+
+  return landsAlone(pullRequest)
+    ? merge(pullRequest)
+    : { _tag: 'MergeOnGitHub', url: pullRequest.url }
 }
 
 const archivable = ({ linked, changes }: ActionScope) =>
@@ -241,20 +249,6 @@ const agentLabels: Record<AgentAction, string> = {
   Update: 'Update branch',
 }
 
-const mergeActionLabel = ({
-  count,
-  queue,
-}: {
-  readonly count: number
-  readonly queue: boolean
-}) => {
-  if (queue) {
-    return count > 1 ? `Add ${count} to queue` : 'Add to queue'
-  }
-
-  return count > 1 ? `Merge ${count} pull requests` : 'Merge'
-}
-
 const fixedLabels = { Archive: 'Archive', Merging: 'Merging…', Ready: 'Mark as ready', None: '' }
 
 const elsewhereLabel = ({ number, thread }: Elsewhere) =>
@@ -269,7 +263,9 @@ export const actionLabel = (action: PullRequestAction) => {
     case 'OpenBlocker':
       return `Open #${action.number}`
     case 'Merge':
-      return mergeActionLabel(action)
+      return action.queue ? 'Add to queue' : 'Merge'
+    case 'MergeOnGitHub':
+      return 'Merge stack on GitHub'
     case 'Waiting':
       return action.text
     default:

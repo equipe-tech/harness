@@ -63,75 +63,53 @@ const landed = (record: PullRequestRecord) => {
   return record.isInMergeQueue ? Option.some('Queued' as const) : Option.none()
 }
 
-const landingBlock = (
-  landing: ReadonlyArray<PullRequestRecord>,
-  confirmed: MergePullRequest['layers'],
-  queued: boolean,
-) => {
-  const open = landing.filter(({ state }) => state === 'OPEN')
+const mergeabilityBlock = (record: PullRequestRecord, queued: boolean) => {
+  const { number } = record
 
-  const unchanged =
-    open.length === confirmed.length &&
-    open.every((layer) =>
-      confirmed.some(({ number, head }) => number === layer.number && head === layer.headRefOid),
-    )
-
-  if (!unchanged) {
-    return changed()
+  switch (layerOf(record).merge) {
+    case 'Conflict':
+      return refused(`Pull request #${number} has a merge conflict.`)
+    case 'Unknown':
+      return refused(`GitHub is still checking pull request #${number}. Try again in a moment.`)
+    case 'Blocked':
+      return queued ? null : refused(`Pull request #${number} is blocked by the repository rules.`)
+    case 'Behind':
+      return queued ? null : refused(`Pull request #${number} is behind its base branch.`)
+    default:
+      return null
   }
-
-  const closed = landing.find(({ state }) => state === 'CLOSED')
-
-  if (closed !== undefined) {
-    return refused(`Pull request #${closed.number} is closed.`)
-  }
-
-  const draft = open.find(({ isDraft }) => isDraft)
-
-  if (draft !== undefined) {
-    return refused(`Pull request #${draft.number} is a draft.`)
-  }
-
-  return mergeabilityBlock(open, queued)
-}
-
-const mergeabilityBlock = (open: ReadonlyArray<PullRequestRecord>, queued: boolean) => {
-  const states = open.map((record) => ({ number: record.number, merge: layerOf(record).merge }))
-  const conflicted = states.find(({ merge }) => merge === 'Conflict')
-
-  if (conflicted !== undefined) {
-    return refused(`Pull request #${conflicted.number} has a merge conflict.`)
-  }
-
-  const unsettled = states.find(({ merge }) => merge === 'Unknown')
-
-  if (unsettled !== undefined) {
-    return refused(
-      `GitHub is still checking pull request #${unsettled.number}. Try again in a moment.`,
-    )
-  }
-
-  const held = queued
-    ? undefined
-    : states.find(({ merge }) => merge === 'Blocked' || merge === 'Behind')
-
-  if (held === undefined) {
-    return null
-  }
-
-  return refused(
-    held.merge === 'Blocked'
-      ? `Pull request #${held.number} is blocked by the repository rules.`
-      : `Pull request #${held.number} is behind its base branch.`,
-  )
 }
 
 type Inspection = Effect.Success<ReturnType<PullRequestReader['inspect']>>
 
+const landingBlock = ({ record, native }: Option.Option.Value<Inspection>) => {
+  const landing = native === null ? [record] : native.layers.slice(0, native.position)
+
+  if (landing.filter(({ state }) => state === 'OPEN').length > 1) {
+    return unsupported()
+  }
+
+  const closed = landing.find(({ state }) => state === 'CLOSED')
+
+  return closed === undefined ? null : refused(`Pull request #${closed.number} is closed.`)
+}
+
+const targetBlock = (record: PullRequestRecord, head: string, queued: boolean) => {
+  if (record.headRefOid !== head) {
+    return changed()
+  }
+
+  return record.isDraft
+    ? refused(`Pull request #${record.number} is a draft.`)
+    : mergeabilityBlock(record, queued)
+}
+
 const objection = (
-  { record, native, usesQueue }: Option.Option.Value<Inspection>,
-  { base, layers }: Pick<MergePullRequest, 'base' | 'layers'>,
+  placed: Option.Option.Value<Inspection>,
+  { base, head }: Pick<MergePullRequest, 'base' | 'head'>,
 ) => {
+  const { record, native, usesQueue } = placed
+
   if (record.state !== 'OPEN') {
     return refused(`Pull request #${record.number} is already ${record.state.toLowerCase()}.`)
   }
@@ -144,9 +122,7 @@ const objection = (
     return changed()
   }
 
-  const landing = native === null ? [record] : native.layers.slice(0, native.position)
-
-  return landingBlock(landing, layers, usesQueue)
+  return landingBlock(placed) ?? targetBlock(record, head, usesQueue)
 }
 
 export const pullRequestWrites = (transport: GitHubTransport, reader: PullRequestReader) => {

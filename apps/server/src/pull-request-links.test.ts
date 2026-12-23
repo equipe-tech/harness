@@ -555,7 +555,7 @@ test('keeps the last state while GitHub limits reads and retries after other fai
           id,
           target: { owner: 'acme', name: 'widgets', number: 12 },
           base: 'main',
-          layers: [{ number: 12, head }],
+          head,
         }),
       )
 

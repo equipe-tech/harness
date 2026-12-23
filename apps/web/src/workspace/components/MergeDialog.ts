@@ -27,38 +27,18 @@ const methodNames: Record<MergeMethod, string> = {
   Rebase: 'Rebase',
 }
 
-const counted = ({ queued, layers }: MergePrompt) => {
-  const count = layers.length
+const asked = ({ queued }: MergePrompt) =>
+  queued ? 'Add to the merge queue?' : 'Merge pull request?'
 
-  if (queued) {
-    return count > 1 ? `Add ${count} pull requests to the queue?` : 'Add to the merge queue?'
-  }
+const described = ({ queued, base, target }: MergePrompt) =>
+  queued ? `#${target.number} joins the queue of ${base}.` : `#${target.number} lands in ${base}.`
 
-  return count > 1 ? `Merge ${count} pull requests?` : 'Merge pull request?'
-}
-
-const described = ({ queued, layers, base, target }: MergePrompt) => {
-  if (layers.length > 1) {
-    return queued
-      ? `They join the queue of ${base} together, bottom to top.`
-      : `They land in ${base} together, bottom to top.`
-  }
-
-  return queued
-    ? `#${target.number} joins the queue of ${base}.`
-    : `#${target.number} lands in ${base}.`
-}
-
-const confirmLabel = ({ queued, sending, layers }: MergePrompt) => {
+const confirmLabel = ({ queued, sending }: MergePrompt) => {
   if (sending) {
     return 'Merging…'
   }
 
-  if (queued) {
-    return layers.length > 1 ? `Add ${layers.length} to queue` : 'Add to queue'
-  }
-
-  return layers.length > 1 ? `Merge ${layers.length} pull requests` : 'Merge'
+  return queued ? 'Add to queue' : 'Merge'
 }
 
 const methodChoice = <M>(
@@ -103,45 +83,46 @@ const content = <M>(
   actions: MergeDialogActions<M>,
 ) => {
   const { prompt, allowed, leftBehind, offline } = view
-  const { sending, changed, layers, error } = prompt
+  const { sending, changed, target, title, error } = prompt
 
   return [
     h.div
       .class('dialog-header')
       .children(
-        dialog.title(h.h2.class('dialog-title')).children(counted(prompt)),
+        dialog.title(h.h2.class('dialog-title')).children(asked(prompt)),
         dialog.description(h.p.class('dialog-description')).children(described(prompt)),
       ),
-    h.div.class('dialog-body').children(
-      h.ol.class('dialog-facts merge-layers').children(
-        layers.map(({ number, head, title }) =>
-          h.li
-            .key(`${number}-${head}`)
-            .class('dialog-fact')
-            .children(
-              h.span.class('pull-request-number').children(`#${number}`),
-              h.span.class('truncate').attr('title', title).children(title),
-            ),
-        ),
+    h.div
+      .class('dialog-body')
+      .children(
+        h.div
+          .class('dialog-facts merge-subject')
+          .children(
+            h.div
+              .class('dialog-fact')
+              .children(
+                h.span.class('pull-request-number').children(`#${target.number}`),
+                h.span.class('truncate').attr('title', title).children(title),
+              ),
+          ),
+        methodChoice(h, view, actions),
+        leftBehind &&
+          h.p
+            .class('dialog-note dialog-warning')
+            .children('This checkout has work that is not in the pull request.'),
+        changed &&
+          h.p
+            .class('dialog-note dialog-warning')
+            .attr('role', 'alert')
+            .children('The pull request changed. Review it and confirm again.'),
+        !changed &&
+          !allowed &&
+          !sending &&
+          h.p
+            .class('dialog-note dialog-warning')
+            .attr('role', 'alert')
+            .children('This pull request cannot be merged right now.'),
       ),
-      methodChoice(h, view, actions),
-      leftBehind &&
-        h.p
-          .class('dialog-note dialog-warning')
-          .children('This checkout has work that is not in the pull request.'),
-      changed &&
-        h.p
-          .class('dialog-note dialog-warning')
-          .attr('role', 'alert')
-          .children('The pull requests changed. Review them and confirm again.'),
-      !changed &&
-        !allowed &&
-        !sending &&
-        h.p
-          .class('dialog-note dialog-warning')
-          .attr('role', 'alert')
-          .children('This pull request cannot be merged right now.'),
-    ),
     h.div.class('dialog-footer').children(
       h.div
         .class('dialog-status')

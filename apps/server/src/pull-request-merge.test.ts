@@ -20,8 +20,6 @@ type Call = { readonly kind: string; readonly path: string; readonly input: unkn
 
 const target = (number: number) => ({ owner: 'team', name: 'app', number })
 
-const layer = (number: number) => ({ number, head: commit(number) })
-
 const writes = (calls: ReadonlyArray<Call>) =>
   calls.filter(({ kind }) => kind !== 'query' && kind !== 'GET')
 
@@ -37,6 +35,8 @@ const stacked = (script: World['script'], top = {}, bottom = {}) =>
     },
     script,
   })
+
+const landing = (script: World['script'], top = {}) => stacked(script, top, { state: 'MERGED' })
 
 const merge = (state: World, request: Omit<MergePullRequest, 'id'>) =>
   withGitHub(state, ({ service, calls }) =>
@@ -60,6 +60,8 @@ const accepted = reply(0, { data: { result: { pullRequest: { id: 'PR_1' } } } })
 const pending = reply(0, { status: 'pending', details: { uuid: 'u-1' } })
 
 test.each([
+  [{ isDraft: true }, 'Pull request #1 is a draft.'],
+  [{ mergeable: 'CONFLICTING' }, 'Pull request #1 has a merge conflict.'],
   [{ mergeStateStatus: 'BLOCKED' }, 'Pull request #1 is blocked by the repository rules.'],
   [{ mergeStateStatus: 'BEHIND' }, 'Pull request #1 is behind its base branch.'],
   [
@@ -70,7 +72,7 @@ test.each([
   const result = await merge(single(fields, { mergePullRequest: [accepted] }), {
     target: target(1),
     base: 'main',
-    layers: [layer(1)],
+    head: commit(1),
   })
 
   expect(result).toEqual({ outcome: { reason: 'Refused', detail }, writes: [] })
@@ -82,33 +84,26 @@ test('lets the merge queue decide about a blocked pull request', async () => {
   const result = await merge(single(queued, { enqueuePullRequest: [accepted] }), {
     target: target(1),
     base: 'main',
-    layers: [layer(1)],
+    head: commit(1),
   })
 
   expect(result.outcome).toBe('Queued')
 })
 
-test('refuses a stack merge over a blocked lower layer', async () => {
-  const result = await merge(stacked({}, {}, { mergeStateStatus: 'BLOCKED' }), {
+test('sends no write for a stack with an open layer below the pull request', async () => {
+  const result = await merge(stacked({ PUT: [pending] }), {
     target: target(2),
     base: 'main',
-    layers: [layer(1), layer(2)],
+    head: commit(2),
   })
 
-  expect(result).toEqual({
-    outcome: { reason: 'Refused', detail: 'Pull request #1 is blocked by the repository rules.' },
-    writes: [],
-  })
+  expect(result).toMatchObject({ outcome: { reason: 'Unsupported' }, writes: [] })
 })
 
 test('sends no write when the pull request now targets another branch', async () => {
-  const direct = await merge(single(), { target: target(1), base: 'next', layers: [layer(1)] })
+  const direct = await merge(single(), { target: target(1), base: 'next', head: commit(1) })
 
-  const stack = await merge(stacked({}), {
-    target: target(2),
-    base: 'feat/1',
-    layers: [layer(1), layer(2)],
-  })
+  const stack = await merge(landing({}), { target: target(2), base: 'feat/1', head: commit(2) })
 
   expect([direct, stack]).toMatchObject([
     { outcome: { reason: 'Changed' }, writes: [] },
@@ -116,31 +111,27 @@ test('sends no write when the pull request now targets another branch', async ()
   ])
 })
 
-test('reads a stack again before it merges and refuses a layer that moved', async () => {
+test('reads a stack again before it merges and refuses a layer that opened again', async () => {
   const state = {
-    ...stacked({ PUT: [pending] }),
-    drift: { from: 2, pull: 1, fields: { headRefOid: commit(9) } },
+    ...landing({ PUT: [pending] }),
+    drift: { from: 2, pull: 1, fields: { state: 'OPEN' } },
   }
 
-  const result = await merge(state, {
-    target: target(2),
-    base: 'main',
-    layers: [layer(1), layer(2)],
-  })
+  const result = await merge(state, { target: target(2), base: 'main', head: commit(2) })
 
-  expect(result).toMatchObject({ outcome: { reason: 'Changed' }, writes: [] })
+  expect(result).toMatchObject({ outcome: { reason: 'Unsupported' }, writes: [] })
 })
 
 test('sends no write when a head moved since the person saw it', async () => {
-  const stale = { number: 1, head: commit(99) }
+  const stale = commit(99)
 
   const result = await withGitHub(single({ isDraft: true }), ({ service, calls }) =>
     Effect.gen(function* () {
       const merged = yield* Effect.flip(
-        service.merge({ target: target(1), base: 'main', layers: [stale] }),
+        service.merge({ target: target(1), base: 'main', head: stale }),
       )
 
-      const ready = yield* Effect.flip(service.markReady(target(1), stale.head))
+      const ready = yield* Effect.flip(service.markReady(target(1), stale))
 
       return {
         reasons: [merged, ready].map((failure) =>
@@ -154,30 +145,11 @@ test('sends no write when a head moved since the person saw it', async () => {
   expect(result).toEqual({ reasons: ['Changed', 'Changed'], writes: [] })
 })
 
-test('refuses a stack merge when the person did not see a layer below', async () => {
-  const result = await merge(stacked({}), { target: target(2), base: 'main', layers: [layer(2)] })
-
-  expect(result).toMatchObject({ outcome: { reason: 'Changed' }, writes: [] })
-})
-
-test.each([
-  [{ isDraft: true }, 'Pull request #1 is a draft.'],
-  [{ mergeable: 'CONFLICTING' }, 'Pull request #1 has a merge conflict.'],
-])('refuses a stack merge over a layer that cannot land', async (bottom, detail) => {
-  const result = await merge(stacked({}, {}, bottom), {
-    target: target(2),
-    base: 'main',
-    layers: [layer(1), layer(2)],
-  })
-
-  expect(result).toEqual({ outcome: { reason: 'Refused', detail }, writes: [] })
-})
-
 test('merges one pull request with the head that the person saw', async () => {
   const result = await merge(single({}, { mergePullRequest: [accepted] }), {
     target: target(1),
     base: 'main',
-    layers: [layer(1)],
+    head: commit(1),
   })
 
   expect(result.outcome).toBe('Merged')
@@ -197,7 +169,7 @@ test('merges one pull request with the head that the person saw', async () => {
 test('adds the pull request to the merge queue when the base requires one', async () => {
   const result = await merge(
     single({ isMergeQueueEnabled: true }, { enqueuePullRequest: [accepted] }),
-    { target: target(1), base: 'main', method: 'Merge', layers: [layer(1)] },
+    { target: target(1), base: 'main', method: 'Merge', head: commit(1) },
   )
 
   expect(result.outcome).toBe('Queued')
@@ -212,12 +184,12 @@ test('adds the pull request to the merge queue when the base requires one', asyn
 test.each([
   [false, { sha: commit(2), merge_action: 'default', merge_method: 'merge' }],
   [true, { sha: commit(2), merge_action: 'default' }],
-])('merges a native stack in one request with queue %p', async (queued, input) => {
-  const result = await merge(stacked({ PUT: [pending] }, { isMergeQueueEnabled: queued }), {
+])('merges the last open layer of a native stack with queue %p', async (queued, input) => {
+  const result = await merge(landing({ PUT: [pending] }, { isMergeQueueEnabled: queued }), {
     target: target(2),
     base: 'main',
     method: 'Merge',
-    layers: [layer(1), layer(2)],
+    head: commit(2),
   })
 
   expect(result).toEqual({
@@ -229,10 +201,10 @@ test.each([
 test('reports a stack merge as unsupported when GitHub has no endpoint for it', async () => {
   const missing = reply(1, { message: 'Not Found' }, 'gh: Not Found (HTTP 404)')
 
-  const result = await merge(stacked({ PUT: [missing] }), {
+  const result = await merge(landing({ PUT: [missing] }), {
     target: target(2),
     base: 'main',
-    layers: [layer(1), layer(2)],
+    head: commit(2),
   })
 
   expect(result.outcome).toMatchObject({ reason: 'Unsupported' })
@@ -247,7 +219,7 @@ test('gives the reason of GitHub on one line when it refuses a merge', async () 
   const result = await merge(single({}, { mergePullRequest: [refusal] }), {
     target: target(1),
     base: 'main',
-    layers: [layer(1)],
+    head: commit(1),
   })
 
   expect(result.outcome).toEqual({
@@ -263,10 +235,10 @@ test('does not take over a stack merge that somebody else started', async () => 
     'gh: Conflict (HTTP 409)',
   )
 
-  const result = await merge(stacked({ PUT: [underway] }), {
+  const result = await merge(landing({ PUT: [underway] }), {
     target: target(2),
     base: 'main',
-    layers: [layer(1), layer(2)],
+    head: commit(2),
   })
 
   expect(result.outcome).toEqual({
@@ -279,7 +251,7 @@ const lostMerge = (lost: ReturnType<typeof reply>) =>
   merge(single({}, { mergePullRequest: [lost] }), {
     target: target(1),
     base: 'main',
-    layers: [layer(1)],
+    head: commit(1),
   })
 
 test('asks the person to check after a lost reply and sends no second merge', async () => {
@@ -299,7 +271,7 @@ test('confirms a merge whose reply was lost by reading the pull request again', 
 })
 
 const followStack = (polls: World['script'][string], expectedPolls: number, elapsed = 0) =>
-  withGitHub(stacked({ PUT: [pending], GET: polls }), ({ service }) =>
+  withGitHub(landing({ PUT: [pending], GET: polls }), ({ service }) =>
     Effect.gen(function* () {
       const clock = yield* TestClock.make()
       const sleeps = yield* Queue.unbounded<number>()
@@ -321,11 +293,7 @@ const followStack = (polls: World['script'][string], expectedPolls: number, elap
             : clock.sleep(duration),
       }
 
-      const start = yield* service.merge({
-        target: target(2),
-        base: 'main',
-        layers: [layer(1), layer(2)],
-      })
+      const start = yield* service.merge({ target: target(2), base: 'main', head: commit(2) })
 
       if (!('completion' in start)) {
         return yield* Effect.die('The merge did not start')

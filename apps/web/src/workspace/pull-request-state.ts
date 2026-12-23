@@ -7,8 +7,6 @@ import {
 import type { LinkedPullRequest } from '@harness/contracts/pull-request'
 import { Schema } from 'effect'
 
-import { mergeLanding } from './pull-request-action.ts'
-
 const MergeMethodChoice = Schema.NullOr(MergePullRequest.fields.method.schema)
 
 export const PullRequestRequest = Schema.Struct({
@@ -35,16 +33,11 @@ const LinkForm = Schema.Struct({
 
 export type LinkForm = typeof LinkForm.Type
 
-const LandingLayer = Schema.Struct({
-  number: Schema.Natural,
-  head: Schema.String,
-  title: Schema.String,
-})
-
 const Landing = Schema.Struct({
   base: Schema.String,
   queued: Schema.Boolean,
-  layers: Schema.NonEmptyArray(LandingLayer),
+  head: Schema.String,
+  title: Schema.String,
 })
 
 export const MergePrompt = Schema.Struct({
@@ -146,29 +139,15 @@ export const withRequest = (
   next,
 ]
 
-export const landingOf = ({ pullRequest }: LinkedPullRequest): typeof Landing.Type => {
-  const [first, ...rest] = mergeLanding(pullRequest).map(({ number, head, title }) => ({
-    number,
-    head,
-    title,
-  }))
+export const landingOf = ({ pullRequest }: LinkedPullRequest): typeof Landing.Type => ({
+  base: pullRequest.stack?.source === 'Native' ? pullRequest.stack.base : pullRequest.base,
+  queued: pullRequest.usesQueue,
+  head: pullRequest.head,
+  title: pullRequest.title,
+})
 
-  return {
-    base: pullRequest.stack?.source === 'Native' ? pullRequest.stack.base : pullRequest.base,
-    queued: pullRequest.usesQueue,
-    layers: [first ?? pullRequest, ...rest],
-  }
-}
-
-const sameLayers = (left: typeof Landing.Type, right: typeof Landing.Type) =>
-  left.base === right.base &&
-  left.queued === right.queued &&
-  left.layers.length === right.layers.length &&
-  left.layers.every((layer, index) => {
-    const other = right.layers[index]
-
-    return layer.number === other?.number && layer.head === other.head
-  })
+const sameLanding = (left: typeof Landing.Type, right: typeof Landing.Type) =>
+  left.base === right.base && left.queued === right.queued && left.head === right.head
 
 export const methodFor = (
   { methods, usesQueue }: LinkedPullRequest['pullRequest'],
@@ -201,7 +180,7 @@ export const followedMerge = (
   const next = landingOf(linked)
   const method = methodFor(linked.pullRequest, prompt.method)
 
-  return sameLayers(prompt, next) && method === prompt.method
-    ? { ...prompt, layers: next.layers }
+  return sameLanding(prompt, next) && method === prompt.method
+    ? { ...prompt, title: next.title }
     : { ...prompt, ...next, method, changed: true }
 }

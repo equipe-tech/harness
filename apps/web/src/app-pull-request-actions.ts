@@ -28,11 +28,7 @@ import {
   requestOf,
   withRequest,
 } from './workspace/pull-request-state.ts'
-import type {
-  MergePrompt,
-  PullRequestPanel,
-  PullRequestRequest,
-} from './workspace/pull-request-state.ts'
+import type { PullRequestPanel, PullRequestRequest } from './workspace/pull-request-state.ts'
 import { CopyText } from './workspace/thread-organization.ts'
 
 const closedMerge = AppDef.update('ClosedMergeDialog', ($) => {
@@ -190,7 +186,7 @@ const confirmedMerge = AppDef.update('ConfirmedMerge', ($) => {
     return $.model
   }
 
-  const { id, target: merged, method, layers } = prompt
+  const { id, target: merged, method, head } = prompt
   const key = pullRequestKey(prompt.target)
   const linked = idle($, id, key)
 
@@ -198,17 +194,12 @@ const confirmedMerge = AppDef.update('ConfirmedMerge', ($) => {
     return $.model
   }
 
-  const [bottom, ...above] = layers
-
   const request: MergePullRequest = {
     id,
     target: merged,
     base: prompt.base,
+    head,
     ...(method !== null && { method }),
-    layers: [
-      { number: bottom.number, head: bottom.head },
-      ...above.map(({ number, head }) => ({ number, head })),
-    ],
   }
 
   return changed($, {
@@ -256,6 +247,8 @@ const mergedPullRequest = AppDef.update(
   },
 )
 
+const staleText = 'The pull request changed on GitHub. Reloading it.'
+
 const failedMerge = AppDef.update(
   'FailedMerge',
   ($, { id, pullRequest: key, changed: stale, detail }) => {
@@ -276,7 +269,7 @@ const failedMerge = AppDef.update(
               ...prompt,
               sending: false,
               changed: stale,
-              error: stale ? staleText(prompt) : detail,
+              error: stale ? staleText : detail,
             },
     })
 
@@ -287,11 +280,6 @@ const failedMerge = AppDef.update(
       : failed
   },
 )
-
-const staleText = ({ layers }: MergePrompt) =>
-  layers.length > 1
-    ? 'The stack changed on GitHub. Reloading it.'
-    : 'The pull request changed on GitHub. Reloading it.'
 
 export const pullRequestActionUpdates = {
   RequestedPullRequestReady: requestedReady,

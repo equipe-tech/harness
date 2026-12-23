@@ -35,6 +35,13 @@ const actionButton = <M>(h: Html.H<M>, label: string, pending: boolean, message:
   return (message === undefined ? button : button.on('click', message)).children(label)
 }
 
+const externalControl = <M>(h: Html.H<M>, label: string, href: string) =>
+  h.a
+    .key('primary')
+    .class(`pull-request-primary ${buttonClass({})}`)
+    .attrs({ ...outbound, href })
+    .children(label)
+
 const blockerControl = <M>(
   h: Html.H<M>,
   action: Extract<PullRequestAction, { _tag: 'OpenBlocker' }>,
@@ -49,14 +56,7 @@ const blockerControl = <M>(
 
   const layer = primary.pullRequest.stack?.layers.find(({ number }) => number === action.number)
 
-  return (
-    layer !== undefined &&
-    h.a
-      .key('primary')
-      .class(`pull-request-primary ${buttonClass({})}`)
-      .attrs({ ...outbound, href: layer.url })
-      .children(actionLabel(action))
-  )
+  return layer !== undefined && externalControl(h, actionLabel(action), layer.url)
 }
 
 const busyLabels: Partial<Record<PullRequestAction['_tag'], string>> = {
@@ -108,6 +108,10 @@ const primaryControl = <M>(
 
   if (action._tag === 'OpenBlocker') {
     return scope.primary && blockerControl(h, action, scope.primary, actions)
+  }
+
+  if (action._tag === 'MergeOnGitHub') {
+    return externalControl(h, actionLabel(action), action.url)
   }
 
   return commandControl(h, view, action, scope.primary, actions)

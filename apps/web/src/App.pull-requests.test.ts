@@ -164,7 +164,7 @@ test('orders the environment sections and the stack with the top layer first', (
   const sections = view.all(Locator.inside(panel, HtmlLocator.role('region')))
 
   const layers = view.all(
-    Locator.inside(section, HtmlLocator.role('link', { name: /on GitHub$/u })),
+    Locator.inside(section, HtmlLocator.role('link', { name: /^Open .* on GitHub$/u })),
   )
 
   expect(sections.slice(0, 3).map(({ attrs }) => attrs?.['aria-label'])).toEqual([
@@ -181,12 +181,12 @@ test('orders the environment sections and the stack with the top layer first', (
   view
     .expect(Locator.inside(panel, Locator.text('No uncommitted changes')))
     .toExist()
-    .expect(Locator.inside(section, HtmlLocator.role('button', { name: 'Merge 2 pull requests' })))
-    .toExist()
     .expect(
       Locator.inside(section, HtmlLocator.role('button', { name: 'Open #227 in a new thread' })),
     )
     .toExist()
+    .expect(Locator.inside(section, HtmlLocator.role('link', { name: 'Merge stack on GitHub' })))
+    .toHaveAttribute('href', 'https://github.com/acme/app/pull/236')
 })
 
 test('keeps a changed-file list and the sync state', () => {
@@ -256,8 +256,8 @@ const sent = (head: string) => ({
   id,
   target: { owner: 'acme', name: 'app', number: 236 },
   base: 'main',
+  head,
   method: 'Squash',
-  layers: [{ number: 236, head }],
 })
 
 test('sends one merge for a double activation, with what the dialog shows', () => {

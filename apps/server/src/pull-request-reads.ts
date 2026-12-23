@@ -19,10 +19,7 @@ import type { ReadTarget } from './pull-request-targets.ts'
 import type { ThreadCheckout } from './thread-checkouts.ts'
 import { linkable } from './thread-pull-requests.ts'
 
-export type Merge = NonNullable<ThreadEnvironment['merge']> & {
-  readonly repository: string
-  readonly layers: ReadonlyArray<number>
-}
+export type Merge = NonNullable<ThreadEnvironment['merge']> & { readonly repository: string }
 
 type Query = {
   readonly branches: ReadonlyArray<string>
@@ -93,7 +90,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
       (merge) =>
         merge.state === 'Running' &&
         merge.repository === repositoryKey(repository) &&
-        merge.layers.includes(number),
+        merge.number === number,
     )
 
   const combined = (

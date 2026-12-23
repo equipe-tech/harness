@@ -118,11 +118,20 @@ const cases: ReadonlyArray<readonly [string, ActionScope, string]> = [
   ['no right to merge', of(linked({ canMerge: false })), 'You cannot merge this pull request'],
   ['a mergeable pull request', scope(), 'Merge'],
   ['a merge queue', of(linked({ usesQueue: true })), 'Add to queue'],
-  ['a native stack', of(linked({ stack: stack('Native', layer(227)) })), 'Merge 2 pull requests'],
   [
-    'a queued native stack',
+    'a native stack with an open layer below',
+    of(linked({ stack: stack('Native', layer(227)) })),
+    'Merge stack on GitHub',
+  ],
+  [
+    'a queued native stack with an open layer below',
     of(linked({ usesQueue: true, stack: stack('Native', layer(227)) })),
-    'Add 2 to queue',
+    'Merge stack on GitHub',
+  ],
+  [
+    'a native stack whose layer below already merged',
+    of(linked({ stack: stack('Native', layer(227, { state: 'Merged', merge: 'Unknown' })) })),
+    'Merge',
   ],
   ['an inferred stack', of(linked({ stack: stack('Inferred', layer(227)) })), 'Merge'],
   [
@@ -200,4 +209,8 @@ test('keeps the other legal actions beside the primary one', () => {
 
   expect(secondaryActions({ ...scope(), changes: dirty }).map(actionLabel)).toEqual(['Merge'])
   expect(secondaryActions(scope())).toEqual([])
+
+  const stacked = of(linked({ stack: stack('Native', layer(227)) }))
+
+  expect(secondaryActions({ ...stacked, changes: dirty }).map(actionLabel)).toEqual([])
 })

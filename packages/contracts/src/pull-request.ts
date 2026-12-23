@@ -169,7 +169,7 @@ export const MergePullRequest = Schema.Struct({
   target: PullRequestTarget,
   base: Schema.NonEmptyString,
   method: Schema.optionalKey(MergeMethod),
-  layers: Schema.NonEmptyArray(Schema.Struct({ number: PullRequestNumber, head: CommitId })),
+  head: CommitId,
 })
 
 export type MergePullRequest = typeof MergePullRequest.Type

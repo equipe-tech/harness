@@ -204,7 +204,6 @@ export const makePullRequestActions = Effect.fnUntraced(function* (sync: PullReq
   const complete = (
     { id, target }: MergePullRequest,
     completion: NonNullable<MergeStart['completion']>,
-    keys: ReadonlyArray<string>,
   ) =>
     Effect.gen(function* () {
       const key = pullRequestKey(target)
@@ -213,7 +212,7 @@ export const makePullRequestActions = Effect.fnUntraced(function* (sync: PullReq
 
       const running = sync.reads.merges.get(key)
 
-      sync.reads.invalidate(keys)
+      sync.reads.invalidate([key])
 
       if (Exit.isSuccess(exit)) {
         sync.reads.merges.delete(key)
@@ -234,31 +233,22 @@ export const makePullRequestActions = Effect.fnUntraced(function* (sync: PullReq
 
   const merge = Effect.fnUntraced(function* (request: MergePullRequest) {
     const { id: _, ...order } = request
-    const { id, target, layers } = request
+    const { id, target } = request
 
     yield* linked(request)
 
     dismissFailures(id)
 
-    const repository = repositoryKey(target)
-    const covered = [...new Set([target.number, ...layers.map(({ number }) => number)])]
+    const key = pullRequestKey(target)
 
-    const running = [...sync.reads.merges.values()].some(
-      (other) =>
-        other.state === 'Running' &&
-        other.repository === repository &&
-        other.layers.some((number) => covered.includes(number)),
-    )
-
-    if (running) {
+    if (sync.reads.merges.get(key)?.state === 'Running') {
       return yield* new WorkspaceError({ reason: 'Busy' })
     }
 
-    const key = pullRequestKey(target)
-    const keys = covered.map((number) => pullRequestKey({ ...target, number }))
+    const repository = repositoryKey(target)
     const { number } = target
 
-    const started = { repository, number, layers: covered, state: 'Running' } as const
+    const started = { repository, number, state: 'Running' } as const
 
     const abandon = Effect.sync(() => {
       if (sync.reads.merges.get(key) === started) {
@@ -276,14 +266,14 @@ export const makePullRequestActions = Effect.fnUntraced(function* (sync: PullReq
 
     return yield* detached(
       Effect.gen(function* () {
-        sync.reads.invalidate(keys)
+        sync.reads.invalidate([key])
 
         const result = yield* Effect.result(github.merge(order))
 
-        sync.reads.invalidate(keys)
+        sync.reads.invalidate([key])
 
         if (Result.isSuccess(result) && result.success.completion !== undefined) {
-          yield* Effect.forkIn(complete(request, result.success.completion, keys), scope)
+          yield* Effect.forkIn(complete(request, result.success.completion), scope)
 
           return result.success.outcome
         }

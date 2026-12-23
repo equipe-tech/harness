@@ -7066,14 +7066,7 @@ button.stack-name:hover {
   width: auto;
   min-width: 0;
 }
-.merge-layers {
-  max-height: 40dvh;
-  padding: 0;
-  overflow: auto;
-  list-style: none;
-}
-.merge-layers > .dialog-fact {
-  flex: none;
+.merge-subject > .dialog-fact {
   justify-content: flex-start;
   min-width: 0;
 }
