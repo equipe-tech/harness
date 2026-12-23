@@ -133,3 +133,37 @@ test('aligns a local prompt when its matching echo replaces pending input above 
     ),
   ).toBe(true)
 })
+
+test('restores a page outside the initial window of the latest turn', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
+
+  await openConversation(page, 'data-paged')
+
+  await page.evaluate(`(() => {
+    window.latest = () => view().querySelector('[data-history-window="Latest"]')
+    window.target = () => latest().querySelector('[data-entry="850"]')
+    window.position = () => target().getBoundingClientRect().top - view().getBoundingClientRect().top
+  })()`)
+
+  expect(await waitFor(page, 'latest() && atEnd() && !target()')).toBe(true)
+
+  await page.evaluate(`view().scrollTop += latest().getBoundingClientRect().top -
+    view().getBoundingClientRect().top + latest().clientHeight / 2`)
+
+  expect(await waitFor(page, 'target()')).toBe(true)
+
+  await page.evaluate(`new Promise(resolve => {
+    view().addEventListener('scroll', () => resolve(true), { once: true })
+    view().scrollTop += position() + 12
+  })`)
+
+  expect(await waitFor(page, 'target() && Math.abs(position() + 12) < 1')).toBe(true)
+
+  await page.evaluate('click("switch")')
+
+  expect(await waitFor(page, 'document.querySelector("#back") && latest() && !target()')).toBe(true)
+
+  await page.evaluate('click("back")')
+
+  expect(await waitFor(page, 'target() && Math.abs(position() + 12) < 1')).toBe(true)
+})

@@ -75,6 +75,7 @@ const fixtureProps = Schema.Struct({
   count: Schema.Natural,
   completed: Schema.Boolean,
   reading: Schema.Boolean,
+  paged: Schema.Boolean,
   echo: Schema.Boolean,
   code: Schema.Boolean,
   worker: Schema.Boolean,
@@ -126,33 +127,54 @@ const finalReply = (sequence: number): TimelineEntry => ({
   final: true,
 })
 
-const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail => ({
-  id: ThreadId.make('history'),
-  project: '/workspace',
-  projectName: 'Workspace',
-  title: 'Conversation',
-  provider: 'Codex',
-  status: props.completed ? 'Done' : 'Running',
-  lastActivityAt: null,
-  sequence: 601 + count + (props.reading ? 1 : 0),
-  runStartedAt: null,
-  model: 'codex',
-  thinking: 'medium',
-  speed: 'standard',
-  timeline: [
-    ...(props.zen ? continuation : props.tall ? tallReplies : transcript),
-    task,
-    {
-      _tag: 'Work',
-      sequence: 602,
-      startedAt: null,
-      finishedAt: null,
-      open: !props.completed,
-      steps: Array.from({ length: count }, (_, index) => stepAt(index, props)),
-    },
-    ...(props.reading ? [finalReply(602 + count)] : []),
-  ],
-})
+const latestReplies = (
+  start: number,
+  props: typeof fixtureProps.Type,
+): ReadonlyArray<TimelineEntry> =>
+  props.paged
+    ? Array.from({ length: 200 }, (_, index): TimelineEntry => ({
+        _tag: 'Message',
+        role: 'Assistant',
+        text: `Paragraph ${index}`,
+        sequence: start + index,
+        sentAt: null,
+        final: true,
+      }))
+    : props.reading
+      ? [finalReply(start)]
+      : []
+
+const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail => {
+  const replies = latestReplies(602 + count, props)
+
+  return {
+    id: ThreadId.make('history'),
+    project: '/workspace',
+    projectName: 'Workspace',
+    title: 'Conversation',
+    provider: 'Codex',
+    status: props.completed ? 'Done' : 'Running',
+    lastActivityAt: null,
+    sequence: 601 + count + replies.length,
+    runStartedAt: null,
+    model: 'codex',
+    thinking: 'medium',
+    speed: 'standard',
+    timeline: [
+      ...(props.zen ? continuation : props.tall ? tallReplies : transcript),
+      task,
+      {
+        _tag: 'Work',
+        sequence: 602,
+        startedAt: null,
+        finishedAt: null,
+        open: !props.completed,
+        steps: Array.from({ length: count }, (_, index) => stepAt(index, props)),
+      },
+      ...replies,
+    ],
+  }
+}
 
 const snippet = '~~~js\nconst total = 42\n~~~'
 const draft = [snippet, snippet, snippet].join('\n\n')
@@ -281,6 +303,7 @@ Effect.gen(function* () {
       count: Number(document.body.dataset['count'] ?? 150),
       completed: document.body.hasAttribute('data-completed'),
       reading: document.body.hasAttribute('data-reading'),
+      paged: document.body.hasAttribute('data-paged'),
       echo: document.body.hasAttribute('data-echo'),
       code: document.body.hasAttribute('data-code'),
       worker: document.body.hasAttribute('data-worker'),
