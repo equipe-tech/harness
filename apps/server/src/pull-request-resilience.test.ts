@@ -64,14 +64,24 @@ test('skips a saved link it cannot read and keeps the others', () =>
 
       github.world.set(3, pullRequest(3, 'feat/saved', 'a'.repeat(40)))
 
+      github.world.set(4, pullRequest(4, 'feat/other', 'b'.repeat(40)))
+
       yield* start(database, github).pipe(
-        Effect.flatMap(({ service }) => service.refresh(id)),
+        Effect.flatMap(({ service }) =>
+          service
+            .refresh(id)
+            .pipe(
+              Effect.andThen(
+                service.link({ id: other, target: { owner: 'acme', name: 'widgets', number: 4 } }),
+              ),
+            ),
+        ),
         Effect.scoped,
       )
 
       yield* write(
         database,
-        "INSERT INTO thread_pull_requests VALUES (?, 'acme', 'widgets', 4, 'Nonsense', NULL, 0, 1)",
+        "UPDATE thread_pull_requests SET source = 'Nonsense' WHERE thread_id = ?",
         other,
       )
 
