@@ -55,6 +55,7 @@ test('routes browser fixture changes only to affected browser tests', () => {
 
   expect(browserSelection.files).toEqual([
     'apps/web/src/workspace/components/Conversation.disclosure.test.ts',
+    'apps/web/src/workspace/components/Conversation.position.test.ts',
     'apps/web/src/workspace/components/Conversation.window.test.ts',
     'apps/web/src/workspace/components/RunFold.window.test.ts',
     'apps/web/src/workspace/components/TurnNavigator.window.test.ts',
