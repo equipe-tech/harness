@@ -1,8 +1,9 @@
 import type { PullRequestHold } from '@harness/contracts/pull-request'
-import { Clock, Data, Effect, Option, Ref, Schema, Semaphore, Stream } from 'effect'
+import { Clock, Context, Data, Effect, Option, Ref, Schema, Semaphore, Stream } from 'effect'
+import type { PlatformError, Redacted } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
-import { gh, gitHubHost } from './github-cli.ts'
+import { gh, gitHubHost, gitHubToken } from './github-cli.ts'
 
 export class GitHubFailure extends Data.TaggedError('GitHubFailure')<{
   readonly hold: PullRequestHold
@@ -130,8 +131,23 @@ const replyOf = (output: Output, now: number, lastReset: Option.Option<number>) 
   return { reply, seen }
 }
 
-const unreachable = (reason: 'MissingCli' | 'Offline', detail: string) =>
+const unreachable = (reason: 'MissingCli' | 'SignedOut' | 'Offline', detail: string) =>
   new GitHubFailure({ hold: { reason, until: null }, detail })
+
+const cliFailure = ({ reason }: PlatformError.PlatformError) =>
+  reason._tag === 'NotFound'
+    ? unreachable('MissingCli', 'The GitHub CLI is not installed')
+    : unreachable('Offline', 'The GitHub CLI could not run')
+
+const unanswered = {
+  duration: '30 seconds',
+  orElse: () => Effect.fail(unreachable('Offline', 'GitHub did not answer in time')),
+} as const
+
+const PinnedToken = Context.Reference<Redacted.Redacted<string> | undefined>(
+  '@harness/server/GitHubPinnedToken',
+  { defaultValue: () => undefined },
+)
 
 export const gitHubTransport = (command: string) =>
   Effect.gen(function* () {
@@ -141,8 +157,10 @@ export const gitHubTransport = (command: string) =>
 
     const run = (args: ReadonlyArray<string>, input: string | undefined) =>
       Effect.gen(function* () {
+        const token = yield* PinnedToken
+
         const child = yield* spawner.spawn(
-          gh(command, args, 'both', input === undefined ? {} : { input }).pipe(
+          gh(command, args, 'both', { token, ...(input !== undefined && { input }) }).pipe(
             ChildProcess.setEnv({ GH_DEBUG: '' }),
           ),
         )
@@ -157,15 +175,8 @@ export const gitHubTransport = (command: string) =>
         )
       }).pipe(
         Effect.scoped,
-        Effect.mapError((error) =>
-          error.reason._tag === 'NotFound'
-            ? unreachable('MissingCli', 'The GitHub CLI is not installed')
-            : unreachable('Offline', 'The GitHub CLI could not run'),
-        ),
-        Effect.timeoutOrElse({
-          duration: '30 seconds',
-          orElse: () => Effect.fail(unreachable('Offline', 'GitHub did not answer in time')),
-        }),
+        Effect.mapError(cliFailure),
+        Effect.timeoutOrElse(unanswered),
         permits.withPermits(1),
       )
 
@@ -202,7 +213,22 @@ export const gitHubTransport = (command: string) =>
         body === undefined ? undefined : JSON.stringify(body),
       )
 
-    return { graphql, rest, oneLine }
+    const signIn = gitHubToken(command).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.mapError((error) =>
+        error._tag === 'PlatformError'
+          ? cliFailure(error)
+          : unreachable('SignedOut', 'The GitHub CLI is not signed in'),
+      ),
+      Effect.timeoutOrElse(unanswered),
+      Effect.map(
+        (token) =>
+          <A, E, R>(operation: Effect.Effect<A, E, R>) =>
+            Effect.provideService(operation, PinnedToken, token),
+      ),
+    )
+
+    return { graphql, rest, oneLine, signIn }
   })
 
 export type GitHubTransport = Effect.Success<ReturnType<typeof gitHubTransport>>

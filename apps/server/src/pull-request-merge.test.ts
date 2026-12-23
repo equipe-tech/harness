@@ -16,12 +16,26 @@ import {
 
 type World = Parameters<typeof withGitHub>[0]
 
-type Call = { readonly kind: string; readonly path: string; readonly input: unknown }
+type Call = {
+  readonly kind: string
+  readonly path: string
+  readonly input: unknown
+  readonly token: string | undefined
+}
 
 const target = (number: number) => ({ owner: 'team', name: 'app', number })
 
+const reads = new Set(['auth', 'query', 'GET'])
+
 const writes = (calls: ReadonlyArray<Call>) =>
-  calls.filter(({ kind }) => kind !== 'query' && kind !== 'GET')
+  calls.flatMap(({ kind, path, input }) => (reads.has(kind) ? [] : [{ kind, path, input }]))
+
+const logins = (calls: ReadonlyArray<Call>) => ({
+  resolved: calls.filter(({ kind }) => kind === 'auth').length,
+  used: [
+    ...new Set(calls.flatMap(({ kind, token }) => (kind === 'auth' ? [] : [`${kind} ${token}`]))),
+  ],
+})
 
 const single = (fields = {}, script: World['script'] = {}) =>
   world({ repositories: { 'team/app': repository([pull(1, fields)]) }, script })
@@ -325,7 +339,7 @@ test.each([
 })
 
 const followStack = (polls: World['script'][string], expectedPolls: number, elapsed = 0) =>
-  withGitHub(landing({ PUT: [pending], GET: polls }), ({ service }) =>
+  withGitHub(landing({ PUT: [pending], GET: polls }), ({ service, calls }) =>
     Effect.gen(function* () {
       const clock = yield* TestClock.make()
       const sleeps = yield* Queue.unbounded<number>()
@@ -380,7 +394,9 @@ const followStack = (polls: World['script'][string], expectedPolls: number, elap
         yield* clock.adjust(delay)
       }
 
-      return { outcome: yield* Fiber.join(following), delays }
+      const outcome = yield* Fiber.join(following)
+
+      return { outcome, delays, logins: logins(yield* calls) }
     }),
   )
 
@@ -390,7 +406,7 @@ test('follows a stack merge through failed reads until GitHub finishes', async (
 
   const result = await followStack([offline, badGateway, pending, pending, merged], 5)
 
-  expect<unknown>(result).toEqual({
+  expect<unknown>(result).toMatchObject({
     outcome: 'Merged',
     delays: [1000, 2000, 4000, 8000, 10_000],
   })
@@ -399,7 +415,28 @@ test('follows a stack merge through failed reads until GitHub finishes', async (
 test('stops following a stack merge five minutes after it started', async () => {
   const result = await followStack([pending], 4, 290_000)
 
-  expect<unknown>(result).toEqual({ outcome: 'Refused', delays: [1000, 2000, 4000, 8000] })
+  expect<unknown>(result).toMatchObject({ outcome: 'Refused', delays: [1000, 2000, 4000, 8000] })
+})
+
+test('keeps one GitHub login for the reads, the write and the polling of a merge', async () => {
+  const result = await followStack([reply(0, { status: 'merged', details: {} })], 1)
+
+  expect(result.logins).toEqual({
+    resolved: 1,
+    used: ['query fixture-token-1', 'PUT fixture-token-1', 'GET fixture-token-1'],
+  })
+})
+
+test('sends no write when the GitHub CLI has no token', async () => {
+  const signedOut = reply(1, '', 'no oauth token found for github.com')
+
+  const result = await merge(single({}, { auth: [signedOut], mergePullRequest: [accepted] }), {
+    target: target(1),
+    base: 'main',
+    head: commit(1),
+  })
+
+  expect(result).toEqual({ outcome: { reason: 'SignedOut', detail: '' }, writes: [] })
 })
 
 test('marks a draft as ready and leaves a ready pull request alone', async () => {
@@ -409,12 +446,13 @@ test('marks a draft as ready and leaves a ready pull request alone', async () =>
     withGitHub(
       single({ isDraft }, { markPullRequestReadyForReview: [ready] }),
       ({ service, calls }) =>
-        service
-          .markReady(target(1), commit(1))
-          .pipe(Effect.andThen(Effect.map(calls, (all) => writes(all).map(({ kind }) => kind)))),
+        service.markReady(target(1), commit(1)).pipe(Effect.andThen(Effect.map(calls, logins))),
     )
 
-  expect(await marked(true)).toEqual(['markPullRequestReadyForReview'])
+  expect(await marked(true)).toEqual({
+    resolved: 1,
+    used: ['query fixture-token-1', 'markPullRequestReadyForReview fixture-token-1'],
+  })
 
-  expect(await marked(false)).toEqual([])
+  expect(await marked(false)).toEqual({ resolved: 1, used: ['query fixture-token-1'] })
 })

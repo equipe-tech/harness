@@ -31,4 +31,9 @@ export type World = {
   readonly drift?: { readonly from: number; readonly pull: number; readonly fields: Pull }
 }
 
-export type Call = { readonly kind: string; readonly path: string; readonly input: string }
+export type Call = {
+  readonly kind: string
+  readonly path: string
+  readonly input: string
+  readonly token: string | undefined
+}

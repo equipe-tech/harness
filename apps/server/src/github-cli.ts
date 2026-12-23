@@ -90,7 +90,7 @@ const decodeUser = Schema.decodeOption(
 
 const invalidAccount = () => new WorkspaceError({ reason: 'InvalidAccount' })
 
-export const gitHubSession = (command: string, login?: string) =>
+export const gitHubToken = (command: string) =>
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
 
@@ -105,7 +105,13 @@ export const gitHubSession = (command: string, login?: string) =>
       return yield* invalidAccount()
     }
 
-    const api = yield* gitHubApi(command, token.value)
+    return token.value
+  }).pipe(Effect.scoped)
+
+export const gitHubSession = (command: string, login?: string) =>
+  Effect.gen(function* () {
+    const token = yield* gitHubToken(command)
+    const api = yield* gitHubApi(command, token)
 
     if (login !== undefined) {
       const user = yield* api('user', [], decodeUser)
@@ -115,9 +121,8 @@ export const gitHubSession = (command: string, login?: string) =>
       }
     }
 
-    return { api, token: token.value }
+    return { api, token }
   }).pipe(
-    Effect.scoped,
     Effect.catchTag('PlatformError', () => Effect.fail(unavailable())),
     Effect.timeoutOrElse({ duration: '30 seconds', orElse: () => Effect.fail(unavailable()) }),
   )

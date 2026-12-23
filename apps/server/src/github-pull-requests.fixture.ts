@@ -15,6 +15,10 @@ const Query = Struct({ query: Text, variables: Record(Text, Unknown) })
 const decodeQuery = decodeUnknownSync(fromJsonString(Query))
 
 const kindOf = (args: ReadonlyArray<string>, input: string) => {
+  if (args[0] === 'auth') {
+    return { kind: 'auth', path: args[1] ?? '' }
+  }
+
   const methodAt = args.indexOf('--method')
 
   if (methodAt !== -1) {
@@ -213,11 +217,11 @@ export const fakeGitHubCli = (initial: World) => {
   const calls: Array<Call> = []
   let state = initial
 
-  const respond = (args: ReadonlyArray<string>, input: string) => {
+  const respond = (args: ReadonlyArray<string>, input: string, token: string | undefined) => {
     const { kind, path } = kindOf(args, input)
     const previous = calls.filter((call) => call.kind === kind).length
 
-    calls.push({ kind, path, input })
+    calls.push({ kind, path, input, token })
 
     const scripted = state.script[kind]
     const next = scripted?.[Math.min(previous, scripted.length - 1)]
@@ -228,6 +232,10 @@ export const fakeGitHubCli = (initial: World) => {
       }
 
       return answer(next.code, next.stdout, next.stderr)
+    }
+
+    if (kind === 'auth') {
+      return answer(0, `fixture-token-${previous + 1}\n`, '')
     }
 
     return kind === 'query' ? evaluate(state, input, previous) : answer(1, '', 'unexpected write')

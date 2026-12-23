@@ -1,4 +1,4 @@
-import { Effect, Layer, Schema, Sink, Stream } from 'effect'
+import { Effect, Layer, Redacted, Schema, Sink, Stream } from 'effect'
 import type { Scope } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 
@@ -109,13 +109,19 @@ const spawnerFor = ({ respond }: ReturnType<typeof fakeGitHubCli>) =>
         return yield* Effect.die('Unexpected pipeline')
       }
 
-      const { stdin } = command.options
+      const { stdin, env } = command.options
+      const token = env?.['GH_TOKEN']
 
       const input = Stream.isStream(stdin)
         ? yield* Stream.mkString(stdin.pipe(Stream.decodeText()))
         : ''
 
-      const { code, stdout, stderr } = respond(command.args.map(String), input)
+      const { code, stdout, stderr } = respond(
+        command.args.map(String),
+        input,
+        Redacted.isRedacted(token) ? Redacted.value(token) : token,
+      )
+
       const exitCode = ChildProcessSpawner.ExitCode(code)
 
       return ChildProcessSpawner.makeHandle({
@@ -140,17 +146,23 @@ export const withGitHub = <A, E>(
   use: (context: {
     readonly service: GitHubPullRequests['Service']
     readonly calls: Effect.Effect<
-      ReadonlyArray<{ readonly kind: string; readonly path: string; readonly input: unknown }>
+      ReadonlyArray<{
+        readonly kind: string
+        readonly path: string
+        readonly input: unknown
+        readonly token: string | undefined
+      }>
     >
   }) => Effect.Effect<A, E, Scope.Scope>,
 ) => {
   const cli = fakeGitHubCli(state)
 
   const calls = Effect.sync(() =>
-    cli.calls.map(({ kind, path, input }) => ({
+    cli.calls.map(({ kind, path, input, token }) => ({
       kind,
       path,
       input: input === '' ? null : decodeInput(input),
+      token,
     })),
   )
 

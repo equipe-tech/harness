@@ -195,7 +195,7 @@ export const pullRequestWrites = (transport: GitHubTransport, reader: PullReques
       Effect.catchTag('GitHubFailure', (failure) => settle(failure, target, confirm)),
     )
 
-  const markReady = (target: PullRequestTarget, head: string) =>
+  const readyAt = (target: PullRequestTarget, head: string) =>
     Effect.gen(function* () {
       const { record } = yield* inspect(target)
 
@@ -357,7 +357,7 @@ export const pullRequestWrites = (transport: GitHubTransport, reader: PullReques
       return refusal === null ? placed : yield* refusal
     })
 
-  const merge = (request: Omit<MergePullRequest, 'id'>) =>
+  const submit = (request: Omit<MergePullRequest, 'id'>) =>
     Effect.gen(function* () {
       const first = yield* cleared(request)
 
@@ -378,6 +378,17 @@ export const pullRequestWrites = (transport: GitHubTransport, reader: PullReques
       return chosen === undefined
         ? yield* refused('This repository allows no merge method.')
         : yield* land(request.target, record, chosen)
+    })
+
+  const markReady = (target: PullRequestTarget, head: string) =>
+    Effect.flatMap(transport.signIn, (pinned) => pinned(readyAt(target, head)))
+
+  const merge = (request: Omit<MergePullRequest, 'id'>) =>
+    Effect.gen(function* () {
+      const pinned = yield* transport.signIn
+      const start = yield* pinned(submit(request))
+
+      return 'completion' in start ? { ...start, completion: pinned(start.completion) } : start
     })
 
   return { markReady, merge }
