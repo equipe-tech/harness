@@ -1,16 +1,10 @@
-import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-
-import { BunServices } from '@effect/platform-bun'
-import { Effect, Layer, Schema } from 'effect'
+import { Effect, Layer, Schema, Sink, Stream } from 'effect'
 import type { Scope } from 'effect'
+import { ChildProcessSpawner } from 'effect/process'
 
-import { Call } from './fake-github-world.test-utils.ts'
 import type { Pull, Repository, World } from './fake-github-world.test-utils.ts'
+import { fakeGitHubCli } from './github-pull-requests.fixture.ts'
 import { GitHubPullRequests } from './github-pull-requests.ts'
-
-const decodeCall = Schema.decodeUnknownSync(Schema.fromJsonString(Call))
 
 const decodeInput = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))
 
@@ -107,7 +101,40 @@ export const reply = (
 
 export const offline = reply(1, '', 'error connecting to api.github.com')
 
-export const withGitHub = async <A, E>(
+const spawnerFor = ({ respond }: ReturnType<typeof fakeGitHubCli>) =>
+  ChildProcessSpawner.make((command) =>
+    Effect.gen(function* () {
+      if (command._tag !== 'StandardCommand') {
+        return yield* Effect.die('Unexpected pipeline')
+      }
+
+      const { stdin } = command.options
+
+      const input = Stream.isStream(stdin)
+        ? yield* Stream.mkString(stdin.pipe(Stream.decodeText()))
+        : ''
+
+      const { code, stdout, stderr } = respond(command.args.map(String), input)
+      const exitCode = ChildProcessSpawner.ExitCode(code)
+
+      return ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(1),
+        exitCode: Effect.succeed(exitCode),
+        exitStatus: Effect.succeed({ _tag: 'Exited', code: exitCode }),
+        isRunning: Effect.succeed(false),
+        kill: () => Effect.void,
+        stdin: Sink.drain,
+        stdout: Stream.encodeText(Stream.make(stdout)),
+        stderr: Stream.encodeText(Stream.make(stderr)),
+        all: Stream.empty,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+        unref: Effect.succeed(Effect.void),
+      })
+    }),
+  )
+
+export const withGitHub = <A, E>(
   state: World,
   use: (context: {
     readonly service: GitHubPullRequests['Service']
@@ -116,44 +143,23 @@ export const withGitHub = async <A, E>(
     >
   }) => Effect.Effect<A, E, Scope.Scope>,
 ) => {
-  const directory = await realpath(await mkdtemp(join(tmpdir(), 'harness-pull-requests-')))
+  const cli = fakeGitHubCli(state)
 
-  const command = join(directory, 'gh')
-  const fake = join(import.meta.dir, 'github-pull-requests.fixture.ts')
+  const calls = Effect.sync(() =>
+    cli.calls.map(({ kind, path, input }) => ({
+      kind,
+      path,
+      input: input === '' ? null : decodeInput(input),
+    })),
+  )
 
-  try {
-    await writeFile(
-      command,
-      `#!/bin/sh\nexec "${process.execPath}" "${fake}" "${directory}" "$@"\n`,
-    )
+  const layer = GitHubPullRequests.make('gh').pipe(
+    Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawnerFor(cli))),
+  )
 
-    await chmod(command, 0o755)
+  return Effect.gen(function* () {
+    const service = yield* GitHubPullRequests
 
-    await writeFile(join(directory, 'world.json'), JSON.stringify(state))
-
-    await writeFile(join(directory, 'calls.jsonl'), '')
-
-    const calls = Effect.promise(async () => {
-      const log = await readFile(join(directory, 'calls.jsonl'), 'utf8')
-
-      return log
-        .split('\n')
-        .filter((line) => line !== '')
-        .map((line) => {
-          const { kind, path, input } = decodeCall(line)
-
-          return { kind, path, input: input === '' ? null : decodeInput(input) }
-        })
-    })
-
-    const layer = GitHubPullRequests.make(command).pipe(Layer.provide(BunServices.layer))
-
-    return await Effect.gen(function* () {
-      const service = yield* GitHubPullRequests
-
-      return yield* use({ service, calls })
-    }).pipe(Effect.scoped, Effect.provide(layer), Effect.timeout('30 seconds'), Effect.runPromise)
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
+    return yield* use({ service, calls })
+  }).pipe(Effect.scoped, Effect.provide(layer), Effect.timeout('30 seconds'), Effect.runPromise)
 }

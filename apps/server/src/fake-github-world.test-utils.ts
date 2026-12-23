@@ -1,44 +1,34 @@
-import {
-  Array as List,
-  Boolean as Flag,
-  Int,
-  NullOr,
-  optionalKey,
-  Record,
-  String as Text,
-  Struct,
-  Unknown,
-} from 'effect/Schema'
+import { Record as Dictionary, String as Text, Unknown } from 'effect/Schema'
 
-export const Pull = Record(Text, Unknown)
+const PullFields = Dictionary(Text, Unknown)
 
-export type Pull = typeof Pull.Type
+export type Pull = typeof PullFields.Type
 
-const Repository = Struct({
-  defaultBranch: Text,
-  parent: NullOr(Text),
-  permission: Text,
-  preferred: Text,
-  pulls: List(Pull),
-  stacks: List(Struct({ number: Int, base: Text, pulls: List(Int) })),
-})
+export type Repository = {
+  readonly defaultBranch: string
+  readonly parent: string | null
+  readonly permission: string
+  readonly preferred: string
+  readonly pulls: ReadonlyArray<Pull>
+  readonly stacks: ReadonlyArray<{
+    readonly number: number
+    readonly base: string
+    readonly pulls: ReadonlyArray<number>
+  }>
+}
 
-export type Repository = typeof Repository.Type
+type Reply = {
+  readonly code: number
+  readonly stdout: string
+  readonly stderr: string
+  readonly merges?: number
+}
 
-const Reply = Struct({
-  code: Int,
-  stdout: Text,
-  stderr: Text,
-  merges: optionalKey(Int),
-})
+export type World = {
+  readonly repositories: Readonly<Record<string, Repository>>
+  readonly script: Readonly<Record<string, ReadonlyArray<Reply | null>>>
+  readonly stackless: boolean
+  readonly drift?: { readonly from: number; readonly pull: number; readonly fields: Pull }
+}
 
-export const World = Struct({
-  repositories: Record(Text, Repository),
-  script: Record(Text, List(NullOr(Reply))),
-  stackless: Flag,
-  drift: optionalKey(Struct({ from: Int, pull: Int, fields: Pull })),
-})
-
-export type World = typeof World.Type
-
-export const Call = Struct({ kind: Text, path: Text, input: Text })
+export type Call = { readonly kind: string; readonly path: string; readonly input: string }

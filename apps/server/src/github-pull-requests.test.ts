@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test'
+import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import type { PullRequest } from '@harness/contracts/pull-request'
-import { Effect, Layer } from 'effect'
+import { Effect, FileSystem, Layer } from 'effect'
 
 import {
   checks,
@@ -385,4 +386,41 @@ test('holds reads when the GitHub CLI is not installed', async () => {
   )
 
   expect(hold).toEqual({ reason: 'MissingCli', until: null })
+})
+
+test('sends the query to a real process on stdin and reads its failure from stderr', async () => {
+  const sent = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-gh-' })
+    const command = join(directory, 'gh')
+
+    yield* fs.writeFileString(
+      command,
+      [
+        '#!/bin/sh',
+        'cd "$(dirname "$0")"',
+        'echo "$@" > args',
+        'cat > input',
+        'echo "gh: Bad credentials (HTTP 401)" >&2',
+        'exit 1',
+      ].join('\n'),
+      { mode: 0o755 },
+    )
+
+    const failure = yield* Effect.flatMap(GitHubPullRequests, (service) =>
+      Effect.flip(service.observe(app, { branches: [], numbers: [1] })),
+    ).pipe(Effect.provide(GitHubPullRequests.make(command)))
+
+    return {
+      hold: failure.hold,
+      args: (yield* fs.readFileString(join(directory, 'args'))).trim(),
+      input: yield* fs.readFileString(join(directory, 'input')),
+    }
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+  expect(sent.hold).toEqual({ reason: 'SignedOut', until: null })
+
+  expect(sent.args).toBe('api graphql --hostname github.com --input -')
+
+  expect(JSON.parse(sent.input)).toMatchObject({ variables: { owner: 'team', name: 'app' } })
 })

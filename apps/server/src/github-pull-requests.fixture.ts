@@ -1,6 +1,3 @@
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-
 import {
   Array as List,
   decodeUnknownSync,
@@ -11,52 +8,28 @@ import {
   Unknown,
 } from 'effect/Schema'
 
-import { Call, World } from './fake-github-world.test-utils.ts'
-import type { Pull, Repository } from './fake-github-world.test-utils.ts'
-
-const [directory = '', ...args] = process.argv.slice(2)
-
-const input = await Bun.stdin.text()
-
-const worldFile = join(directory, 'world.json')
-const callFile = join(directory, 'calls.jsonl')
-
-const state = decodeUnknownSync(fromJsonString(World))(readFileSync(worldFile, 'utf8'))
+import type { Call, Pull, Repository, World } from './fake-github-world.test-utils.ts'
 
 const Query = Struct({ query: Text, variables: Record(Text, Unknown) })
 
 const decodeQuery = decodeUnknownSync(fromJsonString(Query))
 
-const decodeCall = decodeUnknownSync(fromJsonString(Call))
+const kindOf = (args: ReadonlyArray<string>, input: string) => {
+  const methodAt = args.indexOf('--method')
 
-const methodAt = args.indexOf('--method')
-
-const kindOf = () => {
   if (methodAt !== -1) {
-    return args[methodAt + 1] ?? ''
+    return { kind: args[methodAt + 1] ?? '', path: args[methodAt + 2] ?? '' }
   }
 
   const { query } = decodeQuery(input)
 
-  return query.startsWith('mutation') ? (/result: (\w+)/u.exec(query)?.[1] ?? '') : 'query'
+  return {
+    kind: query.startsWith('mutation') ? (/result: (\w+)/u.exec(query)?.[1] ?? '') : 'query',
+    path: 'graphql',
+  }
 }
 
-const kind = kindOf()
-const path = methodAt === -1 ? 'graphql' : (args[methodAt + 2] ?? '')
-
-const previous = readFileSync(callFile, 'utf8')
-  .split('\n')
-  .filter((line) => line !== '' && decodeCall(line).kind === kind).length
-
-appendFileSync(callFile, `${JSON.stringify({ kind, path, input })}\n`)
-
-const answer = (code: number, stdout: string, stderr: string) => {
-  process.stdout.write(stdout)
-
-  process.stderr.write(stderr)
-
-  process.exitCode = code
-}
+const answer = (code: number, stdout: string, stderr: string) => ({ code, stdout, stderr })
 
 const rejected = (
   data: unknown,
@@ -138,16 +111,14 @@ const repositoryOf = (key: string, found: Repository) => {
 const missingStackField = () => {
   const message = "Field 'stack' doesn't exist on type 'PullRequest'"
 
-  answer(
+  return answer(
     1,
     JSON.stringify({ errors: [{ message, extensions: { fieldName: 'stack' } }] }),
     `gh: ${message}`,
   )
 }
 
-const drifted = (found: Repository): Repository => {
-  const { drift } = state
-
+const drifted = ({ drift }: World, found: Repository, previous: number): Repository => {
   return drift === undefined || previous < drift.from
     ? found
     : {
@@ -175,7 +146,7 @@ const pageOf = (found: Repository, { variables }: typeof Query.Type) => {
   return { repository: { object: { statusCheckRollup: { contexts } } } }
 }
 
-const evaluate = () => {
+const evaluate = (state: World, input: string, previous: number) => {
   const request = decodeQuery(input)
   const key = `${String(request.variables['owner'])}/${String(request.variables['name'])}`
   const found = state.repositories[key]
@@ -192,7 +163,7 @@ const evaluate = () => {
     return answer(0, JSON.stringify({ data: pageOf(found, request) }), '')
   }
 
-  const { errors, aliases } = resolve(drifted(found), request)
+  const { errors, aliases } = resolve(drifted(state, found, previous), request)
 
   const data = {
     rateLimit: { resetAt: '2999-01-01T00:00:00Z' },
@@ -205,29 +176,44 @@ const evaluate = () => {
   return errors.length === 0 ? answer(0, JSON.stringify({ data }), '') : rejected(data, errors)
 }
 
-const scripted = state.script[kind]
-const next = scripted?.[Math.min(previous, scripted.length - 1)]
+const merged = (state: World, number: number): World => ({
+  ...state,
+  repositories: Object.fromEntries(
+    Object.entries(state.repositories).map(([key, value]) => [
+      key,
+      {
+        ...value,
+        pulls: value.pulls.map((node) =>
+          node['number'] === number ? { ...node, state: 'MERGED' } : node,
+        ),
+      },
+    ]),
+  ),
+})
 
-if (next) {
-  if (next.merges !== undefined) {
-    const repositories = Object.fromEntries(
-      Object.entries(state.repositories).map(([key, value]) => [
-        key,
-        {
-          ...value,
-          pulls: value.pulls.map((node) =>
-            node['number'] === next.merges ? { ...node, state: 'MERGED' } : node,
-          ),
-        },
-      ]),
-    )
+export const fakeGitHubCli = (initial: World) => {
+  const calls: Array<Call> = []
+  let state = initial
 
-    writeFileSync(worldFile, JSON.stringify({ ...state, repositories }))
+  const respond = (args: ReadonlyArray<string>, input: string) => {
+    const { kind, path } = kindOf(args, input)
+    const previous = calls.filter((call) => call.kind === kind).length
+
+    calls.push({ kind, path, input })
+
+    const scripted = state.script[kind]
+    const next = scripted?.[Math.min(previous, scripted.length - 1)]
+
+    if (next) {
+      if (next.merges !== undefined) {
+        state = merged(state, next.merges)
+      }
+
+      return answer(next.code, next.stdout, next.stderr)
+    }
+
+    return kind === 'query' ? evaluate(state, input, previous) : answer(1, '', 'unexpected write')
   }
 
-  answer(next.code, next.stdout, next.stderr)
-} else if (kind === 'query') {
-  evaluate()
-} else {
-  answer(1, '', 'unexpected write')
+  return { calls, respond }
 }
