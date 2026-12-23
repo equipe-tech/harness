@@ -11,7 +11,7 @@ import {
   projectPendingQuestion,
   projectThreadRun,
 } from '@harness/agent-loop/thread-status'
-import type { OpenTask, WorkerCall } from '@harness/agent-loop/thread-status'
+import type { DelegatedTask, OpenTask, WorkerCall } from '@harness/agent-loop/thread-status'
 import {
   onTaskCommit,
   readOpenTaskRuns,
@@ -26,12 +26,14 @@ import { readOpenWorkers, ThreadCatalog } from '@harness/thread-runtime/thread-r
 import { Clock, Effect, Option, Queue, RcMap, Semaphore } from 'effect'
 import type { Layer } from 'effect'
 
+import type { TaskWorktrees } from './task-worktrees.ts'
 import { storedThread } from './thread-attempt.ts'
 import { pace } from './thread-changes.ts'
 import { isFailedRun, makeWorkerStops, stoppedTasks } from './worker-stops.ts'
 import type { Cancellation, WorkerCancellation } from './worker-stops.ts'
 
 type TaskExecution = WorkerCancellation & {
+  readonly checkouts: Pick<TaskWorktrees, 'place' | 'begin' | 'recover'>
   readonly submit: (
     request: SubmitThreadInput,
     account?: string,
@@ -83,6 +85,16 @@ export const makeDelegatedTasks = <E>(
 
     const stops = makeWorkerStops(execution, read)
 
+    const prepare = Effect.fnUntraced(function* (coordinator: ThreadId, call: DelegatedTask) {
+      const checkout = call.isolation
+        ? yield* execution.checkouts.place(coordinator, call.worker)
+        : undefined
+
+      yield* Effect.flatMap(ThreadCatalog, ({ prepareWorker }) =>
+        prepareWorker(call.worker, coordinator, { ...call, checkout }),
+      ).pipe(Effect.provide(catalog))
+    })
+
     const whilePending = <E2>(
       coordinator: ThreadId,
       { sequence }: WorkerCall,
@@ -114,9 +126,7 @@ export const makeDelegatedTasks = <E>(
         }
 
         if (call._tag === 'TaskDelegated') {
-          yield* Effect.flatMap(ThreadCatalog, ({ prepareWorker }) =>
-            prepareWorker(worker, coordinator, call),
-          ).pipe(Effect.provide(catalog))
+          yield* prepare(coordinator, call)
         }
 
         const saved = yield* read(worker)
@@ -124,6 +134,10 @@ export const makeDelegatedTasks = <E>(
 
         if (Option.isSome(projectCallReply(events, call))) {
           return 'Replied'
+        }
+
+        if (task.task.isolation) {
+          yield* execution.checkouts.begin(coordinator, task.task)
         }
 
         if (submittedInput(events, inputId) === undefined) {
@@ -376,6 +390,8 @@ export const makeDelegatedTasks = <E>(
       }
 
       yield* stopAllWorkWithoutTask
+
+      yield* Effect.forkChild(execution.checkouts.recover)
 
       const clock = yield* Clock.Clock
       const retry = pace(clock, 1_000_000_000n)

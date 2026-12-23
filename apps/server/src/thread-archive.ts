@@ -115,6 +115,8 @@ export const threadArchiveLayer = (database: string) =>
             .withWorkers(id)
             .pipe(Effect.flatMap(execution.closeCommandSessions), Effect.mapError(unavailable))
 
+          yield* execution.releaseTaskWorktrees?.(id) ?? Effect.void
+
           return yield* worktrees.reclaim(thread)
         })
 

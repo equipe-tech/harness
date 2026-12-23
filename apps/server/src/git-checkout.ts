@@ -35,11 +35,17 @@ export const gitOutput = (cwd: string, args: ReadonlyArray<string>) =>
     ),
   )
 
-export const git = (cwd: string, args: ReadonlyArray<string>, input?: string) =>
+export const git = (
+  cwd: string,
+  args: ReadonlyArray<string>,
+  input?: string,
+  env?: Record<string, string>,
+) =>
   Effect.tryPromise({
     try: async () => {
       const child = Bun.spawn(['git', ...args], {
         ...gitProcess(cwd),
+        env: { ...gitProcess(cwd).env, ...env },
         stdin: input === undefined ? 'ignore' : Buffer.from(input),
         stderr: 'pipe',
       })

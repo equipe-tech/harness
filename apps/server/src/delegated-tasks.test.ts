@@ -49,8 +49,16 @@ import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const task = 'Summarize the README.'
 
+const noCheckouts = {
+  place: () => Effect.die('unexpected isolated worker'),
+  begin: () => Effect.die('unexpected isolated worker'),
+  settle: () => Effect.void,
+  recover: Effect.void,
+}
+
 const noCancellation = {
   attemptOf: () => undefined,
+  checkouts: noCheckouts,
   cancel: () => Effect.succeedNone,
   cancelInput: () => Effect.succeedNone,
   withdrawInput: () => Effect.void,
@@ -487,6 +495,26 @@ const watchIdle = Effect.fnUntraced(function* (database: string) {
 
   return submitted
 })
+
+test('recovers the saved task worktrees when it starts to watch', () =>
+  run(
+    Effect.gen(function* () {
+      const { database } = yield* project
+      const recovered = yield* Deferred.make<void>()
+
+      const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+        ...noCancellation,
+        checkouts: { ...noCheckouts, recover: signal(recovered) },
+        submit: () => Effect.die('unexpected submit'),
+        resume: () => Effect.die('unexpected resume'),
+        isRunning: () => false,
+      })
+
+      yield* Effect.forkScoped(tasks.watch)
+
+      yield* Deferred.await(recovered)
+    }),
+  ))
 
 test('tries a coordinator continuation again on the next tick when the first attempt changed nothing', async () => {
   const result = await run(
@@ -1123,6 +1151,7 @@ test.each(cancellationOwners)(
 
           const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
             attemptOf: () => undefined,
+            checkouts: noCheckouts,
             submit: () => Effect.succeed(taskInput),
             resume: () => Effect.void,
             cancel: cancellation.cancelRun,
@@ -1343,6 +1372,7 @@ test('stops at server start each worker run and queued input that no open task o
 
       const tasks = yield* makeDelegatedTasks(database, catalog, {
         attemptOf: () => undefined,
+        checkouts: noCheckouts,
         submit: () => Effect.succeed(taskInput),
         resume: (thread) => Effect.asVoid(Queue.offer(resumed, thread)),
         cancel: (thread, run) => Effect.as(Queue.offer(cancelled, [thread, run]), Option.none()),
@@ -1741,6 +1771,7 @@ test('stops a worker that accepts the task just before cancellation withdraws it
 
       const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
         attemptOf: () => undefined,
+        checkouts: noCheckouts,
         submit: () => Effect.succeed(taskInput),
         resume: () => Effect.void,
         cancel: cancellation.cancelRun,
@@ -2130,6 +2161,7 @@ const cancellationsDuring = (
 
       const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
         attemptOf: () => undefined,
+        checkouts: noCheckouts,
         submit: () => Effect.as(stalled, taskInput),
         resume: () => Effect.void,
         cancel: (thread) =>
@@ -2187,6 +2219,7 @@ const cancellationOrder = (cancel: TaskOperation) =>
 
       const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
         attemptOf: () => undefined,
+        checkouts: noCheckouts,
         submit: () =>
           Deferred.succeed(entered, undefined).pipe(
             Effect.andThen(Deferred.await(release)),

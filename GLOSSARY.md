@@ -98,6 +98,18 @@ _Avoid_: Workspace root, home folder
 **Worktree**:
 A separate Git checkout of a project that one or more threads use instead of the main checkout.
 
+**Task worktree**:
+The linked worktree of a worker that its coordinator delegated with `isolate`. It belongs to one worker for all its tasks, holds no branch, and Harness removes it on archive or deletion.
+_Avoid_: Worktree, which names the checkout of a thread. Sandbox
+
+**Task snapshot**:
+The commit of a coordinator's checkout, with uncommitted and untracked files, that an isolated task starts from. It is the base of the task.
+_Avoid_: Stash, checkpoint
+
+**Task result**:
+The commit of a task worktree when its task closed. A result of a worker that did not finish is partial.
+_Avoid_: Worker reply, which is the message that returns to the coordinator
+
 **Automatic branch**:
 A branch Harness names and creates for a new worktree when the user does not choose a name. The catalog records its owner and initial commit.
 

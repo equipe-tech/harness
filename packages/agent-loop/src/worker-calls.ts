@@ -35,6 +35,7 @@ type WorkerCalls = {
   readonly request: ModelRequest
   readonly waits: Array<RunWait>
   readonly pendingWorkers: ReadonlySet<ThreadId>
+  readonly isolated: Set<ToolCallId>
   readonly gate: Semaphore.Semaphore
   readonly cancel: Deferred.Deferred<void>
   readonly refuse: (
@@ -46,10 +47,11 @@ type WorkerCalls = {
 export const workerCallStages = ({
   store,
   project,
-  delegation: { taskLimit, plan },
+  delegation: { taskLimit, checkouts, plan },
   request,
   waits,
   pendingWorkers,
+  isolated,
   gate,
   cancel,
   refuse,
@@ -83,6 +85,10 @@ export const workerCallStages = ({
 
       if (Result.isFailure(planned)) {
         return yield* refuse(toolCallId, planned.failure.message)
+      }
+
+      if (decoded.success.isolate) {
+        isolated.add(toolCallId)
       }
 
       waits.push({
@@ -152,7 +158,14 @@ export const workerCallStages = ({
 
       const closed = yield* Effect.uninterruptible(
         gate.withPermit(
-          commitWorkerStop(store, project, { threadId, runId, toolCallId, worker, cancel }),
+          commitWorkerStop(store, project, {
+            threadId,
+            runId,
+            toolCallId,
+            worker,
+            cancel,
+            checkouts,
+          }),
         ),
       )
 

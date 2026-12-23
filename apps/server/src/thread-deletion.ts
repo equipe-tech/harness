@@ -94,7 +94,10 @@ export const threadDeletionLayer = (database: string) =>
               database,
               id,
               members.map((member) => member.id),
-              catalog.deletions.remove(id, members, pending),
+              Effect.andThen(
+                execution.releaseTaskWorktrees?.(id) ?? Effect.void,
+                catalog.deletions.remove(id, members, pending),
+              ),
             ),
           ).pipe(
             Effect.provideService(FileSystem.FileSystem, fs),

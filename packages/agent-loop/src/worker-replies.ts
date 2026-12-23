@@ -5,6 +5,8 @@ import { Effect, Option } from 'effect'
 
 import { appendHistory } from './history-lineage.ts'
 import { captureOutput } from './retained-output.ts'
+import { withTaskResult } from './task-checkouts.ts'
+import type { TaskCheckouts } from './task-checkouts.ts'
 import { projectCallReply } from './task-delegation.ts'
 import type { WorkerReply } from './task-delegation.ts'
 import { projectOpenTasks } from './thread-status.ts'
@@ -35,11 +37,17 @@ type CollectedReply = {
 const commitWorkerReply = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   project: ToolOutcomeProjection,
+  checkouts: TaskCheckouts | undefined,
   { threadId, task, call, reply }: CollectedReply,
 ) {
   const output = captureOutput()
 
-  const outcome = yield* project(reply.outcome, {
+  const finished =
+    reply._tag === 'Stopped'
+      ? yield* withTaskResult(checkouts, threadId, task, reply.outcome)
+      : reply.outcome
+
+  const outcome = yield* project(finished, {
     threadId,
     runId: call.runId,
     toolCallId: call.toolCallId,
@@ -57,6 +65,7 @@ export const collectWorkerReplies = Effect.fnUntraced(function* (
   threadId: ThreadId,
   history: ReadonlyArray<ThreadEvent>,
   project: ToolOutcomeProjection,
+  checkouts?: TaskCheckouts,
 ) {
   const tasks = projectOpenTasks(history)
 
@@ -72,11 +81,14 @@ export const collectWorkerReplies = Effect.fnUntraced(function* (
 
       const reply = projectCallReply(yield* store.read(pending.worker), pending)
 
-      if (Option.isNone(reply)) {
+      if (
+        Option.isNone(reply) ||
+        (reply.value._tag === 'Stopped' && task.isolation && checkouts === undefined)
+      ) {
         return []
       }
 
-      return yield* commitWorkerReply(store, project, {
+      return yield* commitWorkerReply(store, project, checkouts, {
         threadId,
         task,
         call: pending,

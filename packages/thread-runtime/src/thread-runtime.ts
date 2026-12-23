@@ -30,6 +30,7 @@ import type { RuntimeLoop } from './runtime-tools.ts'
 import { storedMemory } from './saved-memory.ts'
 import { storedProjects } from './saved-projects.ts'
 import type { ProjectHasFailedStart, SavedProject } from './saved-projects.ts'
+import { storedTaskWorktrees } from './task-worktrees.ts'
 import { storedThreadArchives } from './thread-archives.ts'
 import type { ThreadArchives } from './thread-archives.ts'
 import { storedThreadBranches } from './thread-branches.ts'
@@ -91,7 +92,7 @@ export class ThreadCatalog extends Context.Service<
     readonly prepareWorker: (
       id: ThreadId,
       coordinator: ThreadId,
-      task?: WorkerTask,
+      task?: Parameters<typeof workerColumns>[0],
     ) => Effect.Effect<void, ThreadCatalogError>
     readonly createdBy: (
       origin: InputId,
@@ -129,6 +130,7 @@ export class ThreadCatalog extends Context.Service<
     readonly starts: ReturnType<typeof storedThreadStarts>
     readonly branches: ThreadBranches
     readonly deletions: ThreadDeletions
+    readonly taskWorktrees: ReturnType<typeof storedTaskWorktrees>
     readonly organization: ThreadOrganization
   }
 >()('@harness/thread-runtime/ThreadCatalog') {}
@@ -138,7 +140,20 @@ type WorkerTask = {
   readonly role?: WorkerRole | undefined
 }
 
-const workerColumns = ({ settings, role }: WorkerTask = {}) => {
+type WorkerCheckout = {
+  readonly cwd: string
+  readonly systemPrompt: string
+  readonly project: string
+}
+
+const checkoutColumns = (checkout: WorkerCheckout | undefined) =>
+  checkout ?? { cwd: null, systemPrompt: null, project: null }
+
+const workerColumns = ({
+  settings,
+  role,
+  checkout,
+}: WorkerTask & { readonly checkout?: WorkerCheckout | undefined } = {}) => {
   const chosen: Partial<ThreadSettings> = settings ?? {}
   const { model = null, thinking = null, speed = null } = chosen
 
@@ -148,6 +163,7 @@ const workerColumns = ({ settings, role }: WorkerTask = {}) => {
     speed,
     prompt: role ? workerRolePrompt(role) : '',
     readOnly: role?.readOnly ? 1 : 0,
+    ...checkoutColumns(checkout),
   }
 }
 
@@ -270,13 +286,14 @@ const makeThreadCatalog = Effect.gen(function* () {
       )
     },
     prepareWorker: (id, coordinator, task) => {
-      const { model, thinking, speed, prompt, readOnly } = workerColumns(task)
+      const { cwd, systemPrompt, project, ...columns } = workerColumns(task)
+      const { model, thinking, speed, prompt, readOnly } = columns
 
       return sql`
         INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, account, project, coordinator, read_only)
-        SELECT ${id}, cwd, system_prompt || ${prompt}, COALESCE(${model}, model),
-          COALESCE(${thinking}, thinking), COALESCE(${speed}, speed), account, project,
-          ${coordinator}, ${readOnly}
+        SELECT ${id}, COALESCE(${cwd}, cwd), COALESCE(${systemPrompt}, system_prompt) || ${prompt},
+          COALESCE(${model}, model), COALESCE(${thinking}, thinking), COALESCE(${speed}, speed),
+          account, COALESCE(${project}, project), ${coordinator}, ${readOnly}
         FROM threads WHERE id = ${coordinator}
         ON CONFLICT (id) DO NOTHING
       `.pipe(
@@ -300,7 +317,7 @@ const makeThreadCatalog = Effect.gen(function* () {
     worktrees: (project) =>
       sql<{ readonly cwd: string }>`
         SELECT cwd FROM threads WHERE project = ${project} AND cwd <> ${project}
-          AND cwd NOT IN (SELECT path FROM reclaimed_worktrees)
+          AND coordinator IS NULL AND cwd NOT IN (SELECT path FROM reclaimed_worktrees)
         GROUP BY cwd ORDER BY cwd
       `.pipe(
         Effect.map((rows) => rows.map(({ cwd }) => cwd)),
@@ -321,6 +338,7 @@ const makeThreadCatalog = Effect.gen(function* () {
     archives: storedThreadArchives(sql),
     branches,
     deletions: storedThreadDeletions(sql, output.purge),
+    taskWorktrees: storedTaskWorktrees(sql),
     organization: storedThreadOrganization(sql),
   })
 })

@@ -108,6 +108,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0100](0100-recheck-the-claude-account-when-it-changes.md) | Recheck the Claude account when it changes | Accepted |
 | [0101](0101-give-workers-a-role.md) | Give workers a role | Accepted |
 | [0102](0102-stop-workers-and-resume-on-each-reply.md) | Stop workers and resume on each reply | Accepted |
+| [0103](0103-isolate-a-worker-in-its-own-worktree.md) | Isolate a worker in its own worktree | Accepted |
 
 ## When to write an ADR
 
