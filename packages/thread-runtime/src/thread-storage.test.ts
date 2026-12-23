@@ -82,6 +82,23 @@ test('lists a shared worktree once with the last archive time only after every u
   }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
+test('renames the observed branch without resetting its commit to the allocation commit', async () => {
+  await Effect.gen(function* () {
+    const { catalog, thread } = yield* startProject
+    const automaticBranch = { branch: 'initial', head: 'start', token: 'first' }
+
+    yield* catalog.create({ ...thread, cwd: '/tree', automaticBranch })
+
+    yield* catalog.storage.remember({ ...observed, branch: 'initial' })
+
+    yield* catalog.branches.rename('/tree', 'first', 'fix/login')
+
+    expect(yield* catalog.storage.latest('/tree')).toEqual(
+      Option.some({ path: '/tree', project: '/project', branch: 'fix/login', head: 'abc' }),
+    )
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
 test('skips identical observations and clears revisions on last deletion and path reuse', async () => {
   await Effect.gen(function* () {
     const { catalog, filename, thread } = yield* startProject
