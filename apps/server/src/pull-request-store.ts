@@ -45,6 +45,12 @@ const encodeSnapshot = Schema.encodeEffect(Snapshot)
 
 const unobserved = (pullRequest: PullRequest) => ({ ...pullRequest, observedAt: 0 })
 
+const schemaVersion = (sql: SqlClient.SqlClient) =>
+  Effect.map(
+    sql<{ readonly schema_version: number }>`PRAGMA schema_version`,
+    ([row]) => row?.schema_version,
+  )
+
 export const makePullRequestStore = Effect.fnUntraced(function* (database: string) {
   const sql = Context.get(yield* Layer.build(threadDatabaseWriter(database)), SqlClient.SqlClient)
   const server = yield* serverDatabase(database)
@@ -52,6 +58,8 @@ export const makePullRequestStore = Effect.fnUntraced(function* (database: strin
   const reader =
     server?.reader ??
     Context.get(yield* Layer.build(threadDatabaseReader(database)), SqlClient.SqlClient)
+
+  const before = yield* schemaVersion(sql)
 
   yield* sql`
     CREATE TABLE IF NOT EXISTS thread_pull_requests (
@@ -78,7 +86,9 @@ export const makePullRequestStore = Effect.fnUntraced(function* (database: strin
     ) STRICT, WITHOUT ROWID
   `
 
-  yield* Layer.build(ThreadStore.sqlite(database))
+  if (!Equal.equals(before, yield* schemaVersion(sql))) {
+    yield* Layer.build(ThreadStore.sqlite(database))
+  }
 
   yield* sql`DELETE FROM thread_pull_requests WHERE thread_id NOT IN (SELECT id FROM threads)`
 
