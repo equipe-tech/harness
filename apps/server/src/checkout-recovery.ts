@@ -1,4 +1,4 @@
-import { basename, dirname, join, resolve } from 'node:path'
+import { join } from 'node:path'
 
 import type { ThreadId } from '@harness/contracts/ids'
 import type {
@@ -12,66 +12,27 @@ import { Clock, Effect, Option, RcMap, Semaphore } from 'effect'
 import type { FileSystem } from 'effect'
 
 import {
+  projectRegistration,
+  rememberWorktree,
+  worktreeRegistration,
+} from './checkout-registration.ts'
+import {
   checkDestination,
   conflict,
   directoryIdentity,
-  fileError,
+  isOid,
   linkedHead,
   localGit,
   metadata,
-  pathInfo,
   repository,
 } from './checkout-repair-path.ts'
+import { confirmedCheckout } from './checkout-repair-refs.ts'
 import { makeCheckoutRepair } from './checkout-repair.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 type Thread = SavedThread & { readonly id: ThreadId }
 
 type Catalog = ThreadCatalog['Service']
-
-const verifyMovedDirectory = Effect.fnUntraced(function* (
-  fs: FileSystem.FileSystem,
-  thread: Thread,
-  common: string,
-  path: string,
-) {
-  const pointer = yield* metadata(fs, join(path, '.git'))
-  const admin = resolve(path, pointer.slice(8))
-
-  if (
-    !pointer.startsWith('gitdir: ') ||
-    dirname(admin) !== join(common, 'worktrees') ||
-    (yield* fs.realPath(admin).pipe(Effect.mapError(fileError))) !== admin
-  ) {
-    return yield* conflict()
-  }
-
-  const previous = resolve(admin, yield* metadata(fs, join(admin, 'gitdir')))
-
-  if (previous === join(path, '.git')) {
-    return
-  }
-
-  const original = join(
-    yield* fs.realPath(dirname(thread.cwd)).pipe(Effect.mapError(fileError)),
-    basename(thread.cwd),
-  )
-
-  if (
-    previous !== join(original, '.git') ||
-    (yield* pathInfo(fs, original)) ||
-    (yield* pathInfo(fs, join(admin, 'locked'))) ||
-    resolve(admin, yield* metadata(fs, join(admin, 'commondir'))) !== common
-  ) {
-    return yield* conflict()
-  }
-
-  yield* localGit(
-    thread.project ?? thread.cwd,
-    ['worktree', 'repair', '--', path],
-    'WorktreeConflict',
-  )
-})
 
 const checkTarget = Effect.fnUntraced(function* (
   catalog: Catalog,
@@ -94,29 +55,51 @@ const checkTarget = Effect.fnUntraced(function* (
 
   const expected = observed ?? original
 
-  if (!expected || expected.project !== project) {
+  if (
+    !expected ||
+    expected.project !== project ||
+    alternate !== path ||
+    !expected.branch ||
+    !isOid(expected.head)
+  ) {
     return yield* conflict()
   }
 
-  if (alternate === path) {
-    yield* verifyMovedDirectory(fs, thread, common, path)
-  }
+  const { admin, identity, change } = yield* worktreeRegistration(fs, thread, common, path)
 
-  const checkout = yield* linkedHead(fs, common, path)
-
-  if (checkout.branch !== expected.branch && checkout.head !== expected.head) {
+  if ((yield* metadata(fs, join(admin, 'HEAD'))) !== 'ref: refs/heads/' + expected.branch) {
     return yield* conflict()
   }
 
-  if (checkout.head !== expected.head) {
+  const head = yield* localGit(
+    project,
+    [`--git-dir=${admin}`, 'rev-parse', '--verify', 'HEAD^{commit}'],
+    'WorktreeConflict',
+  )
+
+  const checkout = { admin, path, head, branch: expected.branch }
+
+  if (!(yield* confirmedCheckout(fs, common, checkout, expected, original))) {
+    return yield* conflict()
+  }
+
+  if (head !== expected.head) {
     yield* localGit(
-      path,
-      ['merge-base', '--is-ancestor', expected.head, checkout.head],
+      project,
+      ['merge-base', '--is-ancestor', expected.head, head],
       'WorktreeConflict',
     )
   }
 
-  return checkout
+  const verify = Effect.gen(function* () {
+    const current = yield* linkedHead(fs, common, path)
+
+    if (current.admin !== admin || current.branch !== expected.branch || current.head !== head) {
+      return yield* conflict()
+    }
+  })
+
+  return { nextProject: project, nextPath: path, identity, change, verify }
 })
 
 const projectDestination = Effect.fnUntraced(function* (
@@ -128,19 +111,19 @@ const projectDestination = Effect.fnUntraced(function* (
   const { project, cwd } = thread
   const saved = yield* catalog.storage.directory(project ?? cwd).pipe(Effect.mapError(unavailable))
 
-  if (!Option.contains(saved, yield* directoryIdentity(fs, path))) {
+  const identity = yield* directoryIdentity(fs, path)
+
+  if (!Option.contains(saved, identity)) {
     return yield* conflict()
   }
 
   if (!project) {
-    return { nextPath: path, nextProject: null }
+    return { nextPath: path, nextProject: null, identity, change: undefined, verify: Effect.void }
   }
 
-  yield* repository(fs, path)
+  const change = yield* projectRegistration(fs, project, cwd, path)
 
-  yield* localGit(path, ['worktree', 'repair'], 'WorktreeConflict')
-
-  return { nextPath: cwd, nextProject: path }
+  return { nextPath: cwd, nextProject: path, identity, change, verify: Effect.void }
 })
 
 const reconnect = Effect.fnUntraced(function* (
@@ -158,16 +141,52 @@ const reconnect = Effect.fnUntraced(function* (
 
   yield* checkDestination(fs, path)
 
-  const destination =
+  const { nextProject, nextPath, identity, change, verify } =
     project && before.failure !== 'RepositoryUnavailable'
-      ? yield* checkTarget(catalog, fs, thread, project, path, before.alternate).pipe(
-          Effect.as({ nextProject: project, nextPath: path }),
-        )
+      ? yield* checkTarget(catalog, fs, thread, project, path, before.alternate)
       : yield* projectDestination(catalog, fs, thread, path)
 
+  let changed = false
+
+  const register = Effect.gen(function* () {
+    yield* checkDestination(fs, path)
+
+    if ((yield* directoryIdentity(fs, path)) !== identity) {
+      return yield* conflict()
+    }
+
+    if (change) {
+      yield* change.apply
+
+      changed = true
+    }
+
+    yield* verify
+  })
+
+  const rollback = Effect.gen(function* () {
+    if (!change || !changed) {
+      return
+    }
+
+    const saved = yield* catalog.find(id)
+
+    if (Option.isSome(saved) && saved.value.cwd === cwd && saved.value.project === project) {
+      yield* change.undo
+    }
+  })
+
   yield* catalog.storage
-    .reconnect({ id, path: cwd, project, ...destination })
-    .pipe(Effect.mapError(conflict))
+    .reconnect({ id, path: cwd, project, nextProject, nextPath }, register)
+    .pipe(
+      Effect.onError(() =>
+        rollback.pipe(
+          Effect.catch(() => Effect.logWarning('Could not restore checkout registration.')),
+        ),
+      ),
+      Effect.mapError(({ cause }) => (cause instanceof WorkspaceError ? cause : conflict())),
+      Effect.uninterruptible,
+    )
 })
 
 export const makeCheckoutRecovery = Effect.fnUntraced(function* (
@@ -222,6 +241,10 @@ export const makeCheckoutRecovery = Effect.fnUntraced(function* (
       yield* log(thread.cwd, 'Restored', 'Recovered local branch')
     } else {
       yield* remember(report)
+    }
+
+    if (thread.project) {
+      yield* rememberWorktree(fs, thread, thread.project).pipe(Effect.ignore)
     }
 
     const directory = thread.project ?? thread.cwd

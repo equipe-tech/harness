@@ -70,6 +70,8 @@ test('keeps the old saved main project and its name without assigning a worktree
     const { catalog, thread } = yield* startProject
     const id = yield* catalog.create({ ...thread, project: undefined })
 
+    yield* catalog.storage.bindDirectory('/project', 'original')
+
     yield* catalog.renameProject('/project', 'Original')
 
     yield* catalog.storage.reconnect({
@@ -85,6 +87,8 @@ test('keeps the old saved main project and its name without assigning a worktree
       project: null,
     })
 
+    expect(yield* catalog.storage.directory('/main')).toEqual(Option.some('original'))
+    expect(yield* catalog.storage.directory('/project')).toEqual(Option.none())
     expect(yield* catalog.storage.entries).toEqual([])
 
     expect(yield* catalog.savedProjects).toEqual([
@@ -94,7 +98,7 @@ test('keeps the old saved main project and its name without assigning a worktree
   }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
-test('rejects a stale checkout, worker, archived owner, occupied target or shared source', async () => {
+test('rejects a stale checkout, worker, occupied target or shared source', async () => {
   await Effect.gen(function* () {
     const { catalog, id, worker, thread, request } = yield* checkout
     const { reconnect } = catalog.storage
@@ -102,12 +106,6 @@ test('rejects a stale checkout, worker, archived owner, occupied target or share
     for (const change of [{ project: null }, { path: '/other' }, { id: worker }]) {
       expect(yield* reconnect({ ...request, ...change }).pipe(Effect.flip)).toMatchObject(rejected)
     }
-
-    yield* catalog.archives.archive(id, 10)
-
-    expect(yield* reconnect(request).pipe(Effect.flip)).toMatchObject(rejected)
-
-    yield* catalog.archives.unarchive(id)
 
     yield* catalog.create({ ...thread, origin: undefined, cwd: '/new' })
 
@@ -174,5 +172,71 @@ test('rolls back the family and automatic branch if moving the observed revision
     expect(Option.getOrThrow(yield* catalog.find(worker)).cwd).toBe('/old')
     expect(Option.getOrThrow(yield* catalog.branches.find('/old')).owner).toBe(id)
     expect(yield* catalog.storage.latest('/old')).toEqual(Option.some(observed))
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('rejects a conflicting destination identity before registration or moving any family member', async () => {
+  await Effect.gen(function* () {
+    const { catalog, id, worker, request } = yield* checkout
+    const { storage } = catalog
+
+    yield* storage.bindDirectory('/project', 'source')
+
+    yield* storage.bindDirectory('/moved', 'foreign')
+
+    const register = Effect.die('The rejected destination must not be registered')
+
+    expect(yield* storage.reconnect(request, register).pipe(Effect.flip)).toMatchObject(rejected)
+
+    for (const member of [id, worker]) {
+      expect(Option.getOrThrow(yield* catalog.find(member)).cwd).toBe('/old')
+    }
+
+    expect(yield* storage.directory('/project')).toEqual(Option.some('source'))
+    expect(yield* storage.directory('/moved')).toEqual(Option.some('foreign'))
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('moves a failed startup binding without restarting it and reserves only the updated retry', async () => {
+  await Effect.gen(function* () {
+    const { catalog, thread } = yield* startProject
+    const { starts, storage } = catalog
+
+    const input = {
+      inputId: thread.origin,
+      project: thread.project,
+      background: true as const,
+      text: 'Start',
+      model: thread.model,
+      thinking: thread.thinking,
+      speed: thread.speed,
+      checkout: { _tag: 'Worktree' as const, path: '/old' },
+    }
+
+    const { id } = yield* starts
+      .reserve(input)
+      .pipe(Effect.filterOrFail((row) => row._tag === 'Start'))
+
+    yield* catalog.create({ ...thread, cwd: '/old', startId: id })
+
+    const move = storage.reconnect({ id, path: '/old', project: '/project', ...target })
+
+    expect(yield* Effect.flip(move)).toMatchObject(rejected)
+
+    yield* starts.settle(id, 'WorktreeConflict')
+
+    yield* move
+
+    expect(yield* starts.unfinished).toEqual([])
+    expect(yield* starts.reserve(input)).toEqual({ _tag: 'Conflict', id })
+
+    const retry = {
+      ...input,
+      project: '/moved',
+      checkout: { _tag: 'Worktree' as const, path: '/new' },
+    }
+
+    expect(yield* starts.reserve(retry)).toEqual({ _tag: 'Start', id })
+    expect(yield* starts.unfinished).toEqual([{ id, request: retry }])
   }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
 })

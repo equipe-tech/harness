@@ -3,7 +3,6 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { InputId, ToolCallId } from '@harness/contracts/ids'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Option, Stream } from 'effect'
 
 import {
@@ -13,52 +12,19 @@ import {
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { access, workspaceClient } from './attachments.fixture.ts'
-import { createBranch, git } from './git-checkout.ts'
+import { ownedCheckout } from './checkout-recovery.fixture.ts'
+import { git } from './git-checkout.ts'
 import { localProjectFolders } from './project-folders.ts'
-import { run, threadProject } from './scenario.test-utils.ts'
+import { run } from './scenario.test-utils.ts'
 import { serveWorkspace } from './server.ts'
 import { savedEvents } from './thread-attempt.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 import { WorkspaceMaintenance } from './workspace-maintenance.ts'
 import { localWorkspace } from './workspace.ts'
-import { commit } from './worktree-placement.fixture.ts'
-import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
 const fixture = Effect.gen(function* () {
-  const { directory, fs, database, cwd: project } = yield* threadProject
-  const root = join(yield* fs.realPath(directory), 'worktrees')
-  const cwd = join(root, 'owned')
-  const branch = 'fix/answer'
-  const token = 'harness-placement-recovery'
-  const catalog = Layer.succeedContext(yield* Layer.build(threadCatalogLayer(database)))
-  const threads = yield* ThreadCatalog.pipe(Effect.provide(catalog))
-
-  yield* git(project, ['init', '--quiet', '--initial-branch=main'])
-
-  yield* git(project, [...commit, '--allow-empty', '-m', 'Seed'])
-
-  const head = yield* git(project, ['rev-parse', 'HEAD'])
-
-  yield* createBranch(project, 'refs/heads/fix/answer', head, token)
-
-  yield* git(project, ['worktree', 'add', cwd, branch])
-
-  const id = yield* threads.create({
-    cwd,
-    project,
-    automaticBranch: { branch, head, token },
-    systemPrompt: '',
-    model: 'stub',
-    thinking: 'low',
-    speed: 'standard',
-  })
-
-  const services = yield* Layer.build(
-    worktreeReclaimLayer(() => root).pipe(Layer.provide([catalog, BunServices.layer])),
-  )
-
-  const reclaim = Layer.succeedContext(services)
-  const { recovery } = Context.get(services, WorktreeReclaim)
+  const { directory, fs, database, project, cwd, root, catalog, threads, id, reclaim, recovery } =
+    yield* ownedCheckout
 
   const provider = scriptedProvider([
     () =>

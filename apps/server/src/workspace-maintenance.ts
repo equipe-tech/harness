@@ -54,7 +54,7 @@ export class WorkspaceMaintenance extends Context.Service<
                 .reclaimed(thread.cwd)
                 .pipe(Effect.mapError(unavailable))
 
-              if (Option.isSome(saved) || request.action._tag === 'Reconnect') {
+              if (Option.isSome(saved)) {
                 return yield* new WorkspaceError({ reason: 'Archived' })
               }
             }
