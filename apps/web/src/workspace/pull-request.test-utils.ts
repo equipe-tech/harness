@@ -17,6 +17,7 @@ export const layer = (
   url: `https://github.com/acme/app/pull/${number}`,
   state: 'Open',
   branch: `feat/layer-${number}`,
+  headRepository: { owner: 'acme', name: 'app' },
   head: commit('a'),
   checks: 'Passing',
   review: 'Approved',

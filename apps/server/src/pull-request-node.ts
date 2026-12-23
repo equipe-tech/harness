@@ -226,6 +226,10 @@ export const layerOf = (node: PullRequestRecord): PullRequestLayer => ({
   url: node.url,
   state: layerState(node),
   branch: node.headRefName,
+  headRepository: node.headRepository && {
+    owner: node.headRepository.owner.login,
+    name: node.headRepository.name,
+  },
   head: node.headRefOid,
   checks: checksState(node),
   review: reviewState(node.reviewDecision),

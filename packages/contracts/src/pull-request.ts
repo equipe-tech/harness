@@ -44,6 +44,7 @@ export const PullRequestLayer = Schema.Struct({
   url: Schema.String,
   state: PullRequestState,
   branch: Schema.NonEmptyString,
+  headRepository: Schema.NullOr(GitHubRemote),
   head: CommitId,
   checks: ChecksState,
   review: Schema.Literals(['None', 'Required', 'ChangesRequested', 'Approved']),

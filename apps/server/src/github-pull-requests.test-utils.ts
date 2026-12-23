@@ -25,6 +25,7 @@ export const pull = (number: number, fields: Pull = {}) => ({
   baseRefName: 'main',
   isCrossRepository: false,
   headRepositoryOwner: { login: 'team' },
+  headRepository: { name: 'app', owner: { login: 'team' } },
   additions: 1,
   deletions: 0,
   changedFiles: 1,

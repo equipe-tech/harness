@@ -79,6 +79,7 @@ export const pullRequest = (
   url: `https://github.com/acme/widgets/pull/${number}`,
   state: 'Open',
   branch,
+  headRepository: { owner: 'acme', name: 'widgets' },
   head,
   checks: 'Passing',
   review: 'None',

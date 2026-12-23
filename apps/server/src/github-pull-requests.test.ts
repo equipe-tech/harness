@@ -234,6 +234,7 @@ const fromFork = (number: number, login: string, fields = {}) =>
   pull(number, {
     headRefName: 'feat/x',
     headRepositoryOwner: { login },
+    headRepository: { name: 'app', owner: { login } },
     isCrossRepository: true,
     ...fields,
   })
@@ -258,10 +259,12 @@ test('matches the branch of a fork in its parent and ignores the same branch of 
   const result = await observe(state, { branches: ['feat/x'] }, { owner: 'me', name: 'app' })
 
   expect(
-    result.branches.get('feat/x')?.map(({ owner, name, number }) => [owner, name, number]),
+    result.branches
+      .get('feat/x')
+      ?.map(({ owner, name, number, headRepository }) => [owner, name, number, headRepository]),
   ).toEqual([
-    ['team', 'app', 2],
-    ['me', 'app', 1],
+    ['team', 'app', 2, { owner: 'Me', name: 'app' }],
+    ['me', 'app', 1, { owner: 'me', name: 'app' }],
   ])
 })
 

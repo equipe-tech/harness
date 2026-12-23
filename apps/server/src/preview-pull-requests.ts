@@ -25,6 +25,7 @@ const layer = (
   url: `https://github.com/${owner}/${name}/pull/${number}`,
   state: 'Open',
   branch,
+  headRepository: { owner, name },
   head: number.toString(16).padStart(40, 'a'),
   checks: 'Passing',
   review: 'Required',

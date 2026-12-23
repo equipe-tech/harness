@@ -43,6 +43,7 @@ const fields = `
 fragment pull on PullRequest {
   id number title url state isDraft mergeable mergeStateStatus reviewDecision
   headRefOid headRefName baseRefName isCrossRepository headRepositoryOwner { login }
+  headRepository { name owner { login } }
   additions deletions changedFiles updatedAt
   isInMergeQueue isMergeQueueEnabled mergeQueueEntry { position }
   reviewThreads(first: 100) { nodes { isResolved } }
@@ -172,6 +173,7 @@ export const PullRequestNode = Schema.Struct({
   baseRefName: Schema.NonEmptyString,
   isCrossRepository: Schema.Boolean,
   headRepositoryOwner: Schema.NullOr(Login),
+  headRepository: Schema.NullOr(Schema.Struct({ name: Schema.String, owner: Login })),
   additions: Schema.Natural,
   deletions: Schema.Natural,
   changedFiles: Schema.Natural,
