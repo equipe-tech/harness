@@ -73,7 +73,8 @@ test('shows the checkout before GitHub answers and follows the checkout while wa
 test('counts no unsent commits after a squash merge deleted the remote branch', () =>
   run(
     Effect.gen(function* () {
-      const { service, cwd, head, id, github } = yield* published
+      const { service, changes, cwd, head, id, github } = yield* published
+      const fs = yield* FileSystem.FileSystem
 
       yield* service.refresh(id)
 
@@ -92,11 +93,15 @@ test('counts no unsent commits after a squash merge deleted the remote branch', 
 
       expect(landed.changes).toMatchObject({ published: false, ahead: 0, total: 0 })
 
-      yield* commit(cwd, 'after the merge')
-
       yield* service.refresh(id)
 
-      const later = yield* panel.until(({ changes }) => (changes?.ahead ?? 0) > 1)
+      yield* commit(cwd, 'after the merge')
+
+      yield* fs.writeFileString(join(cwd, 'draft.txt'), 'draft\n')
+
+      changes.publish(id, 'Durable')
+
+      const later = yield* panel.until((value) => (value.changes?.total ?? 0) > 0)
 
       expect(later.changes?.ahead).toBe(2)
     }),

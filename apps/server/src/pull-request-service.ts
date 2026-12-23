@@ -76,7 +76,7 @@ const makePullRequests = (database: string) =>
           worktree: checkout.cwd !== checkout.project,
           branch: checkout.branch,
           repository: checkout.head?.repository ?? null,
-          changes: unlandedChanges(changes, checkout, shown),
+          changes: unlandedChanges(changes, shown),
           pullRequests: shown.map(({ source, current, pullRequest }, index) => ({
             source,
             current,

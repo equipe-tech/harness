@@ -8,6 +8,8 @@ const listedFiles = 200
 
 type ChangedFile = CheckoutChanges['files'][number]
 
+export type CheckoutRead = CheckoutChanges & { readonly commit: string | null }
+
 const changed = (path: string, staged: string): ChangedFile => ({
   path,
   state: staged.includes('A') ? 'Added' : staged.includes('D') ? 'Deleted' : 'Modified',
@@ -93,22 +95,18 @@ const unsentCommits = (cwd: string, head: string, branch: string, remotes: Reado
     '--remotes',
   ]).pipe(Effect.map((output) => Number(output.trim())))
 
-const publication = (cwd: string, branch: string | null) =>
+const publication = (cwd: string, branch: string | null, head: string | null) =>
   Effect.gen(function* () {
     const unpublished = { published: false, ahead: 0, behind: 0 }
 
-    if (branch === null) {
+    if (branch === null || head === null) {
       return unpublished
     }
 
     const refs = yield* readGitRefs(cwd)
     const remotes = yield* readGitRemotes(cwd)
 
-    const { remoteRef, head, headBranch } = branchHead(branch, refs, remotes, () => undefined)
-
-    if (head === null) {
-      return unpublished
-    }
+    const { remoteRef, headBranch } = branchHead(branch, refs, remotes, () => undefined)
 
     if (remoteRef === null) {
       return refs.tracking.size === 0
@@ -141,9 +139,10 @@ export const readCheckoutChanges = (cwd: string) =>
     const numstat = yield* readGit(cwd, ['diff', '--numstat', '-z', base, '--'])
 
     return {
+      commit: status.commit,
       files: status.files.slice(0, listedFiles),
       total: status.files.length,
       ...countLines(numstat.stdout),
-      ...(yield* publication(cwd, status.branch)),
-    } satisfies CheckoutChanges
+      ...(yield* publication(cwd, status.branch, status.commit)),
+    } satisfies CheckoutRead
   }).pipe(Effect.orElseSucceed(() => null))

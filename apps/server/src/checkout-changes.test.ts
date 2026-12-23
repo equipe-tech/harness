@@ -142,6 +142,7 @@ test('reads unpublished, ahead, unborn, detached and non-git checkouts', () =>
       expect(yield* readCheckoutChanges(alone)).toMatchObject({ published: false, ahead: 0 })
 
       expect(yield* readCheckoutChanges(unborn)).toEqual({
+        commit: null,
         files: [{ path: 'first.txt', state: 'Added' }],
         total: 1,
         additions: 2,

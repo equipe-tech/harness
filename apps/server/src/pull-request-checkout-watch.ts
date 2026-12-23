@@ -1,8 +1,9 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import type { CheckoutChanges, LinkedPullRequest } from '@harness/contracts/pull-request'
+import type { LinkedPullRequest } from '@harness/contracts/pull-request'
 import { Clock, Duration, Effect, Equal, Option, RcMap } from 'effect'
 
 import { readCheckoutChanges } from './checkout-changes.ts'
+import type { CheckoutRead } from './checkout-changes.ts'
 import { makeRestackReader } from './pull-request-restack.ts'
 import { pullRequestKey } from './pull-request-store.ts'
 import type { PullRequestSync } from './pull-request-sync.ts'
@@ -11,7 +12,7 @@ import type { ThreadChanges } from './thread-changes.ts'
 import { shownPullRequests } from './thread-pull-requests.ts'
 
 type CheckoutView = {
-  readonly changes: CheckoutChanges | null
+  readonly changes: CheckoutRead | null
   readonly restack: { readonly key: string; readonly value: LinkedPullRequest['restack'] } | null
 }
 

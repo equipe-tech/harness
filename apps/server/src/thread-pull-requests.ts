@@ -9,6 +9,7 @@ import type {
   ThreadEnvironment,
 } from '@harness/contracts/pull-request'
 
+import type { CheckoutRead } from './checkout-changes.ts'
 import { repositoryKey } from './checkout-refs.ts'
 import type { Merge } from './pull-request-reads.ts'
 import type { SavedLink } from './pull-request-store.ts'
@@ -88,16 +89,21 @@ export const shownPullRequests = (
     .map(({ source, current, pullRequest }) => ({ source, current, pullRequest }))
 
 export const unlandedChanges = (
-  changes: ThreadEnvironment['changes'],
-  { head }: ThreadCheckout,
+  read: CheckoutRead | null,
   shown: ReadonlyArray<ShownPullRequest>,
 ): ThreadEnvironment['changes'] => {
+  if (read === null) {
+    return null
+  }
+
+  const { commit, ...changes } = read
+
   const landed = shown.some(
     ({ current, pullRequest }) =>
-      current && pullRequest.state === 'Merged' && pullRequest.head === head?.head,
+      current && pullRequest.state === 'Merged' && pullRequest.head === commit,
   )
 
-  return landed && changes !== null ? { ...changes, ahead: 0 } : changes
+  return landed ? { ...changes, ahead: 0 } : changes
 }
 
 export const badgeOf = (
