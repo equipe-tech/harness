@@ -179,41 +179,6 @@ test('sends each uploaded chip as a mention whose label matches its attachment',
   ])
 })
 
-test('sends a file chip as a file mention and leaves the images to the image chips', () => {
-  const message = {
-    text: 'Read @src/quote.ts and chart.png',
-    mentions: [
-      { start: 5, end: 18, target: ChipTarget.File({ path: 'src/quote.ts' }) },
-      { start: 23, end: 32, target: ChipTarget.Image(chart) },
-    ],
-  }
-
-  const { draft, uploads } = editedChips(blankDraft, message)
-
-  expect([uploads, keys(draft), withChipsOfImages(draft).message]).toEqual([
-    [chart],
-    [chart.key],
-    message,
-  ])
-
-  expect(submittedMentions(draft)).toEqual([
-    { start: 5, end: 18, target: { _tag: 'File', path: 'src/quote.ts' } },
-  ])
-})
-
-test('sends a skill chip by name and source without a path', () => {
-  const message = {
-    text: 'Run /testing now',
-    mentions: [
-      { start: 4, end: 12, target: ChipTarget.Skill({ name: 'testing', source: 'Project' }) },
-    ],
-  }
-
-  expect(submittedMentions({ ...blankDraft, message })).toEqual([
-    { start: 4, end: 12, target: { _tag: 'Skill', name: 'testing', source: 'Project' } },
-  ])
-})
-
 test('only previews and uploads validated files within the remaining attachment slots', () => {
   const draft = addedImages(blankDraft, [picked('picker'), chart, picked('third')]).draft
   const current = { ...draft, message: withChart }

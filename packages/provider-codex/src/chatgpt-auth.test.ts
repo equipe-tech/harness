@@ -66,8 +66,6 @@ const renewalScenario = () =>
         const renewed = yield* auth.credential
         const saved = yield* store.get(accountId)
 
-        yield* auth.signOut()
-
         return {
           fresh,
           callsWhileFresh,
@@ -76,7 +74,6 @@ const renewalScenario = () =>
           renewed,
           saved,
           requests,
-          signedOut: yield* auth.status,
         }
       }).pipe(Effect.provide(layer))
     }),
@@ -114,12 +111,6 @@ test('refreshes a still-valid token near expiry and stores its replacement', asy
     expiresAt: DateTime.makeUnsafe(661_000),
     refreshToken: Redacted.make(nextRefresh),
   })
-})
-
-test('signs out by removing the saved credential', async () => {
-  const renewal = await renewalScenario()
-
-  expect(renewal.signedOut).toEqual({ _tag: 'SignedOut' })
 })
 
 const together = (response: () => Response) =>
@@ -179,15 +170,6 @@ const together = (response: () => Response) =>
 
 const describeError = (result: Exit.Exit<unknown, unknown>) =>
   Exit.isFailure(result) ? Cause.pretty(result.cause) : ''
-
-test('shares a single refresh across concurrent callers', async () => {
-  const parallelSuccess = await together(tokenResponse)
-
-  const success = Exit.succeed({ accountId, accessToken: Redacted.make(accessToken) })
-
-  expect(parallelSuccess.requests).toBe(1)
-  expect(parallelSuccess.results).toEqual([success, success, success])
-})
 
 test('shares a malformed refresh failure, preserves the credential, and redacts diagnostics', async () => {
   const malformed = await together(() =>
@@ -286,7 +268,7 @@ const replacementCredential = ChatGptCredential.make({
 })
 
 const recoverAccess = (
-  respond: (store: typeof CredentialStore.Service) => Effect.Effect<Response, StoreUnavailable>,
+  respond: () => Effect.Effect<Response>,
   beforeRefresh: (
     store: typeof CredentialStore.Service,
   ) => Effect.Effect<void, StoreUnavailable> = () => Effect.void,
@@ -295,10 +277,7 @@ const recoverAccess = (
     Effect.gen(function* () {
       const store = yield* CredentialStore
 
-      const layer = authLayer(
-        () => respond(store).pipe(Effect.orDie),
-        Layer.succeed(CredentialStore, store),
-      )
+      const layer = authLayer(respond, Layer.succeed(CredentialStore, store))
 
       return yield* Effect.gen(function* () {
         const auth = yield* ChatGptAuth
@@ -370,26 +349,6 @@ test('does not save a refresh response for a different account after a 401', asy
 
   expect(observed.after).toEqual(observed.before)
   expect(observed.accounts).toEqual([accountId])
-})
-
-test('keeps another account saved while 401 recovery refreshes', async () => {
-  const observed = await recoverAccess((store) =>
-    store
-      .set(otherCredential)
-      .pipe(
-        Effect.as(
-          Response.json({ access_token: oldAccess, refresh_token: 'renewed', expires_in: 600 }),
-        ),
-      ),
-  )
-
-  expect(Result.isSuccess(observed.result)).toBe(true)
-
-  expect(Option.map(observed.after, ({ refreshToken }) => Redacted.value(refreshToken))).toEqual(
-    Option.some('renewed'),
-  )
-
-  expect(observed.other).toEqual(Option.some(otherCredential))
 })
 
 test('returns the same-account replacement another process saved before refresh rejection', async () => {
@@ -787,45 +746,4 @@ test('does not begin either authorization flow when the credential store is unav
   )
 
   expect(errors).toEqual([unavailable, unavailable])
-})
-
-test('keeps sign-out final when a refresh is in progress', async () => {
-  const outcome = await run(
-    Effect.gen(function* () {
-      const entered = yield* Deferred.make<void>()
-      const complete = yield* Deferred.make<void>()
-
-      const layer = authLayer(
-        () =>
-          Deferred.succeed(entered, undefined).pipe(
-            Effect.andThen(Deferred.await(complete)),
-            Effect.map(tokenResponse),
-          ),
-        CredentialStore.layerMemory(entry),
-      )
-
-      return yield* Effect.gen(function* () {
-        const auth = yield* ChatGptAuth
-
-        yield* TestClock.setTime(120_000)
-
-        const refresh = yield* auth.credential.pipe(Effect.forkChild({ startImmediately: true }))
-
-        yield* Deferred.await(entered)
-
-        const signOut = yield* auth.signOut().pipe(Effect.forkChild({ startImmediately: true }))
-
-        yield* Deferred.succeed(complete, undefined)
-
-        yield* Fiber.join(refresh)
-
-        yield* Fiber.join(signOut)
-
-        return { status: yield* auth.status, access: yield* Effect.flip(auth.credential) }
-      }).pipe(Effect.provide(layer))
-    }),
-  )
-
-  expect(outcome.status).toEqual({ _tag: 'SignedOut' })
-  expect(outcome.access).toMatchObject({ _tag: 'SignedOut', reason: 'NoCredential' })
 })

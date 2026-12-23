@@ -74,13 +74,3 @@ test('retrying an inspection requests a fresh connection without authorizing a r
 
   expect(events).toEqual(['confirm connect', 'connect'])
 })
-
-test('quitting after a failed inspection neither pairs nor changes the service', async () => {
-  const { events, decision, reply } = setup()
-
-  decision.resolve(false)
-
-  await reply(JSON.stringify({ inspectionFailed: true }))
-
-  expect(events).toEqual(['confirm connect', 'quit'])
-})

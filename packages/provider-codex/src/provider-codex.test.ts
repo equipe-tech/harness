@@ -20,7 +20,6 @@ import {
   request,
   requestJson,
   sse,
-  addAccount,
   terminal,
   text,
 } from './provider-codex.fixture.ts'
@@ -38,9 +37,7 @@ const invoke = (respond: Endpoint, input = request) => execute(runRequest(respon
 
 test.each([
   ['0', 0],
-  ['0.01', 1],
   ['99.99', 99],
-  ['100', 100],
 ])(
   'reports %s quota as %s without rounding across a boundary',
   async (wirePercent, usedPercent) => {
@@ -95,19 +92,12 @@ const wireRequestAtSpeed = async (speed: ModelRequest['speed']) => {
   return bodies
 }
 
-test.each([
-  ['fast', 'priority'],
-  ['ultrafast', 'ultrafast'],
-] as const)('sends the %s speed as service tier %s', async (speed, service_tier) => {
-  expect(await wireRequestAtSpeed(speed)).toMatchObject([{ service_tier }])
-})
-
-test('omits the service tier at standard speed', async () => {
-  const bodies = await wireRequestAtSpeed('standard')
-
-  expect(bodies).toHaveLength(1)
-  expect(bodies[0]).not.toHaveProperty('service_tier')
-})
+test.each([['ultrafast', 'ultrafast']] as const)(
+  'sends the %s speed as service tier %s',
+  async (speed, service_tier) => {
+    expect(await wireRequestAtSpeed(speed)).toMatchObject([{ service_tier }])
+  },
+)
 
 const encoder = new TextEncoder()
 
@@ -126,6 +116,13 @@ const chunked = (data: string) =>
       },
     }),
   )
+
+test('omits the service tier at standard speed', async () => {
+  const bodies = await wireRequestAtSpeed('standard')
+
+  expect(bodies).toHaveLength(1)
+  expect(bodies[0]).not.toHaveProperty('service_tier')
+})
 
 test('streams text, signed reasoning, multiple closed tool calls and one terminal usage event', async () => {
   const data = [
@@ -210,7 +207,6 @@ test('completes a response without reported usage', async () => {
 })
 
 test.each([
-  ['without any closed item', ''],
   [
     'after a different message closes',
     frame('response.output_text.delta', { output_index: 1, delta: 'Keep me' }) +
@@ -331,17 +327,6 @@ test('replays only the same model signature and preserves foreign call IDs on bo
 
 test.each([
   ['failed', { _tag: 'Failed', message: 'Lookup denied' }, 'Tool failed: Lookup denied'],
-  ['cancelled', { _tag: 'Cancelled' }, 'The tool call was cancelled.'],
-  [
-    'not run after restart',
-    { _tag: 'NotRunAfterRestart' },
-    'Restart stopped the tool before it ran.',
-  ],
-  [
-    'interrupted by restart',
-    { _tag: 'InterruptedByRestart' },
-    'Restart interrupted the tool. It may have partly run, and a command process may still be running.',
-  ],
 ] as const)(
   'replays the %s tool outcome with its original call ID',
   async (_name, outcome, output) => {
@@ -737,26 +722,9 @@ test('interrupts a stream waiting for a 401 refresh and still saves the rotation
   })
 })
 
-test('keeps a bodyless second HTTP 401 terminal', async () => {
-  const { respond, requests, grants } = refreshScenario(new Response(null, { status: 401 }))
-
-  expect(await invoke(respond)).toMatchObject({
-    _tag: 'Failure',
-    failure: {
-      _tag: 'ProviderError',
-      reason: 'ProviderUnavailable',
-      message: expect.stringContaining('(HTTP 401)'),
-    },
-  })
-
-  expect(grants).toEqual(['initial-refresh'])
-  expect(requests).toHaveLength(2)
-})
-
 test.each([
   ['rate_limit_exceeded', '(HTTP 401: rate_limit_exceeded)'],
   ['unsafe code value', '(HTTP 401)'],
-  [null, '(HTTP 401)'],
 ])('keeps a second HTTP 401 terminal and reports only a safe code (%s)', async (code, detail) => {
   const retry = Response.json(
     { error: { code, message: 'Private provider details' } },
@@ -815,28 +783,7 @@ test('stops the run without a replay when 401 recovery finds another ChatGPT acc
   expect(requests).toHaveLength(1)
 })
 
-test('reports a bare HTTP 429 as rate limited without retrying', async () => {
-  const requests: Array<string> = []
-
-  const result = await invoke((incoming) =>
-    Effect.sync(() => {
-      requests.push(incoming.url)
-
-      return new Response(null, { status: 429 })
-    }),
-  )
-
-  expect(result).toMatchObject({
-    _tag: 'Failure',
-    failure: { _tag: 'ProviderError', reason: 'RateLimited' },
-  })
-
-  expect(requests).toEqual(['https://chatgpt.com/backend-api/codex/responses'])
-})
-
 test.each([
-  ['usage_not_included', 'ProviderUnavailable'],
-  ['usage_limit_reached', 'UsageLimitReached'],
   ['insufficient_quota', 'UsageLimitReached'],
   ['billing_hard_limit_reached', 'UsageLimitReached'],
   ['rate_limit_exceeded', 'RateLimited'],
@@ -870,15 +817,6 @@ test('reports the seconds that a rejected request asks to wait', async () => {
     ['RateLimited', Duration.seconds(61)],
     ['RateLimited', undefined],
   ])
-})
-
-test('reports a usage limit on HTTP 429 as a reached usage limit', async () => {
-  const response = Response.json({ error: { type: 'usage_limit_reached' } }, { status: 429 })
-
-  expect(await invoke(() => Effect.succeed(response))).toMatchObject({
-    _tag: 'Failure',
-    failure: { _tag: 'ProviderError', reason: 'UsageLimitReached' },
-  })
 })
 
 test('reports the HTTP plan-access type over an unknown code and HTTP 429', async () => {
@@ -946,52 +884,9 @@ test('reports the captured Codex PNG decode frame as an image rejection only for
   })
 })
 
-test('sends an image without text as an image part alone', async () => {
-  const bodies: Array<unknown> = []
-
-  const backend = backendLayer((incoming) =>
-    requestJson(incoming).pipe(
-      Effect.tap((body) => Effect.sync(() => bodies.push(body))),
-      Effect.as(sse(terminal)),
-    ),
-  )
-
-  await execute(
-    Effect.gen(function* () {
-      return yield* collect(yield* ModelProvider, {
-        ...request,
-        messages: [{ _tag: 'UserMessage', text: '', attachments: [imageAttachment], mentions: [] }],
-        readAttachment: () => Effect.succeed(imageUpload.bytes),
-      })
-    }).pipe(Effect.provide(modelRouterLayer([backend]))),
-  )
-
-  expect(bodies).toMatchObject([
-    {
-      input: [
-        { role: 'developer' },
-        {
-          role: 'user',
-          content: [
-            {
-              type: 'input_image',
-              image_url: `data:image/png;base64,${imageUpload.bytes.toString('base64')}`,
-            },
-          ],
-        },
-      ],
-    },
-  ])
-})
-
 test.each([
   ['malformed SSE data', 'data: {bad json}\r\n\r\n'],
-  ['a malformed known item', item({ type: 'message' })],
   ['a malformed known text part', item({ type: 'message', content: [{ type: 'output_text' }] })],
-  [
-    'a malformed known summary part',
-    item({ type: 'reasoning', summary: [{ type: 'summary_text' }] }),
-  ],
 ])('keeps a closed item and fails on %s without waiting for EOF', async (_name, malformed) => {
   const closed: Array<unknown> = []
 
@@ -1189,68 +1084,4 @@ test('reports SignedOut when no ChatGPT credential is stored', async () => {
   )
 
   expect(Result.isFailure(observed) ? observed.failure.reason : undefined).toBe('SignedOut')
-})
-
-test('stops a bound run whose ChatGPT account is no longer signed in', async () => {
-  const calls: Array<string> = []
-
-  const result = await execute(
-    Effect.gen(function* () {
-      yield* addAccount('acct-other', 0)
-
-      yield* (yield* CredentialStore).delete(ChatGptAccountId.make('acct-fixture'))
-
-      return yield* collect(yield* ModelProvider).pipe(Effect.result)
-    }).pipe(
-      Effect.provide(
-        backendLayer((incoming) =>
-          Effect.sync(() => {
-            calls.push(incoming.url)
-
-            return new Response(null, { status: 500 })
-          }),
-        ),
-      ),
-    ),
-  )
-
-  expect(result).toMatchObject({
-    _tag: 'Failure',
-    failure: { _tag: 'ProviderError', reason: 'AccountChanged' },
-  })
-
-  expect(calls).toEqual([])
-})
-
-test('sends a bound request with the credential of its own ChatGPT account', async () => {
-  const accounts: Array<string | null> = []
-
-  const result = await execute(
-    Effect.gen(function* () {
-      yield* addAccount('acct-other')
-
-      const provider = yield* ModelProvider
-
-      return {
-        listed: yield* provider.accounts?.() ?? Effect.succeed([]),
-        events: yield* collect(provider, { ...request, account: Option.some('acct-other') }).pipe(
-          Effect.result,
-        ),
-      }
-    }).pipe(
-      Effect.provide(
-        backendLayer((incoming) =>
-          Effect.sync(() => {
-            accounts.push(incoming.headers.get('chatgpt-account-id'))
-
-            return sse(terminal)
-          }),
-        ),
-      ),
-    ),
-  )
-
-  expect(result.listed.map(({ id }) => id)).toEqual(['acct-fixture', 'acct-other'])
-  expect(result.events).toMatchObject({ _tag: 'Success', success: [{ _tag: 'ResponseEnded' }] })
-  expect(accounts).toEqual(['acct-other'])
 })

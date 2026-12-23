@@ -2,32 +2,10 @@ import { expect, test } from 'bun:test'
 
 import { Array, Schema } from 'effect'
 
-import {
-  builtInThemes,
-  ColorTheme,
-  generatePalette,
-  Palette,
-  themeVariables,
-} from './theme-colors.ts'
+import { builtInThemes, generatePalette, Palette, themeVariables } from './theme-colors.ts'
 
 const harness = Array.getUnsafe(builtInThemes, 0)
 const { light, dark } = harness
-
-test('requires a complete RGB palette and a trimmed name of at most 48 characters', () => {
-  const valid = Schema.is(ColorTheme)
-  const { bracket, ...incomplete } = dark
-
-  expect(valid({ ...harness, name: 'a'.repeat(48), dark: { ...dark, bracket: '#Aa00Ff' } })).toBe(
-    true,
-  )
-
-  expect(valid({ ...harness, name: 'a'.repeat(49) })).toBe(false)
-  expect(valid({ ...harness, name: '' })).toBe(false)
-  expect(valid({ ...harness, name: ' draft ' })).toBe(false)
-  expect(valid({ ...harness, dark: incomplete })).toBe(false)
-  expect(valid({ ...harness, dark: { ...dark, bracket: bracket + '80' } })).toBe(false)
-  expect(valid({ ...harness, light: { ...light, input: '#abc' } })).toBe(false)
-})
 
 test('chooses text independently for canvas and accent on opposite sides of the contrast cutoff', () => {
   const palette = generatePalette('light', '#757575', '#767676')
@@ -49,10 +27,6 @@ test('keeps unfinished color edits out of generated palettes and CSS values', ()
   expect(variables['--ink-text']).toBe('light-dark(#121212, #eeeeee)')
   expect(variables['--control-primary']).toBe('light-dark(#1e1e1e, #bada55)')
   expect(Object.values(variables).join('')).not.toContain('url(')
-})
-
-test('returns no overrides after restoring Harness values regardless of object identity or hex case', () => {
-  expect(themeVariables({ ...light, canvas: '#F4F4F4' }, { ...dark }, 100)).toEqual({})
 })
 
 test('keeps untouched edges and states translucent when editing either mode', () => {

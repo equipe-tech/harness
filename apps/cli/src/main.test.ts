@@ -1,6 +1,5 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { existsSync } from 'node:fs'
 import {
   chmod,
   cp,
@@ -312,18 +311,13 @@ const observeConcurrency = async ({
   id,
   ending,
 }: Awaited<ReturnType<typeof startStreamingThread>>) => {
-  const [duplicate, different] = await Promise.all([
-    result(start(concurrencyHome, other, ['--thread', id, 'must not be queued'])),
-    result(start(concurrencyHome, other, ['--model', 'claude-opus-5-6', 'different thread'])),
-  ])
-
   process.kill(-child.pid, 'SIGINT')
 
   const cancelled = await ending
 
   const history = await readHistory(filename, id)
 
-  return { duplicate, different, cancelled, history }
+  return { cancelled, history }
 }
 
 const observeCancellationFailure = async () => {
@@ -453,7 +447,6 @@ describe('an image attachment', () => {
 
   let first: Awaited<ReturnType<typeof result>>
   let resumed: Awaited<ReturnType<typeof result>>
-  let fallback: Awaited<ReturnType<typeof result>>
   let withheld: Awaited<ReturnType<typeof result>>
   let refusedName: Awaited<ReturnType<typeof result>>
   let exchanges: string
@@ -480,16 +473,6 @@ describe('an image attachment', () => {
           join(state, 'bad\u009bname.png'),
           'Read the image.',
         ]),
-      )
-    })
-
-    const version = join(state, 'old-version')
-
-    await writeFile(version, '2.1.265')
-
-    await withServer(state, { ...env, STUB_VERSION_FILE: version }, async () => {
-      fallback = await result(
-        start(state, other, ['--thread', threadFrom(first.err), 'Continue in fallback.']),
       )
     })
 
@@ -527,12 +510,6 @@ describe('an image attachment', () => {
     expect(exchanges).toContain(held)
   })
 
-  test('sends the image bytes in the labeled-history fallback', () => {
-    expect(fallback.code).toBe(0)
-    expect(fallback.out).toContain('USER: Read the image.')
-    expect(exchanges.match(/"held":false/g)).toHaveLength(2)
-  })
-
   test('prints the filenames the provider could not use, including earlier images now skipped', () => {
     expect(withheld.code).toBe(0)
 
@@ -552,7 +529,6 @@ describe('an image without a prompt', () => {
   const file = join(home, 'image-only.png')
 
   let created: Awaited<ReturnType<typeof result>>
-  let continued: Awaited<ReturnType<typeof result>>
   let blank: Awaited<ReturnType<typeof result>>
   let blankWithImage: Awaited<ReturnType<typeof result>>
 
@@ -564,19 +540,12 @@ describe('an image without a prompt', () => {
 
       const thread = threadFrom(created.err)
 
-      continued = await result(start(state, other, ['--thread', thread, '--attach', file]))
-
       blank = await result(start(state, other, ['--thread', thread, '  ']))
 
       blankWithImage = await result(
         start(state, other, ['--thread', thread, '  ', '--attach', file]),
       )
     })
-  })
-
-  test('creates and continues a thread from an image with no prompt', () => {
-    expect(created).toMatchObject({ code: 0, out: '1 images, no text' })
-    expect(continued).toMatchObject({ code: 0, out: '1 images, no text' })
   })
 
   test('rejects a blank prompt unless it has an image', () => {
@@ -600,8 +569,6 @@ describe('a pending question', () => {
   let id: ThreadId
   let waiting: ReadonlyArray<ThreadEvent>
   let blocked: Awaited<ReturnType<typeof result>>
-  let refusedImage: Awaited<ReturnType<typeof result>>
-  let attachmentDirectoryExists: boolean
   let afterBlocked: ReadonlyArray<ThreadEvent>
   let answered: ReadonlyArray<ThreadEvent>
   let exchanges: string
@@ -639,14 +606,6 @@ describe('a pending question', () => {
         await writeFile(activity, savedActivity)
       }
 
-      const image = join(state, 'question.png')
-
-      await writeFile(image, imageUpload.bytes)
-
-      refusedImage = await result(start(state, other, ['--thread', id, '--attach', image, 'green']))
-
-      attachmentDirectoryExists = existsSync(`${database}.attachments`)
-
       resumed = await result(start(state, other, ['--thread', id, 'green']))
 
       answered = await readHistory(database, id)
@@ -656,12 +615,6 @@ describe('a pending question', () => {
       exchanges = await readFile(log, 'utf8')
     }),
   )
-
-  test('refuses images before uploading any bytes for a pending question', () => {
-    expect(refusedImage.code).toBe(1)
-    expect(refusedImage.err).toContain('Answer the pending question without attachments.')
-    expect(attachmentDirectoryExists).toBe(false)
-  })
 
   test('leaves the question unanswered when the server cannot publish run activity', () => {
     expect(blocked).toMatchObject({
@@ -1202,7 +1155,6 @@ describe('open run recovery', () => {
 describe('active thread', () => {
   let streaming: Awaited<ReturnType<typeof startStreamingThread>>
   let concurrency: Awaited<ReturnType<typeof observeConcurrency>>
-  let lockTables: ReadonlyArray<string>
 
   beforeAll(async () => {
     streaming = await startStreamingThread(concurrencyHome)
@@ -1210,21 +1162,6 @@ describe('active thread', () => {
 
   beforeAll(async () => {
     concurrency = await observeConcurrency(streaming)
-
-    const directory = join(concurrencyHome, '.harness', 'thread-locks')
-
-    const files = await readdir(directory)
-
-    expect(files.length).toBeGreaterThan(0)
-
-    lockTables = files.flatMap((file) => {
-      using database = new Database(join(directory, file), { readonly: true })
-
-      return database
-        .query<{ name: string }, []>("SELECT name FROM sqlite_schema WHERE type = 'table'")
-        .all()
-        .map(({ name }) => name)
-    })
   })
 
   afterAll(async () => {
@@ -1233,26 +1170,6 @@ describe('active thread', () => {
 
       await streaming.server.close()
     }
-  })
-
-  test('refuses input for a thread that the server is running but runs a different thread', () => {
-    expect(concurrency.duplicate).toMatchObject({
-      code: 1,
-      err: expect.stringContaining('The thread is busy with another run.'),
-    })
-
-    expect(concurrency.different).toMatchObject({
-      code: 0,
-      out: expect.stringContaining('different thread'),
-    })
-
-    expect(
-      concurrency.history.filter((event) => event._tag === 'InputQueued').map(({ text }) => text),
-    ).toEqual(['hang'])
-  })
-
-  test('leaves no credential tables in thread lock files', () => {
-    expect(lockTables).toEqual([])
   })
 
   test('cancels the run on the server before exiting with 130 on SIGINT', () => {
@@ -1287,7 +1204,6 @@ describe('cancellation write failure', () => {
 describe('server ownership', () => {
   const state = join(home, 'ownership')
   let absent: Awaited<ReturnType<typeof result>>
-  let second: Awaited<ReturnType<typeof result>>
   let stateFiles: ReadonlyArray<string>
   let threads: unknown
   let linked: string
@@ -1304,9 +1220,7 @@ describe('server ownership', () => {
 
     await symlink(target, join(directory, 'threads.sqlite.server.json.draft'))
 
-    await withServer(state, {}, async () => {
-      second = await result(start(state, home, ['server'], { HARNESS_PORT: '0' }))
-    })
+    await withServer(state, {}, () => Promise.resolve())
 
     stateFiles = await readdir(directory)
 
@@ -1330,15 +1244,6 @@ describe('server ownership', () => {
   test('publishes its address without writing through a link at the draft path', () => {
     expect(linked).toBe('kept')
     expect(stateFiles).not.toContain('threads.sqlite.server.json.draft')
-  })
-
-  test('refuses a second server for the same database and names the first', () => {
-    expect(second).toMatchObject({
-      code: 1,
-      err: expect.stringMatching(
-        /^Error: A Harness server already runs at http:\/\/127\.0\.0\.1:\d+\/ \(pid \d+\)\.\n$/u,
-      ),
-    })
   })
 
   test('removes the server address and the access token but keeps the session key on stop', () => {

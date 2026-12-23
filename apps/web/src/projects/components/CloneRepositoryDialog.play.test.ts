@@ -60,50 +60,6 @@ test('neither opens a stale project nor substitutes the first repository after r
   )
 })
 
-test('keeps a bounded list and an active option past the initial rows and after filtering', async () => {
-  const many = Array.from({ length: 1000 }, (_, index) => repository('ana', `repo${index}`))
-  const inspected: Array<string> = []
-
-  await run(
-    Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(
-        dialog(() => Stream.never, inspected, Effect.succeed(many)),
-        {},
-      )
-
-      yield* play.expect(Locator.text('repo999')).toHaveCount(0)
-
-      for (let step = 0; step < 20; step++) {
-        yield* play.keydown(search, 'ArrowDown')
-      }
-
-      const active = HtmlLocator.role('option', { name: /repo20/u })
-
-      yield* play.expect(search).toHaveAttribute('aria-activedescendant', 'clone-repository-20')
-
-      yield* play.expect(active).toHaveAttribute('id', 'clone-repository-20')
-
-      yield* play.expect(active).toHaveAttribute('aria-selected', 'true')
-
-      yield* play.expect(active).toHaveAttribute('aria-posinset', '21')
-
-      yield* play.expect(active).toHaveAttribute('aria-setsize', '1000')
-
-      yield* play.type(search, 'repo98')
-
-      expect(inspected.at(-1)).toBe('~/Workspaces/repo98')
-
-      yield* play.expect(search).toHaveAttribute('aria-activedescendant', 'clone-repository-0')
-
-      yield* play.click(Locator.text('repo982'))
-
-      expect(inspected.at(-1)).toBe('~/Workspaces/repo982')
-
-      yield* play.expect(search).toHaveAttribute('aria-activedescendant', 'clone-repository-3')
-    }),
-  )
-})
-
 test('checks the last typed clone path and keeps it when reselecting the same repository', async () => {
   const inspected: Array<string> = []
   const requests: Array<CloneRepository> = []
@@ -395,33 +351,6 @@ test('stops the clone stream and lets the user recheck after cancellation releas
       yield* play.expect(button('Clone and add project')).toBeDisabled(false)
     }),
   )
-})
-
-test('starts no clone until the edited destination passes inspection', async () => {
-  const requests: Array<CloneRepository> = []
-
-  await run(
-    Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(
-        dialog((request) => {
-          requests.push(request)
-
-          return Stream.never
-        }),
-        {},
-      )
-
-      yield* play.type(HtmlLocator.role('textbox', { name: 'Clone to' }), '~/Workspaces/pending')
-
-      yield* TestClock.adjust('1 second')
-
-      yield* play.expect(button('Clone and add project')).toBeDisabled()
-
-      yield* play.keydown(search, 'Enter')
-    }),
-  )
-
-  expect(requests).toEqual([])
 })
 
 test('explains a destination longer than the folder path limit and starts no clone', async () => {

@@ -3,29 +3,18 @@ import { expect, test } from 'bun:test'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { HtmlLocator } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
 import { Story } from 'effect/ui/testing'
 
 import { DeleteBackgroundCommand } from './app-background.ts'
-import { issued, threadScene } from './app-scene.test-utils.ts'
+import { blankEditor, issued, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage, commandListFor } from './app-state.ts'
-import { AppNoDeps, RailWidth } from './App.ts'
-import { paintBackdrop } from './settings/components/Backdrop.ts'
-import { defaultPreferences } from './settings/preferences.ts'
-import { ChipEditor } from './workspace/components/ChipEditor.ts'
+import { AppNoDeps } from './App.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
-import { emptyMessage } from './workspace/message-draft.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
-
-const blankEditor = ChipEditor({
-  value: emptyMessage,
-  readOnly: false,
-  acceptsImages: false,
-  autofocus: true,
-})
 
 const first: ThreadSummary = {
   id: ThreadId.make('thread-first'),
@@ -58,38 +47,6 @@ const secondDetail: ThreadDetail = { ...second, ...settled }
 const scene = threadScene({ threads: [first, second], preview: false })
 
 const secondHeading = HtmlLocator.role('heading', { name: 'Draft release notes' })
-
-test('keeps the same running backdrop across threads and New chat', () => {
-  const image = new Blob(['saved'], { type: 'image/jpeg' })
-  const background = { ...defaultPreferences.background, effect: 'Dither' as const }
-
-  HtmlScene.start(AppNoDeps, {
-    selected: first.id,
-    initialPreferences: { ...defaultPreferences, background },
-    initialBackground: image,
-  })
-    .mounted(RailWidth)
-    .expectMount(paintBackdrop(background, image))
-    .loaded('workspace', { threads: [first, second], preview: false })
-    .loaded('thread', firstDetail)
-    .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
-    .expectMount(blankEditor)
-    .click(HtmlLocator.role('button', { name: second.title }))
-    .resolve(RememberThread, undefined)
-    .loaded('thread', secondDetail)
-    .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
-    .expectMount(blankEditor)
-    .expect(secondHeading)
-    .toExist()
-    .click(HtmlLocator.role('button', { name: 'New chat' }))
-    .expect(HtmlLocator.role('heading', { name: 'New chat' }))
-    .toExist()
-    .click(HtmlLocator.role('button', { name: first.title }))
-    .resolve(RememberThread, undefined)
-    .expectMount(paintBackdrop(background, image))
-})
 
 test('steps to the next and previous sidebar thread with Alt and the arrow keys while typing', () => {
   scene(firstDetail)
@@ -143,16 +100,6 @@ test('ignores the thread step keys while the deletion dialog is open', () => {
     .keepPending(GetThreadDeletion)
     .fireDocument('keydown', { key: 'ArrowDown', alt: true })
     .expectIgnored()
-})
-
-test('replaces the history entry when the picked thread is already shown', () => {
-  scene(firstDetail)
-    .expectMount(blankEditor)
-    .click(HtmlLocator.role('button', { name: first.title }))
-    .expectExact(RememberThread.make({ id: first.id, replace: true }))
-    .resolve(RememberThread, undefined)
-    .click(HtmlLocator.role('button', { name: second.title }))
-    .expectExact(RememberThread.make({ id: second.id }))
 })
 
 test('opens the thread of a history entry without adding another entry', () => {

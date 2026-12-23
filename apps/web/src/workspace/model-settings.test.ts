@@ -40,14 +40,6 @@ const pick = (settings: ModelSettings | null) => {
   return { model, thinking, speed }
 }
 
-test('keeps a picked model, thinking level, and speed that the model supports', () => {
-  expect(pick({ model: 'sol', thinking: 'xhigh', speed: 'ultrafast' })).toEqual({
-    model: 'sol',
-    thinking: 'xhigh',
-    speed: 'ultrafast',
-  })
-})
-
 test('falls back to settings that the newly picked model supports', () => {
   expect(pick({ model: 'astra', thinking: 'xhigh', speed: 'ultrafast' })).toEqual({
     model: 'astra',

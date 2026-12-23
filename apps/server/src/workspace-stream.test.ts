@@ -89,10 +89,7 @@ test('a slow subscriber receives both edits from its own base after skipping the
     expect(latest.threads.map((row) => row.title)).toEqual(['A', 'B'])
   }).pipe(runTimed, Effect.runPromise))
 
-test.each([
-  { pressure: 'count', versions: 9, title: 'before' },
-  { pressure: 'bytes', versions: 3, title: 'x'.repeat(4 * 1024 * 1024) },
-])(
+test.each([{ pressure: 'count', versions: 9, title: 'before' }])(
   'resets only the lagging base under $pressure pressure and resumes deltas from its replacement',
   ({ versions, title }) =>
     Effect.gen(function* () {

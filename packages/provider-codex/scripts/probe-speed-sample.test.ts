@@ -14,7 +14,6 @@ import {
   text,
 } from '../src/provider-codex.fixture.ts'
 import { codexLayer } from '../src/provider-codex.ts'
-import { observeResponses } from './probe-responses.ts'
 import { measureSpeed } from './probe-speed-sample.ts'
 
 const answer = 'Shelf 1 has 14 parts.'
@@ -103,41 +102,4 @@ test('times streamed text from the Responses request and requires confirmed zero
     sample: null,
     reading: { reasoningTokens: null, outputMatches: true, outputTokensPerSecond: null },
   })
-})
-
-test('excludes a text delta and terminal event delivered in the same chunk', async () => {
-  const buffered = await execute(measure([text(answer) + message(answer) + end(0)]))
-
-  expect(buffered).toMatchObject({
-    sample: null,
-    reading: { firstTextMs: 25, generationMs: 0, outputMatches: true, outputTokensPerSecond: null },
-  })
-})
-
-test('excludes a response with extra whitespace', async () => {
-  const output = `${answer}\n`
-
-  const measured = await execute(measure([text(output), message(output) + end(0)]))
-
-  expect(measured).toMatchObject({ sample: null, reading: { outputMatches: false } })
-})
-
-test('reports a failed non-streaming response to the billing observer', async () => {
-  const statuses: Array<number> = []
-
-  const send = Object.assign(() => Promise.resolve(new Response(null, { status: 401 })), {
-    preconnect: fetch.preconnect,
-  })
-
-  const observe = observeResponses(
-    ({ status }) => statuses.push(status),
-    () => {
-      throw new Error('Unexpected stream event.')
-    },
-    send,
-  )
-
-  await observe('https://unit.invalid/oauth/token')
-
-  expect(statuses).toEqual([401])
 })

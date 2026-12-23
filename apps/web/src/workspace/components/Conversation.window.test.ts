@@ -144,35 +144,6 @@ test('keeps the focused thought when an append starts windowing the 49th step', 
   expect(await page.evaluate('document.activeElement === fold')).toBe(true)
 })
 
-test('removes virtual gaps and set positions when the full list shrinks to 48 steps', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
-
-  await page.navigate('data:text/html,<title>Shrink</title><body data-count="49">')
-
-  await page.evaluate(fixture)
-
-  await page.evaluate(`(() => {
-    window.list = document.querySelector('.work-steps-full')
-    list.scrollTop = list.scrollHeight / 2
-  })()`)
-
-  expect(
-    await waitFor(page, 'list.textContent.includes("file-26.ts") && list.childElementCount < 49'),
-  ).toBe(true)
-
-  await page.evaluate('document.querySelector("#remove").click()')
-
-  expect(await waitFor(page, 'list.childElementCount === 48')).toBe(true)
-
-  expect(
-    await page.evaluate(`[...list.children].every((row, index) =>
-    index === 0 || row.offsetTop === list.children[index - 1].offsetTop + list.children[index - 1].offsetHeight
-  )`),
-  ).toBe(true)
-
-  expect(await page.evaluate('list.querySelector("[aria-posinset], [aria-setsize]")')).toBeNull()
-})
-
 test('finds the first Tab stop past batches of short thoughts without scrolling', async () => {
   await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
 

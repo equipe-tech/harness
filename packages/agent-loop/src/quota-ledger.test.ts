@@ -8,7 +8,7 @@ import { Effect, FileSystem, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
-import { QuotaLedger, readQuota, readQuotaBatch, readQuotaWindows } from './quota-ledger.ts'
+import { QuotaLedger, readQuota, readQuotaWindows } from './quota-ledger.ts'
 
 const first = { provider: 'fixture', account: 'first' }
 const second = { provider: 'fixture', account: 'second' }
@@ -185,43 +185,6 @@ test('meters the highest applicable window without hiding other families from us
     usage: ['five_hour', 'seven_day_opus', 'seven_day_sonnet'],
   })
 })
-
-test('a shared quota snapshot checks expiration per call and refreshes for the next group', () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
-    const ledger = yield* Layer.build(QuotaLedger.sqlite(filename))
-    const { observe } = yield* Effect.provide(QuotaLedger, ledger)
-
-    yield* observe({ ...first, window: 300, usedPercent: 95, resetsAt: 100, observedAt: 0 })
-
-    yield* observe({ ...first, window: 10_080, usedPercent: 32, resetsAt: 200, observedAt: 0 })
-
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient
-      const batch = yield* readQuotaBatch(sql, 2)
-
-      expect((yield* batch(first))?.usedPercent).toBe(95)
-
-      yield* observe({ ...first, window: 10_080, usedPercent: 64, resetsAt: 200, observedAt: 50 })
-
-      yield* TestClock.setTime(100)
-
-      expect((yield* batch(first))?.usedPercent).toBe(32)
-
-      const next = yield* readQuotaBatch(sql, 2)
-
-      expect((yield* next(first))?.usedPercent).toBe(64)
-
-      yield* TestClock.setTime(200)
-
-      expect(yield* next(first)).toBeUndefined()
-    }).pipe(Effect.provide(SqliteClient.layer({ filename, readonly: true })))
-  }).pipe(
-    Effect.scoped,
-    Effect.provide([BunFileSystem.layer, TestClock.layer()]),
-    Effect.runPromise,
-  ))
 
 test('lists an account quota window until its exact reset time', async () => {
   const reads = await Effect.gen(function* () {

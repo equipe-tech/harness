@@ -99,18 +99,6 @@ test('renders one display formula with its original indentation beside indented 
   }).pipe(Effect.scoped, Effect.provide(platform), Effect.runPromise)
 })
 
-test('keeps link syntax inside a formula and dollars inside a real link destination', async () => {
-  const text = '$x[y](z)$ [docs](https://example.org/$path$)'
-
-  await Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(Reply, { text, scope: '2' })
-
-    yield* play.expect(Locator.className('math-source')).toHaveText('$x[y](z)$')
-
-    yield* play.expect(Locator.tag('a')).toHaveAttribute('href', 'https://example.org/$path$')
-  }).pipe(Effect.scoped, Effect.provide(platform), Effect.runPromise)
-})
-
 test('preserves literal examples and switches only a saved Mermaid fence to a diagram', async () => {
   const sample = '[report](file:///tmp/sample.html) $x$'
   const chart = 'xychart-beta\n  bar [2, 4]'

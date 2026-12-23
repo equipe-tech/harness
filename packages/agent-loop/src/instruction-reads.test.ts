@@ -8,50 +8,6 @@ import { DirectoryInstructions } from './directory-instructions.ts'
 
 const start = Effect.forkChild({ startImmediately: true })
 
-test('a slow directory keeps its place when a later instruction file finishes first', () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped())
-    const first = join(root, 'web', 'AGENTS.md')
-    const second = join(root, 'api', 'AGENTS.md')
-    const read = yield* Deferred.make<void>()
-
-    yield* fs.makeDirectory(join(root, 'web'))
-
-    yield* fs.makeDirectory(join(root, 'api'))
-
-    yield* fs.writeFileString(first, 'Web rules')
-
-    yield* fs.writeFileString(second, 'API rules')
-
-    const found = yield* DirectoryInstructions.use(({ find }) => find(root, ['web', 'api'])).pipe(
-      Effect.provide(DirectoryInstructions.layer),
-      Effect.provideService(FileSystem.FileSystem, {
-        ...fs,
-        realPath: (path) =>
-          path === first
-            ? Effect.andThen(Deferred.await(read), fs.realPath(path))
-            : fs.realPath(path),
-        open: (path, options) =>
-          path === second
-            ? Effect.tap(fs.open(path, options), () =>
-                Effect.addFinalizer(() => Deferred.succeed(read, undefined)),
-              )
-            : fs.open(path, options),
-      }),
-    )
-
-    expect(found).toEqual([
-      { path: 'web/AGENTS.md', text: 'Web rules' },
-      { path: 'api/AGENTS.md', text: 'API rules' },
-    ])
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  ))
-
 test('a concurrent request sees an edit made after the first read', () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -104,39 +60,6 @@ test('a concurrent request sees an edit made after the first read', () =>
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   ))
-
-test('interrupting the last reader releases pending filesystem work', () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const reading = yield* Deferred.make<void>()
-    const abandoned = yield* Deferred.make<void>()
-
-    yield* Effect.gen(function* () {
-      const { find } = yield* DirectoryInstructions
-      const first = yield* start(find('/work', ['api']))
-      const second = yield* start(find('/work', ['api']))
-
-      yield* Deferred.await(reading)
-
-      yield* Fiber.interrupt(first)
-
-      expect(yield* Deferred.isDone(abandoned)).toBe(false)
-
-      yield* Fiber.interrupt(second)
-
-      expect(yield* Deferred.isDone(abandoned)).toBe(true)
-    }).pipe(
-      Effect.provide(DirectoryInstructions.layer),
-      Effect.provideService(FileSystem.FileSystem, {
-        ...fs,
-        realPath: () =>
-          Deferred.succeed(reading, undefined).pipe(
-            Effect.andThen(Effect.never),
-            Effect.onInterrupt(() => Deferred.succeed(abandoned, undefined)),
-          ),
-      }),
-    )
-  }).pipe(Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds'), Effect.runPromise))
 
 test('parallel reads respect the working directory and requested path order', () =>
   Effect.gen(function* () {

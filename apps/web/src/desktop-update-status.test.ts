@@ -8,17 +8,7 @@ import {
   updateNotices,
   updatePill,
 } from './desktop-update-status.ts'
-
-const idle: DesktopUpdateState = {
-  currentVersion: '1.3.0',
-  status: 'Idle',
-  version: null,
-  percent: null,
-  releaseNotes: null,
-  releaseUrl: null,
-  failure: null,
-  notApplied: null,
-}
+import { idle } from './desktop-update.fixture.ts'
 
 const ready: DesktopUpdateState = { ...idle, status: 'Ready', version: '1.4.0' }
 

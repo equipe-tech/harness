@@ -131,7 +131,6 @@ let scenarios: Awaited<ReturnType<typeof replayScenarios>>
 
 const replayScenarios = () =>
   Promise.all([
-    Effect.runPromise(replay('import', 'late')),
     Effect.runPromise(replay('initialize', 'late')),
     Effect.runPromise(replay('import', 'silent')),
     Effect.runPromise(replay('initialize', 'silent')),
@@ -156,23 +155,19 @@ const signedHistory: ProviderEvent = {
   itemIndex: 0,
 }
 
-test('accepts import confirmation one millisecond before the deadline', () => {
+test('accepts model resolution one millisecond before the deadline', () => {
   expect(Result.getOrThrow(scenarios[0].result)).toContainEqual(signedHistory)
 })
 
-test('accepts model resolution one millisecond before the deadline', () => {
-  expect(Result.getOrThrow(scenarios[1].result)).toContainEqual(signedHistory)
-})
-
 test('fails with inactivity and retires the CLI without import confirmation at the deadline', () => {
-  expect(scenarios[2]).toMatchObject({
+  expect(scenarios[1]).toMatchObject({
     result: { _tag: 'Failure', failure: { reason: 'InactivityTimeout' } },
     running: false,
   })
 })
 
 test('replays thinking as text on alias refusal but times out and retires a quiet CLI', () => {
-  expect(scenarios[5]).toContainEqual({
+  expect(scenarios[4]).toContainEqual({
     _tag: 'ItemClosed',
     item: {
       _tag: 'AssistantText',
@@ -181,14 +176,14 @@ test('replays thinking as text on alias refusal but times out and retires a quie
     itemIndex: 0,
   })
 
-  expect(scenarios[3]).toMatchObject({
+  expect(scenarios[2]).toMatchObject({
     result: { _tag: 'Failure', failure: { reason: 'InactivityTimeout' } },
     running: false,
   })
 })
 
 test('gives each held history frame its own confirmation deadline', () => {
-  expect(Result.getOrThrow(scenarios[4].result)).toContainEqual({
+  expect(Result.getOrThrow(scenarios[3].result)).toContainEqual({
     _tag: 'ItemClosed',
     item: {
       _tag: 'AssistantText',

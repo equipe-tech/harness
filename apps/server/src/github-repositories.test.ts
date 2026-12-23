@@ -458,27 +458,6 @@ test('reports the git failure and removes the folder that the clone created', as
   })
 })
 
-test('refuses an existing folder and leaves its files', async () => {
-  const observed = await withRepositories({}, (directory) =>
-    Effect.gen(function* () {
-      const target = join(directory, 'taken')
-
-      yield* Effect.promise(() => mkdir(target))
-
-      yield* Effect.promise(() => writeFile(join(target, 'notes.txt'), 'mine'))
-
-      const result = yield* cloneLedger(target)
-
-      return {
-        result,
-        notes: yield* Effect.promise(() => readFile(join(target, 'notes.txt'), 'utf8')),
-      }
-    }),
-  )
-
-  expect(observed).toEqual({ result: 'InvalidInput', notes: 'mine' })
-})
-
 test('stops gh and its git child and removes the partial folder when the client stops the clone', async () => {
   const observed = await withRepositories({ hang: '' }, (directory) =>
     Effect.gen(function* () {

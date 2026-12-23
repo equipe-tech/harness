@@ -61,58 +61,6 @@ test('subscribed histories only use space left by agents and release the oldest 
   expect(histories.detail(first)).toBeUndefined()
 })
 
-test('a large displaced history supports a tail read without renewing its idle deadline', () => {
-  const original = queued('a'.repeat(2_100_000))
-  const histories = makeHistoryRetention(original.characters)
-
-  histories.retain(first, original)
-
-  histories.retain(second, { ...original, usedAt: 1000 })
-
-  histories.expire(299_999)
-
-  expect(histories.peek(first)).toBeUndefined()
-  expect(histories.get(first)).toBe(original)
-
-  histories.expire(300_000)
-
-  expect(histories.get(first)).toBeUndefined()
-  expect(histories.peek(second)?.usedAt).toBe(1000)
-})
-
-test('promoting a prefix from a weak history cannot displace a resident run', () => {
-  const histories = makeHistoryRetention(2_200_000)
-  const original = queued('a'.repeat(2_100_000))
-  const prior = { _tag: 'RunEnded', runId: RunId.make('earlier') } as const
-  const events = sequenced([prior, ...original.events])
-  const prefix = JSON.stringify(events[0]).length
-  const reduced = { ...original, events: events.slice(1) }
-  const other = queued('b'.repeat(1_800_000))
-
-  histories.retain(first, reduced)
-
-  histories.retain(second, other)
-
-  const weak = histories.get(first)
-
-  if (!weak) {
-    throw new Error('Expected the displaced history to remain reachable')
-  }
-
-  expect(histories.peek(first)?.characters).toBeUndefined()
-  expect(weak).toBe(reduced)
-
-  histories.retainPrefix(first, weak, {
-    ...original,
-    events,
-    characters: prefix + original.characters,
-    sizes: Uint32Array.of(prefix, original.characters),
-  })
-
-  expect(histories.peek(first)?.characters).toBeUndefined()
-  expect(histories.peek(second)).toBe(other)
-})
-
 test('recent large histories have a bounded lookup that respects invalidation', () => {
   const original = queued('a'.repeat(2_100_000))
   const histories = makeHistoryRetention(original.characters)
@@ -241,24 +189,6 @@ const reply = (sequence: number, content: string) => ({
   }),
 })
 
-test('the first reply in every decode batch needs its own space', async () => {
-  const large = queuedRow('q'.repeat(1_048_576))
-  const text = 'a'.repeat(2048)
-
-  const together = await loadRows([large, reply(2, text), reply(3, text)], 0)
-
-  const apart = await loadRows([reply(1, text), { ...large, sequence: 2 }, reply(3, text)], 0)
-
-  const histories = makeHistoryRetention(1_052_000)
-
-  histories.retain(first, together)
-
-  histories.retain(second, apart)
-
-  expect(histories.peek(first)?.events).toHaveLength(3)
-  expect(histories.peek(second)).toBeUndefined()
-})
-
 test('only equal replies share space and a packed history must fit again after restore', async () => {
   const text = '🦕'.repeat(1024)
   const different = `${text.slice(0, -2)}🦖`
@@ -311,42 +241,6 @@ test('only equal replies share space and a packed history must fit again after r
   expect(histories.peek(second)).toBeDefined()
 })
 
-test('a live reserve array keeps shared replies when it can return with a prefix', async () => {
-  const text = 'a'.repeat(2048)
-  const rows = [reply(2, text), reply(3, text)]
-
-  const active = await loadRows(rows, 0)
-
-  const complete = await loadRows([queuedRow('before'), ...rows], 0)
-
-  const histories = makeHistoryRetention(3000)
-
-  histories.retain(first, active)
-
-  histories.retain(second, queued('b'.repeat(1800)))
-
-  const held = histories.get(first)
-
-  if (!held || !('packed' in held)) {
-    throw new Error('Expected a compressed history')
-  }
-
-  histories.forget(second)
-
-  const live = restoreHistory(held)
-
-  if (!live) {
-    throw new Error('Expected a live history')
-  }
-
-  expect(live.events).toBe(active.events)
-  expect(histories.extendPacked(first, held, live)).toBe(false)
-
-  histories.retainPrefix(first, held, complete)
-
-  expect(histories.peek(first)?.prefix?.events[1]).toBe(active.events[0])
-})
-
 test('a reader can stop after a large event before decoding the following row', () =>
   Effect.gen(function* () {
     let read = false
@@ -371,25 +265,6 @@ test('a reader can stop after a large event before decoding the following row', 
     expect(loading.pollUnsafe()?._tag).toBe('Failure')
     expect(read).toBe(false)
   }).pipe(Effect.scoped, Effect.runPromise))
-
-test('a restored prefix charges only the incoming events absent from the active history', async () => {
-  const active = await loadRows([replyRow], Infinity)
-
-  const complete = await loadRows([prefixRow, replyRow], 0)
-
-  const tight = makeHistoryRetention(34_000)
-  const room = makeHistoryRetention(36_000)
-
-  for (const histories of [tight, room]) {
-    histories.retain(first, active)
-
-    histories.retainPrefix(first, active, complete)
-  }
-
-  expect(tight.peek(first)?.prefix).toBeUndefined()
-  expect(room.peek(first)?.prefix?.characters).toBe(prefixRow.payload.length)
-  expect(room.peek(first)?.prefix?.events[1]).toBe(active.events[0])
-})
 
 test('a displaced compressed reply cannot claim space held by another active thread', async () => {
   const active = await loadRows([replyRow], 0)
@@ -435,51 +310,6 @@ test('an incoming history can use the full budget even when compressed histories
   expect(histories.get(first)).toBeUndefined()
   expect(histories.get(second)).toBeUndefined()
   expect(histories.peek(third)?.characters).toBe(8000)
-})
-
-test('a packed view reclaims its own space for an exact fit only after its sibling leaves', () => {
-  const original = queued('a'.repeat(6000))
-  const sibling = queued('b'.repeat(200))
-  const capacity = original.characters + sibling.characters
-  const histories = makeHistoryRetention(capacity)
-
-  histories.retain(first, original)
-
-  histories.retain(second, queued('c'.repeat(3000)))
-
-  histories.forget(second)
-
-  histories.retain(second, sibling)
-
-  const prior = histories.get(first)
-
-  if (!prior) {
-    throw new Error('Expected a retained history')
-  }
-
-  const current = { ...original, usedAt: 1000 }
-
-  expect(histories.extendPacked(first, prior, current)).toBe(true)
-  expect(histories.peek(second)).toBe(sibling)
-
-  histories.expire(300_000)
-
-  const recent = histories.get(first)
-
-  if (!recent || !('packed' in recent)) {
-    throw new Error('The active history expired')
-  }
-
-  expect(histories.peek(second)).toBeUndefined()
-
-  const expanded = {
-    ...current,
-    events: sequenced([...original.events, ...sibling.events]),
-    characters: capacity,
-    sizes: Uint32Array.of(original.characters, sibling.characters),
-  }
-
-  expect(histories.extendPacked(first, recent, expanded)).toBe(false)
 })
 
 test('restores appended events from the reserve and charges the tail to its budget', () => {

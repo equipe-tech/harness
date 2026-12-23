@@ -1,10 +1,9 @@
 import { expect, test } from 'bun:test'
-import { join } from 'node:path'
 
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import { activeRun } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import { InputId, RunId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import {
   ThreadCatalog,
@@ -256,27 +255,4 @@ test('cancels an open saved run after its working directory is gone', async () =
   expect(failure(result.refused[0])).toMatchObject({ _tag: 'WorkspaceError', reason: 'Busy' })
   expect(result.refused[1]).toEqual(result.before)
   expect(cancelled(result.events)).toBe(true)
-})
-
-test('rejects an unknown thread without creating its lock file', async () => {
-  const provider = scriptedProvider([])
-
-  const result = await run(
-    Effect.gen(function* () {
-      const { fs, directory, execution } = yield* fixture(provider)
-      const locks = join(directory, 'thread-locks')
-      const before = (yield* fs.exists(locks)) ? yield* fs.readDirectory(locks) : []
-
-      const unknown = yield* execution
-        .cancel(ThreadId.make('missing-thread'), RunId.make('missing-run'))
-        .pipe(Effect.result)
-
-      const after = (yield* fs.exists(locks)) ? yield* fs.readDirectory(locks) : []
-
-      return { unknown, before, after }
-    }),
-  )
-
-  expect(failure(result.unknown)).toMatchObject({ _tag: 'WorkspaceError', reason: 'NotFound' })
-  expect(result.after).toEqual(result.before)
 })

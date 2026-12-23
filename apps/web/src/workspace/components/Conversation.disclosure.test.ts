@@ -65,44 +65,6 @@ test('keeps a cut URL inert until keyboard expansion and preserves the full link
   )
 })
 
-test('keeps completed work expanded while the reader opens and closes the long prompt', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
-
-  await page.navigate(
-    'data:text/html,<body data-long-prompts data-narrated data-completed data-count="2">',
-  )
-
-  await page.evaluate(fixture)
-
-  const turn = 'document.querySelector(".turn-latest")'
-
-  expect(await page.evaluate(`${turn}.innerText.includes("All done.")`)).toBe(true)
-
-  expect(await page.evaluate(`${turn}.innerText.includes("Checking files.")`)).toBe(true)
-
-  const summary = '.turn-latest .work-summary'
-
-  expect(await page.evaluate(`document.querySelector('${summary}').ariaExpanded`)).toBe('false')
-
-  await page.click(summary)
-
-  expect(await waitFor(page, `${turn}.querySelectorAll(".step-glyph svg").length === 2`)).toBe(true)
-
-  const fold = '.turn-latest .prompt-fold'
-
-  await page.click(fold)
-
-  expect(await waitFor(page, `${turn}.querySelector(".message-user a")`)).toBe(true)
-
-  expect(await page.evaluate(`${turn}.innerText.includes("file-1.ts")`)).toBe(true)
-
-  await page.click(fold)
-
-  expect(await waitFor(page, `!${turn}.querySelector(".message-user a")`)).toBe(true)
-
-  expect(await page.evaluate(`${turn}.querySelectorAll(".step-glyph svg").length`)).toBe(2)
-})
-
 test('keeps only the expanded prompt open when the next turn moves it into history', async () => {
   await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
 

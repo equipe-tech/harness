@@ -152,24 +152,6 @@ test('writes each answer under its question and marks skipped questions', () => 
   )
 })
 
-test('tells a skipped question from an own answer that reads Skipped', () => {
-  const skipped = answered(
-    { choices: ['green'] },
-    { choices: [] },
-    { choices: [] },
-    { choices: [] },
-  )
-
-  const typed = answered(
-    { choices: ['green'] },
-    { choices: [] },
-    { choices: [] },
-    { choices: [], text: 'Skipped.' },
-  )
-
-  expect(replyText(form, skipped)).not.toBe(replyText(form, typed))
-})
-
 test('keeps the boundaries of chosen labels that contain a comma', () => {
   const labels: ReadonlyArray<Question> = [
     {

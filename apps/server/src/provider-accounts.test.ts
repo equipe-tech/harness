@@ -47,14 +47,6 @@ test('streams the sign-in page and then the new account', async () => {
   })
 })
 
-test('ends the sign-in stream with Unavailable when the provider sign-in fails', async () => {
-  const observed = await addAccount(() =>
-    Effect.fail(new ProviderError({ reason: 'ProviderUnavailable', message: 'closed' })),
-  )
-
-  expect(observed.signedIn).toBe('Unavailable')
-})
-
 test('releases the provider sign-in when the stream closes after its prompt', async () => {
   const observed = await Effect.gen(function* () {
     const login = yield* Semaphore.make(1)

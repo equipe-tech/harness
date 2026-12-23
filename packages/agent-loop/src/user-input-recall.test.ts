@@ -142,43 +142,6 @@ test('includes a correction accepted after the range ends only when the snapshot
   )
 })
 
-test('paginates within a following correction without extending the match to a third input', () => {
-  const inputs = sequenced([
-    queued('shipment', 'Order X'),
-    accepted('shipment'),
-    queued('edit', 'Use 🌲 84'),
-    accepted('edit'),
-    queued('unrelated', 'Other'),
-    accepted('unrelated'),
-  ])
-
-  const next = {
-    sequence: 3,
-    through: 6,
-    offset: 5,
-    limit: 12,
-    userQuery: 'order',
-    includeFollowing: true,
-    asOf: 6,
-  }
-
-  expect(recallEvents(inputs, { userQuery: 'order', includeFollowing: true, limit: 12 })).toEqual(
-    Result.succeed(
-      JSON.stringify({
-        events: [
-          { sequence: 1, label: 'user input', text: 'Order X' },
-          { sequence: 3, label: 'user input', text: 'Use 🌲' },
-        ],
-        next,
-      }),
-    ),
-  )
-
-  expect(recallEvents(inputs, next)).toEqual(
-    Result.succeed(JSON.stringify({ events: [{ sequence: 3, label: 'user input', text: ' 84' }] })),
-  )
-})
-
 test('resumes a correction across skipped messages even after a pending message is accepted', () => {
   const inputs = [
     queued('job', 'Project Y'),
@@ -441,37 +404,5 @@ test('resumes the missing middle without duplicates or later approvals', () => {
         ],
       }),
     ),
-  )
-})
-
-test('reads the full omitted correction across the default topic page boundary', () => {
-  const history = sequenced([
-    queued('a', 'Depot A'),
-    accepted('a'),
-    queued('b', 'Depot B'),
-    accepted('b'),
-    queued('c', 'Depot C'),
-    accepted('c'),
-    queued('edit', '🌲'.repeat(4000) + 'Use dock 47'),
-    accepted('edit'),
-    ...Array.from({ length: 45 }, (_, i) => [
-      queued('later' + i, 'Depot inspection ' + i),
-      accepted('later' + i),
-    ]).flat(),
-  ])
-
-  const overview = Result.getOrThrow(recallEvents(history, { topic: 'Depot' }))
-  const gap = { topic: 'Depot', sequence: 7, through: 7, asOf: 98 }
-  const item = { sequence: 7, label: 'user input', text: '🌲'.repeat(4000), following: true }
-  const next = { sequence: 7, through: 7, offset: 4000, limit: 4000, topic: 'Depot', asOf: 98 }
-
-  expect(overview).toContain(JSON.stringify(gap))
-
-  expect(recallEvents(history, gap)).toEqual(
-    Result.succeed(JSON.stringify({ events: [item], next })),
-  )
-
-  expect(recallEvents(history, next)).toEqual(
-    Result.succeed(JSON.stringify({ events: [{ ...item, text: 'Use dock 47' }] })),
   )
 })

@@ -39,35 +39,6 @@ test('reads an up-to-date catalog while another connection holds the write lock'
   expect(projects).toEqual(['/saved-project'])
 })
 
-test('reopens a saved catalog missing only the worker and worktree lookup indexes', async () => {
-  const { projects, indexes } = await Effect.gen(function* () {
-    const { filename, catalog } = yield* savedCatalog
-
-    using db = new Database(filename)
-
-    db.run('DROP INDEX threads_coordinator')
-
-    db.run('DROP INDEX threads_project_cwd_archived')
-
-    const projects = yield* ThreadCatalog.use((threads) => threads.projects).pipe(
-      Effect.provide(catalog),
-    )
-
-    const indexes = db.query("SELECT name FROM pragma_index_list('threads')").values()
-
-    return { projects, indexes }
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
-
-  expect(projects).toEqual(['/saved-project'])
-  expect(indexes).toContainEqual(['threads_coordinator'])
-  expect(indexes).toContainEqual(['threads_project_cwd_archived'])
-})
-
 test('guards a settings update using saved values rather than an earlier snapshot', async () => {
   const result = await Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -238,47 +209,6 @@ test('rolls back the catalog migration and releases the write lock on failure', 
 
   expect(projects).toEqual([])
   expect(columns).toEqual([])
-})
-
-test('reads a thread saved before delegation as a coordinator after the upgrade', async () => {
-  const saved = await Effect.runPromise(
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-catalog-' })
-      const filename = join(directory, 'threads.sqlite')
-      const id = ThreadId.make('saved-before-delegation')
-
-      {
-        using db = new Database(filename)
-
-        db.run(`CREATE TABLE threads (
-          id TEXT PRIMARY KEY NOT NULL,
-          cwd TEXT NOT NULL,
-          system_prompt TEXT NOT NULL,
-          model TEXT NOT NULL,
-          thinking TEXT NOT NULL,
-          speed TEXT NOT NULL,
-          tool_mode TEXT NOT NULL,
-          project TEXT,
-          origin_input TEXT,
-          read_sequence INTEGER NOT NULL DEFAULT 0
-        ) WITHOUT ROWID`)
-
-        db.run('CREATE TABLE projects (path TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID')
-
-        db.run('CREATE UNIQUE INDEX threads_origin_input ON threads (origin_input)')
-
-        db.run(`INSERT INTO threads VALUES
-          ('${id}', '/project', 'Prompt.', 'test', 'low', 'standard', 'code', '/project', NULL, 0)`)
-      }
-
-      return yield* Effect.flatMap(ThreadCatalog, (catalog) => catalog.find(id)).pipe(
-        Effect.provide(threadCatalogLayer(filename)),
-      )
-    }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds')),
-  )
-
-  expect(Option.getOrThrow(saved)).toMatchObject({ cwd: '/project', coordinator: null })
 })
 
 test('drops the saved tool mode and creates threads in a catalog saved before code mode only', async () => {

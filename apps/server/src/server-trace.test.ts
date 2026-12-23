@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { chmod, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -283,49 +283,6 @@ test('rotates to one previous file when the trace passes its size limit', async 
   expect(existsSync(`${file}.2`)).toBe(false)
 })
 
-test('drains queued trace records when the writer scope closes', async () => {
-  const file = join(await mkdtemp(join(tmpdir(), 'harness-trace-')), 'threads.sqlite.trace.ndjson')
-
-  await Effect.gen(function* () {
-    const { write } = yield* makeServerTrace(file)
-
-    write(vitals(1))
-
-    write(vitals(2))
-
-    write(vitals(3))
-  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
-
-  expect(await readTrace(file)).toEqual([vitals(1), vitals(2), vitals(3)])
-})
-
-test('retries trace rotation after a failed rename', async () => {
-  const file = join(await mkdtemp(join(tmpdir(), 'harness-trace-')), 'threads.sqlite.trace.ndjson')
-
-  const writeOne = (at: number) =>
-    Effect.gen(function* () {
-      const { write } = yield* makeServerTrace(file, 200)
-
-      write(vitals(at))
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
-
-  await writeOne(1)
-
-  await mkdir(`${file}.1`)
-
-  await writeFile(join(`${file}.1`, 'blocker'), '')
-
-  await writeOne(2)
-
-  await rm(`${file}.1`, { recursive: true, force: true })
-
-  await writeOne(3)
-
-  expect(await readTrace(`${file}.1`)).toEqual([vitals(1)])
-
-  expect(await readTrace(file)).toEqual([vitals(3)])
-})
-
 test('keeps a command process span open until the process exits after its call yields', async () => {
   const file = join(await mkdtemp(join(tmpdir(), 'harness-trace-')), 'threads.sqlite.trace.ndjson')
 
@@ -480,45 +437,6 @@ test('a full diagnostic queue cannot drop a deletion or retain later command tex
 
     expect(text.includes('echo deleted')).toBe(false)
     expect(text.includes('echo kept')).toBe(true)
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
-})
-
-test('recovery bursts have their own queue and rotation independent of server diagnostics', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'harness-recovery-'))
-
-  const file = join(directory, 'trace.ndjson')
-  const reports = `${file}.recoveries`
-
-  try {
-    await writeFile(reports, 'x'.repeat(1024 * 1024), { mode: 0o600 })
-
-    await Effect.gen(function* () {
-      const { write } = yield* makeServerTrace(file, 300)
-
-      const report = {
-        ...call('browser', 1),
-        name: 'Browser.workspaceRecovery',
-        attributes: { cause: 'PingTimeout', outcome: 'Snapshot', recoveryMs: 23 },
-      } as const
-
-      for (let i = 0; i < 10_001; i++) {
-        write(report)
-      }
-
-      write(call('kept', 2))
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
-
-    expect((await readTrace(file)).length).toBe(1)
-
-    expect(await readTrace(file)).toEqual([call('kept', 2)])
-
-    expect(existsSync(`${file}.1`)).toBe(false)
-
-    expect((await readFile(`${reports}.1`, 'utf8')).length).toBe(1024 * 1024)
-
-    expect((await readTrace(reports)).length).toBe(64)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

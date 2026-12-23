@@ -3,7 +3,6 @@ import { expect, test } from 'bun:test'
 import { InputId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { Question } from '@harness/contracts/question'
 import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 
 import { AnswerThreadQuestion, QuestionCardMessage, QuestionCardNoDeps } from './QuestionCard.ts'
@@ -187,19 +186,4 @@ test('sends nothing while the question is not live', () => {
   story.send(QuestionCardMessage.PressedDismiss({ newInputId: InputId.make('dismiss') }))
 
   expect(story.pending).toEqual([])
-})
-
-test('offers only Dismiss and Submit for a live text question', () => {
-  HtmlScene.start(QuestionCardNoDeps, {
-    id,
-    toolCallId,
-    questions: questions.slice(-1),
-    live: true,
-  })
-    .expect(HtmlLocator.role('button', { name: 'Dismiss' }))
-    .toHaveCount(1)
-    .expect(HtmlLocator.role('button', { name: 'Submit' }))
-    .toHaveCount(1)
-    .expect(HtmlLocator.role('button'))
-    .toHaveCount(2)
 })

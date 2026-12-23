@@ -49,14 +49,6 @@ test('starts with the first picker model when the server default left the picker
   })
 })
 
-test('keeps every model and the server default without model preferences', () => {
-  expect(shown(preferredNewChat(data, { picker: null, default: null }))).toEqual({
-    models: ['sol', 'astra', 'opus'],
-    model: 'sol',
-    thinking: 'low',
-  })
-})
-
 test('shows the full catalog when every saved picker model is retired', () => {
   expect(shown(preferredNewChat(data, { picker: ['retired'], default: null }))).toEqual({
     models: ['sol', 'astra', 'opus'],

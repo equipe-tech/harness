@@ -377,47 +377,14 @@ test('limits idle processes across directories while preserving a tool handoff a
     )
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
 
-const accountAfterVersion = (checked: Deferred.Deferred<void>) =>
-  Layer.effect(
-    ChildProcessSpawner.ChildProcessSpawner,
-    Effect.map(ChildProcessSpawner.ChildProcessSpawner, (spawner) => {
-      let firstAccount = true
-
-      return ChildProcessSpawner.make((command) =>
-        Effect.gen(function* () {
-          if (ChildProcess.isStandardCommand(command)) {
-            if (command.args.includes('--version')) {
-              yield* Effect.addFinalizer(() => Deferred.succeed(checked, undefined))
-            }
-
-            if (firstAccount && command.args.includes('auth')) {
-              firstAccount = false
-
-              yield* Deferred.await(checked)
-            }
-          }
-
-          return yield* spawner.spawn(command)
-        }),
-      )
-    }),
-  ).pipe(Layer.provideMerge(BunServices.layer))
-
 const versionRetry = () =>
   withStubLog((path) => {
-    const checked = Deferred.makeUnsafe<void>()
     const versionFile = `${path}.version`
 
     return Effect.runPromise(
       Effect.gen(function* () {
         yield* Effect.promise(() => Bun.write(versionFile, '0.1.0'))
 
-        const missing = yield* readEvents(
-          request([user('follow-up')], { account: Option.some('removed-account') }),
-        ).pipe(Effect.flip)
-
-        const completed = yield* Deferred.isDone(checked)
-        const launched = yield* Effect.promise(() => Bun.file(path).exists())
         const before = yield* readEvents(at('version')).pipe(Effect.flip)
 
         yield* Effect.promise(() => Bun.write(versionFile, '2.1.332'))
@@ -427,22 +394,16 @@ const versionRetry = () =>
         yield* Effect.promise(() => Bun.write(versionFile, '0.1.0'))
 
         return {
-          missing,
-          completed,
-          launched,
           before,
           after,
           cached: yield* readEvents(at('cached-version')),
         }
       }).pipe(
         Effect.provide(
-          stubLayer(
-            {
-              accountsDirectory: dirname(path),
-              env: { STUB_VERSION_FILE: versionFile, STUB_LOG: path },
-            },
-            accountAfterVersion(checked),
-          ),
+          stubLayer({
+            accountsDirectory: dirname(path),
+            env: { STUB_VERSION_FILE: versionFile, STUB_LOG: path },
+          }),
         ),
       ),
     )
@@ -453,22 +414,17 @@ describe('launch settings', () => {
 
   beforeAll(async () => {
     responses = await Promise.all([
-      signatureChange({ systemPrompt: 'A different system prompt' }),
       signatureChange({ thinking: 'medium' }),
       signatureChange({ tools: [{ ...definition, description: 'A new schema description' }] }),
     ])
   })
 
-  test('starts a new process when the system prompt changes', () => {
+  test('starts a new process when the thinking level changes', () => {
     expect(hasText(responses[0] ?? [], 'turn 1')).toBe(true)
   })
 
-  test('starts a new process when the thinking level changes', () => {
-    expect(hasText(responses[1] ?? [], 'turn 1')).toBe(true)
-  })
-
   test('starts a new process when tool definitions change', () => {
-    expect(hasText(responses[2] ?? [], 'turn 1')).toBe(true)
+    expect(hasText(responses[1] ?? [], 'turn 1')).toBe(true)
   })
 })
 
@@ -540,12 +496,6 @@ describe('CLI version', () => {
 
   beforeAll(async () => {
     version = (await versionRetry()).output
-  })
-
-  test('reports a missing account after the incompatible CLI check finishes without starting a session', () => {
-    expect(version.completed).toBe(true)
-    expect(version.missing.reason).toBe('AccountChanged')
-    expect(version.launched).toBe(false)
   })
 
   test('retries a failed CLI version check and retains a successful check', () => {

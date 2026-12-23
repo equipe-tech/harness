@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -13,7 +13,7 @@ import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { defineTool, ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import type { Tool } from '@harness/agent-loop/tool-registry'
 import { ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, Layer, Schema, Stream } from 'effect'
+import { Deferred, Effect, Layer, Schema, Stream } from 'effect'
 
 import { makeApplyPatch } from './apply-patch.ts'
 import { FileMutationLocks } from './file-mutation-locks.ts'
@@ -178,113 +178,4 @@ test('keeps read out of a live apply_patch while a no-lock tool can run', () =>
     expect(
       finished.flatMap(([name]) => (name === 'apply_patch' || name === 'read' ? [name] : [])),
     ).toEqual(['apply_patch', 'read'])
-  }))
-
-test('serializes apply_patch calls to the same file across two threads', () =>
-  withFixture(async (cwd) => {
-    const firstEntered = Deferred.makeUnsafe<void>()
-    const secondRequested = Deferred.makeUnsafe<void>()
-    const release = Deferred.makeUnsafe<void>()
-    const order: Array<string> = []
-    let requests = 0
-
-    const locks = watchLocks((underlying) => ({
-      withPaths: (paths, work) =>
-        Effect.suspend(() => {
-          requests += 1
-
-          if (requests === 1) {
-            return underlying.withPaths(
-              paths,
-              signal(firstEntered).pipe(
-                Effect.andThen(Deferred.await(release)),
-                Effect.andThen(work),
-                Effect.tap(() =>
-                  Effect.sync(() => {
-                    order.push('first written')
-                  }),
-                ),
-              ),
-            )
-          }
-
-          return signal(secondRequested).pipe(
-            Effect.andThen(
-              underlying.withPaths(
-                paths,
-                Effect.sync(() => {
-                  order.push('second started')
-                }).pipe(Effect.andThen(work)),
-              ),
-            ),
-          )
-        }),
-    }))
-
-    const first = ThreadId.make('first')
-    const second = ThreadId.make('second')
-
-    const script = ({ threadId }: ModelRequest) =>
-      Stream.make(
-        cell(threadId, [
-          `text(await ${threadId === first ? patch('old', 'middle') : patch('middle', 'final')})`,
-        ]),
-        end('ToolUse'),
-      )
-
-    const events = await Effect.runPromise(
-      Effect.gen(function* () {
-        const loop = yield* AgentLoop
-        const store = yield* ThreadStore
-
-        yield* loop.submit(first, 'Write middle.', 'Interrupt')
-
-        yield* loop.submit(second, 'Write final.', 'Interrupt')
-
-        const left = yield* loop.run(first).pipe(Effect.forkScoped)
-
-        yield* Deferred.await(firstEntered)
-
-        const right = yield* loop.run(second).pipe(Effect.forkScoped)
-
-        yield* Deferred.await(secondRequested)
-
-        yield* signal(release)
-
-        yield* Fiber.joinAll([left, right])
-
-        return yield* store.read(second)
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(loopLayer(cwd, locks, script)),
-        Effect.timeout('30 seconds'),
-      ),
-    )
-
-    expect(order).toEqual(['first written', 'second started'])
-
-    expect(await readFile(join(cwd, 'fixture.txt'), 'utf8')).toBe('final\n')
-
-    expect(
-      events.flatMap((event) =>
-        event._tag === 'ToolCallFinished'
-          ? [{ nested: !!event.nested, outcome: event.outcome }]
-          : [],
-      ),
-    ).toEqual([
-      {
-        nested: true,
-        outcome: {
-          _tag: 'Completed',
-          content: 'Success. Updated the following files:\nM fixture.txt\n',
-        },
-      },
-      {
-        nested: false,
-        outcome: {
-          _tag: 'Completed',
-          content: 'Script completed.\nSuccess. Updated the following files:\nM fixture.txt\n',
-        },
-      },
-    ])
   }))

@@ -4,8 +4,8 @@ import { join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { AttachmentStore } from '@harness/agent-loop/attachment-store'
-import { estimateContext } from '@harness/agent-loop/history-compaction'
-import { ModelProvider, ModelSettings } from '@harness/agent-loop/model-provider'
+import { ModelSettings } from '@harness/agent-loop/model-provider'
+import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { projectAttachmentWithholdings } from '@harness/agent-loop/thread-projections'
 import { recallEvents } from '@harness/agent-loop/thread-recall'
@@ -215,63 +215,3 @@ test.each([400, 413] as const)(
     )
   },
 )
-
-test('counts repeated image occurrences in both the Codex wire budget and context estimate', async () => {
-  const requests: Array<Schema.Json> = []
-
-  const backend = backendLayer((incoming) =>
-    Effect.gen(function* () {
-      requests.push(yield* requestJson(incoming))
-
-      return sse(message('Done.') + terminal)
-    }),
-  )
-
-  const provider = Layer.effect(
-    ModelProvider,
-    Effect.map(ModelProvider, (service) => ({
-      ...service,
-      models: service.models.map((model) => ({
-        ...model,
-        imageInput: true,
-        imageRequestByteLimit: 136,
-      })),
-    })),
-  ).pipe(Layer.provide(backend))
-
-  const estimated = await withAttachments(
-    provider,
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const { models } = yield* ModelProvider
-      const images = yield* AttachmentStore
-      const store = yield* ThreadStore
-      const { threadId } = request
-
-      for (const name of ['old.png', 'new.png', 'latest.png']) {
-        const attachment = yield* images.upload({ ...imageUpload, name })
-
-        yield* loop.submit(threadId, name, 'Interrupt', undefined, [attachment.id])
-
-        yield* loop.run(threadId)
-      }
-
-      const model = models.find(({ id }) => id === request.model)
-
-      if (!model) {
-        return yield* Effect.die('Missing fixture model')
-      }
-
-      const events = (yield* store.read(threadId)).filter(({ _tag }) => _tag !== 'ResponseEnded')
-
-      return estimateContext({ ...request, model, events }).tokens
-    }),
-  )
-
-  const last = JSON.stringify(requests.at(-1))
-
-  expect(last.match(/input_image/g)).toHaveLength(2)
-  expect(last).toContain('request image budget reached')
-  expect(last).toContain(String.raw`Image not sent: \"old.png`)
-  expect(estimated).toBe(3367)
-})

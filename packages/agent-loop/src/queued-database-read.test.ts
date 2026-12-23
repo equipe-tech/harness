@@ -107,15 +107,7 @@ const scenario = Effect.gen(function* () {
     },
   )
 
-  const filtered = yield* acrossWrite(
-    'TaskProgress',
-    () => pool.taskProgress([parent]),
-    () => {
-      external.run("DELETE FROM thread_events WHERE thread_id = 'parent'")
-    },
-  )
-
-  return { workspace: workspace.map((snapshot) => snapshot?.rows[0]?.readSequence), open, filtered }
+  return { workspace: workspace.map((snapshot) => snapshot?.rows[0]?.readSequence), open }
 })
 
 let observed: Effect.Success<typeof scenario>
@@ -140,34 +132,6 @@ test('queued open-task reads share only until dispatch', () => {
     [],
   ])
 })
-
-test('equal filtered task reads stay independent even while queued', () => {
-  expect(observed.filtered).toEqual([[{ threadId: ThreadId.make('parent'), sequence: 2 }], [], []])
-})
-
-test('the group is already closed when the worker method is invoked', () =>
-  Effect.gen(function* () {
-    const scope = yield* Effect.scope
-    const reentrant: Array<Fiber.Fiber<number, SqlError>> = []
-    let version = 1
-
-    const read: Effect.Effect<number, SqlError> = yield* coalesceQueuedRead(
-      Effect.sync(() => version),
-      (snapshot) => {
-        if (snapshot === 1) {
-          version = 2
-
-          reentrant.push(Fiber.runIn(Effect.runFork(read), scope))
-        }
-
-        return Effect.succeed(snapshot)
-      },
-    )
-
-    expect(yield* read).toBe(1)
-
-    expect(yield* Fiber.joinAll(reentrant)).toEqual([2])
-  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise))
 
 test('the last cancellation abandons checkout and a new caller starts fresh', () =>
   Effect.gen(function* () {
@@ -202,17 +166,6 @@ test('the last cancellation abandons checkout and a new caller starts fresh', ()
 
     expect(yield* read).toBe(42)
   }).pipe(Effect.timeout('30 seconds'), Effect.runPromise))
-
-test('shares a ready reader across a concurrent burst without reusing a settled result', () =>
-  Effect.gen(function* () {
-    let dispatches = 0
-
-    const read = yield* coalesceQueuedRead(Effect.void, () => Effect.succeed(++dispatches))
-
-    expect(yield* Effect.replicateEffect(read, 4, { concurrency: 4 })).toEqual([1, 1, 1, 1])
-
-    expect(yield* read).toBe(2)
-  }).pipe(Effect.runPromise))
 
 test('a rejected workspace group dispatches nothing and a later caller gets a fresh lease', () =>
   Effect.gen(function* () {

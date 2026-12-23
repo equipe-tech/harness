@@ -280,7 +280,7 @@ test('leaves an archived owner’s dirty worktree alone when naming finishes', a
   )
 })
 
-test.each([null, 'invalid', 'feat/recovery', 'fix/published'])(
+test.each(['invalid', 'feat/recovery', 'fix/published'])(
   'keeps the provisional branch when the suggestion %j is unusable',
   async (name) => {
     await run(

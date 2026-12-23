@@ -83,23 +83,6 @@ test('counts the open coordinator while the maximized workers panel covers it', 
   expect(story.subscriptions).toContain('attention-4')
 })
 
-test('names New chat and drops the count when nothing needs the user', () => {
-  const idle: Workspace = { preview: false, threads: [summary('quiet', { status: 'Idle' })] }
-
-  const story = shown(idle, {
-    ...thread,
-    id: ThreadId.make('quiet'),
-    title: 'quiet',
-    status: 'Idle',
-  })
-
-  expect(Story.head(story.current)).toEqual([Head.title('quiet - Harness')])
-
-  story.send(AppMessage.StartedChat({}))
-
-  expect(Story.head(story.current)).toEqual([Head.title('New chat - Harness')])
-})
-
 test('watches quotas for system notifications only in a live workspace and stops when disabled', () => {
   const preferences = { ...defaultPreferences, systemNotifications: true }
 

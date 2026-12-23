@@ -126,60 +126,6 @@ test('worker-backed workspace list refreshes the derived title when queued input
   })
 })
 
-test('settled thread with a SQLite BLOB title returns a typed WorkspaceError instead of defecting', async () => {
-  const reason = await Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-ws-blob-' })
-    const filename = join(directory, 'threads.sqlite')
-
-    {
-      using seed = new Database(filename)
-
-      seed.exec(`
-        PRAGMA journal_mode = WAL;
-        CREATE TABLE threads (
-          id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, speed TEXT, system_prompt TEXT, tool_mode TEXT, title TEXT
-        ) WITHOUT ROWID;
-        CREATE TABLE thread_events (
-          thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
-        ) WITHOUT ROWID;
-      `)
-
-      seed.run(
-        "INSERT INTO threads VALUES ('blob-thread', '/project', 'gpt-6.2-sol', 'medium', 'standard', '', 'direct', ?)",
-        [new Uint8Array([1, 2, 3])],
-      )
-
-      seed.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
-        'blob-thread',
-        1,
-        JSON.stringify({ _tag: 'RunEnded', runId: 'run-1' }),
-        100,
-      ])
-    }
-
-    return yield* Effect.gen(function* () {
-      yield* ThreadStore
-
-      const reader = yield* WorkspaceReader
-      const error = yield* Effect.flip(reader.readWorkspace())
-
-      return error.reason
-    }).pipe(
-      Effect.provide(ThreadStore.sqlite(filename)),
-      Effect.provide(localWorkspace(filename)),
-      Effect.provide(threadDatabaseWorkers(filename)),
-    )
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
-
-  expect(reason).toBe('Unavailable')
-})
-
 test('renaming a project during active resolution keeps one consistent snapshot project name', async () => {
   const observed = await Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem

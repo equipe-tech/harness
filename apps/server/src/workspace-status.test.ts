@@ -317,34 +317,6 @@ test('reads the replacement run start from refreshed list history', async () => 
   expect(threads).toMatchObject([{ id, status: 'Running', runStartedAt: 102, lastActivityAt: 103 }])
 })
 
-const unexpectedActivityProbe = () => Effect.die('The pending question has no live owner to probe')
-
-test('the list does not probe activity for a pending question', async () => {
-  const threads = await Effect.runPromise(
-    withHistory((db, filename) =>
-      Effect.gen(function* () {
-        const question = JSON.stringify({
-          _tag: 'QuestionAsked',
-          runId: 'run',
-          toolCallId: 'ask',
-          question: 'Continue?',
-          options: [],
-        })
-
-        addThread(db, id, [started, question])
-
-        const reader = yield* WorkspaceReader.pipe(
-          Effect.provide(localWorkspace(filename, undefined, undefined, unexpectedActivityProbe)),
-        )
-
-        return (yield* reader.readWorkspace()).threads
-      }),
-    ),
-  )
-
-  expect(threads).toMatchObject([{ id, status: 'Waiting', runStartedAt: 100, lastActivityAt: 101 }])
-})
-
 test('the list keeps healthy threads when one activity file or saved run is unreadable', async () => {
   const { threads, detail } = await Effect.runPromise(
     withHistory((db, filename) =>

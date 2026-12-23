@@ -56,7 +56,7 @@ const decodeTask = Schema.decodeUnknownSync(
 const yaml = <A>(path: string, decode: (value: unknown) => A) =>
   Effect.promise(async () => decode(Bun.YAML.parse(await Bun.file(path).text())))
 
-export const corpus = (data: unknown) => {
+const corpus = (data: unknown) => {
   const { sessions } = decodeSessions(data)
   const events: Array<ThreadEventData> = []
   const sources = new Map<number, string>()
@@ -100,7 +100,7 @@ export const corpus = (data: unknown) => {
 
 type Corpus = ReturnType<typeof corpus>
 
-export const factLinks = (data: unknown, known: ReadonlySet<string>) => {
+const factLinks = (data: unknown, known: ReadonlySet<string>) => {
   const { facts } = decodeFacts(data)
   const links = new Map(facts.map(({ id, source_session_ids }) => [id, source_session_ids]))
 
@@ -138,7 +138,7 @@ const loadTasks = Effect.fnUntraced(function* (root: string, persona: string, so
   )
 })
 
-export const evidenceSummary = () => {
+const evidenceSummary = () => {
   const elapsed: Array<number> = []
   let any = 0
   let all = 0

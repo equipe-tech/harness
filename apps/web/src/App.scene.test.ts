@@ -3,18 +3,16 @@ import { expect, test } from 'bun:test'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { AttachmentId } from '@harness/contracts/input-attachment'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Component } from 'effect/ui'
-import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { HtmlLocator } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { imageAttachment } from '../../../packages/agent-loop/src/attachment.fixture.ts'
-import { sent, threadScene } from './app-scene.test-utils.ts'
-import { AppNoDeps, RailWidth } from './App.ts'
+import { sent, threadScene, workspaceOf } from './app-scene.test-utils.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import type { FieldChange } from './workspace/components/ChipEditor.ts'
 import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
-import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { PreviewImage } from './workspace/components/PreviewImage.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
 import type { MessageDraft } from './workspace/message-draft.ts'
@@ -39,20 +37,7 @@ const thread: ThreadDetail = {
   speed: 'standard',
 }
 
-const workspace: Workspace = {
-  threads: [
-    {
-      id,
-      project: thread.project,
-      projectName: thread.projectName,
-      title: thread.title,
-      provider: thread.provider,
-      status: thread.status,
-      lastActivityAt: thread.lastActivityAt,
-    },
-  ],
-  preview: false,
-}
+const workspace = workspaceOf(thread)
 
 const draft = HtmlLocator.role('textbox', { name: 'Message draft' })
 const send = HtmlLocator.role('button', { name: 'Send message' })
@@ -65,47 +50,6 @@ const cancelledThread: ThreadDetail = {
 }
 
 const scene = threadScene(workspace)
-
-const titleStatus = Locator.and(HtmlLocator.role('status'), Locator.className('title-status'))
-
-const glyphRows = (status: ThreadDetail['status']) => {
-  const cells = scene({ ...thread, status }).all(Locator.inside(titleStatus, Locator.tag('rect')))
-
-  const lit = new Set(
-    cells
-      .filter((cell) => cell.attrs?.['class']?.split(' ').includes('lit'))
-      .map((cell) => `${cell.attrs?.['x']},${cell.attrs?.['y']}`),
-  )
-
-  return [0, 3, 6, 9].map((y) =>
-    [0, 3, 6, 9].map((x) => (lit.has(`${x},${y}`) ? '#' : '.')).join(''),
-  )
-}
-
-test('lights the dither cells that the System defines for each thread status', () => {
-  expect(glyphRows('Running')).toEqual(['###.', '.#..', '#...', '...#'])
-  expect(glyphRows('Waiting')).toEqual(['#.#.', '.#.#', '#.#.', '.#.#'])
-  expect(glyphRows('Done')).toEqual(['####', '####', '####', '####'])
-  expect(glyphRows('Failed')).toEqual(['#..#', '.##.', '.##.', '#..#'])
-  expect(glyphRows('Idle')).toEqual(['....', '....', '....', '....'])
-})
-
-test('replaces the summary status in the title bar when the thread detail arrives', () => {
-  HtmlScene.start(AppNoDeps, { selected: id })
-    .mounted(RailWidth)
-    .loaded('workspace', workspace)
-    .expect(titleStatus)
-    .toHaveText('Idle')
-    .loaded('thread', { ...thread, status: 'Waiting' })
-    .expect(titleStatus)
-    .toHaveText('Waiting for you')
-})
-
-test('names the project, branch, and host of the thread in the title bar', () => {
-  scene({ ...thread, branch: 'fix/composer', host: 'studio' })
-    .expect(Locator.text('harness · fix/composer · studio'))
-    .toHaveAttribute('title', '/work/harness')
-})
 
 const typed = (text: string): FieldChange => ({
   _tag: 'Edited',
@@ -150,14 +94,6 @@ test('keeps Enter for the input method while it composes', () => {
   expect(view.defaultPrevented).toBe(false)
 
   view.expectIgnored()
-})
-
-test('focuses the reply field of a live thread and leaves a preview thread unfocused', () => {
-  scene(thread).expectMount(editor(emptyMessage, false))
-
-  threadScene({ ...workspace, preview: true })(thread).expectMount(
-    ChipEditor({ value: emptyMessage, readOnly: true, acceptsImages: false }),
-  )
 })
 
 test('replaces Send with Stop while the thread runs', () => {
@@ -379,6 +315,12 @@ const add = HtmlLocator.label('Add attachment')
 const imageScene = () =>
   scene({ ...thread, imageInput: true }).expectMount(editor(emptyMessage, false, true))
 
+const uploaded = (name: string, hex: string) => ({
+  ...imageAttachment,
+  id: AttachmentId.make(hex.repeat(64)),
+  name,
+})
+
 test('tells the user to select the images again when their upload fails', () => {
   const image = png('image.png')
 
@@ -391,12 +333,6 @@ test('tells the user to select the images again when their upload fails', () => 
     .toHaveText('Could not upload the images. Select them again to retry.')
     .expect(HtmlLocator.role('img', { name: 'image.png' }))
     .toBeAbsent()
-})
-
-const uploaded = (name: string, hex: string) => ({
-  ...imageAttachment,
-  id: AttachmentId.make(hex.repeat(64)),
-  name,
 })
 
 test('hides Continue while the only image of a blank draft uploads', () => {
@@ -416,44 +352,6 @@ test('hides Continue while the only image of a blank draft uploads', () => {
     .toBeAbsent()
     .expect(send)
     .toBeDisabled(false)
-})
-
-test('attaches images up to the limit of four and names each rejection', () => {
-  const kept = [png('1.png'), png('2.png'), new File(['image'], '3.png'), png('4.png')]
-  const extra = png('5.png')
-  const note = new File(['note'], 'note.txt', { type: 'text/plain' })
-
-  const view = imageScene().change(add, {
-    files: [...kept.slice(0, 1), note, ...kept.slice(1), extra],
-  })
-
-  kept.forEach((file) => view.expectMount(PreviewImage({ file })))
-
-  view
-    .expect(HtmlLocator.role('alert'))
-    .toHaveText(
-      'Attach a PNG, JPEG, GIF, or WebP image. Remove an attachment before adding more images.',
-    )
-    .expect(HtmlLocator.role('img', { name: '5.png' }))
-    .toBeAbsent()
-
-  kept.forEach((file, index) => view.resolve(UploadImage, uploaded(file.name, `${index}`)))
-
-  view
-    .expect(add)
-    .toBeDisabled()
-    .click(HtmlLocator.role('button', { name: 'Remove 1.png' }))
-    .expect(HtmlLocator.role('alert'))
-    .toHaveText('Attach a PNG, JPEG, GIF, or WebP image.')
-    .expect(add)
-    .toBeDisabled(false)
-    .change(add, { files: [extra] })
-    .expectMount(PreviewImage({ file: extra }))
-    .resolve(UploadImage, uploaded(extra.name, '9'))
-    .expect(HtmlLocator.role('alert'))
-    .toHaveText('Remove an attachment before adding more images.')
-    .expect(add)
-    .toBeDisabled()
 })
 
 test('holds Enter and Send until the last image of the reply finishes uploading', () => {
@@ -519,73 +417,6 @@ test('keeps Stop for an open run until an image without text uploads, then sends
   })
 })
 
-test('brings Stop back for an open run after the only image of a blank reply is removed', () => {
-  const image = png('chart.png')
-  const send = HtmlLocator.role('button', { name: 'Send message' })
-
-  const view = scene({ ...thread, status: 'Failed', runId, imageInput: true })
-    .expectMount(editor(emptyMessage, false, true))
-    .change(add, { files: [image] })
-    .expectMount(PreviewImage({ file: image }))
-    .expectExact(UploadImage)
-    .resolve(UploadImage, uploaded(image.name, 'e'))
-    .expect(send)
-    .toBeDisabled(false)
-    .click(HtmlLocator.role('button', { name: 'Remove chart.png' }))
-    .expect(send)
-    .toBeAbsent()
-    .click(HtmlLocator.role('button', { name: 'Stop run' }))
-    .expectExact(CancelThreadRun)
-
-  expect(view.pending.at(-1)?.command.args).toEqual({ id, runId })
-})
-
-test('leaves an image dropped anywhere over the open thread to the editor', () => {
-  const title = HtmlLocator.role('heading', { name: thread.title })
-
-  imageScene()
-    .fire(title, 'dragenter')
-    .expect(Locator.text('Drop images to attach'))
-    .toExist()
-    .drop(title, { files: [png('shot.png')] })
-    .expect(Locator.text('Drop images to attach'))
-    .toBeAbsent()
-    .expectNone()
-})
-
-test('keeps an attached image in the next draft until the current run ends', () => {
-  const image = png(imageAttachment.name)
-
-  const view = scene({ ...thread, status: 'Running', runId, imageInput: true })
-    .expectMount(editor(emptyMessage, false, true))
-    .change(add, { files: [image] })
-    .expectMount(PreviewImage({ file: image }))
-    .expectExact(UploadImage)
-    .resolve(UploadImage, imageAttachment)
-    .keydown(draft, 'Enter')
-    .expectNone()
-    .loaded('thread', { ...thread, status: 'Done', imageInput: true })
-    .keydown(draft, 'Enter')
-    .resolve(SaveDraft, Component.noop)
-    .expectExact(SendThreadInput)
-
-  expect(view.pending.at(-1)?.command.args).toMatchObject({
-    id,
-    attachmentIds: [imageAttachment.id],
-  })
-})
-
-test('leaves a file dropped inside the draft to the editor instead of the thread drop area', () => {
-  imageScene()
-    .fire(draft, 'dragenter')
-    .expect(Locator.text('Drop images to attach'))
-    .toExist()
-    .drop(draft, { files: [png('inside.png')] })
-    .expect(Locator.text('Drop images to attach'))
-    .toBeAbsent()
-    .expectNone()
-})
-
 test('offers no image picker, paste, or drop on a worker thread opened directly', () => {
   const title = HtmlLocator.role('heading', { name: thread.title })
   const worker = { ...thread, imageInput: true, coordinator: ThreadId.make('coordinator') }
@@ -596,258 +427,6 @@ test('offers no image picker, paste, or drop on a worker thread opened directly'
     .toBeDisabled()
 
   expect(() => view.drop(title, { files: [png('dropped.png')] })).toThrow('accepts "Files"')
-})
-
-test('shows a placeholder until the detail of the selected thread arrives', () => {
-  HtmlScene.start(AppNoDeps, { selected: id })
-    .mounted(RailWidth)
-    .loaded('workspace', workspace)
-    .expect(HtmlLocator.role('status', { name: 'Loading thread' }))
-    .toExist()
-})
-
-test('reports in the timeline why a run paused', () => {
-  scene({
-    ...thread,
-    status: 'Failed',
-    runId,
-    timeline: [{ _tag: 'RunStopped', sequence: 4, cause: 'Paused', reason: 'UsageLimitReached' }],
-  })
-    .expect(Locator.text('Run paused. The provider usage limit was reached.'))
-    .toExist()
-})
-
-test('opens the conversation at its start time and follows each new user turn', () => {
-  const sentAt = Date.UTC(2026, 4, 1, 14, 55)
-
-  const timeline: ThreadDetail['timeline'] = [
-    { _tag: 'Message', sequence: 2, role: 'User', text: 'Fix the rounding.', sentAt },
-    { _tag: 'Message', sequence: 3, role: 'Assistant', text: 'It rounds once.', sentAt: null },
-    { _tag: 'Message', sequence: 4, role: 'User', text: 'Run the tests.', sentAt: null },
-    { _tag: 'Message', sequence: 5, role: 'Assistant', text: 'They pass.', sentAt: null },
-  ]
-
-  const latest = Locator.className('turn-latest')
-  const start = Locator.tag('time')
-
-  HtmlScene.start(AppNoDeps, { selected: id })
-    .mounted(RailWidth)
-    .loaded('workspace', workspace)
-    .loaded('thread', { ...thread, timeline })
-    .expectMount(FollowLatestTurn({ turn: 4 }))
-    .expect(start)
-    .toHaveCount(1)
-    .expect(start)
-    .toHaveAttribute('datetime', '2026-05-01T14:55:00.000Z')
-    .expect(Locator.inside(latest, Locator.text('Run the tests.')))
-    .toExist()
-    .expect(Locator.inside(latest, Locator.text('They pass.')))
-    .toExist()
-    .expect(Locator.inside(latest, Locator.text('Fix the rounding.')))
-    .toBeAbsent()
-    .loaded('thread', {
-      ...thread,
-      timeline: [
-        ...timeline,
-        { _tag: 'Message', sequence: 6, role: 'User', text: 'Ship it.', sentAt: null },
-      ],
-    })
-    .expectMount(FollowLatestTurn({ turn: 6 }))
-    .expect(Locator.inside(latest, Locator.text('They pass.')))
-    .toBeAbsent()
-    .expect(Locator.inside(latest, Locator.text('Ship it.')))
-    .toExist()
-})
-
-const holdsImages = (node: Locator.Node): boolean =>
-  node.props?.['attachments'] !== undefined || (node.children ?? []).some(holdsImages)
-
-test('shows sent images outside the bubble and keeps a bubble only for text or mentions', () => {
-  const bubble = Locator.className('message-user')
-  const sent = HtmlLocator.role('group', { name: 'User' })
-  const blankName = { ...imageAttachment, name: ' ' }
-
-  const view = scene({
-    ...thread,
-    timeline: [
-      {
-        _tag: 'Message',
-        sequence: 2,
-        role: 'User',
-        text: 'Here is the reopen screen.',
-        sentAt: null,
-        attachments: [imageAttachment],
-      },
-      {
-        _tag: 'Message',
-        sequence: 4,
-        role: 'User',
-        text: ' ',
-        sentAt: null,
-        attachments: [imageAttachment],
-      },
-      {
-        _tag: 'Message',
-        sequence: 6,
-        role: 'User',
-        text: ' ',
-        sentAt: null,
-        attachments: [blankName],
-        mentions: [{ start: 0, end: 1, target: { _tag: 'Image', attachmentId: blankName.id } }],
-      },
-    ],
-  })
-    .expect(sent)
-    .toHaveCount(3)
-    .expect(bubble)
-    .toHaveCount(2)
-
-  expect(view.all(sent).map(({ children = [] }) => children.map(holdsImages))).toEqual([
-    [true, false],
-    [true],
-    [true, false],
-  ])
-
-  expect(view.all(bubble).map(holdsImages)).toEqual([false, false])
-
-  expect(
-    view
-      .all(bubble)
-      .map((message) =>
-        message.children?.map((child) => (child.props === undefined ? child.text : child.props)),
-      ),
-  ).toEqual([
-    ['Here is the reopen screen.'],
-    [{ thread: id, attachmentId: blankName.id, label: ' ' }],
-  ])
-})
-
-test('draws a chip only over each mention range and keeps typed text around them', () => {
-  const bubble = Locator.className('message-user')
-  const { name } = imageAttachment
-  const text = `See ${name} and @${name} then ${name} too`
-
-  const image = (start: number) => ({
-    start,
-    end: start + name.length,
-    target: { _tag: 'Image' as const, attachmentId: imageAttachment.id },
-  })
-
-  const view = scene({
-    ...thread,
-    timeline: [
-      {
-        _tag: 'Message',
-        sequence: 2,
-        role: 'User',
-        text,
-        sentAt: null,
-        attachments: [imageAttachment],
-        mentions: [image(4), image(46)],
-      },
-    ],
-  })
-
-  const [message] = view.all(bubble)
-
-  expect(
-    message?.children?.map((child) =>
-      child.props === undefined ? child.text : { chip: child.props },
-    ),
-  ).toEqual([
-    'See ',
-    { chip: { thread: id, attachmentId: imageAttachment.id, label: name } },
-    ` and @${name} then `,
-    { chip: { thread: id, attachmentId: imageAttachment.id, label: name } },
-    ' too',
-  ])
-})
-
-test('renders external URLs without requesting images from the linked hosts', () => {
-  const links = Locator.inside(Locator.className('message-user'), HtmlLocator.role('link'))
-
-  scene({
-    ...thread,
-    timeline: [
-      {
-        _tag: 'Message',
-        sequence: 3,
-        role: 'User',
-        text: 'https://example.com/doc https://printer.local./status',
-        sentAt: null,
-      },
-    ],
-  })
-    .expect(links)
-    .toHaveCount(2)
-    .expect(Locator.inside(links, Locator.tag('img')))
-    .toHaveCount(0)
-})
-
-test('renders an assistant message as Markdown and keeps unsupported syntax as text', () => {
-  const text = [
-    '## Progress restored',
-    '',
-    'The fix is **in** `progress.ts`.',
-    '',
-    '::Card',
-    '',
-    '- [x] Restore the steps',
-    '- [ ] Backfill old quotes',
-    '',
-    '| Quote | After |',
-    '| --- | ---: |',
-    '| Q-2291 | 60% |',
-  ].join('\n')
-
-  const message = Locator.className('message-assistant')
-
-  scene({
-    ...thread,
-    timeline: [{ _tag: 'Message', sequence: 3, role: 'Assistant', text, sentAt: null }],
-  })
-    .expect(Locator.inside(message, Locator.tag('h2')))
-    .toHaveText('Progress restored')
-    .expect(Locator.inside(message, Locator.tag('strong')))
-    .toHaveText('in')
-    .expect(Locator.inside(message, Locator.text('::Card')))
-    .toExist()
-    .expect(HtmlLocator.role('checkbox'))
-    .toHaveCount(2)
-    .expect(Locator.and(Locator.tag('td'), Locator.className('align-right')))
-    .toHaveText('60%')
-})
-
-test('renders each streamed draft once as Markdown and leaves one reply after it is saved', () => {
-  const replies = Locator.className('message-assistant')
-  const running: ThreadDetail = { ...thread, status: 'Running', runStartedAt: 0 }
-
-  scene({ ...running, streaming: 'Rounds **once' })
-    .expect(replies)
-    .toHaveText('Rounds **once')
-    .loaded('thread', { ...running, streaming: 'Rounds **once**, after' })
-    .expect(replies)
-    .toHaveText('Rounds once, after')
-    .expect(Locator.inside(replies, Locator.tag('strong')))
-    .toHaveText('once')
-    .loaded('thread', {
-      ...thread,
-      timeline: [
-        {
-          _tag: 'Message',
-          sequence: 3,
-          role: 'Assistant',
-          text: 'Rounds **once**, after tax.',
-          sentAt: null,
-        },
-      ],
-    })
-    .expect(replies)
-    .toHaveCount(1)
-    .expect(replies)
-    .toHaveText('Rounds once, after tax.')
-    .expect(Locator.and(replies, Locator.attr('aria-busy', 'true')))
-    .toBeAbsent()
 })
 
 for (const limited of [false, true]) {

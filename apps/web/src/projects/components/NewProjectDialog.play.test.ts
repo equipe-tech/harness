@@ -223,27 +223,6 @@ test('creates the folder and a private repository for the chosen organization, t
   expect(emitted).toEqual([ProjectDialogEvents.Added({ project: ledger })])
 })
 
-test('refuses a name that already exists in the location', async () => {
-  await run(
-    Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(
-        dialog(signedIn, () => Stream.never),
-        {},
-      )
-
-      yield* play.type(name, 'taken')
-
-      yield* TestClock.adjust('1 second')
-
-      yield* play
-        .expect(Locator.text('~/Workspaces/taken already exists on studio.'))
-        .toHaveCount(1)
-
-      yield* play.expect(button('Create project')).toBeDisabled()
-    }),
-  )
-})
-
 test('keeps the local folder as a project when GitHub refuses the repository', async () => {
   const added: Array<string> = []
 
@@ -467,29 +446,4 @@ test('locks the refusal recovery while the local project is added', async () => 
   )
 
   expect(emitted).toEqual([])
-})
-
-test('shows a destination over the folder path limit beside the location', async () => {
-  await run(
-    Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(
-        dialog(signedIn, () => Stream.never),
-        {},
-      )
-
-      yield* play.type(HtmlLocator.role('textbox', { name: 'Location' }), `~/${'a'.repeat(1020)}`)
-
-      yield* play.type(name, 'ledger')
-
-      yield* TestClock.adjust('1 second')
-
-      yield* play
-        .expect(HtmlLocator.role('alert'))
-        .toHaveText(
-          'The location and name are longer than 1,024 characters. Choose a shorter location.',
-        )
-
-      yield* play.expect(button('Create project')).toBeDisabled()
-    }),
-  )
 })

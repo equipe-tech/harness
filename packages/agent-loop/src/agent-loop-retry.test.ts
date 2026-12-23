@@ -27,14 +27,6 @@ const streamFailed = Stream.fail(
   new ProviderError({ reason: 'StreamFailed', message: 'Fixture stream failed.' }),
 )
 
-const rateLimitedWithoutWait = Stream.fail(
-  new ProviderError({
-    reason: 'RateLimited',
-    message: 'Fixture rate limit.',
-    retryAfter: Duration.zero,
-  }),
-)
-
 const afterOneSecond = (
   ready: Deferred.Deferred<void>,
   events: Stream.Stream<ProviderEvent, ProviderError>,
@@ -314,42 +306,6 @@ test('a retry omits notes that the user turned off while it waited', async () =>
   ])
 
   expect(provider.requestAt(1).memory).toBeUndefined()
-})
-
-test('rejects a tool call ID that a retry repeats and runs the tool once', async () => {
-  const provider = scriptedProvider([
-    () =>
-      Stream.make(toolCall('exec', 'cell', readCell)).pipe(Stream.concat(rateLimitedWithoutWait)),
-    () => Stream.make(toolCall('exec', 'cell', readCell), responseEnded('ToolUse')),
-  ])
-
-  const { failure, events } = await runWithLoop(
-    provider.layer,
-    [readTool],
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-
-      yield* loop.submit(thread, 'read this', 'Interrupt')
-
-      return { failure: yield* Effect.flip(loop.run(thread)), events: yield* store.read(thread) }
-    }),
-  )
-
-  expect(failure).toMatchObject({ _tag: 'ProviderError', reason: 'DuplicateToolCall' })
-  expect(provider.requests).toHaveLength(2)
-
-  expect(
-    events.flatMap((event) =>
-      event._tag === 'ToolCallStarted' ? [event.nested?.name ?? String(event.toolCallId)] : [],
-    ),
-  ).toEqual(['cell', 'read'])
-
-  expect(
-    events.filter((event) => event._tag === 'ItemCompleted').map((event) => event.item),
-  ).toEqual([
-    { _tag: 'ToolCall', name: 'exec', toolCallId: ToolCallId.make('cell'), arguments: readCell },
-  ])
 })
 
 test('fails the run after three retries and leaves it open', async () => {

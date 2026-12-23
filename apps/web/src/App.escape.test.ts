@@ -5,12 +5,11 @@ import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
 
-import { threadScene } from './app-scene.test-utils.ts'
+import { blankEditor, threadScene } from './app-scene.test-utils.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import type { Preferences } from './settings/preferences.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { CancelThreadRun } from './workspace/components/Composer.ts'
-import { emptyMessage } from './workspace/message-draft.ts'
 
 const id = ThreadId.make('thread-escape')
 const runId = RunId.make('run-escape')
@@ -47,13 +46,6 @@ const workspace: Workspace = {
   preview: false,
 }
 
-const blankEditor = ChipEditor({
-  value: emptyMessage,
-  readOnly: false,
-  acceptsImages: false,
-  autofocus: true,
-})
-
 const opened = (detail: ThreadDetail, preferences?: Preferences) =>
   threadScene(workspace, preferences)(detail).expectMount(blankEditor)
 
@@ -62,7 +54,6 @@ const stopping = (detail: ThreadDetail) =>
 
 const draft = HtmlLocator.role('textbox', { name: 'Message draft' })
 const commands = HtmlLocator.role('listbox', { name: 'Commands' })
-const sidebarToggle = HtmlLocator.role('button', { name: 'Toggle workspace sidebar' })
 
 test('stops the running agent on a plain Escape in the composer once, when the setting is on', () => {
   const view = stopping(running)
@@ -119,20 +110,6 @@ test('closes the composer drawer before Escape stops the run', () => {
     .expect(commands)
     .toBeAbsent()
     .keydown(draft, 'Escape')
-    .expectExact(CancelThreadRun)
-})
-
-test('closes the open sidebar panel before Escape stops the run', () => {
-  stopping(running)
-    .mediaQuery('(max-width: 760px)', true)
-    .click(sidebarToggle)
-    .expect(sidebarToggle)
-    .toHaveAttribute('aria-expanded', 'true')
-    .fireDocument('keydown', { key: 'Escape', editable: true })
-    .expectNone()
-    .expect(sidebarToggle)
-    .toHaveAttribute('aria-expanded', 'false')
-    .fireDocument('keydown', { key: 'Escape' })
     .expectExact(CancelThreadRun)
 })
 

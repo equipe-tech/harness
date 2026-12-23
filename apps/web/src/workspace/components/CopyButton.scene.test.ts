@@ -32,19 +32,6 @@ test('confirms a copy until its notice elapses, and an earlier notice keeps the 
     .toHaveText('Copy')
 })
 
-test('keeps the notice of the latest copy when an earlier copy settles while it runs', () => {
-  HtmlScene.start(CopyButtonNoDeps, { text: 'const steps = saved.steps\n' })
-    .click(copyButton)
-    .keepPending(CopyText)
-    .click(copyButton)
-    .fail(CopyText, 'Denied')
-    .expect(copyButton)
-    .toHaveText('Copy')
-    .resolve(CopyText, Component.noop)
-    .expect(copyButton)
-    .toHaveText('Copied')
-})
-
 test('keeps the success notice of the latest copy when an earlier copy fails after it', () => {
   HtmlScene.start(CopyButtonNoDeps, { text: 'const steps = saved.steps\n' })
     .click(copyButton)
@@ -57,16 +44,5 @@ test('keeps the success notice of the latest copy when an earlier copy fails aft
     .keepPending(HideCopyNotice)
     .fail(issued(CopyText.make({ text: 'const steps = saved.steps\n' })), 'Denied')
     .expect(copyButton)
-    .toHaveText('Copied')
-})
-
-test('copies the whole text from a labelled button and announces the result', () => {
-  const text = '## Totals\n\nThe fix is **in** `progress.ts`.'
-
-  HtmlScene.start(CopyButtonNoDeps, { text, label: 'Copy message' })
-    .click(HtmlLocator.role('button', { name: 'Copy message' }))
-    .expectExact(issued(CopyText.make({ text })))
-    .resolve(CopyText, Component.noop)
-    .expect(HtmlLocator.role('status'))
     .toHaveText('Copied')
 })

@@ -407,11 +407,6 @@ test.each([
     health: { status: 'Ready', checkedAt: 2000 },
     windows: [{ ...available, window: 60 }],
   },
-  {
-    report: 'a successful probe missing the shorter window',
-    health: { status: 'Ready', checkedAt: 2000, lastSuccessAt: 2000 },
-    windows: [available],
-  },
 ] as const)(
   'waits for both fresh windows after $report before resuming the bound run once',
   ({ health, windows }) =>

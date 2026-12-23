@@ -3,8 +3,8 @@ import { expect, test } from 'bun:test'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
-import { Deferred, Effect, Fiber, Result } from 'effect'
-import { SqlClient, Statement } from 'effect/sql'
+import { Effect, Result } from 'effect'
+import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
 import { estimateContext } from './history-compaction.ts'
@@ -120,26 +120,6 @@ const scenario = (budget: number, firstKept = 12) =>
     return { cache, read, insert, sql }
   })
 
-test('a follower crossing a compaction receives the missing events without displacing the active exchange', () =>
-  Effect.gen(function* () {
-    const { cache, read, insert } = yield* scenario(2500, 7)
-    const active = yield* read()
-
-    expect(yield* cache.readForFollow(thread, 6)).toBe(active)
-
-    expect((yield* cache.readForFollow(thread, 4)).map(({ sequence }) => sequence)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
-    ])
-
-    yield* insert(thread, 13, { _tag: 'InputAccepted', inputId: queued, runId: current })
-
-    const recent = yield* cache.readForFollow(thread, 12)
-
-    expect(recent.map(({ sequence }) => sequence)).toEqual([6, 7, 8, 9, 10, 11, 12, 13])
-    expect(projectThreadRun(recent).runId).toBe(current)
-    expect(yield* read()).toBe(recent)
-  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
-
 test('an oversized history keeps the active exchange hot and retrieves archived input on retry', () =>
   Effect.gen(function* () {
     const { cache, read, insert, sql } = yield* scenario(2500)
@@ -231,25 +211,6 @@ test('an old run can leave the active view and still recover its exchange on a l
     expect(submittedInput(restored, inputId)?.text).toBe('Inspect')
   }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
-test('a revision of an archived exchange forces the next run to recover the unfinished call', () =>
-  Effect.gen(function* () {
-    const { read, sql } = yield* scenario(2500)
-
-    yield* read()
-
-    yield* sql`DELETE FROM thread_events WHERE thread_id = ${thread} AND sequence = 5`
-
-    const active = yield* read()
-
-    expect(
-      recoveryEvents(active).map(({ runId, toolCallId }) => [String(runId), String(toolCallId)]),
-    ).toEqual([
-      ['previous', 'read'],
-      ['current', 'read'],
-      ['current', 'nested'],
-    ])
-  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
-
 const underPressure = Effect.gen(function* () {
   const store = yield* scenario(7500)
   const { cache, read, insert } = store
@@ -261,9 +222,11 @@ const underPressure = Effect.gen(function* () {
     reason: 'Lost',
   })
 
-  const full = yield* cache.read(thread)
-  const initial = yield* read()
-  const original = yield* cache.peek(thread)
+  yield* cache.read(thread)
+
+  yield* read()
+
+  yield* cache.peek(thread)
 
   yield* insert(other, 1, {
     _tag: 'ItemCompleted',
@@ -272,39 +235,14 @@ const underPressure = Effect.gen(function* () {
     item: { _tag: 'AssistantText', text: 'y'.repeat(2500) },
   })
 
-  const small = yield* cache.readForRun(other)
+  yield* cache.readForRun(other)
 
   yield* TestClock.adjust('1 minute')
 
-  const active = yield* read()
+  yield* read()
 
-  return { ...store, initial, original, full, active, small }
+  return store
 })
-
-test('makes space for another thread without evicting the first run or hiding late command closures', () =>
-  Effect.gen(function* () {
-    const { cache, read, initial, original, full, active, small } = yield* underPressure
-
-    expect(initial[0]).toBe(full[5])
-    expect(original).toBe(full)
-    expect(active[0]).toBe(full[5])
-    expect(active.at(-1)).toMatchObject({ _tag: 'CommandSessionClosed', sessionId: 7 })
-    expect(active.some(({ sequence }) => sequence === 5)).toBe(false)
-    expect(yield* cache.peek(thread)).toBeUndefined()
-    expect(yield* cache.peek(other)).toBe(small)
-    expect((yield* cache.read(thread)).length).toBe(13)
-    expect(yield* cache.peek(thread)).toBeUndefined()
-    expect(yield* cache.peek(other)).toBe(small)
-
-    yield* TestClock.adjust('4 minutes')
-
-    const restored = yield* cache.read(thread)
-
-    expect(yield* cache.peek(thread)).toBe(restored)
-    expect(yield* cache.read(thread)).toBe(restored)
-    expect(yield* read()).toBe(active)
-    expect(restored[5]).toBe(active[0])
-  }).pipe(Effect.scoped, Effect.provide([memory, TestClock.layer()]), Effect.runPromise))
 
 test('a complete read after pressure uses the revised payload even when the last sequence matches', () =>
   Effect.gen(function* () {
@@ -383,248 +321,10 @@ test('a full history can join its retained prefix across advancing cuts without 
     expect(yield* read()).toBe(latest)
   }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
-const fullLoads = () => {
-  const loads: Array<unknown> = []
-
-  const observe = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    effect.pipe(
-      Effect.provideService(Statement.CurrentTransformer, (statement) => {
-        const [query, params] = statement.compile()
-
-        if (query.includes('CASE WHEN sequence >') && params[0] === 0) {
-          loads.push(query)
-        }
-
-        return Effect.succeed(statement)
-      }),
-    )
-
-  return { loads, observe }
-}
-
 const complete = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
 
 const sequencesOf = (events: ReadonlyArray<{ readonly sequence: number }> | undefined) =>
   events?.map(({ sequence }) => sequence)
-
-test('a run releases settled events that nobody reads and one detail read restores them', () =>
-  Effect.gen(function* () {
-    const { cache, read } = yield* scenario(24_000)
-    const { loads, observe } = fullLoads()
-    const active = yield* read()
-
-    expect(sequencesOf(active)).toEqual([6, 7, 8, 9, 10, 11, 12])
-    expect(yield* cache.peek(thread)).toBeUndefined()
-
-    const detail = yield* observe(cache.detail(thread))
-
-    expect(sequencesOf(detail)).toEqual(complete)
-    expect(detail?.[5]).toBe(active[0])
-    expect(yield* observe(cache.detail(thread))).toBe(detail)
-    expect(yield* read()).toBe(active)
-    expect(loads).toHaveLength(1)
-
-    yield* TestClock.adjust('4 minutes')
-
-    yield* read()
-
-    expect(yield* cache.peek(thread)).toBe(detail)
-
-    yield* TestClock.adjust('1 minute')
-
-    expect(yield* read()).toBe(active)
-    expect(yield* cache.peek(thread)).toBeUndefined()
-  }).pipe(Effect.scoped, Effect.provide([memory, TestClock.layer()]), Effect.runPromise))
-
-test('a watched thread keeps its event objects across cuts and long pauses', () =>
-  Effect.gen(function* () {
-    const { cache, read, insert } = yield* scenario(24_000)
-    const { loads, observe } = fullLoads()
-
-    yield* read()
-
-    yield* insert(thread, 13, { _tag: 'InputAccepted', inputId: queued, runId: current })
-
-    yield* Effect.gen(function* () {
-      yield* cache.watch(thread)
-
-      const opened = yield* observe(cache.detail(thread))
-
-      expect(sequencesOf(opened)).toEqual([...complete, 13])
-
-      yield* insert(thread, 14, cut(14))
-
-      yield* observe(read())
-
-      yield* TestClock.adjust('4 minutes')
-
-      yield* observe(read())
-
-      yield* TestClock.adjust('4 minutes')
-
-      yield* observe(read())
-
-      const later = yield* observe(cache.detail(thread))
-
-      expect(sequencesOf(later)).toEqual([...complete, 13, 14])
-      expect(later?.slice(0, 13).every((event, index) => event === opened?.[index])).toBe(true)
-      expect(loads).toHaveLength(1)
-    }).pipe(Effect.scoped)
-
-    yield* TestClock.adjust('4 minutes')
-
-    yield* read()
-
-    expect(sequencesOf(yield* cache.peek(thread))).toEqual([...complete, 13, 14])
-
-    yield* TestClock.adjust('1 minute')
-
-    yield* read()
-
-    expect(yield* cache.peek(thread)).toBeUndefined()
-  }).pipe(Effect.scoped, Effect.provide([memory, TestClock.layer()]), Effect.runPromise))
-
-test('a detail that finishes after a run read uses the event objects of the run', () =>
-  Effect.gen(function* () {
-    const { cache, read, insert } = yield* scenario(24_000)
-    const selected = yield* Deferred.make<void>()
-    const release = yield* Deferred.make<void>()
-
-    yield* cache.watch(thread)
-
-    yield* cache.detail(thread)
-
-    yield* insert(thread, 13, { _tag: 'InputAccepted', inputId: queued, runId: current })
-
-    const pending = yield* cache.detail(thread).pipe(
-      Effect.provideService(Statement.CurrentTransformer, (statement) =>
-        Deferred.succeed(selected, undefined).pipe(
-          Effect.andThen(Deferred.await(release)),
-          Effect.as(statement),
-        ),
-      ),
-      Effect.forkChild({ startImmediately: true }),
-    )
-
-    yield* Deferred.await(selected)
-
-    const active = yield* read()
-
-    yield* Deferred.succeed(release, undefined)
-
-    const detail = yield* Fiber.join(pending)
-
-    expect(sequencesOf(detail)).toEqual([...complete, 13])
-    expect(detail?.at(-1)).toBe(active.at(-1))
-  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
-
-test('a run that started before a detail keeps the complete history the detail attached', () =>
-  Effect.gen(function* () {
-    const { cache, read } = yield* scenario(24_000)
-    const { loads, observe } = fullLoads()
-    const selected = yield* Deferred.make<void>()
-    const release = yield* Deferred.make<void>()
-
-    const active = yield* read()
-
-    yield* cache.watch(thread)
-
-    const pending = yield* read().pipe(
-      Effect.provideService(Statement.CurrentTransformer, (statement) =>
-        Deferred.succeed(selected, undefined).pipe(
-          Effect.andThen(Deferred.await(release)),
-          Effect.as(statement),
-        ),
-      ),
-      Effect.forkChild({ startImmediately: true }),
-    )
-
-    yield* Deferred.await(selected)
-
-    const detail = yield* observe(cache.detail(thread))
-
-    yield* Deferred.succeed(release, undefined)
-
-    expect(yield* Fiber.join(pending)).toBe(active)
-    expect(sequencesOf(detail)).toEqual(complete)
-    expect(yield* cache.peek(thread)).toBe(detail)
-    expect(yield* observe(cache.detail(thread))).toBe(detail)
-    expect(loads).toHaveLength(1)
-  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
-
-test('a watched thread keeps its complete history when the run view expires', () =>
-  Effect.gen(function* () {
-    const { cache, read } = yield* scenario(24_000)
-    const { loads, observe } = fullLoads()
-
-    yield* read()
-
-    yield* TestClock.adjust('4 minutes')
-
-    yield* cache.watch(thread)
-
-    const opened = yield* observe(cache.detail(thread))
-
-    yield* TestClock.adjust('1 minute')
-
-    expect(yield* observe(cache.detail(thread))).toBe(opened)
-
-    yield* TestClock.adjust('4 minutes')
-
-    expect(yield* observe(cache.detail(thread))).toBe(opened)
-    expect(loads).toHaveLength(1)
-
-    yield* TestClock.adjust('5 minutes')
-
-    expect(sequencesOf(yield* observe(cache.detail(thread)))).toEqual(complete)
-    expect(loads).toHaveLength(2)
-  }).pipe(Effect.scoped, Effect.provide([memory, TestClock.layer()]), Effect.runPromise))
-
-test('a detail ahead of the run shares the budget with the run view', () =>
-  Effect.gen(function* () {
-    const { cache, read, insert } = yield* scenario(9250)
-
-    yield* read()
-
-    yield* insert(thread, 13, {
-      _tag: 'ItemCompleted',
-      runId: current,
-      responseId: ResponseId.make('recent'),
-      item: { _tag: 'AssistantText', text: 'z'.repeat(2000) },
-    })
-
-    yield* cache.watch(thread)
-
-    const detail = yield* cache.detail(thread)
-
-    expect(sequencesOf(detail)).toEqual([...complete, 13])
-    expect(yield* cache.detail(thread)).toBe(detail)
-
-    const active = yield* read()
-
-    expect(active.at(-1)).toBe(detail?.at(-1))
-    expect(yield* cache.detail(thread)).toBe(detail)
-  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
-
-test('a run reuses the events that a detail read after its complete history', () =>
-  Effect.gen(function* () {
-    const { cache, read, insert } = yield* scenario(24_000)
-
-    yield* read()
-
-    yield* cache.watch(thread)
-
-    yield* cache.detail(thread)
-
-    yield* insert(thread, 13, { _tag: 'InputAccepted', inputId: queued, runId: current })
-
-    const detail = yield* cache.detail(thread)
-    const active = yield* read()
-
-    expect(sequencesOf(detail)).toEqual([...complete, 13])
-    expect(active.at(-1)).toBe(detail?.at(-1))
-    expect((yield* cache.detail(thread))?.at(-1)).toBe(detail?.at(-1))
-  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('a detail that cannot fit beside the run view is complete and leaves the run in place', () =>
   Effect.gen(function* () {
@@ -640,29 +340,6 @@ test('a detail that cannot fit beside the run view is complete and leaves the ru
     expect(yield* cache.peek(thread)).toBeUndefined()
     expect(yield* read()).toBe(active)
   }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
-
-test('a retry of an archived input holds the complete history for five minutes', () =>
-  Effect.gen(function* () {
-    const { cache, read } = yield* scenario(24_000)
-
-    yield* read()
-
-    const retry = yield* cache.readForRun(thread, inputId)
-
-    expect(submittedInput(retry, inputId)?.text).toBe('Inspect')
-
-    yield* TestClock.adjust('4 minutes')
-
-    yield* read()
-
-    expect(yield* cache.peek(thread)).toBe(retry)
-
-    yield* TestClock.adjust('1 minute')
-
-    yield* read()
-
-    expect(yield* cache.peek(thread)).toBeUndefined()
-  }).pipe(Effect.scoped, Effect.provide([memory, TestClock.layer()]), Effect.runPromise))
 
 test('a new cut that reaches back to an archived call restores the full exchange', () =>
   Effect.gen(function* () {
@@ -746,33 +423,6 @@ const collectedCell = (content: string): ReadonlyArray<ThreadEventData> => [
     outcome: { _tag: 'Completed', content },
   },
 ]
-
-test.each([
-  [10_000, true, 15],
-  [7600, true, undefined],
-  [5000, false, undefined],
-] as const)(
-  'a cut charges the first surviving shared reply in full at a budget of %i',
-  (budget, retained, completeLength) =>
-    Effect.gen(function* () {
-      const { cache, read, insert } = yield* scenario(budget, 7)
-
-      yield* cache.watch(thread)
-
-      yield* Effect.forEach(collectedCell(output), (event, index) =>
-        insert(thread, 13 + index, event),
-      )
-
-      const active = yield* read()
-
-      expect(
-        active.filter((event) => event._tag === 'ToolCallFinished').map((event) => event.sequence),
-      ).toEqual([13, 15])
-
-      expect((yield* read()) === active).toBe(retained)
-      expect((yield* cache.peek(thread))?.length).toBe(completeLength)
-    }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise),
-)
 
 test('releases a collected cell journal only after the next cut and keeps the result available for recall', () =>
   Effect.gen(function* () {

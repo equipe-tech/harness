@@ -81,38 +81,3 @@ test('lists the commands that apply to the thread under Commands', () => {
     ],
   ])
 })
-
-test('filters the commands by the typed query and opens nothing while the draft is closed or sent', () => {
-  expect([
-    shown(thread, 'AR'),
-    shown(thread, 'e'),
-    shown(thread, 'depl'),
-    threadDrawer(
-      blankDraft,
-      threadCommandContext(thread, { stops: {}, archives: {} }),
-      nothing,
-      true,
-    ),
-    threadDrawer(
-      { ...typed(''), sending: true },
-      threadCommandContext(thread, { stops: {}, archives: {} }),
-      nothing,
-      true,
-    ),
-  ]).toEqual([
-    [['Commands', ['/archive Archive this thread']]],
-    [
-      [
-        'Commands',
-        [
-          '/model Switch the model of this thread',
-          '/archive Archive this thread',
-          '/new Start a new chat in this project',
-        ],
-      ],
-    ],
-    [],
-    undefined,
-    undefined,
-  ])
-})

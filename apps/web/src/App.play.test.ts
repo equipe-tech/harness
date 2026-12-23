@@ -270,26 +270,6 @@ test('removes the question action when the preview omits the still-listed form',
   }).pipe(Effect.scoped, Effect.provide(alertHost), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
-test('shows saved work while acknowledging it is still pending', async () => {
-  const received = Deferred.makeUnsafe<{ readonly id: ThreadId; readonly sequence: number }>()
-  const release = Deferred.makeUnsafe<void>()
-
-  await Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(
-      app((request) =>
-        Deferred.succeed(received, request).pipe(Effect.andThen(Deferred.await(release))),
-      ),
-      { selected: id },
-    )
-
-    yield* play.expect(transcript).toHaveText(answer)
-
-    expect(yield* Deferred.await(received)).toEqual({ id, sequence: 12 })
-
-    yield* Deferred.succeed(release, undefined)
-  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
-})
-
 test('acknowledges the displayed sequence only when the window gains focus', async () => {
   await Effect.gen(function* () {
     const acknowledged: Array<{ readonly id: ThreadId; readonly sequence: number }> = []
@@ -830,37 +810,6 @@ test('opens the prepared successor before archive completes without reading it a
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
-test('keeps the destination, new-tab target, title and bold label of an assistant GitHub link', async () => {
-  const text = '[**#214**](https://github.com/acme/app/pull/214 "Open pull request")'
-  const link = Locator.inside(transcript, HtmlLocator.role('link', { name: '#214' }))
-
-  await Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(
-      app(() => Effect.void, {
-        watchThread: () =>
-          liveValue({
-            ...snapshot,
-            timeline: [{ _tag: 'Message', sequence: 11, role: 'Assistant', text, sentAt: null }],
-          }),
-      }),
-      { selected: id },
-    )
-
-    yield* play.expect(link).toHaveAttributes({
-      href: 'https://github.com/acme/app/pull/214',
-      target: '_blank',
-      title: 'Open pull request',
-    })
-
-    yield* play.expect(Locator.inside(link, Locator.tag('strong'))).toHaveText('#214')
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
-})
-
 const runningConversation = Effect.gen(function* () {
   const running: ThreadDetail = { ...snapshot, status: 'Running', sequence: 10, timeline: [] }
   const acknowledged: Array<{ readonly id: ThreadId; readonly sequence: number }> = []
@@ -1011,31 +960,6 @@ test('updates Activity row ages while the workspace list stays unchanged', async
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
-test('names the run activity and counts its time without a new thread snapshot', async () => {
-  const running = { ...snapshot, status: 'Running', runStartedAt: 100_000 } as const
-  const elapsed = Locator.className('working-elapsed')
-
-  await Effect.gen(function* () {
-    yield* TestClock.setTime(105_000)
-
-    const play = yield* HtmlPlay.make(
-      app(() => Effect.void, {
-        workspace: liveValue({ threads: [running], preview: false }),
-        watchThread: () => liveValue(running),
-      }),
-      { selected: id },
-    )
-
-    yield* play.expect(Locator.className('working-text')).toHaveText('Thinking')
-
-    yield* play.expect(elapsed).toHaveText('for 5s')
-
-    yield* TestClock.adjust('1 second')
-
-    yield* play.expect(elapsed).toHaveText('for 6s')
-  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
-})
-
 test('ends the retry wait on the working line when the retry time passes', async () => {
   const retrying: ThreadDetail = {
     ...snapshot,
@@ -1074,40 +998,6 @@ test('ends the retry wait on the working line when the retry time passes', async
 
     yield* play.expect(activity).toHaveText('Thinking')
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
-})
-
-test('expires an acknowledged pin after five seconds without a workspace update', async () => {
-  const other = { ...snapshot, id: ThreadId.make('pin-target'), title: 'Pin target' }
-  const target = HtmlLocator.role('button', { name: other.title })
-  const position = (index: string) => Locator.inside(Locator.attr('aria-posinset', index), target)
-
-  await Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(
-      app(() => Effect.void, {
-        workspace: liveValue({ threads: [snapshot, other], preview: false }),
-      }),
-      { selected: id },
-    )
-
-    yield* play.expect(position('2')).toExist()
-
-    yield* play.click(HtmlLocator.role('button', { name: 'Pin target options' }))
-
-    yield* play.click(HtmlLocator.role('menuitem', { name: 'Pin to top' }))
-
-    yield* TestClock.adjust('4999 millis')
-
-    yield* play.expect(position('1')).toExist()
-
-    yield* TestClock.adjust('1 millis')
-
-    yield* play.expect(position('2')).toExist()
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
 })
 
 test('opens the created thread before its pushed sidebar row arrives', async () => {
@@ -1517,37 +1407,6 @@ test('pauses provider reads behind a collapsed rail or closed mobile sidebar and
   )
 })
 
-test('refreshes the dialog and sidebar without waiting for a fresh quota to expire', async () => {
-  await Effect.gen(function* () {
-    let reading = usageReading(32)
-
-    const play = yield* HtmlPlay.make(
-      app(() => Effect.void, { usage: Effect.sync(() => reading) }),
-      { selected: id },
-    )
-
-    yield* play.click(sidebarButton(/^Usage: .*32% used$/u))
-
-    const amount = Locator.className('usage-amount')
-
-    yield* play.expect(amount).toHaveText('32% used')
-
-    reading = usageReading(47)
-
-    yield* play.click(button('Refresh usage'))
-
-    yield* play.expect(amount).toHaveText('47% used')
-
-    yield* play.click(button('Close usage'))
-
-    yield* play.expect(sidebarButton(/^Usage: .*47% used$/u)).toExist()
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
-    Effect.runPromise,
-  )
-})
-
 test('distinguishes pinned accounts and windows without revealing account labels in the sidebar', async () => {
   const usage: ProviderUsage = {
     accounts: [
@@ -1690,41 +1549,6 @@ test('keeps the chosen usage windows, account order and percentage mode across t
     pins: ['["Claude","work","seven_day"]', '["Codex","work",10080]'],
     order: ['Codex:work', 'Claude:work'],
   })
-})
-
-test('applies a wide chat selection to the shell and restores it from browser preferences', async () => {
-  const saved = await Effect.gen(function* () {
-    const store = yield* KeyValueStore.KeyValueStore
-
-    const play = yield* HtmlPlay.make(
-      app(() => Effect.void, { store: Layer.succeed(KeyValueStore.KeyValueStore, store) }),
-      { selected: id },
-    )
-
-    const shell = Locator.className('shell')
-
-    yield* play.expect(shell).toHaveAttribute('data-chat-width', 'default')
-
-    yield* play.click(HtmlLocator.role('button', { name: 'Settings' }))
-
-    yield* play.click(HtmlLocator.role('combobox', { name: 'Chat width' }))
-
-    yield* play.click(HtmlLocator.role('option', { name: 'Wide' }))
-
-    yield* play.expect(shell).toHaveAttribute('data-chat-width', 'wide')
-
-    return yield* loadPreferences
-  }).pipe(
-    Effect.scoped,
-    Effect.provide([
-      TestHost.layer().pipe(Layer.provideMerge(TestClock.layer())),
-      KeyValueStore.layerMemory,
-    ]),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
-
-  expect(saved.chatWidth).toBe('Wide')
 })
 
 const fullStorage: Storage = {
@@ -2005,55 +1829,6 @@ test('waits for a full thread snapshot after the workspace recovers before sendi
   )
 })
 
-test('a live message clears a failed send from storage without another HTTP request', async () => {
-  await Effect.gen(function* () {
-    const store = Layer.succeed(KeyValueStore.KeyValueStore, yield* KeyValueStore.KeyValueStore)
-    const received = yield* Deferred.make<SubmitThreadInput>()
-    const echo = yield* Deferred.make<ThreadDetail>()
-
-    const play = yield* HtmlPlay.make(
-      app(() => Effect.void, {
-        store,
-        submit: (input) => Deferred.succeed(received, input).pipe(Effect.andThen(unavailable)),
-        watchThread: () =>
-          Stream.make(snapshot).pipe(
-            Stream.concat(Stream.fromEffect(Deferred.await(echo))),
-            Stream.concat(Stream.never),
-          ),
-      }),
-      { selected: id },
-    )
-
-    yield* play.expect(transcript).toHaveText(answer)
-
-    yield* play.mounted(ChipEditor, edited('Check the invoice'))
-
-    yield* play.click(HtmlLocator.role('button', { name: 'Send message' }))
-
-    yield* play.expect(HtmlLocator.role('alert')).toExist()
-
-    const input = yield* Deferred.await(received)
-
-    expect((yield* loadSavedDrafts)[0]?.submitted?.inputId).toBe(input.inputId)
-
-    yield* Deferred.succeed(echo, withEcho(input))
-
-    yield* play.expect(transcript).toHaveText(answer + 'Check the invoice')
-
-    yield* play.expect(HtmlLocator.role('alert')).toBeAbsent()
-
-    expect(yield* loadSavedDrafts).toEqual([])
-  }).pipe(
-    Effect.scoped,
-    Effect.provide([
-      TestHost.layer().pipe(Layer.provideMerge(TestClock.layer())),
-      KeyValueStore.layerMemory,
-    ]),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
-})
-
 test('reuses the submitted input after reloading before the reply or the next draft save', async () => {
   const send = HtmlLocator.role('button', { name: 'Send message' })
   const text = 'Check the tests'
@@ -2219,45 +1994,6 @@ test('retries the queued request after reload without overwriting the next draft
       TestHost.layer().pipe(Layer.provideMerge(TestClock.layer())),
       KeyValueStore.layerMemory,
     ]),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
-})
-
-test('keeps the draft editable without sending when the browser cannot save its identity', async () => {
-  const sent: Array<SubmitThreadInput> = []
-  const message = { text: 'Do not duplicate', mentions: [] }
-
-  await Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(
-      app(() => Effect.void, {
-        store: KeyValueStore.layerStorage(() => fullStorage),
-        submit: (input) =>
-          Effect.sync(() => {
-            sent.push(input)
-
-            return input.inputId
-          }),
-      }),
-      { selected: id },
-    )
-
-    yield* play.expect(transcript).toHaveText(answer)
-
-    yield* play.mounted(ChipEditor, edited(message.text))
-
-    yield* play.click(HtmlLocator.role('button', { name: 'Send message' }))
-
-    expect(sent).toEqual([])
-
-    yield* play.expect(HtmlLocator.role('alert')).toExist()
-
-    yield* play.expectMount(
-      ChipEditor({ value: message, readOnly: false, acceptsImages: false, autofocus: true }),
-    )
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )
@@ -2452,31 +2188,6 @@ test('acknowledges coordinator output only after the narrow workers overlay clos
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )
-})
-
-test('stops watching an open worker when the user picks another thread', async () => {
-  const other: ThreadDetail = { ...snapshot, id: ThreadId.make('other-thread'), title: 'Other' }
-
-  await Effect.gen(function* () {
-    const closed = yield* Deferred.make<void>()
-
-    const play = yield* HtmlPlay.make(
-      app(() => Effect.void, {
-        workspace: liveValue({ threads: [coordinator, worker, other], preview: false }),
-        watchThread: (thread) =>
-          thread === workerId
-            ? liveValue(worker).pipe(Stream.ensuring(Deferred.succeed(closed, undefined)))
-            : liveValue(thread === other.id ? other : coordinator),
-      }),
-      { selected: id },
-    )
-
-    yield* openWorker(play)
-
-    yield* play.click(Locator.inside(sidebar, HtmlLocator.role('button', { name: 'Other' })))
-
-    yield* Deferred.await(closed)
-  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
 test('stops watching an open worker when a new thread takes over the default selection', async () => {

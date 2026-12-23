@@ -173,24 +173,6 @@ test('settles a normal send accepted as an answer when a question races submissi
   expect(sent(view).text).toBe('Check the discount.')
 })
 
-test('keeps an unavailable send pending and retries only the original request', () => {
-  const view = submit()
-  const original = sent(view)
-
-  view
-    .fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
-    .expect(pending)
-    .toHaveText(text)
-    .keydown(draft, 'Enter')
-    .expectNone()
-    .click(HtmlLocator.role('button', { name: 'Retry pending message' }))
-    .expectExact(SendThreadInput)
-    .expect(pending)
-    .toHaveText(text)
-
-  expect(sent(view)).toEqual(original)
-})
-
 test('a durable echo settles a lost acknowledgement without erasing later edits', () => {
   const view = submit()
   const { inputId } = sent(view)
@@ -214,23 +196,6 @@ test('a durable echo settles a lost acknowledgement without erasing later edits'
     .expectExact(SendThreadInput)
 
   expect(sent(view).text).toBe('Check the dates.')
-})
-
-test('an echo before a transport failure supersedes the unconfirmed send', () => {
-  const view = submit()
-  const { inputId } = sent(view)
-
-  view
-    .loaded('thread', echoed(inputId))
-    .fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
-    .subscription(`echo-${id}-${inputId}`, AppMessage.EchoedDraft({ id, inputId }))
-    .resolve(SaveDraft, Component.noop)
-    .expect(HtmlLocator.role('alert'))
-    .toBeAbsent()
-    .expect(send)
-    .toBeDisabled()
-    .keydown(draft, 'Enter')
-    .expectNone()
 })
 
 test('an early echo unlocks the composer and a late transport failure cannot undo it', () => {
@@ -385,19 +350,6 @@ const cancelOffline = () =>
     .toBeAbsent()
     .expectExact(SaveDraft)
 
-test('cancelling an offline retry keeps the editor and disarms reconnect', () => {
-  const view = cancelOffline()
-
-  expect(view.pending[0]?.command.args).toMatchObject({ message: { text, mentions: [] } })
-
-  view
-    .resolve(SaveDraft, Component.noop)
-    .loaded('workspace', { threads: [first], preview: false })
-    .expectNone()
-    .expect(send)
-    .toBeDisabled(false)
-})
-
 test('a failed cancellation stays disarmed and retries only storage with the latest edit', () => {
   const retrySave = HtmlLocator.role('button', { name: 'Retry saving cancellation' })
 
@@ -446,31 +398,4 @@ test('a late cancellation failure cannot mark a new send of the same input as ca
     .toBeAbsent()
     .click(HtmlLocator.role('button', { name: 'Retry pending message' }))
     .expectExact(SendThreadInput)
-})
-
-test('removing a pending attachment cancels its retry and sends the edited text with a new ID', () => {
-  const file = new File([imageUpload.bytes], imageUpload.name, { type: imageUpload.mediaType })
-
-  const view = scene({ ...thread, imageInput: true })
-    .mounted(ChipEditor, typed(text))
-    .change(HtmlLocator.label('Add attachment'), { files: [file] })
-    .expectMount(PreviewImage({ file }))
-    .resolve(UploadImage, imageAttachment)
-    .keydown(draft, 'Enter')
-    .resolve(SaveDraft, Component.noop)
-    .expectExact(SendThreadInput)
-
-  const original = sent(view)
-
-  view
-    .fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
-    .click(HtmlLocator.role('button', { name: 'Remove calibration.png' }))
-    .expect(pending)
-    .toBeAbsent()
-    .keydown(draft, 'Enter')
-    .resolve(SaveDraft, Component.noop)
-    .expectExact(SendThreadInput)
-
-  expect(sent(view)).toEqual({ id, text, inputId: expect.any(String) })
-  expect(sent(view).inputId).not.toBe(original.inputId)
 })

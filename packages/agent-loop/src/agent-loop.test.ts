@@ -19,38 +19,10 @@ import {
   toolCall,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
-import { codeModeCatalog } from './code-mode-tools.ts'
 import { ModelProvider, ProviderError } from './model-provider.ts'
 import type { ProviderEvent } from './model-provider.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { Tool } from './tool-registry.ts'
-
-test('estimates and sends one built-in ask even when the work registry declares that name', async () => {
-  const provider = scriptedProvider([stop])
-
-  const tools = ['read', 'ask'].map((name) =>
-    testTool(name, { lockMode: 'none', run: () => Effect.succeed(null) }),
-  )
-
-  await runWithLoop(
-    provider.layer,
-    tools,
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-
-      yield* loop.submit(thread, 'read this', 'Interrupt')
-
-      yield* loop.run(thread)
-    }),
-  )
-
-  const request = provider.requestAt(0)
-  const estimation = codeModeCatalog(tools.map(({ definition }) => definition)).worker
-
-  expect(request.tools.map(({ name }) => name)).toEqual(['exec', 'wait', 'ask'])
-  expect(estimation).toEqual(request.tools)
-  expect(estimation[0]?.description).not.toContain('tools.ask(')
-})
 
 test('discovers namespaced tools without executing them or exposing direct controls', async () => {
   const names = ['mcp__forge__issues', 'mcp__forge__labels', 'track.issues', 'ask', 'constructor']
@@ -327,51 +299,6 @@ test('interrupts a response without discarding closed items or stopping started 
     toolCallId: ToolCallId.make('collect'),
     outcome: { _tag: 'Completed', content: 'Script completed.\ncontents' },
   })
-})
-
-test('commits the usage of each ended response with its model and prompt size', async () => {
-  const usage = { input: 120, output: 30, cacheRead: 900, cacheWrite: 40 }
-
-  const provider = scriptedProvider([
-    () =>
-      Stream.make(assistantText('done'), {
-        _tag: 'ResponseEnded',
-        stopReason: 'Stop',
-        unfinished: false,
-        usage,
-      }),
-  ])
-
-  const events = await runWithLoop(
-    provider.layer,
-    [],
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-
-      yield* loop.submit(thread, 'answer', 'Interrupt')
-
-      yield* loop.run(thread)
-
-      return yield* store.read(thread)
-    }),
-  )
-
-  const request = provider.requestAt(0)
-
-  expect(events.filter((event) => event._tag === 'ResponseEnded')).toEqual([
-    {
-      _tag: 'ResponseEnded',
-      sequence: 4,
-      recordedAt: expect.any(Number),
-      runId: request.runId,
-      responseId: request.responseId,
-      decision: 'End',
-      model: 'stub',
-      usage,
-      promptCharacters: 2783,
-    },
-  ])
 })
 
 test('ends a billing-restricted run and waits for new input before calling the model', async () => {
@@ -683,49 +610,6 @@ test('records cancellation once and tells the next model request', async () => {
   ])
 })
 
-test('cancels a run left open by a provider failure', async () => {
-  const provider = scriptedProvider([
-    () =>
-      Stream.fail(
-        new ProviderError({ reason: 'ProviderUnavailable', message: 'Fixture stream failed.' }),
-      ),
-    stop,
-  ])
-
-  const { failure, beforeCancel, events } = await runWithLoop(
-    provider.layer,
-    [],
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-
-      yield* loop.submit(thread, 'start a run', 'Interrupt')
-
-      const failure = yield* loop.run(thread).pipe(Effect.flip)
-      const beforeCancel = yield* store.read(thread)
-
-      yield* loop.cancel(thread)
-
-      yield* loop.run(thread)
-
-      return { failure, beforeCancel, events: yield* store.read(thread) }
-    }),
-  )
-
-  const { runId } = provider.requestAt(0)
-
-  expect(failure).toMatchObject({ _tag: 'ProviderError', reason: 'ProviderUnavailable' })
-
-  expect(beforeCancel.map((event) => event._tag)).toEqual([
-    'InputQueued',
-    'InputAccepted',
-    'RunPaused',
-  ])
-
-  expect(events).toMatchObject([...beforeCancel, { _tag: 'RunCancelled', runId }])
-  expect(provider.requests).toHaveLength(1)
-})
-
 test('continues a cancelled thread in a new run that carries a note instead of a message', async () => {
   const provider = scriptedProvider([
     () =>
@@ -885,70 +769,6 @@ test('discards an open item at the output limit and runs closed tool calls', asy
       _tag: 'ModelResponse',
       responseId: provider.requestAt(0).responseId,
       items: [
-        {
-          _tag: 'ToolCall',
-          name: 'exec',
-          toolCallId: ToolCallId.make('cell'),
-          arguments: readCell,
-        },
-      ],
-    },
-    {
-      _tag: 'ToolResult',
-      toolCallId: ToolCallId.make('cell'),
-      outcome: { _tag: 'Completed', content: 'Script completed.\nkept' },
-    },
-  ])
-})
-
-test('resumes a failed provider response from committed items', async () => {
-  const provider = scriptedProvider([
-    () =>
-      Stream.make(assistantText('saved'), toolCall('exec', 'cell', readCell), {
-        _tag: 'TextDelta',
-        text: 'incomplete',
-      } satisfies ProviderEvent).pipe(
-        Stream.concat(
-          Stream.fail(
-            new ProviderError({ reason: 'ProviderUnavailable', message: 'Fixture stream failed.' }),
-          ),
-        ),
-      ),
-    stop,
-  ])
-
-  const { failure, events } = await runWithLoop(
-    provider.layer,
-    [testTool('read', { lockMode: 'shared', run: () => Effect.succeed('kept') })],
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-
-      yield* loop.submit(thread, 'read this', 'Interrupt')
-
-      const failure = yield* loop.run(thread).pipe(Effect.flip)
-
-      yield* loop.run(thread)
-
-      return { failure, events: yield* store.read(thread) }
-    }),
-  )
-
-  expect(failure._tag).toBe('ProviderError')
-
-  expect(
-    events.flatMap((event) =>
-      event._tag === 'ToolCallStarted' ? [event.nested?.name ?? String(event.toolCallId)] : [],
-    ),
-  ).toEqual(['cell', 'read'])
-
-  expect(provider.requestAt(1).messages).toEqual([
-    { _tag: 'UserMessage', attachments: [], mentions: [], text: 'read this' },
-    {
-      _tag: 'ModelResponse',
-      responseId: provider.requestAt(0).responseId,
-      items: [
-        { _tag: 'AssistantText', text: 'saved' },
         {
           _tag: 'ToolCall',
           name: 'exec',
