@@ -22,7 +22,14 @@ const parseRefUpdates = (text: string): ReadonlyArray<RefUpdate> =>
         : []
     })
 
-const pushedFiles = process.argv.slice(2).filter((arg) => arg !== '--' && arg !== '')
+const readOption = (prefix: string): string => {
+  const match = process.argv.slice(2).find((arg) => arg.startsWith(prefix))
+
+  return match === undefined ? '' : match.slice(prefix.length).trim()
+}
+
+const fromRefArg = readOption('--from-ref=') || (process.env.HK_FROM_REF ?? '').trim()
+const toRefArg = readOption('--to-ref=') || (process.env.HK_TO_REF ?? '').trim()
 
 const readStdin = (): Promise<string> =>
   new Promise((resolve) => {
@@ -67,27 +74,36 @@ const readStdin = (): Promise<string> =>
   })
 
 const readPushedRefs = async (): Promise<ReadonlyArray<RefUpdate>> => {
-  if (pushedFiles.length > 0 || process.stdin.isTTY) {
+  if (toRefArg !== '' || process.stdin.isTTY) {
     return []
   }
 
   return parseRefUpdates(await readStdin())
 }
 
-const diffFiles = async (range: string): Promise<ReadonlyArray<string>> => {
-  const result = await $`git diff --name-only --no-renames -z ${range}`.quiet().nothrow()
-
-  if (result.exitCode !== 0) {
-    return []
+const resolveCommit = async (ref: string): Promise<string> => {
+  if (ref === '' || ref === zeroOid) {
+    return ''
   }
 
-  return result
-    .text()
-    .split('\0')
-    .filter((file) => file !== '')
+  const result = await $`git rev-parse --verify ${`${ref}^{commit}`}`.quiet().nothrow()
+
+  return result.exitCode === 0 ? result.text().trim() : ''
 }
 
 const head = (await $`git rev-parse HEAD`.quiet().text()).trim()
+
+if (toRefArg !== '') {
+  const toOid = await resolveCommit(toRefArg)
+
+  if (toOid !== head) {
+    console.error(
+      `Refusing to validate pre-push: pushing ${toRefArg} (${toOid.slice(0, 8) || 'unknown'}) while HEAD is ${head.slice(0, 8)}. Check out the commit being pushed first.`,
+    )
+
+    process.exit(1)
+  }
+}
 
 const pushedRefs = (await readPushedRefs()).filter((ref) => ref.localOid !== zeroOid)
 
@@ -105,35 +121,13 @@ const mergeBase = await $`git merge-base HEAD origin/next`.quiet().nothrow()
 
 const mergeBaseSha = mergeBase.exitCode === 0 ? mergeBase.text().trim() : ''
 
-const upstream = await $`git rev-parse --verify @{upstream}`.quiet().nothrow()
-
-const upstreamSha = upstream.exitCode === 0 ? upstream.text().trim() : ''
-
-const headChangedFiles = new Set<string>([
-  ...(mergeBaseSha !== '' ? await diffFiles(`${mergeBaseSha}...HEAD`) : []),
-  ...(upstreamSha !== '' ? await diffFiles(`${upstreamSha}...HEAD`) : []),
-])
-
-if (pushedFiles.length > 0 && pushedFiles.some((file) => !headChangedFiles.has(file))) {
-  console.error(
-    'Refusing to validate pre-push: pushed files do not match the checked-out HEAD. Check out the branch being pushed first.',
-  )
-
-  process.exit(1)
-}
+const fromOid = await resolveCommit(fromRefArg)
 
 const singleRemoteBase =
   pushedRefs.length === 1 && pushedRefs[0]?.remoteOid !== zeroOid ? pushedRefs[0]?.remoteOid : ''
 
-const candidateBase = singleRemoteBase || mergeBaseSha
-
-const selectBase =
-  candidateBase !== '' && candidateBase !== head
-    ? candidateBase
-    : upstreamSha !== '' && upstreamSha !== head
-      ? upstreamSha
-      : ''
-
+const candidateBase = fromOid || singleRemoteBase || mergeBaseSha
+const selectBase = candidateBase !== '' && candidateBase !== head ? candidateBase : ''
 const range = mergeBaseSha !== '' ? `${mergeBaseSha}..HEAD` : 'HEAD'
 
 const stages: ReadonlyArray<ReadonlyArray<ReadonlyArray<string>>> = [
