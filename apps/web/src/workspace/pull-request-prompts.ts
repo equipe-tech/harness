@@ -11,15 +11,10 @@ const listLimit = 20
 
 const nameLimit = 200
 
-const urlLimit = 300
-
 const quoted = (name: string) => `\`${name.replaceAll(/[`\r\n]+/gu, ' ').slice(0, nameLimit)}\``
 
-const link = (url: string | null) =>
-  url !== null && /^https?:\/\/[^\s`<>]+$/u.test(url) && url.length <= urlLimit ? url : undefined
-
-const named = ({ number, url }: Pick<PullRequest, 'number' | 'url'>) =>
-  [`pull request #${number}`, link(url) && `(${link(url)})`].filter(Boolean).join(' ')
+const named = ({ number, owner, name }: PullRequest) =>
+  `pull request #${number} of \`${owner}/${name}\``
 
 const branches = ({ branch, base }: PullRequest) =>
   `Branch: ${quoted(branch)}, base: ${quoted(base)}.`
@@ -38,18 +33,6 @@ const stackLines = ({ stack, number }: PullRequest) => {
       (layer) =>
         `- #${layer.number} ${quoted(layer.branch)} (${layer.state.toLowerCase()})${layer.number === number ? ', this one' : ''}`,
     ),
-    ...(omitted > 0 ? [`- and ${omitted} more`] : []),
-  ]
-}
-
-const failingChecks = ({ checkRuns }: PullRequest) => {
-  const failing = checkRuns.filter(({ state }) => state === 'Failing')
-  const shown = failing.slice(0, listLimit)
-  const omitted = failing.length - shown.length
-
-  return [
-    ...(shown.length > 0 ? ['Failing checks:'] : []),
-    ...shown.map(({ name, url }) => ['-', quoted(name), link(url)].filter(Boolean).join(' ')),
     ...(omitted > 0 ? [`- and ${omitted} more`] : []),
   ]
 }
@@ -83,8 +66,8 @@ const requests: Record<Exclude<AgentAction, 'Create'>, Request> = {
   Checks: (pullRequest) => [
     `Fix the failing checks of ${named(pullRequest)}.`,
     branches(pullRequest),
-    ...failingChecks(pullRequest),
-    'Read the logs with `gh`, fix the cause, verify locally and push.',
+    `List its failing checks with \`gh pr checks ${pullRequest.number} --repo ${pullRequest.owner}/${pullRequest.name}\`.`,
+    'Read their logs, fix the cause, verify locally and push.',
   ],
   Update: (pullRequest) =>
     pullRequest.stack === null
