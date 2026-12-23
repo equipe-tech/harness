@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { existsSync } from 'node:fs'
 import {
   chmod,
   cp,
@@ -569,6 +570,8 @@ describe('a pending question', () => {
   let id: ThreadId
   let waiting: ReadonlyArray<ThreadEvent>
   let blocked: Awaited<ReturnType<typeof result>>
+  let refusedImage: Awaited<ReturnType<typeof result>>
+  let attachmentDirectoryExists: boolean
   let afterBlocked: ReadonlyArray<ThreadEvent>
   let answered: ReadonlyArray<ThreadEvent>
   let exchanges: string
@@ -606,6 +609,14 @@ describe('a pending question', () => {
         await writeFile(activity, savedActivity)
       }
 
+      const image = join(state, 'question.png')
+
+      await writeFile(image, imageUpload.bytes)
+
+      refusedImage = await result(start(state, other, ['--thread', id, '--attach', image, 'green']))
+
+      attachmentDirectoryExists = existsSync(`${database}.attachments`)
+
       resumed = await result(start(state, other, ['--thread', id, 'green']))
 
       answered = await readHistory(database, id)
@@ -615,6 +626,12 @@ describe('a pending question', () => {
       exchanges = await readFile(log, 'utf8')
     }),
   )
+
+  test('refuses images before uploading any bytes for a pending question', () => {
+    expect(refusedImage.code).toBe(1)
+    expect(refusedImage.err).toContain('Answer the pending question without attachments.')
+    expect(attachmentDirectoryExists).toBe(false)
+  })
 
   test('leaves the question unanswered when the server cannot publish run activity', () => {
     expect(blocked).toMatchObject({
