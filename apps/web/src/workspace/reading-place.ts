@@ -1,6 +1,6 @@
 import { Effect, Stream } from 'effect'
 
-import { releaseFollow } from './timeline-follow.ts'
+import { anchorFollow } from './timeline-follow.ts'
 import { isTimelineNavigating, timelineGlide } from './timeline-glide.ts'
 import { isNearTimelineEnd } from './timeline-scroll.ts'
 
@@ -107,7 +107,7 @@ const keepReadingPlace = (
     timeline.scrollTop += offsetOf(node) - top
 
     if (wanted.top !== undefined && !isNearTimelineEnd(timeline)) {
-      releaseFollow(timeline)
+      anchorFollow(timeline)
     }
 
     const measuring = node.closest('[data-history-window]') !== null
