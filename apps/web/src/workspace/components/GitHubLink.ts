@@ -3,14 +3,14 @@ import { ThreadId } from '@harness/contracts/ids'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Component, UiSchema } from 'effect/ui'
+import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { PreviewCard } from 'effect/ui/kit'
 
 import { GetGitHubItem } from '../../queries/GetGitHubItem.ts'
 import { GetGitHubPreview } from '../../queries/GetGitHubPreview.ts'
 import { GetThreadGitHubRemote } from '../../queries/GetThreadGitHubRemote.ts'
-import { itemView, newestItem, openedPreview, withItem } from '../github-item-view.ts'
+import { itemView, movedStatus, newestItem, openedPreview, withItem } from '../github-item-view.ts'
 import { linkFace, namesLocalRepository } from '../github-link-label.ts'
 import {
   GitHubReference,
@@ -19,6 +19,7 @@ import {
   referenceLink,
   statusTargets,
 } from '../github-links.ts'
+import { RecordGitHubItem } from '../record-github-item.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
 import { gitHubCard } from './GitHubCard.ts'
 import { referenceAnchor } from './GitHubReferenceAnchor.ts'
@@ -30,9 +31,10 @@ const GitHubLinkSource = Schema.TaggedUnion({
 
 type GitHubLinkSource = typeof GitHubLinkSource.Type
 
-const GitHubLinkMessage = UiSchema.TaggedEnum({
+export const GitHubLinkMessage = UiSchema.TaggedEnum({
   RequestedOpenCard: {},
   RequestedCloseCard: {},
+  ReadItem: {},
 })
 
 type RemoteEntries = ReadonlyArray<{
@@ -90,7 +92,7 @@ const shownView = (
   newest: ReturnType<typeof newestItem>,
 ) => (verified && newest !== undefined ? itemView(newest.item, newest.pull) : undefined)
 
-const GitHubLinkNoDeps = Html.component({
+export const GitHubLinkNoDeps = Html.component({
   name: 'GitHubLink',
   props: Schema.Struct({
     thread: ThreadId,
@@ -111,6 +113,7 @@ const GitHubLinkNoDeps = Html.component({
       debounce: '400 millis',
       args: ({ props, queries }) =>
         statusTargets(resolvedLink(props.source, queries.remote)?.target),
+      onChange: () => GitHubLinkMessage.ReadItem(),
     },
     preview: {
       queryMany: GetGitHubPreview,
@@ -119,6 +122,7 @@ const GitHubLinkNoDeps = Html.component({
 
         return target === undefined ? [] : [target]
       },
+      onChange: () => GitHubLinkMessage.ReadItem(),
     },
   },
 }).make({
@@ -126,6 +130,15 @@ const GitHubLinkNoDeps = Html.component({
   update: {
     RequestedOpenCard: ($) => $.evolve({ open: true }),
     RequestedCloseCard: ($) => $.evolve({ open: false }),
+    ReadItem: ($) => {
+      const { remote, status, preview } = $.queries
+      const [target] = statusTargets(resolvedLink($.props.source, remote)?.target)
+      const moved = movedStatus(loaded(status), loaded(preview))
+
+      return target === undefined || moved === undefined
+        ? $.model
+        : $.run(RecordGitHubItem.make({ target, status: moved }).pipe(Command.asNoop))
+    },
   },
   view: (h, { open }) => {
     const link = resolvedLink(h.props.source, h.queries.remote)
@@ -190,8 +203,11 @@ const GitHubLinkNoDeps = Html.component({
 
 export const GitHubLink = GitHubLinkNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(GetThreadGitHubRemote.layer, GetGitHubItem.layer, GetGitHubPreview.layer).pipe(
-      Layer.provide(WorkspaceClient.layer),
-    ),
+    Layer.mergeAll(
+      GetThreadGitHubRemote.layer,
+      GetGitHubItem.layer,
+      GetGitHubPreview.layer,
+      RecordGitHubItem.layer,
+    ).pipe(Layer.provide(WorkspaceClient.layer)),
   ),
 )

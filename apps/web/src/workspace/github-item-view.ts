@@ -119,3 +119,18 @@ export const openedPreview = (
 
 export const withItem = (preview: GitHubPreview, item: Item | undefined): GitHubPreview =>
   item === undefined || preview.item._tag === 'Commit' ? preview : { ...preview, item }
+
+export const movedStatus = (
+  status: GitHubItemStatus | undefined,
+  preview: GitHubPreview | undefined,
+): GitHubItemStatus | undefined => {
+  if (status === undefined || preview === undefined) {
+    return undefined
+  }
+
+  const item = newestItem(status, preview)?.item
+
+  return item === undefined || item._tag === 'Commit' || item === status.item
+    ? undefined
+    : { ...status, item, pull: null, checkedAt: preview.checkedAt }
+}
