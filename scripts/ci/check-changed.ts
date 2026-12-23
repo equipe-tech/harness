@@ -66,7 +66,7 @@ const git = (args: ReadonlyArray<string>, cwd = root): string => {
   return result.stdout.toString()
 }
 
-const resolveBaseRef = (requested: string | undefined, cwd = root): string => {
+const resolveBaseRef = (requested: string | undefined, cwd = root): string | undefined => {
   if (requested !== undefined) {
     return requested
   }
@@ -81,38 +81,38 @@ const resolveBaseRef = (requested: string | undefined, cwd = root): string => {
     }
   }
 
-  return 'HEAD'
+  return undefined
 }
 
 const collectChangedFiles = (base: string, cwd = root): ReadonlyArray<string> => {
-  const tracked = git(['diff', '--name-only', '--no-renames', base], cwd)
-    .split('\n')
+  const tracked = git(['diff', '--name-only', '--no-renames', '-z', base], cwd)
+    .split('\0')
     .filter((line) => line !== '')
 
-  const untracked = git(['ls-files', '--others', '--exclude-standard'], cwd)
-    .split('\n')
+  const untracked = git(['ls-files', '--others', '--exclude-standard', '-z'], cwd)
+    .split('\0')
     .filter((line) => line !== '')
 
   return [...new Set([...tracked, ...untracked])].toSorted()
 }
 
 const computeTreeFingerprint = (
-  base: string,
-  changed: ReadonlyArray<string>,
+  base: string | undefined,
+  files: ReadonlyArray<string>,
   cwd = root,
 ): string => {
   const hash = createHash('sha256')
 
   hash.update(`bun:${Bun.version}\n`)
 
-  hash.update(`base:${git(['rev-parse', base], cwd).trim()}\n`)
+  hash.update(`base:${base === undefined ? 'none' : git(['rev-parse', base], cwd).trim()}\n`)
 
   hash.update(`head:${git(['rev-parse', 'HEAD'], cwd).trim()}\n`)
 
-  hash.update(`status:\n${git(['status', '--porcelain=v1', '-uall'], cwd)}\n`)
+  hash.update(`status:\n${git(['status', '--porcelain=v1', '-uall', '-z'], cwd)}\n`)
 
-  for (const file of changed) {
-    hash.update(`file:${file}\n`)
+  for (const file of files) {
+    hash.update(`file:${file}\0`)
 
     const absolute = join(cwd, file)
 
@@ -122,7 +122,7 @@ const computeTreeFingerprint = (
       hash.update('<deleted>')
     }
 
-    hash.update('\n')
+    hash.update('\0')
   }
 
   return hash.digest('hex')
@@ -152,16 +152,20 @@ const runStep = async (
 const main = async () => {
   const options = parseCheckChangedArgs(process.argv.slice(2))
   const base = resolveBaseRef(options.base)
-  const changed = collectChangedFiles(base)
-  const fingerprint = computeTreeFingerprint(base, changed)
+  const changed = base === undefined ? undefined : collectChangedFiles(base)
+  const hashedFiles = changed ?? collectChangedFiles('HEAD')
+  const fingerprint = computeTreeFingerprint(base, hashedFiles)
 
   if (options.useCache && existsSync(cachePath)) {
     const cached = Option.getOrUndefined(decodeCachedPass(readFileSync(cachePath, 'utf8')))
 
     if (cached !== undefined && cached.fingerprint === fingerprint) {
-      console.log(
-        `check:changed: cached pass (${String(changed.length)} changed file(s)) - ${cached.summary}`,
-      )
+      const scope =
+        changed === undefined
+          ? 'full suite (base unavailable)'
+          : `${String(changed.length)} changed file(s)`
+
+      console.log(`check:changed: cached pass (${scope}) - ${cached.summary}`)
 
       return
     }
