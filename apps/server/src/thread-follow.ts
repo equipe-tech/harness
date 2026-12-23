@@ -14,7 +14,9 @@ type Followed = {
   readonly database: string
   readonly outputs: ReturnType<typeof makeThreadOutputs>
   readonly attempts: ReadonlyMap<ThreadId, Attempt>
-  readonly workingDirectory: (thread: SavedThread) => Effect.Effect<unknown, WorkspaceError>
+  readonly workingDirectory: (
+    thread: SavedThread & { readonly id: ThreadId },
+  ) => Effect.Effect<unknown, WorkspaceError>
   readonly continuation: ReturnType<typeof makeContinuations>['continuation']
 }
 
@@ -34,7 +36,7 @@ export const makeThreadFollow =
         }
 
         if (resume && clientInputRejection(found) === undefined && !attempts.has(id)) {
-          yield* workingDirectory(found.value)
+          yield* workingDirectory({ ...found.value, id })
 
           yield* Effect.suspend(() =>
             attempts.has(id) ? Effect.void : Effect.flatMap(continuation(id), Deferred.await),

@@ -7,20 +7,14 @@ import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
 import { onFindError, onUpdateError } from './thread-catalog-error.ts'
+import type { ThreadCatalogError } from './thread-catalog-error.ts'
 import { storedThreadSettings, ThreadSettingsOpenRun } from './thread-settings.ts'
 
-const ReclaimedWorktree = Schema.Struct({
+export const WorktreeRevision = Schema.Struct({
   path: Schema.NonEmptyString,
   project: Schema.NonEmptyString,
   branch: Schema.NullOr(Schema.NonEmptyString),
   head: Schema.NonEmptyString,
-})
-
-type ReclaimedWorktree = typeof ReclaimedWorktree.Type
-
-const ProjectWorktree = Schema.Struct({
-  project: Schema.NonEmptyString,
-  path: Schema.NonEmptyString,
 })
 
 export const migrateThreadArchives = (sql: SqlClient.SqlClient, archivedColumn: boolean) =>
@@ -64,22 +58,21 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
       SELECT id FROM threads WHERE id = ${id} OR coordinator = ${id} ORDER BY id
     `.pipe(Effect.map((rows) => rows.map((row) => row.id)))
 
-  const idleWorktrees = SqlSchema.findAll({
-    Request: Schema.Void,
-    Result: ProjectWorktree,
-    execute: () => sql`
-      SELECT project, cwd AS path FROM threads
-      WHERE project IS NOT NULL AND cwd <> project
-      GROUP BY project, cwd HAVING SUM(archived_at IS NULL) = 0
-      ORDER BY project, cwd
-    `,
-  })
-
   const reclaimed = SqlSchema.findOneOption({
     Request: Schema.String,
-    Result: ReclaimedWorktree,
+    Result: WorktreeRevision,
     execute: (path) =>
       sql`SELECT path, project, branch, head FROM reclaimed_worktrees WHERE path = ${path}`,
+  })
+
+  const clearRestored = SqlSchema.findOne({
+    Request: WorktreeRevision,
+    Result: Schema.Unknown,
+    execute: ({ path, project, branch, head }) => sql`
+      DELETE FROM reclaimed_worktrees
+      WHERE path = ${path} AND project = ${project} AND branch IS ${branch} AND head = ${head}
+      RETURNING path
+    `,
   })
 
   const worktreeUsers = SqlSchema.findAll({
@@ -88,10 +81,11 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
       id: ThreadId,
       cwd: Schema.NonEmptyString,
       project: Schema.NullOr(Schema.NonEmptyString),
+      archivedCheckout: Schema.NullOr(Schema.NonEmptyString),
       archivedAt: Schema.NullOr(Schema.Natural),
     }),
     execute: ({ path, real }) => sql`
-      SELECT id, cwd, project, archived_at AS archivedAt FROM threads
+      SELECT id, cwd, project, archived_at AS archivedAt, archived_checkout AS archivedCheckout FROM threads
       WHERE cwd IN (${path}, ${real}) OR instr(cwd, ${path + sep}) = 1 OR instr(cwd, ${real + sep}) = 1
         OR project IN (${path}, ${real}) OR instr(project, ${path + sep}) = 1 OR instr(project, ${real + sep}) = 1
     `,
@@ -99,7 +93,7 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
 
   return {
     withWorkers: (id: ThreadId) => members(id).pipe(Effect.mapError(onFindError)),
-    archive: (id: ThreadId, at: number) =>
+    archive: (id: ThreadId, at: number, checkout: string | null = null) =>
       sql
         .withTransaction(
           Effect.gen(function* () {
@@ -124,7 +118,7 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
             }
 
             const archived = yield* sql<{ readonly id: ThreadId }>`
-              UPDATE threads SET archived_at = ${at}
+              UPDATE threads SET archived_at = ${at}, archived_checkout = ${checkout}
               WHERE (id = ${id} OR coordinator = ${id}) AND archived_at IS NULL
               RETURNING id
             `
@@ -138,14 +132,13 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
           ),
         ),
     unarchive: (id: ThreadId) =>
-      sql`UPDATE threads SET archived_at = NULL WHERE id = ${id} OR coordinator = ${id}`.pipe(
+      sql`UPDATE threads SET archived_at = NULL, archived_checkout = NULL WHERE id = ${id} OR coordinator = ${id}`.pipe(
         Effect.asVoid,
         Effect.mapError(onUpdateError),
       ),
-    idleWorktrees: idleWorktrees(undefined).pipe(Effect.mapError(onFindError)),
     worktreeUsers: (path: string, real: string) =>
       worktreeUsers({ path, real }).pipe(Effect.mapError(onFindError)),
-    recordReclaim: ({ path, project, branch, head }: ReclaimedWorktree) =>
+    recordReclaim: ({ path, project, branch, head }: typeof WorktreeRevision.Type) =>
       sql`
         INSERT INTO reclaimed_worktrees (path, project, branch, head)
         VALUES (${path}, ${project}, ${branch}, ${head})
@@ -153,6 +146,28 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
           head = excluded.head
       `.pipe(Effect.asVoid, Effect.mapError(onUpdateError)),
     reclaimed: (path: string) => reclaimed(path).pipe(Effect.mapError(onFindError)),
+    commitRestore: <E>(
+      saved: typeof WorktreeRevision.Type,
+      remember: Effect.Effect<void, ThreadCatalogError>,
+      activate: Effect.Effect<void, E>,
+    ) =>
+      sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* remember
+
+            yield* activate.pipe(
+              Effect.mapError((error) => ({ _tag: 'ActivationFailed', error }) as const),
+            )
+
+            yield* clearRestored(saved)
+          }),
+        )
+        .pipe(
+          Effect.mapError((cause) =>
+            cause._tag === 'ActivationFailed' ? cause : onUpdateError(cause),
+          ),
+        ),
     forgetReclaim: (path: string) =>
       sql`DELETE FROM reclaimed_worktrees WHERE path = ${path}`.pipe(
         Effect.asVoid,

@@ -42,6 +42,7 @@ import { ThreadExecution } from './thread-execution.ts'
 import { ThreadOrganization } from './thread-organization.ts'
 import { browserAssets } from './web-assets.ts'
 import { workspaceHandlers } from './workspace-handlers.ts'
+import { WorkspaceMaintenance } from './workspace-maintenance.ts'
 import { WorkspaceMemory } from './workspace-memory.ts'
 import type { WorkspaceReader } from './workspace.ts'
 
@@ -243,6 +244,7 @@ type ServeOptions = {
   readonly status?: Layer.Layer<ServerStatusReader, never, ThreadExecution>
   readonly creation?: Layer.Layer<ThreadCreation, never, ThreadExecution>
   readonly archive?: Layer.Layer<ThreadArchive, never, ThreadExecution>
+  readonly maintenance?: Layer.Layer<WorkspaceMaintenance, never, ThreadExecution>
   readonly deletion?: Layer.Layer<ThreadDeletion, never, ThreadExecution>
   readonly organization?: Layer.Layer<ThreadOrganization>
   readonly accounts?: Layer.Layer<ProviderAccounts>
@@ -262,6 +264,7 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
     status: choose(options.status, ServerStatusReader.readOnly),
     creation: choose(options.creation, ThreadCreation.readOnly),
     archive: choose(options.archive, ThreadArchive.readOnly),
+    maintenance: choose(options.maintenance, WorkspaceMaintenance.readOnly),
     deletion: choose(options.deletion, ThreadDeletion.readOnly),
     organization: choose(options.organization, ThreadOrganization.readOnly),
     naming: choose(options.naming, ProjectNamingStore.readOnly),
@@ -324,6 +327,7 @@ export const serveWorkspace = (options: ServeOptions) =>
     const runtime = workspaceHandlers(live, server.address.port).pipe(
       Layer.provide([
         layers.status,
+        layers.maintenance,
         creation,
         archive,
         deletion,

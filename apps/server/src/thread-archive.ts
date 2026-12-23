@@ -8,6 +8,7 @@ import { Clock, Context, Effect, FileSystem, Layer, Option } from 'effect'
 import { ThreadExecution } from './thread-execution.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
+import { archivedCheckout } from './worktree-storage-inspection.ts'
 
 export class ThreadArchive extends Context.Service<
   ThreadArchive,
@@ -32,13 +33,13 @@ type CatalogWriteError = {
 
 type CatalogWrite<A> = Effect.Effect<A, CatalogWriteError | ThreadLockError, FileSystem.FileSystem>
 
-export const withWorkerLocks = <A>(
+export const withWorkerLocks = <A, E, R>(
   database: string,
   id: ThreadId,
   members: ReadonlyArray<ThreadId>,
-  write: CatalogWrite<A>,
+  write: Effect.Effect<A, E, R>,
 ) =>
-  members.reduceRight<CatalogWrite<A>>(
+  members.reduceRight<Effect.Effect<A, E | ThreadLockError, R | FileSystem.FileSystem>>(
     (locked, member) => (member === id ? locked : withThreadLock(database, member, locked)),
     write,
   )
@@ -94,7 +95,17 @@ export const threadArchiveLayer = (database: string) =>
           const members = yield* catalog.archives.withWorkers(id)
           const at = yield* Clock.currentTimeMillis
 
-          yield* withWorkerLocks(database, id, members, catalog.archives.archive(id, at))
+          const archive = Effect.gen(function* () {
+            const thread = yield* catalog.find(id)
+
+            const identity = Option.isSome(thread)
+              ? yield* archivedCheckout(fs, thread.value)
+              : null
+
+            yield* catalog.archives.archive(id, at, identity)
+          })
+
+          yield* withWorkerLocks(database, id, members, archive)
         })
 
       const commitArchive = (id: ThreadId) =>
@@ -127,8 +138,12 @@ export const threadArchiveLayer = (database: string) =>
           }
 
           yield* worktrees
-            .restore(thread, catalog.archives.unarchive(id))
-            .pipe(Effect.mapError(unavailable))
+            .restore({ ...thread, id }, catalog.archives.unarchive(id))
+            .pipe(
+              Effect.mapError((error) =>
+                error.cause instanceof WorkspaceError ? error.cause : unavailable(),
+              ),
+            )
         })
 
       const reopen = (id: ThreadId) =>

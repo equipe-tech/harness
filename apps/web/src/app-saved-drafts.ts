@@ -25,6 +25,7 @@ import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { clearedThreadChanges } from './app-thread-changes.ts'
+import { isCheckoutFailure } from './workspace/checkout-failure.ts'
 import { withoutArchiveError } from './workspace/components/ThreadArchive.ts'
 import { deletedThread } from './workspace/components/ThreadDeletion.ts'
 import { draftSubmission, unchangedDraft } from './workspace/draft-submission.ts'
@@ -196,6 +197,9 @@ const confirmedDraft = (
   return persistedDraft($, input.id, next)
 }
 
+const correctableThreadFailure = (error: ThreadDraft['error']) =>
+  isCheckoutFailure(error) || error === 'InvalidAccount' || error === 'InvalidSettings'
+
 const rejectedOutbox = (
   draft: ThreadDraft,
   error: ThreadDraft['error'],
@@ -210,7 +214,7 @@ const rejectedOutbox = (
   return draft.outbox === 'Manual' &&
     submission?.restored &&
     submission.input.attachmentIds?.length &&
-    draft.message.text.trim() === ''
+    (draft.message.text.trim() === '' || correctableThreadFailure(error))
     ? 'Manual'
     : null
 }

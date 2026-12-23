@@ -310,7 +310,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
       drawer,
       label: 'New chat',
       live: h.props.live,
-      notice: composerNotice(model, h.props.saveFailed),
+      notice: composerNotice(model, h.props.saveFailed, h.queries.checkout),
       submit,
       raised: [
         composerImages(h, images),
@@ -419,8 +419,9 @@ const updateChat = NewChatDef.update({
   PickedSource: ($, { source }) => $.evolve({ sourceMenu: false, source }),
   ClosedSource: ($) => $.evolve({ source: null }),
   PickedBranchName: ($, { name }) =>
-    canNameWorktree($.model) ? $.evolve({ ...closedMenu, branchName: name }) : $.model,
-  PickedCheckout: ($, { value }) => $.evolve({ ...closedMenu, ...checkoutPick($.model, value) }),
+    canNameWorktree($.model) ? $.evolve({ ...closedMenu, branchName: name, error: null }) : $.model,
+  PickedCheckout: ($, { value }) =>
+    $.evolve({ ...closedMenu, ...checkoutPick($.model, value), error: null }),
   PickedModelSettings: ($, { settings }) => {
     const picked = pickedChatSettings($, settings)
 

@@ -27,6 +27,7 @@ import type { MessageDraft } from '../message-draft.ts'
 import { modelLabel } from '../model-menu.ts'
 import { quotaPaused } from '../quota-pause.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { checkoutRecovery } from './CheckoutRecovery.ts'
 import { chipEditor, imageDropZone } from './ChipEditor.ts'
 import type { FieldKeys } from './ChipEditor.ts'
 import { composerDrawer, fieldDrawer } from './ComposerDrawer.ts'
@@ -287,6 +288,7 @@ const continueButton = <M>(h: Html.H<M>, send: Send) =>
     .children(icon(h, 'play'))
 
 type Frame<M, R, S> = {
+  readonly recovery?: View.Content<M, R> | undefined
   readonly resume?: View.Content<M, R> | undefined
   readonly label: string
   readonly drawer: Drawer<M> | undefined
@@ -309,6 +311,7 @@ export const composerFrame = <M, R = never, S = never>(h: Html.H<M>, frame: Fram
     .attr('aria-label', frame.label)
     .children(
       frame.above,
+      frame.recovery,
       frame.notice &&
         h.p
           .class('composer-notice')
@@ -335,6 +338,7 @@ type Controls<M> = {
   readonly quota: Omit<QuotaControls<M>, 'retry'>
   readonly message: MessageDraft
   readonly blocked: boolean
+  readonly recovery: WorkspaceError['reason'] | undefined
   readonly retry: M | undefined
   readonly cancelRetry: M | undefined
   readonly retryCancellation: M | undefined
@@ -435,6 +439,7 @@ const liveComposer = <M, R>(
     drawer: controls.drawer,
     label: 'Reply',
     live: true,
+    recovery: checkoutRecovery(h, thread.id, controls.recovery ?? null),
     notice: controls.notice,
     noticeAction: cancellationAction(h, controls.retryCancellation),
     resume: quotaResume(h, thread, controls.now, {
