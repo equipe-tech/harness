@@ -163,6 +163,49 @@ test('links a pull request of the parent repository from a fork that was never r
     }),
   ))
 
+test('reads and links with the remotes of the worktree that the thread runs in', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { database, project, thread } = yield* server()
+      const own = yield* worktree(project, 'feat/own')
+      const sibling = yield* worktree(project, 'feat/sibling')
+      const elsewhere = 'https://github.com/other/widgets.git'
+
+      yield* git(project, ['config', 'extensions.worktreeConfig', 'true'])
+
+      yield* git(sibling, ['config', '--worktree', 'remote.origin.pushurl', elsewhere])
+
+      const first = yield* thread(own)
+      const second = yield* thread(sibling)
+      const github = fakeGitHub()
+      const target = { owner: 'other', name: 'widgets', number: 5 }
+
+      github.world.set(5, pullRequest(5, 'patch', 'a'.repeat(40), { owner: 'other' }))
+
+      const { service } = yield* start(database, github)
+
+      yield* service.refresh(first)
+
+      expect((yield* environment(service, first))?.repository).toEqual({
+        owner: 'acme',
+        name: 'widgets',
+      })
+
+      expect((yield* environment(service, second))?.repository).toEqual({
+        owner: 'other',
+        name: 'widgets',
+      })
+
+      const foreign = yield* Effect.result(service.link({ id: first, target }))
+
+      expect(failure(foreign)).toMatchObject({ _tag: 'PullRequestError', reason: 'Refused' })
+
+      yield* service.link({ id: second, target })
+
+      expect(yield* numbers(service)).toEqual(new Map([[second, 5]]))
+    }),
+  ))
+
 test('discards a read that started before the pull request was unlinked', () =>
   scenario(
     Effect.gen(function* () {

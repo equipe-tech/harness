@@ -1,7 +1,7 @@
 import type { GitHubRemote } from '@harness/contracts/github-links'
 import { Clock, Effect } from 'effect'
 
-import { branchHead, readGitRefs, readGitRemotes } from './checkout-refs.ts'
+import { branchHead, hasWorktreeConfig, readGitRefs, readGitRemotes } from './checkout-refs.ts'
 import type { BranchHead, GitRefs, GitRemotes } from './checkout-refs.ts'
 import { readCheckout } from './git-checkout.ts'
 import type { ThreadRow } from './pull-request-store.ts'
@@ -24,22 +24,52 @@ export const uncheckedThread = (row: ThreadRow): ThreadCheckout => ({
 export const makeCheckoutScan = (
   observedDefault: (repository: GitHubRemote) => string | undefined,
 ) => {
-  const cached = new Map<string, { readonly at: number; readonly remotes: GitRemotes }>()
+  const cached = new Map<
+    string,
+    { readonly at: number; readonly remotes: GitRemotes; readonly perWorktree: boolean }
+  >()
 
-  const remotesOf = (project: string, cwd: string) =>
+  const sharedOf = (project: string, cwd: string) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
       const saved = cached.get(project)
 
       if (saved !== undefined && now - saved.at < remotesLifetime) {
-        return saved.remotes
+        return saved
       }
 
-      const remotes = yield* readGitRemotes(cwd)
+      const found = {
+        at: now,
+        remotes: yield* readGitRemotes(cwd),
+        perWorktree: yield* hasWorktreeConfig(cwd),
+      }
 
-      cached.set(project, { at: now, remotes })
+      cached.set(project, found)
 
-      return remotes
+      return found
+    })
+
+  const remotesOf = ({ project, cwd }: ThreadRow) =>
+    Effect.flatMap(sharedOf(project, cwd), ({ remotes, perWorktree }) =>
+      perWorktree ? readGitRemotes(cwd) : Effect.succeed(remotes),
+    )
+
+  const scopesOf = (rows: ReadonlyArray<ThreadRow>) =>
+    Effect.gen(function* () {
+      const projects = new Map(rows.map((row) => [row.project, row.cwd]))
+      const separate = new Set<string>()
+
+      yield* Effect.forEach(
+        projects,
+        ([project, cwd]) =>
+          sharedOf(project, cwd).pipe(
+            Effect.map(({ perWorktree }) => perWorktree && separate.add(project)),
+            Effect.ignore,
+          ),
+        { concurrency: 4, discard: true },
+      )
+
+      return new Map(rows.map((row) => [row.id, separate.has(row.project) ? row.cwd : row.project]))
     })
 
   const scan = (rows: ReadonlyArray<ThreadRow>) =>
@@ -53,9 +83,8 @@ export const makeCheckoutScan = (
         { concurrency: 8 },
       )
 
-      const projects = new Map(
-        branches.flatMap(({ row, branch }) => (branch === null ? [] : [[row.project, row.cwd]])),
-      )
+      const onBranch = branches.flatMap(({ row, branch }) => (branch === null ? [] : [row]))
+      const scopes = yield* scopesOf(onBranch)
 
       const repositories = new Map<
         string,
@@ -63,17 +92,17 @@ export const makeCheckoutScan = (
       >()
 
       yield* Effect.forEach(
-        projects,
-        ([project, cwd]) =>
-          Effect.all({ refs: readGitRefs(cwd), remotes: remotesOf(project, cwd) }).pipe(
-            Effect.map((found) => repositories.set(project, found)),
+        new Map(onBranch.map((row) => [scopes.get(row.id) ?? row.project, row])),
+        ([scope, row]) =>
+          Effect.all({ refs: readGitRefs(row.cwd), remotes: remotesOf(row) }).pipe(
+            Effect.map((found) => repositories.set(scope, found)),
             Effect.ignore,
           ),
         { concurrency: 4, discard: true },
       )
 
       return branches.map(({ row, branch }): ThreadCheckout => {
-        const found = repositories.get(row.project)
+        const found = repositories.get(scopes.get(row.id) ?? row.project)
 
         return {
           ...row,
@@ -89,7 +118,6 @@ export const makeCheckoutScan = (
 
   return {
     scan,
-    remotesOf,
     forget: (project: string) => {
       cached.delete(project)
     },

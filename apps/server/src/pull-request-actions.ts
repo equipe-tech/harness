@@ -4,7 +4,7 @@ import type { MergePullRequest, PullRequestTarget } from '@harness/contracts/pul
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Cause, Clock, Effect, Exit, Fiber, Option, Result } from 'effect'
 
-import { repositoryKey } from './checkout-refs.ts'
+import { readGitRemotes, repositoryKey } from './checkout-refs.ts'
 import { GitHubPullRequests } from './github-pull-requests.ts'
 import type { MergeStart, PullRequestHostFailure } from './github-pull-requests.ts'
 import { pullRequestKey } from './pull-request-store.ts'
@@ -110,11 +110,11 @@ export const makePullRequestActions = Effect.fnUntraced(function* (sync: PullReq
 
     dismissFailures(id)
 
-    const { project, cwd } = yield* sync.checkouts.checkout(id)
+    const { cwd } = yield* sync.checkouts.checkout(id)
 
-    const remotes = yield* sync.checkouts
-      .remotes(project, cwd)
-      .pipe(Effect.mapError(() => refused('This project has no GitHub repository.')))
+    const remotes = yield* readGitRemotes(cwd).pipe(
+      Effect.mapError(() => refused('This project has no GitHub repository.')),
+    )
 
     const wanted = repositoryKey(target)
 

@@ -46,6 +46,11 @@ const gitHubRepository = (url: string) => {
 
 export const repositoryKey = ({ owner, name }: GitHubRemote) => `${owner}/${name}`.toLowerCase()
 
+export const hasWorktreeConfig = (cwd: string) =>
+  readGit(cwd, ['config', '--type=bool', '--get', 'extensions.worktreeConfig']).pipe(
+    Effect.map(({ stdout }) => stdout.trim() === 'true'),
+  )
+
 export const readGitRemotes = (cwd: string) =>
   readGitOutput(cwd, ['remote', '-v']).pipe(
     Effect.map((output): GitRemotes => {

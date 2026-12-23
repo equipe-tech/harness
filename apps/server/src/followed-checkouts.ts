@@ -221,6 +221,5 @@ export const makeFollowedCheckouts = Effect.fnUntraced(function* ({
     list: () => [...checkouts.values()],
     find: (id: ThreadId) => checkouts.get(id),
     forget: scanner.forget,
-    remotes: scanner.remotesOf,
   }
 })
