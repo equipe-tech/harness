@@ -66,20 +66,23 @@ const trackReading = (
 ) => {
   let reading = initial
   let waiting: ReadingPosition | null = null
+  let whenVisible: (() => void) | undefined
 
   const capture = () => {
-    if (waiting === null && timeline.clientHeight > 0) {
+    if (!waiting && !whenVisible && timeline.clientHeight > 0) {
       reading = readingPosition(timeline)
     }
   }
 
   const rendered = () => {
-    if (waiting && restoreReading(timeline, waiting)) {
+    if (waiting && timeline.clientHeight > 0 && restoreReading(timeline, waiting)) {
       waiting = null
     }
   }
 
   onTimelineNavigation(timeline, signal, () => {
+    whenVisible = undefined
+
     waiting = null
   })
 
@@ -89,6 +92,14 @@ const trackReading = (
 
   const open = (retained = false) => {
     waiting = null
+
+    if (timeline.clientHeight === 0) {
+      whenVisible = () => open(retained)
+
+      return
+    }
+
+    whenVisible = undefined
 
     if (reading) {
       if (restoreReading(timeline, reading)) {
@@ -118,6 +129,18 @@ const trackReading = (
     timeline.scrollTop = timeline.scrollHeight
 
     reading = null
+  }
+
+  if (typeof ResizeObserver !== 'undefined') {
+    const resizes = new ResizeObserver(() => {
+      if (timeline.clientHeight > 0) {
+        whenVisible?.()
+      }
+    })
+
+    resizes.observe(timeline)
+
+    signal.addEventListener('abort', () => resizes.disconnect(), { once: true })
   }
 
   return { open, capture, position: () => reading }

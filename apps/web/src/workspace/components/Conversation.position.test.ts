@@ -173,3 +173,38 @@ test('restores a page outside the initial window of the latest turn', () =>
 
 test('restores an unmounted reply on a different page after switching to Zen', () =>
   restoreLatestPage('data-paged data-return-zen'))
+
+test('opens at the end or saved offset when a conversation mounted behind Settings becomes visible', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
+
+  await openConversation(page, 'style="display:none"')
+
+  expect(await waitFor(page, 'view() && view().clientHeight === 0')).toBe(true)
+
+  await page.evaluate('document.body.style.display = ""')
+
+  expect(await waitFor(page, 'view().scrollTop > 0 && atEnd()')).toBe(true)
+
+  await page.evaluate(`new Promise(resolve => {
+    window.answer = () => view().querySelector('.turn-latest .message-assistant')
+    window.answerTop = () => answer().getBoundingClientRect().top - view().getBoundingClientRect().top
+    view().addEventListener('scroll', () => resolve(true), { once: true })
+    view().scrollTop += answerTop() + 80
+  })`)
+
+  expect(await waitFor(page, 'Math.abs(answerTop() + 80) < 1')).toBe(true)
+
+  await page.evaluate('click("switch")')
+
+  expect(await waitFor(page, 'document.querySelector("#back") && atEnd()')).toBe(true)
+
+  await page.evaluate('(() => { document.body.style.display = "none"; click("back") })()')
+
+  expect(await waitFor(page, 'document.querySelector("#switch") && !view().clientHeight')).toBe(
+    true,
+  )
+
+  await page.evaluate('document.body.style.display = ""')
+
+  expect(await waitFor(page, 'Math.abs(answerTop() + 80) < 1')).toBe(true)
+})
