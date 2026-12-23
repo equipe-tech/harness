@@ -79,6 +79,7 @@ const fixtureProps = Schema.Struct({
   thoughts: Schema.Boolean,
   middle: Schema.Boolean,
   tall: Schema.Boolean,
+  short: Schema.Boolean,
   zen: Schema.Boolean,
   summary: Schema.Boolean,
   intermediate: Schema.Natural,
@@ -182,7 +183,9 @@ const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail =>
   thinking: 'medium',
   speed: 'standard',
   timeline: [
-    ...(props.zen ? continuation : props.tall ? tallReplies : transcript),
+    ...(props.zen
+      ? continuation
+      : (props.tall ? tallReplies : transcript).slice(0, props.short ? 24 : undefined)),
     task,
     {
       _tag: 'Work',
@@ -307,6 +310,7 @@ Effect.gen(function* () {
       thoughts: document.body.hasAttribute('data-thoughts'),
       middle: document.body.hasAttribute('data-middle'),
       tall: document.body.hasAttribute('data-tall'),
+      short: document.body.hasAttribute('data-short'),
       zen: document.body.hasAttribute('data-zen'),
       summary: document.body.hasAttribute('data-summary'),
       intermediate: Number(document.body.dataset['intermediate'] ?? 1),

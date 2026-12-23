@@ -1,7 +1,7 @@
 import { Effect, Stream } from 'effect'
 
 import { releaseFollow } from './timeline-follow.ts'
-import { timelineGlide } from './timeline-glide.ts'
+import { isTimelineNavigating, timelineGlide } from './timeline-glide.ts'
 import { isNearTimelineEnd } from './timeline-scroll.ts'
 
 type Fold = {
@@ -258,7 +258,7 @@ const keepReadingPlace = (
   signal.addEventListener('abort', () => resizes.disconnect())
 
   return (folds: ReadonlyArray<Fold>, sameTurn: boolean) => {
-    if (wanted === undefined && sameTurn) {
+    if (wanted === undefined && sameTurn && !isTimelineNavigating(timeline)) {
       keepView(folds)
     }
 
