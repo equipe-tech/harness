@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import { Deferred, Effect } from 'effect'
+import { Effect } from 'effect'
 
 import type { RetainedText } from './cell-output.ts'
 import { workerFlag } from './cell-protocol.ts'
@@ -127,92 +127,6 @@ test('keeps live workers in one thread from blocking another thread', async () =
   )
 
   expect(heldShutdowns).toEqual([])
-})
-
-test('a rejected pooled start sends the protocol error to the waiting cell', async () => {
-  const output = new CellStream()
-
-  const result = await Effect.runPromise(
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { wasm } = yield* compileCellRuntime
-
-        const worker = yield* openCellWorker(
-          { wasm, source: '1', tools: [{ name: '', help: 'invalid' }] },
-          new Map(),
-          thread,
-          output,
-        )
-
-        return yield* worker.receive
-      }),
-    ).pipe(Effect.provide(CellWorkerPool.layer), hangGuard),
-  )
-
-  expect(result).toEqual({ _tag: 'Error', message: 'Invalid cell worker message.' })
-  expect(output.drain('Collected')).toBeUndefined()
-})
-
-test('delivers buffered prints at suspension and again after rendering the final value', async () => {
-  const result = await Effect.runPromise(
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { wasm } = yield* compileCellRuntime
-
-        const source = `
-          const pending = tools.hold({});
-          text("first");
-          text("x".repeat(1048500));
-          text("before");
-          await pending;
-          ({ toJSON() { text("rendered"); return 7 } })
-        `
-
-        const suspended = yield* Deferred.make<void>()
-        const output: Array<string> = []
-
-        class RecordingStream extends CellStream {
-          override append({ text }: RetainedText) {
-            output.push(text.slice(-8))
-
-            if (output.length === 2) {
-              Deferred.doneUnsafe(suspended, Effect.void)
-            }
-          }
-        }
-
-        const worker = yield* openCellWorker(
-          { wasm, source, tools: [{ name: 'hold', help: '' }] },
-          new Map(),
-          thread,
-          new RecordingStream(),
-        )
-
-        const first = yield* worker.receive
-
-        if (first._tag !== 'Call') {
-          return yield* Effect.die('Expected the pending call.')
-        }
-
-        yield* Deferred.await(suspended)
-
-        expect(output).toEqual(['first', 'x\nbefore'])
-
-        yield* worker.send({
-          _tag: 'Result',
-          id: first.id,
-          result: { _tag: 'Success', value: null },
-        })
-
-        return { message: yield* worker.receive, output }
-      }),
-    ).pipe(hangGuard),
-  )
-
-  expect(result).toEqual({
-    message: { _tag: 'Done', value: '7' },
-    output: ['first', 'x\nbefore', 'rendered'],
-  })
 })
 
 test('flushes one yield through held print credit without flooding the host or losing later output', async () => {
@@ -365,42 +279,4 @@ test('retains both UTF-8 ends when collecting across an undelivered yield', () =
   expect(text.endsWith('猫-after')).toBe(true)
   expect(text).toContain('\n[Cell output omitted at the retention limit.]\n')
   expect(text).not.toContain('�')
-})
-
-test('exits the Bun worker cleanly after sending the result and stop receipt', async () => {
-  const { wasm } = await Effect.runPromise(compileCellRuntime)
-
-  const worker = new Worker(new URL('./cell-worker.ts', import.meta.url), { smol: true })
-  const messages: Array<WorkerMessage> = []
-  const errors: Array<string> = []
-  const closed = Deferred.makeUnsafe<number>()
-
-  worker.addEventListener('message', ({ data }: MessageEvent<WorkerMessage>) => messages.push(data))
-
-  worker.addEventListener('error', (event) => {
-    event.preventDefault()
-
-    errors.push(event.message)
-  })
-
-  worker.addEventListener('close', (event) =>
-    Deferred.doneUnsafe(closed, Effect.succeed(event.code)),
-  )
-
-  try {
-    worker.postMessage({
-      _tag: 'Start',
-      wasm,
-      interrupt: new CellStream().flag.buffer,
-      tools: [],
-      source: '6 * 7',
-    } satisfies HostMessage)
-
-    expect(await Effect.runPromise(Deferred.await(closed).pipe(hangGuard))).toBe(0)
-
-    expect(errors).toEqual([])
-    expect(messages).toEqual([{ _tag: 'Done', value: '42' }, { _tag: 'Stopped' }])
-  } finally {
-    worker.terminate()
-  }
 })

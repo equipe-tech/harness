@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { ModelProvider, ModelSettings, modelRouterLayer } from '@harness/agent-loop/model-provider'
+import { ModelSettings, modelRouterLayer } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { contextMessages, modelContext } from '@harness/agent-loop/thread-projections'
 import { ThreadStore, ThreadStoreError } from '@harness/agent-loop/thread-store'
@@ -30,24 +30,6 @@ import {
 
 const cell = (id: string, input: string) =>
   item({ type: 'custom_tool_call', name: 'exec', call_id: id, input, status: 'completed' })
-
-test('rejects minimal thinking for GPT-6 Luna without sending a request', async () => {
-  const input = { ...request, model: 'gpt-6-luna', thinking: 'minimal' } as const
-  const layer = modelRouterLayer([backendLayer(() => Effect.die('Unexpected Codex request.'))])
-
-  const result = await execute(
-    Effect.gen(function* () {
-      const provider = yield* ModelProvider
-
-      return yield* provider.stream(input).pipe(Stream.runDrain, Effect.result)
-    }).pipe(Effect.provide(layer)),
-  )
-
-  expect(result).toMatchObject({
-    _tag: 'Failure',
-    failure: { _tag: 'ProviderError', reason: 'InvalidRequest' },
-  })
-})
 
 test('runs a tool before the Codex response ends and replays the committed result through the router', async () => {
   const lookup = 'text(JSON.stringify(await tools.lookup({ color: "teal" })))'

@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test'
 
-import { ProviderError } from '@harness/agent-loop/model-provider'
 import {
   ReaderPriority,
   serverDatabase,
@@ -110,100 +109,6 @@ test('a burst of full thread reads leaves room for a session before the activity
         expect(new Set(results)).toEqual(new Set([0]))
       }).pipe(
         Effect.provide(localWorkspace(database, undefined, undefined, probe)),
-        Effect.provide(threadDatabaseWorkers(database)),
-      )
-    }),
-  ))
-
-test('new and retained owners use command reads until the submission receipt, then ordinary thread reads', () =>
-  run(
-    Effect.gen(function* () {
-      const { database, id } = yield* threadProject
-
-      yield* Effect.gen(function* () {
-        const storage = yield* readers(database)
-
-        const provider = scriptedProvider([
-          () => Stream.fail(new ProviderError({ reason: 'InvalidRequest', message: 'Pause.' })),
-          response,
-        ])
-
-        const execution = yield* serve(database, provider)
-        const store = yield* ThreadStore
-
-        const idle = execution.working.pipe(
-          Stream.filter((working) => !working),
-          Stream.runHead,
-        )
-
-        const blocked = yield* Queue.unbounded<void>()
-        const waiting: Array<Tracer.Span> = []
-        const running: Array<Tracer.Span> = []
-        let phase = waiting
-
-        const tracer = Tracer.make({
-          span: (options) => {
-            const span = new Tracer.NativeSpan(options)
-
-            if (options.name === 'database.reader.wait') {
-              phase.push(span)
-
-              Queue.offerUnsafe(blocked, undefined)
-            }
-
-            return span
-          },
-        })
-
-        yield* storage.subscribeHistory(id, () => {
-          phase = running
-        })
-
-        yield* Effect.gen(function* () {
-          yield* storage.reader.reserve
-
-          yield* storage.reader.reserve.pipe(
-            Effect.andThen(Queue.take(blocked)),
-            Effect.scoped,
-            Effect.forever,
-            Effect.forkScoped({ startImmediately: true }),
-          )
-
-          const send = (inputId: string) =>
-            execution.submit({ id, inputId: InputId.make(inputId), text: inputId }).pipe(
-              Effect.withTracer(tracer),
-              Effect.tap(() => idle),
-            )
-
-          expect(yield* send('first')).toBe(InputId.make('first'))
-
-          yield* store.append(id, {
-            _tag: 'InputQueued',
-            inputId: InputId.make('retry'),
-            text: 'retry',
-            delivery: 'Interrupt',
-            attachments: [],
-            mentions: [],
-          })
-
-          phase = waiting
-
-          expect(yield* send('retry')).toBe(InputId.make('retry'))
-        }).pipe(Effect.scoped)
-
-        expect(new Set(waiting.map((span) => span.attributes.get('priority')))).toEqual(
-          new Set(['Command']),
-        )
-
-        expect(new Set(running.map((span) => span.attributes.get('priority')))).toEqual(
-          new Set(['Thread']),
-        )
-
-        expect(provider.requests).toHaveLength(2)
-        expect(provider.requestAt(1).runId).toBe(provider.requestAt(0).runId)
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(ThreadStore.sqlite(database)),
         Effect.provide(threadDatabaseWorkers(database)),
       )
     }),

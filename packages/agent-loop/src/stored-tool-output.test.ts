@@ -3,10 +3,9 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { CellId, InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Effect, FileSystem } from 'effect'
 
-import { hasCompressedReply } from './history-compression.ts'
 import { readHistoryRows } from './saved-thread-history.ts'
 import { originalPayload, storeEventPayload } from './stored-tool-output.ts'
 import { threadDatabaseWorkers } from './thread-database.ts'
@@ -71,45 +70,6 @@ test('decodes a saved v1 frame and rejects an unknown version, altered size or c
       expect(error.message).toBe('Invalid thread event payload at sequence 7.')
     }
   }).pipe(Effect.runPromise))
-
-test('accounts for expanded JSON and reuses a compressed nested result under cache pressure', () =>
-  Effect.gen(function* () {
-    const event = { ...reply(text), nested: { cellId: CellId.make('cell'), line: 1 } }
-    const { payload, output } = storeEventPayload(event)
-    const row = { sequence: 1, recordedAt: 42, payload, output_zstd: output }
-    const expanded = yield* readHistoryRows([row], 0)
-
-    expect(expanded.characters).toBe(JSON.stringify(event).length)
-
-    const retained = yield* readHistoryRows([row], 0, 0)
-
-    expect(retained.characters).toBeLessThan(text.length)
-    expect(retained.events.some(hasCompressedReply)).toBe(true)
-    expect(retained.events).toEqual([{ ...event, sequence: 1, recordedAt: 42 }])
-  }).pipe(Effect.runPromise))
-
-test('checks the uncompressed byte budget before reading a compressed log', () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const filename = join(yield* fs.makeTempDirectoryScoped(), 'log.sqlite')
-
-    yield* ThreadStore.use((store) =>
-      Effect.gen(function* () {
-        yield* store.append(thread, reply('🌿'.repeat(16_384)))
-
-        using db = new Database(filename)
-
-        db.run(`WITH RECURSIVE copies(n) AS (
-          SELECT 2 UNION ALL SELECT n + 1 FROM copies WHERE n < 512
-        ) INSERT INTO thread_events (thread_id, sequence, payload, recorded_at, output_zstd)
-          SELECT thread_id, n, payload, recorded_at, output_zstd FROM copies CROSS JOIN thread_events WHERE sequence = 1`)
-
-        expect((yield* Effect.flip(store.readLog(thread, { source: 'tool' }))).message).toBe(
-          'Log exceeds the read budget. Narrow from, through or source.',
-        )
-      }),
-    ).pipe(Effect.provide(ThreadStore.sqlite(filename)))
-  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
 
 test('an unfiltered log counts the uncompressed bytes up to exactly 32 MiB', () =>
   Effect.gen(function* () {

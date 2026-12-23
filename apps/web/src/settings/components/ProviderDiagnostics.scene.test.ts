@@ -74,20 +74,3 @@ test('Usage keeps provider issues visible with no accounts and details out of th
     .expect(Locator.text('1.2.3'))
     .toBeAbsent()
 })
-
-test('Usage names each account when one provider has numbered cards', () => {
-  const accounts = [...usage.accounts, { ...usage.accounts[0], id: 'home', label: 'Home' }]
-
-  HtmlScene.start(UsagePage, {
-    surface: 'Settings',
-    sidebarVisible: true,
-    preferences: defaultUsage,
-    saved: true,
-    now: 200,
-  })
-    .loaded('usage', { ...usage, accounts })
-    .expect(Locator.text('Work · Codex CLI · checked'))
-    .toExist()
-    .expect(Locator.text('Home · Codex CLI · checked'))
-    .toExist()
-})

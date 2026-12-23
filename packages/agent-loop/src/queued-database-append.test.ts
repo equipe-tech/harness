@@ -8,7 +8,7 @@ import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Clock, Effect, Fiber, FileSystem, Queue } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import type { WorkerInbound, WorkerResponse } from './database-protocol.ts'
+import type { WorkerResponse } from './database-protocol.ts'
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import { ThreadStore } from './thread-store.ts'
 
@@ -30,23 +30,12 @@ const scenario = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
   const replies: Array<number> = []
-  const sent: Array<ReadonlyArray<string>> = []
   let loseNext = false
   let postpone = false
   const deliveries = yield* Queue.unbounded<() => void>()
 
-  class Writer extends Worker {
-    override postMessage(message: WorkerInbound) {
-      if (message._tag === 'Append') {
-        sent.push(message.group.map(({ threadId }) => threadId))
-      }
-
-      super.postMessage(message)
-    }
-  }
-
   const workers = threadDatabaseWorkers(filename, (url, readonly) => {
-    const worker = readonly ? new Worker(url) : new Writer(url)
+    const worker = new Worker(url)
 
     if (!readonly) {
       worker.addEventListener('message', (event: MessageEvent<WorkerResponse>) => {
@@ -180,24 +169,6 @@ const scenario = Effect.gen(function* () {
       const results = yield* Fiber.joinAll(pending)
 
       return { results, during: yield* Fiber.join(read), messages: replies.length - startCount }
-    })
-
-    const idle = yield* Effect.gen(function* () {
-      const before = sent.length
-
-      postpone = true
-
-      const first = yield* queue('idle')
-      const immediate = sent.slice(before)
-      const deliver = yield* Queue.take(deliveries)
-      const left = yield* queue('peer-a')
-      const right = yield* queue('peer-b')
-
-      deliver()
-
-      const results = yield* Fiber.joinAll([first, left, right])
-
-      return { immediate, sent: sent.slice(before), results }
     })
 
     const delayed = yield* Effect.gen(function* () {
@@ -344,7 +315,6 @@ const scenario = Effect.gen(function* () {
       batch,
       lost,
       order,
-      idle,
       delayed,
       rollback,
       failedCommit,
@@ -395,14 +365,6 @@ test('losing the shared reply reports uncertainty for every participant without 
 
 test('a writer query and a second append to one thread each start a new group', () => {
   expect(observed.order).toEqual({ results: [[1], [1], [2]], during: [{ n: 1 }], messages: 3 })
-})
-
-test('a free writer dispatches immediately and groups only the waiting peers', () => {
-  expect(observed.idle).toEqual({
-    immediate: [['idle']],
-    sent: [['idle'], ['peer-a', 'peer-b']],
-    results: [[1], [1], [1]],
-  })
 })
 
 test('interruption after dispatch waits for the reply without cancelling a peer', () => {

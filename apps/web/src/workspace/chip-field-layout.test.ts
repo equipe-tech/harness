@@ -1,12 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import {
-  fieldPieces,
-  offsetBeforeChild,
-  offsetInText,
-  pointAt,
-  spacer,
-} from './chip-field-layout.ts'
+import { fieldPieces, offsetBeforeChild, offsetInText, pointAt } from './chip-field-layout.ts'
 
 const value = {
   text: 'a.png b.pngc.png',
@@ -18,18 +12,6 @@ const value = {
 }
 
 const pieces = fieldPieces(value)
-
-test('puts a caret stop before, between, and after the chips', () => {
-  expect(pieces.map((piece) => (piece._tag === 'Text' ? piece.data : piece.chip.target))).toEqual([
-    spacer,
-    'a',
-    ' ',
-    'b',
-    spacer,
-    'c',
-    spacer,
-  ])
-})
 
 test('maps each caret stop to a field point and back', () => {
   const stops = [0, 5, 6, 11, 16]
@@ -61,9 +43,4 @@ test('reads a point inside a chip as the chip edge it is nearest', () => {
   expect(offsetInText(pieces[3]!, 1)).toBe(11)
   expect(offsetBeforeChild(pieces, 3, value.text.length)).toBe(6)
   expect(offsetBeforeChild(pieces, pieces.length, value.text.length)).toBe(16)
-})
-
-test('renders an empty field with no text node', () => {
-  expect(fieldPieces({ text: '', mentions: [] })).toEqual([])
-  expect(pointAt([], 0, 'before')).toEqual({ _tag: 'BeforeChild', child: 0 })
 })

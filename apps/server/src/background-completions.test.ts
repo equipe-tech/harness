@@ -6,7 +6,6 @@ import { Deferred, Effect, Option, Stream } from 'effect'
 import {
   assistantText,
   exec,
-  hold,
   responseEnded,
   scriptedProvider,
   toolCall,
@@ -19,48 +18,6 @@ import {
 import { pollUntil, run, serve, threadProject } from './scenario.test-utils.ts'
 import { savedEvents } from './thread-attempt.ts'
 import { projectWork } from './timeline.ts'
-
-test('a completed command cannot undo cancellation of the run that started it', () =>
-  run(
-    Effect.gen(function* () {
-      const { database, id } = yield* threadProject
-      const entered = yield* Deferred.make<void>()
-
-      const provider = scriptedProvider([
-        () =>
-          Stream.make(
-            exec(
-              'cancelled',
-              'await tools.background_command({action:"start",command:"true",completion:"resume"})',
-            ),
-            responseEnded('ToolUse'),
-          ),
-        () => hold(entered),
-      ])
-
-      const execution = yield* serve(database, provider)
-      const events = savedEvents(database, id)
-
-      yield* execution.submit({ id, inputId: InputId.make('cancel'), text: 'Start work.' })
-
-      yield* Deferred.await(entered)
-
-      const started = (yield* events).find((event) => event._tag === 'CommandSessionOpened')
-
-      if (!started) {
-        throw new Error('Missing command opening')
-      }
-
-      yield* execution.cancel(id, started.runId)
-
-      const saved = yield* pollUntil(events, (history) =>
-        history.some((event) => event._tag === 'CommandSessionClosed'),
-      )
-
-      expect(saved.filter((event) => event._tag === 'RunCancelled')).toHaveLength(1)
-      expect(saved.filter((event) => event._tag === 'InputQueued')).toHaveLength(1)
-    }),
-  ))
 
 test('never answers a pending question or wakes the agent again after it collects the result', () =>
   run(

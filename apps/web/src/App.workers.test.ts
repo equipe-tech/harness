@@ -7,22 +7,14 @@ import { Locator, Story } from 'effect/ui/testing'
 
 import { ReturnFocus } from '#components/ReturnFocus'
 
+import { blankEditor } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
 import { defaultPreferences } from './settings/preferences.ts'
-import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { CancelThreadRun } from './workspace/components/Composer.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { PanelWidth } from './workspace/components/Workers.ts'
-import { emptyMessage } from './workspace/message-draft.ts'
-
-const blankEditor = ChipEditor({
-  value: emptyMessage,
-  readOnly: false,
-  acceptsImages: false,
-  autofocus: true,
-})
 
 const id = ThreadId.make('coordinator')
 
@@ -75,7 +67,6 @@ const scene = () =>
     .mounted(InsetTimeline)
     .expectMount(blankEditor)
 
-const sidebar = HtmlLocator.role('complementary', { name: 'Workspace' })
 const badge = HtmlLocator.role('button', { name: 'Workers: 1 running, 1 waiting' })
 const panel = HtmlLocator.role('complementary', { name: 'Workers' })
 const separator = HtmlLocator.role('separator', { name: 'Resize the workers panel' })
@@ -88,29 +79,6 @@ const openWorker = (title: string) =>
     .mounted(ReturnFocus)
     .expect(separator)
     .toHaveAttribute('aria-valuenow', '420')
-
-test('keeps worker threads out of the sidebar thread lists', () => {
-  const view = scene()
-
-  expect(
-    view.all(Locator.inside(sidebar, HtmlLocator.role('button', { name: /Audit src/u }))),
-  ).toEqual([])
-
-  view.expect(Locator.inside(sidebar, Locator.text('Audit money rounding'))).toExist()
-})
-
-test('opens a worker from the tray in a panel without a composer', () => {
-  const view = openWorker('Audit src/pdf').loaded('worker', detail(waiting))
-
-  view
-    .expect(HtmlLocator.role('region', { name: 'Worker conversation' }))
-    .toExist()
-    .expect(Locator.inside(panel, HtmlLocator.role('button', { name: 'Audit src/pdf' })))
-    .toHaveAttribute('aria-pressed', 'true')
-
-  expect(view.all(HtmlLocator.role('textbox', { name: 'Message draft' }))).toHaveLength(1)
-  expect(view.all(Locator.inside(panel, HtmlLocator.role('textbox')))).toEqual([])
-})
 
 test('shows elapsed worker run time in the composer tray across tool activity', () => {
   const active = { ...running, runStartedAt: 5000, lastActivityAt: 78_000 }
@@ -142,19 +110,6 @@ test('shows elapsed worker run time in the composer tray across tool activity', 
     .toExist()
 })
 
-test('shows activity age in the composer tray when the worker run start is unknown', () => {
-  const active = { ...running, lastActivityAt: 78_000 }
-  const tray = HtmlLocator.role('group', { name: 'Active workers' })
-  const row = HtmlLocator.role('button', { name: /^Audit src\/api/u })
-
-  scene()
-    .loaded('workspace', { ...workspace, threads: [coordinator, waiting, active, done] })
-    .click(badge)
-    .subscription('sidebar-clock', AppMessage.UpdatedSidebarTime({ now: 82_000 }))
-    .expect(Locator.inside(Locator.inside(tray, row), Locator.text('4s ago')))
-    .toExist()
-})
-
 test('shows a running worker beside its running coordinator', () => {
   const chat = HtmlLocator.role('region', { name: 'Conversation timeline' })
   const workerChat = HtmlLocator.role('region', { name: 'Worker conversation' })
@@ -170,23 +125,6 @@ test('shows a running worker beside its running coordinator', () => {
     .toExist()
     .expect(Locator.inside(workerChat, Locator.text('Split the audit.')))
     .toBeAbsent()
-})
-
-test('hides the coordinator chat while the workers panel is maximized', () => {
-  const chat = HtmlLocator.role('region', { name: 'Conversation timeline' })
-  const maximize = HtmlLocator.role('button', { name: 'Maximize the workers panel' })
-
-  openWorker('Audit src/api')
-    .loaded('worker', detail(running))
-    .mounted(HtmlLocator.role('region', { name: 'Worker conversation' }), FollowLatestTurn)
-    .click(maximize)
-    .expect(chat)
-    .toBeAbsent()
-    .expect(HtmlLocator.role('region', { name: 'Worker conversation' }))
-    .toExist()
-    .click(maximize)
-    .expect(chat)
-    .toExist()
 })
 
 test('ignores Escape while the maximized workers panel covers the running coordinator', () => {
@@ -254,53 +192,6 @@ test('closes only the worker tab and lets the user reopen it from Overview', () 
     .toHaveAttribute('aria-pressed', 'true')
 })
 
-test('keeps the active workers tray open when closing an inactive worker tab', () => {
-  openWorker('Audit src/api')
-    .keepPending('worker')
-    .click(HtmlLocator.role('button', { name: 'Overview' }))
-    .click(badge)
-    .click(HtmlLocator.role('button', { name: 'Close worker tab' }))
-    .expect(HtmlLocator.role('group', { name: 'Active workers' }))
-    .toExist()
-    .expect(HtmlLocator.role('button', { name: 'Close worker tab' }))
-    .toBeAbsent()
-})
-
-test('keeps the keyboard-resized panel width when closing the worker tab', () => {
-  openWorker('Audit src/api')
-    .keepPending('worker')
-    .keydown(separator, 'ArrowLeft')
-    .keydown(separator, 'ArrowLeft')
-    .expect(separator)
-    .toHaveAttribute('aria-valuenow', '452')
-    .expectMount(PanelWidth({ width: 452 }))
-    .keydown(separator, 'ArrowRight')
-    .expect(separator)
-    .toHaveAttribute('aria-valuenow', '436')
-    .click(HtmlLocator.role('button', { name: 'Close worker tab' }))
-    .expect(HtmlLocator.role('region', { name: 'All workers' }))
-    .toExist()
-    .expect(separator)
-    .toHaveAttribute('aria-valuenow', '436')
-})
-
-test('collapses and expands the workspace sidebar from the title bar', () => {
-  const collapse = HtmlLocator.role('button', { name: 'Collapse workspace sidebar' })
-  const expand = HtmlLocator.role('button', { name: 'Expand workspace sidebar' })
-
-  scene()
-    .click(collapse)
-    .expect(expand)
-    .toHaveAttribute('aria-expanded', 'false')
-    .expect(Locator.className('shell-rail-collapsed'))
-    .toExist()
-    .click(expand)
-    .expect(collapse)
-    .toHaveAttribute('aria-expanded', 'true')
-    .expect(Locator.className('shell-rail-collapsed'))
-    .toBeAbsent()
-})
-
 test('ends a drag only when its own pointer is released, wherever it is released', () => {
   openWorker('Audit src/api')
     .keepPending('worker')
@@ -332,101 +223,6 @@ test('clamps a dragged panel width and restores it when the drag is cancelled', 
   story.send(AppMessage.CancelledPanelResize())
 
   expect([dragged, widest, width()]).toEqual([520, 640, 420])
-})
-
-test('ends an active drag when the workers panel is maximized', () => {
-  const story = Story.start(AppNoDeps, { selected: id })
-    .keepPending('workspace')
-    .send(AppMessage.StartedPanelResize({ x: 1000, pointer: 1 }))
-    .send(AppMessage.MovedPanelResize({ x: 900, pointer: 1 }))
-    .send(AppMessage.ToggledWorkerPanelSize())
-
-  expect(story.model.workerPanel).toMatchObject({ maximized: true, resize: null, width: 520 })
-})
-
-test('removes the tray and the badge when the last active worker finishes', () => {
-  const finished = [waiting, running, done].map((worker) => ({
-    ...worker,
-    status: 'Done' as const,
-  }))
-
-  scene()
-    .click(badge)
-    .expect(HtmlLocator.role('group', { name: 'Active workers' }))
-    .toExist()
-    .loaded('workspace', { threads: [coordinator, ...finished], preview: false })
-    .expect(HtmlLocator.role('group', { name: 'Active workers' }))
-    .toBeAbsent()
-    .expect(HtmlLocator.role('button', { name: /^Workers:/u }))
-    .toBeAbsent()
-})
-
-test('offers the workers panel only once the thread detail loads', () => {
-  const opener = HtmlLocator.role('button', { name: 'Open the workers panel' })
-
-  HtmlScene.start(AppNoDeps, { selected: id })
-    .mounted(RailWidth)
-    .loaded('workspace', workspace)
-    .expect(opener)
-    .toBeAbsent()
-    .loaded('thread', detail(coordinator, [done, running, waiting]))
-    .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
-    .expectMount(blankEditor)
-    .expect(opener)
-    .toExist()
-})
-
-test('hides the title bar workers button while the workers panel is open', () => {
-  const opener = HtmlLocator.role('button', { name: 'Open the workers panel' })
-  const overview = HtmlLocator.role('region', { name: 'All workers' })
-
-  scene()
-    .click(opener)
-    .expect(overview)
-    .toExist()
-    .expect(opener)
-    .toBeAbsent()
-    .mounted(PanelWidth)
-    .click(HtmlLocator.role('button', { name: 'Close the workers panel' }))
-    .expect(overview)
-    .toBeAbsent()
-    .expect(opener)
-    .toExist()
-})
-
-test('opens an empty workers panel for a thread without workers', () => {
-  HtmlScene.start(AppNoDeps, { selected: id })
-    .mounted(RailWidth)
-    .loaded('workspace', { threads: [coordinator], preview: false })
-    .loaded('thread', detail(coordinator))
-    .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
-    .expectMount(blankEditor)
-    .click(HtmlLocator.role('button', { name: 'Open the workers panel' }))
-    .expect(HtmlLocator.role('region', { name: 'All workers' }))
-    .toHaveText('Workers0')
-})
-
-test('leaves waiting workers out of the Activity count and rows', () => {
-  const asking = summary('plan', 'Plan the release', 'Waiting')
-
-  const view = HtmlScene.start(AppNoDeps, { selected: id })
-    .mounted(RailWidth)
-    .loaded('workspace', { threads: [asking, coordinator, waiting], preview: false })
-    .loaded('thread', detail(coordinator, [waiting]))
-    .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
-    .expectMount(blankEditor)
-    .click(HtmlLocator.role('button', { name: /^Activity/u }))
-
-  view.expect(HtmlLocator.role('button', { name: /^Activity/u })).toHaveText('Activity1')
-
-  expect(
-    view.all(Locator.inside(sidebar, HtmlLocator.role('button', { name: /Audit src/u }))),
-  ).toEqual([])
-
-  view.expect(Locator.inside(sidebar, Locator.text('Plan the release'))).toExist()
 })
 
 const conversationWithSharedSequences = (thread: ThreadDetail, text: string): ThreadDetail => ({

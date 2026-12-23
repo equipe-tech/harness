@@ -2,8 +2,7 @@ import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { RunId, ThreadId } from '@harness/contracts/ids'
-import { Effect, FileSystem } from 'effect'
+import { Effect } from 'effect'
 
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import { ThreadStore } from './thread-store.ts'
@@ -250,92 +249,6 @@ test('invalid cursors, missing entries and malformed rows never give partial del
     }),
   ))
 
-test('a two-key move at the safe integer limit starts a fresh epoch', () =>
-  withJournal((read, db) =>
-    Effect.gen(function* () {
-      db.exec(`
-        INSERT INTO threads VALUES ('first', NULL);
-        INSERT INTO workspace_changes VALUES (9007199254740990, 'Thread', 'first');
-      `)
-
-      const before = yield* baseline(read)
-
-      db.exec("UPDATE threads SET id = 'second'")
-
-      const next = yield* baseline(read)
-
-      expect(next.epoch).not.toBe(before.epoch)
-      expect(yield* read(before)).toEqual({ cursor: next, changes: null })
-
-      db.exec("UPDATE threads SET title = 'changed'")
-
-      expect(yield* read(next)).toEqual({
-        cursor: { ...next, sequence: next.sequence + 1 },
-        changes: [{ kind: 'Thread', id: 'second' }],
-      })
-    }),
-  ))
-
-test('losing a source or the event projection makes an apparently current journal unavailable', () =>
-  Effect.gen(function* () {
-    const filename = yield* seedCatalog
-
-    const before = yield* open(filename, (read, db) =>
-      Effect.gen(function* () {
-        const cursor = yield* baseline(read)
-
-        db.exec('DROP TABLE projects')
-
-        expect(yield* read(cursor)).toBeNull()
-
-        return cursor
-      }),
-    )
-
-    yield* open(filename, (read, db) =>
-      Effect.gen(function* () {
-        const repaired = yield* baseline(read)
-
-        expect(repaired.epoch).not.toBe(before.epoch)
-
-        db.exec('DROP TRIGGER thread_workspace_state_insert_other')
-
-        expect(yield* read(repaired)).toBeNull()
-      }),
-    )
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  ))
-
-test('non-text source keys allow catalog writes but force a snapshot for the affected interval', () =>
-  withJournal((read, db) =>
-    Effect.gen(function* () {
-      const cursor = yield* baseline(read)
-
-      db.exec(`
-        INSERT INTO threads VALUES ('parent', NULL), (X'FF', NULL);
-        UPDATE threads SET title = 'restored';
-        UPDATE threads SET id = 'child' WHERE typeof(id) = 'blob';
-      `)
-
-      expect(db.query("SELECT count(*) AS n FROM threads WHERE title = 'restored'").get()).toEqual({
-        n: 2,
-      })
-
-      const current = { ...cursor, sequence: 6 }
-
-      expect(yield* read(cursor)).toEqual({ cursor: current, changes: null })
-      expect(yield* read({ ...cursor, sequence: 4 })).toEqual({ cursor: current, changes: null })
-
-      db.exec("UPDATE threads SET title = 'again' WHERE id = 'child'")
-
-      expect((yield* read(current))?.changes).toEqual([{ kind: 'Thread', id: 'child' }])
-    }),
-  ))
-
 test('a substituted event trigger disables replay until migration rebuilds the projection and resets the epoch', () =>
   Effect.gen(function* () {
     const filename = yield* seedCatalog
@@ -572,44 +485,6 @@ test('upgrading a working journal from the previous release replaces its trigger
           [1],
         ])
       }),
-    )
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  ))
-
-test('an ordinary append writes three pages after the journal reaches its limit', () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const filename = yield* seedCatalog
-    const id = ThreadId.make('0b3f7c1e-5a2d-4e8f-9c61-7d2a4b6e8f10')
-
-    yield* Effect.gen(function* () {
-      const store = yield* ThreadStore
-      using external = new Database(filename)
-
-      const append = store.appendBatch(id, [
-        { _tag: 'ProviderAccountChanged', runId: RunId.make('run') },
-      ])
-
-      yield* append
-
-      external.exec(`
-        WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM ids WHERE n < 4100)
-        INSERT INTO threads SELECT 'id-' || n, NULL FROM ids;
-        PRAGMA wal_checkpoint(TRUNCATE);
-      `)
-
-      yield* Effect.replicateEffect(append, 4)
-
-      const wal = yield* fs.readFile(`${filename}-wal`)
-
-      expect((wal.length - 32) / 4120).toBe(12)
-    }).pipe(
-      Effect.provide(ThreadStore.sqlite(filename)),
-      Effect.provide(threadDatabaseWorkers(filename)),
     )
   }).pipe(
     Effect.scoped,

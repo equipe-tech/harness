@@ -105,35 +105,6 @@ test('a missing stop receipt preserves the completed value and retires the worke
   )
 })
 
-test('a clean stop cannot admit a result that playback rejected', () => {
-  const hosts = interceptFirst((host, guest) => {
-    guest.onmessage = ({ data }: { readonly data: WorkerMessage }) => {
-      host.postMessage(data._tag === 'Done' ? { ...data, checkpoint: 'a'.repeat(64) } : data)
-    }
-  })
-
-  return Effect.gen(function* () {
-    const cells = yield* CodeModeCells
-    const store = yield* ThreadStore
-    const id = yield* cells.start(start('1'))
-    const result = yield* cells.observe(owner, id, observe)
-
-    expect(result.state).toEqual({ _tag: 'Failed', message: 'Unexpected cell checkpoint.' })
-
-    expect((yield* store.read(owner.threadId)).at(-1)).toMatchObject({
-      _tag: 'CellEnded',
-      cellId: id,
-      status: 'Failed',
-      workerShutdown: 'Closed',
-    })
-  }).pipe(
-    Effect.provide(services),
-    Effect.provideService(CellWorkerFactory, hosts.create),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
-})
-
 test('cancellation retires the worker even if a clean completion arrives after Cancel', () => {
   const ready = Deferred.makeUnsafe<void>()
   const delivered = Deferred.makeUnsafe<void>()

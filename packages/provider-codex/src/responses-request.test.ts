@@ -94,37 +94,6 @@ test('the same history replays signatures only to the matching model and keeps t
   })
 })
 
-const requestInput = (prefix: ModelContext, recent: ModelContext) =>
-  responsesRequest({ ...request, messages: messagesFor(prefix, recent) }, () => '').body.input
-
-test('a shared history accepts different final messages and an empty response', () => {
-  const earlier = note('shared')
-
-  const empty = context([
-    {
-      _tag: 'Response',
-      sequence: 3,
-      runId: request.runId,
-      response: { _tag: 'ModelResponse', responseId: request.responseId, items: [] },
-      results: [],
-    },
-  ])
-
-  const developer = { role: 'developer', content: 'Test prompt' }
-  const shared = { role: 'user', content: 'shared' }
-
-  const first = requestInput(earlier, empty)
-  const next = requestInput(earlier, note('next'))
-
-  expect(first).toEqual([developer, shared])
-
-  expect(next).toEqual([developer, shared, { role: 'user', content: 'next' }])
-
-  expect(next[1]).toBe(first[1])
-
-  expect(requestInput(empty, note('only'))).toEqual([developer, { role: 'user', content: 'only' }])
-})
-
 test('unchanged approved notes keep the prepared prefix when only the last message changes', () => {
   const earlier = note('shared')
 

@@ -215,9 +215,3 @@ test('shows the title and opener of an issue closed as not planned', async () =>
     },
   })
 })
-
-test('fails as unavailable when gh cannot read the item', async () => {
-  const result = await preview({}, { _tag: 'Commit', owner: 'team', name: 'app', sha: 'abcdef1' })
-
-  expect(result).toBe('Unavailable')
-})

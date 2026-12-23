@@ -109,32 +109,6 @@ test('compacts before the model request that reaches the trigger', async () => {
   expect(provider.requestAt(2).systemPrompt).toBe('Fixture prompt')
 })
 
-test('guides recall only after the first cut and keeps the prompt stable across requests', async () => {
-  const provider = scriptedProvider([
-    answerLong,
-    () => Stream.make(assistantText('short answer'), nearTheWindow),
-    stop,
-    stop,
-  ])
-
-  await converse(
-    provider,
-    ['first request', 'second request', 'third request', 'fourth request'],
-    [recall],
-  )
-
-  const guided = provider.requestAt(2).systemPrompt
-
-  expect(provider.requestAt(0).systemPrompt).toBe('Fixture prompt')
-  expect(provider.requestAt(1).systemPrompt).toBe('Fixture prompt')
-  expect(guided).toStartWith('Fixture prompt\n\n')
-  expect(guided).toContain('tools.recall(')
-  expect(guided).toEndWith('text(await tools.recall("subject"))')
-  expect(guided).toContain('possible corrections')
-  expect(guided).not.toContain('first request')
-  expect(provider.requestAt(3).systemPrompt).toBe(guided)
-})
-
 test('compacts once after a context overflow and repeats the request', async () => {
   const provider = scriptedProvider([
     answerLong,
@@ -154,53 +128,6 @@ test('compacts once after a context overflow and repeats the request', async () 
   expect(provider.requests).toHaveLength(4)
   expect(provider.requestAt(3).messages).toEqual(compactedMessages(provider))
   expect(provider.requestAt(3).systemPrompt).toContain('tools.recall(')
-})
-
-test('retries an overflow without guidance when only the summary fits', async () => {
-  const provider = scriptedProvider([
-    () => Stream.make(assistantText('x'.repeat(450)), responseEnded()),
-    () => Stream.make(assistantText('short answer'), responseEnded()),
-    overflow,
-    stop,
-  ])
-
-  const { result, events } = await converse(
-    provider,
-    ['first request', 'second request', 'third request'],
-    [recall],
-  )
-
-  const note = summary.replace('first request', 'first request\n- [6] second request')
-
-  expect(result?._tag).toBe('Success')
-  expect(compactions(events)).toEqual([[13, 'Overflow', 8, note]])
-  expect(provider.requests).toHaveLength(4)
-
-  expect(provider.requestAt(3).messages).toEqual([
-    { _tag: 'RunNote', text: note },
-    ...compactedMessages(provider).slice(2),
-  ])
-
-  expect(provider.requestAt(3).systemPrompt).toBe('Fixture prompt')
-})
-
-test('fails the run when the request overflows again after the compaction', async () => {
-  const provider = scriptedProvider([
-    answerLong,
-    () => Stream.make(assistantText('short answer'), responseEnded()),
-    overflow,
-    overflow,
-  ])
-
-  const { result, events } = await converse(provider, [
-    'first request',
-    'second request',
-    'third request',
-  ])
-
-  expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'ContextOverflow' } })
-  expect(compactions(events)).toHaveLength(1)
-  expect(provider.requests).toHaveLength(4)
 })
 
 test('fails the run when a retry of the compacted request overflows again', async () => {

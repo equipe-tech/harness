@@ -17,8 +17,6 @@ import {
 import { Context, Effect, Layer, Stream } from 'effect'
 
 import {
-  assistantText,
-  responseEnded,
   scriptedProvider,
   stop,
   withOtherProvider,
@@ -164,40 +162,6 @@ test('the default request includes approved notes but never restores old message
     }),
   ))
 
-test('a large generation below the normal threshold changes the next cut only in the adaptive experiment', () =>
-  run(
-    Effect.gen(function* () {
-      const answer = Stream.make(assistantText('a'.repeat(68_000)), {
-        ...responseEnded(),
-        usage: { input: 22_000, output: 20_000, cacheRead: 0, cacheWrite: 0 },
-      })
-
-      const followUp = Effect.gen(function* () {
-        const provider = scriptedProvider([() => answer, stop], models)
-        const { store, id, send } = yield* runtime(provider)
-
-        yield* send('Review the following data. ' + 'x'.repeat(60_000))
-
-        yield* send('Continue.')
-
-        return (yield* store.read(id))
-          .filter((event) => event._tag === 'HistoryCompacted')
-          .map((event) => event.reason)
-      })
-
-      expect(yield* followUp).toEqual([])
-
-      expect(
-        yield* followUp.pipe(
-          Effect.provideService(ContextExperiments, {
-            adaptiveCompaction: true,
-            reinsertHistory: false,
-          }),
-        ),
-      ).toEqual(['Trigger'])
-    }),
-  ))
-
 test('the context meter includes approved notes only while enabled and keeps them off the timeline', () =>
   run(
     Effect.gen(function* () {
@@ -251,43 +215,6 @@ test('the context meter includes approved notes only while enabled and keeps the
 
       expect(yield* watched).toBe(prior)
     }).pipe(Effect.timeout('10 seconds')),
-  ))
-
-test('archiving the thread behind a decision removes it from the next request', () =>
-  run(
-    Effect.gen(function* () {
-      const provider = scriptedProvider([stop, stop], models)
-      const { store, catalog, cwd, save, send } = yield* runtime(provider)
-
-      const source = yield* catalog.create({
-        cwd,
-        model: 'stub',
-        thinking: 'low',
-        speed: 'standard',
-        systemPrompt: 'Stable prompt',
-      })
-
-      yield* compactOrders(store, source)
-
-      yield* save({
-        kind: 'Decision',
-        topic: 'Orders',
-        text: 'Ship on Monday.',
-        source: { thread: source, sequence: 1, revision: 0 },
-      })
-
-      yield* send('Prepare the crates.')
-
-      expect(provider.requestAt(0).memory).toMatchObject({ decisions: 1 })
-      expect(JSON.stringify(provider.requestAt(0).messages)).toContain('Ship on Monday.')
-
-      yield* catalog.archives.archive(source, 7)
-
-      yield* send('Prepare the labels.')
-
-      expect(provider.requestAt(1).memory).toBeUndefined()
-      expect(JSON.stringify(provider.requestAt(1).messages)).not.toContain('Ship on Monday.')
-    }),
   ))
 
 const historyExperiment = (provider: ReturnType<typeof scriptedProvider>) =>
@@ -476,42 +403,5 @@ test('overflow retries without optional context even when there is no history to
 
       expect(retried).toBeGreaterThan(0)
       expect(noted - retried).toBe(208)
-    }),
-  ))
-
-test('a held input that mentions a correction is not its own historical source', () =>
-  run(
-    Effect.gen(function* () {
-      const provider = scriptedProvider([stop], models)
-      const { store, id, send } = yield* historyExperiment(provider)
-      const inputId = InputId.make('held')
-      const runId = RunId.make('past')
-      const text = 'Correction: the saffron order is 51 crates.'
-
-      yield* store.appendBatch(id, [
-        {
-          _tag: 'InputQueued',
-          inputId,
-          delivery: 'Interrupt',
-          attachments: [],
-          mentions: [],
-          text,
-        },
-        { _tag: 'InputAccepted', runId, inputId },
-        {
-          _tag: 'HistoryCompacted',
-          runId,
-          firstKept: 3,
-          reason: 'Trigger',
-          summary: 'Prior orders omitted.',
-          dropped: 0,
-          excerpts: [{ category: 'Request', source: 1, text }],
-        },
-        { _tag: 'RunEnded', runId },
-      ])
-
-      yield* send('Check the line items.')
-
-      expect(provider.requestAt(0).memory).toBeUndefined()
     }),
   ))

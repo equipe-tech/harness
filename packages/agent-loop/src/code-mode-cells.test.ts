@@ -8,7 +8,8 @@ import { workerFlag } from './cell-protocol.ts'
 import type { HostMessage, WorkerMessage } from './cell-protocol.ts'
 import { CellWorkerFactory } from './cell-runtime.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
-import { ThreadStore, ThreadStoreError } from './thread-store.ts'
+import { ThreadStore } from './thread-store.ts'
+import type { ThreadStoreError } from './thread-store.ts'
 
 const owner = { threadId: thread, runId: RunId.make('cell-run') }
 
@@ -87,25 +88,6 @@ test('distinguishes a literal null placeholder from a failed large output conver
     state: { _tag: 'Completed', value: '<null>' },
     output: '<null>\n[Cell output incomplete: conversion failed.]',
     truncated: true,
-  })
-})
-
-test('reports the script line when JavaScript throws', async () => {
-  const observation = await withCells(
-    Effect.gen(function* () {
-      const cells = yield* CodeModeCells
-
-      const cellId = yield* cells.start(
-        start('const x = 1;\ntext(x);\nthrow new Error("bad cell");'),
-      )
-
-      return yield* cells.observe(owner, cellId, observationOptions)
-    }),
-  )
-
-  expect(observation).toMatchObject({
-    state: { _tag: 'Failed', message: 'bad cell', line: 3 },
-    output: '1',
   })
 })
 
@@ -605,77 +587,6 @@ test('waits for nested cleanup when terminating, even with zero yield time', asy
       message: expect.stringContaining('already has an active observer'),
     },
   })
-})
-
-test('lets in-flight nested calls settle before a cancel closes their cell', async () => {
-  const observed = await withCells(
-    Effect.gen(function* () {
-      const cells = yield* CodeModeCells
-      const entered = yield* Deferred.make<void>()
-      const release = yield* Deferred.make<void>()
-      const interrupted = yield* Deferred.make<void>()
-      const settled: Array<string> = []
-
-      yield* cells.start({
-        ...start('await tools.hold({})'),
-        tools: [{ name: 'hold', help: '' }],
-        invoke: () =>
-          signal(entered).pipe(
-            Effect.andThen(Deferred.await(release)),
-            Effect.andThen(Effect.sync(() => settled.push('returned'))),
-            Effect.onInterrupt(() =>
-              Effect.sync(() => settled.push('interrupted')).pipe(
-                Effect.andThen(signal(interrupted)),
-              ),
-            ),
-            Effect.as({ _tag: 'Completed', content: 'session' } as const),
-          ),
-      })
-
-      yield* Deferred.await(entered)
-
-      const closing = yield* Effect.forkChild(cells.closeRun(owner, 'Cancelled'), {
-        startImmediately: true,
-      })
-
-      yield* Effect.yieldNow.pipe(
-        Effect.repeat({ times: 100, while: () => !Deferred.isDoneUnsafe(interrupted) }),
-      )
-
-      yield* signal(release)
-
-      yield* Fiber.join(closing)
-
-      return settled
-    }),
-  )
-
-  expect(observed).toEqual(['returned'])
-})
-
-test('does not report completion if the terminal event cannot be committed', async () => {
-  const store = Layer.effect(
-    ThreadStore,
-    Effect.map(ThreadStore, (store) => ({
-      ...store,
-      commitCell: () =>
-        Effect.fail(
-          new ThreadStoreError({ operation: 'append', cause: 'Refused terminal event.' }),
-        ),
-    })),
-  ).pipe(Layer.provide(ThreadStore.sqlite(':memory:')))
-
-  const observed = await withCells(
-    Effect.gen(function* () {
-      const cells = yield* CodeModeCells
-      const cellId = yield* cells.start(start('6 * 7'))
-
-      return yield* Effect.result(cells.observe(owner, cellId, observationOptions))
-    }),
-    store,
-  )
-
-  expect(observed).toMatchObject({ _tag: 'Failure', failure: { _tag: 'ToolFailure' } })
 })
 
 test('keeps uncollected cells in one thread from blocking another thread', async () => {

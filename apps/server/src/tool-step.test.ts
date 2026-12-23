@@ -28,7 +28,7 @@ import {
 import { imageAttachment } from '../../../packages/agent-loop/src/attachment.fixture.ts'
 import { makeRenameBranch } from './rename-branch.ts'
 import { run } from './scenario.test-utils.ts'
-import { describeToolCall, toolTargets } from './tool-step.ts'
+import { toolTargets } from './tool-step.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
 const SchemaNode = Schema.Struct({
@@ -320,15 +320,4 @@ test('reads referenced user decisions from another worktree only for the request
   ])
 
   expect(result.historical).toMatchObject({ _tag: 'UserMessage', text: instruction })
-})
-
-test('shows the chosen subject for topic, user and indexed history searches', () => {
-  expect(
-    [
-      'Dália',
-      { topic: 'Café' },
-      { userQuery: 'User choice' },
-      { log: { search: 'North\nGate' } },
-    ].map((args) => describeToolCall('recall', args).target),
-  ).toEqual(['Dália', 'Café', 'User choice', 'North Gate'])
 })

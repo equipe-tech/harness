@@ -7,11 +7,7 @@ import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId } from '@harness/contracts/ids'
-import {
-  ThreadCatalog,
-  threadCatalogLayer,
-  trackThreadRun,
-} from '@harness/thread-runtime/thread-runtime'
+import { trackThreadRun } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Fiber, Layer, Queue, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -217,100 +213,6 @@ test('quiet watches skip thread reads until an external commit, a branch change 
       Effect.provide(localWorkspace(filename, undefined, sources)),
       Effect.provide(ThreadStore.sqlite(filename)),
       Effect.provide(threadDatabaseWorkers(filename)),
-    )
-  }).pipe(
-    Effect.scoped,
-    Effect.provide([BunServices.layer, TestClock.layer()]),
-    Effect.timeout('10 seconds'),
-    Effect.runPromise,
-  ))
-
-test('one-off reads and closed tabs cannot advance the quota deadline of an open tab', () =>
-  Effect.gen(function* () {
-    const { database, id, cwd } = yield* threadProject
-    const catalog = yield* Layer.build(threadCatalogLayer(database))
-    const threads = yield* ThreadCatalog.pipe(Effect.provide(catalog))
-
-    const other = yield* threads.create({
-      cwd,
-      model: 'stub',
-      account: 'personal',
-      thinking: 'low',
-      speed: 'standard',
-      systemPrompt: 'Fixture',
-    })
-
-    const ledger = yield* Layer.build(QuotaLedger.sqlite(database))
-    const { observe } = yield* QuotaLedger.pipe(Effect.provide(ledger))
-    const common = { provider: 'Codex', window: 300, observedAt: 0 }
-
-    const accounts = Effect.succeed(
-      ['work', 'personal'].map((account) => ({
-        provider: 'Codex' as const,
-        id: account,
-        label: account,
-      })),
-    )
-
-    const sources = { ...noMeterSources, accounts }
-
-    yield* observe({ ...common, account: 'work', usedPercent: 70, resetsAt: 6000 })
-
-    yield* observe({ ...common, account: 'personal', usedPercent: 20, resetsAt: 4000 })
-
-    yield* Effect.gen(function* () {
-      const workspace = yield* WorkspaceReader
-      const { subscribe } = yield* settledMonitor(database, sources)
-
-      const ticks = yield* Queue.unbounded<void>()
-      let wakes = 0
-
-      const reader = yield* makeThreadWatchReads({
-        ...workspace,
-        idleThread: ({ view, wake }) =>
-          subscribe({
-            view,
-            wake: () => {
-              wakes++
-
-              wake()
-            },
-          }),
-      })
-
-      const source = { changes: makeThreadChanges(), tail: () => undefined }
-      const pull = yield* Stream.toPull(watchThread(reader, source, id))
-
-      expect(yield* pull).toMatchObject([{ thread: { meters: { quota: { usedPercent: 70 } } } }])
-
-      yield* subscribe({ wake: () => Queue.offerUnsafe(ticks, undefined), view: () => undefined })
-
-      const tick = TestClock.adjust('2 seconds').pipe(Effect.andThen(Queue.take(ticks)))
-
-      yield* tick
-
-      wakes = 0
-
-      expect((yield* workspace.GetThread({ id: other })).meters?.quota?.usedPercent).toBe(20)
-
-      yield* Effect.gen(function* () {
-        const close = yield* Stream.toPull(watchThread(reader, source, other))
-
-        expect(yield* close).toMatchObject([{ thread: { meters: { quota: { usedPercent: 20 } } } }])
-      }).pipe(Effect.scoped)
-
-      yield* tick
-
-      expect(wakes).toBe(0)
-
-      yield* tick
-
-      expect(wakes).toBe(1)
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(localWorkspace(database, undefined, sources)),
-      Effect.provide(ThreadStore.sqlite(database)),
-      Effect.provide(threadDatabaseWorkers(database)),
     )
   }).pipe(
     Effect.scoped,

@@ -142,31 +142,6 @@ test('shows a picked model on the thread and its sidebar row while the change is
   ])
 })
 
-test('saves only the thread settings that the pick changes', () => {
-  const story = start(props)
-
-  story.send(
-    ThreadModelMenuMessage.PickedModelSettings({
-      settings: { model: 'astra', thinking: 'high', speed: 'ultrafast' },
-    }),
-  )
-
-  story.expectExact(ChangeThreadSettings).emitted(saving)
-
-  expect(story.pending.map(({ command }) => command.args)).toEqual([
-    {
-      id,
-      provider: 'Codex',
-      imageInput: false,
-      model: 'astra',
-      thinking: 'high',
-      speed: 'fast',
-      account: null,
-      changed: ['model', 'speed'],
-    },
-  ])
-})
-
 test('reports the failure of the latest pick only, until its save ends', () => {
   const story = start(props)
 

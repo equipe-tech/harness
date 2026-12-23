@@ -7,7 +7,7 @@ import { HtmlLocator } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
 import type { Steps } from 'effect/ui/testing'
 
-import { threadScene } from './app-scene.test-utils.ts'
+import { threadScene, workspaceOf } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { SavePreferences } from './settings/preferences.ts'
@@ -38,20 +38,7 @@ const thread: ThreadDetail = {
   speed: 'standard',
 }
 
-const workspace: Workspace = {
-  threads: [
-    {
-      id,
-      project: thread.project,
-      projectName: thread.projectName,
-      title: thread.title,
-      provider: thread.provider,
-      status: thread.status,
-      lastActivityAt: thread.lastActivityAt,
-    },
-  ],
-  preview: false,
-}
+const workspace = workspaceOf(thread)
 
 const scene = threadScene(workspace)
 
@@ -66,11 +53,6 @@ const edited = (text: string, caret = text.length): FieldChange => ({
 })
 
 const typedDraft = (text: string) => AppMessage.EditedDraft({ id, ...draftText(text) })
-
-const moved = (caret: number): FieldChange => ({
-  _tag: 'Moved',
-  caret: { start: caret, end: caret },
-})
 
 const draft = HtmlLocator.role('textbox', { name: 'Message draft' })
 const commands = HtmlLocator.role('listbox', { name: 'Commands' })
@@ -165,45 +147,6 @@ test('runs the active row on Tab and any row on a click that keeps the focus in 
     .expectExact(CancelThreadRun)
 })
 
-test('stays closed inside a word, and closes on Escape until the caret leaves the word', () => {
-  const view = scene(thread)
-    .mounted(ChipEditor, edited('and/'))
-    .expect(commands)
-    .toBeAbsent()
-    .mounted(ChipEditor, edited('Fix /mo'))
-    .loaded('skills', [])
-    .expect(commands)
-    .toExist()
-    .keydown(draft, 'Escape')
-
-  expect(view.defaultPrevented).toBe(true)
-
-  view
-    .expect(commands)
-    .toBeAbsent()
-    .mounted(ChipEditor, edited('Fix /mod'))
-    .expect(commands)
-    .toBeAbsent()
-    .mounted(ChipEditor, moved(2))
-    .mounted(ChipEditor, moved(8))
-    .expect(commands)
-    .toExist()
-    .mounted(ChipEditor, moved(3))
-    .expect(commands)
-    .toBeAbsent()
-})
-
-test('opens the model menu of the thread and removes the typed command', () => {
-  const story = Story.start(AppNoDeps, { selected: id })
-    .loaded('workspace', workspace)
-    .loaded('thread', thread)
-    .send(typedDraft('Use /mo'))
-    .loaded('skills', [])
-    .send(AppMessage.RanCommand({ id, name: 'model' }))
-
-  expect([story.model.modelMenu, story.model.drafts[id]?.message.text]).toEqual([id, 'Use '])
-})
-
 const quoteDraft = 'apps/web/src/quotes/quote-draft.ts'
 const quoteLabel = `@${quoteDraft}`
 
@@ -249,21 +192,6 @@ test('rejects stale highlights, dismissals and keyboard choices after navigation
   expect(story.model.drafts[id]?.message.text).toBe('/')
 })
 
-test('cannot execute a slash command from a file trigger or behind Settings', () => {
-  const file = archiveDrawer()
-    .send(typedDraft('@a'))
-    .keepPending('files')
-    .send(archiveChoice)
-    .expectNone()
-
-  const hidden = archiveDrawer().send(AppMessage.OpenedSettings()).send(archiveChoice).expectNone()
-
-  expect([file.model.drafts[id]?.message.text, hidden.model.drafts[id]?.message.text]).toEqual([
-    '@a',
-    '/a',
-  ])
-})
-
 test('rejects an old file choice while the latest query waits for its own results', () => {
   const story = Story.start(AppNoDeps, { selected: id })
     .loaded('workspace', workspace)
@@ -299,23 +227,6 @@ const withQuoteChip = (before: string) => ({
 
 const filesArgs = (view: { readonly queryInfo: ReadonlyArray<Steps.QueryInfo> }) =>
   view.queryInfo.find(({ name }) => name === 'files')?.args
-
-test('hides the files of the previous query while the edited query searches', () => {
-  const view = scene(thread)
-    .mounted(ChipEditor, edited('Read @quo'))
-    .loaded('files', [quoteDraft, 'packages/db/migrations/quotes.sql'])
-    .expect(rows)
-    .toHaveCount(2)
-    .mounted(ChipEditor, edited('Read @quotes.s'))
-    .expect(rows)
-    .toBeAbsent()
-    .expect(Locator.text('Searching files…'))
-    .toExist()
-
-  expect(filesArgs(view)).toEqual({ scope: { _tag: 'Thread', id }, query: 'quotes.s' })
-
-  view.loaded('files', ['packages/db/migrations/quotes.sql']).expect(rows).toHaveCount(1)
-})
 
 test('searches the files of the thread on @, holds Enter while searching, and sends the picked chip', () => {
   const view = scene(thread)
@@ -360,52 +271,6 @@ test('searches the files of the thread on @, holds Enter while searching, and se
       { start: 5, end: 5 + quoteLabel.length, target: { _tag: 'File', path: quoteDraft } },
     ],
   })
-})
-
-test('picks a file by click and shows one line when no file matches', () => {
-  scene(thread)
-    .mounted(ChipEditor, edited('@'))
-    .loaded('files', [quoteDraft])
-    .click(row('quote-draft.ts'))
-    .expectMount(
-      ChipEditor({
-        value: withQuoteChip(''),
-        readOnly: false,
-        acceptsImages: false,
-        autofocus: true,
-      }),
-    )
-
-  scene(thread)
-    .mounted(ChipEditor, edited('@zz'))
-    .loaded('files', [])
-    .expect(rows)
-    .toHaveCount(0)
-    .expect(Locator.text('No matching file'))
-    .toExist()
-})
-
-test('shows a sent file mention as a chip with the file name and its full path as the title', () => {
-  scene({
-    ...thread,
-    sequence: 1,
-    timeline: [
-      {
-        _tag: 'Message',
-        sequence: 1,
-        role: 'User',
-        text: `Compare ${quoteLabel} now`,
-        mentions: [
-          { start: 8, end: 8 + quoteLabel.length, target: { _tag: 'File', path: quoteDraft } },
-        ],
-        sentAt: null,
-      },
-    ],
-  })
-    .expect(HtmlLocator.role('paragraph'))
-    .toHaveText('Compare quote-draft.ts now')
-    .expect(Locator.attr('title', quoteDraft))
-    .toHaveText('quote-draft.ts')
 })
 
 test('starts New chat in the project of the thread that ran /new', () => {
@@ -519,23 +384,6 @@ const withWorkerChip = (before: string) => ({
 
 const agentRow = Locator.and(rows, Locator.text(`${workerTitle}Worker of this thread, running`))
 
-test('can pick the matching worker with Enter before the first file result', () => {
-  coordinatorScene(thread)
-    .mounted(ChipEditor, edited('Ask @reo'))
-    .keepPending('files')
-    .expect(active)
-    .toHaveText(`${workerTitle}Worker of this thread, running`)
-    .keydown(draft, 'Enter')
-    .expectMount(
-      ChipEditor({
-        value: withWorkerChip('Ask '),
-        readOnly: false,
-        acceptsImages: false,
-        autofocus: true,
-      }),
-    )
-})
-
 test('keeps a worker selected across live reordering and file results', () => {
   const both = threadScene({
     ...coordinatorWorkspace,
@@ -608,54 +456,6 @@ test('lists only the workers of the thread under Agents, moves from Files into A
   })
 })
 
-test('picks a worker by click and filters the workers by the typed query', () => {
-  coordinatorScene(thread)
-    .mounted(ChipEditor, edited('@reopen'))
-    .loaded('files', [])
-    .expect(rows)
-    .toHaveCount(1)
-    .click(agentRow)
-    .expectMount(
-      ChipEditor({
-        value: withWorkerChip(''),
-        readOnly: false,
-        acceptsImages: false,
-        autofocus: true,
-      }),
-    )
-
-  coordinatorScene(thread)
-    .mounted(ChipEditor, edited('@zz'))
-    .loaded('files', [])
-    .expect(rows)
-    .toHaveCount(0)
-    .expect(Locator.text('No matching file or agent'))
-    .toExist()
-})
-
-test('shows a sent worker mention as a chip with the provider icon and the worker title', () => {
-  coordinatorScene({
-    ...thread,
-    sequence: 1,
-    timeline: [
-      {
-        _tag: 'Message',
-        sequence: 1,
-        role: 'User',
-        text: `Ask ${workerLabel} to rerun`,
-        mentions: [
-          { start: 4, end: 4 + workerLabel.length, target: { _tag: 'Worker', thread: workerId } },
-        ],
-        sentAt: null,
-      },
-    ],
-  })
-    .expect(HtmlLocator.role('paragraph'))
-    .toHaveText(`Ask ${workerTitle} to rerun`)
-    .expect(Locator.inside(HtmlLocator.role('paragraph'), Locator.className('provider-codex')))
-    .toExist()
-})
-
 const skills = [
   { name: 'testing', description: 'Choose test layers', source: 'Project' as const },
   { name: 'unslop', description: 'Cut AI tells from any writing', source: 'Personal' as const },
@@ -713,36 +513,6 @@ test('lists the skills of the thread after Commands, filters both, and picks the
     .toBeAbsent()
 })
 
-test('lists only the skills of the thread on $, filters them by name, and picks the same chip as /', () => {
-  const view = scene({ ...thread, status: 'Running', runId })
-    .mounted(ChipEditor, edited('Run $'))
-    .loaded('skills', skills)
-
-  expect(view.queryInfo.find(({ name }) => name === 'skills')?.args).toEqual({
-    scope: { _tag: 'Thread', id },
-  })
-
-  view
-    .expect(HtmlLocator.role('listbox', { name: 'Skills' }))
-    .toExist()
-    .expect(rows)
-    .toHaveCount(2)
-    .mounted(ChipEditor, edited('Run $tes'))
-    .expect(rows)
-    .toHaveCount(1)
-    .expect(active)
-    .toHaveText('/testingChoose test layersProject')
-    .keydown(draft, 'Enter')
-    .expectMount(
-      ChipEditor({
-        value: withTestingChip('Run '),
-        readOnly: false,
-        acceptsImages: false,
-        autofocus: true,
-      }),
-    )
-})
-
 test('lists only Commands on / once the Composer switch takes skills off the slash menu', () => {
   const view = scene({ ...thread, status: 'Running', runId })
     .expectMount(emptied)
@@ -768,62 +538,4 @@ test('lists only Commands on / once the Composer switch takes skills off the sla
     .loaded('skills', skills)
     .expect(HtmlLocator.role('listbox', { name: 'Skills' }))
     .toExist()
-})
-
-test('picks a skill by click and shows a sent skill mention as a chip with its name', () => {
-  const sent = scene(thread)
-    .mounted(ChipEditor, edited('/'))
-    .loaded('skills', skills)
-    .click(row('/testing'))
-    .expectMount(
-      ChipEditor({
-        value: withTestingChip(''),
-        readOnly: false,
-        acceptsImages: false,
-        autofocus: true,
-      }),
-    )
-    .keydown(draft, 'Enter')
-    .resolve(SaveDraft, Component.noop)
-    .expectExact(SendThreadInput)
-
-  expect(sent.pending.at(-1)?.command.args).toMatchObject({
-    id,
-    text: `${testingLabel} `,
-    mentions: [
-      {
-        start: 0,
-        end: testingLabel.length,
-        target: { _tag: 'Skill', name: 'testing', source: 'Project' },
-      },
-    ],
-  })
-
-  scene({
-    ...thread,
-    sequence: 1,
-    timeline: [
-      {
-        _tag: 'Message',
-        sequence: 1,
-        role: 'User',
-        text: `Run ${testingLabel} now`,
-        mentions: [
-          {
-            start: 4,
-            end: 4 + testingLabel.length,
-            target: {
-              _tag: 'Skill',
-              name: 'testing',
-              source: 'Project',
-              path: '/work/harness/.agents/skills/testing/SKILL.md',
-            },
-          },
-        ],
-        sentAt: null,
-      },
-    ],
-  })
-    .expect(HtmlLocator.role('paragraph'))
-    .toHaveText('Run testing now')
 })

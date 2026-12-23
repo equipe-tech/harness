@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
-import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provider'
+import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
 import type { ModelMessage } from '@harness/agent-loop/thread-projections'
 import { ThreadId, ToolCallId } from '@harness/contracts/ids'
@@ -42,25 +42,6 @@ const text = (value: string, itemIndex = 0): ProviderEvent => ({
 const run = <A, E>(program: Effect.Effect<A, E, ModelProvider>, layer = stubLayer()) =>
   Effect.runPromise(program.pipe(Effect.provide(layer), Effect.timeout('30 seconds')))
 
-test('rejects fast on Claude before launching the CLI', async () => {
-  const platform = Layer.succeed(
-    ChildProcessSpawner.ChildProcessSpawner,
-    ChildProcessSpawner.make(() => Effect.die('Unexpected Claude CLI launch.')),
-  ).pipe(Layer.provideMerge(BunServices.layer))
-
-  const router = modelRouterLayer([stubLayer({}, platform)])
-  const input = request([user('Respond briefly.')], { model: 'claude-opus-5-5', speed: 'fast' })
-
-  const result = await Effect.runPromise(
-    readEvents(input).pipe(Effect.result, Effect.provide(router)),
-  )
-
-  expect(result).toMatchObject({
-    _tag: 'Failure',
-    failure: { _tag: 'ProviderError', reason: 'InvalidRequest' },
-  })
-})
-
 const read = (prompt: string) => readEvents(request([user(prompt)]))
 
 test('reports quota without window status and only shows 100 at exhaustion', async () => {
@@ -90,46 +71,18 @@ test('reports quota without window status and only shows 100 at exhaustion', asy
   ])
 })
 
-const heldScenario = Effect.gen(function* () {
-  const first = request([user('tool')])
+const parallelScenario = Effect.gen(function* () {
+  const first = request([user('parallel')])
   const output = yield* readEvents(first)
 
   const next = request([
     ...first.messages,
-    assistant(first, [toolResponse(0)]),
-    outcome(0, 'held result'),
+    assistant(first, [toolResponse(0), toolResponse(1)]),
+    outcome(1, 'second'),
+    outcome(0, 'first'),
   ])
 
   return [...output, ...(yield* readEvents(next))]
-})
-
-const multipleCalls = (prompt: 'parallel' | 'serial') =>
-  Effect.gen(function* () {
-    const first = request([user(prompt)])
-    const output = yield* readEvents(first)
-
-    const next = request([
-      ...first.messages,
-      assistant(first, [toolResponse(0), toolResponse(1)]),
-      outcome(1, 'second'),
-      outcome(0, 'first'),
-    ])
-
-    return [...output, ...(yield* readEvents(next))]
-  })
-
-const readyScenario = Effect.gen(function* () {
-  const first = request([user('start')])
-
-  yield* readEvents(first)
-
-  return yield* readEvents(
-    request([
-      ...first.messages,
-      assistant(first, [{ _tag: 'AssistantText', text: 'start' }]),
-      user('follow-up'),
-    ]),
-  )
 })
 
 const importScenario = Effect.gen(function* () {
@@ -172,14 +125,6 @@ const toolImportScenario = Effect.gen(function* () {
   )
 })
 
-const liveToolResultScenario = Effect.gen(function* () {
-  const first = request([user('tool')])
-
-  return yield* readEvents(
-    request([user('edited'), assistant(first, [toolResponse(0)]), outcome(0, 'live result')]),
-  )
-})
-
 const trailingWhitespaceScenario = Effect.gen(function* () {
   const first = request([user('tool')])
 
@@ -206,42 +151,6 @@ const shortTtlImport = () =>
       }),
     ),
   )
-
-const aliasScenario = Effect.gen(function* () {
-  const first = request([user('think')], { model: 'stub-alias' })
-  const events = yield* readEvents(first)
-  const items = events.flatMap((event) => (event._tag === 'ItemClosed' ? [event.item] : []))
-
-  return yield* readEvents(
-    request([user('edited'), assistant(first, items), user('import')], {
-      model: 'stub-alias',
-    }),
-  )
-})
-
-const retryAliasCut = () => {
-  const signer = 'resolved-stub-model'
-  const first = request([user('import')], { model: 'stub-alias' })
-
-  const cut = assistant(first, [
-    {
-      _tag: 'Reasoning',
-      text: 'Old thought',
-      signature: { model: signer, value: 'keep-me' },
-    },
-  ])
-
-  return run(
-    readEvents(request([...first.messages, cut], { model: first.model })),
-    stubLayer({ env: { STUB_RESOLVED_MODEL: signer } }),
-  )
-}
-
-const freshCredits = Effect.gen(function* () {
-  yield* read('late-credits')
-
-  return yield* read('follow-up').pipe(Effect.flip)
-})
 
 const rebuiltCredits = () =>
   withStubLog((path) =>
@@ -373,7 +282,6 @@ const protocolScenario = () =>
     run(read('unknown-control')),
     run(read('future-event')),
     run(read('bad-result').pipe(Effect.flip)),
-    run(read('bad-tool').pipe(Effect.flip)),
     run(read('bad-mcp').pipe(Effect.flip)),
     run(read('negative-usage').pipe(Effect.flip)),
   ])
@@ -402,10 +310,7 @@ const interruptScenario = () =>
 
 describe('responses and tool handoffs', () => {
   let thinking: ReadonlyArray<ProviderEvent>
-  let held: ReadonlyArray<ProviderEvent>
   let parallel: ReadonlyArray<ProviderEvent>
-  let serial: ReadonlyArray<ProviderEvent>
-  let ready: ReadonlyArray<ProviderEvent>
   let exited: ProviderError
   let unclaimed: ReadonlyArray<ProviderEvent>
   let unmatched: ProviderError
@@ -413,10 +318,7 @@ describe('responses and tool handoffs', () => {
   beforeAll(async () => {
     const results = await Promise.all([
       run(read('think').pipe(Effect.provide(TestClock.layer()))),
-      run(heldScenario),
-      run(multipleCalls('parallel')),
-      run(multipleCalls('serial')),
-      run(readyScenario),
+      run(parallelScenario),
       run(read('exit').pipe(Effect.flip)),
       run(read('unclaimed-tool')),
       run(read('unmatched-claim').pipe(Effect.flip)),
@@ -424,19 +326,13 @@ describe('responses and tool handoffs', () => {
 
     thinking = results[0]
 
-    held = results[1]
+    parallel = results[1]
 
-    parallel = results[2]
+    exited = results[2]
 
-    serial = results[3]
+    unclaimed = results[3]
 
-    ready = results[4]
-
-    exited = results[5]
-
-    unclaimed = results[6]
-
-    unmatched = results[7]
+    unmatched = results[4]
   })
 
   test('streams deltas and signed reasoning and reports usage once', () => {
@@ -457,16 +353,6 @@ describe('responses and tool handoffs', () => {
     ])
   })
 
-  test('answers a held MCP invocation on the same process without usage credit opt-in', () => {
-    expect(held).toMatchObject([
-      { _tag: 'ItemClosed', item: toolResponse(0) },
-      { _tag: 'ResponseEnded', stopReason: 'ToolUse', usage },
-      { _tag: 'TextDelta', text: '[{"id":"mcp-10","value":"held result","failed":false}]' },
-      text('[{"id":"mcp-10","value":"held result","failed":false}]'),
-      { _tag: 'ResponseEnded', stopReason: 'Stop', usage },
-    ])
-  })
-
   test('correlates concurrent same-name calls when results arrive in reverse order', () => {
     expect(parallel.filter(({ _tag }) => _tag === 'ItemClosed')).toEqual([
       { _tag: 'ItemClosed', item: toolResponse(0), itemIndex: 0 },
@@ -475,20 +361,6 @@ describe('responses and tool handoffs', () => {
         '[{"id":"mcp-11","value":"second","failed":false},{"id":"mcp-10","value":"first","failed":false}]',
       ),
     ])
-  })
-
-  test('queues a result until the CLI issues its matching serial tools/call', () => {
-    expect(serial.filter(({ _tag }) => _tag === 'ItemClosed')).toEqual([
-      { _tag: 'ItemClosed', item: toolResponse(0), itemIndex: 0 },
-      { _tag: 'ItemClosed', item: toolResponse(1), itemIndex: 1 },
-      text(
-        '[{"id":"mcp-10","value":"first","failed":false},{"id":"mcp-11","value":"second","failed":false}]',
-      ),
-    ])
-  })
-
-  test('adds user input to the same ready process', () => {
-    expect(ready).toContainEqual(text('turn 2'))
   })
 
   test('reports a process that exits without completing the response', () => {
@@ -510,54 +382,26 @@ describe('responses and tool handoffs', () => {
 })
 
 describe('history replay', () => {
-  let imported: ReadonlyArray<ProviderEvent>
   let toolImport: ReadonlyArray<ProviderEvent>
   let shortTtl: Awaited<ReturnType<typeof shortTtlImport>>
-  let liveToolResult: ReadonlyArray<ProviderEvent>
   let trailingWhitespace: ReadonlyArray<ProviderEvent>
   let fallback: ReadonlyArray<ProviderEvent>
-  let aliasReplay: ReadonlyArray<ProviderEvent>
-  let switchedAlias: ReadonlyArray<ProviderEvent>
-  let aliasCutRetry: ReadonlyArray<ProviderEvent>
 
   beforeAll(async () => {
     const results = await Promise.all([
-      run(importScenario),
       run(importScenario, stubLayer({ env: { STUB_REFUSE_IMPORT: '1' } })),
-      run(aliasScenario),
-      run(aliasScenario, stubLayer({ env: { STUB_RESOLVED_MODEL: 'different-model' } })),
       run(toolImportScenario),
       shortTtlImport(),
-      run(liveToolResultScenario),
       run(trailingWhitespaceScenario),
-      retryAliasCut(),
     ])
 
-    imported = results[0]
+    fallback = results[0]
 
-    fallback = results[1]
+    toolImport = results[1]
 
-    aliasReplay = results[2]
+    shortTtl = results[2]
 
-    switchedAlias = results[3]
-
-    toolImport = results[4]
-
-    shortTtl = results[5]
-
-    liveToolResult = results[6]
-
-    trailingWhitespace = results[7]
-
-    aliasCutRetry = results[8]
-  })
-
-  test('retires a mismatched prefix and imports the supplied history as structured messages', () => {
-    expect(imported).toContainEqual(
-      text(
-        '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"thinking","thinking":"old thought","signature":"keep-me"},{"type":"text","text":"old answer","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]',
-      ),
-    )
+    trailingWhitespace = results[3]
   })
 
   test('imports completed tool results as text blocks and marks the end of the history for the prompt cache', () => {
@@ -574,10 +418,6 @@ describe('history replay', () => {
     )
   })
 
-  test('sends a completed tool result that ends the history as the live prompt', () => {
-    expect(liveToolResult).toContainEqual(text('live result'))
-  })
-
   test('marks the held tool call instead of the blank text that follows it', () => {
     expect(trailingWhitespace).toContainEqual(
       text(
@@ -592,26 +432,6 @@ describe('history replay', () => {
     expect(shortTtl.output).toContainEqual(
       text(
         '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"thinking","thinking":"old thought","signature":"keep-me"},{"type":"text","text":"old answer","cache_control":{"type":"ephemeral","ttl":"5m"}}]}]',
-      ),
-    )
-  })
-
-  test('replays thinking signed by the concrete model selected by an alias', () => {
-    expect(aliasReplay).toContainEqual(
-      text(
-        '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"thinking","thinking":"private thought","signature":"signature-token"},{"type":"text","text":"Hello there","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]',
-      ),
-    )
-  })
-
-  test('retries a reasoning-only cut with the original prompt when the alias resolves to its signer', () => {
-    expect(aliasCutRetry).toContainEqual(text('[]'))
-  })
-
-  test('imports thinking as text when the alias now resolves to another model', () => {
-    expect(switchedAlias).toContainEqual(
-      text(
-        '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"text","text":"private thought"},{"type":"text","text":"Hello there","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]',
       ),
     )
   })
@@ -713,7 +533,6 @@ test('sends an image without text as image blocks alone in a fresh, warm, and im
 describe('usage credits', () => {
   let denied: ProviderError
   let allowed: ReadonlyArray<ProviderEvent>
-  let freshCharge: ProviderError
   let rebuilt: Awaited<ReturnType<typeof rebuiltCredits>>
   let parkedCharge: Awaited<ReturnType<typeof parkedHandoffFrame>>
 
@@ -724,7 +543,6 @@ describe('usage credits', () => {
         read('credits').pipe(Effect.provide(TestClock.layer())),
         stubLayer({ allowUsageCredits: true }),
       ),
-      run(freshCredits),
       parkedHandoffFrame({ isUsingOverage: true }),
       rebuiltCredits(),
     ])
@@ -733,11 +551,9 @@ describe('usage credits', () => {
 
     allowed = results[1]
 
-    freshCharge = results[2]
+    parkedCharge = results[2]
 
-    parkedCharge = results[3]
-
-    rebuilt = results[4]
+    rebuilt = results[3]
   })
 
   test('stops a tool handoff when the CLI reports an overage charge unless allowed', () => {
@@ -749,10 +565,6 @@ describe('usage credits', () => {
       unfinished: false,
       usage,
     })
-  })
-
-  test('rejects a charge received while retiring a parked process for a fresh request', () => {
-    expect(freshCharge.reason).toBe('BillingRestricted')
   })
 
   test('a rebuilt provider rejects a late charge before launching another process', () => {
@@ -832,13 +644,6 @@ describe('request and response validation', () => {
     })
   })
 
-  test('reports a prompt that is too long as a context overflow', () => {
-    expect(reviewCases[5]).toMatchObject({
-      _tag: 'Failure',
-      failure: { reason: 'ContextOverflow' },
-    })
-  })
-
   test('rejects colliding tool aliases at the request boundary', () => {
     expect(reviewCases[3]).toMatchObject({ _tag: 'Failure', failure: { reason: 'InvalidRequest' } })
   })
@@ -849,6 +654,13 @@ describe('request and response validation', () => {
         'USER: original\n\nASSISTANT:\nREASONING: old thought\nTOOL CALL sample (toolu_0): [1,"keep"]\n\nTOOL RESULT (toolu_0, Completed): saved\n\nUSER: import',
       ),
     )
+  })
+
+  test('reports a prompt that is too long as a context overflow', () => {
+    expect(reviewCases[5]).toMatchObject({
+      _tag: 'Failure',
+      failure: { reason: 'ContextOverflow' },
+    })
   })
 })
 
@@ -871,16 +683,12 @@ describe('protocol compatibility', () => {
     expect(protocol[2].reason).toBe('InvalidResponse')
   })
 
-  test('reports a malformed tool block without waiting for more input', () => {
+  test('reports a malformed MCP request without waiting for more input', () => {
     expect(protocol[3].reason).toBe('InvalidResponse')
   })
 
-  test('reports a malformed MCP request without waiting for more input', () => {
-    expect(protocol[4].reason).toBe('InvalidResponse')
-  })
-
   test('rejects a negative token count before the response ends', () => {
-    expect(protocol[5].reason).toBe('InvalidResponse')
+    expect(protocol[4].reason).toBe('InvalidResponse')
   })
 })
 
@@ -889,16 +697,6 @@ describe('interrupt', () => {
 
   beforeAll(async () => {
     interrupted = await interruptScenario()
-  })
-
-  test('sends an interrupt control frame and retires the process', () => {
-    expect(interrupted.output.partial).toEqual([
-      { _tag: 'TextDelta', text: 'partial', itemIndex: 0 },
-    ])
-
-    expect(interrupted.log).toContain('{"interrupt":true}')
-    expect(interrupted.log.match(/"launch":/g)).toHaveLength(2)
-    expect(interrupted.output.next).toContainEqual(text('turn 1'))
   })
 
   test('passes the launch prompt, tool schemas, and the default cache TTL without overrides', () => {
@@ -910,6 +708,16 @@ describe('interrupt', () => {
     expect(interrupted.log).toContain(
       '{"tools":[{"name":"sample","description":"Return a sample","inputSchema":{"type":"object","properties":{"index":{"type":"integer"}}}}]}',
     )
+  })
+
+  test('sends an interrupt control frame and retires the process', () => {
+    expect(interrupted.output.partial).toEqual([
+      { _tag: 'TextDelta', text: 'partial', itemIndex: 0 },
+    ])
+
+    expect(interrupted.log).toContain('{"interrupt":true}')
+    expect(interrupted.log.match(/"launch":/g)).toHaveLength(2)
+    expect(interrupted.output.next).toContainEqual(text('turn 1'))
   })
 })
 

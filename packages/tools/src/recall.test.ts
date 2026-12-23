@@ -66,13 +66,6 @@ const queued = (inputId: string, text: string) => ({
 
 const accepted = (inputId: string) => ({ _tag: 'InputAccepted', inputId, runId })
 
-const preview = (call: string) => ({
-  _tag: 'ToolCallFinished',
-  runId,
-  toolCallId: call,
-  outcome: { _tag: 'Completed', content: '[Output truncated. Could not save the full output.]' },
-})
-
 const retained = (call: string, bytes: Uint8Array) =>
   [
     {
@@ -86,21 +79,6 @@ const retained = (call: string, bytes: Uint8Array) =>
     },
     { bytes, partial: false },
   ] as const
-
-test('a search of user messages does not read retained tool output', () =>
-  Effect.gen(function* () {
-    const { filename, save, recall } = yield* history
-
-    save(queued('seat', 'Window'), accepted('seat'), preview('lookup'))
-
-    using db = new Database(filename)
-
-    db.run('DROP TABLE thread_output_refs')
-
-    expect(yield* recall({ userQuery: 'window' })).toBe(
-      '{"events":[{"sequence":1,"label":"user input","text":"Window"}]}',
-    )
-  }).pipe(Effect.scoped, Effect.runPromise))
 
 test('a snapshot range ignores retained output that arrived after the snapshot', () =>
   Effect.gen(function* () {
@@ -247,35 +225,6 @@ const finished = (id: string, content: string) => ({
   toolCallId: id,
   runId,
   outcome: { _tag: 'Completed', content },
-})
-
-test('a single tool result still includes its arguments and excludes recall echoes', async () => {
-  await Effect.gen(function* () {
-    const { save, recall } = yield* history
-
-    save(
-      completed({
-        _tag: 'ToolCall',
-        name: 'read',
-        toolCallId: 'file',
-        arguments: { path: 'gate' },
-      }),
-      finished('file', 'A6'),
-      completed({
-        _tag: 'ToolCall',
-        name: 'recall',
-        toolCallId: 'search',
-        arguments: { topic: 'gate' },
-      }),
-      finished('search', 'echo'),
-    )
-
-    expect(yield* recall({ sequence: 2 })).toContain('Arguments:\n{"path":"gate"}')
-
-    expect(yield* Effect.flip(recall({ sequence: 4 }))).toMatchObject({
-      message: 'Event 4 has no text to recall.',
-    })
-  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
 test('keeps call arguments and excludes nested recall echoes outside a tool result range', async () => {

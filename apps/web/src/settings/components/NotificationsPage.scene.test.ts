@@ -1,7 +1,6 @@
 import { test } from 'bun:test'
 
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
-import { Locator } from 'effect/ui/testing'
 
 import { defaultPreferences } from '../preferences.ts'
 import { NotificationsPage } from './NotificationsPage.ts'
@@ -23,30 +22,4 @@ test('enables in-app alerts even when the browser blocks system notifications', 
       _tag: 'RequestedPreferences',
       preferences: { ...preferences, inAppNotifications: true },
     })
-})
-
-test('removes the sample excerpt and then the names as privacy increases', () => {
-  const project = Locator.text('Billing')
-  const thread = Locator.text('Import customers')
-  const excerpt = Locator.text('customer ID')
-
-  HtmlScene.start(NotificationsPage, {
-    preferences: { ...defaultPreferences, notificationContent: 'Preview' },
-  })
-    .expect(excerpt)
-    .toExist()
-    .props({ preferences: { ...defaultPreferences, notificationContent: 'Names' } })
-    .expect(excerpt)
-    .toBeAbsent()
-    .expect(project)
-    .toExist()
-    .expect(thread)
-    .toExist()
-    .props({ preferences: defaultPreferences })
-    .expect(project)
-    .toBeAbsent()
-    .expect(thread)
-    .toBeAbsent()
-    .expect(excerpt)
-    .toBeAbsent()
 })

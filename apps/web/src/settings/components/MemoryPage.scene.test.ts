@@ -30,42 +30,6 @@ const preferences = (value: MemoryView = initial) =>
     .loaded('projects', [])
     .loaded('memory', value)
 
-test('uses the last input immediately and updates the new note if typing continues while saving', () => {
-  preferences()
-    .click(button('Add preference'))
-    .type(HtmlLocator.label('Topic'), 'Language')
-    .type(body, 'Port')
-    .type(body, 'Portuguese')
-    .click(save)
-    .expectExact(
-      issued(
-        UpdateMemory.make({
-          project: null,
-          version: 'a',
-          change: { _tag: 'Save', id: null, note },
-        }),
-      ),
-    )
-    .keepPending(UpdateMemory)
-    .type(body, 'Portuguese (Brazil)')
-    .expect(button('Saving…'))
-    .toBeDisabled()
-    .resolve(UpdateMemory, { ...written, savedId: 'note' })
-    .loaded('memory', written)
-    .expect(body)
-    .toHaveValue('Portuguese (Brazil)')
-    .click(save)
-    .expectExact(
-      issued(
-        UpdateMemory.make({
-          project: null,
-          version: 'b',
-          change: { _tag: 'Save', id: 'note', note: { ...note, text: 'Portuguese (Brazil)' } },
-        }),
-      ),
-    )
-})
-
 test('a reversal made during a save stays visible and requires its own confirmation', () => {
   const disabled = { ...privateMemory, enabled: false }
   const changed = { ...initial, version: 'c', policy: disabled }

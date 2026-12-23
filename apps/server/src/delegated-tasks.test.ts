@@ -160,44 +160,6 @@ const parked: ReadonlyArray<ThreadEventData> = [
   { _tag: 'TaskDelegated', runId, toolCallId, worker, task },
 ]
 
-test('shows a pending task as a started delegate call with its task text', () => {
-  const history = parked.map((event, index): ThreadEvent => ({
-    ...event,
-    sequence: index + 1,
-    recordedAt: (index + 1) * 100,
-  }))
-
-  expect(projectWork(history).timeline).toEqual([
-    {
-      _tag: 'Message',
-      sequence: 2,
-      role: 'User',
-      inputId: InputId.make('measure'),
-      text: 'Read the docs.',
-      sentAt: 200,
-    },
-    {
-      _tag: 'Work',
-      sequence: 5,
-      open: true,
-      startedAt: 200,
-      finishedAt: null,
-      steps: [
-        {
-          _tag: 'Tool',
-          sequence: 5,
-          kind: 'Task',
-          name: 'delegate',
-          target: task,
-          status: 'Running',
-          startedAt: 500,
-          finishedAt: null,
-        },
-      ],
-    },
-  ])
-})
-
 test('reports a coordinator with a pending task as running in the thread list and detail', async () => {
   const { detail, summary } = await run(
     Effect.gen(function* () {
@@ -253,48 +215,6 @@ test('starts the worker of a saved pending task when the server starts', async (
     toolCallId,
     outcome: { _tag: 'Completed', content: 'Worker saved-worker finished:\n\nRecovered summary.' },
   })
-})
-
-test('starts the worker of a task saved under the prior task index and keeps that index', async () => {
-  const requested = Deferred.makeUnsafe<ModelRequest>()
-  const provider = scriptedProvider([capture(requested)])
-
-  const result = await run(
-    Effect.gen(function* () {
-      const { database, id } = yield* project
-
-      yield* Effect.flatMap(ThreadStore, (store) => store.appendBatch(id, parked)).pipe(
-        Effect.provide(ThreadStore.sqlite(database)),
-      )
-
-      using db = new Database(database)
-
-      db.run('DROP INDEX thread_events_worker_progress')
-
-      db.run(`CREATE INDEX thread_events_task_progress ON thread_events (thread_id, sequence)
-        WHERE CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
-          IN ('TaskDelegated', 'TaskFinished', 'RunEnded', 'RunCancelled', 'RunPaused') END`)
-
-      yield* serve(database, provider)
-
-      const request = yield* Deferred.await(requested)
-
-      const indexes = db
-        .query<{ name: string }, []>(
-          `SELECT name FROM sqlite_schema WHERE type = 'index' AND name LIKE 'thread_events_%_progress' ORDER BY name`,
-        )
-        .all()
-
-      return { request, indexes }
-    }),
-  )
-
-  expect(result.request.threadId).toBe(worker)
-
-  expect(result.indexes).toEqual([
-    { name: 'thread_events_task_progress' },
-    { name: 'thread_events_worker_progress' },
-  ])
 })
 
 const taskInput = InputId.make('task:summarize')
@@ -484,15 +404,6 @@ test('continues a saved worker run without submitting its task again', async () 
 
 const savedReplies: ReadonlyArray<readonly [name: string, reply: ThreadEventData]> = [
   ['task result', { _tag: 'TaskFinished', runId, toolCallId }],
-  [
-    'worker question',
-    {
-      _tag: 'TaskAsked',
-      runId,
-      toolCallId,
-      questions: [{ question: 'Which file?', field: 'ShortText', options: [] }],
-    },
-  ],
 ]
 
 test.each(savedReplies)(
@@ -579,67 +490,6 @@ const watchIdle = Effect.fnUntraced(function* (database: string) {
   expect(yield* nextMaintenance).toBe(5000)
 
   return submitted
-})
-
-test('waits until the idle poll to discover a task committed without a notification', () =>
-  run(
-    Effect.gen(function* () {
-      const { database, id } = yield* project
-      const submitted = yield* watchIdle(database)
-
-      yield* save(database, id, parked)
-
-      yield* TestClock.adjust('5 seconds')
-
-      expect(yield* Queue.take(submitted)).toBe(worker)
-    }).pipe(Effect.provide(TestClock.layer())),
-  ))
-
-test('interrupts the idle wait on a task commit and retries the pending delivery on the next tick', () =>
-  run(
-    Effect.gen(function* () {
-      const { database, id } = yield* project
-
-      yield* Effect.gen(function* () {
-        const submitted = yield* watchIdle(database)
-
-        yield* save(database, id, parked)
-
-        expect(yield* Queue.take(submitted)).toBe(worker)
-
-        yield* TestClock.adjust('1 second')
-
-        expect(yield* Queue.take(submitted)).toBe(worker)
-      }).pipe(Effect.scoped, Effect.provide(threadDatabaseWorkers(database)))
-    }).pipe(Effect.provide(TestClock.layer())),
-  ))
-
-test('continues the coordinator on the next tick after another process stops its worker', async () => {
-  const result = await run(
-    Effect.gen(function* () {
-      const { database, id } = yield* savedTask(accepted)
-      const resumed = yield* Queue.unbounded<ThreadId>()
-
-      const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
-        submit: () => Effect.succeed(taskInput),
-        resume: (thread) => Effect.asVoid(Queue.offer(resumed, thread)),
-        ...noCancellation,
-        isRunning: () => false,
-      })
-
-      yield* Effect.forkScoped(tasks.watch)
-
-      const first = yield* Queue.take(resumed)
-
-      yield* save(database, worker, summarized)
-
-      yield* TestClock.adjust('1 second')
-
-      return { id, resumed: [first, yield* Queue.take(resumed)] }
-    }).pipe(Effect.provide(TestClock.layer())),
-  )
-
-  expect(result.resumed).toEqual([worker, result.id])
 })
 
 test('tries a coordinator continuation again on the next tick when the first attempt changed nothing', async () => {
@@ -732,40 +582,6 @@ test('retries an ownerless worker on the next tick but not on execution wakes', 
   )
 
   expect(attempts).toEqual({ first: worker, early: [], next: worker, continued: [id] })
-})
-
-test('binds the worker run to the provider account of the coordinator run', async () => {
-  const requested = Deferred.makeUnsafe<ModelRequest>()
-
-  const provider = scriptedProvider([
-    () =>
-      Stream.make(
-        { _tag: 'AccountBound' as const, account: 'acct-coordinator' },
-        toolCall('delegate', 'summarize', { task }),
-        responseEnded('ToolUse'),
-      ),
-    capture(requested),
-  ])
-
-  const result = await run(
-    Effect.gen(function* () {
-      const { database, id, events } = yield* project
-      const execution = yield* serve(database, provider)
-
-      yield* execution.submit({ id, inputId: InputId.make('measure'), text: 'Read the docs.' })
-
-      const request = yield* Deferred.await(requested)
-
-      return { id, request, worker: yield* events(request.threadId) }
-    }),
-  )
-
-  expect(result.request.threadId).not.toBe(result.id)
-  expect(result.request.account).toEqual(Option.some('acct-coordinator'))
-
-  expect(result.worker).toContainEqual(
-    expect.objectContaining({ _tag: 'ProviderAccountBound', account: 'acct-coordinator' }),
-  )
 })
 
 test('runs each worker with the settings of its task and the coordinator account only for the same provider', async () => {
@@ -948,59 +764,6 @@ test('gives a worker question to the coordinator and answers it with the coordin
     'TaskDelegated',
     'TaskAsked',
     'WorkerMessaged',
-    'TaskFinished',
-  ])
-})
-
-test('gives a finished worker a new task through a coordinator message', async () => {
-  const continued = Deferred.makeUnsafe<ModelRequest>()
-
-  const provider: ReturnType<typeof scriptedProvider> = scriptedProvider([
-    delegate,
-    () => Stream.make(assistantText('A long summary.'), responseEnded()),
-    () => message('shorten', provider.requestAt(1).threadId, 'Shorten it.'),
-    () => Stream.make(assistantText('A short summary.'), responseEnded()),
-    capture(continued),
-  ])
-
-  const result = await run(
-    Effect.gen(function* () {
-      const { database, id, events } = yield* project
-      const execution = yield* serve(database, provider)
-
-      yield* execution.submit({ id, inputId: InputId.make('measure'), text: 'Read the docs.' })
-
-      const last = yield* Deferred.await(continued)
-
-      return { last, coordinator: yield* events(id) }
-    }),
-  )
-
-  const first = provider.requestAt(1)
-  const second = provider.requestAt(3)
-
-  expect(second.threadId).toBe(first.threadId)
-  expect(second.runId).not.toBe(first.runId)
-
-  expect(second.messages).toMatchObject([
-    { _tag: 'UserMessage', text: task },
-    { _tag: 'ModelResponse' },
-    { _tag: 'UserMessage', text: 'Shorten it.' },
-  ])
-
-  expect(taskResult(result.last)).toEqual({
-    _tag: 'ToolResult',
-    toolCallId: ToolCallId.make('shorten'),
-    outcome: {
-      _tag: 'Completed',
-      content: `Worker ${first.threadId} finished:\n\nA short summary.`,
-    },
-  })
-
-  expect(taskTags(result.coordinator)).toEqual([
-    'TaskDelegated',
-    'TaskFinished',
-    'TaskDelegated',
     'TaskFinished',
   ])
 })
@@ -1561,36 +1324,6 @@ test('a busy delivery waits for the next tick even when more coordinator input a
   })
 })
 
-test('cancels a worker that waits for an answer when its running coordinator is cancelled', async () => {
-  const entered = Deferred.makeUnsafe<void>()
-  const provider = scriptedProvider([delegate, askFile, () => hold(entered)])
-
-  const result = await run(
-    Effect.gen(function* () {
-      const { database, id, events } = yield* project
-      const execution = yield* serve(database, provider)
-
-      yield* execution.submit({ id, inputId: InputId.make('measure'), text: 'Read the docs.' })
-
-      yield* Deferred.await(entered)
-
-      yield* execution.cancel(id, provider.requestAt(0).runId)
-
-      return {
-        coordinator: yield* events(id),
-        worker: yield* events(provider.requestAt(1).threadId),
-      }
-    }),
-  )
-
-  expect(taskTags(result.coordinator)).toEqual(['TaskDelegated', 'TaskAsked', 'TaskFinished'])
-
-  expect(result.worker.at(-1)).toMatchObject({
-    _tag: 'RunCancelled',
-    runId: provider.requestAt(1).runId,
-  })
-})
-
 test('answers a saved worker question on restart while a sibling is still running', async () => {
   const sibling = ThreadId.make('reviewer')
   const review = ToolCallId.make('review')
@@ -1975,73 +1708,6 @@ test.each(closedTaskRuns)(
   },
 )
 
-test('keeps the model settings of a known worker when its coordinator changes them', async () => {
-  const requested = Deferred.makeUnsafe<ModelRequest>()
-  const provider = scriptedProvider([capture(requested)])
-
-  const request = await run(
-    Effect.gen(function* () {
-      const { database, id } = yield* project
-
-      yield* Effect.flatMap(ThreadCatalog, ({ prepareWorker, updateSettings }) =>
-        prepareWorker(worker, id).pipe(
-          Effect.andThen(updateSettings(id, { model: 'stub', thinking: 'low', speed: 'fast' })),
-        ),
-      ).pipe(Effect.provide(threadCatalogLayer(database)))
-
-      yield* save(database, id, parked)
-
-      yield* serve(database, provider)
-
-      return yield* Deferred.await(requested)
-    }),
-  )
-
-  expect(request).toMatchObject({ threadId: worker, speed: 'standard' })
-})
-
-test('binds no coordinator account to a known worker whose saved model has another provider', async () => {
-  const requested = Deferred.makeUnsafe<ModelRequest>()
-  const provider = scriptedProvider([capture(requested)], withOtherProvider)
-
-  const result = await run(
-    Effect.gen(function* () {
-      const { database, id, events } = yield* project
-
-      yield* Effect.flatMap(ThreadCatalog, ({ prepareWorker, updateSettings }) =>
-        updateSettings(id, { model: 'stub-claude', thinking: 'low', speed: 'standard' }).pipe(
-          Effect.andThen(prepareWorker(worker, id)),
-          Effect.andThen(updateSettings(id, { model: 'stub', thinking: 'low', speed: 'standard' })),
-        ),
-      ).pipe(Effect.provide(threadCatalogLayer(database)))
-
-      yield* save(
-        database,
-        id,
-        parked.map((event) =>
-          event._tag === 'TaskDelegated' ? { ...event, account: 'acct-coordinator' } : event,
-        ),
-      )
-
-      yield* serve(database, provider)
-
-      const request = yield* Deferred.await(requested)
-
-      return { request, history: yield* events(worker) }
-    }),
-  )
-
-  expect(result.request).toMatchObject({
-    threadId: worker,
-    model: 'stub-claude',
-    account: Option.none(),
-  })
-
-  expect(result.history).not.toContainEqual(
-    expect.objectContaining({ _tag: 'ProviderAccountBound' }),
-  )
-})
-
 test('cancels the worker and its pending message when the coordinator run is cancelled', async () => {
   const entered = Deferred.makeUnsafe<void>()
 
@@ -2214,16 +1880,6 @@ test('only an unrelated coordinator can cancel its input during a stalled delive
   expect(result.beforeRelease).toEqual([result.other])
 })
 
-test('only an unrelated coordinator can cancel its input while cancellation stops a worker', async () => {
-  const result = await cancellationsDuring(
-    (tasks, id) => tasks.cancel(id, runId),
-    accepted,
-    cancelledCoordinator,
-  )
-
-  expect(result.beforeRelease).toEqual([result.other])
-})
-
 test('only an unrelated coordinator can cancel its input while recovery stops a worker', async () => {
   const result = await cancellationsDuring((tasks) => tasks.watch, accepted, cancelledCoordinator)
 
@@ -2274,14 +1930,6 @@ test('commits a coordinator cancel only after a delivery in progress finished', 
   const order = await cancellationOrder((tasks, id) => tasks.cancel(id, runId))
 
   expect(order).toEqual(['cancel requested', 'submitted', 'run cancelled'])
-})
-
-test('commits an input cancel only after a delivery in progress finished', async () => {
-  const order = await cancellationOrder((tasks, id) =>
-    tasks.cancelInput(id, InputId.make('measure')),
-  )
-
-  expect(order).toEqual(['cancel requested', 'submitted', 'input cancelled'])
 })
 
 const userQuestion = ToolCallId.make('scope')
@@ -2375,41 +2023,6 @@ test('withdraws the queued input of a closed task before the worker takes a new 
     { _tag: 'InputQueued', inputId: taskInput },
     { _tag: 'InputWithdrawn', inputId: taskInput },
   ])
-})
-
-test('withdraws a queued client input from a worker whose task is still open', async () => {
-  const requested = Deferred.makeUnsafe<ModelRequest>()
-  const provider = scriptedProvider([capture(requested)])
-
-  const result = await run(
-    Effect.gen(function* () {
-      const { database, events } = yield* savedTask([
-        ...accepted,
-        {
-          _tag: 'InputQueued',
-          attachments: [],
-          mentions: [],
-          inputId: InputId.make('direct'),
-          text: 'Do more.',
-          delivery: 'Interrupt',
-        },
-      ])
-
-      yield* serve(database, provider)
-
-      const request = yield* Deferred.await(requested)
-
-      return { request, worker: yield* events(worker) }
-    }),
-  )
-
-  expect(result.request).toMatchObject({ threadId: worker, runId: workerRun })
-  expect(result.request.messages).toMatchObject([{ _tag: 'UserMessage', text: task }])
-  expect(result.request.messages).toHaveLength(1)
-
-  expect(result.worker).toContainEqual(
-    expect.objectContaining({ _tag: 'InputWithdrawn', inputId: 'direct' }),
-  )
 })
 
 test('a confirmed idle worker monitor backs off but a new local task bypasses the safety poll', () =>

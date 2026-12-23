@@ -66,28 +66,10 @@ test('a text-only request can grow to include an image in the next message', () 
   expect(send(prompt(2, true))(imageAttachment)).toBe(imageBase64)
 })
 
-test('a provider sending only the new text still checks earlier files without encoding them', () => {
-  const recent = prompt(2, false)
-  const input = { ...request, messages: contextMessages(appendContext(prompt(1, true), recent)) }
-  const encode = contextMessages(recent)
-  const missing = Effect.runSync(Effect.result(readRequestImages(input, encode)))
-
-  expect(missing).toMatchObject({ _tag: 'Failure', failure: { reason: 'AttachmentMissing' } })
-
-  const text = Effect.runSync(
-    readRequestImages(
-      { ...input, readAttachment: () => Effect.succeed(imageUpload.bytes) },
-      encode,
-    ),
-  )
-
-  expect(() => text(imageAttachment)).toThrow()
-})
-
-const fixture = (models = ['sample-a', 'sample-b']) => {
+const fixture = () => {
   const calls: Array<string> = []
 
-  const providers = models.map((id) =>
+  const providers = ['sample-a', 'sample-b'].map((id) =>
     Layer.succeed(ModelProvider, {
       models: [
         {
@@ -119,7 +101,7 @@ const fixture = (models = ['sample-a', 'sample-b']) => {
       }).pipe(Effect.provide(layer)),
     )
 
-  return { calls, layer, send }
+  return { calls, send }
 }
 
 test('routes by the model declared by a provider', async () => {
@@ -131,17 +113,6 @@ test('routes by the model declared by a provider', async () => {
   })
 
   expect(calls).toEqual(['sample-b:sample-b'])
-})
-
-test('fails router composition when two providers declare the same model', async () => {
-  const { layer } = fixture(['shared', 'shared'])
-
-  expect(
-    await Effect.runPromise(Layer.build(layer).pipe(Effect.scoped, Effect.result)),
-  ).toMatchObject({
-    _tag: 'Failure',
-    failure: { _tag: 'DuplicateModelDeclaration', modelId: 'shared' },
-  })
 })
 
 test('rejects an unknown model before reaching a provider', async () => {

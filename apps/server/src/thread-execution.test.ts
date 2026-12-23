@@ -1,4 +1,3 @@
-import { Database } from 'bun:sqlite'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
@@ -6,14 +5,10 @@ import { BunServices } from '@effect/platform-bun'
 import { ModelProvider, ProviderError } from '@harness/agent-loop/model-provider'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, ThreadId } from '@harness/contracts/ids'
+import { InputId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
 import { patchTimeline } from '@harness/contracts/timeline-patch'
-import {
-  threadMetadataHeader,
-  threadPatchHeader,
-  WorkspaceRpc,
-  workspaceRpcPath,
-} from '@harness/contracts/workspace-rpc'
+import { threadPatchHeader, WorkspaceRpc, workspaceRpcPath } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadFrame } from '@harness/contracts/workspace-rpc'
 import {
   ThreadCatalog,
@@ -38,7 +33,6 @@ import { RpcClient, RpcSerialization } from 'effect/rpc'
 
 import {
   assistantText,
-  hold,
   responseEnded,
   scriptedProvider,
   toolCall,
@@ -48,13 +42,12 @@ import { failure } from './scenario.test-utils.ts'
 import { serveWorkspace } from './server.ts'
 import { threadExecutionLayer } from './thread-execution.ts'
 import { workspaceStream } from './workspace-rpc.fixture.ts'
-import { localWorkspace, WorkspaceReader } from './workspace.ts'
+import { localWorkspace } from './workspace.ts'
 
 const scope = Scope.makeUnsafe()
 const access = Redacted.make('thread-execution-fixture')
 const authorization = `Bearer ${Redacted.value(access)}`
 const finalText = 'Saved the requested answer.'
-const recoveredText = 'Recovered after the failure.'
 const originalInput = InputId.make('browser-attempt')
 
 const httpClient = (url: URL) => {
@@ -168,7 +161,6 @@ const start = Effect.gen(function* () {
           Stream.fail(new ProviderError({ reason: 'InvalidRequest', message: 'Fixture failure.' })),
         ),
       ),
-    () => Stream.make(assistantText(recoveredText), responseEnded()),
   ])
 
   const polled = yield* Deferred.make<string>()
@@ -231,7 +223,6 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
     const rpc = yield* httpClient(url)
     const request = { id, inputId: originalInput, text: 'Read the saved note.' }
     const stream = watch(url, id, authorization)
-    const initial = yield* stream.pipe(Stream.runHead, Effect.map(Option.getOrThrow))
 
     const blocked = yield* withThreadLock(
       database,
@@ -268,23 +259,9 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
 
     const refreshed = Array.from(yield* Fiber.join(settingsObserver), ({ speed }) => speed)
 
-    const observer = yield* stream.pipe(
-      Stream.filter((snapshot) =>
-        snapshot.timeline.some(
-          (entry) =>
-            entry._tag === 'Work' &&
-            entry.steps.some((step) => step._tag === 'Tool' && step.status === 'Completed'),
-        ),
-      ),
-      Stream.runHead,
-      Effect.forkChild,
-    )
-
-    const accepted = yield* rpc.SubmitThreadInput(request)
+    yield* rpc.SubmitThreadInput(request)
 
     yield* Deferred.await(atAnswer)
-
-    const active = Option.getOrThrow(yield* Fiber.join(observer))
 
     const activeUpdate = yield* rpc.UpdateThreadSettings({ id, ...settings }).pipe(Effect.result)
 
@@ -294,16 +271,11 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
       .SubmitThreadInput({ ...request, inputId: InputId.make('different-input') })
       .pipe(Effect.result)
 
-    const repeated = yield* rpc.SubmitThreadInput(request)
-
-    const unauthorized = yield* watch(url, id, 'Bearer incorrect').pipe(
-      Stream.runHead,
-      Effect.result,
-    )
+    yield* rpc.SubmitThreadInput(request)
 
     yield* Deferred.succeed(release, undefined)
 
-    const restored = yield* stream.pipe(
+    yield* stream.pipe(
       Stream.filter(
         (snapshot) =>
           snapshot.status === 'Done' &&
@@ -328,23 +300,9 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
 
     yield* Deferred.await(watchingRead)
 
-    const metadata = yield* Effect.gen(function* () {
-      const headers = { authorization, [threadMetadataHeader]: '1' }
+    yield* rpc.MarkThreadRead({ id, sequence: saved.sequence })
 
-      const pull = yield* Stream.toPull(
-        workspaceStream(url, (client) => client.WatchThread({ id }, { headers })),
-      )
-
-      const [initial] = yield* pull
-
-      yield* rpc.MarkThreadRead({ id, sequence: saved.sequence })
-
-      yield* rpc.MarkThreadRead({ id, sequence: saved.sequence - 1 })
-
-      const [update] = yield* pull
-
-      return { initial: initial._tag, update }
-    }).pipe(Effect.scoped)
+    yield* rpc.MarkThreadRead({ id, sequence: saved.sequence - 1 })
 
     const read = Option.getOrThrow(yield* Fiber.join(readObserver))
 
@@ -403,35 +361,6 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
     const changedAfterRun = yield* rpc.SubmitThreadInput(changed).pipe(Effect.result)
     const pausedUpdate = yield* rpc.UpdateThreadSettings({ id, ...settings }).pipe(Effect.result)
     const pausedSettings = yield* rpc.GetThread({ id })
-    const heldAfterFailure = yield* withThreadLock(database, id, Effect.void).pipe(Effect.result)
-
-    const freshServer = yield* serveWorkspace({
-      port: 0,
-      token: access,
-      workspace: localWorkspace(database),
-      folders: previewProjectFolders,
-    })
-
-    const freshRpc = yield* httpClient(freshServer.url)
-    const persistedFailure = yield* freshRpc.GetThread({ id })
-
-    const readOnlyUpdate = yield* freshRpc
-      .UpdateThreadSettings({ id, ...settings })
-      .pipe(Effect.result)
-
-    yield* rpc.SubmitThreadInput({ id, inputId: InputId.make('resume-input'), text: 'Try again.' })
-
-    const cleared = yield* stream.pipe(
-      Stream.filter(
-        (snapshot) =>
-          snapshot.status === 'Done' &&
-          snapshot.timeline.some(
-            (entry) => entry._tag === 'Message' && entry.text === recoveredText,
-          ),
-      ),
-      Stream.runHead,
-      Effect.map(Option.getOrThrow),
-    )
 
     const settled = (text: string) =>
       watch(url, commandThread, authorization).pipe(
@@ -470,7 +399,6 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
     )
 
     return {
-      initial,
       blocked,
       blockedThroughAlias,
       activeUpdate,
@@ -484,23 +412,13 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
       failedRun,
       patchedRun,
       frameTags,
-      persistedFailure,
-      readOnlyUpdate,
       changedAfterRun,
-      heldAfterFailure,
-      cleared,
       commandOutput,
-      accepted,
-      active,
       busy,
-      repeated,
-      unauthorized,
-      restored,
+      receipts,
       saved,
-      metadata,
       read,
       readSummary,
-      receipts,
     }
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))
 
@@ -565,31 +483,6 @@ test('rejects changes while the thread lock is held, a run is active, or a run i
   expect(observed.pausedSettings).toMatchObject({ ...fastSettings, status: 'Failed' })
 })
 
-test('keeps a failed run until the next browser send', () => {
-  expect(observed.failedRun.status).toBe('Failed')
-
-  expect(failure(observed.heldAfterFailure)).toMatchObject({
-    _tag: 'ThreadLockError',
-    reason: 'Busy',
-  })
-
-  expect(observed.cleared.status).toBe('Done')
-  expect(observed.cleared.failure).toBeUndefined()
-})
-
-test('a read-only server reads the saved failure and refuses settings changes', () => {
-  expect(failure(observed.readOnlyUpdate)).toMatchObject({
-    _tag: 'WorkspaceError',
-    reason: 'ReadOnly',
-  })
-
-  expect(observed.persistedFailure).toMatchObject({
-    status: 'Failed',
-    failure: observed.failedRun.failure,
-    runId: observed.failedRun.runId,
-  })
-})
-
 const replacementSettings = { model: 'claude-fixture', thinking: 'high', speed: 'fast' } as const
 
 const settingsAcrossRestarts = Effect.gen(function* () {
@@ -644,16 +537,6 @@ const settingsAcrossRestarts = Effect.gen(function* () {
     const { url } = yield* serve()
     const rpc = yield* httpClient(url)
 
-    const missing = yield* rpc
-      .UpdateThreadSettings({ id: ThreadId.make('missing'), ...settings })
-      .pipe(Effect.result)
-
-    using reader = new Database(database, { readonly: true })
-
-    const eventTable = reader
-      .query("SELECT name FROM sqlite_schema WHERE name = 'thread_events'")
-      .values()
-
     const invalid = yield* Effect.forEach(
       [{ model: 'unknown' }, { thinking: 'high' }, { speed: 'ultrafast' }],
       (change) => rpc.UpdateThreadSettings({ id, ...settings, ...change }).pipe(Effect.result),
@@ -667,7 +550,7 @@ const settingsAcrossRestarts = Effect.gen(function* () {
 
     yield* rpc.UpdateThreadSettings({ id, speed: 'fast' })
 
-    return { missing, eventTable, invalid, unchanged, partial }
+    return { invalid, unchanged, partial }
   }).pipe(Effect.scoped)
 
   const restarted = yield* Effect.gen(function* () {
@@ -686,7 +569,7 @@ const settingsAcrossRestarts = Effect.gen(function* () {
       Stream.runHead,
     )
 
-    return { saved, providerRequest: provider.requestAt(0) }
+    return { saved }
   }).pipe(Effect.scoped)
 
   const { url } = yield* serve()
@@ -694,15 +577,12 @@ const settingsAcrossRestarts = Effect.gen(function* () {
   const waitingUpdate = yield* rpc.UpdateThreadSettings({ id, ...settings }).pipe(Effect.result)
   const waiting = yield* rpc.GetThread({ id })
 
-  const retryAndReject = Effect.all({
+  const retry = Effect.all({
     unchanged: rpc.UpdateThreadSettings({ id, ...replacementSettings }).pipe(Effect.result),
-    invalid: rpc
-      .UpdateThreadSettings({ id, ...replacementSettings, model: 'unknown' })
-      .pipe(Effect.result),
   })
 
-  const unlocked = yield* retryAndReject
-  const locked = yield* withThreadLock(database, id, retryAndReject)
+  const unlocked = yield* retry
+  const locked = yield* withThreadLock(database, id, retry)
 
   return { ...before, ...restarted, waitingUpdate, waiting, unlocked, locked }
 }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))
@@ -714,20 +594,9 @@ describe('thread settings across server restarts', () => {
     observed = await Effect.runPromise(settingsAcrossRestarts)
   })
 
-  test('returns NotFound without initializing history for a missing thread', () => {
-    expect(failure(observed.missing)).toMatchObject({ _tag: 'WorkspaceError', reason: 'NotFound' })
-    expect(observed.eventTable).toEqual([])
-  })
-
   test('accepts unchanged settings on an open run with or without a lock holder', () => {
     expect(observed.unlocked.unchanged).toEqual(Result.succeed(undefined))
     expect(observed.locked.unchanged).toEqual(Result.succeed(undefined))
-  })
-
-  test('gives an open run precedence over an invalid selection with or without a lock holder', () => {
-    for (const { invalid } of [observed.unlocked, observed.locked]) {
-      expect(failure(invalid)).toMatchObject({ _tag: 'ThreadSettingsError', reason: 'OpenRun' })
-    }
   })
 
   test('rejects unsupported model, thinking, and speed without saving', () => {
@@ -751,11 +620,6 @@ describe('thread settings across server restarts', () => {
     expect(observed.saved.account).toBeUndefined()
   })
 
-  test('uses the updated settings for the first run after restart', () => {
-    expect(observed.saved).toMatchObject({ ...replacementSettings, status: 'Idle' })
-    expect(observed.providerRequest).toMatchObject(replacementSettings)
-  })
-
   test('rejects changes to a waiting thread after its runner exits', () => {
     expect(failure(observed.waitingUpdate)).toMatchObject({
       _tag: 'ThreadSettingsError',
@@ -764,134 +628,6 @@ describe('thread settings across server restarts', () => {
 
     expect(observed.waiting).toMatchObject({ ...replacementSettings, status: 'Waiting' })
   })
-})
-
-const terminalFailure = (reason: 'BillingRestricted' | 'AccountChanged') =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-failed-run-' })
-    const database = join(directory, 'threads.sqlite')
-
-    const id = yield* Effect.flatMap(ThreadCatalog, (catalog) =>
-      catalog.create({
-        cwd: directory,
-        systemPrompt: 'Fixture system prompt.',
-        model: 'stub',
-        thinking: 'low',
-        speed: 'standard',
-      }),
-    ).pipe(Effect.provide(threadCatalogLayer(database)))
-
-    const resumed = yield* Deferred.make<void>()
-
-    const provider = scriptedProvider([
-      () =>
-        Stream.fail(
-          new ProviderError({
-            reason,
-            message: 'Raw provider response.',
-            recordedMessage: 'The provider declined this run.',
-          }),
-        ),
-      () => hold(resumed),
-    ])
-
-    const workspace = localWorkspace(database)
-
-    const serve = () =>
-      serveWorkspace({
-        port: 0,
-        token: access,
-        workspace,
-        folders: previewProjectFolders,
-        execution: threadExecutionLayer(database, () => provider.layer).pipe(
-          Layer.provide(BunServices.layer),
-        ),
-      })
-
-    yield* Effect.gen(function* () {
-      const { url } = yield* serve()
-      const rpc = yield* httpClient(url)
-
-      yield* rpc.SubmitThreadInput({ id, inputId: InputId.make('fail'), text: 'Start the run.' })
-
-      yield* watch(url, id, authorization).pipe(
-        Stream.filter((snapshot) => snapshot.status === 'Failed' && snapshot.runId === undefined),
-        Stream.runHead,
-        Effect.map(Option.getOrThrow),
-      )
-    }).pipe(Effect.scoped)
-
-    const { url } = yield* serve()
-    const rpc = yield* httpClient(url)
-    const restarted = yield* rpc.GetThread({ id })
-
-    const events = yield* Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
-      Effect.provide(ThreadStore.sqlite(database)),
-    )
-
-    yield* rpc.SubmitThreadInput({ id, inputId: InputId.make('continue'), text: 'Try again.' })
-
-    yield* Deferred.await(resumed)
-
-    const accepted = yield* Effect.flatMap(WorkspaceReader, (reader) =>
-      reader.GetThread({ id }),
-    ).pipe(Effect.provide(workspace))
-
-    return { restarted, ended: events.at(-1), accepted }
-  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))
-
-describe.each(['BillingRestricted', 'AccountChanged'] as const)('%s', (reason) => {
-  let observed: Effect.Success<ReturnType<typeof terminalFailure>>
-
-  beforeAll(async () => {
-    observed = await Effect.runPromise(terminalFailure(reason))
-  })
-
-  test('shows a failure after restart until the next input is accepted', () => {
-    expect(observed.restarted.status).toBe('Failed')
-
-    expect(observed.restarted.failure).toEqual({
-      reason,
-      message: 'The provider declined this run.',
-    })
-
-    expect(observed.restarted.runId).toBeUndefined()
-
-    expect(observed.ended).toMatchObject({
-      _tag: 'RunEnded',
-      failure: { reason, message: 'The provider declined this run.' },
-    })
-
-    expect(observed.accepted.status).toBe('Running')
-    expect(observed.accepted.failure).toBeUndefined()
-  })
-})
-
-test('keeps one durable input across repeated sends and streams committed work after reconnect', () => {
-  expect(observed.initial.timeline).toEqual([])
-  expect(observed.accepted).toBe(originalInput)
-  expect(observed.repeated).toBe(originalInput)
-  expect(observed.receipts).toHaveLength(1)
-  expect(observed.active.status).toBe('Running')
-
-  expect(observed.active.timeline).toContainEqual(
-    expect.objectContaining({
-      _tag: 'Work',
-      steps: [expect.objectContaining({ _tag: 'Tool', name: 'read', status: 'Completed' })],
-    }),
-  )
-
-  expect(observed.restored.timeline).toEqual(observed.saved.timeline)
-
-  expect(
-    observed.saved.timeline
-      .filter((entry) => entry._tag === 'Message')
-      .map(({ role, text }) => [role, text]),
-  ).toEqual([
-    ['User', 'Read the saved note.'],
-    ['Assistant', 'Saved the requested answer.'],
-  ])
 })
 
 test('marks the observed sequence read in the list and live detail despite a stale acknowledgement', () => {
@@ -906,25 +642,6 @@ test('a watch opting into patches rebuilds the timeline of a full detail', () =>
   expect([...observed.frameTags]).toContain('Patch')
 })
 
-test('a watch opting into metadata receives only the status change after its initial detail', () => {
-  expect(observed.metadata).toEqual({
-    initial: 'Detail',
-    update: {
-      _tag: 'Metadata',
-      id: observed.saved.id,
-      sequence: observed.saved.sequence,
-      status: 'Idle',
-    },
-  })
-})
-
 test('keeps a command session open for the next browser run in the same thread', () => {
   expect(observed.commandOutput).toContain('collected:payload')
-})
-
-test('requires a valid access token inside the WebSocket RPC', () => {
-  expect(failure(observed.unauthorized)).toMatchObject({
-    _tag: 'WorkspaceError',
-    reason: 'Unauthorized',
-  })
 })

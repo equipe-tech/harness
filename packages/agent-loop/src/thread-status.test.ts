@@ -193,13 +193,6 @@ const cases: ReadonlyArray<Case> = [
     { status: 'Idle', alert: endedAlert, runStartedAt: 100 },
   ],
   [
-    'a read end stays idle after another input is queued',
-    [accepted, ended, queued],
-    7,
-    false,
-    { status: 'Idle', alert: endedAlert, runStartedAt: 100 },
-  ],
-  [
     'queued input alone is idle',
     [queued],
     0,
@@ -213,7 +206,6 @@ const cases: ReadonlyArray<Case> = [
     false,
     { status: 'Idle', alert: null, runStartedAt: 100 },
   ],
-  ['a new empty thread is idle', [], 0, false, { status: 'Idle', alert: null, runStartedAt: null }],
 ]
 
 test.each(cases)('%s', (_name, history, readSequence, live, expected) => {

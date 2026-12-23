@@ -53,7 +53,7 @@ export const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1)
 
 const fileFolder = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
 
-export const fileIcon = (path: string): IconName => {
+const fileIcon = (path: string): IconName => {
   const name = fileName(path)
   const dot = name.lastIndexOf('.')
 

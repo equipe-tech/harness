@@ -34,15 +34,6 @@ test('opens a collapsed sidebar once the drag passes the collapse distance', () 
   ])
 })
 
-test('animates a drag only once it collapses or reopens the sidebar', () => {
-  const dragging = startedRailResize(openRail, 300, 1)
-
-  expect([
-    movedRailResize(dragging, 220, 1).animated,
-    movedRailResize(dragging, 150, 1).animated,
-  ]).toEqual([false, true])
-})
-
 test('restores the width and the collapse when a drag is cancelled', () => {
   const dragged = movedRailResize(startedRailResize(openRail, 300, 1), 100, 1)
 

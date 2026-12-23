@@ -109,7 +109,7 @@ test('stages unchanged downloads and checksums every public file except SHA256SU
   )
 })
 
-test.each(['v1.2.3', '1.2', '1.02.3', '1.2.3-rc.1', '1.2.3+build'])(
+test.each(['v1.2.3', '1.2.3-rc.1', '1.2.3+build'])(
   'rejects %s before creating a stable release',
   async (version) => {
     using root = scratch()

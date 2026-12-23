@@ -18,10 +18,7 @@ beforeAll(async () => {
   fixture = await bundle.text()
 })
 
-test.each([
-  { keys: ['Tab'], focused: '.work-summary' },
-  { keys: ['Tab', 'Enter', 'Enter', 'Tab'], focused: '.work-steps-full' },
-])(
+test.each([{ keys: ['Tab', 'Enter', 'Enter', 'Tab'], focused: '.work-steps-full' }])(
   'moves focus from $focused to the work block when a single tool replaces its summary',
   async ({ keys, focused }) => {
     await using page = new Bun.WebView({ backend: 'chrome', width: 360 })

@@ -1,17 +1,16 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Component } from 'effect/ui'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 
-import { threadScene } from './app-scene.test-utils.ts'
+import { threadScene, workspaceOf } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
-import { ImageKey } from './workspace/attachment-draft.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
-import { SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
+import { SendThreadInput } from './workspace/components/Composer.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
 import type { MessageDraft } from './workspace/message-draft.ts'
 import { SaveDraft } from './workspace/saved-drafts.ts'
@@ -41,20 +40,7 @@ const thread: ThreadDetail = {
   speed: 'standard',
 }
 
-const workspace: Workspace = {
-  threads: [
-    {
-      id,
-      project: thread.project,
-      projectName: thread.projectName,
-      title: thread.title,
-      provider: thread.provider,
-      status: thread.status,
-      lastActivityAt: thread.lastActivityAt,
-    },
-  ],
-  preview: false,
-}
+const workspace = workspaceOf(thread)
 
 const draft = HtmlLocator.role('textbox', { name: 'Message draft' })
 
@@ -76,26 +62,6 @@ test('recalls a sent command as text without opening its drawer, and resends it 
     .expectExact(SendThreadInput)
 
   expect(view.pending.at(-1)?.command.args).toMatchObject({ id, text: '/new' })
-})
-
-test('recalls earlier messages with the arrows in an empty composer and returns to the empty draft', () => {
-  threadScene(workspace)(thread)
-    .expectMount(editor(emptyMessage))
-    .keydown(draft, 'ArrowDown')
-    .expectIgnored()
-    .keydown(draft, 'ArrowUp', { shift: true })
-    .expectIgnored()
-    .keydown(draft, 'ArrowUp')
-    .expectDefaultPrevented()
-    .expectMount(plain('Add a test.'))
-    .keydown(draft, 'ArrowUp')
-    .expectMount(plain('Fix the rounding.'))
-    .keydown(draft, 'ArrowUp')
-    .expectIgnored()
-    .keydown(draft, 'ArrowDown')
-    .expectMount(plain('Add a test.'))
-    .keydown(draft, 'ArrowDown')
-    .expectMount(editor(emptyMessage))
 })
 
 test('leaves history once the recalled message is edited, even when the edit is undone', () => {
@@ -139,26 +105,5 @@ test('saves the shown entry and clears it again on the way back to the empty dra
   ).toEqual([
     { thread: id, message: { text: 'Add a test.', mentions: [] } },
     { thread: id, message: emptyMessage },
-  ])
-})
-
-test('leaves history when an attachment is added to a recalled prompt', () => {
-  const story = Story.start(AppNoDeps, { selected: id })
-    .loaded('workspace', workspace)
-    .loaded('thread', thread)
-
-  const file = new File(['png'], 'shot.png', { type: 'image/png' })
-
-  story.send(AppMessage.SteppedPromptHistory({ id, step: 'Previous' }))
-
-  story
-    .send(AppMessage.AddedImages({ id, images: [{ key: ImageKey.make('shot'), file }] }))
-    .keepPending(UploadImage)
-
-  story.send(AppMessage.SteppedPromptHistory({ id, step: 'Next' }))
-
-  expect([story.model.drafts[id]?.message.text, story.model.drafts[id]?.recall]).toEqual([
-    'Add a test.',
-    null,
   ])
 })

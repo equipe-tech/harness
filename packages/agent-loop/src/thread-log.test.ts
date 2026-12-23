@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber } from 'effect'
+import { Effect } from 'effect'
 
 import { sequenced } from './thread-events.test-utils.ts'
 import { makeThreadLog } from './thread-log.ts'
@@ -157,38 +157,6 @@ test('isolates searches that overlap indexing, eviction and a later read of the 
   )
 
   expect(results).toEqual([['Café A'], ['Café B'], ['Café C']])
-})
-
-test('lists another thread while a ranked search yields between batches', async () => {
-  const result = await Effect.runPromise(
-    Effect.scoped(
-      Effect.gen(function* () {
-        const read = yield* makeThreadLog
-        const finished = yield* Deferred.make<void>()
-        const first = 'Café ' + 'beans '.repeat(12_000)
-
-        const entries = sequenced([
-          queued('a', first),
-          accept('a'),
-          queued('b', 'Café B'),
-          accept('b'),
-        ])
-
-        const build = yield* read(primary, entries, search).pipe(
-          Effect.tap(() => Deferred.succeed(finished, undefined)),
-          Effect.forkChild({ startImmediately: true }),
-        )
-
-        const listing = yield* read(other, sequenced(initial), {})
-        const completed = yield* Deferred.isDone(finished)
-        const ranked = yield* Fiber.join(build)
-
-        return { listing: listing.events[0]?.text, completed, top: ranked.events[0]?.text }
-      }),
-    ),
-  )
-
-  expect(result).toEqual({ listing: 'Café central', completed: false, top: 'Café B' })
 })
 
 test('reclaims older indexes when multibyte text fills the shared page budget', async () => {

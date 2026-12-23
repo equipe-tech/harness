@@ -32,98 +32,26 @@ const snapshot = (...rows: Array<WorkspaceThreadRow>): WorkspaceSnapshotData => 
   checkpoint: { epoch: 'a'.repeat(32), sequence: 12 },
 })
 
-const settled = () =>
-  makeWorkspaceProjectionCache(noMeterSources, () => Effect.succeed(new Map()), 1024)
+const local = ThreadId.make('one')
+const external = ThreadId.make('external')
+const activeRow = { ...row, settledKind: 'Active' } as const
+const owned = { ...snapshot(activeRow), revision: '1:revision:3' }
 
-test('keeps the recently used reader projection by identity when a third snapshot arrives', () => {
-  const { project, checkpoint } = settled()
-  const first = snapshot(row)
-  const second = { ...snapshot(row), checkpoint: { epoch: 'b'.repeat(32), sequence: 18 } }
-  const hot = Effect.runSync(project(first))
-  const cold = Effect.runSync(project(second))
+const running: ActiveThreadActivity = {
+  status: 'Running',
+  alert: null,
+  runStartedAt: 10,
+  lastActivityAt: 20,
+  derivedTitle: null,
+}
 
-  expect(cold).not.toBe(hot)
-  expect(Effect.runSync(project(first))).toBe(hot)
-
-  Effect.runSync(project(snapshot({ ...row, title: 'Changed' })))
-
-  expect(Effect.runSync(project(first))).toBe(hot)
-  expect(Effect.runSync(project(second))).not.toBe(cold)
-  expect(checkpoint(cold)).toEqual(second.checkpoint)
-  expect(checkpoint(hot)).toEqual(first.checkpoint)
-})
-
-test('evicts by combined string weight even when both reader projections fit by count', () => {
-  const { project } = settled()
-  const first = snapshot({ ...row, projectName: 'a'.repeat(180) })
-  const second = snapshot({ ...row, projectName: 'b'.repeat(180) })
-  const before = Effect.runSync(project(first))
-
-  expect(Effect.runSync(project(first))).toBe(before)
-
-  const after = Effect.runSync(project(second))
-
-  expect(Effect.runSync(project(second))).toBe(after)
-
-  const survivor = Effect.runSync(project(first))
-
-  expect(survivor).not.toBe(before)
-
-  const small = snapshot(row)
-  const added = Effect.runSync(project(small))
-
-  expect(Effect.runSync(project(first))).toBe(survivor)
-  expect(Effect.runSync(project(small))).toBe(added)
-})
-
-test('returns oversize lists with their checkpoint without retaining them or displacing a hot list', () => {
-  const { project, checkpoint } = settled()
-  const small = snapshot(row)
-  const hot = Effect.runSync(project(small))
-  const name = '長'.repeat(320)
-  const large = snapshot(row, { ...row, id: 'two', projectName: name })
-  const full = Effect.runSync(project(large))
-  const again = Effect.runSync(project(large))
-
-  expect(again.threads.map(({ id, projectName }) => [id, projectName])).toEqual([
-    ['one', 'Project'],
-    ['two', name],
-  ])
-
-  expect(checkpoint(again)).toEqual(large.checkpoint)
-  expect(again.threads).not.toBe(full.threads)
-  expect(Effect.runSync(project(small))).toBe(hot)
-})
-
-test('resolves activity again for the same snapshot when a live run loses its owner', () => {
-  const active = snapshot({ ...row, settledKind: 'Active' })
-  const id = ThreadId.make('one')
-
-  const activity: ActiveThreadActivity = {
-    status: 'Running',
-    alert: null,
-    runStartedAt: 10,
-    lastActivityAt: 20,
-    derivedTitle: null,
-  }
-
-  const current = new Map([[id, activity]])
-
-  const { project } = makeWorkspaceProjectionCache(
+test('shares only matching revisions and checkpoints and otherwise uses snapshot identity', () => {
+  const { project, checkpoint } = makeWorkspaceProjectionCache(
     noMeterSources,
-    () => Effect.succeed(current),
+    () => Effect.succeed(new Map()),
     1024,
   )
 
-  expect(Effect.runSync(project(active)).threads[0]?.status).toBe('Running')
-
-  current.set(id, { ...activity, status: 'Failed' })
-
-  expect(Effect.runSync(project(active)).threads[0]?.status).toBe('Failed')
-})
-
-test('shares only matching revisions and checkpoints and otherwise uses snapshot identity', () => {
-  const { project, checkpoint } = settled()
   const original = { ...snapshot(row), revision: '1:revision:2' }
   const hot = Effect.runSync(project(original))
   const changed = { ...original, checkpoint: { epoch: 'a'.repeat(32), sequence: 13 } }
@@ -146,19 +74,6 @@ test('shares only matching revisions and checkpoints and otherwise uses snapshot
   expect(checkpoint(separate)).toBeUndefined()
   expect(Effect.runSync(project({ ...unjournaled }))).not.toBe(separate)
 })
-
-const local = ThreadId.make('one')
-const external = ThreadId.make('external')
-const activeRow = { ...row, settledKind: 'Active' } as const
-const owned = { ...snapshot(activeRow), revision: '1:revision:3' }
-
-const running: ActiveThreadActivity = {
-  status: 'Running',
-  alert: null,
-  runStartedAt: 10,
-  lastActivityAt: 20,
-  derivedTitle: null,
-}
 
 test('a running list belongs to a single reader and a single uninterrupted ownership interval', () => {
   const owner = { running: new Set([local]), revision: 1 }

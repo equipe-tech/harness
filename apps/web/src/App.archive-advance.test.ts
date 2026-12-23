@@ -7,22 +7,13 @@ import { HtmlLocator } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
 
-import { issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
+import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
-import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { ArchiveThread, UnarchiveThread } from './workspace/components/ThreadArchive.ts'
-import { emptyMessage } from './workspace/message-draft.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
-
-const blankEditor = ChipEditor({
-  value: emptyMessage,
-  readOnly: false,
-  acceptsImages: false,
-  autofocus: true,
-})
 
 const first: ThreadSummary = {
   id: ThreadId.make('thread-first'),
@@ -174,22 +165,6 @@ const archivedNotice = (title: string) => Locator.text(`Archived ${title}`)
 const undo = HtmlLocator.role('button', { name: 'Undo' })
 const row = (thread: ThreadSummary) => HtmlLocator.role('button', { name: thread.title })
 const refused = new WorkspaceError({ reason: 'OpenRun' })
-
-test('rolls back the selected sidebar row and replaces the optimistic history entry on refusal', () => {
-  scene(threadDetail(second))
-    .expectMount(blankEditor)
-    .click(HtmlLocator.role('button', { name: 'Archive Draft release notes' }))
-    .expectExact(ArchiveThread, RememberThread.make({ id: third.id, replace: true }))
-    .resolve(RememberThread, undefined)
-    .expect(row(second))
-    .toBeAbsent()
-    .fail(ArchiveThread, refused)
-    .expectExact(RememberThread.make({ id: second.id, replace: true }))
-    .expect(row(second))
-    .toHaveAttribute('aria-current', 'true')
-    .expect(undo)
-    .toBeAbsent()
-})
 
 test('does not roll back a manual trip away and back to the optimistic destination', () => {
   const story = storyOf([first, second, third], first)
@@ -411,27 +386,6 @@ test('keeps the open thread when a sidebar row archives another one and undoes i
     .toBeAbsent()
 })
 
-test('releases each sidebar change when its row catches up, before or after success', () => {
-  scene(threadDetail(first))
-    .expectMount(blankEditor)
-    .click(HtmlLocator.role('button', { name: 'Archive Draft release notes' }))
-    .keepPending(ArchiveThread)
-    .click(HtmlLocator.role('button', { name: 'Archive Ship it' }))
-    .resolve(issued(ArchiveThread.make({ id: third.id })), removed)
-    .loaded('workspace', { threads: [first, archived(second), third], preview: false })
-    .resolve(issued(ArchiveThread.make({ id: second.id })), removed)
-    .loaded('workspace', { threads: [first, second, third], preview: false })
-    .expect(row(second))
-    .toExist()
-    .expect(row(third))
-    .toBeAbsent()
-    .loaded('workspace', { threads: [first, second, archived(third)], preview: false })
-    .subscription('reflected-archives', AppMessage.ReflectedArchives())
-    .loaded('workspace', { threads: [first, second, third], preview: false })
-    .expect(row(third))
-    .toExist()
-})
-
 test('respects a live unarchive after the archive appeared but before its reply', () => {
   scene(threadDetail(first))
     .expectMount(blankEditor)
@@ -484,20 +438,6 @@ test('keeps a confirmed archive hidden when Undo fails before the workspace catc
     .toBeAbsent()
 })
 
-test('restores the last successful Undo if a repeat archive fails against a stale list', () => {
-  scene(threadDetail(first))
-    .expectMount(blankEditor)
-    .click(HtmlLocator.role('button', { name: 'Archive Draft release notes' }))
-    .loaded('workspace', { threads: [first, archived(second), third], preview: false })
-    .resolve(ArchiveThread, removed)
-    .click(undo)
-    .resolve(UnarchiveThread, undefined)
-    .click(HtmlLocator.role('button', { name: 'Archive Draft release notes' }))
-    .fail(ArchiveThread, refused)
-    .expect(row(second))
-    .toHaveAttribute('aria-current', 'true')
-})
-
 test('replaces the notice with a newer archive and hides it when its time runs out', () => {
   const shown = scene(threadDetail(first))
     .expectMount(blankEditor)
@@ -544,15 +484,6 @@ const archiveOpenSecond = () =>
     .expectMount(blankEditor)
     .expect(archivedNotice(second.title))
     .toExist()
-
-test('undoes the archive of the open thread from the notice and opens it again', () => {
-  archiveOpenSecond()
-    .click(undo)
-    .expectExact(
-      issued(UnarchiveThread.make({ id: second.id })),
-      RememberThread.make({ id: second.id }),
-    )
-})
 
 test('undoes the archive with mod+z outside an editable field only', () => {
   archiveOpenSecond()

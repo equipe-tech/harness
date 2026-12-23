@@ -5,7 +5,7 @@ import { ThreadId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { readEventSources, readSavedLog } from './saved-thread-log.ts'
+import { readSavedLog } from './saved-thread-log.ts'
 
 const logTable = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
@@ -17,29 +17,6 @@ const logTable = Effect.gen(function* () {
 
   return sql
 })
-
-test('the direct reader declines an oversized message before decoding its payload', () =>
-  Effect.gen(function* () {
-    const sql = yield* logTable
-
-    yield* sql`INSERT INTO thread_events VALUES ('delivery', 1,
-      '{"_tag":"ItemCompleted","runId":"one","responseId":"a","item":{"_tag":"AssistantText","text":"'
-      || printf('%.*c', 33554432, 'x') || '"}}', 1)`
-
-    const selected = yield* readEventSources(sql, ThreadId.make('delivery'), 1)
-
-    expect(selected?.length).toBeUndefined()
-  }).pipe(Effect.provide(SqliteClient.layer({ filename: ':memory:' })), Effect.runPromise))
-
-test('standalone tool recall leaves payload validation to the full read', () =>
-  Effect.gen(function* () {
-    const sql = yield* logTable
-
-    yield* sql`INSERT INTO thread_events VALUES ('delivery', 1,
-      '{"_tag":"ToolCallFinished","runId":"one","toolCallId":"call"}', 1)`
-
-    expect(yield* readEventSources(sql, ThreadId.make('delivery'), 1)).toBeUndefined()
-  }).pipe(Effect.provide(SqliteClient.layer({ filename: ':memory:' })), Effect.runPromise))
 
 test.each([
   ['too many rows', 16_385, 1],

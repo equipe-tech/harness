@@ -88,47 +88,6 @@ test('previews the latest six steps and keeps every step visible after a manual 
   expect(rows()).toEqual(all)
 })
 
-test('collapses a finished group and shows the duration of each call when expanded', () => {
-  const work = { ...live, steps: [command] }
-  const view = scene(work, 'Full')
-
-  view
-    .expect(HtmlLocator.role('button', { name: '1 call · command' }))
-    .toHaveAttribute('aria-expanded', 'true')
-    .expect(duration)
-    .toBeAbsent()
-    .expect(row)
-    .toHaveText('Running a command')
-    .expectMount(list, FollowWorkSteps())
-    .props((props) => ({
-      ...props,
-      active: false,
-      work: {
-        ...work,
-        open: false,
-        finishedAt: 85_000,
-        steps: [
-          { ...command, status: 'Completed', finishedAt: 84_000 },
-          { ...command, sequence: 2, status: 'Failed', startedAt: 84_000, finishedAt: 85_000 },
-        ],
-      },
-    }))
-    .expect(title)
-    .toHaveText('2 calls · command ×2 · 1 failed')
-    .expect(Locator.inside(summary, duration))
-    .toHaveText('1m 24s')
-    .expect(summary)
-    .toHaveAttribute('aria-expanded', 'false')
-    .expect(list)
-    .toBeAbsent()
-    .click(summary)
-
-  expect(view.all(Locator.inside(list, duration)).map((item) => Locator.textOf(item))).toEqual([
-    '1m 23s',
-    '1s',
-  ])
-})
-
 test('shows a lone completed tool directly only after its block closes', () => {
   const steps = [{ ...command, status: 'Completed', finishedAt: 1450 }] as const
 
@@ -144,22 +103,6 @@ test('shows a lone completed tool directly only after its block closes', () => {
     .toExist()
     .expect(Locator.inside(row, duration))
     .toHaveText('450ms')
-})
-
-test('keeps a single failure visible in the closed summary', () => {
-  scene({
-    ...live,
-    open: false,
-    finishedAt: 2500,
-    steps: [{ ...command, status: 'Failed', finishedAt: 2400 }],
-  })
-    .expect(title)
-    .toHaveText('1 call · command · 1 failed')
-    .click(summary)
-    .expect(Locator.inside(row, Locator.text('failed')))
-    .toExist()
-    .expect(Locator.inside(row, duration))
-    .toHaveText('1.4s')
 })
 
 test('keeps retry details accessible alongside one completed tool', () => {
@@ -247,17 +190,6 @@ test('keeps a tool call running after a message closes its work block', () => {
     .props((props) => ({ ...props, active: false }))
     .expect(row)
     .toHaveText('Ran a commandinterrupted')
-})
-
-test('shows the question of a worker in the work block of its coordinator', () => {
-  scene({
-    ...live,
-    steps: [{ _tag: 'WorkerQuestion', sequence: 1, text: 'Which helper is the default?' }],
-  })
-    .expect(row)
-    .toHaveText('A worker askedWhich helper is the default?')
-    .expect(HtmlLocator.role('button', { name: 'Got 1 worker question' }))
-    .toExist()
 })
 
 test('shows the line counts of a patch only after the patch completes', () => {

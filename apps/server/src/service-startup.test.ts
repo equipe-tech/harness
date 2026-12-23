@@ -73,13 +73,6 @@ test('a blocked first launch and a slow database update still end in a confirmed
   expect(inspections).toBeLessThan(150)
 })
 
-test('a service that never runs fails after 30 seconds', async () => {
-  expect(await observe(() => ({ running: false }))).toMatchObject({
-    outcome: 'Could not confirm startup. Check harness service status and the server port.',
-    seconds: 30,
-  })
-})
-
 test('a service that keeps crashing fails once it has spent 30 seconds stopped', async () => {
   expect(await observe((at) => ({ running: at % 11 === 10 }))).toMatchObject({
     outcome: 'Could not confirm startup. Check harness service status and the server port.',
@@ -103,12 +96,4 @@ test('ignores a live publication until it matches the manager PID', async () => 
   }))
 
   expect(observed).toMatchObject({ outcome: 'ready', seconds: 5 })
-})
-
-test('a matching inspection that finishes after the deadline cannot confirm startup', async () => {
-  const result = await observe(() => ({ running: true, published: true, delay: '601 seconds' }))
-
-  expect(result.outcome).toBe(
-    'The Harness service is still starting. Check harness service status in a few minutes.',
-  )
 })

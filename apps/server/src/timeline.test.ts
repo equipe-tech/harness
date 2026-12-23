@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { CellId, InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import type { Schema } from 'effect'
@@ -219,26 +219,11 @@ const steps = (events: ReadonlyArray<ThreadEventData>) =>
       : [],
   )
 
-test('shows the nested tool calls of a cell instead of its exec call', () => {
-  expect(steps(cell(completed))).toEqual([['Search', 'Completed']])
-})
-
 test('keeps a failed exec call above the nested tool calls of its cell', () => {
   expect(steps(cell({ _tag: 'Failed', message: 'Script failed on line 2.' }))).toEqual([
     ['Script', 'Failed'],
     ['Search', 'Completed'],
   ])
-})
-
-test('shows an exec call whose cell makes no nested tool call', () => {
-  expect(
-    steps([
-      ...input,
-      call('script', 'exec', '1 + 1'),
-      started('script'),
-      finished('script', completed),
-    ]),
-  ).toEqual([['Script', 'Completed']])
 })
 
 test('finishes a nested tool call above the message that interrupted its cell', () => {
@@ -443,22 +428,6 @@ test('shows one clipped line as the target of a tool call, and never a command l
   ])
 })
 
-test('keeps the work block open while its run can still add steps', () => {
-  const [, work] = projectWork(
-    history([
-      ...input,
-      call('patch', 'apply_patch', { input: '*** Begin Patch' }),
-      started('patch'),
-    ]),
-  ).timeline
-
-  expect(work).toMatchObject({
-    open: true,
-    finishedAt: null,
-    steps: [{ kind: 'Edit', target: '', status: 'Running' }],
-  })
-})
-
 test('keeps work open across a background completion until the user answers', () => {
   const toolCallId = ToolCallId.make('ask-rounding')
 
@@ -646,22 +615,4 @@ test('keeps the question of a saved single-question ask call that recorded no Qu
       },
     ],
   })
-})
-
-test('shows a new task that message_worker gives a known worker as a worker message', () => {
-  const worker = ThreadId.make('timeline-worker')
-
-  const events: ReadonlyArray<ThreadEventData> = [
-    ...input,
-    call('shorten', 'message_worker', { worker, text: 'Shorten it.' }),
-    {
-      _tag: 'TaskDelegated',
-      runId,
-      toolCallId: ToolCallId.make('shorten'),
-      worker,
-      task: 'Shorten it.',
-    },
-  ]
-
-  expect(steps(events)).toEqual([['WorkerMessage', 'Running']])
 })

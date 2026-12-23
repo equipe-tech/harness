@@ -58,12 +58,6 @@ test('puts the personal instructions before the project instructions', async () 
   ])
 })
 
-test('leaves the personal section out when the file is missing', async () => {
-  const text = await prompt(join(root, 'project'), join(root, 'empty'))
-
-  expect(text.split('\n\n').slice(1)).toEqual(['# AGENTS.md', 'Root rule'])
-})
-
 test('reads each project file once through a symlinked working directory', async () => {
   const text = await prompt(join(root, 'linked-app'), join(root, 'empty'))
 

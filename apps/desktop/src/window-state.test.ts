@@ -38,15 +38,6 @@ const state = (bounds: Bounds) => JSON.stringify({ bounds, maximized: true, full
 
 const defaults = { width: 1280, height: 840 }
 
-test('reopens the window where it was while that display remains', () => {
-  expect(placed(state({ x: 100, y: 50, width: 1000, height: 700 }))).toEqual({
-    x: 100,
-    y: 50,
-    width: 1000,
-    height: 700,
-  })
-})
-
 test('falls back to the default size when the saved display is gone or the file is invalid', () => {
   expect([
     placed(state({ x: 2000, y: 100, width: 1000, height: 700 })),

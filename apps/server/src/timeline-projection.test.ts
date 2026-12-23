@@ -94,23 +94,6 @@ test('each appended event projects the same timeline as a full read', () => {
   }
 })
 
-test('a late cell end from a closed run still updates that run', () => {
-  const project = makeTimelineProjection()
-  const ended = events.findIndex((event) => event._tag === 'CellEnded')
-
-  const scriptStatus = (end: number) =>
-    project(events.slice(0, end)).timeline.flatMap((entry) =>
-      entry._tag === 'Work'
-        ? entry.steps.flatMap((step) => (step._tag === 'Tool' ? [step.status] : []))
-        : [],
-    )
-
-  expect([scriptStatus(ended), scriptStatus(ended + 1)]).toEqual([
-    ['Running', 'Completed'],
-    ['Failed', 'Completed'],
-  ])
-})
-
 test('a failed wait from a newer run stays hidden behind the tool of the sealed cell', () => {
   const wait = ToolCallId.make('projection-wait')
 

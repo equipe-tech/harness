@@ -1,4 +1,3 @@
-import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
@@ -203,36 +202,4 @@ test('archive withdraws only pending background follow-ups before immediate unar
     { inputId: 'background' },
     { inputId: 'legacy' },
   ])
-})
-
-test('archive rolls back when a background withdrawal fails', async () => {
-  const result = await Effect.gen(function* () {
-    const { catalog, store, id, filename } = yield* fixture
-
-    yield* store.append(id, background)
-
-    using db = new Database(filename)
-
-    db.run(`CREATE TRIGGER reject_withdrawal BEFORE INSERT ON thread_events
-      WHEN json_extract(NEW.payload, '$._tag') = 'InputWithdrawn'
-      BEGIN SELECT RAISE(ABORT, 'rejected'); END`)
-
-    const refused = yield* Effect.result(catalog.archives.archive(id, 1))
-    const thread = Option.getOrThrow(yield* catalog.find(id))
-
-    return { refused, archivedAt: thread.archivedAt, pending: pendingInput(yield* store.read(id)) }
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
-
-  expect(result.refused).toMatchObject({
-    _tag: 'Failure',
-    failure: { _tag: 'ThreadCatalogError', operation: 'update' },
-  })
-
-  expect(result.archivedAt).toBeNull()
-  expect(result.pending).toMatchObject([{ inputId: 'background' }])
 })

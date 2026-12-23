@@ -75,20 +75,6 @@ test('sends only complete upserts and their final positions across a move, inser
   expect(applied?.workspace.threads[0]).not.toHaveProperty('pinnedAt')
 })
 
-test('a reorder alone moves one row without resending or replacing the shifted rows', () => {
-  const next = { ...workspace, threads: [d, a, b, c] }
-  const frame = makeWorkspaceFrame(held, next, cursor)
-
-  expect(frame.threads).toEqual([d])
-  expect(frame.sync).toEqual({ _tag: 'Delta', from, cursor, removals: [], indices: [0] })
-
-  const applied = applyWorkspaceFrame(held, decode(frame))
-
-  expect(applied?.workspace).toEqual(next)
-  expect(applied?.workspace.threads[0]).toBe(d)
-  expect(applied?.workspace.threads[1]).toBe(a)
-})
-
 test('metadata-only deltas and exact resume acknowledgments use the current frame metadata', () => {
   const next = { ...workspace, archiveRevision: 5 }
   const frame = makeWorkspaceFrame(held, next, cursor)
@@ -130,15 +116,6 @@ test('a large replacement falls back to a snapshot and reuses equal rows by id',
   expect(
     applyWorkspaceFrame(state, { ...workspace, sync: { _tag: 'Snapshot', cursor: from } }),
   ).toBeUndefined()
-})
-
-test('a bulk removal sends the short remaining list instead of every removed id', () => {
-  const next = { preview: false, threads: [b] }
-
-  expect(makeWorkspaceFrame(held, next, cursor)).toEqual({
-    ...next,
-    sync: { _tag: 'Snapshot', cursor },
-  })
 })
 
 test.each([

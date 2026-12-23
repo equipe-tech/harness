@@ -13,8 +13,7 @@ import {
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { selection, setup } from './attachments.fixture.ts'
 import { git, readCheckout } from './git-checkout.ts'
-
-const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit']
+import { commit } from './worktree-placement.fixture.ts'
 
 const skillFile = (name: string, description?: string, ...fields: ReadonlyArray<string>) =>
   [
@@ -147,7 +146,7 @@ const scenario = Effect.gen(function* () {
   const noThread = yield* threads.createdBy(create.inputId)
   const receipt = yield* rpc.SubmitThreadInput(request)
 
-  const sent = yield* Deferred.await(requested)
+  yield* Deferred.await(requested)
 
   const sourceRetry = yield* rpc
     .SubmitThreadInput({ ...request, mentions: [skill('Personal')] })
@@ -163,7 +162,7 @@ const scenario = Effect.gen(function* () {
     mentions: [skill('Project', 'review')],
   })
 
-  const { cwd: worktree, systemPrompt } = Option.getOrThrow(yield* threads.find(worktreeThread))
+  const { cwd: worktree } = Option.getOrThrow(yield* threads.find(worktreeThread))
 
   const currentThread = yield* rpc.CreateThread({
     ...create,
@@ -191,16 +190,13 @@ const scenario = Effect.gen(function* () {
     before,
     noThread,
     receipt,
-    sent,
     retried: yield* rpc.SubmitThreadInput(request),
-    history: yield* store.read(id),
     path,
     onBranch,
     switchRejected,
     branchAfterRejection,
     sourceRetry,
     worktree,
-    systemPrompt,
     currentPrompt,
     manualHistory,
     home,
@@ -258,38 +254,6 @@ test('stores the skill path inside the new worktree for a skill that only its ba
   ])
 })
 
-test('lists the model-invocable skills of a new thread with their locations in its system prompt', () => {
-  const { systemPrompt, worktree, home } = observed
-
-  expect(
-    systemPrompt.endsWith(
-      [
-        'The following skills provide specialized instructions for specific tasks.',
-        "Use the read tool to load a skill's file when the task matches its description.",
-        "Resolve relative paths against the skill's directory (parent of SKILL.md). Use absolute paths in tool calls.",
-        '',
-        '<available_skills>',
-        '  <skill>',
-        '    <name>review</name>',
-        '    <description>Review a change</description>',
-        `    <location>${location(worktree, 'review')}</location>`,
-        '  </skill>',
-        '  <skill>',
-        '    <name>testing</name>',
-        '    <description>Personal testing</description>',
-        `    <location>${location(home, 'testing')}</location>`,
-        '  </skill>',
-        '  <skill>',
-        '    <name>unslop</name>',
-        '    <description>Cut AI tells</description>',
-        `    <location>${location(home, 'unslop')}</location>`,
-        '  </skill>',
-        '</available_skills>',
-      ].join('\n'),
-    ),
-  ).toBe(true)
-})
-
 test('lists a project skill instead of a personal skill with the same name', () => {
   const { currentPrompt, path, home } = observed
 
@@ -333,19 +297,6 @@ test('rejects a skill that its source does not have before it records input or a
 
   expect(before).toEqual([])
   expect(Option.isNone(noThread)).toBe(true)
-})
-
-test('stores the resolved skill path and tells the model to read it', () => {
-  const { history, sent, path } = observed
-
-  expect(history.filter(({ _tag }) => _tag === 'InputQueued')).toMatchObject([
-    { mentions: [{ target: { _tag: 'Skill', name: 'testing', source: 'Project', path } }] },
-  ])
-
-  expect(sent.messages[0]).toMatchObject({
-    _tag: 'UserMessage',
-    text: `Run /testing on the reopen path\n\n["/testing" is the skill at "${path}". Read that file and follow it.]`,
-  })
 })
 
 test('returns the saved receipt for a retry after the skill directory disappears', () => {

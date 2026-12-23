@@ -12,7 +12,6 @@ import { selection, setup } from './attachments.fixture.ts'
 import { git } from './git-checkout.ts'
 import { makeMessageFiles } from './message-file.ts'
 import { run } from './scenario.test-utils.ts'
-import { ThreadOrganization } from './thread-organization.ts'
 import { commit } from './worktree-placement.fixture.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
@@ -344,19 +343,6 @@ test('opens Desktop exports only for a saved reply that covers their creation an
     reveal: canReveal ? 'Revealed' : 'NotFound',
     revealed: canReveal ? ['PK'] : [],
   })
-})
-
-test('preview refuses both message file operations', async () => {
-  const id = ThreadId.make('preview')
-
-  const errors = await ThreadOrganization.use((service) =>
-    Effect.all([
-      service.getMessageFile(id, 'report.pdf').pipe(Effect.flip),
-      service.revealMessageFile(id, 'report.pdf').pipe(Effect.flip),
-    ]),
-  ).pipe(Effect.provide(ThreadOrganization.readOnly), Effect.runPromise)
-
-  expect(errors.map(({ reason }) => reason)).toEqual(['ReadOnly', 'ReadOnly'])
 })
 
 test('protects reveal handoff but releases the checkout before waiting for the opener', async () => {

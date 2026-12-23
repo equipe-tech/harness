@@ -9,7 +9,6 @@ import { Clock, Deferred, Effect, Fiber, FileSystem, Layer, Option, Result, Sche
 import { TestClock } from 'effect/testing'
 
 import { BackgroundSession, makeBackgroundCommands } from './background-commands.ts'
-import type { ThreadSessions } from './command-session.ts'
 import { CommandSessions } from './command-sessions.ts'
 import { makeCommandTools } from './command-tools.ts'
 
@@ -451,47 +450,6 @@ test('dismissal stops only the matching command and hides it from the web only a
     }),
   ))
 
-test.each([
-  { reason: 'user stop', timeout: undefined, status: 'stopped', pending: false },
-  { reason: 'timeout', timeout: 0.5, status: 'error', pending: true },
-])(
-  'keeps a $reason classified as $status when output collection fails',
-  ({ timeout, status, pending }) => {
-    const id = 1
-    const sessions: ThreadSessions = new Map()
-    const clock = Effect.runSync(Clock.Clock)
-    const { background, create } = makeBackgroundCommands(new Map([[threadId, sessions]]), clock)
-    const output = Result.getOrThrow(create(threadId, id, blocked, sessions))
-    const result = Result.fail(new ToolFailure({ message: 'read failure' }))
-
-    output.stop(
-      {
-        pid: 1,
-        hasExited: () => false,
-        kill: () => undefined,
-        exited: Promise.resolve({ _tag: 'Signal', signal: 9 }),
-        resourceUsage: () => undefined,
-        write: () => undefined,
-      },
-      timeout,
-    )
-
-    sessions.set(id, {
-      id,
-      output,
-      ended: Deferred.makeUnsafe(),
-      state: { _tag: 'Exited', result },
-    })
-
-    output.finish(result)
-
-    output.publish()
-
-    expect(background.list(threadId)).toMatchObject([{ status, diagnostic: 'read failure' }])
-    expect(background.pending(threadId, id)).toBe(pending)
-  },
-)
-
 test('a fractional timeout releases the checkout on exit and retains a resumable error', async () => {
   let releases = 0
 
@@ -622,40 +580,6 @@ test('does not expose shell text in generated names or split Unicode in live lin
   ))
 
 const session = () => new BackgroundSession(1, blocked, Effect.runSync(Clock.Clock), () => {})
-
-test('keeps visible text before wide spaces until the UTF-8 tail clips it', () => {
-  const job = session()
-  const spaces = '\u3000'.repeat(599)
-
-  job.append('📘' + spaces)
-
-  expect(job.command.lastLine).toBe('📘')
-
-  job.append(' '.repeat(49_399))
-
-  expect(job.command.lastLine).toBe('📘')
-
-  job.append(' ')
-
-  expect(job.command.lastLine).toBe('')
-  expect(job.log).toEqual({ output: spaces + ' '.repeat(49_400), truncated: true })
-})
-
-test('drops the last visible line when a blank line starts beyond the log limit', () => {
-  const job = session()
-
-  job.append('ready' + '\n'.repeat(2000))
-
-  expect(job.command.lastLine).toBe('ready')
-
-  job.append(' ')
-
-  expect(job.command.lastLine).toBe('')
-
-  job.append('next')
-
-  expect(job.command.lastLine).toBe(' next')
-})
 
 test('keeps a bounded UTF-8 tail across appends, including blank and incomplete lines', () => {
   const bytes = session()

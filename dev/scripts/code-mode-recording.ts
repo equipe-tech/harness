@@ -106,7 +106,7 @@ const measureTrial = (events: ReadonlyArray<ThreadEvent>) => {
 
 type Measurement = ReturnType<typeof measureTrial>
 
-export const readTrial = (filename: string, threadId: ThreadId): Measurement => {
+const readTrial = (filename: string, threadId: ThreadId): Measurement => {
   using database = new Database(filename, { readonly: true })
 
   return measureTrial(readEvents(database, threadId))

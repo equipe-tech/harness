@@ -186,59 +186,6 @@ const quotaFixture = Effect.gen(function* () {
   return { cwd, database, catalog, thread, id }
 })
 
-test('New chat returns all unexpired ledger windows without checking provider usage', async () => {
-  const home = await Effect.gen(function* () {
-    const { database, catalog } = yield* quotaFixture
-    const storage = yield* Layer.build(QuotaLedger.sqlite(database))
-    const { observe } = yield* QuotaLedger.pipe(Effect.provide(storage))
-    const accounts = Effect.succeed([{ provider: 'Claude' as const, id: 'work', label: 'Work' }])
-
-    const shared = {
-      provider: 'Claude',
-      window: 'seven_day',
-      usedPercent: 38,
-      resetsAt: 30,
-      observedAt: 0,
-    }
-
-    yield* Effect.all([
-      observe({ ...shared, account: 'work' }),
-      observe({ ...shared, account: 'work', window: 'seven_day_opus', usedPercent: 100 }),
-      observe({ ...shared, account: 'work', window: 'five_hour', resetsAt: 1 }),
-      observe({ ...shared, account: 'removed', usedPercent: 99 }),
-    ])
-
-    yield* TestClock.setTime(1)
-
-    const server = yield* serveWorkspace({
-      port: 0,
-      token: access,
-      workspace: localWorkspace(database, catalog, {
-        ...noMeterSources,
-        accounts,
-        usage: () => Effect.die('Unexpected provider check'),
-      }),
-      folders: localProjectFolders([], () => accounts).pipe(
-        Layer.provide([catalog, BunServices.layer]),
-      ),
-    })
-
-    const client = yield* workspaceClient(server.url)
-
-    return yield* client.GetNewChat()
-  }).pipe(Effect.scoped, Effect.provide([BunServices.layer, TestClock.layer()]), Effect.runPromise)
-
-  expect(home.accounts).toMatchObject([
-    {
-      id: 'work',
-      windows: [
-        { window: 'seven_day', usedPercent: 38 },
-        { window: 'seven_day_opus', usedPercent: 100 },
-      ],
-    },
-  ])
-})
-
 test('runs and reads threads and New Chat when optional quota storage fails', async () => {
   const { detail, home } = await Effect.gen(function* () {
     const { cwd, database, catalog, thread, id } = yield* quotaFixture

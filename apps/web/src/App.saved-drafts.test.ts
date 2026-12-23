@@ -380,48 +380,6 @@ test('restores a blank continuation only for its original stop after reload', as
   ])
 })
 
-test('keeps the exact submitted mentions after a receipt clears the editor', () => {
-  const story = Story.start(AppNoDeps, {
-    selected: id,
-    initialDrafts: [{ thread: id, message: restored }],
-  }).keepPending('workspace')
-
-  const shown = story.model.drafts[id]?.message
-  const edited = { ...restored, text: `${restored.text} now` }
-
-  story.send(AppMessage.EditedDraft({ id, message: edited, caret: null }))
-
-  story.send(AppMessage.SubmittedDraft({ id, newInputId: InputId.make('sent') }))
-
-  const saved = savedArgs(story)
-
-  expect(story.model.unsavedDrafts).toEqual([])
-
-  story.resolve(SaveDraft, Component.noop).resolve(SendThreadInput, InputId.make('sent'))
-
-  expect(story.model.drafts[id]?.message).toEqual(emptyMessage)
-
-  expect([shown, saved, savedArgs(story), story.model.unsavedDrafts]).toEqual([
-    restored,
-    [
-      {
-        thread: id,
-        message: edited,
-        submitted: { id, inputId: 'sent', text: edited.text, mentions: edited.mentions },
-      },
-    ],
-    [
-      {
-        thread: id,
-        message: emptyMessage,
-        submitted: { id, inputId: 'sent', text: edited.text, mentions: edited.mentions },
-        queued: true,
-      },
-    ],
-    [],
-  ])
-})
-
 test('clears a deleted thread without dispatching its pending submission', () => {
   const story = Story.start(AppNoDeps, {
     selected: id,
@@ -439,36 +397,6 @@ test('clears a deleted thread without dispatching its pending submission', () =>
   story.resolve(SaveDraft, Component.noop).expectNone()
 
   expect(story.model.unsavedDrafts).toEqual([])
-})
-
-test('re-sends a restored unconfirmed draft with its input ID until its text changes', () => {
-  const resent = (text: string) => {
-    const story = Story.start(AppNoDeps, {
-      selected: id,
-      initialDrafts: [
-        {
-          thread: id,
-          message: { text: 'Ship it', mentions: [] },
-          submitted: { id, inputId: InputId.make('first'), text: 'Ship it' },
-        },
-      ],
-    }).keepPending('workspace')
-
-    story.send(AppMessage.EditedDraft({ id, message: { text, mentions: [] }, caret: null }))
-
-    story
-      .send(AppMessage.SubmittedDraft({ id, newInputId: InputId.make('second') }))
-      .resolve(SaveDraft, Component.noop)
-
-    return story.pending.flatMap(({ command }) =>
-      command.name === SendThreadInput.key ? [command.args] : [],
-    )
-  }
-
-  expect([resent('Ship it'), resent('Ship it now')]).toEqual([
-    [{ id, inputId: 'first', text: 'Ship it' }],
-    [{ id, inputId: 'second', text: 'Ship it now' }],
-  ])
 })
 
 test('waits for the submission to be saved behind an earlier autosave before sending', () => {

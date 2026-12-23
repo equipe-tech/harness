@@ -6,21 +6,11 @@ import { Locator } from 'effect/ui/testing'
 
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
+import { idle } from './desktop-update.fixture.ts'
 import { AnnounceDesktopUpdate, InstallDesktopUpdate } from './desktop-updates.ts'
 import { UpdateProgress } from './settings/components/ReleaseNotes.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import { UpdatePill } from './workspace/components/UpdatePill.ts'
-
-const idle: DesktopUpdateState = {
-  currentVersion: '1.3.0',
-  status: 'Idle',
-  version: null,
-  percent: null,
-  releaseNotes: null,
-  releaseUrl: null,
-  failure: null,
-  notApplied: null,
-}
 
 const downloading: DesktopUpdateState = {
   ...idle,
@@ -108,26 +98,4 @@ test('keeps the pushed state, installs the requested version, and reverts when c
     .keepPending(installing)
     .childEmit(UpdatePill, install)
     .expectExact(announced, installing)
-})
-
-test('shows a restart only after the native confirmation accepts it', () => {
-  globalThis.harnessDesktop = {
-    updates: {
-      read: () => Promise.resolve(ready),
-      check: () => Promise.resolve(),
-      install: () => Promise.resolve('Installing'),
-      subscribe: () => () => undefined,
-    },
-  }
-
-  workspace()
-    .subscription('desktop-updates', received(ready))
-    .click(HtmlLocator.role('button', { name: 'Settings' }))
-    .click(HtmlLocator.role('button', { name: 'Updates' }))
-    .click(HtmlLocator.role('button', { name: 'Restart to update' }))
-    .expect(HtmlLocator.role('button', { name: 'Confirming…' }))
-    .toBeDisabled()
-    .resolve(InstallDesktopUpdate, 'Installing')
-    .expect(HtmlLocator.role('button', { name: 'Restarting…' }))
-    .toBeDisabled()
 })

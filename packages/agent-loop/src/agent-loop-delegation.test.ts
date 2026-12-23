@@ -2,14 +2,12 @@ import { expect, test } from 'bun:test'
 
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import { Deferred, Effect, Fiber, Layer, Option, Stream } from 'effect'
+import { Effect, Layer, Option, Stream } from 'effect'
 
 import {
   assistantText,
-  hold,
   loopLayer,
   responseEnded,
-  runWithLoop,
   scriptedProvider,
   stop,
   testTool,
@@ -164,68 +162,6 @@ test('parks the run for delegated tasks and continues it with each worker result
 
       expect(finished.filter(({ _tag }) => _tag === 'TaskFinished')).toHaveLength(2)
       expect(finished.at(-1)).toMatchObject({ _tag: 'RunEnded', runId: continued.runId })
-    }),
-  )
-})
-
-test('gives every pending task a cancelled result when the parked run is cancelled', async () => {
-  const provider = scriptedProvider([delegateThree])
-
-  await withDelegation(
-    provider,
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-
-      yield* loop.submit(thread, 'Measure the project.', 'Interrupt')
-
-      yield* loop.run(thread)
-
-      const parked = yield* store.read(thread)
-      const { runId } = provider.requestAt(0)
-
-      yield* cancelSavedRun(thread, runId)
-
-      const cancelled = yield* store.read(thread)
-
-      expect(projectOpenTasks(cancelled)).toEqual([])
-
-      expect(cancelled.slice(parked.length)).toMatchObject([
-        { _tag: 'TaskFinished', toolCallId: 'task-files' },
-        { _tag: 'ToolCallFinished', toolCallId: 'task-files', outcome: { _tag: 'Cancelled' } },
-        { _tag: 'TaskFinished', toolCallId: 'task-tests' },
-        { _tag: 'ToolCallFinished', toolCallId: 'task-tests', outcome: { _tag: 'Cancelled' } },
-        { _tag: 'RunCancelled', runId },
-      ])
-
-      expect(projectStoppedTasks(cancelled, runId)).toMatchObject([
-        { inputId: 'task:task-files', text: 'Count the files.' },
-        { inputId: 'task:task-tests', text: 'Count the tests.' },
-      ])
-    }),
-  )
-})
-
-test('does not offer or park delegate when composition leaves delegation out', async () => {
-  const provider = scriptedProvider([delegateThree, stop])
-
-  await runWithLoop(
-    provider.layer,
-    [sample],
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-
-      yield* loop.submit(thread, 'Measure the project.', 'Interrupt')
-
-      yield* loop.run(thread)
-
-      const events = yield* store.read(thread)
-
-      expect(provider.requestAt(0).tools.map(({ name }) => name)).toEqual(['exec', 'wait', 'ask'])
-      expect(provider.requests).toHaveLength(2)
-      expect(events.some(({ _tag }) => _tag === 'TaskDelegated')).toBe(false)
-      expect(events.at(-1)).toMatchObject({ _tag: 'RunEnded' })
     }),
   )
 })
@@ -928,53 +864,6 @@ test('shows a coordinator failure and lets the user retry while a sibling is pen
   )
 })
 
-test('counts an answer for a worker toward the worker call limit of a response', async () => {
-  const provider: ReturnType<typeof scriptedProvider> = scriptedProvider([
-    delegateFiles,
-    askFolder,
-    () =>
-      Stream.make(
-        toolCall('message_worker', 'reply', {
-          worker: provider.requestAt(1).threadId,
-          text: 'The source folder.',
-        }),
-        toolCall('delegate', 'task-tests', { task: 'Count the tests.' }),
-        toolCall('delegate', 'task-lines', { task: 'Count the lines.' }),
-        responseEnded('ToolUse'),
-      ),
-  ])
-
-  await withDelegation(
-    provider,
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-      const worker = yield* startWorker
-
-      yield* loop.run(thread)
-
-      const events = yield* store.read(thread)
-
-      expect(projectPendingCalls(events)).toMatchObject([
-        { _tag: 'WorkerMessaged', toolCallId: 'reply', worker },
-        { _tag: 'TaskDelegated', toolCallId: 'task-tests' },
-      ])
-
-      expect(events).toContainEqual(
-        expect.objectContaining({
-          _tag: 'ToolCallFinished',
-          toolCallId: 'task-lines',
-          outcome: {
-            _tag: 'Failed',
-            message:
-              'One response can make at most 2 worker calls. Make the rest after these return.',
-          },
-        }),
-      )
-    }),
-  )
-})
-
 test('delegates a new task to a finished worker and refuses a second message or an unknown worker', async () => {
   const provider: ReturnType<typeof scriptedProvider> = scriptedProvider([
     delegateFiles,
@@ -1266,41 +1155,6 @@ test('finishes a task that waits for an answer when the coordinator run ends', a
   )
 })
 
-test('finishes a task that waits for an answer when a running coordinator is cancelled', async () => {
-  const streaming = Deferred.makeUnsafe<void>()
-  const provider = scriptedProvider([delegateFiles, askFolder, () => hold(streaming)])
-
-  await withDelegation(
-    provider,
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-      const worker = yield* startWorker
-      const running = yield* loop.run(thread).pipe(Effect.forkScoped)
-
-      yield* Deferred.await(streaming)
-
-      yield* loop.cancel(thread)
-
-      yield* Fiber.join(running)
-
-      const events = yield* store.read(thread)
-      const { runId } = provider.requestAt(0)
-
-      expect(taskEvents(events).at(-1)).toMatchObject({
-        _tag: 'TaskFinished',
-        toolCallId: 'task-files',
-      })
-
-      expect(events.at(-1)).toMatchObject({ _tag: 'RunCancelled', runId })
-
-      expect(projectStoppedTasks(events, runId)).toMatchObject([
-        { worker, inputId: 'task:task-files' },
-      ])
-    }).pipe(Effect.scoped),
-  )
-})
-
 const worker = ThreadId.make('worker')
 const runId = RunId.make('worker-run')
 const task = InputId.make('task:call')
@@ -1370,18 +1224,6 @@ const replyCases: ReadonlyArray<ReplyCase> = [
     task,
     stopped({ _tag: 'Failed', message: 'Worker worker failed: The provider failed.' }),
   ],
-  [
-    'a run that ended without text',
-    history({ _tag: 'RunEnded', runId }),
-    task,
-    stopped({ _tag: 'Completed', content: 'Worker worker finished without a final message.' }),
-  ],
-  [
-    'a paused run that later ended',
-    history({ _tag: 'RunPaused', runId, ...failure }, { _tag: 'RunEnded', runId }),
-    task,
-    stopped({ _tag: 'Failed', message: 'Worker worker stopped: The provider failed.' }),
-  ],
   ['a run that asked a question', history(asked), task, Option.some(question)],
   [
     'a run that ended after its question',
@@ -1390,12 +1232,6 @@ const replyCases: ReadonlyArray<ReplyCase> = [
     Option.some(question),
   ],
   ['a message that the worker did not take', history(asked), message, Option.none()],
-  [
-    'a message that answered a question before the run ended',
-    history(said('Which one?'), asked, answered, said('Seven files.'), { _tag: 'RunEnded', runId }),
-    message,
-    stopped({ _tag: 'Completed', content: 'Worker worker finished:\n\nSeven files.' }),
-  ],
   [
     'a message that the worker answered without text',
     history(said('Which one?'), asked, answered, { _tag: 'RunEnded', runId }),

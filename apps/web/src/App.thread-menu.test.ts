@@ -8,14 +8,12 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 
-import { issued } from './app-scene.test-utils.ts'
+import { blankEditor, issued } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
-import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { DeleteThread, GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
-import { emptyMessage } from './workspace/message-draft.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import {
   CopyText,
@@ -25,13 +23,6 @@ import {
   RevealThreadFolder,
 } from './workspace/thread-organization.ts'
 import { pinnedFirst } from './workspace/thread-summary.ts'
-
-const blankEditor = ChipEditor({
-  value: emptyMessage,
-  readOnly: false,
-  acceptsImages: false,
-  autofocus: true,
-})
 
 const active: ThreadSummary = {
   id: ThreadId.make('thread-active'),
