@@ -1,0 +1,72 @@
+import { expect, test } from 'bun:test'
+
+import { selectTests } from './select-tests.ts'
+
+test('selects zero tests when only documentation changes', () => {
+  expect(selectTests('core', ['README.md', 'dev/docs/TOOLING.md'])).toEqual({
+    mode: 'selected',
+    reason: '2 non-core file(s) changed',
+    files: [],
+  })
+
+  expect(selectTests('browser', ['README.md', 'dev/docs/TOOLING.md'])).toEqual({
+    mode: 'selected',
+    reason: '2 non-browser file(s) changed',
+    files: [],
+  })
+})
+
+test('fails closed to the full suite when an unknown file outside rules changes', () => {
+  const coreAll = selectTests('core', undefined)
+  const coreUnknown = selectTests('core', ['unrecognized-root-config.yaml'])
+  const browserAll = selectTests('browser', undefined)
+  const browserUnknown = selectTests('browser', ['unrecognized-root-config.yaml'])
+
+  expect(coreUnknown.mode).toBe('all')
+  expect(coreUnknown.files).toEqual(coreAll.files)
+  expect(browserUnknown.mode).toBe('all')
+  expect(browserUnknown.files).toEqual(browserAll.files)
+})
+
+test('tracks string-referenced worker modules and keeps core and browser suites disjoint', () => {
+  const coreAll = new Set(selectTests('core', undefined).files)
+  const browserAll = new Set(selectTests('browser', undefined).files)
+
+  expect(browserAll.size).toBeGreaterThan(10)
+
+  for (const file of browserAll) {
+    expect(coreAll.has(file)).toBe(false)
+  }
+
+  const workerSelection = selectTests('core', ['packages/agent-loop/src/database-worker.ts'])
+
+  expect(workerSelection.mode).toBe('selected')
+  expect(workerSelection.files).toContain('packages/agent-loop/src/database-pool.test.ts')
+  expect(workerSelection.files).toContain('apps/cli/src/main.test.ts')
+  expect(selectTests('browser', ['packages/agent-loop/src/database-worker.ts']).files).toEqual([])
+})
+
+test('routes browser fixture changes only to affected browser tests', () => {
+  const fixture = ['apps/web/src/workspace/components', 'Conversation.window.fixture.ts'].join('/')
+  const browserSelection = selectTests('browser', [fixture])
+  const coreSelection = selectTests('core', [fixture])
+
+  expect(browserSelection.mode).toBe('selected')
+
+  expect(browserSelection.files).toEqual([
+    'apps/web/src/workspace/components/Conversation.disclosure.test.ts',
+    'apps/web/src/workspace/components/Conversation.window.test.ts',
+    'apps/web/src/workspace/components/RunFold.window.test.ts',
+    'apps/web/src/workspace/components/TurnNavigator.window.test.ts',
+  ])
+
+  expect(coreSelection.files).toEqual([])
+})
+
+test('resolves package subpath imports when tracing web module changes', () => {
+  const target = ['apps/web/src/components', 'ReturnFocus.ts'].join('/')
+  const selection = selectTests('core', [target])
+
+  expect(selection.mode).toBe('selected')
+  expect(selection.files).toContain('apps/web/src/App.workers.test.ts')
+})

@@ -1,0 +1,41 @@
+name: Seed CI caches
+
+on:
+  push:
+    branches: [next]
+    paths:
+      - bun.lock
+      - bunfig.toml
+  workflow_dispatch:
+
+concurrency:
+  group: seed-caches-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  modules:
+    name: Seed node_modules
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          filter: blob:none
+          persist-credentials: false
+      - name: Check node_modules cache
+        id: modules
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            node_modules
+            apps/*/node_modules
+            packages/*/node_modules
+          key: modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'bunfig.toml') }}
+          lookup-only: true
+      - name: Populate node_modules cache
+        if: steps.modules.outputs.cache-hit != 'true'
+        uses: ./.github/actions/setup

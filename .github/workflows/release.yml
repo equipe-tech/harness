@@ -65,20 +65,20 @@ jobs:
           retention-days: 2
 
   validate:
-    name: ${{ matrix.command }}
+    name: Validate
     if: inputs.dry_run || (github.repository == 'equipe-tech/harness' && github.ref == 'refs/heads/next')
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        command: [verify, test]
     steps:
       - uses: actions/checkout@v7
         with:
+          filter: blob:none
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - run: bun run ${{ matrix.command }}
+      - name: Format, lint, and type check
+        run: bun run verify
+      - name: Test
+        run: bun run test
 
   desktop:
     name: Build ${{ matrix.platform }} ${{ matrix.arch }}
@@ -100,6 +100,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          filter: blob:none
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
@@ -211,6 +212,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          filter: blob:none
           persist-credentials: false
       - uses: ./.github/actions/setup
       - uses: actions/download-artifact@v8
