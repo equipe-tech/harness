@@ -22,3 +22,14 @@ test('jumps again when the same turn is picked twice', () => {
     .mounted(TrackRail, TurnNavigatorMessage.ClickedRail({ offset: 0 }))
     .expectMount(TrackTurns({ turns: 3, jump: { turn: 2, count: 2 } }))
 })
+
+test('keeps the turn chosen with the arrow keys while the pointer crosses the rail', () => {
+  HtmlScene.start(TurnNavigator, { turns })
+    .expectMount(TrackTurns({ turns: 3, jump: null }))
+    .expectMount(TrackRail())
+    .keydown(rail, 'Home')
+    .mounted(TrackRail, TurnNavigatorMessage.PointedRail({ offset: 0.5 }))
+    .mounted(TrackRail, TurnNavigatorMessage.PointedRail({ offset: null }))
+    .mounted(TrackRail, TurnNavigatorMessage.ClickedRail({ offset: null }))
+    .expectMount(TrackTurns({ turns: 3, jump: { turn: 2, count: 1 } }))
+})

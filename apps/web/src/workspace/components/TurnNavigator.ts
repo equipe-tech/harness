@@ -28,6 +28,7 @@ const TurnsInView = Schema.Struct({
 
 const TurnNavigatorModel = Schema.Struct({
   inView: Schema.NullOr(TurnsInView),
+  pointed: Schema.NullOr(Schema.Number),
   selected: Schema.NullOr(Schema.Number),
   height: Schema.Number,
   jump: Schema.NullOr(Jump),
@@ -316,7 +317,7 @@ const railKey = ({ key, alt, ctrl, meta, shift }: Html.KeyPayload) => {
     : TurnNavigatorMessage.MovedSelection({ by })
 }
 
-const shownIndex = (
+const selectedIndex = (
   turns: typeof TurnNavigatorProps.Type.turns,
   { selected, inView }: typeof TurnNavigatorModel.Type,
 ) => {
@@ -325,11 +326,19 @@ const shownIndex = (
   return indices.get(selected ?? -1) ?? indices.get(inView?.active ?? -1) ?? turns.length - 1
 }
 
+const shownIndex = (
+  turns: typeof TurnNavigatorProps.Type.turns,
+  model: typeof TurnNavigatorModel.Type,
+) => turnIndices(turns).get(model.pointed ?? -1) ?? selectedIndex(turns, model)
+
+const isSelecting = ({ pointed, selected }: typeof TurnNavigatorModel.Type) =>
+  pointed !== null || selected !== null
+
 const railMarks = (
   turns: typeof TurnNavigatorProps.Type.turns,
   model: typeof TurnNavigatorModel.Type,
 ) => {
-  const { inView, selected, height } = model
+  const { inView, height } = model
   const count = markCount(turns.length, height)
   const indices = turnIndices(turns)
 
@@ -348,7 +357,7 @@ const railMarks = (
       'data-visible': index >= first && index <= last ? '' : undefined,
       'data-current': index === current ? '' : undefined,
       'data-shown': distance === 0 ? '' : undefined,
-      'data-near': selected !== null && distance <= 2 ? String(distance) : undefined,
+      'data-near': isSelecting(model) && distance <= 2 ? String(distance) : undefined,
     }
   })
 }
@@ -359,7 +368,7 @@ export const TurnNavigator = Html.component({
   model: TurnNavigatorModel,
   message: TurnNavigatorMessage,
 }).make({
-  init: () => ({ inView: null, selected: null, height: 480, jump: null }),
+  init: () => ({ inView: null, pointed: null, selected: null, height: 480, jump: null }),
   update: {
     ReachedTurns: ($, { inView }) => $.evolve({ inView }),
     ResizedRail: ($, { height }) => $.evolve({ height }),
@@ -367,28 +376,29 @@ export const TurnNavigator = Html.component({
       const { turns } = $.props
 
       return $.evolve({
-        selected:
+        pointed:
           offset === null ? null : (turns[turnAtOffset(offset, turns.length)]?.sequence ?? null),
       })
     },
     MovedSelection: ($, { by }) => {
       const { turns } = $.props
-      const index = Math.max(0, Math.min(turns.length - 1, shownIndex(turns, $.model) + by))
+      const index = Math.max(0, Math.min(turns.length - 1, selectedIndex(turns, $.model) + by))
 
-      return $.evolve({ selected: turns[index]?.sequence ?? null })
+      return $.evolve({ pointed: null, selected: turns[index]?.sequence ?? null })
     },
     ClearedSelection: ($) => $.evolve({ selected: null }),
     ClickedRail: ($, { offset }) => {
       const { turns } = $.props
 
       const index =
-        offset === null ? shownIndex(turns, $.model) : turnAtOffset(offset, turns.length)
+        offset === null ? selectedIndex(turns, $.model) : turnAtOffset(offset, turns.length)
 
       const turn = turns[index]?.sequence
 
       return turn === undefined
         ? $.model
         : $.evolve({
+            pointed: offset === null ? null : turn,
             selected: offset === null ? null : turn,
             jump: (jump) => ({ turn, count: (jump?.count ?? 0) + 1 }),
           })
@@ -396,12 +406,12 @@ export const TurnNavigator = Html.component({
   },
   view: (h, model) => {
     const { turns } = h.props
-    const { selected, jump } = model
     const shown = shownIndex(turns, model)
     const turn = turns[shown]
-    const position = `${shown + 1} / ${turns.length}`
+    const selected = selectedIndex(turns, model)
+    const positionOf = (index: number) => `${index + 1} / ${turns.length}`
 
-    const track = TrackTurns({ turns: turns.length, jump }).pipe(
+    const track = TrackTurns({ turns: turns.length, jump: model.jump }).pipe(
       Mount.map((reached) => TurnNavigatorMessage.ReachedTurns({ inView: reached })),
     )
 
@@ -419,9 +429,9 @@ export const TurnNavigator = Html.component({
             'aria-orientation': 'vertical',
             'aria-valuemin': '1',
             'aria-valuemax': String(turns.length),
-            'aria-valuenow': String(shown + 1),
-            'aria-valuetext': `${position}: ${turn?.prompt ?? ''}`,
-            'data-selecting': selected === null ? undefined : '',
+            'aria-valuenow': String(selected + 1),
+            'aria-valuetext': `${positionOf(selected)}: ${turns[selected]?.prompt ?? ''}`,
+            'data-selecting': isSelecting(model) ? '' : undefined,
           })
           .onMount(TrackRail())
           .on('keydown', railKey, { preventDefault: true })
@@ -440,7 +450,7 @@ export const TurnNavigator = Html.component({
                     .class('turn-heading')
                     .children(
                       h.span.class('turn-prompt').children(turn.prompt),
-                      h.span.class('turn-position').children(position),
+                      h.span.class('turn-position').children(positionOf(shown)),
                     ),
                   turn.reply !== null && h.span.class('turn-reply').children(turn.reply),
                 ),
