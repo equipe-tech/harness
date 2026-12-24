@@ -176,6 +176,7 @@ test('lists every worker in delegation order on the Overview tab', () => {
 test('names the role and settings of a worker in Overview and above its conversation', () => {
   const overview = HtmlLocator.role('region', { name: 'All workers' })
   const details = HtmlLocator.role('group', { name: 'Worker details' })
+  const row = (name: RegExp) => Locator.inside(overview, HtmlLocator.role('button', { name }))
   const identity = Locator.text('reviewer \u00b7 gpt-6.2-sol \u00b7 high \u00b7 fast')
 
   openWorker('Audit src/api')
@@ -195,8 +196,10 @@ test('names the role and settings of a worker in Overview and above its conversa
     .expect(Locator.inside(details, Locator.text('Audit src/api')))
     .toExist()
     .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'Overview' })))
-    .expect(Locator.inside(overview, identity))
+    .expect(Locator.inside(row(/^Audit src\/api/u), identity))
     .toExist()
+    .expect(Locator.inside(row(/^Audit src\/cli/u), identity))
+    .toBeAbsent()
     .expect(details)
     .toBeAbsent()
 })
