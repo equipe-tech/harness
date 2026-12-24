@@ -7,21 +7,17 @@ import { triageQueue } from './app-queries.ts'
 import type { ThreadResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
-import {
-  navigated,
-  pickedInboxThread,
-  pickedThread,
-  shownThreadId,
-} from './app-thread-navigation.ts'
+import { pickedInboxThread, pickedThread, shownThreadId } from './app-thread-navigation.ts'
 import { coversThread } from './workspace/inbox.ts'
 import { attentionTarget } from './workspace/sidebar-order.ts'
 import { closedPanel } from './workspace/worker-panel.ts'
 
 export const openedInbox = ({ listView }: AppModel) => ({
-  ...navigated,
   inboxOpen: true,
   keptResult: null,
   pendingAnswer: null,
+  lifecycleBatch: (batch: AppModel['lifecycleBatch']) => batch && { ...batch, advance: null },
+  archiveRecovery: null,
   view: listView,
   search: null,
   selection: null,
