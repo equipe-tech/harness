@@ -4,9 +4,9 @@ import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { Checkout } from '@harness/contracts/workspace-rpc'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
-import { Deferred, Effect, Option, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Option, Stream } from 'effect'
 
-import { git } from './git-checkout.ts'
+import { git, localBranches } from './git-checkout.ts'
 import { run } from './scenario.test-utils.ts'
 import { watchThread } from './thread-watch.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
@@ -116,6 +116,42 @@ test('refuses a group removed during preparation before switching branches and o
       expect((yield* Effect.flip(pending.create)).reason).toBe('InvalidSettings')
       expect((yield* pending.detail).startup?.revision).toBe(0)
       expect(yield* threads.createdBy(input.inputId)).toEqual(Option.none())
+      expect(provider.requests).toEqual([])
+    }),
+  ))
+
+test('removes the new worktree when its group disappears between checkout and placement', () =>
+  run(
+    Effect.gen(function* () {
+      const allocated = yield* Deferred.make<string>()
+      const proceed = yield* Deferred.make<void>()
+
+      const { creation, coordination, group, selection, input, threads, provider, project, fs } =
+        yield* groupedProject({
+          beforeInstructions: (cwd) =>
+            Deferred.succeed(allocated, cwd).pipe(Effect.andThen(Deferred.await(proceed))),
+        })
+
+      const creating = yield* creation
+        .create({
+          ...input,
+          checkout: { _tag: 'NewWorktree', base: 'main', name: 'fix/login' },
+        })
+        .pipe(Effect.flip, Effect.forkChild)
+
+      const path = yield* Deferred.await(allocated)
+
+      expect(yield* fs.exists(path)).toBe(true)
+      expect((yield* localBranches(project)).toSorted()).toEqual(['fix/login', 'main'])
+
+      yield* coordination.group({ ...selection, action: 'ungroup', group })
+
+      yield* Deferred.succeed(proceed, undefined)
+
+      expect((yield* Fiber.join(creating)).reason).toBe('InvalidSettings')
+      expect(yield* threads.createdBy(input.inputId)).toEqual(Option.none())
+      expect(yield* fs.exists(path)).toBe(false)
+      expect(yield* localBranches(project)).toEqual(['main'])
       expect(provider.requests).toEqual([])
     }),
   ))
