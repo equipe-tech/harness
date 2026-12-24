@@ -131,7 +131,11 @@ export const AppMessage = UiSchema.TaggedEnum({
     draft: Schema.NullOr(NewChatDraft),
     start: Schema.optionalKey(Schema.Natural),
   },
-  CreatedThread: { id: ThreadId, pending: PendingMessage },
+  CreatedThread: {
+    id: ThreadId,
+    pending: PendingMessage,
+    submitted: Schema.optionalKey(Schema.Struct({ key: Schema.String, revision: Schema.Natural })),
+  },
   RetriedStartup: { id: ThreadId, inputId: InputId, revision: Schema.Natural },
   FailedStartupRetry: {
     id: ThreadId,

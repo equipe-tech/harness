@@ -87,10 +87,10 @@ const submittedGroupChat = AppDef.update('SubmittedChat', ($, { inputId, request
     creating: inputId,
     groupDrafts: { ...groupDrafts, [key]: { draft: null, revision, save: 'Saving', error: null } },
   }).run(
-    writeNewChat(null, revision, key),
+    writeNewChat(draft, revision, key),
     CreateThread.make(request).pipe(
       Command.match({
-        onSuccess: (id) => AppMessage.CreatedThread({ id, pending }),
+        onSuccess: (id) => AppMessage.CreatedThread({ id, pending, submitted: { key, revision } }),
         onFailure: ({ reason }) => AppMessage.RejectedGroupChat({ draft, revision, reason }),
       }),
     ),
@@ -118,6 +118,21 @@ const submittedChat = AppDef.update('SubmittedChat', ($, event) => {
   }
 
   return submittedGroupChat($, event)
+})
+
+export const acceptedGroupChat = AppDef.update('CreatedThread', ($, { submitted }) => {
+  const { groupDrafts } = $.model
+  const entry = submitted && groupDrafts[submitted.key]
+
+  if (!entry || entry.revision !== submitted.revision) {
+    return $.model
+  }
+
+  const { key, revision } = submitted
+
+  return $.evolve({ groupDrafts: { ...groupDrafts, [key]: { ...entry, save: 'Saving' } } }).run(
+    writeNewChat(null, revision, key),
+  )
 })
 
 const rejectedGroupChat = AppDef.update('RejectedGroupChat', ($, { draft, revision, reason }) => {
