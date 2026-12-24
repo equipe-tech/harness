@@ -246,6 +246,21 @@ const threadColumnsSql = (tables: WorkspaceTables, project: string) => {
       ${lifecycle} AS lifecycle`
 }
 
+const listedColumnsSql = (tables: WorkspaceTables) =>
+  [
+    'id, cwd, model, thinking',
+    tables.projects && 'project',
+    tables.titles && 'title',
+    tables.readSequence && 'read_sequence',
+    tables.coordinator && 'coordinator',
+    tables.archived && 'archived_at',
+    tables.pins && 'pinned_at',
+    tables.groups && 'thread_group',
+    tables.lifecycle && 'lifecycle',
+  ]
+    .filter(Boolean)
+    .join(', ')
+
 const stateColumnsSql = (events: boolean) =>
   events
     ? `ws.last_activity_at AS lastActivityAt, COALESCE(ws.settled_kind, 'Idle') AS settledKind,
@@ -274,10 +289,11 @@ const buildThreadsSql = (tables: WorkspaceTables): string | null => {
     : ''
 
   return `
+    WITH t AS MATERIALIZED (SELECT ${listedColumnsSql(tables)} FROM threads ORDER BY id)
     SELECT
       ${threadColumnsSql(tables, project)},
       ${stateColumnsSql(tables.events)}
-    FROM threads t
+    FROM t
     ${joinProjects}
     ${stateJoin}
     WHERE ${listed} AND ${submitted}
