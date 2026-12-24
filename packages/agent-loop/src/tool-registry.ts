@@ -24,7 +24,10 @@ export type ToolCallIdentity = {
   readonly nested?: { readonly cellId: CellId; readonly line: number }
 }
 
-export type ToolContext = ToolCallIdentity & { readonly workingDirectory: string }
+export type ToolContext = ToolCallIdentity & {
+  readonly workingDirectory: string
+  readonly worker?: boolean
+}
 
 export type ToolLockMode = 'shared' | 'exclusive' | 'none'
 

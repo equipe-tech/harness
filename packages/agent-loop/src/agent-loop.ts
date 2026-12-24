@@ -110,7 +110,7 @@ export class AgentLoop extends Context.Service<
 
       const tools = delegation ? catalog.coordinator : catalog.worker
       const workTools = catalog.workTools(registry)
-      const nested = makeToolPipeline(store, workTools, directories)
+      const nested = makeToolPipeline(store, workTools, directories, undefined, !delegation)
 
       const fileOperations = registryFileOperations(workTools)
       const loadInstructions = yield* instructionLoader(store, directories, fileOperations)

@@ -16,10 +16,10 @@ A worker also took the system prompt of its coordinator without any text about i
 
 Harness states the rules of its own runtime in the system prompt, in every project, and the tool enforces the rule that a model can break.
 
-1. The base prompt tells the agent to start long waits with `background_command`, `resume` and a timeout, and then to end its turn.
+1. The base prompt tells a coordinator to start long waits with `background_command`, `resume` and a timeout, and then to end its turn.
 2. The server appends a brief to the system prompt of every new worker. It says that the worker cannot see the conversation of its coordinator, that `ask` reaches the coordinator, and that the final message is the result. A worker with a shell also reads that it must wait within its turn. The instructions of a role follow the brief.
-3. `background_command` refuses `resume` in a worker thread before it starts the command. The input IDs of worker calls identify that thread.
-4. A successful `resume` start returns `next`, which tells the agent to end its turn.
+3. `background_command` refuses `resume` in a worker thread before it starts the command. The agent loop passes the role of the thread to the tool. Input IDs do not decide it, because a client chooses them.
+4. A successful `resume` start returns `next`, which tells the agent to end its turn. It also names the cases without a wake: a stopped command, and a later run that fails or is cancelled.
 
 ## Alternatives considered
 

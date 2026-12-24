@@ -18,7 +18,7 @@ import {
   scriptedProvider,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { run, threadProject } from './scenario.test-utils.ts'
+import { capture, run, serve, threadProject } from './scenario.test-utils.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 
 const patchOf = (file: string) => `*** Begin Patch\n*** Add File: ${file}\n+x\n*** End Patch`
@@ -37,6 +37,51 @@ text(await attempt(() => tools.apply_patch(${JSON.stringify(patchOf('nested.txt'
 text(await tools.read({ path: 'notes.txt' }))
 text(JSON.stringify(api()))
 `
+
+const waitScript = `
+try {
+  const job = await tools.background_command({ action: 'start', command: 'exec tail -f /dev/null', completion: 'resume' })
+  text(job.status)
+} catch (error) {
+  text(String(error))
+}
+`
+
+const wait = () => Stream.make(exec('wait', waitScript), responseEnded('ToolUse'))
+
+test('takes the worker role from the thread, not from the input ID, when a command asks to resume', async () => {
+  const continued = Deferred.makeUnsafe<ModelRequest>()
+
+  const provider = scriptedProvider([
+    wait,
+    () => Stream.make(toolCall('delegate', 'watch', { task: 'Watch.' }), responseEnded('ToolUse')),
+    wait,
+    () => Stream.make(assistantText('Refused.'), responseEnded()),
+    capture(continued),
+  ])
+
+  await run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+      const execution = yield* serve(database, provider)
+
+      yield* execution.submit({ id, inputId: InputId.make('task:client'), text: 'Watch.' })
+
+      yield* Deferred.await(continued)
+    }),
+  )
+
+  expect(provider.requestAt(1).messages.at(-1)).toMatchObject({
+    outcome: { _tag: 'Completed', content: expect.stringContaining('running') },
+  })
+
+  expect(provider.requestAt(3).messages.at(-1)).toMatchObject({
+    outcome: {
+      _tag: 'Completed',
+      content: expect.stringContaining('completion "resume" is not available'),
+    },
+  })
+})
 
 test('gives a read-only worker no way to run a command or patch a file', async () => {
   const continued = Deferred.makeUnsafe<ModelRequest>()
