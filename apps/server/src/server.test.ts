@@ -217,6 +217,51 @@ test('serves bundled notification audio and limits playback to the app origin', 
   }
 })
 
+test('revalidates a stored client file without sending it again', async () => {
+  for (const path of ['/main.js', '/styles.css', '/geist.woff2']) {
+    const address = new URL(path, url)
+
+    const first = await fetch(address)
+
+    const tag = first.headers.get('etag') ?? ''
+
+    expect((await first.bytes()).byteLength).toBeGreaterThan(0)
+
+    const stored = await fetch(address, { headers: { 'If-None-Match': tag } })
+
+    expect(stored.status).toBe(304)
+    expect(stored.headers.get('etag')).toBe(tag)
+    expect(stored.headers.get('cache-control')).toBe('no-cache')
+
+    expect(stored.headers.get('content-security-policy')).toBe(
+      first.headers.get('content-security-policy'),
+    )
+
+    expect(stored.headers.get('x-content-type-options')).toBe('nosniff')
+
+    const head = await fetch(address, { method: 'HEAD' })
+
+    expect(head.headers.get('etag')).toBe(tag)
+    expect(head.headers.get('cache-control')).toBe('no-cache')
+  }
+})
+
+test('keeps the page out of the browser cache', async () => {
+  const page = await fetch(url)
+
+  expect(page.headers.get('cache-control')).toBe('no-store')
+})
+
+test('refuses another host before it confirms a stored file', async () => {
+  const response = await fetch(new URL('/main.js', url), {
+    headers: { Host: 'example.test', 'If-None-Match': '*' },
+  })
+
+  expect(response.status).toBe(403)
+  expect(response.headers.get('etag')).toBeNull()
+  expect(response.headers.get('cache-control')).toBe('no-store')
+})
+
 test('reads saved thread history without pending input or tool outputs', async () => {
   const result = await Effect.gen(function* () {
     const http = Layer.effect(

@@ -8,6 +8,8 @@ import { Effect, FileSystem } from 'effect'
 
 import { browserAssets } from './web-assets.ts'
 
+const text = (asset?: { readonly body: Uint8Array }) => new TextDecoder().decode(asset?.body)
+
 const load = (directory: URL) =>
   Effect.runPromise(browserAssets(directory).pipe(Effect.provide(BunFileSystem.layer)))
 
@@ -58,6 +60,28 @@ test('the server rejects an installation replaced between asset reads', async ()
   expect(captured._tag).toBe('WebAssetsChanged')
 })
 
+test('an installed server sends the compressed copy that its build staged', async () => {
+  const web = await mkdtemp(join(tmpdir(), 'harness-staged-assets-'))
+
+  const staged = new Uint8Array([31, 139, 8, 0])
+
+  try {
+    await Bun.write(join(web, 'main.js'), 'start()')
+
+    await Bun.write(join(web, 'main.js.gz'), staged)
+
+    const { scripts } = await load(Bun.pathToFileURL(`${web}/`))
+
+    const assets = await Effect.runPromise(scripts)
+
+    expect(text(assets.get('./main.js'))).toBe('start()')
+    expect(assets.get('./main.js')?.gzip()).toEqual(staged)
+    expect(assets.has('./main.js.gz')).toBe(false)
+  } finally {
+    await rm(web, { recursive: true, force: true })
+  }
+})
+
 test('a running service keeps one complete web build when an update replaces the app', async () => {
   const home = await mkdtemp(join(tmpdir(), 'harness-assets-'))
 
@@ -75,7 +99,7 @@ test('a running service keeps one complete web build when an update replaces the
 
     const scripts = await Effect.runPromise(running.scripts)
 
-    expect(await scripts.get('./main.js')?.text()).toBe('import "./chunks/old.js"')
+    expect(text(scripts.get('./main.js'))).toBe('import "./chunks/old.js"')
 
     await rename(web, join(home, 'previous'))
 
@@ -85,19 +109,21 @@ test('a running service keeps one complete web build when an update replaces the
 
     await Bun.write(join(web, 'src/styles.css'), 'body { color: blue }')
 
-    expect(await scripts.get('./main.js')?.text()).toBe('import "./chunks/old.js"')
+    expect(text(scripts.get('./main.js'))).toBe('import "./chunks/old.js"')
 
-    expect(await scripts.get('./chunks/old.js')?.text()).toBe('start()')
+    expect(text(scripts.get('./chunks/old.js'))).toBe('start()')
 
-    expect(await running.file('src/styles.css')?.text()).toBe('body { color: red }')
+    expect(text(await Effect.runPromise(running.file('src/styles.css')))).toBe(
+      'body { color: red }',
+    )
 
     const restarted = await load(directory)
 
     const updated = await Effect.runPromise(restarted.scripts)
 
-    expect(await updated.get('./main.js')?.text()).toBe('import "./chunks/updated.js"')
+    expect(text(updated.get('./main.js'))).toBe('import "./chunks/updated.js"')
 
-    expect(await updated.get('./chunks/updated.js')?.text()).toBe('updated()')
+    expect(text(updated.get('./chunks/updated.js'))).toBe('updated()')
 
     expect(updated.has('./chunks/old.js')).toBe(false)
   } finally {

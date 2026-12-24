@@ -1,0 +1,67 @@
+import { HttpServerResponse } from 'effect/http'
+import type { HttpServerRequest } from 'effect/http'
+
+const smallestCompressed = 1024
+
+export const webAsset = (
+  body: Uint8Array<ArrayBuffer>,
+  type: string,
+  staged?: Uint8Array<ArrayBuffer>,
+) => {
+  let digest: string | undefined
+
+  let compressed = staged
+
+  return {
+    body,
+    type,
+    digest: () => (digest ??= new Bun.CryptoHasher('sha256').update(body).digest('base64url')),
+    compressible: type.startsWith('text/') && body.byteLength >= smallestCompressed,
+    gzip: () => (compressed ??= Bun.gzipSync(body)),
+  }
+}
+
+export type WebAsset = ReturnType<typeof webAsset>
+
+const acceptsGzip = (accepted = '') => {
+  const qualities = new Map(
+    accepted.split(',').map((member) => {
+      const [coding = '', ...parameters] = member
+        .toLowerCase()
+        .split(';')
+        .map((part) => part.trim())
+
+      const quality = parameters.find((parameter) => parameter.startsWith('q='))
+
+      return [coding, quality === undefined ? 1 : Number(quality.slice(2))] as const
+    }),
+  )
+
+  return (qualities.get('gzip') ?? qualities.get('*') ?? 0) > 0
+}
+
+const matches = (candidates: string, tag: string) =>
+  candidates.trim() === '*' ||
+  (candidates.match(/"[^"]*"/gu) ?? []).some((candidate) => candidate === tag)
+
+export const webAssetResponse = (
+  asset: WebAsset,
+  { headers: incoming }: Pick<HttpServerRequest.HttpServerRequest, 'headers'>,
+) => {
+  const compressed = asset.compressible && acceptsGzip(incoming['accept-encoding'])
+  const tag = compressed ? `"${asset.digest()}-gzip"` : `"${asset.digest()}"`
+
+  const headers = {
+    ETag: tag,
+    ...(asset.compressible && { Vary: 'Accept-Encoding' }),
+  }
+
+  if (matches(incoming['if-none-match'] ?? '', tag)) {
+    return HttpServerResponse.empty({ status: 304, headers })
+  }
+
+  return HttpServerResponse.uint8Array(compressed ? asset.gzip() : asset.body, {
+    contentType: asset.type,
+    headers: { ...headers, ...(compressed && { 'Content-Encoding': 'gzip' }) },
+  })
+}

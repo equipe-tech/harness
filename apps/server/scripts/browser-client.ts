@@ -1,6 +1,9 @@
 import { join } from 'node:path'
 
-import { buildBrowserClient, web } from '../src/web-assets.ts'
+import { webAsset } from '../src/web-asset.ts'
+import { buildBrowserClient, compressedSuffix, web } from '../src/web-assets.ts'
+
+const smallestStaged = 64 * 1024
 
 export const writeBrowserClient = async (client: string) => {
   await buildBrowserClient({ outdir: client })
@@ -29,5 +32,15 @@ export const writeBrowserClient = async (client: string) => {
     'assets/favicon.svg',
   ]) {
     await Bun.write(join(client, path), Bun.file(new URL(path, web)))
+  }
+
+  for (const path of new Bun.Glob('**/*').scanSync({ cwd: client })) {
+    const file = Bun.file(join(client, path))
+
+    const asset = webAsset(await file.bytes(), file.type)
+
+    if (asset.compressible && file.size >= smallestStaged) {
+      await Bun.write(join(client, `${path}${compressedSuffix}`), asset.gzip())
+    }
   }
 }
