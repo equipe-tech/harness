@@ -43,7 +43,13 @@ test('does not retarget a restored draft when its project is no longer listed', 
 })
 
 test('starts in the current checkout of a repository without commits', () => {
-  const model = { base: null, newWorktree: true, worktree: null, existingBranch: null }
+  const model = {
+    base: null,
+    newWorktree: true,
+    fromRemote: false,
+    worktree: null,
+    existingBranch: null,
+  }
 
   const unborn = { project: '/work/ledger', current: 'main', branches: [], worktrees: [] }
 

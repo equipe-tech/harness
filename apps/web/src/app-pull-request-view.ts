@@ -18,6 +18,7 @@ import { missingPullRequest, pullRequestPage } from './workspace/components/Pull
 import { stackPopover } from './workspace/components/PullRequestStackPopover.ts'
 import type { PullRequestTabs } from './workspace/components/PullRequestTabs.ts'
 import { counted } from './workspace/count-label.ts'
+import { openConversationCounts } from './workspace/diff-files.ts'
 import type { PageActions, PageView } from './workspace/pull-request-page-view.ts'
 import { lineSlot, viewedSlot } from './workspace/pull-request-page.ts'
 import { environmentOf, shownPullRequest } from './workspace/pull-request-state.ts'
@@ -30,7 +31,6 @@ const pageActions = (
   preview: boolean,
 ): PageActions<typeof AppMessage.Type> => ({
   base: pullRequestActions(id, project, preview),
-  shown: (target) => AppMessage.ShownPullRequest({ id, target }),
   popover: (popover) => AppMessage.ChangedPagePopover({ popover }),
   mergedWith: (pullRequest, method) => AppMessage.OpenedMergeDialog({ id, pullRequest, method }),
   changed: (target, slot, change) =>
@@ -39,6 +39,7 @@ const pageActions = (
   edited: (slot, text) => AppMessage.EditedPageText({ slot, text }),
   helped: (conversation) =>
     AppMessage.RequestedConversationHelp({ id, conversation, newInputId: newInputId() }),
+  openedChanges: AppMessage.OpenedPullRequestView({ view: 'Changes' }),
   openedDiff: (path) => AppMessage.OpenedConversationDiff({ path }),
   refreshed: AppMessage.RefreshedPullRequestPage({ id }),
 })
@@ -50,7 +51,11 @@ const diffActions: DiffActions<typeof AppMessage.Type> = {
   edited: (slot, text) => AppMessage.EditedPageText({ slot, text }),
   submitted: (id) => AppMessage.SubmittedLineComment({ id, newInputId: newInputId() }),
   toggledPost: AppMessage.ToggledGitHubPost(),
-  showedMore: AppMessage.ShownMoreLines(),
+  showedMore: (path) => AppMessage.ShownMoreLines({ path }),
+  folded: (paths, open) => AppMessage.FoldedDiffFiles({ paths, open }),
+  toggledFolder: (path, open) => AppMessage.ToggledDiffFolder({ path, open }),
+  toggledTree: (open) => AppMessage.ToggledDiffTree({ open }),
+  pickedLayout: (split) => AppMessage.ChangedDiffLayout({ split }),
 }
 
 const warning = (h: H, text: string) =>
@@ -99,6 +104,8 @@ const diffBody = (h: H, scope: PageScope, view: PageView | undefined, shown: boo
       files: files.value,
       page: state.pullRequests.page,
       wide,
+      split: wide && state.workerPanel.splitDiff,
+      conversations: openConversationCounts(view?.detail?.activity ?? []),
       live: pullRequestView(workspace, thread, state).live,
       ...diffSubject(id, view),
     },

@@ -196,6 +196,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           CheckGitHubProjectOrigin: repositories.checkOrigin,
           ListGitHubOrganizations: listForGitHubLogin(github.status, repositories.organizations),
           GetThreadGitHubRemote: ({ id }) => previews.remote(id),
+          GetGitHubItems: ({ items }) => previews.items(items),
           GetGitHubPreview: previews.preview,
           RefreshThreadEnvironment: ({ id }) => pullRequests.refresh(id),
           LinkPullRequest: pullRequests.link,

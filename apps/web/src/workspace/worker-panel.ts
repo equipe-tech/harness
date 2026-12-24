@@ -19,6 +19,7 @@ export const WorkerPanel = Schema.Struct({
   command: Schema.NullOr(CommandTarget),
   maximized: Schema.Boolean,
   width: Schema.Number,
+  splitDiff: Schema.Boolean,
   resize: Schema.NullOr(WidthDrag),
 })
 
@@ -32,12 +33,14 @@ export const closedWorkerPanel: WorkerPanel = {
   command: null,
   maximized: false,
   width: 420,
+  splitDiff: true,
   resize: null,
 }
 
 export const closedPanel = (panel: WorkerPanel): WorkerPanel => ({
   ...closedWorkerPanel,
   width: panel.width,
+  splitDiff: panel.splitDiff,
 })
 
 export const openedWorker = (panel: WorkerPanel, worker: ThreadId): WorkerPanel => ({
@@ -94,6 +97,9 @@ export const endedResize = (panel: WorkerPanel): WorkerPanel =>
 
 export const cancelledResize = (panel: WorkerPanel): WorkerPanel =>
   panel.resize === null ? panel : { ...panel, width: panel.resize.width, resize: null }
+
+export const workerProfilesOf = ({ workerProfiles = [] }: ThreadDetail) =>
+  new Map(workerProfiles.map((profile) => [profile.id, profile]))
 
 export const workersOf = (workspace: Workspace, coordinator: ThreadDetail) => {
   const workers = workspace.threads.filter((thread) => thread.coordinator === coordinator.id)

@@ -20,7 +20,11 @@ export const pullRequestPageMessages = {
   ChangedPagePopover: { popover: PagePopoverChoice },
   PickedDiffFile: { path: Schema.String },
   OpenedConversationDiff: { path: Schema.String },
-  ShownMoreLines: {},
+  ShownMoreLines: { path: Schema.String },
+  FoldedDiffFiles: { paths: Schema.Array(Schema.String), open: Schema.Boolean },
+  ToggledDiffFolder: { path: Schema.String, open: Schema.Boolean },
+  ToggledDiffTree: { open: Schema.Boolean },
+  ChangedDiffLayout: { split: Schema.Boolean },
   SelectedDiffLine: {
     id: ThreadId,
     path: Schema.NonEmptyString,

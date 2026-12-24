@@ -10,7 +10,13 @@ import {
 import { checkoutRpcs } from './checkout-rpc.ts'
 import { CoordinationSettings, GroupThreads, SetCoordination } from './coordination.ts'
 import { GitHubSignIn, GitHubStatus } from './github-connection.ts'
-import { GitHubPreview, GitHubRemote, GitHubTarget } from './github-links.ts'
+import {
+  GitHubItemStatus,
+  GitHubItemTargets,
+  GitHubPreview,
+  GitHubRemote,
+  GitHubTarget,
+} from './github-links.ts'
 import {
   CloneProgress,
   CloneRepository,
@@ -55,6 +61,7 @@ import { ThreadLocation, ThreadTitle } from './thread-organization.ts'
 import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
 import { TimelineEntry, ToolKind } from './thread-timeline.ts'
 import { TimelinePatch } from './timeline-patch.ts'
+import { WorkerProfile } from './worker-profile.ts'
 import { WorkspaceError } from './workspace-error.ts'
 import { ThreadFailure, ThreadSummary, WireWorkspace } from './workspace-sync.ts'
 
@@ -85,6 +92,7 @@ export const ThreadDetail = Schema.Struct({
   ),
   timeline: Schema.Array(TimelineEntry),
   workers: Schema.optionalKey(Schema.Array(ThreadId)),
+  workerProfiles: Schema.optionalKey(Schema.Array(WorkerProfile)),
   runningTools: Schema.optionalKey(Schema.Array(ToolKind)),
   streaming: Schema.optionalKey(Schema.String),
   cwd: Schema.optionalKey(Schema.NonEmptyString),
@@ -136,8 +144,9 @@ export const ThreadFrame = Schema.TaggedUnion({
   Detail: { thread: ThreadDetail },
   Patch: {
     from: Schema.Natural,
-    thread: ThreadDetail.mapFields(Struct.omit(['timeline'])),
+    thread: ThreadDetail.mapFields(Struct.omit(['timeline', 'workerProfiles'])),
     timeline: TimelinePatch,
+    workerProfiles: ThreadDetail.fields.workerProfiles,
   },
   Metadata: { id: ThreadId, sequence: ThreadSequence, status: Schema.Literals(['Done', 'Idle']) },
   Streaming: { from: Schema.Natural, text: Schema.String },
@@ -363,6 +372,11 @@ export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('GetThreadGitHubRemote', {
     payload: { id: ThreadId },
     success: Schema.NullOr(GitHubRemote),
+    error: WorkspaceError,
+  }),
+  Rpc.make('GetGitHubItems', {
+    payload: { items: GitHubItemTargets },
+    success: Schema.Array(Schema.NullOr(GitHubItemStatus)),
     error: WorkspaceError,
   }),
   Rpc.make('GetGitHubPreview', {

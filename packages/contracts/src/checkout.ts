@@ -22,7 +22,11 @@ const BranchName = Schema.NonEmptyString.check(
 export const Checkout = Schema.TaggedUnion({
   Current: {},
   Branch: { branch: Schema.NonEmptyString },
-  NewWorktree: { base: Schema.NonEmptyString, name: Schema.optionalKey(BranchName) },
+  NewWorktree: {
+    base: Schema.NonEmptyString,
+    name: Schema.optionalKey(BranchName),
+    fromRemote: Schema.optionalKey(Schema.Boolean),
+  },
   Worktree: { path: Schema.NonEmptyString },
   BranchWorktree: { branch: BranchName, repository: Schema.optionalKey(GitHubRemote) },
 })
@@ -39,6 +43,7 @@ export const ProjectCheckout = Schema.Struct({
   project: Schema.NonEmptyString,
   current: Schema.NullOr(Schema.String),
   branches: Schema.Array(Schema.NonEmptyString),
+  remoteBases: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
   worktrees: Schema.Array(PreviousWorktree),
 })
 

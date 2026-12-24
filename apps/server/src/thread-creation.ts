@@ -12,8 +12,7 @@ import {
   resolveStoredModelSettings,
   resolveThreadAccount,
 } from '@harness/thread-runtime/thread-settings'
-import { Context, Effect, Fiber, FileSystem, Layer } from 'effect'
-import type { Option } from 'effect'
+import { Context, Effect, Fiber, FileSystem, Layer, Option } from 'effect'
 
 import { agentCatalog } from './agent-catalog.ts'
 import { fetchBranchAhead, placeOnBranch } from './existing-branch.ts'
@@ -26,6 +25,7 @@ import {
   switchBranch,
 } from './git-checkout.ts'
 import { listedProject } from './project-folders.ts'
+import { fetchBase } from './remote-base.ts'
 import { skillCatalog } from './skill-catalog.ts'
 import { skillMentionsBeforeCheckout } from './skills.ts'
 import { ThreadExecution } from './thread-execution.ts'
@@ -114,6 +114,7 @@ export const threadCreationLayer = <E>(
       const checkout = (
         { project, checkout: choice, inputId }: CreateThread,
         fetched: Option.Option<string>,
+        baseCommit: Option.Option<string>,
         allocation: string | undefined,
       ) =>
         Effect.gen(function* () {
@@ -154,6 +155,7 @@ export const threadCreationLayer = <E>(
 
             const created = yield* allocateWorktree({
               ...choice,
+              commit: Option.getOrUndefined(baseCommit),
               allocation,
               automaticName: provisionalBranch(inputId),
               project,
@@ -253,6 +255,7 @@ export const threadCreationLayer = <E>(
           }
 
           const fetched = yield* fetchBranchAhead(request.project, request.checkout)
+          const baseCommit = yield* fetchBase(request.project, request.checkout)
 
           const placed = Effect.gen(function* () {
             const personal = yield* personalInstructions(home).pipe(
@@ -266,9 +269,15 @@ export const threadCreationLayer = <E>(
               request.checkout,
               home,
               request.mentions ?? [],
+              baseCommit,
             )
 
-            const { cwd, automaticBranch } = yield* checkout(request, fetched, agent?.allocation)
+            const { cwd, automaticBranch } = yield* checkout(
+              request,
+              fetched,
+              baseCommit,
+              agent?.allocation,
+            )
 
             const { mentions, available } = yield* located(cwd)
 

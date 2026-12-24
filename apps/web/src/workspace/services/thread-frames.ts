@@ -35,7 +35,12 @@ const threadSnapshot = (previous: ThreadDetail | undefined, next: ThreadDetail) 
 
 const patchedSnapshot = (
   held: ThreadDetail,
-  { from, thread, timeline: patch }: Extract<ThreadFrame, { _tag: 'Patch' }>,
+  {
+    from,
+    thread,
+    timeline: patch,
+    workerProfiles = held.workerProfiles,
+  }: Extract<ThreadFrame, { _tag: 'Patch' }>,
   generation?: number,
 ) => {
   const timeline =
@@ -43,7 +48,10 @@ const patchedSnapshot = (
       ? patchTimeline(held.timeline, patch)
       : undefined
 
-  return timeline && watchedSnapshot({ ...thread, timeline }, generation)
+  return (
+    timeline &&
+    watchedSnapshot({ ...thread, timeline, ...(workerProfiles && { workerProfiles }) }, generation)
+  )
 }
 
 const readSnapshot = (

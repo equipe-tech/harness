@@ -22,6 +22,33 @@ ${' '}
 +  return command.pinned ? Infinity : retention
 +}`
 
+const logsPatch = `@@ -1,8 +1,8 @@
+ import { retention } from './retention.ts'
+${' '}
+-type LogView = { command: string; age: number }
++type LogView = { command: string; age: number; pinned: boolean }
+${' '}
+ export const logView = (log: Log, now: number): LogView => ({
+   command: log.command,
+-  age: roundedAge(log),
++  age: now - log.closedAt,
+@@ -42,6 +42,9 @@ export const logList = (logs: ReadonlyArray<Log>) =>
+   const open = logs.filter((log) => log.closedAt === null)
+   const closed = logs.filter((log) => log.closedAt !== null)
+${' '}
+-  return [...open, ...closed]
++  const pinned = closed.filter((log) => log.pinned)
++  const rest = closed.filter((log) => !log.pinned)
++
++  return [...open, ...pinned, ...rest]
+ }
+${' '}`
+
+const roundedPatch = `@@ -1,3 +0,0 @@
+-export function roundedAge(log) {
+-  return Math.round((Date.now() - log.closedAt) / 1000)
+-}`
+
 const testsPatch = `@@ -1,3 +1,8 @@
  import { expect, test } from 'bun:test'
 ${' '}
@@ -34,7 +61,7 @@ ${' '}
 const previewFiles = (head: string | null, base: string): DiffFiles => ({
   base,
   head,
-  total: 4,
+  total: 6,
   files: [
     {
       path: 'packages/commands/src/retention.ts',
@@ -50,6 +77,21 @@ const previewFiles = (head: string | null, base: string): DiffFiles => ({
       deletions: 0,
       patch: testsPatch,
       viewed: true,
+    },
+    {
+      path: 'packages/commands/src/rounded-age.ts',
+      state: 'Deleted',
+      additions: 0,
+      deletions: 3,
+      patch: roundedPatch,
+    },
+    {
+      path: 'packages/commands/src/views/log-view.ts',
+      previousPath: 'packages/commands/src/views/log-row.ts',
+      state: 'Renamed',
+      additions: 6,
+      deletions: 3,
+      patch: logsPatch,
     },
     {
       path: 'docs/runbooks/command-logs.md',

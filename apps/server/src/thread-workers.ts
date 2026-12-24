@@ -1,11 +1,33 @@
 import { delegatedWorkers } from '@harness/agent-loop/thread-status'
+import { defaultWorkerName } from '@harness/agent-loop/worker-role'
+import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
+import type { WorkerProfile } from '@harness/contracts/worker-profile'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+
+const workerProfiles = (history: ReadonlyArray<ThreadEvent>) => {
+  const profiles = new Map<ThreadId, WorkerProfile>()
+
+  for (const event of history) {
+    if (event._tag !== 'TaskDelegated') {
+      continue
+    }
+
+    const { worker: id, role } = event
+    const first = profiles.get(id)
+    const settings = first?.settings ?? event.settings
+    const name = first?.name ?? role?.name ?? defaultWorkerName
+
+    profiles.set(id, { id, name, ...(settings && { settings }) })
+  }
+
+  return [...profiles.values()]
+}
 
 export const projectWorkers = (
   history: ReadonlyArray<ThreadEvent>,
-): Pick<ThreadDetail, 'workers'> => {
+): Pick<ThreadDetail, 'workers' | 'workerProfiles'> => {
   const workers = delegatedWorkers(history)
 
-  return workers.length === 0 ? {} : { workers }
+  return workers.length === 0 ? {} : { workers, workerProfiles: workerProfiles(history) }
 }

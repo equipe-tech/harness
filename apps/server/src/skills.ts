@@ -9,6 +9,7 @@ import { Array as Arr, Effect, FileSystem, Option, Schema, Stream } from 'effect
 
 import { frontMatterBlock, parseYaml } from './front-matter.ts'
 import { git, gitOutput, readCheckout } from './git-checkout.ts'
+import { committedBase } from './remote-base.ts'
 
 type FoundSkill = SkillSummary & { readonly entry: string; readonly modelInvocation: boolean }
 
@@ -127,7 +128,9 @@ const refSkills = (project: string, ref: string) => {
 const committedRef = (fs: FileSystem.FileSystem, project: string, checkout: Checkout) =>
   Effect.gen(function* () {
     if (checkout._tag === 'NewWorktree') {
-      return Option.some(`refs/heads/${checkout.base}`)
+      const { namespace, branch } = yield* committedBase(project, checkout)
+
+      return Option.some(`${namespace}/${branch}`)
     }
 
     if (checkout._tag !== 'Branch') {
@@ -222,10 +225,13 @@ export const skillMentionsBeforeCheckout = (
   checkout: Checkout,
   home: string,
   mentions: ReadonlyArray<SubmittedMention>,
+  baseCommit = Option.none<string>(),
 ) =>
   Effect.gen(function* () {
     const ref = mentions.some(isSkill)
-      ? yield* committedRef(fs, project, checkout)
+      ? Option.isSome(baseCommit)
+        ? baseCommit
+        : yield* committedRef(fs, project, checkout)
       : Option.none<string>()
 
     const committed = Option.isSome(ref)

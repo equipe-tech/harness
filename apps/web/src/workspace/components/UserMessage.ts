@@ -45,10 +45,14 @@ const linkView = <M>(
     key,
     props:
       part._tag === 'Url'
-        ? { thread, label: part.url, source: { _tag: 'Url', url: part.url } }
+        ? {
+            thread,
+            text: part.url,
+            source: { _tag: 'Url', url: part.url },
+          }
         : {
             thread,
-            label: part.label,
+            text: part.label,
             source: { _tag: 'Reference', reference: part.reference },
           },
   })

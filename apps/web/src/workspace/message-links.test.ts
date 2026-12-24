@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { MarkdownParser } from 'effect/ui/html'
 import type { Markdown } from 'effect/ui/html'
 
-import { gitHubUrlTarget, referenceLink } from './github-links.ts'
+import { gitHubUrlTarget, referenceLink, statusTargets } from './github-links.ts'
 import { linkReference, messageLinkParts, withReferenceLinks } from './message-links.ts'
 
 const shown = (text: string) =>
@@ -165,5 +165,15 @@ test('keeps qualified GitHub references intact beside file paths in assistant pr
     ['Commit', 'acme/site.js@a1b2c3d'],
     ['Text', ' '],
     ['Url', 'src/site.js#L42'],
+  ])
+})
+
+const read = (number: number) =>
+  statusTargets(gitHubUrlTarget(`https://github.com/team/app/pull/${number}`))
+
+test('reads no status for a number outside the GraphQL integer range', () => {
+  expect([read(2_147_483_647), read(2_147_483_648)]).toEqual([
+    [{ owner: 'team', name: 'app', number: 2_147_483_647 }],
+    [],
   ])
 })
