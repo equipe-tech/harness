@@ -23,11 +23,15 @@ type GroupActions<M> = {
   readonly pick: (id: ThreadId) => M
   readonly menu: ((open: boolean) => M) | false
   readonly action: (action: GroupAction) => M
+  readonly disabled?: boolean | undefined
 }
 
 const control = buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })
 
-const groupChoices = <M>({ members }: Section, action: GroupActions<M>['action']) => {
+const groupChoices = <M>(
+  { members }: Section,
+  { action, disabled = false }: Pick<GroupActions<M>, 'action' | 'disabled'>,
+) => {
   const rows = members.filter(selectableThread)
 
   const choice = (value: GroupAction, label: string, glyph: IconName) => ({
@@ -35,7 +39,7 @@ const groupChoices = <M>({ members }: Section, action: GroupActions<M>['action']
     label,
     icon: glyph,
     message: action(value),
-    disabled: false,
+    disabled,
   })
 
   const choices = [
@@ -144,7 +148,7 @@ export const groupHeading = <M>(
         label: `Group options for ${section.name}`,
         look: control,
         content: icon(h, 'more'),
-        choices: groupChoices(section, actions.action),
+        choices: groupChoices(section, actions),
         changed: actions.menu,
       }),
   )

@@ -37,6 +37,7 @@ export type ThreadRowActions<M> = {
   readonly pickedThread: (id: ThreadId) => M
   readonly pickSelection?: (id: ThreadId, mode: 'Toggle' | 'Range') => M
   readonly groupAction?: (id: ThreadId, action: 'Move' | 'Remove') => M
+  readonly groupingDisabled?: boolean
   readonly hoveredThread: (id: ThreadId | null) => M
   readonly archivedThread: ((id: ThreadId) => M) | false
   readonly unarchivedThread: ((id: ThreadId) => M) | false
@@ -94,7 +95,7 @@ const pickButton = <M>(
   h: Html.H<M>,
   thread: ThreadSummary,
   pick: PickState,
-  select: ThreadRowActions<M>['pickSelection'],
+  { pickSelection: select, groupingDisabled = false }: ThreadRowActions<M>,
 ) => {
   if (!select || pick === null) {
     return null
@@ -111,6 +112,7 @@ const pickButton = <M>(
       'data-selecting': pick === 'Available' ? undefined : '',
       title: pressed ? 'Deselect thread' : 'Select thread',
     })
+    .disabled(groupingDisabled)
     .on('click', ({ shift }) => select(thread.id, shift ? 'Range' : 'Toggle'))
     .children(icon(h, pressed ? 'check' : 'circle'))
 }
@@ -155,6 +157,7 @@ const rowActions = <M>(
         picked: (action) => actions.pickedThreadAction(thread.id, action),
         toggle: pick === null ? undefined : actions.pickSelection?.(thread.id, 'Toggle'),
         groupAction: actions.groupAction,
+        groupingDisabled: actions.groupingDisabled,
         archived: actions.archivedThread,
         unarchived: actions.unarchivedThread,
         deleted: actions.deletedThread,
@@ -275,7 +278,7 @@ const listedRow = <M>(
             ? [thread.status === 'Idle' ? time : threadStatus(h, thread.status)]
             : [time, avatar(h, thread)]),
         ),
-      pickButton(h, thread, pick, actions.pickSelection),
+      pickButton(h, thread, pick, actions),
       !thread.starting && rowActions(h, thread, menu, actions, archiveDisabled, pick),
       actionFailure(h, failure),
     )

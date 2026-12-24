@@ -19,25 +19,31 @@ import type { SidebarSelection } from './workspace/sidebar-selection.ts'
 
 type Update = Parameters<typeof startedChat>[0]
 
-const visibleWorkspace = ($: Update) => {
-  const { workspace, thread } = $.queries
+const currentWorkspace = (workspace: Update['queries']['workspace']) =>
+  AsyncResult.isSuccess(workspace) &&
+  !workspace.value.preview &&
+  !workspace.value.reconnecting &&
+  !workspace.waiting
+    ? workspace
+    : undefined
 
-  if (
-    !AsyncResult.isSuccess(workspace) ||
-    workspace.value.preview ||
-    workspace.value.reconnecting ||
-    workspace.waiting
-  ) {
+const visibleWorkspace = ($: Update) => {
+  const workspace = currentWorkspace($.queries.workspace)
+
+  if (!workspace) {
     return undefined
   }
 
   const selected = selectedId(workspace, $.model, $.props.selected) ?? null
 
-  return liveSidebar(workspace.value, thread, selected, $.model.threadChanges)
+  return liveSidebar(workspace.value, $.queries.thread, selected, $.model.threadChanges)
 }
 
 const locked = ({ groupPending, bulkThreads }: AppModel) =>
   groupPending || bulkPending(bulkThreads) || bulkThreads?.phase === 'Review'
+
+export const groupingAvailable = (workspace: Update['queries']['workspace'], model: AppModel) =>
+  currentWorkspace(workspace) !== undefined && !locked(model)
 
 const closePanel = { groupMenu: null, threadMenu: null, groupEditor: null, groupError: null }
 

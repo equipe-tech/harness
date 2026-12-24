@@ -23,6 +23,7 @@ type ThreadRowMenuActions<M> = {
   readonly picked: (action: ThreadAction) => M
   readonly toggle: M | undefined
   readonly groupAction: ((id: ThreadId, action: 'Move' | 'Remove') => M) | undefined
+  readonly groupingDisabled: boolean | undefined
   readonly archived: ((id: ThreadId) => M) | false
   readonly unarchived: ((id: ThreadId) => M) | false
   readonly deleted: ((id: ThreadId) => M) | false
@@ -103,7 +104,7 @@ const organizing = <M>(
 
 const grouping = <M>(
   { thread, picked }: ThreadRowMenu,
-  { toggle, groupAction }: ThreadRowMenuActions<M>,
+  { toggle, groupAction, groupingDisabled = false }: ThreadRowMenuActions<M>,
 ): ReadonlyArray<Choice<M>> => {
   if (!selectableThread(thread)) {
     return []
@@ -138,7 +139,7 @@ const grouping = <M>(
     }
   }
 
-  return choices
+  return choices.map((choice) => ({ ...choice, disabled: groupingDisabled }))
 }
 
 const lifecycle = <M>(

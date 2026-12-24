@@ -7,6 +7,7 @@ import { liveSidebar } from './app-queries.ts'
 import { appSettingsMenu, appUsage, settingsSheet } from './app-settings.ts'
 import { isComposing, sheet } from './app-sheet.ts'
 import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
+import { groupingAvailable } from './app-sidebar-groups.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import type { ProjectSource } from './projects/project-sources.ts'
@@ -72,6 +73,8 @@ const liveActions = {
   droppedThreads: (drop: SidebarDrop) => AppMessage.DroppedThreads(drop),
 }
 
+const heldActions = { ...liveActions, groupingDisabled: true }
+
 type Queries = {
   readonly workspace: WorkspaceResult
   readonly thread: ThreadResult
@@ -105,6 +108,7 @@ export const navigation = (
   }
 
   const shown = liveSidebar(workspace.value, thread, state.selected, state.threadChanges)
+  const actions = groupingAvailable(workspace, state) ? liveActions : heldActions
 
   return sidebar(
     h,
@@ -115,7 +119,7 @@ export const navigation = (
       ...(isComposing(workspace, state.composing, state.selected) && { selected: null }),
       noProjects: AsyncResult.isSuccess(projects) && projects.value.projects.length === 0,
     },
-    workspace.value.preview ? previewActions : liveActions,
+    workspace.value.preview ? previewActions : actions,
     appUsage(h, state, state.usageDialogOpen ? 'Dialog' : 'Summary'),
     updatePill(h, state),
     sidebarGroups(h, state, shown),

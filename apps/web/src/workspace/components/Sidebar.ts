@@ -198,6 +198,7 @@ const projects = <M>(h: Html.H<M>, groups: Sections, state: SidebarState, action
                   pick: actions.pickedThread,
                   menu: menu && picked ? (open) => menu(key, open) : false,
                   action: (action) => (picked ? picked(project, groupId, action) : toggle),
+                  disabled: actions.groupingDisabled,
                 })
               : projectHeading(
                   h,
