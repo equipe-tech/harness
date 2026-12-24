@@ -145,6 +145,27 @@ test('lists the live queue by what it needs and drops results seen elsewhere', (
     .toHaveAttribute('data-status', 'Failed')
 })
 
+const sidebarRow = (name: RegExp) =>
+  Locator.inside(Locator.className('thread-item'), HtmlLocator.role('button', { name }))
+
+test('names a triaged row by its excerpt but never repeats the status its title already announces', () => {
+  const view = scene()
+    .click(inbox)
+    .loaded('inboxPreviews', [
+      { id: waiting.id, kind: 'Waiting', sequence: 9, text: 'Which version?' },
+    ])
+    .click(Locator.attr('data-inbox-thread', waiting.id))
+    .resolve(RememberThread, undefined)
+    .loaded('recentThread', null)
+    .keepPending('thread')
+
+  view
+    .expect(sidebarRow(/^Pick a version.*Which version\?$/))
+    .toHaveAttribute('title', 'Pick a version (Two, Waiting for you · 1 question)')
+    .expect(sidebarRow(/^Release notes$/))
+    .toHaveAttribute('title', 'Release notes (One, Finished)')
+})
+
 test('seeing a question does not clear attention until the live conversation leaves Waiting', () => {
   const story = Story.start(AppNoDeps, { selected: waiting.id })
     .loaded('workspace', workspace)

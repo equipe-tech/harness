@@ -290,17 +290,22 @@ const dragAttributes = (thread: ThreadSummary, enabled: boolean | undefined) =>
 
 const rowDetail = <M>(
   h: Html.H<M>,
-  status: ThreadSummary['status'] | null,
+  thread: ThreadSummary,
   text: string,
   badge: PullRequestBadge | undefined,
-) =>
-  h.span
-    .class('thread-detail')
-    .children(
-      status !== null && threadStatus(h, status),
-      h.span.class('truncate').attr('aria-hidden', 'true').children(text),
-      badge && rowPullRequest(h, badge, true),
-    )
+  triaged: boolean,
+) => {
+  const announced = !triaged || text === threadRowDetail(thread, null)
+
+  return h.span.class('thread-detail').children(
+    !triaged && threadStatus(h, thread.status),
+    h.span
+      .class('truncate')
+      .attr('aria-hidden', announced ? 'true' : undefined)
+      .children(text),
+    !triaged && badge && rowPullRequest(h, badge, true),
+  )
+}
 
 const rowContent = <M>(
   h: Html.H<M>,
@@ -316,8 +321,7 @@ const rowContent = <M>(
   detail === null && badge && rowPullRequest(h, badge),
   age !== null && h.span.class('row-age').children(age),
   !tree && !triaged && avatar(h, thread),
-  detail !== null &&
-    rowDetail(h, triaged ? null : thread.status, detail, triaged ? undefined : badge),
+  detail !== null && rowDetail(h, thread, detail, badge, triaged),
 ]
 
 const listedRow = <M>(
