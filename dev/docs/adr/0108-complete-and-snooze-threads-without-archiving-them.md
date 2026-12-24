@@ -73,6 +73,8 @@ The write rechecks the policy revision and values, candidate, saved links and ob
 
 Completed and snoozed threads remain available to search and authorized contact. The server must reconcile saved state after downtime. Preview estimates the effect of a draft, not a set of writes to replay. Saving or disabling a rule never reverses earlier completions. Reopen and Wake are new decisions, not a rollback of intervening work.
 
+An older build ignores the lifecycle. Completed and snoozed threads reappear among the active ones, deadlines stop and rules no longer run, but the saved state and rules stay in the database and apply again after an upgrade. The [downgrade runbook](../runbooks/downgrade-before-thread-lifecycle.md) covers the preparation.
+
 ## References
 
 - [Lifecycle and policy RPCs](../../../packages/contracts/src/thread-lifecycle.ts)
