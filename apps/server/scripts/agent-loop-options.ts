@@ -1,11 +1,21 @@
+import { Array as Arr } from 'effect'
+
 import type { CellWorkerVariant } from './agent-loop-runtime.ts'
 import type { ToolVariant } from './agent-loop-tools.ts'
 
-const flags = new Map(
-  Bun.argv.flatMap((value, index) =>
-    value.startsWith('--') ? [[value, Bun.argv[index + 1]] as const] : [],
-  ),
-)
+const flags = new Map<string, string>()
+
+for (const [name, value] of Arr.chunksOf(Bun.argv.slice(2), 2)) {
+  if (!name.startsWith('--') || !value || value.startsWith('--')) {
+    throw new Error(`Expected an option and a value, got ${name}`)
+  }
+
+  if (flags.has(name)) {
+    throw new Error(`Duplicate option: ${name}`)
+  }
+
+  flags.set(name, value)
+}
 
 const positive = (name: string, fallback?: number) => {
   const text = flags.get(name)
@@ -36,10 +46,6 @@ export const resume = flags.get(coldResume ? '--cold-resume' : '--resume')
 export const concurrency = flags.has('--threads') ? positive('--threads') : undefined
 
 if (coldResume) {
-  if (!resume || resume.startsWith('--')) {
-    throw new Error('--cold-resume requires a snapshot path')
-  }
-
   for (const flag of flags.keys()) {
     if (!['--cold-resume', '--tool', '--cell-worker'].includes(flag)) {
       throw new Error(`--cold-resume measures one turn and cannot be combined with ${flag}`)
