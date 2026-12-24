@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 
 import type { BackgroundCommand, BackgroundLog } from '@harness/contracts/background-command'
 import type { InputId } from '@harness/contracts/ids'
-import { ThreadId } from '@harness/contracts/ids'
+import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { AttachmentUpload, InputAttachment } from '@harness/contracts/input-attachment'
 import type { ProviderUsage } from '@harness/contracts/provider-account'
 import { WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
@@ -2533,5 +2533,117 @@ test('stops watching an open worker when a new thread takes over the default sel
       .toHaveAttribute('aria-current', 'true')
 
     yield* Deferred.await(closed)
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+const inboxShortcut = HtmlLocator.role('button', { name: /^Inbox/ })
+
+const asking = (name: string, lastActivityAt: number): ThreadDetail => ({
+  ...snapshot,
+  id: ThreadId.make(name),
+  title: name,
+  status: 'Waiting',
+  lastActivityAt,
+  alert: { kind: 'Waiting', count: 1, sequence: 12 },
+  runId: RunId.make('run'),
+  pendingQuestion: {
+    runId: RunId.make('run'),
+    toolCallId: ToolCallId.make('ask-' + name),
+    questions: [{ field: 'ShortText', question: 'Which column?', options: [] }],
+  },
+})
+
+test('stays on an answered thread when its question is cancelled before the server refuses the answer', async () => {
+  await Effect.gen(function* () {
+    const first = asking('first', 1)
+    const second = asking('second', 2)
+    const { pendingQuestion: _question, runId: _run, ...closed } = first
+    const details = yield* Queue.unbounded<ThreadDetail>()
+    const received = yield* Deferred.make<SubmitThreadInput>()
+    const refusal = yield* Deferred.make<InputId, WorkspaceError>()
+
+    yield* Queue.offer(details, first)
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace: liveValue({ preview: false, threads: [first, second] }),
+        watchThread: (thread) =>
+          thread === first.id ? Stream.fromQueue(details) : liveValue(second),
+        submit: (input) =>
+          Deferred.succeed(received, input).pipe(Effect.andThen(Deferred.await(refusal))),
+      }),
+      { selected: first.id },
+    )
+
+    yield* play.click(inboxShortcut)
+
+    yield* play.click(Locator.attr('data-inbox-thread', 'first'))
+
+    yield* play.type(HtmlLocator.role('textbox', { name: 'Which column?' }), 'legacy_id')
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Submit' }))
+
+    expect(yield* Deferred.await(received)).toMatchObject({
+      id: 'first',
+      answer: { toolCallId: 'ask-first' },
+    })
+
+    yield* Queue.offer(details, { ...closed, status: 'Idle', alert: null, sequence: 13 })
+
+    yield* play.expect(HtmlLocator.role('button', { name: 'Submit' })).toBeAbsent()
+
+    expect(play.root.model()?.selected).toBe(first.id)
+
+    yield* Deferred.fail(refusal, new WorkspaceError({ reason: 'InvalidInput' }))
+
+    yield* TestHost.settle
+
+    expect(play.root.model()?.selected).toBe(first.id)
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('renders the excerpt of the seventeenth Inbox result from a second request', async () => {
+  await Effect.gen(function* () {
+    const threads = Array.from({ length: 17 }, (_, index) => ({
+      ...snapshot,
+      id: ThreadId.make('result-' + String(index + 1)),
+      title: 'Result ' + String(index + 1),
+      lastActivityAt: index,
+      alert: { kind: 'Done' as const, sequence: 101 + index },
+    }))
+
+    const requested: Array<ReadonlyArray<ThreadAlertPreviewKey>> = []
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace: liveValue({ preview: false, threads: [snapshot, ...threads] }),
+        previews: (keys) =>
+          Effect.sync(() => {
+            requested.push(keys)
+
+            return keys.map((key) => ({ ...key, text: 'Excerpt ' + String(key.sequence) }))
+          }),
+      }),
+      { selected: id },
+    )
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* play.click(inboxShortcut)
+
+    yield* play.expect(Locator.text('Excerpt 117')).toExist()
+
+    expect(requested.map(({ length }) => length).sort((a, b) => a - b)).toEqual([1, 16])
+
+    expect(
+      requested
+        .flat()
+        .map(({ id: thread, kind, sequence }) => [thread, kind, sequence].join(' '))
+        .sort((a, b) => a.localeCompare(b, 'en', { numeric: true })),
+    ).toEqual(
+      threads.map((_, index) => 'result-' + String(index + 1) + ' Done ' + String(101 + index)),
+    )
+
+    yield* play.expect(Locator.attr('data-inbox-thread', 'result-17')).toHaveText(/Excerpt 117/)
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
