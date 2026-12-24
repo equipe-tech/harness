@@ -82,6 +82,7 @@ const workspaceRequests = RpcGroup.make(
   ),
 )
 
+const inboxShortcut = HtmlLocator.role('button', { name: /^Inbox/ })
 const transcript = HtmlLocator.role('region', { name: 'Conversation timeline' })
 const unavailable = () => Effect.fail(new WorkspaceError({ reason: 'Unavailable' }))
 
@@ -971,6 +972,34 @@ test('acknowledges a run finished behind Settings only after returning to the co
     yield* play.expect(transcript).toHaveText(answer)
 
     expect(acknowledged).toEqual([{ id, sequence: 12 }])
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('requests no read for a result behind the Inbox overview and one once its thread is shown', async () => {
+  await Effect.gen(function* () {
+    const { play, frames, acknowledged } = yield* runningConversation
+
+    yield* play.click(inboxShortcut)
+
+    yield* play.expect(transcript).toHaveCount(0)
+
+    yield* Queue.offer(frames, { ...snapshot, alert: { kind: 'Done', sequence: 12 } })
+
+    yield* play
+      .expect(HtmlLocator.role('region', { name: 'Conversation timeline', hidden: true }))
+      .toHaveText(answer)
+
+    yield* TestHost.settle
+
+    expect(acknowledged).toEqual([])
+
+    yield* play.click(Locator.attr('data-inbox-thread', 'mounted-thread'))
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* TestHost.settle
+
+    expect(acknowledged).toEqual([{ id: ThreadId.make('mounted-thread'), sequence: 12 }])
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
@@ -2535,8 +2564,6 @@ test('stops watching an open worker when a new thread takes over the default sel
     yield* Deferred.await(closed)
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
-
-const inboxShortcut = HtmlLocator.role('button', { name: /^Inbox/ })
 
 const asking = (name: string, lastActivityAt: number): ThreadDetail => ({
   ...snapshot,
