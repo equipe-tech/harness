@@ -77,7 +77,8 @@ const workspaceRequests = RpcGroup.make(
       rpc._tag === 'SubmitThreadInput' ||
       rpc._tag === 'DeleteBackgroundCommand' ||
       rpc._tag === 'ArchiveThread' ||
-      rpc._tag === 'CreateThread',
+      rpc._tag === 'CreateThread' ||
+      rpc._tag === 'CreateThreadInGroup',
   ),
 )
 
@@ -85,6 +86,11 @@ const transcript = HtmlLocator.role('region', { name: 'Conversation timeline' })
 const unavailable = () => Effect.fail(new WorkspaceError({ reason: 'Unavailable' }))
 
 const liveValue = <A>(value: A) => Stream.succeed(value).pipe(Stream.concat(Stream.never))
+
+const requestHttp = (groupStarts: 'Known' | 'Unknown' | undefined, before?: Effect.Effect<void>) =>
+  groupStarts === 'Unknown'
+    ? workspaceHttp(workspaceRequests.omit('CreateThreadInGroup'), before)
+    : workspaceHttp(workspaceRequests, before)
 
 const app = (
   markRead: (request: {
@@ -101,6 +107,7 @@ const app = (
     deleteCommand = unavailable,
     beforeRequest,
     create = unavailable,
+    groupStarts,
     upload,
     submit = unavailable,
     archive = unavailable,
@@ -121,6 +128,7 @@ const app = (
     }) => Effect.Effect<void, WorkspaceError>
     readonly beforeRequest?: Effect.Effect<void>
     readonly create?: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError>
+    readonly groupStarts?: 'Known' | 'Unknown'
     readonly upload?: (request: AttachmentUpload) => Effect.Effect<InputAttachment, WorkspaceError>
     readonly submit?: (input: SubmitThreadInput) => Effect.Effect<InputId, WorkspaceError>
     readonly archive?: (request: {
@@ -130,7 +138,7 @@ const app = (
     readonly store?: Layer.Layer<KeyValueStore.KeyValueStore>
   } = {},
 ) => {
-  const client = workspaceHttp(workspaceRequests, beforeRequest).pipe(
+  const client = requestHttp(groupStarts, beforeRequest).pipe(
     Layer.provide(
       workspaceRequests.toLayer({
         GetThreadAlertPreviews: ({ keys }) => previews?.(keys) ?? unavailable(),
@@ -162,6 +170,7 @@ const app = (
         GetProjectCheckout: ({ project }) =>
           Effect.succeed({ project, current: null, branches: [], worktrees: [] }),
         CreateThread: create,
+        CreateThreadInGroup: create,
         UploadAttachment: (request) => upload?.(request) ?? unavailable(),
         SubmitThreadInput: submit,
         DeleteBackgroundCommand: deleteCommand,
@@ -2510,6 +2519,7 @@ test('keeps a group draft and explains the refusal when an older server cannot p
         workspace: liveValue({ threads: [grouped], preview: false }),
         watchThread: () => liveValue(grouped),
         store: Layer.succeed(KeyValueStore.KeyValueStore, store),
+        groupStarts: 'Unknown',
         create: (request) =>
           Effect.sync(() => {
             created.push(request)
