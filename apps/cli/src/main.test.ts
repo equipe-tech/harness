@@ -948,6 +948,7 @@ describe('project sign-in', () => {
   const state = join(home, 'project-accounts')
   const database = join(state, '.harness', 'threads.sqlite')
   const second = join(state, '.harness', 'claude-accounts', 'second')
+  const broken = join(state, '.harness', 'claude-accounts', 'broken')
   const first = 'bc1551d5f280886d2c32b6a466e71146'
   const saved = '11829fd4ed0f5af8f61196d9b5eecec9'
   const env = { STUB_HOME_EMAIL: 'home@example.com', STUB_DEFAULT_EMAIL: 'first@example.com' }
@@ -955,7 +956,9 @@ describe('project sign-in', () => {
   let automatic: Awaited<ReturnType<typeof result>>
   let resumed: Awaited<ReturnType<typeof result>>
   let explicit: Awaited<ReturnType<typeof result>>
+  let probeFailedResult: Awaited<ReturnType<typeof result>>
   let failed: Awaited<ReturnType<typeof result>>
+  let probeFailed: ThreadId
   let unavailable: ThreadId
   let switched: Awaited<ReturnType<typeof result>>
 
@@ -970,6 +973,8 @@ describe('project sign-in', () => {
     await writeFile(join(second, 'stub-email'), '')
 
     id = (await seedThread(state, 'claude-opus-5-6', cwd, saved)).id
+
+    probeFailed = (await seedThread(state, 'claude-opus-5-6', cwd, 'unavailable')).id
 
     unavailable = (await seedThread(state, 'claude-opus-5-6', cwd, 'unavailable')).id
 
@@ -992,7 +997,24 @@ describe('project sign-in', () => {
         start(state, cwd, ['--model', 'claude-opus-5-6', '--account', 'other@example.com', 'new']),
       )
 
-      await mkdir(join(state, '.harness', 'claude-accounts', 'broken'))
+      await mkdir(broken)
+
+      const probeChild = start(state, other, ['--thread', probeFailed, 'continue'])
+      let cancelled = false
+
+      probeFailedResult = await result(probeChild, {
+        stderr: collect(probeChild.stderr, (text) => {
+          if (!cancelled && text.includes('Model request failed (AccountCheckFailed). Retry 1')) {
+            cancelled = true
+
+            probeChild.kill('SIGINT')
+          }
+        }),
+      })
+
+      await rm(broken, { recursive: true, force: true })
+
+      await symlink('missing', broken)
 
       failed = await result(start(state, other, ['--thread', unavailable, 'continue']))
     })
@@ -1018,9 +1040,32 @@ describe('project sign-in', () => {
   })
 
   test('never switches a saved account after incomplete discovery', async () => {
+    expect(probeFailedResult.code).toBe(130)
+    expect(probeFailedResult.err).toContain('Model request failed (AccountCheckFailed). Retry 1')
+
+    expect(await bindings(probeFailed)).toEqual(['unavailable'])
+
+    const probeHistory = await readHistory(database, probeFailed)
+
+    expect(
+      probeHistory.some(
+        (event) =>
+          event._tag === 'ResponseRetryScheduled' &&
+          event.reason === 'AccountCheckFailed' &&
+          event.attempt === 1,
+      ),
+    ).toBe(true)
+
     expect(failed.code).toBe(1)
 
     expect(await bindings(unavailable)).toEqual(['unavailable'])
+
+    const discoveryHistory = await readHistory(database, unavailable)
+
+    expect(discoveryHistory.at(-1)).toMatchObject({
+      _tag: 'RunPaused',
+      reason: 'ProviderUnavailable',
+    })
   })
 })
 
