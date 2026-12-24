@@ -126,6 +126,7 @@ export const AppMessage = UiSchema.TaggedEnum({
     revision: Schema.Natural,
     saved: Schema.Boolean,
     key: Schema.optionalKey(Schema.String),
+    newerKept: Schema.optionalKey(Schema.Literal(true)),
   },
   ChangedNewChatDraft: {
     draft: Schema.NullOr(NewChatDraft),
