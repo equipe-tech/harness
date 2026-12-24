@@ -6,6 +6,7 @@ import type { CreateProject, ProjectCreation } from '@harness/contracts/project-
 import type { AccountSignIn, ProviderName } from '@harness/contracts/provider-account'
 import type { PullRequestBadge, ThreadEnvironment } from '@harness/contracts/pull-request'
 import {
+  threadFailureReadHeader,
   threadMetadataHeader,
   threadPatchHeader,
   Workspace,
@@ -323,6 +324,7 @@ const threadSnapshots = (
           streamBufferSize: 0,
           headers: Headers.setAll(Headers.fromInput(headers), {
             [threadMetadataHeader]: '1',
+            [threadFailureReadHeader]: '1',
             [threadPatchHeader]: '1',
           }),
         },

@@ -52,8 +52,40 @@ const failureRead = ({ alert, unseenFailure }: ThreadDetail) => ({
   unseenFailure,
 })
 
-const changedFailureRead = ({ failureSequence, unseenFailure }: Sent, readSequence: number) =>
-  failureSequence !== undefined && unseenFailure !== failureSequence > readSequence
+type Accepts = {
+  readonly metadata: boolean
+  readonly failureReads?: boolean
+  readonly patches?: TimelineBases | undefined
+}
+
+const readUpdate = (
+  id: ThreadId,
+  sent: Sent,
+  readSequence: number,
+  accepts: Accepts,
+): { readonly sent: Sent; readonly frame: ThreadFrame | undefined } | undefined => {
+  const { sequence, failureSequence } = sent
+  const unseenFailure = failureSequence !== undefined && failureSequence > readSequence
+
+  if (failureSequence !== undefined && sent.unseenFailure !== unseenFailure) {
+    return accepts.failureReads
+      ? {
+          sent: { ...sent, unseenFailure },
+          frame: { _tag: 'FailureRead', id, sequence, unseenFailure },
+        }
+      : undefined
+  }
+
+  const status = changedReadStatus(sent, readSequence)
+
+  if (status === undefined) {
+    return { sent, frame: undefined }
+  }
+
+  return accepts.metadata
+    ? { sent: { ...sent, status }, frame: { _tag: 'Metadata', id, sequence, status } }
+    : undefined
+}
 
 export const replacementOffset = (previous: string, next: string) => {
   let offset = next.startsWith(previous) ? previous.length : 0
@@ -127,9 +159,7 @@ export const watchThread = (
   reader: Reader & { readonly immediate?: Reader },
   { changes, tail }: Source,
   id: ThreadId,
-  accepts: { readonly metadata: boolean; readonly patches?: TimelineBases | undefined } = {
-    metadata: true,
-  },
+  accepts: Accepts = { metadata: true },
 ) =>
   Stream.suspend(() => {
     const patches = accepts.patches?.open()
@@ -202,26 +232,19 @@ export const watchThread = (
 
         const { readSequence, quotaCheck, ...revision } = yield* readers[priority].revision(id)
 
-        if (
-          sent !== undefined &&
-          sameDetail(sent, revision, pending) &&
-          !changedFailureRead(sent, readSequence)
-        ) {
+        const update =
+          sent !== undefined && sameDetail(sent, revision, pending)
+            ? readUpdate(id, sent, readSequence, accepts)
+            : undefined
+
+        if (update) {
           if (idle) {
             idle = { ...idle, quotaCheck }
           }
 
-          const status = changedReadStatus(sent, readSequence)
+          sent = update.sent
 
-          if (status === undefined) {
-            return
-          }
-
-          if (accepts.metadata) {
-            sent = { ...sent, status }
-
-            return { _tag: 'Metadata', id, sequence: sent.sequence, status }
-          }
+          return update.frame
         }
 
         const { detail, events, current, live, quotaCheck: observed } = yield* readCurrent(priority)
