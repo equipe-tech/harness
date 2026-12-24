@@ -23,7 +23,10 @@ export type NotificationContent = typeof NotificationContent.Type
 
 const defaultNotificationContent = 'Private'
 
-export const CompletionSound = Schema.Literals(['None', 'Chime', 'Ping'])
+const extraSounds = Schema.Literals(['Glass', 'Felt', 'Wire'])
+const isExtraSound = Schema.is(extraSounds)
+
+export const CompletionSound = Schema.Literals(['None', 'Chime', 'Ping', ...extraSounds.literals])
 
 export type CompletionSound = typeof CompletionSound.Type
 
@@ -87,26 +90,56 @@ export const defaultPreferences: Preferences = {
 }
 
 const preferencesKey = 'harness/preferences'
+const soundKey = 'harness/completion-sound'
 
-const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) =>
-  KeyValueStore.toSchemaStore(store, Preferences),
-)
+const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) => {
+  const preferences = KeyValueStore.toSchemaStore(store, Preferences)
 
-const readPreferences = (store: KeyValueStore.SchemaStore<typeof Preferences>) =>
-  store.get(preferencesKey).pipe(
+  const saved = preferences.get(preferencesKey).pipe(
     Effect.map(Option.getOrElse(() => defaultPreferences)),
     Effect.catchTag('SchemaError', () => Effect.succeed(defaultPreferences)),
   )
 
+  const read = Effect.gen(function* () {
+    const settings = yield* saved
+
+    if (settings.completionSound !== 'Chime') {
+      return settings
+    }
+
+    const sound = yield* store.get(soundKey)
+
+    return isExtraSound(sound) ? { ...settings, completionSound: sound } : settings
+  })
+
+  const save = Effect.fnUntraced(function* (changes: Partial<Preferences>) {
+    const next = { ...(yield* saved), ...changes }
+
+    if (isExtraSound(next.completionSound)) {
+      yield* store.set(soundKey, next.completionSound)
+
+      yield* preferences.set(preferencesKey, { ...next, completionSound: 'Chime' })
+    } else {
+      yield* preferences.set(preferencesKey, next)
+
+      if (changes.completionSound !== undefined || next.completionSound !== 'Chime') {
+        yield* store.remove(soundKey)
+      }
+    }
+  })
+
+  return { read, save }
+})
+
 export const preferenceReader = Effect.map(preferencesStore, (store) =>
-  readPreferences(store).pipe(Effect.orElseSucceed(() => defaultPreferences)),
+  store.read.pipe(Effect.orElseSucceed(() => defaultPreferences)),
 )
 
 export const loadPreferences = Effect.flatten(preferenceReader)
 
 export const notificationChanges = (keys: Stream.Stream<string | null>) =>
   keys.pipe(
-    Stream.filter((key) => key === preferencesKey || key === null),
+    Stream.filter((key) => key === preferencesKey || key === soundKey || key === null),
     Stream.mapEffect(() => loadPreferences),
     Stream.map(notificationPreferences),
   )
@@ -144,8 +177,7 @@ export class SavePreferences extends Command.Service<SavePreferences>()(
     Effect.map(
       preferencesStore,
       (store) => (changes) =>
-        readPreferences(store).pipe(
-          Effect.flatMap((saved) => store.set(preferencesKey, { ...saved, ...changes })),
+        store.save(changes).pipe(
           Effect.mapError(() => 'Unsaved' as const),
           withPreferencesLock,
         ),

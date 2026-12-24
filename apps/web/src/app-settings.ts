@@ -16,6 +16,7 @@ import {
 } from './desktop-updates.ts'
 import { GetProviderUsage } from './queries/GetProviderUsage.ts'
 import { AnnounceThread } from './settings/announce-thread.ts'
+import { PlayCompletionSound } from './settings/completion-sound.ts'
 import { AppearancePage } from './settings/components/AppearancePage.ts'
 import { composerPage } from './settings/components/ComposerPage.ts'
 import { ConnectionsPage } from './settings/components/ConnectionsPage.ts'
@@ -55,6 +56,7 @@ export const settingsLayer = Layer.mergeAll(
   GetProviderUsage.layer,
   SavePreferences.layer,
   ApplyTheme.layer,
+  PlayCompletionSound.layer,
   AnnounceThread.layer,
   AnnounceQuota.layer,
   CloseQuota.layer,
