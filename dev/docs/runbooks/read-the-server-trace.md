@@ -220,6 +220,8 @@ Each checkpoint prints one JSON line averaged over the last 20 turns (`--window`
 
 `request_digest` chains a SHA-256 over the serialized body of every model request so far, and `digested_requests` counts them. Compare timings only when these match. Even with the same snapshot, different tool definitions can change the request.
 
+At `call_checkpoint` N, the digest includes requests through call N. Timing stops as request N+1 enters the provider, before that request is serialized and hashed. When comparing call timings across revisions, also check the matching turn checkpoint digest to cover the next request, including the final answer request.
+
 The [scripted provider](../../../apps/server/scripts/agent-loop-workload.ts) uses the checkout's Codex request builder. With one tool call, the benchmark times serialization but hashes the two request bodies after the turn, before the next turn or the checkpoint memory sample. Concurrent batch wall time and CPU still include hashing between turns. With multiple calls, the benchmark hashes each completed request between call samples, even without a checkpoint. This bounds retained bodies and keeps hashing out of `call_ms` and `cpu_ms_per_call`, but not out of the enclosing turn.
 
 To compare append commits, run the same commands on both checkouts. These fresh runs leave one initial turn per thread out of the final window:
