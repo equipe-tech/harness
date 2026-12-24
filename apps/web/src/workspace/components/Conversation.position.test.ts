@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { waitFor } from '../../browser.test-utils.ts'
-import { conversationBrowser } from './Conversation.window.test-utils.ts'
+import { conversationBrowser, pickTurn } from './Conversation.window.test-utils.ts'
 
 const openPage = conversationBrowser()
 
@@ -60,7 +60,7 @@ test('restores the visible part of an offscreen reply after another thread and a
 
   expect(await waitFor(page, 'view().scrollTop > 0 && !reply()')).toBe(true)
 
-  await page.click('[aria-label="Task 21"]')
+  await page.evaluate(pickTurn(21))
 
   expect(
     await waitFor(
@@ -259,7 +259,7 @@ test('keeps an inline turn jump when the first live snapshot arrives before its 
       click('prompt')
       resolve(view().scrollTop === start)
     }), { once: true })
-    document.querySelector('[aria-label="Task 1"]').click()
+    ${pickTurn(1)}
   }))`)
 
   expect(beforeScroll).toBe(true)

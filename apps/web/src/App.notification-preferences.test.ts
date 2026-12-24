@@ -5,6 +5,7 @@ import { Story } from 'effect/ui/testing'
 
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
+import { PlayCompletionSound } from './settings/completion-sound.ts'
 import { defaultPreferences, SavePreferences } from './settings/preferences.ts'
 
 test('a late storage update cannot undo a local privacy edit while its save is queued', () => {
@@ -67,4 +68,35 @@ test('applies remote privacy changes without echoing a save or replacing unrelat
     notificationContent: 'Private',
     completionSound: 'Ping',
   })
+})
+
+test('stops playback when another tab mutes sound after a local save settles', () => {
+  const story = Story.start(AppNoDeps, {
+    selected: null,
+    initialPreferences: defaultPreferences,
+  }).keepPending('workspace')
+
+  const mute = AppMessage.SyncedNotifications({
+    notifications: {
+      inAppNotifications: false,
+      systemNotifications: false,
+      notificationContent: 'Private',
+      completionSound: 'None',
+    },
+  })
+
+  story
+    .send(
+      AppMessage.ChangedPreferences({
+        preferences: { ...defaultPreferences, completionSound: 'Glass' },
+      }),
+    )
+    .keepPending(SavePreferences)
+    .send(mute)
+    .expectExact(SavePreferences)
+    .resolve(SavePreferences, Component.noop)
+    .subscription('notification-preferences', mute)
+    .expectExact(PlayCompletionSound.make({ sound: 'None' }))
+
+  expect(story.model.preferences.completionSound).toBe('None')
 })

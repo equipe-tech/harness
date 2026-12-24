@@ -124,9 +124,23 @@ export const resolveWorkerRole = (
 const readOnlyNotice =
   'You are a read-only worker. You have no shell and cannot change files. Report what you could not verify.'
 
-export const workerRolePrompt = ({ name, readOnly, instructions }: WorkerRole) =>
-  instructions === undefined && !readOnly
-    ? ''
-    : ['', `# Worker role: ${name}`, instructions, readOnly ? readOnlyNotice : undefined]
-        .filter((section) => section !== undefined)
-        .join('\n\n')
+const workerBrief =
+  'You are a worker. Your coordinator, another agent, gave you this task. You cannot see its conversation. If you need a decision, call ask, and the coordinator answers. Your final message is the result that it receives. State what you did, what you checked, and what you could not verify.'
+
+const workerWaitRule =
+  'Harness does not wake a worker, so completion "resume" is not available to you. Wait for a long command in this turn: start it with exec_command and collect it with write_stdin, using a long yield_time_ms.'
+
+export const workerPrompt = (role?: WorkerRole) =>
+  [
+    '',
+    '# Worker',
+    workerBrief,
+    role?.readOnly ? undefined : workerWaitRule,
+    role && (role.readOnly || role.instructions !== undefined)
+      ? `# Worker role: ${role.name}`
+      : undefined,
+    role?.instructions,
+    role?.readOnly ? readOnlyNotice : undefined,
+  ]
+    .filter((section) => section !== undefined)
+    .join('\n\n')
