@@ -13,7 +13,7 @@ import { coversThread } from './workspace/inbox.ts'
 import { attentionTarget } from './workspace/sidebar-order.ts'
 import { closedPanel } from './workspace/worker-panel.ts'
 
-export const openedInbox = ({ listView }: AppModel) => ({
+const openedInbox = ({ listView }: AppModel) => ({
   inboxOpen: true,
   keptResult: null,
   pendingAnswer: null,
