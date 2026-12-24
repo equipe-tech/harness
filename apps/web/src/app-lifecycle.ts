@@ -25,6 +25,7 @@ import {
 import type { LifecycleBatch } from './workspace/lifecycle-actions.ts'
 import { WorkspaceClient, workspaceFailure } from './workspace/services/WorkspaceClient.ts'
 import { adjacentThread, sidebarOrder } from './workspace/sidebar-order.ts'
+import { shownRail } from './workspace/sidebar-rail.ts'
 import { activeCoordinator } from './workspace/thread-summary.ts'
 
 export class ChangeThreadLifecycle extends Command.Service<ChangeThreadLifecycle>()(
@@ -194,7 +195,14 @@ const requested = AppDef.update('RequestedLifecycle', ($, { action, ids }) => {
   }
 
   return selection || action === 'Snooze'
-    ? $.evolve({ ...startedLifecycle, selection, lifecycleRequest: request, lifecycleBatch: batch })
+    ? $.evolve({
+        ...startedLifecycle,
+        selection,
+        lifecycleRequest: request,
+        lifecycleBatch: batch,
+        panelOpen: true,
+        rail: shownRail,
+      })
     : submit($, batch)
 })
 
