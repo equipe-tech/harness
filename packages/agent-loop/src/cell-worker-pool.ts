@@ -104,7 +104,7 @@ const open = (factory: Factory) =>
 
 const makeStartPacer = () => {
   const permits = new Set<StartPermit>()
-  const waiters: Array<StartWaiter> = []
+  const waiters = new Set<StartWaiter>()
 
   const prune = (now: bigint) => {
     for (const permit of permits) {
@@ -127,10 +127,10 @@ const makeStartPacer = () => {
   }
 
   const wakeNext = () => {
-    while (waiters.length > 0) {
-      const waiter = waiters.shift()
+    for (const waiter of waiters) {
+      waiters.delete(waiter)
 
-      if (waiter?.active) {
+      if (waiter.active) {
         waiter.active = false
 
         Deferred.doneUnsafe(waiter.wake, Effect.void)
@@ -141,6 +141,8 @@ const makeStartPacer = () => {
   }
 
   const retireWaiter = (waiter: StartWaiter, interrupted: boolean) => {
+    waiters.delete(waiter)
+
     const wasActive = waiter.active
 
     waiter.active = false
@@ -178,7 +180,7 @@ const makeStartPacer = () => {
       const wait = Duration.nanos(remaining > 0n ? remaining : minWaitNs)
       const waiter: StartWaiter = { wake: Deferred.makeUnsafe(), active: true }
 
-      waiters.push(waiter)
+      waiters.add(waiter)
 
       yield* Effect.raceFirst(Deferred.await(waiter.wake), Effect.sleep(wait)).pipe(
         Effect.onInterrupt(() => Effect.sync(() => retireWaiter(waiter, true))),
