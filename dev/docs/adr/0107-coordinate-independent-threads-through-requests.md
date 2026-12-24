@@ -95,6 +95,22 @@ A user can ask the API thread to request a compatibility check from the client t
 
 The server needs a distinct input origin, request recovery and policy checks. The UI must show the sender, destination, queued state and outcome separately. A coordinator cannot silently redirect a busy peer, broadcast work, recursively start threads or coordinate across projects. This decision does not change existing worker calls or enable scheduled execution.
 
+### Mixed versions and rollback
+
+A write whose guarantee the server does not understand must fail without changing anything. A new optional field on an existing RPC is not enough, because an older server can drop it and accept the rest. Such a write uses a new RPC name, which an older server rejects as unknown. The browser reports `ServerOutdated` and keeps the user's text. `CreateThreadInGroup` follows this rule. `GroupThreads` already rejects unknown fields, so an older server refuses a guarded edit too.
+
+A build that stores groups without icons can open the same database:
+
+- Group IDs, names and members stay readable. Icons stay on the rows that the older build does not rewrite.
+- Adding a thread there saves the new member without the icon. The next upgrade restores it from the other members. Renaming a group there can remove the icon from every member, and an upgrade cannot recover it.
+- If a rename there reaches only part of a group, the next upgrade prefers a name saved without an icon. If several remain, it uses the first in binary text order.
+- An open page from the newer build cannot start a chat in a group. Its draft stays in browser storage. The older page does not list it, and it returns after the upgrade.
+- A chat in a group that is still starting, or that failed to start, loses its group if the older build recovers or retries it. Before a downgrade, wait for these starts, or delete the failed ones, until this query returns zero:
+
+  ```sh
+  sqlite3 ~/.harness/threads.sqlite "SELECT COUNT(*) FROM thread_starts WHERE json_extract(request, '$.group') IS NOT NULL"
+  ```
+
 ## References
 
 - [ADR-0011](0011-keep-one-history-and-cache-provider-sessions.md) and [ADR-0023](0023-park-runs-for-user-questions.md) define the history and parked-run boundaries.
