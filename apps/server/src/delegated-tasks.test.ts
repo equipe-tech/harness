@@ -114,7 +114,7 @@ test('runs a delegated task in a worker thread and returns its result to the sam
 
   expect(result.worker.threadId).not.toBe(result.id)
   expect(result.worker.tools.map(({ name }) => name)).toEqual(['exec', 'wait', 'ask'])
-  expect(result.worker.systemPrompt).toBe(first.systemPrompt)
+  expect(result.worker.systemPrompt).toStartWith(`${first.systemPrompt}\n\n# Worker\n\n`)
   expect(result.worker.messages).toMatchObject([{ _tag: 'UserMessage', text: task }])
 
   expect(result.row).toMatchObject({ coordinator: result.id, cwd: result.cwd, model: 'stub' })

@@ -1,68 +1,67 @@
-import { Effect } from 'effect'
+import { Context, Effect, Layer } from 'effect'
+import { constUndefined, constVoid } from 'effect/Function'
+import { Command } from 'effect/ui'
 
-import type { CompletionSound } from './preferences.ts'
+import felt from '../../assets/sounds/felt.mp3' with { type: 'file' }
+import glass from '../../assets/sounds/glass.mp3' with { type: 'file' }
+import pulse from '../../assets/sounds/pulse.mp3' with { type: 'file' }
+import signal from '../../assets/sounds/signal.mp3' with { type: 'file' }
+import wire from '../../assets/sounds/wire.mp3' with { type: 'file' }
+import { CompletionSound } from './preferences.ts'
 
-type Tone = {
-  readonly frequency: number
-  readonly start: number
-  readonly length: number
+const recordings = {
+  Chime: { label: 'Pulse', src: pulse },
+  Ping: { label: 'Signal', src: signal },
+  Glass: { label: 'Glass', src: glass },
+  Felt: { label: 'Felt', src: felt },
+  Wire: { label: 'Wire', src: wire },
 }
 
-const tones: Record<Exclude<CompletionSound, 'None'>, ReadonlyArray<Tone>> = {
-  Chime: [
-    { frequency: 880, start: 0, length: 0.2 },
-    { frequency: 1318.5, start: 0.12, length: 0.36 },
-  ],
-  Ping: [{ frequency: 1568, start: 0, length: 0.28 }],
-}
+export const completionSoundOptions = CompletionSound.literals.map((value) => ({
+  value,
+  label: value === 'None' ? value : recordings[value].label,
+}))
 
-const volume = 0.12
+type Player = Pick<HTMLAudioElement, 'src' | 'play' | 'pause' | 'removeAttribute' | 'load'>
 
-const playTone = (context: AudioContext, { frequency, start, length }: Tone) => {
-  const oscillator = context.createOscillator()
-  const gain = context.createGain()
-  const at = context.currentTime + start
+const CompletionSoundPlayer = Context.Reference<Player | undefined>('web/CompletionSoundPlayer', {
+  defaultValue: constUndefined,
+})
 
-  oscillator.type = 'sine'
+export const completionSoundLayer = (create: () => Player) =>
+  Layer.effect(
+    CompletionSoundPlayer,
+    Effect.acquireRelease(Effect.sync(create), (player) =>
+      Effect.sync(() => {
+        player.pause()
 
-  oscillator.frequency.value = frequency
+        player.removeAttribute('src')
 
-  gain.gain.setValueAtTime(0, at)
-
-  gain.gain.linearRampToValueAtTime(volume, at + 0.01)
-
-  gain.gain.exponentialRampToValueAtTime(0.0001, at + length)
-
-  oscillator.connect(gain).connect(context.destination)
-
-  oscillator.start(at)
-
-  oscillator.stop(at + length)
-}
+        player.load()
+      }),
+    ),
+  )
 
 export const playCompletionSound = (sound: CompletionSound) =>
-  Effect.sync(() => {
-    if (sound === 'None' || typeof AudioContext === 'undefined') {
+  Effect.map(CompletionSoundPlayer, (player) => {
+    if (!player) {
       return
     }
 
-    const context = new AudioContext()
-    const notes = tones[sound]
-    const seconds = Math.max(...notes.map(({ start, length }) => start + length))
+    if (sound === 'None') {
+      player.pause()
 
-    let closing = false
-
-    const close = () => {
-      if (!closing) {
-        closing = true
-
-        void context.close()
-      }
+      return
     }
 
-    notes.forEach((tone) => playTone(context, tone))
+    player.src = recordings[sound].src
 
-    window.setTimeout(close, (seconds + 0.1) * 1000)
-
-    void context.resume().catch(close)
+    void player.play().catch(constVoid)
   })
+
+export class PlayCompletionSound extends Command.Service<PlayCompletionSound>()(
+  'settings/PlayCompletionSound',
+  { args: { sound: CompletionSound } },
+) {
+  static readonly layer = this.toLayer(Effect.succeed(({ sound }) => playCompletionSound(sound)))
+}

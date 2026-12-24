@@ -6,7 +6,7 @@
     "#components/*": "./src/components/*.ts"
   },
   "scripts": {
-    "build": "bun build src/main.ts src/dither-worker.ts --target browser --outdir dist --minify --splitting --chunk-naming 'chunks/[hash].[ext]'"
+    "build": "bun build src/main.ts src/dither-worker.ts --target browser --outdir dist --minify --splitting --chunk-naming 'chunks/[hash].[ext]' --asset-naming 'chunks/[hash].[ext]'"
   },
   "dependencies": {
     "@harness/contracts": "workspace:*",
