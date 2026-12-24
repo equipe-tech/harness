@@ -383,6 +383,8 @@ export const threadRunProbe = Effect.fnUntraced(function* (filename: string) {
   return exists ? checkRun(directory) : undefined
 })
 
+export type { ArchiveCondition } from './thread-archives.ts'
+
 export { readThreadMemory } from './memory-reader.ts'
 
 export { runtimeToolDefinitions, workToolServices } from './runtime-tools.ts'

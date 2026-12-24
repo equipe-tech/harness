@@ -10,10 +10,12 @@ import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
 import type { AppModel } from '../../app-state.ts'
 import { inboxReadPlan } from '../bulk-threads.ts'
+import { visibleLifecycleBatch } from '../lifecycle-actions.ts'
 import { validGroupName } from '../sidebar-groups.ts'
 import type { GroupEditor } from '../sidebar-groups.ts'
 import { selectableThread } from '../sidebar-selection.ts'
 import { bulkButton as button, bulkThreadActions } from './BulkThreads.ts'
+import { lifecyclePanel } from './LifecyclePanel.ts'
 
 const editName = (
   h: H,
@@ -170,6 +172,10 @@ const closeEditor = (h: H, { groupEditor: editor, groupError, groupPending }: Ap
 
 export const sidebarGroups = (h: H, model: AppModel, workspace: Workspace) => {
   const { groupEditor: editor, groupPending, groupError } = model
+
+  if (visibleLifecycleBatch(model)) {
+    return lifecyclePanel(h, model, workspace)
+  }
 
   if (!showGroups(model)) {
     const plan = inboxReadPlan(workspace, model)

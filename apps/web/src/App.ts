@@ -26,6 +26,7 @@ import { AppDef } from './app-definition.ts'
 import { desktopUpdateUpdates } from './app-desktop-update.ts'
 import { pullRequestMergeDialog } from './app-environment.ts'
 import { shellLayoutUpdates } from './app-layout.ts'
+import { ChangeThreadLifecycle, lifecycleUpdates } from './app-lifecycle.ts'
 import { content, navigation } from './app-navigation.ts'
 import { acceptedGroupChat } from './app-new-chat-drafts.ts'
 import { notificationUpdates } from './app-notifications.ts'
@@ -249,6 +250,7 @@ export const AppNoDeps = AppDef.make({
     RequestedArchive: requestedArchive,
     ...threadArchiveUpdates,
     ...bulkThreadUpdates,
+    ...lifecycleUpdates,
     ...sidebarGroupUpdates,
     ChangedThreadOptions: ($, { open }) => $.evolve({ threadOptions: open }),
     RequestedDelete: ($, { id }) =>
@@ -455,6 +457,7 @@ export const App = AppNoDeps.pipe(
       CancelThreadRun.layer,
       UploadImage.layer,
       ArchiveThread.layer,
+      ChangeThreadLifecycle.layer,
       UnarchiveThread.layer,
       GetThreadDeletion.layer,
       DeleteThread.layer,

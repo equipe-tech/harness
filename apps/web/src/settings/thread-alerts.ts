@@ -3,7 +3,12 @@ import { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import type { Workspace } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
-import { attentionStatus, isArchived, isWorker } from '../workspace/thread-summary.ts'
+import {
+  attentionStatus,
+  isArchived,
+  isLifecycleHidden,
+  isWorker,
+} from '../workspace/thread-summary.ts'
 import type { Preferences } from './preferences.ts'
 
 type ThreadAlert = {
@@ -13,6 +18,7 @@ type ThreadAlert = {
 
 const ObservedStatus = Schema.Struct({
   archived: Schema.optionalKey(Schema.Boolean),
+  hidden: Schema.optionalKey(Schema.Boolean),
   alert: ThreadSummary.fields.alert,
   status: ThreadSummary.fields.status,
   activity: ThreadSummary.fields.lastActivityAt,
@@ -36,13 +42,14 @@ export const observedThreads = ({ threads }: Workspace): ReadonlyArray<ObservedT
             status: thread.status,
             activity: thread.lastActivityAt,
             archived: isArchived(thread),
+            hidden: isLifecycleHidden(thread),
             ...(thread.alert !== undefined && { alert: thread.alert }),
           },
         ],
   )
 
 export const observedThreadsKey = (threads: ReadonlyArray<ObservedThread>) =>
-  `thread-statuses-${threads.map(({ id, status, activity, archived, alert }) => `${id}:${status}:${activity}:${archived}:${alert === null ? 'none' : alert?.sequence}`).join(',')}`
+  `thread-statuses-${threads.map(({ id, status, activity, archived, hidden, alert }) => `${id}:${status}:${activity}:${archived}:${hidden}:${alert === null ? 'none' : alert?.sequence}`).join(',')}`
 
 export const threadStatuses = (
   threads: ReadonlyArray<ObservedThread>,
@@ -102,7 +109,7 @@ export const threadAlerts = (
 
   return threads.flatMap((row) => {
     const { id, archived } = row
-    const alert = archived ? undefined : alertStatus(previous[id], row)
+    const alert = archived || row.hidden ? undefined : alertStatus(previous[id], row)
 
     return alert === undefined ? [] : [{ id, status: alert }]
   })

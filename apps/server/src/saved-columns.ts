@@ -8,7 +8,7 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
   }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events', 'thread_starts', 'thread_workspace_state', 'thread_quota_resumes', 'provider_quota')
     UNION ALL SELECT name FROM sqlite_schema WHERE type = 'index' AND name IN ('thread_events_lifecycle', ${workspaceWaitIndex})
     UNION ALL SELECT name FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'thread_events' AND name IN ${sql.in(workspaceStateTriggers)}
-    UNION ALL SELECT 'thread_workspace_state.last_terminal' FROM pragma_table_info('thread_workspace_state') WHERE name = 'last_terminal'
+    UNION ALL SELECT 'thread_workspace_state.' || name FROM pragma_table_info('thread_workspace_state') WHERE name IN ('last_terminal', 'last_sequence')
     UNION ALL SELECT 'thread_starts.revision' FROM pragma_table_info('thread_starts') WHERE name = 'revision'
     UNION ALL SELECT 'threads.project' FROM pragma_table_info('threads') WHERE name = 'project'
     UNION ALL SELECT 'threads.read_sequence' FROM pragma_table_info('threads') WHERE name = 'read_sequence'
@@ -21,6 +21,7 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
     UNION ALL SELECT 'threads.title' FROM pragma_table_info('threads') WHERE name = 'title'
     UNION ALL SELECT 'threads.pinned_at' FROM pragma_table_info('threads') WHERE name = 'pinned_at'
     UNION ALL SELECT 'threads.thread_group' FROM pragma_table_info('threads') WHERE name = 'thread_group'
+    UNION ALL SELECT 'threads.lifecycle' FROM pragma_table_info('threads') WHERE name = 'lifecycle'
     UNION ALL SELECT 'projects.removed_at' FROM pragma_table_info('projects') WHERE name = 'removed_at'`.pipe(
     Effect.map((rows) => {
       const names = new Set(rows.map(({ name }) => name))
@@ -37,6 +38,7 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
         workspaceState:
           names.has('thread_workspace_state') &&
           names.has('thread_workspace_state.last_terminal') &&
+          names.has('thread_workspace_state.last_sequence') &&
           workspaceStateTriggers.every((trigger) => names.has(trigger)),
         projects: names.has('threads.project'),
         readSequence: names.has('threads.read_sequence'),
@@ -49,6 +51,7 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
         titles: names.has('threads.title'),
         pins: names.has('threads.pinned_at'),
         groups: names.has('threads.thread_group'),
+        lifecycle: names.has('threads.lifecycle'),
         removals: names.has('projects.removed_at'),
       }
     }),
@@ -88,5 +91,6 @@ export const savedColumns = (
     savedTitle: saved(tables.titles, 't.title'),
     pinnedAt: saved(tables.pins, 't.pinned_at'),
     threadGroup: saved(tables.groups, 't.thread_group'),
+    lifecycle: saved(tables.lifecycle, 't.lifecycle'),
   }
 }

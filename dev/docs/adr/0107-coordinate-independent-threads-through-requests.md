@@ -122,3 +122,7 @@ A build that stores groups without icons can open the same database:
 - [ADR-0011](0011-keep-one-history-and-cache-provider-sessions.md) and [ADR-0023](0023-park-runs-for-user-questions.md) define the history and parked-run boundaries.
 - [Worker delegation](../../../packages/agent-loop/src/task-delegation.ts) and [background completions](../../../apps/server/src/background-completions.ts) show the existing input identities and the distinction between silent progress and a follow-up.
 - Design references only: [attempt identity and progress](https://github.com/stablyai/orca/blob/19d4c9fdcdacacf80b4deb595f372ae19617e313/docs/site/content/docs/cli/orchestration.mdx), [group membership](https://github.com/pingdotgg/t3code/blob/adf6f4d11ae2c6dfd182823dd9a4199c2464df2f/apps/server/src/mcp/spawnGroup.ts) and [attribution of results](https://github.com/n8n-io/werk/blob/ce9c0067b2f5ae814cf628d56d3a3f6ea594fad7/packages/host/src/threads/report-back.ts). No external implementation or protocol is required.
+
+## Notes
+
+- 2026-12-24: [ADR-0108](0108-complete-and-snooze-threads-without-archiving-them.md) adds completion and reopening under the existing management grant. Neither group membership nor contact alone grants those actions. New input can still reach a completed or snoozed recipient under the ordinary delivery rules.

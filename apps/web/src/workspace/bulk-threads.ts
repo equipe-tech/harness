@@ -8,7 +8,7 @@ import type { WatchedWorkspace } from './services/WorkspaceClient.ts'
 import { attentionQueue, filteredInbox, sidebarLists } from './sidebar-order.ts'
 import { selectableThread, SidebarSelection } from './sidebar-selection.ts'
 import { threadReadRequest } from './thread-read.ts'
-import { archiveState, canMarkUnread } from './thread-summary.ts'
+import { archiveState, canMarkUnread, isLifecycleHidden } from './thread-summary.ts'
 
 export const BulkAction = Schema.Literals(['Pin', 'Unpin', 'MarkRead', 'MarkUnread', 'Archive'])
 
@@ -16,12 +16,14 @@ export type BulkAction = typeof BulkAction.Type
 
 const BulkPlan = Schema.Struct({
   action: BulkAction,
+  completedOnly: Schema.optionalKey(Schema.Literal(true)),
   selection: Schema.NullOr(SidebarSelection),
   items: Schema.Array(
     Schema.Struct({
       id: ThreadId,
       title: Schema.String,
       blocked: Schema.NullOr(Schema.String),
+      lifecycleRevision: Schema.optionalKey(Schema.String),
       readSequence: Schema.NullOr(Schema.Natural),
     }),
   ),
@@ -68,8 +70,33 @@ const blockedReason: Record<BulkAction, (row: ThreadSummary) => string | null> =
   Archive: (row) => (archiveState(row, undefined).archiveDisabled ? 'Run still open' : null),
 }
 
-const matches = (row: ThreadSummary, project: string, group: string | null) =>
-  selectableThread(row) && row.project === project && (row.group?.id ?? null) === group
+const inView = (row: ThreadSummary, { view, search }: AppModel) => {
+  if (search !== null) {
+    return true
+  }
+
+  if (view === 'Completed' || view === 'Snoozed') {
+    return row.lifecycle?.state === view
+  }
+
+  return (
+    !isLifecycleHidden(row) ||
+    (view === 'Activity' && row.lifecycle?.state === 'Snoozed' && row.status === 'Running')
+  )
+}
+
+const matches = (
+  row: ThreadSummary,
+  project: string,
+  group: string | null,
+  model: AppModel,
+  completedOnly: boolean,
+) =>
+  selectableThread(row) &&
+  row.project === project &&
+  (row.group?.id ?? null) === group &&
+  model.archives[row.id]?.target !== 'Archived' &&
+  (completedOnly ? row.lifecycle?.state === 'Completed' : inView(row, model))
 
 const changeInProgress = ({ archives, threadChanges }: AppModel, scope: 'All' | 'Read') => {
   const busy = new Set(
@@ -85,6 +112,7 @@ export const bulkTargets = (
   workspace: typeof WatchedWorkspace.Type,
   model: AppModel,
   selection: SidebarSelection,
+  completedOnly = false,
 ) => {
   if (workspace.preview || workspace.reconnecting || selection.expectedMemberships.length === 0) {
     return null
@@ -99,8 +127,7 @@ export const bulkTargets = (
     if (
       !row ||
       targets.has(thread) ||
-      !matches(row, selection.project, group) ||
-      model.archives[thread]?.target === 'Archived'
+      !matches(row, selection.project, group, model, completedOnly)
     ) {
       return null
     }
@@ -113,9 +140,11 @@ export const bulkTargets = (
   return (action: BulkAction): BulkPlan => ({
     selection,
     action,
+    ...(completedOnly && { completedOnly }),
     items: Array.from(targets.values(), (row) => ({
       id: row.id,
       title: row.title,
+      ...(action === 'Archive' && row.lifecycle && { lifecycleRevision: row.lifecycle.revision }),
       blocked: busy(row.id) ? 'Change in progress' : blockedReason[action](row),
       readSequence: action === 'MarkRead' ? (threadReadRequest(row)?.sequence ?? null) : null,
     })),

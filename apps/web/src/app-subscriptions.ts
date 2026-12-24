@@ -63,7 +63,13 @@ const escapeShortcut = ({ model, props, queries }: SubscriptionScope) => {
 
   return message === undefined
     ? []
-    : [{ key: 'Escape', whileTyping: message._tag === 'PressedEscape', message }]
+    : [
+        {
+          key: 'Escape',
+          whileTyping: message._tag === 'PressedEscape' || message._tag === 'DismissedLifecycle',
+          message,
+        },
+      ]
 }
 
 const stepsThreads = ({ model, props, queries }: SubscriptionScope) =>

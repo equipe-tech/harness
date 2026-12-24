@@ -61,3 +61,7 @@ The agent does not wake by itself when a check fails or a review arrives. That a
 - [GitHub reads and writes](../../../apps/server/src/github-pull-requests.ts)
 - [Pull request service](../../../apps/server/src/pull-requests.ts)
 - [T3 Code at `fb88a6e`](https://github.com/pingdotgg/t3code/tree/fb88a6e901125c25f3f35ad2a15c25656ef3d597) (MIT) and [Paradev at `78569db`](https://github.com/ParadevAI/Paradev/tree/78569db302cef03221bc946555f13668ea7da999) (MIT): links that survive an unlink, native and inferred stacks, tiered reads, one action per state, and head checks before a merge. No source code was copied.
+
+## Notes
+
+- 2026-12-24: [ADR-0108](0108-complete-and-snooze-threads-without-archiving-them.md) uses saved observations for optional thread completion. A sweep can request a missing merge time for a manual link without resuming regular polling of ended pull requests. Completion never archives the thread.

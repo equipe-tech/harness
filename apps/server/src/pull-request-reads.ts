@@ -1,3 +1,4 @@
+import type { ThreadId } from '@harness/contracts/ids'
 import type {
   PullRequest,
   PullRequestHold,
@@ -61,8 +62,9 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
   const github = yield* GitHubPullRequests
   const scope = yield* Effect.scope
   const readAt = new Map<string, number>()
-  const answered = new Set<string>()
-  const requests = new Set<string>()
+  const answered = new Map<string, boolean>()
+  const requests = new Map<string, 'Auto'>()
+  const mergeTimes = new Set<string>()
   const floors = new Map<string, number>()
   const merges = new Map<string, Merge>()
   const publishing = yield* Semaphore.make(1)
@@ -126,11 +128,11 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     return [...found.values()]
   }
 
-  const readState = ({ key }: ReadTarget, asked: ReadonlySet<string>): ReadState => {
-    const moved = requests.has(key) ? 'Auto' : undefined
-
-    return { readAt: readAt.get(key), request: asked.has(key) ? 'Manual' : moved }
-  }
+  const readState = ({ key }: ReadTarget, asked: ReadonlySet<string>): ReadState => ({
+    readAt: readAt.get(key),
+    request: asked.has(key) ? 'Manual' : requests.get(key),
+    mergeTime: mergeTimes.has(key),
+  })
 
   const failed = Effect.fnUntraced(function* (state: Repository, hold: PullRequestHold) {
     const now = yield* Clock.currentTimeMillis
@@ -157,6 +159,10 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
       }
 
       yield* store.observe(pullRequest)
+
+      if (pullRequest.state !== 'Merged' || pullRequest.mergedAt !== undefined) {
+        mergeTimes.delete(key)
+      }
 
       floors.set(key, Math.max(epoch, floors.get(key) ?? 0))
 
@@ -257,7 +263,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     const result = yield* Effect.result(github.observe(state.repository, query))
 
     for (const branch of query.branches) {
-      answered.add(branchKey(state.key, branch))
+      answered.set(branchKey(state.key, branch), false)
     }
 
     yield* Effect.uninterruptible(
@@ -265,6 +271,12 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
         ? failed(state, result.failure.hold)
         : apply(state, query, epoch, result.success),
     )
+
+    if (Result.isSuccess(result)) {
+      for (const branch of result.success.branches.keys()) {
+        answered.set(branchKey(state.key, branch), true)
+      }
+    }
 
     return result
   })
@@ -301,6 +313,8 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
 
         for (const { key } of selected) {
           requests.delete(key)
+
+          mergeTimes.delete(key)
 
           readAt.set(key, now)
         }
@@ -368,7 +382,22 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
       ),
     want: (checkout: ThreadCheckout) => {
       for (const { key } of readTargets(checkout, store)) {
-        requests.add(key)
+        requests.getOrInsert(key, 'Auto')
+      }
+    },
+    requestMergeTime: (id: ThreadId) => {
+      for (const [key, link] of store.links(id)) {
+        if (link.dismissed || link.source !== 'Manual' || mergeTimes.has(key)) {
+          continue
+        }
+
+        const snapshot = store.observation(link)
+
+        if (snapshot?.state === 'Merged' && snapshot.mergedAt === undefined) {
+          mergeTimes.add(key)
+
+          audience.wake()
+        }
       }
     },
     invalidate: (keys: ReadonlyArray<string>) => {
@@ -376,10 +405,12 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
         floors.set(key, ++latestEpoch)
       }
     },
-    checked: (checkout: ThreadCheckout) =>
+    checked: (checkout: ThreadCheckout, requireSuccess = false) =>
       checkout.read &&
       readTargets(checkout, store).every(
-        ({ branch, key, facts }) => branch === undefined || facts.ended || answered.has(key),
+        ({ branch, key, facts }) =>
+          branch === undefined ||
+          (requireSuccess ? (answered.get(key) ?? facts.ended) : facts.ended || answered.has(key)),
       ),
   }
 })

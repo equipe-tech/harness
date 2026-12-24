@@ -476,6 +476,41 @@ test('orders archive and Undo receipts against the live workspace even when both
   expect(result.snapshot.threads.map(({ archivedAt }) => archivedAt)).toEqual([undefined])
 })
 
+test('ArchiveCompletedThread rejects a completion that no longer matches and leaves the thread in place', async () => {
+  const result = await Effect.runPromise(
+    servedScenario(({ rpc, url, project }) =>
+      Effect.gen(function* () {
+        const id = yield* rpc.CreateThread({
+          inputId: InputId.make('archive-completed'),
+          text: 'Keep working',
+          project,
+          checkout: { _tag: 'NewWorktree', base: 'main' },
+          model: 'stub',
+          thinking: 'low',
+          speed: 'standard',
+        })
+
+        yield* settled(url, id)
+
+        const refused = yield* Effect.flip(
+          rpc.ArchiveCompletedThread({ id, completedRevision: 'reviewed' }),
+        )
+
+        const fs = yield* FileSystem.FileSystem
+
+        return {
+          refused,
+          archivedAt: (yield* rpc.GetThread({ id })).archivedAt,
+          checkout: yield* fs.exists(yield* cwdOf(id)),
+        }
+      }),
+    ),
+  )
+
+  expect(result).toMatchObject({ refused: { reason: 'DeletionChanged' }, checkout: true })
+  expect(result.archivedAt).toBeUndefined()
+})
+
 test('a reply over SubmitThreadInput reopens an archived thread, and a retry of saved input does not', async () => {
   const observed = await Effect.runPromise(
     servedScenario(({ rpc, url, project }) =>

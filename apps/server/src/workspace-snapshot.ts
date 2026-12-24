@@ -8,6 +8,7 @@ import { Effect, Order, Schema } from 'effect'
 
 import type { MeterSources } from './workspace-meters.ts'
 import { EventRow } from './workspace-thread-rows.ts'
+import type { ActiveEventRow } from './workspace-thread-rows.ts'
 import {
   startingSummary,
   ThreadRow,
@@ -27,6 +28,7 @@ export const toEvent = ({ sequence, recordedAt, data }: typeof EventRow.Type): T
 
 const ProjectedThreadRow = Schema.Struct({
   ...ThreadRow.fields,
+  lifecycleSequence: Schema.Natural,
   lastActivityAt: RecordedAt,
   settledKind: Schema.Literals(['Done', 'Idle', 'Active']),
   completedSequence: Schema.NullOr(ThreadSequence),
@@ -37,19 +39,9 @@ type ProjectedThreadRow = typeof ProjectedThreadRow.Type
 
 export type ActiveThreadTarget = Pick<ProjectedThreadRow, 'id' | 'readSequence'>
 
-export type ActiveThreadActivity = SummaryStatus & {
-  readonly lastActivityAt: number | null
-  readonly derivedTitle: string | null
-}
+export type ActiveThreadActivity = SummaryStatus & Omit<ActiveEventRow, 'id' | 'runEvents'>
 
-type EventActivityRow = {
-  readonly id: ThreadId
-  readonly derivedTitle: string | null
-  readonly lastActivityAt: number | null
-  readonly lifecycle: string
-}
-
-const activityOf = (row: EventActivityRow, status: SummaryStatus) =>
+const activityOf = (row: ActiveEventRow, status: SummaryStatus) =>
   [
     row.id,
     {
@@ -58,13 +50,15 @@ const activityOf = (row: EventActivityRow, status: SummaryStatus) =>
       runStartedAt: status.runStartedAt,
       lastActivityAt: row.lastActivityAt,
       derivedTitle: row.derivedTitle,
+      lifecycle: row.lifecycle,
+      lifecycleSequence: row.lifecycleSequence,
     },
   ] as const
 
 export const resolveActiveRows = <R, E>(
   targets: ReadonlyArray<ActiveThreadTarget>,
-  rows: ReadonlyArray<EventActivityRow>,
-  findEventActivity: (id: ThreadId) => Effect.Effect<EventActivityRow, E>,
+  rows: ReadonlyArray<ActiveEventRow>,
+  findEventActivity: (id: ThreadId) => Effect.Effect<ActiveEventRow, E>,
   isLive: (id: ThreadId) => Effect.Effect<boolean | null, never, R>,
   statusOf: (
     target: ActiveThreadTarget,
@@ -80,7 +74,7 @@ export const resolveActiveRows = <R, E>(
     (row) =>
       Effect.gen(function* () {
         const readSequence = readSequences.get(row.id) ?? 0
-        const history = (yield* decodeLifecycle(row.lifecycle)).map(toEvent)
+        const history = (yield* decodeLifecycle(row.runEvents)).map(toEvent)
         const target = { id: row.id, readSequence }
 
         if (continuouslyOwned(row.id)) {
@@ -97,9 +91,9 @@ export const resolveActiveRows = <R, E>(
         const current = yield* findEventActivity(row.id)
 
         const latest =
-          current.lifecycle === row.lifecycle
+          current.runEvents === row.runEvents
             ? history
-            : (yield* decodeLifecycle(current.lifecycle)).map(toEvent)
+            : (yield* decodeLifecycle(current.runEvents)).map(toEvent)
 
         return activityOf(current, (yield* statusOf(target, latest, liveBefore)).status)
       }).pipe(
@@ -137,12 +131,7 @@ const activeSummary = (
 ): ThreadSummary =>
   activity === undefined
     ? toProjectedSummary(sources, row, { status: 'Failed', alert: null, runStartedAt: null })
-    : toProjectedSummary(
-        sources,
-        { ...row, lastActivityAt: activity.lastActivityAt },
-        activity,
-        activity.derivedTitle,
-      )
+    : toProjectedSummary(sources, { ...row, ...activity }, activity, activity.derivedTitle)
 
 const assembleSummaries = (
   sources: MeterSources,

@@ -24,6 +24,7 @@ import { threadAlertText } from './thread-alert-text.ts'
 import { makeThreadRowReads } from './thread-row-reads.ts'
 import { noMeterSources } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
+import { SavedRevision } from './workspace-thread-revision.ts'
 import { ThreadRow, ThreadStart } from './workspace-thread-summary.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { makeThreadViewReads } from './workspace-view-reads.ts'
@@ -43,35 +44,22 @@ const SavedThread = Schema.Struct({
   readOnly: Schema.NullOr(Schema.BooleanFromBit),
 })
 
-const ActivityRow = Schema.Struct({
-  ...ThreadRow.fields,
+const activityFields = {
   lastActivityAt: RecordedAt,
-  lifecycle: Schema.String,
-})
+  lifecycleSequence: Schema.Natural,
+  runEvents: Schema.String,
+}
+
+const ActivityRow = Schema.Struct({ ...ThreadRow.fields, ...activityFields })
 
 const ActiveEventRow = Schema.Struct({
   id: ThreadId,
   derivedTitle: Schema.NullOr(Schema.String),
-  lastActivityAt: RecordedAt,
-  lifecycle: Schema.String,
+  lifecycle: ThreadRow.fields.lifecycle,
+  ...activityFields,
 })
 
-const SavedRevision = Schema.Struct({
-  resume: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  sequence: Schema.Natural,
-  readSequence: Schema.Natural,
-  model: Schema.NullOr(Schema.String),
-  thinking: Schema.NullOr(Schema.String),
-  speed: Schema.NullOr(Schema.String),
-  account: Schema.NullOr(Schema.String),
-  archivedAt: Schema.NullOr(Schema.Natural),
-  savedTitle: Schema.NullOr(Schema.String),
-  pinnedAt: Schema.NullOr(Schema.Natural),
-  threadGroup: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  projectName: Schema.NullOr(Schema.String),
-})
-
-export type SavedRevision = typeof SavedRevision.Type
+export type ActiveEventRow = typeof ActiveEventRow.Type
 
 const threadQueries = (
   sql: SqlClient.SqlClient,
@@ -95,7 +83,7 @@ const threadQueries = (
   const threadFields = sql`
     t.id, t.cwd, ${project} AS project, ${projectName} AS projectName, t.model, t.thinking, ${title} AS title,
     ${readSequence} AS readSequence, ${coordinator} AS coordinator, ${archivedAt} AS archivedAt,
-    ${columns.pinnedAt} AS pinnedAt, ${columns.threadGroup} AS threadGroup
+    ${columns.pinnedAt} AS pinnedAt, ${columns.threadGroup} AS threadGroup, ${columns.lifecycle} AS lifecycle
   `
 
   const tag = sql`CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') END`
@@ -132,13 +120,15 @@ const threadQueries = (
       : sql`'[]'`
   }
 
-  const activityFields = tables.events
-    ? sql`
-    (SELECT CASE WHEN typeof(${recordedAt}) = 'integer' AND ${recordedAt} BETWEEN 0 AND ${Number.MAX_SAFE_INTEGER}
-      THEN ${recordedAt} END FROM thread_events WHERE thread_id = t.id ORDER BY sequence DESC LIMIT 1) AS lastActivityAt,
-    ${runLifecycle(sql`t.id`)} AS lifecycle
-  `
-    : sql`NULL AS lastActivityAt, '[]' AS lifecycle`
+  const lastTime = tables.events
+    ? sql`(SELECT CASE WHEN typeof(${recordedAt}) = 'integer' AND ${recordedAt} BETWEEN 0 AND ${Number.MAX_SAFE_INTEGER}
+      THEN ${recordedAt} END FROM thread_events WHERE thread_id = t.id ORDER BY sequence DESC LIMIT 1)`
+    : sql`NULL`
+
+  const runEvents = runLifecycle(sql`t.id`)
+
+  const activity = sql`${lastTime} AS lastActivityAt, ${lastSequence} AS lifecycleSequence,
+    ${runEvents} AS runEvents`
 
   const starts = SqlSchema.findAll({
     Request: Schema.UndefinedOr(Schema.Array(ThreadId)),
@@ -159,7 +149,7 @@ const threadQueries = (
     Request: Schema.Void,
     Result: ActivityRow,
     execute: () =>
-      sql`SELECT ${threadFields}, ${activityFields} FROM threads t WHERE ${columns.listed} AND ${submitted}
+      sql`SELECT ${threadFields}, ${activity} FROM threads t WHERE ${columns.listed} AND ${submitted}
         ORDER BY ${project}, t.id`,
   })
 
@@ -181,6 +171,8 @@ const threadQueries = (
         ${projectedTitle} AS title, ${readSequence} AS readSequence, ${coordinator} AS coordinator,
         ${archivedAt} AS archivedAt, ${columns.pinnedAt} AS pinnedAt,
         ${columns.threadGroup} AS threadGroup,
+        ${columns.lifecycle} AS lifecycle,
+        ${tables.events ? sql`COALESCE(ws.last_sequence, 0)` : sql`0`} AS lifecycleSequence,
         ${tables.events ? sql`ws.last_activity_at` : sql`NULL`} AS lastActivityAt,
         ${tables.events ? sql`COALESCE(ws.settled_kind, 'Idle')` : sql`'Idle'`} AS settledKind,
         ${tables.events ? sql`ws.completed_sequence` : sql`NULL`} AS completedSequence,
@@ -191,37 +183,26 @@ const threadQueries = (
       ORDER BY ${project}, t.id
     `
 
-  const eventActivity = (id: Statement.Fragment) => {
-    const derived = tables.events
-      ? sql`(SELECT text FROM (${firstAcceptedInput(sql, id)}))`
-      : sql`NULL`
-
-    const lastTime = tables.events
-      ? sql`(SELECT CASE WHEN typeof(${recordedAt}) = 'integer' AND ${recordedAt} BETWEEN 0 AND ${Number.MAX_SAFE_INTEGER}
-          THEN ${recordedAt} END FROM thread_events WHERE thread_id = ${id} ORDER BY sequence DESC LIMIT 1)`
-      : sql`NULL`
-
-    return sql`${derived} AS derivedTitle, ${lastTime} AS lastActivityAt, ${runLifecycle(id)} AS lifecycle`
-  }
+  const eventActivity = sql`t.id, ${derivedTitle} AS derivedTitle, ${columns.lifecycle} AS lifecycle, ${activity}`
 
   const listByIds = SqlSchema.findAll({
     Request: Schema.Array(ThreadId),
     Result: ActiveEventRow,
     execute: (ids) =>
-      sql`SELECT item.value AS id, ${eventActivity(sql`item.value`)} FROM json_each(${JSON.stringify(ids)}) item`,
+      sql`SELECT ${eventActivity} FROM json_each(${JSON.stringify(ids)}) item
+        JOIN threads t ON t.id = item.value`,
   })
 
   const findEventActivity = SqlSchema.findOne({
     Request: ThreadId,
     Result: ActiveEventRow,
-    execute: (id) => sql`SELECT ${id} AS id, ${eventActivity(sql`${id}`)}`,
+    execute: (id) => sql`SELECT ${eventActivity} FROM threads t WHERE t.id = ${id}`,
   })
 
   const findActivity = SqlSchema.findOne({
     Request: ThreadId,
     Result: ActivityRow,
-    execute: (id) =>
-      sql`SELECT ${threadFields}, ${activityFields} FROM threads t WHERE t.id = ${id}`,
+    execute: (id) => sql`SELECT ${threadFields}, ${activity} FROM threads t WHERE t.id = ${id}`,
   })
 
   const find = SqlSchema.findAll({
@@ -242,11 +223,11 @@ const threadQueries = (
       speed: SavedThread.fields.speed,
       coordinator: ThreadRow.fields.coordinator,
       sequence: Schema.Natural,
-      lifecycle: Schema.String,
+      runEvents: Schema.String,
     }),
     execute: (ids) => sql`
       SELECT t.id, t.cwd, t.model, t.thinking, t.speed, ${coordinator} AS coordinator,
-        ${lastSequence} AS sequence, ${runLifecycle(sql`t.id`)} AS lifecycle
+        ${lastSequence} AS sequence, ${runEvents} AS runEvents
       FROM threads t WHERE t.id IN ${sql.in(ids)}
     `,
   })
@@ -259,7 +240,7 @@ const threadQueries = (
         t.speed, ${account} AS account, ${archivedAt} AS archivedAt,
         ${columns.resume} AS resume,
         ${columns.savedTitle} AS savedTitle, ${columns.pinnedAt} AS pinnedAt,
-        ${columns.threadGroup} AS threadGroup,
+        ${columns.threadGroup} AS threadGroup, ${columns.lifecycle} AS lifecycle,
         ${projectName} AS projectName
         FROM threads t WHERE t.id IN ${sql.in(ids)}`,
   })

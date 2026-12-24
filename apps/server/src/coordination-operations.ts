@@ -15,8 +15,9 @@ import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
+import { makeThreadLifecycle } from '@harness/thread-runtime/thread-lifecycle'
 import { threadRunProbe } from '@harness/thread-runtime/thread-runtime'
-import { Effect, Option, Schema } from 'effect'
+import { Effect, Option, Schema, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { savedTables } from './saved-columns.ts'
@@ -56,9 +57,20 @@ const select = Effect.fnUntraced(function* (
     const input = yield* listInput(args)
     const query = input.query?.trim().toLowerCase()
 
-    return entries
-      .filter((entry) => !query || search(entry, query))
-      .slice(0, Math.min(limit, input.limit ?? limit))
+    const count = Math.min(limit, input.limit ?? limit)
+
+    const matches = entries.filter(
+      (entry) =>
+        (!query || search(entry, query)) &&
+        (input.lifecycle === undefined || entry.observed?.lifecycle === input.lifecycle) &&
+        (input.group === undefined || (entry.group?.id ?? null) === input.group),
+    )
+
+    return {
+      selected: input.status ? matches : matches.slice(0, count),
+      status: input.status,
+      count,
+    }
   }
 
   const { threads } = yield* statusInput(args)
@@ -69,7 +81,7 @@ const select = Effect.fnUntraced(function* (
     return yield* unavailable()
   }
 
-  return selected
+  return { selected, status: undefined, count: limit }
 })
 
 const decodeEvents = Schema.decodeUnknownEffect(Schema.Array(EventRow))
@@ -316,7 +328,11 @@ const inspect = Effect.fnUntraced(function* (
   name: string,
   args: Schema.Json,
 ) {
-  const selected = yield* select(yield* coordination.directory(source), name, args)
+  const { selected, status, count } = yield* select(
+    yield* coordination.directory(source),
+    name,
+    args,
+  )
 
   if (!selected.length) {
     return JSON.stringify({ threads: [] })
@@ -329,10 +345,9 @@ const inspect = Effect.fnUntraced(function* (
     const sent = details && tables.events ? yield* sentRequests(sql, source, selected) : undefined
     const probe = yield* threadRunProbe(database)
 
-    return yield* Effect.forEach(
-      selected,
-      (entry) =>
-        Effect.gen(function* () {
+    return yield* Stream.fromIterable(selected).pipe(
+      Stream.mapEffect(
+        Effect.fnUntraced(function* (entry) {
           const active = probe
             ? probe(entry.id).pipe(Effect.orElseSucceed(() => null))
             : Effect.succeed(false)
@@ -348,19 +363,47 @@ const inspect = Effect.fnUntraced(function* (
               )
             : { status: 'Idle', ...(details && { requests: [] }) }
 
-          return [entry.id, state] as const
+          return [entry.id, { state, observed: entry.observed }] as const
         }),
-      { concurrency: 4 },
+        { concurrency: 4 },
+      ),
+      Stream.filter(([, { state }]) => !status || state.status === status),
+      Stream.take(count),
+      Stream.runCollect,
     )
   }).pipe(Effect.provide([threadDatabaseReader(database), BunFileSystem.layer]))
 
-  const latest = yield* select(yield* coordination.directory(source), name, args)
+  const { selected: latest } = yield* select(yield* coordination.directory(source), name, args)
   const byId = new Map(progress)
 
-  const threads = latest.flatMap(({ readSequence: _, ...thread }) => {
-    const state = byId.get(thread.id)
+  const threads = latest.flatMap(({ id, location, pinned, title, group, readOnly, observed }) => {
+    const result = byId.get(id)
 
-    return state ? [{ ...thread, ...state }] : []
+    if (!result) {
+      return []
+    }
+
+    const snapshot = observed && result.observed
+
+    return [
+      {
+        id,
+        location,
+        pinned,
+        title,
+        group,
+        ...result.state,
+        ...(snapshot && {
+          ...snapshot,
+          canComplete:
+            !readOnly &&
+            !pinned &&
+            snapshot.lifecycle === 'Active' &&
+            result.state.status === 'Idle',
+          canReopen: !readOnly && snapshot.lifecycle === 'Completed',
+        }),
+      },
+    ]
   })
 
   return JSON.stringify({ threads })
@@ -373,23 +416,35 @@ export const makeCoordinationOperations = (
   changes: ThreadChanges,
 ): ((source: ThreadId, name: string, args: Schema.Json) => Effect.Effect<string, ToolFailure>) => {
   const coordination = makeCoordination(database)
+  const lifecycle = makeThreadLifecycle(database)
 
   const organize = Effect.fnUntraced(function* (source: ThreadId, args: Schema.Json) {
-    const { thread, action, title } = yield* organizeInput(args)
+    const input = yield* organizeInput(args)
+    const { thread, action } = input
 
     yield* coordination.authorizeOrganization(source, thread)
 
     if (action === 'archive') {
-      yield* archive.archive(thread, source)
+      yield* archive.archive(thread, { source })
 
       changes.publishArchive(thread)
     } else {
-      if (action === 'rename') {
-        if (!title) {
+      if (action === 'complete' || action === 'reopen') {
+        yield* lifecycle.change(
+          {
+            id: thread,
+            sequence: input.sequence,
+            revision: input.revision,
+            change: { _tag: action === 'complete' ? 'Complete' : 'Reopen' },
+          },
+          { source },
+        )
+      } else if (action === 'rename') {
+        if (!input.title) {
           return yield* unavailable()
         }
 
-        yield* organization.rename(thread, title, source)
+        yield* organization.rename(thread, input.title, source)
       } else {
         yield* organization.pin(thread, action === 'pin', source)
       }

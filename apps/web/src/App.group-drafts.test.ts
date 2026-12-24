@@ -2,13 +2,15 @@ import { expect, test } from 'bun:test'
 
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
-import { Story } from 'effect/ui/testing'
+import { Locator, Story } from 'effect/ui/testing'
 
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
+import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
 import { blankNewChatDraft } from './workspace/new-chat-draft.ts'
 import { SaveNewChatDraft } from './workspace/saved-drafts.ts'
 
@@ -192,6 +194,60 @@ test('failed discard keeps the orphan and a late retry cannot erase a newer edit
   expect(story.pending[0]?.command.args).toMatchObject({
     draft: { project: '/atlas', group: 'alpha', message: { text: 'Revised' } },
   })
+})
+
+const draftScene = (threads: ReadonlyArray<ThreadSummary>) =>
+  HtmlScene.start(AppNoDeps, {
+    selected: null,
+    initialGroupDrafts: [draft('Original', alpha)],
+  })
+    .mounted(RailWidth)
+    .loaded('workspace', { preview: false, threads })
+
+test('a draft of a group with only completed and snoozed threads reopens from New chat', () => {
+  const row: ThreadSummary = {
+    id: ThreadId.make('done'),
+    project: '/atlas',
+    projectName: 'Atlas',
+    provider: 'Codex',
+    title: 'Released',
+    lastActivityAt: null,
+    status: 'Idle',
+    group: { id: 'alpha', name: 'Release' },
+  }
+
+  const completed: ThreadSummary = {
+    ...row,
+    lifecycle: { state: 'Completed', revision: 'done-1', at: 1 },
+  }
+
+  const later: ThreadSummary = {
+    ...row,
+    id: ThreadId.make('later'),
+    lifecycle: { state: 'Snoozed', revision: 'later-1', at: 2 },
+  }
+
+  const recovered = HtmlLocator.role('button', { name: /Original/ })
+
+  draftScene([row, later])
+    .keepPending('thread')
+    .keepPending('recentThread')
+    .expectMount(sidebarDrag([row], null, AppMessage.DroppedThreads))
+    .click(HtmlLocator.role('button', { name: 'New chat' }))
+    .expect(HtmlLocator.role('heading', { name: 'New chat' }))
+    .toExist()
+    .expect(recovered)
+    .toBeAbsent()
+
+  const scene = draftScene([completed, later])
+
+  expect(scene.all(Locator.className('draft-recovery')).map(Locator.textOf)).toEqual([
+    'Drafts from groups without active threadsAtlas · ReleaseOriginalOpen draft',
+  ])
+
+  scene.keepPending('projects').click(recovered)
+
+  expect(scene.all(Locator.className('draft-recovery'))).toEqual([])
 })
 
 test('a discard that finds a newer copy keeps the editor open and explains why', () => {

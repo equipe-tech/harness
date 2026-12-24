@@ -5,6 +5,7 @@ import { Command } from 'effect/ui'
 import { bulkThreadUpdates } from './app-bulk-threads.ts'
 import { startedChat } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
+import { lifecycleUpdates } from './app-lifecycle.ts'
 import { liveSidebar, selectedId } from './app-queries.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
@@ -12,10 +13,11 @@ import { shownThreadId } from './app-thread-navigation.ts'
 import { ChangeCoordination } from './settings/components/CoordinationSection.ts'
 import { bulkPending, bulkTargets } from './workspace/bulk-threads.ts'
 import type { GroupAction } from './workspace/sidebar-groups.ts'
-import { groupRequest, membershipRequest } from './workspace/sidebar-groups.ts'
+import { groupLifecycle, groupRequest, membershipRequest } from './workspace/sidebar-groups.ts'
 import { sidebarOrder } from './workspace/sidebar-order.ts'
 import { pickSelection, selectableThread } from './workspace/sidebar-selection.ts'
 import type { SidebarSelection } from './workspace/sidebar-selection.ts'
+import { isLifecycleHidden } from './workspace/thread-summary.ts'
 
 type Update = Parameters<typeof startedChat>[0]
 
@@ -39,13 +41,18 @@ const visibleWorkspace = ($: Update) => {
   return liveSidebar(workspace.value, $.queries.thread, selected, $.model.threadChanges)
 }
 
-const locked = ({ groupPending, bulkThreads }: AppModel) =>
-  groupPending || bulkPending(bulkThreads) || bulkThreads?.phase === 'Review'
+const locked = ({ groupPending, bulkThreads, lifecycleBatch }: AppModel) =>
+  groupPending ||
+  bulkPending(bulkThreads) ||
+  bulkThreads?.phase === 'Review' ||
+  lifecycleBatch?.phase === 'Pending'
 
 export const groupingAvailable = (workspace: Update['queries']['workspace'], model: AppModel) =>
   currentWorkspace(workspace) !== undefined && !locked(model)
 
 const closePanel = { groupMenu: null, threadMenu: null, groupEditor: null, groupError: null }
+
+const startPanel = { ...closePanel, lifecycleBatch: null }
 
 const submitGroup = ($: Update, request: typeof GroupThreads.Type) => {
   if (locked($.model)) {
@@ -55,7 +62,7 @@ const submitGroup = ($: Update, request: typeof GroupThreads.Type) => {
   const workspace = visibleWorkspace($)
 
   if (!workspace) {
-    return $.evolve({ groupError: 'Unavailable' })
+    return $.evolve({ lifecycleBatch: null, groupError: 'Unavailable' })
   }
 
   const { expectedMemberships, project } = request
@@ -67,7 +74,7 @@ const submitGroup = ($: Update, request: typeof GroupThreads.Type) => {
       !first ||
       !bulkTargets(workspace, $.model, { project, expectedMemberships, anchor: first.thread })
     ) {
-      return $.evolve({ groupError: 'InvalidSettings' })
+      return $.evolve({ lifecycleBatch: null, groupError: 'InvalidSettings' })
     }
   }
 
@@ -75,6 +82,7 @@ const submitGroup = ($: Update, request: typeof GroupThreads.Type) => {
 
   return $.evolve({
     groupPending: true,
+    lifecycleBatch: null,
     groupSequence: sequence,
     groupError: null,
     threadMenu: null,
@@ -107,7 +115,7 @@ const chooseGroup = (
   }
 
   return $.evolve({
-    ...closePanel,
+    ...startPanel,
     selection,
     groupEditor:
       action === 'Move'
@@ -116,24 +124,33 @@ const chooseGroup = (
   })
 }
 
+type GroupPick = Extract<typeof AppMessage.Type, { _tag: 'PickedGroupAction' }>
+
 const groupTarget = (
   workspace: NonNullable<ReturnType<typeof visibleWorkspace>>,
   archives: AppModel['archives'],
-  project: string,
-  group: string,
+  { project, group, action, ids }: GroupPick,
 ) => {
   const members = workspace.threads.filter(
     (row) => row.project === project && row.group?.id === group && row.coordinator === undefined,
   )
 
+  const captured = ids && new Set(ids)
+
   const rows = members.filter(
-    (row) => selectableThread(row) && archives[row.id]?.target !== 'Archived',
+    (row) =>
+      selectableThread(row) &&
+      archives[row.id]?.target !== 'Archived' &&
+      (!captured || captured.has(row.id)) &&
+      (action === 'ArchiveCompleted'
+        ? row.lifecycle?.state === 'Completed'
+        : !isLifecycleHidden(row)),
   )
 
   const [first] = rows
   const original = first?.group
 
-  if (!first || !original) {
+  if (!first || !original || (ids && ids.length !== rows.length)) {
     return undefined
   }
 
@@ -146,20 +163,20 @@ const groupTarget = (
   return { members, original, selection }
 }
 
-const pickedGroupAction = AppDef.update('PickedGroupAction', ($, { project, group, action }) => {
+const pickedGroupAction = AppDef.update('PickedGroupAction', ($, pick) => {
   const workspace = visibleWorkspace($)
 
   if (!workspace || locked($.model)) {
-    return $.evolve({ groupMenu: null })
+    return $.evolve({ groupMenu: null, threadMenu: null })
   }
 
-  const target = groupTarget(workspace, $.model.archives, project, group)
+  const target = groupTarget(workspace, $.model.archives, pick)
 
   if (!target) {
-    return $.evolve({ ...closePanel, groupError: 'InvalidSettings' })
+    return $.evolve({ ...startPanel, groupError: 'InvalidSettings' })
   }
 
-  return applyGroupAction($, workspace, target, action)
+  return applyGroupAction($, workspace, target, pick.action)
 })
 
 const applyGroupAction = (
@@ -168,20 +185,28 @@ const applyGroupAction = (
   target: NonNullable<ReturnType<typeof groupTarget>>,
   action: GroupAction,
 ) => {
-  const { project } = target.selection
-  const group = target.original.id
-
   const { members, original, selection } = target
+  const { project } = selection
+  const group = original.id
+
+  if (groupLifecycle(action)) {
+    const ids = selection.expectedMemberships.map(({ thread }) => thread)
+
+    return $.combine(
+      ($) => $.evolve({ ...startPanel, selection }),
+      ($) => lifecycleUpdates.RequestedLifecycle($, AppMessage.RequestedLifecycle({ ids, action })),
+    )
+  }
 
   switch (action) {
     case 'New':
       return $.combine(
-        ($) => $.evolve({ ...closePanel, selection: null }),
+        ($) => $.evolve({ ...startPanel, selection: null }),
         ($) => startedChat($, AppMessage.StartedChat({ project, group })),
       )
     case 'Edit':
       return $.evolve({
-        ...closePanel,
+        ...startPanel,
         groupEditor: {
           mode: 'Edit',
           project,
@@ -192,22 +217,24 @@ const applyGroupAction = (
       })
     case 'Ungroup':
       return $.evolve({
-        ...closePanel,
+        ...startPanel,
         groupEditor: { mode: 'Ungroup', project, original, threads: members.map(({ id }) => id) },
       })
     case 'Select':
-      return $.evolve({ ...closePanel, selection })
+      return $.evolve({ ...startPanel, selection })
     case 'Move':
       return chooseGroup($, selection, action)
     default: {
-      const plan = bulkTargets(workspace, $.model, selection)?.(action)
+      const targets = bulkTargets(workspace, $.model, selection, action === 'ArchiveCompleted')
 
-      if (!plan) {
-        return $.evolve({ ...closePanel, groupError: 'InvalidSettings' })
+      if (!targets) {
+        return $.evolve({ ...startPanel, groupError: 'InvalidSettings' })
       }
 
+      const plan = targets(action === 'ArchiveCompleted' ? 'Archive' : action)
+
       return $.combine(
-        ($) => $.evolve({ ...closePanel, selection }),
+        ($) => $.evolve({ ...startPanel, selection }),
         ($) => bulkThreadUpdates.RequestedBulkThreads($, AppMessage.RequestedBulkThreads({ plan })),
       )
     }
@@ -224,7 +251,7 @@ const pickedSelection = AppDef.update('PickedSelection', ($, { id, mode }) => {
   const selected = shownThreadId($.queries.workspace, $.model, $.props.selected)
   const threads = sidebarOrder(workspace, { ...$.model, selected })
 
-  return $.evolve({ ...closePanel, selection: pickSelection(threads, $.model.selection, id, mode) })
+  return $.evolve({ ...startPanel, selection: pickSelection(threads, $.model.selection, id, mode) })
 })
 
 export const sidebarGroupUpdates = {

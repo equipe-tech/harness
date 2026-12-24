@@ -83,6 +83,43 @@ test('counts the open coordinator while the maximized workers panel covers it', 
   expect(story.subscriptions).toContain('attention-4')
 })
 
+test('skips hidden defaults and retires a notification when its thread is completed', () => {
+  const done = summary('build', { status: 'Done', alert: { kind: 'Done', sequence: 7 } })
+  const key = 'thread:Done:7:build'
+
+  const story = Story.start(AppNoDeps, {
+    selected: null,
+    initialFocus: false,
+    initialPreferences: { ...defaultPreferences, systemNotifications: true },
+  })
+    .loaded('workspace', { preview: false, threads: [summary('build', { status: 'Running' })] })
+    .loaded('recentThread', null)
+    .keepPending('thread')
+    .send(AppMessage.ObservedThreads())
+    .loaded('workspace', { preview: false, threads: [done] })
+    .send(AppMessage.ObservedThreads())
+    .keepPending(AnnounceThread)
+    .loaded('workspace', {
+      preview: false,
+      threads: [
+        { ...done, lifecycle: { state: 'Completed', revision: 'c', at: 1 } },
+        summary('later', {
+          status: 'Failed',
+          lifecycle: { state: 'Snoozed', revision: 's', at: 2 },
+        }),
+        summary('active', {}),
+      ],
+    })
+
+  expect(Story.head(story.current)).toEqual([Head.title('active - Harness')])
+  expect(story.subscriptions).toContain('attention-0')
+  expect(story.subscriptions).toContain(Subscription.keyOf(`retire-${key}`))
+
+  story.resolve(AnnounceThread, done.id)
+
+  expect(story.model.selected).toBeNull()
+})
+
 test('watches quotas for system notifications only in a live workspace and stops when disabled', () => {
   const preferences = { ...defaultPreferences, systemNotifications: true }
 

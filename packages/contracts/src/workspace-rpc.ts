@@ -52,10 +52,11 @@ import { ContinueWithModel, QuotaPause, SetQuotaResume } from './quota-resume.ts
 import { ServerStatus } from './server-status.ts'
 import { WorkspaceRecovery } from './server-trace.ts'
 import { GetThreadAlertPreviews } from './thread-alert-preview.ts'
-import { ArchiveThread, UnarchiveThread } from './thread-archive.ts'
+import { ArchiveCompletedThread, ArchiveThread, UnarchiveThread } from './thread-archive.ts'
 import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
 import { RecordedAt, ThreadEvent, ThreadSequence } from './thread-event.ts'
 import { CreateThread, CreateThreadInGroup, SubmitThreadInput } from './thread-input.ts'
+import { lifecycleRpcs } from './thread-lifecycle.ts'
 import { RunUsage, ThreadMeters } from './thread-meters.ts'
 import { ThreadLocation, ThreadTitle } from './thread-organization.ts'
 import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
@@ -273,6 +274,7 @@ const GitHubRepositoryRequest = Schema.UndefinedOr(
 
 export const WorkspaceRpc = RpcGroup.make(
   ...checkoutRpcs,
+  ...lifecycleRpcs,
   ...memoryRpcs,
   Rpc.make('GetCoordination', {
     payload: { project: CoordinationSettings.fields.project },
@@ -413,6 +415,7 @@ export const WorkspaceRpc = RpcGroup.make(
     error: WorkspaceError,
   }).annotate(Rpc.ParseOptions, { onExcessProperty: 'error' }),
   ArchiveThread,
+  ArchiveCompletedThread,
   UnarchiveThread,
   Rpc.make('RenameThread', {
     payload: { id: ThreadId, title: ThreadTitle },

@@ -11,6 +11,21 @@ import { defaultPreferences } from '../../settings/preferences.ts'
 
 const projects = document.body.hasAttribute('data-projects')
 const inbox = document.body.hasAttribute('data-inbox')
+const lifecycle = document.body.hasAttribute('data-lifecycle')
+
+const filed = (index: number): Partial<ThreadSummary> => {
+  const at = 1_800_000_000_000 + index * 86_400_000
+  const revision = String(index)
+
+  if (index < 120) {
+    return { status: 'Done', lifecycle: { state: 'Completed', at, revision, reason: 'Inactivity' } }
+  }
+
+  return {
+    status: index === 120 ? 'Running' : 'Done',
+    lifecycle: { state: 'Snoozed', at, revision, ...(index !== 239 && { until: at + 60_000 }) },
+  }
+}
 
 const threads = Array.from({ length: 360 }, (_, index): ThreadSummary => ({
   id: ThreadId.make(`entry-${index}`),
@@ -20,6 +35,7 @@ const threads = Array.from({ length: 360 }, (_, index): ThreadSummary => ({
   provider: 'Codex',
   status: inbox ? 'Done' : 'Idle',
   lastActivityAt: inbox ? index : null,
+  ...(lifecycle && filed(index)),
   ...(index >= 240 && { archivedAt: index }),
 }))
 

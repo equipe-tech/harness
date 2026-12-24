@@ -41,6 +41,7 @@ import { ThreadArchive } from './thread-archive.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadDeletion } from './thread-deletion.ts'
 import { ThreadExecution } from './thread-execution.ts'
+import { ThreadLifecycleStore } from './thread-lifecycle.ts'
 import { ThreadOrganization } from './thread-organization.ts'
 import { browserAssets } from './web-assets.ts'
 import { workspaceHandlers } from './workspace-handlers.ts'
@@ -69,6 +70,9 @@ const revalidatedAssets = new Set([
   '/sidebar-selection.css',
   '/bulk-threads.css',
   '/inbox.css',
+  '/lifecycle-views.css',
+  '/lifecycle-actions.css',
+  '/completion-policy.css',
   '/mermaid.css',
   '/math.css',
   '/pull-request.css',
@@ -188,6 +192,9 @@ const pages = (sessions: BrowserSessions | undefined, { scripts, file }: Browser
     HttpRouter.add('GET', '/sidebar-selection.css', fileResponse('src/sidebar-selection.css')),
     HttpRouter.add('GET', '/bulk-threads.css', fileResponse('src/bulk-threads.css')),
     HttpRouter.add('GET', '/inbox.css', fileResponse('src/inbox.css')),
+    HttpRouter.add('GET', '/lifecycle-views.css', fileResponse('src/lifecycle-views.css')),
+    HttpRouter.add('GET', '/lifecycle-actions.css', fileResponse('src/lifecycle-actions.css')),
+    HttpRouter.add('GET', '/completion-policy.css', fileResponse('src/completion-policy.css')),
     HttpRouter.add('GET', '/mermaid.css', fileResponse('src/mermaid.css')),
     HttpRouter.add('GET', '/math.css', fileResponse('src/math.css')),
     HttpRouter.add('GET', '/pull-request.css', fileResponse('src/pull-request.css')),
@@ -251,6 +258,7 @@ type ServeOptions = {
   readonly folders: Layer.Layer<ProjectFolders>
   readonly naming?: Layer.Layer<ProjectNamingStore>
   readonly memory?: Layer.Layer<WorkspaceMemory>
+  readonly lifecycle?: Layer.Layer<ThreadLifecycleStore, never, ThreadExecution | PullRequests>
   readonly coordination?: Layer.Layer<CoordinationStore>
   readonly sources?: Layer.Layer<MentionSources>
   readonly execution?: Layer.Layer<ThreadExecution>
@@ -283,6 +291,7 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
     organization: choose(options.organization, ThreadOrganization.readOnly),
     naming: choose(options.naming, ProjectNamingStore.readOnly),
     memory: choose(options.memory, WorkspaceMemory.readOnly),
+    lifecycle: choose(options.lifecycle, ThreadLifecycleStore.readOnly),
     coordination: choose(options.coordination, CoordinationStore.readOnly),
     accounts: choose(options.accounts, ProviderAccounts.readOnly),
     github: options.github ?? GitHubConnection.readOnly(GitHubStatus.cases.SignedOut.make({})),
@@ -355,7 +364,7 @@ export const serveWorkspace = (options: ServeOptions) =>
         github,
         repositories,
         layers.previews,
-        layers.pullRequests,
+        layers.lifecycle.pipe(Layer.provideMerge(layers.pullRequests)),
         layers.projects,
       ]),
       Layer.provideMerge(execution),

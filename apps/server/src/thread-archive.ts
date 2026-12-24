@@ -2,7 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { WorktreeOutcome } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog, withThreadLock } from '@harness/thread-runtime/thread-runtime'
-import type { ThreadLockError } from '@harness/thread-runtime/thread-runtime'
+import type { ArchiveCondition, ThreadLockError } from '@harness/thread-runtime/thread-runtime'
 import { Clock, Context, Effect, FileSystem, Layer, Option } from 'effect'
 
 import { ThreadExecution } from './thread-execution.ts'
@@ -15,7 +15,7 @@ export class ThreadArchive extends Context.Service<
   {
     readonly archive: (
       id: ThreadId,
-      source?: ThreadId,
+      condition?: ArchiveCondition,
     ) => Effect.Effect<WorktreeOutcome, WorkspaceError>
     readonly unarchive: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
     readonly reopen: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
@@ -93,7 +93,7 @@ export const threadArchiveLayer = (database: string) =>
       const coordinator = (id: ThreadId) =>
         coordinatorThread(id).pipe(Effect.provideService(ThreadCatalog, catalog))
 
-      const archiveWithWorkers = (id: ThreadId, source?: ThreadId) =>
+      const archiveWithWorkers = (id: ThreadId, condition?: ArchiveCondition) =>
         Effect.gen(function* () {
           const members = yield* catalog.archives.withWorkers(id)
           const at = yield* Clock.currentTimeMillis
@@ -105,24 +105,24 @@ export const threadArchiveLayer = (database: string) =>
               ? yield* archivedCheckout(fs, thread.value)
               : null
 
-            yield* catalog.archives.archive(id, at, identity, source)
+            yield* catalog.archives.archive(id, at, identity, condition)
           })
 
           yield* withWorkerLocks(database, id, members, archive)
         })
 
-      const commitArchive = (id: ThreadId, source?: ThreadId) =>
-        lockedCatalogWrite(database, id, archiveWithWorkers(id, source)).pipe(
+      const commitArchive = (id: ThreadId, condition?: ArchiveCondition) =>
+        lockedCatalogWrite(database, id, archiveWithWorkers(id, condition)).pipe(
           Effect.provideService(FileSystem.FileSystem, fs),
           Effect.provideService(ThreadCatalog, catalog),
         )
 
-      const archive = (id: ThreadId, source?: ThreadId) =>
+      const archive = (id: ThreadId, condition?: ArchiveCondition) =>
         Effect.gen(function* () {
           const thread = yield* coordinator(id)
 
-          if (thread.archivedAt === null || source !== undefined) {
-            yield* worktrees.exclusive(commitArchive(id, source))
+          if (thread.archivedAt === null || condition?.source !== undefined) {
+            yield* worktrees.exclusive(commitArchive(id, condition))
           }
 
           yield* catalog.archives

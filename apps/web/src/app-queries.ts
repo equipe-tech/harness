@@ -24,7 +24,7 @@ import { fileQuery } from './workspace/file-mentions.ts'
 import { listsSkills } from './workspace/skill-mentions.ts'
 import { changedWorkspace, deletingThread } from './workspace/thread-changes.ts'
 import { failureSeen, newerActivity } from './workspace/thread-read.ts'
-import { isArchived, isWorker } from './workspace/thread-summary.ts'
+import { activeCoordinator } from './workspace/thread-summary.ts'
 import { shownWorker } from './workspace/worker-panel.ts'
 
 export const listedThread = (
@@ -50,7 +50,7 @@ export const threadListed = (
 
 export const defaultThread = (workspace: Workspace, changes: AppModel['threadChanges']) =>
   workspace.threads.find(
-    (thread) => !isWorker(thread) && !isArchived(thread) && !deletingThread(changes, thread.id),
+    (thread) => activeCoordinator(thread) && !deletingThread(changes, thread.id),
   )?.id
 
 export const selectedId = (
@@ -112,7 +112,7 @@ export const shownThread = (thread: AsyncResult.AsyncResult<ThreadDetail, Worksp
 const hasNoThreads = (workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>) =>
   AsyncResult.isSuccess(workspace) &&
   !workspace.value.preview &&
-  workspace.value.threads.every((thread) => isWorker(thread) || isArchived(thread))
+  !workspace.value.threads.some((thread) => activeCoordinator(thread))
 
 type Selection = {
   readonly model: AppModel

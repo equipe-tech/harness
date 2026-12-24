@@ -35,7 +35,7 @@ export const threadSessionReader = (
     }
 
     const row = result.row.value
-    const events = yield* decodeLifecycle(row.lifecycle).pipe(Effect.mapError(unavailable))
+    const events = yield* decodeLifecycle(row.runEvents).pipe(Effect.mapError(unavailable))
     const { runId, pendingQuestion } = projectThreadStatus(events.map(toEvent), 0, false)
 
     return {

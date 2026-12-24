@@ -35,3 +35,8 @@ export const assistantText = (sql: SqlClient.SqlClient) => sql`
     AND json_type(payload, '$.runId') = 'text' AND json_extract(payload, '$.runId') <> ''
     AND json_type(payload, '$.responseId') = 'text' AND json_extract(payload, '$.responseId') <> '' END
 `
+
+export const deliverySettlement = (sql: SqlClient.SqlClient) => sql`
+  CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
+    IN ('InputWithdrawn', 'ThreadRequestClosed', 'ThreadNotificationSkipped') END
+`

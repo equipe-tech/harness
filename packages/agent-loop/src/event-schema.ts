@@ -16,7 +16,13 @@ import { installProjectionRevisions, projectionRevisionsReady } from './projecti
 import { installRetainedOutputs, retainedOutputsReady } from './retained-output.ts'
 import { installSearchStorage, searchStorageReady } from './search-schema.ts'
 import { serverDatabase, threadDatabaseWriter } from './thread-database.ts'
-import { assistantText, lifecycleEvent, receiptEvent } from './thread-event-filters.ts'
+import {
+  assistantText,
+  deliverySettlement,
+  lifecycleEvent,
+  receiptEvent,
+} from './thread-event-filters.ts'
+import { installLifecycleEvents } from './thread-lifecycle-events.ts'
 import { installWorkspaceState, workspaceStateStatus } from './thread-workspace-state.ts'
 import { installWorkspaceJournal, workspaceJournalCoverage } from './workspace-change-journal.ts'
 
@@ -32,6 +38,7 @@ const storeIndexes = [
   'thread_events_account_binding',
   'thread_events_input_receipt',
   'thread_events_requests',
+  'thread_events_delivery_settled',
   'thread_events_assistant_text',
   workerProgressIndex,
   lifecycleIndex,
@@ -138,6 +145,13 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
       ON thread_events (thread_id, sequence, json_extract(payload, '$._tag'), payload)
       WHERE ${workerProgress(sql)}
     `
+
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS thread_events_delivery_settled ON thread_events (thread_id, sequence)
+        WHERE ${deliverySettlement(sql)}
+      `
+
+      yield* installLifecycleEvents(sql)
 
       yield* installOpenTaskRuns(sql)
 

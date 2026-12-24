@@ -20,6 +20,8 @@ const row: WorkspaceThreadRow = {
   coordinator: null,
   archivedAt: null,
   pinnedAt: null,
+  lifecycle: null,
+  lifecycleSequence: 0,
   lastActivityAt: null,
   settledKind: 'Idle',
   completedSequence: null,
@@ -43,6 +45,8 @@ const running: ActiveThreadActivity = {
   runStartedAt: 10,
   lastActivityAt: 20,
   derivedTitle: null,
+  lifecycle: null,
+  lifecycleSequence: 2,
 }
 
 test('shares only matching revisions and checkpoints and otherwise uses snapshot identity', () => {

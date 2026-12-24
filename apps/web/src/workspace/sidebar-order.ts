@@ -2,6 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 import { Array as Arr, Order, Schema } from 'effect'
 
+import type { SidebarView } from './components/Sidebar.ts'
 import type { ArchiveChange } from './components/ThreadArchive.ts'
 import type { AttentionStep, InboxFilter } from './inbox.ts'
 import { isArchived, isWorker, needsAttention, pinnedFirst } from './thread-summary.ts'
@@ -11,7 +12,7 @@ export const ThreadStep = Schema.Literals(['Previous', 'Next'])
 type ThreadStep = typeof ThreadStep.Type
 
 type SidebarOrderState = {
-  readonly view: 'Threads' | 'Inbox' | 'Activity' | 'Archived'
+  readonly view: SidebarView
   readonly inboxFilter?: InboxFilter
   readonly selected?: ThreadId | null
   readonly collapsed: ReadonlyArray<string>
@@ -46,8 +47,20 @@ export const attentionQueue = (threads: ReadonlyArray<ThreadSummary>) =>
 export const filteredInbox = (queue: ReadonlyArray<ThreadSummary>, filter: InboxFilter = 'All') =>
   filter === 'All' ? queue : queue.filter((thread) => thread.status === filter)
 
+const restored = (thread: ThreadSummary) => {
+  if (!isArchived(thread)) {
+    return thread
+  }
+
+  const { archivedAt: _, ...row } = thread
+
+  return row
+}
+
 export const sidebarLists = ({ threads }: Workspace, archives: SidebarOrderState['archives']) => {
   const live: Array<ThreadSummary> = []
+  const completed: Array<ThreadSummary> = []
+  const snoozed: Array<ThreadSummary> = []
   const archived: Array<ThreadSummary> = []
 
   for (const thread of threads) {
@@ -59,20 +72,40 @@ export const sidebarLists = ({ threads }: Workspace, archives: SidebarOrderState
       if (isArchived(thread)) {
         archived.push(thread)
       }
-    } else if (isArchived(thread)) {
-      const { archivedAt: _, ...restored } = thread
 
-      live.push(restored)
+      continue
+    }
+
+    const row = restored(thread)
+
+    if (row.lifecycle?.state === 'Completed') {
+      completed.push(row)
+    } else if (row.lifecycle?.state === 'Snoozed') {
+      snoozed.push(row)
     } else {
-      live.push(thread)
+      live.push(row)
     }
   }
 
   return {
     live,
+    completed,
+    snoozed,
     archived: archived.sort((left, right) => (right.archivedAt ?? 0) - (left.archivedAt ?? 0)),
   }
 }
+
+type Lists = ReturnType<typeof sidebarLists>
+
+const latest = (left: ThreadSummary, right: ThreadSummary) =>
+  (right.lifecycle?.at ?? 0) - (left.lifecycle?.at ?? 0) || Order.String(left.id, right.id)
+
+const wake = (row: ThreadSummary) => row.lifecycle?.until ?? Number.MAX_SAFE_INTEGER
+
+export const lifecycleOrder = ({ completed, snoozed }: Lists, view: 'Completed' | 'Snoozed') =>
+  view === 'Completed'
+    ? completed.toSorted(latest)
+    : snoozed.toSorted((left, right) => wake(left) - wake(right) || latest(left, right))
 
 type Section = {
   readonly key: string
@@ -162,31 +195,46 @@ export const projectGroups = (
   return sections
 }
 
-export const statusGroups = (threads: ReadonlyArray<ThreadSummary>) => {
+export const statusGroups = (
+  threads: ReadonlyArray<ThreadSummary>,
+  snoozed: ReadonlyArray<ThreadSummary> = [],
+) => {
   const groups = Map.groupBy(threads, (thread) => thread.status)
+  const running = snoozed.filter((thread) => thread.status === 'Running')
 
   return statuses.flatMap((status) => {
     const members = groups.get(status) ?? []
 
-    return members.length === 0 ? [] : [{ status, threads: members }]
+    return [
+      ...(members.length > 0 ? [{ status, threads: members, snoozed: false }] : []),
+      ...(status === 'Running' && running.length > 0
+        ? [{ status, threads: running, snoozed: true }]
+        : []),
+    ]
   })
 }
 
-export const searchMatches = (threads: ReadonlyArray<ThreadSummary>, value: string) => {
+export const searchGroups = ({ live, completed, snoozed }: Lists, value: string) => {
   const query = value.trim().toLowerCase()
 
-  return threads.filter((thread) =>
+  const matches = (thread: ThreadSummary) =>
     `${thread.title} ${thread.projectName} ${thread.group?.name ?? ''}`
       .toLowerCase()
-      .includes(query),
-  )
+      .includes(query)
+
+  return [
+    { key: 'Threads', threads: live.filter(matches) },
+    { key: 'Completed', threads: completed.filter(matches) },
+    { key: 'Snoozed', threads: snoozed.filter(matches) },
+  ].filter((group) => group.threads.length > 0)
 }
 
 export const sidebarOrder = (workspace: Workspace, state: SidebarOrderState) => {
-  const { live, archived } = sidebarLists(workspace, state.archives)
+  const lists = sidebarLists(workspace, state.archives)
+  const { live, archived, snoozed } = lists
 
   if (state.search !== null) {
-    return searchMatches(live, state.search)
+    return searchGroups(lists, state.search).flatMap((group) => group.threads)
   }
 
   switch (state.view) {
@@ -197,7 +245,10 @@ export const sidebarOrder = (workspace: Workspace, state: SidebarOrderState) => 
     case 'Inbox':
       return filteredInbox(attentionQueue(live), state.inboxFilter)
     case 'Activity':
-      return statusGroups(live).flatMap((group) => group.threads)
+      return statusGroups(live, snoozed).flatMap((group) => group.threads)
+    case 'Completed':
+    case 'Snoozed':
+      return lifecycleOrder(lists, state.view)
     case 'Archived':
       return archived
   }

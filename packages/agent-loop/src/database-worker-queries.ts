@@ -37,6 +37,7 @@ type WorkspaceTables = {
   readonly titles: boolean
   readonly pins: boolean
   readonly groups: boolean
+  readonly lifecycle: boolean
   readonly removals: boolean
   readonly workspaceState: boolean
   readonly journal: boolean
@@ -148,7 +149,7 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
       UNION ALL SELECT name FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'thread_events' AND name IN (${triggerList})
       UNION ALL SELECT 'journal' FROM pragma_table_info('workspace_change_cursor') state, pragma_table_info('workspace_changes') change
         WHERE state.name = 'epoch' AND change.name = 'sequence'
-      UNION ALL SELECT 'thread_workspace_state.last_terminal' FROM pragma_table_info('thread_workspace_state') WHERE name = 'last_terminal'
+      UNION ALL SELECT 'thread_workspace_state.' || name FROM pragma_table_info('thread_workspace_state') WHERE name IN ('last_terminal', 'last_sequence')
       UNION ALL SELECT 'thread_starts.revision' FROM pragma_table_info('thread_starts') WHERE name = 'revision'
       UNION ALL SELECT 'threads.project' FROM pragma_table_info('threads') WHERE name = 'project'
       UNION ALL SELECT 'threads.read_sequence' FROM pragma_table_info('threads') WHERE name = 'read_sequence'
@@ -158,6 +159,7 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
       UNION ALL SELECT 'threads.title' FROM pragma_table_info('threads') WHERE name = 'title'
       UNION ALL SELECT 'threads.pinned_at' FROM pragma_table_info('threads') WHERE name = 'pinned_at'
       UNION ALL SELECT 'threads.thread_group' FROM pragma_table_info('threads') WHERE name = 'thread_group'
+      UNION ALL SELECT 'threads.lifecycle' FROM pragma_table_info('threads') WHERE name = 'lifecycle'
       UNION ALL SELECT 'projects.removed_at' FROM pragma_table_info('projects') WHERE name = 'removed_at'`,
     )
     .all()
@@ -165,7 +167,9 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
   const names = new Set(rows.map(({ name }) => name))
 
   const hasStateTable =
-    names.has('thread_workspace_state') && names.has('thread_workspace_state.last_terminal')
+    names.has('thread_workspace_state') &&
+    names.has('thread_workspace_state.last_terminal') &&
+    names.has('thread_workspace_state.last_sequence')
 
   const hasAllTriggers = workspaceStateTriggers.every((trigger) => names.has(trigger))
 
@@ -182,6 +186,7 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
     titles: names.has('threads.title'),
     pins: names.has('threads.pinned_at'),
     groups: names.has('threads.thread_group'),
+    lifecycle: names.has('threads.lifecycle'),
     removals: names.has('projects.removed_at'),
     journal: names.has('journal'),
     workspaceState: hasStateTable && hasAllTriggers,
@@ -232,18 +237,21 @@ const threadColumnsSql = (tables: WorkspaceTables, project: string) => {
   const archivedAt = tables.archived ? 't.archived_at' : 'NULL'
   const pinnedAt = tables.pins ? 't.pinned_at' : 'NULL'
   const threadGroup = tables.groups ? 't.thread_group' : 'NULL'
+  const lifecycle = tables.lifecycle ? 't.lifecycle' : 'NULL'
 
   return `t.id, t.cwd, ${project} AS project, ${projectName} AS projectName,
       t.model, t.thinking, ${title} AS title,
       ${readSequence} AS readSequence, ${coordinator} AS coordinator,
-      ${archivedAt} AS archivedAt, ${pinnedAt} AS pinnedAt, ${threadGroup} AS threadGroup`
+      ${archivedAt} AS archivedAt, ${pinnedAt} AS pinnedAt, ${threadGroup} AS threadGroup,
+      ${lifecycle} AS lifecycle`
 }
 
 const stateColumnsSql = (events: boolean) =>
   events
     ? `ws.last_activity_at AS lastActivityAt, COALESCE(ws.settled_kind, 'Idle') AS settledKind,
-      ws.completed_sequence AS completedSequence, ws.run_started_at AS runStartedAt`
-    : "NULL AS lastActivityAt, 'Idle' AS settledKind, NULL AS completedSequence, NULL AS runStartedAt"
+      ws.completed_sequence AS completedSequence, ws.run_started_at AS runStartedAt,
+      COALESCE(ws.last_sequence, 0) AS lifecycleSequence`
+    : "NULL AS lastActivityAt, 'Idle' AS settledKind, NULL AS completedSequence, NULL AS runStartedAt, 0 AS lifecycleSequence"
 
 const buildThreadsSql = (tables: WorkspaceTables): string | null => {
   if (!tables.threads) {

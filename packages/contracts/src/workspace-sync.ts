@@ -5,6 +5,7 @@ import { ThreadGroup } from './coordination.ts'
 import { ThreadId } from './ids.ts'
 import { ProviderName } from './provider-account.ts'
 import { RecordedAt, RunFailure, ThreadSequence } from './thread-event.ts'
+import { ThreadLifecycle } from './thread-lifecycle.ts'
 import { threadTitleLimit } from './thread-organization.ts'
 
 export const threadSummaryTitle = (title: string | null) =>
@@ -51,6 +52,8 @@ export const ThreadSummary = Schema.Struct({
   archivedAt: Schema.optionalKey(Schema.Natural),
   pinnedAt: Schema.optionalKey(Schema.Natural),
   group: Schema.optionalKey(ThreadGroup),
+  lifecycle: Schema.optionalKey(ThreadLifecycle),
+  lifecycleSequence: Schema.optionalKey(Schema.Natural),
 })
 
 export type ThreadSummary = typeof ThreadSummary.Type
@@ -358,6 +361,7 @@ export const applyWorkspaceFrame = (previous: WorkspaceState | undefined, frame:
 const fields = [
   ...Object.keys(ThreadSummary.fields),
   ...Object.keys(ThreadGroup.fields),
+  ...Object.keys(ThreadLifecycle.fields),
   ...ThreadAlert.members.flatMap((alert) => Object.keys(alert.fields)),
 ]
 

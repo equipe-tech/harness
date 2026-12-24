@@ -64,6 +64,63 @@ const fixture = Effect.gen(function* () {
 
 const header = (frame: WireWorkspace) => JSON.stringify(frame.sync?.cursor)
 
+test('journal replay proves lifecycle-only edits and advances on non-run events', () =>
+  run(
+    Effect.gen(function* () {
+      const { file, initial } = yield* fixture
+      using external = new Database(file)
+
+      const lifecycle = {
+        state: 'Snoozed',
+        revision: 'saved',
+        at: 11,
+        until: 42,
+        wakeOnResult: true,
+      } as const
+
+      yield* withDatabase(
+        file,
+        Effect.gen(function* () {
+          const watch = yield* subscribe
+          const held = yield* confirmWorkspaceFrame(undefined, initial, false)
+
+          external.run("UPDATE threads SET lifecycle = ? WHERE id = 'two'", [
+            JSON.stringify(lifecycle),
+          ])
+
+          const edit = yield* watch(header(initial))
+
+          expect(edit.sync?._tag).toBe('Delta')
+          expect(edit.threads).toMatchObject([{ id: 'two', lifecycle, lifecycleSequence: 0 }])
+
+          const applied = yield* confirmWorkspaceFrame(held, edit, true)
+
+          const altered = {
+            ...edit,
+            threads: edit.threads.map((row) => ({
+              ...row,
+              lifecycle: { ...lifecycle, until: 43 },
+            })),
+          }
+
+          expect(applied?.workspace.threads.find(({ id }) => id === 'two')?.lifecycle).toEqual(
+            lifecycle,
+          )
+
+          expect(yield* confirmWorkspaceFrame(held, altered, true)).toBeUndefined()
+
+          external.run(`INSERT INTO thread_events (thread_id, sequence, payload) VALUES
+            ('two', 8, '{"_tag":"ItemCompleted","runId":"run","responseId":"reply","item":{"_tag":"AssistantText","text":"ok"}}')`)
+
+          const append = yield* watch(header(edit))
+
+          expect(append.sync?._tag).toBe('Delta')
+          expect(append.threads).toMatchObject([{ id: 'two', lifecycle, lifecycleSequence: 8 }])
+        }),
+      )
+    }),
+  ))
+
 test('a restarted reader confirms an unchanged list and consolidates offline edits beyond a stale shared replay', () =>
   run(
     Effect.gen(function* () {

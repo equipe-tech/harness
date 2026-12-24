@@ -8,6 +8,7 @@ import { providerIcon } from '#components/Icon'
 import { threadChangeFailureText } from '../../workspace/components/ThreadArchive.ts'
 import type { ArchiveChange } from '../../workspace/components/ThreadArchive.ts'
 import { activityAge } from '../../workspace/thread-summary.ts'
+import { CompletionSection } from './CompletionSection.ts'
 
 type ThreadsPage = {
   readonly threads: ReadonlyArray<ThreadSummary>
@@ -70,6 +71,7 @@ const archivedRow = <M>(
 export const threadsPage = <M>(h: Html.H<M>, page: ThreadsPage, actions: ThreadsPageActions<M>) =>
   h.div.class('settings-page').children(
     h.h1.class('settings-title').children('Threads'),
+    CompletionSection(h, { props: { live: page.live, project: null } }),
     h.section
       .class('settings-section')
       .attr('aria-labelledby', 'settings-archived')

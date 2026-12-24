@@ -25,7 +25,7 @@ import {
   threadAlerts,
   threadStatuses,
 } from './settings/thread-alerts.ts'
-import { isArchived } from './workspace/thread-summary.ts'
+import { activeCoordinator } from './workspace/thread-summary.ts'
 
 type Open = AppModel['openAlerts'][number]
 
@@ -60,7 +60,7 @@ const stillCurrent = ({ model, queries: { workspace } }: Scope, open: Open) => {
 
   return (
     row !== undefined &&
-    !isArchived(row, model.archives[open.id]) &&
+    activeCoordinator(row, model.archives[open.id]) &&
     (row.alert === undefined || (row.alert !== null && row.status !== 'Idle')) &&
     alertKey(open.id, row) === open.key
   )
@@ -129,7 +129,7 @@ const observed = AppDef.update('ObservedThreads', ($) => {
   const fresh = alerts.flatMap(({ id, status }) => {
     const row = listedThread(workspace, id)
 
-    if (!row || id === viewed || isArchived(row, model.archives[id])) {
+    if (!row || id === viewed || !activeCoordinator(row, model.archives[id])) {
       return []
     }
 

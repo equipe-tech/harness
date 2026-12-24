@@ -66,3 +66,29 @@ test('a timeline above the budget and an older read always send a detail', () =>
   expect(large.frame(detail(2))._tag).toBe('Detail')
   expect([stale.frame(detail(4))._tag, stale.frame(detail(6))._tag]).toEqual(['Detail', 'Detail'])
 })
+
+test('a lifecycle patch carries the latest read state instead of the one retained with the timeline', () => {
+  const watch = makeTimelineBases().open()
+
+  watch.frame({ ...detail(3), status: 'Done', unseenFailure: true, streaming: 'old' })
+
+  const frame = watch.lifecycleFrame({
+    lifecycle: { state: 'Completed', revision: 'done', at: 7 },
+    status: 'Idle',
+    streaming: '',
+    unseenFailure: false,
+  })
+
+  expect(frame).toMatchObject({
+    _tag: 'Patch',
+    from: 3,
+    thread: {
+      status: 'Idle',
+      unseenFailure: false,
+      lifecycle: { state: 'Completed', revision: 'done' },
+    },
+    timeline: [],
+  })
+
+  expect(frame).not.toHaveProperty('thread.streaming')
+})

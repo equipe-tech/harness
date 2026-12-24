@@ -17,6 +17,7 @@ import type { SidebarDrop } from './workspace/components/SidebarDrag.ts'
 import { sidebarGroups } from './workspace/components/SidebarGroups.ts'
 import { UpdatePill } from './workspace/components/UpdatePill.ts'
 import type { AttentionStep, InboxFilter } from './workspace/inbox.ts'
+import type { LifecycleAction } from './workspace/lifecycle-actions.ts'
 import type { GroupAction } from './workspace/sidebar-groups.ts'
 import type { ThreadAction } from './workspace/thread-organization.ts'
 
@@ -63,13 +64,19 @@ const previewActions = sidebarActions(true)
 
 const liveActions = {
   ...sidebarActions(false),
+  requestedLifecycle: (id: ThreadId, action: LifecycleAction) =>
+    AppMessage.RequestedLifecycle({ ids: [id], action }),
   pickSelection: (id: ThreadId, mode: 'Toggle' | 'Range') =>
     AppMessage.PickedSelection({ id, mode }),
   groupAction: (id: ThreadId, action: 'Move' | 'Remove') =>
     AppMessage.PickedRowGroup({ id, action }),
   changedGroupMenu: (key: string, open: boolean) => AppMessage.ChangedGroupMenu({ key, open }),
-  pickedGroupAction: (project: string, group: string, action: GroupAction) =>
-    AppMessage.PickedGroupAction({ project, group, action }),
+  pickedGroupAction: (
+    project: string,
+    group: string,
+    action: GroupAction,
+    ids: ReadonlyArray<ThreadId>,
+  ) => AppMessage.PickedGroupAction({ project, group, action, ids }),
   droppedThreads: (drop: SidebarDrop) => AppMessage.DroppedThreads(drop),
 }
 

@@ -6,11 +6,14 @@ import { HtmlLocator } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
 import { Story } from 'effect/ui/testing'
 
+import { ChangeThreadLifecycle } from './app-lifecycle.ts'
 import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
+import { button } from './button-locator.fixture.ts'
 import { ChangeCoordination } from './settings/components/CoordinationSection.ts'
 import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
+import { ArchiveThread } from './workspace/components/ThreadArchive.ts'
 import { GetThreadLocation, PinThread } from './workspace/thread-organization.ts'
 
 const project = '/service'
@@ -29,7 +32,22 @@ const docs = { ...api, id: ThreadId.make('docs'), title: 'Docs' }
 const group = { id: 'release', name: 'Release' }
 const grouped = { ...api, group }
 const old = { ...docs, id: ThreadId.make('old'), group, archivedAt: 7 }
-const workspace = { preview: false, threads: [grouped, old, docs] }
+
+const completed: ThreadSummary = {
+  ...grouped,
+  id: ThreadId.make('done'),
+  title: 'Released',
+  lifecycle: { state: 'Completed', revision: 'done-1', at: 1 },
+}
+
+const snoozed: ThreadSummary = {
+  ...grouped,
+  id: ThreadId.make('later'),
+  title: 'Deferred',
+  lifecycle: { state: 'Snoozed', revision: 'later-1', at: 2 },
+}
+
+const workspace = { preview: false, threads: [grouped, old, docs, completed, snoozed] }
 
 const groupStory = () =>
   Story.start(AppNoDeps, { selected: api.id })
@@ -143,7 +161,7 @@ test('edits and dissolves the original group including archived members but pins
             group: group.id,
             action: 'ungroup',
             name: 'Release',
-            threads: [api.id, old.id],
+            threads: [api.id, old.id, completed.id, snoozed.id],
           },
         }),
       ),
@@ -152,6 +170,214 @@ test('edits and dissolves the original group including archived members but pins
   groupStory()
     .send(AppMessage.PickedGroupAction({ project, group: group.id, action: 'Pin' }))
     .expectExact(issued(PinThread.make({ id: api.id, pinned: true })))
+})
+
+const groupMenu = 'group-options-["/service","release"]'
+const opened = MenuEvents.RequestedOpen({ reason: 'trigger-press', triggerId: null })
+
+const groupScene = (...extra: ReadonlyArray<ThreadSummary>) =>
+  threadScene({ ...workspace, threads: [...workspace.threads, ...extra] })(threadDetail(grouped))
+    .expectMount(blankEditor)
+    .expectMount(sidebarDrag([grouped, docs, ...extra], null, AppMessage.DroppedThreads))
+
+test('targets only the row for complete and open next, not an unrelated selection', () => {
+  groupScene()
+    .click(button('Select API'))
+    .childEmit(Menu, 'thread-menu-docs', MenuEvents.Picked({ value: 'CompleteNext' }))
+    .expectExact(
+      issued(
+        ChangeThreadLifecycle.make({
+          id: docs.id,
+          sequence: 0,
+          revision: null,
+          change: { _tag: 'Complete' },
+        }),
+      ),
+    )
+})
+
+test('uses the checked membership for bulk completion and replaces it for a group snooze', () => {
+  const build: ThreadSummary = {
+    ...grouped,
+    id: ThreadId.make('build'),
+    title: 'Build',
+    status: 'Running',
+  }
+
+  groupScene(build)
+    .click(button('Select Docs'))
+    .click(button('Select API'))
+    .click(button('Complete'))
+    .expectExact()
+    .expect(button('Complete (2)'))
+    .toExist()
+    .click(button('Cancel'))
+    .childEmit(Menu, groupMenu, opened)
+    .childEmit(Menu, groupMenu, MenuEvents.Picked({ value: 'Snooze' }))
+    .expectExact()
+    .click(button('Indefinitely'))
+    .click(button('Snooze (2)'))
+    .expectExact(
+      issued(
+        ChangeThreadLifecycle.make({
+          id: api.id,
+          sequence: 0,
+          revision: null,
+          change: { _tag: 'Snooze', until: null, wakeOnResult: true },
+        }),
+      ),
+      issued(
+        ChangeThreadLifecycle.make({
+          id: build.id,
+          sequence: 0,
+          revision: null,
+          change: { _tag: 'Snooze', until: null, wakeOnResult: true },
+        }),
+      ),
+    )
+})
+
+test('does not add new members or follow a captured group member into a hidden state', () => {
+  const pick = AppMessage.PickedGroupAction({
+    project,
+    group: group.id,
+    action: 'Complete',
+    ids: [api.id],
+  })
+
+  groupStory()
+    .loaded('workspace', { ...workspace, threads: [grouped, { ...docs, group }] })
+    .send(pick)
+    .expectExact(
+      issued(
+        ChangeThreadLifecycle.make({
+          id: api.id,
+          sequence: 0,
+          revision: null,
+          change: { _tag: 'Complete' },
+        }),
+      ),
+    )
+
+  const stale = groupStory()
+    .loaded('workspace', {
+      ...workspace,
+      threads: [
+        { ...snoozed, id: api.id },
+        { ...docs, group },
+      ],
+    })
+    .send(pick)
+    .expectExact()
+
+  expect(stale.model.groupError).toBe('InvalidSettings')
+})
+
+test('refuses a group move when the selected member was snoozed after opening the picker', () => {
+  const stale = groupStory()
+    .send(AppMessage.PickedGroupAction({ project, group: group.id, action: 'Move' }))
+    .loaded('workspace', {
+      ...workspace,
+      threads: [
+        { ...snoozed, id: api.id },
+        { ...docs, group: { id: 'other', name: 'Other' } },
+      ],
+    })
+    .send(AppMessage.ChoseDestination({ group: 'other' }))
+    .expectExact()
+
+  expect(stale.model.groupError).toBe('InvalidSettings')
+})
+
+test('archives only completed group members after review and rejects a reopened target', () => {
+  groupScene()
+    .childEmit(Menu, groupMenu, opened)
+    .childEmit(Menu, groupMenu, MenuEvents.Picked({ value: 'ArchiveCompleted' }))
+    .expectExact()
+    .click(button('Confirm archive (1)'))
+    .expectExact(issued(ArchiveThread.make({ id: completed.id, completedRevision: 'done-1' })))
+
+  const stale = groupStory()
+    .send(AppMessage.PickedGroupAction({ project, group: group.id, action: 'ArchiveCompleted' }))
+    .expectExact()
+    .loaded('workspace', {
+      ...workspace,
+      threads: [grouped, { ...completed, lifecycle: { state: 'Active', revision: 'open', at: 3 } }],
+    })
+    .send(AppMessage.ConfirmedBulkArchive({ request: 1 }))
+    .expectExact()
+
+  expect(stale.model.bulkThreads?.phase).toBe('Changed')
+
+  stale.send(AppMessage.DismissedBulkThreads({ request: 2 })).expectExact()
+
+  expect(stale.model.selection).toBeNull()
+})
+
+test('reviews a completed-only group from a completed row without including another project or group', () => {
+  const second: ThreadSummary = {
+    ...completed,
+    id: ThreadId.make('second'),
+    title: 'Second',
+    lifecycle: { state: 'Completed', revision: 'second-1', at: 2, reason: 'Manual' },
+  }
+
+  const foreign = { ...completed, id: ThreadId.make('foreign'), project: '/other' }
+  const other = { ...completed, id: ThreadId.make('other'), group: { id: 'other', name: 'Other' } }
+  const threads = [docs, completed, second, foreign, other, old]
+
+  threadScene({ preview: false, threads })(threadDetail(docs))
+    .expectMount(blankEditor)
+    .expect(button('Group options for Release'))
+    .toBeAbsent()
+    .click(HtmlLocator.role('button', { name: /^Completed/u }))
+    .childEmit(Menu, 'thread-menu-done', opened)
+    .resolve(GetThreadLocation, { path: project, branch: 'main' })
+    .expect(HtmlLocator.role('menuitem', { name: 'Archive completed in group…' }))
+    .toExist()
+    .childEmit(Menu, 'thread-menu-done', MenuEvents.Picked({ value: 'ArchiveCompleted' }))
+    .expectExact()
+    .click(button('Confirm archive (2)'))
+    .expectExact(
+      issued(ArchiveThread.make({ id: completed.id, completedRevision: 'done-1' })),
+      issued(ArchiveThread.make({ id: second.id, completedRevision: 'second-1' })),
+    )
+})
+
+test('a new group archive supersedes a snooze review and ignores its late confirmation', () => {
+  const story = groupStory()
+    .send(AppMessage.RequestedLifecycle({ action: 'Snooze', ids: [docs.id] }))
+    .send(AppMessage.PickedGroupAction({ project, group: group.id, action: 'ArchiveCompleted' }))
+    .send(AppMessage.ConfirmedLifecycle({ request: 1 }))
+    .expectExact()
+
+  expect(story.model.lifecycleBatch).toBeNull()
+  expect(story.model.bulkThreads?.phase).toBe('Review')
+
+  expect(story.model.selection?.expectedMemberships).toEqual([
+    { thread: completed.id, group: 'release' },
+  ])
+})
+
+test('a new selection replaces settled lifecycle results but leaves pending writes alone', () => {
+  const pick = AppMessage.PickedSelection({ id: docs.id, mode: 'Toggle' })
+
+  const story = groupStory()
+    .send(AppMessage.RequestedLifecycle({ action: 'Complete', ids: [api.id] }))
+    .keepPending(ChangeThreadLifecycle)
+    .send(pick)
+
+  expect(story.model.lifecycleBatch?.phase).toBe('Pending')
+  expect(story.model.selection).toBeNull()
+
+  story.resolve(ChangeThreadLifecycle, { state: 'Completed', at: 12, revision: 'c' })
+
+  expect(story.model.lifecycleBatch?.phase).toBe('Results')
+
+  story.send(pick).expectExact()
+
+  expect(story.model.lifecycleBatch).toBeNull()
+  expect(story.model.selection?.expectedMemberships).toEqual([{ thread: docs.id, group: null }])
 })
 
 test('a range in New chat skips the previously open member of a collapsed group', () => {

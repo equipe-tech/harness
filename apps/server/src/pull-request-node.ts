@@ -4,7 +4,7 @@ import type {
   PullRequestCheck,
   PullRequestLayer,
 } from '@harness/contracts/pull-request'
-import { Option, Schema } from 'effect'
+import { DateTime, Option, Schema } from 'effect'
 
 import { CheckContextNode } from './pull-request-query.ts'
 import type { PullRequestNode, RepositoryNode } from './pull-request-query.ts'
@@ -262,6 +262,8 @@ export const pullRequestOf = (
   deletions: node.deletions,
   changedFiles: node.changedFiles,
   updatedAt: Date.parse(node.updatedAt),
+  ...(node.state === 'MERGED' &&
+    node.mergedAt && { mergedAt: DateTime.toEpochMillis(node.mergedAt) }),
   queue: node.isInMergeQueue ? { position: node.mergeQueueEntry?.position ?? null } : null,
   canMerge: repository.canMerge,
   methods: repository.methods,

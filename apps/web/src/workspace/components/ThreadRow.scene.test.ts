@@ -25,6 +25,7 @@ const actions: ThreadRowActions<string> = {
   pickedThread: (id) => `Open ${id}`,
   pickSelection: (id, mode) => `${mode} ${id}`,
   groupAction: (id, action) => `${action} ${id}`,
+  requestedLifecycle: (id, action) => `${action} ${id}`,
   hoveredThread: () => 'Hover',
   archivedThread: false,
   unarchivedThread: false,
@@ -69,6 +70,71 @@ const Row = Html.component({
 const open = HtmlLocator.role('button', { name: 'Notes' })
 const select = HtmlLocator.role('button', { name: 'Select Notes' })
 const menu = 'thread-menu-notes'
+
+test('allows snoozing a run and a quota pause but not a question, without offering completion', () => {
+  const snooze = MenuEvents.Picked({ value: 'Snooze' })
+
+  const quota: ThreadSummary = {
+    ...thread,
+    status: 'Failed',
+    alert: { kind: 'Failed', sequence: 3, reason: 'UsageLimitReached', paused: true },
+  }
+
+  const scene = HtmlScene.start(Row, { thread: { ...thread, status: 'Running' }, selection: null })
+    .childEmit(Menu, menu, snooze)
+    .emitted('Snooze notes')
+    .childEmit(Menu, menu, MenuEvents.Picked({ value: 'Complete' }))
+
+  expect(scene.current.emitted).toEqual([])
+
+  scene
+    .props({ thread: quota, selection: null })
+    .childEmit(Menu, menu, snooze)
+    .emitted('Snooze notes')
+    .childEmit(Menu, menu, MenuEvents.Picked({ value: 'CompleteNext' }))
+
+  expect(scene.current.emitted).toEqual([])
+
+  scene
+    .props({ thread: { ...thread, status: 'Waiting' }, selection: null })
+    .childEmit(Menu, menu, snooze)
+
+  expect(scene.current.emitted).toEqual([])
+})
+
+test('offers the inverse action for the row and its automatic completion setting until archived', () => {
+  const lifecycle = { state: 'Completed', at: 5, revision: 'done', never: true } as const
+  const completed = { ...thread, lifecycle }
+  const reopen = MenuEvents.Picked({ value: 'Reopen' })
+
+  const scene = HtmlScene.start(Row, { thread, selection: null })
+    .childEmit(Menu, menu, MenuEvents.Picked({ value: 'CompleteNext' }))
+    .emitted('CompleteNext notes')
+    .childEmit(Menu, menu, MenuEvents.Picked({ value: 'Never' }))
+    .emitted('Never notes')
+    .props({ thread: completed, selection: null })
+    .childEmit(Menu, menu, reopen)
+    .emitted('Reopen notes')
+    .childEmit(Menu, menu, MenuEvents.Picked({ value: 'Inherit' }))
+    .emitted('Inherit notes')
+    .childEmit(Menu, menu, MenuEvents.Picked({ value: 'Snooze' }))
+
+  expect(scene.current.emitted).toEqual([])
+
+  scene
+    .props({ thread: { ...completed, archivedAt: 6 }, selection: null })
+    .childEmit(Menu, menu, reopen)
+
+  expect(scene.current.emitted).toEqual([])
+
+  scene
+    .props({
+      thread: { ...thread, lifecycle: { ...lifecycle, state: 'Snoozed' } },
+      selection: null,
+    })
+    .childEmit(Menu, menu, MenuEvents.Picked({ value: 'Wake' }))
+    .emitted('Wake notes')
+})
 
 test('keeps modifier and explicit selection independent of opening the conversation', () => {
   HtmlScene.start(Row, { thread, selection: null })

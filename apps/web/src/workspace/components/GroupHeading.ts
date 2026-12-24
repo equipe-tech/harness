@@ -8,12 +8,14 @@ import type { IconName } from '#components/Icon'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
 import { counted } from '../count-label.ts'
+import { lifecycleChoices } from '../lifecycle-choices.ts'
+import { completedGroupIds, groupLifecycle } from '../sidebar-groups.ts'
 import type { GroupAction } from '../sidebar-groups.ts'
 import { attentionQueue } from '../sidebar-order.ts'
 import type { projectGroups } from '../sidebar-order.ts'
 import { selectableThread } from '../sidebar-selection.ts'
 import { threadReadRequest } from '../thread-read.ts'
-import { canMarkUnread } from '../thread-summary.ts'
+import { canMarkUnread, isLifecycleHidden } from '../thread-summary.ts'
 import { choiceMenu } from './ChoiceMenu.ts'
 
 type Section = ReturnType<typeof projectGroups>[number]
@@ -22,24 +24,28 @@ type GroupActions<M> = {
   readonly toggle: M
   readonly pick: (id: ThreadId) => M
   readonly menu: ((open: boolean) => M) | false
-  readonly action: (action: GroupAction) => M
+  readonly action: (action: GroupAction, ids: ReadonlyArray<ThreadId>) => M
+  readonly completed?: Section['members']
   readonly disabled?: boolean | undefined
 }
 
 const control = buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })
 
 const groupChoices = <M>(
-  { members }: Section,
-  { action, disabled = false }: Pick<GroupActions<M>, 'action' | 'disabled'>,
+  { members, project, groupId }: Section,
+  { action, completed = [], disabled }: Pick<GroupActions<M>, 'action' | 'completed' | 'disabled'>,
 ) => {
-  const rows = members.filter(selectableThread)
+  const rows = members.filter((row) => selectableThread(row) && !isLifecycleHidden(row))
+  const ids = rows.map((row) => row.id)
 
-  const choice = (value: GroupAction, label: string, glyph: IconName) => ({
+  const finished = completedGroupIds(completed, project, groupId)
+
+  const choice = (value: GroupAction, label: string, glyph: IconName, targets = ids) => ({
     value,
     label,
     icon: glyph,
-    message: action(value),
-    disabled,
+    message: action(value, targets),
+    disabled: disabled === true,
   })
 
   const choices = [
@@ -68,6 +74,18 @@ const groupChoices = <M>(
 
   if (rows.some(canMarkUnread)) {
     choices.push(choice('MarkUnread', 'Mark group as unread', 'circle'))
+  }
+
+  for (const { value, label, icon: glyph } of lifecycleChoices(rows, false)) {
+    if (groupLifecycle(value)) {
+      choices.push(choice(value, label, glyph))
+    }
+  }
+
+  if (finished.length > 0) {
+    choices.push(
+      choice('ArchiveCompleted', `Archive completed (${finished.length})…`, 'archive', finished),
+    )
   }
 
   choices.push(choice('Ungroup', 'Ungroup…', 'remove'))

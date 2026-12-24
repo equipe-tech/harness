@@ -128,9 +128,27 @@ _Avoid_: Train, chain
 A group of review comments on one place in the diff of a pull request, which a person can resolve.
 _Avoid_: Thread, review thread
 
+**Thread lifecycle**:
+How a coordinator appears in the sidebar: active, completed, or snoozed. This is separate from its run status, read sequence, and archive time.
+
+**Active thread**:
+The default lifecycle of a coordinator. An unarchived active thread belongs in Threads even when no run is in progress.
+_Avoid_: Running thread
+
+**Completed thread**:
+A coordinator set aside as finished without archiving it or reclaiming its worktree. Reopen or new input returns it to active.
+_Avoid_: Done, which is a thread status
+
+**Snoozed thread**:
+A coordinator set aside until a deadline, a wake event, or an explicit Wake. Its run can continue. Waking it restores visibility, not execution.
+_Avoid_: Paused run
+
+**Automatic completion**:
+A server rule that marks an eligible coordinator completed after inactivity or the merge of a manually linked pull request. A project can override the global rules, and a thread can opt out.
+
 **Archived thread**:
-A thread set aside from the sidebar that does not run. Its history stays complete. A new message unarchives it.
-_Avoid_: Deleted thread, settled thread
+A thread that does not run and appears only in Archived in the sidebar. Its history and lifecycle stay intact. A new user message unarchives it.
+_Avoid_: Completed thread, deleted thread, settled thread
 
 **Thread deletion**:
 The permanent removal of a coordinator, its workers, their histories, and the worktree that no other thread uses.
@@ -169,6 +187,9 @@ _Avoid_: Survey, questionnaire
 
 **Thread status**:
 The thread's current state projected from its history, live run owner, and read sequence. The states are running, waiting, failed, done, and idle.
+
+**Inbox**:
+The queue of unarchived active coordinators with a pending question, an unseen failure, or an unread result.
 
 **Thread alert**:
 A notice that a coordinator finished a run, needs an answer, paused, or stopped with a failure. Dismissing the alert does not mark the thread as read.
@@ -283,7 +304,7 @@ A project note's reference to a source thread, event sequence and history revisi
 _Avoid_: Permission, snapshot
 
 **History sharing**:
-The project's permission for agents to list and search other active coordinator threads. The user chooses eligible sources and grants workers access separately.
+The project's permission for agents to list and search other unarchived coordinator threads. The user chooses eligible sources and grants workers access separately.
 _Avoid_: Global history, shared provider session
 
 **Recall**:

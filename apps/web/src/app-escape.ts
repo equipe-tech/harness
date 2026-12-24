@@ -4,6 +4,7 @@ import { threadCommandContext, threadCommands } from './app-commands.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { commandMessage } from './workspace/composer-commands.ts'
+import { visibleLifecycleBatch } from './workspace/lifecycle-actions.ts'
 import { shownMergePrompt } from './workspace/pull-request-state.ts'
 import { showsSidebarOverlay } from './workspace/sidebar-rail.ts'
 import { coversCoordinator, showsPullRequest } from './workspace/worker-panel.ts'
@@ -47,6 +48,12 @@ const dismissesSidebar = (model: AppModel) =>
 export const escapeMessage = (model: AppModel, thread: ThreadDetail | undefined) => {
   if (openLayers(model).includes(true)) {
     return undefined
+  }
+
+  const lifecycle = visibleLifecycleBatch(model)
+
+  if (lifecycle && model.settings === null) {
+    return AppMessage.DismissedLifecycle({ request: lifecycle.request })
   }
 
   if (model.bulkThreads !== null) {

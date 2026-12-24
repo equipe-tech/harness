@@ -7,6 +7,12 @@ export const isWorker = (thread: ThreadSummary) => thread.coordinator !== undefi
 export const isArchived = (thread: ThreadSummary, change?: ArchiveChange) =>
   change?.target ? change.target === 'Archived' : thread.archivedAt !== undefined
 
+export const isLifecycleHidden = ({ lifecycle }: ThreadSummary) =>
+  lifecycle?.state === 'Completed' || lifecycle?.state === 'Snoozed'
+
+export const activeCoordinator = (thread: ThreadSummary, change?: ArchiveChange) =>
+  !isWorker(thread) && !isArchived(thread, change) && !isLifecycleHidden(thread)
+
 export const archiveState = (
   thread: ThreadSummary,
   change: ArchiveChange | undefined,
@@ -33,8 +39,7 @@ export const canMarkUnread = (thread: ThreadSummary) =>
 
 export const needsAttention = (thread: ThreadSummary) =>
   !thread.starting &&
-  !isWorker(thread) &&
-  !isArchived(thread) &&
+  activeCoordinator(thread) &&
   (thread.status === 'Waiting' || unreadResult(thread))
 
 export const activityAge = (timestamp: number, now: number) => {

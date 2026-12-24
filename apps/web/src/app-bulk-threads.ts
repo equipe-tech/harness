@@ -12,7 +12,7 @@ import { threadArchiveUpdates } from './app-thread-archive.ts'
 import { threadChangeUpdates } from './app-thread-changes.ts'
 import { threadOrganizationUpdates } from './app-thread-organization.ts'
 import { bulkPending, bulkTargets, inboxReadPlan } from './workspace/bulk-threads.ts'
-import type { BulkAction, BulkPlan, BulkThreads } from './workspace/bulk-threads.ts'
+import type { BulkPlan, BulkThreads } from './workspace/bulk-threads.ts'
 import { MarkThreadRead } from './workspace/thread-organization.ts'
 
 type Update = Parameters<typeof requestedArchive>[0]
@@ -31,7 +31,12 @@ const currentPlan = ($: Update, plan: BulkPlan) => {
   const live = liveSidebar(workspace.value, thread, selected, $.model.threadChanges)
 
   const fresh = selection
-    ? bulkTargets(live, $.model, selection)?.(plan.action)
+    ? bulkTargets(
+        live,
+        $.model,
+        selection,
+        plan.action === 'Archive' && plan.completedOnly,
+      )?.(plan.action)
     : inboxReadPlan(live, $.model)
 
   return Equal.equals(plan, fresh) && !plan.items.some(({ id }) => startingThread($.queries, id))
@@ -48,11 +53,19 @@ const read = ($: Update, id: ThreadId, sequence: number, request: number) =>
   )
 
 const applyItem =
-  (action: BulkAction, { id, readSequence }: Item, request: number) =>
+  ({ action, completedOnly }: BulkPlan, item: Item, request: number) =>
   ($: Update) => {
+    const { id, readSequence, lifecycleRevision } = item
+
     switch (action) {
       case 'Archive':
-        return requestedArchive($, AppMessage.RequestedArchive({ id }))
+        return requestedArchive(
+          $,
+          AppMessage.RequestedArchive({
+            id,
+            ...(completedOnly && lifecycleRevision && { completedRevision: lifecycleRevision }),
+          }),
+        )
       case 'MarkRead':
         return readSequence === null ? $.model : read($, id, readSequence, request)
       default:
@@ -91,7 +104,7 @@ const submit = ($: Update, plan: BulkPlan, confirm: boolean) => {
     eligible.sort((a, b) => Number(a.id === selected) - Number(b.id === selected))
   }
 
-  const step = $.combine(...eligible.map((item) => applyItem(plan.action, item, request)))
+  const step = $.combine(...eligible.map((item) => applyItem(plan, item, request)))
 
   const results = eligible.map(({ id }, index) => ({
     id,
@@ -142,11 +155,18 @@ export const bulkThreadUpdates = {
       ? submit($, bulkThreads.plan, true)
       : $.model
   }),
-  DismissedBulkThreads: AppDef.update('DismissedBulkThreads', ($, { request }) =>
-    request === $.model.bulkThreadSequence && !bulkPending($.model.bulkThreads)
-      ? $.evolve({ bulkThreads: null })
-      : $.model,
-  ),
+  DismissedBulkThreads: AppDef.update('DismissedBulkThreads', ($, { request }) => {
+    const { bulkThreadSequence, bulkThreads, selection } = $.model
+    const plan = bulkThreads?.plan
+
+    return request === bulkThreadSequence && !bulkPending(bulkThreads)
+      ? $.evolve({
+          bulkThreads: null,
+          ...(plan?.completedOnly &&
+            Equal.equals(plan.selection, selection) && { selection: null }),
+        })
+      : $.model
+  }),
   PagedBulkThreads: AppDef.update('PagedBulkThreads', ($, { request, page }) =>
     request === $.model.bulkThreadSequence
       ? $.evolve({ bulkThreads: (batch) => batch && { ...batch, page } })

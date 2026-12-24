@@ -75,6 +75,7 @@ export const PullRequest = Schema.Struct({
   deletions: Schema.Natural,
   changedFiles: Schema.Natural,
   updatedAt: Schema.Number,
+  mergedAt: Schema.optionalKey(Schema.Natural),
   observedAt: Schema.Number,
   stack: Schema.NullOr(PullRequestStack),
   queue: Schema.NullOr(Schema.Struct({ position: Schema.NullOr(Schema.Natural) })),

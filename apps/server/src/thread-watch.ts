@@ -25,11 +25,12 @@ type Sent = {
 }
 
 const detailRevision = (
-  { start: _start, cwd: _cwd, ...revision }: Sent['revision'],
+  { start: _start, cwd: _cwd, lifecycle: _lifecycle, ...revision }: Sent['revision'],
   detail: ThreadDetail,
   live: ThreadRevision['live'],
 ): Sent['revision'] => ({
   ...revision,
+  ...(detail.lifecycle && { lifecycle: detail.lifecycle }),
   ...(detail.cwd !== undefined && { cwd: detail.cwd }),
   ...(detail.startup && { start: { ...detail.startup, startedAt: detail.lastActivityAt } }),
   branch: detail.branch ?? null,
@@ -224,6 +225,35 @@ export const watchThread = (
       const sameDetail = (previous: Sent, revision: Sent['revision'], pending?: PendingChanges) =>
         !pending?.has('Branch') && Equal.equals(previous.revision, revision) && !ahead()
 
+      const lifecycleOnly = (
+        revision: Sent['revision'],
+        readSequence: number,
+        pending?: PendingChanges,
+      ) => {
+        const { lifecycle } = revision
+
+        if (!lifecycle || !sent) {
+          return
+        }
+
+        const read = readUpdate(id, sent, readSequence, accepts)
+        const previous = { ...sent, revision: { ...sent.revision, lifecycle } }
+
+        if (!read || read.frame || !sameDetail(previous, revision, pending)) {
+          return
+        }
+
+        const streaming = streamingText(visibleTail(), sent.sequence, sent.unseen)
+        const { status, unseenFailure } = sent
+        const frame = patches?.lifecycleFrame({ lifecycle, status, streaming, unseenFailure })
+
+        if (frame) {
+          sent = { ...sent, revision, streaming }
+        }
+
+        return frame
+      }
+
       const refresh = Effect.fnUntraced(function* (
         priority: Priority,
         pending?: PendingChanges,
@@ -245,6 +275,12 @@ export const watchThread = (
           sent = update.sent
 
           return update.frame
+        }
+
+        const relabeled = lifecycleOnly(revision, readSequence, pending)
+
+        if (relabeled) {
+          return relabeled
         }
 
         const { detail, events, current, live, quotaCheck: observed } = yield* readCurrent(priority)

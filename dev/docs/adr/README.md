@@ -113,6 +113,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0105](0105-track-pull-requests-beside-the-thread-history.md) | Track pull requests beside the thread history | Accepted |
 | [0106](0106-review-pull-requests-in-the-thread.md) | Review pull requests in the thread | Accepted |
 | [0107](0107-coordinate-independent-threads-through-requests.md) | Coordinate independent threads through requests | Accepted |
+| [0108](0108-complete-and-snooze-threads-without-archiving-them.md) | Complete and snooze threads without archiving them | Accepted |
 | [0109](0109-tell-agents-how-to-wait-and-report.md) | Tell agents how to wait and report | Accepted |
 
 ## When to write an ADR

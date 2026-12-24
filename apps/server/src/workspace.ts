@@ -3,7 +3,6 @@ import { ReaderPriority } from '@harness/agent-loop/thread-database'
 import { projectStopSequence, projectThreadStatus } from '@harness/agent-loop/thread-status'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { AttachmentContent, AttachmentId } from '@harness/contracts/input-attachment'
-import type { Quota } from '@harness/contracts/provider-quota'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
@@ -54,24 +53,15 @@ import {
 import type { ActiveThreadActivity, ActiveThreadTarget } from './workspace-snapshot.ts'
 import { readThreadHistory } from './workspace-thread-history.ts'
 import type { CachedHistory } from './workspace-thread-history.ts'
+import { emptyRevision } from './workspace-thread-revision.ts'
+import type { ThreadRevision } from './workspace-thread-revision.ts'
 import { workspaceThreadRows } from './workspace-thread-rows.ts'
-import type { SavedRevision } from './workspace-thread-rows.ts'
 import { sessionSettings, threadSessionReader } from './workspace-thread-session.ts'
 import { startingSummary, threadStartup, toSummary } from './workspace-thread-summary.ts'
 import type { ThreadRow } from './workspace-thread-summary.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
-export type ThreadRevision = SavedRevision & {
-  readonly quotaCheck?: QuotaCheck | undefined
-  readonly cwd?: string
-  readonly start?: NonNullable<ThreadDetail['startup']> & {
-    readonly startedAt: ThreadDetail['lastActivityAt']
-  }
-  readonly branch: string | null
-  readonly live: boolean | null
-  readonly quota: Quota | undefined
-  readonly memory?: number
-}
+export type { ThreadRevision } from './workspace-thread-revision.ts'
 
 type ThreadRead = {
   readonly quotaCheck?: QuotaCheck | undefined
@@ -133,22 +123,6 @@ export class WorkspaceReader extends Context.Service<
 >()('@harness/server/WorkspaceReader') {}
 
 const notFound = () => new WorkspaceError({ reason: 'NotFound' })
-
-const emptyRevision: ThreadRevision = {
-  sequence: 0,
-  readSequence: 0,
-  branch: null,
-  model: null,
-  thinking: null,
-  speed: null,
-  account: null,
-  archivedAt: null,
-  savedTitle: null,
-  projectName: null,
-  pinnedAt: null,
-  live: false,
-  quota: undefined,
-}
 
 const emptyWorkspace: LocalReader = {
   readWorkspace: () => Effect.succeed({ threads: [], preview: false }),
@@ -216,7 +190,7 @@ const makeReader = Effect.fnUntraced(function* (
 
   const summarize = (findActivity: Activity['findActivity']) => (row: Activity['rows'][number]) =>
     Effect.gen(function* () {
-      const history = (yield* decodeLifecycle(row.lifecycle)).map(toEvent)
+      const history = (yield* decodeLifecycle(row.runEvents)).map(toEvent)
       const saved = projectThreadStatus(history, row.readSequence, false)
 
       if (saved.runId === undefined || saved.status === 'Waiting') {
@@ -225,7 +199,7 @@ const makeReader = Effect.fnUntraced(function* (
 
       const liveBefore = yield* isLive(row.id)
       const current = yield* findActivity(row.id)
-      const latest = (yield* decodeLifecycle(current.lifecycle)).map(toEvent)
+      const latest = (yield* decodeLifecycle(current.runEvents)).map(toEvent)
       const { status } = yield* statusOf(current, latest, liveBefore)
 
       return toSummary(sources, current, status)
@@ -292,6 +266,7 @@ const makeReader = Effect.fnUntraced(function* (
         const history = yield* readThreadHistory(id, result, cachedHistory)
         const last = history.at(-1)
         const sequence = last?.sequence ?? 0
+        const lastActivityAt = last?.recordedAt ?? null
         const { status, live } = yield* statusOf(row, history, liveBefore)
         const { checkout, quotaFor } = yield* result.view
         const { branch } = yield* checkout(row.cwd)
@@ -307,7 +282,7 @@ const makeReader = Effect.fnUntraced(function* (
 
         const detail: ThreadDetail = {
           ...status,
-          ...toSummary(sources, { ...row, lastActivityAt: last?.recordedAt ?? null }, status),
+          ...toSummary(sources, { ...row, lastActivityAt, lifecycleSequence: sequence }, status),
           ...projectStopSequence(history, status),
           ...resumeDetail(row, history, live, result.resumes),
           sequence,
@@ -347,7 +322,7 @@ const makeReader = Effect.fnUntraced(function* (
           return emptyRevision
         }
 
-        const { id: _, resume, ...saved } = result.row.value
+        const { id: _, resume, lifecycle, ...saved } = result.row.value
 
         const { checkout, quotaFor } = yield* result.view
 
@@ -365,7 +340,13 @@ const makeReader = Effect.fnUntraced(function* (
           memory: meter.memory(id, saved),
         })
 
-        return { ...saved, ...fields, ...usage, ...(resume && { resume }) }
+        return {
+          ...saved,
+          ...fields,
+          ...usage,
+          ...(resume && { resume }),
+          ...(lifecycle && { lifecycle }),
+        }
       }),
     GetThreadAttachment: (request) =>
       Effect.gen(function* () {
