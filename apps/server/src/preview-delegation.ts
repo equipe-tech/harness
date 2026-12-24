@@ -1,4 +1,5 @@
 import { legacyQuestion } from '@harness/contracts/question'
+import type { ThreadSettings } from '@harness/contracts/thread-settings'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 
 import { record } from './preview-recorder.ts'
@@ -9,6 +10,14 @@ const coordinator = 'case-delegated'
 const folders = ['cli', 'api', 'jobs', 'tax', 'pdf'] as const
 
 type Folder = (typeof folders)[number]
+
+const settings: Record<Folder, ThreadSettings> = {
+  cli: { model: 'gpt-6-luna', thinking: 'low', speed: 'standard' },
+  api: { model: 'gpt-6.2-sol', thinking: 'high', speed: 'fast' },
+  jobs: { model: 'gpt-6.3-astra', thinking: 'xhigh', speed: 'standard' },
+  tax: { model: 'gpt-6.2-sol', thinking: 'max', speed: 'ultrafast' },
+  pdf: { model: 'gpt-6.1-terra', thinking: 'medium', speed: 'standard' },
+}
 
 const auditTask = (folder: Folder) =>
   `Audit the rounding in src/${folder} and report each call site.`
@@ -35,7 +44,7 @@ const workerCase = (
   status,
   events: worker.events,
   coordinator,
-  ...(detail && { detail }),
+  detail: { ...settings[folder], ...detail },
 })
 
 export const previewDelegation = (now: number): ReadonlyArray<PreviewCase> => {
@@ -52,7 +61,10 @@ export const previewDelegation = (now: number): ReadonlyArray<PreviewCase> => {
     .after(1)
 
   for (const folder of folders) {
-    delegated.delegate(auditTask(folder), `${coordinator}-${folder}`)
+    delegated.delegate(auditTask(folder), `${coordinator}-${folder}`, {
+      settings: settings[folder],
+      ...(folder === 'pdf' && { role: { name: 'readonly', readOnly: true } }),
+    })
   }
 
   const running = (folder: Folder, path: string, seconds: number) => {

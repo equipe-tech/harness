@@ -5,6 +5,13 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
 import { badgeDot, badgeLabel, badgeStack, badgeStatus, stateIcons } from '../pull-request-label.ts'
+import { titleParts } from '../pull-request-title.ts'
+
+export const pullRequestTitle = <M>(h: Html.H<M>, title: string) => {
+  const { lead, rest } = titleParts(title)
+
+  return [lead !== '' && h.span.class('title-prefix').children(lead), rest]
+}
 
 export const pullRequestState = <M>(h: Html.H<M>, state: PullRequestBadge['state']) =>
   h.span.class('pull-request-state').attr('data-state', state).children(icon(h, stateIcons[state]))

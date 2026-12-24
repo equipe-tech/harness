@@ -1,4 +1,5 @@
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
@@ -13,6 +14,7 @@ type Row<M> = {
   readonly open: M
   readonly label?: string
   readonly description?: string
+  readonly identity?: View.Input<M> | undefined
 }
 
 export const activityRow = <M>(h: Html.H<M>, row: Row<M>) =>
@@ -31,6 +33,7 @@ export const activityRow = <M>(h: Html.H<M>, row: Row<M>) =>
       threadStatus(h, row.status),
       h.span.class('thread-title').children(row.title),
       row.time !== undefined && h.span.class('worker-age').children(row.time),
+      row.identity,
     )
 
 export const trayHeading = <M>(

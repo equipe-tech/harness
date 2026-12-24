@@ -15,15 +15,21 @@ import { requestFailure } from './workspace/pull-request-failure.ts'
 import { LineField, ReplyField } from './workspace/pull-request-page-fields.ts'
 import {
   lineSlot,
+  markedViewed,
+  openedPage,
+  revealedFile,
+  rowsOf,
   selectedLines,
   sendingChange,
   settledChange,
+  settledViewed,
   startedChange,
   withoutText,
 } from './workspace/pull-request-page.ts'
 import type { PullRequestPage } from './workspace/pull-request-page.ts'
 import { conversationPrompt, linePrompt } from './workspace/pull-request-prompts.ts'
 import { pullRequestKey, shownPullRequest } from './workspace/pull-request-state.ts'
+import { savedDiffLayout } from './workspace/shell-layout.ts'
 import { openedPullRequestView } from './workspace/worker-panel.ts'
 
 const openedView = AppDef.update('OpenedPullRequestView', ($, { view }) =>
@@ -54,7 +60,14 @@ const sentText = (change: PullRequestChange) =>
   change._tag === 'Comment' || change._tag === 'Reply' ? change.body : undefined
 
 const optimistic = (page: PullRequestPage, slot: string, change: PullRequestChange) =>
-  change._tag === 'View' ? { ...page, viewed: { ...page.viewed, [slot]: change.viewed } } : page
+  change._tag === 'View'
+    ? markedViewed(
+        change.viewed ? revealedFile(page, change.path, 'nearest') : page,
+        slot,
+        change.path,
+        change.viewed,
+      )
+    : page
 
 const requested = AppDef.update('RequestedPullRequestChange', ($, { id, target, slot, change }) => {
   const { page } = $.model.pullRequests
@@ -81,7 +94,7 @@ const accepted = (page: PullRequestPage, slot: string, change: PullRequestChange
   const next = text === undefined ? page : withoutText(page, slot, text)
 
   if (change._tag === 'View') {
-    return next
+    return settledViewed(next, slot, change.path, false, change.viewed)
   }
 
   return {
@@ -97,7 +110,7 @@ const accepted = (page: PullRequestPage, slot: string, change: PullRequestChange
 }
 
 const reverted = (page: PullRequestPage, slot: string, change: PullRequestChange) =>
-  change._tag === 'View' ? { ...page, viewed: { ...page.viewed, [slot]: !change.viewed } } : page
+  change._tag === 'View' ? settledViewed(page, slot, change.path, true, change.viewed) : page
 
 const settled = AppDef.update('SettledPullRequestChange', ($, { slot, sequence, change, error }) =>
   paged($, (page) => {
@@ -229,7 +242,10 @@ const settledLine = AppDef.update('SettledLinePost', ($, { id, sequence, post, e
 })
 
 const pickedFile = ($: Update, path: string) =>
-  paged($, (page) => ({ ...page, file: path, rows: rowLimit, selection: null }))
+  paged($, (page) => ({
+    ...revealedFile(page, path, 'start'),
+    folds: { ...page.folds, [path]: true },
+  }))
 
 export const pullRequestPageUpdates = {
   OpenedPullRequestView: openedView,
@@ -239,16 +255,7 @@ export const pullRequestPageUpdates = {
         panel.view === 'Changes' ? panel : openedPullRequestView(panel, 'PullRequest'),
       pullRequests: () => ({
         ...$.model.pullRequests,
-        page: {
-          ...$.model.pullRequests.page,
-          shown: { id, target },
-          popover: null,
-          file: null,
-          rows: rowLimit,
-          selection: null,
-          alsoPost: false,
-          reply: null,
-        },
+        page: openedPage($.model.pullRequests.page, { id, target }),
       }),
     }),
   ),
@@ -262,8 +269,30 @@ export const pullRequestPageUpdates = {
       ($) => $.evolve({ workerPanel: (panel) => openedPullRequestView(panel, 'Changes') }),
     ),
   ),
-  ShownMoreLines: AppDef.update('ShownMoreLines', ($) =>
-    paged($, (page) => ({ ...page, rows: page.rows + rowLimit })),
+  ShownMoreLines: AppDef.update('ShownMoreLines', ($, { path }) =>
+    paged($, (page) => ({
+      ...page,
+      rows: { ...page.rows, [path]: rowsOf(page, path) + rowLimit },
+    })),
+  ),
+  FoldedDiffFiles: AppDef.update('FoldedDiffFiles', ($, { paths, open }) =>
+    paged($, (page) => ({
+      ...(paths.length === 1 && paths[0] !== undefined && !open
+        ? revealedFile(page, paths[0], 'nearest')
+        : page),
+      folds: { ...page.folds, ...Object.fromEntries(paths.map((path) => [path, open])) },
+    })),
+  ),
+  ToggledDiffFolder: AppDef.update('ToggledDiffFolder', ($, { path, open }) =>
+    paged($, (page) => ({ ...page, folders: { ...page.folders, [path]: open } })),
+  ),
+  ToggledDiffTree: AppDef.update('ToggledDiffTree', ($, { open }) =>
+    paged($, (page) => ({ ...page, tree: open })),
+  ),
+  ChangedDiffLayout: AppDef.update('ChangedDiffLayout', ($, { split }) =>
+    $.evolve({ workerPanel: (panel) => ({ ...panel, splitDiff: split }) }).run(
+      savedDiffLayout(split),
+    ),
   ),
   SelectedDiffLine: AppDef.update('SelectedDiffLine', ($, { id, ...line }) => {
     const shown = shownOf($, id)

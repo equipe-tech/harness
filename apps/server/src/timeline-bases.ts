@@ -5,15 +5,18 @@ import type {
   TimelineEntry,
   WorkStep,
 } from '@harness/contracts/workspace-rpc'
+import { Equal } from 'effect'
 
 const maxBytes = 32 * 1024 * 1024
 const itemOverheadBytes = 256
 
 type Timeline = ThreadDetail['timeline']
 
+type Profiles = NonNullable<ThreadDetail['workerProfiles']>
+
 type Watch = { sequence: number }
 
-type Base = { readonly timeline: Timeline; readonly bytes: number }
+type Base = { readonly timeline: Timeline; readonly profiles: Profiles; readonly bytes: number }
 
 const itemWeight = (item: TimelineEntry | WorkStep) =>
   itemOverheadBytes +
@@ -45,16 +48,16 @@ export const makeTimelineBases = (limit = maxBytes) => {
     bases.delete(watch)
   }
 
-  const retain = (watch: Watch, timeline: Timeline) => {
+  const retain = (watch: Watch, timeline: Timeline, profiles: Profiles) => {
     release(watch)
 
-    const bytes = timelineWeight(timeline)
+    const bytes = timelineWeight(timeline) + profiles.length * itemOverheadBytes
 
     if (bytes > limit) {
       return
     }
 
-    bases.set(watch, { timeline, bytes })
+    bases.set(watch, { timeline, profiles, bytes })
 
     retained += bytes
 
@@ -77,16 +80,22 @@ export const makeTimelineBases = (limit = maxBytes) => {
         return { _tag: 'Detail', thread: detail }
       }
 
-      const { timeline, ...thread } = detail
+      const { timeline, workerProfiles = [], ...thread } = detail
       const base = bases.get(watch)
       const from = watch.sequence
 
       watch.sequence = detail.sequence
 
-      retain(watch, timeline)
+      retain(watch, timeline, workerProfiles)
 
       return base
-        ? { _tag: 'Patch', from, thread, timeline: diffTimeline(base.timeline, timeline) }
+        ? {
+            _tag: 'Patch',
+            from,
+            thread,
+            timeline: diffTimeline(base.timeline, timeline),
+            ...(!Equal.equals(base.profiles, workerProfiles) && { workerProfiles }),
+          }
         : { _tag: 'Detail', thread: detail }
     }
 

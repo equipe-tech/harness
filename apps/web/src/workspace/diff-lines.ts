@@ -15,7 +15,7 @@ export type DiffBlock =
       readonly before: ReadonlyArray<DiffLine>
       readonly after: ReadonlyArray<DiffLine>
     }
-  | { readonly _tag: 'Gap'; readonly label: string }
+  | { readonly _tag: 'Gap'; readonly label: string; readonly skipped: number }
 
 type OpenBlock = {
   readonly _tag: 'Context' | 'Change'
@@ -46,14 +46,17 @@ export const diffBlocks = (patch: string): ReadonlyArray<DiffBlock> => {
     const text = line.slice(1)
 
     if (header !== null) {
+      const start = Number(header[2])
+      const skipped = Math.max(0, start - Math.max(1, after))
+
       before = Number(header[1])
 
-      after = Number(header[2])
+      after = start
 
       open = undefined
 
       if (blocks.length > 0 || before > 1 || after > 1) {
-        blocks.push({ _tag: 'Gap', label: header[3] ?? '' })
+        blocks.push({ _tag: 'Gap', label: header[3] ?? '', skipped })
       }
     } else if (line.startsWith('-')) {
       within('Change').before.push({ number: before++, text })
@@ -71,8 +74,18 @@ export const diffBlocks = (patch: string): ReadonlyArray<DiffBlock> => {
   return blocks
 }
 
-const sizeOf = (block: DiffBlock) =>
-  block._tag === 'Gap' ? 1 : Math.max(block.before.length, block.after.length)
+const pairedRows = ({ before, after }: Exclude<DiffBlock, { _tag: 'Gap' }>) =>
+  Math.max(before.length, after.length)
+
+const renderedRows = (block: DiffBlock, split: boolean) => {
+  if (block._tag === 'Gap') {
+    return 1
+  }
+
+  return split || block._tag === 'Context'
+    ? pairedRows(block)
+    : block.before.length + block.after.length
+}
 
 const sliced = (block: Exclude<DiffBlock, { _tag: 'Gap' }>, from: number, to?: number) => ({
   _tag: block._tag,
@@ -80,18 +93,31 @@ const sliced = (block: Exclude<DiffBlock, { _tag: 'Gap' }>, from: number, to?: n
   after: block.after.slice(from, to),
 })
 
-export const firstRows = (blocks: ReadonlyArray<DiffBlock>, limit: number) => {
+const firstOf = (
+  block: Exclude<DiffBlock, { _tag: 'Gap' }>,
+  room: number,
+  split: boolean,
+): DiffBlock =>
+  split || block._tag === 'Context'
+    ? sliced(block, 0, room)
+    : {
+        ...block,
+        before: block.before.slice(0, room),
+        after: block.after.slice(0, Math.max(0, room - block.before.length)),
+      }
+
+export const firstRows = (blocks: ReadonlyArray<DiffBlock>, limit: number, split: boolean) => {
   const shown: Array<DiffBlock> = []
   let room = limit
   let omitted = 0
 
   for (const block of blocks) {
-    const size = sizeOf(block)
+    const size = renderedRows(block, split)
 
     if (size <= room) {
       shown.push(block)
     } else if (room > 0 && block._tag !== 'Gap') {
-      shown.push(sliced(block, 0, room))
+      shown.push(firstOf(block, room, split))
     }
 
     omitted += Math.max(0, size - room)
@@ -120,7 +146,7 @@ export const splitAfter = (
   }
 
   const cut = block[key].findIndex(({ number }) => number === line) + 1
-  const rest = cut < sizeOf(block) ? [sliced(block, cut)] : []
+  const rest = cut < pairedRows(block) ? [sliced(block, cut)] : []
 
   return [
     [...blocks.slice(0, index), sliced(block, 0, cut)],

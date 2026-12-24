@@ -222,6 +222,16 @@ test('a patch that commits the streamed text replaces the draft with the saved m
   expect(committed).toEqual({ ...thread, sequence: 2, timeline: [saved] })
 })
 
+test('a patch keeps the held worker profiles until it carries new ones', () => {
+  const profiles = [{ id: ThreadId.make('reviewer'), name: 'reviewer' }]
+  const { timeline: _, ...next } = { ...thread, sequence: 2 }
+  const frame: ThreadFrame = { _tag: 'Patch', from: 1, thread: next, timeline: [] }
+  const held = { ...thread, workerProfiles: profiles }
+
+  expect(applyThreadFrame(held, frame)?.workerProfiles).toEqual(profiles)
+  expect(applyThreadFrame(held, { ...frame, workerProfiles: [] })?.workerProfiles).toEqual([])
+})
+
 test('a patch from another base reconnects and shows the fresh detail instead of a broken timeline', async () => {
   const reply = {
     _tag: 'Message',

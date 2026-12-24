@@ -15,6 +15,7 @@ import {
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { branchExists, git, localBranches } from './git-checkout.ts'
 import { MentionSources, mentionSourcesLayer } from './mention-sources.ts'
+import { baseSources } from './remote-base.ts'
 import { run } from './scenario.test-utils.ts'
 import { commit, placement } from './worktree-placement.fixture.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
@@ -186,6 +187,134 @@ test('fetches without holding the worktree lock and rechecks the branch under it
       )
 
       expect(yield* git(project, ['config', '--list'])).not.toContain('branch.fix/remote.')
+    }),
+  )
+})
+
+test('starts a new worktree from the fetched remote base and leaves the local base alone', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { project, commitFile, creation, request, threads, sources } = yield* scenario
+      const local = yield* git(project, ['rev-parse', 'main'])
+      const ahead = yield* commitFile('main', 'ahead.txt', 'from origin')
+
+      yield* git(project, ['push', '--quiet', 'origin', 'main'])
+
+      yield* git(project, ['reset', '--quiet', '--hard', local])
+
+      yield* git(project, ['update-ref', 'refs/remotes/origin/main', local])
+
+      yield* git(project, ['branch', 'unpublished'])
+
+      const checkout = { _tag: 'NewWorktree', base: 'main', fromRemote: true } as const
+
+      const id = yield* creation.create({
+        ...request,
+        inputId: InputId.make('from-remote'),
+        checkout,
+      })
+
+      const { cwd } = Option.getOrThrow(yield* threads.find(id))
+
+      const missing = yield* creation
+        .create({
+          ...request,
+          inputId: InputId.make('unpublished'),
+          checkout: { ...checkout, base: 'unpublished' },
+        })
+        .pipe(Effect.flip)
+
+      const { searchFiles } = yield* sources
+
+      expect(yield* git(cwd, ['rev-parse', 'HEAD'])).toBe(ahead)
+      expect(yield* git(project, ['rev-parse', 'main'])).toBe(local)
+      expect(missing).toMatchObject({ reason: 'RemoteMissing' })
+
+      expect(
+        yield* searchFiles({ scope: { _tag: 'NewChat', project, checkout }, query: 'ahead' }),
+      ).toEqual(['ahead.txt'])
+    }),
+  )
+})
+
+test('starts from the upstream of the base, and offers no source when the remote is ambiguous', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { project, commitFile, creation, request, threads } = yield* scenario
+      const fork = join(dirname(project), 'fork.git')
+
+      yield* git(project, ['init', '--quiet', '--bare', fork])
+
+      yield* git(project, ['remote', 'add', 'fork', fork])
+
+      yield* git(project, ['branch', 'release'])
+
+      yield* git(project, ['branch', 'untracked'])
+
+      const tracked = yield* commitFile('stable', 'stable.txt', 'from the fork')
+
+      yield* git(project, ['push', '--quiet', 'fork', 'stable', 'main:release'])
+
+      yield* git(project, ['push', '--quiet', 'origin', 'main:stable', 'main:release'])
+
+      yield* git(project, ['branch', '--quiet', '--set-upstream-to=fork/stable', 'release'])
+
+      const id = yield* creation.create({
+        ...request,
+        inputId: InputId.make('from-upstream'),
+        checkout: { _tag: 'NewWorktree', base: 'release', fromRemote: true },
+      })
+
+      const { cwd } = Option.getOrThrow(yield* threads.find(id))
+
+      expect(yield* git(cwd, ['rev-parse', 'HEAD'])).toBe(tracked)
+
+      yield* git(project, ['remote', 'rename', 'origin', 'upstream'])
+
+      const sources = yield* baseSources(project)
+
+      expect(sources.get('release')).toEqual({ remote: 'fork', branch: 'stable' })
+      expect(sources.has('untracked')).toBe(false)
+    }),
+  )
+})
+
+test('fetches a remote base without moving a local branch, and never falls back to the cached base', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { project, commitFile, creation, request, worktrees } = yield* scenario
+
+      yield* git(project, ['branch', 'release'])
+
+      yield* git(project, ['push', '--quiet', 'origin', 'release'])
+
+      const local = yield* git(project, ['rev-parse', 'release'])
+      const ahead = yield* commitFile('release', 'ahead.txt', 'from origin')
+
+      yield* git(project, ['push', '--quiet', 'origin', 'release'])
+
+      yield* git(project, ['update-ref', 'refs/heads/release', local])
+
+      yield* git(project, ['config', '--add', 'remote.origin.fetch', '+refs/heads/*:refs/heads/*'])
+
+      const start = (inputId: string) =>
+        creation.create({
+          ...request,
+          inputId: InputId.make(inputId),
+          checkout: { _tag: 'NewWorktree', base: 'release', fromRemote: true },
+        })
+
+      yield* start('mirrored')
+
+      expect(yield* git(project, ['rev-parse', 'refs/heads/release'])).toBe(local)
+      expect(yield* git(project, ['rev-parse', 'refs/remotes/origin/release'])).toBe(ahead)
+
+      yield* git(project, ['remote', 'set-url', 'origin', join(dirname(project), 'offline.git')])
+
+      const placed = yield* worktrees
+
+      expect(yield* Effect.flip(start('offline'))).toMatchObject({ reason: 'RemoteUnavailable' })
+      expect(yield* worktrees).toBe(placed)
     }),
   )
 })
@@ -516,6 +645,43 @@ test('offers files and skills from the remote branch before it is checked out', 
 })
 
 const accepted = (branch: string) => Schema.is(Checkout)({ _tag: 'BranchWorktree', branch })
+
+test('lists the skills of the cached remote base without fetching', async () => {
+  await run(
+    Effect.gen(function* () {
+      const scoped = yield* scenario
+      const { project, commitFile } = scoped
+
+      const commitSkill = (name: string) =>
+        commitFile(
+          'release',
+          '.agents/skills/ship/SKILL.md',
+          `---\nname: ${name}\ndescription: Ship it\n---\n`,
+        )
+
+      const local = yield* commitSkill('local')
+      const cached = yield* commitSkill('cached')
+
+      yield* commitSkill('live')
+
+      yield* git(project, ['push', '--quiet', 'origin', 'release'])
+
+      yield* git(project, ['update-ref', 'refs/heads/release', local])
+
+      yield* git(project, ['update-ref', 'refs/remotes/origin/release', cached])
+
+      const { listSkills } = yield* scoped.sources
+
+      const checkout = { _tag: 'NewWorktree', base: 'release', fromRemote: true } as const
+
+      expect(yield* listSkills({ scope: { _tag: 'NewChat', project, checkout } })).toEqual([
+        { name: 'cached', description: 'Ship it', source: 'Project' },
+      ])
+
+      expect(yield* git(project, ['rev-parse', 'refs/remotes/origin/release'])).toBe(cached)
+    }),
+  )
+})
 
 test('accepts only branch names that are safe to pass to Git', () => {
   expect(['main', 'feat/Login-2', 'release/v1.2'].filter(accepted)).toEqual([

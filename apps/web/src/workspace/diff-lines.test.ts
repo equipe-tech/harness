@@ -19,7 +19,7 @@ const patch = [
 
 test('numbers both sides of each hunk and keeps the gap between hunks', () => {
   expect(diffBlocks(patch)).toEqual([
-    { _tag: 'Gap', label: 'export const totals' },
+    { _tag: 'Gap', label: 'export const totals', skipped: 11 },
     {
       _tag: 'Context',
       before: [{ number: 12, text: 'open' }],
@@ -42,7 +42,7 @@ test('numbers both sides of each hunk and keeps the gap between hunks', () => {
       before: [{ number: 15, text: 'close' }],
       after: [{ number: 16, text: 'close' }],
     },
-    { _tag: 'Gap', label: '' },
+    { _tag: 'Gap', label: '', skipped: 24 },
     {
       _tag: 'Context',
       before: [{ number: 40, text: 'tail' }],
@@ -77,7 +77,7 @@ test('opens the comment right after the last selected line and keeps every other
 })
 
 test('bounds the rows of a long file and counts what it leaves out', () => {
-  const { shown, omitted } = firstRows(diffBlocks(patch), 3)
+  const { shown, omitted } = firstRows(diffBlocks(patch), 3, true)
 
   expect(shown).toHaveLength(3)
 
@@ -88,4 +88,23 @@ test('bounds the rows of a long file and counts what it leaves out', () => {
   })
 
   expect(omitted).toBe(6)
+})
+
+test('counts both sides of a change when one column shows them', () => {
+  const change = diffBlocks('@@ -1,3 +1,2 @@\n-one\n-two\n-three\n+uno\n+dos')
+
+  expect(firstRows(change, 4, false)).toEqual({
+    shown: [
+      {
+        _tag: 'Change',
+        before: [
+          { number: 1, text: 'one' },
+          { number: 2, text: 'two' },
+          { number: 3, text: 'three' },
+        ],
+        after: [{ number: 1, text: 'uno' }],
+      },
+    ],
+    omitted: 1,
+  })
 })

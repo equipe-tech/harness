@@ -16,9 +16,10 @@ import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { PanelWidth } from './workspace/components/Workers.ts'
+import { openFiles } from './workspace/diff-files.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
 import { SendPullRequestChange } from './workspace/pull-request-commands.ts'
-import { commentSlot, lineSlot } from './workspace/pull-request-page.ts'
+import { commentSlot, lineSlot, viewedSlot } from './workspace/pull-request-page.ts'
 import { commit, environment, layer, linked } from './workspace/pull-request.test-utils.ts'
 
 const id = ThreadId.make('alpha')
@@ -278,6 +279,58 @@ test('comments only on GitHub for a layer that is not checked out here', () => {
   expect(view.model.drafts[id]?.message.text ?? '').toBe('')
 
   expect(view.model.pullRequests.page.selection).toBeNull()
+})
+
+test('folds a file marked as viewed that was opened by hand and opens it again when picked', () => {
+  const path = 'src/totals.ts'
+
+  const view = changes()
+    .send(AppMessage.FoldedDiffFiles({ paths: [path], open: true }))
+    .send(
+      AppMessage.RequestedPullRequestChange({
+        id,
+        target,
+        slot: viewedSlot(key, path),
+        change: { _tag: 'View', path, viewed: true },
+      }),
+    )
+    .resolve(SendPullRequestChange, Component.noop)
+
+  const shown = () => [...openFiles(files.files, view.model.pullRequests.page, key)]
+
+  expect(shown()).toEqual([])
+
+  view.send(AppMessage.PickedDiffFile({ path }))
+
+  expect(shown()).toEqual([path])
+})
+
+test('restores a file opened by hand when GitHub refuses the viewed mark, unless it was folded since', () => {
+  const path = 'src/totals.ts'
+
+  const mark = AppMessage.RequestedPullRequestChange({
+    id,
+    target,
+    slot: viewedSlot(key, path),
+    change: { _tag: 'View', path, viewed: true },
+  })
+
+  const refused = new PullRequestError({ reason: 'Refused', detail: 'Locked.' })
+
+  const view = changes()
+    .send(AppMessage.FoldedDiffFiles({ paths: [path], open: true }))
+    .send(mark)
+    .fail(SendPullRequestChange, refused)
+
+  expect(view.model.pullRequests.page.folds).toEqual({ [path]: true })
+
+  view
+    .send(mark)
+    .keepPending(SendPullRequestChange)
+    .send(AppMessage.FoldedDiffFiles({ paths: [path], open: false }))
+    .fail(SendPullRequestChange, refused)
+
+  expect(view.model.pullRequests.page.folds).toEqual({ [path]: false })
 })
 
 const select = (line: number) =>

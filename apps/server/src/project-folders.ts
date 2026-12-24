@@ -21,6 +21,7 @@ import { Clock, Context, Effect, FileSystem, Iterable, Layer, Option } from 'eff
 
 import { localBranches, readCheckout } from './git-checkout.ts'
 import { expandPath, shownPath } from './home-paths.ts'
+import { baseSources } from './remote-base.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 const folderLimit = 100
@@ -254,6 +255,13 @@ export const localProjectFolders = (
                 ? yield* localBranches(project).pipe(Effect.orElseSucceed(() => []))
                 : []
 
+              const remoteBases = git
+                ? yield* baseSources(project).pipe(
+                    Effect.map((sources) => [...sources.keys()]),
+                    Effect.orElseSucceed(() => []),
+                  )
+                : []
+
               const paths = yield* catalog.worktrees(project).pipe(Effect.mapError(unavailable))
               const existing = yield* Effect.filter(paths, directory, { concurrency: 16 })
 
@@ -268,7 +276,13 @@ export const localProjectFolders = (
                 { concurrency: 16 },
               )
 
-              return { project, current: branch, branches, worktrees }
+              return {
+                project,
+                current: branch,
+                branches,
+                remoteBases,
+                worktrees,
+              }
             }),
           ),
       })

@@ -4,7 +4,7 @@ import { Context, Data, Effect, Option } from 'effect'
 import type { Speed, ThinkingLevel } from './model-provider.ts'
 import { ToolFailure } from './tool-registry.ts'
 
-const defaultWorkerName = 'worker'
+export const defaultWorkerName = 'worker'
 
 const readOnlyWorkerName = 'readonly'
 
