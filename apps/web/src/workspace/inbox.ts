@@ -2,6 +2,8 @@ import { InputId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
+import { AnswerDraft } from './question-draft.ts'
+
 const AttentionStep = Schema.Literals(['Previous', 'Next', 'Waiting', 'Unread'])
 
 export type AttentionStep = typeof AttentionStep.Type
@@ -27,6 +29,7 @@ export const inboxMessages = {
   ClosedInbox: {},
   PickedInboxThread: { id: ThreadId },
   SteppedAttention: { step: AttentionStep },
+  EditedAnswer: { id: ThreadId, toolCallId: ToolCallId, draft: AnswerDraft },
   SubmittedAnswer: { id: ThreadId, toolCallId: ToolCallId, inputId: InputId },
   SettledAnswer: { id: ThreadId, toolCallId: ToolCallId, accepted: Schema.Boolean },
 }
@@ -35,9 +38,18 @@ export const inboxFields = {
   inboxOpen: Schema.Boolean,
   keptResult: Schema.NullOr(KeptResult),
   pendingAnswer: Schema.NullOr(PendingAnswer),
+  answerDrafts: Schema.Record(
+    Schema.String,
+    Schema.Struct({ toolCallId: ToolCallId, draft: AnswerDraft }),
+  ),
 }
 
-export const initialInbox = { inboxOpen: false, keptResult: null, pendingAnswer: null }
+export const initialInbox = {
+  inboxOpen: false,
+  keptResult: null,
+  pendingAnswer: null,
+  answerDrafts: {},
+}
 
 export const coversThread = ({
   settings,

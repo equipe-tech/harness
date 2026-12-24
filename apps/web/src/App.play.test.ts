@@ -2629,6 +2629,45 @@ test('stays on an answered thread when its question is cancelled before the serv
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
+const heading = (name: string) => HtmlLocator.role('heading', { name })
+
+test('restores an answer typed before stepping to another question and back', async () => {
+  await Effect.gen(function* () {
+    const first = asking('first', 1)
+    const second = asking('second', 2)
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace: liveValue({ preview: false, threads: [first, second] }),
+        watchThread: (thread) => liveValue(thread === first.id ? first : second),
+      }),
+      { selected: first.id },
+    )
+
+    const field = HtmlLocator.role('textbox', { name: 'Which column?' })
+
+    yield* play.click(inboxShortcut)
+
+    yield* play.click(Locator.attr('data-inbox-thread', 'first'))
+
+    yield* play.type(field, 'legacy_id')
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Next in queue' }))
+
+    yield* play.expect(heading('second')).toExist()
+
+    yield* play.expect(field).toHaveValue('')
+
+    yield* play.type(field, 'created_at')
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Previous in queue' }))
+
+    yield* play.expect(heading('first')).toExist()
+
+    yield* play.expect(field).toHaveValue('legacy_id')
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
 test('renders the excerpt of the seventeenth Inbox result from a second request', async () => {
   await Effect.gen(function* () {
     const threads = Array.from({ length: 17 }, (_, index) => ({

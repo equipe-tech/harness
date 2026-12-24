@@ -157,6 +157,36 @@ test('stays on a refused answer and never pulls the user from a thread opened me
   expect(moved.model.selected).toBe(first.id)
 })
 
+test('keeps an unsent answer only while its thread waits and drops it once accepted', () => {
+  const draft = {
+    active: 0,
+    drafts: [{ choices: [], text: 'legacy_id' }],
+    inputId: null,
+    dismissed: false,
+  }
+
+  const edited = (id: ThreadId) => AppMessage.EditedAnswer({ id, toolCallId, draft })
+  const kept = { toolCallId, draft }
+
+  const story = triaging([first, second, third], second)
+    .send(edited(first.id))
+    .send(edited(second.id))
+    .send(settled(false))
+
+  expect(story.model.answerDrafts).toEqual({ first: kept, second: kept })
+
+  story
+    .loaded('workspace', { preview: false, threads: [{ ...first, status: 'Idle' }, second, third] })
+    .keepPending('inboxPreviews')
+    .send(edited(third.id))
+
+  expect(story.model.answerDrafts).toEqual({ second: kept, third: kept })
+
+  story.send(settled(true))
+
+  expect(story.model.answerDrafts).toEqual({ third: kept })
+})
+
 test('returns to the overview after the last item', () => {
   const answered = triaging([second], second).send(submitted).send(settled(true))
 

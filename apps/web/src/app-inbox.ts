@@ -1,10 +1,10 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { Stream } from 'effect'
+import { Record, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Subscription } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
-import { triageQueue } from './app-queries.ts'
+import { listedThread, triageQueue } from './app-queries.ts'
 import type { ThreadResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
@@ -49,6 +49,18 @@ export const advancedTriage = ($: Update, id: ThreadId, next: ThreadId | null) =
     : $.evolve(openedInbox($.model))
 }
 
+const editedAnswer = AppDef.update('EditedAnswer', ($, { id, toolCallId, draft }) =>
+  $.evolve({
+    answerDrafts: (current) => ({
+      ...Record.filter(
+        current,
+        (_, thread) => listedThread($.queries.workspace, thread)?.status === 'Waiting',
+      ),
+      [id]: { toolCallId, draft },
+    }),
+  }),
+)
+
 const submitted = AppDef.update('SubmittedAnswer', ($, { id, toolCallId, inputId }) =>
   triagedThread($) === id
     ? $.evolve({
@@ -60,6 +72,12 @@ const submitted = AppDef.update('SubmittedAnswer', ($, { id, toolCallId, inputId
           navigation: $.model.manualNavigation,
         },
       })
+    : $.model,
+)
+
+const answeredDraft = AppDef.update('SettledAnswer', ($, { id, toolCallId, accepted }) =>
+  accepted && $.model.answerDrafts[id]?.toolCallId === toolCallId
+    ? $.evolve({ answerDrafts: (current) => Record.remove(current, id) })
     : $.model,
 )
 
@@ -82,7 +100,13 @@ export const inboxUpdates = {
   ClosedInbox: AppDef.update('ClosedInbox', ($) => $.evolve({ inboxOpen: false })),
   PickedInboxThread: pickedInboxThread,
   SubmittedAnswer: submitted,
-  SettledAnswer: settled,
+  EditedAnswer: editedAnswer,
+  SettledAnswer: AppDef.update('SettledAnswer', ($, message) =>
+    $.combine(
+      ($) => answeredDraft($, message),
+      ($) => settled($, message),
+    ),
+  ),
 }
 
 export const answeredSubscription = ({ pendingAnswer }: AppModel, thread: ThreadResult) => {

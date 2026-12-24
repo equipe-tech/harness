@@ -13,7 +13,7 @@ import { retainedEditor } from './app-retained-thread.ts'
 import { sheetHeader } from './app-sheet-header.ts'
 import { threadStartup } from './app-startup.ts'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
-import type { AppModel, Stop } from './app-state.ts'
+import type { AppModel } from './app-state.ts'
 import { stopRetry, submitDraft } from './app-stop-retry.ts'
 import { threadLinks } from './app-thread-links.ts'
 import { canAcknowledge } from './app-thread-read.ts'
@@ -28,7 +28,6 @@ import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { JumpToLatest } from './workspace/components/JumpToLatest.ts'
 import { QuestionCard } from './workspace/components/QuestionCard.ts'
 import { threadChangeFailureText, idleArchiveChange } from './workspace/components/ThreadArchive.ts'
-import type { ArchiveChange } from './workspace/components/ThreadArchive.ts'
 import { idleSettingsSave } from './workspace/components/ThreadModelMenu.ts'
 import type { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
 import { TurnNavigator } from './workspace/components/TurnNavigator.ts'
@@ -100,14 +99,17 @@ const questionArea = (
   thread: ThreadDetail,
   question: NonNullable<ThreadDetail['pendingQuestion']>,
   live: boolean,
-  stop: typeof Stop.Type,
+  state: AppModel,
   slots: ReturnType<typeof composerSlots>,
-  archive: ArchiveChange,
   next: string | undefined,
 ) => {
+  const { toolCallId } = question
+  const archive = state.archives[thread.id] ?? idleArchiveChange
+  const kept = state.answerDrafts[thread.id]
+
   const notice =
     archive.error === null
-      ? runNotice(thread, blankDraft, stop)
+      ? runNotice(thread, blankDraft, state.stops[thread.id] ?? idleStop)
       : threadChangeFailureText(archive.error, 'archive')
 
   return h.section
@@ -118,19 +120,21 @@ const questionArea = (
       slots.tray,
       notice !== undefined && h.p.class('composer-notice').attr('role', 'alert').children(notice),
       QuestionCard(h, {
-        key: `${thread.id}-${question.toolCallId}`,
+        key: `${thread.id}-${toolCallId}`,
         props: {
           id: thread.id,
-          toolCallId: question.toolCallId,
+          toolCallId,
           questions: question.questions,
           live,
+          ...(kept?.toolCallId === toolCallId && { saved: kept.draft }),
           ...(next !== undefined && { next }),
         },
         onEmit: {
+          Edited: ({ draft }) => AppMessage.EditedAnswer({ id: thread.id, toolCallId, draft }),
           Submitted: ({ inputId }) =>
-            AppMessage.SubmittedAnswer({ id: thread.id, toolCallId: question.toolCallId, inputId }),
+            AppMessage.SubmittedAnswer({ id: thread.id, toolCallId, inputId }),
           Settled: ({ accepted }) =>
-            AppMessage.SettledAnswer({ id: thread.id, toolCallId: question.toolCallId, accepted }),
+            AppMessage.SettledAnswer({ id: thread.id, toolCallId, accepted }),
         },
       }),
     )
@@ -213,15 +217,12 @@ const threadArea = (
   next: string | undefined,
 ) => {
   const live = !retained && isLive(workspace)
-  const archive = state.archives[data.id] ?? idleArchiveChange
-
   const slots = composerSlots(h, data, state, mentions.workers, live)
 
   const question = pendingQuestion(data)
-  const stop = state.stops[data.id] ?? idleStop
 
   if (question !== undefined) {
-    return questionArea(h, data, question, live, stop, slots, archive, next)
+    return questionArea(h, data, question, live, state, slots, next)
   }
 
   if (retained) {

@@ -8,7 +8,7 @@ import {
   replyText,
   takesFreeText,
 } from '@harness/contracts/question'
-import type { Question, QuestionAnswer } from '@harness/contracts/question'
+import type { Question } from '@harness/contracts/question'
 import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema } from 'effect'
 import { Command, Component, UiSchema } from 'effect/ui'
@@ -18,6 +18,14 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
 import { answerFailureText } from '../answer-failure.ts'
+import {
+  AnswerDraft,
+  blankDraft,
+  draftAnswer,
+  editedDraft,
+  pickedDraft,
+} from '../question-draft.ts'
+import type { QuestionDraft } from '../question-draft.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { checkoutRecovery } from './CheckoutRecovery.ts'
 
@@ -52,12 +60,6 @@ export class AnswerThreadQuestion extends Command.Service<AnswerThreadQuestion>(
   )
 }
 
-const QuestionDraft = Schema.Struct({ choices: Schema.Array(Schema.String), text: Schema.String })
-
-type QuestionDraft = typeof QuestionDraft.Type
-
-const blankDraft: QuestionDraft = { choices: [], text: '' }
-
 export const QuestionCardMessage = UiSchema.TaggedEnum({
   PickedTab: { index: Schema.Number },
   PickedOption: { label: Schema.String },
@@ -69,6 +71,7 @@ export const QuestionCardMessage = UiSchema.TaggedEnum({
 })
 
 export const QuestionCardEvents = UiSchema.TaggedEnum({
+  Edited: { draft: AnswerDraft },
   Submitted: { inputId: InputId },
   Settled: { accepted: Schema.Boolean },
 })
@@ -80,45 +83,17 @@ const QuestionCardDef = Html.component({
     toolCallId: ToolCallId,
     questions: Questions,
     live: Schema.Boolean,
+    saved: Schema.optionalKey(AnswerDraft),
     next: Schema.optionalKey(Schema.String),
   }),
   model: Schema.Struct({
-    active: Schema.Number,
-    drafts: Schema.Array(QuestionDraft),
-    inputId: Schema.NullOr(InputId),
-    dismissed: Schema.Boolean,
+    ...AnswerDraft.fields,
     sending: Schema.Boolean,
     failure: Schema.NullOr(WorkspaceError.fields.reason),
   }),
   message: QuestionCardMessage,
   events: QuestionCardEvents,
 })
-
-const draftAnswer = ({ choices, text }: QuestionDraft): QuestionAnswer => {
-  const trimmed = text.trim()
-
-  return trimmed === '' ? { choices } : { choices, text: trimmed }
-}
-
-const pickedDraft = (question: Question, draft: QuestionDraft, label: string): QuestionDraft => {
-  if (question.field !== 'MultipleChoice') {
-    return { choices: draft.choices.includes(label) ? [] : [label], text: '' }
-  }
-
-  return {
-    ...draft,
-    choices: draft.choices.includes(label)
-      ? draft.choices.filter((choice) => choice !== label)
-      : question.options.flatMap(({ label: option }) =>
-          option === label || draft.choices.includes(option) ? [option] : [],
-        ),
-  }
-}
-
-const editedDraft = (question: Question, draft: QuestionDraft, text: string): QuestionDraft =>
-  question.field === 'SingleChoice' && text.trim() !== ''
-    ? { choices: [], text }
-    : { ...draft, text }
 
 const answeredAt = (drafts: ReadonlyArray<QuestionDraft>, index: number) =>
   isAnswered(draftAnswer(drafts[index] ?? blankDraft))
@@ -169,6 +144,15 @@ const replyOf = (props: Props, model: Model): QuestionReply | undefined => {
   return fitsQuestions(props.questions, reply) && !tooLong(props, model) ? reply : undefined
 }
 
+const kept = <A>(step: {
+  readonly model: Model
+  readonly emit: (event: typeof QuestionCardEvents.Type) => A
+}) => {
+  const { active, drafts, inputId, dismissed } = step.model
+
+  return step.emit(QuestionCardEvents.Edited({ draft: { active, drafts, inputId, dismissed } }))
+}
+
 export const QuestionCardNoDeps = QuestionCardDef.make({
   init: ($) =>
     $.set({
@@ -176,48 +160,55 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
       drafts: $.props.questions.map(() => blankDraft),
       inputId: null,
       dismissed: false,
+      ...$.props.saved,
       sending: false,
       failure: null,
     }),
   update: {
     PickedTab: ($, { index }) =>
-      index >= 0 && index < $.props.questions.length ? $.evolve({ active: index }) : $.model,
+      index >= 0 && index < $.props.questions.length ? kept($.evolve({ active: index })) : $.model,
     PickedOption: ($, { label }) =>
       $.model.sending
         ? $.model
-        : $.evolve({
-            inputId: null,
-            failure: null,
-            drafts: editedDrafts($.props, $.model, (question, draft) =>
-              pickedDraft(question, draft, label),
-            ),
-          }),
+        : kept(
+            $.evolve({
+              inputId: null,
+              failure: null,
+              drafts: editedDrafts($.props, $.model, (question, draft) =>
+                pickedDraft(question, draft, label),
+              ),
+            }),
+          ),
     EditedText: ($, { text }) =>
       $.model.sending
         ? $.model
-        : $.evolve({
-            inputId: null,
-            failure: null,
-            drafts: editedDrafts($.props, $.model, (question, draft) =>
-              editedDraft(question, draft, text),
-            ),
-          }),
+        : kept(
+            $.evolve({
+              inputId: null,
+              failure: null,
+              drafts: editedDrafts($.props, $.model, (question, draft) =>
+                editedDraft(question, draft, text),
+              ),
+            }),
+          ),
     PressedDigit: ($, { digit }) => {
       const option = $.props.questions[$.model.active]?.options[digit - 1]
 
       return option === undefined || $.model.sending
         ? $.model
-        : $.evolve({
-            inputId: null,
-            failure: null,
-            drafts: editedDrafts($.props, $.model, (question, draft) =>
-              pickedDraft(question, draft, option.label),
-            ),
-          })
+        : kept(
+            $.evolve({
+              inputId: null,
+              failure: null,
+              drafts: editedDrafts($.props, $.model, (question, draft) =>
+                pickedDraft(question, draft, option.label),
+              ),
+            }),
+          )
     },
     PressedPrimary: ($, { newInputId }) => {
       if ($.model.active < $.props.questions.length - 1) {
-        return $.evolve({ active: $.model.active + 1 })
+        return kept($.evolve({ active: $.model.active + 1 }))
       }
 
       const reply = replyOf($.props, $.model)
@@ -228,9 +219,11 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
 
       const inputId = $.model.dismissed ? newInputId : ($.model.inputId ?? newInputId)
 
-      return $.evolve({ inputId, dismissed: false, sending: true, failure: null })
-        .run(answer($.props, inputId, reply))
-        .emit(QuestionCardEvents.Submitted({ inputId }))
+      return kept(
+        $.evolve({ inputId, dismissed: false, sending: true, failure: null }).run(
+          answer($.props, inputId, reply),
+        ),
+      ).emit(QuestionCardEvents.Submitted({ inputId }))
     },
     PressedDismiss: ($, { newInputId }) => {
       if (!$.props.live || $.model.sending) {
@@ -239,9 +232,11 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
 
       const inputId = $.model.dismissed ? ($.model.inputId ?? newInputId) : newInputId
 
-      return $.evolve({ inputId, dismissed: true, sending: true, failure: null })
-        .run(answer($.props, inputId, { _tag: 'Dismissed' }))
-        .emit(QuestionCardEvents.Submitted({ inputId }))
+      return kept(
+        $.evolve({ inputId, dismissed: true, sending: true, failure: null }).run(
+          answer($.props, inputId, { _tag: 'Dismissed' }),
+        ),
+      ).emit(QuestionCardEvents.Submitted({ inputId }))
     },
     SettledAnswer: ($, { inputId, failure }) =>
       inputId !== $.model.inputId
