@@ -143,6 +143,58 @@ test('never reopens a result already read as the next unread one', () => {
   expect(story.model.composing).toBe(true)
 })
 
+const results = [result, { ...result, id: ThreadId.make('later'), lastActivityAt: 5 }] as const
+const newest = { ...result, id: ThreadId.make('newest'), lastActivityAt: 9 }
+const receipt = { state: 'Completed', at: 9, revision: 'done' } as const
+
+const completing = (threads: ReadonlyArray<ThreadSummary>, open: ThreadSummary) =>
+  triaging(threads, open)
+    .send(AppMessage.RequestedLifecycle({ ids: [open.id], action: 'CompleteNext' }))
+    .keepPending(ChangeThreadLifecycle)
+
+test('completion wraps through the queue as announced and survives a successor read elsewhere', () => {
+  const wrapped = completing([...results, newest], newest).resolve(ChangeThreadLifecycle, receipt)
+
+  expect(wrapped.model.selected).toBe(ThreadId.make('result'))
+
+  const replaced = completing([...results, newest], results[1])
+    .loaded('workspace', { preview: false, threads: [...results, { ...newest, status: 'Idle' }] })
+    .resolve(ChangeThreadLifecycle, receipt)
+
+  expect(replaced.model.selected).toBe(ThreadId.make('result'))
+})
+
+test('completion of the last item opens one that arrived meanwhile', () => {
+  const story = completing([result], result)
+    .loaded('workspace', { preview: false, threads: [result, newest] })
+    .resolve(ChangeThreadLifecycle, receipt)
+
+  expect([story.model.selected, story.model.inboxOpen]).toEqual([ThreadId.make('newest'), false])
+})
+
+test('a late completion never moves a user who left the thread and came back', () => {
+  const story = completing([...results], result)
+    .send(AppMessage.OpenedInbox())
+    .send(AppMessage.PickedInboxThread({ id: result.id }))
+    .resolve(RememberThread, undefined)
+    .resolve(ChangeThreadLifecycle, receipt)
+    .expectNone()
+
+  expect(story.model).toMatchObject({ inboxOpen: false, selected: 'result' })
+
+  const last = completing([result], result)
+    .send(AppMessage.OpenedInbox())
+    .send(AppMessage.PickedInboxThread({ id: result.id }))
+    .resolve(RememberThread, undefined)
+    .resolve(ChangeThreadLifecycle, receipt)
+
+  expect(last.model).toMatchObject({
+    inboxOpen: false,
+    selected: 'result',
+    lifecycleBatch: { phase: 'Results' },
+  })
+})
+
 test('does not acknowledge a result hidden behind the overview', () => {
   const story = Story.start(AppNoDeps, { selected: result.id })
     .loaded('workspace', { preview: false, threads: [result] })

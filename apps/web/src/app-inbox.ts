@@ -1,3 +1,4 @@
+import type { ThreadId } from '@harness/contracts/ids'
 import { Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Subscription } from 'effect/ui'
@@ -36,13 +37,25 @@ export const triagedThread = ({ queries, model, props }: Update) =>
     ? shownThreadId(queries.workspace, model, props.selected)
     : null
 
+export const nextTriaged = ($: Update, id: ThreadId) =>
+  attentionTarget(triageQueue($), id, 'Next') ?? null
+
+export const advancedTriage = ($: Update, id: ThreadId, next: ThreadId | null) => {
+  const queue = triageQueue($).filter((thread) => thread.id !== id)
+  const target = queue.find((thread) => thread.id === next) ?? queue[0]
+
+  return target
+    ? pickedThread($, AppMessage.PickedThread({ id: target.id }))
+    : $.evolve(openedInbox($.model))
+}
+
 const submitted = AppDef.update('SubmittedAnswer', ($, { id, toolCallId }) =>
   triagedThread($) === id
     ? $.evolve({
         pendingAnswer: {
           id,
           toolCallId,
-          next: attentionTarget(triageQueue($), id, 'Next') ?? null,
+          next: nextTriaged($, id),
           navigation: $.model.manualNavigation,
         },
       })
@@ -60,12 +73,7 @@ const settled = AppDef.update('SettledAnswer', ($, { id, toolCallId, accepted })
     return $.evolve({ pendingAnswer: null })
   }
 
-  const queue = triageQueue($).filter((thread) => thread.id !== id)
-  const next = queue.find((thread) => thread.id === pending.next) ?? queue[0]
-
-  return next
-    ? pickedThread($, AppMessage.PickedThread({ id: next.id }))
-    : $.evolve(openedInbox($.model))
+  return advancedTriage($, id, pending.next)
 })
 
 export const inboxUpdates = {

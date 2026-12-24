@@ -57,7 +57,13 @@ export const LifecycleBatch = Schema.Struct({
   items: Schema.Array(target),
   offset: Schema.Natural,
   undo: Schema.Boolean,
-  advance: Schema.NullOr(Schema.Struct({ next: ThreadId, navigation: Schema.Natural })),
+  advance: Schema.NullOr(
+    Schema.Struct({
+      triage: Schema.Boolean,
+      next: Schema.NullOr(ThreadId),
+      navigation: Schema.Natural,
+    }),
+  ),
   snooze: Schema.Struct({
     preset,
     custom: Schema.String,

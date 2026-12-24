@@ -8,8 +8,8 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
-import { openedInbox, triagedThread } from './app-inbox.ts'
-import { listedThread, liveSidebar, selectedId, triageQueue } from './app-queries.ts'
+import { advancedTriage, nextTriaged, triagedThread } from './app-inbox.ts'
+import { listedThread, liveSidebar, selectedId } from './app-queries.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { pickedThread } from './app-thread-navigation.ts'
@@ -108,11 +108,17 @@ const navigable = (workspace: Workspace, model: AppModel) =>
     (row) => activeCoordinator(row) && !row.starting && !model.archives[row.id]?.sending,
   )
 
-const advanceAfter = ($: Update, workspace: Workspace, id: ThreadId) => {
+const advanceAfter = ($: Update, workspace: Workspace, id: ThreadId): LifecycleBatch['advance'] => {
+  const navigation = $.model.manualNavigation
+
+  if (triagedThread($) === id) {
+    return { triage: true, next: nextTriaged($, id), navigation }
+  }
+
   const order = navigable(workspace, { ...$.model, selected: id })
   const next = adjacentThread(order, id, 'Next') ?? adjacentThread(order, id, 'Previous')
 
-  return next ? { next, navigation: $.model.manualNavigation } : null
+  return next ? { triage: false, next, navigation } : null
 }
 
 const write = (request: number, payload: LifecycleRequest) => {
@@ -266,34 +272,35 @@ const validSource = (workspace: Workspace, model: AppModel, item: Item) =>
     item,
   )
 
-const destination = ($: Update, batch: LifecycleBatch, item: Item) => {
-  const { advance } = batch
-
-  if (
-    !advance ||
-    advance.navigation !== $.model.manualNavigation ||
-    item.receipt?.state !== 'Completed'
-  ) {
+const completedSource = ($: Update, navigation: number, item: Item) => {
+  if (navigation !== $.model.manualNavigation || item.receipt?.state !== 'Completed') {
     return
   }
 
   const workspace = currentWorkspace($)
 
-  if (!workspace || !validSource(workspace, $.model, item)) {
+  return workspace && validSource(workspace, $.model, item) ? workspace : undefined
+}
+
+const advanced = ($: Update, { advance }: LifecycleBatch, item: Item) => {
+  const workspace = advance && completedSource($, advance.navigation, item)
+
+  if (!workspace) {
     return
   }
 
+  if (advance.triage) {
+    return triagedThread($) === item.id
+      ? ($: Update) => advancedTriage($, item.id, advance.next)
+      : undefined
+  }
+
   const selected = selectedId($.queries.workspace, $.model, $.props.selected) ?? null
+  const order = navigable(workspace, { ...$.model, selected })
+  const next = order.find((row) => row.id === advance.next)?.id
 
-  return navigable(workspace, { ...$.model, selected }).find((row) => row.id === advance.next)?.id
+  return next && (($: Update) => pickedThread($, AppMessage.PickedThread({ id: next })))
 }
-
-const finishesTriage = ($: Update, { action, undo }: LifecycleBatch, item: Item) =>
-  action === 'CompleteNext' &&
-  !undo &&
-  item.receipt?.state === 'Completed' &&
-  triagedThread($) === item.id &&
-  triageQueue($).every(({ id }) => id === item.id)
 
 const pending = (item: Item) => !item.blocked && !item.receipt && !item.error
 
@@ -321,16 +328,10 @@ const settled = AppDef.update(
 
     const items = batch.items.map((entry) => (entry === item ? result : entry))
     const phase = items.some(pending) ? 'Pending' : 'Results'
-    const next = destination($, batch, result)
+    const advance = advanced($, batch, result)
     const update = ($: Update) => $.evolve({ lifecycleBatch: { ...batch, phase, items } })
 
-    if (next) {
-      return $.combine(update, ($) => pickedThread($, AppMessage.PickedThread({ id: next })))
-    }
-
-    return finishesTriage($, batch, result)
-      ? $.combine(update, ($) => $.evolve(openedInbox($.model)))
-      : update($)
+    return advance ? $.combine(update, advance) : update($)
   },
 )
 
