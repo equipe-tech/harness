@@ -130,7 +130,19 @@ test('lists the live queue by what it needs and drops results seen elsewhere', (
 
   expect(listed()).toEqual(['Pick a versionWhich version?Two'])
 
-  view.expect(inbox).toHaveText('Inbox1')
+  view
+    .expect(inbox)
+    .toHaveText('Inbox1')
+    .keepPending('inboxPreviews')
+    .click(inbox)
+    .childEmit(Menu, 'sidebar-view-menu', MenuEvents.Picked({ value: 'Activity' }))
+    .expect(
+      Locator.inside(
+        HtmlLocator.role('complementary', { name: 'Workspace' }),
+        HtmlLocator.role('button', { name: /^Broken build(?! options)/ }),
+      ),
+    )
+    .toHaveAttribute('data-status', 'Failed')
 })
 
 test('seeing a question does not clear attention until the live conversation leaves Waiting', () => {
