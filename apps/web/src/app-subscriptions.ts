@@ -23,6 +23,7 @@ import { threadChangeSubscriptions } from './app-thread-changes.ts'
 import { threadPrefetch } from './app-thread-prefetch.ts'
 import { notificationChanges } from './settings/preferences.ts'
 import { sidebarTime } from './workspace/components/Sidebar.ts'
+import { attentionShortcuts } from './workspace/inbox.ts'
 import { shownMergePrompt } from './workspace/pull-request-state.ts'
 import { overlaidSidebarQuery } from './workspace/sidebar-rail.ts'
 import { ThreadHistory } from './workspace/thread-history.ts'
@@ -123,13 +124,22 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
       ? [{ key: 'z', mod: true, shift: false, message: AppMessage.RequestedArchiveUndo() }]
       : []),
     ...(stepsThreads({ model, props, queries })
-      ? threadSteps.map(({ key, step }) => ({
-          key,
-          alt: true,
-          shift: false,
-          whileTyping: true,
-          message: AppMessage.SteppedThread({ step }),
-        }))
+      ? [
+          ...threadSteps.map(({ key, step }) => ({
+            key,
+            alt: true,
+            shift: false,
+            whileTyping: true,
+            message: AppMessage.SteppedThread({ step }),
+          })),
+          ...attentionShortcuts.map(({ key, step }) => ({
+            key,
+            alt: true,
+            shift: true,
+            whileTyping: true,
+            message: AppMessage.SteppedAttention({ step }),
+          })),
+        ]
       : []),
   ]),
   HtmlSubscription.onMediaQuery(overlaidPanelQuery, (overlaid) =>

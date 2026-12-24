@@ -1,0 +1,150 @@
+import type { ThreadId } from '@harness/contracts/ids'
+import { Array as Arr } from 'effect'
+import type { Html } from 'effect/ui/html'
+
+import { buttonClass } from '#components/Button'
+import { icon } from '#components/Icon'
+import type { IconName } from '#components/Icon'
+import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
+
+import { counted } from '../count-label.ts'
+import type { GroupAction } from '../sidebar-groups.ts'
+import { attentionQueue } from '../sidebar-order.ts'
+import type { projectGroups } from '../sidebar-order.ts'
+import { selectableThread } from '../sidebar-selection.ts'
+import { threadReadRequest } from '../thread-read.ts'
+import { canMarkUnread } from '../thread-summary.ts'
+import { choiceMenu } from './ChoiceMenu.ts'
+
+type Section = ReturnType<typeof projectGroups>[number]
+
+type GroupActions<M> = {
+  readonly toggle: M
+  readonly pick: (id: ThreadId) => M
+  readonly menu: ((open: boolean) => M) | false
+  readonly action: (action: GroupAction) => M
+}
+
+const control = buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })
+
+const groupChoices = <M>({ members }: Section, action: GroupActions<M>['action']) => {
+  const rows = members.filter(selectableThread)
+
+  const choice = (value: GroupAction, label: string, glyph: IconName) => ({
+    value,
+    label,
+    icon: glyph,
+    message: action(value),
+    disabled: false,
+  })
+
+  const choices = [
+    choice('New', 'New chat in group', 'newChat'),
+    choice('Edit', 'Edit group name and icon…', 'pen'),
+  ]
+
+  if (rows.length > 0) {
+    choices.push(
+      choice('Select', 'Select all threads', 'circleCheck'),
+      choice('Move', 'Move threads…', 'folderPlus'),
+    )
+  }
+
+  if (rows.some((row) => row.pinnedAt === undefined)) {
+    choices.push(choice('Pin', 'Pin threads', 'pin'))
+  }
+
+  if (rows.some((row) => row.pinnedAt !== undefined)) {
+    choices.push(choice('Unpin', 'Unpin threads', 'pin'))
+  }
+
+  if (rows.some(threadReadRequest)) {
+    choices.push(choice('MarkRead', 'Mark group as read', 'check'))
+  }
+
+  if (rows.some(canMarkUnread)) {
+    choices.push(choice('MarkUnread', 'Mark group as unread', 'circle'))
+  }
+
+  choices.push(choice('Ungroup', 'Ungroup…', 'remove'))
+
+  return choices
+}
+
+const groupIndicator = <M>(
+  h: Html.H<M>,
+  { name, members }: Section,
+  pick: GroupActions<M>['pick'],
+) => {
+  const queue = attentionQueue(members)
+  const running = members.filter((row) => row.status === 'Running')
+  const target = queue[0] ?? running[0]
+
+  if (!target) {
+    return null
+  }
+
+  const status = target.status === 'Done' ? 'Unread' : threadStatusLabel[target.status]
+  const label = `Open ${target.title} in ${name} (${status}). Needs attention: ${queue.length}. Running: ${running.length}.`
+
+  return h.button
+    .class(control)
+    .attrs({ type: 'button', 'aria-label': label, title: label })
+    .on('click', pick(target.id))
+    .children(threadStatus(h, target.status))
+}
+
+const groupCount = <M>(h: Html.H<M>, count: number, pinned: number) =>
+  h.span
+    .class('sidebar-count')
+    .children(
+      pinned > 0 && icon(h, 'pin'),
+      pinned > 0 && pinned < count ? `${pinned}/${count}` : String(count),
+    )
+
+const groupToggle = <M>(h: Html.H<M>, section: Section, toggle: M) => {
+  const { name, project, groupId, members, count, collapsed } = section
+  const glyph = members[0]?.group?.icon
+  const pinned = Arr.countBy(members, (row) => row.pinnedAt !== undefined)
+  const pins = pinned === 0 ? '' : `, ${pinned} pinned${collapsed ? '' : ' above'}`
+  const label = `${name}, ${counted(count, 'thread')}${pins}`
+
+  return h.button
+    .class('project-row')
+    .attrs({
+      type: 'button',
+      'aria-expanded': `${!collapsed}`,
+      'aria-label': label,
+      title: label,
+      'data-drop-project': project,
+      'data-drop-group': groupId ?? undefined,
+    })
+    .on('click', toggle)
+    .children(
+      icon(h, collapsed ? 'chevronRight' : 'chevronDown'),
+      glyph && icon(h, glyph),
+      h.span.class('truncate').children(name),
+      groupCount(h, count, pinned),
+    )
+}
+
+export const groupHeading = <M>(
+  h: Html.H<M>,
+  section: Section,
+  open: boolean,
+  actions: GroupActions<M>,
+) =>
+  h.div.class('thread-group-heading').children(
+    groupToggle(h, section, actions.toggle),
+    groupIndicator(h, section, actions.pick),
+    actions.menu !== false &&
+      choiceMenu(h, {
+        key: `group-options-${section.key}`,
+        open,
+        label: `Group options for ${section.name}`,
+        look: control,
+        content: icon(h, 'more'),
+        choices: groupChoices(section, actions.action),
+        changed: actions.menu,
+      }),
+  )

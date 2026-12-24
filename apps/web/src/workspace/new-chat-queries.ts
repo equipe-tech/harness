@@ -8,11 +8,18 @@ import { GetProjectCheckout } from '../queries/GetProjectCheckout.ts'
 import { GetProviderUsage } from '../queries/GetProviderUsage.ts'
 import { ListSkills } from '../queries/ListSkills.ts'
 import { fileSearchDebounce, SearchFiles } from '../queries/SearchFiles.ts'
+import { WatchWorkspace } from '../queries/WatchWorkspace.ts'
 import { chosenProject, isPath, newChatFileSearch, newChatSkillList } from './new-chat-state.ts'
 import type { NewChatModel } from './new-chat-state.ts'
 
 export const newChatQueries = {
   newChat: { query: GetNewChat, args: () => ({}) },
+  workspace: {
+    query: WatchWorkspace,
+    restore: false as const,
+    args: ({ model }: { readonly model: NewChatModel }) =>
+      model.group === undefined ? undefined : {},
+  },
   usage: {
     query: GetProviderUsage,
     restore: false as const,

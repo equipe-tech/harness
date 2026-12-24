@@ -1,0 +1,59 @@
+.views.inbox-views {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 0 var(--space-2);
+  height: auto;
+}
+
+.inbox-views > button {
+  min-height: var(--control-height-sm);
+  flex-wrap: wrap;
+}
+
+.inbox-views > button:nth-child(odd) {
+  grid-column: 1;
+}
+
+.inbox-views > .project-sources {
+  grid-area: 1 / 3;
+}
+
+.inbox,
+.inbox-steps,
+.inbox-filters {
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
+}
+
+.inbox {
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.inbox-steps {
+  align-items: center;
+  padding-inline: var(--space-2);
+}
+
+.inbox-steps h2 {
+  flex: 1;
+  font-size: var(--type-small-size);
+  font-weight: var(--type-weight-medium);
+}
+
+.inbox-filters {
+  flex-wrap: wrap;
+}
+
+.inbox-filters button {
+  flex: 1;
+  padding-inline: var(--space-1);
+}
+
+.inbox-hint {
+  padding-inline: var(--space-2);
+  color: var(--ink-text-muted);
+  font-size: var(--type-mini-size);
+  line-height: var(--type-mini-leading);
+}

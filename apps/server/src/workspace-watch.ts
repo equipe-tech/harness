@@ -34,7 +34,10 @@ const deliveries = (
       archiveRevision === previousArchiveRevision
 
     const unread = (id: ThreadId) =>
-      sent === undefined || sent.threads.some((row) => row.id === id && row.status === 'Done')
+      sent === undefined ||
+      sent.threads.some(
+        (row) => row.id === id && (row.status === 'Done' || row.unseenFailure === true),
+      )
 
     const subscription = changes
       .subscribeWorkspace(unread)

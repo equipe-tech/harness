@@ -4,6 +4,7 @@ import type {
   CoordinationSettings,
   GroupThreads,
   SetCoordination,
+  ThreadGroupIcon,
 } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -39,7 +40,7 @@ const requireProject = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, pr
 const decodeGroups = Schema.decodeUnknownEffect(
   Schema.Array(
     Schema.Struct({
-      ...ThreadGroup.fields,
+      metadata: Schema.fromJsonString(ThreadGroup),
       threads: Schema.fromJsonString(Schema.Array(ThreadId)),
     }),
   ),
@@ -49,12 +50,12 @@ type Policy = { readonly enabled: number; readonly results: number; readonly man
 
 const readGroups = (sql: SqlClient.SqlClient, project: string, group?: string) =>
   sql`
-    SELECT json_extract(thread_group, '$.id') AS id, json_extract(thread_group, '$.name') AS name,
+    SELECT thread_group AS metadata,
       json_group_array(threads.id ORDER BY threads.id) AS threads
     FROM threads WHERE thread_group IS NOT NULL AND coordinator IS NULL
       AND COALESCE(project, cwd) = ${project}
       AND ${group === undefined ? sql`1` : sql`json_extract(thread_group, '$.id') = ${group}`}
-    GROUP BY thread_group ORDER BY name, thread_group
+    GROUP BY thread_group ORDER BY json_extract(thread_group, '$.name'), thread_group
   `.pipe(Effect.flatMap(decodeGroups))
 
 const settings = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, project: string) {
@@ -78,7 +79,10 @@ const settings = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, project:
     results: policy?.results === 1,
     manage: policy?.manage === 1,
     recipients: recipients.map(({ target }) => target),
-    groups: yield* readGroups(sql, project),
+    groups: (yield* readGroups(sql, project)).map(({ metadata, threads }) => ({
+      ...metadata,
+      threads,
+    })),
   }
 
   return view
@@ -92,7 +96,26 @@ const groupName = (name?: string) => {
   return validName(trimmed) ? Effect.succeed(trimmed) : Effect.fail(invalid())
 }
 
-const newGroup = (name: string) => ({ id: crypto.randomUUID(), name })
+const groupMetadata = (name: string, icon?: ThreadGroupIcon | null, id?: string) => ({
+  id: id ?? crypto.randomUUID(),
+  name,
+  ...(icon && { icon }),
+})
+
+const renamedGroup = (
+  current: typeof ThreadGroup.Type,
+  { name, icon, expectedIcon }: typeof GroupThreads.Type,
+) => {
+  if (expectedIcon !== undefined && expectedIcon !== (current.icon ?? null)) {
+    return Effect.fail(invalid())
+  }
+
+  const title = name === undefined && icon !== undefined ? current.name : name
+
+  return Effect.map(groupName(title), (validated) =>
+    groupMetadata(validated, icon === undefined ? current.icon : icon, current.id),
+  )
+}
 
 const assignGroup = (
   sql: SqlClient.SqlClient,
@@ -104,31 +127,41 @@ const assignGroup = (
   RETURNING id, json_extract(thread_group, '$.id') AS groupId
 `
 
+const matchesMemberships = (
+  members: Effect.Success<ReturnType<typeof requireMembers>>,
+  { action, expectedGroup, expectedMemberships }: typeof GroupThreads.Type,
+) => {
+  if (expectedGroup !== undefined && members.some(({ groupId }) => groupId !== expectedGroup)) {
+    return false
+  }
+
+  if (expectedMemberships === undefined) {
+    return action !== 'add' || expectedGroup !== undefined
+  }
+
+  const groups = new Map(expectedMemberships.map(({ thread, group }) => [thread, group]))
+
+  return (
+    members.length === expectedMemberships.length &&
+    members.every(({ id, groupId }) => groups.get(id) === groupId)
+  )
+}
+
 const selectedThreads = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
-  { project, threads, action, expectedGroup }: typeof GroupThreads.Type,
+  input: typeof GroupThreads.Type,
 ) {
-  const ids = [...new Set(threads)]
+  const { project, threads = [], expectedMemberships } = input
+  const ids = expectedMemberships === undefined ? [...new Set(threads)] : threads
 
   if (!ids.length) {
     return yield* invalid()
   }
 
-  yield* requireMembers(sql, project, ids)
+  const members = yield* requireMembers(sql, project, ids)
 
-  if (action === 'add') {
-    if (expectedGroup === undefined) {
-      return yield* invalid()
-    }
-
-    const stale = yield* sql`
-      SELECT 1 FROM threads WHERE id IN ${sql.in(ids)}
-        AND json_extract(thread_group, '$.id') IS NOT ${expectedGroup} LIMIT 1
-    `
-
-    if (stale.length) {
-      return yield* invalid()
-    }
+  if (!matchesMemberships(members, input)) {
+    return yield* invalid()
   }
 
   return ids
@@ -136,11 +169,11 @@ const selectedThreads = Effect.fnUntraced(function* (
 
 const existingGroup = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
-  { project, group, action, name, threads }: typeof GroupThreads.Type,
+  { project, group, action, name, expectedName, threads }: typeof GroupThreads.Type,
 ) {
   const [found] = group ? yield* readGroups(sql, project, group) : []
 
-  if (!found) {
+  if (!found || (expectedName !== undefined && expectedName !== found.metadata.name)) {
     return yield* invalid()
   }
 
@@ -148,7 +181,7 @@ const existingGroup = Effect.fnUntraced(function* (
     const confirmed = new Set(threads)
 
     if (
-      (name !== undefined && name !== found.name) ||
+      (name !== undefined && name !== found.metadata.name) ||
       confirmed.size !== found.threads.length ||
       !found.threads.every((id) => confirmed.has(id))
     ) {
@@ -163,33 +196,31 @@ const editGroup = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   input: typeof GroupThreads.Type,
 ) {
-  const { action, name } = input
+  const { action, name, icon } = input
 
   if (action === 'create') {
     const threads = yield* selectedThreads(sql, input)
+    const title = yield* groupName(name ?? 'New group')
 
-    return yield* assignGroup(sql, threads, newGroup(yield* groupName(name ?? 'New group')))
+    return yield* assignGroup(sql, threads, groupMetadata(title, icon))
   }
 
   if (action === 'remove' && input.group === undefined) {
     return yield* assignGroup(sql, yield* selectedThreads(sql, input), null)
   }
 
-  const group = yield* existingGroup(sql, input)
+  const { metadata, threads: current } = yield* existingGroup(sql, input)
 
   switch (action) {
     case 'rename':
-      return yield* assignGroup(sql, group.threads, { id: group.id, name: yield* groupName(name) })
+      return yield* assignGroup(sql, current, yield* renamedGroup(metadata, input))
     case 'ungroup':
-      return yield* assignGroup(sql, group.threads, null)
+      return yield* assignGroup(sql, current, null)
     case 'add':
-      return yield* assignGroup(sql, yield* selectedThreads(sql, input), {
-        id: group.id,
-        name: group.name,
-      })
+      return yield* assignGroup(sql, yield* selectedThreads(sql, input), metadata)
     case 'remove': {
       const threads = yield* selectedThreads(sql, input)
-      const members = new Set(group.threads)
+      const members = new Set(current)
 
       if (!threads.every((id) => members.has(id))) {
         return yield* invalid()
@@ -279,7 +310,7 @@ export const recordStart = Effect.fnUntraced(function* (
     } else {
       const name = validName(sender?.title) ? sender.title : 'New group'
 
-      yield* assignGroup(sql, [source, target], newGroup(name))
+      yield* assignGroup(sql, [source, target], groupMetadata(name))
     }
   }
 })
@@ -304,12 +335,12 @@ const directory = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, source:
   `
 
   const visible = new Set([source, ...rows.map(({ id }) => id)])
-  const names = new Map<string, string>()
+  const groups = new Map<string, typeof ThreadGroup.Type>()
 
   if (shared && rows.some(({ groupId }) => groupId !== null)) {
-    for (const group of yield* readGroups(sql, project)) {
-      if (group.threads.every((id) => visible.has(id))) {
-        names.set(group.id, group.name)
+    for (const { metadata, threads } of yield* readGroups(sql, project)) {
+      if (threads.every((id) => visible.has(id))) {
+        groups.set(metadata.id, metadata)
       }
     }
   }
@@ -320,7 +351,7 @@ const directory = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, source:
     readSequence,
     pinned: pinnedAt !== null,
     ...(title && { title }),
-    ...(groupId && { group: { id: groupId, name: names.get(groupId) } }),
+    ...(groupId && { group: { id: groupId, ...groups.get(groupId) } }),
   }))
 })
 
@@ -360,10 +391,10 @@ const manageGroup = Effect.fnUntraced(function* (
     return yield* denied()
   }
 
-  for (const group of yield* readGroups(sql, project)) {
-    const affected = group.id === input.group || group.threads.some((id) => selected.has(id))
+  for (const { metadata, threads } of yield* readGroups(sql, project)) {
+    const affected = metadata.id === input.group || threads.some((id) => selected.has(id))
 
-    if (affected && !group.threads.every((id) => eligible.has(id))) {
+    if (affected && !threads.every((id) => eligible.has(id))) {
       return yield* denied()
     }
   }

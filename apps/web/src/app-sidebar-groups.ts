@@ -1,0 +1,300 @@
+import type { GroupThreads } from '@harness/contracts/coordination'
+import { AsyncResult } from 'effect/reactivity'
+import { Command } from 'effect/ui'
+
+import { bulkThreadUpdates } from './app-bulk-threads.ts'
+import { startedChat } from './app-composer.ts'
+import { AppDef } from './app-definition.ts'
+import { liveSidebar, selectedId } from './app-queries.ts'
+import { AppMessage } from './app-state.ts'
+import type { AppModel } from './app-state.ts'
+import { shownThreadId } from './app-thread-navigation.ts'
+import { ChangeCoordination } from './settings/components/CoordinationSection.ts'
+import { bulkPending, bulkTargets } from './workspace/bulk-threads.ts'
+import type { GroupAction } from './workspace/sidebar-groups.ts'
+import { groupRequest, membershipRequest } from './workspace/sidebar-groups.ts'
+import { sidebarOrder } from './workspace/sidebar-order.ts'
+import { pickSelection, selectableThread } from './workspace/sidebar-selection.ts'
+import type { SidebarSelection } from './workspace/sidebar-selection.ts'
+
+type Update = Parameters<typeof startedChat>[0]
+
+const visibleWorkspace = ($: Update) => {
+  const { workspace, thread } = $.queries
+
+  if (
+    !AsyncResult.isSuccess(workspace) ||
+    workspace.value.preview ||
+    workspace.value.reconnecting ||
+    workspace.waiting
+  ) {
+    return undefined
+  }
+
+  const selected = selectedId(workspace, $.model, $.props.selected) ?? null
+
+  return liveSidebar(workspace.value, thread, selected, $.model.threadChanges)
+}
+
+const locked = ({ groupPending, bulkThreads }: AppModel) =>
+  groupPending || bulkPending(bulkThreads) || bulkThreads?.phase === 'Review'
+
+const closePanel = { groupMenu: null, threadMenu: null, groupEditor: null, groupError: null }
+
+const submitGroup = ($: Update, request: typeof GroupThreads.Type) => {
+  if (locked($.model)) {
+    return $.model
+  }
+
+  const workspace = visibleWorkspace($)
+
+  if (!workspace) {
+    return $.evolve({ groupError: 'Unavailable' })
+  }
+
+  const { expectedMemberships, project } = request
+
+  if (expectedMemberships) {
+    const [first] = expectedMemberships
+
+    if (
+      !first ||
+      !bulkTargets(workspace, $.model, { project, expectedMemberships, anchor: first.thread })
+    ) {
+      return $.evolve({ groupError: 'InvalidSettings' })
+    }
+  }
+
+  const sequence = $.model.groupSequence + 1
+
+  return $.evolve({
+    groupPending: true,
+    groupSequence: sequence,
+    groupError: null,
+    threadMenu: null,
+    groupMenu: null,
+  }).run(
+    ChangeCoordination.make({ request }).pipe(
+      Command.match({
+        onSuccess: (settings) =>
+          AppMessage.SettledGroupChange({
+            sequence,
+            error: settings.project === request.project ? null : 'Unavailable',
+          }),
+        onFailure: ({ reason }) => AppMessage.SettledGroupChange({ sequence, error: reason }),
+      }),
+    ),
+  )
+}
+
+const chooseGroup = (
+  $: Update,
+  selection: SidebarSelection,
+  action: 'Move' | 'Create' | 'Remove',
+) => {
+  if (locked($.model)) {
+    return $.model
+  }
+
+  if (action === 'Remove') {
+    return submitGroup($, { ...membershipRequest(selection), action: 'remove' })
+  }
+
+  return $.evolve({
+    ...closePanel,
+    selection,
+    groupEditor:
+      action === 'Move'
+        ? { mode: 'Move', selection }
+        : { mode: 'Create', selection, name: '', icon: null },
+  })
+}
+
+const groupTarget = (
+  workspace: NonNullable<ReturnType<typeof visibleWorkspace>>,
+  archives: AppModel['archives'],
+  project: string,
+  group: string,
+) => {
+  const members = workspace.threads.filter(
+    (row) => row.project === project && row.group?.id === group && row.coordinator === undefined,
+  )
+
+  const rows = members.filter(
+    (row) => selectableThread(row) && archives[row.id]?.target !== 'Archived',
+  )
+
+  const [first] = rows
+  const original = first?.group
+
+  if (!first || !original) {
+    return undefined
+  }
+
+  const selection = {
+    project,
+    anchor: first.id,
+    expectedMemberships: rows.map(({ id }) => ({ thread: id, group })),
+  }
+
+  return { members, original, selection }
+}
+
+const pickedGroupAction = AppDef.update('PickedGroupAction', ($, { project, group, action }) => {
+  const workspace = visibleWorkspace($)
+
+  if (!workspace || locked($.model)) {
+    return $.evolve({ groupMenu: null })
+  }
+
+  const target = groupTarget(workspace, $.model.archives, project, group)
+
+  if (!target) {
+    return $.evolve({ ...closePanel, groupError: 'InvalidSettings' })
+  }
+
+  return applyGroupAction($, workspace, target, action)
+})
+
+const applyGroupAction = (
+  $: Update,
+  workspace: NonNullable<ReturnType<typeof visibleWorkspace>>,
+  target: NonNullable<ReturnType<typeof groupTarget>>,
+  action: GroupAction,
+) => {
+  const { project } = target.selection
+  const group = target.original.id
+
+  const { members, original, selection } = target
+
+  switch (action) {
+    case 'New':
+      return $.combine(
+        ($) => $.evolve({ ...closePanel, selection: null }),
+        ($) => startedChat($, AppMessage.StartedChat({ project, group })),
+      )
+    case 'Edit':
+      return $.evolve({
+        ...closePanel,
+        groupEditor: {
+          mode: 'Edit',
+          project,
+          original,
+          name: original.name,
+          icon: original.icon ?? null,
+        },
+      })
+    case 'Ungroup':
+      return $.evolve({
+        ...closePanel,
+        groupEditor: { mode: 'Ungroup', project, original, threads: members.map(({ id }) => id) },
+      })
+    case 'Select':
+      return $.evolve({ ...closePanel, selection })
+    case 'Move':
+      return chooseGroup($, selection, action)
+    default: {
+      const plan = bulkTargets(workspace, $.model, selection)?.(action)
+
+      if (!plan) {
+        return $.evolve({ ...closePanel, groupError: 'InvalidSettings' })
+      }
+
+      return $.combine(
+        ($) => $.evolve({ ...closePanel, selection }),
+        ($) => bulkThreadUpdates.RequestedBulkThreads($, AppMessage.RequestedBulkThreads({ plan })),
+      )
+    }
+  }
+}
+
+const pickedSelection = AppDef.update('PickedSelection', ($, { id, mode }) => {
+  const workspace = visibleWorkspace($)
+
+  if (!workspace || locked($.model)) {
+    return $.model
+  }
+
+  const selected = shownThreadId($.queries.workspace, $.model, $.props.selected)
+  const threads = sidebarOrder(workspace, { ...$.model, selected })
+
+  return $.evolve({ ...closePanel, selection: pickSelection(threads, $.model.selection, id, mode) })
+})
+
+export const sidebarGroupUpdates = {
+  ChangedGroupMenu: AppDef.update('ChangedGroupMenu', ($, { key, open }) =>
+    $.evolve({ groupMenu: (current) => (open ? key : current === key ? null : current) }),
+  ),
+  PickedGroupAction: pickedGroupAction,
+  PickedSelection: pickedSelection,
+  PickedRowGroup: AppDef.update('PickedRowGroup', ($, { id, action }) => {
+    const workspace = visibleWorkspace($)
+
+    if (!workspace || locked($.model)) {
+      return $.evolve({ threadMenu: null })
+    }
+
+    const current = $.model.selection
+
+    const selection = current?.expectedMemberships.some((row) => row.thread === id)
+      ? current
+      : pickSelection(workspace.threads, null, id, 'Toggle')
+
+    return selection ? chooseGroup($, selection, action) : $.evolve({ threadMenu: null })
+  }),
+  ClearedSelection: AppDef.update('ClearedSelection', ($) =>
+    $.evolve({ ...closePanel, selection: null }),
+  ),
+  RequestedSelectionGroup: AppDef.update('RequestedSelectionGroup', ($, { action }) =>
+    $.model.selection ? chooseGroup($, $.model.selection, action) : $.model,
+  ),
+  DroppedThreads: AppDef.update('DroppedThreads', ($, drop) => {
+    if ($.model.groupEditor || $.model.view !== 'Threads' || $.model.search !== null) {
+      return $.model
+    }
+
+    return submitGroup($, {
+      ...membershipRequest(drop),
+      ...(drop.group ? { action: 'add', group: drop.group } : { action: 'remove' }),
+    })
+  }),
+  ChoseDestination: AppDef.update('ChoseDestination', ($, { group }) => {
+    const edit = $.model.groupEditor
+
+    return edit?.mode === 'Move'
+      ? submitGroup($, { ...membershipRequest(edit.selection), action: 'add', group })
+      : $.model
+  }),
+  EditedGroupTitle: AppDef.update('EditedGroupTitle', ($, { name }) => {
+    const edit = $.model.groupEditor
+
+    return !$.model.groupPending && edit && 'name' in edit
+      ? $.evolve({ groupEditor: { ...edit, name } })
+      : $.model
+  }),
+  PickedGroupIcon: AppDef.update('PickedGroupIcon', ($, { icon }) => {
+    const edit = $.model.groupEditor
+
+    return !$.model.groupPending && edit && 'icon' in edit
+      ? $.evolve({ groupEditor: { ...edit, icon } })
+      : $.model
+  }),
+  SubmittedGroup: AppDef.update('SubmittedGroup', ($) => {
+    const edit = $.model.groupEditor
+    const request = edit && groupRequest(edit)
+
+    return request ? submitGroup($, request) : $.model
+  }),
+  ClosedGroupEditor: AppDef.update('ClosedGroupEditor', ($) => $.evolve(closePanel)),
+  SettledGroupChange: AppDef.update('SettledGroupChange', ($, { sequence, error }) => {
+    if (!$.model.groupPending || $.model.groupSequence !== sequence) {
+      return $.model
+    }
+
+    if (error) {
+      return $.evolve({ groupPending: false, groupError: error })
+    }
+
+    return $.evolve({ groupPending: false, groupEditor: null, selection: null })
+  }),
+}

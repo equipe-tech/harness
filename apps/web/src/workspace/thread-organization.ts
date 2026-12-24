@@ -4,6 +4,7 @@ import { Effect, Schema } from 'effect'
 import { Command } from 'effect/ui'
 
 import { WorkspaceClient, workspaceFailure } from './services/WorkspaceClient.ts'
+import { markThreadRead } from './thread-read.ts'
 
 export const ThreadAction = Schema.Literals([
   'CopyReference',
@@ -91,6 +92,19 @@ export class PinThread extends Command.Service<PinThread>()('workspace/PinThread
   )
 }
 
+export class MarkThreadRead extends Command.Service<MarkThreadRead>()('workspace/MarkThreadRead', {
+  args: { id: ThreadId, sequence: Schema.Natural },
+  error: WorkspaceError,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      WorkspaceClient,
+      (client) => (request) =>
+        markThreadRead(request).pipe(Effect.provideService(WorkspaceClient, client)),
+    ),
+  )
+}
+
 export class MarkThreadUnread extends Command.Service<MarkThreadUnread>()(
   'workspace/MarkThreadUnread',
   { args: { id: ThreadId }, error: WorkspaceError },
@@ -145,6 +159,7 @@ export class CopyText extends Command.Service<CopyText>()('workspace/CopyText', 
 export const threadOrganizationLayers = [
   RenameThread.layer,
   PinThread.layer,
+  MarkThreadRead.layer,
   MarkThreadUnread.layer,
   GetThreadLocation.layer,
   RevealThreadFolder.layer,

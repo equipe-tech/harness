@@ -245,6 +245,67 @@ test('rolls a refused queued unpin back to the successful pin before the watcher
   })
 })
 
+test('keeps the badge after the unread echo and releases it for a new completion at the same time', () => {
+  const seen: ThreadSummary = { ...first, alert: { kind: 'Done', sequence: 4 } }
+  const listed = { threads: [seen], preview: false }
+  const detail = { ...threadDetail(seen), sequence: 4 }
+
+  const view = Story.start(AppNoDeps, { selected: null })
+    .loaded('workspace', listed)
+    .loaded('thread', detail)
+    .send(AppMessage.PickedThreadAction({ id, action: 'MarkUnread' }))
+    .keepPending(MarkThreadUnread)
+    .loaded('thread', { ...detail, status: 'Done' })
+    .subscription('reflected-thread-change-1', AppMessage.ReflectedThreadChange({ sequence: 1 }))
+    .resolve(MarkThreadUnread, Component.noop)
+    .send(AppMessage.ChangedWindowFocus({ focused: false }))
+    .send(AppMessage.ChangedWindowFocus({ focused: true }))
+
+  expect(view.subscriptions).toContain('attention-1')
+
+  view.loaded('thread', {
+    ...detail,
+    status: 'Done',
+    sequence: 5,
+    alert: { kind: 'Done', sequence: 5 },
+  })
+
+  expect(view.subscriptions).toContain('attention-0')
+})
+
+test('marks a seen failure unread immediately without losing its status, and rolls back a refusal', () => {
+  const failure: ThreadSummary = {
+    ...first,
+    status: 'Failed',
+    alert: { kind: 'Failed', sequence: 4, reason: 'InvalidRequest', paused: false },
+    unseenFailure: false,
+  }
+
+  const listed = { threads: [failure], preview: false }
+  const detail = { ...threadDetail(failure), sequence: 4 }
+
+  const view = Story.start(AppNoDeps, { selected: id })
+    .loaded('workspace', listed)
+    .loaded('thread', detail)
+    .send(AppMessage.PickedThreadAction({ id, action: 'MarkUnread' }))
+
+  expect(liveSidebar(listed, view.queries.thread, id, view.model.threadChanges).threads).toEqual([
+    { ...failure, unseenFailure: true },
+  ])
+
+  expect(view.subscriptions).toContain('attention-1')
+
+  view.fail(MarkThreadUnread, refused)
+
+  expect(view.subscriptions).toContain('attention-0')
+
+  view
+    .loaded('thread', { ...detail, unseenFailure: true })
+    .loaded('workspace', { ...listed, threads: [{ ...failure, unseenFailure: true }] })
+
+  expect(view.subscriptions).toContain('attention-0')
+})
+
 test('expires a pin on a silent watcher but ignores a timeout from before the reply', () => {
   const view = story()
     .send(AppMessage.PickedThreadAction({ id, action: 'Pin' }))

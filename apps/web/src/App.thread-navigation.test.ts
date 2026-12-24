@@ -11,8 +11,10 @@ import { DeleteBackgroundCommand } from './app-background.ts'
 import { blankEditor, issued, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage, commandListFor } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
+import { ChangeCoordination } from './settings/components/CoordinationSection.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
+import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
 import { GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 
@@ -161,9 +163,11 @@ test('shows each grouped pin once and steps past a collapsed group with Alt+Up',
     pinnedAt: 20,
   }
 
-  const view = threadScene({ threads: [first, release, review], preview: false })(
-    firstDetail,
-  ).expectMount(blankEditor)
+  const threads = [first, release, review]
+
+  const view = threadScene({ threads, preview: false })(firstDetail)
+    .expectMount(blankEditor)
+    .expectMount(sidebarDrag(threads, null, AppMessage.DroppedThreads))
 
   const title = Locator.inside(Locator.className('thread-row'), Locator.className('thread-title'))
   const titles = () => view.all(title).map((row) => Locator.textOf(row))
@@ -184,6 +188,42 @@ test('shows each grouped pin once and steps past a collapsed group with Alt+Up',
   view
     .fireDocument('keydown', { key: 'ArrowUp', alt: true })
     .expectExact(RememberThread.make({ id: review.id }))
+})
+
+test('enables dragging only in a project that gains a group and submits the observed membership', () => {
+  const other = { ...first, id: ThreadId.make('other'), project: '/other' }
+  const threads = [first, { ...second, group: { id: 'docs', name: 'Docs' } }, other]
+  const source = Locator.attr('data-drag-thread', first.id)
+  const drag = sidebarDrag(threads, null, AppMessage.DroppedThreads)
+
+  scene(firstDetail)
+    .expectMount(blankEditor)
+    .expect(source)
+    .toBeAbsent()
+    .loaded('workspace', { preview: false, threads })
+    .expectMount(drag)
+    .expect(source)
+    .toHaveAttribute('draggable', 'true')
+    .expect(Locator.attr('data-drag-thread', other.id))
+    .toBeAbsent()
+    .mounted(drag, {
+      project: '/work/harness',
+      group: 'docs',
+      expectedMemberships: [{ thread: first.id, group: null }],
+    })
+    .expectExact(
+      issued(
+        ChangeCoordination.make({
+          request: {
+            action: 'add',
+            project: '/work/harness',
+            group: 'docs',
+            threads: [first.id],
+            expectedMemberships: [{ thread: first.id, group: null }],
+          },
+        }),
+      ),
+    )
 })
 
 test('steps through Activity with the live status of the open thread', () => {

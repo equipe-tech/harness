@@ -1,6 +1,6 @@
 import { Option, Redacted, Schema } from 'effect'
 
-import { isSavedDraftKey, newChatDraftKey } from './workspace/saved-drafts.ts'
+import { isNewChatDraftKey, isSavedDraftKey, newChatDraftKey } from './workspace/saved-drafts.ts'
 
 const sessionKey = 'harness/session'
 
@@ -13,7 +13,7 @@ export const storeAccess = (session: string, workspace: string) =>
 
 const guardedStorage = (active: () => boolean, prefix: string): Storage => {
   const scoped = (key: string) => (isSavedDraftKey(key) ? prefix + key : key)
-  let ownedDraft: string | null = null
+  const ownedDrafts = new Map<string, string | null>()
 
   const storage = (key?: string) => {
     if ((key === undefined || isSavedDraftKey(key)) && !active()) {
@@ -40,8 +40,8 @@ const guardedStorage = (active: () => boolean, prefix: string): Storage => {
     getItem: (key) => {
       const value = storage(key).getItem(scoped(key))
 
-      if (key === newChatDraftKey) {
-        ownedDraft = value
+      if (isNewChatDraftKey(key)) {
+        ownedDrafts.set(key, value)
       }
 
       return value
@@ -49,20 +49,18 @@ const guardedStorage = (active: () => boolean, prefix: string): Storage => {
     setItem: (key, value) => {
       storage(key).setItem(scoped(key), value)
 
-      if (key === newChatDraftKey) {
-        ownedDraft = value
+      if (isNewChatDraftKey(key)) {
+        ownedDrafts.set(key, value)
       }
     },
     removeItem: (key) => {
       const store = storage(key)
 
-      if (key !== newChatDraftKey || store.getItem(scoped(key)) === ownedDraft) {
+      if (!isNewChatDraftKey(key) || store.getItem(scoped(key)) === ownedDrafts.get(key)) {
         store.removeItem(scoped(key))
       }
 
-      if (key === newChatDraftKey) {
-        ownedDraft = null
-      }
+      ownedDrafts.delete(key)
     },
   }
 }

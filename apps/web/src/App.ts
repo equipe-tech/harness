@@ -10,6 +10,7 @@ import { styleLength } from '#components/StyleLength'
 import { appHead, changedAttention } from './app-attention.ts'
 import { commandUpdates, DeleteBackgroundCommand } from './app-background.ts'
 import { openedBranchChat } from './app-branch-chat.ts'
+import { bulkThreadUpdates } from './app-bulk-threads.ts'
 import {
   changedModelMenu,
   closedDrawer,
@@ -55,6 +56,7 @@ import {
   settingsLayer,
 } from './app-settings.ts'
 import { railResizer, shellClass, sidebarScrim, workerDock } from './app-shell.ts'
+import { sidebarGroupUpdates } from './app-sidebar-groups.ts'
 import { AppMessage, idleStop, initialModel } from './app-state.ts'
 import { appSubscriptions } from './app-subscriptions.ts'
 import { threadArchiveUpdates } from './app-thread-archive.ts'
@@ -69,6 +71,7 @@ import { GetThread } from './queries/GetThread.ts'
 import { ListSkills } from './queries/ListSkills.ts'
 import { SearchFiles } from './queries/SearchFiles.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
+import { ChangeCoordination } from './settings/components/CoordinationSection.ts'
 import { defaultPreferences, notificationPreferences } from './settings/preferences.ts'
 import { AnnounceQuota } from './settings/quota-alerts.ts'
 import { addedImages, failedImage, removedImage } from './workspace/attachment-draft.ts'
@@ -111,6 +114,7 @@ export const AppNoDeps = AppDef.make({
       $.props.initialBackground ?? null,
       restoredDrafts($.props.initialDrafts ?? []),
       $.props.initialNewChatDraft,
+      $.props.initialGroupDrafts,
     ),
     ...restoredShell($.props.initialLayout ?? null),
     focused: $.props.initialFocus ?? true,
@@ -154,7 +158,8 @@ export const AppNoDeps = AppDef.make({
     },
     ListedCreatedThread: ($, { id }) =>
       $.evolve({ created: (created) => (created === id ? null : created) }),
-    SwitchedView: ($, { view }) => $.evolve({ view, search: null }),
+    SwitchedView: ($, { view }) =>
+      $.evolve({ view, search: null, selection: null, groupMenu: null, groupEditor: null }),
     UpdatedSidebarTime: ($, { now }) => $.evolve({ sidebarNow: now }),
     ToggledProject: ($, { project }) =>
       $.evolve({
@@ -170,7 +175,12 @@ export const AppNoDeps = AppDef.make({
     ChangedSearch: ($, { text }) => $.evolve({ search: text }),
     ToggledSidebar: ($) => $.evolve({ panelOpen: (value) => !value }),
     ClosedSidebar: ($) => $.evolve({ panelOpen: false }),
-    PressedEscape: ($) => $.evolve({ search: null, panelOpen: false }),
+    PressedEscape: ($) =>
+      $.model.groupEditor || $.model.groupError
+        ? $.evolve({ groupEditor: null, groupError: null })
+        : $.model.selection
+          ? $.evolve({ selection: null })
+          : $.evolve({ search: null, panelOpen: false }),
     ...savedDraftUpdates,
     MovedCaret: movedCaret,
     HighlightedDrawerRow: highlightedDrawerRow,
@@ -230,6 +240,8 @@ export const AppNoDeps = AppDef.make({
       $.evolve({ settingsSaves: (saves) => ({ ...saves, [id]: { saving, failure } }) }),
     RequestedArchive: requestedArchive,
     ...threadArchiveUpdates,
+    ...bulkThreadUpdates,
+    ...sidebarGroupUpdates,
     ChangedThreadOptions: ($, { open }) => $.evolve({ threadOptions: open }),
     RequestedDelete: ($, { id }) =>
       $.model.deletion !== null || deletingThread($.model.threadChanges, id)
@@ -418,6 +430,7 @@ export const App = AppNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(
       WatchWorkspace.layer,
+      ChangeCoordination.layer,
       DeleteBackgroundCommand.layer,
       GetNewChat.layer,
       GetPullRequestDetail.layer,

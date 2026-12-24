@@ -22,10 +22,8 @@ import {
   DraftImage,
   emptyAttachments,
   failedImage,
-  pickedImages,
   removedImage,
 } from '../attachment-draft.ts'
-import type { PickedImage } from '../attachment-draft.ts'
 import { commandMessage } from '../composer-commands.ts'
 import {
   closedTrigger,
@@ -51,6 +49,7 @@ import {
   NewChatDraft,
   newChatDraft,
 } from '../new-chat-draft.ts'
+import { chatImages, uploadImages } from '../new-chat-images.ts'
 import {
   branchMenu,
   machineMenu,
@@ -67,6 +66,7 @@ import {
   chosenProject,
   closedMenu,
   composerNotice,
+  groupTarget,
   initialNewChat,
   modelSettings,
   newChatCommands,
@@ -86,16 +86,14 @@ import {
   composerImages,
   composerToolbar,
   fieldDrop,
-  imageDropArea,
   sendButton,
 } from './Composer.ts'
-import type { ImageControls } from './Composer.ts'
 import { fieldDrawer, hasDrawerChoice } from './ComposerDrawer.ts'
 import { UploadImage } from './UploadImage.ts'
 import { usageMeter } from './UsageMeter.ts'
 
 export const NewChatEvents = UiSchema.TaggedEnum({
-  Submitted: { inputId: InputId },
+  Submitted: { inputId: InputId, request: Schema.optionalKey(CreateThreadRequest) },
   FailedSubmission: { inputId: InputId },
   ChangedDraft: { draft: Schema.NullOr(NewChatDraft) },
   Created: { id: ThreadId, pending: PendingMessage },
@@ -126,11 +124,12 @@ export class CreateThread extends Command.Service<CreateThread>()('workspace/Cre
 
 const NewChatDef = Html.component({
   name: 'NewChat',
-  slots: ['header'],
+  slots: ['header', 'recovery'],
   props: Schema.Struct({
     project: Schema.NullOr(Schema.String),
     draft: Schema.optionalKey(Schema.NullOr(NewChatDraft)),
     saveFailed: Schema.optionalKey(Schema.Boolean),
+    error: Schema.optionalKey(Schema.NullOr(WorkspaceError.fields.reason)),
     live: Schema.Boolean,
     models: ModelPreferences,
     skillsInSlashMenu: Schema.Boolean,
@@ -152,6 +151,10 @@ const availableFolders = (folders: Update['queries']['folders']) =>
   AsyncResult.isSuccess(folders) && !folders.waiting ? folders.value : []
 
 const pickedProject = NewChatDef.update('PickedProject', ($, { value }) => {
+  if ($.model.group !== undefined) {
+    return $.model
+  }
+
   if (value === 'add') {
     return $.evolve({ ...closedMenu, sourceMenu: true })
   }
@@ -205,7 +208,9 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
 
   const checkout = requestedCheckout(currentCheckout(loaded, project), $.model)
 
-  if (project === undefined || checkout === undefined) {
+  const target = groupTarget($.model, project, $.queries.workspace, data.waiting)
+
+  if (project === undefined || checkout === undefined || target?.issue) {
     return $.model
   }
 
@@ -219,16 +224,20 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
 
   const { inputId } = input
 
-  return $.evolve({ submitted: input, sending: true, error: null, uploadErrors: [] })
-    .emit(NewChatEvents.Submitted({ inputId }))
-    .run(
-      CreateThread.make(input).pipe(
-        Command.match({
-          onSuccess: (id) => NewChatMessage.SucceededCreate({ id, inputId }),
-          onFailure: ({ reason }) => NewChatMessage.FailedCreate({ inputId, reason }),
-        }),
-      ),
-    )
+  const pending = $.evolve({ submitted: input, sending: true, error: null, uploadErrors: [] })
+
+  if (input.group !== undefined) {
+    return pending.emit(NewChatEvents.Submitted({ inputId, request: input }))
+  }
+
+  return pending.emit(NewChatEvents.Submitted({ inputId })).run(
+    CreateThread.make(input).pipe(
+      Command.match({
+        onSuccess: (id) => NewChatMessage.SucceededCreate({ id, inputId }),
+        onFailure: ({ reason }) => NewChatMessage.FailedCreate({ inputId, reason }),
+      }),
+    ),
+  )
 })
 
 const requestedOpenMenu = NewChatDef.update('RequestedOpenMenu', ($, { menu }) =>
@@ -267,16 +276,6 @@ const pickedMention = NewChatDef.update('PickedMention', ($, choice) => {
       })
 })
 
-const uploadImages = (uploads: ReadonlyArray<PickedImage>) =>
-  uploads.map(({ key, file }) =>
-    UploadImage.make({ file }).pipe(
-      Command.match({
-        onSuccess: (attachment) => NewChatMessage.UploadedImage({ key, attachment }),
-        onFailure: ({ reason }) => NewChatMessage.FailedImage({ key, reason }),
-      }),
-    ),
-  )
-
 const submit = () =>
   NewChatMessage.SubmittedDraft({ newInputId: InputId.make(crypto.randomUUID()) })
 
@@ -284,36 +283,23 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
   const project = chosenProject(data, model, h.props.project)
   const loaded = currentCheckout(h.queries.checkout, project)
   const checkout = checkoutChoice(loaded, model)
-  const ready = project !== undefined && checkout !== undefined
+
+  const { target, issue } =
+    groupTarget(model, project, h.queries.workspace, h.queries.newChat.waiting) ?? {}
+
+  const ready = project !== undefined && checkout !== undefined && !issue
   const chosen = newChatModel(data, model)
   const settings = modelSettings(data, chosen)
 
-  const images: ImageControls<typeof NewChatMessage.Type> = {
-    images: model.images,
-    uploadErrors: model.uploadErrors,
-    sending: model.sending,
-    accepting: h.props.live && settings.imageInput && !model.sending,
-    add: (files) => NewChatMessage.AddedImages({ images: pickedImages(files) }),
-    remove: (key) => NewChatMessage.RemovedImage({ key }),
-    draggedIn: NewChatMessage.DraggedFilesIn(),
-    draggedOut: NewChatMessage.DraggedFilesOut(),
-  }
-
+  const { images, area, overlay } = chatImages(h, model, h.props.live && settings.imageInput)
   const drawer = newChatDrawer(model, h.queries.files, h.queries.skills, h.props.skillsInSlashMenu)
-
-  const { area, overlay } = imageDropArea(h, h.div.class('new-chat-sheet'), {
-    images,
-    dragging: model.draggingFiles,
-    draggedIn: NewChatMessage.DraggedFilesIn(),
-    draggedOut: NewChatMessage.DraggedFilesOut(),
-  })
 
   const composer = h.div.class('new-chat').children(
     composerFrame(h, {
       drawer,
       label: 'New chat',
       live: h.props.live,
-      notice: composerNotice(model, h.props.saveFailed, h.queries.checkout),
+      notice: composerNotice(model, h.props.saveFailed, h.queries.checkout, issue),
       submit,
       raised: [
         composerImages(h, images),
@@ -334,7 +320,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
         ]),
       ],
       context: [
-        projectMenu(h, data, model, project, availableFolders(h.queries.folders)),
+        projectMenu(h, data, model, project, availableFolders(h.queries.folders), target),
         loaded && offersBranches(loaded, checkout) && branchMenu(h, loaded, model, checkout),
         machineMenu(h, data, model),
         sendButton(h, {
@@ -343,6 +329,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
         }),
       ],
     }),
+    h.slots.recovery,
     ...projectSources(h, model),
   )
 
@@ -410,12 +397,14 @@ const updateChat = NewChatDef.update({
     $.model.open === menu ? $.evolve({ search: text }) : $.model,
   PickedProject: pickedProject,
   AddedProject: ($, { project }) =>
-    $.evolve({
-      ...projectPick($.model, shownProject($), project.path, $.props.project),
-      added: (added) => [...added.filter(({ path }) => path !== project.path), project],
-      source: null,
-      error: null,
-    }),
+    $.model.group !== undefined
+      ? $.model
+      : $.evolve({
+          ...projectPick($.model, shownProject($), project.path, $.props.project),
+          added: (added) => [...added.filter(({ path }) => path !== project.path), project],
+          source: null,
+          error: null,
+        }),
   FailedAddProject: ($, { reason }) => $.evolve({ error: reason }),
   ChangedSourceMenu: ($, { open }) => $.evolve({ sourceMenu: open }),
   PickedSource: ($, { source }) => $.evolve({ sourceMenu: false, source }),
@@ -435,7 +424,7 @@ export const NewChatNoDeps = NewChatDef.make({
   init: ($) => {
     const draft = $.props.draft ?? blankNewChatDraft
 
-    return $.set(initialNewChat(draft, $.props.project)).run(
+    return $.set({ ...initialNewChat(draft, $.props.project), error: $.props.error ?? null }).run(
       ...uploadImages(draft.images.filter(DraftImage.is('Uploading'))),
     )
   },
@@ -445,7 +434,10 @@ export const NewChatNoDeps = NewChatDef.make({
         return next.model
       }
 
-      const draft = newChatDraft(next.model, shownProject(next))
+      const draft = newChatDraft(
+        next.model,
+        shownProject(next) ?? next.model.project ?? $.props.project,
+      )
 
       return next.emit(NewChatEvents.ChangedDraft({ draft }))
     }),

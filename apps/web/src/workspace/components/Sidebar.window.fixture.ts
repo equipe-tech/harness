@@ -10,6 +10,7 @@ import { AppMessage, AppModel, initialModel } from '../../app-state.ts'
 import { defaultPreferences } from '../../settings/preferences.ts'
 
 const projects = document.body.hasAttribute('data-projects')
+const inbox = document.body.hasAttribute('data-inbox')
 
 const threads = Array.from({ length: 360 }, (_, index): ThreadSummary => ({
   id: ThreadId.make(`entry-${index}`),
@@ -17,8 +18,8 @@ const threads = Array.from({ length: 360 }, (_, index): ThreadSummary => ({
   project: projects ? `/project/${index}` : '/work',
   projectName: projects ? `Project ${index}` : 'Work',
   provider: 'Codex',
-  status: 'Idle',
-  lastActivityAt: null,
+  status: inbox ? 'Done' : 'Idle',
+  lastActivityAt: inbox ? index : null,
   ...(index >= 240 && { archivedAt: index }),
 }))
 

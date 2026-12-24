@@ -17,6 +17,7 @@ export const AppDef = Html.component({
     initialPreferences: Schema.optionalKey(Preferences),
     initialBackground: Schema.optionalKey(Schema.NullOr(Schema.instanceOf(Blob))),
     initialNewChatDraft: Schema.optionalKey(Schema.NullOr(NewChatDraft)),
+    initialGroupDrafts: Schema.optionalKey(Schema.Array(NewChatDraft)),
     initialDrafts: Schema.optionalKey(Schema.Array(SavedDraft)),
     initialLayout: Schema.optionalKey(Schema.NullOr(ShellLayout)),
   }),

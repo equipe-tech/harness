@@ -7,18 +7,22 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 
+import { selectableThread } from '../sidebar-selection.ts'
 import type { ThreadAction, ThreadMenu } from '../thread-organization.ts'
-import { isArchived } from '../thread-summary.ts'
+import { canMarkUnread, isArchived } from '../thread-summary.ts'
 
 type ThreadRowMenu = {
   readonly thread: ThreadSummary
   readonly menu: ThreadMenu | null
   readonly archiveDisabled: boolean
+  readonly picked: boolean
 }
 
 type ThreadRowMenuActions<M> = {
   readonly changedOpen: (open: boolean) => M
   readonly picked: (action: ThreadAction) => M
+  readonly toggle: M | undefined
+  readonly groupAction: ((id: ThreadId, action: 'Move' | 'Remove') => M) | undefined
   readonly archived: ((id: ThreadId) => M) | false
   readonly unarchived: ((id: ThreadId) => M) | false
   readonly deleted: ((id: ThreadId) => M) | false
@@ -83,7 +87,7 @@ const organizing = <M>(
 ): ReadonlyArray<Choice<M>> => [
   ...copying(menu, picked),
   { value: 'Rename', label: 'Rename thread', icon: 'pen', message: picked('Rename') },
-  ...(thread.status === 'Idle' && !isArchived(thread)
+  ...(canMarkUnread(thread)
     ? [
         {
           value: 'MarkUnread',
@@ -96,6 +100,46 @@ const organizing = <M>(
   ...pinning(thread, picked),
   { value: 'Reveal', label: 'Open in file manager', icon: 'folder', message: picked('Reveal') },
 ]
+
+const grouping = <M>(
+  { thread, picked }: ThreadRowMenu,
+  { toggle, groupAction }: ThreadRowMenuActions<M>,
+): ReadonlyArray<Choice<M>> => {
+  if (!selectableThread(thread)) {
+    return []
+  }
+
+  const choices: Array<Choice<M>> = []
+
+  if (toggle !== undefined) {
+    choices.push({
+      value: 'Select',
+      label: picked ? 'Deselect' : 'Select',
+      icon: 'circleCheck',
+      message: toggle,
+    })
+  }
+
+  if (groupAction) {
+    choices.push({
+      value: 'Move',
+      label: thread.group ? 'Move to group…' : 'Add to group…',
+      icon: 'folderPlus',
+      message: groupAction(thread.id, 'Move'),
+    })
+
+    if (thread.group) {
+      choices.push({
+        value: 'Remove',
+        label: 'Remove from group',
+        icon: 'remove',
+        message: groupAction(thread.id, 'Remove'),
+      })
+    }
+  }
+
+  return choices
+}
 
 const lifecycle = <M>(
   { thread, archiveDisabled }: ThreadRowMenu,
@@ -135,7 +179,12 @@ export const threadRowMenu = <M>(
   row: ThreadRowMenu,
   actions: ThreadRowMenuActions<M>,
 ) => {
-  const choices = [...organizing(row, actions.picked), ...lifecycle(row, actions)]
+  const choices = [
+    ...grouping(row, actions),
+    ...organizing(row, actions.picked),
+    ...lifecycle(row, actions),
+  ]
+
   const byValue = new Map(choices.map((choice) => [choice.value, choice.message]))
   const { thread } = row
 

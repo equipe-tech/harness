@@ -1,0 +1,166 @@
+import type { Workspace } from '@harness/contracts/workspace-rpc'
+import { Equal } from 'effect'
+import type { Html } from 'effect/ui/html'
+
+import { buttonClass } from '#components/Button'
+
+import { AppMessage } from '../../app-state.ts'
+import type { AppModel } from '../../app-state.ts'
+import { BulkAction, bulkTargets } from '../bulk-threads.ts'
+import type { BulkPlan, BulkThreads } from '../bulk-threads.ts'
+import { counted } from '../count-label.ts'
+
+type H = Html.H<typeof AppMessage.Type>
+
+const labels: Record<BulkAction, string> = {
+  Pin: 'Pin',
+  Unpin: 'Unpin',
+  MarkRead: 'Mark read',
+  MarkUnread: 'Mark unread',
+  Archive: 'Archive',
+}
+
+const eligibleCount = (plan: BulkPlan) =>
+  plan.items.filter(({ blocked }) => blocked === null).length
+
+export const bulkButton = (
+  h: H,
+  label: string,
+  message: typeof AppMessage.Type,
+  disabled = false,
+) =>
+  h.button
+    .class(buttonClass({ variant: 'secondary', size: 'xs' }))
+    .attr('type', 'button')
+    .disabled(disabled)
+    .on('click', message)
+    .children(label)
+
+const actionButton = (h: H, plan: BulkPlan) => {
+  const eligible = eligibleCount(plan)
+  const suffix = plan.action === 'Archive' ? '…' : ''
+  const label = `${labels[plan.action]} (${eligible})${suffix}`
+
+  return bulkButton(h, label, AppMessage.RequestedBulkThreads({ plan }), eligible === 0)
+}
+
+const dismiss = (h: H, request: number, label: string) =>
+  bulkButton(h, label, AppMessage.DismissedBulkThreads({ request }))
+
+const resultLabel = (result: BulkThreads['results'][number] | undefined) => {
+  if (!result) {
+    return 'Eligible'
+  }
+
+  if (result.pending) {
+    return 'Pending'
+  }
+
+  return result.error === null ? 'Succeeded' : `Failed: ${result.error}`
+}
+
+const itemList = (h: H, batch: BulkThreads) => {
+  const results = new Map(batch.results.map((result) => [result.id, result]))
+
+  return h.ul
+    .class('bulk-thread-items')
+    .children(
+      batch.plan.items.map(({ id, title, blocked }) =>
+        h.li
+          .key(id)
+          .children(
+            h.span.class('truncate').attr('title', title).children(title),
+            h.span.children(
+              blocked === null ? resultLabel(results.get(id)) : `Skipped: ${blocked}`,
+            ),
+          ),
+      ),
+    )
+}
+
+const results = (h: H, batch: BulkThreads, request: number) => {
+  const pending = batch.results.filter((result) => result.pending).length
+  const failed = batch.results.filter((result) => result.error !== null).length
+  const success = batch.results.length - failed - pending
+  const skipped = batch.plan.items.length - batch.results.length
+
+  return h.div
+    .class('bulk-thread-report')
+    .children(
+      h.p
+        .attr('role', 'status')
+        .children(
+          `${labels[batch.plan.action]}: ${success} succeeded, ${failed} failed, ${skipped} skipped`,
+          pending > 0 && `, ${pending} pending`,
+        ),
+      itemList(h, batch),
+      pending === 0 && dismiss(h, request, 'Dismiss results'),
+    )
+}
+
+const review = (h: H, batch: BulkThreads, request: number, current: BulkPlan | undefined) => {
+  if (!Equal.equals(batch.plan, current)) {
+    return h.div
+      .class('bulk-thread-report')
+      .children(
+        h.p
+          .attr('role', 'alert')
+          .children('Threads changed. Nothing was submitted. Review the selection again.'),
+        dismiss(h, request, 'Close review'),
+      )
+  }
+
+  const count = eligibleCount(batch.plan)
+  const blocked = batch.plan.items.length - count
+
+  return h.div
+    .class('bulk-thread-report')
+    .children(
+      h.p.children(
+        `Archive ${counted(count, 'thread')}? ${blocked} blocked. Blocked threads stay active.`,
+      ),
+      itemList(h, batch),
+      h.div
+        .class('bulk-thread-buttons')
+        .children(
+          dismiss(h, request, 'Cancel'),
+          bulkButton(
+            h,
+            `Confirm archive (${count})`,
+            AppMessage.ConfirmedBulkArchive({ request }),
+            count === 0,
+          ),
+        ),
+    )
+}
+
+const controls = (h: H, plan: ReturnType<typeof bulkTargets>) =>
+  plan
+    ? h.div
+        .class('bulk-thread-buttons')
+        .children(BulkAction.literals.map((action) => actionButton(h, plan(action))))
+    : h.p
+        .attr('role', 'alert')
+        .children('Selection unavailable. Check the connection and select the threads again.')
+
+export const bulkThreadActions = (h: H, model: AppModel, workspace: Workspace) => {
+  const { bulkThreads, bulkThreadSequence } = model
+  const selection = model.selection
+  const plan = selection ? bulkTargets(workspace, model, selection) : null
+
+  if (bulkThreads !== null && bulkThreads.phase !== 'Results') {
+    return review(
+      h,
+      bulkThreads,
+      bulkThreadSequence,
+      bulkThreads.phase === 'Review' ? plan?.('Archive') : undefined,
+    )
+  }
+
+  return h.div
+    .class('bulk-thread-actions')
+    .children(
+      selection && !bulkThreads && controls(h, plan),
+      bulkThreads && results(h, bulkThreads, bulkThreadSequence),
+    )
+}

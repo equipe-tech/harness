@@ -4,6 +4,7 @@ import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { InputAttachment } from '@harness/contracts/input-attachment'
 import { PullRequestBadge } from '@harness/contracts/pull-request'
 import {
+  CreateThread,
   ProjectChoice,
   ThreadDeletion,
   ThreadLocation,
@@ -24,6 +25,7 @@ import { ThreadStatuses } from './settings/thread-alerts.ts'
 import { FileRejections, ImageKey, PickedImages } from './workspace/attachment-draft.ts'
 import { CommandRemoval, CommandSnapshot, CommandTarget } from './workspace/background-commands.ts'
 import type { CommandList } from './workspace/background-commands.ts'
+import { bulkThreadMessages, BulkThreads } from './workspace/bulk-threads.ts'
 import { SidebarView } from './workspace/components/Sidebar.ts'
 import {
   ArchiveChange,
@@ -34,28 +36,45 @@ import { DeletionPrompt } from './workspace/components/ThreadDeletion.ts'
 import { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
 import { CommandName } from './workspace/composer-commands.ts'
 import { Caret, Trigger } from './workspace/composer-trigger.ts'
+import { inboxFields, inboxMessages, initialInbox } from './workspace/inbox.ts'
 import { InlineRename } from './workspace/inline-rename.ts'
 import { ChipTarget, MessageDraft } from './workspace/message-draft.ts'
-import { NewChatDraft } from './workspace/new-chat-draft.ts'
+import {
+  DraftSave,
+  GroupDraft,
+  NewChatDraft,
+  restoredGroupDrafts,
+} from './workspace/new-chat-draft.ts'
 import { HistoryStep } from './workspace/prompt-history.ts'
 import { pullRequestMessages } from './workspace/pull-request-messages.ts'
 import { pullRequestPageMessages } from './workspace/pull-request-page-messages.ts'
 import { emptyPullRequestPanel, PullRequestPanel } from './workspace/pull-request-state.ts'
+import {
+  sidebarGroupMessages,
+  sidebarGroupFields,
+  initialSidebarGroups,
+} from './workspace/sidebar-groups.ts'
 import { ThreadStep } from './workspace/sidebar-order.ts'
 import { openRail, SidebarRail } from './workspace/sidebar-rail.ts'
-import { ThreadChange } from './workspace/thread-changes.ts'
+import { HeldUnread, ThreadChange } from './workspace/thread-changes.ts'
 import { DraftFailure, PendingMessage, ThreadDraft } from './workspace/thread-draft.ts'
 import { ThreadAction, ThreadActionFailure, ThreadMenu } from './workspace/thread-organization.ts'
 import { closedWorkerPanel, WorkerPanel } from './workspace/worker-panel.ts'
 
 export const AppMessage = UiSchema.TaggedEnum({
+  ...sidebarGroupMessages,
+  ...bulkThreadMessages,
+  ...inboxMessages,
   ...pullRequestMessages,
   PickedThread: { id: ThreadId, from: Schema.optionalKey(ThreadId) },
   HoveredThread: { id: Schema.NullOr(ThreadId) },
   ExpiredPreviousThread: { id: ThreadId },
   RestoredThreadFromHistory: { id: Schema.NullOr(ThreadId) },
   SteppedThread: { step: ThreadStep },
-  StartedChat: { project: Schema.optionalKey(Schema.NonEmptyString) },
+  StartedChat: {
+    project: Schema.optionalKey(Schema.NonEmptyString),
+    group: Schema.optionalKey(Schema.NonEmptyString),
+  },
   OpenedBranchChat: {
     project: Schema.NonEmptyString,
     branch: Schema.NonEmptyString,
@@ -87,10 +106,31 @@ export const AppMessage = UiSchema.TaggedEnum({
   ReflectedThreadChange: { sequence: Schema.Natural },
   ExpiredThreadChange: { sequence: Schema.Natural, sending: Schema.Boolean },
   CancelledThreadRename: {},
-  SubmittedChat: { inputId: InputId },
+  SubmittedChat: {
+    inputId: InputId,
+    start: Schema.optionalKey(Schema.Natural),
+    request: Schema.optionalKey(CreateThread),
+  },
+  RejectedGroupChat: {
+    draft: NewChatDraft,
+    revision: Schema.Natural,
+    reason: WorkspaceError.fields.reason,
+  },
   FailedChatSubmission: { inputId: InputId },
-  SettledNewChatSave: { revision: Schema.Natural, saved: Schema.Boolean },
-  ChangedNewChatDraft: { draft: Schema.NullOr(NewChatDraft) },
+  DiscardedGroupDraft: {
+    project: Schema.NonEmptyString,
+    group: Schema.NonEmptyString,
+    revision: Schema.Natural,
+  },
+  SettledNewChatSave: {
+    revision: Schema.Natural,
+    saved: Schema.Boolean,
+    key: Schema.optionalKey(Schema.String),
+  },
+  ChangedNewChatDraft: {
+    draft: Schema.NullOr(NewChatDraft),
+    start: Schema.optionalKey(Schema.Natural),
+  },
   CreatedThread: { id: ThreadId, pending: PendingMessage },
   RetriedStartup: { id: ThreadId, inputId: InputId, revision: Schema.Natural },
   FailedStartupRetry: {
@@ -246,6 +286,10 @@ export const stopBlocksRun = (stop: typeof Stop.Type, runId: RunId | undefined) 
   stop.sending || (stop.error === null && stop.runId === runId)
 
 export const AppModel = Schema.Struct({
+  bulkThreads: Schema.NullOr(BulkThreads),
+  bulkThreadSequence: Schema.Natural,
+  ...sidebarGroupFields,
+  ...inboxFields,
   view: SidebarView,
   sidebarNow: Schema.NullOr(Schema.Number),
   selected: Schema.NullOr(ThreadId),
@@ -258,6 +302,7 @@ export const AppModel = Schema.Struct({
   panelOpen: Schema.Boolean,
   composing: Schema.Boolean,
   chatProject: Schema.NullOr(Schema.String),
+  chatGroup: Schema.NullOr(Schema.String),
   chatStart: Schema.Int,
   creating: Schema.NullOr(InputId),
   startupRetries: Schema.Record(
@@ -269,7 +314,8 @@ export const AppModel = Schema.Struct({
   ),
   newChatDraft: Schema.NullOr(NewChatDraft),
   newChatRevision: Schema.Natural,
-  newChatSave: Schema.Literals(['Saved', 'Dirty', 'Saving', 'Failed']),
+  newChatSave: DraftSave,
+  groupDrafts: Schema.Record(Schema.String, GroupDraft),
   projectMenu: Schema.Boolean,
   projectSource: Schema.NullOr(ProjectSource),
   projectOptions: Schema.NullOr(Schema.String),
@@ -280,6 +326,7 @@ export const AppModel = Schema.Struct({
   threadRename: Schema.NullOr(InlineRename),
   threadChanges: Schema.Array(ThreadChange),
   threadChangeSequence: Schema.Natural,
+  heldUnread: Schema.NullOr(HeldUnread),
   draggingFiles: Schema.Boolean,
   drafts: Schema.Record(Schema.String, ThreadDraft),
   unsavedDrafts: Schema.Array(ThreadId),
@@ -345,8 +392,13 @@ export const initialModel = (
   backgroundImage: Blob | null,
   drafts: AppModel['drafts'],
   newChatDraft: NewChatDraft | null = null,
+  groupDrafts: ReadonlyArray<NewChatDraft> = [],
 ): AppModel => ({
+  bulkThreads: null,
+  bulkThreadSequence: 0,
   view: 'Threads',
+  ...initialSidebarGroups,
+  ...initialInbox,
   sidebarNow: null,
   selected: null,
   hoveredThread: null,
@@ -358,10 +410,12 @@ export const initialModel = (
   panelOpen: false,
   composing: false,
   chatProject: null,
+  chatGroup: null,
   chatStart: 0,
   creating: null,
   startupRetries: {},
-  newChatDraft,
+  newChatDraft: newChatDraft?.group === undefined ? newChatDraft : null,
+  groupDrafts: restoredGroupDrafts(groupDrafts),
   newChatRevision: 0,
   newChatSave: 'Saved',
   projectMenu: false,
@@ -374,6 +428,7 @@ export const initialModel = (
   threadRename: null,
   threadChanges: [],
   threadChangeSequence: 0,
+  heldUnread: null,
   draggingFiles: false,
   drafts,
   unsavedDrafts: [],

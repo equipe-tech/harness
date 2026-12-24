@@ -32,7 +32,7 @@ import { ThreadExecution } from './thread-execution.ts'
 import { automaticBranchName } from './thread-naming.ts'
 import type { ProjectNameSuggestion } from './thread-naming.ts'
 import { recoverThreadCheckout } from './thread-recovery.ts'
-import { threadStartup } from './thread-startup.ts'
+import { placementError, threadStartup } from './thread-startup.ts'
 import { allocateWorktree, unlockPlacedWorktree } from './worktree-allocation.ts'
 import { WorktreeReclaim, worktreeRoot } from './worktree-reclaim.ts'
 
@@ -111,12 +111,17 @@ export const threadCreationLayer = <E>(
 
       const nameBranch = suggest && automaticBranchName(catalog, reclaim, execution, fs, suggest)
 
+      const checkGroup = (request: CreateThread) =>
+        catalog.starts.checkGroup(request).pipe(Effect.mapError(placementError))
+
       const checkout = (
-        { project, checkout: choice, inputId }: CreateThread,
+        request: CreateThread,
         fetched: Option.Option<string>,
         allocation: string | undefined,
       ) =>
         Effect.gen(function* () {
+          const { project, checkout: choice, inputId } = request
+
           if (choice._tag === 'Current') {
             return { cwd: project, automaticBranch: undefined }
           }
@@ -190,6 +195,8 @@ export const threadCreationLayer = <E>(
               return yield* new WorkspaceError({ reason: 'UncommittedChanges' })
             }
 
+            yield* checkGroup(request)
+
             yield* switchBranch(project, choice.branch).pipe(
               Effect.uninterruptible,
               Effect.mapError(rejected('Unavailable')),
@@ -207,6 +214,10 @@ export const threadCreationLayer = <E>(
       ) =>
         Effect.gen(function* () {
           yield* listedProject(catalog, request.project)
+
+          if (startId === undefined || recovering) {
+            yield* checkGroup(request)
+          }
 
           const { models, ...chosen } = yield* Effect.gen(function* () {
             const resolveSettings = recovering ? resolveStoredModelSettings : resolveModelSettings
@@ -268,6 +279,8 @@ export const threadCreationLayer = <E>(
               request.mentions ?? [],
             )
 
+            yield* checkGroup(request)
+
             const { cwd, automaticBranch } = yield* checkout(request, fetched, agent?.allocation)
 
             const { mentions, available } = yield* located(cwd)
@@ -304,15 +317,10 @@ export const threadCreationLayer = <E>(
                 automaticBranch,
                 ...chosen,
                 origin: request.inputId,
+                group: request.group,
                 project: cwd === request.project ? undefined : request.project,
               })
-              .pipe(
-                Effect.mapError(({ cause }) =>
-                  cause instanceof WorkspaceError
-                    ? cause
-                    : new WorkspaceError({ reason: 'Unavailable' }),
-                ),
-              )
+              .pipe(Effect.mapError(placementError))
 
             if (agent || !nameBranch || !automaticBranch || !request.text.trim()) {
               return { id, mentions, cwd }
@@ -353,26 +361,40 @@ export const threadCreationLayer = <E>(
           )
         }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
 
+      const recoverFirstInput = Effect.fnUntraced(function* (
+        request: CreateThread,
+        id: ThreadId,
+        startId?: ThreadId,
+      ) {
+        if (startId === undefined && request.group === undefined) {
+          return 'Submit'
+        }
+
+        if (startId !== undefined && id !== startId) {
+          return yield* new WorkspaceError({ reason: 'InvalidInput' })
+        }
+
+        if (yield* execution.acceptedInput(firstInput(id, request))) {
+          return 'Accepted'
+        }
+
+        yield* recoverThreadCheckout(id, request, catalog, execution, reclaim)
+
+        return 'Submit'
+      })
+
       const submitFirst = (request: CreateThread, startId?: ThreadId, recovering = false) =>
         Effect.gen(function* () {
           const saved = yield* catalog.starts
-            .clientOrigin(request.inputId)
+            .clientOrigin(request)
             .pipe(Effect.mapError(rejected('Unavailable')))
 
           if (saved?._tag === 'Conflict') {
             return yield* new WorkspaceError({ reason: 'InvalidInput' })
           }
 
-          if (startId !== undefined && saved) {
-            if (saved.id !== startId) {
-              return yield* new WorkspaceError({ reason: 'InvalidInput' })
-            }
-
-            if (yield* execution.acceptedInput({ ...request, id: startId })) {
-              return startId
-            }
-
-            yield* recoverThreadCheckout(startId, request, catalog, execution, reclaim)
+          if (saved && (yield* recoverFirstInput(request, saved.id, startId)) === 'Accepted') {
+            return saved.id
           }
 
           const created: CreatedThread = saved ?? (yield* make(request, startId, recovering))

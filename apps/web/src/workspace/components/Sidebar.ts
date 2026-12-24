@@ -12,14 +12,28 @@ import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 import { projectHeading } from '../../projects/components/ProjectHeading.ts'
 import { sourceButtons, sourcesMenu } from '../../projects/project-sources.ts'
 import type { ProjectSource } from '../../projects/project-sources.ts'
+import type { AttentionStep, InboxFilter } from '../inbox.ts'
 import type { InlineRename } from '../inline-rename.ts'
-import { projectGroups, searchMatches, sidebarLists, statusGroups } from '../sidebar-order.ts'
+import type { GroupAction } from '../sidebar-groups.ts'
+import {
+  attentionQueue,
+  inboxCount,
+  projectGroups,
+  searchMatches,
+  sidebarLists,
+  statusGroups,
+} from '../sidebar-order.ts'
+import { selectableThread } from '../sidebar-selection.ts'
+import { groupHeading } from './GroupHeading.ts'
+import { inbox } from './Inbox.ts'
+import { sidebarDrag } from './SidebarDrag.ts'
+import type { SidebarDrop } from './SidebarDrag.ts'
 import { sidebarList } from './SidebarList.ts'
 import { archiveNotice } from './ThreadArchive.ts'
 import type { ArchiveNotice } from './ThreadArchive.ts'
 import type { ThreadRowActions, ThreadRowState } from './ThreadRow.ts'
 
-export const SidebarView = Schema.Literals(['Threads', 'Activity', 'Archived'])
+export const SidebarView = Schema.Literals(['Threads', 'Activity', 'Archived', 'Inbox'])
 
 export type SidebarView = typeof SidebarView.Type
 
@@ -28,7 +42,9 @@ export const sidebarTime = Stream.fromEffect(Clock.currentTimeMillis).pipe(
 )
 
 type SidebarState = ThreadRowState & {
+  readonly groupMenu?: string | null
   readonly view: SidebarView
+  readonly inboxFilter: InboxFilter
   readonly reconnecting: boolean
   readonly collapsed: ReadonlyArray<string>
   readonly search: string | null
@@ -41,7 +57,12 @@ type SidebarState = ThreadRowState & {
 }
 
 type Actions<M> = ThreadRowActions<M> & {
+  readonly droppedThreads?: (payload: SidebarDrop) => M
+  readonly changedGroupMenu?: (key: string, open: boolean) => M
+  readonly pickedGroupAction?: (project: string, group: string, action: GroupAction) => M
   readonly switchedView: (view: SidebarView) => M
+  readonly filteredInbox: (filter: InboxFilter) => M
+  readonly steppedAttention: (step: AttentionStep) => M
   readonly toggledProject: (project: string) => M
   readonly changedSearch: (search: string) => M
   readonly toggledSearch: M
@@ -100,14 +121,43 @@ const projectHeadingActions = <M>(actions: Actions<M>, project: string, name: st
   cancelledRename: actions.cancelledProjectRename,
 })
 
-const projects = <M>(
-  h: Html.H<M>,
-  workspace: Workspace,
-  state: SidebarState,
-  actions: Actions<M>,
-) => {
-  const groups = projectGroups(workspace.threads, workspace.preview, state.collapsed)
+type Sections = ReturnType<typeof projectGroups>
 
+const projectSections = (workspace: Workspace, state: SidebarState) =>
+  state.view === 'Threads' && state.search === null
+    ? projectGroups(workspace.threads, workspace.preview, state.collapsed, state.selected)
+    : []
+
+const noDragProjects: ReadonlySet<string> = new Set()
+
+const dragProjects = (groups: Sections, rename: InlineRename | null) => {
+  const targets = new Set<string>()
+
+  for (const section of groups) {
+    if (section.groupId !== null && section.members.some(selectableThread)) {
+      targets.add(section.project)
+    }
+  }
+
+  if (targets.size === 0) {
+    return noDragProjects
+  }
+
+  const available = new Set<string>()
+
+  for (const { project, threads } of groups) {
+    if (
+      targets.has(project) &&
+      threads.some((row) => row.id !== rename?.target && selectableThread(row))
+    ) {
+      available.add(project)
+    }
+  }
+
+  return available
+}
+
+const projects = <M>(h: Html.H<M>, groups: Sections, state: SidebarState, actions: Actions<M>) => {
   if (groups.length === 0) {
     return h.div
       .class('sidebar-empty')
@@ -132,36 +182,37 @@ const projects = <M>(
     h,
     {
       kind: 'projects',
-      groups: groups.map(({ key, name, count, collapsed, subgroup, threads }) => ({
-        key,
-        threads,
-        heading: () =>
-          subgroup
-            ? h.button
-                .class('project-row thread-group-heading')
-                .attrs({ type: 'button', 'aria-expanded': `${!collapsed}`, title: name })
-                .on('click', actions.toggledProject(key))
-                .children(
-                  icon(h, collapsed ? 'chevronRight' : 'chevronDown'),
-                  h.span.class('truncate').children(name),
-                  threads.length === 0 &&
-                    h.span
-                      .class('sidebar-count', 'truncate')
-                      .children(collapsed ? String(count) : `${count} pinned above`),
-                )
-            : projectHeading(
-                h,
-                {
-                  project: key,
-                  name,
-                  collapsed,
-                  count,
-                  menuOpen: state.projectOptions === key,
-                  rename: state.projectRename?.target === key ? state.projectRename : null,
-                },
-                projectHeadingActions(actions, key, name),
-              ),
-      })),
+      groups: groups.map((section) => {
+        const { key, name, count, collapsed, groupId, threads, project } = section
+        const toggle = actions.toggledProject(key)
+        const menu = actions.changedGroupMenu
+        const picked = actions.pickedGroupAction
+
+        return {
+          key,
+          threads,
+          heading: () =>
+            groupId !== null
+              ? groupHeading(h, section, state.groupMenu === key, {
+                  toggle,
+                  pick: actions.pickedThread,
+                  menu: menu && picked ? (open) => menu(key, open) : false,
+                  action: (action) => (picked ? picked(project, groupId, action) : toggle),
+                })
+              : projectHeading(
+                  h,
+                  {
+                    project: key,
+                    name,
+                    collapsed,
+                    count,
+                    menuOpen: state.projectOptions === key,
+                    rename: state.projectRename?.target === key ? state.projectRename : null,
+                  },
+                  projectHeadingActions(actions, key, name),
+                ),
+        }
+      }),
     },
     state,
     actions,
@@ -251,20 +302,41 @@ export const sidebar = <M, R, U>(
   actions: Actions<M>,
   usage: View.Content<M, R>,
   update: View.Content<M, U> | false,
+  controls?: View.Content<M, never>,
 ) => {
   const { live, archived } = sidebarLists(shown, state.archives)
   const workspace = { threads: live, preview: shown.preview }
   const connection = shown.preview ? 'Preview' : state.reconnecting ? 'Reconnecting' : 'Connected'
-  const waiting = workspace.threads.filter((thread) => thread.status === 'Waiting').length
-  const filters: ReadonlyArray<SidebarView> = ['Threads', 'Activity', 'Archived']
+
+  const badges = {
+    Threads: 0,
+    Activity: live.filter((thread) => thread.status === 'Waiting').length,
+    Archived: 0,
+    Inbox: inboxCount(live, null),
+  }
+
+  const groups = projectSections(workspace, state)
+
+  const draggable = actions.droppedThreads
+    ? dragProjects(groups, state.threadRename)
+    : noDragProjects
 
   const views = {
-    Threads: () => projects(h, workspace, state, actions),
+    Threads: () => projects(h, groups, { ...state, dragProjects: draggable }, actions),
     Activity: () => activity(h, workspace, state, actions),
+    Inbox: () =>
+      inbox(h, attentionQueue(live), state, actions, (threads) =>
+        activity(h, { ...workspace, threads }, state, actions),
+      ),
     Archived: () => archivedList(h, archived, state, actions),
   }
 
-  return h.aside
+  const aside =
+    actions.droppedThreads && draggable.size > 0
+      ? h.aside.onMount(sidebarDrag(live, state.selection ?? null, actions.droppedThreads))
+      : h.aside
+
+  return aside
     .class(state.panelOpen ? 'sidebar sidebar-open' : 'sidebar')
     .attrs({ id: 'workspace-sidebar', 'aria-label': 'Workspace' })
     .children(
@@ -280,10 +352,10 @@ export const sidebar = <M, R, U>(
         .on('click', actions.closedSidebar)
         .children(icon(h, 'close')),
       h.nav
-        .class('views')
+        .class('views', 'inbox-views')
         .attr('aria-label', 'Thread views')
         .children(
-          filters.map((view) =>
+          SidebarView.literals.map((view) =>
             h.button
               .key(view)
               .attrs({
@@ -293,9 +365,7 @@ export const sidebar = <M, R, U>(
               .on('click', actions.switchedView(view))
               .children(
                 view,
-                view === 'Activity' &&
-                  waiting > 0 &&
-                  h.span.class(glyphBadge).children(String(waiting)),
+                badges[view] > 0 && h.span.class(glyphBadge).children(String(badges[view])),
               ),
           ),
           actions.pickedProjectSource !== false &&
@@ -306,6 +376,7 @@ export const sidebar = <M, R, U>(
               picked: actions.pickedProjectSource,
             }),
         ),
+      controls,
       state.search === null
         ? views[state.view]()
         : search(h, workspace, state, actions, state.search),

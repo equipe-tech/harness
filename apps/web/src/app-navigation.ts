@@ -12,13 +12,19 @@ import type { AppModel } from './app-state.ts'
 import type { ProjectSource } from './projects/project-sources.ts'
 import { sidebar } from './workspace/components/Sidebar.ts'
 import type { SidebarView } from './workspace/components/Sidebar.ts'
+import type { SidebarDrop } from './workspace/components/SidebarDrag.ts'
+import { sidebarGroups } from './workspace/components/SidebarGroups.ts'
 import { UpdatePill } from './workspace/components/UpdatePill.ts'
+import type { AttentionStep, InboxFilter } from './workspace/inbox.ts'
+import type { GroupAction } from './workspace/sidebar-groups.ts'
 import type { ThreadAction } from './workspace/thread-organization.ts'
 
 const sidebarActions = (preview: boolean) => ({
   pickedThread: (id: ThreadId) => AppMessage.PickedThread({ id }),
   hoveredThread: (id: ThreadId | null) => AppMessage.HoveredThread({ id }),
   switchedView: (view: SidebarView) => AppMessage.SwitchedView({ view }),
+  filteredInbox: (filter: InboxFilter) => AppMessage.FilteredInbox({ filter }),
+  steppedAttention: (step: AttentionStep) => AppMessage.SteppedAttention({ step }),
   toggledProject: (project: string) => AppMessage.ToggledProject({ project }),
   changedSearch: (text: string) => AppMessage.ChangedSearch({ text }),
   toggledSearch: AppMessage.ToggledSearch(),
@@ -53,7 +59,18 @@ const sidebarActions = (preview: boolean) => ({
 })
 
 const previewActions = sidebarActions(true)
-const liveActions = sidebarActions(false)
+
+const liveActions = {
+  ...sidebarActions(false),
+  pickSelection: (id: ThreadId, mode: 'Toggle' | 'Range') =>
+    AppMessage.PickedSelection({ id, mode }),
+  groupAction: (id: ThreadId, action: 'Move' | 'Remove') =>
+    AppMessage.PickedRowGroup({ id, action }),
+  changedGroupMenu: (key: string, open: boolean) => AppMessage.ChangedGroupMenu({ key, open }),
+  pickedGroupAction: (project: string, group: string, action: GroupAction) =>
+    AppMessage.PickedGroupAction({ project, group, action }),
+  droppedThreads: (drop: SidebarDrop) => AppMessage.DroppedThreads(drop),
+}
 
 type Queries = {
   readonly workspace: WorkspaceResult
@@ -87,9 +104,11 @@ export const navigation = (
     return h.div.class('sidebar').attr('aria-hidden', 'true')
   }
 
+  const shown = liveSidebar(workspace.value, thread, state.selected, state.threadChanges)
+
   return sidebar(
     h,
-    liveSidebar(workspace.value, thread, state.selected, state.threadChanges),
+    shown,
     {
       ...state,
       reconnecting: workspace.value.reconnecting === true,
@@ -99,6 +118,7 @@ export const navigation = (
     workspace.value.preview ? previewActions : liveActions,
     appUsage(h, state, state.usageDialogOpen ? 'Dialog' : 'Summary'),
     updatePill(h, state),
+    sidebarGroups(h, state, shown),
   )
 }
 

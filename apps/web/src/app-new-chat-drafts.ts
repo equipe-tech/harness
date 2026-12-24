@@ -1,0 +1,231 @@
+import { Record } from 'effect'
+import { Command } from 'effect/ui'
+
+import { AppDef } from './app-definition.ts'
+import { missingGroup } from './app-group-draft-recovery.ts'
+import { AppMessage } from './app-state.ts'
+import type { AppModel } from './app-state.ts'
+import { CreateThread } from './workspace/components/NewChat.ts'
+import { groupDraftKey } from './workspace/new-chat-draft.ts'
+import { saveNewChatDraft } from './workspace/saved-drafts.ts'
+import { submittedMessage } from './workspace/thread-draft.ts'
+
+const writeNewChat = (draft: AppModel['newChatDraft'], revision: number, key?: string) => {
+  const receipt = { revision, ...(key !== undefined && { key }) }
+
+  return saveNewChatDraft(draft, key).pipe(
+    Command.match({
+      onSuccess: () => AppMessage.SettledNewChatSave({ ...receipt, saved: true }),
+      onFailure: () => AppMessage.SettledNewChatSave({ ...receipt, saved: false }),
+    }),
+  )
+}
+
+const staleStart = (start: number | undefined, current: number) =>
+  start !== undefined && start !== current
+
+const matchesTarget = (draft: AppModel['newChatDraft'], { chatGroup, chatProject }: AppModel) =>
+  draft === null ||
+  (chatGroup === null
+    ? draft.group === undefined
+    : draft.group === chatGroup && draft.project === chatProject)
+
+const changedNewChatDraft = AppDef.update('ChangedNewChatDraft', ($, { draft, start }) => {
+  const { chatStart, chatGroup, chatProject, groupDrafts } = $.model
+
+  if (staleStart(start, chatStart) || !matchesTarget(draft, $.model)) {
+    return $.model
+  }
+
+  if (chatGroup === null) {
+    return $.evolve({
+      chatProject: draft?.project ?? chatProject,
+      newChatDraft: draft,
+      newChatRevision: (revision) => revision + 1,
+      newChatSave: 'Dirty',
+    })
+  }
+
+  if (!chatProject) {
+    return $.model
+  }
+
+  const key = groupDraftKey(chatProject, chatGroup)
+  const entry = groupDrafts[key]
+  const revision = entry === undefined ? 1 : entry.revision + 1
+
+  return $.evolve({
+    groupDrafts: { ...groupDrafts, [key]: { draft, revision, save: 'Dirty', error: null } },
+  })
+})
+
+const submittedGroupChat = AppDef.update('SubmittedChat', ($, { inputId, request }) => {
+  const { chatProject, chatGroup, groupDrafts } = $.model
+
+  if (
+    !request ||
+    request.group !== chatGroup ||
+    request.project !== chatProject ||
+    request.inputId !== inputId
+  ) {
+    return $.model
+  }
+
+  const key = groupDraftKey(chatProject, chatGroup)
+  const entry = groupDrafts[key]
+
+  if (!entry?.draft || entry.draft.message.text !== request.text) {
+    return $.model
+  }
+
+  const revision = entry.revision + 1
+  const draft = { ...entry.draft, submitted: request }
+  const pending = submittedMessage(request, draft.images)
+
+  return $.evolve({
+    composing: true,
+    creating: inputId,
+    groupDrafts: { ...groupDrafts, [key]: { draft: null, revision, save: 'Saving', error: null } },
+  }).run(
+    writeNewChat(null, revision, key),
+    CreateThread.make(request).pipe(
+      Command.match({
+        onSuccess: (id) => AppMessage.CreatedThread({ id, pending }),
+        onFailure: ({ reason }) => AppMessage.RejectedGroupChat({ draft, revision, reason }),
+      }),
+    ),
+  )
+})
+
+const submittedChat = AppDef.update('SubmittedChat', ($, event) => {
+  const { inputId, request, start } = event
+  const { chatStart, chatGroup, newChatDraft, newChatRevision } = $.model
+
+  if (staleStart(start, chatStart)) {
+    return $.model
+  }
+
+  if (chatGroup === null && request === undefined) {
+    const revision = newChatRevision + 1
+
+    return $.evolve({
+      composing: true,
+      creating: inputId,
+      newChatDraft: null,
+      newChatRevision: revision,
+      newChatSave: newChatDraft ? 'Saving' : 'Saved',
+    }).run(...(newChatDraft ? [writeNewChat(null, revision)] : []))
+  }
+
+  return submittedGroupChat($, event)
+})
+
+const rejectedGroupChat = AppDef.update('RejectedGroupChat', ($, { draft, revision, reason }) => {
+  const { project, group, submitted } = draft
+  const { groupDrafts, chatProject, chatGroup, creating } = $.model
+
+  if (!project || !group || !submitted) {
+    return $.model
+  }
+
+  const key = groupDraftKey(project, group)
+
+  if (groupDrafts[key]?.revision !== revision) {
+    return $.model
+  }
+
+  return $.evolve({
+    creating: creating === submitted.inputId ? null : creating,
+    chatStart: (start) => (project === chatProject && group === chatGroup ? start + 1 : start),
+    groupDrafts: {
+      ...groupDrafts,
+      [key]: { draft, revision: revision + 1, save: 'Dirty', error: reason },
+    },
+  })
+})
+
+const discardedGroupDraft = AppDef.update(
+  'DiscardedGroupDraft',
+  ($, { project, group, revision }) => {
+    const { chatProject, chatGroup, groupDrafts } = $.model
+    const key = groupDraftKey(project, group)
+    const entry = groupDrafts[key]
+
+    if (
+      project !== chatProject ||
+      group !== chatGroup ||
+      !entry?.draft ||
+      entry.revision !== revision ||
+      entry.save === 'Discarding' ||
+      !missingGroup($.queries.workspace, project, group)
+    ) {
+      return $.model
+    }
+
+    return $.evolve({
+      groupDrafts: {
+        ...groupDrafts,
+        [key]: { ...entry, revision: revision + 1, save: 'Discarding' },
+      },
+    }).run(writeNewChat(null, revision + 1, key))
+  },
+)
+
+const settledNewChatSave = AppDef.update('SettledNewChatSave', ($, { revision, saved, key }) => {
+  const save = saved ? 'Saved' : 'Failed'
+
+  if (key === undefined) {
+    return $.model.newChatRevision === revision ? $.evolve({ newChatSave: save }) : $.model
+  }
+
+  const { groupDrafts } = $.model
+  const entry = groupDrafts[key]
+
+  if (entry?.revision !== revision) {
+    return $.model
+  }
+
+  if (entry.save !== 'Discarding') {
+    return $.evolve({ groupDrafts: { ...groupDrafts, [key]: { ...entry, save } } })
+  }
+
+  if (!saved) {
+    return $.evolve({ groupDrafts: { ...groupDrafts, [key]: { ...entry, save: 'DiscardFailed' } } })
+  }
+
+  const active = matchesTarget(entry.draft, $.model)
+
+  return $.evolve({
+    groupDrafts: { ...groupDrafts, [key]: { draft: null, revision, save: 'Saved', error: null } },
+    ...(active && { chatProject: null, chatGroup: null, chatStart: $.model.chatStart + 1 }),
+  })
+})
+
+export const newChatDraftUpdates = {
+  SubmittedChat: submittedChat,
+  ChangedNewChatDraft: changedNewChatDraft,
+  DiscardedGroupDraft: discardedGroupDraft,
+  RejectedGroupChat: rejectedGroupChat,
+  SettledNewChatSave: settledNewChatSave,
+}
+
+export const saveChatDrafts = AppDef.update('ElapsedDraftSaveDelay', ($) => {
+  const { newChatDraft, newChatSave, newChatRevision, groupDrafts } = $.model
+
+  const writes = Record.toEntries(groupDrafts).flatMap(([key, entry]) =>
+    entry.save === 'Dirty' ? [writeNewChat(entry.draft, entry.revision, key)] : [],
+  )
+
+  return $.evolve({
+    newChatSave: newChatSave === 'Dirty' ? 'Saving' : newChatSave,
+    groupDrafts:
+      writes.length === 0
+        ? groupDrafts
+        : Record.map(groupDrafts, (entry) =>
+            entry.save === 'Dirty' ? { ...entry, save: 'Saving' as const } : entry,
+          ),
+  }).run(
+    ...(newChatSave === 'Dirty' ? [writeNewChat(newChatDraft, newChatRevision)] : []),
+    ...writes,
+  )
+})

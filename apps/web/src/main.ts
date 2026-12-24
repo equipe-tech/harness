@@ -14,7 +14,7 @@ import { loadBackgroundImage } from './settings/background-image.ts'
 import { applyTheme, loadPreferences } from './settings/preferences.ts'
 import { pageInView } from './settings/system-notifications.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
-import { loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
+import { loadGroupDrafts, loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
 import { workspaceRecoveryReports } from './workspace/services/workspace-recovery.ts'
 import { workspaceSocketProtocol, workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 import { loadShellLayout } from './workspace/shell-layout.ts'
@@ -99,6 +99,7 @@ if (container) {
     const initialPreferences = yield* loadPreferences
     const initialDrafts = yield* loadSavedDrafts
     const initialNewChatDraft = yield* loadNewChatDraft
+    const initialGroupDrafts = yield* loadGroupDrafts
     const initialLayout = yield* loadShellLayout
 
     applyTheme(document.documentElement, initialPreferences)
@@ -111,6 +112,7 @@ if (container) {
         initialPreferences,
         initialDrafts,
         initialNewChatDraft,
+        initialGroupDrafts,
         initialLayout,
       },
       container,

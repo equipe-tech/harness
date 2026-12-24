@@ -23,6 +23,7 @@ export const newChatSubmission = (
     ...(draft.images.length > 0 && { attachmentIds: attachmentIds(draft) }),
     ...(mentions.length > 0 && { mentions }),
     project,
+    ...(draft.group !== undefined && { group: draft.group }),
     checkout,
     model,
     thinking,

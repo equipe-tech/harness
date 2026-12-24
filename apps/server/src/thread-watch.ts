@@ -17,6 +17,8 @@ type Sent = {
   readonly revision: Omit<ThreadRevision, 'readSequence' | 'quotaCheck'>
   readonly sequence: number
   readonly completedSequence: number | undefined
+  readonly failureSequence: number | undefined
+  readonly unseenFailure: boolean | undefined
   readonly status: ThreadDetail['status']
   readonly streaming: string
   readonly unseen: ReadonlyArray<ThreadEvent>
@@ -44,6 +46,14 @@ const changedReadStatus = ({ completedSequence, status }: Sent, readSequence: nu
 
   return next === status ? undefined : next
 }
+
+const failureRead = ({ alert, unseenFailure }: ThreadDetail) => ({
+  failureSequence: alert?.kind === 'Failed' ? alert.sequence : undefined,
+  unseenFailure,
+})
+
+const changedFailureRead = ({ failureSequence, unseenFailure }: Sent, readSequence: number) =>
+  failureSequence !== undefined && unseenFailure !== failureSequence > readSequence
 
 export const replacementOffset = (previous: string, next: string) => {
   let offset = next.startsWith(previous) ? previous.length : 0
@@ -134,7 +144,8 @@ export const watchThread = (
       let sent: Sent | undefined
 
       const urgent = (pending: PendingChanges) =>
-        pending.has('Interactive') || (pending.has('Read') && sent?.status === 'Done')
+        pending.has('Interactive') ||
+        (pending.has('Read') && (sent?.status === 'Done' || sent?.unseenFailure === true))
 
       const retry = inbox.wait((pending) => (urgent(pending) ? 0n : reads.remaining()))
 
@@ -191,7 +202,11 @@ export const watchThread = (
 
         const { readSequence, quotaCheck, ...revision } = yield* readers[priority].revision(id)
 
-        if (sent !== undefined && sameDetail(sent, revision, pending)) {
+        if (
+          sent !== undefined &&
+          sameDetail(sent, revision, pending) &&
+          !changedFailureRead(sent, readSequence)
+        ) {
           if (idle) {
             idle = { ...idle, quotaCheck }
           }
@@ -217,6 +232,7 @@ export const watchThread = (
           revision: detailRevision(revision, detail, live),
           sequence: detail.sequence,
           completedSequence: projectThreadRun(events).completedSequence,
+          ...failureRead(detail),
           status: detail.status,
           streaming,
           unseen,

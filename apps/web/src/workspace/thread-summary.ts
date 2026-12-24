@@ -1,4 +1,3 @@
-import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 
 import type { ArchiveChange } from './components/ThreadArchive.ts'
@@ -25,14 +24,18 @@ type Attention = Extract<ThreadSummary['status'], 'Done' | 'Waiting' | 'Failed'>
 export const attentionStatus = (status: ThreadSummary['status']): Attention | undefined =>
   status === 'Done' || status === 'Waiting' || status === 'Failed' ? status : undefined
 
-export const attentionCount = (threads: ReadonlyArray<ThreadSummary>, open: ThreadId | null) =>
-  threads.filter(
-    (thread) =>
-      thread.id !== open &&
-      !isWorker(thread) &&
-      !isArchived(thread) &&
-      attentionStatus(thread.status) !== undefined,
-  ).length
+export const unreadResult = (thread: ThreadSummary) =>
+  thread.status === 'Done' || (thread.status === 'Failed' && thread.unseenFailure !== false)
+
+export const canMarkUnread = (thread: ThreadSummary) =>
+  !isArchived(thread) &&
+  (thread.status === 'Idle' || (thread.status === 'Failed' && thread.unseenFailure === false))
+
+export const needsAttention = (thread: ThreadSummary) =>
+  !thread.starting &&
+  !isWorker(thread) &&
+  !isArchived(thread) &&
+  (thread.status === 'Waiting' || unreadResult(thread))
 
 export const activityAge = (timestamp: number, now: number) => {
   const seconds = Math.max(0, Math.floor((now - timestamp) / 1000))

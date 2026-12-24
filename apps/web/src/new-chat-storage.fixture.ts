@@ -5,6 +5,7 @@ import { KeyValueStore } from 'effect/persistence'
 import { openAccess, storeAccess } from './Access.ts'
 import { blankNewChatDraft } from './workspace/new-chat-draft.ts'
 import {
+  loadGroupDrafts,
   loadNewChatDraft,
   loadSavedDrafts,
   SaveDraft,
@@ -35,12 +36,14 @@ export const openTab = (session?: string, workspace?: string) => {
       }).effect.pipe(Effect.provide(SaveDraft.layer), Effect.provide(store), Effect.runPromise)
     },
     load: () => loadNewChatDraft.pipe(Effect.provide(store), Effect.runPromise),
-    save: (text: string | null) =>
+    loadGroups: () => loadGroupDrafts.pipe(Effect.provide(store), Effect.runPromise),
+    save: (text: string | null, target?: { readonly project: string; readonly group: string }) =>
       saveNewChatDraft(
         text === null
           ? null
           : {
               ...blankNewChatDraft,
+              ...target,
               message: { text, mentions: [] },
             },
       ).effect.pipe(Effect.provide(layer), Effect.runPromise),

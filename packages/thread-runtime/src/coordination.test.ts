@@ -144,13 +144,21 @@ test('grants only the starter contact and keeps a later group move across start 
 
     yield* reopened.started(source, target)
 
+    const sender = initial[0]?.id ?? 'missing'
+
+    yield* reopened.group({ project, action: 'rename', group: sender, name: 'API', icon: 'branch' })
+
     yield* reopened.started(source, next)
 
-    const senderGroup = (yield* reopened.get(project)).groups.find(
-      (group) => group.id === initial[0]?.id,
-    )
+    const senderGroup = (yield* reopened.get(project)).groups.find((group) => group.id === sender)
 
-    expect(senderGroup?.threads).toEqual([source, next])
+    expect(senderGroup).toEqual({
+      id: sender,
+      name: 'API',
+      icon: 'branch',
+      threads: [source, next],
+    })
+
     expect(yield* reopened.eligible(source)).toEqual([target, next])
   }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise))
 
@@ -328,6 +336,122 @@ test('stale adds and moves preserve the membership chosen by another client', ()
     expect((yield* second.get(project)).groups).toEqual([
       { id: group, name: 'API', threads: [source, target] },
     ])
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise))
+
+test('creates, adds and removes a selection across groups by thread ID, not selection order', () =>
+  Effect.gen(function* () {
+    const { source, target, create, coordination, filename } = yield* fixture
+    const peer = yield* create('c')
+    const other = yield* create('d')
+    const { group } = coordination
+    const start = { project, action: 'create' } as const
+
+    yield* group({ ...start, name: 'API', threads: [source, peer] })
+
+    const { groups } = yield* group({ ...start, name: 'Web', threads: [target, other] })
+    const api = groups[0]?.id ?? 'missing'
+    const web = groups[1]?.id ?? 'missing'
+
+    const merged = yield* group({
+      ...start,
+      name: 'Client',
+      icon: 'fileCode',
+      threads: [source, target],
+      expectedMemberships: [
+        { thread: target, group: web },
+        { thread: source, group: api },
+      ],
+    })
+
+    const client = merged.groups.find(({ name }) => name === 'Client')?.id ?? 'missing'
+
+    expect(merged.groups).toEqual([
+      { id: api, name: 'API', threads: [peer] },
+      { id: client, name: 'Client', icon: 'fileCode', threads: [source, target] },
+      { id: web, name: 'Web', threads: [other] },
+    ])
+
+    yield* group({
+      project,
+      action: 'add',
+      group: client,
+      threads: [peer, other],
+      expectedMemberships: [
+        { thread: peer, group: api },
+        { thread: other, group: web },
+      ],
+    })
+
+    const reopened = makeCoordination(filename)
+
+    expect((yield* reopened.get(project)).groups).toEqual([
+      { id: client, name: 'Client', icon: 'fileCode', threads: [source, target, peer, other] },
+    ])
+
+    const split = yield* group({ ...start, name: 'Split', threads: [peer] })
+    const separate = split.groups[1]?.id ?? 'missing'
+
+    yield* group({
+      project,
+      action: 'remove',
+      threads: [source, peer],
+      expectedMemberships: [
+        { thread: peer, group: separate },
+        { thread: source, group: client },
+      ],
+    })
+
+    expect((yield* reopened.get(project)).groups).toEqual([
+      { id: client, name: 'Client', icon: 'fileCode', threads: [target, other] },
+    ])
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise))
+
+test('rejects stale or inexact membership snapshots without moving any selected thread', () =>
+  Effect.gen(function* () {
+    const { source, target, create, coordination, filename } = yield* fixture
+    const peer = yield* create('c')
+    const second = makeCoordination(filename)
+    const destination = yield* coordination.group({ project, action: 'create', threads: [peer] })
+    const group = destination.groups[0]?.id ?? 'missing'
+    const selected = { project, threads: [source, target] }
+    const first = { thread: source, group: null }
+    const last = { thread: target, group: null }
+    const extra = { thread: peer, group }
+    const invalid = { reason: 'InvalidSettings' }
+
+    for (const expectedMemberships of [
+      [first],
+      [first, first],
+      [first, extra],
+      [first, last, extra],
+    ]) {
+      const edit = coordination.group({ ...selected, action: 'create', expectedMemberships })
+
+      expect(yield* Effect.flip(edit)).toMatchObject(invalid)
+    }
+
+    const stale = { ...selected, expectedMemberships: [first, last] }
+
+    const changed = yield* second.group({
+      project,
+      action: 'create',
+      name: 'New',
+      threads: [target],
+    })
+
+    expect(yield* Effect.flip(coordination.group({ ...stale, action: 'create' }))).toMatchObject(
+      invalid,
+    )
+
+    expect(
+      yield* Effect.flip(coordination.group({ ...stale, action: 'add', group })),
+    ).toMatchObject(invalid)
+
+    expect(yield* Effect.flip(coordination.group({ ...stale, action: 'remove' }))).toMatchObject(
+      invalid,
+    )
+
+    expect((yield* second.get(project)).groups).toEqual(changed.groups)
   }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise))
 
 test('delayed edits to other grants and recipients preserve revocations across tabs', () =>

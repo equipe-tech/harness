@@ -1,34 +1,63 @@
 import type { View } from 'effect/ui'
 
-import type { H } from './app-sheet.ts'
+import { groupDraftRecovery } from './app-group-draft-recovery.ts'
+import type { H, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
+import { blankNewChatDraft, groupDraftKey } from './workspace/new-chat-draft.ts'
+
+const normalDraft = ({ chatProject, newChatDraft, newChatSave }: AppModel) => {
+  const restore = newChatDraft && (chatProject === null || chatProject === newChatDraft.project)
+
+  return {
+    draft: restore ? newChatDraft : null,
+    saveFailed: newChatSave === 'Failed' && (newChatDraft === null || !!restore),
+  }
+}
+
+const chatDraft = (model: AppModel) => {
+  const { chatProject, chatGroup, groupDrafts } = model
+
+  if (chatGroup !== null && chatProject !== null) {
+    const entry = groupDrafts[groupDraftKey(chatProject, chatGroup)]
+
+    return {
+      draft: entry?.draft ?? { ...blankNewChatDraft, project: chatProject, group: chatGroup },
+      saveFailed: entry?.save === 'Failed',
+      error: entry?.error ?? null,
+    }
+  }
+
+  return normalDraft(model)
+}
 
 export const newChat = (
   h: H,
-  { chatProject, chatStart, newChatDraft, newChatSave, preferences }: AppModel,
+  model: AppModel,
   listed: string | undefined,
   header: View.Content<typeof AppMessage.Type>,
+  workspace: WorkspaceResult,
 ) => {
+  const { chatProject, chatStart, preferences } = model
   const { models, skillsInSlashMenu } = preferences
-  const project = chatProject ?? listed ?? null
-  const restore = newChatDraft && (chatProject === null || chatProject === newChatDraft.project)
+  const editor = chatDraft(model)
+  const project = editor.draft?.project ?? chatProject ?? listed ?? null
 
   return NewChat(h, {
     key: `new-chat-${chatStart}`,
-    slots: { header },
+    slots: { header, recovery: groupDraftRecovery(h, model, workspace) },
     props: {
       project,
       live: true,
       models,
       skillsInSlashMenu,
-      draft: restore ? newChatDraft : null,
-      saveFailed: newChatSave === 'Failed' && (newChatDraft === null || !!restore),
+      ...editor,
     },
     onEmit: {
-      ChangedDraft: AppMessage.ChangedNewChatDraft,
-      Submitted: AppMessage.SubmittedChat,
+      ChangedDraft: ({ draft }) => AppMessage.ChangedNewChatDraft({ draft, start: chatStart }),
+      Submitted: ({ inputId, request }) =>
+        AppMessage.SubmittedChat({ inputId, ...(request && { request }), start: chatStart }),
       FailedSubmission: AppMessage.FailedChatSubmission,
       Created: AppMessage.CreatedThread,
     },

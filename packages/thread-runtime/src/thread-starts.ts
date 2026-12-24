@@ -7,6 +7,7 @@ import { SqlSchema } from 'effect/sql'
 import { makeCoordination } from './coordination.ts'
 import type { storedProjects } from './saved-projects.ts'
 import { onFindError, onUpdateError } from './thread-catalog-error.ts'
+import { placementGroup } from './thread-placement.ts'
 
 const Start = Schema.Struct({ id: ThreadId, request: Schema.fromJsonString(CreateThread) })
 const sameRequest = Schema.toEquivalence(CreateThread)
@@ -34,19 +35,27 @@ export const storedThreadStarts = (
       sql`SELECT id, request FROM thread_starts WHERE failure IS NULL ORDER BY started_at`,
   })
 
-  const clientOrigin = (origin: InputId) =>
+  const clientOrigin = ({ inputId: origin, project, group }: CreateThread) =>
     sql<
       | { readonly _tag: 'Conflict'; readonly id: ThreadId }
       | { readonly _tag: 'Saved'; readonly id: ThreadId }
     >`
       WITH agent AS (SELECT id FROM agent_thread_starts WHERE origin_input = ${origin})
       SELECT 'Conflict' AS _tag, id FROM agent
-      UNION ALL SELECT 'Saved', id FROM threads
+      UNION ALL SELECT CASE
+        WHEN origin_group IS NOT ${group ?? null}
+          OR (origin_group IS NOT NULL AND COALESCE(project, cwd) <> ${project})
+        THEN 'Conflict' ELSE 'Saved' END, id FROM threads
       WHERE origin_input = ${origin} AND NOT EXISTS (SELECT 1 FROM agent)
     `.pipe(
       Effect.map(([row]) => row),
       Effect.mapError(onFindError),
     )
+
+  const checkGroup = ({ project, group }: CreateThread, member?: ThreadId) =>
+    group === undefined
+      ? Effect.void
+      : placementGroup(sql, project, group, member).pipe(Effect.asVoid)
 
   const agent = SqlSchema.findOneOption({
     Request: Schema.Struct({ id: ThreadId, origin: InputId }),
@@ -133,12 +142,22 @@ export const storedThreadStarts = (
           return { _tag: 'Pending' as const, id }
         }
 
+        if (request.group !== undefined) {
+          const placed = yield* clientOrigin(request)
+
+          if (placed?._tag === 'Conflict') {
+            return placed
+          }
+
+          yield* checkGroup(request, placed?.id)
+        }
+
         yield* sql`UPDATE thread_starts SET failure = NULL, revision = revision + 1 WHERE id = ${id}`
 
         return { _tag: 'Start' as const, id }
       }
 
-      const saved = yield* clientOrigin(request.inputId)
+      const saved = yield* clientOrigin(request)
 
       if (saved) {
         return saved
@@ -147,6 +166,8 @@ export const storedThreadStarts = (
       if (!(yield* hasProject(request.project))) {
         return { _tag: 'NotFound' as const }
       }
+
+      yield* checkGroup(request)
 
       const id = ThreadId.make(crypto.randomUUID())
       const at = yield* Clock.currentTimeMillis
@@ -173,6 +194,8 @@ export const storedThreadStarts = (
         Effect.mapError(onUpdateError),
       ),
     clientOrigin,
+    checkGroup: (request: CreateThread, member?: ThreadId) =>
+      checkGroup(request, member).pipe(Effect.mapError(onFindError)),
     sameRequest,
     unfinished: unfinished(undefined).pipe(Effect.mapError(onFindError)),
     settle: (id: ThreadId, failure: WorkspaceError['reason'] | null) =>

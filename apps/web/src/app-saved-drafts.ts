@@ -1,6 +1,6 @@
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
-import { Effect, Stream, Struct } from 'effect'
+import { Effect, Record, Stream, Struct } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Subscription } from 'effect/ui'
 
@@ -20,6 +20,7 @@ import {
   sendInput,
   submissionOutbox,
 } from './app-draft-outbox.ts'
+import { newChatDraftUpdates, saveChatDrafts } from './app-new-chat-drafts.ts'
 import { composerThread, openThread } from './app-sheet.ts'
 import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
@@ -29,13 +30,7 @@ import { isCheckoutFailure } from './workspace/checkout-failure.ts'
 import { withoutArchiveError } from './workspace/components/ThreadArchive.ts'
 import { deletedThread } from './workspace/components/ThreadDeletion.ts'
 import { draftSubmission, unchangedDraft } from './workspace/draft-submission.ts'
-import {
-  draftSaveDelay,
-  SaveDraft,
-  sameSavedDraft,
-  savedDraft,
-  saveNewChatDraft,
-} from './workspace/saved-drafts.ts'
+import { draftSaveDelay, SaveDraft, sameSavedDraft, savedDraft } from './workspace/saved-drafts.ts'
 import { blankDraft, echoedInput, pendingMessage, queuedRetry } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 
@@ -77,16 +72,10 @@ export const changedDraft = (before: AppModel, id: ThreadId) =>
       : $.evolve({ unsavedDrafts: (unsaved) => withUnsaved(unsaved, id) })
   })
 
-const writeNewChat = (draft: AppModel['newChatDraft'], revision: number) =>
-  saveNewChatDraft(draft).pipe(
-    Command.match({
-      onSuccess: () => AppMessage.SettledNewChatSave({ revision, saved: true }),
-      onFailure: () => AppMessage.SettledNewChatSave({ revision, saved: false }),
-    }),
-  )
-
-export const draftSaveSubscription = ({ unsavedDrafts, newChatSave }: AppModel) =>
-  (newChatSave === 'Dirty' || unsavedDrafts.length > 0) &&
+export const draftSaveSubscription = ({ unsavedDrafts, newChatSave, groupDrafts }: AppModel) =>
+  (newChatSave === 'Dirty' ||
+    unsavedDrafts.length > 0 ||
+    Record.some(groupDrafts, (entry) => entry.save === 'Dirty')) &&
   Subscription.make(
     'draft-save',
     Stream.fromEffect(Effect.as(Effect.sleep(draftSaveDelay), AppMessage.ElapsedDraftSaveDelay())),
@@ -400,38 +389,14 @@ export const savedDraftUpdates = {
       archiveNotice: (notice) => (notice?.id === id ? null : notice),
     }).run(saveEditor(id, blankDraft)),
   ),
-  SubmittedChat: AppDef.update('SubmittedChat', ($, { inputId }) => {
-    const revision = $.model.newChatRevision + 1
-
-    return $.evolve({
-      composing: true,
-      creating: inputId,
-      newChatDraft: null,
-      newChatRevision: revision,
-      newChatSave: $.model.newChatDraft ? 'Saving' : 'Saved',
-    }).run(...($.model.newChatDraft ? [writeNewChat(null, revision)] : []))
-  }),
-  ChangedNewChatDraft: AppDef.update('ChangedNewChatDraft', ($, { draft }) =>
-    $.evolve({
-      newChatDraft: draft,
-      newChatRevision: (revision) => revision + 1,
-      newChatSave: 'Dirty',
-    }),
+  ...newChatDraftUpdates,
+  ElapsedDraftSaveDelay: AppDef.update('ElapsedDraftSaveDelay', ($) =>
+    $.combine(saveChatDrafts, ($) =>
+      $.evolve({ unsavedDrafts: [] }).run(
+        ...$.model.unsavedDrafts.map((thread) =>
+          saveEditor(thread, $.model.drafts[thread] ?? blankDraft),
+        ),
+      ),
+    ),
   ),
-  SettledNewChatSave: AppDef.update('SettledNewChatSave', ($, { revision, saved }) =>
-    $.model.newChatRevision === revision
-      ? $.evolve({ newChatSave: saved ? 'Saved' : 'Failed' })
-      : $.model,
-  ),
-  ElapsedDraftSaveDelay: AppDef.update('ElapsedDraftSaveDelay', ($) => {
-    const { newChatDraft, newChatSave, newChatRevision, unsavedDrafts } = $.model
-
-    return $.evolve({
-      unsavedDrafts: [],
-      newChatSave: newChatSave === 'Dirty' ? 'Saving' : newChatSave,
-    }).run(
-      ...(newChatSave === 'Dirty' ? [writeNewChat(newChatDraft, newChatRevision)] : []),
-      ...unsavedDrafts.map((thread) => saveEditor(thread, $.model.drafts[thread] ?? blankDraft)),
-    )
-  }),
 }

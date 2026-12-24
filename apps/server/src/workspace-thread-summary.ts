@@ -71,6 +71,14 @@ export type SummaryStatus = Required<Pick<ThreadDetail, 'status' | 'runStartedAt
 
 type SummaryRow = typeof ThreadRow.Type & Pick<ThreadSummary, 'lastActivityAt'>
 
+const summaryAlert = (row: SummaryRow, alert: SummaryStatus['alert']) =>
+  row.coordinator === null && row.archivedAt === null
+    ? {
+        alert,
+        ...(alert?.kind === 'Failed' && { unseenFailure: alert.sequence > row.readSequence }),
+      }
+    : { alert: null }
+
 export const toProjectedSummary = (
   sources: MeterSources,
   row: SummaryRow,
@@ -79,7 +87,7 @@ export const toProjectedSummary = (
 ): ThreadSummary => ({
   ...summaryFields(sources, row, row.title ?? threadSummaryTitle(derivedTitle)),
   status,
-  alert: row.coordinator === null && row.archivedAt === null ? alert : null,
+  ...summaryAlert(row, alert),
   lastActivityAt: row.lastActivityAt,
   ...(runStartedAt !== null && { runStartedAt }),
   ...(row.coordinator !== null && { coordinator: row.coordinator }),

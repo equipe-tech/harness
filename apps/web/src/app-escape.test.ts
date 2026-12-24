@@ -29,6 +29,23 @@ const running: ThreadDetail = {
 
 const model = initialModel({ ...defaultPreferences, escapeStopsRun: true }, null, {})
 
+test('gives Escape to the menu before selection and to selection before stopping a run', () => {
+  const picking = {
+    ...model,
+    selection: {
+      project: '/work/harness',
+      expectedMemberships: [{ thread: id, group: null }],
+      anchor: id,
+    },
+  }
+
+  expect(
+    escapeMessage({ ...picking, threadMenu: { id, location: null, opening: 1 } }, running),
+  ).toBeUndefined()
+
+  expect(escapeMessage(picking, running)).toEqual({ _tag: 'PressedEscape' })
+})
+
 test('gives Escape to an open sidebar only while it is the narrow-screen overlay', () => {
   expect([
     escapeMessage({ ...model, panelOpen: true, overlaidSidebar: true }, running),

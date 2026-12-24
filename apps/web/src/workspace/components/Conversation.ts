@@ -15,7 +15,7 @@ import type { ConversationEntry } from '../conversation-pages.ts'
 import { limitPause, quotaPaused } from '../quota-pause.ts'
 import { retryWait, runActivity } from '../run-activity.ts'
 import { recordedStop, runStopText, unrecordedStopText } from '../run-stop.ts'
-import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { markThreadRead, viewedThreadRead } from '../thread-read.ts'
 import { TimelineSelection, trackTimelinePosition } from '../timeline-position.ts'
 import { continuationText, latestTurnEntry, replySlots } from '../turns.ts'
 import { pendingBubble } from '../workspace-notice.ts'
@@ -41,17 +41,14 @@ const AcknowledgeThreadRead = Mount.make(
   'AcknowledgeThreadRead',
   { args: { id: ThreadId, sequence: Schema.Natural } },
   (_node, _initial, changes) =>
-    WorkspaceClient.use((client) =>
-      Stream.runForEach(changes, (request) =>
-        client.MarkThreadRead(request).pipe(
-          Effect.mapError(workspaceFailure),
-          Effect.retry({
-            times: 2,
-            schedule: Schedule.spaced('400 millis'),
-            while: ({ reason }) => reason === 'Unavailable',
-          }),
-          Effect.ignore,
-        ),
+    Stream.runForEach(changes, (request) =>
+      markThreadRead(request).pipe(
+        Effect.retry({
+          times: 2,
+          schedule: Schedule.spaced('400 millis'),
+          while: ({ reason }) => reason === 'Unavailable',
+        }),
+        Effect.ignore,
       ),
     ).pipe(Effect.as(Component.noop)),
 )
@@ -443,12 +440,14 @@ export const conversation = <M>(
   workDisplay: WorkDisplay,
   {
     label = 'Conversation timeline',
+    summary,
     links,
     pending,
     retry,
     retained = false,
   }: {
     readonly label?: string
+    readonly summary?: ThreadSummary | undefined
     readonly links?: ThreadLinks<M>
     readonly pending?: Pending | undefined
     readonly retry?: StopRetry<M> | undefined
@@ -460,13 +459,11 @@ export const conversation = <M>(
     view: ({ folds: { choices } }) => {
       const pages = conversationPages(thread, workDisplay, choices)
       const content = contentView(h, thread, { workers, links }, workDisplay, pending, retry, pages)
+      const request = markRead ? viewedThreadRead(thread, summary) : undefined
 
       const messages = PromptFolds(h, {
         key: thread.id,
-        view: () =>
-          markRead && thread.sequence > 0 && thread.status !== 'Running'
-            ? content.onMount(AcknowledgeThreadRead({ id: thread.id, sequence: thread.sequence }))
-            : content,
+        view: () => (request ? content.onMount(AcknowledgeThreadRead(request)) : content),
       })
 
       const blocks = CodeWraps(h, { key: thread.id, view: () => messages })

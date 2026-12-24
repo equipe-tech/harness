@@ -254,8 +254,25 @@ export const startupUpdates = {
   ),
 }
 
-export const startedChat = AppDef.update('StartedChat', ($, { project }) => {
-  const opened = { ...openedChat($.queries, project, $.model.creating !== null), ...navigated }
+export const startedChat = AppDef.update('StartedChat', ($, { project, group }) => {
+  if (group !== undefined && project === undefined) {
+    return $.model
+  }
+
+  const { chatProject, newChatDraft, creating } = $.model
+
+  const hiddenDraft =
+    chatProject !== null && newChatDraft !== null && newChatDraft.project !== chatProject
+
+  const opened = {
+    ...openedChat($.queries, project, creating !== null || hiddenDraft),
+    ...navigated,
+    chatGroup: group ?? null,
+  }
+
+  if (group !== undefined || $.model.chatGroup !== null) {
+    return $.evolve({ ...opened, chatStart: (start) => start + 1 })
+  }
 
   return holdsOnlyBranch($.model.newChatDraft)
     ? $.evolve({

@@ -1,4 +1,4 @@
-import { Checkout, CreateThread } from '@harness/contracts/workspace-rpc'
+import { Checkout, CreateThread, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Equal, Schema, Struct } from 'effect'
 
 import { attachmentDraftFields } from './attachment-draft.ts'
@@ -16,6 +16,7 @@ const ExistingBranch = Schema.NullOr(Schema.Struct({ branch, repository })).pipe
 
 export const newChatTarget = {
   project: Schema.NullOr(Schema.String),
+  group: Schema.optionalKey(Schema.NonEmptyString),
   base: Schema.NullOr(Schema.String),
   newWorktree: Schema.Boolean,
   branchName: Schema.NullOr(WorktreeName),
@@ -32,6 +33,34 @@ export const NewChatDraft = Schema.Struct({
 })
 
 export type NewChatDraft = typeof NewChatDraft.Type
+
+export const DraftSave = Schema.Literals(['Saved', 'Dirty', 'Saving', 'Failed'])
+
+export const GroupDraft = Schema.Struct({
+  draft: Schema.NullOr(NewChatDraft),
+  revision: Schema.Natural,
+  save: Schema.Union([DraftSave, Schema.Literals(['Discarding', 'DiscardFailed'])]),
+  error: Schema.NullOr(WorkspaceError.fields.reason),
+})
+
+export const groupDraftKey = (project: string, group: string) => JSON.stringify([project, group])
+
+export const restoredGroupDrafts = (drafts: ReadonlyArray<NewChatDraft>) => {
+  const restored: Record<string, typeof GroupDraft.Type> = {}
+
+  for (const draft of drafts) {
+    if (draft.project && draft.group) {
+      restored[groupDraftKey(draft.project, draft.group)] = {
+        draft,
+        revision: 0,
+        save: 'Saved',
+        error: null,
+      }
+    }
+  }
+
+  return restored
+}
 
 export const blankNewChatDraft: NewChatDraft = {
   message: emptyMessage,
@@ -70,7 +99,16 @@ const draftKeys = Struct.keys(NewChatDraft.fields)
 
 const hasContent = (model: NewChatDraft) => model.message.text !== '' || model.images.length > 0
 
-const hasDraft = (model: NewChatDraft) => hasContent(model) || model.existingBranch !== null
+const hasGroupChoices = (model: NewChatDraft) =>
+  model.group !== undefined &&
+  (model.settings !== null ||
+    model.base !== null ||
+    model.branchName !== null ||
+    model.worktree !== null ||
+    !model.newWorktree)
+
+const hasDraft = (model: NewChatDraft) =>
+  hasContent(model) || model.existingBranch !== null || hasGroupChoices(model)
 
 export const holdsOnlyBranch = (draft: NewChatDraft | null) =>
   draft !== null && draft.existingBranch !== null && !hasContent(draft)
