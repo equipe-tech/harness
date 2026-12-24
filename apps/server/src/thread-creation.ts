@@ -25,6 +25,7 @@ import {
   switchBranch,
 } from './git-checkout.ts'
 import { listedProject } from './project-folders.ts'
+import { fetchBase } from './remote-base.ts'
 import { skillCatalog } from './skill-catalog.ts'
 import { skillMentionsBeforeCheckout } from './skills.ts'
 import { ThreadExecution } from './thread-execution.ts'
@@ -96,6 +97,7 @@ export const threadCreationLayer = <E>(
       const checkout = (
         { project, checkout: choice, inputId }: CreateThread,
         fetched: Option.Option<string>,
+        baseCommit: Option.Option<string>,
       ) =>
         Effect.gen(function* () {
           if (choice._tag === 'Current') {
@@ -135,6 +137,7 @@ export const threadCreationLayer = <E>(
 
             const created = yield* allocateWorktree({
               ...choice,
+              commit: Option.getOrUndefined(baseCommit),
               automaticName: provisionalBranch(inputId),
               project,
               root: worktrees(project),
@@ -228,6 +231,7 @@ export const threadCreationLayer = <E>(
           }
 
           const fetched = yield* fetchBranchAhead(request.project, request.checkout)
+          const baseCommit = yield* fetchBase(request.project, request.checkout)
 
           const placed = Effect.gen(function* () {
             const personal = yield* personalInstructions(home).pipe(
@@ -241,9 +245,10 @@ export const threadCreationLayer = <E>(
               request.checkout,
               home,
               request.mentions ?? [],
+              baseCommit,
             )
 
-            const { cwd, automaticBranch } = yield* checkout(request, fetched)
+            const { cwd, automaticBranch } = yield* checkout(request, fetched, baseCommit)
 
             const { mentions, available } = yield* located(cwd)
 
