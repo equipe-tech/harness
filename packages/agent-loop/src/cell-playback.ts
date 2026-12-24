@@ -57,9 +57,7 @@ const cellCalls = (cell: Cell, input: CellStart, worker: WorkerPort, calls: Fibe
   let consumed = 0
   let remaining = cellJournalLimit
 
-  const reserve = (value: unknown) => {
-    const size = jsonBytes(value)
-
+  const reserveBytes = (size: number) => {
     if (size > remaining) {
       return false
     }
@@ -68,6 +66,10 @@ const cellCalls = (cell: Cell, input: CellStart, worker: WorkerPort, calls: Fibe
 
     return true
   }
+
+  const reserve = (value: unknown) => reserveBytes(jsonBytes(value))
+
+  const reserveCall = (message: Call) => reserveBytes(message.size ?? jsonBytes(message.arguments))
 
   const project: ToolOutcomeProjection = (outcome) =>
     Effect.sync(() =>
@@ -107,7 +109,7 @@ const cellCalls = (cell: Cell, input: CellStart, worker: WorkerPort, calls: Fibe
       })
     }
 
-    if (!reserve(message.arguments)) {
+    if (!reserveCall(message)) {
       return yield* sendResult(
         nestedFailure('Nested tool call not run: arguments exceed the cell journal budget.'),
       )

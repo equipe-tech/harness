@@ -1,7 +1,7 @@
 import { Option, Schema } from 'effect'
 
 import { HostMessage } from './cell-protocol.ts'
-import type { WorkerMessage } from './cell-protocol.ts'
+import type { SharedTools, WorkerMessage } from './cell-protocol.ts'
 
 type Dispatch = (event: { readonly data: unknown }) => void
 
@@ -12,108 +12,192 @@ declare const self: {
 
 const decode = Schema.decodeUnknownOption(HostMessage)
 
-const pooledStart = Schema.is(
-  Schema.Struct({ _tag: Schema.Literal('Start'), port: Schema.instanceOf(MessagePort) }),
+const invalidSession = Schema.decodeUnknownOption(
+  Schema.Struct({ session: Schema.Int.check(Schema.isGreaterThan(0)) }),
 )
 
 const invalidMessage = 'Invalid cell worker message.'
 
-const connect = (port?: MessagePort) => {
-  const subscribe = (dispatch: Dispatch | null) => {
-    if (port) {
-      port.onmessage = dispatch
-    } else {
-      self.onmessage = dispatch
-    }
-  }
+type StartMessage = Extract<HostMessage, { _tag: 'Start' }>
 
-  const send = (message: WorkerMessage) => (port ?? self).postMessage(message)
-
-  const close = () => {
-    subscribe(null)
-
-    port?.close()
-  }
-
-  const fail = (message: string) => {
-    send({ _tag: 'Error', message })
-
-    close()
-  }
-
-  const listen = (receive: (message: HostMessage) => void) =>
-    subscribe(({ data }) => {
-      const message = decode(data)
-
-      if (Option.isSome(message)) {
-        receive(message.value)
-      } else if (!port && pooledStart(data)) {
-        const link = connect(data.port)
-
-        link.send({ _tag: 'Error', message: invalidMessage })
-
-        link.send({ _tag: 'Stopped' })
-
-        link.close()
-      } else {
-        fail(invalidMessage)
-      }
-    })
-
-  return { send, listen, close, fail }
+export type ResolvedStart = Omit<StartMessage, 'wasm' | 'tools'> & {
+  readonly wasm: WebAssembly.Module
+  readonly tools: SharedTools
+  readonly pooled: boolean
 }
 
-export type CellLink = Pick<ReturnType<typeof connect>, 'send' | 'listen'>
+export type CellLink = {
+  readonly send: (message: WorkerMessage) => void
+  readonly listen: (receive: (message: HostMessage) => void) => void
+}
 
-type Start = Extract<HostMessage, { _tag: 'Start' }>
+type Completed = {
+  readonly terminal: WorkerMessage
+  readonly clean: boolean
+  readonly afterSend?: () => void
+}
 
-type Completed = { readonly terminal: WorkerMessage; readonly clean: boolean }
+type WorkerConfig = {
+  readonly wasm: WebAssembly.Module
+  readonly catalog: number
+  readonly tools: SharedTools
+}
 
-export const serveCells = (run: (start: Start, link: CellLink) => Promise<Completed>) => {
+const stamp = (session: number | undefined, message: WorkerMessage): WorkerMessage =>
+  session === undefined ? message : { ...message, session }
+
+const resolveStart = (
+  message: StartMessage,
+  config: WorkerConfig | undefined,
+): ResolvedStart | undefined => {
+  if (message.session === undefined) {
+    return message.wasm && message.tools
+      ? { ...message, wasm: message.wasm, tools: message.tools, pooled: false }
+      : undefined
+  }
+
+  if (!config || message.catalog !== config.catalog) {
+    return undefined
+  }
+
+  return { ...message, wasm: config.wasm, tools: config.tools, pooled: true }
+}
+
+export const serveCells = (
+  run: (start: ResolvedStart, link: CellLink) => Promise<Completed>,
+  onReset?: () => void,
+) => {
   if (Bun.isMainThread) {
     throw new Error('Expected a cell worker port.')
   }
 
-  const host = connect()
+  let config: WorkerConfig | undefined
   let running = false
+  let activeSession: number | undefined
+  let activeReceive: ((message: HostMessage) => void) | undefined
 
-  const start = (message: HostMessage) => {
-    if (message._tag === 'Cancel') {
-      host.send({ _tag: 'Stopped' })
+  const close = () => {
+    activeReceive = undefined
 
-      host.close()
-    }
+    running = false
 
-    if (running || message._tag !== 'Start') {
+    self.onmessage = null
+  }
+
+  const send = (session: number | undefined, message: WorkerMessage) =>
+    self.postMessage(stamp(session, message))
+
+  const fail = (session: number | undefined, message: string) => {
+    send(session, { _tag: 'Error', message })
+
+    send(session, { _tag: 'Stopped' })
+
+    onReset?.()
+
+    close()
+  }
+
+  const start = (message: StartMessage) => {
+    const resolved = resolveStart(message, config)
+
+    if (!resolved) {
+      fail(message.session, invalidMessage)
+
       return
     }
 
+    const { session, pooled } = resolved
+
     running = true
 
-    const link = message.port ? connect(message.port) : host
+    activeSession = session
 
-    const stop = ({ terminal, clean }: Completed) => {
-      const reusable = message.port !== undefined && clean
+    activeReceive = undefined
 
-      link.send(terminal)
+    const link: CellLink = {
+      send: (outbound) => send(session, outbound),
+      listen: (receive) => {
+        activeReceive = receive
+      },
+    }
 
-      link.send({ _tag: 'Stopped', ...(reusable && { reusable: true as const }) })
+    const stop = ({ terminal, clean, afterSend }: Completed) => {
+      const reusable = pooled && clean
 
-      link.close()
+      send(session, terminal)
 
-      if (reusable) {
+      activeReceive = undefined
+
+      let ready = reusable
+
+      try {
+        afterSend?.()
+      } catch {
+        ready = false
+
+        onReset?.()
+      }
+
+      send(session, { _tag: 'Stopped', ...(ready && { reusable: true as const }) })
+
+      if (ready) {
         running = false
       } else {
-        host.close()
+        close()
       }
     }
 
-    void run(message, link).then(stop, () => {
-      link.fail('Could not run the JavaScript cell.')
-
-      host.close()
-    })
+    void run(resolved, link).then(stop, () => fail(session, 'Could not run the JavaScript cell.'))
   }
 
-  host.listen(start)
+  const handle = (message: HostMessage) => {
+    if (message._tag === 'Configure') {
+      if (!running) {
+        config = { wasm: message.wasm, catalog: message.catalog, tools: message.tools }
+      }
+
+      return
+    }
+
+    if (message._tag === 'Start') {
+      if (!running) {
+        start(message)
+      }
+
+      return
+    }
+
+    if (!running) {
+      if (message._tag === 'Cancel' && message.session === undefined) {
+        send(undefined, { _tag: 'Stopped' })
+
+        close()
+      }
+
+      return
+    }
+
+    if (message.session !== activeSession) {
+      return
+    }
+
+    activeReceive?.(message)
+  }
+
+  self.onmessage = ({ data }) => {
+    const parsed = decode(data)
+
+    if (Option.isSome(parsed)) {
+      handle(parsed.value)
+
+      return
+    }
+
+    const failedSession = Option.match(invalidSession(data), {
+      onSome: ({ session }) => session,
+      onNone: () => activeSession,
+    })
+
+    fail(failedSession, invalidMessage)
+  }
 }

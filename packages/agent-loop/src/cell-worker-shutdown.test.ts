@@ -25,34 +25,65 @@ const start = (source: string) => ({
   invoke: () => Effect.die('Unexpected nested call'),
 })
 
-const interceptFirst = (connect: (host: MessagePort, guest: MessagePort) => void) => {
+type Interceptor = (emit: (message: WorkerMessage) => void) => {
+  readonly onWorker?: (message: WorkerMessage, forward: () => void) => void
+  readonly onHost?: (message: HostMessage, forward: () => void) => void
+}
+
+const interceptFirst = (make: Interceptor) => {
   let started = 0
 
   class FirstWorker extends Worker {
-    override postMessage(message: HostMessage) {
-      if (message._tag !== 'Start' || !message.port) {
-        throw new Error('Expected a pooled session')
-      }
+    private readonly hooks: ReturnType<Interceptor>
+    private forwarding = false
 
-      const { port } = message
-      const { port1, port2 } = new MessageChannel()
+    constructor(url: URL) {
+      super(url, { smol: true })
 
-      connect(port, port1)
+      this.hooks = make((data) => {
+        this.forwarding = true
 
-      this.addEventListener('close', () => {
-        port.close()
-
-        port1.close()
+        try {
+          this.dispatchEvent(new MessageEvent('message', { data }))
+        } finally {
+          this.forwarding = false
+        }
       })
 
-      super.postMessage({ ...message, port: port2 }, [port2])
+      this.addEventListener('message', (event: MessageEvent<WorkerMessage>) => {
+        if (this.forwarding || !this.hooks.onWorker) {
+          return
+        }
+
+        event.stopImmediatePropagation()
+
+        this.hooks.onWorker(event.data, () => {
+          this.forwarding = true
+
+          try {
+            this.dispatchEvent(new MessageEvent('message', { data: event.data }))
+          } finally {
+            this.forwarding = false
+          }
+        })
+      })
+    }
+
+    override postMessage(message: HostMessage) {
+      if (!this.hooks.onHost) {
+        super.postMessage(message)
+
+        return
+      }
+
+      this.hooks.onHost(message, () => super.postMessage(message))
     }
   }
 
   const create = (url: URL) => {
     started++
 
-    return started === 1 ? new FirstWorker(url, { smol: true }) : new Worker(url, { smol: true })
+    return started === 1 ? new FirstWorker(url) : new Worker(url, { smol: true })
   }
 
   return { create, started: () => started }
@@ -61,15 +92,15 @@ const interceptFirst = (connect: (host: MessagePort, guest: MessagePort) => void
 test('a missing stop receipt preserves the completed value and retires the worker', () => {
   const withheld = Deferred.makeUnsafe<void>()
 
-  const hosts = interceptFirst((host, guest) => {
-    guest.onmessage = ({ data }: { readonly data: WorkerMessage }) => {
+  const hosts = interceptFirst(() => ({
+    onWorker: (data, forward) => {
       if (data._tag === 'Stopped') {
         Deferred.doneUnsafe(withheld, Effect.void)
       } else {
-        host.postMessage(data)
+        forward()
       }
-    }
-  })
+    },
+  }))
 
   return Effect.gen(function* () {
     const cells = yield* CodeModeCells
@@ -109,25 +140,28 @@ test('cancellation retires the worker even if a clean completion arrives after C
   const ready = Deferred.makeUnsafe<void>()
   const delivered = Deferred.makeUnsafe<void>()
 
-  const hosts = interceptFirst((host, guest) => {
+  const hosts = interceptFirst((emit) => {
     const messages: Array<WorkerMessage> = []
 
-    guest.onmessage = ({ data }: { readonly data: WorkerMessage }) => {
-      messages.push(data)
+    return {
+      onWorker: (data) => {
+        messages.push(data)
 
-      if (data._tag === 'Stopped' && data.reusable) {
-        Deferred.doneUnsafe(ready, Effect.void)
-      }
-    }
+        if (data._tag === 'Stopped' && data.reusable) {
+          Deferred.doneUnsafe(ready, Effect.void)
+        }
+      },
+      onHost: (data, forward) => {
+        if (data._tag === 'Cancel') {
+          for (const message of messages) {
+            emit(message)
+          }
 
-    host.onmessage = ({ data }: { readonly data: HostMessage }) => {
-      if (data._tag === 'Cancel') {
-        for (const message of messages) {
-          host.postMessage(message)
+          Deferred.doneUnsafe(delivered, Effect.void)
         }
 
-        Deferred.doneUnsafe(delivered, Effect.void)
-      }
+        forward()
+      },
     }
   })
 

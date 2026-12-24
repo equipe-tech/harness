@@ -342,3 +342,81 @@ test('an unused worker closes before its service and a later cell starts a repla
 
   expect(await Effect.runPromise(hosts.settled)).toEqual({ started: 2, closed: 2 })
 })
+
+test('resets prototypes, randomness, and oversized linear memory cleanly across reused worker sessions', async () => {
+  const hosts = workerCounts()
+
+  const observed = await Effect.runPromise(
+    Effect.gen(function* () {
+      const first = yield* execute(
+        'shared',
+        `
+        Object.prototype.leaked = 1;
+        String.prototype.slice = () => "hacked";
+        globalThis.leaked = 2;
+        Promise.resolve().then(() => { globalThis.late = 3 });
+        [Math.random(), Math.random(), Math.random()]
+        `,
+      )
+
+      const second = yield* execute(
+        'shared',
+        `
+        [
+          Object.prototype.leaked === undefined,
+          "abc".slice(0, 1),
+          typeof leaked,
+          typeof late,
+          Math.random.name,
+          Math.random.length,
+          [Math.random(), Math.random(), Math.random()]
+        ]
+        `,
+      )
+
+      const heavy = yield* execute('shared', 'new Uint8Array(6 * 1024 * 1024).byteLength')
+
+      const afterHeavy = yield* execute(
+        'shared',
+        `
+        let oom = false;
+        try { new ArrayBuffer(64 * 1024 * 1024) } catch { oom = true }
+        [oom, await tools.shared({})]
+        `,
+      )
+
+      return { first, second, heavy, afterHeavy, counts: hosts.counts() }
+    }).pipe(
+      Effect.provide(cellsLayer),
+      Effect.provideService(CellWorkerFactory, hosts.create),
+      Effect.timeout('30 seconds'),
+    ),
+  )
+
+  expect(observed.counts).toEqual({ started: 1, closed: 0 })
+  expect(observed.heavy.state).toEqual({ _tag: 'Completed', value: String(6 * 1024 * 1024) })
+  expect(observed.afterHeavy.state).toEqual({ _tag: 'Completed', value: '[true,"shared"]' })
+
+  if (
+    observed.first.state._tag !== 'Completed' ||
+    observed.second.state._tag !== 'Completed' ||
+    !observed.first.state.value ||
+    !observed.second.state.value
+  ) {
+    throw new Error('Expected completed cells.')
+  }
+
+  const firstSample: ReadonlyArray<number> = JSON.parse(observed.first.state.value)
+  const secondValues: ReadonlyArray<unknown> = JSON.parse(observed.second.state.value)
+  const secondSample = secondValues[6]
+
+  expect(secondValues.slice(0, 6)).toEqual([true, 'a', 'undefined', 'undefined', 'random', 0])
+
+  expect(firstSample.every((value) => typeof value === 'number' && value >= 0 && value < 1)).toBe(
+    true,
+  )
+
+  expect(secondSample).not.toEqual(firstSample)
+
+  expect(await Effect.runPromise(hosts.settled)).toEqual({ started: 1, closed: 1 })
+})

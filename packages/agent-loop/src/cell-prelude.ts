@@ -4,7 +4,13 @@ import { outputCapacity } from './bounded-output.ts'
 import type { HostMessage } from './cell-protocol.ts'
 import { cellKeyLimit, cellValueLimit } from './cell-values.ts'
 
-const cellPrelude = (readResult: string) => `(invoke, print, catalog, lookup, access, suspend) => {
+const cellPrelude = (
+  readResult: string,
+  extraArgs = '',
+  pendingVar = 'pending',
+  flushArg = 'flush',
+  randomPatch = '',
+) => `(invoke, print, catalog, lookup, access, suspend${extraArgs}) => {
   const stringify = JSON.stringify;
   const parse = JSON.parse;
   const ScriptError = Error;
@@ -128,7 +134,7 @@ const cellPrelude = (readResult: string) => `(invoke, print, catalog, lookup, ac
   for (const name of parse(catalog)) {
     tools[name] = async (args) => {
       const error = new ScriptError();
-      const pending = invoke(name, stringify(args ?? {}), error.stack, flush);
+      const ${pendingVar} = invoke(name, stringify(args ?? {}), error.stack, ${flushArg});
       canYield = true;
       ${readResult}
       if (response._tag === 'Failure') {
@@ -137,7 +143,7 @@ const cellPrelude = (readResult: string) => `(invoke, print, catalog, lookup, ac
       }
       return response.value;
     };
-  }
+  }${randomPatch}
   delete globalThis.Atomics;
   delete globalThis.SharedArrayBuffer;
   Object.defineProperties(globalThis, {
@@ -165,10 +171,38 @@ export const prelude = cellPrelude('const response = parse(await pending);')
 
 const textPrefix = 's'
 
+const seededRandom = `
+  if (seed) {
+    let a = 0, b = 0, c = 0, d = 0, seeded = false;
+    const next32 = () => {
+      if (!seeded) {
+        seeded = true;
+        a = seed(0) >>> 0;
+        b = seed(1) >>> 0;
+        c = seed(2) >>> 0;
+        d = seed(3) >>> 0;
+      }
+      const t = (a + b | 0) + d | 0;
+      d = d + 1 | 0;
+      a = b ^ (b >>> 9);
+      b = c + (c << 3) | 0;
+      c = (c << 21 | c >>> 11) + t | 0;
+      return t >>> 0;
+    };
+    const random = () => ((next32() >>> 5) * 67108864 + (next32() >>> 6)) / 9007199254740992;
+    Object.defineProperty(Math, 'random', { value: random, writable: true, configurable: true });
+  }`
+
 export const pooledPrelude = {
-  source: cellPrelude(`const packet = await pending;
+  source: cellPrelude(
+    `const packet = await pendingCall;
       if (packet[0] === ${JSON.stringify(textPrefix)}) return slice(packet, 1);
-      const response = parse(packet);`),
+      const response = parse(packet);`,
+    ', seed',
+    'pendingCall',
+    'pending ? flush : undefined',
+    seededRandom,
+  ),
   encode: (result: Extract<HostMessage, { _tag: 'Result' }>['result']) =>
     result._tag === 'Success' && typeof result.value === 'string'
       ? textPrefix + result.value
