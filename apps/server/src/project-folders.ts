@@ -19,9 +19,9 @@ import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { newThreadDefaults } from '@harness/thread-runtime/thread-settings'
 import { Clock, Context, Effect, FileSystem, Iterable, Layer, Option } from 'effect'
 
-import { gitRemoteNames } from './branch-remote.ts'
 import { localBranches, readCheckout } from './git-checkout.ts'
 import { expandPath, shownPath } from './home-paths.ts'
+import { baseSources } from './remote-base.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 const folderLimit = 100
@@ -255,8 +255,11 @@ export const localProjectFolders = (
                 ? yield* localBranches(project).pipe(Effect.orElseSucceed(() => []))
                 : []
 
-              const remotes = git
-                ? yield* gitRemoteNames(project).pipe(Effect.orElseSucceed(() => []))
+              const remoteBases = git
+                ? yield* baseSources(project).pipe(
+                    Effect.map((sources) => [...sources.keys()]),
+                    Effect.orElseSucceed(() => []),
+                  )
                 : []
 
               const paths = yield* catalog.worktrees(project).pipe(Effect.mapError(unavailable))
@@ -277,7 +280,7 @@ export const localProjectFolders = (
                 project,
                 current: branch,
                 branches,
-                hasRemote: remotes.length > 0,
+                remoteBases,
                 worktrees,
               }
             }),

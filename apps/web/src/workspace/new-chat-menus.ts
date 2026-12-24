@@ -226,14 +226,14 @@ const modeHints = new Map([
   ['worktree:remote', 'Fetches the latest commits of the base branch'],
 ])
 
-const checkoutModes = ({ branches, hasRemote }: ProjectCheckout) => {
+const checkoutModes = ({ branches, remoteBases }: ProjectCheckout, base: string | null) => {
   if (branches.length === 0) {
     return [{ value: 'current', label: 'Current checkout', group: 'mode' }]
   }
 
   return [
     { value: 'worktree:new', label: 'New worktree', group: 'mode' },
-    ...(hasRemote === true
+    ...(base !== null && remoteBases?.includes(base) === true
       ? [{ value: 'worktree:remote', label: 'Start from remote', group: 'mode' }]
       : []),
   ]
@@ -285,7 +285,7 @@ export const branchMenu = (
       label: branch,
       group: 'branches',
     })),
-    ...checkoutModes(checkout),
+    ...checkoutModes(checkout, base),
     ...(exactName !== null
       ? [
           {

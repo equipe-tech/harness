@@ -119,7 +119,7 @@ test('blocks a missing worktree until a listed branch replaces it', () => {
   })
 })
 
-test('starts from the remote only when picked in a project with a remote', () => {
+test('starts from the remote only when picked for a base with a remote', () => {
   const opened = (loaded: ProjectCheckout) =>
     HtmlScene.start(NewChatNoDeps, { ...props, draft })
       .loaded('newChat', choices)
@@ -136,9 +136,11 @@ test('starts from the remote only when picked in a project with a remote', () =>
 
   const option = HtmlLocator.role('option', { name: /^Start from remote/ })
 
-  opened(checkout).expect(option).toBeAbsent()
+  opened({ ...checkout, remoteBases: ['main'] })
+    .expect(option)
+    .toBeAbsent()
 
-  const view = opened({ ...checkout, hasRemote: true })
+  const view = opened({ ...checkout, remoteBases: ['release'] })
     .expect(option)
     .toHaveAttribute('aria-checked', 'false')
     .childEmit(Combobox, 'branch', checkoutPicked('worktree:remote'))

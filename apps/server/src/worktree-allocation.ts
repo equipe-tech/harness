@@ -201,7 +201,7 @@ export const allocateWorktree = (
   options: BranchChoice & {
     readonly project: string
     readonly base: string
-    readonly remote?: string | undefined
+    readonly start?: string | undefined
     readonly root: string
     readonly reserved: (path: string) => Effect.Effect<boolean>
   },
@@ -225,9 +225,7 @@ export const allocateWorktree = (
         'show-ref',
         '--verify',
         '--hash',
-        options.remote === undefined
-          ? `refs/heads/${options.base}`
-          : `refs/remotes/${options.remote}/${options.base}`,
+        options.start ?? `refs/heads/${options.base}`,
       ])
 
       const token = placementToken()

@@ -15,6 +15,7 @@ import {
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { branchExists, git, localBranches } from './git-checkout.ts'
 import { MentionSources, mentionSourcesLayer } from './mention-sources.ts'
+import { baseSources } from './remote-base.ts'
 import { run } from './scenario.test-utils.ts'
 import { commit, placement } from './worktree-placement.fixture.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
@@ -232,6 +233,48 @@ test('starts a new worktree from the fetched remote base and leaves the local ba
       expect(
         yield* searchFiles({ scope: { _tag: 'NewChat', project, checkout }, query: 'ahead' }),
       ).toEqual(['ahead.txt'])
+    }),
+  )
+})
+
+test('starts from the upstream of the base, and offers no source when the remote is ambiguous', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { project, commitFile, creation, request, threads } = yield* scenario
+      const fork = join(dirname(project), 'fork.git')
+
+      yield* git(project, ['init', '--quiet', '--bare', fork])
+
+      yield* git(project, ['remote', 'add', 'fork', fork])
+
+      yield* git(project, ['branch', 'release'])
+
+      yield* git(project, ['branch', 'untracked'])
+
+      const tracked = yield* commitFile('stable', 'stable.txt', 'from the fork')
+
+      yield* git(project, ['push', '--quiet', 'fork', 'stable', 'main:release'])
+
+      yield* git(project, ['push', '--quiet', 'origin', 'main:stable', 'main:release'])
+
+      yield* git(project, ['branch', '--quiet', '--set-upstream-to=fork/stable', 'release'])
+
+      const id = yield* creation.create({
+        ...request,
+        inputId: InputId.make('from-upstream'),
+        checkout: { _tag: 'NewWorktree', base: 'release', fromRemote: true },
+      })
+
+      const { cwd } = Option.getOrThrow(yield* threads.find(id))
+
+      expect(yield* git(cwd, ['rev-parse', 'HEAD'])).toBe(tracked)
+
+      yield* git(project, ['remote', 'rename', 'origin', 'upstream'])
+
+      const sources = yield* baseSources(project)
+
+      expect(sources.get('release')).toEqual({ remote: 'fork', branch: 'stable' })
+      expect(sources.has('untracked')).toBe(false)
     }),
   )
 })

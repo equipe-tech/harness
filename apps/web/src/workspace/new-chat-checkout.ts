@@ -19,13 +19,13 @@ export const baseBranch = (checkout: ProjectCheckout, model: Pick<NewChatModel, 
 }
 
 const newWorktree = (
-  { hasRemote }: ProjectCheckout,
+  { remoteBases }: ProjectCheckout,
   { fromRemote }: Pick<NewChatModel, 'fromRemote'>,
   base: string,
 ): Checkout => ({
   _tag: 'NewWorktree',
   base,
-  ...(fromRemote && hasRemote === true && { fromRemote }),
+  ...(fromRemote && remoteBases?.includes(base) === true && { fromRemote }),
 })
 
 export const checkoutChoice = (

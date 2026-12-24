@@ -204,7 +204,7 @@ const trackedRef = (name: string, refs: GitRefs) => {
   }
 }
 
-const defaultRemote = (remotes: GitRemotes) => {
+export const defaultRemote = (remotes: GitRemotes) => {
   const [only, ...others] = remotes.keys()
 
   return only !== undefined && others.length === 0 ? only : 'origin'

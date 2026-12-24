@@ -4,7 +4,7 @@ import type { Checkout } from '@harness/contracts/workspace-rpc'
 import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Effect, FileSystem, Option } from 'effect'
 
-import { baseRemote, branchRemote, followsRepository } from './branch-remote.ts'
+import { branchRemote, followsRepository } from './branch-remote.ts'
 import {
   branchExists,
   branchHolder,
@@ -51,27 +51,8 @@ const rejected = (reason: WorkspaceError['reason']) => new WorkspaceError({ reas
 const nests = (left: string, right: string) =>
   left.startsWith(`${right}/`) || right.startsWith(`${left}/`)
 
-const fetchBase = (project: string, base: string) =>
-  Effect.gen(function* () {
-    const remote = yield* baseRemote(project, base).pipe(
-      Effect.mapError(() => rejected('Unavailable')),
-    )
-
-    const found =
-      Option.isSome(remote) &&
-      (yield* fetchRemoteBranch(project, remote.value, base).pipe(
-        Effect.mapError(() => rejected('Unavailable')),
-      ))
-
-    return found ? remote : yield* rejected('RemoteMissing')
-  })
-
 export const fetchBranchAhead = (project: string, checkout: Checkout) =>
   Effect.gen(function* () {
-    if (checkout._tag === 'NewWorktree' && checkout.fromRemote === true) {
-      return yield* fetchBase(project, checkout.base)
-    }
-
     if (checkout._tag !== 'BranchWorktree' || (yield* branchExists(project, checkout.branch))) {
       return Option.none<string>()
     }
