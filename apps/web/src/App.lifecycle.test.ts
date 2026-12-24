@@ -217,6 +217,26 @@ test('advances after completion, not after failure or manual navigation', () => 
   expect(moved.model.selected).toBe(third.id)
 })
 
+test('stays on the completed thread with its result when the captured next thread was snoozed', () => {
+  const story = start()
+    .send(ask('CompleteNext'))
+    .expectExact(command(null, { _tag: 'Complete' }))
+
+  expect(story.model.lifecycleBatch?.advance?.next).toBe(second.id)
+
+  story
+    .loaded('workspace', {
+      ...workspace,
+      threads: [{ ...first, lifecycle: completed }, { ...second, lifecycle: snoozed }, third],
+    })
+    .resolve(ChangeThreadLifecycle, completed)
+    .expectNone()
+
+  expect(story.model.selected).toBe(first.id)
+  expect(story.model.lifecycleBatch?.phase).toBe('Results')
+  expect(story.model.lifecycleBatch?.items[0]?.receipt).toEqual(completed)
+})
+
 test('keeps a conversation opened by default after Complete unless the user moves on', () => {
   const done = { ...workspace, threads: [{ ...first, lifecycle: completed }, second, third] }
 
