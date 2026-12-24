@@ -26,13 +26,14 @@ type GroupActions<M> = {
   readonly menu: ((open: boolean) => M) | false
   readonly action: (action: GroupAction, ids: ReadonlyArray<ThreadId>) => M
   readonly completed?: Section['members']
+  readonly disabled?: boolean | undefined
 }
 
 const control = buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })
 
 const groupChoices = <M>(
   { members, project, groupId }: Section,
-  { action, completed = [] }: GroupActions<M>,
+  { action, completed = [], disabled }: Pick<GroupActions<M>, 'action' | 'completed' | 'disabled'>,
 ) => {
   const rows = members.filter((row) => selectableThread(row) && !isLifecycleHidden(row))
   const ids = rows.map((row) => row.id)
@@ -44,7 +45,7 @@ const groupChoices = <M>(
     label,
     icon: glyph,
     message: action(value, targets),
-    disabled: false,
+    disabled: disabled === true,
   })
 
   const choices = [

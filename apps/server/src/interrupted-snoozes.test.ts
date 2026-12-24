@@ -5,8 +5,8 @@ import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
 import { makeThreadLifecycle } from '@harness/thread-runtime/thread-lifecycle'
-import { trackThreadRun } from '@harness/thread-runtime/thread-runtime'
-import { Effect } from 'effect'
+import { trackThreadRun, withThreadLock } from '@harness/thread-runtime/thread-runtime'
+import { Context, Effect, Layer } from 'effect'
 import { Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
@@ -206,5 +206,64 @@ test('a newer snooze wins between the interrupted status read and wake', () =>
         state: 'Snoozed',
         revision: 'later',
       })
+    }),
+  ))
+
+const interruptedSnooze = Effect.gen(function* () {
+  const { database, id } = yield* threadProject
+  const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
+
+  yield* store.append(id, accepted)
+
+  yield* makeThreadLifecycle(database).change({ id, sequence: 1, revision: null, change: snooze })
+
+  return { database, id, store }
+})
+
+test('a snooze holds while a continuation owns the thread before its run becomes live', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* interruptedSnooze
+
+      expect(yield* withThreadLock(database, id, wakeInterrupted(database))).toEqual([])
+      expect(yield* wakeInterrupted(database)).toEqual([id])
+    }),
+  ))
+
+test('a run that continued and parked before the wake stays snoozed', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id, store } = yield* interruptedSnooze
+      const toolCallId = ToolCallId.make('later-wait')
+      let reads = 0
+
+      const parked = store.appendBatch(id, [
+        {
+          _tag: 'ItemCompleted',
+          runId,
+          responseId: ResponseId.make('continued'),
+          item: {
+            _tag: 'ToolCall',
+            name: 'wait_thread',
+            arguments: { request: 'review' },
+            toolCallId,
+          },
+        },
+        { _tag: 'ToolCallStarted', runId, toolCallId },
+      ])
+
+      const resume: Statement.Transformer = (statement) =>
+        statement.compile()[0].includes('thread_starts.revision') && ++reads === 2
+          ? parked.pipe(Effect.orDie, Effect.as(statement))
+          : Effect.succeed(statement)
+
+      expect(
+        yield* wakeInterrupted(database).pipe(
+          Effect.provideService(Statement.CurrentTransformer, resume),
+        ),
+      ).toEqual([])
+
+      expect(reads).toBe(2)
+      expect(yield* wakeInterrupted(database)).toEqual([])
     }),
   ))

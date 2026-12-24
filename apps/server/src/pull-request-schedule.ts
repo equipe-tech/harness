@@ -10,11 +10,12 @@ export type ReadFacts = {
   readonly ended: boolean
 }
 
-export type ReadRequest = 'Auto' | 'Manual' | 'MergeTime'
+export type ReadRequest = 'Auto' | 'Manual'
 
 export type ReadState = {
   readonly readAt: number | undefined
   readonly request: ReadRequest | undefined
+  readonly mergeTime: boolean
 }
 
 export type Backoff = {
@@ -43,11 +44,11 @@ const interval = (facts: ReadFacts, connected: boolean, now: number) => {
 
 export const readDue = (
   facts: ReadFacts,
-  { readAt, request }: ReadState,
+  { readAt, request, mergeTime }: ReadState,
   connected: boolean,
   now: number,
 ) => {
-  if (request === 'MergeTime' && readAt === undefined) {
+  if (mergeTime && (readAt === undefined || now - readAt >= 10 * minute)) {
     return true
   }
 

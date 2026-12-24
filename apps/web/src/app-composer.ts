@@ -311,7 +311,8 @@ export const requestedStop = AppDef.update('RequestedStop', ($, { id, runId }) =
       ),
 )
 
-export const requestedArchive = AppDef.update('RequestedArchive', ($, { id }) => {
+export const requestedArchive = AppDef.update('RequestedArchive', ($, { _tag, ...request }) => {
+  const { id } = request
   const archives = startedArchiveChange($.model.archives, id, 'Archived')
 
   if (startingThread($.queries, id) || archives === undefined) {
@@ -333,7 +334,7 @@ export const requestedArchive = AppDef.update('RequestedArchive', ($, { id }) =>
         archiveSequence: sequence,
         archives,
       }).run(
-        ArchiveThread.make({ id }).pipe(
+        ArchiveThread.make(request).pipe(
           Command.match({
             onSuccess: (result) =>
               AppMessage.ArchivedThread({

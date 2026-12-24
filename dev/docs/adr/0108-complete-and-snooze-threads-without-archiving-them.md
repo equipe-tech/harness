@@ -44,7 +44,7 @@ The [completion check](../../../packages/thread-runtime/src/thread-completion.ts
 
 A [SQLite trigger](../../../packages/agent-loop/src/thread-lifecycle-events.ts) returns an unarchived completed or snoozed coordinator to active in the transaction that queues or accepts input, asks or answers a question, pauses a run or records a failed run end. A successful run end wakes a snooze only if requested. Progress and cancellation alone do not wake it. An indefinite snooze omits only the deadline.
 
-The server reconciles deadlines even without a browser. It also [checks for interruptions](../../../apps/server/src/interrupted-snoozes.ts) because loss of a live run owner need not append an event. It rechecks ownership, sequence and revision before waking. A parked wait or a pause that predates the snooze is not a new failure.
+The server reconciles deadlines even without a browser. It also [checks for interruptions](../../../apps/server/src/interrupted-snoozes.ts) because loss of a live run owner need not append an event. It takes the thread lock and rechecks ownership and the saved run before waking, so a continuation that already holds the lock keeps the snooze. A parked wait or a pause that predates the snooze is not a new failure.
 
 ### Automatic completion
 
@@ -59,7 +59,7 @@ Both rules respect all undismissed links. An open or draft pull request, an inco
 
 The server checks for live work, uncommitted events, running or stopping background commands and pending command exits. It [inspects the idle checkout](../../../apps/server/src/completion-policy-checkout.ts) and requires agreement with the pull request service. A failed branch check, repository hold or pending merge blocks completion.
 
-A Git checkout must be on a branch with no reported changes, including untracked files and submodule changes. Local commits unreachable from remote-tracking refs block completion unless the remote ref is gone and a matching merged head accounts for the exact tip. A plain project directory can qualify without Git if it has no links.
+A Git checkout must be on a branch with no reported changes, including untracked files and submodule changes. The inspection disables every clean filter configured for the repository or its submodules, because Git would otherwise run that command to compare a file. A filter that cannot be disabled holds the candidate. Local commits unreachable from remote-tracking refs block completion unless the remote ref is gone and a matching merged head accounts for the exact tip. A plain project directory can qualify without Git if it has no links.
 
 The write rechecks the policy revision and values, candidate, saved links and observations, and runtime and pull request readiness. These checks do not lock external Git writers or GitHub. They use local refs and the synchronizer's observations, not a fresh remote query for every decision.
 

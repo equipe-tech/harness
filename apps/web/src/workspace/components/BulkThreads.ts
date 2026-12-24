@@ -61,23 +61,45 @@ const resultLabel = (result: BulkThreads['results'][number] | undefined) => {
   return result.error === null ? 'Succeeded' : `Failed: ${result.error}`
 }
 
-const itemList = (h: H, batch: BulkThreads) => {
+const pageSize = 50
+
+const pager = (h: H, page: number, total: number, request: number) => {
+  const first = page * pageSize
+  const turn = (to: number) => AppMessage.PagedBulkThreads({ request, page: to })
+
+  return h.div
+    .class('bulk-thread-buttons')
+    .children(
+      bulkButton(h, 'Previous', turn(Math.max(0, page - 1)), page === 0),
+      h.span.children(`${first + 1}-${Math.min(first + pageSize, total)} of ${total}`),
+      bulkButton(h, 'Next', turn(page + 1), first + pageSize >= total),
+    )
+}
+
+const itemList = (h: H, batch: BulkThreads, request: number) => {
+  const { items } = batch.plan
+  const page = batch.page ?? 0
   const results = new Map(batch.results.map((result) => [result.id, result]))
 
-  return h.ul
+  const list = h.ul
+    .key(`page-${page}`)
     .class('bulk-thread-items')
     .children(
-      batch.plan.items.map(({ id, title, blocked }) =>
-        h.li
-          .key(id)
-          .children(
-            h.span.class('truncate').attr('title', title).children(title),
-            h.span.children(
-              blocked === null ? resultLabel(results.get(id)) : `Skipped: ${blocked}`,
+      items
+        .slice(page * pageSize, (page + 1) * pageSize)
+        .map(({ id, title, blocked }) =>
+          h.li
+            .key(id)
+            .children(
+              h.span.class('truncate').attr('title', title).children(title),
+              h.span.children(
+                blocked === null ? resultLabel(results.get(id)) : `Skipped: ${blocked}`,
+              ),
             ),
-          ),
-      ),
+        ),
     )
+
+  return [list, items.length > pageSize && pager(h, page, items.length, request).key('pager')]
 }
 
 const results = (h: H, batch: BulkThreads, request: number) => {
@@ -95,7 +117,7 @@ const results = (h: H, batch: BulkThreads, request: number) => {
           `${labels[batch.plan.action]}: ${success} succeeded, ${failed} failed, ${skipped} skipped`,
           pending > 0 && `, ${pending} pending`,
         ),
-      itemList(h, batch),
+      itemList(h, batch, request),
       pending === 0 && dismiss(h, request, 'Dismiss results'),
     )
 }
@@ -121,7 +143,7 @@ const review = (h: H, batch: BulkThreads, request: number, current: BulkPlan | u
       h.p.children(
         `Archive ${counted(count, batch.plan.completedOnly ? 'completed thread' : 'thread')}? ${blocked} blocked. Blocked threads stay unarchived.`,
       ),
-      itemList(h, batch),
+      itemList(h, batch, request),
       h.div
         .class('bulk-thread-buttons')
         .children(

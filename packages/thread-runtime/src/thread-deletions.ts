@@ -8,7 +8,7 @@ import type { SqlClient } from 'effect/sql'
 import { onFindError, onUpdateError } from './thread-catalog-error.ts'
 import { storedThreadSettings } from './thread-settings.ts'
 
-class ThreadDeletionChanged extends Data.TaggedError('ThreadDeletionChanged') {}
+export class ThreadDeletionChanged extends Data.TaggedError('ThreadDeletionChanged') {}
 
 const SavedDiscard = Schema.Struct({
   path: Schema.NonEmptyString,

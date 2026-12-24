@@ -2,6 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { ProviderName, ProviderUsage } from '@harness/contracts/provider-account'
 import { workspaceRecoverySpan } from '@harness/contracts/server-trace'
 import {
+  threadFailureReadHeader,
   threadMetadataHeader,
   threadPatchHeader,
   WorkspaceError,
@@ -254,8 +255,8 @@ export const workspaceHandlers = (live: boolean, port: number) =>
               Effect.tap((id) => folders.restoreThreadProject(id)),
               Effect.tap(changed),
             ),
-          ArchiveThread: ({ id, withRevision }) =>
-            archive.archive(id).pipe(
+          ArchiveThread: ({ id, withRevision, completedRevision }) =>
+            archive.archive(id, { completedRevision }).pipe(
               Effect.map((worktree) => {
                 const revision = execution.changes.publishArchive(id)
 
@@ -309,6 +310,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           WatchThread: ({ id }, { headers }) =>
             watchThread(watches, execution, id, {
               metadata: headers[threadMetadataHeader] === '1',
+              failureReads: headers[threadFailureReadHeader] === '1',
               patches: live && headers[threadPatchHeader] === '1' ? bases : undefined,
             }),
           FollowThread: (request) =>

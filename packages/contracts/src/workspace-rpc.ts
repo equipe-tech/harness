@@ -141,6 +141,8 @@ export { ContinueWithModel, matchingQuota, ResumeSchedule, SetQuotaResume } from
 
 export const threadMetadataHeader = 'x-harness-thread-metadata'
 
+export const threadFailureReadHeader = 'x-harness-thread-failure-read'
+
 export const threadPatchHeader = 'x-harness-thread-patch'
 
 export const ThreadFrame = Schema.TaggedUnion({
@@ -152,6 +154,7 @@ export const ThreadFrame = Schema.TaggedUnion({
     workerProfiles: ThreadDetail.fields.workerProfiles,
   },
   Metadata: { id: ThreadId, sequence: ThreadSequence, status: Schema.Literals(['Done', 'Idle']) },
+  FailureRead: { id: ThreadId, sequence: ThreadSequence, unseenFailure: Schema.Boolean },
   Streaming: { from: Schema.Natural, text: Schema.String },
 })
 

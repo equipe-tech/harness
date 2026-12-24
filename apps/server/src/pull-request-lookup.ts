@@ -250,7 +250,6 @@ export const pullRequestReader = (transport: GitHubTransport) => {
     Effect.gen(function* () {
       const branches = [...new Set(query.branches)]
       const numbers = [...new Set(query.numbers)]
-      const observedAt = yield* Clock.currentTimeMillis
 
       const primary = yield* branchLookup(
         repository,
@@ -259,6 +258,7 @@ export const pullRequestReader = (transport: GitHubTransport) => {
       )
 
       const upstream = yield* forkParent(primary.settings.parent, branches, repository.owner)
+      const observedAt = yield* Clock.currentTimeMillis
       const owned = ownedBy(repository.owner)
 
       const direct = yield* placeHolder(

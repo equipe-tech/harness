@@ -40,7 +40,7 @@ export const DraftSave = Schema.Literals(['Saved', 'Dirty', 'Saving', 'Failed'])
 export const GroupDraft = Schema.Struct({
   draft: Schema.NullOr(NewChatDraft),
   revision: Schema.Natural,
-  save: Schema.Union([DraftSave, Schema.Literals(['Discarding', 'DiscardFailed'])]),
+  save: Schema.Union([DraftSave, Schema.Literals(['Discarding', 'DiscardFailed', 'NewerKept'])]),
   error: Schema.NullOr(WorkspaceError.fields.reason),
 })
 

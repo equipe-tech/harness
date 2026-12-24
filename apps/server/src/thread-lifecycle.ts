@@ -8,6 +8,7 @@ import { SqlClient } from 'effect/sql'
 
 import { makeCompletionPolicies } from './completion-policy.ts'
 import { wakeInterrupted } from './interrupted-snoozes.ts'
+import { maintenanceJob } from './lifecycle-maintenance.ts'
 import { PullRequests } from './pull-requests.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import { ThreadExecution } from './thread-execution.ts'
@@ -59,6 +60,7 @@ const watchDeadlines = (database: string, changes: ThreadChanges, signal: Latch.
 
     yield* signal.await.pipe(Effect.timeoutOption(wait))
   }).pipe(
+    maintenanceJob('Deadlines'),
     Effect.catch(() => Effect.sleep('30 seconds')),
     Effect.forever,
     Effect.forkScoped,
@@ -97,19 +99,21 @@ export class ThreadLifecycleStore extends Context.Service<
         yield* watchDeadlines(database, changes, signal)
 
         const maintain = (
-          work: Effect.Effect<ReadonlyArray<ThreadId>, WorkspaceError>,
+          job: 'Interruptions' | 'Completion',
+          work: Effect.Effect<ReadonlyArray<ThreadId>, unknown>,
           interval: '1 minute' | '5 minutes',
         ) =>
           work.pipe(
             Effect.flatMap(publish(changes)),
+            maintenanceJob(job),
             Effect.ignore,
             Effect.repeat(Schedule.spaced(interval)),
             Effect.forkScoped,
           )
 
-        yield* maintain(wakeInterrupted(database), '1 minute')
+        yield* maintain('Interruptions', wakeInterrupted(database), '1 minute')
 
-        yield* maintain(policies.sweep(), '5 minutes')
+        yield* maintain('Completion', policies.sweep(), '5 minutes')
 
         return ThreadLifecycleStore.of({
           get: policies.get,

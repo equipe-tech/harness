@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { Component } from 'effect/ui'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
@@ -214,6 +216,28 @@ test('marks every result in the Inbox seen, never a question', () => {
       issued(MarkThreadRead.make({ id: failure.id, sequence: 7 })),
       issued(MarkThreadRead.make({ id: done.id, sequence: 3 })),
     )
+})
+
+test('settles reversed read replies in one Inbox batch on their own threads', () => {
+  const readFailure = issued(MarkThreadRead.make({ id: failure.id, sequence: 7 }))
+  const readDone = issued(MarkThreadRead.make({ id: done.id, sequence: 3 }))
+
+  const view = scene()
+    .click(inbox)
+    .keepPending('inboxPreviews')
+    .click(HtmlLocator.role('button', { name: 'Mark results as seen' }))
+    .expectExact(readFailure, readDone)
+    .keepPending(readFailure)
+
+  const outcomes = () => view.all(Locator.className('bulk-thread-items')).map(Locator.textOf)
+
+  view.fail(readDone, new WorkspaceError({ reason: 'Unavailable' }))
+
+  expect(outcomes()).toEqual(['Broken buildPendingRelease notesFailed: Unavailable'])
+
+  view.resolve(readFailure, Component.noop)
+
+  expect(outcomes()).toEqual(['Broken buildSucceededRelease notesFailed: Unavailable'])
 })
 
 test('Inbox bulk reads skip a pending mark unread but not an unrelated pin', () => {

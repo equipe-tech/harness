@@ -133,12 +133,17 @@ export const AppMessage = UiSchema.TaggedEnum({
     revision: Schema.Natural,
     saved: Schema.Boolean,
     key: Schema.optionalKey(Schema.String),
+    newerKept: Schema.optionalKey(Schema.Literal(true)),
   },
   ChangedNewChatDraft: {
     draft: Schema.NullOr(NewChatDraft),
     start: Schema.optionalKey(Schema.Natural),
   },
-  CreatedThread: { id: ThreadId, pending: PendingMessage },
+  CreatedThread: {
+    id: ThreadId,
+    pending: PendingMessage,
+    submitted: Schema.optionalKey(Schema.Struct({ key: Schema.String, revision: Schema.Natural })),
+  },
   RetriedStartup: { id: ThreadId, inputId: InputId, revision: Schema.Natural },
   FailedStartupRetry: {
     id: ThreadId,
@@ -201,7 +206,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   StoppedRun: { id: ThreadId, runId: RunId },
   FailedStop: { id: ThreadId, runId: RunId, reason: WorkspaceError.fields.reason },
   ChangedSettingsSave: { id: ThreadId, ...SettingsSave.fields },
-  RequestedArchive: { id: ThreadId },
+  RequestedArchive: { id: ThreadId, completedRevision: Schema.optionalKey(Schema.NonEmptyString) },
   ArchivedThread: {
     id: ThreadId,
     worktree: WorktreeOutcome,

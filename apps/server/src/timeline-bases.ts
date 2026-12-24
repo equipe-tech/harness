@@ -16,7 +16,14 @@ type Profiles = NonNullable<ThreadDetail['workerProfiles']>
 
 type Watch = { sequence: number }
 
-type Base = { readonly timeline: Timeline; readonly profiles: Profiles; readonly bytes: number }
+type Header = Extract<ThreadFrame, { _tag: 'Patch' }>['thread']
+
+type Base = {
+  readonly thread: Header
+  readonly timeline: Timeline
+  readonly profiles: Profiles
+  readonly bytes: number
+}
 
 const itemWeight = (item: TimelineEntry | WorkStep) =>
   itemOverheadBytes +
@@ -48,7 +55,7 @@ export const makeTimelineBases = (limit = maxBytes) => {
     bases.delete(watch)
   }
 
-  const retain = (watch: Watch, timeline: Timeline, profiles: Profiles) => {
+  const retain = (watch: Watch, thread: Header, timeline: Timeline, profiles: Profiles) => {
     release(watch)
 
     const bytes = timelineWeight(timeline) + profiles.length * itemOverheadBytes
@@ -57,7 +64,7 @@ export const makeTimelineBases = (limit = maxBytes) => {
       return
     }
 
-    bases.set(watch, { timeline, profiles, bytes })
+    bases.set(watch, { thread, timeline, profiles, bytes })
 
     retained += bytes
 
@@ -86,7 +93,7 @@ export const makeTimelineBases = (limit = maxBytes) => {
 
       watch.sequence = detail.sequence
 
-      retain(watch, timeline, workerProfiles)
+      retain(watch, thread, timeline, workerProfiles)
 
       return base
         ? {
@@ -99,7 +106,37 @@ export const makeTimelineBases = (limit = maxBytes) => {
         : { _tag: 'Detail', thread: detail }
     }
 
-    return { frame, close: () => release(watch) }
+    const lifecycleFrame = ({
+      lifecycle,
+      status,
+      streaming,
+      unseenFailure,
+    }: Pick<ThreadDetail, 'lifecycle' | 'status' | 'streaming'> & {
+      readonly unseenFailure: boolean | undefined
+    }): ThreadFrame | undefined => {
+      const base = bases.get(watch)
+
+      if (!base) {
+        return undefined
+      }
+
+      const { streaming: _streaming, ...thread } = base.thread
+
+      return {
+        _tag: 'Patch',
+        from: watch.sequence,
+        thread: {
+          ...thread,
+          status,
+          ...(lifecycle && { lifecycle }),
+          ...(streaming && { streaming }),
+          ...(unseenFailure !== undefined && { unseenFailure }),
+        },
+        timeline: [],
+      }
+    }
+
+    return { frame, lifecycleFrame, close: () => release(watch) }
   }
 
   return { open }

@@ -80,6 +80,40 @@ test('creates a group from the selected threads with the last name and icon, not
     )
 })
 
+const item = (name: string) => HtmlLocator.role('menuitem', { name })
+
+test('disables grouping controls while the workspace reconnects and restores them afterwards', () => {
+  const pick = HtmlLocator.role('button', { name: 'Select Docs' })
+
+  const opened = MenuEvents.RequestedOpen({ reason: 'trigger-press', triggerId: null })
+
+  threadScene(workspace)(threadDetail(grouped))
+    .expectMount(blankEditor)
+    .expectMount(sidebarDrag([grouped, docs], null, AppMessage.DroppedThreads))
+    .loaded('workspace', { ...workspace, reconnecting: true })
+    .childEmit(Menu, 'group-options-["/service","release"]', opened)
+    .expect(item('New chat in group'))
+    .toHaveAttribute('aria-disabled', 'true')
+    .expect(item('Edit group name and icon…'))
+    .toHaveAttribute('aria-disabled', 'true')
+    .expect(pick)
+    .toBeDisabled()
+    .loaded('workspace', workspace)
+    .expect(item('New chat in group'))
+    .toHaveAttribute('aria-disabled', false)
+    .expect(pick)
+    .toBeDisabled(false)
+    .childEmit(Menu, 'thread-menu-server', opened)
+    .resolve(GetThreadLocation, { path: '/service', branch: 'main' })
+    .expect(item('Remove from group'))
+    .toHaveAttribute('aria-disabled', false)
+    .loaded('workspace', { ...workspace, reconnecting: true })
+    .expect(item('Remove from group'))
+    .toHaveAttribute('aria-disabled', 'true')
+    .expect(item('Rename thread'))
+    .toHaveAttribute('aria-disabled', false)
+})
+
 test('rejects changed selection membership before moving and preserves the original snapshot for review', () => {
   const edited = groupStory()
     .send(AppMessage.PickedRowGroup({ id: docs.id, action: 'Move' }))
@@ -261,7 +295,7 @@ test('archives only completed group members after review and rejects a reopened 
     .childEmit(Menu, groupMenu, MenuEvents.Picked({ value: 'ArchiveCompleted' }))
     .expectExact()
     .click(button('Confirm archive (1)'))
-    .expectExact(issued(ArchiveThread.make({ id: completed.id })))
+    .expectExact(issued(ArchiveThread.make({ id: completed.id, completedRevision: 'done-1' })))
 
   const stale = groupStory()
     .send(AppMessage.PickedGroupAction({ project, group: group.id, action: 'ArchiveCompleted' }))
@@ -305,8 +339,8 @@ test('reviews a completed-only group from a completed row without including anot
     .expectExact()
     .click(button('Confirm archive (2)'))
     .expectExact(
-      issued(ArchiveThread.make({ id: completed.id })),
-      issued(ArchiveThread.make({ id: second.id })),
+      issued(ArchiveThread.make({ id: completed.id, completedRevision: 'done-1' })),
+      issued(ArchiveThread.make({ id: second.id, completedRevision: 'second-1' })),
     )
 })
 

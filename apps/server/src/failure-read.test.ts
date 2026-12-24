@@ -76,6 +76,59 @@ test('a read wake clears only the seen failure flag in the live list and detail'
     }),
   ))
 
+test('a capable client gets a failure read without another detail read, then a patch from the same base', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+      const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
+      const reader = Context.get(yield* Layer.build(localWorkspace(database)), WorkspaceReader)
+      const changes = makeThreadChanges()
+      let details = 0
+
+      yield* store.appendBatch(id, [accepted('first'), failed('first')])
+
+      const detail = yield* Stream.toPull(
+        watchThread(
+          {
+            revision: reader.revision,
+            readThread: (thread) => {
+              details += 1
+
+              return reader.readThread(thread)
+            },
+          },
+          { changes, tail: () => undefined },
+          id,
+          { metadata: true, failureReads: true, patches: makeTimelineBases() },
+        ),
+      )
+
+      expect(yield* detail).toMatchObject([
+        { _tag: 'Detail', thread: { status: 'Failed', unseenFailure: true } },
+      ])
+
+      yield* reader.MarkThreadRead({ id, sequence: 2 })
+
+      changes.publish(id, 'Read')
+
+      expect(yield* detail).toEqual([
+        { _tag: 'FailureRead', id, sequence: 2, unseenFailure: false },
+      ])
+
+      expect(details).toBe(1)
+
+      yield* store.appendBatch(id, [accepted('retry'), failed('retry')])
+
+      changes.publish(id, 'Interactive')
+
+      expect(yield* detail).toMatchObject([
+        { _tag: 'Patch', from: 2, thread: { sequence: 4, status: 'Failed', unseenFailure: true } },
+      ])
+
+      expect(details).toBe(2)
+    }),
+  ))
+
 test('a late acknowledgment cannot hide a replacement failure or answer a pending question', () =>
   run(
     Effect.gen(function* () {

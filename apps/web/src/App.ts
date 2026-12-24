@@ -29,6 +29,7 @@ import { inboxUpdates } from './app-inbox.ts'
 import { shellLayoutUpdates } from './app-layout.ts'
 import { ChangeThreadLifecycle, lifecycleUpdates } from './app-lifecycle.ts'
 import { content, navigation } from './app-navigation.ts'
+import { acceptedGroupChat } from './app-new-chat-drafts.ts'
 import { notificationUpdates } from './app-notifications.ts'
 import {
   addedProject,
@@ -146,21 +147,27 @@ export const AppNoDeps = AppDef.make({
     ...threadChangeUpdates,
     FailedChatSubmission: ($, { inputId }) =>
       $.model.creating === inputId ? $.evolve({ creating: null }) : $.model,
-    CreatedThread: ($, { id, pending }) => {
-      if ($.model.creating !== pending.inputId) {
-        return $.model
-      }
+    CreatedThread: ($, event) =>
+      $.combine(
+        ($) => acceptedGroupChat($, event),
+        ($) => {
+          const { id, pending } = event
 
-      return $.evolve({
-        ...navigated,
-        selected: id,
-        created: id,
-        composing: false,
-        workerPanel: closedPanel,
-        drafts: (drafts) =>
-          updateDraft(drafts, id, (draft) => ({ ...draft, awaitingEcho: pending })),
-      }).run(RememberThread.make({ id }).pipe(Command.asNoop))
-    },
+          if ($.model.creating !== pending.inputId) {
+            return $.model
+          }
+
+          return $.evolve({
+            ...navigated,
+            selected: id,
+            created: id,
+            composing: false,
+            workerPanel: closedPanel,
+            drafts: (drafts) =>
+              updateDraft(drafts, id, (draft) => ({ ...draft, awaitingEcho: pending })),
+          }).run(RememberThread.make({ id }).pipe(Command.asNoop))
+        },
+      ),
     ListedCreatedThread: ($, { id }) =>
       $.evolve({ created: (created) => (created === id ? null : created) }),
     ...sidebarViewUpdates,

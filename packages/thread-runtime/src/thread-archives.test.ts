@@ -7,6 +7,7 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { Effect, FileSystem, Layer, Option } from 'effect'
 
+import { makeThreadLifecycle } from './thread-lifecycle.ts'
 import { ThreadCatalog, threadCatalogLayer } from './thread-runtime.ts'
 
 const fixture = Effect.gen(function* () {
@@ -202,4 +203,51 @@ test('archive withdraws only pending background follow-ups before immediate unar
     { inputId: 'background' },
     { inputId: 'legacy' },
   ])
+})
+
+test('archiving a reviewed completion refuses a thread that was reopened or completed again', async () => {
+  const result = await Effect.gen(function* () {
+    const { catalog, id, filename } = yield* fixture
+    const { change } = makeThreadLifecycle(filename)
+
+    const set = (revision: string | null, _tag: 'Complete' | 'Reopen') =>
+      change({ id, sequence: 0, revision, change: { _tag } })
+
+    const archive = (completedRevision: string) =>
+      catalog.archives.archive(id, 5, null, { completedRevision })
+
+    const archivedAt = catalog.find(id).pipe(Effect.map((row) => Option.getOrThrow(row).archivedAt))
+
+    const reviewed = yield* set(null, 'Complete')
+    const reopened = yield* set(reviewed.revision, 'Reopen')
+
+    const refused = [
+      yield* Effect.flip(archive(reviewed.revision)),
+      yield* Effect.flip(archive(reopened.revision)),
+    ]
+
+    const again = yield* set(reopened.revision, 'Complete')
+
+    refused.push(yield* Effect.flip(archive(reviewed.revision)))
+
+    const kept = yield* archivedAt
+
+    yield* archive(again.revision)
+
+    return { refused, kept, archived: yield* archivedAt }
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+
+  expect(result.refused.map(({ _tag }) => _tag)).toEqual([
+    'ThreadDeletionChanged',
+    'ThreadDeletionChanged',
+    'ThreadDeletionChanged',
+  ])
+
+  expect(result.kept).toBeNull()
+  expect(result.archived).toBe(5)
 })

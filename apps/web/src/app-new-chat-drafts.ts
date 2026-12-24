@@ -7,7 +7,7 @@ import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
 import { groupDraftKey } from './workspace/new-chat-draft.ts'
-import { saveNewChatDraft } from './workspace/saved-drafts.ts'
+import { discardGroupDraft, saveNewChatDraft } from './workspace/saved-drafts.ts'
 import { submittedMessage } from './workspace/thread-draft.ts'
 
 const writeNewChat = (draft: AppModel['newChatDraft'], revision: number, key?: string) => {
@@ -20,6 +20,20 @@ const writeNewChat = (draft: AppModel['newChatDraft'], revision: number, key?: s
     }),
   )
 }
+
+const discardDraft = (key: string, revision: number) =>
+  discardGroupDraft(key).pipe(
+    Command.match({
+      onSuccess: () => AppMessage.SettledNewChatSave({ key, revision, saved: true }),
+      onFailure: (failure) =>
+        AppMessage.SettledNewChatSave({
+          key,
+          revision,
+          saved: false,
+          ...(failure === 'NewerKept' && { newerKept: true }),
+        }),
+    }),
+  )
 
 const staleStart = (start: number | undefined, current: number) =>
   start !== undefined && start !== current
@@ -88,10 +102,10 @@ const submittedGroupChat = AppDef.update('SubmittedChat', ($, { inputId, request
     creating: inputId,
     groupDrafts: { ...groupDrafts, [key]: { draft: null, revision, save: 'Saving', error: null } },
   }).run(
-    writeNewChat(null, revision, key),
+    writeNewChat(draft, revision, key),
     CreateThread.make(request).pipe(
       Command.match({
-        onSuccess: (id) => AppMessage.CreatedThread({ id, pending }),
+        onSuccess: (id) => AppMessage.CreatedThread({ id, pending, submitted: { key, revision } }),
         onFailure: ({ reason }) => AppMessage.RejectedGroupChat({ draft, revision, reason }),
       }),
     ),
@@ -120,6 +134,21 @@ const submittedChat = AppDef.update('SubmittedChat', ($, event) => {
   }
 
   return submittedGroupChat($, event)
+})
+
+export const acceptedGroupChat = AppDef.update('CreatedThread', ($, { submitted }) => {
+  const { groupDrafts } = $.model
+  const entry = submitted && groupDrafts[submitted.key]
+
+  if (!entry || entry.revision !== submitted.revision) {
+    return $.model
+  }
+
+  const { key, revision } = submitted
+
+  return $.evolve({ groupDrafts: { ...groupDrafts, [key]: { ...entry, save: 'Saving' } } }).run(
+    writeNewChat(null, revision, key),
+  )
 })
 
 const rejectedGroupChat = AppDef.update('RejectedGroupChat', ($, { draft, revision, reason }) => {
@@ -169,11 +198,12 @@ const discardedGroupDraft = AppDef.update(
         ...groupDrafts,
         [key]: { ...entry, revision: revision + 1, save: 'Discarding' },
       },
-    }).run(writeNewChat(null, revision + 1, key))
+    }).run(discardDraft(key, revision + 1))
   },
 )
 
-const settledNewChatSave = AppDef.update('SettledNewChatSave', ($, { revision, saved, key }) => {
+const settledNewChatSave = AppDef.update('SettledNewChatSave', ($, event) => {
+  const { revision, saved, key, newerKept } = event
   const save = saved ? 'Saved' : 'Failed'
 
   if (key === undefined) {
@@ -192,7 +222,9 @@ const settledNewChatSave = AppDef.update('SettledNewChatSave', ($, { revision, s
   }
 
   if (!saved) {
-    return $.evolve({ groupDrafts: { ...groupDrafts, [key]: { ...entry, save: 'DiscardFailed' } } })
+    const kept = newerKept ? 'NewerKept' : 'DiscardFailed'
+
+    return $.evolve({ groupDrafts: { ...groupDrafts, [key]: { ...entry, save: kept } } })
   }
 
   const active = matchesTarget(entry.draft, $.model)

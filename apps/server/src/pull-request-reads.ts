@@ -63,7 +63,8 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
   const scope = yield* Effect.scope
   const readAt = new Map<string, number>()
   const answered = new Map<string, boolean>()
-  const requests = new Map<string, 'Auto' | 'MergeTime'>()
+  const requests = new Map<string, 'Auto'>()
+  const mergeTimes = new Set<string>()
   const floors = new Map<string, number>()
   const merges = new Map<string, Merge>()
   const publishing = yield* Semaphore.make(1)
@@ -130,6 +131,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
   const readState = ({ key }: ReadTarget, asked: ReadonlySet<string>): ReadState => ({
     readAt: readAt.get(key),
     request: asked.has(key) ? 'Manual' : requests.get(key),
+    mergeTime: mergeTimes.has(key),
   })
 
   const failed = Effect.fnUntraced(function* (state: Repository, hold: PullRequestHold) {
@@ -157,6 +159,10 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
       }
 
       yield* store.observe(pullRequest)
+
+      if (pullRequest.state !== 'Merged' || pullRequest.mergedAt !== undefined) {
+        mergeTimes.delete(key)
+      }
 
       floors.set(key, Math.max(epoch, floors.get(key) ?? 0))
 
@@ -308,6 +314,8 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
         for (const { key } of selected) {
           requests.delete(key)
 
+          mergeTimes.delete(key)
+
           readAt.set(key, now)
         }
 
@@ -379,19 +387,14 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     },
     requestMergeTime: (id: ThreadId) => {
       for (const [key, link] of store.links(id)) {
-        if (
-          link.dismissed ||
-          link.source !== 'Manual' ||
-          readAt.has(key) ||
-          requests.get(key) === 'MergeTime'
-        ) {
+        if (link.dismissed || link.source !== 'Manual' || mergeTimes.has(key)) {
           continue
         }
 
         const snapshot = store.observation(link)
 
         if (snapshot?.state === 'Merged' && snapshot.mergedAt === undefined) {
-          requests.set(key, 'MergeTime')
+          mergeTimes.add(key)
 
           audience.wake()
         }

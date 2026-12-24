@@ -243,6 +243,7 @@ const projects = <M>(
                     action: (action, ids) =>
                       picked ? picked(project, groupId, action, ids) : toggle,
                     completed: state.groupMenu === key ? lists.completed : [],
+                    disabled: actions.groupingDisabled,
                   })
                 : projectHeading(
                     h,

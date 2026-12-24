@@ -11,8 +11,12 @@ const idle: ReadFacts = { watched: false, urgent: false, activeAt: 0, ended: fal
 const dueAfter = (
   facts: Partial<ReadFacts>,
   elapsed: number,
-  { connected = true, request }: { connected?: boolean; request?: ReadRequest } = {},
-) => readDue({ ...idle, ...facts }, { readAt: now - elapsed, request }, connected, now)
+  {
+    connected = true,
+    request,
+    mergeTime = false,
+  }: { connected?: boolean; request?: ReadRequest; mergeTime?: boolean } = {},
+) => readDue({ ...idle, ...facts }, { readAt: now - elapsed, request, mergeTime }, connected, now)
 
 test.each([
   ['a watched thread', { watched: true }, 30_000],
@@ -33,6 +37,16 @@ test('reads at most every ten minutes without a client and never polls ended pul
     dueAfter({ ended: true, watched: true }, 60 * minute),
     dueAfter({ ended: true }, 1, { request: 'Manual' }),
   ]).toEqual([false, true, false, false, true])
+})
+
+test('retries a missing merge time every ten minutes without a client and never delays another request', () => {
+  const ended = { ended: true }
+
+  expect([
+    dueAfter(ended, 10 * minute - 1, { connected: false, mergeTime: true }),
+    dueAfter(ended, 10 * minute, { connected: false, mergeTime: true }),
+    dueAfter(ended, 1, { request: 'Auto', mergeTime: true }),
+  ]).toEqual([false, true, true])
 })
 
 test('backs off from one to fifteen minutes and lets a person retry all but a known rate limit', () => {

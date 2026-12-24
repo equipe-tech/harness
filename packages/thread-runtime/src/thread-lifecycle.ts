@@ -300,14 +300,16 @@ export const makeThreadLifecycle = (database: string) => {
         ensureLifecycleSchema(sql, database, changing),
         sql.withTransaction(operation(sql)),
       ),
-    ).pipe(Effect.provide(writer), Effect.mapError(workspaceFailure))
+    ).pipe(Effect.provide(writer))
 
   return {
     change: (
       request: LifecycleRequest,
       options: Options = {},
     ): Effect.Effect<ThreadLifecycle, WorkspaceError> =>
-      write(true, (sql) => changeLifecycle(sql, request, options)),
-    wakeDue: (): Effect.Effect<ReadonlyArray<ThreadId>, WorkspaceError> => write(false, wakeDue),
+      write(true, (sql) => changeLifecycle(sql, request, options)).pipe(
+        Effect.mapError(workspaceFailure),
+      ),
+    wakeDue: () => write(false, wakeDue),
   }
 }

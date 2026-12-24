@@ -66,7 +66,7 @@ test('prioritizes the completed group archive review over an earlier lifecycle r
     .expect(panelButton('Undo'))
     .toBeAbsent()
     .click(panelButton('Confirm archive (1)'))
-    .expectExact(issued(ArchiveThread.make({ id: done.id })))
+    .expectExact(issued(ArchiveThread.make({ id: done.id, completedRevision: 'completed' })))
 })
 
 test('reveals the Snooze review when the Inbox triage header starts it from a hidden sidebar', () => {
