@@ -166,20 +166,19 @@ export const decide = Effect.fnUntraced(function* (
     snapshot.mergedAt === undefined ? [] : [snapshot.mergedAt],
   )
 
-  if (times.length > 0) {
-    const user = yield* lastUserActivity(sql, candidate.id)
+  const user = times.length > 0 ? yield* lastUserActivity(sql, candidate.id) : undefined
+  const known = Schema.is(Schema.Natural)(user)
 
-    if (!Schema.is(Schema.Natural)(user)) {
-      return hold('User activity unavailable')
-    }
-
-    if (times.some((merged) => freshMerge(candidate, user, merged))) {
-      return { outcome: 'Complete', reason: 'Merged' }
-    }
+  if (known && times.some((merged) => freshMerge(candidate, user, merged))) {
+    return { outcome: 'Complete', reason: 'Merged' }
   }
 
   if (inactive(candidate, policy, now)) {
     return { outcome: 'Complete', reason: 'Inactivity' }
+  }
+
+  if (times.length > 0 && !known) {
+    return hold('User activity unavailable')
   }
 
   return times.length < manual.length ? 'MissingMergeTime' : undefined
