@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { availableParallelism, tmpdir } from 'node:os'
+import { availableParallelism } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
 import { changedSince, selectTests } from './select-tests.ts'
@@ -11,12 +11,24 @@ import { withTestSlot } from './test-slot.ts'
 const root = resolve(import.meta.dirname, '../..')
 const agentLoop = join(root, 'packages/agent-loop/src')
 
-export const withBundledWorkers = async <A>(
-  run: (workerEnv: Readonly<Record<string, string>>) => Promise<A>,
+type Run<A> = (env: Readonly<Record<string, string>>) => Promise<A>
+
+export const withTemporaryFiles = async <A>(
+  run: (env: { readonly TMPDIR: string }) => Promise<A>,
 ): Promise<A> => {
-  const directory = await mkdtemp(join(tmpdir(), 'harness-test-workers-'))
+  const directory = await mkdtemp('/tmp/harness-test-')
 
   try {
+    return await run({ TMPDIR: directory })
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+}
+
+export const withBundledWorkers = <A>(run: Run<A>): Promise<A> =>
+  withTemporaryFiles(async (env) => {
+    const directory = env.TMPDIR
+
     const [databaseBuild, cellBuild] = await Promise.all([
       Bun.build({
         entrypoints: [join(agentLoop, 'database-worker.ts')],
@@ -43,13 +55,11 @@ export const withBundledWorkers = async <A>(
     }
 
     return await run({
+      ...env,
       HARNESS_TEST_DATABASE_WORKER: Bun.pathToFileURL(join(directory, 'database-worker.js')).href,
       HARNESS_TEST_CELL_WORKER: Bun.pathToFileURL(join(directory, 'cell-worker.js')).href,
     })
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
-}
+  })
 
 const isSuite = (value: string | undefined): value is Suite =>
   value === 'core' || value === 'browser'
@@ -145,7 +155,8 @@ const runSuite = async (
     return await child.exited
   }
 
-  const runFiles = () => (suite === 'browser' ? runCommand({}) : withBundledWorkers(runCommand))
+  const runFiles = () =>
+    suite === 'browser' ? withTemporaryFiles(runCommand) : withBundledWorkers(runCommand)
 
   return files.length > availableParallelism() ? withTestSlot(runFiles) : runFiles()
 }

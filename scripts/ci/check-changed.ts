@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 
 import { Option, Schema } from 'effect'
 
-import { withBundledWorkers } from './run-tests.ts'
+import { withBundledWorkers, withTemporaryFiles } from './run-tests.ts'
 import { selectTests } from './select-tests.ts'
 
 const root = resolve(import.meta.dirname, '../..')
@@ -200,14 +200,20 @@ const main = async () => {
 
   if (browserSelection.files.length > 0) {
     results.push(
-      await runStep(`browser (${String(browserSelection.files.length)} file(s))`, [
-        process.execPath,
-        'test',
-        '--parallel',
-        '--isolate=modules',
-        '--randomize',
-        ...browserSelection.files.map((file) => `./${file}`),
-      ]),
+      await withTemporaryFiles((env) =>
+        runStep(
+          `browser (${String(browserSelection.files.length)} file(s))`,
+          [
+            process.execPath,
+            'test',
+            '--parallel',
+            '--isolate=modules',
+            '--randomize',
+            ...browserSelection.files.map((file) => `./${file}`),
+          ],
+          env,
+        ),
+      ),
     )
   } else {
     results.push({ label: 'browser (skipped - 0 files)', exitCode: 0, output: '' })
