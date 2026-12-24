@@ -13,8 +13,5 @@ export const workerIdentity = <M>(
     ? [name, settings.model, settings.thinking, settings.speed].join(' \u00b7 ')
     : name
 
-  return h.span
-    .class('worker-identity')
-    .attr('title', facts)
-    .children(providerIcon(h, provider), h.span.class('truncate').children(facts))
+  return h.span.class('worker-identity').children(providerIcon(h, provider), h.span.children(facts))
 }

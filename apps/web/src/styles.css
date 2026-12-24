@@ -3929,17 +3929,20 @@ textarea:focus-visible {
 }
 .worker-identity {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-1-5);
   min-width: 0;
   color: var(--ink-text-faint);
   font-size: var(--type-mini-size);
   line-height: var(--type-mini-leading);
+  text-align: start;
+  overflow-wrap: anywhere;
 }
 .worker-identity > .icon {
   flex: none;
   width: var(--space-3);
   height: var(--space-3);
+  margin-block-start: var(--space-0-5);
 }
 .worker-header {
   display: flex;
