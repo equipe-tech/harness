@@ -121,6 +121,7 @@ const turnsInView = (timeline: HTMLElement): typeof TurnsInView.Type | undefined
     (node) => ({
       turn: Number(node.dataset['turn'] ?? node.dataset['continued']),
       top: node.getBoundingClientRect().top - top,
+      bottom: node.getBoundingClientRect().bottom - top,
     }),
   )
 
@@ -130,13 +131,17 @@ const turnsInView = (timeline: HTMLElement): typeof TurnsInView.Type | undefined
     return undefined
   }
 
-  const turnAt = (line: number) => (turns.findLast((turn) => turn.top <= line) ?? earliest).turn
-  const active = turnAt(timeline.clientHeight * readingLine)
+  const line = timeline.clientHeight * readingLine
+  const active = (turns.findLast((turn) => turn.top <= line) ?? earliest).turn
+
+  const visible = turns.filter(
+    (turn) => turn.bottom > start && turn.top < timeline.clientHeight - end,
+  )
 
   return {
     active,
-    first: Math.min(turnAt(start + 1), active),
-    last: Math.max(turnAt(timeline.clientHeight - end), active),
+    first: visible[0]?.turn ?? active,
+    last: visible.at(-1)?.turn ?? active,
   }
 }
 

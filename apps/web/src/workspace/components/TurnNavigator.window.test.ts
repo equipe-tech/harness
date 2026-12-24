@@ -199,3 +199,43 @@ test('keeps a long rail whole, marks every turn in view and jumps to the preview
     ),
   ).toBe(true)
 })
+
+const openShortRail = async () => {
+  const page = await openPage({
+    width: 1060,
+    height: 720,
+    head: '<title>Visible turns</title>',
+    body: '<body data-short data-reading data-completed>',
+    reducedMotion: 'reduce',
+  })
+
+  await page.evaluate(`(() => {
+    window.timeline = document.querySelector('.timeline')
+    window.usable = () => {
+      const { paddingTop, paddingBottom } = getComputedStyle(timeline.querySelector('.timeline-content'))
+      const { top } = timeline.getBoundingClientRect()
+      return { top: top + parseFloat(paddingTop), bottom: top + timeline.clientHeight - parseFloat(paddingBottom) }
+    }
+    window.box = turn => timeline.querySelector('[data-turn="' + turn + '"]').getBoundingClientRect()
+    window.marked = () => [...document.querySelectorAll('.turn-mark')].flatMap((mark, index) =>
+      mark.matches('[data-visible]') ? [index] : [])
+  })()`)
+
+  expect(await waitFor(page, 'timeline.scrollTop > 0 && marked().includes(12)')).toBe(true)
+
+  await page.evaluate('timeline.scrollTop += box(5).bottom - usable().top + 4')
+
+  expect(await waitFor(page, 'marked().includes(3)')).toBe(true)
+
+  return page
+}
+
+test('leaves out a turn that ends above the reading area', async () => {
+  const page = await openShortRail()
+
+  expect(await page.evaluate('box(5).bottom < usable().top && box(7).top > usable().top')).toBe(
+    true,
+  )
+
+  expect(await waitFor(page, 'marked()[0] === 3')).toBe(true)
+})
