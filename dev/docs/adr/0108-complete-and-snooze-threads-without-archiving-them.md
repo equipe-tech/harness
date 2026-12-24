@@ -59,7 +59,7 @@ Both rules respect all undismissed links. An open or draft pull request, an inco
 
 The server checks for live work, uncommitted events, running or stopping background commands and pending command exits. It [inspects the idle checkout](../../../apps/server/src/completion-policy-checkout.ts) and requires agreement with the pull request service. A failed branch check, repository hold or pending merge blocks completion.
 
-A Git checkout must be on a branch with no reported changes, including untracked files and submodule changes. Local commits unreachable from remote-tracking refs block completion unless the remote ref is gone and a matching merged head accounts for the exact tip. A plain project directory can qualify without Git if it has no links.
+A Git checkout must be on a branch with no reported changes, including untracked files and submodule changes. The inspection disables every clean filter configured for the repository or its submodules, because Git would otherwise run that command to compare a file. A filter that cannot be disabled holds the candidate. Local commits unreachable from remote-tracking refs block completion unless the remote ref is gone and a matching merged head accounts for the exact tip. A plain project directory can qualify without Git if it has no links.
 
 The write rechecks the policy revision and values, candidate, saved links and observations, and runtime and pull request readiness. These checks do not lock external Git writers or GitHub. They use local refs and the synchronizer's observations, not a fresh remote query for every decision.
 
