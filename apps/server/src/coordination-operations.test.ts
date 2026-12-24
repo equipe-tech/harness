@@ -9,7 +9,7 @@ import {
   threadCatalogLayer,
   trackThreadRun,
 } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, Layer, Schema } from 'effect'
+import { Context, Deferred, Effect, Fiber, Layer, Schema } from 'effect'
 
 import { makeCoordinationOperations } from './coordination-operations.ts'
 import { run, threadProject } from './scenario.test-utils.ts'
@@ -18,7 +18,7 @@ import { makeThreadChanges } from './thread-changes.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { ThreadOrganization, threadOrganizationLayer } from './thread-organization.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
-import { worktreeReclaimLayer } from './worktree-reclaim.ts'
+import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
 const target = ThreadId.make('client')
 const peer = ThreadId.make('private-peer')
@@ -28,14 +28,21 @@ const denied = { _tag: 'ToolFailure' }
 const fixture = Effect.gen(function* () {
   const { database, cwd: project, id: source } = yield* threadProject
   const catalog = threadCatalogLayer(database)
+  const archiving = yield* Deferred.make<void>()
 
   const services = yield* Layer.build(
     Layer.mergeAll(
-      threadArchiveLayer(database),
+      threadArchiveLayer(database).pipe(
+        Layer.updateService(WorktreeReclaim, (worktrees) => ({
+          ...worktrees,
+          exclusive: (write) =>
+            Effect.andThen(Deferred.succeed(archiving, undefined), worktrees.exclusive(write)),
+        })),
+      ),
       threadOrganizationLayer(database),
       ThreadStore.sqlite(database),
     ).pipe(
-      Layer.provide([worktreeReclaimLayer(), ThreadExecution.readOnly]),
+      Layer.provideMerge([worktreeReclaimLayer(), ThreadExecution.readOnly]),
       Layer.provideMerge(catalog),
       Layer.provide(BunServices.layer),
     ),
@@ -76,7 +83,21 @@ const fixture = Effect.gen(function* () {
 
   yield* coordination.set({ project, change: { _tag: 'Recipient', thread: target, checked: true } })
 
-  return { database, project, source, changes, call, coordination, manage, threads, store }
+  const worktrees = Context.get(services, WorktreeReclaim)
+
+  return {
+    database,
+    project,
+    source,
+    changes,
+    call,
+    coordination,
+    manage,
+    threads,
+    store,
+    worktrees,
+    archiving,
+  }
 })
 
 test('searches only eligible metadata and hides titles and title-derived groups without full history', () =>
@@ -404,6 +425,34 @@ test('requires management and every affected group member before editing or publ
       yield* call('group_threads', ungroup)
 
       expect((yield* coordination.get(project)).groups).toEqual([])
+    }),
+  ))
+
+test('refuses an archive when management is revoked while waiting for worktree access', () =>
+  run(
+    Effect.gen(function* () {
+      const { call, manage, coordination, changes, threads, worktrees, archiving } = yield* fixture
+
+      yield* coordination.set(manage)
+
+      const pending = yield* worktrees.shared(
+        Effect.gen(function* () {
+          const archive = yield* call('organize_thread', {
+            action: 'archive',
+            thread: target,
+          }).pipe(Effect.forkChild())
+
+          yield* Deferred.await(archiving)
+
+          yield* coordination.set({ ...manage, change: { ...manage.change, checked: false } })
+
+          return archive
+        }),
+      )
+
+      expect(yield* Effect.flip(Fiber.join(pending))).toMatchObject(denied)
+      expect(yield* threads.find(target)).toMatchObject({ value: { archivedAt: null } })
+      expect(changes.archiveRevision()).toBe(0)
     }),
   ))
 

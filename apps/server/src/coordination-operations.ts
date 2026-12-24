@@ -380,7 +380,7 @@ export const makeCoordinationOperations = (
     yield* coordination.authorizeOrganization(source, thread)
 
     if (action === 'archive') {
-      yield* archive.archive(thread)
+      yield* archive.archive(thread, source)
 
       changes.publishArchive(thread)
     } else {

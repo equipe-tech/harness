@@ -336,6 +336,18 @@ const management = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, source
   return { project, eligible }
 })
 
+export const authorizeOrganization = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  source: ThreadId,
+  target: ThreadId,
+) {
+  const { eligible } = yield* management(sql, source)
+
+  if (!eligible.has(target)) {
+    return yield* denied()
+  }
+})
+
 const manageGroup = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   source: ThreadId,
@@ -380,13 +392,7 @@ export const makeCoordination = (database: string) => {
   return {
     directory: (source: ThreadId) => read((sql) => directory(sql, source)),
     authorizeOrganization: (source: ThreadId, target: ThreadId) =>
-      read((sql) =>
-        management(sql, source).pipe(
-          Effect.flatMap(({ eligible }) =>
-            eligible.has(target) ? Effect.void : Effect.fail(denied()),
-          ),
-        ),
-      ),
+      read((sql) => authorizeOrganization(sql, source, target)),
     manageGroup: (source: ThreadId, input: Omit<typeof GroupThreads.Type, 'project'>) =>
       write((sql) => manageGroup(sql, source, input)),
     get: (project: string) =>

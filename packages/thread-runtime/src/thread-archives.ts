@@ -6,6 +6,7 @@ import { Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
+import { authorizeOrganization } from './coordination.ts'
 import { onFindError, onUpdateError } from './thread-catalog-error.ts'
 import type { ThreadCatalogError } from './thread-catalog-error.ts'
 import { storedThreadSettings, ThreadSettingsOpenRun } from './thread-settings.ts'
@@ -93,10 +94,14 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
 
   return {
     withWorkers: (id: ThreadId) => members(id).pipe(Effect.mapError(onFindError)),
-    archive: (id: ThreadId, at: number, checkout: string | null = null) =>
+    archive: (id: ThreadId, at: number, checkout: string | null = null, source?: ThreadId) =>
       sql
         .withTransaction(
           Effect.gen(function* () {
+            if (source !== undefined) {
+              yield* authorizeOrganization(sql, source, id)
+            }
+
             yield* ensureEditable(id)
 
             for (const worker of yield* members(id)) {
