@@ -416,3 +416,99 @@ test('startup restores a pending wait even when an unavailable outcome cannot no
     [{ _tag: 'ThreadRequestClosed', request: wait.request, status: 'unavailable' }],
     (thread) => JSON.stringify({ thread, request: 'sent', status: 'unavailable' }),
   ))
+
+const consumedByWait: ReadonlyArray<ThreadEventData> = [
+  {
+    _tag: 'ItemCompleted',
+    runId: wait.runId,
+    responseId: ResponseId.make('joined'),
+    item: {
+      _tag: 'ToolCall',
+      toolCallId: wait.toolCallId,
+      name: 'wait_thread',
+      arguments: { request: wait.request },
+    },
+  },
+  { _tag: 'ToolCallStarted', runId: wait.runId, toolCallId: wait.toolCallId },
+  {
+    _tag: 'ToolCallFinished',
+    runId: wait.runId,
+    toolCallId: wait.toolCallId,
+    outcome: { _tag: 'Completed', content: '{"request":"sent","status":"completed"}' },
+  },
+]
+
+const skipped = { _tag: 'ThreadNotificationSkipped', request: wait.request } as const
+
+test.each([
+  { cause: 'contact is revoked', revoke: 'Contact', later: [], skips: 1 },
+  { cause: 'answer sharing is revoked', revoke: 'Results', later: [], skips: 1 },
+  { cause: 'a skip was already saved', revoke: undefined, later: [skipped], skips: 1 },
+  { cause: 'a wait took the result', revoke: undefined, later: consumedByWait, skips: 0 },
+])('recovery withdraws the queued notification when $cause', ({ revoke, later, skips }) =>
+  run(
+    Effect.gen(function* () {
+      const { database, directory, source, target, policy, project } = yield* projectPair
+      const inputId = InputId.make('outcome:sent')
+
+      yield* policy.set({ project, change: { _tag: 'Grant', field: 'results', checked: true } })
+
+      yield* ThreadStore.use((store) =>
+        store.appendBatch(source, [
+          {
+            _tag: 'ThreadRequested',
+            runId: wait.runId,
+            toolCallId: ToolCallId.make('ask'),
+            request: wait.request,
+            target,
+            text: 'Review.',
+            notify: true,
+          },
+          { ...completed, answer: 'Private.' },
+          {
+            _tag: 'InputQueued',
+            inputId,
+            origin: { thread: target, request: wait.request, kind: 'Outcome' },
+            text: JSON.stringify({
+              thread: target,
+              request: 'sent',
+              status: 'completed',
+              run: 'client-run',
+              answer: 'Private.',
+            }),
+            delivery: 'FollowUp',
+            mentions: [],
+            attachments: [],
+          },
+          ...later,
+        ]),
+      ).pipe(Effect.provide(ThreadStore.sqlite(database)))
+
+      if (revoke === 'Contact') {
+        yield* policy.set({
+          project,
+          change: { _tag: 'Recipient', thread: target, checked: false },
+        })
+      } else if (revoke === 'Results') {
+        yield* policy.set({ project, change: { _tag: 'Grant', field: 'results', checked: false } })
+      }
+
+      const provider = scriptedProvider([])
+      const { store } = yield* requestServer(database, directory, provider)
+
+      const history = yield* pollUntil(
+        store.read(source),
+        (events) =>
+          events.some((event) => event._tag === 'InputWithdrawn') &&
+          events.filter((event) => event._tag === 'ThreadNotificationSkipped').length === skips,
+      )
+
+      expect(history.filter((event) => event._tag === 'InputWithdrawn')).toMatchObject([
+        { inputId },
+      ])
+
+      expect(history.filter((event) => event._tag === 'InputAccepted')).toEqual([])
+      expect(provider.requests).toHaveLength(0)
+    }),
+  ),
+)
