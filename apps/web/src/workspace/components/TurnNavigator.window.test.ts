@@ -148,7 +148,7 @@ test('finishes a smooth rail jump in a short conversation while the latest run f
   expect(await page.evaluate("timeline.querySelector('[data-history-window]')")).toBeNull()
 })
 
-test('keeps a long rail whole, marks every turn in view and jumps to the previewed turn', async () => {
+test('keeps a long rail whole and marks every turn in view', async () => {
   const page = await openPage({
     width: 1060,
     height: 720,
@@ -181,22 +181,6 @@ test('keeps a long rail whole, marks every turn in view and jumps to the preview
 
   expect(
     await waitFor(page, 'marks().filter(mark => mark.matches("[data-visible]")).length > 1'),
-  ).toBe(true)
-
-  await page.click('.turn-rail')
-
-  expect(
-    await waitFor(
-      page,
-      `rail.matches('[data-selecting]') && (() => {
-        const turn = [...timeline.querySelectorAll('[data-turn]')].find(node =>
-          node.querySelector('.user-message')?.textContent.includes(prompt()))
-        return turn && Math.abs(
-          turn.getBoundingClientRect().top - timeline.getBoundingClientRect().top -
-          parseFloat(getComputedStyle(turn).scrollMarginBlockStart)
-        ) < 1
-      })()`,
-    ),
   ).toBe(true)
 })
 
@@ -250,4 +234,35 @@ test('unmarks a turn that a shorter timeline pushes out of view', async () => {
   expect(await waitFor(page, 'box(9).top > usable().bottom && marked().join() === "3"')).toBe(true)
 
   expect(await page.evaluate('before')).toBeGreaterThan(3)
+})
+
+test('previews the turn under the pointer, then jumps to it on click', async () => {
+  const page = await openShortRail()
+
+  await page.evaluate(`(() => {
+    const rail = document.querySelector('.turn-rail')
+    const { top, height } = rail.getBoundingClientRect()
+    rail.dispatchEvent(new PointerEvent('pointermove', { clientY: top + height / 2 }))
+  })()`)
+
+  expect(
+    await waitFor(
+      page,
+      `getComputedStyle(document.querySelector('.turn-preview')).display === 'flex' &&
+       ${currentTurn} === 'Task 6' &&
+       document.querySelector('.turn-position').textContent === '7 / 13'`,
+    ),
+  ).toBe(true)
+
+  await page.click('.turn-rail')
+
+  expect(
+    await waitFor(
+      page,
+      `Math.abs(
+        box(13).top - timeline.getBoundingClientRect().top -
+        parseFloat(getComputedStyle(timeline.querySelector('[data-turn="13"]')).scrollMarginBlockStart)
+      ) < 1`,
+    ),
+  ).toBe(true)
 })
