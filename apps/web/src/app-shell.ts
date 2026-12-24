@@ -76,6 +76,7 @@ export const workerDock = (
       id: coordinator.id,
       list: commandListFor(state, coordinator.id),
       workers: workersOf(workspace.value, coordinator),
+      profiles: coordinator.workerProfiles,
       panel: state.workerPanel,
       now: state.sidebarNow,
       workspace,

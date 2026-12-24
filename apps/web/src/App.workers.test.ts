@@ -173,6 +173,34 @@ test('lists every worker in delegation order on the Overview tab', () => {
   ])
 })
 
+test('names the role and settings of a worker in Overview and above its conversation', () => {
+  const overview = HtmlLocator.role('region', { name: 'All workers' })
+  const details = HtmlLocator.role('group', { name: 'Worker details' })
+  const identity = Locator.text('reviewer \u00b7 gpt-6.2-sol \u00b7 high \u00b7 fast')
+
+  openWorker('Audit src/api')
+    .keepPending('worker')
+    .loaded('thread', {
+      ...detail(coordinator, [done, running, waiting]),
+      workerProfiles: [
+        {
+          id: running.id,
+          name: 'reviewer',
+          settings: { model: 'gpt-6.2-sol', thinking: 'high', speed: 'fast' },
+        },
+      ],
+    })
+    .expect(Locator.inside(details, identity))
+    .toExist()
+    .expect(Locator.inside(details, Locator.text('Audit src/api')))
+    .toExist()
+    .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'Overview' })))
+    .expect(Locator.inside(overview, identity))
+    .toExist()
+    .expect(details)
+    .toBeAbsent()
+})
+
 test('closes only the worker tab and lets the user reopen it from Overview', () => {
   const worker = HtmlLocator.role('button', { name: 'Audit src/api' })
   const tab = Locator.inside(HtmlLocator.role('navigation', { name: 'Environment views' }), worker)

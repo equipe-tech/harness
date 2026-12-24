@@ -1,4 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import type { WorkerProfile } from '@harness/contracts/worker-profile'
 import type { ThreadDetail, ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 import type { View } from 'effect/ui'
@@ -25,6 +26,7 @@ import { commandDetail, commandOverview } from './BackgroundCommands.ts'
 import { conversation } from './Conversation.ts'
 import { backToChat, panelTab, pullRequestBar, pullRequestTabList } from './PullRequestTabs.ts'
 import type { PullRequestTabs } from './PullRequestTabs.ts'
+import { workerIdentity } from './WorkerIdentity.ts'
 
 type Status = ThreadSummary['status']
 
@@ -142,10 +144,18 @@ const workerRow = <M>(
   time: string | undefined,
   current: boolean,
   open: M,
+  profile?: WorkerProfile,
 ) =>
-  h.li
-    .key(worker.id)
-    .children(activityRow(h, { title: worker.title, status: worker.status, time, current, open }))
+  h.li.key(worker.id).children(
+    activityRow(h, {
+      title: worker.title,
+      status: worker.status,
+      time,
+      current,
+      open,
+      identity: profile && workerIdentity(h, worker.provider, profile),
+    }),
+  )
 
 const trayGroupLabels: Partial<Record<Status, string>> = { Running: 'Running', Waiting: 'Waiting' }
 
@@ -246,37 +256,35 @@ const activityTab = <M>(
 
 const overview = <M, R>(
   h: Html.H<M>,
-  { workers, list, panel, now, markRead, environment }: PanelView<M, R>,
+  { workers, profiles, list, panel, now, markRead, environment }: PanelView<M, R>,
   actions: WorkerActions<M>,
 ) =>
-  h.div
-    .class('worker-overview')
-    .children(
-      environment,
-      (workers.length > 0 || !list?.commands.length) &&
-        h.section
-          .attr('aria-label', 'All workers')
-          .children(
-            overviewHeading(h, 'Workers', workers.length),
-            h.ul(
-              workers.map((worker) =>
-                workerRow(
-                  h,
-                  worker,
-                  workerAge(worker, now),
-                  false,
-                  actions.openedWorker(worker.id),
-                ),
-              ),
+  h.div.class('worker-overview').children(
+    environment,
+    (workers.length > 0 || !list?.commands.length) &&
+      h.section.attr('aria-label', 'All workers').children(
+        overviewHeading(h, 'Workers', workers.length),
+        h.ul(
+          workers.map((worker) =>
+            workerRow(
+              h,
+              worker,
+              workerAge(worker, now),
+              false,
+              actions.openedWorker(worker.id),
+              profiles?.find(({ id }) => id === worker.id),
             ),
           ),
-      list && commandOverview(h, { list, panel, now, live: markRead }, actions),
-    )
+        ),
+      ),
+    list && commandOverview(h, { list, panel, now, live: markRead }, actions),
+  )
 
 type PanelView<M, R> = {
   readonly id: ThreadId
   readonly list: CommandList | null
   readonly workers: ReadonlyArray<ThreadSummary>
+  readonly profiles?: ReadonlyArray<WorkerProfile> | undefined
   readonly panel: WorkerPanel
   readonly now: number | null
   readonly workspace: Result<unknown>
@@ -295,6 +303,28 @@ const workerView = <M, R>(h: Html.H<M>, view: PanelView<M, R>, id: ThreadId) => 
         label: 'Worker conversation',
       })
     : workspaceNotice(h, view.workspace, detail, id)
+}
+
+const workerHeader = <M, R>(
+  h: Html.H<M>,
+  { profiles, now }: PanelView<M, R>,
+  worker: ThreadSummary | undefined,
+) => {
+  if (!worker) {
+    return undefined
+  }
+
+  const profile = profiles?.find(({ id }) => id === worker.id)
+  const time = workerTrayTime(worker, now)
+
+  return h.div
+    .class('worker-header')
+    .attrs({ role: 'group', 'aria-label': 'Worker details' })
+    .children(
+      h.h2.class('truncate').attr('title', worker.title).children(worker.title),
+      time !== undefined && h.span.class('worker-age').children(time),
+      profile && workerIdentity(h, worker.provider, profile),
+    )
 }
 
 const panelActions = <M, R>(
@@ -409,6 +439,7 @@ export const workerPanel = <M, R>(
               ),
             panelActions(h, view, actions),
           ),
+          workerHeader(h, view, shown),
           panelBody(h, view, selection, actions),
         ),
     )
