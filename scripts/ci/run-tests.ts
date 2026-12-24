@@ -1,11 +1,12 @@
 #!/usr/bin/env bun
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { availableParallelism, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
 import { changedSince, selectTests } from './select-tests.ts'
 import type { Suite } from './select-tests.ts'
 import { assignShards, durationsPath, parseDurations, parsePlan } from './shards.ts'
+import { withTestSlot } from './test-slot.ts'
 
 const root = resolve(import.meta.dirname, '../..')
 const agentLoop = join(root, 'packages/agent-loop/src')
@@ -144,7 +145,9 @@ const runSuite = async (
     return await child.exited
   }
 
-  return suite === 'browser' ? runCommand({}) : withBundledWorkers(runCommand)
+  const runFiles = () => (suite === 'browser' ? runCommand({}) : withBundledWorkers(runCommand))
+
+  return files.length > availableParallelism() ? withTestSlot(runFiles) : runFiles()
 }
 
 const runDirect = (args: ReadonlyArray<string>): Promise<number> =>
@@ -167,5 +170,7 @@ if (import.meta.main) {
 
   process.exitCode = isSuite(first)
     ? await runSuite(first, index, total, planPath)
-    : await runDirect(args)
+    : await (args.some((arg) => arg.includes('.test.'))
+        ? runDirect(args)
+        : withTestSlot(() => runDirect(args)))
 }
