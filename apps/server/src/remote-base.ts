@@ -1,9 +1,10 @@
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { Checkout } from '@harness/contracts/workspace-rpc'
-import { Effect, Option } from 'effect'
+import { Effect, Option, Redacted } from 'effect'
 
+import { fetchCheckoutBranch } from './checkout-fetch.ts'
 import { defaultRemote, readGitRefs, readGitRemotes } from './checkout-refs.ts'
-import { fetchRemoteBranch, refExists } from './git-checkout.ts'
+import { git, refExists } from './git-checkout.ts'
 import type { BranchNamespace } from './git-checkout.ts'
 
 type NewWorktree = Extract<Checkout, { readonly _tag: 'NewWorktree' }>
@@ -62,13 +63,23 @@ export const fetchBase = (project: string, checkout: Checkout) =>
       Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })),
     )).get(checkout.base)
 
-    const found =
-      source !== undefined &&
-      (yield* fetchRemoteBranch(project, source.remote, source.branch).pipe(
-        Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })),
-      ))
+    if (source === undefined) {
+      return yield* new WorkspaceError({ reason: 'RemoteMissing' })
+    }
 
-    return found
-      ? Option.some(`refs/remotes/${source.remote}/${source.branch}`)
-      : yield* new WorkspaceError({ reason: 'RemoteMissing' })
+    const { remote, branch } = source
+
+    const url = yield* git(project, ['remote', 'get-url', remote]).pipe(
+      Effect.mapError(() => new WorkspaceError({ reason: 'RemoteUnavailable' })),
+    )
+
+    yield* fetchCheckoutBranch(project, branch, { remote, url: Redacted.make(url) }).pipe(
+      Effect.mapError((error) =>
+        error.reason === 'RemoteBranchMissing'
+          ? new WorkspaceError({ reason: 'RemoteMissing' })
+          : error,
+      ),
+    )
+
+    return Option.some(`refs/remotes/${remote}/${branch}`)
   })

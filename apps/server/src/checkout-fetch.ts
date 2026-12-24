@@ -28,7 +28,7 @@ const unreachable = () => new WorkspaceError({ reason: 'RemoteUnavailable' })
 type Source = NonNullable<Effect.Success<ReturnType<typeof fetchSource>>>
 
 export const fetchCheckoutBranch = Effect.fnUntraced(
-  function* (project: string, branch: string, { remote, url }: Source) {
+  function* (project: string, branch: string, { remote, url }: Omit<Source, 'identity'>) {
     const alias = `harness-fetch-${crypto.randomUUID()}:`
     const env: NodeJS.ProcessEnv = gitProcess(project).env
     const index = Number(env.GIT_CONFIG_COUNT ?? 0)

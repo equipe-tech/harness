@@ -15,14 +15,8 @@ const startupFailureCopy = {
 }
 
 const startupFailure = ({ checkout }: CreateThread, reason: keyof typeof startupFailureCopy) => {
-  if (checkout._tag === 'NewWorktree' && checkout.fromRemote === true) {
-    if (reason === 'RemoteMissing') {
-      return `Could not find ${checkout.base} on a Git remote of this project. Push it, then retry, or start a new chat without Start from remote.`
-    }
-
-    if (reason === 'Unavailable') {
-      return 'Could not start from the remote. Check the remote and your access, then retry.'
-    }
+  if (checkout._tag === 'NewWorktree' && reason === 'RemoteMissing') {
+    return `Could not find ${checkout.base} on a Git remote of this project. Push it, then retry, or start a new chat without Start from remote.`
   }
 
   if (checkout._tag !== 'BranchWorktree') {
@@ -43,6 +37,16 @@ const startupFailure = ({ checkout }: CreateThread, reason: keyof typeof startup
     ? 'Another worktree already has this branch. Remove that worktree, then retry.'
     : 'A local branch with this name follows another repository, or another worktree has it. Rename that branch or remove that worktree, then retry.'
 }
+
+const startupRecovery = (
+  h: H,
+  id: ThreadDetail['id'],
+  { checkout }: CreateThread,
+  reason: keyof typeof startupFailureCopy,
+) =>
+  checkout._tag === 'NewWorktree' && reason === 'RemoteUnavailable'
+    ? undefined
+    : checkoutRecovery(h, id, reason)
 
 const promptText = (
   request: CreateThread | undefined,
@@ -85,7 +89,7 @@ export const threadStartup = (
 
   return startingConversation(h, text, {
     failure: startupFailure(startup.request, reason),
-    recovery: checkoutRecovery(h, id, reason),
+    recovery: startupRecovery(h, id, startup.request, reason),
     retry: AppMessage.RetriedStartup({
       id,
       inputId: startup.request.inputId,

@@ -279,6 +279,46 @@ test('starts from the upstream of the base, and offers no source when the remote
   )
 })
 
+test('fetches a remote base without moving a local branch, and never falls back to the cached base', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { project, commitFile, creation, request, worktrees } = yield* scenario
+
+      yield* git(project, ['branch', 'release'])
+
+      yield* git(project, ['push', '--quiet', 'origin', 'release'])
+
+      const local = yield* git(project, ['rev-parse', 'release'])
+      const ahead = yield* commitFile('release', 'ahead.txt', 'from origin')
+
+      yield* git(project, ['push', '--quiet', 'origin', 'release'])
+
+      yield* git(project, ['update-ref', 'refs/heads/release', local])
+
+      yield* git(project, ['config', '--add', 'remote.origin.fetch', '+refs/heads/*:refs/heads/*'])
+
+      const start = (inputId: string) =>
+        creation.create({
+          ...request,
+          inputId: InputId.make(inputId),
+          checkout: { _tag: 'NewWorktree', base: 'release', fromRemote: true },
+        })
+
+      yield* start('mirrored')
+
+      expect(yield* git(project, ['rev-parse', 'refs/heads/release'])).toBe(local)
+      expect(yield* git(project, ['rev-parse', 'refs/remotes/origin/release'])).toBe(ahead)
+
+      yield* git(project, ['remote', 'set-url', 'origin', join(dirname(project), 'offline.git')])
+
+      const placed = yield* worktrees
+
+      expect(yield* Effect.flip(start('offline'))).toMatchObject({ reason: 'RemoteUnavailable' })
+      expect(yield* worktrees).toBe(placed)
+    }),
+  )
+})
+
 test('restores an archived thread detached when another worktree took its branch', async () => {
   await run(
     Effect.gen(function* () {
