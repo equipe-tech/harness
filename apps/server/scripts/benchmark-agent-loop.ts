@@ -389,13 +389,12 @@ const program = Effect.gen(function* () {
   const saved =
     resume === undefined
       ? emptyThreadState
-      : yield* adoptSnapshot(resume, database, group?.actors ?? [{ id: threadId, cwd: project }])
-
-  if (coldResume && saved.turns < 3000) {
-    return yield* Effect.fail(
-      new Error(`--cold-resume requires at least 3000 finished turns, got ${saved.turns}`),
-    )
-  }
+      : yield* adoptSnapshot(
+          resume,
+          database,
+          group?.actors ?? [{ id: threadId, cwd: project }],
+          coldResume,
+        )
 
   yield* benchmark(database, project, home, saved, group).pipe(
     Effect.provideService(Statement.CurrentTransformer, agentStatements.transformer),

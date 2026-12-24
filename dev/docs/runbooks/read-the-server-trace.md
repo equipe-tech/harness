@@ -269,7 +269,7 @@ bun apps/server/scripts/benchmark-agent-loop.ts --tool simulated \
   --cold-resume "$SNAPSHOTS/agent-loop-simulated-3200.sqlite"
 ```
 
-`--cold-resume` checks for at least 3,000 completed turns in the copied database, not just in its name. It accepts only `--tool` and `--cell-worker` alongside the snapshot path. For real cells, use `--tool code-mode` in both commands and the corresponding `agent-loop-code-mode-3200.sqlite` file.
+`--cold-resume` checks for at least 3,000 successful turns in the copied database, not just in its name. Failed runs retain their turn numbers but do not count toward the minimum. It accepts only `--tool` and `--cell-worker` alongside the snapshot path. For real cells, use `--tool code-mode` in both commands and the corresponding `agent-loop-code-mode-3200.sqlite` file.
 
 Check `saved_turns` in `start`. The single `cold_resume` line measures turn 3,201 alone (`window: 1`, `run_turns: 1`). Compare `resume_first_turn.turn_ms`, `agent_statements` and `history_tail_payload_rows` with matching request digests. The process has no in-memory history or warm cell worker. Saved checkpoints stay available. Timing starts at submission, after process startup, snapshot copying and database setup. The OS file cache may be warm. Use separate processes for a latency distribution, not the percentiles of one turn.
 

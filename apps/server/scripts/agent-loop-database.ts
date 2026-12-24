@@ -119,10 +119,12 @@ type Target = { readonly id: ThreadId; readonly cwd: string }
 
 const readThreadStates = (db: Database) =>
   db
-    .query<Omit<SavedThreadState, 'threads'>, []>(
+    .query<Omit<SavedThreadState, 'threads'> & { successfulTurns: number }, []>(
       `SELECT COUNT(e.sequence) AS events,
         COALESCE(SUM(json_extract(e.payload, '$._tag') = 'HistoryCompacted'), 0) AS compactions,
-        COALESCE(SUM(json_extract(e.payload, '$._tag') = 'RunEnded'), 0) AS turns
+        COUNT(*) FILTER (WHERE json_extract(e.payload, '$._tag') = 'RunEnded') AS turns,
+        COUNT(*) FILTER (WHERE json_extract(e.payload, '$._tag') = 'RunEnded'
+          AND json_type(e.payload, '$.failure') IS NULL) AS successfulTurns
       FROM threads AS t LEFT JOIN thread_events AS e ON e.thread_id = t.id
       GROUP BY t.id`,
     )
@@ -139,7 +141,15 @@ export const eventTriggers = (database: string) => {
     .map(({ name }) => name)
 }
 
-export const adoptSnapshot = (snapshot: string, database: string, targets: ReadonlyArray<Target>) =>
+const compatibleThreadCount = (threads: number, targets: number) =>
+  targets > 0 && (threads === 1 || threads === targets)
+
+export const adoptSnapshot = (
+  snapshot: string,
+  database: string,
+  targets: ReadonlyArray<Target>,
+  coldResume: boolean,
+) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
 
@@ -157,7 +167,7 @@ export const adoptSnapshot = (snapshot: string, database: string, targets: Reado
     const [first] = states
     const threads = states.length
 
-    if (targets.length === 0 || (threads !== 1 && threads !== targets.length)) {
+    if (!compatibleThreadCount(threads, targets.length)) {
       return yield* Effect.fail(
         new Error(`${snapshot} has ${threads} threads, expected ${targets.length} threads`),
       )
@@ -178,6 +188,14 @@ export const adoptSnapshot = (snapshot: string, database: string, targets: Reado
       return yield* Effect.fail(new Error(`${snapshot} has no finished turn`))
     }
 
+    if (coldResume && first.successfulTurns < 3000) {
+      return yield* Effect.fail(
+        new Error(
+          `--cold-resume requires at least 3000 successful turns, got ${first.successfulTurns}`,
+        ),
+      )
+    }
+
     const move = db.query('UPDATE threads SET cwd = ? WHERE id = ?')
 
     const relocate = db.transaction(() => {
@@ -196,7 +214,7 @@ export const adoptSnapshot = (snapshot: string, database: string, targets: Reado
       return yield* Effect.fail(new Error(`${snapshot} has no thread ${missing}`))
     }
 
-    return { threads, ...first }
+    return { threads, turns: first.turns, events: first.events, compactions: first.compactions }
   })
 
 export const databaseBytes = (database: string) => ({
