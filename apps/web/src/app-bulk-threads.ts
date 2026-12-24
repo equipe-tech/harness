@@ -147,6 +147,11 @@ export const bulkThreadUpdates = {
       ? $.evolve({ bulkThreads: null })
       : $.model,
   ),
+  PagedBulkThreads: AppDef.update('PagedBulkThreads', ($, { request, page }) =>
+    request === $.model.bulkThreadSequence
+      ? $.evolve({ bulkThreads: (batch) => batch && { ...batch, page } })
+      : $.model,
+  ),
   SettledBulkRead: AppDef.update('SettledBulkRead', ($, { request, id, error }) =>
     $.evolve({
       bulkThreads: (batch) =>
