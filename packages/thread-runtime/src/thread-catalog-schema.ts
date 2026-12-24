@@ -7,6 +7,7 @@ import { migrateSavedProjects } from './saved-projects.ts'
 import { createTaskWorktrees } from './task-worktrees.ts'
 import { migrateThreadArchives } from './thread-archives.ts'
 import { migrateThreadBranches } from './thread-branches.ts'
+import { healGroups } from './thread-groups.ts'
 import { migrateThreadOrganization } from './thread-organization.ts'
 import { migrateThreadStorage } from './thread-storage.ts'
 import { migrateWorkspaceSettings } from './workspace-settings.ts'
@@ -149,4 +150,6 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
         }),
       )
     }
+
+    yield* healGroups(sql).pipe(Effect.ignore({ log: 'Warn' }))
   })
