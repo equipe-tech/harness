@@ -204,6 +204,24 @@ test('names the role and settings of a worker in Overview and above its conversa
     .toBeAbsent()
 })
 
+test('stops counting run time above the conversation of a finished worker', () => {
+  const details = HtmlLocator.role('group', { name: 'Worker details' })
+
+  const finished = {
+    ...running,
+    status: 'Done' as const,
+    runStartedAt: 5000,
+    lastActivityAt: 20_000,
+  }
+
+  openWorker('Audit src/api')
+    .keepPending('worker')
+    .loaded('workspace', { ...workspace, threads: [coordinator, waiting, finished, done] })
+    .subscription('sidebar-clock', AppMessage.UpdatedSidebarTime({ now: 80_000 }))
+    .expect(Locator.inside(details, Locator.text('Last active 1m ago')))
+    .toExist()
+})
+
 test('closes only the worker tab and lets the user reopen it from Overview', () => {
   const worker = HtmlLocator.role('button', { name: 'Audit src/api' })
   const tab = Locator.inside(HtmlLocator.role('navigation', { name: 'Environment views' }), worker)

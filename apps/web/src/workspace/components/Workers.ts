@@ -18,7 +18,7 @@ import { commandGlyph, sameCommand, targetOf } from '../background-commands.ts'
 import type { CommandList, CommandTarget } from '../background-commands.ts'
 import { activityAge } from '../thread-summary.ts'
 import { workingElapsed } from '../work-summary.ts'
-import { panelWidthLimits, showsPullRequest, shownWorker } from '../worker-panel.ts'
+import { isActiveWorker, panelWidthLimits, showsPullRequest, shownWorker } from '../worker-panel.ts'
 import type { WorkerPanel } from '../worker-panel.ts'
 import { workspaceNotice } from '../workspace-notice.ts'
 import { activityRow, overviewHeading, trayHeading } from './ActivityRow.ts'
@@ -127,7 +127,9 @@ const workerAge = (worker: ThreadSummary, now: number | null) =>
     : activityAge(worker.lastActivityAt, now)
 
 const workerTrayTime = (worker: ThreadSummary, now: number | null) => {
-  const elapsed = workingElapsed(worker.runStartedAt ?? null, now)
+  const elapsed = isActiveWorker(worker)
+    ? workingElapsed(worker.runStartedAt ?? null, now)
+    : undefined
 
   if (elapsed !== undefined) {
     return elapsed
