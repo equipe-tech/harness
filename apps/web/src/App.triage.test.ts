@@ -233,6 +233,30 @@ test('a late completion never moves a user who left the thread and came back', (
   })
 })
 
+test('a visit to Settings cancels the advance of a pending answer or completion', () => {
+  for (const visit of [
+    AppMessage.OpenedSettings(),
+    AppMessage.OpenedServerSettings(),
+    AppMessage.PickedSettingsArea({ area: 'Threads' }),
+    AppMessage.OpenedProjectSettings({ project: '/one' }),
+  ]) {
+    const answered = triaging([first, second, third], second)
+      .send(submitted)
+      .send(visit)
+      .send(AppMessage.ClosedSettings())
+      .send(settled(true))
+
+    expect(answered.model.selected).toBe(ThreadId.make('second'))
+
+    const completed = completing([...results], result)
+      .send(visit)
+      .send(AppMessage.ClosedSettings())
+      .resolve(ChangeThreadLifecycle, receipt)
+
+    expect(completed.model.selected).toBe(ThreadId.make('result'))
+  }
+})
+
 test('does not acknowledge a result hidden behind the overview', () => {
   const story = Story.start(AppNoDeps, { selected: result.id })
     .loaded('workspace', { preview: false, threads: [result] })
