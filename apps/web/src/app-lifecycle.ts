@@ -132,6 +132,7 @@ const startedLifecycle = { ...closedMenus, bulkThreads: null, groupError: null }
 const send = ($: Update, batch: LifecycleBatch, writes: ReadonlyArray<LifecycleRequest>) =>
   $.evolve({
     ...startedLifecycle,
+    selected: selectedId($.queries.workspace, $.model, $.props.selected) ?? $.model.selected,
     lifecycleRequest: batch.request,
     lifecycleBatch: { ...batch, offset: 0, phase: writes.length ? 'Pending' : 'Results' },
     ...(!batch.undo && { selection: null }),

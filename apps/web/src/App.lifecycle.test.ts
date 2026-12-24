@@ -217,6 +217,30 @@ test('advances after completion, not after failure or manual navigation', () => 
   expect(moved.model.selected).toBe(third.id)
 })
 
+test('keeps a conversation opened by default after Complete unless the user moves on', () => {
+  const done = { ...workspace, threads: [{ ...first, lifecycle: completed }, second, third] }
+
+  const complete = () =>
+    Story.start(AppNoDeps, { selected: null })
+      .loaded('workspace', workspace)
+      .loaded('thread', threadDetail(first))
+      .send(ask('Complete'))
+      .keepPending(ChangeThreadLifecycle)
+
+  const kept = complete().loaded('workspace', done).resolve(ChangeThreadLifecycle, completed)
+
+  expect(kept.model.selected).toBe(first.id)
+
+  const moved = complete()
+    .send(AppMessage.PickedThread({ id: second.id }))
+    .resolve(RememberThread, undefined)
+    .loaded('workspace', done)
+    .loaded('thread', threadDetail(second))
+    .resolve(ChangeThreadLifecycle, completed)
+
+  expect(moved.model.selected).toBe(second.id)
+})
+
 test('ignores late lifecycle messages and keeps archive undo independent', () => {
   const story = start()
     .given((model) => ({
