@@ -9,10 +9,16 @@
 .inbox-overview {
   display: flex;
   flex-direction: column;
-  gap: var(--space-6);
   padding: var(--space-2) var(--space-1) var(--space-6);
   overflow-y: auto;
   scrollbar-width: thin;
+}
+
+.inbox-queue {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-6);
 }
 
 .inbox-overview h2 {

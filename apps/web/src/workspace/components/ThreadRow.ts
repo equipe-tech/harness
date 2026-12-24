@@ -246,7 +246,7 @@ const item = <M>(
     .key(`thread:${thread.id}`)
     .class(tree ? 'thread-item tree-row' : 'thread-item activity-row')
     .attrs({
-      'data-sidebar-key': `thread:${thread.id}`,
+      'data-window-key': `thread:${thread.id}`,
       'data-thread-id': thread.id,
       'data-project': thread.project,
       'aria-posinset': String(position),

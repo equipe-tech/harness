@@ -12,6 +12,7 @@ import { statusGroups } from '../sidebar-order.ts'
 import { activityAge } from '../thread-summary.ts'
 import { inboxHeading } from './Inbox.ts'
 import { rowPullRequest } from './PullRequestMark.ts'
+import { threadSections } from './ThreadSections.ts'
 
 type Overview = {
   readonly queue: ReadonlyArray<ThreadSummary>
@@ -30,27 +31,36 @@ const overviewRow = <M>(
   thread: ThreadSummary,
   { previews, now, badges }: Overview,
   picked: (id: ThreadId) => M,
+  position: number,
+  count: number,
 ) => {
   const { id, title, projectName, lastActivityAt } = thread
   const badge = badges[id]
 
-  return h.li.key(id).children(
-    h.button
-      .class('inbox-row')
-      .attrs({ type: 'button', 'data-inbox-thread': id })
-      .on('click', picked(id))
-      .children(
-        h.span.class('inbox-row-title').children(title),
-        h.span.class('inbox-row-text').children(inboxText(thread, previews)),
-        badge && rowPullRequest(h, badge, true),
-        h.span.class('inbox-row-project').children(projectName),
-        h.span
-          .class('inbox-row-age')
-          .children(
-            lastActivityAt === null || now === null ? '' : activityAge(lastActivityAt, now),
-          ),
-      ),
-  )
+  return h.li
+    .key(id)
+    .attrs({
+      'data-window-key': `thread:${id}`,
+      'aria-posinset': String(position),
+      'aria-setsize': String(count),
+    })
+    .children(
+      h.button
+        .class('inbox-row')
+        .attrs({ type: 'button', 'data-inbox-thread': id })
+        .on('click', picked(id))
+        .children(
+          h.span.class('inbox-row-title').children(title),
+          h.span.class('inbox-row-text').children(inboxText(thread, previews)),
+          badge && rowPullRequest(h, badge, true),
+          h.span.class('inbox-row-project').children(projectName),
+          h.span
+            .class('inbox-row-age')
+            .children(
+              lastActivityAt === null || now === null ? '' : activityAge(lastActivityAt, now),
+            ),
+        ),
+    )
 }
 
 const summary = (queue: ReadonlyArray<ThreadSummary>) => {
@@ -82,21 +92,26 @@ export const inboxOverview = <M>(
     ),
     h.div.class('inbox-overview').children(
       queue.length === 0 && h.p.class('inbox-empty').children('All caught up.'),
-      statusGroups(queue).map(({ status, threads }) =>
-        h.section
-          .key(status)
-          .attr('data-status', status)
-          .children(
-            h.h2.children(
-              threadStatus(h, status),
-              inboxHeading(status),
-              h.span.class('inbox-count').children(String(threads.length)),
-            ),
-            h.ul
-              .attr('role', 'list')
-              .children(threads.map((thread) => overviewRow(h, thread, overview, picked))),
-          ),
-      ),
+      queue.length > 0 &&
+        threadSections(h, {
+          key: 'inbox',
+          surface: 'Inbox',
+          kind: 'sections',
+          element: h.div.class('inbox-queue'),
+          sections: statusGroups(queue).map(({ status, threads }) => ({
+            key: status,
+            element: h.section.attr('data-status', status),
+            heading: () =>
+              h.h2.children(
+                threadStatus(h, status),
+                inboxHeading(status),
+                h.span.class('inbox-count').children(String(threads.length)),
+              ),
+            threads,
+            row: (thread, position, count) =>
+              overviewRow(h, thread, overview, picked, position, count),
+          })),
+        }),
     ),
   ]
 }
