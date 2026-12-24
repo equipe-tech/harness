@@ -221,20 +221,32 @@ export const offersBranches = (checkout: ProjectCheckout, choice: Checkout | und
   choice._tag === 'BranchWorktree' ||
   choice._tag === 'Worktree'
 
-const modeHints = new Map([
-  ['worktree:new', 'Keeps your checkout untouched'],
-  ['worktree:remote', 'Fetches the latest commits of the base branch'],
-])
+const isRemoteStart = (choice: Checkout | undefined) =>
+  choice?._tag === 'NewWorktree' && choice.fromRemote === true
 
-const checkoutModes = ({ branches, remoteBases }: ProjectCheckout, base: string | null) => {
+const checkoutModes = (
+  { branches, remoteBases }: ProjectCheckout,
+  choice: Checkout | undefined,
+  base: string | null,
+) => {
+  const hasRemote = base !== null && remoteBases?.includes(base) === true
+
   if (branches.length === 0) {
-    return [{ value: 'current', label: 'Current checkout', group: 'mode' }]
+    return [{ value: 'current', label: 'Current checkout', hint: undefined }]
   }
 
   return [
-    { value: 'worktree:new', label: 'New worktree', group: 'mode' },
-    ...(base !== null && remoteBases?.includes(base) === true
-      ? [{ value: 'worktree:remote', label: 'Start from remote', group: 'mode' }]
+    { value: 'worktree:new', label: 'New worktree', hint: 'Keeps your checkout untouched' },
+    ...(hasRemote || isRemoteStart(choice)
+      ? [
+          {
+            value: 'worktree:remote',
+            label: 'Start from remote',
+            hint: hasRemote
+              ? 'Fetches the latest commits of the base branch'
+              : 'No Git remote for this base branch',
+          },
+        ]
       : []),
   ]
 }
@@ -255,7 +267,7 @@ const isChecked = (
     case 'worktree:new':
       return model.newWorktree
     case 'worktree:remote':
-      return choice?._tag === 'NewWorktree' && choice.fromRemote === true
+      return isRemoteStart(choice)
     default:
       return base !== null && value === `branch:${base}`
   }
@@ -273,6 +285,7 @@ export const branchMenu = (
   const naming = hasBranches && canNameWorktree(model)
   const placeholder = naming ? 'Search branches or name a new branch' : 'Search branches'
   const { label, detail } = branchLabel(checkout, model, choice)
+  const modes = checkoutModes(checkout, choice, base)
 
   const exactName =
     naming && isWorktreeName(state.search) && !checkout.branches.includes(state.search)
@@ -285,7 +298,7 @@ export const branchMenu = (
       label: branch,
       group: 'branches',
     })),
-    ...checkoutModes(checkout, base),
+    ...modes.map(({ value, label }) => ({ value, label, group: 'mode' })),
     ...(exactName !== null
       ? [
           {
@@ -300,6 +313,7 @@ export const branchMenu = (
       : []),
   ]
 
+  const hintOf = (value: string) => modes.find((mode) => mode.value === value)?.hint
   const checked = (value: string) => isChecked(value, model, choice, base)
 
   return Combobox(h, {
@@ -367,12 +381,12 @@ export const branchMenu = (
                         .attr('aria-checked', checked(value) ? 'true' : 'false')
                         .children(
                           icon(h, value.startsWith('branch:') ? 'branch' : 'worktree'),
-                          modeHints.has(value)
+                          hintOf(value) !== undefined
                             ? h.span
                                 .class('menu-text')
                                 .children(
                                   h.span(text),
-                                  h.span.class('menu-hint').children(modeHints.get(value)),
+                                  h.span.class('menu-hint').children(hintOf(value)),
                                 )
                             : h.span.class('truncate').children(text),
                           checked(value) && h.span.class('menu-check').children(icon(h, 'check')),

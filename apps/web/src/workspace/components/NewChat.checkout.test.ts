@@ -119,29 +119,27 @@ test('blocks a missing worktree until a listed branch replaces it', () => {
   })
 })
 
+const openedBranches = (saved: NewChatDraft, remoteBases: ReadonlyArray<string>) =>
+  HtmlScene.start(NewChatNoDeps, { ...props, draft: saved })
+    .loaded('newChat', choices)
+    .loaded('checkout', { ...checkout, remoteBases })
+    .expectMount(
+      ChipEditor({
+        value: saved.message,
+        readOnly: false,
+        acceptsImages: false,
+        autofocus: true,
+      }),
+    )
+    .childEmit(Combobox, 'branch', ComboboxEvents.RequestedOpen({ reason: 'trigger-press' }))
+
+const remoteOption = HtmlLocator.role('option', { name: /^Start from remote/ })
+
 test('starts from the remote only when picked for a base with a remote', () => {
-  const opened = (loaded: ProjectCheckout) =>
-    HtmlScene.start(NewChatNoDeps, { ...props, draft })
-      .loaded('newChat', choices)
-      .loaded('checkout', loaded)
-      .expectMount(
-        ChipEditor({
-          value: draft.message,
-          readOnly: false,
-          acceptsImages: false,
-          autofocus: true,
-        }),
-      )
-      .childEmit(Combobox, 'branch', ComboboxEvents.RequestedOpen({ reason: 'trigger-press' }))
+  openedBranches(draft, ['main']).expect(remoteOption).toBeAbsent()
 
-  const option = HtmlLocator.role('option', { name: /^Start from remote/ })
-
-  opened({ ...checkout, remoteBases: ['main'] })
-    .expect(option)
-    .toBeAbsent()
-
-  const view = opened({ ...checkout, remoteBases: ['release'] })
-    .expect(option)
+  const view = openedBranches(draft, ['release'])
+    .expect(remoteOption)
     .toHaveAttribute('aria-checked', 'false')
     .childEmit(Combobox, 'branch', checkoutPicked('worktree:remote'))
     .emitted(NewChatEvents.ChangedDraft({ draft: { ...draft, fromRemote: true } }))
@@ -154,6 +152,28 @@ test('starts from the remote only when picked for a base with a remote', () => {
     name: 'feature/login',
     fromRemote: true,
   })
+})
+
+test('keeps a saved remote start after its remote is gone until the user turns it off', () => {
+  const saved = { ...draft, fromRemote: true }
+  const local = { _tag: 'NewWorktree', base: 'release', name: 'feature/login' }
+
+  const kept = openedBranches(saved, []).keydown(editor, 'Enter').expectExact(CreateThread)
+
+  expect(kept.pending.at(-1)?.command.args).toHaveProperty('checkout', {
+    ...local,
+    fromRemote: true,
+  })
+
+  const cleared = openedBranches(saved, [])
+    .expect(remoteOption)
+    .toHaveAttribute('aria-checked', 'true')
+    .childEmit(Combobox, 'branch', checkoutPicked('worktree:remote'))
+    .emitted(NewChatEvents.ChangedDraft({ draft }))
+    .keydown(editor, 'Enter')
+    .expectExact(CreateThread)
+
+  expect(cleared.pending.at(-1)?.command.args).toHaveProperty('checkout', local)
 })
 
 test('requires an explicit current checkout pick when no branches remain', () => {
