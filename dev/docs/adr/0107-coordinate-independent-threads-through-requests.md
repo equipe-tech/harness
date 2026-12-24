@@ -75,6 +75,12 @@ Keep organization separate from delivery. `tools.group_threads` changes membersh
 - Only user-initiated coordinator runs can issue new requests. Runs started by requests or notifications may delegate workers but cannot start a request chain. Reject self-addressing and a wait that would close a cycle, including a request queued behind a waiting run. Limit outstanding requests to eight per sender and 32 per project before reserving work.
 - These rules govern Harness tools, not access through the [operating system](0019-run-tools-without-approvals-or-a-sandbox.md). Sharing a checkout does not isolate edits. A new project worktree does not carry the uncommitted changes of an [isolated worker's snapshot](0103-isolate-a-worker-in-its-own-worktree.md).
 
+### Compatibility and rollback
+
+- A client announces that it understands requests with the `x-harness-thread-requests` header. Without it, the server sends requests and agent input as attributed assistant text and withholds their raw events. An already open older tab or CLI keeps working and never shows agent input as user text.
+- The first recorded request is a one-way boundary for the thread database. An older server cannot decode the request events, so a sender history does not open. It opens a recipient history but ignores the input origin, so it treats agent input as user input and can run queued agent input with user authority. Do not run an older server against such a database. Disabling coordination does not reverse this.
+- Rollback restores a backup from before the first request, as the [runbook](../runbooks/roll-back-before-thread-requests.md) describes. There is no down migration.
+
 ## Invariants
 
 - Replaying a start after reservation or a send after acceptance creates neither a second thread nor a second input.

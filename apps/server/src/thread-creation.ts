@@ -31,7 +31,7 @@ import { skillMentionsBeforeCheckout } from './skills.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { automaticBranchName } from './thread-naming.ts'
 import type { ProjectNameSuggestion } from './thread-naming.ts'
-import { recoverThreadCheckout } from './thread-recovery.ts'
+import { recoverThreadCheckout, releasePlacementLocks } from './thread-recovery.ts'
 import { placementError, threadStartup } from './thread-startup.ts'
 import { allocateWorktree, unlockPlacedWorktree } from './worktree-allocation.ts'
 import { WorktreeReclaim, worktreeRoot } from './worktree-reclaim.ts'
@@ -423,6 +423,14 @@ export const threadCreationLayer = <E>(
 
           return id
         }).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.scoped)
+
+      yield* releasePlacementLocks(catalog, reclaim).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning('Could not read committed thread placements.', { error }),
+        ),
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.forkIn(scope),
+      )
 
       return yield* threadStartup(
         catalog,

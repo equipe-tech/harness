@@ -142,6 +142,8 @@ export const threadFailureReadHeader = 'x-harness-thread-failure-read'
 
 export const threadPatchHeader = 'x-harness-thread-patch'
 
+export const threadRequestsHeader = 'x-harness-thread-requests'
+
 export const ThreadFrame = Schema.TaggedUnion({
   Detail: { thread: ThreadDetail },
   Patch: {

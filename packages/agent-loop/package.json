@@ -11,6 +11,7 @@
     "./context-memory": "./src/context-memory.ts",
     "./database-path": "./src/database-path.ts",
     "./directory-instructions": "./src/directory-instructions.ts",
+    "./event-text": "./src/event-text.ts",
     "./history-compaction": "./src/history-compaction.ts",
     "./model-provider": "./src/model-provider.ts",
     "./quota-ledger": "./src/quota-ledger.ts",

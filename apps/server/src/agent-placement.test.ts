@@ -7,7 +7,7 @@ import { threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Fiber, Layer, Option } from 'effect'
 
 import { git, localBranches } from './git-checkout.ts'
-import { run } from './scenario.test-utils.ts'
+import { pollUntil, run } from './scenario.test-utils.ts'
 import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
@@ -37,7 +37,10 @@ const restart = ({
   root,
   execution,
   reclaim,
-}: Effect.Success<ReturnType<typeof placement>>) =>
+}: Pick<
+  Effect.Success<ReturnType<typeof placement>>,
+  'database' | 'provider' | 'project' | 'root' | 'execution' | 'reclaim'
+>) =>
   Layer.build(
     threadCreationLayer(
       () => provider.layer,
@@ -354,7 +357,7 @@ test('rejects a revoked start before repairing a missing saved checkout', () =>
     }),
   ))
 
-const reservedBranch = Effect.fnUntraced(function* () {
+const reservation = Effect.fnUntraced(function* () {
   const scenario = yield* agentPlacement()
   const { input, project, threads, root } = scenario
   const request = { ...input, checkout: { ...input.checkout, name: 'client' } }
@@ -371,15 +374,51 @@ const reservedBranch = Effect.fnUntraced(function* () {
 
   yield* git(project, ['update-ref', '--create-reflog', '-m', token, 'refs/heads/client', head, ''])
 
+  return { ...scenario, allocation, path, token, request }
+})
+
+const commitPlacement = Effect.fnUntraced(function* (
+  {
+    threads,
+    project,
+    request,
+    allocation,
+    path,
+    source,
+  }: Effect.Success<ReturnType<typeof reservation>>,
+  reason: string,
+) {
+  yield* git(project, ['worktree', 'add', '--lock', '--reason', reason, path, 'client'])
+
+  yield* threads.create({
+    cwd: path,
+    project,
+    systemPrompt: 'Review',
+    model: 'stub',
+    thinking: 'low',
+    speed: 'standard',
+    startId: target,
+    origin: request.inputId,
+    agent: { source, allocation, title: 'Review' },
+  })
+})
+
+const locks = (project: string) =>
+  Effect.map(git(project, ['worktree', 'list', '--porcelain']), (list) =>
+    list.split('\n').filter((line) => line.startsWith('locked')),
+  )
+
+const reservedBranch = Effect.fnUntraced(function* () {
+  const scenario = yield* reservation()
   const creation = yield* restart(scenario)
 
   if (!creation.placeAgent) {
     return yield* Effect.die('Expected internal placement')
   }
 
-  const replay = creation.placeAgent(target, request, 'Review', scenario.source)
+  const replay = creation.placeAgent(target, scenario.request, 'Review', scenario.source)
 
-  return { ...scenario, allocation, path, token, request, replay }
+  return { ...scenario, replay }
 })
 
 test('resumes a named branch created before Git registered its reserved worktree', () =>
@@ -417,35 +456,54 @@ test.each([
 ])('replays catalog placement with a $owner lock', ({ owner, expected }) =>
   run(
     Effect.gen(function* () {
-      const { threads, project, request, allocation, path, token, source, replay } =
-        yield* reservedBranch()
+      const scenario = yield* reservedBranch()
+      const { threads, project, request, token, replay } = scenario
 
-      const reason = owner === 'placement' ? token : 'user'
-
-      yield* git(project, ['worktree', 'add', '--lock', '--reason', reason, path, 'client'])
-
-      yield* threads.create({
-        cwd: path,
-        project,
-        systemPrompt: 'Review',
-        model: 'stub',
-        thinking: 'low',
-        speed: 'standard',
-        startId: target,
-        origin: request.inputId,
-        agent: { source, allocation, title: 'Review' },
-      })
+      yield* commitPlacement(scenario, owner === 'placement' ? token : 'user')
 
       yield* replay
 
-      const list = yield* git(project, ['worktree', 'list', '--porcelain'])
-
-      expect(list.split('\n').filter((line) => line.startsWith('locked'))).toEqual([...expected])
+      expect(yield* locks(project)).toEqual([...expected])
 
       expect(yield* threads.starts.reserveAgent(target, request)).toEqual({
         _tag: 'Saved',
         allocation: null,
       })
+    }),
+  ),
+)
+
+test.each([
+  { closed: 'revoked', owner: 'placement', expected: [] },
+  { closed: 'archived', owner: 'placement', expected: [] },
+  { closed: 'revoked', owner: 'user', expected: ['locked user'] },
+])('startup settles the $owner lock when the recipient is $closed without placing it', (scene) =>
+  run(
+    Effect.gen(function* () {
+      const scenario = yield* reservation()
+      const { threads, project, policy, request, token, source, path } = scenario
+
+      yield* commitPlacement(scenario, scene.owner === 'placement' ? token : 'user')
+
+      yield* git(path, ['switch', '-c', 'moved'])
+
+      if (scene.closed === 'archived') {
+        yield* threads.archives.archive(target, 1)
+      } else {
+        yield* policy.set({ project, change: { _tag: 'RevokeStart', source, target } })
+      }
+
+      expect(yield* locks(project)).toHaveLength(1)
+
+      yield* restart(scenario)
+
+      yield* pollUntil(
+        threads.starts.reserveAgent(target, request),
+        (start) => start._tag === 'Saved' && start.allocation === null,
+      )
+
+      expect(yield* locks(project)).toEqual([...scene.expected])
+      expect(yield* git(path, ['branch', '--show-current'])).toBe('moved')
     }),
   ),
 )

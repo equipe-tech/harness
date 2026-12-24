@@ -1,6 +1,10 @@
 import { inputRun } from '@harness/agent-loop/run-cancellation'
 import { pendingThreadWaits } from '@harness/agent-loop/thread-coordination'
-import { hasQueuedUserInput, submittedInput } from '@harness/agent-loop/thread-projections'
+import {
+  hasQueuedUserInput,
+  isQueuedInput,
+  submittedInput,
+} from '@harness/agent-loop/thread-projections'
 import { requestOutcome, requestWaited } from '@harness/agent-loop/thread-requests'
 import type { RequestOutcome, ThreadRequest } from '@harness/agent-loop/thread-requests'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
@@ -114,8 +118,12 @@ export const makeRequestDelivery = (
   const prepare = Effect.fnUntraced(function* (delivery: Delivery) {
     const {
       source,
-      intent: { target, create, title },
+      intent: { target, request, create, title },
     } = delivery
+
+    if (!delivery.placed && submittedInput(yield* store.read(target), request)) {
+      delivery.placed = true
+    }
 
     if (!delivery.placed && create && title) {
       yield* policy.access(source)
@@ -274,6 +282,13 @@ export const makeRequestDelivery = (
     return true
   })
 
+  const withdrawNotification = ({ source, intent: { target, request } }: Delivery) =>
+    services.cancelAgent(source, notificationId(request), {
+      source: target,
+      queuedOnly: true,
+      outcomeOf: request,
+    })
+
   const finish = Effect.fnUntraced(function* (
     delivery: Delivery,
     history: ReadonlyArray<ThreadEvent>,
@@ -290,6 +305,10 @@ export const makeRequestDelivery = (
     }
 
     if (delivered(history, intent) || outcome.status === 'unavailable') {
+      if (isQueuedInput(history, notificationId(intent.request))) {
+        yield* withdrawNotification(delivery)
+      }
+
       return true
     }
 
@@ -298,11 +317,14 @@ export const makeRequestDelivery = (
     }
 
     return yield* notify(delivery, history, outcome).pipe(
-      Effect.catchIf(permanent, () => {
-        return store
-          .append(source, { _tag: 'ThreadNotificationSkipped', request: intent.request })
-          .pipe(Effect.as(true))
-      }),
+      Effect.catchIf(permanent, () =>
+        withdrawNotification(delivery).pipe(
+          Effect.andThen(
+            store.append(source, { _tag: 'ThreadNotificationSkipped', request: intent.request }),
+          ),
+          Effect.as(true),
+        ),
+      ),
     )
   })
 
