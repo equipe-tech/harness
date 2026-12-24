@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 
-import { Effect } from 'effect'
+import { Clock, Effect } from 'effect'
+import { TestClock } from 'effect/testing'
 
 import { pooledPrelude } from './cell-prelude.ts'
 import { compileCellRuntime } from './cell-runtime.ts'
@@ -9,33 +10,74 @@ import { makeCellVmCache } from './cell-vm.ts'
 const preludeFilename = 'cell-prelude.js'
 
 test('reuses the same QuickJS VM after a clean reset and clears guest state', async () => {
-  const { wasm } = await Effect.runPromise(compileCellRuntime)
+  const observed = await Effect.runPromise(
+    Effect.gen(function* () {
+      const { wasm } = yield* compileCellRuntime
+      const clock = yield* Clock.Clock
+      const cache = makeCellVmCache(clock)
 
-  const cache = makeCellVmCache()
+      return yield* Effect.promise(async () => {
+        const first = await cache.acquire(wasm, '[]', pooledPrelude.source, preludeFilename)
 
-  try {
-    const first = await cache.acquire(wasm, '[]', pooledPrelude.source, preludeFilename)
+        const write = first.vm.evalCode('globalThis.marker = 7')
 
-    const write = first.vm.evalCode('globalThis.marker = 7')
+        write.dispose()
 
-    write.dispose()
+        return { wasm, cache, first }
+      }).pipe(
+        Effect.flatMap(({ wasm: module, cache: vmCache, first }) =>
+          Effect.gen(function* () {
+            yield* TestClock.adjust('500 millis')
 
-    cache.reset()
+            const firstNow = first.vm.evalCode('performance.now()')
+            const firstElapsed = firstNow.toNumber()
 
-    const second = await cache.acquire(wasm, '[]', pooledPrelude.source, preludeFilename)
+            firstNow.dispose()
 
-    expect(second.vm).toBe(first.vm)
+            vmCache.reset()
 
-    const markerType = second.vm.evalCode('typeof globalThis.marker')
+            yield* TestClock.adjust('500 millis')
 
-    try {
-      expect(markerType.toString()).toBe('undefined')
-    } finally {
-      markerType.dispose()
-    }
-  } finally {
-    cache.clear()
-  }
+            const second = yield* Effect.promise(() =>
+              vmCache.acquire(module, '[]', pooledPrelude.source, preludeFilename),
+            )
+
+            const markerHandle = second.vm.evalCode('typeof globalThis.marker')
+            const startHandle = second.vm.evalCode('performance.now()')
+
+            yield* TestClock.adjust('12500 micros')
+
+            const laterHandle = second.vm.evalCode('performance.now()')
+
+            const result = {
+              reused: second.vm === first.vm,
+              firstElapsed,
+              markerType: markerHandle.toString(),
+              secondStart: startHandle.toNumber(),
+              secondLater: laterHandle.toNumber(),
+            }
+
+            markerHandle.dispose()
+
+            startHandle.dispose()
+
+            laterHandle.dispose()
+
+            return result
+          }),
+        ),
+        Effect.ensuring(Effect.sync(() => cache.clear())),
+      )
+    }).pipe(Effect.provide(TestClock.layer())),
+  )
+
+  expect(observed).toEqual({
+    reused: true,
+    firstElapsed: 500,
+    markerType: 'undefined',
+    secondStart: 0,
+    secondLater: 12.5,
+  })
 })
 
 test('evicts and replaces a QuickJS VM whose linear memory exceeds the reuse cap', async () => {

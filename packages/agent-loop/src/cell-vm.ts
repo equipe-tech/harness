@@ -1,3 +1,4 @@
+import { Clock } from 'effect'
 import { QuickJS } from 'quickjs-wasi'
 import type { HostFunction, JSValueHandle, Snapshot } from 'quickjs-wasi'
 
@@ -5,6 +6,10 @@ export const cellMemoryLimit = 32 * 1024 * 1024
 
 const maxReusableMemory = 2 * 1024 * 1024
 const maxResets = 1024
+const wasiErrnoSuccess = 0
+const wasiErrnoNoSys = 52
+const wasiClockRealtime = 0
+const wasiClockMonotonic = 1
 
 type CellVmCallbacks = {
   readonly interrupted: () => boolean
@@ -75,13 +80,42 @@ const createReusableVm = async (
   wasm: WebAssembly.Module,
   names: string,
   compiledPrelude: Uint8Array,
+  clock: Clock.Clock,
 ): Promise<ReusableVm> => {
   let current: CellVmCallbacks | undefined
+  let cellStartNs: bigint | undefined
+
+  const readClock = (clockId: number) => {
+    if (clockId === wasiClockRealtime) {
+      return clock.currentTimeNanosUnsafe()
+    }
+
+    if (clockId !== wasiClockMonotonic) {
+      return undefined
+    }
+
+    const elapsed = cellStartNs === undefined ? 0n : clock.monotonicTimeNanosUnsafe() - cellStartNs
+
+    return elapsed > 0n ? elapsed : 0n
+  }
 
   const vm = await QuickJS.create({
     wasm,
     memoryLimit: cellMemoryLimit,
     interruptHandler: () => current?.interrupted() ?? false,
+    wasi: (memory: WebAssembly.Memory) => ({
+      clock_time_get: (clockId: number, _precision: bigint, resultPtr: number) => {
+        const timeNs = readClock(clockId)
+
+        if (timeNs === undefined) {
+          return wasiErrnoNoSys
+        }
+
+        new DataView(memory.buffer).setBigUint64(resultPtr, timeNs, true)
+
+        return wasiErrnoSuccess
+      },
+    }),
   })
 
   const idle = idleCallbacks(vm)
@@ -134,6 +168,8 @@ const createReusableVm = async (
 
     current = idle
 
+    cellStartNs = undefined
+
     render.dispose()
 
     flush.dispose()
@@ -143,6 +179,8 @@ const createReusableVm = async (
 
   const reset = () => {
     current = idle
+
+    cellStartNs = undefined
 
     if (disposed || resets >= maxResets) {
       dispose()
@@ -182,20 +220,24 @@ const createReusableVm = async (
   return {
     wasm,
     names,
-    lease: () => ({
-      vm,
-      render,
-      flush,
-      bind: (callbacks) => {
-        current = callbacks
-      },
-    }),
+    lease: () => {
+      cellStartNs = clock.monotonicTimeNanosUnsafe()
+
+      return {
+        vm,
+        render,
+        flush,
+        bind: (callbacks) => {
+          current = callbacks
+        },
+      }
+    },
     reset,
     dispose,
   }
 }
 
-export const makeCellVmCache = () => {
+export const makeCellVmCache = (clock: Clock.Clock = Clock.Clock.defaultValue()) => {
   let compiledPrelude: Uint8Array | undefined
   let cached: ReusableVm | undefined
 
@@ -226,7 +268,7 @@ export const makeCellVmCache = () => {
     if (!cached) {
       const bytecode = await compilePrelude(wasm, preludeSource, preludeFilename)
 
-      cached = await createReusableVm(wasm, names, bytecode)
+      cached = await createReusableVm(wasm, names, bytecode, clock)
     }
 
     return cached.lease()
