@@ -192,3 +192,21 @@
     display: none;
   }
 }
+
+@media (max-width: 760px) {
+  .sheet-header > .triage {
+    grid-row: 2;
+    grid-column: 4 / -1;
+    justify-self: end;
+    margin: 0;
+  }
+
+  .sheet-header:has(> .triage) .title-where {
+    grid-column: 3;
+  }
+
+  .sheet-header:has(> .title-pull-request) > .triage {
+    grid-row: 3;
+    grid-column: 1 / -1;
+  }
+}
