@@ -315,10 +315,15 @@ export const recordStart = Effect.fnUntraced(function* (
   }
 })
 
+const sharesHistory = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, source: ThreadId) {
+  const owner = yield* memoryOwner(sql, source)
+
+  return owner?.enabled === true && owner.history === 'All'
+})
+
 const directory = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, source: ThreadId) {
   const { project } = yield* authority(sql, source)
-  const owner = yield* memoryOwner(sql, source)
-  const shared = owner?.enabled && owner.history === 'All'
+  const shared = yield* sharesHistory(sql, source)
   const ids = permitted(sql, project, source)
 
   const rows = yield* sql<{
@@ -379,6 +384,16 @@ export const authorizeOrganization = Effect.fnUntraced(function* (
   }
 })
 
+const checksMetadata = ({
+  action,
+  name,
+  expectedName,
+  expectedIcon,
+}: Omit<typeof GroupThreads.Type, 'project'>) =>
+  expectedName !== undefined ||
+  expectedIcon !== undefined ||
+  (action === 'ungroup' && name !== undefined)
+
 const manageGroup = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   source: ThreadId,
@@ -397,6 +412,10 @@ const manageGroup = Effect.fnUntraced(function* (
     if (affected && !threads.every((id) => eligible.has(id))) {
       return yield* denied()
     }
+  }
+
+  if (checksMetadata(input) && !(yield* sharesHistory(sql, source))) {
+    return yield* denied()
   }
 
   return yield* editGroup(sql, { ...input, project })

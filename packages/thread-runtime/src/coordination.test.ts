@@ -548,6 +548,80 @@ test('revokes a single start by origin without a global grant or a regrant on re
     expect(yield* Effect.flip(reopened.started(peer, other))).toMatchObject(unauthorized)
   }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise))
 
+test('an agent cannot confirm a guessed group name or icon until the project shares full history', () =>
+  Effect.gen(function* () {
+    const { catalog, source, target, coordination } = yield* fixture
+    const threads = [target]
+
+    yield* coordination.set(enable)
+
+    yield* coordination.set(grant('manage'))
+
+    yield* coordination.set(recipient(target))
+
+    const { groups } = yield* coordination.group({
+      project,
+      action: 'create',
+      name: 'Layoffs',
+      icon: 'alert',
+      threads,
+    })
+
+    const group = groups[0]?.id ?? 'missing'
+    const rename = { action: 'rename', group, name: 'Public' } as const
+
+    const reasons = Effect.forEach(
+      [
+        { ...rename, expectedName: 'Layoffs' },
+        { ...rename, expectedName: 'Hiring' },
+        { ...rename, expectedIcon: 'alert' },
+        { ...rename, expectedIcon: 'bolt' },
+        { action: 'ungroup', group, threads, name: 'Layoffs' },
+        { action: 'ungroup', group, threads, name: 'Hiring' },
+      ] as const,
+      (input) =>
+        coordination.manageGroup(source, input).pipe(
+          Effect.flip,
+          Effect.map(({ reason }) => reason),
+        ),
+    )
+
+    expect(yield* reasons).toEqual([
+      'Unauthorized',
+      'Unauthorized',
+      'Unauthorized',
+      'Unauthorized',
+      'Unauthorized',
+      'Unauthorized',
+    ])
+
+    expect((yield* coordination.get(project)).groups).toEqual([
+      { id: group, name: 'Layoffs', icon: 'alert', threads: [target] },
+    ])
+
+    const { version } = yield* catalog.memory.read(project)
+
+    yield* catalog.memory.update({
+      project,
+      version,
+      change: { _tag: 'Configure', policy: { enabled: true, history: 'All', workers: false } },
+    })
+
+    const guess = coordination.manageGroup(source, { ...rename, expectedName: 'Hiring' })
+
+    expect(yield* Effect.flip(guess)).toMatchObject({ reason: 'InvalidSettings' })
+
+    yield* coordination.manageGroup(source, {
+      ...rename,
+      expectedName: 'Layoffs',
+      expectedIcon: 'alert',
+    })
+
+    expect((yield* coordination.get(project)).groups).toEqual([
+      { id: group, name: 'Public', icon: 'alert', threads: [target] },
+    ])
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise))
+
 test('ungroup rejects an old confirmation even when the member count is unchanged', () =>
   Effect.gen(function* () {
     const { source, target, create, coordination, filename } = yield* fixture
