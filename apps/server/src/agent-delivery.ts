@@ -1,5 +1,6 @@
 import type { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { exclusiveAgentRun, inputRun } from '@harness/agent-loop/run-cancellation'
+import type { AgentRequester } from '@harness/agent-loop/run-cancellation'
 import { pendingThreadWaits, threadWaitReady } from '@harness/agent-loop/thread-coordination'
 import { isAgentInputDenied, AgentInputGuard, matchInput } from '@harness/agent-loop/thread-input'
 import type { CoordinationGuard } from '@harness/agent-loop/thread-input'
@@ -41,7 +42,7 @@ export type AgentDelivery = {
   readonly cancelAgent?: (
     id: ThreadId,
     inputId: InputId,
-    requester?: { readonly source: ThreadId; readonly queuedOnly?: boolean },
+    requester?: AgentRequester,
   ) => Effect.Effect<'unchanged' | 'withdrawn' | 'cancelled', WorkspaceError>
 }
 

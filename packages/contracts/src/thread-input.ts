@@ -79,3 +79,8 @@ export const CreateThread = Schema.Struct({
 }).check(inputContent)
 
 export type CreateThread = typeof CreateThread.Type
+
+export const CreateThreadInGroup = Schema.Struct({
+  ...CreateThread.fields,
+  group: ThreadGroup.fields.id,
+}).check(inputContent)

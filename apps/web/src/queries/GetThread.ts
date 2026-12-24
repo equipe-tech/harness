@@ -1,5 +1,5 @@
 import { ThreadId } from '@harness/contracts/ids'
-import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { threadRequestsHeader, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema, Stream } from 'effect'
 import { Query } from 'effect/ui'
 
@@ -26,7 +26,7 @@ export class GetThread extends Query.StreamService<GetThread>()('workspace/GetTh
       return ({ id, preview }) => {
         const source = preview
           ? Stream.fromEffect(
-              client.GetThread({ id }).pipe(
+              client.GetThread({ id }, { headers: { [threadRequestsHeader]: '1' } }).pipe(
                 Effect.mapError(workspaceFailure),
                 Effect.filterOrFail(
                   (detail) => detail.id === id,

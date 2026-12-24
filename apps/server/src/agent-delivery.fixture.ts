@@ -1,6 +1,7 @@
 import { expect } from 'bun:test'
 
 import { BunServices } from '@effect/platform-bun'
+import type { AgentRequester } from '@harness/agent-loop/run-cancellation'
 import type { ThreadCoordination } from '@harness/agent-loop/thread-coordination'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
@@ -90,7 +91,7 @@ export const deliveryFixture = (
       append: (events: ReadonlyArray<ThreadEventData>) => store.appendBatch(id, events),
       submit: (permission: Effect.Effect<void, WorkspaceError> = Effect.void) =>
         submitAgent(id, inputId, text, origin, permission),
-      cancel: (target = inputId) => cancelAgent(id, target),
+      cancel: (target = inputId, requester?: AgentRequester) => cancelAgent(id, target, requester),
       resume: resumeAgent(id),
       recover: (permission: Effect.Effect<void, WorkspaceError> = authorize) =>
         resumeAcceptedAgent(id, inputId, permission),

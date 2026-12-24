@@ -444,9 +444,9 @@ export const makeCoordinationOperations = (
           return yield* unavailable()
         }
 
-        yield* organization.rename(thread, input.title)
+        yield* organization.rename(thread, input.title, source)
       } else {
-        yield* organization.pin(thread, action === 'pin')
+        yield* organization.pin(thread, action === 'pin', source)
       }
 
       changes.publish(thread, 'Interactive')

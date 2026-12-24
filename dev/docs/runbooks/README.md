@@ -17,6 +17,7 @@ Record execution scope, timing, evidence, and results in the approved issue or p
 | Desktop | [Publish a stable desktop release](publish-desktop.md) | Rehearse, sign, verify and distribute the desktop app |
 | Thread catalog | [Downgrade below code mode only](downgrade-before-code-mode-only.md) | Restore `tool_mode` so that an older build can open the thread database |
 | Thread catalog | [Downgrade below thread completion and snooze](downgrade-before-thread-lifecycle.md) | Disable completion rules and wake snoozes that an older build cannot honor |
+| Thread database | [Roll back before thread requests](roll-back-before-thread-requests.md) | Back up before the first thread request, drain requests, and restore an older build |
 | Local server | [Read the server trace](read-the-server-trace.md) | Find which thread, tool call, model response, or command process used time, CPU, memory, or disk |
 
 ## Write a runbook

@@ -25,7 +25,7 @@ const peer = ThreadId.make('private-peer')
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))
 const denied = { _tag: 'ToolFailure' }
 
-const fixture = Effect.gen(function* () {
+const manageable = Effect.fnUntraced(function* (beforeWrite: Effect.Effect<void> = Effect.void) {
   const { database, cwd: project, id: source } = yield* threadProject
   const catalog = threadCatalogLayer(database)
   const archiving = yield* Deferred.make<void>()
@@ -64,9 +64,15 @@ const fixture = Effect.gen(function* () {
 
   const changes = makeThreadChanges()
 
+  const organization = Context.get(services, ThreadOrganization)
+
   const execute = makeCoordinationOperations(
     database,
-    Context.get(services, ThreadOrganization),
+    {
+      ...organization,
+      rename: (...args) => Effect.andThen(beforeWrite, organization.rename(...args)),
+      pin: (...args) => Effect.andThen(beforeWrite, organization.pin(...args)),
+    },
     Context.get(services, ThreadArchive),
     changes,
   )
@@ -99,6 +105,8 @@ const fixture = Effect.gen(function* () {
     archiving,
   }
 })
+
+const fixture = manageable()
 
 test('searches only eligible metadata and hides titles and title-derived groups without full history', () =>
   run(
@@ -441,6 +449,41 @@ test('requires management and every affected group member before editing or publ
       expect((yield* coordination.get(project)).groups).toEqual([])
     }),
   ))
+
+test.each([{ action: 'rename', title: 'Client update' }, { action: 'pin' }])(
+  'refuses to $action when management is revoked just before the write',
+  (edit) =>
+    run(
+      Effect.gen(function* () {
+        const revoked = yield* Deferred.make<Effect.Effect<void>>()
+
+        const { call, manage, coordination, database } = yield* manageable(
+          Effect.flatten(Deferred.await(revoked)),
+        )
+
+        yield* coordination.set(manage)
+
+        yield* Deferred.succeed(
+          revoked,
+          coordination
+            .set({ ...manage, change: { ...manage.change, checked: false } })
+            .pipe(Effect.orDie, Effect.asVoid),
+        )
+
+        const read = WorkspaceReader.use((reader) => reader.GetThread({ id: target })).pipe(
+          Effect.provide(localWorkspace(database)),
+        )
+
+        const before = yield* read
+
+        expect(
+          yield* Effect.flip(call('organize_thread', { ...edit, thread: target })),
+        ).toMatchObject(denied)
+
+        expect(yield* read).toEqual(before)
+      }),
+    ),
+)
 
 test('refuses an archive when management is revoked while waiting for worktree access', () =>
   run(

@@ -124,7 +124,11 @@ test('uses smaller reads only when the local server advertises thread sessions',
   )
 
   expect(calls).toMatchObject([
-    { tag: 'GetThread', payload: { id: 'saved' } },
+    {
+      tag: 'GetThread',
+      payload: { id: 'saved' },
+      headers: [['x-harness-thread-requests', '1']],
+    },
     { tag: 'GetNewChat' },
     { tag: 'GetThreadSession', payload: { id: 'saved' } },
     { tag: 'GetThreadOptions', payload: { includeAccounts: false } },
