@@ -97,7 +97,12 @@ test('keeps the workers of an older catalog writable and new read-only workers r
     Effect.runPromise,
   )
 
-  const writable = { readOnly: false, readOnlyTools: undefined, systemPrompt: 'Prompt.' }
+  const writable = {
+    readOnly: false,
+    readOnlyTools: undefined,
+    systemPrompt:
+      'Prompt.\n\n# Worker\n\nYou are a worker. Your coordinator, another agent, gave you this task. You cannot see its conversation. If you need a decision, call ask, and the coordinator answers. Your final message is the result that it receives. State what you did, what you checked, and what you could not verify.\n\nHarness does not wake a worker, so completion "resume" is not available to you. Wait for a long command in this turn: start it with exec_command and collect it with write_stdin, using a long yield_time_ms.',
+  }
 
   expect(result).toEqual([
     writable,
@@ -106,7 +111,7 @@ test('keeps the workers of an older catalog writable and new read-only workers r
       readOnly: true,
       readOnlyTools: true,
       systemPrompt:
-        'Prompt.\n\n# Worker role: readonly\n\nYou are a read-only worker. You have no shell and cannot change files. Report what you could not verify.',
+        'Prompt.\n\n# Worker\n\nYou are a worker. Your coordinator, another agent, gave you this task. You cannot see its conversation. If you need a decision, call ask, and the coordinator answers. Your final message is the result that it receives. State what you did, what you checked, and what you could not verify.\n\n# Worker role: readonly\n\nYou are a read-only worker. You have no shell and cannot change files. Report what you could not verify.',
     },
   ])
 })

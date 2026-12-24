@@ -89,7 +89,7 @@ const toOutput = (result: CommandResult): typeof CommandOutput.Type => ({
 const execTool = compileTool({
   name: 'exec_command',
   description:
-    'Run a shell command. Use stream_stdin or tty for input. Poll result.session_id with write_stdin. Jobs started with & end when the shell exits.',
+    'Run a shell command. For CI, deploys, and other long waits, see background_command. Use stream_stdin or tty for input. Poll result.session_id with write_stdin. Jobs started with & end when the shell exits.',
   lockMode: 'exclusive',
   yieldOnStop: true,
   outputSchema: CommandOutput,
@@ -165,11 +165,19 @@ const writeTool = compileTool({
 const backgroundCommandTool = compileTool({
   name: 'background_command',
   description:
-    'Run across turns without stdin. Timeout in seconds. Default notify; resume wakes the agent. Output snapshots the last 50 KiB/2000 lines.',
+    'Run across turns without stdin. Timeout in seconds. Default notify, which does not wake you. For CI, deploys, and other long waits, a coordinator sets completion resume and a timeout, then ends its turn. Harness then wakes it on exit, but not if the command is stopped or a later run fails or is cancelled. Workers cannot use resume. Output snapshots the last 50 KiB/2000 lines.',
   inputSchema: BackgroundInput,
   outputSchema: BackgroundOutput,
   lockMode: ({ action }) => (action === 'start' || action === 'stop' ? 'exclusive' : 'none'),
   yieldOnStop: true,
+})
+
+const resumeNotice =
+  'Finish any independent work, then end your turn. Do not poll. Harness wakes you when this command exits, but not if the command is stopped or a later run fails or is cancelled.'
+
+const workerResume = new ToolFailure({
+  message:
+    'Harness does not wake a worker, so completion "resume" is not available. Run the command with exec_command and collect it with write_stdin in this turn.',
 })
 
 export const makeCommandTools = Effect.gen(function* () {
@@ -249,7 +257,11 @@ export const makeCommandTools = Effect.gen(function* () {
     const { threadId, runId } = context
 
     if (args.action === 'start') {
-      return sessions.startBackground(
+      if (args.completion === 'resume' && context.worker) {
+        return workerResume
+      }
+
+      const start = sessions.startBackground(
         args,
         context,
         (command) =>
@@ -261,6 +273,10 @@ export const makeCommandTools = Effect.gen(function* () {
           }).pipe(Effect.asVoid),
         stop,
       )
+
+      return args.completion === 'resume'
+        ? Effect.map(start, (command) => ({ ...command, next: resumeNotice }))
+        : start
     }
 
     const invoke = () =>
