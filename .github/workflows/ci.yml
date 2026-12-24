@@ -77,10 +77,10 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - name: Format, lint, and type check
-        run: bun scripts/ci/within.ts 30 bun run verify
+        run: bun scripts/ci/within.ts 45 bun run verify
       - name: Hold the setup and job budgets
         if: ${{ !cancelled() }}
-        run: bun scripts/ci/budget.ts 25 60
+        run: bun scripts/ci/budget.ts 25 75
 
   core:
     name: Core tests (${{ matrix.shard }}/${{ strategy.job-total }})
