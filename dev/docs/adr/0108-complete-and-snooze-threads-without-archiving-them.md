@@ -28,7 +28,7 @@ The [catalog](../../../packages/thread-runtime/src/thread-catalog-schema.ts) sto
 | Wake | `Active` | Snoozed only. |
 | Never auto-complete or Use project settings | Same state with the new preference | The preference survives completion, snooze, reopen and wake. |
 
-Lifecycle changes do not change history, the read sequence, pin, group, permissions, workers or checkout. They neither stop nor resume execution. Archive takes precedence and suspends deadline processing. Unarchive preserves the lifecycle and original deadline. An overdue snooze can then expire. There is no automatic archive, deletion or retention period for completed threads.
+Lifecycle changes do not change history, the read sequence, pin, group, permissions, workers or checkout. They neither stop nor resume execution. Archive takes precedence and suspends deadline processing. Archiving a reviewed completion uses `ArchiveCompletedThread`, which archives only at the reviewed revision. It is a separate RPC because an older server ignores an unknown payload field and would archive unconditionally. That server rejects the unknown request instead, nothing is archived, and the browser asks the user to update the server. Unarchive preserves the lifecycle and original deadline. An overdue snooze can then expire. There is no automatic archive, deletion or retention period for completed threads.
 
 ### Write contract
 

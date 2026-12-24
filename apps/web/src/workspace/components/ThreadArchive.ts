@@ -11,7 +11,11 @@ import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
 
-import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import {
+  requireServerSupport,
+  WorkspaceClient,
+  workspaceFailure,
+} from '../services/WorkspaceClient.ts'
 
 export class ArchiveThread extends Command.Service<ArchiveThread>()('workspace/ArchiveThread', {
   args: { id: ThreadId, completedRevision: Schema.optionalKey(Schema.NonEmptyString) },
@@ -22,10 +26,10 @@ export class ArchiveThread extends Command.Service<ArchiveThread>()('workspace/A
     Effect.gen(function* () {
       const client = yield* WorkspaceClient
 
-      return (request) =>
-        client
-          .ArchiveThread({ ...request, withRevision: true })
-          .pipe(Effect.mapError(workspaceFailure))
+      return ({ id, completedRevision }) =>
+        completedRevision === undefined
+          ? client.ArchiveThread({ id, withRevision: true }).pipe(Effect.mapError(workspaceFailure))
+          : requireServerSupport(client.ArchiveCompletedThread({ id, completedRevision }))
     }),
   )
 }
@@ -138,6 +142,8 @@ export const threadChangeFailureText = (
       return `Stop the run before you ${change} this thread.`
     case 'DeletionChanged':
       return 'This thread changed. Review it and confirm again.'
+    case 'ServerOutdated':
+      return 'Not archived. Update the Harness server to archive completed threads.'
     case 'Busy':
       return 'This thread is busy. Try again in a moment.'
     case 'Unauthorized':

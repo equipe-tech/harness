@@ -52,7 +52,7 @@ import { ContinueWithModel, QuotaPause, SetQuotaResume } from './quota-resume.ts
 import { ServerStatus } from './server-status.ts'
 import { WorkspaceRecovery } from './server-trace.ts'
 import { GetThreadAlertPreviews } from './thread-alert-preview.ts'
-import { ArchiveThread, UnarchiveThread } from './thread-archive.ts'
+import { ArchiveCompletedThread, ArchiveThread, UnarchiveThread } from './thread-archive.ts'
 import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
 import { RecordedAt, ThreadEvent, ThreadSequence } from './thread-event.ts'
 import { CreateThread, SubmitThreadInput } from './thread-input.ts'
@@ -408,6 +408,7 @@ export const WorkspaceRpc = RpcGroup.make(
     error: WorkspaceError,
   }),
   ArchiveThread,
+  ArchiveCompletedThread,
   UnarchiveThread,
   Rpc.make('RenameThread', {
     payload: { id: ThreadId, title: ThreadTitle },

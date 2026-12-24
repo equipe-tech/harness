@@ -255,13 +255,20 @@ export const workspaceHandlers = (live: boolean, port: number) =>
               Effect.tap((id) => folders.restoreThreadProject(id)),
               Effect.tap(changed),
             ),
-          ArchiveThread: ({ id, withRevision, completedRevision }) =>
-            archive.archive(id, { completedRevision }).pipe(
+          ArchiveThread: ({ id, withRevision }) =>
+            archive.archive(id).pipe(
               Effect.map((worktree) => {
                 const revision = execution.changes.publishArchive(id)
 
                 return withRevision ? { revision, worktree } : worktree
               }),
+            ),
+          ArchiveCompletedThread: ({ id, completedRevision }) =>
+            archive.archive(id, { completedRevision }).pipe(
+              Effect.map((worktree) => ({
+                revision: execution.changes.publishArchive(id),
+                worktree,
+              })),
             ),
           UnarchiveThread: ({ id, withRevision }) =>
             archive.unarchive(id).pipe(

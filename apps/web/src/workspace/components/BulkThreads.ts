@@ -11,6 +11,7 @@ import type { BulkPlan, BulkThreads } from '../bulk-threads.ts'
 import { counted } from '../count-label.ts'
 import { lifecycleChoices } from '../lifecycle-choices.ts'
 import type { SidebarSelection } from '../sidebar-selection.ts'
+import { threadChangeFailureText } from './ThreadArchive.ts'
 
 type H = Html.H<typeof AppMessage.Type>
 
@@ -56,6 +57,10 @@ const resultLabel = (result: BulkThreads['results'][number] | undefined) => {
 
   if (result.pending) {
     return 'Pending'
+  }
+
+  if (result.error === 'ServerOutdated') {
+    return threadChangeFailureText(result.error, 'archive')
   }
 
   return result.error === null ? 'Succeeded' : `Failed: ${result.error}`
