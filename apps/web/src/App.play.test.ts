@@ -2629,8 +2629,6 @@ test('stays on an answered thread when its question is cancelled before the serv
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
-const heading = (name: string) => HtmlLocator.role('heading', { name })
-
 test('restores an answer typed before stepping to another question and back', async () => {
   await Effect.gen(function* () {
     const first = asking('first', 1)
@@ -2654,7 +2652,7 @@ test('restores an answer typed before stepping to another question and back', as
 
     yield* play.click(HtmlLocator.role('button', { name: 'Next in queue' }))
 
-    yield* play.expect(heading('second')).toExist()
+    yield* play.expect(HtmlLocator.role('heading', { name: 'second' })).toExist()
 
     yield* play.expect(field).toHaveValue('')
 
@@ -2662,7 +2660,7 @@ test('restores an answer typed before stepping to another question and back', as
 
     yield* play.click(HtmlLocator.role('button', { name: 'Previous in queue' }))
 
-    yield* play.expect(heading('first')).toExist()
+    yield* play.expect(HtmlLocator.role('heading', { name: 'first' })).toExist()
 
     yield* play.expect(field).toHaveValue('legacy_id')
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
