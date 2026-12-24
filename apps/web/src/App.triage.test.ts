@@ -8,9 +8,11 @@ import { Locator, Story } from 'effect/ui/testing'
 import { ChangeThreadLifecycle } from './app-lifecycle.ts'
 import { blankEditor, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
+import type { AppModel } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { QuestionCard, QuestionCardEvents } from './workspace/components/QuestionCard.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
+import { blankDraft } from './workspace/thread-draft.ts'
 
 const toolCallId = ToolCallId.make('ask')
 
@@ -264,4 +266,54 @@ test('does not acknowledge a result hidden behind the overview', () => {
     .send(AppMessage.OpenedInbox())
 
   expect(story.subscriptions).toContain('attention-1')
+})
+
+const complete = HtmlLocator.role('button', { name: 'Complete' })
+const request = AppMessage.RequestedLifecycle({ ids: [result.id], action: 'CompleteNext' })
+const live = { preview: false, threads: [result, newest] }
+
+const triagingScene = () =>
+  threadScene(live)(threadDetail(result))
+    .expectMount(blankEditor)
+    .click(HtmlLocator.role('button', { name: /^Inbox/ }))
+    .keepPending('inboxPreviews')
+    .click(Locator.attr('data-inbox-thread', result.id))
+    .resolve(RememberThread, undefined)
+
+test('disables Complete with its reason while a reconnection would refuse the request', () => {
+  const reconnecting = { ...live, reconnecting: true } as const
+
+  triaging([result, newest], result).loaded('workspace', reconnecting).send(request).expectNone()
+
+  triagingScene()
+    .expect(complete)
+    .toBeDisabled(false)
+    .expect(complete)
+    .toHaveAttribute('title', 'Complete')
+    .loaded('workspace', reconnecting)
+    .expect(complete)
+    .toBeDisabled()
+    .expect(complete)
+    .toHaveAttribute('title', 'Complete: Waiting for the connection')
+})
+
+test('disables Complete with its reason while a held message would refuse the request', () => {
+  const held = (model: AppModel): AppModel => ({
+    ...model,
+    drafts: { [result.id]: { ...blankDraft, outbox: 'Manual' } },
+  })
+
+  triaging([result, newest], result)
+    .given(held)
+    .keepPending('inboxPreviews')
+    .send(request)
+    .expectNone()
+
+  triagingScene()
+    .given(held)
+    .keepPending('inboxPreviews')
+    .expect(complete)
+    .toBeDisabled()
+    .expect(complete)
+    .toHaveAttribute('title', 'Complete: A message to this thread is still being sent')
 })

@@ -185,7 +185,7 @@ export const content = (
   })
 
   const composing = isComposing(workspace, state.composing, state.selected)
-  const controls = composing || inbox ? noTriage : triage(h, queue, state)
+  const controls = composing || inbox ? noTriage : triage(h, workspace, queue, state)
 
   return [
     sheet(h, workspace, shown, state, sources, controls)

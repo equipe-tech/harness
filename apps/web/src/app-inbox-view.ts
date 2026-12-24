@@ -2,12 +2,13 @@ import type { ThreadAlertPreview, ThreadSummary, Workspace } from '@harness/cont
 import type { View } from 'effect/ui'
 
 import { sidebarToggles } from './app-sheet-header.ts'
-import type { H } from './app-sheet.ts'
+import type { H, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { bulkPending, inboxReadPlan } from './workspace/bulk-threads.ts'
 import { inboxOverview } from './workspace/components/InboxOverview.ts'
 import { triageControls } from './workspace/components/TriageControls.ts'
+import { lifecycleHold } from './workspace/lifecycle-actions.ts'
 import { attentionTarget } from './workspace/sidebar-order.ts'
 
 export type Triage = {
@@ -39,7 +40,12 @@ export const inboxSheet = (
   )
 }
 
-export const triage = (h: H, queue: ReadonlyArray<ThreadSummary>, state: AppModel): Triage => {
+export const triage = (
+  h: H,
+  workspace: WorkspaceResult,
+  queue: ReadonlyArray<ThreadSummary>,
+  state: AppModel,
+): Triage => {
   const position = queue.findIndex(({ id }) => id === state.selected)
   const thread = queue[position]
 
@@ -57,7 +63,7 @@ export const triage = (h: H, queue: ReadonlyArray<ThreadSummary>, state: AppMode
         thread,
         position: position + 1,
         total: queue.length,
-        busy: state.lifecycleBatch?.phase === 'Pending',
+        hold: lifecycleHold(workspace, state, [thread.id]),
       },
       {
         stepped: (step) => AppMessage.SteppedAttention({ step }),

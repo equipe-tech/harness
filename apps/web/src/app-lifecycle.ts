@@ -13,11 +13,12 @@ import { listedThread, liveSidebar, selectedId } from './app-queries.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { pickedThread, shownSidebarOrder } from './app-thread-navigation.ts'
-import { bulkPending } from './workspace/bulk-threads.ts'
 import {
   currentLifecycleReview,
   currentReceipt,
   lifecycleChange,
+  lifecycleHold,
+  lifecycleLocked,
   lifecycleTargets,
   lifecycleUndo,
   visibleLifecycleBatch,
@@ -162,18 +163,11 @@ const submit = ($: Update, batch: LifecycleBatch) => {
   return send($, batch, writes)
 }
 
-const locked = (model: AppModel) =>
-  model.lifecycleBatch?.phase === 'Pending' ||
-  model.groupPending ||
-  model.groupEditor !== null ||
-  bulkPending(model.bulkThreads) ||
-  model.bulkThreads?.phase === 'Review'
-
 const requested = AppDef.update('RequestedLifecycle', ($, { action, ids }) => {
   const workspace = currentWorkspace($)
   const [first] = ids
 
-  if (!workspace || !first || locked($.model)) {
+  if (!workspace || !first || lifecycleHold($.queries.workspace, $.model, ids) !== null) {
     return $.evolve(closedMenus)
   }
 
@@ -218,7 +212,7 @@ const requested = AppDef.update('RequestedLifecycle', ($, { action, ids }) => {
 const confirmed = AppDef.update('ConfirmedLifecycle', ($, { request }) => {
   const batch = $.model.lifecycleBatch
 
-  if (batch?.request !== request || batch.phase !== 'Review' || locked($.model)) {
+  if (batch?.request !== request || batch.phase !== 'Review' || lifecycleLocked($.model)) {
     return $.model
   }
 
@@ -256,7 +250,7 @@ const undo = AppDef.update('RequestedLifecycleUndo', ($, { request }) => {
     batch?.request !== request ||
     batch.phase !== 'Results' ||
     batch.undo ||
-    locked($.model)
+    lifecycleLocked($.model)
   ) {
     return $.model
   }

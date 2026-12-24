@@ -13,7 +13,7 @@ type Triaged = {
   readonly thread: ThreadSummary
   readonly position: number
   readonly total: number
-  readonly busy: boolean
+  readonly hold: string | null
 }
 
 type Actions<M> = {
@@ -30,7 +30,7 @@ const steps = attentionShortcuts.filter(({ step }) => step === 'Previous' || ste
 
 export const triageControls = <M>(
   h: Html.H<M>,
-  { thread, position, total, busy }: Triaged,
+  { thread, position, total, hold }: Triaged,
   { stepped, requested }: Actions<M>,
 ) => {
   const allowed = new Set(lifecycleChoices([thread], true).map(({ value }) => value))
@@ -45,8 +45,12 @@ export const triageControls = <M>(
           h.button
             .key(action)
             .class(buttonClass({ variant, size: 'xs' }))
-            .attrs({ type: 'button', 'aria-label': label, title: label })
-            .disabled(busy)
+            .attrs({
+              type: 'button',
+              'aria-label': label,
+              title: hold === null ? label : `${label}: ${hold}`,
+            })
+            .disabled(hold !== null)
             .on('click', requested(action))
             .children(icon(h, glyph), h.span.class('triage-label').children(label)),
       ),

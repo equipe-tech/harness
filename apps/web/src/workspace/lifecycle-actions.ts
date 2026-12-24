@@ -3,9 +3,10 @@ import { LifecycleRequest, ThreadLifecycle } from '@harness/contracts/thread-lif
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { DateTime, Equal, Option, Schema } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
 
 import type { AppModel } from '../app-state.ts'
-import { bulkTargets } from './bulk-threads.ts'
+import { bulkPending, bulkTargets } from './bulk-threads.ts'
 import type { WatchedWorkspace } from './services/WorkspaceClient.ts'
 import { selectableThread, SidebarSelection } from './sidebar-selection.ts'
 
@@ -122,19 +123,49 @@ const blocked: Record<LifecycleAction, (row: ThreadSummary) => string | null> = 
 const sendingInput = (draft: AppModel['drafts'][string] | undefined) =>
   draft && (draft.sending || draft.awaitingEcho || draft.outbox)
 
-const unavailable = (model: AppModel, id: ThreadId) => {
+const pendingChange = 'Another change is in progress'
+
+const threadHold = (model: AppModel, id: ThreadId) => {
   const archive = model.archives[id]
 
-  return (
-    archive?.sending ||
+  if (sendingInput(model.drafts[id])) {
+    return 'A message to this thread is still being sent'
+  }
+
+  return archive?.sending ||
     archive?.target ||
     model.stops[id]?.sending ||
-    sendingInput(model.drafts[id]) ||
     model.threadChanges.some((change) => change.id === id && change.sending)
-  )
+    ? pendingChange
+    : null
 }
 
+export const lifecycleLocked = (model: AppModel) =>
+  model.lifecycleBatch?.phase === 'Pending' ||
+  model.groupPending ||
+  model.groupEditor !== null ||
+  bulkPending(model.bulkThreads) ||
+  model.bulkThreads?.phase === 'Review'
+
 type Live = typeof WatchedWorkspace.Type
+
+export const lifecycleHold = (
+  workspace: AsyncResult.AsyncResult<Live, WorkspaceError>,
+  model: AppModel,
+  ids: ReadonlyArray<ThreadId>,
+) => {
+  if (!AsyncResult.isSuccess(workspace) || workspace.waiting || workspace.value.reconnecting) {
+    return 'Waiting for the connection'
+  }
+
+  if (workspace.value.preview) {
+    return 'This workspace is read-only'
+  }
+
+  return lifecycleLocked(model)
+    ? pendingChange
+    : (ids.map((id) => threadHold(model, id)).find((reason) => reason !== null) ?? null)
+}
 
 const validSelection = (workspace: Live, model: AppModel, ids: ReadonlyArray<ThreadId>) => {
   const { selection } = model
@@ -188,7 +219,7 @@ export const lifecycleTargets = (
   for (const id of ids) {
     const row = rows.get(id)
 
-    if (!row || !selectableThread(row) || unavailable(model, id)) {
+    if (!row || !selectableThread(row) || threadHold(model, id) !== null) {
       return
     }
 
@@ -359,7 +390,7 @@ export const currentReceipt = (
 ) =>
   row &&
   selectableThread(row) &&
-  !unavailable(model, item.id) &&
+  threadHold(model, item.id) === null &&
   sameOwner(row, item) &&
   matchesSequence(row, item, change) &&
   matchesRevision(row, item)
