@@ -1,4 +1,5 @@
 import type { ThreadDetail, TimelineEntry } from '@harness/contracts/workspace-rpc'
+import { Function } from 'effect'
 
 type Timeline = ThreadDetail['timeline']
 
@@ -20,7 +21,28 @@ export const isUserMessage = (entry: TimelineEntry): entry is Message =>
 export const isAssistantMessage = (entry: TimelineEntry): entry is Message =>
   isMessage(entry) && entry.role === 'Assistant'
 
-const startsTurn = (entry: TimelineEntry) => isUserMessage(entry) || entry._tag === 'RunContinued'
+export const replySlots = Function.memoize((timeline: Timeline) => {
+  const saved = new Map<number, number>()
+  let next = 0
+
+  for (const entry of timeline) {
+    if (isAssistantMessage(entry)) {
+      saved.set(entry.sequence, next)
+    }
+
+    if (entry._tag === 'Work') {
+      next = entry.steps.findLast((step) => step._tag === 'Retry')?.sequence ?? next
+    } else if (entry._tag !== 'BackgroundFinished' && entry._tag !== 'ThreadRequest') {
+      next = entry.sequence
+    }
+  }
+
+  return { saved, next }
+})
+
+const startsTurn = (entry: TimelineEntry) =>
+  entry._tag === 'RunContinued' ||
+  (isMessage(entry) && (entry.role === 'User' || (entry.role === 'Agent' && !entry.queued)))
 
 export const hasMultipleTurns = (timeline: Timeline) =>
   timeline.findIndex(startsTurn) !== timeline.findLastIndex(startsTurn)
@@ -48,6 +70,10 @@ export const continuationText = (entry: Extract<TimelineEntry, { _tag: 'RunConti
 const promptPreview = (prompt: TimelineEntry) => {
   if (prompt._tag === 'RunContinued') {
     return continuationText(prompt)
+  }
+
+  if (isMessage(prompt) && prompt.origin) {
+    return preview(`${prompt.origin.kind} from ${prompt.origin.thread}: ${prompt.text}`)
   }
 
   return isUserMessage(prompt)

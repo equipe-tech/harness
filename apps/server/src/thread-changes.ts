@@ -116,13 +116,17 @@ export const makeThreadChanges = (
   initialArchiveRevision = 0,
   subscribeHistory?: SubscribeHistory,
 ) => {
-  const subscribedInbox = (id?: ThreadId) =>
+  const subscribedInbox = (ids: ReadonlyArray<ThreadId | undefined>) =>
     subscribeHistory
-      ? Effect.tap(makeInbox, (inbox) => subscribeHistory(id, () => inbox.wake('Durable')))
+      ? Effect.tap(makeInbox, (inbox) =>
+          Effect.forEach(ids, (id) => subscribeHistory(id, () => inbox.wake('Durable')), {
+            discard: true,
+          }),
+        )
       : makeInbox
 
   const watchers = new Map<ThreadId, Set<Inbox>>()
-  const workspaceWatchers = new Map<Inbox, (id: ThreadId) => boolean>()
+  const workspaceWatchers = new Map<Inbox, (id: ThreadId, change: ThreadChange) => boolean>()
   let archiveRevision = initialArchiveRevision
 
   const publish = (id: ThreadId, change: ThreadChange) => {
@@ -131,8 +135,8 @@ export const makeThreadChanges = (
     }
 
     if (change !== 'Text' && change !== 'Branch') {
-      for (const [inbox, unread] of workspaceWatchers) {
-        if (change !== 'Read' || unread(id)) {
+      for (const [inbox, accepts] of workspaceWatchers) {
+        if (accepts(id, change)) {
           inbox.wake(change)
         }
       }
@@ -154,16 +158,21 @@ export const makeThreadChanges = (
         inbox.wake(change)
       }
     },
-    subscribeWorkspace: (unread: (id: ThreadId) => boolean) =>
+    subscribeWorkspace: (unread: (id: ThreadId) => boolean, ids?: ReadonlyArray<ThreadId>) =>
       Effect.acquireRelease(
-        Effect.tap(subscribedInbox(), (inbox) =>
-          Effect.sync(() => workspaceWatchers.set(inbox, unread)),
+        Effect.tap(subscribedInbox(ids ?? [undefined]), (inbox) =>
+          Effect.sync(() =>
+            workspaceWatchers.set(
+              inbox,
+              (id, change) => (!ids || ids.includes(id)) && (change !== 'Read' || unread(id)),
+            ),
+          ),
         ),
         (inbox) => Effect.sync(() => workspaceWatchers.delete(inbox)),
       ),
     subscribe: (id: ThreadId) =>
       Effect.acquireRelease(
-        Effect.map(subscribedInbox(id), (inbox) => {
+        Effect.map(subscribedInbox([id]), (inbox) => {
           const subscribed = watchers.get(id) ?? new Set()
 
           watchers.set(id, subscribed.add(inbox))

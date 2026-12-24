@@ -1,0 +1,88 @@
+import type { RunId, ThreadId } from '@harness/contracts/ids'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { Effect, Option } from 'effect'
+
+import type { CodeModeCells } from './code-mode-cells.ts'
+import { codeModeCatalog, codeModeTools, loopCatalog } from './code-mode-tools.ts'
+import type { LoopCatalog } from './code-mode-tools.ts'
+import type { ModelCapability, ModelSettings } from './model-provider.ts'
+import type { Run } from './run-response.ts'
+import { pendingInterrupt } from './thread-control.ts'
+import type { ThreadControl } from './thread-control.ts'
+import { ThreadCoordination } from './thread-coordination.ts'
+import { userStartedRun } from './thread-projections.ts'
+import type { ThreadStore } from './thread-store.ts'
+import type { ToolOutputSpill } from './tool-output.ts'
+import { makeToolPipeline } from './tool-pipeline.ts'
+import { registryFileOperations, ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
+
+export const responseTools = Effect.fnUntraced(function* (
+  store: ThreadStore['Service'],
+  settings: ModelSettings['Service'],
+  models: ReadonlyArray<ModelCapability> | undefined,
+  provided: LoopCatalog | undefined,
+  cells: CodeModeCells['Service'],
+  render: ToolOutputSpill['Service']['render'],
+) {
+  const registry = yield* ToolRegistry
+  const directories = yield* ToolWorkingDirectory
+
+  const coordination = models
+    ? Option.getOrUndefined(yield* Effect.serviceOption(ThreadCoordination))
+    : undefined
+
+  const base = loopCatalog(registry, settings, models, provided)
+  const work = base.workTools(registry)
+
+  const bind = (catalog: typeof base, tools: ToolRegistry['Service']) => {
+    const nested = makeToolPipeline(store, tools, directories, undefined, !models)
+
+    const pipeline = (
+      threadId: ThreadId,
+      run: Run,
+      history: ReadonlyArray<ThreadEvent>,
+      control: ThreadControl,
+    ) => {
+      const owner = { threadId, runId: run.id }
+
+      const direct = ToolRegistry.make(
+        codeModeTools(cells, owner, history, catalog, render, (call, project) =>
+          nested(threadId, run, call, project, pendingInterrupt(control, run)),
+        ),
+      )
+
+      return makeToolPipeline(store, direct, directories, catalog.directCallError)
+    }
+
+    return { tools: models ? catalog.coordinator : catalog.worker, pipeline }
+  }
+
+  const standard = bind(base, work)
+  const extended = coordination && codeModeCatalog(work.definitions, models, coordination)
+  const enabled = extended && bind(extended, extended.workTools(registry))
+
+  const select = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    runId: RunId,
+    events: ReadonlyArray<ThreadEvent>,
+  ) {
+    if (
+      enabled &&
+      coordination &&
+      userStartedRun(events, runId) &&
+      (yield* coordination.allowed(threadId, runId))
+    ) {
+      return { ...enabled, coordination }
+    }
+
+    return { ...standard, coordination: undefined }
+  })
+
+  return {
+    select,
+    coordination,
+    fileOperations: registryFileOperations(work),
+    hasRecall: base.hasRecall,
+    directories,
+  }
+})

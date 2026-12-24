@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test'
 
+import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 
 import { imageAttachment } from '../../../../packages/agent-loop/src/attachment.fixture.ts'
 import { latestTurn, turnPreviews } from './turns.ts'
 
-const message = (sequence: number, role: 'User' | 'Assistant', text: string) =>
+const message = (sequence: number, role: 'User' | 'Assistant' | 'Agent', text: string) =>
   ({ _tag: 'Message', sequence, role, text, sentAt: null }) as const
 
 test('previews each turn with its prompt and the last reply of the turn', () => {
@@ -37,6 +38,23 @@ test('starts a turn at a continuation so the timeline follows it', () => {
   expect(turnPreviews(timeline)).toEqual([
     { sequence: 2, prompt: 'Fix the rounding.', reply: null },
     { sequence: 5, prompt: 'Run continued.', reply: 'It rounds once now.' },
+  ])
+})
+
+test('follows an agent turn only on acceptance and names its sender in the preview', () => {
+  const user = message(1, 'User', 'Keep going.')
+
+  const agent = {
+    ...message(3, 'Agent', 'Check the API.'),
+    origin: { thread: ThreadId.make('client'), request: InputId.make('review'), kind: 'Request' },
+  } as const
+
+  expect(latestTurn([user, { ...agent, sequence: 2, queued: true }])).toBe(1)
+  expect(latestTurn([user, agent])).toBe(3)
+
+  expect(turnPreviews([user, agent, message(4, 'Assistant', 'Checked.')])).toEqual([
+    { sequence: 1, prompt: 'Keep going.', reply: null },
+    { sequence: 3, prompt: 'Request from client: Check the API.', reply: 'Checked.' },
   ])
 })
 

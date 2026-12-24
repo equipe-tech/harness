@@ -2,6 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { Data, Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import { revokeCoordination } from './coordination-schema.ts'
 import { onFindError, onUpdateError, ThreadCatalogError } from './thread-catalog-error.ts'
 import { storedThreadSettings, ThreadSettingsOpenRun } from './thread-settings.ts'
 
@@ -96,6 +97,8 @@ export const storedProjects = (sql: SqlClient.SqlClient) => {
               INSERT INTO projects (path, removed_at) VALUES (${path}, ${at})
               ON CONFLICT (path) DO UPDATE SET removed_at = excluded.removed_at
             `
+
+            yield* revokeCoordination(sql, path)
 
             yield* sql`INSERT INTO memory_settings (scope, version, enabled, history, workers)
               VALUES (${path}, ${crypto.randomUUID()}, 0, 'Private', 0)

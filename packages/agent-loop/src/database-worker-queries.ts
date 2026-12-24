@@ -36,6 +36,7 @@ type WorkspaceTables = {
   readonly projectNames: boolean
   readonly titles: boolean
   readonly pins: boolean
+  readonly groups: boolean
   readonly removals: boolean
   readonly workspaceState: boolean
   readonly journal: boolean
@@ -156,6 +157,7 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
       UNION ALL SELECT 'projects.name' FROM pragma_table_info('projects') WHERE name = 'name'
       UNION ALL SELECT 'threads.title' FROM pragma_table_info('threads') WHERE name = 'title'
       UNION ALL SELECT 'threads.pinned_at' FROM pragma_table_info('threads') WHERE name = 'pinned_at'
+      UNION ALL SELECT 'threads.thread_group' FROM pragma_table_info('threads') WHERE name = 'thread_group'
       UNION ALL SELECT 'projects.removed_at' FROM pragma_table_info('projects') WHERE name = 'removed_at'`,
     )
     .all()
@@ -179,6 +181,7 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
     projectNames: names.has('projects.name'),
     titles: names.has('threads.title'),
     pins: names.has('threads.pinned_at'),
+    groups: names.has('threads.thread_group'),
     removals: names.has('projects.removed_at'),
     journal: names.has('journal'),
     workspaceState: hasStateTable && hasAllTriggers,
@@ -228,11 +231,12 @@ const threadColumnsSql = (tables: WorkspaceTables, project: string) => {
   const coordinator = tables.coordinator ? 't.coordinator' : 'NULL'
   const archivedAt = tables.archived ? 't.archived_at' : 'NULL'
   const pinnedAt = tables.pins ? 't.pinned_at' : 'NULL'
+  const threadGroup = tables.groups ? 't.thread_group' : 'NULL'
 
   return `t.id, t.cwd, ${project} AS project, ${projectName} AS projectName,
       t.model, t.thinking, ${title} AS title,
       ${readSequence} AS readSequence, ${coordinator} AS coordinator,
-      ${archivedAt} AS archivedAt, ${pinnedAt} AS pinnedAt`
+      ${archivedAt} AS archivedAt, ${pinnedAt} AS pinnedAt, ${threadGroup} AS threadGroup`
 }
 
 const stateColumnsSql = (events: boolean) =>

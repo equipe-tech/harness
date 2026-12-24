@@ -132,27 +132,36 @@ const projects = <M>(
     h,
     {
       kind: 'projects',
-      groups: groups.map(({ project, threads, collapsed }) => {
-        const name = threads[0]?.projectName ?? project
-
-        return {
-          key: project,
-          threads: collapsed ? [] : threads,
-          heading: () =>
-            projectHeading(
-              h,
-              {
-                project,
-                name,
-                collapsed,
-                count: threads.length,
-                menuOpen: state.projectOptions === project,
-                rename: state.projectRename?.target === project ? state.projectRename : null,
-              },
-              projectHeadingActions(actions, project, name),
-            ),
-        }
-      }),
+      groups: groups.map(({ key, name, count, collapsed, subgroup, threads }) => ({
+        key,
+        threads,
+        heading: () =>
+          subgroup
+            ? h.button
+                .class('project-row thread-group-heading')
+                .attrs({ type: 'button', 'aria-expanded': `${!collapsed}`, title: name })
+                .on('click', actions.toggledProject(key))
+                .children(
+                  icon(h, collapsed ? 'chevronRight' : 'chevronDown'),
+                  h.span.class('truncate').children(name),
+                  threads.length === 0 &&
+                    h.span
+                      .class('sidebar-count', 'truncate')
+                      .children(collapsed ? String(count) : `${count} pinned above`),
+                )
+            : projectHeading(
+                h,
+                {
+                  project: key,
+                  name,
+                  collapsed,
+                  count,
+                  menuOpen: state.projectOptions === key,
+                  rename: state.projectRename?.target === key ? state.projectRename : null,
+                },
+                projectHeadingActions(actions, key, name),
+              ),
+      })),
     },
     state,
     actions,

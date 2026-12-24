@@ -13,7 +13,10 @@ import { archivedCheckout } from './worktree-storage-inspection.ts'
 export class ThreadArchive extends Context.Service<
   ThreadArchive,
   {
-    readonly archive: (id: ThreadId) => Effect.Effect<WorktreeOutcome, WorkspaceError>
+    readonly archive: (
+      id: ThreadId,
+      source?: ThreadId,
+    ) => Effect.Effect<WorktreeOutcome, WorkspaceError>
     readonly unarchive: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
     readonly reopen: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
   }
@@ -90,7 +93,7 @@ export const threadArchiveLayer = (database: string) =>
       const coordinator = (id: ThreadId) =>
         coordinatorThread(id).pipe(Effect.provideService(ThreadCatalog, catalog))
 
-      const archiveWithWorkers = (id: ThreadId) =>
+      const archiveWithWorkers = (id: ThreadId, source?: ThreadId) =>
         Effect.gen(function* () {
           const members = yield* catalog.archives.withWorkers(id)
           const at = yield* Clock.currentTimeMillis
@@ -102,24 +105,24 @@ export const threadArchiveLayer = (database: string) =>
               ? yield* archivedCheckout(fs, thread.value)
               : null
 
-            yield* catalog.archives.archive(id, at, identity)
+            yield* catalog.archives.archive(id, at, identity, source)
           })
 
           yield* withWorkerLocks(database, id, members, archive)
         })
 
-      const commitArchive = (id: ThreadId) =>
-        lockedCatalogWrite(database, id, archiveWithWorkers(id)).pipe(
+      const commitArchive = (id: ThreadId, source?: ThreadId) =>
+        lockedCatalogWrite(database, id, archiveWithWorkers(id, source)).pipe(
           Effect.provideService(FileSystem.FileSystem, fs),
           Effect.provideService(ThreadCatalog, catalog),
         )
 
-      const archive = (id: ThreadId) =>
+      const archive = (id: ThreadId, source?: ThreadId) =>
         Effect.gen(function* () {
           const thread = yield* coordinator(id)
 
-          if (thread.archivedAt === null) {
-            yield* worktrees.exclusive(commitArchive(id))
+          if (thread.archivedAt === null || source !== undefined) {
+            yield* worktrees.exclusive(commitArchive(id, source))
           }
 
           yield* catalog.archives

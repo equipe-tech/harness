@@ -15,8 +15,16 @@ import { unavailable } from './workspace-unavailable.ts'
 export class ThreadOrganization extends Context.Service<
   ThreadOrganization,
   {
-    readonly rename: (id: ThreadId, title: string) => Effect.Effect<void, WorkspaceError>
-    readonly pin: (id: ThreadId, pinned: boolean) => Effect.Effect<void, WorkspaceError>
+    readonly rename: (
+      id: ThreadId,
+      title: string,
+      source?: ThreadId,
+    ) => Effect.Effect<void, WorkspaceError>
+    readonly pin: (
+      id: ThreadId,
+      pinned: boolean,
+      source?: ThreadId,
+    ) => Effect.Effect<void, WorkspaceError>
     readonly markUnread: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
     readonly location: (id: ThreadId) => Effect.Effect<ThreadLocation, WorkspaceError>
     readonly reveal: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
@@ -95,13 +103,15 @@ const makeThreadOrganization = (database: string) =>
 
     return ThreadOrganization.of({
       ...files,
-      rename: (id, title) =>
-        organization.rename(id, title).pipe(Effect.mapError(unavailable), Effect.flatMap(found)),
-      pin: (id, pinned) =>
+      rename: (id, title, source) =>
+        organization
+          .rename(id, title, source)
+          .pipe(Effect.mapError(unavailable), Effect.flatMap(found)),
+      pin: (id, pinned, source) =>
         Effect.gen(function* () {
           const at = pinned ? yield* Clock.currentTimeMillis : null
 
-          return yield* organization.pin(id, at).pipe(Effect.mapError(unavailable))
+          return yield* organization.pin(id, at, source).pipe(Effect.mapError(unavailable))
         }).pipe(Effect.flatMap(found)),
       markUnread: (id) =>
         organization.markUnread(id).pipe(Effect.mapError(unavailable), Effect.flatMap(found)),

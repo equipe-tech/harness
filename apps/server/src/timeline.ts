@@ -5,12 +5,12 @@ import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/w
 import { Function, Match } from 'effect'
 import type { Schema } from 'effect'
 
-import { acceptedInputEntry } from './accepted-input-entry.ts'
-import { heldPause } from './quota-pause.ts'
+import { acceptedInputEntry, queuedMessages } from './accepted-input-entry.ts'
 import { waitedCell } from './run-boundary.ts'
 import type { RunBoundary } from './run-boundary.ts'
 import { pauseSettled } from './run-pause.ts'
 import { projectResponses } from './run-usage.ts'
+import { timelineRequests } from './timeline-requests.ts'
 import {
   cellStatuses,
   clipTarget,
@@ -51,21 +51,6 @@ const callKey = ({ runId, toolCallId }: Pick<CallEvent, 'runId' | 'toolCallId'>)
 const stepKey = (event: CallEvent) =>
   `${event.runId}\0${event.toolCallId}\0${'nested' in event ? (event.nested?.cellId ?? '') : ''}`
 
-const heldMessages = (history: ReadonlyArray<ThreadEvent>): ReadonlyArray<TimelineEntry> =>
-  (heldPause(history)?.held ?? []).map(
-    ({ sequence, inputId, text, attachments, mentions, recordedAt }) => ({
-      _tag: 'Message',
-      sequence,
-      role: 'User',
-      inputId,
-      text,
-      ...(attachments.length > 0 && { attachments }),
-      ...(mentions.length > 0 && { mentions }),
-      sentAt: recordedAt,
-      queued: true,
-    }),
-  )
-
 type ProjectedWork = Required<Pick<ThreadDetail, 'timeline' | 'runningTools'>> &
   Pick<ThreadDetail, 'runUsage'>
 
@@ -90,6 +75,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
   const { answer, runUsage } = projectResponses(history.slice(sealed.index))
   const withheld = Function.memoize(projectAttachmentWithholdings)
   const queued = new Map(sealed.queued)
+  const requests = timelineRequests()
   const calls = new Map<string, Call>()
   const asked = new Map<string, ReadonlyArray<string>>()
   const tools = new Map<string, ToolDraft>()
@@ -361,6 +347,15 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
         })
       },
       TaskFinished: () => {},
+      ThreadRequested: ({ sequence, request, target, text, recordedAt: sentAt }) => {
+        pushEntry(
+          { _tag: 'ThreadRequest', sequence, request, target, text, sentAt, status: 'queued' },
+          sentAt,
+        )
+      },
+      ThreadNotificationSkipped: () => {},
+      ThreadRequestProgress: requests.update,
+      ThreadRequestClosed: requests.update,
       ProviderAccountBound: () => {},
       ProviderAccountChanged: () => {},
       HistoryCompacted: (event) => {
@@ -429,7 +424,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
     ),
   ]
 
-  const timeline = () => [...sealed.timeline, ...entries.flatMap(finish)]
+  const timeline = () => requests.project([...sealed.timeline, ...entries.flatMap(finish)])
 
   return {
     apply,
@@ -445,7 +440,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
             boundaryAt,
           },
     result: (): ProjectedWork => ({
-      timeline: [...timeline(), ...heldMessages(history)],
+      timeline: [...timeline(), ...queuedMessages(history, queued)],
       runningTools: runningTools(),
       ...(runUsage && { runUsage }),
     }),

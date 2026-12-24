@@ -44,22 +44,26 @@ const heldOwners = (tools: ModelToolHistory, facts: HistoryFacts): Owners => {
 const ownsCall = (owners: Owners, runId: RunId, items: ReadonlyArray<ResponseItem>) =>
   items.some((item) => item._tag === 'ToolCall' && owners.has(callKey(runId, item.toolCallId)))
 
+const holdsInput = (entry: Extract<HistoryEntry, { _tag: 'Message' }>, run: RunId) =>
+  entry.runId === run &&
+  (entry.message._tag === 'UserMessage' || entry.message.origin !== undefined)
+
 const holdsDraft =
   (owners: Owners, compacting: RunId) =>
   (entry: DraftEntry): boolean =>
     entry._tag === 'Message'
-      ? entry.message._tag === 'UserMessage' && entry.runId === compacting
+      ? holdsInput(entry, compacting)
       : ownsCall(owners, entry.runId, entry.items)
 
 export const heldBeforeCut = (events: ReadonlyArray<ThreadEvent>, compacting: RunId) => {
   const facts = historyFacts(events, { firstKept: Number.POSITIVE_INFINITY, runId: compacting }, 0)
-  const tools = modelToolHistory(events, facts.tasks, callProgress(events, events.length))
+  const tools = modelToolHistory(facts, callProgress(events, events.length))
   const owners = heldOwners(tools, facts)
 
   return (entry: HistoryEntry) =>
     entry._tag === 'Response'
       ? ownsCall(owners, entry.runId, entry.response.items)
-      : entry.message._tag === 'UserMessage' && entry.runId === compacting
+      : holdsInput(entry, compacting)
 }
 
 const splitAtCut = (
@@ -99,7 +103,7 @@ const projectWindow = (
 ): ModelContext => {
   const window = Option.getOrUndefined(cut)
   const progress = callProgress(events, start)
-  const tools = modelToolHistory(events, facts.tasks, progress)
+  const tools = modelToolHistory(facts, progress)
   const recent = windowEntries(events, start, tools.notice)
 
   const { held, tail } =

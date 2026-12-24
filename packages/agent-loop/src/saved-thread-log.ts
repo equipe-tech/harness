@@ -36,6 +36,7 @@ export const referencesInRun = (
     AND q.sequence < a.sequence AND json_extract(q.payload, '$._tag') = 'InputQueued'
     AND json_type(q.payload, '$.inputId') = 'text' AND json_extract(q.payload, '$.inputId') <> ''
     AND json_type(q.payload, '$.continuation') IS NULL
+    AND json_type(q.payload, '$.origin') IS NULL
     AND json_type(q.payload, '$.text') = 'text'
     AND ${sql.and(workerInputPrefixes.map((prefix) => sql`instr(json_extract(q.payload, '$.inputId'), ${prefix}) <> 1`))}
     AND instr(json_extract(q.payload, '$.text'), ${threadReference(source)}) > 0
@@ -44,7 +45,7 @@ export const referencesInRun = (
 
 const candidates = (sql: SqlClient.SqlClient, source: LogQuery['source']) => {
   const filters = {
-    user: receiptEvent(sql),
+    user: sql`(${receiptEvent(sql)} AND json_type(payload, '$.origin') IS NULL)`,
     assistant: assistantText(sql),
     tool: sql`CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ToolCallFinished' END`,
   }

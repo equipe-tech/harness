@@ -2,7 +2,14 @@ import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Context, Effect, Option } from 'effect'
 
-import { openCommandSessions, recoverCells, recoveryEvents } from './thread-projections.ts'
+import { taskContinuation } from './task-delegation.ts'
+import {
+  openCommandSessions,
+  recoverCells,
+  recoveryEvents,
+  replayDecision,
+} from './thread-projections.ts'
+import { projectPendingQuestion } from './thread-status.ts'
 import { ThreadStoreError } from './thread-store-error.ts'
 import type { ThreadStore } from './thread-store.ts'
 
@@ -45,3 +52,21 @@ export const recoverRun = (
   Effect.forEach([...recoveryEvents(events), ...recoverCells(events)], (event) =>
     store.append(threadId, event),
   )
+
+export const recoverDecision = (
+  history: ReadonlyArray<ThreadEvent>,
+  runId: RunId,
+  paused: boolean,
+) => {
+  if (projectPendingQuestion(history, runId)) {
+    return undefined
+  }
+
+  const tasks = taskContinuation(history)
+
+  if (tasks === 'Waiting' && !paused) {
+    return undefined
+  }
+
+  return tasks === 'Idle' ? replayDecision(history, runId) : 'Continue'
+}

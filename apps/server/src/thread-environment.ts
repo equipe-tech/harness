@@ -1,5 +1,6 @@
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import { TaskDelegation } from '@harness/agent-loop/task-delegation'
+import { ThreadCoordination } from '@harness/agent-loop/thread-coordination'
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { RunObserver } from '@harness/thread-runtime/run-observation'
@@ -39,6 +40,7 @@ export const makeThreadEnvironment = <E>(
   home: string,
   runtimeLoop?: RuntimeLoop,
   catalog = threadCatalogLayer(database),
+  coordination?: ThreadCoordination['Service'],
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -49,12 +51,16 @@ export const makeThreadEnvironment = <E>(
     const worker = Context.add(tools, RunObserver, observe)
     const taskWorktrees = yield* makeTaskWorktrees(database, catalog, home, sessions.closeThread)
 
-    const coordinator = Context.merge(
+    const delegates = Context.merge(
       worker,
       yield* Layer.build(
         Layer.merge(TaskDelegation.layer(undefined, taskWorktrees), agentDefinitionsLayer(home)),
       ),
     )
+
+    const coordinator = coordination
+      ? Context.add(delegates, ThreadCoordination, coordination)
+      : delegates
 
     const build = makeThreadRuntime(database, runtimeLoop)
 

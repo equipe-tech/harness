@@ -3,7 +3,7 @@ import type { CellDelivery, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 
 import { callKey } from './cell-collection.ts'
-import { latestResponseSequence, projectThreadRun } from './thread-status.ts'
+import type { HistoryFacts } from './history-scan.ts'
 import type { OpenTask, WorkerCall } from './thread-status.ts'
 
 type CallProgress = Extract<ThreadEvent, { _tag: 'ToolCallStarted' | 'ToolCallFinished' }>
@@ -149,15 +149,22 @@ const unseenReplies = (
       : []
   })
 
-const returnNotice = (replies: ReturnType<typeof unseenReplies>) => {
-  const late = replies.filter((reply) => reply.late)
+const returnNotice = (
+  replies: ReturnType<typeof unseenReplies>,
+  waits: HistoryFacts['returned'],
+) => {
+  const late = [...replies, ...waits].filter((reply) => reply.late)
 
   if (late.length === 0) {
     return undefined
   }
 
+  const source = waits.some((reply) => reply.late) ? 'tool' : 'worker'
+
   const subject =
-    late.length === 1 ? 'A previous worker call has' : `${late.length} previous worker calls have`
+    late.length === 1
+      ? `A previous ${source} call has`
+      : `${late.length} previous ${source} calls have`
 
   return {
     sequence: Math.max(...late.map(({ sequence }) => sequence)),
@@ -166,12 +173,11 @@ const returnNotice = (replies: ReturnType<typeof unseenReplies>) => {
 }
 
 export const modelToolHistory = (
-  events: ReadonlyArray<ThreadEvent>,
-  runTasks: { readonly open: ReadonlyArray<OpenTask>; readonly closed: ReadonlyArray<OpenTask> },
+  { tasks: { open, closed }, since, waits, returned }: HistoryFacts,
   progress: CallProgressIndex,
 ): ModelToolHistory => {
   const held = new Map<string, ToolCallId>()
-  const pending = new Map<string, WorkerCall>()
+  const pending = new Map<string, ToolOutcome>()
 
   const result = (key: string): ModelToolResult | undefined => {
     const event = progress.get(key)
@@ -185,29 +191,31 @@ export const modelToolHistory = (
       }
     }
 
-    const call = pending.get(key)
+    const outcome = pending.get(key)
 
-    return call && { outcome: working(call) }
+    return outcome && { outcome }
   }
 
-  const { open, closed } = runTasks
+  for (const { runId, toolCallId, request } of waits) {
+    const key = callKey(runId, toolCallId)
 
-  const runId =
-    open.length === 0 && closed.length === 0 ? undefined : projectThreadRun(events).runId
+    held.set(key, toolCallId)
 
-  if (runId === undefined) {
-    return { result, held, notice: undefined }
+    pending.set(key, {
+      _tag: 'Completed',
+      content: `Thread request ${JSON.stringify(request)} is still pending. Do not repeat the wait. Its result will update automatically. If you have nothing else to do, end your response.`,
+    })
   }
 
   for (const task of open) {
     const current = task.calls.at(-1)
 
     if (current) {
-      held.set(callKey(runId, current.toolCallId), current.toolCallId)
+      held.set(callKey(current.runId, current.toolCallId), current.toolCallId)
     }
 
     if (task.pending) {
-      pending.set(callKey(runId, task.pending.toolCallId), task.pending)
+      pending.set(callKey(task.pending.runId, task.pending.toolCallId), working(task.pending))
     }
   }
 
@@ -215,11 +223,11 @@ export const modelToolHistory = (
 
   progress.resolve(tasks.flatMap(({ calls }) => calls.slice(-1)))
 
-  const replies = unseenReplies(tasks, progress, latestResponseSequence(events, runId))
+  const replies = unseenReplies(tasks, progress, since)
 
-  for (const reply of replies) {
+  for (const reply of [...replies, ...returned]) {
     held.set(reply.key, reply.toolCallId)
   }
 
-  return { result, held, notice: returnNotice(replies) }
+  return { result, held, notice: returnNotice(replies, returned) }
 }

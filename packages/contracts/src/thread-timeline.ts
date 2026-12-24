@@ -1,11 +1,18 @@
 import { Schema } from 'effect'
 
 import { BackgroundCommand } from './background-command.ts'
-import { InputId } from './ids.ts'
+import { InputId, ThreadId } from './ids.ts'
 import { AttachmentName, InputAttachment } from './input-attachment.ts'
 import { Mention } from './mention.ts'
 import { QuestionReply } from './question.ts'
-import { RecordedAt, RetriedFailure, RunFailure, ThreadSequence } from './thread-event.ts'
+import {
+  RecordedAt,
+  RetriedFailure,
+  RunFailure,
+  ThreadEventData,
+  ThreadOrigin,
+  ThreadSequence,
+} from './thread-event.ts'
 import { RunUsage } from './thread-meters.ts'
 
 export const ToolKind = Schema.Literals([
@@ -59,9 +66,22 @@ const WorkStep = Schema.TaggedUnion({
 export type WorkStep = typeof WorkStep.Type
 
 export const TimelineEntry = Schema.TaggedUnion({
+  ThreadRequest: {
+    sequence: ThreadSequence,
+    request: InputId,
+    target: ThreadId,
+    text: Schema.String,
+    sentAt: RecordedAt,
+    status: Schema.Union([
+      Schema.Literal('queued'),
+      ThreadEventData.cases.ThreadRequestProgress.fields.status,
+      ThreadEventData.cases.ThreadRequestClosed.fields.status,
+    ]),
+  },
   Message: {
     sequence: ThreadSequence,
-    role: Schema.Literals(['User', 'Assistant']),
+    role: Schema.Literals(['User', 'Assistant', 'Agent']),
+    origin: Schema.optionalKey(ThreadOrigin),
     inputId: Schema.optionalKey(InputId),
     text: Schema.String,
     final: Schema.optionalKey(Schema.Literal(true)),

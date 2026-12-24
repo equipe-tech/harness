@@ -2,7 +2,7 @@ import { ThreadId } from '@harness/contracts/ids'
 import type { InputId } from '@harness/contracts/ids'
 import { attachmentWithholdingNotice } from '@harness/contracts/input-attachment'
 import type { ThreadDetail, ThreadSummary, TimelineEntry } from '@harness/contracts/workspace-rpc'
-import { Effect, Function, Schedule, Schema, Stream } from 'effect'
+import { Effect, Schedule, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
@@ -17,9 +17,11 @@ import { retryWait, runActivity } from '../run-activity.ts'
 import { recordedStop, runStopText, unrecordedStopText } from '../run-stop.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { TimelineSelection, trackTimelinePosition } from '../timeline-position.ts'
-import { continuationText, latestTurnEntry } from '../turns.ts'
+import { continuationText, latestTurnEntry, replySlots } from '../turns.ts'
 import { pendingBubble } from '../workspace-notice.ts'
 import { zenTailNotice } from '../zen-timeline.ts'
+import { agentMessage } from './AgentMessage.ts'
+import type { ThreadLinks } from './AgentMessage.ts'
 import { answerCard } from './AnswerCard.ts'
 import { CodeWraps } from './CodeBlock.ts'
 import { CopyButton } from './CopyButton.ts'
@@ -85,24 +87,10 @@ const workView = <M>(
 
 type Workers = ReadonlyArray<ThreadSummary>
 
-const replySlots = Function.memoize((timeline: ThreadDetail['timeline']) => {
-  const saved = new Map<number, number>()
-  let next = 0
-
-  for (const entry of timeline) {
-    if (entry._tag === 'Message' && entry.role === 'Assistant') {
-      saved.set(entry.sequence, next)
-    }
-
-    if (entry._tag === 'Work') {
-      next = entry.steps.findLast((step) => step._tag === 'Retry')?.sequence ?? next
-    } else if (entry._tag !== 'BackgroundFinished') {
-      next = entry.sequence
-    }
-  }
-
-  return { saved, next }
-})
+type Participants<M> = {
+  readonly workers: Workers
+  readonly links: ThreadLinks<M> | undefined
+}
 
 const assistantMessage = <M>(
   h: Html.H<M>,
@@ -129,14 +117,21 @@ const assistantMessage = <M>(
 
 const noWorkers: Workers = []
 
+const queuedTime = (entry: Message, thread: ThreadDetail) =>
+  entry.queued ? (thread.quotaResume?.schedule?.resetsAt ?? null) : undefined
+
 const messageView = <M>(
   h: Html.H<M>,
-  entry: Message,
+  entry: Message | Extract<TimelineEntry, { _tag: 'ThreadRequest' }>,
   thread: ThreadDetail,
-  workers: Workers,
+  participants: Participants<M>,
   first: Message | undefined,
 ) => {
   const sentAt = entry === first ? null : entry.sentAt
+
+  if (entry._tag === 'ThreadRequest' || entry.role === 'Agent') {
+    return agentMessage(h, entry, sentAt, participants.links)
+  }
 
   if (entry.role === 'Assistant') {
     const slot = replySlots(thread.timeline).saved.get(entry.sequence) ?? entry.sequence
@@ -146,15 +141,13 @@ const messageView = <M>(
 
   const mentionsWorker = entry.mentions?.some(({ target }) => target._tag === 'Worker')
 
-  const sendsAt = entry.queued ? (thread.quotaResume?.schedule?.resetsAt ?? null) : undefined
-
   return h.lazy(
     userMessage<M>,
     entry,
     thread.id,
-    mentionsWorker ? workers : noWorkers,
+    mentionsWorker ? participants.workers : noWorkers,
     sentAt,
-    sendsAt,
+    queuedTime(entry, thread),
   )
 }
 
@@ -178,10 +171,24 @@ const runContinueView = <M>(
   )
 }
 
+const backgroundMessage = <M>(
+  h: Html.H<M>,
+  entry: Extract<TimelineEntry, { _tag: 'BackgroundFinished' }>,
+) =>
+  h.p
+    .key(String(entry.sequence))
+    .class('background-finished')
+    .attrs({
+      role: 'note',
+      'aria-label': 'Background command',
+      'data-failed': entry.status === 'error' ? '' : undefined,
+    })
+    .children(icon(h, 'terminal'), `${entry.name} · ${commandOutcome(entry)}`)
+
 const entryView = <M>(
   h: Html.H<M>,
   thread: ThreadDetail,
-  workers: Workers,
+  participants: Participants<M>,
   entry: Exclude<ConversationEntry, { _tag: 'RunFold' }>,
   display: WorkDisplay,
   first: Message | undefined,
@@ -209,26 +216,19 @@ const entryView = <M>(
     case 'RunStopped':
       return runStopView(h, entry, retry)
     case 'BackgroundFinished':
-      return h.p
-        .key(String(entry.sequence))
-        .class('background-finished')
-        .attrs({
-          role: 'note',
-          'aria-label': 'Background command',
-          'data-failed': entry.status === 'error' ? '' : undefined,
-        })
-        .children(icon(h, 'terminal'), `${entry.name} · ${commandOutcome(entry)}`)
+      return backgroundMessage(h, entry)
     case 'RunContinued':
       return runContinueView(h, entry, thread.timeline)
+    case 'ThreadRequest':
     case 'Message':
-      return messageView(h, entry, thread, workers, first)
+      return messageView(h, entry, thread, participants, first)
   }
 }
 
 const entriesView = <M>(
   h: Html.H<M>,
   thread: ThreadDetail,
-  workers: Workers,
+  participants: Participants<M>,
   entries: ReadonlyArray<ConversationEntry>,
   first: Message | undefined,
   display: WorkDisplay,
@@ -246,7 +246,7 @@ const entriesView = <M>(
     const row =
       entry._tag === 'RunFold'
         ? runFoldRow(h, entry, display)
-        : entryView(h, thread, workers, entry, display, first, retry)
+        : entryView(h, thread, participants, entry, display, first, retry)
 
     if (entry === first && first.sentAt !== null) {
       return [messageTime(h, first.sentAt).key('started').class('timeline-time'), row]
@@ -282,7 +282,7 @@ type Pages = ReturnType<typeof conversationPages>
 const pageList = <M>(
   h: Html.H<M>,
   thread: ThreadDetail,
-  workers: Workers,
+  participants: Participants<M>,
   display: WorkDisplay,
   { items, keys, candidates, withRetry }: Pages['history'],
   first: Message | undefined,
@@ -298,7 +298,7 @@ const pageList = <M>(
         'data-turn': turn === undefined || continued ? undefined : String(turn),
         'data-continued': turn !== undefined && continued ? String(turn) : undefined,
       })
-      .children(entriesView(h, thread, workers, rows, first, display, retry))
+      .children(entriesView(h, thread, participants, rows, first, display, retry))
 
   if (items.length <= 16) {
     return items.map(pageView)
@@ -378,7 +378,7 @@ const failureAnnouncement = (thread: ThreadDetail, fallback: string | undefined)
 const contentView = <M>(
   h: Html.H<M>,
   thread: ThreadDetail,
-  workers: Workers,
+  participants: Participants<M>,
   display: WorkDisplay,
   pending: Pending | undefined,
   retry: StopRetry<M> | undefined,
@@ -403,14 +403,17 @@ const contentView = <M>(
       .class('visually-hidden')
       .attr('aria-live', 'assertive')
       .children(failureAnnouncement(thread, stopped)),
-    pageList(h, thread, workers, display, history, first, 'History', retry),
+    pageList(h, thread, participants, display, history, first, 'History', retry),
     sequence === undefined
       ? tail
       : h.div
           .key(`turn-${sequence}`)
           .class('turn turn-latest')
           .attr('data-turn', String(sequence))
-          .children(pageList(h, thread, workers, display, latest, first, 'Latest', retry), tail),
+          .children(
+            pageList(h, thread, participants, display, latest, first, 'Latest', retry),
+            tail,
+          ),
   )
 }
 
@@ -440,11 +443,13 @@ export const conversation = <M>(
   workDisplay: WorkDisplay,
   {
     label = 'Conversation timeline',
+    links,
     pending,
     retry,
     retained = false,
   }: {
     readonly label?: string
+    readonly links?: ThreadLinks<M>
     readonly pending?: Pending | undefined
     readonly retry?: StopRetry<M> | undefined
     readonly retained?: boolean
@@ -454,7 +459,7 @@ export const conversation = <M>(
     key: thread.id,
     view: ({ folds: { choices } }) => {
       const pages = conversationPages(thread, workDisplay, choices)
-      const content = contentView(h, thread, workers, workDisplay, pending, retry, pages)
+      const content = contentView(h, thread, { workers, links }, workDisplay, pending, retry, pages)
 
       const messages = PromptFolds(h, {
         key: thread.id,

@@ -9,6 +9,7 @@ import { Context, Layer, Option, Result, Schema, SchemaIssue } from 'effect'
 import { speeds, thinkingLevels } from './model-provider.ts'
 import type { ModelCapability } from './model-provider.ts'
 import type { TaskCheckouts } from './task-checkouts.ts'
+import { threadWaitReady } from './thread-coordination.ts'
 import { isQueuedInput, pendingInput, submittedInput } from './thread-projections.ts'
 import {
   latestResponseSequence,
@@ -16,6 +17,7 @@ import {
   projectPendingQuestion,
   projectRunTasks,
   projectThreadRun,
+  waitsForRun,
 } from './thread-status.ts'
 import type { DelegatedTask, OpenTask, WorkerCall } from './thread-status.ts'
 import type { ThreadStore } from './thread-store.ts'
@@ -411,17 +413,19 @@ export const taskContinuation = (
 
   const since = latestResponseSequence(events, runId)
   const open = projectOpenTasks(events, runId)
-  const pending = open.some((task) => task.pending !== undefined)
+  const waiting = waitsForRun(events, runId).length > 0
+  const pending = waiting || open.some((task) => task.pending !== undefined)
   const steered = pending && pendingInput(events).some(({ delivery }) => delivery === 'Interrupt')
 
   const ready =
     steered ||
+    threadWaitReady(events, runId) ||
     events.some(
       (event) =>
         event.sequence > since &&
         (event._tag === 'TaskAsked' ||
           event._tag === 'TaskFinished' ||
-          (open.length > 0 && event._tag === 'QuestionAnswered')) &&
+          ((waiting || open.length > 0) && event._tag === 'QuestionAnswered')) &&
         event.runId === runId,
     )
 

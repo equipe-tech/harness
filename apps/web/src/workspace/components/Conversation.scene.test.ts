@@ -1,13 +1,14 @@
 import { expect, test } from 'bun:test'
 
-import { RunId, ThreadId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Schema, Struct } from 'effect'
 import { Html } from 'effect/ui/html'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
-import { WorkDisplay } from '../../settings/preferences.ts'
+import { threadScene } from '../../app-scene.test-utils.ts'
+import { defaultPreferences, WorkDisplay } from '../../settings/preferences.ts'
 import { conversation } from './Conversation.ts'
 
 const Timeline = Html.component({
@@ -49,6 +50,41 @@ const worker: ThreadDetail = {
     steps: [{ _tag: 'WorkerQuestion', sequence: index + 1, text: `Question ${index}?` }],
   })),
 }
+
+test('links a queued request to its sending thread even in Zen without a user bubble', () => {
+  const recipient = Struct.omit(worker, ['coordinator'])
+  const sender = { ...recipient, id: ThreadId.make('api&v2'), title: 'thread api&v2' }
+
+  threadScene(
+    { threads: [recipient, sender], preview: false },
+    { ...defaultPreferences, workDisplay: 'Zen' },
+  )({
+    ...recipient,
+    timeline: [
+      {
+        _tag: 'Message',
+        role: 'Agent',
+        sequence: 1,
+        text: 'Check the contract',
+        origin: {
+          thread: ThreadId.make('api&v2'),
+          request: InputId.make('check'),
+          kind: 'Request',
+        },
+        queued: true,
+        sentAt: null,
+      },
+    ],
+  })
+    .expect(HtmlLocator.role('link', { name: 'Request from thread api&v2' }))
+    .toHaveAttribute('href', '?thread=api%26v2')
+    .expect(Locator.text('Queued'))
+    .toExist()
+    .expect(Locator.text('Check the contract'))
+    .toExist()
+    .expect(Locator.className('message-user'))
+    .toBeAbsent()
+})
 
 test('bounds worker notices inside a single long Zen turn and includes both ends', () => {
   const zen = HtmlScene.start(Timeline, {

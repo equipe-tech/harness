@@ -2,6 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 
+import { authorizeOrganization } from './coordination.ts'
 import { onFindError, onUpdateError } from './thread-catalog-error.ts'
 
 export const migrateThreadOrganization = (
@@ -37,6 +38,16 @@ export const firstAcceptedInput = (sql: SqlClient.SqlClient, threadId: Statement
   `
 }
 
+const authorized = <A, E>(
+  sql: SqlClient.SqlClient,
+  id: ThreadId,
+  source: ThreadId | undefined,
+  write: Effect.Effect<A, E>,
+) =>
+  source === undefined
+    ? write
+    : sql.withTransaction(Effect.andThen(authorizeOrganization(sql, source, id), write))
+
 export const storedThreadOrganization = (sql: SqlClient.SqlClient) => ({
   firstTitleInput: (id: ThreadId, sequence: number) =>
     sql<{
@@ -57,14 +68,20 @@ export const storedThreadOrganization = (sql: SqlClient.SqlClient) => ({
       UPDATE threads SET title = ${title}
       WHERE id = ${id} AND title IS NULL AND coordinator IS NULL RETURNING id
     `.pipe(Effect.map(updated), Effect.mapError(onUpdateError)),
-  rename: (id: ThreadId, title: string) =>
-    sql`
-      UPDATE threads SET title = ${title} WHERE id = ${id} AND coordinator IS NULL RETURNING id
-    `.pipe(Effect.map(updated), Effect.mapError(onUpdateError)),
-  pin: (id: ThreadId, at: number | null) =>
-    sql`
-      UPDATE threads SET pinned_at = ${at} WHERE id = ${id} AND coordinator IS NULL RETURNING id
-    `.pipe(Effect.map(updated), Effect.mapError(onUpdateError)),
+  rename: (id: ThreadId, title: string, source?: ThreadId) =>
+    authorized(
+      sql,
+      id,
+      source,
+      sql`UPDATE threads SET title = ${title} WHERE id = ${id} AND coordinator IS NULL RETURNING id`,
+    ).pipe(Effect.map(updated), Effect.mapError(onUpdateError)),
+  pin: (id: ThreadId, at: number | null, source?: ThreadId) =>
+    authorized(
+      sql,
+      id,
+      source,
+      sql`UPDATE threads SET pinned_at = ${at} WHERE id = ${id} AND coordinator IS NULL RETURNING id`,
+    ).pipe(Effect.map(updated), Effect.mapError(onUpdateError)),
   markUnread: (id: ThreadId) =>
     sql`
       UPDATE threads SET read_sequence = 0 WHERE id = ${id} AND coordinator IS NULL RETURNING id

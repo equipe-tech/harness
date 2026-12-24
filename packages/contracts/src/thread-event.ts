@@ -6,6 +6,7 @@ import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.
 import { attachmentCountLimit, InputAttachment, InputAttachments } from './input-attachment.ts'
 import { Mentions } from './mention.ts'
 import { legacyQuestion, QuestionReply, Questions } from './question.ts'
+import { CreateThread } from './thread-input.ts'
 import { ThreadSettings } from './thread-settings.ts'
 import { ToolOutcome, TurnItem } from './turn-item.ts'
 import { WorkerRole } from './worker-role.ts'
@@ -13,6 +14,14 @@ import { WorkerRole } from './worker-role.ts'
 export const Delivery = Schema.Literals(['Interrupt', 'FollowUp'])
 
 export type Delivery = typeof Delivery.Type
+
+export const ThreadOrigin = Schema.Struct({
+  thread: ThreadId,
+  request: InputId,
+  kind: Schema.Literals(['Request', 'Outcome']),
+})
+
+export type ThreadOrigin = typeof ThreadOrigin.Type
 
 export const NestedToolCall = Schema.Struct({ cellId: CellId, ...ScriptCall.fields })
 
@@ -60,6 +69,7 @@ export const RecordedAt = Schema.NullOr(Schema.Natural)
 
 export const SummaryExcerpt = Schema.Struct({
   category: Schema.Literals(['Request', 'File', 'Failure', 'Result', 'AssistantText', 'RunNote']),
+  origin: Schema.optionalKey(ThreadOrigin),
   source: ThreadSequence,
   text: Schema.String,
 })
@@ -121,6 +131,7 @@ export type CellWorkerShutdown = typeof CellWorkerShutdown.Type
 export const ThreadEventData = Schema.Union([
   Schema.TaggedStruct('InputQueued', {
     inputId: InputId,
+    origin: Schema.optionalKey(ThreadOrigin),
     text: Schema.String,
     delivery: Delivery,
     attachments: InputAttachments,
@@ -143,6 +154,35 @@ export const ThreadEventData = Schema.Union([
   }),
   Schema.TaggedStruct('InputAccepted', { inputId: InputId, runId: RunId }),
   Schema.TaggedStruct('InputWithdrawn', { inputId: InputId }),
+  Schema.TaggedStruct('ThreadRequested', {
+    runId: RunId,
+    toolCallId: ToolCallId,
+    request: InputId,
+    target: ThreadId,
+    text: Schema.String,
+    notify: Schema.Boolean,
+    create: Schema.optionalKey(CreateThread),
+    title: Schema.optionalKey(Schema.String),
+  }),
+  Schema.TaggedStruct('ThreadRequestProgress', {
+    request: InputId,
+    status: Schema.Literals(['running', 'waiting']),
+    targetRun: RunId,
+  }),
+  Schema.TaggedStruct('ThreadNotificationSkipped', { request: InputId }),
+  Schema.TaggedStruct('ThreadRequestClosed', {
+    request: InputId,
+    status: Schema.Literals([
+      'completed',
+      'failed',
+      'cancelled',
+      'paused',
+      'taken_over',
+      'unavailable',
+    ]),
+    answer: Schema.optionalKey(Schema.String),
+    targetRun: Schema.optionalKey(RunId),
+  }),
   Schema.TaggedStruct('ItemCompleted', { runId: RunId, responseId: ResponseId, item: TurnItem }),
   Schema.TaggedStruct('ResponseEnded', {
     runId: RunId,

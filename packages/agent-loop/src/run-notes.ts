@@ -57,6 +57,11 @@ const lostOutputNote = (event: Extract<ThreadEvent, { _tag: 'CellOutputLost' }>)
   return `Cell ${event.cellId} ended (${event.status}). Restart lost its uncollected output. ${advice}`
 }
 
+const cellRestartNote = (event: Extract<ThreadEvent, { _tag: 'CellEnded' }>) =>
+  event.replayOf
+    ? `Restart interrupted historical cell ${event.cellId}. No live tools ran. Use wait on the source cell ${event.replayOf} for recorded outcomes.`
+    : `Restart interrupted cell ${event.cellId}. Its tools may have partly run. The cell was not replayed. Use wait for recorded outcomes before retrying.`
+
 export const runNote = (
   event: ThreadEvent,
   sessions: RetainedSessions,
@@ -66,6 +71,12 @@ export const runNote = (
       readonly message: Extract<ModelMessage, { _tag: 'RunNote' }>
     }
   | undefined => {
+  if (event._tag === 'ThreadRequested') {
+    const text = `Recorded request ${JSON.stringify(event.request)} for thread ${JSON.stringify(event.target)}.`
+
+    return { runId: event.runId, message: { _tag: 'RunNote', text } }
+  }
+
   if (event._tag === 'InstructionsLoaded') {
     return {
       runId: event.runId,
@@ -92,9 +103,7 @@ export const runNote = (
       runId: event.runId,
       message: {
         _tag: 'RunNote',
-        text: event.replayOf
-          ? `Restart interrupted historical cell ${event.cellId}. No live tools ran. Use wait on the source cell ${event.replayOf} for recorded outcomes.`
-          : `Restart interrupted cell ${event.cellId}. Its tools may have partly run. The cell was not replayed. Use wait for recorded outcomes before retrying.`,
+        text: cellRestartNote(event),
       },
     }
   }

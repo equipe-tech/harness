@@ -1,6 +1,7 @@
 import { Effect, Schema, TextDiff } from 'effect'
 import { Digest } from 'effect/crypto'
 
+import { ThreadGroup } from './coordination.ts'
 import { ThreadId } from './ids.ts'
 import { ProviderName } from './provider-account.ts'
 import { RecordedAt, RunFailure, ThreadSequence } from './thread-event.ts'
@@ -48,6 +49,7 @@ export const ThreadSummary = Schema.Struct({
   coordinator: Schema.optionalKey(ThreadId),
   archivedAt: Schema.optionalKey(Schema.Natural),
   pinnedAt: Schema.optionalKey(Schema.Natural),
+  group: Schema.optionalKey(ThreadGroup),
 })
 
 export type ThreadSummary = typeof ThreadSummary.Type
@@ -354,6 +356,7 @@ export const applyWorkspaceFrame = (previous: WorkspaceState | undefined, frame:
 
 const fields = [
   ...Object.keys(ThreadSummary.fields),
+  ...Object.keys(ThreadGroup.fields),
   ...ThreadAlert.members.flatMap((alert) => Object.keys(alert.fields)),
 ]
 

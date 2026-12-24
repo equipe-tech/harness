@@ -4,7 +4,6 @@ import { dirname, join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
 import {
   accessTokenFile,
   ServerState,
@@ -35,6 +34,7 @@ import {
 import type { PlatformError } from 'effect'
 
 import { sessionKeyLength } from './browser-session.ts'
+import { CoordinationStore } from './coordination-settings.ts'
 import { GitHubConnection } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
 import { GitHubPullRequests } from './github-pull-requests.ts'
@@ -58,13 +58,14 @@ import { watchServerVitals } from './server-vitals.ts'
 import { serveWorkspace } from './server.ts'
 import { serviceStatus } from './service-manager.ts'
 import { awaitServiceStop } from './service-stop.ts'
-import { threadArchiveLayer } from './thread-archive.ts'
-import { threadCreationLayer } from './thread-creation.ts'
+import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
+import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
 import { threadDeletionLayer } from './thread-deletion.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 import { automaticThreadTitle } from './thread-naming.ts'
 import type { ProjectNameSuggestion } from './thread-naming.ts'
-import { threadOrganizationLayer } from './thread-organization.ts'
+import { ThreadOrganization, threadOrganizationLayer } from './thread-organization.ts'
+import { makeThreadRequests } from './thread-requests.ts'
 import { WorkspaceMaintenance } from './workspace-maintenance.ts'
 import { WorkspaceMemory } from './workspace-memory.ts'
 import { makeWorkspaceNaming } from './workspace-name-generation.ts'
@@ -209,7 +210,7 @@ const serve = Effect.fnUntraced(function* (
   const catalogContext = yield* Layer.build(threadCatalogLayer(database))
   const catalog = Layer.succeedContext(catalogContext)
 
-  yield* Layer.build(ThreadStore.sqlite(database))
+  const requests = yield* makeThreadRequests(database)
 
   const namingContext = yield* Layer.build(ProjectNamingStore.sqlite(database))
   const naming = Layer.succeedContext(namingContext)
@@ -260,6 +261,38 @@ const serve = Effect.fnUntraced(function* (
     Layer.provide([catalog, BunServices.layer]),
   )
 
+  const execution = threadExecutionLayer(
+    database,
+    providers,
+    catalog,
+    homedir(),
+    titleOnHandoff,
+    tools.loop,
+    { models, usage },
+    undefined,
+    worktrees.recovery,
+    requests.service,
+  ).pipe(
+    Layer.tap((execution) =>
+      Effect.forkScoped(keepAwake(Context.get(execution, ThreadExecution).working)),
+    ),
+    Layer.provide(BunServices.layer),
+  )
+
+  const creation = threadCreationLayer(providers, undefined, homedir(), suggest).pipe(
+    Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
+  )
+
+  const organization = threadOrganizationLayer(database).pipe(
+    Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
+  )
+
+  const runtime = yield* Layer.build(
+    Layer.mergeAll(creation, archive, organization).pipe(Layer.provideMerge(execution)),
+  )
+
+  yield* requests.connect.pipe(Effect.provideContext(runtime))
+
   const server = yield* serveWorkspace({
     port,
     token: Redacted.make(token),
@@ -273,36 +306,18 @@ const serve = Effect.fnUntraced(function* (
     folders,
     naming,
     memory: Layer.succeed(WorkspaceMemory, threads.memory),
+    coordination: CoordinationStore.sqlite(database),
     sources: mentionSourcesLayer(homedir()).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
     ),
-    execution: threadExecutionLayer(
-      database,
-      providers,
-      catalog,
-      homedir(),
-      titleOnHandoff,
-      tools.loop,
-      { models, usage },
-      undefined,
-      worktrees.recovery,
-    ).pipe(
-      Layer.tap((execution) =>
-        Effect.forkScoped(keepAwake(Context.get(execution, ThreadExecution).working)),
-      ),
-      Layer.provide(BunServices.layer),
-    ),
-    creation: threadCreationLayer(providers, undefined, homedir(), suggest).pipe(
-      Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
-    ),
-    archive,
+    execution: Layer.succeed(ThreadExecution, Context.get(runtime, ThreadExecution)),
+    creation: Layer.succeed(ThreadCreation, Context.get(runtime, ThreadCreation)),
+    archive: Layer.succeed(ThreadArchive, Context.get(runtime, ThreadArchive)),
     maintenance: WorkspaceMaintenance.layer(database).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
     ),
     deletion,
-    organization: threadOrganizationLayer(database).pipe(
-      Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
-    ),
+    organization: Layer.succeed(ThreadOrganization, Context.get(runtime, ThreadOrganization)),
     accounts: ProviderAccounts.fromControls(provider.accountControls ?? [], invalidate),
     github: GitHubConnection.layer.pipe(Layer.provide(BunServices.layer)),
     repositories: GitHubRepositories.layer.pipe(

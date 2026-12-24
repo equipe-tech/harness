@@ -1,5 +1,6 @@
 import { basename } from 'node:path'
 
+import { ThreadGroup } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
 import { CreateThread, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
@@ -21,6 +22,7 @@ export const ThreadRow = Schema.Struct({
   coordinator: Schema.NullOr(ThreadId),
   archivedAt: Schema.NullOr(Schema.Natural),
   pinnedAt: Schema.NullOr(Schema.Natural),
+  threadGroup: Schema.optionalKey(Schema.NullOr(Schema.fromJsonString(ThreadGroup))),
 })
 
 export const ThreadStart = Schema.Struct({
@@ -83,6 +85,7 @@ export const toProjectedSummary = (
   ...(row.coordinator !== null && { coordinator: row.coordinator }),
   ...(row.archivedAt !== null && { archivedAt: row.archivedAt }),
   ...(row.pinnedAt !== null && { pinnedAt: row.pinnedAt }),
+  ...(row.threadGroup && { group: row.threadGroup }),
 })
 
 export const toSummary = (sources: MeterSources, row: SummaryRow, status: SummaryStatus) =>

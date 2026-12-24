@@ -4,7 +4,11 @@ import type {
   WorkspaceStartRow,
   WorkspaceThreadRow,
 } from '@harness/agent-loop/thread-database'
-import { lifecycleEvent, readSavedHistory } from '@harness/agent-loop/thread-store'
+import {
+  lifecycleEvent,
+  readSavedHistory,
+  workspaceWaitSequences,
+} from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { RecordedAt, StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import type { ThreadAlertPreviewKey } from '@harness/contracts/workspace-rpc'
@@ -63,6 +67,7 @@ const SavedRevision = Schema.Struct({
   archivedAt: Schema.NullOr(Schema.Natural),
   savedTitle: Schema.NullOr(Schema.String),
   pinnedAt: Schema.NullOr(Schema.Natural),
+  threadGroup: Schema.optionalKey(Schema.NullOr(Schema.String)),
   projectName: Schema.NullOr(Schema.String),
 })
 
@@ -90,7 +95,7 @@ const threadQueries = (
   const threadFields = sql`
     t.id, t.cwd, ${project} AS project, ${projectName} AS projectName, t.model, t.thinking, ${title} AS title,
     ${readSequence} AS readSequence, ${coordinator} AS coordinator, ${archivedAt} AS archivedAt,
-    ${columns.pinnedAt} AS pinnedAt
+    ${columns.pinnedAt} AS pinnedAt, ${columns.threadGroup} AS threadGroup
   `
 
   const tag = sql`CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') END`
@@ -112,11 +117,16 @@ const threadQueries = (
       ORDER BY sequence DESC LIMIT 1
     `
 
+    const after = sql`COALESCE((${previousEnd}), 0)`
+
     return tables.events
       ? sql`(SELECT json_group_array(json_object('sequence', sequence, 'recordedAt', eventTime, 'data', payload))
           FROM (
             SELECT sequence, ${recordedAt} AS eventTime, payload FROM ${lifecycleTable}
-            WHERE thread_id = ${id} AND sequence > COALESCE((${previousEnd}), 0) AND ${lifecycle}
+            WHERE thread_id = ${id} AND sequence > ${after} AND ${lifecycle}
+            UNION ALL
+            SELECT sequence, ${recordedAt} AS eventTime, payload FROM thread_events
+            WHERE thread_id = ${id} AND sequence IN (${workspaceWaitSequences(sql, id, after, tables.waitIndex)})
             ORDER BY sequence
           ))`
       : sql`'[]'`
@@ -170,6 +180,7 @@ const threadQueries = (
       SELECT t.id, t.cwd, ${project} AS project, ${projectName} AS projectName, t.model, t.thinking,
         ${projectedTitle} AS title, ${readSequence} AS readSequence, ${coordinator} AS coordinator,
         ${archivedAt} AS archivedAt, ${columns.pinnedAt} AS pinnedAt,
+        ${columns.threadGroup} AS threadGroup,
         ${tables.events ? sql`ws.last_activity_at` : sql`NULL`} AS lastActivityAt,
         ${tables.events ? sql`COALESCE(ws.settled_kind, 'Idle')` : sql`'Idle'`} AS settledKind,
         ${tables.events ? sql`ws.completed_sequence` : sql`NULL`} AS completedSequence,
@@ -248,6 +259,7 @@ const threadQueries = (
         t.speed, ${account} AS account, ${archivedAt} AS archivedAt,
         ${columns.resume} AS resume,
         ${columns.savedTitle} AS savedTitle, ${columns.pinnedAt} AS pinnedAt,
+        ${columns.threadGroup} AS threadGroup,
         ${projectName} AS projectName
         FROM threads t WHERE t.id IN ${sql.in(ids)}`,
   })

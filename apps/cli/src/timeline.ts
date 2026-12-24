@@ -65,6 +65,10 @@ const eventLine = (now: () => number) =>
       InputQueued: () => undefined,
       InputAccepted: () => 'Input accepted.',
       InputWithdrawn: () => 'Input withdrawn.',
+      ThreadRequested: () => undefined,
+      ThreadRequestProgress: () => undefined,
+      ThreadNotificationSkipped: () => undefined,
+      ThreadRequestClosed: () => undefined,
       ItemCompleted: ({ item }) => itemLine(item),
       ResponseEnded: () => undefined,
       ResponseRetryScheduled: ({ reason, attempt, retryAt }) =>

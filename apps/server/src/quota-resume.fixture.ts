@@ -2,6 +2,7 @@ import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId } from '@harness/contracts/ids'
 import type { ProviderUsage } from '@harness/contracts/provider-account'
+import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Stream } from 'effect'
 
@@ -41,6 +42,7 @@ export const answer = () => Stream.make(assistantText('Continued.'), responseEnd
 export const fixture = Effect.fnUntraced(function* (
   usage: QuotaSources['usage'],
   provider: ReturnType<typeof scriptedProvider> = scriptedProvider([answer]),
+  beforePause: ReadonlyArray<ThreadEventData> = [],
 ) {
   const { database, id, cwd, fs, directory } = yield* threadProject
   const catalog = yield* Layer.build(threadCatalogLayer(database))
@@ -74,9 +76,8 @@ export const fixture = Effect.fnUntraced(function* (
 
   const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
   const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
-  const target = { id, runId, stopSequence: 4 }
 
-  const seed = store.appendBatch(id, [
+  const history: ReadonlyArray<ThreadEventData> = [
     {
       _tag: 'InputQueued',
       inputId,
@@ -87,9 +88,12 @@ export const fixture = Effect.fnUntraced(function* (
     },
     { _tag: 'InputAccepted', inputId, runId },
     { _tag: 'ProviderAccountBound', account: work.id, runId },
+    ...beforePause,
     { _tag: 'RunPaused', runId, reason: 'UsageLimitReached', message: 'Limited.' },
-  ])
+  ]
 
+  const target = { id, runId, stopSequence: history.length }
+  const seed = store.appendBatch(id, history)
   const detail = reader.GetThread({ id })
   const events = store.read(id)
   const request = { ...target, change: schedule }

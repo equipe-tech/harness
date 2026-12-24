@@ -160,6 +160,8 @@ const save = (
 }
 
 const stable = (facts: HistoryFacts) =>
+  facts.waits.length === 0 &&
+  facts.returned.length === 0 &&
   facts.tasks.open.length === 0 &&
   facts.tasks.closed.length === 0 &&
   facts.answers.length === 0 &&

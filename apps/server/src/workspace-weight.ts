@@ -5,7 +5,7 @@ const summaryOverheadBytes = 256
 export const workspaceWeight = ({ threads }: Workspace, limit: number) => {
   let bytes = threads.length * summaryOverheadBytes
 
-  for (const { id, project, projectName, title, coordinator } of threads) {
+  for (const { id, project, projectName, title, coordinator, group } of threads) {
     if (bytes > limit) {
       break
     }
@@ -13,6 +13,10 @@ export const workspaceWeight = ({ threads }: Workspace, limit: number) => {
     bytes +=
       2 *
       (id.length + project.length + projectName.length + title.length + (coordinator?.length ?? 0))
+
+    if (group) {
+      bytes += 2 * (group.id.length + group.name.length)
+    }
   }
 
   return bytes

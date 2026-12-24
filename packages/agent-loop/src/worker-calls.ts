@@ -21,7 +21,7 @@ import { commitWorkerStop, decodeStopTarget, stopWorkerTool } from './worker-sto
 
 export type RunWait = Extract<
   ThreadEventData,
-  { _tag: 'QuestionAsked' | 'TaskDelegated' | 'WorkerMessaged' }
+  { _tag: 'QuestionAsked' | 'TaskDelegated' | 'WorkerMessaged' | 'ToolCallStarted' }
 >
 
 export type StagedCall = Extract<ResponseItem, { _tag: 'ToolCall' }>
@@ -58,7 +58,8 @@ export const workerCallStages = ({
 }: WorkerCalls): ReadonlyArray<readonly [string, CallStage]> => {
   const pending = new Set(pendingWorkers)
 
-  const staged = () => waits.filter((wait) => wait._tag !== 'QuestionAsked')
+  const staged = () =>
+    waits.filter((wait) => wait._tag === 'TaskDelegated' || wait._tag === 'WorkerMessaged')
 
   const sendsTo = (worker: ThreadId) => staged().some((call) => call.worker === worker)
 

@@ -1,13 +1,16 @@
+import { basename } from 'node:path'
+
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { Checkout, CreateThread } from '@harness/contracts/workspace-rpc'
 import type { SavedThread, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Option } from 'effect'
-import type { Scope } from 'effect'
+import type { FileSystem, Scope } from 'effect'
 
 import { branchExists, git } from './git-checkout.ts'
 import type { ThreadExecution } from './thread-execution.ts'
 import { unavailable } from './workspace-unavailable.ts'
+import { unlockPlacedWorktree } from './worktree-allocation.ts'
 import type { WorktreeReclaim } from './worktree-reclaim.ts'
 
 const commonDirectory = (cwd: string) =>
@@ -95,17 +98,33 @@ const verifyCheckout = Effect.fnUntraced(function* (
   yield* verifyBranch(reclaim, saved, checkout)
 })
 
-export const recoverPlacedThread = Effect.fnUntraced(function* (
+export const releasePlacementLocks = Effect.fnUntraced(function* (
+  { starts }: ThreadCatalog['Service'],
+  reclaim: WorktreeReclaim['Service'],
+) {
+  for (const { id, cwd, project, allocation } of yield* starts.committedAllocations) {
+    const release =
+      project && basename(cwd) === allocation
+        ? reclaim.exclusive(unlockPlacedWorktree(project, cwd, allocation))
+        : Effect.void
+
+    yield* release.pipe(
+      Effect.andThen(starts.finishAllocation(id, allocation)),
+      Effect.catch((error) =>
+        Effect.logWarning('Could not release the placement lock of a thread.', { id, error }),
+      ),
+    )
+  }
+})
+
+export const recoverThreadCheckout = Effect.fnUntraced(function* (
   id: ThreadId,
   request: CreateThread,
   catalog: ThreadCatalog['Service'],
   execution: ThreadExecution['Service'],
   reclaim: WorktreeReclaim['Service'],
-): Effect.fn.Return<'Accepted' | 'Submit', WorkspaceError, Scope.Scope> {
-  if (yield* execution.acceptedInput({ ...request, id })) {
-    return 'Accepted'
-  }
-
+  agent?: { readonly source: ThreadId; readonly allocation: string | null },
+): Effect.fn.Return<void, WorkspaceError, Scope.Scope | FileSystem.FileSystem> {
   yield* reclaim.exclusive(
     Effect.gen(function* () {
       const saved = yield* catalog.find(id).pipe(Effect.mapError(unavailable))
@@ -115,6 +134,14 @@ export const recoverPlacedThread = Effect.fnUntraced(function* (
       }
 
       const thread = { ...saved.value, id }
+
+      if (thread.archivedAt !== null) {
+        return yield* new WorkspaceError({ reason: 'Archived' })
+      }
+
+      if (agent) {
+        yield* catalog.starts.access(agent.source, id)
+      }
 
       if (
         thread.project &&
@@ -126,8 +153,12 @@ export const recoverPlacedThread = Effect.fnUntraced(function* (
       yield* execution.checkout.use(thread.cwd)
 
       yield* verifyCheckout(reclaim, request, thread)
+
+      if (agent?.allocation && request.checkout._tag === 'NewWorktree') {
+        yield* unlockPlacedWorktree(request.project, thread.cwd, agent.allocation).pipe(
+          Effect.mapError(unavailable),
+        )
+      }
     }),
   )
-
-  return 'Submit'
 })

@@ -5,7 +5,7 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
-import { Story } from 'effect/ui/testing'
+import { Locator, Story } from 'effect/ui/testing'
 
 import { DeleteBackgroundCommand } from './app-background.ts'
 import { blankEditor, issued, threadScene } from './app-scene.test-utils.ts'
@@ -48,6 +48,89 @@ const scene = threadScene({ threads: [first, second], preview: false })
 
 const secondHeading = HtmlLocator.role('heading', { name: 'Draft release notes' })
 
+const request = {
+  _tag: 'ThreadRequest',
+  sequence: 2,
+  request: InputId.make('release'),
+  target: second.id,
+  text: 'Check the changelog',
+  status: 'queued',
+  sentAt: null,
+} as const
+
+const outgoing = HtmlLocator.role('link', { name: 'Request to Draft release notes' })
+
+test('shows running and waiting on the same outbound link without changing the idle recipient', () => {
+  const status = Locator.inside(Locator.attr('data-entry', '2'), HtmlLocator.role('status'))
+
+  scene({ ...firstDetail, timeline: [request] })
+    .expect(status)
+    .toHaveText('Queued')
+    .loaded('thread', { ...firstDetail, timeline: [{ ...request, status: 'running' }] })
+    .expect(status)
+    .toHaveText('Running')
+    .loaded('thread', { ...firstDetail, timeline: [{ ...request, status: 'waiting' }] })
+    .expect(status)
+    .toHaveText('Waiting')
+    .expect(outgoing)
+    .toHaveAttribute('href', '?thread=thread-second')
+})
+
+test('opens the linked recipient in the app and keeps request status independent of thread activity', () => {
+  const closed = {
+    ...request,
+    sequence: 3,
+    request: InputId.make('notes'),
+    status: 'taken_over',
+  } as const
+
+  scene({
+    ...firstDetail,
+    timeline: [
+      { _tag: 'Message', role: 'User', sequence: 1, sentAt: null, text: 'Prepare release' },
+      request,
+      closed,
+      { _tag: 'Message', role: 'Assistant', final: true, sequence: 4, sentAt: null, text: 'Sent' },
+    ],
+  })
+    .expect(Locator.inside(Locator.attr('data-entry', '2'), Locator.text('Queued')))
+    .toExist()
+    .expect(Locator.inside(Locator.attr('data-entry', '3'), Locator.text('Taken over')))
+    .toExist()
+    .expect(Locator.className('message-user'))
+    .toHaveCount(1)
+    .expect(outgoing)
+    .toHaveCount(2)
+    .expectMount(blankEditor)
+    .click(Locator.inside(Locator.attr('data-entry', '2'), outgoing))
+    .expectExact(RememberThread.make({ id: second.id }))
+    .resolve(RememberThread, undefined)
+    .loaded('thread', secondDetail)
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
+    .expect(secondHeading)
+    .toExist()
+})
+
+test('retains the outbound record but removes its link when the recipient becomes inaccessible', () => {
+  scene({ ...firstDetail, timeline: [request] })
+    .expect(outgoing)
+    .toHaveAttribute('href', '?thread=thread-second')
+    .loaded('workspace', { preview: false, threads: [first, { ...second, archivedAt: 50 }] })
+    .expect(outgoing)
+    .toBeAbsent()
+    .expect(Locator.text('Request to Draft release notes (archived)'))
+    .toExist()
+    .loaded('workspace', { preview: false, threads: [first, { ...second, project: '/other' }] })
+    .expect(outgoing)
+    .toBeAbsent()
+    .loaded('workspace', { preview: false, threads: [first] })
+    .expect(Locator.text('Request to unavailable thread'))
+    .toExist()
+    .expect(Locator.text('Check the changelog'))
+    .toExist()
+})
+
 test('steps to the next and previous sidebar thread with Alt and the arrow keys while typing', () => {
   scene(firstDetail)
     .expectMount(blankEditor)
@@ -65,6 +148,42 @@ test('steps to the next and previous sidebar thread with Alt and the arrow keys 
     .toExist()
     .fireDocument('keydown', { key: 'ArrowUp', alt: true })
     .expectExact(RememberThread.make({ id: first.id }))
+})
+
+test('shows each grouped pin once and steps past a collapsed group with Alt+Up', () => {
+  const release = { ...second, group: { id: 'docs', name: 'Docs' }, pinnedAt: 10 }
+
+  const review = {
+    ...second,
+    id: ThreadId.make('thread-review'),
+    title: 'Review changes',
+    group: { id: 'api', name: 'API' },
+    pinnedAt: 20,
+  }
+
+  const view = threadScene({ threads: [first, release, review], preview: false })(
+    firstDetail,
+  ).expectMount(blankEditor)
+
+  const title = Locator.inside(Locator.className('thread-row'), Locator.className('thread-title'))
+  const titles = () => view.all(title).map((row) => Locator.textOf(row))
+
+  expect(titles()).toEqual([
+    'Review changes · API',
+    'Draft release notes · Docs',
+    'Fix the composer',
+  ])
+
+  view
+    .click(HtmlLocator.role('button', { name: /^Docs.*1 pinned above/ }))
+    .expect(HtmlLocator.role('button', { name: /^Docs/ }))
+    .toHaveAttribute('aria-expanded', 'false')
+
+  expect(titles()).toEqual(['Review changes · API', 'Fix the composer'])
+
+  view
+    .fireDocument('keydown', { key: 'ArrowUp', alt: true })
+    .expectExact(RememberThread.make({ id: review.id }))
 })
 
 test('steps through Activity with the live status of the open thread', () => {
@@ -123,6 +242,17 @@ const listedStory = (selected: ThreadId) =>
     .loaded('workspace', { threads: [first, second], preview: false })
     .loaded('recentThread', null)
     .keepPending('thread')
+
+test('rejects a stale timeline link after archive or a change of the sending thread', () => {
+  const pick = AppMessage.PickedThread({ from: first.id, id: second.id })
+
+  listedStory(first.id)
+    .loaded('workspace', { preview: false, threads: [first, { ...second, archivedAt: 20 }] })
+    .send(pick)
+    .expectNone()
+
+  listedStory(second.id).send(pick).expectNone()
+})
 
 test('keeps command deletions and late failures with their thread across navigation', () => {
   const target = { id: 17, startedAt: 42 }

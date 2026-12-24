@@ -26,6 +26,7 @@ import {
   verifySession,
   workspaceScope,
 } from './browser-session.ts'
+import { CoordinationStore } from './coordination-settings.ts'
 import { GitHubConnection } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
 import { GitHubRepositories } from './github-repositories.ts'
@@ -242,6 +243,7 @@ type ServeOptions = {
   readonly folders: Layer.Layer<ProjectFolders>
   readonly naming?: Layer.Layer<ProjectNamingStore>
   readonly memory?: Layer.Layer<WorkspaceMemory>
+  readonly coordination?: Layer.Layer<CoordinationStore>
   readonly sources?: Layer.Layer<MentionSources>
   readonly execution?: Layer.Layer<ThreadExecution>
   readonly status?: Layer.Layer<ServerStatusReader, never, ThreadExecution>
@@ -273,6 +275,7 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
     organization: choose(options.organization, ThreadOrganization.readOnly),
     naming: choose(options.naming, ProjectNamingStore.readOnly),
     memory: choose(options.memory, WorkspaceMemory.readOnly),
+    coordination: choose(options.coordination, CoordinationStore.readOnly),
     accounts: choose(options.accounts, ProviderAccounts.readOnly),
     github: options.github ?? GitHubConnection.readOnly(GitHubStatus.cases.SignedOut.make({})),
     repositories:
@@ -339,6 +342,7 @@ export const serveWorkspace = (options: ServeOptions) =>
         layers.organization,
         layers.naming,
         layers.memory,
+        layers.coordination,
         accounts,
         github,
         repositories,

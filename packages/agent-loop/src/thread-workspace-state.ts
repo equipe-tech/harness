@@ -6,6 +6,7 @@ import {
   lifecycleEvent as isLifecycle,
   receiptEvent as isReceipt,
 } from './thread-event-filters.ts'
+import { installWorkspaceWaitIndex, workspaceWaitIndex } from './workspace-thread-waits.ts'
 
 const maxSafeInteger = String(Number.MAX_SAFE_INTEGER)
 
@@ -104,6 +105,7 @@ export const workspaceStateStatus = (sql: SqlClient.SqlClient) =>
   sql`
     SELECT name, sql AS definition FROM sqlite_schema
     WHERE (type = 'table' AND name = 'thread_workspace_state')
+      OR (type = 'index' AND name = ${workspaceWaitIndex})
       OR (type = 'trigger' AND tbl_name = 'thread_events' AND name IN ${sql.in(workspaceStateTriggers)})
     UNION ALL
     SELECT 'thread_workspace_state.last_terminal', NULL FROM pragma_table_info('thread_workspace_state')
@@ -116,7 +118,7 @@ export const workspaceStateStatus = (sql: SqlClient.SqlClient) =>
 
       const definitions = new Set(rows.map(({ definition }) => definition))
 
-      return rows.length === workspaceStateTriggers.length + 2 &&
+      return rows.length === workspaceStateTriggers.length + 3 &&
         expectedTriggers(sql).some((version) =>
           version.every((expected) => definitions.has(expected)),
         )
@@ -441,6 +443,8 @@ export const workspaceTriggerStatements = (
 }
 
 export const installWorkspaceState = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+  yield* installWorkspaceWaitIndex(sql)
+
   if ((yield* workspaceStateStatus(sql)) === 'Ready') {
     return
   }

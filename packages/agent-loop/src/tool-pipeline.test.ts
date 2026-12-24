@@ -322,6 +322,7 @@ test('keeps provider EOF visible when a settling interrupt yields a tool', async
           run: { ...run, done, callIds: new Set() },
           gate: Semaphore.makeUnsafe(1),
           pendingWorkers: new Set(),
+          waitingForThread: false,
           stop,
           compactedForOverflow: false,
           withheldForRejection: false,

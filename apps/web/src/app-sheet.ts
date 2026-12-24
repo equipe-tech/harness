@@ -16,6 +16,7 @@ import { threadStartup } from './app-startup.ts'
 import { AppMessage, foreground, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel, Stop } from './app-state.ts'
 import { stopRetry, submitDraft } from './app-stop-retry.ts'
+import { threadLinks } from './app-thread-links.ts'
 import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
 import type { Preferences } from './settings/preferences.ts'
 import type { FileRejection } from './workspace/attachment-draft.ts'
@@ -334,8 +335,11 @@ const threadView = (
     pending: pending !== undefined,
   })
 
+  const links = threadLinks(workspace, state, data.id)
+  const options = { pending, retry, links, retained: thread.waiting }
+
   return [
-    conversation(h, data, markRead, workers, display, { pending, retry, retained: thread.waiting }),
+    conversation(h, data, markRead, workers, display, options),
     hasMultipleTurns(data.timeline) && h.lazy(turnNavigator, data.timeline, data.id, display),
     area.onMount(InsetTimeline({ pending: pending?.inputId ?? null })),
   ]

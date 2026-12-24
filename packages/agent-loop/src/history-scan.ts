@@ -7,7 +7,8 @@ import { operationalState } from './history-lineage.ts'
 import { runTasksOf } from './operational-state.ts'
 import type { AcceptedInput, OperationalState } from './operational-state.ts'
 import { foldRunTasks, isTaskEvent, runTaskLists } from './run-tasks.ts'
-import { projectThreadRun } from './thread-status.ts'
+import { unseenThreadWaits } from './thread-coordination.ts'
+import { latestResponseSequence, projectThreadRun, waitsForRun } from './thread-status.ts'
 
 export type HistoryCut = Pick<
   Extract<ThreadEventData, { _tag: 'HistoryCompacted' }>,
@@ -185,14 +186,20 @@ export const historyFacts = (
 ) => {
   const active = projectThreadRun(events).runId
   const state = operationalState(events)
+  const since = active === undefined ? 0 : latestResponseSequence(events, active)
+  const waits = active === undefined ? [] : waitsForRun(events, active)
+  const returned = active === undefined ? [] : unseenThreadWaits(events, active, since)
 
   if (state?.ordered === true) {
-    return knownFacts(state, active, cut?.runId)
+    return { ...knownFacts(state, active, cut?.runId), since, waits, returned }
   }
 
   const scan = scanHistory(events, cut, start)
 
   return {
+    since,
+    waits,
+    returned,
     tasks: runTaskLists(foldRunTasks(scan.tasks, active)),
     answers: scan.answers,
     accepted: scan.accepted,

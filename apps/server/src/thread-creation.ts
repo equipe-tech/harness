@@ -31,14 +31,23 @@ import { skillMentionsBeforeCheckout } from './skills.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { automaticBranchName } from './thread-naming.ts'
 import type { ProjectNameSuggestion } from './thread-naming.ts'
-import { recoverPlacedThread } from './thread-recovery.ts'
+import { recoverThreadCheckout, releasePlacementLocks } from './thread-recovery.ts'
 import { threadStartup } from './thread-startup.ts'
-import { allocateWorktree } from './worktree-allocation.ts'
+import { allocateWorktree, unlockPlacedWorktree } from './worktree-allocation.ts'
 import { WorktreeReclaim, worktreeRoot } from './worktree-reclaim.ts'
 
 export class ThreadCreation extends Context.Service<
   ThreadCreation,
-  Effect.Success<ReturnType<typeof threadStartup>>
+  {
+    readonly create: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError>
+    readonly placeAgent?: (
+      target: ThreadId,
+      request: CreateThread,
+      title: string,
+      source: ThreadId,
+    ) => Effect.Effect<void, WorkspaceError>
+    readonly ensureReady: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
+  }
 >()('@harness/server/ThreadCreation') {
   static readonly readOnly = Layer.succeed(ThreadCreation, {
     create: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
@@ -53,6 +62,14 @@ type CreatedThread = {
 }
 
 const rejected = (reason: WorkspaceError['reason']) => () => new WorkspaceError({ reason })
+
+const firstInput = (id: ThreadId, request: CreateThread) => ({
+  id,
+  inputId: request.inputId,
+  text: request.text,
+  attachmentIds: request.attachmentIds ?? [],
+  ...(request.mentions !== undefined && { mentions: request.mentions }),
+})
 
 export const existingWorktree = (
   catalog: ThreadCatalog['Service'],
@@ -98,6 +115,7 @@ export const threadCreationLayer = <E>(
         { project, checkout: choice, inputId }: CreateThread,
         fetched: Option.Option<string>,
         baseCommit: Option.Option<string>,
+        allocation: string | undefined,
       ) =>
         Effect.gen(function* () {
           if (choice._tag === 'Current') {
@@ -138,6 +156,7 @@ export const threadCreationLayer = <E>(
             const created = yield* allocateWorktree({
               ...choice,
               commit: Option.getOrUndefined(baseCommit),
+              allocation,
               automaticName: provisionalBranch(inputId),
               project,
               root: worktrees(project),
@@ -182,7 +201,12 @@ export const threadCreationLayer = <E>(
           return { cwd: project, automaticBranch: undefined }
         })
 
-      const make = (request: CreateThread, startId?: ThreadId, recovering = false) =>
+      const make = (
+        request: CreateThread,
+        startId?: ThreadId,
+        recovering = false,
+        agent?: { readonly source: ThreadId; readonly title: string; readonly allocation: string },
+      ) =>
         Effect.gen(function* () {
           yield* listedProject(catalog, request.project)
 
@@ -248,7 +272,12 @@ export const threadCreationLayer = <E>(
               baseCommit,
             )
 
-            const { cwd, automaticBranch } = yield* checkout(request, fetched, baseCommit)
+            const { cwd, automaticBranch } = yield* checkout(
+              request,
+              fetched,
+              baseCommit,
+              agent?.allocation,
+            )
 
             const { mentions, available } = yield* located(cwd)
 
@@ -278,6 +307,7 @@ export const threadCreationLayer = <E>(
             const id = yield* catalog
               .create({
                 startId,
+                agent,
                 cwd,
                 systemPrompt,
                 automaticBranch,
@@ -285,9 +315,15 @@ export const threadCreationLayer = <E>(
                 origin: request.inputId,
                 project: cwd === request.project ? undefined : request.project,
               })
-              .pipe(Effect.mapError(rejected('Unavailable')))
+              .pipe(
+                Effect.mapError(({ cause }) =>
+                  cause instanceof WorkspaceError
+                    ? cause
+                    : new WorkspaceError({ reason: 'Unavailable' }),
+                ),
+              )
 
-            if (!nameBranch || !automaticBranch || !request.text.trim()) {
+            if (agent || !nameBranch || !automaticBranch || !request.text.trim()) {
               return { id, mentions, cwd }
             }
 
@@ -313,49 +349,45 @@ export const threadCreationLayer = <E>(
               : reclaim.exclusive
 
           return yield* reserve(
-            Effect.scoped(placed).pipe(Effect.tap(({ cwd }) => execution.checkout.use(cwd))),
+            Effect.scoped(placed).pipe(
+              Effect.tap(({ cwd }) =>
+                agent && request.checkout._tag === 'NewWorktree'
+                  ? unlockPlacedWorktree(request.project, cwd, agent.allocation).pipe(
+                      Effect.mapError(rejected('Unavailable')),
+                    )
+                  : Effect.void,
+              ),
+              Effect.tap(({ cwd }) => execution.checkout.use(cwd)),
+            ),
           )
         }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
 
       const submitFirst = (request: CreateThread, startId?: ThreadId, recovering = false) =>
         Effect.gen(function* () {
-          const saved = yield* catalog
-            .createdBy(request.inputId)
+          const saved = yield* catalog.starts
+            .clientOrigin(request.inputId)
             .pipe(Effect.mapError(rejected('Unavailable')))
 
-          if (startId !== undefined && Option.isSome(saved)) {
-            if (saved.value !== startId) {
+          if (saved?._tag === 'Conflict') {
+            return yield* new WorkspaceError({ reason: 'InvalidInput' })
+          }
+
+          if (startId !== undefined && saved) {
+            if (saved.id !== startId) {
               return yield* new WorkspaceError({ reason: 'InvalidInput' })
             }
 
-            const recovered = yield* recoverPlacedThread(
-              startId,
-              request,
-              catalog,
-              execution,
-              reclaim,
-            )
-
-            if (recovered === 'Accepted') {
+            if (yield* execution.acceptedInput({ ...request, id: startId })) {
               return startId
             }
+
+            yield* recoverThreadCheckout(startId, request, catalog, execution, reclaim)
           }
 
-          const created: CreatedThread = Option.isSome(saved)
-            ? { id: saved.value }
-            : yield* make(request, startId, recovering)
+          const created: CreatedThread = saved ?? (yield* make(request, startId, recovering))
 
           const { id, mentions } = created
-
-          const input = {
-            id,
-            inputId: request.inputId,
-            text: request.text,
-            attachmentIds: request.attachmentIds ?? [],
-            ...(request.mentions !== undefined && { mentions: request.mentions }),
-          }
-
-          const submit = execution.submit(input, mentions)
+          const submit = execution.submit(firstInput(id, request), mentions)
 
           if (created.startNaming) {
             yield* submit.pipe(
@@ -368,9 +400,32 @@ export const threadCreationLayer = <E>(
           }
 
           return id
-        }).pipe(Effect.scoped)
+        }).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.scoped)
 
-      return yield* threadStartup(catalog, execution.changes, submitFirst)
+      yield* releasePlacementLocks(catalog, reclaim).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning('Could not read committed thread placements.', { error }),
+        ),
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.forkIn(scope),
+      )
+
+      return yield* threadStartup(
+        catalog,
+        execution.changes,
+        submitFirst,
+        (request, { source, target, title }, reserved) =>
+          reserved._tag === 'Saved'
+            ? recoverThreadCheckout(target, request, catalog, execution, reclaim, {
+                source,
+                allocation: reserved.allocation,
+              }).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.scoped)
+            : make(request, target, reserved._tag === 'Recover', {
+                source,
+                title,
+                allocation: reserved.allocation,
+              }).pipe(Effect.scoped, Effect.asVoid),
+      )
     }),
   )
 }

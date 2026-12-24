@@ -1,13 +1,24 @@
 import { RunId } from '@harness/contracts/ids'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import { Context, Effect, Option, Ref } from 'effect'
+import { Context, Deferred, Effect, Option, Ref } from 'effect'
 
+import type { CodeModeCells } from './code-mode-cells.ts'
 import { recoverRun } from './run-recovery.ts'
+import type { Run } from './run-response.ts'
 import { closeOpenTasks } from './task-delegation.ts'
-import { activeRun, isQueuedInput } from './thread-projections.ts'
+import type { ThreadControl } from './thread-control.ts'
+import {
+  activeRun,
+  isQueuedInput,
+  recoverCells,
+  recoveryEvents,
+  submittedInput,
+} from './thread-projections.ts'
 import { projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
+import type { ThreadStoreError } from './thread-store.ts'
+import { cancelThreadWaits } from './thread-waits.ts'
 
 export type CancelledRun = {
   readonly runId: RunId
@@ -28,15 +39,29 @@ export const ownedCancellation = <E>(cancel: Effect.Effect<void, E>) =>
     return yield* Ref.get(receipt)
   })
 
+const cancellationGuard = (source: ThreadId | undefined, target: ThreadId) =>
+  source === undefined ? undefined : { coordination: { source, target } }
+
 const commitCancellation = (
   store: ThreadStore['Service'],
   threadId: ThreadId,
   runId: RunId,
   events: ReadonlyArray<ThreadEvent>,
   before: ReadonlyArray<ThreadEventData>,
+  source?: ThreadId,
 ) =>
   Effect.gen(function* () {
-    const saved = yield* store.appendBatch(threadId, [...before, { _tag: 'RunCancelled', runId }])
+    const saved = yield* store.appendBatch(
+      threadId,
+      [...before, { _tag: 'RunCancelled', runId }],
+      undefined,
+      cancellationGuard(source, threadId),
+    )
+
+    if (!saved.length) {
+      return Option.none<CancelledRun>()
+    }
+
     const result = { runId, events: [...events, ...saved] }
     const receipt = yield* Effect.serviceOption(OwnedCancellation)
 
@@ -44,18 +69,20 @@ const commitCancellation = (
       yield* Ref.set(receipt.value, Option.some(result))
     }
 
-    return result
+    return Option.some(result)
   })
 
-export const recordRunCancellation = (
+const recordRunCancellation = (
   store: ThreadStore['Service'],
   threadId: ThreadId,
   runId: RunId,
   events: ReadonlyArray<ThreadEvent>,
+  source?: ThreadId,
+  recovery: ReadonlyArray<ThreadEventData> = [],
 ) => {
   const question = projectPendingQuestion(events)
 
-  const waits = [...closeOpenTasks(events, runId)]
+  const waits = [...recovery, ...closeOpenTasks(events, runId), ...cancelThreadWaits(events, runId)]
 
   if (question?.runId === runId) {
     waits.push({
@@ -66,7 +93,7 @@ export const recordRunCancellation = (
     })
   }
 
-  return commitCancellation(store, threadId, runId, events, waits)
+  return commitCancellation(store, threadId, runId, events, waits, source)
 }
 
 export const cancelledRun = (events: ReadonlyArray<ThreadEvent>, runId: RunId | undefined) =>
@@ -89,9 +116,7 @@ const cancelFromHistory = (
 
     const recovered = yield* recoverRun(store, threadId, events)
 
-    return Option.some(
-      yield* recordRunCancellation(store, threadId, runId, [...events, ...recovered]),
-    )
+    return yield* recordRunCancellation(store, threadId, runId, [...events, ...recovered])
   })
 
 export const cancelSavedRun = (threadId: ThreadId, runId: RunId) =>
@@ -124,6 +149,199 @@ export const withdrawInput = (
 export const withdrawSavedInput = (threadId: ThreadId, inputId: InputId) =>
   Effect.flatMap(ThreadStore, (store) => withdrawInput(store, threadId, inputId))
 
+const stopsRequest = (event: ThreadEvent, runId: RunId) =>
+  (event._tag === 'QuestionAnswered' ||
+    event._tag === 'RunPaused' ||
+    event._tag === 'RunEnded' ||
+    event._tag === 'RunCancelled') &&
+  event.runId === runId
+
+export const exclusiveAgentRun = (
+  events: ReadonlyArray<ThreadEvent>,
+  inputId: InputId,
+  runId: RunId,
+) => {
+  const first = events.find((event) => event._tag === 'InputAccepted' && event.inputId === inputId)
+
+  if (first?._tag !== 'InputAccepted' || first.runId !== runId) {
+    return false
+  }
+
+  return !events.some(
+    (event) =>
+      (event._tag === 'InputAccepted' &&
+        event !== first &&
+        (event.runId === runId || event.sequence > first.sequence)) ||
+      stopsRequest(event, runId) ||
+      (event._tag === 'InputQueued' && !event.origin && event.sequence > first.sequence),
+  )
+}
+
+export type AgentRequester = {
+  readonly source: ThreadId
+  readonly queuedOnly?: boolean
+  readonly outcomeOf?: InputId
+}
+
+export type AgentCancellation = {
+  readonly inputId: InputId
+  readonly requester: AgentRequester | undefined
+}
+
+type NoRun = 'unchanged' | 'withdrawn' | 'denied'
+
+export type AgentCancellationResult = NoRun | { readonly runId: RunId }
+
+type Target = { readonly runId: RunId | undefined; readonly source: ThreadId | undefined }
+
+const matchesRequest = (
+  events: ReadonlyArray<ThreadEvent>,
+  { inputId, requester }: AgentCancellation,
+) => {
+  const input = submittedInput(events, inputId)
+  const outcomeOf = requester?.outcomeOf
+
+  return (
+    input?._tag === 'InputQueued' &&
+    input.origin?.kind === (outcomeOf ? 'Outcome' : 'Request') &&
+    input.origin.request === (outcomeOf ?? inputId) &&
+    (!requester || input.origin.thread === requester.source)
+  )
+}
+
+const agentCancellationTarget = Effect.fnUntraced(function* (
+  store: ThreadStore['Service'],
+  threadId: ThreadId,
+  agent: AgentCancellation,
+  events: ReadonlyArray<ThreadEvent>,
+): Effect.fn.Return<NoRun | Target, ThreadStoreError> {
+  const { inputId, requester } = agent
+  const source = requester?.source
+  const queuedOnly = requester?.queuedOnly
+
+  if (!matchesRequest(events, agent)) {
+    return 'unchanged'
+  }
+
+  if (isQueuedInput(events, inputId)) {
+    const saved = yield* store.appendBatch(
+      threadId,
+      [{ _tag: 'InputWithdrawn', inputId }],
+      undefined,
+      queuedOnly ? undefined : cancellationGuard(source, threadId),
+    )
+
+    return saved.length ? 'withdrawn' : 'denied'
+  }
+
+  const { runId } = projectThreadRun(events)
+
+  return !queuedOnly && runId && exclusiveAgentRun(events, inputId, runId)
+    ? { runId, source }
+    : 'unchanged'
+})
+
+type LiveOwner = {
+  readonly control: ThreadControl
+  readonly pausedRuns: Map<ThreadId, Run>
+  readonly cells: CodeModeCells['Service']
+}
+
+type Cancellation = {
+  readonly result: AgentCancellationResult
+  readonly done?: Run['done']
+}
+
+const matchesRun = (runId: RunId, requested: RunId | undefined) =>
+  requested === undefined || requested === runId
+
+const cancelIdle = Effect.fnUntraced(function* (
+  store: ThreadStore['Service'],
+  threadId: ThreadId,
+  events: ReadonlyArray<ThreadEvent>,
+  { runId: requested, source }: Target,
+  owner?: LiveOwner,
+): Effect.fn.Return<Cancellation, ThreadStoreError> {
+  const { runId } = projectThreadRun(events)
+
+  if (runId === undefined || !matchesRun(runId, requested)) {
+    return { result: 'unchanged' }
+  }
+
+  const paused = owner?.pausedRuns.get(threadId)
+  const recovery = paused?.id === runId ? [] : [...recoveryEvents(events), ...recoverCells(events)]
+  const saved = yield* recordRunCancellation(store, threadId, runId, events, source, recovery)
+
+  if (Option.isNone(saved)) {
+    return { result: 'denied' }
+  }
+
+  if (owner) {
+    owner.pausedRuns.delete(threadId)
+
+    if (paused?.id === runId) {
+      yield* Deferred.succeed(paused.cancel, undefined)
+    }
+
+    yield* owner.cells.closeRun({ threadId, runId }, 'Cancelled')
+  }
+
+  return { result: { runId } }
+})
+
+export const cancelAtGate = Effect.fnUntraced(function* (
+  store: ThreadStore['Service'],
+  threadId: ThreadId,
+  target: RunId | AgentCancellation | undefined,
+  owner?: LiveOwner,
+): Effect.fn.Return<Cancellation, ThreadStoreError> {
+  const events = yield* store.read(threadId)
+
+  const requested =
+    typeof target === 'object'
+      ? yield* agentCancellationTarget(store, threadId, target, events)
+      : { runId: target, source: undefined }
+
+  if (typeof requested === 'string') {
+    return { result: requested }
+  }
+
+  const phase = owner?.control.phase
+
+  if (!phase || phase._tag === 'Idle') {
+    return yield* cancelIdle(store, threadId, events, requested, owner)
+  }
+
+  const { id: runId, done, cancel } = phase.run
+
+  if (!matchesRun(runId, requested.runId)) {
+    return { result: 'unchanged' }
+  }
+
+  if (phase._tag === 'Ended' || Deferred.isDoneUnsafe(cancel)) {
+    return { result: 'unchanged', done }
+  }
+
+  const saved = yield* recordRunCancellation(store, threadId, runId, events, requested.source)
+
+  if (Option.isNone(saved)) {
+    return { result: 'denied' }
+  }
+
+  yield* Deferred.succeed(cancel, undefined)
+
+  yield* Deferred.succeed(phase.stop, undefined)
+
+  return { result: { runId }, done }
+})
+
+export const cancelSavedAgent = (threadId: ThreadId, target: AgentCancellation) =>
+  Effect.gen(function* () {
+    const store = yield* ThreadStore
+
+    return (yield* cancelAtGate(store, threadId, target)).result
+  })
+
 const claim = (store: ThreadStore['Service'], threadId: ThreadId, inputId: InputId) =>
   Effect.gen(function* () {
     const events = yield* store.read(threadId)
@@ -141,7 +359,7 @@ const claim = (store: ThreadStore['Service'], threadId: ThreadId, inputId: Input
     if (Option.isNone(open)) {
       const result = yield* commitCancellation(store, threadId, runId, events, [accepted])
 
-      return { joined: open, events: result.events }
+      return { joined: open, events: Option.getOrThrow(result).events }
     }
 
     const saved = yield* store.appendBatch(threadId, [accepted])

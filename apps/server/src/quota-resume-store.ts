@@ -7,7 +7,7 @@ import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Context, Effect, Layer, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
-import { quotaPause } from './quota-pause.ts'
+import { pauseNeutralTags, quotaPause } from './quota-pause.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 const ResumeJob = Schema.Struct({
@@ -87,7 +87,7 @@ export const makeQuotaResumeStore = Effect.fnUntraced(function* (database: strin
         AND json_extract(payload, '$._tag') = 'RunPaused'
     ) AND NOT EXISTS (
       SELECT 1 FROM thread_events WHERE thread_id = ${id} AND sequence > ${stopSequence}
-        AND (json_extract(payload, '$._tag') NOT IN ('InputQueued', 'InputWithdrawn')
+        AND (json_extract(payload, '$._tag') NOT IN ${sql.in(pauseNeutralTags)}
           OR json_extract(payload, '$.continuation') IS NOT NULL)
     )
   `

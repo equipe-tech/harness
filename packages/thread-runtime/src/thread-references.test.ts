@@ -55,7 +55,7 @@ const project = Effect.gen(function* () {
 
 test('requires acceptance of the exact human input that references the thread', async () => {
   await Effect.gen(function* () {
-    const { store, caller, reference, read } = yield* project
+    const { store, caller, source, reference, read } = yield* project
 
     yield* store.appendBatch(caller, [
       queued('ordinary', 'Plan the route'),
@@ -65,6 +65,11 @@ test('requires acceptance of the exact human input that references the thread', 
       accepted('message:worker'),
       { ...queued('continued', reference), continuation: true },
       accepted('continued'),
+      {
+        ...queued('agent', reference),
+        origin: { thread: source, request: InputId.make('delivery'), kind: 'Request' },
+      },
+      accepted('agent'),
     ])
 
     expect(yield* Effect.result(read)).toMatchObject(denied)

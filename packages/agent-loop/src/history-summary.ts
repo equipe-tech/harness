@@ -2,11 +2,17 @@ import type { CellId, ResponseId, RunId } from '@harness/contracts/ids'
 import type { SummaryExcerpt, ThreadEvent } from '@harness/contracts/thread-event'
 
 import { callKey } from './cell-collection.ts'
-import { cellImageNames, clipExcerpt, inputText, outcomeStatus } from './event-text.ts'
+import {
+  agentInputLabel,
+  cellImageNames,
+  clipExcerpt,
+  inputExcerpt,
+  outcomeStatus,
+} from './event-text.ts'
 import { displacedRequest, excerptPriority } from './evidence-signals.ts'
 import { frequentRequests } from './frequent-recall.ts'
 import { recallResults } from './recall-records.ts'
-import { continuationNote, retainedSessions, runNote } from './run-notes.ts'
+import { retainedSessions, runNote } from './run-notes.ts'
 import type { PendingInput } from './thread-projections.ts'
 import type { FileOperations } from './tool-registry.ts'
 import { followingLimit } from './topic-recall.ts'
@@ -215,15 +221,6 @@ const toolExcerpts = (
   return event.nested ? files : [resultExcerpt(event, call, yielded.get(key)), ...files]
 }
 
-const inputExcerpt = (input: PendingInput): SummaryExcerpt =>
-  input.continuation
-    ? {
-        category: 'RunNote',
-        source: input.sequence,
-        text: continuationNote(input).slice(0, excerptLimit),
-      }
-    : { category: 'Request', source: input.sequence, text: inputText(input, excerptLimit) }
-
 const eventExcerpt = (event: ThreadEvent, sources: Sources): ReadonlyArray<SummaryExcerpt> => {
   const { sequence: source } = event
 
@@ -231,7 +228,7 @@ const eventExcerpt = (event: ThreadEvent, sources: Sources): ReadonlyArray<Summa
     case 'InputAccepted': {
       const input = sources.inputs.get(event.inputId)
 
-      return input ? [inputExcerpt(input)] : []
+      return input ? [inputExcerpt(input, excerptLimit)] : []
     }
     case 'QuestionAnswered': {
       const answer = userRecord(event, new Set())
@@ -348,8 +345,8 @@ const mergeExcerpts = (
   return { excerpts, dropped }
 }
 
-export const excerptLine = ({ source, text }: SummaryExcerpt) =>
-  `- [${source}] ${text.replaceAll('\n', '\n  ')}`
+export const excerptLine = ({ source, text, origin }: SummaryExcerpt) =>
+  `- [${source}] ${origin ? `${agentInputLabel(origin)}: ` : ''}${text.replaceAll('\n', '\n  ')}`
 
 const encodedLength = (text: string) => JSON.stringify(text).length - 2
 

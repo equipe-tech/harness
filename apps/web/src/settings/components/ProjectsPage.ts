@@ -1,5 +1,5 @@
 import { FolderPath } from '@harness/contracts/project-folders'
-import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ProjectDefaults, ProjectSummary } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
@@ -235,7 +235,13 @@ const missingProjectText = (projects: ProjectList) => {
   return AsyncResult.isSuccess(projects) ? 'This project is no longer listed.' : null
 }
 
-const detailPage = (h: Html.H<Message>, path: string, projects: ProjectList, live: boolean) => {
+const detailPage = (
+  h: Html.H<Message>,
+  path: string,
+  projects: ProjectList,
+  live: boolean,
+  threads: ReadonlyArray<ThreadSummary>,
+) => {
   const project = AsyncResult.isSuccess(projects)
     ? projects.value.find((entry) => entry.path === path)
     : undefined
@@ -256,7 +262,7 @@ const detailPage = (h: Html.H<Message>, path: string, projects: ProjectList, liv
       ? h.ul.class('settings-rows').children(statusRow(h, missingProjectText(projects)))
       : ProjectDetail(h, {
           key: project.path,
-          props: { live, project, refreshing: projects.waiting },
+          props: { live, project, refreshing: projects.waiting, threads },
           onEmit: {
             RenamedProject: ({ project: change }) => ProjectsPageMessage.ChangedProject({ change }),
             RemovedProject: () =>
@@ -297,7 +303,11 @@ const queries = {
 
 export const ProjectsPageNoDeps = Html.component({
   name: 'ProjectsPage',
-  props: Schema.Struct({ live: Schema.Boolean, project: Schema.NullOr(Schema.String) }),
+  props: Schema.Struct({
+    live: Schema.Boolean,
+    project: Schema.NullOr(Schema.String),
+    threads: Schema.optionalKey(Schema.Array(ThreadSummary)),
+  }),
   model: ProjectsPageModel,
   message: ProjectsPageMessage,
   events: ProjectsPageEvents,
@@ -346,7 +356,7 @@ export const ProjectsPageNoDeps = Html.component({
     const projects = currentProjects(h.queries.projects, model.pending, h.props.project)
 
     if (h.props.project !== null) {
-      return detailPage(h, h.props.project, projects, h.props.live)
+      return detailPage(h, h.props.project, projects, h.props.live, h.props.threads ?? [])
     }
 
     return h.div

@@ -296,6 +296,12 @@ _Avoid_: Memory, retrieval
 An agent that delegates tasks to workers, answers their questions, and continues its run with their replies.
 _Avoid_: Orchestrator, parent, lead
 
+**Thread request**:
+Work one coordinator asks another coordinator in the same project to do. The request identifies one input and at most one outcome. It does not transfer control of either thread.
+
+**Thread group**:
+A collection of independent threads in one project. Group membership grants no access to a thread and does not change its lifecycle.
+
 **Worker**:
 An agent that works on the tasks of one coordinator in its own thread. Its final message is the result of a task.
 _Avoid_: Subagent, child

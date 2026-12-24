@@ -1,14 +1,11 @@
 import { RunId } from '@harness/contracts/ids'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
-import type { AttachmentId } from '@harness/contracts/input-attachment'
-import type { Mention } from '@harness/contracts/mention'
-import type { Delivery, ResponseDecision, ThreadEvent } from '@harness/contracts/thread-event'
+import type { ResponseDecision, ThreadEvent } from '@harness/contracts/thread-event'
 import { Context, Deferred, Effect, Layer, Option, RcMap } from 'effect'
 import type { Stream } from 'effect'
 
 import { AttachmentStore } from './attachment-store.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
-import { codeModeTools, loopCatalog } from './code-mode-tools.ts'
 import type { LoopCatalog } from './code-mode-tools.ts'
 import { instructionLoader } from './directory-instructions.ts'
 import { appendHistory } from './history-lineage.ts'
@@ -18,14 +15,16 @@ import { replayableMemory } from './request-memory.ts'
 import { firstRequest, recoverResponse } from './response-recovery.ts'
 import type { RequestStart } from './response-recovery.ts'
 import { retriesAfter } from './response-retry.ts'
+import { responseTools } from './response-tools.ts'
 import { makeAccountChoice } from './run-account.ts'
-import { claimInput, recordRunCancellation, withdrawInput } from './run-cancellation.ts'
+import { cancelAtGate, claimInput, withdrawInput } from './run-cancellation.ts'
+import type { AgentCancellation, AgentCancellationResult } from './run-cancellation.ts'
 import { endOnFailure, recordOpenRunPause } from './run-failure.ts'
-import { recoverRun, runStartReader } from './run-recovery.ts'
+import { recoverDecision, recoverRun, runStartReader } from './run-recovery.ts'
 import { makeModelRequest } from './run-request.ts'
-import { makeResponseRunner, responseFailure } from './run-response.ts'
+import { hasSiblings, makeResponseRunner, responseFailure } from './run-response.ts'
 import type { Run, Streaming } from './run-response.ts'
-import { recordRunEnd, taskContinuation } from './task-delegation.ts'
+import { recordRunEnd } from './task-delegation.ts'
 import { makeTextDeltas } from './text-deltas.ts'
 import type { TextDelta } from './text-deltas.ts'
 import {
@@ -34,21 +33,17 @@ import {
   interruptResponse,
   makeControl,
   makeRun,
-  pendingInterrupt,
 } from './thread-control.ts'
 import type { ThreadControl } from './thread-control.ts'
-import { commitThreadInput, continuationInput } from './thread-input.ts'
-import type { InputRejection, QuestionAnswerInput } from './thread-input.ts'
-import { activeRun, pendingInput, replayDecision } from './thread-projections.ts'
-import type { PendingInput } from './thread-projections.ts'
-import { projectPendingCalls, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
+import { commitThreadInput, continuationInput, makeSubmit } from './thread-input.ts'
+import type { InputRejection } from './thread-input.ts'
+import { initialRunInput, pendingInput } from './thread-projections.ts'
+import type { PendingInput, RunAdmission } from './thread-projections.ts'
+import { projectPendingCalls, projectThreadRun, waitsForRun } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
-import { makeToolPipeline } from './tool-pipeline.ts'
-import { registryFileOperations, ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
 import { workerDelegation } from './worker-delegation.ts'
-import { collectWorkerReplies } from './worker-replies.ts'
 
 type AgentLoopError = ProviderError | ThreadStoreError
 
@@ -59,22 +54,17 @@ export { CommandSessionRecovery } from './run-recovery.ts'
 export class AgentLoop extends Context.Service<
   AgentLoop,
   {
-    readonly submit: (
-      threadId: ThreadId,
-      text: string,
-      delivery: Delivery,
-      inputId?: InputId,
-      attachmentIds?: ReadonlyArray<AttachmentId>,
-      account?: string,
-      answer?: QuestionAnswerInput,
-      mentions?: ReadonlyArray<Mention>,
-    ) => Effect.Effect<InputId, ThreadStoreError | InputRejection>
+    readonly submit: ReturnType<typeof makeSubmit>
     readonly requestContinuation: (
       threadId: ThreadId,
       inputId: InputId,
       model?: string,
     ) => Effect.Effect<InputId, ThreadStoreError | InputRejection>
     readonly cancel: (threadId: ThreadId, runId?: RunId) => Effect.Effect<void, ThreadStoreError>
+    readonly cancelAgent: (
+      threadId: ThreadId,
+      target: AgentCancellation,
+    ) => Effect.Effect<AgentCancellationResult, ThreadStoreError>
     readonly cancelInput: (
       threadId: ThreadId,
       inputId: InputId,
@@ -83,7 +73,10 @@ export class AgentLoop extends Context.Service<
       threadId: ThreadId,
       inputId: InputId,
     ) => Effect.Effect<void, ThreadStoreError>
-    readonly run: (threadId: ThreadId) => Effect.Effect<void, AgentLoopError>
+    readonly run: (
+      threadId: ThreadId,
+      admission?: RunAdmission,
+    ) => Effect.Effect<void, AgentLoopError>
     readonly deltas: Stream.Stream<TextDelta>
   }
 >()('@harness/agent-loop/AgentLoop') {
@@ -95,8 +88,6 @@ export class AgentLoop extends Context.Service<
       const delegation = yield* workerDelegation
       const provider = yield* ModelProvider
       const quota = yield* QuotaLedger
-      const registry = yield* ToolRegistry
-      const directories = yield* ToolWorkingDirectory
       const output = yield* ToolOutputSpill
       const settings = yield* ModelSettings
       const memory = yield* replayableMemory(provider, settings.model)
@@ -106,14 +97,20 @@ export class AgentLoop extends Context.Service<
       const pausedRuns = new Map<ThreadId, Run>()
       const model = Option.fromUndefinedOr(provider.models.find(({ id }) => id === settings.model))
 
-      const catalog = loopCatalog(registry, settings, delegation && provider.models, provided)
+      const tools = yield* responseTools(
+        store,
+        settings,
+        delegation && provider.models,
+        provided,
+        cells,
+        output.render,
+      )
 
-      const tools = delegation ? catalog.coordinator : catalog.worker
-      const workTools = catalog.workTools(registry)
-      const nested = makeToolPipeline(store, workTools, directories, undefined, !delegation)
-
-      const fileOperations = registryFileOperations(workTools)
-      const loadInstructions = yield* instructionLoader(store, directories, fileOperations)
+      const loadInstructions = yield* instructionLoader(
+        store,
+        tools.directories,
+        tools.fileOperations,
+      )
 
       const accounts = makeAccountChoice(provider, quota, model, settings.preferredAccount)
 
@@ -121,7 +118,7 @@ export class AgentLoop extends Context.Service<
         store,
         settings,
         model,
-        { tools, fileOperations, hasRecall: catalog.hasRecall },
+        tools,
         attachments?.read,
         accounts,
         loadInstructions,
@@ -130,22 +127,20 @@ export class AgentLoop extends Context.Service<
 
       const imageInput = Option.exists(model, (capability) => capability.imageInput)
 
-      const { streamResponse, settleWaits } = makeResponseRunner(
+      const { streamResponse, settleWaits, withReplies } = makeResponseRunner(
         store,
         provider,
         output.project,
         deltas.publish,
         quota.observe,
         delegation,
+        tools.coordination,
       )
 
-      const runThread = (threadId: ThreadId, control: ThreadControl) => {
+      const runThread = (threadId: ThreadId, control: ThreadControl, admission?: RunAdmission) => {
         const { gate } = control
         const done = Deferred.makeUnsafe<void>()
         let deferredOutputLimit: ProviderError | undefined
-
-        const withReplies = (history: ReadonlyArray<ThreadEvent>) =>
-          collectWorkerReplies(store, threadId, history, output.project, delegation?.checkouts)
 
         const failRun = (run: Run, error: ProviderError) =>
           Effect.gen(function* () {
@@ -167,15 +162,8 @@ export class AgentLoop extends Context.Service<
           Effect.gen(function* () {
             const { overflow: _overflow, ...attempt } = requestStart
             const stop = Deferred.makeUnsafe<void>()
-            const owner = { threadId, runId: run.id }
 
-            const direct = ToolRegistry.make(
-              codeModeTools(cells, owner, history, catalog, output.render, (call, project) =>
-                nested(threadId, run, call, project, pendingInterrupt(control, run)),
-              ),
-            )
-
-            const prepared = yield* prepareRequest(
+            const { pipeline, ...prepared } = yield* prepareRequest(
               threadId,
               run.id,
               history,
@@ -191,9 +179,10 @@ export class AgentLoop extends Context.Service<
               pendingWorkers: new Set(
                 projectPendingCalls(history, run.id).map(({ worker }) => worker),
               ),
+              waitingForThread: waitsForRun(history, run.id).length > 0,
               stop,
               ...attempt,
-              executeCall: makeToolPipeline(store, direct, directories, catalog.directCallError),
+              executeCall: pipeline(threadId, run, history, control),
             }
 
             control.phase = phase
@@ -202,14 +191,12 @@ export class AgentLoop extends Context.Service<
           })
 
         const startRun = Effect.fnUntraced(function* (history: ReadonlyArray<ThreadEvent>) {
-          const pending = pendingInput(history)
-          const [first] = pending
+          const input = initialRunInput(history, admission)
 
-          if (!first) {
+          if (input.length === 0) {
             return idle
           }
 
-          const input = pending.filter((entry) => entry.delivery === 'Interrupt' || entry === first)
           const run = yield* makeRun(RunId.make(crypto.randomUUID()), [], done)
 
           return yield* openResponse(run, history, input)
@@ -258,24 +245,28 @@ export class AgentLoop extends Context.Service<
             Effect.gen(function* () {
               const events = yield* readRunStart(threadId)
               const { runId, failure } = projectThreadRun(events)
+
+              if (typeof admission === 'object' && runId !== undefined) {
+                return idle
+              }
+
               const paused = pausedRuns.get(threadId)
               const resumed = paused?.id === runId ? paused : undefined
               const recovered = resumed ? [] : yield* recoverRun(store, threadId, events)
 
-              const history = yield* withReplies(appendHistory(events, recovered))
+              const history = yield* withReplies(threadId, appendHistory(events, recovered))
 
               if (runId === undefined) {
                 return yield* startRun(history)
               }
 
-              const tasks = taskContinuation(history)
+              const decision = recoverDecision(history, runId, failure !== undefined)
 
-              if (projectPendingQuestion(history, runId) || (tasks === 'Waiting' && !failure)) {
+              if (!decision) {
                 return idle
               }
 
               const run = resumed ? { ...resumed, done } : yield* makeRun(runId, history, done)
-              const decision = tasks === 'Idle' ? replayDecision(history, runId) : 'Continue'
               const phase = yield* proceed(run, history, decision, 0)
 
               pausedRuns.delete(threadId)
@@ -302,13 +293,13 @@ export class AgentLoop extends Context.Service<
                   return yield* failure
                 }
 
-                const parked = yield* settleWaits(
+                const action = yield* settleWaits(
                   phase,
                   settled,
                   cells.closeRun({ threadId, runId: run.id }, 'Interrupted'),
                 ).pipe(Effect.catchTag('ProviderError', (error) => failRun(run, error)))
 
-                if (parked) {
+                if (action === 'Park') {
                   control.phase = idle
 
                   return idle
@@ -327,9 +318,19 @@ export class AgentLoop extends Context.Service<
                 }
 
                 const saved = yield* store.readForRun(threadId)
-                const history = phase.pendingWorkers.size > 0 ? yield* withReplies(saved) : saved
+                const collect = action === 'Collect' || hasSiblings(phase)
+                const history = collect ? yield* withReplies(threadId, saved) : saved
 
-                return yield* proceed(run, history, decision, retriesAfter(ended, phase.retries))
+                const next =
+                  action === 'Collect' ? recoverDecision(history, run.id, false) : decision
+
+                if (!next) {
+                  control.phase = idle
+
+                  return idle
+                }
+
+                return yield* proceed(run, history, next, retriesAfter(ended, phase.retries))
               }),
             ),
           )
@@ -371,73 +372,6 @@ export class AgentLoop extends Context.Service<
         )
       }
 
-      const cancelIdle = (threadId: ThreadId, requested: RunId | undefined) =>
-        Effect.gen(function* () {
-          const events = yield* store.read(threadId)
-          const runId = Option.getOrUndefined(activeRun(events))
-
-          if (runId === undefined || (requested !== undefined && runId !== requested)) {
-            return
-          }
-
-          const paused = pausedRuns.get(threadId)
-
-          if (paused?.id !== runId) {
-            yield* recoverRun(store, threadId, events)
-          }
-
-          yield* recordRunCancellation(store, threadId, runId, events)
-
-          pausedRuns.delete(threadId)
-
-          if (paused?.id === runId) {
-            yield* Deferred.succeed(paused.cancel, undefined)
-          }
-
-          yield* cells.closeRun({ threadId, runId }, 'Cancelled')
-        })
-
-      const cancel = (threadId: ThreadId, requested?: RunId) =>
-        Effect.scoped(
-          Effect.gen(function* () {
-            const control = yield* RcMap.get(threads, threadId)
-
-            const target = yield* control.gate.withPermit(
-              Effect.uninterruptible(
-                Effect.gen(function* () {
-                  const phase = control.phase
-
-                  if (phase._tag === 'Idle') {
-                    yield* cancelIdle(threadId, requested)
-
-                    return Option.none()
-                  }
-
-                  if (requested !== undefined && phase.run.id !== requested) {
-                    return Option.none()
-                  }
-
-                  if (phase._tag !== 'Ended' && !Deferred.isDoneUnsafe(phase.run.cancel)) {
-                    const events = yield* store.read(threadId)
-
-                    yield* recordRunCancellation(store, threadId, phase.run.id, events)
-
-                    yield* Deferred.succeed(phase.run.cancel, undefined)
-
-                    yield* Deferred.succeed(phase.stop, undefined)
-                  }
-
-                  return Option.some(phase.run.done)
-                }),
-              ),
-            )
-
-            if (Option.isSome(target)) {
-              yield* Deferred.await(target.value)
-            }
-          }),
-        )
-
       const guarded = <A, E>(
         threadId: ThreadId,
         use: (control: ThreadControl) => Effect.Effect<A, E>,
@@ -448,6 +382,17 @@ export class AgentLoop extends Context.Service<
           ),
         )
 
+      const stop = (threadId: ThreadId, target?: RunId | AgentCancellation) =>
+        guarded(threadId, (control) =>
+          cancelAtGate(store, threadId, target, { control, pausedRuns, cells }),
+        ).pipe(
+          Effect.flatMap(({ result, done }) =>
+            done ? Effect.as(Deferred.await(done), result) : Effect.succeed(result),
+          ),
+        )
+
+      const cancel = (threadId: ThreadId, runId?: RunId) => Effect.asVoid(stop(threadId, runId))
+
       const commit = (threadId: ThreadId, submission: Parameters<typeof commitThreadInput>[2]) =>
         guarded(threadId, (control) =>
           commitThreadInput(store, threadId, submission, imageInput, attachments).pipe(
@@ -457,20 +402,11 @@ export class AgentLoop extends Context.Service<
         )
 
       return AgentLoop.of({
-        submit: (
-          threadId,
-          text,
-          delivery,
-          inputId,
-          attachmentIds = [],
-          account,
-          answer,
-          mentions = [],
-        ) =>
-          commit(threadId, { text, delivery, inputId, attachmentIds, mentions, account, answer }),
+        submit: makeSubmit(commit),
         requestContinuation: (threadId, inputId, model) =>
           commit(threadId, continuationInput(inputId, model)),
         cancel,
+        cancelAgent: stop,
         cancelInput: (threadId, inputId) =>
           guarded(threadId, () => claimInput(store, threadId, inputId)).pipe(
             Effect.flatMap(
@@ -482,10 +418,10 @@ export class AgentLoop extends Context.Service<
           ),
         withdrawInput: (threadId, inputId) =>
           guarded(threadId, () => withdrawInput(store, threadId, inputId)),
-        run: (threadId) =>
+        run: (threadId, admission) =>
           Effect.scoped(
             Effect.flatMap(RcMap.get(threads, threadId), (control) =>
-              control.runner.withPermit(runThread(threadId, control)),
+              control.runner.withPermit(runThread(threadId, control, admission)),
             ),
           ),
         deltas: deltas.stream,

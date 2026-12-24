@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, ThreadId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import {
   ThreadCatalog,
@@ -394,4 +394,95 @@ test('the list keeps healthy threads when one activity file or saved run is unre
     failure: { reason: 'RunActivityUnavailable' },
     timeline: [{ _tag: 'Message', role: 'User', text: 'Read the file.' }],
   })
+})
+
+test('a parked thread wait stays running in the sidebar and detail until its direct result', async () => {
+  await Effect.runPromise(
+    withHistory((db, filename) =>
+      Effect.gen(function* () {
+        const wait = JSON.stringify({
+          _tag: 'ItemCompleted',
+          runId: 'run',
+          responseId: 'response',
+          item: {
+            _tag: 'ToolCall',
+            toolCallId: 'read',
+            name: 'wait_thread',
+            arguments: { request: 'review' },
+          },
+        })
+
+        const start = JSON.stringify({ _tag: 'ToolCallStarted', runId: 'run', toolCallId: 'read' })
+
+        const result = {
+          _tag: 'ToolCallFinished',
+          runId: 'run',
+          toolCallId: 'read',
+          outcome: { _tag: 'Completed', content: 'Ready' },
+        }
+
+        addThread(db, id, [
+          started,
+          wait,
+          start,
+          JSON.stringify({ ...result, nested: { cellId: 'nested', line: 1 } }),
+          JSON.stringify({ ...result, runId: 'other' }),
+        ])
+
+        addThread(db, ThreadId.make('interrupted'), [started, start])
+
+        addThread(db, ThreadId.make('unstarted'), [started, wait])
+
+        const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
+
+        const list = reader
+          .readWorkspace()
+          .pipe(
+            Effect.map(({ threads }) =>
+              threads.map((thread) => [String(thread.id), thread.status]),
+            ),
+          )
+
+        const expected = [
+          ['interrupted', 'Failed'],
+          ['resumed', 'Running'],
+          ['unstarted', 'Failed'],
+        ]
+
+        expect(yield* list).toEqual(expected)
+        expect(yield* reader.GetThread({ id })).toMatchObject({ status: 'Running', alert: null })
+
+        yield* Effect.gen(function* () {
+          const store = yield* ThreadStore
+
+          expect(
+            db
+              .query(
+                "SELECT partial FROM pragma_index_list('thread_events') WHERE name = 'thread_events_workspace_waits'",
+              )
+              .get(),
+          ).toEqual({ partial: 1 })
+
+          expect(yield* list).toEqual(expected)
+
+          yield* store.append(id, {
+            _tag: 'ToolCallFinished',
+            runId: RunId.make('run'),
+            toolCallId: ToolCallId.make('read'),
+            outcome: { _tag: 'Completed', content: 'result'.repeat(1000) },
+          })
+
+          expect((yield* list)[1]).toEqual(['resumed', 'Failed'])
+
+          expect(yield* reader.GetThread({ id })).toMatchObject({
+            failure: { reason: 'RunInterrupted' },
+          })
+
+          yield* store.append(id, { _tag: 'RunEnded', runId: RunId.make('run') })
+
+          expect((yield* list)[1]).toEqual(['resumed', 'Done'])
+        }).pipe(Effect.provide(ThreadStore.sqlite(filename)))
+      }),
+    ),
+  )
 })

@@ -10,8 +10,10 @@ import { cellTransportLimit } from './cell-protocol.ts'
 import { durableTools, restartReceipts } from './cell-recovery.ts'
 import type { CellObservation, CellOwner, CodeModeCells } from './code-mode-cells.ts'
 import { accessor, cellCatalog } from './code-mode-declarations.ts'
+import { coordinationNames, coordinationTools } from './coordination-tools.ts'
 import type { ModelCapability } from './model-provider.ts'
 import { delegateTool, delegateToolName, messageWorkerTool } from './task-delegation.ts'
+import type { ThreadCoordination } from './thread-coordination.ts'
 import { recallToolName } from './thread-recall.ts'
 import type { ToolOutputSpill } from './tool-output.ts'
 import type { ToolInvocation, ToolOutcomeProjection } from './tool-pipeline.ts'
@@ -188,6 +190,7 @@ const wait = compileTool({
 })
 
 const threadToolNames = new Set([
+  ...coordinationNames,
   askTool.name,
   delegateToolName,
   messageWorkerTool.name,
@@ -197,8 +200,16 @@ const threadToolNames = new Set([
 export const codeModeCatalog = (
   definitions: ReadonlyArray<ToolDefinition>,
   models?: ReadonlyArray<ModelCapability>,
+  coordination?: ThreadCoordination['Service'],
 ) => {
-  const work = definitions.filter(({ name }) => !threadToolNames.has(name))
+  const extra = models && coordination ? coordinationTools(coordination) : undefined
+  const nested = ToolRegistry.make(extra?.nested ?? [])
+
+  const work = [
+    ...definitions.filter(({ name }) => !threadToolNames.has(name)),
+    ...nested.definitions,
+  ]
+
   const { description, catalog } = cellCatalog(work)
   const names = new Set(catalog.map(({ name }) => name))
 
@@ -214,7 +225,13 @@ export const codeModeCatalog = (
   const worker: ReadonlyArray<ToolDefinition> = [exec.definition, wait.definition, askTool]
 
   const coordinator: ReadonlyArray<ToolDefinition> = models
-    ? [...worker, delegateTool(models), messageWorkerTool, stopWorkerTool]
+    ? [
+        ...worker,
+        delegateTool(models),
+        messageWorkerTool,
+        stopWorkerTool,
+        ...(extra ? [...extra.direct.map(({ definition }) => definition), extra.wait] : []),
+      ]
     : worker
 
   const operations = catalogFileOperations(names)
@@ -223,7 +240,13 @@ export const codeModeCatalog = (
     ToolRegistry.of({
       definitions: work,
       fileOperations: operations(registry),
-      get: (name) => (names.has(name) ? registry.get(name) : Option.none()),
+      get: (name) => {
+        if (!names.has(name)) {
+          return Option.none()
+        }
+
+        return coordinationNames.has(name) ? nested.get(name) : registry.get(name)
+      },
     })
 
   const directCallError = (name: string) =>
@@ -240,6 +263,7 @@ export const codeModeCatalog = (
     exec,
     workTools,
     directCallError,
+    directTools: extra?.direct ?? [],
   }
 }
 
@@ -250,10 +274,19 @@ export const loopCatalog = (
   { readOnlyTools }: { readonly readOnlyTools?: boolean | undefined },
   models: ReadonlyArray<ModelCapability> | undefined,
   provided: LoopCatalog | undefined,
-) =>
-  readOnlyTools
-    ? codeModeCatalog(readOnlyDefinitions(registry))
-    : (provided?.(models !== undefined) ?? codeModeCatalog(registry.definitions, models))
+) => {
+  if (readOnlyTools) {
+    return codeModeCatalog(readOnlyDefinitions(registry))
+  }
+
+  const cached = provided?.(models !== undefined)
+
+  if (cached && cached.directTools.length === 0) {
+    return cached
+  }
+
+  return codeModeCatalog((cached?.workTools(registry) ?? registry).definitions, models)
+}
 
 export const codeModeTools = (
   cells: typeof CodeModeCells.Service,
@@ -375,6 +408,7 @@ export const codeModeTools = (
   })
 
   return [
+    ...catalog.directTools,
     catalog.exec.bind(({ code }, context, stop) =>
       Effect.gen(function* () {
         const { source, yieldTimeMs, maxTokens, durable } = yield* parseSource(code)

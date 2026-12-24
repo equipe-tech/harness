@@ -78,7 +78,7 @@ export const placement = Effect.fnUntraced(function* ({
   beforeCheckout,
   beforeRun,
 }: Placement = {}) {
-  const { directory, database, cwd: project } = yield* threadProject
+  const { directory, database, cwd: project, id: source } = yield* threadProject
   const root = join(directory, 'linked-worktrees')
   const catalog = threadCatalogLayer(database)
   const service = yield* Effect.provide(ModelProvider, provider.layer)
@@ -158,6 +158,7 @@ export const placement = Effect.fnUntraced(function* ({
 
   return {
     database,
+    source,
     fs,
     threads,
     project,

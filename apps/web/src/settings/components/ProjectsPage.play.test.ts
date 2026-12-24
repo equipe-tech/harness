@@ -15,6 +15,7 @@ const requests = RpcGroup.make(
   ...Array.from(WorkspaceRpc.requests.values()).filter(
     (rpc) =>
       rpc._tag === 'ListProjects' ||
+      rpc._tag === 'GetCoordination' ||
       rpc._tag === 'GetProjectNamingSettings' ||
       rpc._tag === 'GetNewChat',
   ),
@@ -36,6 +37,16 @@ test('keeps the name draft through a list refresh until the project disappears',
     Layer.provide(
       requests.toLayer({
         ListProjects: () => Queue.take(projects),
+        GetCoordination: ({ project }) =>
+          Effect.succeed({
+            project,
+            enabled: false,
+            results: false,
+            manage: false,
+            recipients: [],
+            starts: [],
+            groups: [],
+          }),
         GetProjectNamingSettings: () => Effect.succeed({ automaticTitles: true }),
         GetNewChat: () => Effect.never,
       }),

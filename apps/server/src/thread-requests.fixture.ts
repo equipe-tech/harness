@@ -1,0 +1,83 @@
+import { BunServices } from '@effect/platform-bun'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { makeCoordination } from '@harness/thread-runtime/coordination'
+import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import { Context, Effect, Layer } from 'effect'
+
+import type { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { threadProject } from './scenario.test-utils.ts'
+import { ThreadArchive } from './thread-archive.ts'
+import { threadCreationLayer } from './thread-creation.ts'
+import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import { ThreadOrganization } from './thread-organization.ts'
+import { makeThreadRequests } from './thread-requests.ts'
+import { worktreeReclaimLayer } from './worktree-reclaim.ts'
+
+export const requestServer = Effect.fnUntraced(function* (
+  database: string,
+  home: string,
+  provider: ReturnType<typeof scriptedProvider>,
+) {
+  const manager = yield* makeThreadRequests(database)
+  const catalog = threadCatalogLayer(database)
+
+  const execution = threadExecutionLayer(
+    database,
+    () => provider.layer,
+    catalog,
+    home,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    manager.service,
+  ).pipe(Layer.provide(BunServices.layer))
+
+  const creation = threadCreationLayer(() => provider.layer, undefined, home).pipe(
+    Layer.provide([
+      catalog,
+      BunServices.layer,
+      worktreeReclaimLayer().pipe(Layer.provide([catalog, BunServices.layer])),
+    ]),
+  )
+
+  const context = yield* Layer.build(
+    Layer.mergeAll(
+      creation,
+      ThreadArchive.readOnly,
+      ThreadOrganization.readOnly,
+      catalog,
+      ThreadStore.sqlite(database),
+    ).pipe(Layer.provideMerge(execution)),
+  )
+
+  yield* manager.connect.pipe(Effect.provideContext(context))
+
+  return {
+    execution: Context.get(context, ThreadExecution),
+    catalog: Context.get(context, ThreadCatalog),
+    store: Context.get(context, ThreadStore),
+  }
+})
+
+export const projectPair = Effect.gen(function* () {
+  const { database, cwd, id: source, directory } = yield* threadProject
+  const policy = makeCoordination(database)
+
+  const target = yield* ThreadCatalog.use((catalog) =>
+    catalog.create({
+      cwd,
+      systemPrompt: 'Target.',
+      model: 'stub',
+      thinking: 'low',
+      speed: 'standard',
+    }),
+  ).pipe(Effect.provide(threadCatalogLayer(database)))
+
+  yield* policy.set({ project: cwd, change: { _tag: 'Grant', field: 'enabled', checked: true } })
+
+  yield* policy.set({ project: cwd, change: { _tag: 'Recipient', thread: target, checked: true } })
+
+  return { database, directory, source, target, project: cwd, policy }
+})

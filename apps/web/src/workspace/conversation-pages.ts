@@ -41,6 +41,7 @@ export const standaloneTool = ({ open, steps }: Extract<TimelineEntry, { _tag: '
 
 const mayHaveControls = (entry: ConversationEntry) =>
   entry._tag === 'Message' ||
+  entry._tag === 'ThreadRequest' ||
   entry._tag === 'RunFold' ||
   (entry._tag === 'Work' && standaloneTool(entry) === undefined)
 
