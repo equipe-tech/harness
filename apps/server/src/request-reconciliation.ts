@@ -1,5 +1,4 @@
 import { inputRun } from '@harness/agent-loop/run-cancellation'
-import { pendingThreadWaits } from '@harness/agent-loop/thread-coordination'
 import { ThreadReadPolicy } from '@harness/agent-loop/thread-database'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
@@ -8,15 +7,11 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, Option, Queue, Schedule, Schema, Semaphore } from 'effect'
 
 import { waitingForAgent } from './agent-delivery.ts'
-import { delivered, makeRequestDelivery, trackRequest } from './request-delivery.ts'
+import { makeRequestDelivery, trackRequest } from './request-delivery.ts'
 import type { Delivery, DeliveryServices } from './request-delivery.ts'
-import {
-  notificationId,
-  notificationTarget,
-  recordedOutcome,
-  requestSources,
-} from './request-intent.ts'
+import { notificationId, notificationTarget, requestSources } from './request-intent.ts'
 import type { Policy } from './request-intent.ts'
+import { senderRequests } from './sender-requests.ts'
 
 const backoff = Schedule.min([Schedule.exponential('250 millis'), Schedule.spaced('30 seconds')])
 
@@ -48,26 +43,15 @@ const restoreSender = Effect.fnUntraced(function* (
   services: DeliveryServices,
   register: (entry: Delivery) => void,
 ) {
-  const history = yield* store.read(source)
-  const { runId } = projectThreadRun(history)
+  const events = yield* store.read(source)
+  const { runId } = projectThreadRun(events)
 
-  yield* resumeSavedWait(services, source, history, runId)
+  yield* resumeSavedWait(services, source, events, runId)
 
-  const waits = new Set(pendingThreadWaits(history).map((wait) => wait.request))
-
-  for (const intent of history) {
-    if (intent._tag !== 'ThreadRequested') {
-      continue
-    }
-
+  for (const { intent, outcome, history, pendingDelivery } of senderRequests(events)) {
     const { request } = intent
-    const outcome = recordedOutcome(history, request)
 
-    if (
-      !outcome ||
-      waits.has(request) ||
-      (outcome.status !== 'unavailable' && !delivered(history, intent))
-    ) {
+    if (!outcome || pendingDelivery) {
       register(trackRequest(source, project, intent, true))
     } else if (runId && Option.contains(inputRun(history, notificationId(request)), runId)) {
       yield* services

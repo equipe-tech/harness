@@ -3,7 +3,7 @@ import type { RunId } from '@harness/contracts/ids'
 import { ThreadEventData } from '@harness/contracts/thread-event'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
-import { Option, Schema } from 'effect'
+import { Iterable, Option, Schema } from 'effect'
 
 import { callKey } from './cell-collection.ts'
 import { clipExcerpt } from './event-text.ts'
@@ -125,15 +125,15 @@ const decodeResult = Schema.decodeUnknownOption(
   ),
 )
 
-const consumed = (outcome: ToolOutcome, request: InputId) =>
+const consumed = (outcome: ToolOutcome, request: string) =>
   outcome._tag === 'Completed' &&
   Option.exists(
     decodeResult(outcome.content),
     (reply) => reply.request === undefined || reply.request === request,
   )
 
-export const requestWaited = (events: ReadonlyArray<ThreadEvent>, request: InputId): boolean => {
-  const waits = new Set<string>()
+export function* consumedThreadWaits(events: ReadonlyArray<ThreadEvent>) {
+  const waits = new Map<string, string>()
 
   for (const event of events) {
     if (
@@ -143,17 +143,21 @@ export const requestWaited = (events: ReadonlyArray<ThreadEvent>, request: Input
     ) {
       const args = decodeThreadWait(event.item.arguments)
 
-      if (Option.exists(args, (input) => input.request === request)) {
-        waits.add(callKey(event.runId, event.item.toolCallId))
+      if (Option.isSome(args)) {
+        waits.set(callKey(event.runId, event.item.toolCallId), args.value.request)
       }
-    } else if (
-      event._tag === 'ToolCallFinished' &&
-      waits.delete(callKey(event.runId, event.toolCallId, event.nested?.cellId)) &&
-      consumed(event.outcome, request)
-    ) {
-      return true
+    } else if (event._tag === 'ToolCallFinished') {
+      const key = callKey(event.runId, event.toolCallId, event.nested?.cellId)
+      const request = waits.get(key)
+
+      waits.delete(key)
+
+      if (request && consumed(event.outcome, request)) {
+        yield request
+      }
     }
   }
-
-  return false
 }
+
+export const requestWaited = (events: ReadonlyArray<ThreadEvent>, request: InputId): boolean =>
+  Iterable.contains(consumedThreadWaits(events), request)
