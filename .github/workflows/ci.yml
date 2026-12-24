@@ -26,8 +26,29 @@ env:
   SELECT_BASE_SHA: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
 
 jobs:
+  proof:
+    name: Find merge queue result
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - name: Find a merge queue run that passed on this commit
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNS: repos/${{ github.repository }}/actions/workflows/ci.yml/runs?event=merge_group&status=success&head_sha=${{ github.sha }}
+        run: |
+          run=$(gh api "$RUNS" --jq '.workflow_runs[0].id // empty') || run=''
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   plan:
     name: Plan validation
+    needs: [proof]
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.proof.outputs.run == '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -67,6 +88,8 @@ jobs:
 
   verify:
     name: Verify
+    needs: [proof]
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.proof.outputs.run == '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -85,7 +108,7 @@ jobs:
   core:
     name: Core tests (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [plan]
-    if: ${{ needs.plan.outputs.core_run == 'true' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.core_run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -120,7 +143,7 @@ jobs:
   browser:
     name: Browser tests (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [plan]
-    if: ${{ needs.plan.outputs.browser_run == 'true' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.browser_run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -154,8 +177,20 @@ jobs:
 
   record:
     name: Record test durations
-    needs: [plan, core, browser]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.core.result == 'success' || needs.core.result == 'skipped') && (needs.browser.result == 'success' || needs.browser.result == 'skipped') && contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) }}
+    needs: [proof, plan, core, browser]
+    if: >-
+      ${{
+        !cancelled() && contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) && (
+          (github.event_name == 'push' && needs.proof.outputs.run != '') || (
+            needs.plan.result == 'success' &&
+            (needs.core.result == 'success' || needs.core.result == 'skipped') &&
+            (needs.browser.result == 'success' || needs.browser.result == 'skipped')
+          )
+        )
+      }}
+    permissions:
+      actions: read
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -174,6 +209,8 @@ jobs:
         with:
           pattern: tests-*
           path: ${{ runner.temp }}/tests
+          run-id: ${{ needs.proof.outputs.run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Record per-file durations
         run: bun scripts/ci/shards.ts record "$RUNNER_TEMP/tests"
       - uses: actions/cache/save@v6
@@ -183,8 +220,8 @@ jobs:
 
   validation:
     name: Required validation
-    if: always()
-    needs: [plan, verify, core, browser]
+    if: ${{ always() && (github.event_name != 'push' || needs.proof.outputs.run == '') }}
+    needs: [proof, plan, verify, core, browser]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
