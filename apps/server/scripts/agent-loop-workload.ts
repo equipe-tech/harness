@@ -179,6 +179,17 @@ export const makeScriptedModel = (calls: number, hooks: ScriptedModelHooks) => {
   let current = emptyTurn(0)
   let digested = 0
   const digest = new Bun.CryptoHasher('sha256')
+  const pending: Array<string> = []
+
+  const digestBodies = () => {
+    for (const body of pending) {
+      digest.update(body)
+    }
+
+    digested += pending.length
+
+    pending.length = 0
+  }
 
   const stream = (request: ModelRequest) => {
     const turn = current
@@ -193,9 +204,7 @@ export const makeScriptedModel = (calls: number, hooks: ScriptedModelHooks) => {
     const problem = previousResult(request, turn, calls)
     const spent = performance.now() - started
 
-    digest.update(body)
-
-    digested += 1
+    pending.push(body)
 
     turn.maxInputTokens = Math.max(turn.maxInputTokens, input)
     turn.providerMs += spent
@@ -229,13 +238,20 @@ export const makeScriptedModel = (calls: number, hooks: ScriptedModelHooks) => {
   return {
     layer: Layer.succeed(ModelProvider, ModelProvider.of({ models: [benchmarkModel], stream })),
     start: (turn: number) => {
+      digestBodies()
+
       current = emptyTurn(turn)
 
       return current
     },
-    digest: () => ({
-      digested_requests: digested,
-      request_digest: digest.copy().digest('hex').slice(0, 16),
-    }),
+    digestBodies,
+    digest: () => {
+      digestBodies()
+
+      return {
+        digested_requests: digested,
+        request_digest: digest.copy().digest('hex').slice(0, 16),
+      }
+    },
   }
 }

@@ -1,15 +1,43 @@
 import { expect, test } from 'bun:test'
+import { join } from 'node:path'
 
+import { BunFileSystem } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
-import { readSavedHistory } from '@harness/agent-loop/thread-store'
-import { ThreadId } from '@harness/contracts/ids'
-import { Effect } from 'effect'
+import { readInputReceiptEvents, readSavedHistory } from '@harness/agent-loop/thread-store'
+import { InputId, ThreadId } from '@harness/contracts/ids'
+import { readStoredThread, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import { Effect, FileSystem, Layer } from 'effect'
 import { SqlClient, Statement } from 'effect/sql'
 
 import { installHistoryRevisions } from '../../../packages/agent-loop/src/history-revisions.ts'
 import { makeThreadHistoryCache } from '../../../packages/agent-loop/src/thread-history-cache.ts'
 import { makeHistoryStatementCounter } from './history-statement-counter.ts'
 import { turnCommits } from './thread-history-workload.ts'
+
+test('admission counts catalog and receipt lookups even when neither returns a row', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+    const id = ThreadId.make('missing')
+    const counter = makeHistoryStatementCounter()
+    const count = Effect.provideService(Statement.CurrentTransformer, counter.transformer)
+
+    yield* Layer.build(threadCatalogLayer(filename))
+
+    yield* readStoredThread(filename, id).pipe(count)
+
+    expect(counter.admissionSnapshot()).toEqual({ catalog: 1, receipt: 0 })
+
+    yield* readInputReceiptEvents(filename, id, InputId.make('new')).pipe(count)
+
+    expect(counter.admissionSnapshot()).toEqual({ catalog: 1, receipt: 1 })
+    expect(counter.snapshot()).toEqual({ load: 0, restore: 0, tail: 0, full: 0 })
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))
 
 test('counts cold loads, checkpoint restores, warm tails and direct reads separately', () =>
   Effect.gen(function* () {

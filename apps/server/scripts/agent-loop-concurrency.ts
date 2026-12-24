@@ -6,7 +6,7 @@ import type { RunObserver } from '@harness/thread-runtime/run-observation'
 import { Effect, FileSystem } from 'effect'
 import { Statement } from 'effect/sql'
 
-import type { SavedThreadState } from './agent-loop-database.ts'
+import type { AppendCounter, SavedThreadState } from './agent-loop-database.ts'
 import { agentMemory, makeTurnTimeline, round, summarizeWindow } from './agent-loop-turn-metrics.ts'
 import type { TurnRecord } from './agent-loop-turn-metrics.ts'
 import {
@@ -170,10 +170,13 @@ const measureBatch = <E, R>(
   actors: ReadonlyArray<Actor>,
   first: number,
   count: number,
+  appends: AppendCounter,
   measure: Measure<E, R>,
 ) =>
   Effect.gen(function* () {
     const counter = makeHistoryStatementCounter()
+    const finishAppends = appends.begin()
+    const historyReads = appends.measureReads()
 
     const cpu = process.cpuUsage()
     const started = performance.now()
@@ -185,17 +188,21 @@ const measureBatch = <E, R>(
     const wall = performance.now() - started
     const used = process.cpuUsage(cpu)
     const records = results.flat()
+    const commits = finishAppends(records.reduce((sum, record) => sum + record.events, 0))
+    const digests = actors.map(({ id, model }) => ({ id, ...model.digest() }))
 
     Bun.gc(true)
 
     return {
-      ...summarizeWindow(records),
+      ...summarizeWindow(records, commits),
       cpu_ms_per_turn: round((used.user + used.system) / 1000 / records.length),
       wall_ms: round(wall),
       turns_per_second: round((1000 * records.length) / wall),
       history_statements: counter.snapshot(),
+      admission_statements: counter.admissionSnapshot(),
+      ...historyReads(),
       ...agentMemory(),
-      request_digests: actors.map(({ id, model }) => ({ id, ...model.digest() })),
+      request_digests: digests,
     }
   })
 
@@ -204,6 +211,7 @@ export const measureThreads = <E, R>(
   group: Group,
   saved: SavedThreadState,
   turns: number,
+  appends: AppendCounter,
   measure: Measure<E, R>,
 ) =>
   Effect.gen(function* () {
@@ -214,8 +222,8 @@ export const measureThreads = <E, R>(
     }
 
     const afterSeed = agentMemory()
-    const cold = yield* measureBatch(group.actors, saved.turns + 1, 1, measure)
-    const warm = yield* measureBatch(group.actors, saved.turns + 2, turns, measure)
+    const cold = yield* measureBatch(group.actors, saved.turns + 1, 1, appends, measure)
+    const warm = yield* measureBatch(group.actors, saved.turns + 2, turns, appends, measure)
 
     yield* verify(saved.events)
 

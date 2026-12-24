@@ -1,7 +1,6 @@
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
-import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { makeProjectPrompt } from '@harness/thread-runtime/project-prompt'
@@ -17,24 +16,34 @@ import { concurrentThreads, measureThreads } from './agent-loop-concurrency.ts'
 import type { Group } from './agent-loop-concurrency.ts'
 import {
   adoptSnapshot,
+  agentLoopWorkers,
   databaseBytes,
   emptyThreadState,
   eventTriggers,
+  makeAppendCounter,
   saveSnapshot,
 } from './agent-loop-database.ts'
 import type { SavedThreadState } from './agent-loop-database.ts'
+import { makeBenchmarkOutput } from './agent-loop-identity.ts'
+import {
+  callCheckpoints,
+  callsPerRun,
+  cellWorker,
+  checkpoints,
+  coldResume,
+  concurrency,
+  resume,
+  snapshotDirectory,
+  tabCount,
+  turns,
+  variant,
+  windowSize,
+} from './agent-loop-options.ts'
 import { runTurn, withCellWorker } from './agent-loop-runtime.ts'
-import type { CellWorkerVariant, TurnServices } from './agent-loop-runtime.ts'
+import type { TurnServices } from './agent-loop-runtime.ts'
 import { openTabs } from './agent-loop-tabs.ts'
 import { benchmarkTools } from './agent-loop-tools.ts'
-import type { ToolVariant } from './agent-loop-tools.ts'
-import {
-  agentMemory,
-  firstTurn,
-  makeTurnTimeline,
-  makeTurnWindow,
-  summarizeWindow,
-} from './agent-loop-turn-metrics.ts'
+import { agentMemory, makeTurnTimeline, makeTurnWindow } from './agent-loop-turn-metrics.ts'
 import {
   benchmarkModel,
   execResult,
@@ -45,109 +54,21 @@ import {
 } from './agent-loop-workload.ts'
 import { makeHistoryStatementCounter } from './history-statement-counter.ts'
 
-const flags = new Map(
-  Bun.argv.flatMap((value, index) =>
-    value.startsWith('--') ? [[value, Bun.argv[index + 1]] as const] : [],
-  ),
-)
-
-const positive = (name: string, fallback?: number) => {
-  const text = flags.get(name)
-  const value = text === undefined ? fallback : Number(text)
-
-  if (value === undefined || !Number.isSafeInteger(value) || value <= 0) {
-    throw new Error(`${name} needs a positive integer`)
-  }
-
-  return value
-}
-
-const choice = <A extends string>(name: string, options: readonly [A, ...ReadonlyArray<A>]) => {
-  const text = flags.get(name) ?? options[0]
-  const value = options.find((option) => option === text)
-
-  if (value === undefined) {
-    throw new Error(`${name} must be one of ${options.join(', ')}`)
-  }
-
-  return value
-}
-
-const variant = choice<ToolVariant>('--tool', ['code-mode', 'simulated'])
-const cellWorker = choice<CellWorkerVariant>('--cell-worker', ['source', 'bundled'])
-const resume = flags.get('--resume')
-const concurrency = flags.has('--threads') ? positive('--threads') : undefined
-
-if (Bun.isStandaloneExecutable && cellWorker === 'bundled') {
-  throw new Error('The standalone benchmark uses embedded workers. Omit --cell-worker.')
-}
-
-const turns = positive(
-  '--turns',
-  concurrency === undefined && resume === undefined ? 6400 : undefined,
-)
-
-const callsPerRun = positive('--calls-per-run', 1)
-const windowSize = positive('--window', 20)
-const tabCount = flags.has('--tabs') ? positive('--tabs') : undefined
-const snapshotDirectory = flags.get('--snapshot-dir')
-
-if (
-  concurrency !== undefined &&
-  (callsPerRun !== 1 ||
-    tabCount !== undefined ||
-    flags.has('--checkpoints') ||
-    flags.has('--call-checkpoints') ||
-    flags.has('--window'))
-) {
-  throw new Error(
-    '--threads measures all warm turns with one call each, no tabs and no checkpoints',
-  )
-}
-
-const defaultCheckpoints = [100, 200, 400, 800, 1600, 3200, 6400]
-const defaultCallCheckpoints = [50, 100, 200, 400, 800, 1600, 3200]
-
-const checkpoints = new Set([
-  ...(flags.get('--checkpoints')?.split(',').map(Number) ??
-    (resume === undefined ? defaultCheckpoints : [])),
-  turns,
-])
-
-const callCheckpoints = new Set(
-  callsPerRun === 1
-    ? []
-    : [
-        ...(flags.get('--call-checkpoints')?.split(',').map(Number) ?? defaultCallCheckpoints),
-        callsPerRun,
-      ].filter((call) => call <= callsPerRun),
-)
-
 const threadId = ThreadId.make('0b3f7c1e-5a2d-4e8f-9c61-7d2a4b6e8f10')
 
-const git = (...args: ReadonlyArray<string>) =>
-  Bun.spawnSync(['git', ...args], { cwd: import.meta.dir })
-    .stdout.toString()
-    .trim()
+const appends = makeAppendCounter()
 
-const identity = {
-  benchmark: 'agent-loop',
+const emit = makeBenchmarkOutput({
   variant,
   cell_worker: Bun.isStandaloneExecutable ? 'embedded' : cellWorker,
   calls_per_run: callsPerRun,
   ...(concurrency !== undefined && { threads: concurrency }),
-  commit: Bun.isStandaloneExecutable ? null : git('rev-parse', '--short', 'HEAD') || null,
-  dirty: Bun.isStandaloneExecutable
-    ? null
-    : git('status', '--porcelain', '--untracked-files=no') !== '',
-}
+})
 
 const snapshotName = (turn: number) =>
   callsPerRun === 1
     ? `agent-loop-${variant}-${turn}.sqlite`
     : `agent-loop-${variant}-${turn}-calls-${callsPerRun}.sqlite`
-
-const emit = <A extends object>(line: A) => Console.log(JSON.stringify({ ...identity, ...line }))
 
 let currentTurn = 0
 
@@ -174,6 +95,7 @@ type Instruments = {
 type ThreadTotals = () => { readonly events: number; readonly compactions: number }
 
 const agentStatements = makeHistoryStatementCounter()
+const historyReads = appends.measureReads()
 
 let requestDigest: ScriptedModel['digest'] = () => ({ digested_requests: 0, request_digest: '' })
 
@@ -217,7 +139,7 @@ const makeInstruments = (database: string, totals: ThreadTotals): Instruments =>
 
       timeline.mark(`request_${request}`)
 
-      calls?.request(request)
+      calls?.request(request, model.digestBodies)
     },
     failed: () => timeline.failed() || calls?.failed() === true,
   })
@@ -251,9 +173,7 @@ const measureTurn = (services: TurnServices, instruments: Instruments, turn: num
 
     timeline.mark('submit')
 
-    yield* runTurn(services, instruments.id, instruments.prompt(turn), () =>
-      timeline.mark('runtime_ready'),
-    )
+    yield* runTurn(services, instruments.id, instruments.prompt(turn), timeline.mark)
 
     timeline.mark('returned')
 
@@ -281,7 +201,7 @@ const measureTurn = (services: TurnServices, instruments: Instruments, turn: num
 
 const checkpoint = (
   database: string,
-  { first, recent }: ReturnType<ReturnType<typeof makeTurnWindow>['snapshot']>,
+  window: ReturnType<typeof makeTurnWindow>,
   progress: { readonly turn: number; readonly index: number; readonly events: number },
   compactions: number,
   tabs: Effect.Success<ReturnType<typeof openTabs>> | undefined,
@@ -291,7 +211,7 @@ const checkpoint = (
       yield* tabs.settle()
     }
 
-    const later = recent.filter((record) => resume === undefined || record !== first)
+    const digest = requestDigest()
 
     Bun.gc(true)
 
@@ -303,17 +223,18 @@ const checkpoint = (
       : null
 
     yield* emit({
-      phase: 'checkpoint',
+      phase: coldResume ? 'cold_resume' : 'checkpoint',
       turns: progress.turn,
       run_turns: progress.index,
-      ...summarizeWindow(later.length === 0 ? recent : later),
-      resume_first_turn: resume !== undefined && first ? firstTurn(first) : null,
+      ...window.snapshot(resume !== undefined),
       compactions,
       events: progress.events,
       ...memory,
       ...files,
-      ...requestDigest(),
+      ...digest,
       agent_statements: agentStatements.snapshot(),
+      admission_statements: agentStatements.admissionSnapshot(),
+      ...historyReads(),
       ...tabs?.snapshot(),
       snapshot,
     })
@@ -397,8 +318,13 @@ const benchmark = (
     })
 
     if (group) {
-      const measurements = yield* measureThreads(database, group, saved, turns, (actor, turn) =>
-        measureTurn(services, actor, turn),
+      const measurements = yield* measureThreads(
+        database,
+        group,
+        saved,
+        turns,
+        appends,
+        (actor, turn) => measureTurn(services, actor, turn),
       )
 
       const snapshot = snapshotDirectory
@@ -427,16 +353,17 @@ const benchmark = (
 
       currentRequest = 0
 
+      const finishAppends = appends.begin()
       const record = yield* measureTurn(services, instruments, turn)
 
       events += record.events
 
-      window.add(record)
+      window.add(record, finishAppends(record.events))
 
       if (checkpoints.has(index)) {
         const compactions = saved.compactions + instruments.timeline.compactions()
 
-        yield* checkpoint(database, window.snapshot(), { turn, index, events }, compactions, tabs)
+        yield* checkpoint(database, window, { turn, index, events }, compactions, tabs)
       }
     }
   })
@@ -464,10 +391,16 @@ const program = Effect.gen(function* () {
       ? emptyThreadState
       : yield* adoptSnapshot(resume, database, group?.actors ?? [{ id: threadId, cwd: project }])
 
+  if (coldResume && saved.turns < 3000) {
+    return yield* Effect.fail(
+      new Error(`--cold-resume requires at least 3000 finished turns, got ${saved.turns}`),
+    )
+  }
+
   yield* benchmark(database, project, home, saved, group).pipe(
     Effect.provideService(Statement.CurrentTransformer, agentStatements.transformer),
     Effect.provide(localWorkspace(database)),
-    Effect.provide(threadDatabaseWorkers(database)),
+    Effect.provide(agentLoopWorkers(database, appends)),
     withCellWorker(cellWorker, join(root, 'bundle')),
     Effect.scoped,
   )
