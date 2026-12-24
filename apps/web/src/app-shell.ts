@@ -15,7 +15,7 @@ import type { AppModel } from './app-state.ts'
 import { workerPanel } from './workspace/components/Workers.ts'
 import { railLimits } from './workspace/sidebar-rail.ts'
 import type { SidebarRail } from './workspace/sidebar-rail.ts'
-import { workersOf } from './workspace/worker-panel.ts'
+import { workerProfilesOf, workersOf } from './workspace/worker-panel.ts'
 
 export const shellClass = (docked: boolean, { workerPanel, rail }: AppModel) => [
   'shell',
@@ -76,6 +76,7 @@ export const workerDock = (
       id: coordinator.id,
       list: commandListFor(state, coordinator.id),
       workers: workersOf(workspace.value, coordinator),
+      profiles: workerProfilesOf(coordinator),
       panel: state.workerPanel,
       now: state.sidebarNow,
       workspace,

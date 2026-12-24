@@ -1,4 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import type { WorkerProfile } from '@harness/contracts/worker-profile'
 import type { ThreadDetail, ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 import type { View } from 'effect/ui'
@@ -17,7 +18,7 @@ import { commandGlyph, sameCommand, targetOf } from '../background-commands.ts'
 import type { CommandList, CommandTarget } from '../background-commands.ts'
 import { activityAge } from '../thread-summary.ts'
 import { workingElapsed } from '../work-summary.ts'
-import { panelWidthLimits, showsPullRequest, shownWorker } from '../worker-panel.ts'
+import { isActiveWorker, panelWidthLimits, showsPullRequest, shownWorker } from '../worker-panel.ts'
 import type { WorkerPanel } from '../worker-panel.ts'
 import { workspaceNotice } from '../workspace-notice.ts'
 import { activityRow, overviewHeading, trayHeading } from './ActivityRow.ts'
@@ -25,6 +26,7 @@ import { commandDetail, commandOverview } from './BackgroundCommands.ts'
 import { conversation } from './Conversation.ts'
 import { backToChat, panelTab, pullRequestBar, pullRequestTabList } from './PullRequestTabs.ts'
 import type { PullRequestTabs } from './PullRequestTabs.ts'
+import { workerIdentity } from './WorkerIdentity.ts'
 
 type Status = ThreadSummary['status']
 
@@ -125,7 +127,9 @@ const workerAge = (worker: ThreadSummary, now: number | null) =>
     : activityAge(worker.lastActivityAt, now)
 
 const workerTrayTime = (worker: ThreadSummary, now: number | null) => {
-  const elapsed = workingElapsed(worker.runStartedAt ?? null, now)
+  const elapsed = isActiveWorker(worker)
+    ? workingElapsed(worker.runStartedAt ?? null, now)
+    : undefined
 
   if (elapsed !== undefined) {
     return elapsed
@@ -142,10 +146,18 @@ const workerRow = <M>(
   time: string | undefined,
   current: boolean,
   open: M,
+  profile?: WorkerProfile,
 ) =>
-  h.li
-    .key(worker.id)
-    .children(activityRow(h, { title: worker.title, status: worker.status, time, current, open }))
+  h.li.key(worker.id).children(
+    activityRow(h, {
+      title: worker.title,
+      status: worker.status,
+      time,
+      current,
+      open,
+      identity: profile && workerIdentity(h, worker.provider, profile),
+    }),
+  )
 
 const trayGroupLabels: Partial<Record<Status, string>> = { Running: 'Running', Waiting: 'Waiting' }
 
@@ -246,7 +258,7 @@ const activityTab = <M>(
 
 const overview = <M, R>(
   h: Html.H<M>,
-  { workers, list, panel, now, markRead, environment }: PanelView<M, R>,
+  { workers, profiles, list, panel, now, markRead, environment }: PanelView<M, R>,
   actions: WorkerActions<M>,
 ) =>
   h.div
@@ -266,6 +278,7 @@ const overview = <M, R>(
                   workerAge(worker, now),
                   false,
                   actions.openedWorker(worker.id),
+                  profiles.get(worker.id),
                 ),
               ),
             ),
@@ -277,6 +290,7 @@ type PanelView<M, R> = {
   readonly id: ThreadId
   readonly list: CommandList | null
   readonly workers: ReadonlyArray<ThreadSummary>
+  readonly profiles: ReadonlyMap<ThreadId, WorkerProfile>
   readonly panel: WorkerPanel
   readonly now: number | null
   readonly workspace: Result<unknown>
@@ -295,6 +309,28 @@ const workerView = <M, R>(h: Html.H<M>, view: PanelView<M, R>, id: ThreadId) => 
         label: 'Worker conversation',
       })
     : workspaceNotice(h, view.workspace, detail, id)
+}
+
+const workerHeader = <M, R>(
+  h: Html.H<M>,
+  { profiles, now }: PanelView<M, R>,
+  worker: ThreadSummary | undefined,
+) => {
+  if (!worker) {
+    return undefined
+  }
+
+  const profile = profiles.get(worker.id)
+  const time = workerTrayTime(worker, now)
+
+  return h.div
+    .class('worker-header')
+    .attrs({ role: 'group', 'aria-label': 'Worker details' })
+    .children(
+      h.h2.class('truncate').attr('title', worker.title).children(worker.title),
+      time !== undefined && h.span.class('worker-age').children(time),
+      profile && workerIdentity(h, worker.provider, profile),
+    )
 }
 
 const panelActions = <M, R>(
@@ -409,6 +445,7 @@ export const workerPanel = <M, R>(
               ),
             panelActions(h, view, actions),
           ),
+          workerHeader(h, view, shown),
           panelBody(h, view, selection, actions),
         ),
     )

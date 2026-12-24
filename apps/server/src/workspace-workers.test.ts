@@ -18,6 +18,10 @@ const delegated = (worker: ThreadId, index: number) =>
     toolCallId: `call-${index}`,
     worker,
     task: `Task ${index}`,
+    ...(index === 0 && {
+      role: { name: 'reviewer', readOnly: true, instructions: 'Review the change.' },
+      settings: { model: 'gpt-6.2-sol', thinking: 'high', speed: 'fast' },
+    }),
   })
 
 test('marks worker threads with their coordinator and lists workers in delegation order', async () => {
@@ -60,6 +64,7 @@ test('marks worker threads with their coordinator and lists workers in delegatio
     return {
       coordinators: threads.map(({ id, coordinator: owner }) => `${id} < ${owner ?? 'none'}`),
       workers: detail.workers?.map(String),
+      profiles: detail.workerProfiles,
     }
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
 
@@ -71,5 +76,14 @@ test('marks worker threads with their coordinator and lists workers in delegatio
       'worker-c < coordinator',
     ],
     workers: ['worker-b', 'worker-a', 'worker-c'],
+    profiles: [
+      {
+        id: ThreadId.make('worker-b'),
+        name: 'reviewer',
+        settings: { model: 'gpt-6.2-sol', thinking: 'high', speed: 'fast' },
+      },
+      { id: ThreadId.make('worker-a'), name: 'worker' },
+      { id: ThreadId.make('worker-c'), name: 'worker' },
+    ],
   })
 })

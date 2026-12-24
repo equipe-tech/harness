@@ -98,6 +98,9 @@ export const endedResize = (panel: WorkerPanel): WorkerPanel =>
 export const cancelledResize = (panel: WorkerPanel): WorkerPanel =>
   panel.resize === null ? panel : { ...panel, width: panel.resize.width, resize: null }
 
+export const workerProfilesOf = ({ workerProfiles = [] }: ThreadDetail) =>
+  new Map(workerProfiles.map((profile) => [profile.id, profile]))
+
 export const workersOf = (workspace: Workspace, coordinator: ThreadDetail) => {
   const workers = workspace.threads.filter((thread) => thread.coordinator === coordinator.id)
   const order = coordinator.workers

@@ -60,6 +60,7 @@ import { ThreadLocation, ThreadTitle } from './thread-organization.ts'
 import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
 import { TimelineEntry, ToolKind } from './thread-timeline.ts'
 import { TimelinePatch } from './timeline-patch.ts'
+import { WorkerProfile } from './worker-profile.ts'
 import { WorkspaceError } from './workspace-error.ts'
 import { ThreadFailure, ThreadSummary, WireWorkspace } from './workspace-sync.ts'
 
@@ -90,6 +91,7 @@ export const ThreadDetail = Schema.Struct({
   ),
   timeline: Schema.Array(TimelineEntry),
   workers: Schema.optionalKey(Schema.Array(ThreadId)),
+  workerProfiles: Schema.optionalKey(Schema.Array(WorkerProfile)),
   runningTools: Schema.optionalKey(Schema.Array(ToolKind)),
   streaming: Schema.optionalKey(Schema.String),
   cwd: Schema.optionalKey(Schema.NonEmptyString),
@@ -141,8 +143,9 @@ export const ThreadFrame = Schema.TaggedUnion({
   Detail: { thread: ThreadDetail },
   Patch: {
     from: Schema.Natural,
-    thread: ThreadDetail.mapFields(Struct.omit(['timeline'])),
+    thread: ThreadDetail.mapFields(Struct.omit(['timeline', 'workerProfiles'])),
     timeline: TimelinePatch,
+    workerProfiles: ThreadDetail.fields.workerProfiles,
   },
   Metadata: { id: ThreadId, sequence: ThreadSequence, status: Schema.Literals(['Done', 'Idle']) },
   Streaming: { from: Schema.Natural, text: Schema.String },
