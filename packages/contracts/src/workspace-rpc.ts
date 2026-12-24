@@ -55,7 +55,7 @@ import { GetThreadAlertPreviews } from './thread-alert-preview.ts'
 import { ArchiveThread, UnarchiveThread } from './thread-archive.ts'
 import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
 import { RecordedAt, ThreadEvent, ThreadSequence } from './thread-event.ts'
-import { CreateThread, SubmitThreadInput } from './thread-input.ts'
+import { CreateThread, CreateThreadInGroup, SubmitThreadInput } from './thread-input.ts'
 import { RunUsage, ThreadMeters } from './thread-meters.ts'
 import { ThreadLocation, ThreadTitle } from './thread-organization.ts'
 import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
@@ -405,6 +405,11 @@ export const WorkspaceRpc = RpcGroup.make(
     success: ThreadId,
     error: WorkspaceError,
   }),
+  Rpc.make('CreateThreadInGroup', {
+    payload: CreateThreadInGroup,
+    success: ThreadId,
+    error: WorkspaceError,
+  }).annotate(Rpc.ParseOptions, { onExcessProperty: 'error' }),
   ArchiveThread,
   UnarchiveThread,
   Rpc.make('RenameThread', {

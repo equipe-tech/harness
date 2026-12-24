@@ -35,7 +35,7 @@ import { interruptibleWatch, workspaceHttp, workspaceProtocol } from './workspac
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { blankNewChatDraft } from './workspace/new-chat-draft.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
-import { loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
+import { loadGroupDrafts, loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
 import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 
 const id = ThreadId.make('mounted-thread')
@@ -2492,6 +2492,65 @@ test('acknowledges coordinator output only after the narrow workers overlay clos
   }).pipe(
     Effect.scoped,
     Effect.provide(Layer.merge(host, TestMediaQueries.layer)),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
+test('keeps a group draft and explains the refusal when an older server cannot place the chat', () => {
+  const grouped = { ...snapshot, group: { id: 'api', name: 'API' } }
+  const title = 'Review the contract'
+
+  return Effect.gen(function* () {
+    const store = yield* KeyValueStore.KeyValueStore
+    const created: Array<CreateThread> = []
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace: liveValue({ threads: [grouped], preview: false }),
+        watchThread: () => liveValue(grouped),
+        store: Layer.succeed(KeyValueStore.KeyValueStore, store),
+        create: (request) =>
+          Effect.sync(() => {
+            created.push(request)
+
+            return ThreadId.make('outside-the-group')
+          }),
+      }),
+      { selected: id },
+    )
+
+    yield* play.click(button('Group options for API'))
+
+    yield* play.click(HtmlLocator.role('menuitem', { name: 'New chat in group' }))
+
+    yield* play.mounted(ChipEditor, edited(title))
+
+    yield* play.click(button('Send message'))
+
+    yield* play
+      .expect(HtmlLocator.role('alert'))
+      .toHaveText(
+        'The Harness server is older than this page and cannot start a chat in a group. Update the server, then send again.',
+      )
+
+    yield* play.expectMount(
+      ChipEditor({
+        value: { text: title, mentions: [] },
+        readOnly: false,
+        acceptsImages: false,
+        autofocus: true,
+      }),
+    )
+
+    expect(created).toEqual([])
+
+    expect(yield* loadGroupDrafts).toMatchObject([
+      { project: '/work/harness', group: 'api', message: { text: 'Review the contract' } },
+    ])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([alertHost, KeyValueStore.layerMemory]),
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )

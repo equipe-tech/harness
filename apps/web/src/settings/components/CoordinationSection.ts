@@ -8,7 +8,7 @@ import { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 
 import { GetCoordination } from '../../queries/GetCoordination.ts'
-import { WorkspaceClient, workspaceFailure } from '../../workspace/services/WorkspaceClient.ts'
+import { requireServerSupport, WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
 import {
   CoordinationChange,
   coordinationChange,
@@ -51,8 +51,8 @@ export class ChangeCoordination extends Command.Service<ChangeCoordination>()(
       const client = yield* WorkspaceClient
 
       return ({ request }) =>
-        ('action' in request ? client.GroupThreads(request) : client.SetCoordination(request)).pipe(
-          Effect.mapError(workspaceFailure),
+        requireServerSupport(
+          'action' in request ? client.GroupThreads(request) : client.SetCoordination(request),
         )
     }),
   )

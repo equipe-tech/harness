@@ -138,6 +138,8 @@ export const failureCopy = {
   Archived: 'This thread is archived.',
   OpenRun: 'Another run or command is using this checkout. Choose a new worktree or stop it first.',
   DeletionChanged: 'Could not start the thread. Try again.',
+  ServerOutdated:
+    'The Harness server is older than this page and cannot start a chat in a group. Update the server, then send again.',
 }
 
 const chatFailure = (model: NewChatModel, checkout: NewChatLoaded['checkout']) => {
