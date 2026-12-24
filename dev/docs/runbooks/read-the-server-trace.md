@@ -251,11 +251,11 @@ The call checkpoint runs `Bun.gc(true)` between two calls, so `heap_used_mb` and
 
 A turn that pauses, fails a tool call, ends with a failure, overflows the window, sends a request count other than two, or returns different tool text stops the benchmark with the turn number. Compare checkouts from the same snapshot, on the same machine, Bun version and load, without other builds, and run each twice.
 
-To measure an older checkout with the current benchmark, prepare a disposable copy of the base.
+Before copying the benchmark to an older checkout, verify that its writer returns one grouped `Append` reply per append transaction with a receipt for each committed event. The benchmark checks receipts before emitting any checkpoint. Without compatible replies it cannot report timing or history metrics either. For a compatible checkout, prepare a disposable copy of the base.
 
 1. Copy `apps/server/scripts/benchmark-agent-loop.ts`, `apps/server/scripts/benchmark-memory.ts`, the `apps/server/scripts/agent-loop-*.ts` files, `apps/server/scripts/history-statement-counter.ts` and `apps/desktop/scripts/server-bundle.ts` to the same paths in the copy.
 2. Check the exports in the base's `packages/thread-runtime/src/project-prompt.ts`. If it exports `projectPrompt` instead of `makeProjectPrompt`, import `{ projectPrompt }` from `@harness/thread-runtime/project-prompt` in the copied `benchmark-agent-loop.ts` and remove the line `const projectPrompt = yield* makeProjectPrompt`. Keep both checkouts' runtime code intact.
-3. Run `bun apps/server/scripts/benchmark-agent-loop.ts --tool simulated --turns 1` in the copy. Check for `start` and a `checkpoint` with positive `append_commits` and `committed_events`. Compare commits only on revisions where the writer returns one grouped `Append` reply per append transaction.
+3. Run `bun apps/server/scripts/benchmark-agent-loop.ts --tool simulated --turns 1` in the copy. Check for `start` and a `checkpoint` with positive `append_commits` and `committed_events`.
 
 `event_triggers` lists the triggers active after the store opens and runs migrations. A newer snapshot carries the history revision triggers. Before you resume it on a checkout without the history cache, drop the `history_revision_*` triggers and the `thread_history_revisions` table from a copy. A snapshot checkpoint truncates the WAL, so compare WAL sizes only between runs that both use or both skip `--snapshot-dir`. To find the code that grows with the history, add `--cpu-prof-md` after `bun` on a resumed run. Keep the JSON and machine conditions in the issue or pull request, not the repository.
 
