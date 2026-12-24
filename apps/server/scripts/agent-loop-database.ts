@@ -1,9 +1,105 @@
 import { Database } from 'bun:sqlite'
 import { join } from 'node:path'
 
-import { serverDatabase } from '@harness/agent-loop/thread-database'
+import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import type { ThreadId } from '@harness/contracts/ids'
 import { Effect, FileSystem } from 'effect'
+
+import type { WorkerResponse } from '../../../packages/agent-loop/src/database-protocol.ts'
+
+export const makeAppendCounter = () => {
+  let events = 0
+  let commits = 0
+  let tailChecks = 0
+  let payloadRows = 0
+
+  const history = (rows: ReadonlyArray<object>) => {
+    const [head] = rows
+
+    if (
+      head &&
+      'payload' in head &&
+      head.payload === null &&
+      'revision' in head &&
+      'schema' in head &&
+      'sequence' in head
+    ) {
+      tailChecks++
+
+      payloadRows += rows.length - 1
+    }
+  }
+
+  const reader = (reply: WorkerResponse) => {
+    if (reply._tag === 'Query') {
+      history(reply.value)
+    } else if (reply._tag === 'Lookups') {
+      for (const result of reply.value) {
+        if (result._tag === 'Rows') {
+          history(result.value)
+        }
+      }
+    }
+  }
+
+  const measureReads = () => {
+    const checks = tailChecks
+    const rows = payloadRows
+
+    return () => ({
+      history_tail_checks: tailChecks - checks,
+      history_tail_payload_rows: payloadRows - rows,
+    })
+  }
+
+  const observe = (reply: WorkerResponse) => {
+    if (reply._tag !== 'Append') {
+      return
+    }
+
+    const before = events
+
+    for (const member of reply.value) {
+      if (member._tag === 'Committed') {
+        events += member.receipts.length
+      }
+    }
+
+    if (events > before) {
+      commits++
+    }
+  }
+
+  const begin = () => {
+    const initialEvents = events
+    const initialCommits = commits
+
+    return (observed: number) => {
+      const committed = events - initialEvents
+
+      if (committed !== observed || committed === 0) {
+        throw new Error(`Append receipts cover ${committed} events, observed ${observed}`)
+      }
+
+      return commits - initialCommits
+    }
+  }
+
+  return { observe, begin, reader, measureReads }
+}
+
+export type AppendCounter = ReturnType<typeof makeAppendCounter>
+
+export const agentLoopWorkers = (database: string, counter: AppendCounter) =>
+  threadDatabaseWorkers(database, (url, readonly) => {
+    const worker = new Worker(url)
+
+    const observe = readonly ? counter.reader : counter.observe
+
+    worker.addEventListener('message', (event: MessageEvent<WorkerResponse>) => observe(event.data))
+
+    return worker
+  })
 
 export type SavedThreadState = {
   readonly threads: number
@@ -23,10 +119,12 @@ type Target = { readonly id: ThreadId; readonly cwd: string }
 
 const readThreadStates = (db: Database) =>
   db
-    .query<Omit<SavedThreadState, 'threads'>, []>(
+    .query<Omit<SavedThreadState, 'threads'> & { successfulTurns: number }, []>(
       `SELECT COUNT(e.sequence) AS events,
         COALESCE(SUM(json_extract(e.payload, '$._tag') = 'HistoryCompacted'), 0) AS compactions,
-        COALESCE(SUM(json_extract(e.payload, '$._tag') = 'RunEnded'), 0) AS turns
+        COUNT(*) FILTER (WHERE json_extract(e.payload, '$._tag') = 'RunEnded') AS turns,
+        COUNT(*) FILTER (WHERE json_extract(e.payload, '$._tag') = 'RunEnded'
+          AND json_type(e.payload, '$.failure') IS NULL) AS successfulTurns
       FROM threads AS t LEFT JOIN thread_events AS e ON e.thread_id = t.id
       GROUP BY t.id`,
     )
@@ -43,7 +141,15 @@ export const eventTriggers = (database: string) => {
     .map(({ name }) => name)
 }
 
-export const adoptSnapshot = (snapshot: string, database: string, targets: ReadonlyArray<Target>) =>
+const compatibleThreadCount = (threads: number, targets: number) =>
+  targets > 0 && (threads === 1 || threads === targets)
+
+export const adoptSnapshot = (
+  snapshot: string,
+  database: string,
+  targets: ReadonlyArray<Target>,
+  coldResume: boolean,
+) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
 
@@ -61,7 +167,7 @@ export const adoptSnapshot = (snapshot: string, database: string, targets: Reado
     const [first] = states
     const threads = states.length
 
-    if (targets.length === 0 || (threads !== 1 && threads !== targets.length)) {
+    if (!compatibleThreadCount(threads, targets.length)) {
       return yield* Effect.fail(
         new Error(`${snapshot} has ${threads} threads, expected ${targets.length} threads`),
       )
@@ -82,6 +188,14 @@ export const adoptSnapshot = (snapshot: string, database: string, targets: Reado
       return yield* Effect.fail(new Error(`${snapshot} has no finished turn`))
     }
 
+    if (coldResume && first.successfulTurns < 3000) {
+      return yield* Effect.fail(
+        new Error(
+          `--cold-resume requires at least 3000 successful turns, got ${first.successfulTurns}`,
+        ),
+      )
+    }
+
     const move = db.query('UPDATE threads SET cwd = ? WHERE id = ?')
 
     const relocate = db.transaction(() => {
@@ -100,7 +214,7 @@ export const adoptSnapshot = (snapshot: string, database: string, targets: Reado
       return yield* Effect.fail(new Error(`${snapshot} has no thread ${missing}`))
     }
 
-    return { threads, ...first }
+    return { threads, turns: first.turns, events: first.events, compactions: first.compactions }
   })
 
 export const databaseBytes = (database: string) => ({

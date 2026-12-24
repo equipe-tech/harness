@@ -169,11 +169,15 @@ export const makeCallTimeline = (options: CallTimelineOptions) => {
 
       problems = []
     },
-    request: (request: number) => {
+    request: (request: number, digestBodies: () => void) => {
       const ended = performance.now()
 
       if (open !== undefined) {
-        close(open, ended, process.cpuUsage(open.cpu))
+        const used = process.cpuUsage(open.cpu)
+
+        digestBodies()
+
+        close(open, ended, used)
       }
 
       open = request <= options.calls ? openCall(request) : undefined

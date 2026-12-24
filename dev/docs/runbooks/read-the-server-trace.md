@@ -165,6 +165,8 @@ The two gate variants implement a subset of Nanocode GateLog v1 from `crates/cor
 
 Read one JSON line per workload. The benchmark warms each format once and rotates execution order. Compare `appendMs` through commit and `checkpointMs` separately. Automatic checkpoints stay off so `walBytes` measures the accumulated WAL before truncation. `databaseBytes` includes schema and indexes after the checkpoint. Neither metric counts physical SSD writes.
 
+For `outputs-zstd`, [each batch](../../../apps/server/scripts/event-storage.ts) calls the local SQLite writer directly. `commitUs` times the whole append through commit, not just the SQL `COMMIT`. The benchmark checks the returned event sequences and timestamps outside that interval. The workload fixes `transactions` in advance. Use the [agent loop](#measure-the-agent-loop-as-a-thread-grows) to measure how often concurrent threads actually share a transaction.
+
 Compare `firstReadMs` after reopening SQLite with `replayMs` for a warm full read, `tailUs` for up to eight recent events and `pointUs` for one event. Reads include decoding and schema validation. They exclude worker messaging, history retention and UI rendering. The OS page cache stays warm. A fresh reader process measures changes in heap and process memory after garbage collection with the decoded rows retained. `peakMiB` includes process startup.
 
 ### Compare run checkpoints
@@ -210,9 +212,28 @@ The [benchmark](../../../apps/server/scripts/benchmark-agent-loop.ts) drives one
 - `--snapshot-dir` checkpoints the WAL and copies the database at each checkpoint. `--resume` continues a copy for `--turns` more turns, so another checkout can measure a long thread without building it. The first resumed turn reports separately as `resume_first_turn`.
 - `--tabs N` watches the thread from N subscribers with the thread watcher of the server and timeline patches. Each checkpoint waits for every tab to show the last event. The line adds `detail_reads`, `detail_read_ms` since the previous checkpoint and `detail_statements`. `first_event_replaced` and `last_event_replaced` count detail reads that returned a new object for an event of the previous read. Compare runs only with the same `--tabs` value.
 
-Each checkpoint prints one JSON line averaged over the last 20 turns (`--window`). `turn_ms` runs from submission to the end of the attempt. `cpu_ms_per_turn` includes the cell and database worker threads. `phases_ms` gives the time between consecutive marks in the order they happened, and the tool starts before the first response ends. `tool_phases_ms` splits the code mode call into cell start, nested read and cell end. `provider_ms_per_turn` is the scripted model's request serialization, which `turn_ms` includes. `compactions` and `events` count the whole thread. `heap_used_mb`, `rss_mb` and `process_peak_rss_mb` report heap and [process memory](#compare-process-memory) in MiB after `Bun.gc(true)`. `db_bytes` and `wal_bytes` are file sizes before any snapshot. `agent_statements` counts history statements outside the tabs since the start. Add `load` and `full` for complete reads. `tail` counts reads of new rows.
+Each checkpoint prints one JSON line averaged over the last 20 turns (`--window`). `turn_ms` runs from submission to the end of the attempt. `cpu_ms_per_turn` includes the cell and database worker threads. `phases_ms` gives the time between consecutive marks in the order they happened, and the tool starts before the first response ends. `tool_phases_ms` splits the code mode call into cell start, nested read and cell end. `provider_ms_per_turn` is the scripted model's request serialization, which `turn_ms` includes. `compactions` and `events` count the whole thread. `heap_used_mb`, `rss_mb` and `process_peak_rss_mb` report heap and [process memory](#compare-process-memory) in MiB after `Bun.gc(true)`. `db_bytes` and `wal_bytes` are file sizes before any snapshot. `agent_statements` counts history statements outside the tabs since the start. Add `load` and `full` for complete reads. `tail` counts incremental read statements, including checks with no new payloads.
 
-`request_digest` chains a SHA-256 over the serialized body of every model request so far, and `digested_requests` counts them. Two checkouts resumed from the same snapshot must print the same digest at each checkpoint. A different digest means the requests changed, even when the timings look alike.
+`admission_phases_ms` breaks down the first two intervals of `phases_ms`. Do not add the two sets of times. The [attempt](../../../apps/server/scripts/agent-loop-runtime.ts) takes the thread lock (`thread_locked`), reads the catalog (`thread_loaded`), checks the directory and builds the runtime (`runtime_ready`), then takes the activity lock (`run_tracked`). The last interval through `InputQueued` includes the input receipt lookup and submission. When another revision reads the receipt earlier, compare the entire interval from `submit` to `InputQueued`, not just runtime setup. This measures an attempt, not the client RPC or its queue.
+
+`admission_statements` counts catalog and input receipt queries, including misses, outside the tabs. Like `agent_statements`, it counts since the start at checkpoints and resets for each concurrent batch. These are logical SQL statements, not worker round trips. `history_tail_checks` counts result sets with a history boundary row. `history_tail_payload_rows` counts the additional rows in those results, not the boundary itself. Both count from process start at checkpoints (including any tabs), or within the reported batch for concurrent runs. They exclude full loads. Zero payload rows does not mean zero SQL queries or zero worker traffic.
+
+`request_digest` chains a SHA-256 over the serialized body of every model request so far, and `digested_requests` counts them. Compare timings only when these match. Even with the same snapshot, different tool definitions can change the request.
+
+At `call_checkpoint` N, the digest includes requests through call N. Timing stops as request N+1 enters the provider, before that request is serialized and hashed. When comparing call timings across revisions, also check the matching turn checkpoint digest to cover the next request, including the final answer request.
+
+The [scripted provider](../../../apps/server/scripts/agent-loop-workload.ts) uses the checkout's Codex request builder. With one tool call, the benchmark times serialization but hashes the two request bodies after the turn, before the next turn or the checkpoint memory sample. Concurrent batch wall time and CPU still include hashing between turns. With multiple calls, the benchmark hashes each completed request between call samples, even without a checkpoint. This bounds retained bodies and keeps hashing out of `call_ms` and `cpu_ms_per_call`, but not out of the enclosing turn.
+
+To compare append commits, run the same commands on both checkouts. These fresh runs leave one initial turn per thread out of the final window:
+
+```sh
+bun apps/server/scripts/benchmark-agent-loop.ts --tool simulated --turns 21 --window 20
+bun apps/server/scripts/benchmark-agent-loop.ts --tool simulated --threads 8 --turns 20
+```
+
+Compare `checkpoint` with `checkpoint` and `warm` with `warm` across revisions. Check the request digests, `window` and `committed_events` before comparing `append_commits`. The [counter](../../../apps/server/scripts/agent-loop-database.ts) observes existing writer replies in memory. Each [Append reply](../../../packages/agent-loop/src/database-worker-append.ts) with at least one committed event represents one SQLite commit, even when [several threads share it](../adr/0082-group-waiting-event-appends.md). Each successful receipt counts one event. Rejected or superseded members, setup, checkpoint writes and unrelated SQL do not count. The benchmark stops if receipt and observed event counts disagree for a turn or concurrent batch.
+
+`events_per_commit` divides `committed_events` by `append_commits`; `commits_per_turn` divides `append_commits` by `window`. Both use totals for the same turns as `turn_ms`, not the whole thread's `events` or an average of ratios. The first resumed turn appears in `resume_first_turn` and leaves the main window once another turn is available. Rolling checkpoints can overlap. Do not sum them. With multiple calls per run, use the turn checkpoint for commits, not `call_checkpoint`.
 
 To measure how one run grows, add `--calls-per-run`:
 
@@ -230,13 +251,29 @@ The call checkpoint runs `Bun.gc(true)` between two calls, so `heap_used_mb` and
 
 A turn that pauses, fails a tool call, ends with a failure, overflows the window, sends a request count other than two, or returns different tool text stops the benchmark with the turn number. Compare checkouts from the same snapshot, on the same machine, Bun version and load, without other builds, and run each twice.
 
-To measure an older checkout with the current benchmark, prepare a disposable copy of the base.
+Before copying the benchmark to an older checkout, verify that its writer returns one grouped `Append` reply per append transaction with a receipt for each committed event. The benchmark checks receipts before emitting any checkpoint. Without compatible replies it cannot report timing or history metrics either. For a compatible checkout, prepare a disposable copy of the base.
 
 1. Copy `apps/server/scripts/benchmark-agent-loop.ts`, `apps/server/scripts/benchmark-memory.ts`, the `apps/server/scripts/agent-loop-*.ts` files, `apps/server/scripts/history-statement-counter.ts` and `apps/desktop/scripts/server-bundle.ts` to the same paths in the copy.
 2. Check the exports in the base's `packages/thread-runtime/src/project-prompt.ts`. If it exports `projectPrompt` instead of `makeProjectPrompt`, import `{ projectPrompt }` from `@harness/thread-runtime/project-prompt` in the copied `benchmark-agent-loop.ts` and remove the line `const projectPrompt = yield* makeProjectPrompt`. Keep both checkouts' runtime code intact.
-3. Run `bun apps/server/scripts/benchmark-agent-loop.ts --tool simulated --turns 1` in the copy. Check for the `start` and `checkpoint` records before starting the comparison.
+3. Run `bun apps/server/scripts/benchmark-agent-loop.ts --tool simulated --turns 1` in the copy. Check for `start` and a `checkpoint` with positive `append_commits` and `committed_events`.
 
 `event_triggers` lists the triggers active after the store opens and runs migrations. A newer snapshot carries the history revision triggers. Before you resume it on a checkout without the history cache, drop the `history_revision_*` triggers and the `thread_history_revisions` table from a copy. A snapshot checkpoint truncates the WAL, so compare WAL sizes only between runs that both use or both skip `--snapshot-dir`. To find the code that grows with the history, add `--cpu-prof-md` after `bun` on a resumed run. Keep the JSON and machine conditions in the issue or pull request, not the repository.
+
+### Measure a cold resume after 3,000 or more turns
+
+Build a single-thread snapshot once. Run the second command in a fresh process for each sample, using the same snapshot on both checkouts.
+
+```sh
+SNAPSHOTS=$(mktemp -d)
+bun apps/server/scripts/benchmark-agent-loop.ts --tool simulated \
+  --turns 3200 --checkpoints 3200 --snapshot-dir "$SNAPSHOTS"
+bun apps/server/scripts/benchmark-agent-loop.ts --tool simulated \
+  --cold-resume "$SNAPSHOTS/agent-loop-simulated-3200.sqlite"
+```
+
+`--cold-resume` checks for at least 3,000 successful turns in the copied database, not just in its name. Failed runs retain their turn numbers but do not count toward the minimum. It accepts only `--tool` and `--cell-worker` alongside the snapshot path. For real cells, use `--tool code-mode` in both commands and the corresponding `agent-loop-code-mode-3200.sqlite` file.
+
+Check `saved_turns` in `start`. The single `cold_resume` line measures turn 3,201 alone (`window: 1`, `run_turns: 1`). Compare `resume_first_turn.turn_ms`, `agent_statements` and `history_tail_payload_rows` with matching request digests. The process has no in-memory history or warm cell worker. Saved checkpoints stay available. Timing starts at submission, after process startup, snapshot copying and database setup. The OS file cache may be warm. Use separate processes for a latency distribution, not the percentiles of one turn.
 
 ### Measure concurrent threads on one server database
 
@@ -272,6 +309,8 @@ bun apps/server/scripts/benchmark-agent-loop.ts --tool code-mode --cell-worker b
 The benchmark relocates the working directories in a temporary copy. It checks thread IDs and matching turn, event and compaction counts before measurement. The `start` line reports the thread count in the input snapshot as `saved_threads`. Each actor has a distinct 200-byte prompt and a scripted provider that checks the thread ID and latest prompt on both requests. The benchmark verifies tool results and compares each thread's committed event count with the observed appends.
 
 The `cold` line covers one turn per thread. Its `seed` counts the initial events and their uncompressed JSON bytes across the database. `after_seed` samples memory immediately after setup, before the first turn and without forcing garbage collection. The `warm` line covers `--turns` additional turns per thread. Threads advance independently within each batch. `turn_ms` summarizes individual turns, `turns_per_second` uses the wall time of the batch and `cpu_ms_per_turn` divides process CPU time by completed turns. The benchmark samples `heap_used_mb` and `rss_mb` after collection. Use `process_peak_rss_mb` for [peak process memory](#compare-process-memory) through that batch. All three readings use MiB.
+
+The [append metrics](#measure-the-agent-loop-as-a-thread-grows) cover each batch separately, across all threads. For eight threads and 20 warm turns, `window` is 8 for `cold` and 160 for `warm`. A shared commit counts once, not once per overlapping turn. Scheduling affects which writes share a commit, so report repeated runs separately.
 
 Compare `request_digests` by thread ID and phase before interpreting times. In `history_statements`, `load` counts initial lookups (including empty threads and checkpoint candidates) and reloads from sequence zero. `restore` counts queries for the events referenced by a checkpoint. A rejected checkpoint may require an additional load. `tail` counts reads after a cached sequence. `full` counts direct reads of the saved history. Compare cold results only for the same kind of seed. Use the warm batch to check for repeated loads under pressure. This mode requires an explicit `--turns` and one tool call per turn. Omit checkpoint and window options.
 

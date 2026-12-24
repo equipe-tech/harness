@@ -46,7 +46,7 @@ export const runTurn = (
   { database, home, environment }: TurnServices,
   threadId: ThreadId,
   text: string,
-  runtimeReady: () => void,
+  mark: (name: string) => void,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -56,32 +56,38 @@ export const runTurn = (
       request: { id: threadId, inputId: InputId.make(crypto.randomUUID()), text },
       account: undefined,
       mentions: undefined,
+      priority: 'Command',
       accepted: Deferred.makeUnsafe<InputId, WorkspaceError>(),
     }
 
     const own = Effect.gen(function* () {
+      mark('thread_locked')
+
       const found = yield* storedThread(database, threadId)
 
       if (Option.isNone(found)) {
         return yield* Effect.die(new Error(`Thread ${threadId} is missing from the catalog`))
       }
 
+      mark('thread_loaded')
+
       const context = yield* environment.runtime(found.value)
 
-      runtimeReady()
+      mark('runtime_ready')
+
+      const run = runAttempt(database, fs, home)(attempt, found.value)
 
       yield* environment.locks.trackThreadRun(
         database,
         threadId,
-        runAttempt(
-          database,
-          fs,
-          home,
-        )(attempt, found.value).pipe(Effect.provideContext(context), attemptReads(attempt)),
+        Effect.andThen(
+          Effect.sync(() => mark('run_tracked')),
+          run,
+        ).pipe(Effect.provideContext(context)),
       )
     }).pipe(Effect.scoped)
 
-    yield* environment.locks.withThreadLock(database, threadId, own)
+    yield* environment.locks.withThreadLock(database, threadId, own).pipe(attemptReads(attempt))
 
     return yield* Deferred.await(attempt.accepted)
   })
