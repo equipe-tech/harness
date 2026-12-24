@@ -371,7 +371,7 @@ The browser queues writes per thread and reports pending, skipped, failed and su
 
 [Undo](../../apps/web/src/workspace/lifecycle-actions.ts) is available once while the current results panel remains open, independently of the timed archive notice. It issues inverse commands for confirmed successes only, using their returned revisions even before the workspace echoes them. It skips changed targets and does not restore an expired snooze. Undoing completion restores a previous snooze and its wake choice in the same transaction as Reopen. New input takes precedence. Undo does not rewind navigation, history or read marks.
 
-The server's [ThreadLifecycleStore](../../apps/server/src/thread-lifecycle.ts) reconciles deadlines promptly, independently of its slower checks. It checks for [interrupted snoozes](../../apps/server/src/interrupted-snoozes.ts) every minute and runs the [completion sweep](../../apps/server/src/completion-policy.ts) every five minutes. All three checks run at startup and need no browser. They never submit input, resume a run, archive a thread or delete work.
+The server's [ThreadLifecycleStore](../../apps/server/src/thread-lifecycle.ts) reconciles deadlines promptly, independently of its slower checks. It checks for [interrupted snoozes](../../apps/server/src/interrupted-snoozes.ts) every minute and runs the [completion sweep](../../apps/server/src/completion-policy.ts) every five minutes. All three checks run at startup and need no browser. A failing check logs its name and cause once until it succeeds again. They never submit input, resume a run, archive a thread or delete work.
 
 ### A thread archive
 

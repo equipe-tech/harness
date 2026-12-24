@@ -3,7 +3,6 @@ import { ReaderPriority, threadDatabaseReader } from '@harness/agent-loop/thread
 import { projectThreadStatus } from '@harness/agent-loop/thread-status'
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadLifecycle } from '@harness/contracts/thread-lifecycle'
-import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { makeThreadLifecycle } from '@harness/thread-runtime/thread-lifecycle'
 import { threadRunIsLive, withThreadLock } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Option, Schema } from 'effect'
@@ -12,7 +11,6 @@ import { SqlClient } from 'effect/sql'
 import { decodeLifecycle, toEvent } from './workspace-snapshot.ts'
 import { workspaceThreadRows } from './workspace-thread-rows.ts'
 import type { ActiveEventRow } from './workspace-thread-rows.ts'
-import { unavailable } from './workspace-unavailable.ts'
 
 const decodeCandidate = Schema.decodeUnknownOption(
   Schema.Struct({ id: ThreadId, lifecycle: Schema.fromJsonString(ThreadLifecycle) }),
@@ -62,9 +60,7 @@ const failedDuringSnooze = Effect.fnUntraced(function* ({ lifecycle, runEvents }
   return (failure?.recordedAt ?? 0) > lifecycle.at
 })
 
-export const wakeInterrupted = (
-  database: string,
-): Effect.Effect<ReadonlyArray<ThreadId>, WorkspaceError> =>
+export const wakeInterrupted = (database: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const snoozes = yield* candidates(sql)
@@ -122,5 +118,4 @@ export const wakeInterrupted = (
     Effect.provide(threadDatabaseReader(database)),
     Effect.provide(BunFileSystem.layer),
     Effect.provideService(ReaderPriority, 'Maintenance'),
-    Effect.mapError(unavailable),
   )

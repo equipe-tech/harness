@@ -4,7 +4,6 @@ import {
   threadDatabaseReader,
   threadDatabaseWriter,
 } from '@harness/agent-loop/thread-database'
-import type { ThreadId } from '@harness/contracts/ids'
 import type {
   CompletionDraft,
   CompletionMatch,
@@ -225,7 +224,7 @@ export const makeCompletionPolicies = (
       }
 
       return matches
-    }).pipe(Effect.provide(reader), Effect.mapError(failure))
+    }).pipe(Effect.provide(reader))
 
   return {
     get: (project: string | null): Effect.Effect<CompletionSettings, WorkspaceError> =>
@@ -240,8 +239,9 @@ export const makeCompletionPolicies = (
       ),
     preview: (
       draft: CompletionDraft,
-    ): Effect.Effect<ReadonlyArray<CompletionMatch>, WorkspaceError> => scan(draft),
-    sweep: (): Effect.Effect<ReadonlyArray<ThreadId>, WorkspaceError> =>
+    ): Effect.Effect<ReadonlyArray<CompletionMatch>, WorkspaceError> =>
+      scan(draft).pipe(Effect.mapError(failure)),
+    sweep: () =>
       scan().pipe(
         Effect.map((matches) =>
           matches.filter(({ outcome }) => outcome === 'Complete').map(({ id }) => id),
