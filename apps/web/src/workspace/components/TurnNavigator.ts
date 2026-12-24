@@ -198,8 +198,10 @@ export const TrackTurns = Mount.makeStream(
         const content = timeline.querySelector(':scope > .timeline-content')
         const resizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(report)
 
+        resizes?.observe(timeline)
+
         if (content !== null) {
-          resizes?.observe(content)
+          resizes?.observe(content, { box: 'border-box' })
         }
 
         yield* Effect.addFinalizer(() =>

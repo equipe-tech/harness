@@ -239,3 +239,15 @@ test('leaves out a turn that ends above the reading area', async () => {
 
   expect(await waitFor(page, 'marked()[0] === 3')).toBe(true)
 })
+
+test('unmarks a turn that a shorter timeline pushes out of view', async () => {
+  const page = await openShortRail()
+
+  await page.evaluate('window.before = marked().at(-1)')
+
+  await page.evaluate("document.querySelector('.sheet').style.height = '360px'")
+
+  expect(await waitFor(page, 'box(9).top > usable().bottom && marked().join() === "3"')).toBe(true)
+
+  expect(await page.evaluate('before')).toBeGreaterThan(3)
+})
