@@ -97,7 +97,7 @@ export const threadCreationLayer = <E>(
       const checkout = (
         { project, checkout: choice, inputId }: CreateThread,
         fetched: Option.Option<string>,
-        start: Option.Option<string>,
+        baseCommit: Option.Option<string>,
       ) =>
         Effect.gen(function* () {
           if (choice._tag === 'Current') {
@@ -137,7 +137,7 @@ export const threadCreationLayer = <E>(
 
             const created = yield* allocateWorktree({
               ...choice,
-              start: Option.getOrUndefined(start),
+              commit: Option.getOrUndefined(baseCommit),
               automaticName: provisionalBranch(inputId),
               project,
               root: worktrees(project),
@@ -231,7 +231,7 @@ export const threadCreationLayer = <E>(
           }
 
           const fetched = yield* fetchBranchAhead(request.project, request.checkout)
-          const start = yield* fetchBase(request.project, request.checkout)
+          const baseCommit = yield* fetchBase(request.project, request.checkout)
 
           const placed = Effect.gen(function* () {
             const personal = yield* personalInstructions(home).pipe(
@@ -245,9 +245,10 @@ export const threadCreationLayer = <E>(
               request.checkout,
               home,
               request.mentions ?? [],
+              baseCommit,
             )
 
-            const { cwd, automaticBranch } = yield* checkout(request, fetched, start)
+            const { cwd, automaticBranch } = yield* checkout(request, fetched, baseCommit)
 
             const { mentions, available } = yield* located(cwd)
 

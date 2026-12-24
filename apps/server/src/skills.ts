@@ -225,10 +225,13 @@ export const skillMentionsBeforeCheckout = (
   checkout: Checkout,
   home: string,
   mentions: ReadonlyArray<SubmittedMention>,
+  baseCommit = Option.none<string>(),
 ) =>
   Effect.gen(function* () {
     const ref = mentions.some(isSkill)
-      ? yield* committedRef(fs, project, checkout)
+      ? Option.isSome(baseCommit)
+        ? baseCommit
+        : yield* committedRef(fs, project, checkout)
       : Option.none<string>()
 
     const committed = Option.isSome(ref)

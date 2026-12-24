@@ -81,5 +81,11 @@ export const fetchBase = (project: string, checkout: Checkout) =>
       ),
     )
 
-    return Option.some(`refs/remotes/${remote}/${branch}`)
+    const commit = yield* git(project, [
+      'rev-parse',
+      '--verify',
+      `refs/remotes/${remote}/${branch}^{commit}`,
+    ]).pipe(Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })))
+
+    return Option.some(commit)
   })
