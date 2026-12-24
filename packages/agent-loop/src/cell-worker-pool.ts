@@ -3,6 +3,7 @@ import {
   Clock,
   Context,
   Deferred,
+  Duration,
   Effect,
   Exit,
   Layer,
@@ -16,7 +17,8 @@ import { ToolFailure } from './tool-registry.ts'
 
 const workerUrl = new URL('./cell-worker.ts', import.meta.url)
 const closeGrace = '250 millis'
-const burstWindowMs = 250
+const burstWindowNs = 250_000_000n
+const minWaitNs = 1_000_000n
 const concurrentStarts = 8
 const capacity = concurrentStarts * 2
 
@@ -39,7 +41,7 @@ type Host = {
 
 type Lease = { host?: Host }
 
-type StartPermit = { readonly releaseAt: number }
+type StartPermit = { readonly releaseAt: bigint }
 
 type StartWaiter = { readonly wake: Deferred.Deferred<void>; active: boolean }
 
@@ -104,7 +106,7 @@ const makeStartPacer = () => {
   const permits = new Set<StartPermit>()
   const waiters: Array<StartWaiter> = []
 
-  const prune = (now: number) => {
+  const prune = (now: bigint) => {
     for (const permit of permits) {
       if (permit.releaseAt <= now) {
         permits.delete(permit)
@@ -112,16 +114,16 @@ const makeStartPacer = () => {
     }
   }
 
-  const earliest = () => {
-    let min = Infinity
+  const earliest = (fallback: bigint) => {
+    let min: bigint | undefined
 
     for (const permit of permits) {
-      if (permit.releaseAt < min) {
+      if (min === undefined || permit.releaseAt < min) {
         min = permit.releaseAt
       }
     }
 
-    return min
+    return min ?? fallback
   }
 
   const wakeNext = () => {
@@ -152,12 +154,12 @@ const makeStartPacer = () => {
     const clock = yield* Clock.Clock
 
     while (true) {
-      const now = clock.currentTimeMillisUnsafe()
+      const now = clock.monotonicTimeNanosUnsafe()
 
       prune(now)
 
       if (permits.size < concurrentStarts) {
-        const permit: StartPermit = { releaseAt: now + burstWindowMs }
+        const permit: StartPermit = { releaseAt: now + burstWindowNs }
 
         permits.add(permit)
 
@@ -172,12 +174,13 @@ const makeStartPacer = () => {
         return
       }
 
-      const waitMs = Math.max(1, earliest() - now)
+      const remaining = earliest(now + minWaitNs) - now
+      const wait = Duration.nanos(remaining > 0n ? remaining : minWaitNs)
       const waiter: StartWaiter = { wake: Deferred.makeUnsafe(), active: true }
 
       waiters.push(waiter)
 
-      yield* Effect.raceFirst(Deferred.await(waiter.wake), Effect.sleep(waitMs)).pipe(
+      yield* Effect.raceFirst(Deferred.await(waiter.wake), Effect.sleep(wait)).pipe(
         Effect.onInterrupt(() => Effect.sync(() => retireWaiter(waiter, true))),
         Effect.ensuring(Effect.sync(() => retireWaiter(waiter, false))),
       )
