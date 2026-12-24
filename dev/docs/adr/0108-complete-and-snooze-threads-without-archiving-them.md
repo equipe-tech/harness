@@ -44,7 +44,7 @@ The [completion check](../../../packages/thread-runtime/src/thread-completion.ts
 
 A [SQLite trigger](../../../packages/agent-loop/src/thread-lifecycle-events.ts) returns an unarchived completed or snoozed coordinator to active in the transaction that queues or accepts input, asks or answers a question, pauses a run or records a failed run end. A successful run end wakes a snooze only if requested. Progress and cancellation alone do not wake it. An indefinite snooze omits only the deadline.
 
-The server reconciles deadlines even without a browser. It also [checks for interruptions](../../../apps/server/src/interrupted-snoozes.ts) because loss of a live run owner need not append an event. It takes the thread lock and rechecks ownership and the saved run before waking, so a continuation that already holds the lock keeps the snooze. A parked wait or a pause that predates the snooze is not a new failure.
+The server reconciles deadlines even without a browser. It also [checks for interruptions](../../../apps/server/src/interrupted-snoozes.ts) because loss of a live run owner need not append an event. It takes the thread lock and rechecks ownership and the saved run before waking, so a continuation that already holds the lock keeps the snooze. A parked wait or a pause that predates the snooze is not a new failure. Neither is an interruption that predates it: when no live owner holds an open, unparked run, Snooze stores the last event sequence as `interruptedSequence`. The check then ignores that interruption until the same run records a later event. A snooze saved without the field keeps the earlier behavior and wakes.
 
 ### Automatic completion
 

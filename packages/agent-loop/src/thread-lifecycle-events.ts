@@ -4,7 +4,7 @@ import type { SqlClient, Statement } from 'effect/sql'
 import { lifecycleEvent } from './thread-event-filters.ts'
 
 export const activateLifecycle = (sql: SqlClient.SqlClient, at: Statement.Fragment) => sql`
-  json_set(json_remove(lifecycle, '$.reason', '$.until', '$.wakeOnResult'),
+  json_set(json_remove(lifecycle, '$.reason', '$.until', '$.wakeOnResult', '$.interruptedSequence'),
     '$.state', 'Active', '$.revision', lower(hex(randomblob(16))), '$.at', ${at})
 `
 

@@ -177,12 +177,11 @@ test('a newer snooze wins between the interrupted status read and wake', () =>
         Effect.provide(ThreadStore.sqlite(database)),
       )
 
-      yield* makeThreadLifecycle(database).change({
+      yield* trackThreadRun(
+        database,
         id,
-        sequence: 1,
-        revision: null,
-        change: snooze,
-      })
+        makeThreadLifecycle(database).change({ id, sequence: 1, revision: null, change: snooze }),
+      )
 
       const reschedule: Statement.Transformer = (statement) => {
         if (statement.compile()[0].includes('wake_thread_lifecycle')) {
@@ -215,10 +214,48 @@ const interruptedSnooze = Effect.gen(function* () {
 
   yield* store.append(id, accepted)
 
-  yield* makeThreadLifecycle(database).change({ id, sequence: 1, revision: null, change: snooze })
+  yield* trackThreadRun(
+    database,
+    id,
+    makeThreadLifecycle(database).change({ id, sequence: 1, revision: null, change: snooze }),
+  )
 
   return { database, id, store }
 })
+
+test('snoozing an interrupted thread holds until its run continues and stops again', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+      const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
+      const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+
+      yield* store.append(id, accepted)
+
+      const saved = yield* makeThreadLifecycle(database).change({
+        id,
+        sequence: 1,
+        revision: null,
+        change: snooze,
+      })
+
+      expect(yield* wakeInterrupted(database)).toEqual([])
+
+      yield* store.append(id, {
+        _tag: 'ThreadRequestClosed',
+        request: InputId.make('review'),
+        status: 'completed',
+      })
+
+      expect(yield* wakeInterrupted(database)).toEqual([])
+      expect((yield* reader.GetThread({ id })).lifecycle).toEqual(saved)
+
+      yield* trackThreadRun(database, id, store.append(id, progress))
+
+      expect(yield* wakeInterrupted(database)).toEqual([id])
+      expect((yield* reader.GetThread({ id })).lifecycle).toMatchObject({ state: 'Active' })
+    }),
+  ))
 
 test('a snooze holds while a continuation owns the thread before its run becomes live', () =>
   run(
