@@ -1,4 +1,4 @@
-import { Effect, Layer, Schema, Stream } from 'effect'
+import { Effect, Schema, Stream } from 'effect'
 import { Command, Component, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { makeSelect, Switch } from 'effect/ui/kit'
@@ -6,7 +6,7 @@ import { makeSelect, Switch } from 'effect/ui/kit'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
-import { completionSoundOptions, playCompletionSound } from '../completion-sound.ts'
+import { completionSoundOptions, PlayCompletionSound } from '../completion-sound.ts'
 import { CompletionSound, NotificationContent, Preferences } from '../preferences.ts'
 import { accessChanges, currentAccess, NotificationAccess } from '../system-notifications.ts'
 import { settingsSelect } from './SettingsSelect.ts'
@@ -26,13 +26,6 @@ class RequestNotificationAccess extends Command.Service<RequestNotificationAcces
           ),
     ),
   )
-}
-
-class PlayCompletionSound extends Command.Service<PlayCompletionSound>()(
-  'settings/PlayCompletionSound',
-  { args: { sound: CompletionSound } },
-) {
-  static readonly layer = this.toLayer(Effect.succeed(({ sound }) => playCompletionSound(sound)))
 }
 
 const NotificationsPageEvents = UiSchema.TaggedEnum({
@@ -305,5 +298,5 @@ const NotificationsPageNoDeps = Html.component({
 })
 
 export const NotificationsPage = NotificationsPageNoDeps.pipe(
-  Component.provide(Layer.mergeAll(RequestNotificationAccess.layer, PlayCompletionSound.layer)),
+  Component.provide(RequestNotificationAccess.layer),
 )

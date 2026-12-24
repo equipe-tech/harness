@@ -1,5 +1,6 @@
-import { Context, Effect } from 'effect'
-import { constVoid } from 'effect/Function'
+import { Context, Effect, Layer } from 'effect'
+import { constUndefined, constVoid } from 'effect/Function'
+import { Command } from 'effect/ui'
 
 import felt from '../../assets/sounds/felt.mp3' with { type: 'file' }
 import glass from '../../assets/sounds/glass.mp3' with { type: 'file' }
@@ -21,12 +22,25 @@ export const completionSoundOptions = CompletionSound.literals.map((value) => ({
   label: value === 'None' ? value : recordings[value].label,
 }))
 
-type Player = Pick<HTMLAudioElement, 'src' | 'play' | 'pause'>
+type Player = Pick<HTMLAudioElement, 'src' | 'play' | 'pause' | 'removeAttribute' | 'load'>
 
-export const CompletionSoundPlayer = Context.Reference<Player | undefined>(
-  'web/CompletionSoundPlayer',
-  { defaultValue: () => (typeof Audio === 'undefined' ? undefined : new Audio()) },
-)
+const CompletionSoundPlayer = Context.Reference<Player | undefined>('web/CompletionSoundPlayer', {
+  defaultValue: constUndefined,
+})
+
+export const completionSoundLayer = (create: () => Player) =>
+  Layer.effect(
+    CompletionSoundPlayer,
+    Effect.acquireRelease(Effect.sync(create), (player) =>
+      Effect.sync(() => {
+        player.pause()
+
+        player.removeAttribute('src')
+
+        player.load()
+      }),
+    ),
+  )
 
 export const playCompletionSound = (sound: CompletionSound) =>
   Effect.map(CompletionSoundPlayer, (player) => {
@@ -44,3 +58,10 @@ export const playCompletionSound = (sound: CompletionSound) =>
 
     void player.play().catch(constVoid)
   })
+
+export class PlayCompletionSound extends Command.Service<PlayCompletionSound>()(
+  'settings/PlayCompletionSound',
+  { args: { sound: CompletionSound } },
+) {
+  static readonly layer = this.toLayer(Effect.succeed(({ sound }) => playCompletionSound(sound)))
+}

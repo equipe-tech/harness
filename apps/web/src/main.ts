@@ -11,6 +11,7 @@ import { App } from './App.ts'
 import { pairBrowser } from './Pairing.ts'
 import { BrowserAccessSignal } from './queries/GetRecentThread.ts'
 import { loadBackgroundImage } from './settings/background-image.ts'
+import { completionSoundLayer } from './settings/completion-sound.ts'
 import { applyTheme, loadPreferences } from './settings/preferences.ts'
 import { pageInView } from './settings/system-notifications.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
@@ -131,6 +132,7 @@ if (container) {
     Effect.scoped,
     Effect.provide([
       http,
+      completionSoundLayer(() => new Audio()),
       rememberThread,
       threadHistory,
       storage,

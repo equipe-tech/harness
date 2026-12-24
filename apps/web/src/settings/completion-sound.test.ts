@@ -2,38 +2,61 @@ import { expect, test } from 'bun:test'
 
 import { Effect } from 'effect'
 
-import { CompletionSoundPlayer, playCompletionSound } from './completion-sound.ts'
-import type { CompletionSound } from './preferences.ts'
+import { completionSoundLayer, playCompletionSound } from './completion-sound.ts'
 
-test('silences a pending preview without waiting for the browser to start playback', () => {
+const pendingPlayer = () => {
   const start = Promise.withResolvers<void>()
-  let paused = true
 
-  const player = {
+  return {
     src: '',
-    play: () => {
-      paused = false
+    paused: true,
+    loaded: '',
+    play() {
+      this.paused = false
+      this.loaded = this.src
 
       return start.promise
     },
-    pause: () => {
-      paused = true
+    pause() {
+      this.paused = true
 
       start.reject(new DOMException('Playback interrupted', 'AbortError'))
     },
+    removeAttribute(name: string) {
+      if (name === 'src') {
+        this.src = ''
+      }
+    },
+    load() {
+      this.loaded = this.src
+    },
   }
+}
 
-  const select = (sound: CompletionSound) =>
-    playCompletionSound(sound).pipe(
-      Effect.provideService(CompletionSoundPlayer, player),
-      Effect.runSync,
-    )
+test('silences a pending preview without waiting for the browser to start playback', () => {
+  const player = pendingPlayer()
 
-  select('Chime')
+  Effect.gen(function* () {
+    yield* playCompletionSound('Chime')
 
-  expect(paused).toBe(false)
+    expect(player.paused).toBe(false)
 
-  select('None')
+    yield* playCompletionSound('None')
 
-  expect(paused).toBe(true)
+    expect(player.paused).toBe(true)
+  }).pipe(Effect.provide(completionSoundLayer(() => player)), Effect.runSync)
+})
+
+test('releases pending audio when the mounted app shuts down', () => {
+  const player = pendingPlayer()
+
+  Effect.gen(function* () {
+    yield* playCompletionSound('Wire')
+
+    expect(player.loaded).not.toBe('')
+    expect(player.paused).toBe(false)
+  }).pipe(Effect.provide(completionSoundLayer(() => player)), Effect.runSync)
+
+  expect(player.paused).toBe(true)
+  expect(player.loaded).toBe('')
 })
