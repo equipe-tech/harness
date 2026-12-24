@@ -135,7 +135,9 @@ test('later sweeps recover a merge time after a failed read and an answer withou
         { branches: [], numbers: [8] },
       ])
 
-      yield* service.refresh(id)
+      const reopened = yield* TestClock.withLive(follow(service.watch(id)))
+
+      yield* reopened.until(({ repository }) => repository !== null)
 
       expect(yield* policies.sweep()).toEqual([id])
     }),
