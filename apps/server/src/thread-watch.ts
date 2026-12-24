@@ -192,8 +192,47 @@ export const watchThread = (
         }
       })
 
-      const sameDetail = (previous: Sent, revision: Sent['revision'], pending?: PendingChanges) =>
-        !pending?.has('Branch') && Equal.equals(previous.revision, revision) && !ahead()
+      const sameDetail = (
+        previous: Sent,
+        revision: Sent['revision'],
+        readSequence: number,
+        pending?: PendingChanges,
+      ) =>
+        !pending?.has('Branch') &&
+        Equal.equals(previous.revision, revision) &&
+        !ahead() &&
+        !changedFailureRead(previous, readSequence)
+
+      const lifecycleOnly = (
+        revision: Sent['revision'],
+        readSequence: number,
+        pending?: PendingChanges,
+      ) => {
+        const { lifecycle } = revision
+
+        if (
+          !lifecycle ||
+          !sent ||
+          changedReadStatus(sent, readSequence) !== undefined ||
+          !sameDetail(
+            { ...sent, revision: { ...sent.revision, lifecycle } },
+            revision,
+            readSequence,
+            pending,
+          )
+        ) {
+          return
+        }
+
+        const streaming = streamingText(visibleTail(), sent.sequence, sent.unseen)
+        const frame = patches?.lifecycleFrame({ lifecycle, status: sent.status, streaming })
+
+        if (frame) {
+          sent = { ...sent, revision, streaming }
+        }
+
+        return frame
+      }
 
       const refresh = Effect.fnUntraced(function* (
         priority: Priority,
@@ -203,11 +242,7 @@ export const watchThread = (
 
         const { readSequence, quotaCheck, ...revision } = yield* readers[priority].revision(id)
 
-        if (
-          sent !== undefined &&
-          sameDetail(sent, revision, pending) &&
-          !changedFailureRead(sent, readSequence)
-        ) {
+        if (sent !== undefined && sameDetail(sent, revision, readSequence, pending)) {
           if (idle) {
             idle = { ...idle, quotaCheck }
           }
@@ -223,6 +258,12 @@ export const watchThread = (
 
             return { _tag: 'Metadata', id, sequence: sent.sequence, status }
           }
+        }
+
+        const relabeled = lifecycleOnly(revision, readSequence, pending)
+
+        if (relabeled) {
+          return relabeled
         }
 
         const { detail, events, current, live, quotaCheck: observed } = yield* readCurrent(priority)
