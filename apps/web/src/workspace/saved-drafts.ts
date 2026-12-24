@@ -118,7 +118,9 @@ const StoredNewChatDraft = Schema.Struct({
   version: Schema.String,
 })
 
-const withDraftLock = (write: Effect.Effect<void, 'Unsaved'>) =>
+const DraftWriteFailure = Schema.Literals(['Unsaved', 'NewerKept'])
+
+const withDraftLock = (write: Effect.Effect<void, typeof DraftWriteFailure.Type>) =>
   typeof navigator === 'undefined' || !navigator.locks
     ? write
     : Effect.tryPromise({
@@ -132,8 +134,12 @@ const withDraftLock = (write: Effect.Effect<void, 'Unsaved'>) =>
 export class SaveNewChatDraft extends Command.Service<SaveNewChatDraft>()(
   'workspace/SaveNewChatDraft',
   {
-    args: { draft: Schema.NullOr(SavedNewChatDraft), key: Schema.String },
-    error: Schema.Literal('Unsaved'),
+    args: {
+      draft: Schema.NullOr(SavedNewChatDraft),
+      key: Schema.String,
+      discard: Schema.optionalKey(Schema.Literal(true)),
+    },
+    error: DraftWriteFailure,
     mode: 'queue',
     group: ['key'],
   },
@@ -142,12 +148,16 @@ export class SaveNewChatDraft extends Command.Service<SaveNewChatDraft>()(
     Effect.map(KeyValueStore.KeyValueStore, (store) => {
       const drafts = KeyValueStore.toSchemaStore(store, StoredNewChatDraft)
 
-      return ({ draft, key }) =>
+      return ({ draft, key, discard }) =>
         (draft === null
           ? drafts.remove(key)
           : drafts.set(key, { ...draft, version: crypto.randomUUID() })
         ).pipe(
+          Effect.andThen(
+            discard ? Effect.map(store.keys, (keys) => keys.includes(key)) : Effect.succeed(false),
+          ),
           Effect.mapError(() => 'Unsaved' as const),
+          Effect.flatMap((kept) => (kept ? Effect.fail('NewerKept' as const) : Effect.void)),
           withDraftLock,
         )
     }),
@@ -178,6 +188,9 @@ export const saveNewChatDraft = (current: NewChatDraft | null, clearedGroup?: st
     key: group === undefined ? newChatDraftKey : groupDraftPrefix + group,
   })
 }
+
+export const discardGroupDraft = (group: string) =>
+  SaveNewChatDraft.make({ draft: null, key: groupDraftPrefix + group, discard: true })
 
 export const sameSavedDraft = Schema.toEquivalence(SavedDraft)
 

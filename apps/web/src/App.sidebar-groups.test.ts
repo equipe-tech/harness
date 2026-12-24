@@ -80,6 +80,40 @@ test('creates a group from the selected threads with the last name and icon, not
     )
 })
 
+const item = (name: string) => HtmlLocator.role('menuitem', { name })
+
+test('disables grouping controls while the workspace reconnects and restores them afterwards', () => {
+  const pick = HtmlLocator.role('button', { name: 'Select Docs' })
+
+  const opened = MenuEvents.RequestedOpen({ reason: 'trigger-press', triggerId: null })
+
+  threadScene(workspace)(threadDetail(grouped))
+    .expectMount(blankEditor)
+    .expectMount(sidebarDrag([grouped, docs], null, AppMessage.DroppedThreads))
+    .loaded('workspace', { ...workspace, reconnecting: true })
+    .childEmit(Menu, 'group-options-["/service","release"]', opened)
+    .expect(item('New chat in group'))
+    .toHaveAttribute('aria-disabled', 'true')
+    .expect(item('Edit group name and icon…'))
+    .toHaveAttribute('aria-disabled', 'true')
+    .expect(pick)
+    .toBeDisabled()
+    .loaded('workspace', workspace)
+    .expect(item('New chat in group'))
+    .toHaveAttribute('aria-disabled', false)
+    .expect(pick)
+    .toBeDisabled(false)
+    .childEmit(Menu, 'thread-menu-server', opened)
+    .resolve(GetThreadLocation, { path: '/service', branch: 'main' })
+    .expect(item('Remove from group'))
+    .toHaveAttribute('aria-disabled', false)
+    .loaded('workspace', { ...workspace, reconnecting: true })
+    .expect(item('Remove from group'))
+    .toHaveAttribute('aria-disabled', 'true')
+    .expect(item('Rename thread'))
+    .toHaveAttribute('aria-disabled', false)
+})
+
 test('rejects changed selection membership before moving and preserves the original snapshot for review', () => {
   const edited = groupStory()
     .send(AppMessage.PickedRowGroup({ id: docs.id, action: 'Move' }))

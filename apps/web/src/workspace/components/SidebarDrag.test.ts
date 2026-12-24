@@ -90,6 +90,34 @@ test('moves an unpicked thread from its drag-start group to the current group of
   ])
 })
 
+test('refuses a drop on a row that changed group until another dragover approves the new group', async () => {
+  const page = await openPage()
+
+  expect(
+    await gesture(
+      page,
+      `
+    start('#single')
+    fire('#member span', 'dragover')
+    const before = highlight()
+    await refresh()
+    const moved = [highlight(), fire('#member span', 'drop')]
+    start('#single')
+    fire('#member span', 'dragover')
+    return { before, moved, approved: [highlight(), fire('#member span', 'drop')] }
+  `,
+    ),
+  ).toEqual({ before: 'member', moved: [null, false], approved: ['member', true] })
+
+  expect(await result(page)).toEqual([
+    {
+      project: '/one',
+      group: 'new-target',
+      expectedMemberships: [{ thread: 'single', group: 'changed' }],
+    },
+  ])
+})
+
 test('clears invalid targets and removes membership only on the source project heading', async () => {
   const page = await openPage()
 

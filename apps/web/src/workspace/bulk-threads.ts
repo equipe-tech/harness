@@ -42,6 +42,7 @@ export const BulkThreads = Schema.Struct({
   plan: BulkPlan,
   phase: Schema.Literals(['Review', 'Changed', 'Results']),
   results: Schema.Array(BulkResult),
+  page: Schema.optionalKey(Schema.Natural),
 })
 
 export type BulkThreads = typeof BulkThreads.Type
@@ -50,6 +51,7 @@ export const bulkThreadMessages = {
   RequestedBulkThreads: { plan: BulkPlan },
   ConfirmedBulkArchive: { request: Schema.Natural },
   DismissedBulkThreads: { request: Schema.Natural },
+  PagedBulkThreads: { request: Schema.Natural, page: Schema.Natural },
   SettledBulkRead: {
     id: ThreadId,
     request: Schema.Natural,

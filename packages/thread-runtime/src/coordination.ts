@@ -7,11 +7,11 @@ import type {
   ThreadGroupIcon,
 } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
-import { ThreadLifecycle } from '@harness/contracts/thread-lifecycle'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { directoryRows } from './coordination-directory.ts'
 import {
   changePolicy,
   invalidCoordination as invalid,
@@ -316,44 +316,17 @@ export const recordStart = Effect.fnUntraced(function* (
   }
 })
 
-const decodeDirectory = Schema.decodeUnknownEffect(
-  Schema.Array(
-    Schema.Struct({
-      id: ThreadId,
-      location: Schema.String,
-      readSequence: Schema.Natural,
-      readOnly: Schema.BooleanFromBit,
-      title: Schema.NullOr(Schema.String),
-      pinnedAt: Schema.NullOr(Schema.Number),
-      groupId: Schema.NullOr(Schema.String),
-      lifecycle: Schema.NullOr(Schema.fromJsonString(ThreadLifecycle)),
-      sequence: Schema.Natural,
-    }),
-  ),
-)
+const sharesHistory = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, source: ThreadId) {
+  const owner = yield* memoryOwner(sql, source)
 
-const directorySequence = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, manage: boolean) {
-  if (!manage || !(yield* sql`SELECT 1 FROM pragma_table_info('thread_events') LIMIT 1`).length) {
-    return sql`0`
-  }
-
-  return sql`(SELECT COALESCE(MAX(sequence), 0) FROM thread_events WHERE thread_id = threads.id)`
+  return owner?.enabled === true && owner.history === 'All'
 })
 
 const directory = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, source: ThreadId) {
   const { project, manage } = yield* authority(sql, source)
-  const owner = yield* memoryOwner(sql, source)
-  const shared = owner?.enabled && owner.history === 'All'
+  const shared = yield* sharesHistory(sql, source)
   const ids = permitted(sql, project, source)
-  const sequence = yield* directorySequence(sql, manage)
-
-  const rows = yield* sql`
-    SELECT id, cwd AS location, read_sequence AS readSequence, read_only AS readOnly,
-      pinned_at AS pinnedAt,
-      ${manage ? sql`lifecycle` : sql`NULL`} AS lifecycle, ${sequence} AS sequence,
-      ${shared ? sql`title` : sql`NULL`} AS title, json_extract(thread_group, '$.id') AS groupId
-    FROM threads WHERE id IN (${ids}) ORDER BY id
-  `.pipe(Effect.flatMap(decodeDirectory))
+  const rows = yield* directoryRows(sql, ids, { shared, manage })
 
   const visible = new Set([source, ...rows.map(({ id }) => id)])
   const groups = new Map<string, typeof ThreadGroup.Type>()
@@ -410,6 +383,16 @@ export const authorizeOrganization = Effect.fnUntraced(function* (
   }
 })
 
+const checksMetadata = ({
+  action,
+  name,
+  expectedName,
+  expectedIcon,
+}: Omit<typeof GroupThreads.Type, 'project'>) =>
+  expectedName !== undefined ||
+  expectedIcon !== undefined ||
+  (action === 'ungroup' && name !== undefined)
+
 const manageGroup = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   source: ThreadId,
@@ -428,6 +411,10 @@ const manageGroup = Effect.fnUntraced(function* (
     if (affected && !threads.every((id) => eligible.has(id))) {
       return yield* denied()
     }
+  }
+
+  if (checksMetadata(input) && !(yield* sharesHistory(sql, source))) {
+    return yield* denied()
   }
 
   return yield* editGroup(sql, { ...input, project })

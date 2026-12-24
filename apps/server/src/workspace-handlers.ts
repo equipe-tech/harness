@@ -2,6 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { ProviderName, ProviderUsage } from '@harness/contracts/provider-account'
 import { workspaceRecoverySpan } from '@harness/contracts/server-trace'
 import {
+  threadFailureReadHeader,
   threadMetadataHeader,
   threadPatchHeader,
   WorkspaceError,
@@ -309,6 +310,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           WatchThread: ({ id }, { headers }) =>
             watchThread(watches, execution, id, {
               metadata: headers[threadMetadataHeader] === '1',
+              failureReads: headers[threadFailureReadHeader] === '1',
               patches: live && headers[threadPatchHeader] === '1' ? bases : undefined,
             }),
           FollowThread: (request) =>

@@ -116,6 +116,22 @@ test('checks ownership separately when clearing group and ordinary drafts across
   expect(result).toEqual([['Newer'], null])
 })
 
+test('reports a discard that keeps a newer group draft from another tab, even when retried', async () => {
+  const result = await sessionTab(`
+    const { openTab } = await import('/access.js')
+    const other = openTab()
+    const group = { project: '/atlas', group: 'one' }
+    await other.save('Older', group)
+    await access.loadGroups()
+    await other.save('Newer', group)
+    const refused = [await access.discard(group), await access.discard(group)]
+    const kept = (await other.loadGroups()).map(d => d.message.text)
+    return [refused, kept, await other.discard(group), await other.loadGroups()]
+  `)
+
+  expect(result).toEqual([['NewerKept', 'NewerKept'], ['Newer'], 'Discarded', []])
+})
+
 test('rejects a pending save before the other tab receives the session removal', async () => {
   const result = await sessionTab(`
     access.storage.setItem(draft, 'first prompt')

@@ -61,6 +61,10 @@ const recoveryActions = (h: H, entry: Drafts[string], project: string, group: st
   return h.div.class('draft-recovery').children(
     save === 'DiscardFailed' &&
       h.p.attr('role', 'alert').children('Could not discard the draft. Try again.'),
+    save === 'NewerKept' &&
+      h.p
+        .attr('role', 'alert')
+        .children('Another tab saved a newer version, so it was not discarded. Reload to open it.'),
     h.div.class('draft-recovery-actions').children(
       h.button
         .class(buttonClass({ variant: 'secondary' }))

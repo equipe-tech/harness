@@ -101,6 +101,25 @@ test('matches reversed pin replies by operation even if a live echo retires the 
   expect(story.model.threadChanges).toEqual([])
 })
 
+test('keeps the chosen result page while replies settle and ignores paging for an older batch', () => {
+  const story = start()
+
+  story
+    .send(request(story, 'Pin'))
+    .send(AppMessage.PagedBulkThreads({ request: 1, page: 1 }))
+    .send(AppMessage.PagedBulkThreads({ request: 0, page: 2 }))
+    .resolve(PinThread, Component.noop)
+    .keepPending(PinThread)
+
+  expect(story.model.bulkThreads).toMatchObject({
+    page: 1,
+    results: [
+      { id: first.id, pending: false },
+      { id: second.id, pending: true },
+    ],
+  })
+})
+
 test('unpins only pinned threads and marks only read results unread', () => {
   const unpin = start()
   const unread = start()

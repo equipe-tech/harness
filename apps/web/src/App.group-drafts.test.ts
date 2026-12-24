@@ -1,12 +1,13 @@
 import { expect, test } from 'bun:test'
 
-import { InputId } from '@harness/contracts/ids'
+import { InputId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Component } from 'effect/ui'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 
 import { AppMessage } from './app-state.ts'
-import { AppNoDeps } from './App.ts'
+import { AppNoDeps, RailWidth } from './App.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
 import { blankNewChatDraft } from './workspace/new-chat-draft.ts'
 import { SaveNewChatDraft } from './workspace/saved-drafts.ts'
@@ -70,6 +71,45 @@ const submitted = () =>
     .send(AppMessage.StartedChat(beta))
     .send(edit('Beta', beta))
 
+test('keeps the submitted draft for a reload until the server accepts, then clears only that draft', () => {
+  const story = composing()
+    .send(AppMessage.SubmittedChat({ inputId: request.inputId, request }))
+    .expectExact(SaveNewChatDraft, CreateThread)
+
+  expect(story.pending[0]?.command.args).toMatchObject({
+    key: 'harness/new-chat-draft/["/atlas","alpha"]',
+    draft: { group: 'alpha', message: { text: 'Alpha' }, submitted: request },
+  })
+
+  story
+    .resolve(SaveNewChatDraft, Component.noop)
+    .keepPending(CreateThread)
+    .send(AppMessage.StartedChat(beta))
+    .send(edit('Beta', beta))
+    .resolve(CreateThread, ThreadId.make('started'))
+
+  expect(story.pending.map(({ command }) => command.args)).toEqual([
+    { key: 'harness/new-chat-draft/["/atlas","alpha"]', draft: null },
+  ])
+
+  expect(story.model.chatGroup).toBe('beta')
+})
+
+test('an accepted creation cannot clear a newer edit in the same group', () => {
+  const story = submitted()
+    .send(AppMessage.StartedChat(alpha))
+    .send(edit('Replacement', alpha))
+    .resolve(CreateThread, ThreadId.make('started'))
+    .expectNone()
+    .subscription('draft-save', AppMessage.ElapsedDraftSaveDelay())
+
+  expect(story.pending.map(({ command }) => command.args)).toMatchObject([
+    { draft: { message: { text: 'Normal' } } },
+    { draft: { group: 'alpha', message: { text: 'Replacement' } } },
+    { draft: { group: 'beta', message: { text: 'Beta' } } },
+  ])
+})
+
 test('a rejected group creation restores only its original draft after a switch', () => {
   const story = submitted()
 
@@ -129,6 +169,7 @@ test('failed discard keeps the orphan and a late retry cannot erase a newer edit
   expect(story.pending[0]?.command.args).toEqual({
     key: 'harness/new-chat-draft/["/atlas","alpha"]',
     draft: null,
+    discard: true,
   })
 
   story.fail(SaveNewChatDraft, 'Unsaved')
@@ -151,4 +192,23 @@ test('failed discard keeps the orphan and a late retry cannot erase a newer edit
   expect(story.pending[0]?.command.args).toMatchObject({
     draft: { project: '/atlas', group: 'alpha', message: { text: 'Revised' } },
   })
+})
+
+test('a discard that finds a newer copy keeps the editor open and explains why', () => {
+  const scene = HtmlScene.start(AppNoDeps, {
+    selected: null,
+    initialGroupDrafts: [draft('Original', alpha)],
+  })
+    .mounted(RailWidth)
+    .loaded('workspace', { preview: false, threads: [] })
+    .keepPending('projects')
+
+  scene
+    .click(HtmlLocator.role('button', { name: /Original/ }))
+    .click(HtmlLocator.role('button', { name: 'Discard draft' }))
+    .fail(SaveNewChatDraft, 'NewerKept')
+    .expect(HtmlLocator.role('alert'))
+    .toHaveText('Another tab saved a newer version, so it was not discarded. Reload to open it.')
+    .expect(HtmlLocator.role('button', { name: 'Discard draft' }))
+    .toExist()
 })
