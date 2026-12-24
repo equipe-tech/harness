@@ -10,7 +10,12 @@ import { Effect, Option, Queue, Schedule, Schema, Semaphore } from 'effect'
 import { waitingForAgent } from './agent-delivery.ts'
 import { delivered, makeRequestDelivery, trackRequest } from './request-delivery.ts'
 import type { Delivery, DeliveryServices } from './request-delivery.ts'
-import { notificationId, recordedOutcome, requestSources } from './request-intent.ts'
+import {
+  notificationId,
+  notificationTarget,
+  recordedOutcome,
+  requestSources,
+} from './request-intent.ts'
 import type { Policy } from './request-intent.ts'
 
 const backoff = Schedule.min([Schedule.exponential('250 millis'), Schedule.spaced('30 seconds')])
@@ -55,7 +60,7 @@ const restoreSender = Effect.fnUntraced(function* (
       continue
     }
 
-    const { request, target } = intent
+    const { request } = intent
     const outcome = recordedOutcome(history, request)
 
     if (
@@ -69,7 +74,7 @@ const restoreSender = Effect.fnUntraced(function* (
         .resumeAcceptedAgent(
           source,
           notificationId(request),
-          Effect.asVoid(policy.access(source, target)),
+          Effect.asVoid(policy.access(source, notificationTarget(intent, outcome))),
         )
         .pipe(
           Effect.catch(({ reason }) =>

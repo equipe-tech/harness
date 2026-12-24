@@ -12,7 +12,12 @@ import { Effect, Option, Semaphore } from 'effect'
 
 import { waitingForAgent } from './agent-delivery.ts'
 import type { AgentDelivery } from './agent-delivery.ts'
-import { notificationId, recordedOutcome, recordedRequest } from './request-intent.ts'
+import {
+  notificationId,
+  notificationTarget,
+  recordedOutcome,
+  recordedRequest,
+} from './request-intent.ts'
 import type { Policy } from './request-intent.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import type { ThreadCreation } from './thread-creation.ts'
@@ -216,7 +221,7 @@ export const makeRequestDelivery = (
   ) {
     const { source, intent } = delivery
     const { target, request } = intent
-    const recipient = intent.create && !outcome.targetRun ? undefined : target
+    const recipient = notificationTarget(intent, outcome)
     const { results } = yield* policy.access(source, recipient)
 
     if (!idle(history)) {

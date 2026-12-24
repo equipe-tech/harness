@@ -1,7 +1,7 @@
 import { MessageThread, StartThread } from '@harness/agent-loop/coordination-tools'
 import { pendingThreadWaits } from '@harness/agent-loop/thread-coordination'
 import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
-import type { ThreadRequest } from '@harness/agent-loop/thread-requests'
+import type { RequestOutcome, ThreadRequest } from '@harness/agent-loop/thread-requests'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { ToolCallIdentity } from '@harness/agent-loop/tool-registry'
@@ -27,6 +27,9 @@ export const requestId = ({ threadId, runId, toolCallId }: ToolCallIdentity) =>
   )
 
 export const notificationId = (request: InputId) => InputId.make('outcome:' + request)
+
+export const notificationTarget = (intent: ThreadRequest, outcome: RequestOutcome) =>
+  intent.create && !outcome.targetRun ? undefined : intent.target
 
 const checkoutFor = (
   thread: SavedThread,
