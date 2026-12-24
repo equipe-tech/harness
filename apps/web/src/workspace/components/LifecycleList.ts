@@ -21,15 +21,21 @@ const label = ({ lifecycle }: ThreadSummary) => {
   return lifecycle?.until === undefined ? 'Indefinite' : `Until ${wakeTime.format(lifecycle.until)}`
 }
 
-const sameSection = (left: ThreadSummary, right: ThreadSummary) => {
-  const a = left.lifecycle
-  const b = right.lifecycle
+const sectionOf = ({ lifecycle }: ThreadSummary) =>
+  lifecycle?.state === 'Completed'
+    ? `Completed:${new Date(lifecycle.at).toDateString()}:${lifecycle.reason}`
+    : `Snoozed:${lifecycle?.until}`
 
-  if (a?.state === 'Completed' && b?.state === 'Completed') {
-    return a.reason === b.reason && new Date(a.at).toDateString() === new Date(b.at).toDateString()
-  }
+export const lifecycleSections = (ordered: Arr.NonEmptyReadonlyArray<ThreadSummary>) => {
+  const sections = Arr.groupWith(ordered, (left, right) => sectionOf(left) === sectionOf(right))
+  const names = sections.map(([first]) => sectionOf(first))
 
-  return a?.until === b?.until
+  return sections.map((threads, index) => {
+    const name = sectionOf(threads[0])
+    const older = names.slice(index + 1).filter((other) => other === name)
+
+    return { key: `${name}:${older.length}`, threads }
+  })
 }
 
 export const lifecycleList = <M>(
@@ -45,8 +51,8 @@ export const lifecycleList = <M>(
     return h.p.class('search-empty').children(`No ${view.toLowerCase()} threads.`)
   }
 
-  const groups = Arr.groupWith(ordered, sameSection).map((threads) => ({
-    key: `${view}:${threads[0].id}`,
+  const groups = lifecycleSections(ordered).map(({ key, threads }) => ({
+    key,
     threads,
     heading: () => h.h2.class('activity-heading', 'lifecycle-label').children(label(threads[0])),
   }))
