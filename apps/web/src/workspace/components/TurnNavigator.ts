@@ -404,7 +404,10 @@ export const TurnNavigator = Html.component({
 
       return $.evolve({
         pointed:
-          offset === null ? null : (turns[turnAtOffset(offset, turns.length)]?.sequence ?? null),
+          offset === null
+            ? null
+            : (turns[turnAtOffset(offset, turns.length, markCount(turns.length, $.model.height))]
+                ?.sequence ?? null),
       })
     },
     MovedSelection: ($, { by }) => {
@@ -422,7 +425,9 @@ export const TurnNavigator = Html.component({
       const { turns } = $.props
 
       const index =
-        offset === null ? selectedIndex(turns, $.model) : turnAtOffset(offset, turns.length)
+        offset === null
+          ? selectedIndex(turns, $.model)
+          : turnAtOffset(offset, turns.length, markCount(turns.length, $.model.height))
 
       const turn = turns[index]?.sequence
 
