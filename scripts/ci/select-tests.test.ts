@@ -86,3 +86,14 @@ test('fails closed to the full suite when a workspace module is deleted', () => 
   expect(selection.mode).toBe('all')
   expect(selection.files).toEqual(coreAll.files)
 })
+
+test('runs every browser test and only the server tests that read stylesheets when one changes', () => {
+  const stylesheet = ['apps/web/src/styles.css']
+  const core = selectTests('core', stylesheet)
+
+  expect(selectTests('browser', stylesheet).mode).toBe('all')
+  expect(core.mode).toBe('selected')
+  expect(core.files).toContain('apps/server/src/web-assets.test.ts')
+  expect(core.files).toContain('apps/server/src/server.test.ts')
+  expect(core.files).not.toContain('packages/agent-loop/src/database-pool.test.ts')
+})

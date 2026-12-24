@@ -9,6 +9,7 @@ export const allSuites: ReadonlyArray<Suite> = ['core', 'browser']
 type FileRule = {
   readonly pattern: RegExp
   readonly suites: ReadonlyArray<Suite>
+  readonly coreReader?: string
   readonly why: string
 }
 
@@ -55,7 +56,8 @@ const fileRules: ReadonlyArray<FileRule> = [
   },
   {
     pattern: /^apps\/web\/src\/.+\.css$/u,
-    suites: allSuites,
+    suites: ['browser'],
+    coreReader: 'apps/server/src/web-assets.ts',
     why: 'web stylesheets used by browser tests and server assets',
   },
   {
@@ -362,6 +364,8 @@ export const selectTests = (
     if (rule !== undefined) {
       if (rule.suites.includes(suite)) {
         suiteTriggers.push(`${path} (${rule.why})`)
+      } else if (suite === 'core' && rule.coreReader !== undefined) {
+        moduleChanges.push(rule.coreReader)
       } else {
         ignored.push(path)
       }
