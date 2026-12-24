@@ -23,7 +23,7 @@ export type NotificationContent = typeof NotificationContent.Type
 
 const defaultNotificationContent = 'Private'
 
-export const CompletionSound = Schema.Literals(['None', 'Chime', 'Ping'])
+export const CompletionSound = Schema.Literals(['None', 'Chime', 'Ping', 'Glass', 'Felt', 'Wire'])
 
 export type CompletionSound = typeof CompletionSound.Type
 

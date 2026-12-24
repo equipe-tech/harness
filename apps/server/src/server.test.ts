@@ -199,6 +199,24 @@ test('serves the browser client without a separate build step', async () => {
   expect(missing.headers.get('cache-control')).toBe('no-store')
 })
 
+test('serves bundled notification audio and limits playback to the app origin', async () => {
+  const [page, script] = await Promise.all([fetch(url), fetch(new URL('/main.js', url))])
+
+  const sounds = (await script.text()).match(/\.\/[\w/-]+\.mp3/gu) ?? []
+
+  expect(page.headers.get('content-security-policy')?.split('; ')).toContain("media-src 'self'")
+  expect(sounds.length).toBeGreaterThan(0)
+
+  for (const sound of sounds) {
+    const clip = await fetch(new URL(sound, page.url))
+
+    expect(clip.status).toBe(200)
+    expect(clip.headers.get('content-type')).toBe('audio/mpeg')
+
+    expect((await clip.bytes()).length).toBeGreaterThan(0)
+  }
+})
+
 test('reads saved thread history without pending input or tool outputs', async () => {
   const result = await Effect.gen(function* () {
     const http = Layer.effect(

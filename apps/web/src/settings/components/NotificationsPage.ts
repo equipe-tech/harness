@@ -6,7 +6,7 @@ import { makeSelect, Switch } from 'effect/ui/kit'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
-import { playCompletionSound } from '../completion-sound.ts'
+import { completionSoundOptions, playCompletionSound } from '../completion-sound.ts'
 import { CompletionSound, NotificationContent, Preferences } from '../preferences.ts'
 import { accessChanges, currentAccess, NotificationAccess } from '../system-notifications.ts'
 import { settingsSelect } from './SettingsSelect.ts'
@@ -68,8 +68,6 @@ const examples: Record<NotificationContent, readonly [string, string]> = {
 }
 
 const SoundSelect = makeSelect({ value: CompletionSound })
-
-const sounds = CompletionSound.literals.map((value) => ({ value, label: value }))
 
 const blockedCopy: Partial<Record<NotificationAccess, readonly [string, string]>> = {
   Denied: [
@@ -254,7 +252,7 @@ const NotificationsPageNoDeps = Html.component({
               labelledBy: 'completion-sound',
               open: model.soundMenu,
               value: preferences.completionSound,
-              items: sounds,
+              items: completionSoundOptions,
               picked: (sound) => NotificationsPageMessage.PickedSound({ sound }),
               changedOpen: (open) => NotificationsPageMessage.ChangedSoundMenu({ open }),
             }),
