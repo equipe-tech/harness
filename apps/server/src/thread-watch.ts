@@ -225,7 +225,8 @@ export const watchThread = (
         }
 
         const streaming = streamingText(visibleTail(), sent.sequence, sent.unseen)
-        const frame = patches?.lifecycleFrame({ lifecycle, status: sent.status, streaming })
+        const { status, unseenFailure } = sent
+        const frame = patches?.lifecycleFrame({ lifecycle, status, streaming, unseenFailure })
 
         if (frame) {
           sent = { ...sent, revision, streaming }

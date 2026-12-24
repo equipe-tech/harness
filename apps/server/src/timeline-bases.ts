@@ -110,9 +110,10 @@ export const makeTimelineBases = (limit = maxBytes) => {
       lifecycle,
       status,
       streaming,
-    }: Required<Pick<ThreadDetail, 'lifecycle' | 'status' | 'streaming'>>):
-      | ThreadFrame
-      | undefined => {
+      unseenFailure,
+    }: Pick<ThreadDetail, 'lifecycle' | 'status' | 'streaming'> & {
+      readonly unseenFailure: boolean | undefined
+    }): ThreadFrame | undefined => {
       const base = bases.get(watch)
 
       if (!base) {
@@ -124,7 +125,13 @@ export const makeTimelineBases = (limit = maxBytes) => {
       return {
         _tag: 'Patch',
         from: watch.sequence,
-        thread: { ...thread, lifecycle, status, ...(streaming !== '' && { streaming }) },
+        thread: {
+          ...thread,
+          status,
+          ...(lifecycle && { lifecycle }),
+          ...(streaming && { streaming }),
+          ...(unseenFailure !== undefined && { unseenFailure }),
+        },
         timeline: [],
       }
     }
