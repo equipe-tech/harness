@@ -10,7 +10,7 @@ import { counted } from '../count-label.ts'
 import { mergeFact } from '../pull-request-facts.ts'
 import type { PageActions, PageView } from '../pull-request-page-view.ts'
 import { checksLabel } from '../pull-request-verdict.ts'
-import { checkRows, checkStates, worstCheck } from './PullRequestChecks.ts'
+import { checkBar, checkRows, checkStates, worstCheck } from './PullRequestChecks.ts'
 import { requestReview } from './PullRequestControls.ts'
 
 type Fact<M> = {
@@ -119,7 +119,7 @@ const checkTones: Record<PullRequestCheck['state'], string> = {
 
 export const pullRequestFacts = <M>(h: Html.H<M>, view: PageView, actions: PageActions<M>) => {
   const { linked, wide } = view
-  const { checkRuns } = linked.pullRequest
+  const { checkRuns, changedFiles, additions, deletions } = linked.pullRequest
   const merge = mergeFact(linked)
   const worst = worstCheck(checkRuns)
   const label = checksLabel(linked.pullRequest)
@@ -138,8 +138,24 @@ export const pullRequestFacts = <M>(h: Html.H<M>, view: PageView, actions: PageA
           wide && checkRuns.length > 0
             ? `Checks · ${label.toLowerCase().replace(/ checks? /u, ' ')}`
             : 'Checks',
-        value: toned(h, checkTones[worst], checkStates[worst].icon, label),
+        value: [
+          ...toned(h, checkTones[worst], checkStates[worst].icon, label),
+          checkRuns.length > 0 && checkBar(h, checkRuns),
+        ],
         content: checkRuns.length > 0 && checkRows(h, checkRuns),
+      }),
+      fact(h, wide, {
+        label: 'Changes',
+        value: [
+          h.span.children(counted(changedFiles, 'file')),
+          h.span.class('diff-added').children(`+${additions}`),
+          h.span.class('diff-removed').children(`−${deletions}`),
+        ],
+        extra: h.button
+          .class(buttonClass({ variant: 'ghost', size: 'xs' }))
+          .attrs({ type: 'button', 'aria-label': 'View changes' })
+          .on('click', actions.openedChanges)
+          .children('View'),
       }),
       fact(h, wide, {
         label: 'Reviews',

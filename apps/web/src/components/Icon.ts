@@ -18,6 +18,12 @@ const paths = {
   folderPlus: 'M3 6h7l2 2h9v12H3V6Zm9 5v6m-3-3h6',
   branch:
     'M6 7v10m0-10a2 2 0 1 1 0-4 2 2 0 0 1 0 4Zm0 14a2 2 0 1 1 0-4 2 2 0 0 1 0 4ZM18 7a2 2 0 1 1 0-4 2 2 0 0 1 0 4Zm0 0v2a4 4 0 0 1-4 4H6',
+  stack: 'm12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5',
+  columns: 'M3 5h18v14H3V5Zm9 0v14',
+  fileTree: 'M4 4v13h5M4 8h5M12 5h8v6h-8V5Zm0 9h8v6h-8v-6Z',
+  foldAll: 'm7 20 5-5 5 5M7 4l5 5 5-5',
+  unfoldAll: 'm7 15 5 5 5-5M7 9l5-5 5 5',
+  arrowRight: 'M5 12h14m-6-6 6 6-6 6',
   lock: 'M7 11h10v9H7v-9Zm2 0V8a3 3 0 0 1 6 0v3',
   repository:
     'M5 18.5v-14A1.5 1.5 0 0 1 6.5 3H19v14H6.5A1.5 1.5 0 0 0 5 18.5Zm0 0A1.5 1.5 0 0 0 6.5 20H9m4 0h6v-3M9 17v5l2-1.5 2 1.5v-5',

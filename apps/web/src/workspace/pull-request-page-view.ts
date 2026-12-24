@@ -36,13 +36,13 @@ export type PageView = {
 
 export type PageActions<M> = {
   readonly base: PullRequestActions<M>
-  readonly shown: (target: PullRequestTarget) => M
   readonly popover: (popover: PagePopover | null) => M
   readonly mergedWith: (pullRequest: string, method: MergeMethod) => M
   readonly changed: (target: PullRequestTarget, slot: string, change: PullRequestChange) => M
   readonly replied: (conversation: string | null) => M
   readonly edited: (slot: string, text: string) => M
   readonly helped: (conversation: string) => M
+  readonly openedChanges: M
   readonly openedDiff: (path: string) => M
   readonly refreshed: M
 }
@@ -100,7 +100,7 @@ const changeStep = (view: PageView, step: Step): PullRequestChange | undefined =
 const readStep = <M>(view: PageView, step: Step, actions: PageActions<M>) => {
   switch (step._tag) {
     case 'OpenBlocker':
-      return actions.shown({ ...view.target, number: step.number })
+      return actions.base.opened({ ...view.target, number: step.number })
     case 'Reply':
       return view.live ? actions.replied(step.conversation) : undefined
     case 'Retry':

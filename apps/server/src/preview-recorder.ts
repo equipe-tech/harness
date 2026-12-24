@@ -219,12 +219,23 @@ export const record = (name: string, startedAt: number) => {
     },
     waiting: (): Partial<ThreadDetail> =>
       asked === undefined ? { runId } : { runId, pendingQuestion: asked },
-    delegate: (task: string, worker: string) => {
+    delegate: (
+      task: string,
+      worker: string,
+      profile: Pick<Extract<ThreadEventData, { _tag: 'TaskDelegated' }>, 'role' | 'settings'> = {},
+    ) => {
       const toolCallId = nextCall()
 
       tasks.set(worker, toolCallId)
 
-      add({ _tag: 'TaskDelegated', runId, toolCallId, worker: ThreadId.make(worker), task })
+      add({
+        _tag: 'TaskDelegated',
+        runId,
+        toolCallId,
+        worker: ThreadId.make(worker),
+        task,
+        ...profile,
+      })
 
       return recorder
     },

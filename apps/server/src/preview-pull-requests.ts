@@ -110,17 +110,28 @@ const local = (id: ThreadId, project: string): ThreadEnvironment => ({
 })
 
 export const previewPullRequests = (previewTime: number) => {
-  const bottom = layer('serra-corretora', 412, 'Persist quote drafts', 'feat/quote-drafts', {
-    merge: 'Conflict',
-    review: 'Approved',
-  })
+  const bottom = layer(
+    'serra-corretora',
+    412,
+    'feat(quotes): persist quote drafts',
+    'feat/quote-drafts',
+    {
+      merge: 'Conflict',
+      review: 'Approved',
+    },
+  )
 
-  const middle = layer('serra-corretora', 413, 'Version dossier progress', 'feat/progress-version')
+  const middle = layer(
+    'serra-corretora',
+    413,
+    'feat(dossier): version the saved progress',
+    'feat/progress-version',
+  )
 
   const top = layer(
     'serra-corretora',
     414,
-    'Keep dossier progress on reopen',
+    'fix(dossier): keep progress on reopen',
     'fix/dossier-progress',
   )
 

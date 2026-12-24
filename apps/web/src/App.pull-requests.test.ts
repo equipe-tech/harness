@@ -834,3 +834,14 @@ test.each([
   expect(escapeMessage(searching, undefined)).toBeUndefined()
   expect(escapeMessage({ ...searching, ...away }, undefined)).toEqual(AppMessage.PressedEscape())
 })
+
+test('names a required review while the checks still run', () => {
+  const pullRequests = [linked({ review: 'Required', checks: 'Pending', merge: 'Blocked' })]
+  const view = opened().subscription(environmentKey, received(environment({ pullRequests })))
+
+  view
+    .expect(Locator.inside(section, Locator.text('Checks are running')))
+    .toExist()
+    .expect(Locator.inside(section, Locator.text('Review required')))
+    .toExist()
+})

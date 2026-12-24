@@ -9,7 +9,7 @@ import type { LinkedPullRequest, PullRequest } from '@harness/contracts/pull-req
 import { Schema } from 'effect'
 
 import { primaryPullRequest } from './pull-request-action.ts'
-import { emptyPullRequestPage, leftPage, PullRequestPage } from './pull-request-page.ts'
+import { emptyPullRequestPage, openedPage, PullRequestPage } from './pull-request-page.ts'
 import type { ShownPullRequest } from './pull-request-page.ts'
 
 const MergeMethodChoice = Schema.NullOr(MergePullRequest.fields.method.schema)
@@ -99,7 +99,7 @@ export const leftThread = (panel: PullRequestPanel): PullRequestPanel => ({
   ...panel,
   menu: null,
   merge: panel.merge?.sending === true ? panel.merge : null,
-  page: leftPage(panel.page),
+  page: openedPage(panel.page, null),
 })
 
 export const shownMergePrompt = ({

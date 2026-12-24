@@ -241,6 +241,7 @@ export const unlockPlacedWorktree = Effect.fnUntraced(function* (
 type NewWorktree = BranchChoice & {
   readonly project: string
   readonly base: string
+  readonly commit?: string | undefined
   readonly root: string
   readonly reserved: (path: string) => Effect.Effect<boolean>
   readonly allocation?: string | undefined
@@ -373,12 +374,9 @@ export const allocateWorktree = (options: NewWorktree) =>
       const project = options.project
       const ref = `refs/heads/${branch}`
 
-      const head = yield* git(project, [
-        'show-ref',
-        '--verify',
-        '--hash',
-        `refs/heads/${options.base}`,
-      ])
+      const head =
+        options.commit ??
+        (yield* git(project, ['show-ref', '--verify', '--hash', `refs/heads/${options.base}`]))
 
       const token = placementToken(options.allocation)
       const allocation = { project, path, real, ref, head, token, claim: 'Created' } as const

@@ -36,6 +36,24 @@ test('a closed watch returns its share of the budget', () => {
   expect(first.frame(detail(2))._tag).toBe('Patch')
 })
 
+test('a patch carries worker profiles only when they change', () => {
+  const watch = makeTimelineBases().open()
+  const reviewer = { id: ThreadId.make('reviewer'), name: 'reviewer' }
+  const tester = { id: ThreadId.make('tester'), name: 'worker' }
+
+  watch.frame({ ...detail(1), workerProfiles: [reviewer] })
+
+  const unchanged = watch.frame({ ...detail(2), workerProfiles: [{ ...reviewer }] })
+  const added = watch.frame({ ...detail(3), workerProfiles: [reviewer, tester] })
+  const removed = watch.frame(detail(4))
+
+  expect(unchanged._tag).toBe('Patch')
+  expect(unchanged).not.toHaveProperty('workerProfiles')
+  expect(unchanged).not.toHaveProperty('thread.workerProfiles')
+  expect(added).toMatchObject({ _tag: 'Patch', workerProfiles: [reviewer, tester] })
+  expect(removed).toMatchObject({ _tag: 'Patch', workerProfiles: [] })
+})
+
 test('a timeline above the budget and an older read always send a detail', () => {
   const bases = makeTimelineBases(1000)
   const large = bases.open()
