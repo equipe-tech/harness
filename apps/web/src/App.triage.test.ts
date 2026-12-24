@@ -178,6 +178,7 @@ test('never reopens a result already read as the next unread one', () => {
     .expectNone()
 
   expect(story.model.composing).toBe(true)
+  expect(story.model.keptResult).toBeNull()
 })
 
 const results = [result, { ...result, id: ThreadId.make('later'), lastActivityAt: 5 }] as const

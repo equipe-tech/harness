@@ -52,6 +52,7 @@ export const openedChat = (queries: Queries, project: string | undefined, restar
   previousThread: shownThread(queries.thread),
   hoveredThread: null,
   archiveRecovery: null,
+  keptResult: null,
   chatProject: project ?? null,
   chatGroup: null,
   chatStart: (start: number) => (project === undefined && !restart ? start : start + 1),
