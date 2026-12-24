@@ -22,6 +22,12 @@ import { CoordinationStore } from './coordination-settings.ts'
 import { GitHubConnection, listForGitHubLogin } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
 import { GitHubRepositories } from './github-repositories.ts'
+import {
+  acceptsThreadRequests,
+  legacyDetail,
+  legacyFrame,
+  legacyOutput,
+} from './legacy-thread-requests.ts'
 import { MentionSources } from './mention-sources.ts'
 import { ProjectCreation } from './project-creation.ts'
 import { ProjectFolders } from './project-folders.ts'
@@ -131,7 +137,10 @@ export const workspaceHandlers = (live: boolean, port: number) =>
               ),
               Effect.ignore,
             ),
-          GetThread: reader.GetThread,
+          GetThread: (request, { headers }) =>
+            acceptsThreadRequests(headers)
+              ? reader.GetThread(request)
+              : Effect.map(reader.GetThread(request), legacyDetail),
           GetThreadSession: reader.GetThreadSession,
           GetThreadOptions: ({ includeAccounts, cwd }) =>
             folders.threadOptions(includeAccounts, cwd),
@@ -300,17 +309,23 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           ...(reader.background ?? backgroundWatch(execution.background)),
           WatchPullRequests: () => pullRequests.badges,
           WatchThreadEnvironment: ({ id }) => pullRequests.watch(id),
-          WatchThread: ({ id }, { headers }) =>
-            watchThread(watches, execution, id, {
+          WatchThread: ({ id }, { headers }) => {
+            const frames = watchThread(watches, execution, id, {
               metadata: headers[threadMetadataHeader] === '1',
               patches: live && headers[threadPatchHeader] === '1' ? bases : undefined,
-            }),
-          FollowThread: (request) =>
-            request.resume
+            })
+
+            return acceptsThreadRequests(headers) ? frames : Stream.map(frames, legacyFrame)
+          },
+          FollowThread: (request, { headers }) => {
+            const outputs = request.resume
               ? Stream.unwrap(
                   Effect.as(creation.ensureReady(request.id), execution.follow(request)),
                 )
-              : execution.follow(request),
+              : execution.follow(request)
+
+            return acceptsThreadRequests(headers) ? outputs : Stream.filter(outputs, legacyOutput)
+          },
           AddAccount: ({ provider }) => accounts.add(provider),
           ConnectGitHub: () => github.connect,
           CloneRepository: live

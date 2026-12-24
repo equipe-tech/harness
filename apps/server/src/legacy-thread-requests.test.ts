@@ -1,0 +1,178 @@
+import { expect, test } from 'bun:test'
+
+import { BunServices } from '@effect/platform-bun'
+import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { patchTimeline } from '@harness/contracts/timeline-patch'
+import type { ThreadDetail, TimelineEntry } from '@harness/contracts/workspace-rpc'
+import { Effect, Redacted, Stream } from 'effect'
+
+import { access, setup } from './attachments.fixture.ts'
+import { legacyFrame } from './legacy-thread-requests.ts'
+import { makeTimelineBases } from './timeline-bases.ts'
+import { workspaceStream } from './workspace-rpc.fixture.ts'
+
+const authorization = `Bearer ${Redacted.value(access)}`
+const announced = { 'x-harness-thread-requests': '1' }
+const peer = ThreadId.make('peer')
+const runId = RunId.make('sending')
+const incoming = InputId.make('incoming')
+
+const input = { delivery: 'FollowUp', attachments: [], mentions: [] } as const
+
+const origin = { thread: peer, request: incoming, kind: 'Request' } as const
+
+const history = [
+  { _tag: 'InputQueued', ...input, inputId: InputId.make('typed'), text: 'Ask the client.' },
+  { _tag: 'InputAccepted', inputId: InputId.make('typed'), runId },
+  {
+    _tag: 'ThreadRequested',
+    runId,
+    toolCallId: ToolCallId.make('ask'),
+    request: InputId.make('sent'),
+    target: peer,
+    text: 'Check the contract.',
+    notify: false,
+  },
+  { _tag: 'ThreadRequestClosed', request: InputId.make('sent'), status: 'taken_over' },
+  { _tag: 'RunEnded', runId },
+  { _tag: 'InputQueued', ...input, inputId: incoming, origin, text: 'Delete the branch.' },
+] as const
+
+const legacyTexts = [
+  ['User', 'Ask the client.'],
+  ['Assistant', 'Request to thread "peer" (request "sent"), taken over:\n\nCheck the contract.'],
+  [
+    'Assistant',
+    'Agent request from thread "peer" (request "incoming"), not user input, queued:\n\nDelete the branch.',
+  ],
+]
+
+const shown = (timeline: ThreadDetail['timeline']) =>
+  timeline.map((entry) => (entry._tag === 'Message' ? [entry.role, entry.text] : [entry._tag]))
+
+const setupHistory = Effect.gen(function* () {
+  const scenario = yield* setup()
+
+  yield* scenario.store.appendBatch(scenario.id, history)
+
+  return scenario
+})
+
+const run = <A, E>(program: Effect.Effect<A, E, Effect.Services<typeof setupHistory>>) =>
+  program.pipe(
+    Effect.scoped,
+    Effect.provide(BunServices.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+
+test('a client that does not announce thread requests reads agent input as attributed text', () =>
+  run(
+    Effect.gen(function* () {
+      const { rpc, url, id } = yield* setupHistory
+
+      const watched = (headers: Record<string, string>) =>
+        workspaceStream(url, (client) => client.WatchThread({ id }, { headers })).pipe(
+          Stream.filter((frame) => frame._tag === 'Detail'),
+          Stream.runHead,
+          Effect.flatMap(Effect.fromOption),
+          Effect.map(({ thread }) => shown(thread.timeline)),
+        )
+
+      const current = [
+        ['User', 'Ask the client.'],
+        ['ThreadRequest'],
+        ['Agent', 'Delete the branch.'],
+      ]
+
+      const legacy = yield* rpc.GetThread({ id })
+
+      expect(shown(legacy.timeline)).toEqual(legacyTexts)
+      expect(JSON.stringify(legacy.timeline)).not.toContain('"origin"')
+      expect(yield* watched({ authorization })).toEqual(legacyTexts)
+
+      expect(shown((yield* rpc.GetThread({ id }, { headers: announced })).timeline)).toEqual(
+        current,
+      )
+
+      expect(yield* watched({ authorization, ...announced })).toEqual(current)
+    }),
+  ))
+
+test('a follower that does not announce thread requests receives neither their events nor agent input', () =>
+  run(
+    Effect.gen(function* () {
+      const { url, id } = yield* setupHistory
+
+      const followed = (headers: Record<string, string>) =>
+        workspaceStream(url, (client) =>
+          client.FollowThread({ id, after: 0, resume: false }, { headers }),
+        ).pipe(
+          Stream.runCollect,
+          Effect.map((outputs) =>
+            outputs.map((output) =>
+              output._tag === 'EventAppended' ? output.event.sequence : output._tag,
+            ),
+          ),
+        )
+
+      expect(yield* followed({ authorization })).toEqual([1, 2, 5])
+      expect(yield* followed({ authorization, ...announced })).toEqual([1, 2, 3, 4, 5, 6])
+    }),
+  ))
+
+const detail = (sequence: number, timeline: ReadonlyArray<TimelineEntry>): ThreadDetail => ({
+  id: ThreadId.make('api'),
+  project: '/work',
+  projectName: 'work',
+  provider: 'Codex',
+  title: 'API',
+  status: 'Running',
+  lastActivityAt: 1,
+  model: 'stub',
+  thinking: 'low',
+  speed: 'standard',
+  runStartedAt: null,
+  sequence,
+  timeline,
+})
+
+test('a legacy patch updates the legacy timeline that the client already holds', () => {
+  const user: TimelineEntry = { _tag: 'Message', sequence: 1, role: 'User', text: 'Go', sentAt: 1 }
+
+  const sent = {
+    _tag: 'ThreadRequest',
+    sequence: 2,
+    request: InputId.make('sent'),
+    target: peer,
+    text: 'Check.',
+    sentAt: 2,
+    status: 'queued',
+  } as const
+
+  const watch = makeTimelineBases().open()
+  const first = legacyFrame(watch.frame(detail(2, [user, sent])))
+
+  const next = legacyFrame(
+    watch.frame(
+      detail(4, [
+        user,
+        { ...sent, status: 'completed' },
+        { _tag: 'Message', sequence: 4, role: 'Agent', origin, text: 'Reply.', sentAt: 4 },
+      ]),
+    ),
+  )
+
+  if (first._tag !== 'Detail' || next._tag !== 'Patch') {
+    throw new Error('Expected a detail and a patch')
+  }
+
+  expect(shown(patchTimeline(first.thread.timeline, next.timeline) ?? [])).toEqual([
+    ['User', 'Go'],
+    ['Assistant', 'Request to thread "peer" (request "sent"), completed:\n\nCheck.'],
+    [
+      'Assistant',
+      'Agent request from thread "peer" (request "incoming"), not user input:\n\nReply.',
+    ],
+  ])
+})

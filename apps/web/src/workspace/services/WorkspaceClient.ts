@@ -8,6 +8,7 @@ import type { PullRequestBadge, ThreadEnvironment } from '@harness/contracts/pul
 import {
   threadMetadataHeader,
   threadPatchHeader,
+  threadRequestsHeader,
   Workspace,
   WorkspaceError,
   WorkspaceLiveRpc,
@@ -324,6 +325,7 @@ const threadSnapshots = (
           headers: Headers.setAll(Headers.fromInput(headers), {
             [threadMetadataHeader]: '1',
             [threadPatchHeader]: '1',
+            [threadRequestsHeader]: '1',
           }),
         },
       ),
