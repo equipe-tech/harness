@@ -1,6 +1,6 @@
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
-import { inputRun } from '@harness/agent-loop/run-cancellation'
+import { inputRun, withdrawSavedInput } from '@harness/agent-loop/run-cancellation'
 import { ThreadReadPolicy } from '@harness/agent-loop/thread-database'
 import { matchInput, sameAnswer, sameAttachmentIds } from '@harness/agent-loop/thread-input'
 import type { Submission } from '@harness/agent-loop/thread-input'
@@ -17,6 +17,8 @@ import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Option } from 'effect'
 import type { Cause, FileSystem, Semaphore } from 'effect'
 
+import { deliverAgent, prepareAgentDelivery, waitingForAgent } from './agent-delivery.ts'
+import type { AgentAttempt, AgentWake } from './agent-delivery.ts'
 import { resolveSkillMentions } from './skills.ts'
 import { attachmentRejection } from './thread-attachments.ts'
 
@@ -26,6 +28,7 @@ export type ContinuationClaim = {
 }
 
 export type Attempt =
+  | AgentAttempt
   | {
       readonly _tag: 'Input'
       readonly request: SubmitThreadInput
@@ -39,6 +42,7 @@ export type Attempt =
   | {
       readonly _tag: 'Continuation'
       readonly id: ThreadId
+      readonly agentWait?: AgentWake | undefined
       readonly claim: ContinuationClaim | undefined
       readonly started: Deferred.Deferred<void, WorkspaceError>
     }
@@ -46,12 +50,13 @@ export type Attempt =
 export const makeContinuations = (
   schedule: (attempt: Attempt) => Effect.Effect<void>,
   attempts: ReadonlyMap<ThreadId, Attempt>,
-  wakes: Set<ThreadId>,
 ) => {
-  const continuation = (id: ThreadId, claim?: ContinuationClaim) => {
+  const wakes = new Set<ThreadId>()
+
+  const continuation = (id: ThreadId, claim?: ContinuationClaim, agentWait?: AgentWake) => {
     const started = Deferred.makeUnsafe<void, WorkspaceError>()
 
-    return Effect.as(schedule({ _tag: 'Continuation', id, started, claim }), started)
+    return Effect.as(schedule({ _tag: 'Continuation', id, started, claim, agentWait }), started)
   }
 
   const resume = (id: ThreadId): Effect.Effect<void> =>
@@ -65,7 +70,9 @@ export const makeContinuations = (
       return Effect.asVoid(continuation(id))
     })
 
-  return { continuation, resume }
+  const wake = (id: ThreadId) => (wakes.delete(id) ? resume(id) : Effect.void)
+
+  return { continuation, resume, wake }
 }
 
 export const threadOf = (attempt: Attempt) =>
@@ -73,6 +80,10 @@ export const threadOf = (attempt: Attempt) =>
 
 export const attemptReads = (attempt: Attempt) =>
   Effect.provideService(ThreadReadPolicy, () => {
+    if (attempt._tag === 'Agent') {
+      return 'Wait'
+    }
+
     if (attempt._tag === 'Continuation') {
       return Deferred.isDoneUnsafe(attempt.started) ? 'Wait' : 'Reject'
     }
@@ -98,21 +109,30 @@ const continued = (event: ThreadEvent, claim: ContinuationClaim) =>
   event._tag !== 'RunCancelled' &&
   event._tag !== 'RunPaused'
 
-export const confirmProgress = (attempt: Attempt | undefined, event: ThreadEvent) => {
-  if (
-    attempt?._tag === 'Continuation' &&
-    attempt.claim &&
-    !Deferred.isDoneUnsafe(attempt.started)
-  ) {
+const confirmContinuation = (
+  attempt: Extract<Attempt, { _tag: 'Continuation' }>,
+  event: ThreadEvent,
+) => {
+  if (attempt.claim && !Deferred.isDoneUnsafe(attempt.started)) {
     Deferred.doneUnsafe(
       attempt.started,
       continued(event, attempt.claim) ? Effect.void : invalidInput(),
     )
-  } else if (
-    attempt?._tag === 'Input' &&
-    event._tag === 'InputAccepted' &&
-    attempt.request.inputId === event.inputId
-  ) {
+  }
+}
+
+export const confirmProgress = (attempt: Attempt | undefined, event: ThreadEvent) => {
+  if (attempt?._tag === 'Continuation') {
+    return confirmContinuation(attempt, event)
+  }
+
+  if (event._tag !== 'InputAccepted') {
+    return
+  }
+
+  if (attempt?._tag === 'Agent' && attempt.inputId === event.inputId) {
+    Deferred.doneUnsafe(attempt.started, Effect.void)
+  } else if (attempt?._tag === 'Input' && attempt.request.inputId === event.inputId) {
     Deferred.doneUnsafe(attempt.accepted, Effect.succeed(event.inputId))
   }
 }
@@ -174,40 +194,6 @@ export const clientInputRejection = (
   return thread.value.archivedAt === null ? undefined : new WorkspaceError({ reason: 'Archived' })
 }
 
-export type InputOptions = Pick<
-  Extract<Attempt, { readonly _tag: 'Input' }>,
-  'model' | 'hold' | 'priority'
->
-
-export const clientSubmission =
-  <A>(
-    database: string,
-    holds: (id: ThreadId) => Effect.Effect<boolean, WorkspaceError>,
-    submit: (
-      request: SubmitThreadInput,
-      account: undefined,
-      mentions: ReadonlyArray<Mention> | undefined,
-      options: InputOptions,
-    ) => Effect.Effect<A, WorkspaceError>,
-  ) =>
-  (request: SubmitThreadInput, mentions?: ReadonlyArray<Mention>) =>
-    storedThread(database, request.id).pipe(
-      Effect.flatMap((found) => {
-        const rejected = clientInputRejection(found)
-
-        if (rejected !== undefined) {
-          return Effect.fail(rejected)
-        }
-
-        const immediate = request.continuation === true || request.answer !== undefined
-
-        return submit(request, undefined, mentions, {
-          priority: 'Command',
-          hold: immediate ? undefined : holds(request.id),
-        })
-      }),
-    )
-
 const workerAccount = (
   database: string,
   thread: Pick<SavedThread, 'coordinator' | 'model'>,
@@ -232,6 +218,57 @@ export const savedEvents = (database: string, id: ThreadId, after?: number) =>
   Effect.flatMap(ThreadStore, (store) =>
     after === undefined ? store.read(id) : store.readForFollow(id, after),
   ).pipe(Effect.provide(ThreadStore.sqlite(database)))
+
+const authorizeAgentCheckout = (database: string, attempt: AgentAttempt) =>
+  attempt.authorize.pipe(
+    Effect.tapError((error) =>
+      error.reason === 'Unauthorized' && attempt.delivery !== 'Recover'
+        ? withdrawSavedInput(attempt.id, attempt.inputId).pipe(
+            Effect.provide(ThreadStore.sqlite(database)),
+          )
+        : Effect.void,
+    ),
+  )
+
+export const prepareAttempt = Effect.fnUntraced(function* (
+  database: string,
+  thread: SavedThread & { readonly id: ThreadId },
+  attempt: Attempt,
+  checkDirectory: Effect.Effect<unknown, WorkspaceError>,
+) {
+  if (thread.archivedAt !== null) {
+    return yield* new WorkspaceError({ reason: 'Archived' })
+  }
+
+  if (attempt._tag === 'Agent' || (attempt._tag === 'Continuation' && attempt.agentWait)) {
+    if (thread.coordinator !== null) {
+      return yield* new WorkspaceError({ reason: 'WorkerThread' })
+    }
+
+    const events = yield* savedEvents(database, thread.id)
+
+    const ready =
+      attempt._tag === 'Agent'
+        ? yield* prepareAgentDelivery(events, attempt)
+        : waitingForAgent(events, attempt.agentWait)
+
+    if (!ready) {
+      if (attempt._tag === 'Continuation') {
+        yield* Deferred.succeed(attempt.started, undefined)
+      }
+
+      return false
+    }
+
+    if (attempt._tag === 'Agent') {
+      yield* authorizeAgentCheckout(database, attempt)
+    }
+  }
+
+  yield* checkDirectory
+
+  return true
+})
 
 type Receipt = {
   readonly inputId: InputId
@@ -376,7 +413,7 @@ const resumeQueuedInput = Effect.fnUntraced(function* (
     return yield* new WorkspaceError({ reason: 'InvalidAccount' })
   }
 
-  yield* loop.run(request.id)
+  yield* loop.run(request.id, 'NonAgent')
 
   if (!Deferred.isDoneUnsafe(accepted)) {
     return yield* new WorkspaceError({ reason: 'Busy' })
@@ -393,7 +430,7 @@ const continueRun = Effect.fnUntraced(function* (
     yield* Deferred.succeed(started, undefined)
   }
 
-  yield* loop.run(id)
+  yield* loop.run(id, 'NonAgent')
 
   if (!Deferred.isDoneUnsafe(started)) {
     return yield* new WorkspaceError({ reason: 'Unavailable' })
@@ -406,8 +443,8 @@ export const runAttempt =
     Effect.gen(function* () {
       const loop = yield* AgentLoop
 
-      if (thread.archivedAt !== null) {
-        return yield* new WorkspaceError({ reason: 'Archived' })
+      if (current._tag === 'Agent') {
+        return yield* deliverAgent(loop, current)
       }
 
       if (current._tag === 'Continuation') {
@@ -427,7 +464,7 @@ export const runAttempt =
         yield* Deferred.succeed(accepted, prior.value.inputId)
 
         if (prior.value.resume === 'Answer') {
-          yield* loop.run(request.id)
+          yield* loop.run(request.id, 'NonAgent')
         }
 
         return
@@ -442,6 +479,6 @@ export const runAttempt =
       yield* Deferred.succeed(accepted, id)
 
       if (!held) {
-        yield* loop.run(request.id)
+        yield* loop.run(request.id, 'NonAgent')
       }
     })

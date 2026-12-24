@@ -1,0 +1,399 @@
+import { expect, test } from 'bun:test'
+
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { ThreadId } from '@harness/contracts/ids'
+import { Effect, Layer } from 'effect'
+
+import { makeCoordination } from './coordination.ts'
+import { startProject } from './thread-starts.fixture.ts'
+
+const project = '/project'
+
+const grant = (field: 'enabled' | 'results' | 'manage', checked = true) =>
+  ({ project, change: { _tag: 'Grant', field, checked } }) as const
+
+const recipient = (thread: ThreadId, checked = true) =>
+  ({ project, change: { _tag: 'Recipient', thread, checked } }) as const
+
+const enable = grant('enabled')
+const unauthorized = { _tag: 'WorkspaceError', reason: 'Unauthorized' }
+
+const fixture = Effect.gen(function* () {
+  const {
+    catalog,
+    filename,
+    thread: { origin: _, ...thread },
+  } = yield* startProject
+
+  const create = (id: string, owner = project) =>
+    catalog.create({
+      ...thread,
+      project: owner,
+      cwd: '/checkout/' + id,
+      startId: ThreadId.make(id),
+    })
+
+  const source = yield* create('a')
+  const target = yield* create('b')
+
+  return { catalog, filename, source, target, create, coordination: makeCoordination(filename) }
+})
+
+test('checks coordinator, project, archive and current contact grants at each use', () =>
+  Effect.gen(function* () {
+    const { catalog, filename, source, target, create, coordination } = yield* fixture
+    const { access, eligible, get, set, started } = coordination
+    const other = yield* create('c', '/elsewhere')
+    const worker = ThreadId.make('worker')
+
+    yield* Layer.build(ThreadStore.sqlite(filename))
+
+    yield* catalog.prepareWorker(worker, source)
+
+    expect(yield* Effect.flip(access(source))).toMatchObject(unauthorized)
+    expect(yield* Effect.flip(started(source, target))).toMatchObject(unauthorized)
+
+    yield* set(enable)
+
+    yield* set(grant('manage'))
+
+    yield* set(recipient(target))
+
+    expect(yield* access(source)).toEqual({ project, manage: true, results: false })
+    expect(yield* access(source, target)).toEqual({ project, manage: true, results: false })
+    expect(yield* eligible(source)).toEqual([target])
+    expect(yield* eligible(target)).toEqual([])
+    expect(yield* Effect.flip(access(target, target))).toMatchObject(unauthorized)
+    expect(yield* Effect.flip(eligible(worker))).toMatchObject(unauthorized)
+    expect(yield* Effect.flip(access(worker, target))).toMatchObject(unauthorized)
+    expect(yield* Effect.flip(started(source, worker))).toMatchObject(unauthorized)
+    expect(yield* Effect.flip(started(source, other))).toMatchObject(unauthorized)
+
+    expect(yield* Effect.flip(set(recipient(other)))).toMatchObject({
+      reason: 'InvalidSettings',
+    })
+
+    expect(yield* Effect.flip(set(recipient(worker)))).toMatchObject({
+      reason: 'InvalidSettings',
+    })
+
+    expect((yield* get(project)).recipients).toEqual([target])
+
+    yield* catalog.archives.archive(target, 1)
+
+    expect(yield* eligible(source)).toEqual([])
+    expect(yield* Effect.flip(access(source, target))).toMatchObject(unauthorized)
+    expect(yield* Effect.flip(access(target))).toMatchObject(unauthorized)
+
+    yield* catalog.archives.unarchive(target)
+
+    yield* set(grant('results'))
+
+    yield* set(grant('manage', false))
+
+    yield* set(recipient(target, false))
+
+    expect(yield* access(source)).toEqual({ project, manage: false, results: true })
+    expect(yield* Effect.flip(access(source, target))).toMatchObject(unauthorized)
+
+    yield* set(recipient(target))
+
+    yield* set(grant('enabled', false))
+
+    expect(yield* Effect.flip(access(source, target))).toMatchObject(unauthorized)
+    expect(yield* Effect.flip(eligible(source))).toMatchObject(unauthorized)
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise))
+
+test('grants only the starter contact and keeps a later group move across start replay', () =>
+  Effect.gen(function* () {
+    const { source, target, create, coordination, filename } = yield* fixture
+    const peer = yield* create('c')
+    const next = yield* create('d')
+
+    yield* coordination.set(enable)
+
+    yield* coordination.started(source, target)
+
+    const { groups: initial } = yield* coordination.get(project)
+
+    expect(initial.map(({ threads }) => threads)).toEqual([[source, target]])
+
+    const { groups } = yield* coordination.group({
+      project,
+      action: 'create',
+      name: 'Client',
+      threads: [target, peer],
+    })
+
+    const moved = groups.find(({ name }) => name === 'Client')
+
+    expect(moved?.threads).toEqual([target, peer])
+
+    const reopened = makeCoordination(filename)
+
+    yield* reopened.started(source, target)
+
+    expect((yield* reopened.get(project)).groups).toEqual(groups)
+    expect(yield* reopened.eligible(source)).toEqual([target])
+    expect(yield* reopened.eligible(peer)).toEqual([])
+    expect(yield* Effect.flip(reopened.access(peer, target))).toMatchObject(unauthorized)
+    expect(yield* Effect.flip(reopened.started(peer, target))).toMatchObject(unauthorized)
+    expect(yield* Effect.flip(reopened.access(target, source))).toMatchObject(unauthorized)
+
+    yield* reopened.group({ project, action: 'remove', threads: [target] })
+
+    yield* reopened.started(source, target)
+
+    yield* reopened.started(source, next)
+
+    const senderGroup = (yield* reopened.get(project)).groups.find(
+      (group) => group.id === initial[0]?.id,
+    )
+
+    expect(senderGroup?.threads).toEqual([source, next])
+    expect(yield* reopened.eligible(source)).toEqual([target, next])
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise))
+
+test('replaying a start cannot restore contact after explicit revocation or disabling coordination', () =>
+  Effect.gen(function* () {
+    const { source, target, create, coordination } = yield* fixture
+    const other = yield* create('c')
+
+    yield* coordination.set(enable)
+
+    yield* coordination.started(source, target)
+
+    yield* coordination.started(source, other)
+
+    yield* coordination.set(recipient(target))
+
+    yield* coordination.set(recipient(target, false))
+
+    expect(yield* coordination.eligible(source)).toEqual([other])
+    expect(yield* Effect.flip(coordination.started(source, target))).toMatchObject(unauthorized)
+
+    yield* coordination.set(grant('enabled', false))
+
+    yield* coordination.set(enable)
+
+    expect(yield* Effect.flip(coordination.started(source, other))).toMatchObject(unauthorized)
+    expect(yield* coordination.eligible(source)).toEqual([])
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise))
+
+test('removing a project clears explicit and start grants even after re-enabling it', () =>
+  Effect.gen(function* () {
+    const { source, target, create, catalog, coordination } = yield* fixture
+    const peer = yield* create('c')
+
+    yield* coordination.set(enable)
+
+    yield* coordination.set(recipient(peer))
+
+    yield* coordination.set(grant('results'))
+
+    yield* coordination.set(grant('manage'))
+
+    yield* coordination.started(source, target)
+
+    expect(yield* coordination.eligible(source)).toEqual([target, peer])
+
+    yield* catalog.removeProject(project, 1)
+
+    expect(yield* Effect.flip(coordination.access(source))).toMatchObject(unauthorized)
+    expect(yield* Effect.flip(coordination.set(enable))).toMatchObject({ reason: 'NotFound' })
+
+    yield* catalog.addProject(project)
+
+    expect(yield* coordination.get(project)).toMatchObject({
+      enabled: false,
+      results: false,
+      manage: false,
+      recipients: [],
+    })
+
+    yield* coordination.set(enable)
+
+    expect(yield* Effect.flip(coordination.started(source, target))).toMatchObject(unauthorized)
+    expect(yield* coordination.eligible(source)).toEqual([])
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise))
+
+test('deleting a coordinator preserves its independent peer without retaining contact grants', () =>
+  Effect.gen(function* () {
+    const { source, target, create, catalog, coordination } = yield* fixture
+
+    yield* coordination.set(enable)
+
+    yield* coordination.set(recipient(source))
+
+    yield* coordination.started(source, target)
+
+    const snapshot = yield* catalog.deletions.snapshot(source)
+
+    yield* catalog.deletions.remove(source, snapshot, null)
+
+    expect(yield* coordination.get(project)).toMatchObject({
+      recipients: [],
+      starts: [],
+      groups: [{ threads: [target] }],
+    })
+
+    expect(yield* Effect.flip(coordination.access(source))).toMatchObject(unauthorized)
+
+    const replacement = yield* create(source)
+
+    expect(yield* coordination.eligible(replacement)).toEqual([])
+    expect(yield* coordination.eligible(target)).toEqual([])
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise))
+
+test('group edits reject foreign members and stale removals without moving any thread', () =>
+  Effect.gen(function* () {
+    const { source, target, create, coordination } = yield* fixture
+    const other = yield* create('c', '/elsewhere')
+    const { group, get } = coordination
+
+    const {
+      groups: [first],
+    } = yield* group({ project, action: 'create', threads: [source], name: 'API' })
+
+    const id = first?.id ?? 'missing'
+
+    expect(
+      yield* Effect.flip(group({ project, action: 'add', group: id, threads: [target, other] })),
+    ).toMatchObject({ reason: 'InvalidSettings' })
+
+    expect((yield* get(project)).groups).toEqual([{ id, name: 'API', threads: [source] }])
+
+    yield* group({ project, action: 'add', group: id, threads: [target] })
+
+    expect((yield* get(project)).groups).toEqual([{ id, name: 'API', threads: [source, target] }])
+
+    yield* group({ project, action: 'create', threads: [target], name: 'Client' })
+
+    const remove = (thread: ThreadId) =>
+      group({ project, action: 'remove', group: id, threads: [thread] })
+
+    expect(yield* Effect.flip(remove(target))).toMatchObject({ reason: 'InvalidSettings' })
+
+    yield* remove(source)
+
+    expect((yield* get(project)).groups).toMatchObject([{ name: 'Client', threads: [target] }])
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise))
+
+test('delayed edits to other grants and recipients preserve revocations across tabs', () =>
+  Effect.gen(function* () {
+    const { source, target, create, coordination, filename } = yield* fixture
+    const peer = yield* create('peer')
+    const second = makeCoordination(filename)
+
+    yield* coordination.set(enable)
+
+    yield* coordination.set(grant('results'))
+
+    yield* coordination.set(recipient(target))
+
+    const allowManagement = second.set(grant('manage'))
+    const grantPeer = second.set(recipient(peer))
+
+    yield* coordination.set(grant('results', false))
+
+    yield* coordination.set(recipient(target, false))
+
+    yield* allowManagement
+
+    yield* grantPeer
+
+    expect(yield* coordination.access(source)).toEqual({ project, results: false, manage: true })
+    expect(yield* coordination.eligible(source)).toEqual([peer])
+
+    yield* coordination.set(grant('enabled', false))
+
+    expect(yield* Effect.flip(second.set(recipient(target)))).toMatchObject({
+      reason: 'InvalidSettings',
+    })
+
+    expect(yield* Effect.flip(second.set(grant('results')))).toMatchObject({
+      reason: 'InvalidSettings',
+    })
+
+    yield* second.set(recipient(peer, false))
+
+    expect(yield* coordination.get(project)).toMatchObject({
+      enabled: false,
+      results: false,
+      manage: true,
+      recipients: [],
+    })
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise))
+
+test('revokes a single start by origin without a global grant or a regrant on retry', () =>
+  Effect.gen(function* () {
+    const { source, target, create, coordination, filename } = yield* fixture
+    const peer = yield* create('peer')
+    const other = yield* create('other')
+
+    yield* coordination.set(enable)
+
+    yield* coordination.started(source, target)
+
+    yield* coordination.started(peer, other)
+
+    const revoke = (sender: ThreadId) =>
+      coordination.set({ project, change: { _tag: 'RevokeStart', source: sender, target } })
+
+    yield* revoke(peer)
+
+    expect(yield* coordination.get(project)).toMatchObject({
+      starts: [
+        { source, target },
+        { source: peer, target: other },
+      ],
+      recipients: [],
+    })
+
+    yield* revoke(source)
+
+    yield* revoke(source)
+
+    const reopened = makeCoordination(filename)
+
+    expect(yield* Effect.flip(reopened.started(source, target))).toMatchObject(unauthorized)
+    expect(yield* Effect.flip(reopened.access(source, target))).toMatchObject(unauthorized)
+    expect(yield* reopened.eligible(peer)).toEqual([other])
+
+    expect(yield* reopened.get(project)).toMatchObject({
+      starts: [{ source: peer, target: other }],
+      recipients: [],
+    })
+
+    yield* reopened.set(recipient(other))
+
+    yield* reopened.set({ project, change: { _tag: 'RevokeStart', source: peer, target: other } })
+
+    expect(yield* reopened.get(project)).toMatchObject({ starts: [], recipients: [other] })
+    expect(yield* Effect.flip(reopened.started(peer, other))).toMatchObject(unauthorized)
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise))
+
+test('ungroup rejects an old confirmation even when the member count is unchanged', () =>
+  Effect.gen(function* () {
+    const { source, target, create, coordination, filename } = yield* fixture
+    const other = yield* create('other')
+    const second = makeCoordination(filename)
+    const name = 'API'
+    const threads = [source, target]
+
+    const created = yield* coordination.group({ project, action: 'create', name, threads })
+    const group = created.groups[0]?.id ?? 'missing'
+    const confirmed = coordination.group({ project, action: 'ungroup', group, name, threads })
+
+    yield* second.group({ project, group, action: 'remove', threads: [target] })
+
+    expect(yield* Effect.flip(confirmed)).toMatchObject({ reason: 'InvalidSettings' })
+
+    yield* second.group({ project, group, action: 'add', threads: [other] })
+
+    expect(yield* Effect.flip(confirmed)).toMatchObject({ reason: 'InvalidSettings' })
+
+    expect((yield* coordination.get(project)).groups).toEqual([
+      { id: group, name, threads: [source, other] },
+    ])
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise))

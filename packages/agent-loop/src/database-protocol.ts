@@ -65,6 +65,7 @@ export type WorkspaceThreadRow = {
   readonly coordinator: string | null
   readonly archivedAt: number | null
   readonly pinnedAt: number | null
+  readonly threadGroup?: string | null
   readonly lastActivityAt: number | null
   readonly settledKind: string
   readonly completedSequence: number | null

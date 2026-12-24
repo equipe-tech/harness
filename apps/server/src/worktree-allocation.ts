@@ -197,20 +197,90 @@ const addLockedWorktree = ({ project, real, token }: Allocation, branch: string)
 const noFreeName = () =>
   new GitFailure({ args: ['worktree', 'add'], output: 'No free worktree name' })
 
-export const allocateWorktree = (
-  options: BranchChoice & {
-    readonly project: string
-    readonly base: string
-    readonly root: string
-    readonly reserved: (path: string) => Effect.Effect<boolean>
-  },
-) =>
+type NewWorktree = BranchChoice & {
+  readonly project: string
+  readonly base: string
+  readonly root: string
+  readonly reserved: (path: string) => Effect.Effect<boolean>
+  readonly allocation?: string | undefined
+}
+
+const registrationField = (entry: ReadonlyArray<string>, prefix: string) =>
+  entry.find((line) => line.startsWith(prefix))?.slice(prefix.length)
+
+const allocatedBranch = (options: NewWorktree, branch: string) =>
+  options.name === undefined
+    ? branch === options.automaticName || branch.startsWith(`${options.automaticName}-`)
+    : branch === options.name
+
+const placedWorktree = (
+  options: NewWorktree,
+  { path, head, token }: Allocation,
+  branch: string,
+) => ({
+  path,
+  automaticBranch: options.name === undefined ? { branch, head, token } : undefined,
+})
+
+const recoverAllocation = Effect.fnUntraced(function* (options: NewWorktree, owner: string) {
+  const { project, root, reserved } = options
+  const fs = yield* FileSystem.FileSystem
+  const token = placementToken(owner)
+
+  const entry = (yield* worktreeRegistrations(project)).find((lines) =>
+    lines.includes(`locked ${token}`),
+  )
+
+  const path = join(root, owner)
+
+  if (!entry) {
+    if (yield* fs.exists(path)) {
+      return yield* noFreeName()
+    }
+
+    return
+  }
+
+  const real = join(yield* fs.realPath(root), owner)
+  const head = registrationField(entry, 'HEAD ')
+  const branch = registrationField(entry, 'branch refs/heads/')
+
+  if (!branch || !head || !allocatedBranch(options, branch)) {
+    return yield* noFreeName()
+  }
+
+  if (entry[0] !== `worktree ${real}` || (yield* fs.realPath(path)) !== real) {
+    return yield* noFreeName()
+  }
+
+  const ref = `refs/heads/${branch}`
+  const allocation = { project, path, real, ref, head, token, claim: 'Created' } as const
+
+  if ((yield* reserved(path)) || !(yield* unchangedCheckout(allocation))) {
+    return yield* noFreeName()
+  }
+
+  yield* Effect.acquireRelease(Effect.void, () => releaseAllocation(allocation, reserved))
+
+  return placedWorktree(options, allocation, branch)
+})
+
+export const allocateWorktree = (options: NewWorktree) =>
   Effect.gen(function* () {
+    if (options.allocation) {
+      const recovered = yield* recoverAllocation(options, options.allocation)
+
+      if (recovered) {
+        return recovered
+      }
+    }
+
     const candidates = yield* branchCandidates(options)
     const slug = slugPart(options.name ?? '') || crypto.randomUUID()
 
     for (const { branch, suffix } of candidates) {
-      const location = yield* freeLocation(options.root, `${slug}${suffix}`, options.reserved)
+      const directory = options.allocation ?? `${slug}${suffix}`
+      const location = yield* freeLocation(options.root, directory, options.reserved)
 
       if (Option.isNone(location)) {
         continue
@@ -227,7 +297,7 @@ export const allocateWorktree = (
         `refs/heads/${options.base}`,
       ])
 
-      const token = placementToken()
+      const token = placementToken(options.allocation)
       const allocation = { project, path, real, ref, head, token, claim: 'Created' } as const
 
       yield* Effect.acquireRelease(createBranch(project, ref, head, token), () =>
@@ -236,10 +306,7 @@ export const allocateWorktree = (
 
       yield* addLockedWorktree(allocation, branch)
 
-      return {
-        path,
-        automaticBranch: options.name === undefined ? { branch, head, token } : undefined,
-      }
+      return placedWorktree(options, allocation, branch)
     }
 
     return yield* noFreeName()

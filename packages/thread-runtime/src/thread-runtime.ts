@@ -15,7 +15,7 @@ import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import { workerRolePrompt } from '@harness/agent-loop/worker-role'
 import { InputId, ThreadId } from '@harness/contracts/ids'
-import { ThreadSettings } from '@harness/contracts/thread-settings'
+import type { ThreadSettings } from '@harness/contracts/thread-settings'
 import type { WorkerRole } from '@harness/contracts/worker-role'
 import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
 import { closeLostCommandSessions } from '@harness/tools/command-session-closure'
@@ -34,26 +34,20 @@ import { storedTaskWorktrees } from './task-worktrees.ts'
 import { storedThreadArchives } from './thread-archives.ts'
 import type { ThreadArchives } from './thread-archives.ts'
 import { storedThreadBranches } from './thread-branches.ts'
-import type { AutomaticBranch, ThreadBranches } from './thread-branches.ts'
+import type { ThreadBranches } from './thread-branches.ts'
 import { onFindError, onUpdateError, ThreadCatalogError } from './thread-catalog-error.ts'
 import { migrateThreadCatalog } from './thread-catalog-schema.ts'
 import { storedThreadDeletions } from './thread-deletions.ts'
 import type { ThreadDeletions } from './thread-deletions.ts'
 import { storedThreadOrganization } from './thread-organization.ts'
 import type { ThreadOrganization } from './thread-organization.ts'
+import { StoredThread, storedThreadPlacement } from './thread-placement.ts'
 import { markSavedThreadRead } from './thread-read-sequence.ts'
 import { storedThreadSettings } from './thread-settings.ts'
 import type { ThreadSettingsOpenRun } from './thread-settings.ts'
 import { storedThreadStarts } from './thread-starts.ts'
 import { storedThreadStorage } from './thread-storage.ts'
 import { storedWorkspaceSettings } from './workspace-settings.ts'
-
-const StoredThread = Schema.Struct({
-  cwd: Schema.NonEmptyString,
-  systemPrompt: Schema.String,
-  ...ThreadSettings.fields,
-  account: Schema.NullOr(Schema.NonEmptyString),
-})
 
 export type StoredThread = typeof StoredThread.Type
 
@@ -81,15 +75,7 @@ const onSettingsError = (cause: SettingsError) =>
 export class ThreadCatalog extends Context.Service<
   ThreadCatalog,
   {
-    readonly create: (
-      thread: Omit<StoredThread, 'account'> & {
-        readonly startId?: ThreadId | undefined
-        readonly account?: string | undefined
-        readonly automaticBranch?: AutomaticBranch | undefined
-        readonly project?: string | undefined
-        readonly origin?: InputId | undefined
-      },
-    ) => Effect.Effect<ThreadId, ThreadCatalogError>
+    readonly create: ReturnType<typeof storedThreadPlacement>
     readonly prepareWorker: (
       id: ThreadId,
       coordinator: ThreadId,
@@ -225,22 +211,6 @@ const makeThreadCatalog = Effect.gen(function* () {
 
   yield* migrateThreadCatalog(sql)
 
-  const insert = SqlSchema.findOne({
-    Result: Schema.Struct({ id: ThreadId }),
-    Request: Schema.Struct({
-      id: ThreadId,
-      ...StoredThread.fields,
-      project: Schema.NullOr(Schema.String),
-      origin: Schema.NullOr(InputId),
-    }),
-    execute: ({ id, cwd, systemPrompt, model, thinking, speed, account, project, origin }) => sql`
-      INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, account, project, origin_input)
-      SELECT ${id}, ${cwd}, ${systemPrompt}, ${model}, ${thinking}, ${speed}, ${account}, ${project}, ${origin}
-      WHERE NOT EXISTS (SELECT 1 FROM thread_starts WHERE origin_input = ${origin} AND id <> ${id})
-      RETURNING id
-    `,
-  })
-
   const byOrigin = SqlSchema.findOneOption({
     Request: InputId,
     Result: Schema.Struct({ id: ThreadId }),
@@ -257,37 +227,7 @@ const makeThreadCatalog = Effect.gen(function* () {
   return ThreadCatalog.of({
     starts: storedThreadStarts(sql, savedProjects.includes),
     storage: storedThreadStorage(sql),
-    create: ({ startId, project, origin, account, automaticBranch, ...thread }) => {
-      const id = startId ?? ThreadId.make(crypto.randomUUID())
-
-      const save = insert({
-        id,
-        ...thread,
-        account: account ?? null,
-        project: project ?? null,
-        origin: origin ?? null,
-      })
-
-      const create =
-        automaticBranch === undefined
-          ? save
-          : sql.withTransaction(
-              Effect.andThen(
-                save,
-                record({
-                  ...automaticBranch,
-                  path: thread.cwd,
-                  project: project ?? thread.cwd,
-                  owner: id,
-                }),
-              ),
-            )
-
-      return create.pipe(
-        Effect.as(id),
-        Effect.mapError((cause) => new ThreadCatalogError({ operation: 'create', cause })),
-      )
-    },
+    create: storedThreadPlacement(sql, record),
     prepareWorker: (id, coordinator, task) => {
       const { cwd, systemPrompt, project, ...columns } = workerColumns(task)
       const { model, thinking, speed, prompt, readOnly } = columns

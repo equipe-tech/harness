@@ -2,6 +2,7 @@ import type { InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 
 import { callKey } from './cell-collection.ts'
+import { agentInputLabel } from './event-text.ts'
 import { continuationNote, retainedSessions, runNote } from './run-notes.ts'
 import type { RetainedSessions } from './run-notes.ts'
 import type {
@@ -45,8 +46,14 @@ const isResponseEvent = (event: ThreadEvent | undefined): event is ResponseEvent
   event.item._tag !== 'UserMessage' &&
   event.item._tag !== 'ToolResult'
 
-const inputMessage = (input: PendingInput): MessageEntry['message'] =>
-  input.continuation
+const inputMessage = (input: PendingInput): MessageEntry['message'] => {
+  const { origin } = input
+
+  if (origin) {
+    return { _tag: 'RunNote', origin, text: `${agentInputLabel(origin)}:\n${input.text}` }
+  }
+
+  return input.continuation
     ? { _tag: 'RunNote', text: continuationNote(input) }
     : {
         _tag: 'UserMessage',
@@ -54,6 +61,7 @@ const inputMessage = (input: PendingInput): MessageEntry['message'] =>
         attachments: input.attachments,
         mentions: input.mentions,
       }
+}
 
 const messageEntry = (
   event: ThreadEvent,
@@ -112,13 +120,33 @@ const addItem = (state: WindowState, event: ResponseEvent) => {
 
 const sessionsOf = (state: WindowState) => (state.sessions ??= retainedSessions(state.events))
 
+const projectedNote = (state: WindowState, event: ThreadEvent) => {
+  if (
+    event._tag === 'ToolCallFinished' &&
+    !event.nested &&
+    event.outcome._tag === 'InterruptedByRestart'
+  ) {
+    const recorded = state.events.findLast(
+      (candidate) =>
+        candidate._tag === 'ThreadRequested' &&
+        candidate.runId === event.runId &&
+        candidate.toolCallId === event.toolCallId &&
+        candidate.sequence < event.sequence,
+    )
+
+    return recorded && runNote(recorded, noSessions)
+  }
+
+  return runNote(event, event._tag === 'RunCancelled' ? sessionsOf(state) : noSessions)
+}
+
 const addNote = (state: WindowState, event: ThreadEvent) => {
   const { notice } = state
 
   const note =
     event._tag === 'ToolCallFinished' && event.sequence === notice?.sequence
       ? { runId: event.runId, message: { _tag: 'RunNote', text: notice.text } as const }
-      : runNote(event, event._tag === 'RunCancelled' ? sessionsOf(state) : noSessions)
+      : projectedNote(state, event)
 
   if (note) {
     state.entries.push(messageEntry(event, note.runId, note.message))
@@ -132,7 +160,7 @@ const addEvent = (state: WindowState, event: ThreadEvent) => {
     acceptInput(state, event)
   } else if (isResponseEvent(event)) {
     addItem(state, event)
-  } else if (event._tag !== 'ItemCompleted') {
+  } else if (event._tag !== 'ItemCompleted' && event._tag !== 'ThreadRequested') {
     addNote(state, event)
   }
 }

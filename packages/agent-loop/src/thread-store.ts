@@ -29,6 +29,8 @@ import { makeLogSearch } from './thread-log.ts'
 import { isReaderAdmissionFailure, ThreadStoreError } from './thread-store-error.ts'
 import { ToolFailure } from './tool-registry.ts'
 
+export { workspaceWaitIndex, workspaceWaitSequences } from './workspace-thread-waits.ts'
+
 export { workspaceStateTriggers } from './thread-workspace-state.ts'
 
 export { latestThreadAccount } from './event-schema.ts'

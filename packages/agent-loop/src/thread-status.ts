@@ -7,6 +7,7 @@ import { operationalState } from './history-lineage.ts'
 import { runTasksOf } from './operational-state.ts'
 import { foldRunTasks, runTaskLists } from './run-tasks.ts'
 import type { OpenTask, WorkerCall } from './run-tasks.ts'
+import { pendingThreadWaits } from './thread-coordination.ts'
 
 export const runLifecycleTags = [
   'InputAccepted',
@@ -121,11 +122,12 @@ export const projectPendingCalls = (
 ): ReadonlyArray<WorkerCall> =>
   projectOpenTasks(events, runId).flatMap(({ pending }) => (pending ? [pending] : []))
 
-export const latestResponseSequence = (events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
-  events.findLast(
-    (event) =>
-      (event._tag === 'ResponseEnded' || event._tag === 'ItemCompleted') && event.runId === runId,
-  )?.sequence ?? 0
+export { latestResponseSequence } from './thread-coordination.ts'
+
+export const waitsForRun = (
+  events: ReadonlyArray<ThreadEvent>,
+  runId = projectThreadRun(events).runId,
+) => pendingThreadWaits(events).filter((wait) => wait.runId === runId)
 
 export const runIsObserved = (
   events: ReadonlyArray<ThreadEvent>,
@@ -136,7 +138,8 @@ export const runIsObserved = (
   (run.runId !== undefined &&
     run.failure === undefined &&
     projectPendingQuestion(events, run.runId) === undefined &&
-    projectPendingCalls(events, run.runId).length > 0)
+    (projectPendingCalls(events, run.runId).length > 0 ||
+      waitsForRun(events, run.runId).length > 0))
 
 type ThreadStatus = Pick<
   ThreadDetail,
@@ -186,7 +189,9 @@ export const projectStopSequence = (
 
   if (
     last === undefined ||
-    events.some((event) => event._tag === 'InputQueued' && event.sequence > last.sequence)
+    events.some(
+      (event) => event._tag === 'InputQueued' && !event.origin && event.sequence > last.sequence,
+    )
   ) {
     return {}
   }

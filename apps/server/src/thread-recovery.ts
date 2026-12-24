@@ -95,17 +95,13 @@ const verifyCheckout = Effect.fnUntraced(function* (
   yield* verifyBranch(reclaim, saved, checkout)
 })
 
-export const recoverPlacedThread = Effect.fnUntraced(function* (
+export const recoverThreadCheckout = Effect.fnUntraced(function* (
   id: ThreadId,
   request: CreateThread,
   catalog: ThreadCatalog['Service'],
   execution: ThreadExecution['Service'],
   reclaim: WorktreeReclaim['Service'],
-): Effect.fn.Return<'Accepted' | 'Submit', WorkspaceError, Scope.Scope> {
-  if (yield* execution.acceptedInput({ ...request, id })) {
-    return 'Accepted'
-  }
-
+): Effect.fn.Return<void, WorkspaceError, Scope.Scope> {
   yield* reclaim.exclusive(
     Effect.gen(function* () {
       const saved = yield* catalog.find(id).pipe(Effect.mapError(unavailable))
@@ -115,6 +111,10 @@ export const recoverPlacedThread = Effect.fnUntraced(function* (
       }
 
       const thread = { ...saved.value, id }
+
+      if (thread.archivedAt !== null) {
+        return yield* new WorkspaceError({ reason: 'Archived' })
+      }
 
       if (
         thread.project &&
@@ -128,6 +128,4 @@ export const recoverPlacedThread = Effect.fnUntraced(function* (
       yield* verifyCheckout(reclaim, request, thread)
     }),
   )
-
-  return 'Submit'
 })

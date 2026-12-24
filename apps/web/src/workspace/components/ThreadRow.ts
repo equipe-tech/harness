@@ -45,6 +45,11 @@ export type ThreadRowActions<M> = {
 const rowAge = (thread: ThreadSummary, now: number | null) =>
   thread.lastActivityAt !== null && now !== null ? activityAge(thread.lastActivityAt, now) : null
 
+const rowTitle = (thread: ThreadSummary, tree: boolean) =>
+  tree && thread.group && thread.pinnedAt !== undefined
+    ? `${thread.title} · ${thread.group.name}`
+    : thread.title
+
 const avatar = <M>(h: Html.H<M>, thread: ThreadSummary) =>
   h.span
     .class('avatar')
@@ -163,6 +168,7 @@ const listedRow = <M>(
   badge: PullRequestBadge | undefined,
 ) => {
   const time = age !== null && h.span.class('row-age').children(age)
+  const title = rowTitle(thread, tree)
 
   const described = [
     thread.projectName,
@@ -185,13 +191,13 @@ const listedRow = <M>(
           type: 'button',
           'aria-current': selected ? 'true' : 'false',
           'data-status': thread.status,
-          title: `${thread.title} (${described})`,
+          title: `${title} (${described})`,
         })
         .on('click', actions.pickedThread(thread.id))
         .children(
           tree && h.span.class('tree-branch').attr('aria-hidden', 'true'),
           providerIcon(h, thread.provider),
-          h.span.class('thread-title').children(thread.title),
+          h.span.class('thread-title').children(title),
           badge && rowPullRequest(h, badge),
           ...(tree
             ? [thread.status === 'Idle' ? time : threadStatus(h, thread.status)]

@@ -1,0 +1,213 @@
+import type { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
+import type { TurnItem } from '@harness/contracts/turn-item'
+import { Context, Effect, HashSet, Option, Schema } from 'effect'
+
+import { callRecoveryDraft, emptyCallRecovery } from './call-recovery.ts'
+import type { CallRecovery } from './call-recovery.ts'
+import { callKey } from './cell-collection.ts'
+import { operationalState } from './history-lineage.ts'
+import { ToolFailure } from './tool-registry.ts'
+import type { ToolCallIdentity } from './tool-registry.ts'
+
+export class ThreadCoordination extends Context.Service<
+  ThreadCoordination,
+  {
+    readonly allowed: (thread: ThreadId, run: RunId) => Effect.Effect<boolean>
+    readonly execute: (
+      identity: ToolCallIdentity,
+      name: string,
+      args: Schema.Json,
+    ) => Effect.Effect<string, ToolFailure>
+  }
+>()('@harness/agent-loop/ThreadCoordination') {}
+
+export const executeCoordination = (
+  service: ThreadCoordination['Service'] | undefined,
+  identity: ToolCallIdentity,
+  name: string,
+  args: Schema.Json,
+) =>
+  Effect.gen(function* () {
+    if (!service || !(yield* service.allowed(identity.threadId, identity.runId))) {
+      return yield* new ToolFailure({ message: 'Thread coordination is unavailable for this run.' })
+    }
+
+    return yield* service.execute(identity, name, args)
+  })
+
+export const waitThreadName = 'wait_thread'
+export const WaitThread = Schema.Struct({ request: Schema.NonEmptyString })
+
+export const decodeThreadWait = Schema.decodeUnknownOption(WaitThread, {
+  onExcessProperty: 'error',
+})
+
+type ThreadWait = {
+  readonly runId: RunId
+  readonly toolCallId: ToolCallId
+  readonly request: string
+}
+
+const callsForHistory = (events: ReadonlyArray<ThreadEvent>) => {
+  const state = operationalState(events)
+
+  if (state) {
+    return state.calls
+  }
+
+  const calls = callRecoveryDraft(emptyCallRecovery)
+
+  events.forEach(calls.advance)
+
+  return calls.publish()
+}
+
+const waitArguments = (item: TurnItem | undefined) =>
+  item?._tag === 'ToolCall' && item.name === waitThreadName
+    ? decodeThreadWait(item.arguments)
+    : Option.none()
+
+function* openWaits({ items, live, ended }: CallRecovery) {
+  for (const [key, { latest }] of live) {
+    const { runId, toolCallId } = latest
+
+    if (latest.nested || HashSet.has(ended, runId)) {
+      continue
+    }
+
+    const call = items.get(key)?.at(-1)?.event
+    const args = waitArguments(call?.item)
+
+    if (call && Option.isSome(args)) {
+      yield {
+        responseId: call.responseId,
+        wait: { runId, toolCallId, request: args.value.request },
+      }
+    }
+  }
+}
+
+export const pendingThreadWaits = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<ThreadWait> =>
+  Array.from(openWaits(callsForHistory(events)), ({ wait }) => wait)
+
+export const latestResponseSequence = (events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
+  events.findLast(
+    (event) =>
+      (event._tag === 'ResponseEnded' || event._tag === 'ItemCompleted') && event.runId === runId,
+  )?.sequence ?? 0
+
+type WaitResult = {
+  readonly sequence: number
+  readonly cancelled: boolean
+  started?: number
+}
+
+const recordProgress = (
+  event: ThreadEvent,
+  results: Map<ToolCallId, WaitResult>,
+  since: number,
+) => {
+  if (event._tag === 'ToolCallFinished' && !event.nested && event.sequence > since) {
+    results.set(event.toolCallId, {
+      sequence: event.sequence,
+      cancelled: event.outcome._tag === 'Cancelled',
+    })
+  }
+
+  if (event._tag === 'ToolCallStarted' && !event.nested) {
+    const result = results.get(event.toolCallId)
+
+    if (result) {
+      result.started = event.sequence
+    }
+  }
+}
+
+const matchWait = (
+  { item, runId, responseId }: Extract<ThreadEvent, { _tag: 'ItemCompleted' }>,
+  results: Map<ToolCallId, WaitResult>,
+  since: number,
+) => {
+  if (item._tag !== 'ToolCall') {
+    return undefined
+  }
+
+  const { toolCallId } = item
+  const result = results.get(toolCallId)
+
+  results.delete(toolCallId)
+
+  if (result?.started === undefined || Option.isNone(waitArguments(item))) {
+    return undefined
+  }
+
+  return {
+    key: callKey(runId, toolCallId),
+    toolCallId,
+    responseId,
+    sequence: result.sequence,
+    cancelled: result.cancelled,
+    late: result.started < since && !result.cancelled,
+  }
+}
+
+export const unseenThreadWaits = (
+  events: ReadonlyArray<ThreadEvent>,
+  runId: RunId,
+  since: number,
+) => {
+  const results = new Map<ToolCallId, WaitResult>()
+  const replies = []
+
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]
+
+    if (!event || (event.sequence <= since && results.size === 0)) {
+      break
+    }
+
+    if (!('runId' in event) || event.runId !== runId) {
+      continue
+    }
+
+    if (event._tag === 'ItemCompleted') {
+      const reply = matchWait(event, results, since)
+
+      if (reply) {
+        replies.push(reply)
+      }
+    } else {
+      recordProgress(event, results, since)
+    }
+  }
+
+  return replies
+}
+
+export const threadWaitReady = (history: ReadonlyArray<ThreadEvent>, runId: RunId): boolean => {
+  const since = latestResponseSequence(history, runId)
+  const replies = unseenThreadWaits(history, runId, since)
+
+  if (replies.length === 0) {
+    return false
+  }
+
+  const calls = callsForHistory(history)
+
+  if (HashSet.has(calls.ended, runId)) {
+    return false
+  }
+
+  const blocked = new Set(
+    replies.flatMap(({ responseId, cancelled }) => (cancelled ? [responseId] : [])),
+  )
+
+  for (const { responseId, wait } of openWaits(calls)) {
+    if (wait.runId === runId) {
+      blocked.add(responseId)
+    }
+  }
+
+  return replies.some(({ responseId }) => !blocked.has(responseId))
+}

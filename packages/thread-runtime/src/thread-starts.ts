@@ -9,6 +9,7 @@ import { onFindError, onUpdateError } from './thread-catalog-error.ts'
 
 const Start = Schema.Struct({ id: ThreadId, request: Schema.fromJsonString(CreateThread) })
 const sameRequest = Schema.toEquivalence(CreateThread)
+const encodeRequest = Schema.encodeEffect(Start.fields.request)
 
 export const storedThreadStarts = (
   sql: SqlClient.SqlClient,
@@ -31,6 +32,88 @@ export const storedThreadStarts = (
       sql`SELECT id, request FROM thread_starts WHERE failure IS NULL ORDER BY started_at`,
   })
 
+  const clientOrigin = (origin: InputId) =>
+    sql<
+      | { readonly _tag: 'Conflict'; readonly id: ThreadId }
+      | { readonly _tag: 'Saved'; readonly id: ThreadId }
+    >`
+      WITH agent AS (SELECT id FROM agent_thread_starts WHERE origin_input = ${origin})
+      SELECT 'Conflict' AS _tag, id FROM agent
+      UNION ALL SELECT 'Saved', id FROM threads
+      WHERE origin_input = ${origin} AND NOT EXISTS (SELECT 1 FROM agent)
+    `.pipe(
+      Effect.map(([row]) => row),
+      Effect.mapError(onFindError),
+    )
+
+  const agent = SqlSchema.findOneOption({
+    Request: Schema.Struct({ id: ThreadId, origin: InputId }),
+    Result: Schema.Struct({
+      id: ThreadId,
+      origin: InputId,
+      allocation: Schema.NullOr(Schema.String.check(Schema.isUUID(4))),
+      digest: Schema.NullOr(Schema.NonEmptyString),
+      placed: Schema.BooleanFromBit,
+    }),
+    execute: ({ id, origin }) => sql`
+      SELECT id, origin_input AS origin, allocation, request_digest AS digest,
+        EXISTS (SELECT 1 FROM threads WHERE id = ${id} AND origin_input = ${origin} AND coordinator IS NULL) AS placed
+      FROM agent_thread_starts
+      WHERE id = ${id} OR origin_input = ${origin}
+    `,
+  })
+
+  const reserveAgent = Effect.fnUntraced(
+    function* (id: ThreadId, request: CreateThread) {
+      const origin = request.inputId
+      const previous = Option.getOrUndefined(yield* agent({ id, origin }))
+
+      const digest = new Bun.CryptoHasher('sha256')
+        .update(yield* encodeRequest(request))
+        .digest('hex')
+
+      if (previous) {
+        if (previous.id !== id || previous.origin !== origin) {
+          return { _tag: 'Conflict' } as const
+        }
+
+        if (previous.allocation === null) {
+          return previous.placed ? ({ _tag: 'Saved' } as const) : ({ _tag: 'NotFound' } as const)
+        }
+
+        if (previous.digest !== digest) {
+          return { _tag: 'Conflict' } as const
+        }
+
+        return { _tag: 'Recover', allocation: previous.allocation } as const
+      }
+
+      const occupied = yield* sql`
+        SELECT 1 FROM thread_starts WHERE id = ${id} OR origin_input = ${origin}
+        UNION ALL SELECT 1 FROM threads WHERE id = ${id} OR origin_input = ${origin}
+      `
+
+      if (occupied.length) {
+        return { _tag: 'Conflict' } as const
+      }
+
+      if (!(yield* hasProject(request.project))) {
+        return { _tag: 'NotFound' } as const
+      }
+
+      const allocation = crypto.randomUUID()
+
+      yield* sql`
+        INSERT INTO agent_thread_starts (id, origin_input, allocation, request_digest)
+        VALUES (${id}, ${origin}, ${allocation}, ${digest})
+      `
+
+      return { _tag: 'Start', allocation } as const
+    },
+    sql.withTransaction,
+    Effect.mapError(onUpdateError),
+  )
+
   const reserve = Effect.fnUntraced(
     function* (request: CreateThread) {
       const existing = yield* find(request.inputId)
@@ -51,12 +134,10 @@ export const storedThreadStarts = (
         return { _tag: 'Start' as const, id }
       }
 
-      const [saved] = yield* sql<{ readonly id: ThreadId }>`
-        SELECT id FROM threads WHERE origin_input = ${request.inputId}
-      `
+      const saved = yield* clientOrigin(request.inputId)
 
       if (saved) {
-        return { _tag: 'Saved' as const, id: saved.id }
+        return saved
       }
 
       if (!(yield* hasProject(request.project))) {
@@ -79,6 +160,8 @@ export const storedThreadStarts = (
 
   return {
     reserve,
+    reserveAgent,
+    clientOrigin,
     sameRequest,
     unfinished: unfinished(undefined).pipe(Effect.mapError(onFindError)),
     settle: (id: ThreadId, failure: WorkspaceError['reason'] | null) =>

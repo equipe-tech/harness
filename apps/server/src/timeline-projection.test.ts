@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test'
 
-import { CellId, InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
-import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { ThreadEvent } from '@harness/contracts/thread-event'
+import type { ThreadEventData } from '@harness/contracts/thread-event'
+import { diffTimeline, patchTimeline } from '@harness/contracts/timeline-patch'
+import { Schema } from 'effect'
 
 import { makeTimelineProjection } from './timeline-projection.ts'
 import { projectWork } from './timeline.ts'
@@ -92,6 +95,118 @@ test('each appended event projects the same timeline as a full read', () => {
 
     expect(project(history)).toEqual(projectWork(history))
   }
+})
+
+test('late progress and closure patch only the original request across compaction and sealed runs', () => {
+  const target = ThreadId.make('client')
+  const request = InputId.make('check')
+  const another = InputId.make('review')
+  const targetRun = RunId.make('target-run')
+  const progress = { _tag: 'ThreadRequestProgress', request, targetRun } as const
+
+  const events: ReadonlyArray<ThreadEventData> = [
+    ...turn(firstRun, 'Verify'),
+    {
+      _tag: 'ThreadRequested',
+      runId: firstRun,
+      toolCallId: script,
+      request,
+      target,
+      text: 'Check',
+      notify: true,
+    },
+    {
+      _tag: 'ThreadRequested',
+      runId: firstRun,
+      toolCallId: check,
+      request: another,
+      target,
+      text: 'Review',
+      notify: false,
+    },
+    ...answer(firstRun),
+    ...turn(secondRun, 'Continue'),
+    {
+      _tag: 'HistoryCompacted',
+      runId: secondRun,
+      reason: 'Trigger',
+      firstKept: 8,
+      summary: 'Previous work',
+      excerpts: [],
+      dropped: 7,
+    },
+    { ...progress, status: 'running' },
+    ...answer(secondRun),
+    ...turn(thirdRun, 'New run'),
+    { ...progress, status: 'waiting' },
+    {
+      _tag: 'ThreadRequestClosed',
+      request,
+      status: 'completed',
+      answer: 'Private answer',
+      targetRun,
+    },
+    { ...progress, status: 'running' },
+    { _tag: 'ThreadRequestClosed', request: another, status: 'taken_over' },
+    ...answer(thirdRun),
+    ...turn(RunId.make('fourth'), 'After closure'),
+    { ...progress, status: 'waiting' },
+  ]
+
+  const history = Schema.decodeUnknownSync(Schema.Array(ThreadEvent))(
+    events.map((event, index) => ({ ...event, sequence: index + 1, recordedAt: null })),
+  )
+
+  const project = makeTimelineProjection()
+  const base = project(history.slice(0, 10)).timeline
+  const running = project(history.slice(0, 11)).timeline
+  const sealed = project(history.slice(0, 16)).timeline
+  const waiting = project(history.slice(0, 17)).timeline
+  const updated = project(history.slice(0, 18)).timeline
+
+  const row = {
+    _tag: 'ThreadRequest',
+    sequence: 3,
+    request,
+    target,
+    text: 'Check',
+    sentAt: null,
+  } as const
+
+  expect(base[1]).toEqual({ ...row, status: 'queued' })
+
+  expect(sealed[1]).toEqual({ ...row, status: 'running' })
+
+  for (const [before, after, status] of [
+    [base, running, 'running'],
+    [sealed, waiting, 'waiting'],
+    [waiting, updated, 'completed'],
+  ] as const) {
+    const patch = diffTimeline(before, after)
+
+    expect(patch).toEqual([{ _tag: 'Entries', at: 1, remove: 1, insert: [{ ...row, status }] }])
+    expect(patchTimeline(before, patch)).toEqual(after)
+  }
+
+  expect(updated[2]).toEqual({
+    _tag: 'ThreadRequest',
+    sequence: 4,
+    request: another,
+    target,
+    text: 'Review',
+    sentAt: null,
+    status: 'queued',
+  })
+
+  expect(project(history.slice(0, 19)).timeline).toEqual(updated)
+
+  const afterClosure = project(history.slice(0, -1))
+
+  const final = project(history)
+
+  expect(final.timeline).toEqual(afterClosure.timeline)
+  expect(final.timeline[2]).toMatchObject({ request: another, status: 'taken_over' })
+  expect(final).toEqual(projectWork(history))
 })
 
 test('a failed wait from a newer run stays hidden behind the tool of the sealed cell', () => {

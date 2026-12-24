@@ -8,6 +8,7 @@ import {
   WatchBackgroundLog,
 } from './background-command.ts'
 import { checkoutRpcs } from './checkout-rpc.ts'
+import { CoordinationSettings, GroupThreads, SetCoordination } from './coordination.ts'
 import { GitHubSignIn, GitHubStatus } from './github-connection.ts'
 import { GitHubPreview, GitHubRemote, GitHubTarget } from './github-links.ts'
 import {
@@ -259,6 +260,21 @@ const GitHubRepositoryRequest = Schema.UndefinedOr(
 export const WorkspaceRpc = RpcGroup.make(
   ...checkoutRpcs,
   ...memoryRpcs,
+  Rpc.make('GetCoordination', {
+    payload: { project: CoordinationSettings.fields.project },
+    success: CoordinationSettings,
+    error: WorkspaceError,
+  }),
+  Rpc.make('SetCoordination', {
+    payload: SetCoordination,
+    success: CoordinationSettings,
+    error: WorkspaceError,
+  }).annotate(Rpc.ParseOptions, { onExcessProperty: 'error' }),
+  Rpc.make('GroupThreads', {
+    payload: GroupThreads,
+    success: CoordinationSettings,
+    error: WorkspaceError,
+  }).annotate(Rpc.ParseOptions, { onExcessProperty: 'error' }),
   DeleteBackgroundCommand,
   GetThreadAlertPreviews,
   StopBackgroundCommands,

@@ -52,19 +52,71 @@ export const sidebarLists = ({ threads }: Workspace, archives: SidebarOrderState
   }
 }
 
+type Section = {
+  readonly key: string
+  readonly name: string
+  readonly count: number
+  readonly collapsed: boolean
+  readonly subgroup: boolean
+  readonly threads: ReadonlyArray<ThreadSummary>
+}
+
+const groupKey = (project: string, id: string) => JSON.stringify([project, id])
+
+const threadGroup = (
+  project: string,
+  id: string,
+  rows: ReadonlyArray<ThreadSummary>,
+  hidden: ReadonlySet<string>,
+): Section => {
+  const key = groupKey(project, id)
+  const collapsed = hidden.has(key)
+
+  return {
+    key,
+    name: rows[0]?.group?.name ?? id,
+    count: rows.length,
+    collapsed,
+    subgroup: true,
+    threads: collapsed ? [] : rows.filter((thread) => thread.pinnedAt === undefined),
+  }
+}
+
 export const projectGroups = (
   threads: ReadonlyArray<ThreadSummary>,
   preview: boolean,
   collapsed: ReadonlyArray<string>,
-) =>
-  Array.from(
-    Map.groupBy(threads, (thread) => thread.project),
-    ([project, members]) => ({
-      project,
-      threads: pinnedFirst(members),
-      collapsed: collapsed.includes(project) !== (preview && project === 'atlas-api'),
-    }),
-  )
+) => {
+  const sections: Array<Section> = []
+  const hidden = new Set(collapsed)
+
+  for (const [project, members] of Map.groupBy(threads, (thread) => thread.project)) {
+    const closed = hidden.has(project) !== (preview && project === 'atlas-api')
+    const ordered = closed ? [] : pinnedFirst(members)
+    const groups = Map.groupBy(ordered, (thread) => thread.group?.id)
+
+    sections.push({
+      key: project,
+      name: members[0]?.projectName ?? project,
+      count: members.length,
+      collapsed: closed,
+      subgroup: false,
+      threads: ordered.filter(
+        (thread) =>
+          thread.group === undefined ||
+          (thread.pinnedAt !== undefined && !hidden.has(groupKey(project, thread.group.id))),
+      ),
+    })
+
+    for (const [id, rows] of groups) {
+      if (id !== undefined) {
+        sections.push(threadGroup(project, id, rows, hidden))
+      }
+    }
+  }
+
+  return sections
+}
 
 export const statusGroups = (threads: ReadonlyArray<ThreadSummary>) => {
   const groups = Map.groupBy(threads, (thread) => thread.status)
@@ -80,7 +132,9 @@ export const searchMatches = (threads: ReadonlyArray<ThreadSummary>, value: stri
   const query = value.trim().toLowerCase()
 
   return threads.filter((thread) =>
-    `${thread.title} ${thread.projectName}`.toLowerCase().includes(query),
+    `${thread.title} ${thread.projectName} ${thread.group?.name ?? ''}`
+      .toLowerCase()
+      .includes(query),
   )
 }
 
@@ -93,8 +147,8 @@ export const sidebarOrder = (workspace: Workspace, state: SidebarOrderState) => 
 
   switch (state.view) {
     case 'Threads':
-      return projectGroups(live, workspace.preview, state.collapsed).flatMap((group) =>
-        group.collapsed ? [] : group.threads,
+      return projectGroups(live, workspace.preview, state.collapsed).flatMap(
+        (group) => group.threads,
       )
     case 'Activity':
       return statusGroups(live).flatMap((group) => group.threads)

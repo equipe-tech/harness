@@ -2,6 +2,7 @@ import { homedir } from 'node:os'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
+import type { ThreadCoordination } from '@harness/agent-loop/thread-coordination'
 import { ReaderPriority, serverDatabase } from '@harness/agent-loop/thread-database'
 import { activeRun } from '@harness/agent-loop/thread-projections'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
@@ -34,6 +35,8 @@ import {
 } from 'effect'
 import type { Cause } from 'effect'
 
+import { makeAgentSubmissions, pauseFailedWait } from './agent-delivery.ts'
+import type { AgentDelivery } from './agent-delivery.ts'
 import { makeBackgroundCompletions } from './background-completions.ts'
 import type { CheckoutAccess } from './checkout-access.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
@@ -45,11 +48,9 @@ import { threadAttachments } from './thread-attachments.ts'
 import {
   attemptReads,
   cancelledBy,
-  clientSubmission,
   isAnswered,
-  joinAttempt,
   makeContinuations,
-  needsAttempt,
+  prepareAttempt,
   reject,
   rejection,
   runAttempt,
@@ -59,8 +60,8 @@ import {
   submitReply,
   threadOf,
 } from './thread-attempt.ts'
-import type { Attempt, InputOptions } from './thread-attempt.ts'
-import { makeThreadCancellation } from './thread-cancellation.ts'
+import type { Attempt } from './thread-attempt.ts'
+import { makeThreadCancellation, registerRunOwner } from './thread-cancellation.ts'
 import type { RunOwner } from './thread-cancellation.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import type { ThreadChanges } from './thread-changes.ts'
@@ -71,39 +72,43 @@ import type { automaticThreadTitle } from './thread-naming.ts'
 import { executionObserver, makeThreadOutputs } from './thread-outputs.ts'
 import type { ThreadTail } from './thread-outputs.ts'
 import { threadSettingsUpdate } from './thread-settings-update.ts'
+import { clientSubmission, makeSubmission } from './thread-submission.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import type { WorktreeReclaim } from './worktree-reclaim.ts'
 
 export class ThreadExecution extends Context.Service<
   ThreadExecution,
-  ReturnType<typeof threadAttachments> & {
-    readonly changes: ThreadChanges
-    readonly background?: CommandSessions['Service']['background']
-    readonly checkout: CheckoutAccess
-    readonly tail: (id: ThreadId) => ThreadTail | undefined
-    readonly acceptedInput: (request: SubmitThreadInput) => Effect.Effect<boolean, WorkspaceError>
-    readonly submit: (
-      request: SubmitThreadInput,
-      mentions?: ReadonlyArray<Mention>,
-    ) => Effect.Effect<InputId, WorkspaceError>
-    readonly submitReply: (
-      request: SubmitThreadInput,
-      reopen: Effect.Effect<void, WorkspaceError>,
-    ) => ReturnType<typeof submitReply>
-    readonly cancel: (id: ThreadId, runId: RunId) => Effect.Effect<void, WorkspaceError>
-    readonly setQuotaResume: (request: SetQuotaResume) => Effect.Effect<void, WorkspaceError>
-    readonly continueWithModel: (request: ContinueWithModel) => Effect.Effect<void, WorkspaceError>
-    readonly cancelInput: (id: ThreadId, inputId: InputId) => Effect.Effect<void, WorkspaceError>
-    readonly follow: (request: FollowThread) => Stream.Stream<ThreadOutput, WorkspaceError>
-    readonly updateSettings: (
-      request: UpdateThreadSettings,
-    ) => Effect.Effect<void, WorkspaceError | ThreadSettingsError>
-    readonly closeCommandSessions: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<void>
-    readonly releaseTaskWorktrees?: (coordinator: ThreadId) => Effect.Effect<void>
-    readonly withIdleCheckout: CommandSessions['Service']['withIdleCheckout']
-    readonly activeRuns: Effect.Effect<number>
-    readonly working: Stream.Stream<boolean>
-  }
+  ReturnType<typeof threadAttachments> &
+    AgentDelivery & {
+      readonly changes: ThreadChanges
+      readonly background?: CommandSessions['Service']['background']
+      readonly checkout: CheckoutAccess
+      readonly tail: (id: ThreadId) => ThreadTail | undefined
+      readonly acceptedInput: (request: SubmitThreadInput) => Effect.Effect<boolean, WorkspaceError>
+      readonly submit: (
+        request: SubmitThreadInput,
+        mentions?: ReadonlyArray<Mention>,
+      ) => Effect.Effect<InputId, WorkspaceError>
+      readonly submitReply: (
+        request: SubmitThreadInput,
+        reopen: Effect.Effect<void, WorkspaceError>,
+      ) => ReturnType<typeof submitReply>
+      readonly cancel: (id: ThreadId, runId: RunId) => Effect.Effect<void, WorkspaceError>
+      readonly setQuotaResume: (request: SetQuotaResume) => Effect.Effect<void, WorkspaceError>
+      readonly continueWithModel: (
+        request: ContinueWithModel,
+      ) => Effect.Effect<void, WorkspaceError>
+      readonly cancelInput: (id: ThreadId, inputId: InputId) => Effect.Effect<void, WorkspaceError>
+      readonly follow: (request: FollowThread) => Stream.Stream<ThreadOutput, WorkspaceError>
+      readonly updateSettings: (
+        request: UpdateThreadSettings,
+      ) => Effect.Effect<void, WorkspaceError | ThreadSettingsError>
+      readonly closeCommandSessions: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<void>
+      readonly releaseTaskWorktrees?: (coordinator: ThreadId) => Effect.Effect<void>
+      readonly withIdleCheckout: CommandSessions['Service']['withIdleCheckout']
+      readonly activeRuns: Effect.Effect<number>
+      readonly working: Stream.Stream<boolean>
+    }
 >()('@harness/server/ThreadExecution') {
   static readonly readOnly = Layer.succeed(ThreadExecution, {
     changes: makeThreadChanges(),
@@ -140,6 +145,7 @@ export const threadExecutionLayer = <E>(
   quota?: QuotaSources,
   trackOverride?: typeof trackThreadRun,
   recovery?: WorktreeReclaim['Service']['recovery'],
+  coordination?: ThreadCoordination['Service'],
 ) =>
   Layer.effect(
     ThreadExecution,
@@ -151,7 +157,6 @@ export const threadExecutionLayer = <E>(
       const ownerTurns = yield* RcMap.make({ lookup: (_id: ThreadId) => Semaphore.make(1) })
       const pauses = makePausedRunHolds<Attempt>()
       const owners = new Map<ThreadId, RunOwner>()
-      const wakes = new Set<ThreadId>()
       const outputs = makeThreadOutputs()
       const storage = yield* serverDatabase(database)
       const changes = makeThreadChanges(yield* Clock.currentTimeMillis, storage?.subscribeHistory)
@@ -178,6 +183,7 @@ export const threadExecutionLayer = <E>(
         home,
         runtimeLoop,
         catalogLayer,
+        coordination,
       )
 
       const checkDirectory = recovery?.ensure ?? environment.workingDirectory
@@ -242,15 +248,15 @@ export const threadExecutionLayer = <E>(
 
           const thread = { ...found.value, id }
 
-          yield* checkDirectory(thread)
+          if (!(yield* prepareAttempt(database, thread, first, checkDirectory(thread)))) {
+            return
+          }
 
-          const context = yield* environment.runtime(found.value)
+          const context = yield* environment.runtime(thread)
           const loop = Context.get(context, AgentLoop)
 
           const inbox =
-            found.value.coordinator === null
-              ? yield* Queue.unbounded<Attempt, Cause.Done>()
-              : undefined
+            thread.coordinator === null ? yield* Queue.unbounded<Attempt, Cause.Done>() : undefined
 
           if (inbox !== undefined) {
             yield* Effect.addFinalizer(() =>
@@ -260,16 +266,12 @@ export const threadExecutionLayer = <E>(
             )
           }
 
-          owners.set(id, {
-            cancel: (runId) => loop.cancel(id, runId),
-            cancelInput: (inputId) => loop.cancelInput(id, inputId),
-            withdrawInput: (inputId) => loop.withdrawInput(id, inputId),
-          })
+          yield* registerRunOwner(owners, id, loop)
 
           while (true) {
             const { current } = owner
 
-            const run = attempt(current, found.value).pipe(
+            const run = attempt(current, thread).pipe(
               Effect.provideContext(context),
               Effect.exit,
               Effect.flatMap((exit) => settle(current, exit, inbox, current !== first)),
@@ -301,7 +303,23 @@ export const threadExecutionLayer = <E>(
 
             owner.current = next.value
           }
-        }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(() => owners.delete(id))))
+        }).pipe(
+          Effect.tapError((error) => {
+            const { current } = owner
+
+            return current._tag === 'Continuation' &&
+              current.agentWait &&
+              !Deferred.isDoneUnsafe(current.started) &&
+              error instanceof WorkspaceError &&
+              error.reason !== 'Busy' &&
+              error.reason !== 'Unavailable' &&
+              error.reason !== 'NotFound' &&
+              error.reason !== 'Archived'
+              ? pauseFailedWait(database, id, error, current.agentWait)
+              : Effect.void
+          }),
+          Effect.scoped,
+        )
 
       const start = (first: Attempt): Effect.Effect<void> => {
         const id = threadOf(first)
@@ -327,9 +345,7 @@ export const threadExecutionLayer = <E>(
 
               yield* tasks.wake
 
-              if (wakes.delete(id)) {
-                yield* resume(id)
-              }
+              yield* wake(id)
 
               ownershipChanged(id)
             }),
@@ -352,49 +368,11 @@ export const threadExecutionLayer = <E>(
         return inbox !== undefined && Queue.offerUnsafe(inbox, next) ? Effect.void : start(next)
       }
 
-      const { continuation, resume } = makeContinuations(schedule, attempts, wakes)
+      const { continuation, resume, wake } = makeContinuations(schedule, attempts)
 
-      const submit = (
-        request: SubmitThreadInput,
-        account?: string,
-        mentions?: ReadonlyArray<Mention>,
-        options: InputOptions = {},
-      ) =>
-        Effect.uninterruptibleMask((restore) =>
-          Effect.gen(function* () {
-            const thread = yield* storedThread(database, request.id)
+      const submit = makeSubmission(database, attempts, schedule)
 
-            if (Option.isNone(thread)) {
-              return yield* new WorkspaceError({ reason: 'NotFound' })
-            }
-
-            const saved = yield* savedReceipt(database, request)
-
-            const current = attempts.get(request.id)
-
-            if (Option.isSome(saved) && !needsAttempt(saved.value, thread.value, current)) {
-              return { inputId: saved.value.inputId, started: false }
-            }
-
-            if (current) {
-              const inputId = yield* restore(joinAttempt(current, request))
-
-              return { inputId, started: false }
-            }
-
-            const accepted = Deferred.makeUnsafe<InputId, WorkspaceError>()
-
-            if (Option.isSome(saved) && saved.value.resume === 'Answer') {
-              Deferred.doneUnsafe(accepted, Effect.succeed(saved.value.inputId))
-            }
-
-            yield* schedule({ _tag: 'Input', request, account, mentions, ...options, accepted })
-
-            return { inputId: yield* restore(Deferred.await(accepted)), started: true }
-          }),
-        )
-
-      const { cancelRun, cancelInput, withdrawInput } = makeThreadCancellation({
+      const { cancelRun, cancelInput, withdrawInput, cancelAgent } = makeThreadCancellation({
         database,
         fs,
         owner: (id) => owners.get(id),
@@ -403,8 +381,10 @@ export const threadExecutionLayer = <E>(
         ownershipChanged,
       })
 
+      const agentBusy = (id: ThreadId) => attempts.has(id) || owners.has(id)
+
       const completions = yield* makeBackgroundCompletions(database, environment.background, {
-        owned: (id) => attempts.has(id) || owners.has(id),
+        owned: agentBusy,
         submit,
         changes,
       })
@@ -459,6 +439,26 @@ export const threadExecutionLayer = <E>(
         background: environment.background,
         changes,
         tail: outputs.tail,
+        agentBusy,
+        ...makeAgentSubmissions(agentBusy, schedule),
+        resumeAgent: (id, wake = 'Pending') =>
+          Effect.suspend(() =>
+            agentBusy(id) || pauses.inbox(id)
+              ? Effect.void
+              : Effect.flatMap(continuation(id, undefined, wake), Deferred.await),
+          ),
+        cancelAgent: (id, inputId) =>
+          cancel(
+            Effect.gen(function* () {
+              const result = yield* cancelAgent(id, inputId)
+
+              if (Option.isSome(result)) {
+                tasks.taskFinished(id, result.value.runId)
+
+                yield* tasks.wake
+              }
+            }),
+          ),
         acceptedInput: (request) =>
           savedReceipt(database, request).pipe(
             command,

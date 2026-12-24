@@ -50,7 +50,7 @@ import { closedWorkerPanel, WorkerPanel } from './workspace/worker-panel.ts'
 
 export const AppMessage = UiSchema.TaggedEnum({
   ...pullRequestMessages,
-  PickedThread: { id: ThreadId },
+  PickedThread: { id: ThreadId, from: Schema.optionalKey(ThreadId) },
   HoveredThread: { id: Schema.NullOr(ThreadId) },
   ExpiredPreviousThread: { id: ThreadId },
   RestoredThreadFromHistory: { id: Schema.NullOr(ThreadId) },

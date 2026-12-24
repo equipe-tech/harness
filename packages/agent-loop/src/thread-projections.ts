@@ -3,6 +3,7 @@ import type {
   ResponseDecision,
   ThreadEvent,
   ThreadEventData,
+  ThreadOrigin,
 } from '@harness/contracts/thread-event'
 import type { TurnItem } from '@harness/contracts/turn-item'
 import { Function, HashMap, Option } from 'effect'
@@ -13,7 +14,12 @@ import { contextProjection } from './context-prefix.ts'
 import { appendHistory, operationalState } from './history-lineage.ts'
 import { commandDraft } from './operational-state.ts'
 import type { OperationalState } from './operational-state.ts'
-import { projectPendingCalls, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
+import {
+  projectPendingCalls,
+  projectPendingQuestion,
+  projectThreadRun,
+  waitsForRun,
+} from './thread-status.ts'
 import { toolProgress } from './tool-history.ts'
 import type { ModelToolResult } from './tool-history.ts'
 
@@ -30,7 +36,12 @@ export type ModelMessage =
   | (Extract<TurnItem, { _tag: 'ToolResult' }> &
       ModelToolResult &
       Pick<Extract<ResponseItem, { _tag: 'ToolCall' }>, 'format'>)
-  | { readonly _tag: 'RunNote'; readonly text: string; readonly memory?: true }
+  | {
+      readonly _tag: 'RunNote'
+      readonly text: string
+      readonly memory?: true
+      readonly origin?: ThreadOrigin
+    }
   | {
       readonly _tag: 'ModelResponse'
       readonly responseId: ResponseId
@@ -175,6 +186,22 @@ export const submittedInput = (events: ReadonlyArray<ThreadEvent>, inputId: Inpu
   )
 }
 
+export const userStartedRun = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
+  const state = operationalState(events)
+
+  const first = state
+    ? Option.getOrUndefined(HashMap.get(state.accepted, runId))?.[0]?.event
+    : events.find((event) => event._tag === 'InputAccepted' && event.runId === runId)
+
+  if (first?._tag !== 'InputAccepted') {
+    return false
+  }
+
+  const input = submittedInput(events, first.inputId)
+
+  return input?._tag === 'InputQueued' && !input.origin && !input.background && !input.continuation
+}
+
 export const isQueuedInput = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) =>
   operationalState(events)?.queued.has(inputId) ??
   events.findLast(
@@ -212,11 +239,33 @@ const queuedInput = (events: ReadonlyArray<ThreadEvent>) => {
   return { queued, accountChange }
 }
 
+export const hasQueuedUserInput = (events: ReadonlyArray<ThreadEvent>) =>
+  Array.from(queuedInput(events).queued.values()).some((entry) => !entry.origin)
+
 export const pendingInput = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<PendingInput> => {
   const { queued, accountChange } = queuedInput(events)
   const pending = [...queued.values()]
 
   return pending.some(({ sequence }) => sequence > accountChange) ? pending : []
+}
+
+export type RunAdmission = 'NonAgent' | { readonly agent: InputId }
+
+export const initialRunInput = (events: ReadonlyArray<ThreadEvent>, admission?: RunAdmission) => {
+  const pending = pendingInput(events)
+  const first = pending.find((entry) => !entry.origin)
+
+  if (typeof admission === 'object') {
+    return first ? [] : pending.filter((entry) => entry.inputId === admission.agent)
+  }
+
+  if (!first) {
+    return admission ? [] : pending.slice(0, 1)
+  }
+
+  return pending.filter(
+    (entry) => entry === first || (!entry.origin && entry.delivery === 'Interrupt'),
+  )
 }
 
 export const openCommandSessions = (events: ReadonlyArray<ThreadEvent>) => {
@@ -236,12 +285,15 @@ export const openCommandSessions = (events: ReadonlyArray<ThreadEvent>) => {
 }
 
 const parkedCalls = (events: ReadonlyArray<ThreadEvent>) => {
-  const question = projectPendingQuestion(events)
+  const { runId } = projectThreadRun(events)
+  const question = projectPendingQuestion(events, runId)
 
   return new Set(
-    [...(question ? [question] : []), ...projectPendingCalls(events)].map(({ runId, toolCallId }) =>
-      callKey(runId, toolCallId),
-    ),
+    [
+      ...(question ? [question] : []),
+      ...projectPendingCalls(events, runId),
+      ...waitsForRun(events, runId),
+    ].map(({ runId, toolCallId }) => callKey(runId, toolCallId)),
   )
 }
 

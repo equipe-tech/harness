@@ -30,6 +30,39 @@ const input: ReadonlyArray<ThreadEventData> = [
   { _tag: 'InputAccepted', runId, inputId: InputId.make('timeline-input') },
 ]
 
+test('keeps the sender on a queued agent outcome until acceptance or withdrawal', () => {
+  const origin = {
+    thread: ThreadId.make('client'),
+    request: InputId.make('review'),
+    kind: 'Outcome',
+  } as const
+
+  const inputId = InputId.make('notification')
+  const text = 'Contract checked.'
+
+  const queued = {
+    _tag: 'InputQueued',
+    inputId,
+    origin,
+    text,
+    attachments: [],
+    mentions: [],
+    delivery: 'FollowUp',
+  } as const
+
+  const message = { _tag: 'Message', inputId, text, role: 'Agent', origin } as const
+
+  expect(projectWork(history([queued])).timeline).toEqual([
+    { ...message, sequence: 1, sentAt: 100, queued: true },
+  ])
+
+  expect(
+    projectWork(history([queued, { _tag: 'InputAccepted', inputId, runId }])).timeline,
+  ).toEqual([{ ...message, sequence: 2, sentAt: 200 }])
+
+  expect(projectWork(history([queued, { _tag: 'InputWithdrawn', inputId }])).timeline).toEqual([])
+})
+
 const interrupt = (inputId: InputId): ThreadEventData => ({
   _tag: 'InputQueued',
   attachments: [],

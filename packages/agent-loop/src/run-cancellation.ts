@@ -5,9 +5,10 @@ import { Context, Effect, Option, Ref } from 'effect'
 
 import { recoverRun } from './run-recovery.ts'
 import { closeOpenTasks } from './task-delegation.ts'
-import { activeRun, isQueuedInput } from './thread-projections.ts'
+import { activeRun, isQueuedInput, submittedInput } from './thread-projections.ts'
 import { projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
+import { cancelThreadWaits } from './thread-waits.ts'
 
 export type CancelledRun = {
   readonly runId: RunId
@@ -55,7 +56,7 @@ export const recordRunCancellation = (
 ) => {
   const question = projectPendingQuestion(events)
 
-  const waits = [...closeOpenTasks(events, runId)]
+  const waits = [...closeOpenTasks(events, runId), ...cancelThreadWaits(events, runId)]
 
   if (question?.runId === runId) {
     waits.push({
@@ -123,6 +124,59 @@ export const withdrawInput = (
 
 export const withdrawSavedInput = (threadId: ThreadId, inputId: InputId) =>
   Effect.flatMap(ThreadStore, (store) => withdrawInput(store, threadId, inputId))
+
+export const exclusiveAgentRun = (
+  events: ReadonlyArray<ThreadEvent>,
+  inputId: InputId,
+  runId: RunId,
+) => {
+  const first = events.find((event) => event._tag === 'InputAccepted' && event.inputId === inputId)
+
+  if (first?._tag !== 'InputAccepted' || first.runId !== runId) {
+    return false
+  }
+
+  return !events.some(
+    (event) =>
+      (event._tag === 'InputAccepted' &&
+        event !== first &&
+        (event.runId === runId || event.sequence > first.sequence)) ||
+      (event._tag === 'QuestionAnswered' && event.runId === runId) ||
+      (event._tag === 'InputQueued' && !event.origin && event.sequence > first.sequence),
+  )
+}
+
+export const agentCancellationTarget = Effect.fnUntraced(function* (
+  store: ThreadStore['Service'],
+  threadId: ThreadId,
+  inputId: InputId,
+  events: ReadonlyArray<ThreadEvent>,
+) {
+  const input = submittedInput(events, inputId)
+
+  if (input?._tag !== 'InputQueued' || input.origin?.kind !== 'Request') {
+    return undefined
+  }
+
+  if (isQueuedInput(events, inputId)) {
+    yield* store.append(threadId, { _tag: 'InputWithdrawn', inputId })
+
+    return undefined
+  }
+
+  const { runId } = projectThreadRun(events)
+
+  return runId && exclusiveAgentRun(events, inputId, runId) ? runId : undefined
+})
+
+export const cancelSavedAgent = (threadId: ThreadId, inputId: InputId) =>
+  Effect.gen(function* () {
+    const store = yield* ThreadStore
+    const events = yield* store.read(threadId)
+    const target = yield* agentCancellationTarget(store, threadId, inputId, events)
+
+    return target ? yield* cancelFromHistory(store, threadId, target, events) : Option.none()
+  })
 
 const claim = (store: ThreadStore['Service'], threadId: ThreadId, inputId: InputId) =>
   Effect.gen(function* () {

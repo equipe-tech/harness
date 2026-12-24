@@ -1,5 +1,9 @@
 import type { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import type { ResponseDecision, ThreadEventData } from '@harness/contracts/thread-event'
+import type {
+  ResponseDecision,
+  ThreadEvent,
+  ThreadEventData,
+} from '@harness/contracts/thread-event'
 import { Clock, Deferred, Duration, Effect, Fiber, Option, Result, Stream } from 'effect'
 import type { Scope, Semaphore, TxReentrantLock } from 'effect'
 
@@ -10,12 +14,16 @@ import { traceModelResponse } from './model-response-span.ts'
 import { promptCharacters } from './prompt-characters.ts'
 import type { QuotaLedger } from './quota-ledger.ts'
 import { snapshotWaits } from './task-checkouts.ts'
+import { decodeThreadWait, waitThreadName } from './thread-coordination.ts'
+import type { ThreadCoordination } from './thread-coordination.ts'
 import type { ResponseItem } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
+import { collectThreadWaits } from './thread-waits.ts'
 import type { makeToolPipeline, ToolOutcomeProjection } from './tool-pipeline.ts'
 import { workerCallStages } from './worker-calls.ts'
 import type { CallStage, RunWait, StagedCall } from './worker-calls.ts'
 import type { WorkerDelegation } from './worker-delegation.ts'
+import { collectWorkerReplies } from './worker-replies.ts'
 
 export type Run = {
   readonly id: RunId
@@ -32,19 +40,25 @@ export type Streaming = {
   readonly request: ModelRequest
   readonly refresh: Effect.Effect<ModelRequest>
   readonly pendingWorkers: ReadonlySet<ThreadId>
+  readonly waitingForThread: boolean
   readonly stop: Deferred.Deferred<void>
   readonly compactedForOverflow: boolean
   readonly withheldForRejection: boolean
   readonly retries: number
   readonly startAt: number
+  readonly coordination?: ThreadCoordination['Service'] | undefined
   readonly executeCall: ReturnType<typeof makeToolPipeline>
 }
 
 type ToolFiber = Fiber.Fiber<void, ThreadStoreError>
 
+export const hasSiblings = ({ pendingWorkers, waitingForThread }: Streaming) =>
+  pendingWorkers.size > 0 || waitingForThread
+
 type ResponseEnded = Extract<ProviderEvent, { _tag: 'ResponseEnded' }>
 
 const unsettledWait = {
+  ToolCallStarted: 'The response did not finish requesting the wait.',
   QuestionAsked: 'The response did not finish asking the question.',
   TaskDelegated: 'The response did not finish delegating the task.',
   WorkerMessaged: 'The response did not finish sending the message.',
@@ -100,7 +114,23 @@ export const makeResponseRunner = (
   publish: (request: ModelRequest, text: string) => Effect.Effect<unknown>,
   observeQuota: typeof QuotaLedger.Service.observe,
   delegation?: WorkerDelegation,
+  coordination?: ThreadCoordination['Service'],
 ) => {
+  const withReplies = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    history: ReadonlyArray<ThreadEvent>,
+  ) {
+    const replies = yield* collectWorkerReplies(
+      store,
+      threadId,
+      history,
+      project,
+      delegation?.checkouts,
+    )
+
+    return yield* collectThreadWaits(store, threadId, replies, project, coordination)
+  })
+
   const closeItem = (
     { run, request, stop, executeCall }: Streaming,
     item: ResponseItem,
@@ -211,6 +241,18 @@ export const makeResponseRunner = (
               })),
         ])
 
+        if (phase.coordination) {
+          stages.set(waitThreadName, ({ toolCallId, arguments: args }) => {
+            if (Option.isNone(decodeThreadWait(args))) {
+              return refuse(toolCallId, 'Wait_thread requires a request ID.')
+            }
+
+            waits.push({ _tag: 'ToolCallStarted', runId: request.runId, toolCallId })
+
+            return Effect.void
+          })
+        }
+
         const receive = (event: ProviderEvent) =>
           Effect.gen(function* () {
             if (Deferred.isDoneUnsafe(stop)) {
@@ -303,7 +345,7 @@ export const makeResponseRunner = (
           interrupted,
           isolated,
           waits: waits.map((wait): RunWait =>
-            wait._tag !== 'QuestionAsked' && account !== undefined ? { ...wait, account } : wait,
+            'worker' in wait && account !== undefined ? { ...wait, account } : wait,
           ),
         }
       }),
@@ -312,13 +354,34 @@ export const makeResponseRunner = (
   const releaseSession = provider.releaseSession ?? (() => Effect.void)
 
   const waitingForSiblings = (
-    { pendingWorkers, stop }: Streaming,
+    phase: Streaming,
     { ended, response }: Effect.Success<ReturnType<typeof streamResponse>>,
   ) =>
-    pendingWorkers.size > 0 &&
-    !Deferred.isDoneUnsafe(stop) &&
+    hasSiblings(phase) &&
+    !Deferred.isDoneUnsafe(phase.stop) &&
     Result.isSuccess(response) &&
     Option.exists(ended, (event) => event.decision !== 'Continue')
+
+  const commitWaits = Effect.fnUntraced(function* (
+    { request }: Streaming,
+    { waits, isolated }: Effect.Success<ReturnType<typeof streamResponse>>,
+    end: ReturnType<typeof responseEndEvent>,
+  ) {
+    const { threadId } = request
+    const events = yield* snapshotWaits(delegation?.checkouts, threadId, waits, isolated)
+
+    yield* store.appendBatch(threadId, [end, ...events])
+
+    if (events.some(({ _tag }) => _tag === 'ToolCallStarted')) {
+      return 'Collect' as const
+    }
+
+    if (events.some(({ _tag }) => _tag !== 'ToolCallFinished')) {
+      return 'Park' as const
+    }
+
+    return 'Advance' as const
+  })
 
   const settleWaits = Effect.fnUntraced(function* (
     phase: Streaming,
@@ -326,18 +389,18 @@ export const makeResponseRunner = (
     closeCells: Effect.Effect<void>,
   ) {
     const { request, stop } = phase
-    const { waits, isolated, ended: end, response } = settled
+    const { waits, ended: end, response } = settled
 
     if (waitingForSiblings(phase, settled)) {
       yield* releaseSession(request)
 
       yield* closeCells
 
-      return true
+      return 'Park' as const
     }
 
     if (waits.length === 0) {
-      return false
+      return 'Advance' as const
     }
 
     const stopped = Deferred.isDoneUnsafe(stop)
@@ -349,16 +412,7 @@ export const makeResponseRunner = (
       if (Result.isSuccess(released)) {
         yield* closeCells
 
-        const events = yield* snapshotWaits(
-          delegation?.checkouts,
-          request.threadId,
-          waits,
-          isolated,
-        )
-
-        yield* store.appendBatch(request.threadId, [end.value, ...events])
-
-        return events.some(({ _tag }) => _tag !== 'ToolCallFinished')
+        return yield* commitWaits(phase, settled, end.value)
       }
 
       failure = released.failure
@@ -380,8 +434,8 @@ export const makeResponseRunner = (
       return yield* failure
     }
 
-    return false
+    return 'Advance' as const
   })
 
-  return { streamResponse, settleWaits }
+  return { streamResponse, settleWaits, withReplies }
 }

@@ -18,6 +18,7 @@ import {
   deleteBackgroundCommand,
   stopBackgroundCommands,
 } from './background-watch.ts'
+import { CoordinationStore } from './coordination-settings.ts'
 import { GitHubConnection, listForGitHubLogin } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
 import { GitHubRepositories } from './github-repositories.ts'
@@ -87,6 +88,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const folders = yield* ProjectFolders
         const naming = yield* ProjectNamingStore
         const memory = yield* WorkspaceMemory
+        const coordination = yield* CoordinationStore
         const maintenance = yield* WorkspaceMaintenance
         const creation = yield* ThreadCreation
         const archive = yield* ThreadArchive
@@ -106,6 +108,9 @@ export const workspaceHandlers = (live: boolean, port: number) =>
 
         return {
           GetMemory: ({ project }) => memory.read(project),
+          GetCoordination: ({ project }) => coordination.get(project),
+          SetCoordination: (request) => coordination.set(request).pipe(Effect.tap(published)),
+          GroupThreads: (request) => coordination.group(request).pipe(Effect.tap(published)),
           GetCheckout: ({ id }) => maintenance.inspect(id),
           RepairCheckout: maintenance.repair,
           GetStorage: () => maintenance.storage,

@@ -5,6 +5,7 @@ import type { AttachmentId } from '@harness/contracts/input-attachment'
 import { mentionsFit, sameMentions } from '@harness/contracts/mention'
 import type { Mention, SubmittedMention } from '@harness/contracts/mention'
 import { fitsQuestions, QuestionReply, replyText } from '@harness/contracts/question'
+import { ThreadOrigin } from '@harness/contracts/thread-event'
 import type { Delivery, ThreadEvent } from '@harness/contracts/thread-event'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import { Data, Effect, Schema } from 'effect'
@@ -14,7 +15,7 @@ import type { AttachmentStore } from './attachment-store.ts'
 import { submittedInput } from './thread-projections.ts'
 import { delegatedWorkers, projectPendingQuestion } from './thread-status.ts'
 import type { PendingQuestion } from './thread-status.ts'
-import type { ThreadStore } from './thread-store.ts'
+import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 
 class InputIdConflict extends Data.TaggedError('InputIdConflict')<{
   readonly inputId: InputId
@@ -35,7 +36,7 @@ export type InputRejection =
   | InvalidMentions
   | ContinuationRejected
 
-export type QuestionAnswerInput = NonNullable<SubmitThreadInput['answer']>
+type QuestionAnswerInput = NonNullable<SubmitThreadInput['answer']>
 
 export type Submission = {
   readonly text: string
@@ -44,7 +45,35 @@ export type Submission = {
   readonly answer?: QuestionAnswerInput | undefined
   readonly continuation?: boolean | undefined
   readonly model?: string | undefined
+  readonly origin?: ThreadOrigin | undefined
 }
+
+type ThreadSubmission = Submission & {
+  readonly mentions: ReadonlyArray<Mention>
+  readonly inputId: InputId | undefined
+  readonly delivery: Delivery
+  readonly account: string | undefined
+}
+
+export const makeSubmit =
+  (
+    commit: (
+      threadId: ThreadId,
+      submission: ThreadSubmission,
+    ) => Effect.Effect<InputId, ThreadStoreError | InputRejection>,
+  ) =>
+  (
+    threadId: ThreadId,
+    text: string,
+    delivery: Delivery,
+    inputId?: InputId,
+    attachmentIds: ReadonlyArray<AttachmentId> = [],
+    account?: string,
+    answer?: QuestionAnswerInput,
+    mentions: ReadonlyArray<Mention> = [],
+    origin?: ThreadOrigin,
+  ) =>
+    commit(threadId, { text, delivery, inputId, attachmentIds, mentions, account, answer, origin })
 
 export const sameAttachmentIds = (
   left: ReadonlyArray<AttachmentId> = [],
@@ -52,6 +81,7 @@ export const sameAttachmentIds = (
 ) => left.length === right.length && left.every((id, index) => id === right[index])
 
 const sameReply = Schema.toEquivalence(QuestionReply)
+const sameOrigin = Schema.toEquivalence(Schema.UndefinedOr(ThreadOrigin))
 
 export const sameAnswer = (
   left: QuestionAnswerInput | undefined,
@@ -61,25 +91,37 @@ export const sameAnswer = (
     ? left === right
     : left.toolCallId === right.toolCallId && sameReply(left.reply, right.reply)
 
-const savedAnswer = (
-  prior: NonNullable<ReturnType<typeof submittedInput>>,
-): QuestionAnswerInput | undefined =>
-  prior._tag === 'QuestionAnswered' && prior.reply !== undefined
-    ? { toolCallId: prior.toolCallId, reply: prior.reply }
-    : undefined
+const savedSubmission = (prior: NonNullable<ReturnType<typeof submittedInput>>): Submission =>
+  prior._tag === 'InputQueued'
+    ? {
+        text: prior.text,
+        origin: prior.origin,
+        attachmentIds: prior.attachments.map(({ id }) => id),
+        mentions: prior.mentions,
+        continuation: prior.continuation,
+      }
+    : {
+        text: prior.text,
+        attachmentIds: [],
+        mentions: [],
+        answer: prior.reply && { toolCallId: prior.toolCallId, reply: prior.reply },
+      }
 
 export const matchInput = (
   prior: NonNullable<ReturnType<typeof submittedInput>>,
-  { text, attachmentIds, mentions, answer, continuation = false }: Submission,
-) =>
-  prior.text === text &&
-  (prior._tag === 'InputQueued' && prior.continuation === true) === continuation &&
-  sameAttachmentIds(
-    prior._tag === 'InputQueued' ? prior.attachments.map(({ id }) => id) : [],
-    attachmentIds,
-  ) &&
-  sameMentions(prior._tag === 'InputQueued' ? prior.mentions : [], mentions) &&
-  sameAnswer(savedAnswer(prior), answer)
+  submission: Submission,
+) => {
+  const saved = savedSubmission(prior)
+
+  return (
+    saved.text === submission.text &&
+    sameOrigin(saved.origin, submission.origin) &&
+    (saved.continuation === true) === (submission.continuation === true) &&
+    sameAttachmentIds(saved.attachmentIds, submission.attachmentIds) &&
+    sameMentions(saved.mentions, submission.mentions) &&
+    sameAnswer(saved.answer, submission.answer)
+  )
+}
 
 const validateInputAttachments = Effect.fnUntraced(function* (count: number, imageInput: boolean) {
   if (count > attachmentCountLimit) {
@@ -192,15 +234,53 @@ export const continuationInput = (inputId: InputId, model?: string) => ({
   model,
 })
 
+const commitAgentInput = Effect.fnUntraced(function* (
+  store: ThreadStore['Service'],
+  threadId: ThreadId,
+  inputId: InputId,
+  origin: ThreadOrigin,
+  { text, mentions, answer, attachmentIds, continuation, account }: ThreadSubmission,
+) {
+  if (mentions.length > 0) {
+    return yield* new InvalidMentions()
+  }
+
+  if (answer !== undefined) {
+    return yield* new AnswerRejected({ reason: 'InvalidAnswer' })
+  }
+
+  if (continuation) {
+    return yield* new ContinuationRejected()
+  }
+
+  yield* validateInputAttachments(attachmentIds.length, false)
+
+  yield* store.append(threadId, {
+    _tag: 'InputQueued',
+    inputId,
+    origin,
+    text,
+    delivery: 'FollowUp',
+    attachments: [],
+    mentions: [],
+    ...(account !== undefined && { account }),
+  })
+
+  return { inputId, interrupt: false }
+})
+
+const repeatSubmission = (
+  prior: NonNullable<ReturnType<typeof submittedInput>>,
+  submission: Submission,
+) =>
+  matchInput(prior, submission)
+    ? Effect.succeed({ inputId: prior.inputId, interrupt: false })
+    : Effect.fail(new InputIdConflict({ inputId: prior.inputId }))
+
 export const commitThreadInput = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   threadId: ThreadId,
-  submission: Submission & {
-    readonly mentions: ReadonlyArray<Mention>
-    readonly inputId: InputId | undefined
-    readonly delivery: Delivery
-    readonly account: string | undefined
-  },
+  submission: ThreadSubmission,
   imageInput: boolean,
   attachmentStore: AttachmentStore['Service'] | undefined,
 ) {
@@ -210,11 +290,11 @@ export const commitThreadInput = Effect.fnUntraced(function* (
   const prior = submittedInput(events, inputId)
 
   if (prior) {
-    if (!matchInput(prior, submission)) {
-      return yield* new InputIdConflict({ inputId })
-    }
+    return yield* repeatSubmission(prior, submission)
+  }
 
-    return { inputId, interrupt: false }
+  if (submission.origin) {
+    return yield* commitAgentInput(store, threadId, inputId, submission.origin, submission)
   }
 
   const question = projectPendingQuestion(events)

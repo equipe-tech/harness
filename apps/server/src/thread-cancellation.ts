@@ -1,5 +1,7 @@
+import type { AgentLoop } from '@harness/agent-loop/agent-loop'
 import {
   cancelledRun,
+  cancelSavedAgent,
   cancelSavedInput,
   cancelSavedRun,
   inputRun,
@@ -13,16 +15,47 @@ import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { readStoredThread, withThreadLock } from '@harness/thread-runtime/thread-runtime'
-import { Effect, FileSystem, Option, Queue } from 'effect'
+import { Effect, FileSystem, Option, Queue, Semaphore } from 'effect'
 import type { Cause } from 'effect'
 
 type OwnerOperation = Effect.Effect<void, ThreadStoreError | WorkspaceError>
 
 export type RunOwner = {
+  readonly cancelAgent?: (inputId: InputId) => OwnerOperation
   readonly cancel: (runId: RunId) => OwnerOperation
   readonly cancelInput: (inputId: InputId) => OwnerOperation
   readonly withdrawInput: (inputId: InputId) => OwnerOperation
 }
+
+export const registerRunOwner = Effect.fnUntraced(function* (
+  owners: Map<ThreadId, RunOwner>,
+  id: ThreadId,
+  loop: AgentLoop['Service'],
+) {
+  const cancellations = yield* Semaphore.make(1)
+
+  const owner: RunOwner = {
+    cancel: (runId) => loop.cancel(id, runId),
+    cancelInput: (inputId) => loop.cancelInput(id, inputId),
+    withdrawInput: (inputId) => loop.withdrawInput(id, inputId),
+    cancelAgent: (inputId) =>
+      cancellations.withPermit(
+        Effect.suspend((): OwnerOperation =>
+          owners.get(id) === owner
+            ? loop.cancelAgent(id, inputId)
+            : Effect.fail(new WorkspaceError({ reason: 'Busy' })),
+        ),
+      ),
+  }
+
+  yield* Effect.addFinalizer(() => {
+    owners.delete(id)
+
+    return cancellations.withPermit(Effect.void)
+  })
+
+  owners.set(id, owner)
+})
 
 type Target = (events: ReadonlyArray<ThreadEvent>) => RunId | undefined
 
@@ -103,6 +136,13 @@ export const makeThreadCancellation = <A>(options: {
     )
 
   return {
+    cancelAgent: (id: ThreadId, inputId: InputId) =>
+      cancelIn(
+        id,
+        cancelSavedAgent(id, inputId),
+        (owner) =>
+          owner.cancelAgent?.(inputId) ?? Effect.fail(new WorkspaceError({ reason: 'Busy' })),
+      ),
     cancelRun: (id: ThreadId, runId: RunId) =>
       cancelIn(
         id,

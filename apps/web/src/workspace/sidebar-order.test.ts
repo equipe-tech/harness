@@ -63,3 +63,56 @@ test('steps through the order without wrapping and starts at an end from a hidde
     step(null, 'Previous'),
   ]).toEqual(['a1', 'c1', undefined, 'a2', undefined, 'a2', 'c1'])
 })
+
+test('keeps groups together and scopes collapse to the project and group ID, not the name', () => {
+  const group = { id: 'api', name: 'Release' }
+
+  const grouped = {
+    preview: false,
+    threads: [
+      thread('a', 'one', 'Idle', { group }),
+      thread('b', 'one', 'Idle', { group: { ...group, id: 'ui' } }),
+      thread('c', 'one', 'Idle', { group, pinnedAt: 10 }),
+      thread('d', 'two', 'Idle', { group }),
+    ],
+  }
+
+  const folded = { ...threads, collapsed: ['["/work/one","api"]'] }
+
+  expect(ids(sidebarOrder(grouped, threads))).toEqual(['c', 'a', 'b', 'd'])
+  expect(ids(sidebarOrder(grouped, folded))).toEqual(['b', 'd'])
+  expect(ids(sidebarOrder(grouped, { ...threads, collapsed: ['/work/one'] }))).toEqual(['d'])
+  expect(ids(sidebarOrder(grouped, { ...folded, search: 'release' }))).toEqual(['a', 'b', 'c', 'd'])
+})
+
+test('interleaves pins across groups and loose threads before any unpinned row in each project', () => {
+  const api = { id: 'api', name: 'Release' }
+  const ui = { id: 'ui', name: 'Release' }
+
+  const grouped = {
+    preview: false,
+    threads: [
+      thread('loose', 'one', 'Idle'),
+      thread('other', 'two', 'Idle', { group: api, pinnedAt: 50 }),
+      thread('member', 'one', 'Idle', { group: api }),
+      thread('old', 'one', 'Idle', { group: api, pinnedAt: 0 }),
+      thread('middle', 'one', 'Idle', { group: ui, pinnedAt: 20 }),
+      thread('solo', 'one', 'Idle', { pinnedAt: 10 }),
+      thread('latest', 'one', 'Idle', { group: api, pinnedAt: 30 }),
+    ],
+  }
+
+  expect(ids(sidebarOrder(grouped, threads))).toEqual([
+    'latest',
+    'middle',
+    'solo',
+    'old',
+    'loose',
+    'member',
+    'other',
+  ])
+
+  const folded = { ...threads, collapsed: ['["/work/one","api"]'] }
+
+  expect(ids(sidebarOrder(grouped, folded))).toEqual(['middle', 'solo', 'loose', 'other'])
+})

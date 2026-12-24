@@ -1,7 +1,6 @@
 import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
 
 import { unrecordedStopText } from './run-stop.ts'
-import { isUserMessage } from './turns.ts'
 import { retryText } from './work-summary.ts'
 
 type Notice = {
@@ -45,7 +44,7 @@ const stepNotices = (
 
 export const zenTranscript = (timeline: ReadonlyArray<TimelineEntry>) =>
   timeline.filter(
-    (entry) => entry._tag !== 'Message' || entry.final === true || isUserMessage(entry),
+    (entry) => entry._tag !== 'Message' || entry.final === true || entry.role !== 'Assistant',
   )
 
 export const zenWorkNotices = (

@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./coordination": "./src/coordination.ts",
     "./run-observation": "./src/run-observation.ts",
     "./thread-runtime": "./src/thread-runtime.ts",
     "./thread-organization": "./src/thread-organization.ts",

@@ -3,7 +3,14 @@ import { Option } from 'effect'
 import type { Schema } from 'effect'
 
 import { callKey, waitedCell } from './cell-collection.ts'
-import { cellImageNames, inputText, jsonText, outcomeOutput, outcomeStatus } from './event-text.ts'
+import {
+  agentInputLabel,
+  cellImageNames,
+  inputText,
+  jsonText,
+  outcomeOutput,
+  outcomeStatus,
+} from './event-text.ts'
 import { continuationNote, retainedSessions, runNote } from './run-notes.ts'
 import type { RetainedSessions } from './run-notes.ts'
 import { userRecord } from './user-input-recall.ts'
@@ -113,6 +120,10 @@ const recallableEvent = (event: ThreadEvent, sources: Sources): RecallableEvent 
     case 'InputQueued':
       if (!sources.accepted.has(event.inputId)) {
         return undefined
+      }
+
+      if (event.origin) {
+        return { sequence, label: agentInputLabel(event.origin), text: event.text }
       }
 
       return event.continuation

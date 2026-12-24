@@ -9,7 +9,7 @@ type UserEvent = Extract<ThreadEvent, { _tag: 'InputQueued' | 'QuestionAnswered'
 
 const isUserSource = (event: ThreadEvent, through = Number.MAX_SAFE_INTEGER): event is UserEvent =>
   event.sequence <= through &&
-  (event._tag === 'InputQueued' || event._tag === 'QuestionAnswered') &&
+  ((event._tag === 'InputQueued' && !event.origin) || event._tag === 'QuestionAnswered') &&
   !isWorkerInputId(event.inputId)
 
 const userText = (event: UserEvent, accepted: ReadonlySet<string>) => {

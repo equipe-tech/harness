@@ -1,7 +1,26 @@
+import type { InputId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { TimelineEntry } from '@harness/contracts/workspace-rpc'
 
+import { heldPause } from './quota-pause.ts'
+
 type Tagged<Tag extends ThreadEvent['_tag']> = Extract<ThreadEvent, { _tag: Tag }>
+
+const inputMessage = (
+  { inputId, text, attachments, mentions, origin }: Tagged<'InputQueued'>,
+  { sequence, recordedAt }: Tagged<'InputQueued' | 'InputAccepted'>,
+): Extract<TimelineEntry, { _tag: 'Message' }> => {
+  const message = { _tag: 'Message', sequence, inputId, text, sentAt: recordedAt } as const
+
+  return origin
+    ? { ...message, role: 'Agent', origin }
+    : {
+        ...message,
+        role: 'User',
+        ...(attachments.length > 0 && { attachments }),
+        ...(mentions.length > 0 && { mentions }),
+      }
+}
 
 export const acceptedInputEntry = (
   event: Tagged<'InputAccepted'>,
@@ -21,17 +40,18 @@ export const acceptedInputEntry = (
     }
   }
 
-  const { text, attachments, mentions } = input
+  return { ...inputMessage(input, event), ...mark }
+}
 
-  return {
-    _tag: 'Message',
-    sequence: event.sequence,
-    role: 'User',
-    inputId: event.inputId,
-    text,
-    ...(attachments.length > 0 && { attachments }),
-    ...(mentions.length > 0 && { mentions }),
-    ...mark,
-    sentAt: event.recordedAt,
-  }
+export const queuedMessages = (
+  history: ReadonlyArray<ThreadEvent>,
+  queued: ReadonlyMap<InputId, Tagged<'InputQueued'>>,
+): ReadonlyArray<TimelineEntry> => {
+  const held = new Set(heldPause(history)?.held.map(({ inputId }) => inputId))
+
+  return Array.from(queued.values()).flatMap((input) =>
+    input.origin || held.has(input.inputId)
+      ? [{ ...inputMessage(input, input), queued: true }]
+      : [],
+  )
 }

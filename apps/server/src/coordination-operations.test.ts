@@ -1,0 +1,449 @@
+import { expect, test } from 'bun:test'
+
+import { BunServices } from '@effect/platform-bun'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { makeCoordination } from '@harness/thread-runtime/coordination'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  trackThreadRun,
+} from '@harness/thread-runtime/thread-runtime'
+import { Context, Effect, Layer, Schema } from 'effect'
+
+import { makeCoordinationOperations } from './coordination-operations.ts'
+import { run, threadProject } from './scenario.test-utils.ts'
+import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
+import { makeThreadChanges } from './thread-changes.ts'
+import { ThreadExecution } from './thread-execution.ts'
+import { ThreadOrganization, threadOrganizationLayer } from './thread-organization.ts'
+import { localWorkspace, WorkspaceReader } from './workspace.ts'
+import { worktreeReclaimLayer } from './worktree-reclaim.ts'
+
+const target = ThreadId.make('client')
+const peer = ThreadId.make('private-peer')
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))
+const denied = { _tag: 'ToolFailure' }
+
+const fixture = Effect.gen(function* () {
+  const { database, cwd: project, id: source } = yield* threadProject
+  const catalog = threadCatalogLayer(database)
+
+  const services = yield* Layer.build(
+    Layer.mergeAll(
+      threadArchiveLayer(database),
+      threadOrganizationLayer(database),
+      ThreadStore.sqlite(database),
+    ).pipe(
+      Layer.provide([worktreeReclaimLayer(), ThreadExecution.readOnly]),
+      Layer.provideMerge(catalog),
+      Layer.provide(BunServices.layer),
+    ),
+  )
+
+  const threads = Context.get(services, ThreadCatalog)
+  const store = Context.get(services, ThreadStore)
+
+  for (const id of [target, peer]) {
+    yield* threads.create({
+      cwd: project,
+      model: 'stub',
+      thinking: 'low',
+      speed: 'standard',
+      systemPrompt: '',
+      startId: id,
+    })
+  }
+
+  const changes = makeThreadChanges()
+
+  const execute = makeCoordinationOperations(
+    database,
+    Context.get(services, ThreadOrganization),
+    Context.get(services, ThreadArchive),
+    changes,
+  )
+
+  const call = (name: string, args: Schema.Json) =>
+    execute(source, name, args).pipe(Effect.map(decode))
+
+  const coordination = makeCoordination(database)
+  const manage = { project, change: { _tag: 'Grant', field: 'manage', checked: true } } as const
+
+  yield* coordination.set({ project, change: { _tag: 'Grant', field: 'enabled', checked: true } })
+
+  yield* coordination.set({ project, change: { _tag: 'Grant', field: 'results', checked: true } })
+
+  yield* coordination.set({ project, change: { _tag: 'Recipient', thread: target, checked: true } })
+
+  return { database, project, source, changes, call, coordination, manage, threads, store }
+})
+
+test('searches only eligible metadata and hides titles and title-derived groups without full history', () =>
+  run(
+    Effect.gen(function* () {
+      const { call, project, source, coordination, threads } = yield* fixture
+
+      yield* threads.organization.rename(source, 'Sender title')
+
+      yield* threads.organization.rename(target, 'Public contract')
+
+      yield* threads.organization.rename(peer, 'Private contract')
+
+      yield* coordination.started(source, target)
+
+      const group = (yield* coordination.get(project)).groups[0]
+      const groupId = group?.id ?? 'missing'
+
+      expect(group?.name).toBe('Sender title')
+
+      const listed = {
+        id: target,
+        location: project,
+        status: 'Idle',
+        pinned: false,
+        group: { id: groupId },
+      }
+
+      expect(yield* call('threads', {})).toEqual({ threads: [listed] })
+      expect(yield* call('threads', { query: 'contract' })).toEqual({ threads: [] })
+
+      expect(yield* Effect.flip(call('thread_status', { threads: [target, peer] }))).toMatchObject(
+        denied,
+      )
+
+      const share = (history: 'User' | 'All', enabled = true) =>
+        Effect.gen(function* () {
+          const { version } = yield* threads.memory.read(project)
+
+          yield* threads.memory.update({
+            project,
+            version,
+            change: { _tag: 'Configure', policy: { enabled, history, workers: false } },
+          })
+        })
+
+      yield* share('User')
+
+      expect(yield* call('threads', { query: 'title' })).toEqual({ threads: [] })
+
+      yield* share('All')
+
+      expect(yield* call('threads', { query: 'CONTRACT' })).toEqual({
+        threads: [
+          { ...listed, title: 'Public contract', group: { id: groupId, name: 'Sender title' } },
+        ],
+      })
+
+      yield* share('All', false)
+
+      expect(yield* call('threads', {})).toEqual({ threads: [listed] })
+    }),
+  ))
+
+test('reports only caller request progress, never questions, notifications or later runs', () =>
+  run(
+    Effect.gen(function* () {
+      const { source, database, project, call, store } = yield* fixture
+      const runId = RunId.make('request-run')
+      const toolCallId = ToolCallId.make('ask')
+      const inputId = InputId.make('job')
+
+      const queued = (id: string, thread = source, kind: 'Request' | 'Outcome' = 'Request') => ({
+        _tag: 'InputQueued' as const,
+        inputId: InputId.make(id),
+        text: 'Private prompt',
+        delivery: 'FollowUp' as const,
+        attachments: [],
+        mentions: [],
+        origin: { thread, request: InputId.make('request-' + id), kind },
+      })
+
+      yield* store.appendBatch(target, [
+        queued('other', peer),
+        queued('notice', source, 'Outcome'),
+        queued('job'),
+        { _tag: 'InputAccepted', inputId, runId },
+        queued('next'),
+      ])
+
+      const status = call('thread_status', { threads: [target] })
+
+      const expected = (state: string, progress: string) => ({
+        threads: [
+          {
+            id: target,
+            location: project,
+            pinned: false,
+            status: state,
+            requests: [
+              { request: 'request-job', status: progress },
+              { request: 'request-next', status: 'queued' },
+            ],
+          },
+        ],
+      })
+
+      expect(yield* trackThreadRun(database, target, status)).toEqual(
+        expected('Running', 'running'),
+      )
+
+      yield* store.append(target, {
+        _tag: 'QuestionAsked',
+        runId,
+        toolCallId,
+        questions: [{ question: 'Private question', field: 'ShortText', options: [] }],
+      })
+
+      expect(yield* status).toEqual(expected('Waiting', 'waiting'))
+
+      yield* store.appendBatch(target, [
+        {
+          _tag: 'QuestionAnswered',
+          runId,
+          toolCallId,
+          inputId: InputId.make('answer'),
+          text: 'Private answer',
+        },
+        { _tag: 'RunEnded', runId },
+        { _tag: 'InputAccepted', inputId: InputId.make('manual'), runId: RunId.make('unrelated') },
+        { _tag: 'RunCancelled', runId: RunId.make('unrelated') },
+      ])
+
+      expect(yield* status).toEqual(expected('Idle', 'taken_over'))
+
+      const next = RunId.make('next-run')
+
+      yield* store.appendBatch(target, [
+        { _tag: 'InputAccepted', inputId: InputId.make('next'), runId: next },
+        { _tag: 'RunPaused', runId: next, reason: 'StreamFailed', message: 'Private failure' },
+        { _tag: 'RunEnded', runId: next },
+        queued('withdrawn'),
+        { _tag: 'InputWithdrawn', inputId: InputId.make('withdrawn') },
+      ])
+
+      expect(yield* status).toMatchObject({
+        threads: [
+          {
+            status: 'Done',
+            requests: [
+              { request: 'request-job', status: 'taken_over' },
+              { request: 'request-next', status: 'paused' },
+              { request: 'request-withdrawn', status: 'cancelled' },
+            ],
+          },
+        ],
+      })
+    }),
+  ))
+
+test('merges undelivered and closed sender requests with live progress without disclosing content', () =>
+  run(
+    Effect.gen(function* () {
+      const { source, database, project, call, store } = yield* fixture
+      const request = InputId.make('pending')
+      const closed = InputId.make('closed')
+
+      const intent = {
+        _tag: 'ThreadRequested',
+        runId: RunId.make('sender'),
+        toolCallId: ToolCallId.make('send'),
+        request,
+        target,
+        text: 'Private task',
+        notify: false,
+      } as const
+
+      yield* store.appendBatch(source, [
+        intent,
+        { ...intent, request: closed, toolCallId: ToolCallId.make('prior') },
+        {
+          _tag: 'ThreadRequestClosed',
+          request: closed,
+          status: 'completed',
+          answer: 'Private answer',
+        },
+        {
+          ...intent,
+          target: peer,
+          request: InputId.make('other'),
+          toolCallId: ToolCallId.make('other'),
+        },
+      ])
+
+      const status = call('thread_status', { threads: [target] })
+
+      const expected = (state: string, progress: string) => ({
+        threads: [
+          {
+            id: target,
+            location: project,
+            pinned: false,
+            status: state,
+            requests: [
+              { request: 'pending', status: progress },
+              { request: 'closed', status: 'completed' },
+            ],
+          },
+        ],
+      })
+
+      expect(yield* status).toEqual(expected('Idle', 'queued'))
+
+      const runId = RunId.make('recipient')
+
+      yield* store.appendBatch(target, [
+        {
+          _tag: 'InputQueued',
+          inputId: request,
+          text: 'Private task',
+          origin: { thread: source, request, kind: 'Request' },
+          delivery: 'FollowUp',
+          attachments: [],
+          mentions: [],
+        },
+        { _tag: 'InputAccepted', inputId: request, runId },
+      ])
+
+      expect(yield* trackThreadRun(database, target, status)).toEqual(
+        expected('Running', 'running'),
+      )
+
+      yield* store.append(target, { _tag: 'RunEnded', runId })
+
+      expect(yield* status).toEqual(expected('Done', 'completed'))
+    }),
+  ))
+
+test('a parked wait counts as live and a compressed wait result ends it without decoding content', () =>
+  run(
+    Effect.gen(function* () {
+      const { call, store, project } = yield* fixture
+      const runId = RunId.make('waiting')
+      const toolCallId = ToolCallId.make('collect')
+      const status = call('thread_status', { threads: [target] })
+      const row = { id: target, location: project, pinned: false, requests: [] }
+
+      yield* store.appendBatch(target, [
+        { _tag: 'InputAccepted', inputId: InputId.make('task'), runId },
+        {
+          _tag: 'ItemCompleted',
+          runId,
+          responseId: ResponseId.make('answer'),
+          item: {
+            _tag: 'ToolCall',
+            name: 'wait_thread',
+            toolCallId,
+            arguments: { request: 'outbound' },
+          },
+        },
+        { _tag: 'ToolCallStarted', runId, toolCallId },
+      ])
+
+      expect(yield* status).toEqual({ threads: [{ ...row, status: 'Running' }] })
+      expect(yield* call('threads', {})).toMatchObject({ threads: [{ status: 'Running' }] })
+
+      yield* store.append(target, {
+        _tag: 'ToolCallFinished',
+        runId,
+        toolCallId,
+        outcome: { _tag: 'Completed', content: 'Private wait result'.repeat(300) },
+      })
+
+      expect(yield* status).toEqual({ threads: [{ ...row, status: 'Failed' }] })
+      expect(yield* call('threads', {})).toMatchObject({ threads: [{ status: 'Failed' }] })
+    }),
+  ))
+
+test('requires management and every affected group member before editing or publishing', () =>
+  run(
+    Effect.gen(function* () {
+      const { call, project, coordination, manage, changes } = yield* fixture
+      const create = { action: 'create', name: 'Proposed', threads: [target] }
+
+      expect(yield* Effect.flip(call('group_threads', create))).toMatchObject(denied)
+
+      const { groups } = yield* coordination.group({
+        ...create,
+        action: 'create',
+        project,
+        threads: [target, peer],
+      })
+
+      const group = groups[0]?.id ?? 'missing'
+
+      yield* coordination.set(manage)
+
+      const ungroup = { action: 'ungroup', group, threads: [target, peer] }
+      const rename = { action: 'rename', group, name: 'Changed' }
+
+      expect(yield* Effect.flip(call('group_threads', rename))).toMatchObject(denied)
+      expect(yield* Effect.flip(call('group_threads', ungroup))).toMatchObject(denied)
+
+      expect((yield* coordination.get(project)).groups).toEqual(groups)
+
+      yield* coordination.set({
+        project,
+        change: { _tag: 'Recipient', thread: peer, checked: true },
+      })
+
+      const watcher = yield* changes.subscribeWorkspace(() => false)
+
+      yield* call('group_threads', rename)
+
+      expect(yield* watcher.take).toEqual(new Set(['Interactive']))
+
+      expect((yield* coordination.get(project)).groups).toMatchObject([
+        { id: group, name: 'Changed' },
+      ])
+
+      expect(
+        yield* Effect.flip(call('group_threads', { action: 'ungroup', group, threads: [target] })),
+      ).toMatchObject(denied)
+
+      yield* call('group_threads', ungroup)
+
+      expect((yield* coordination.get(project)).groups).toEqual([])
+    }),
+  ))
+
+test('organizes only eligible peers under a current grant and publishes confirmed archive', () =>
+  run(
+    Effect.gen(function* () {
+      const { call, manage, coordination, changes, database } = yield* fixture
+
+      const pin = call('organize_thread', { action: 'pin', thread: target })
+
+      expect(yield* Effect.flip(pin)).toMatchObject(denied)
+
+      yield* coordination.set(manage)
+
+      yield* call('organize_thread', { action: 'rename', thread: target, title: 'Client update' })
+
+      const detail = yield* WorkspaceReader.use((reader) => reader.GetThread({ id: target })).pipe(
+        Effect.provide(localWorkspace(database)),
+      )
+
+      expect(detail.title).toBe('Client update')
+
+      expect(
+        yield* Effect.flip(call('organize_thread', { action: 'archive', thread: peer })),
+      ).toMatchObject(denied)
+
+      yield* pin
+
+      expect(yield* call('threads', {})).toMatchObject({ threads: [{ id: target, pinned: true }] })
+
+      yield* call('organize_thread', { action: 'unpin', thread: target })
+
+      expect(yield* call('threads', {})).toMatchObject({ threads: [{ id: target, pinned: false }] })
+
+      const revision = changes.archiveRevision()
+
+      yield* call('organize_thread', { action: 'archive', thread: target })
+
+      expect(changes.archiveRevision()).toBeGreaterThan(revision)
+      expect(yield* call('threads', {})).toEqual({ threads: [] })
+      expect(yield* Effect.flip(pin)).toMatchObject(denied)
+    }),
+  ))

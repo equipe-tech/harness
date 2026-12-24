@@ -13,6 +13,7 @@ import type { ModelCapability, ModelRequest, ModelSettings } from './model-provi
 import { projectRequestInput, withheldThrough } from './request-attachments.ts'
 import { requestMemory } from './request-memory.ts'
 import type { RequestStart } from './response-recovery.ts'
+import type { responseTools } from './response-tools.ts'
 import type { AccountChoice } from './run-account.ts'
 import {
   contextMessages,
@@ -23,7 +24,6 @@ import {
 } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
 import type { ThreadStore } from './thread-store.ts'
-import type { FileOperations } from './tool-registry.ts'
 
 const firstAcceptedSequence = (batch: ReadonlyArray<ThreadEvent>) =>
   batch.find((event) => event._tag === 'InputAccepted')?.sequence
@@ -44,14 +44,11 @@ export const makeModelRequest = (
   settings: ModelSettings['Service'],
   model: Option.Option<ModelCapability>,
   {
-    tools,
+    select,
     fileOperations,
     hasRecall,
-  }: {
-    readonly tools: ModelRequest['tools']
-    readonly fileOperations: FileOperations
-    readonly hasRecall: boolean
-  },
+    coordination,
+  }: Effect.Success<ReturnType<typeof responseTools>>,
   readAttachment: ReadAttachment | undefined,
   accounts: AccountChoice,
   loadInstructions: InstructionLoader,
@@ -66,7 +63,6 @@ export const makeModelRequest = (
   ) {
     const planned = withAcceptedInput(history, input, runId)
     const current = modelContext(planned)
-    const reason = overflow ? 'Overflow' : 'Trigger'
 
     const experiments = yield* ContextExperiments
 
@@ -81,6 +77,25 @@ export const makeModelRequest = (
       experiments.reinsertHistory,
     )
 
+    const accept = Effect.gen(function* () {
+      const account = yield* initialAccount(history, planned, runId, accounts)
+
+      return yield* store.appendBatch(threadId, [
+        ...input.map(({ inputId }) => ({ _tag: 'InputAccepted', inputId, runId }) as const),
+        ...(account === undefined
+          ? []
+          : [{ _tag: 'ProviderAccountBound', runId, account } as const]),
+      ])
+    })
+
+    const admitted = yield* Effect.when(
+      accept,
+      Effect.succeed(coordination !== undefined && !overflow),
+    )
+
+    const selected = yield* select(threadId, runId, planned)
+    const { tools } = selected
+
     const compaction = Option.flatMap(model, (capability) =>
       planCompaction(
         {
@@ -93,7 +108,7 @@ export const makeModelRequest = (
           hasRecall,
           memoryCharacters: memory.characters,
           adaptiveCompaction: experiments.adaptiveCompaction,
-          reason,
+          reason: overflow ? 'Overflow' : 'Trigger',
         },
         current,
       ),
@@ -103,13 +118,7 @@ export const makeModelRequest = (
       return yield* overflow.failure
     }
 
-    const account = yield* initialAccount(history, planned, runId, accounts)
-
-    const accepted = yield* store.appendBatch(threadId, [
-      ...input.map(({ inputId }) => ({ _tag: 'InputAccepted', inputId, runId }) as const),
-      ...(account === undefined ? [] : [{ _tag: 'ProviderAccountBound', runId, account } as const]),
-    ])
-
+    const accepted = yield* Option.match(admitted, { onSome: Effect.succeed, onNone: () => accept })
     const events = appendHistory(history, accepted)
 
     const compacted = Option.isSome(compaction)
@@ -154,5 +163,5 @@ export const makeModelRequest = (
       .refresh(messages, context, cut)
       .pipe(Effect.map((latest): ModelRequest => ({ ...base, ...latest })))
 
-    return { request, refresh }
+    return { request, refresh, pipeline: selected.pipeline, coordination: selected.coordination }
   })

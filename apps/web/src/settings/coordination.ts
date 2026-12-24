@@ -1,0 +1,209 @@
+import {
+  CoordinationSettings,
+  GroupThreads,
+  SetCoordination,
+  ThreadGroup,
+} from '@harness/contracts/coordination'
+import { ThreadId } from '@harness/contracts/ids'
+import { ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Schema } from 'effect'
+import { UiSchema } from 'effect/ui'
+
+import { isArchived, isWorker } from '../workspace/thread-summary.ts'
+
+export const CoordinationSectionProps = Schema.Struct({
+  live: Schema.Boolean,
+  project: Schema.String,
+  threads: Schema.Array(ThreadSummary),
+})
+
+export const Panel = Schema.Literals(['Recipients', 'Groups'])
+
+const Confirmation = Schema.NullOr(CoordinationSettings.fields.groups.value)
+
+export const sameGroup = Schema.toEquivalence(Confirmation)
+
+export const CoordinationSectionModel = Schema.Struct({
+  panel: Panel,
+  open: Schema.Boolean,
+  group: Schema.NullOr(Schema.String),
+  name: Schema.NullOr(Schema.String),
+  selected: Schema.Array(ThreadId),
+  confirming: Confirmation,
+  search: Schema.String,
+  page: Schema.Natural,
+  saving: Schema.Boolean,
+  error: Schema.NullOr(WorkspaceError.fields.reason),
+})
+
+export type CoordinationSectionModel = typeof CoordinationSectionModel.Type
+
+export const CoordinationChange = Schema.Union([SetCoordination, GroupThreads])
+
+const Edit = UiSchema.TaggedEnum({
+  ChangedPolicy: { change: SetCoordination.fields.change },
+  ChangedMember: { thread: ThreadId, group: Schema.String, member: Schema.Boolean },
+  SubmittedName: {},
+  ConfirmedUngroup: { group: Schema.String },
+})
+
+export const CoordinationSectionMessage = UiSchema.TaggedEnum({
+  PickedPanel: { panel: Panel },
+  ChangedMenu: { open: Schema.Boolean },
+  PickedGroup: { group: Schema.NullOr(Schema.String) },
+  EditedName: { name: Schema.String },
+  ToggledSelection: { thread: ThreadId },
+  ChangedConfirmation: { confirming: Confirmation },
+  EditedSearch: { search: Schema.String },
+  PickedPage: { page: Schema.Natural },
+  RequestedChange: { edit: Edit },
+  SavedChange: { project: Schema.String, group: Schema.optionalKey(Schema.NullOr(Schema.String)) },
+  FailedChange: { project: Schema.String, reason: WorkspaceError.fields.reason },
+  ClickedRefresh: {},
+})
+
+export const emptyGroup = { group: null, name: null, selected: [], confirming: null, open: false }
+
+export const eligibleThreads = (
+  { project, threads }: typeof CoordinationSectionProps.Type,
+  retained: ReadonlyArray<ThreadId> = [],
+) => {
+  const recipients = new Set(retained)
+
+  return threads.filter(
+    (thread) =>
+      thread.project === project &&
+      !isWorker(thread) &&
+      !thread.starting &&
+      (!isArchived(thread) || recipients.has(thread.id)),
+  )
+}
+
+const validName = Schema.is(ThreadGroup.fields.name)
+
+export const groupEdit = (
+  model: CoordinationSectionModel,
+  settings: CoordinationSettings,
+  threads: ReadonlyArray<ThreadSummary>,
+): typeof GroupThreads.Type | undefined => {
+  const name = model.name?.trim()
+  const { project } = settings
+
+  if (!validName(name) || model.confirming) {
+    return undefined
+  }
+
+  if (model.group !== null) {
+    const current = settings.groups.find(({ id }) => id === model.group)
+
+    return current && name !== current.name
+      ? { project, action: 'rename', group: current.id, name }
+      : undefined
+  }
+
+  const active = new Set(threads.map(({ id }) => id))
+
+  return model.selected.length > 0 && model.selected.every((id) => active.has(id))
+    ? { project, action: 'create', name, threads: model.selected }
+    : undefined
+}
+
+export const grantLocked = (enabled: boolean, granted: boolean) => !enabled && !granted
+
+const validPolicyChange = (
+  change: (typeof SetCoordination.Type)['change'],
+  settings: CoordinationSettings,
+  props: typeof CoordinationSectionProps.Type,
+) => {
+  switch (change._tag) {
+    case 'Grant':
+      return (
+        (change.field === 'enabled' || !grantLocked(settings.enabled, settings[change.field])) &&
+        settings[change.field] !== change.checked
+      )
+    case 'Recipient': {
+      const granted = settings.recipients.includes(change.thread)
+
+      return (
+        !grantLocked(settings.enabled, granted) &&
+        granted !== change.checked &&
+        eligibleThreads(props, settings.recipients).some(({ id }) => id === change.thread)
+      )
+    }
+    case 'RevokeStart':
+      return settings.starts.some(
+        ({ source, target }) => source === change.source && target === change.target,
+      )
+  }
+}
+
+export const projectedPolicy = (
+  settings: CoordinationSettings,
+  change: (typeof SetCoordination.Type)['change'],
+): CoordinationSettings => {
+  switch (change._tag) {
+    case 'Grant':
+      return { ...settings, [change.field]: change.checked }
+    case 'Recipient':
+      return {
+        ...settings,
+        recipients: change.checked
+          ? [...settings.recipients, change.thread]
+          : settings.recipients.filter((id) => id !== change.thread),
+      }
+    case 'RevokeStart':
+      return settings
+  }
+}
+
+const membershipChange = (
+  edit: Extract<typeof Edit.Type, { _tag: 'ChangedMember' }>,
+  current: CoordinationSettings['groups'][number],
+  project: string,
+  active: ReadonlySet<ThreadId>,
+  confirming: boolean,
+): typeof GroupThreads.Type | undefined =>
+  !confirming && active.has(edit.thread) && current.threads.includes(edit.thread) !== edit.member
+    ? { project, action: edit.member ? 'add' : 'remove', group: current.id, threads: [edit.thread] }
+    : undefined
+
+export const coordinationChange = (
+  edit: typeof Edit.Type,
+  model: CoordinationSectionModel,
+  settings: CoordinationSettings,
+  props: typeof CoordinationSectionProps.Type,
+): typeof CoordinationChange.Type | undefined => {
+  if (edit._tag === 'ChangedPolicy') {
+    return validPolicyChange(edit.change, settings, props)
+      ? { project: settings.project, change: edit.change }
+      : undefined
+  }
+
+  const threads = eligibleThreads(props)
+
+  if (edit._tag === 'SubmittedName') {
+    return groupEdit(model, settings, threads)
+  }
+
+  const active = new Set(threads.map(({ id }) => id))
+  const { project } = settings
+  const current = settings.groups.find(({ id }) => id === model.group)
+
+  if (!current || current.id !== edit.group) {
+    return undefined
+  }
+
+  if (edit._tag === 'ConfirmedUngroup') {
+    return sameGroup(model.confirming, current)
+      ? {
+          project,
+          action: 'ungroup',
+          group: current.id,
+          name: current.name,
+          threads: current.threads,
+        }
+      : undefined
+  }
+
+  return membershipChange(edit, current, project, active, model.confirming !== null)
+}

@@ -14,6 +14,7 @@ import {
 } from './app-queries.ts'
 import { isComposing } from './app-sheet.ts'
 import type { AppModel } from './app-state.ts'
+import { linkedThread } from './app-thread-links.ts'
 import { leftThread } from './workspace/pull-request-state.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { adjacentThread, sidebarOrder } from './workspace/sidebar-order.ts'
@@ -205,13 +206,14 @@ export const recoveredArchive = AppDef.update('FailedArchiveChange', ($, { id })
     : opened.run(RememberThread.make({ id, replace: true }).pipe(Command.asNoop))
 })
 
-export const pickedThread = AppDef.update('PickedThread', ($, { id }) => {
+const selectableThread = (workspace: WorkspaceResult, model: AppModel, id: ThreadId) =>
+  !deletingThread(model.threadChanges, id) &&
+  (!AsyncResult.isSuccess(workspace) || id === model.created || threadListed(workspace, id))
+
+export const pickedThread = AppDef.update('PickedThread', ($, { id, from }) => {
   const { workspace } = $.queries
 
-  if (
-    deletingThread($.model.threadChanges, id) ||
-    (AsyncResult.isSuccess(workspace) && id !== $.model.created && !threadListed(workspace, id))
-  ) {
+  if (!selectableThread(workspace, $.model, id)) {
     return $.model
   }
 
@@ -219,6 +221,13 @@ export const pickedThread = AppDef.update('PickedThread', ($, { id }) => {
     AsyncResult.isSuccess(workspace) && $.model.settings === null
       ? shownThreadId(workspace, $.model, $.props.selected)
       : null
+
+  if (
+    from !== undefined &&
+    (shown !== from || linkedThread(workspace, $.model, from, id)?.archived !== false)
+  ) {
+    return $.model
+  }
 
   return $.evolve({ ...openedThread($.queries, id), ...navigated }).run(
     RememberThread.make(shown === id ? { id, replace: true } : { id }).pipe(Command.asNoop),

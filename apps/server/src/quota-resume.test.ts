@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
 import { ProviderError } from '@harness/agent-loop/model-provider'
-import { InputId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -464,18 +464,40 @@ test.each([
     ),
 )
 
-test('holds a message sent while a resume is scheduled until the bound run continues', () =>
+const peerRequest = {
+  _tag: 'ThreadRequested',
+  runId,
+  toolCallId: ToolCallId.make('check'),
+  request: InputId.make('peer-check'),
+  target: ThreadId.make('peer'),
+  text: 'Check the contract.',
+  notify: true,
+} as const
+
+const progress = {
+  _tag: 'ThreadRequestProgress',
+  request: peerRequest.request,
+  targetRun: RunId.make('peer-run'),
+  status: 'running',
+} as const
+
+test('holds a message through request updates until the scheduled run continues', () =>
   run(
     Effect.gen(function* () {
-      const { start, seed, detail, events, request, target, provider } = yield* fixture(
+      const { start, seed, detail, events, request, target, provider, store } = yield* fixture(
         recover,
         scriptedProvider([answer, answer]),
+        [peerRequest],
       )
 
       yield* seed
 
       const execution = yield* start
       const later = InputId.make('later')
+
+      yield* store.append(target.id, progress)
+
+      expect((yield* detail).quotaResume).toEqual({ account: 'work', runId, stopSequence: 5 })
 
       yield* execution.setQuotaResume(request)
 
@@ -486,9 +508,24 @@ test('holds a message sent while a resume is scheduled until the bound run conti
         attachmentIds: [],
       })
 
+      yield* store.appendBatch(target.id, [
+        {
+          _tag: 'ThreadRequestClosed',
+          request: peerRequest.request,
+          targetRun: progress.targetRun,
+          status: 'completed',
+        },
+        { _tag: 'ThreadNotificationSkipped', request: peerRequest.request },
+      ])
+
       const held = yield* detail
 
       expect(held.quotaResume?.schedule?.resetsAt).toBe(2000)
+
+      expect(held.timeline).toContainEqual(
+        expect.objectContaining({ _tag: 'ThreadRequest', status: 'completed' }),
+      )
+
       expect(held.timeline.at(-1)).toMatchObject({ inputId: later, queued: true })
       expect(provider.requests).toHaveLength(0)
 
@@ -510,6 +547,36 @@ test('holds a message sent while a resume is scheduled until the bound run conti
       expect(accepted.slice(1, 2)).toEqual([runId])
       expect(provider.requestAt(0)).toMatchObject({ runId })
       expect((yield* detail).timeline.at(-1)).not.toHaveProperty('queued')
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('late request progress cannot restore a cancelled run or validate its schedule', () =>
+  run(
+    Effect.gen(function* () {
+      const { start, seed, detail, request, target, store } = yield* fixture(recover, undefined, [
+        peerRequest,
+      ])
+
+      yield* seed
+
+      const execution = yield* start
+
+      yield* execution.setQuotaResume(request)
+
+      const token = (yield* detail).quotaResume?.schedule?.token ?? ''
+
+      expect(token).not.toBe('')
+
+      yield* store.appendBatch(target.id, [{ _tag: 'RunCancelled', runId }, progress])
+
+      expect((yield* detail).quotaResume).toBeUndefined()
+
+      const cancel = execution.setQuotaResume({ ...target, change: { _tag: 'Cancel', token } })
+
+      expect(yield* Effect.result(cancel)).toMatchObject({
+        _tag: 'Failure',
+        failure: { reason: 'InvalidInput' },
+      })
     }).pipe(Effect.provide(TestClock.layer())),
   ))
 

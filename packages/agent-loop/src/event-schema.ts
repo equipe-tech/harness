@@ -31,6 +31,7 @@ const accountBinding = (sql: SqlClient.SqlClient) => sql`
 const storeIndexes = [
   'thread_events_account_binding',
   'thread_events_input_receipt',
+  'thread_events_requests',
   'thread_events_assistant_text',
   workerProgressIndex,
   lifecycleIndex,
@@ -99,6 +100,11 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
       yield* sql`
       CREATE INDEX IF NOT EXISTS thread_events_account_binding
       ON thread_events (thread_id, sequence) WHERE ${accountBinding(sql)}
+    `
+
+      yield* sql`
+      CREATE INDEX IF NOT EXISTS thread_events_requests ON thread_events (thread_id, sequence)
+      WHERE CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ThreadRequested' END
     `
 
       yield* sql`
