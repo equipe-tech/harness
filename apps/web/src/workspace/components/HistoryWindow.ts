@@ -188,10 +188,13 @@ const anchorAt = (rows: ReadonlyArray<Row>, viewport: HTMLElement) => {
 
 const restoreAnchor = (anchor: ReturnType<typeof anchorAt>, viewport: HTMLElement) => {
   if (anchor?.node.isConnected) {
-    const delta =
-      anchor.node.getBoundingClientRect().top - viewport.getBoundingClientRect().top - anchor.top
+    const scrolled = viewport.scrollTop - anchor.scroll
+    const top = anchor.node.getBoundingClientRect().top - viewport.getBoundingClientRect().top
+    const delta = top + scrolled - anchor.top
 
-    if (Math.abs(delta) >= 1 && Math.abs(viewport.scrollTop - anchor.scroll) < 1) {
+    const readerScrolled = Math.abs(scrolled) < viewport.clientHeight && !isAtTimelineEnd(viewport)
+
+    if (Math.abs(delta) >= 1 && (Math.abs(scrolled) < 1 || readerScrolled)) {
       viewport.scrollTop += delta
     }
   }
