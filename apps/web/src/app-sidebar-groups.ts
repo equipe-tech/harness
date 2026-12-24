@@ -9,12 +9,11 @@ import { lifecycleUpdates } from './app-lifecycle.ts'
 import { liveSidebar, selectedId } from './app-queries.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
-import { shownThreadId } from './app-thread-navigation.ts'
+import { shownSidebarOrder } from './app-thread-navigation.ts'
 import { ChangeCoordination } from './settings/components/CoordinationSection.ts'
 import { bulkPending, bulkTargets } from './workspace/bulk-threads.ts'
 import type { GroupAction } from './workspace/sidebar-groups.ts'
 import { groupLifecycle, groupRequest, membershipRequest } from './workspace/sidebar-groups.ts'
-import { sidebarOrder } from './workspace/sidebar-order.ts'
 import { pickSelection, selectableThread } from './workspace/sidebar-selection.ts'
 import type { SidebarSelection } from './workspace/sidebar-selection.ts'
 import { isLifecycleHidden } from './workspace/thread-summary.ts'
@@ -248,8 +247,8 @@ const pickedSelection = AppDef.update('PickedSelection', ($, { id, mode }) => {
     return $.model
   }
 
-  const selected = shownThreadId($.queries.workspace, $.model, $.props.selected)
-  const threads = sidebarOrder(workspace, { ...$.model, selected })
+  const selected = selectedId($.queries.workspace, $.model, $.props.selected) ?? null
+  const threads = shownSidebarOrder(workspace, $.model, selected)
 
   return $.evolve({ ...startPanel, selection: pickSelection(threads, $.model.selection, id, mode) })
 })

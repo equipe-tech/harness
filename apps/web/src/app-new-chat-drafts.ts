@@ -98,6 +98,7 @@ const submittedGroupChat = AppDef.update('SubmittedChat', ($, { inputId, request
 
   return $.evolve({
     composing: true,
+    inboxOpen: false,
     creating: inputId,
     groupDrafts: { ...groupDrafts, [key]: { draft: null, revision, save: 'Saving', error: null } },
   }).run(
@@ -124,6 +125,7 @@ const submittedChat = AppDef.update('SubmittedChat', ($, event) => {
 
     return $.evolve({
       composing: true,
+      inboxOpen: false,
       creating: inputId,
       newChatDraft: null,
       newChatRevision: revision,

@@ -62,11 +62,11 @@ const archiveOption = HtmlLocator.role('menuitem', { name: 'Archive' })
 const unarchiveOption = HtmlLocator.role('menuitem', { name: 'Unarchive' })
 const openOptions = MenuEvents.RequestedOpen({ reason: 'trigger-press', triggerId: null })
 
-test('lists an archived thread only in the Archived view and keeps its composer to unarchive it', () => {
+test('lists an archived thread only in the Archived list and keeps its composer to unarchive it', () => {
   scene(archivedId)
     .expect(sidebarRow('Old release notes'))
     .toBeAbsent()
-    .click(HtmlLocator.role('button', { name: 'Archived' }))
+    .childEmit(Menu, 'sidebar-view-menu', MenuEvents.Picked({ value: 'Archived' }))
     .expect(sidebarRow('Old release notes'))
     .toExist()
     .expect(sidebarRow('Fix the composer'))

@@ -4,6 +4,7 @@ import { AsyncResult } from 'effect/reactivity'
 
 import type { WorkspaceResult } from './app-sheet.ts'
 import type { AppModel } from './app-state.ts'
+import { coversThread } from './workspace/inbox.ts'
 import { environmentOf, shownPullRequest } from './workspace/pull-request-state.ts'
 import { showsPullRequest } from './workspace/worker-panel.ts'
 
@@ -15,7 +16,7 @@ type Scope = {
 const shownPage = ({ model, queries }: Scope, id: ThreadId | undefined) =>
   id === undefined ||
   !AsyncResult.isSuccess(queries.workspace) ||
-  model.settings !== null ||
+  coversThread(model) ||
   model.composing ||
   !showsPullRequest(model.workerPanel)
     ? undefined

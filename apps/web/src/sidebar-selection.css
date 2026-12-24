@@ -27,11 +27,7 @@
   stroke-width: 2;
 }
 
-.thread-item:has(> .thread-pick) .tree-branch {
-  visibility: hidden;
-}
-
-.activity-row:has(> .thread-pick) > .thread-row {
+.thread-item:has(> .thread-pick) > .thread-row {
   padding-inline-start: var(--control-height-sm);
 }
 
@@ -40,11 +36,7 @@
     display: none;
   }
 
-  .thread-item:has(> .thread-pick:not([data-selecting])) .tree-branch {
-    visibility: visible;
-  }
-
-  .activity-row:has(> .thread-pick:not([data-selecting])) > .thread-row {
+  .thread-item:has(> .thread-pick:not([data-selecting])) > .thread-row {
     padding-inline-start: var(--space-2);
   }
 }

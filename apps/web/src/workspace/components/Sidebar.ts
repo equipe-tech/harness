@@ -1,5 +1,5 @@
-import type { ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
-import { Clock, Effect, Schedule, Schema, Stream } from 'effect'
+import type { ThreadAlertPreview, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
+import { Clock, Effect, Schedule, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
@@ -10,9 +10,9 @@ import { inputClass } from '#components/Input'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
 import { projectHeading } from '../../projects/components/ProjectHeading.ts'
-import { sourceButtons, sourcesMenu } from '../../projects/project-sources.ts'
+import { sourceButtons } from '../../projects/project-sources.ts'
 import type { ProjectSource } from '../../projects/project-sources.ts'
-import type { AttentionStep, InboxFilter } from '../inbox.ts'
+import type { KeptResult } from '../inbox.ts'
 import type { InlineRename } from '../inline-rename.ts'
 import {
   attentionQueue,
@@ -20,29 +20,21 @@ import {
   projectGroups,
   searchGroups,
   sidebarLists,
+  sidebarShelves,
   statusGroups,
 } from '../sidebar-order.ts'
 import { selectableThread } from '../sidebar-selection.ts'
+import type { SidebarShelf, SidebarView } from '../sidebar-views.ts'
 import { groupHeading } from './GroupHeading.ts'
-import { inbox } from './Inbox.ts'
-import { lifecycleList } from './LifecycleList.ts'
+import { inboxQueue } from './Inbox.ts'
 import { sidebarDrag } from './SidebarDrag.ts'
 import type { SidebarDrop } from './SidebarDrag.ts'
+import { sidebarHeading } from './SidebarHeading.ts'
 import { sidebarList } from './SidebarList.ts'
+import { shelfGroups } from './SidebarShelves.ts'
 import { archiveNotice } from './ThreadArchive.ts'
 import type { ArchiveNotice } from './ThreadArchive.ts'
 import type { ThreadRowActions, ThreadRowState } from './ThreadRow.ts'
-
-export const SidebarView = Schema.Literals([
-  'Threads',
-  'Activity',
-  'Archived',
-  'Inbox',
-  'Completed',
-  'Snoozed',
-])
-
-export type SidebarView = typeof SidebarView.Type
 
 export const sidebarTime = Stream.fromEffect(Clock.currentTimeMillis).pipe(
   Stream.repeat(Schedule.spaced('2 seconds')),
@@ -51,7 +43,13 @@ export const sidebarTime = Stream.fromEffect(Clock.currentTimeMillis).pipe(
 type SidebarState = ThreadRowState & {
   readonly groupMenu?: string | null
   readonly view: SidebarView
-  readonly inboxFilter: InboxFilter
+  readonly listView: SidebarView
+  readonly viewMenu: boolean
+  readonly openShelves: ReadonlyArray<SidebarShelf>
+  readonly completedShown: number
+  readonly inboxOpen: boolean
+  readonly keptResult: KeptResult | null
+  readonly previews: ReadonlyArray<ThreadAlertPreview>
   readonly reconnecting: boolean
   readonly collapsed: ReadonlyArray<string>
   readonly search: string | null
@@ -67,8 +65,11 @@ type Actions<M> = ThreadRowActions<M> & {
   readonly droppedThreads?: (payload: SidebarDrop) => M
   readonly changedGroupMenu?: (key: string, open: boolean) => M
   readonly switchedView: (view: SidebarView) => M
-  readonly filteredInbox: (filter: InboxFilter) => M
-  readonly steppedAttention: (step: AttentionStep) => M
+  readonly changedViewMenu: (open: boolean) => M
+  readonly toggledShelf: (shelf: SidebarShelf) => M
+  readonly showedMoreCompleted: M
+  readonly openedInbox: M
+  readonly closedInbox: M
   readonly toggledProject: (project: string) => M
   readonly changedSearch: (search: string) => M
   readonly toggledSearch: M
@@ -113,6 +114,26 @@ const shortcut = <M>(h: Html.H<M>, name: 'New chat' | 'Search', enabled: false |
         h.kbd.class(glyphBadge).children(search ? 'K' : 'N'),
       ),
   )
+}
+
+const inboxShortcut = <M>(
+  h: Html.H<M>,
+  live: ReadonlyArray<ThreadSummary>,
+  { view, inboxOpen, search }: SidebarState,
+  { openedInbox, closedInbox }: Actions<M>,
+) => {
+  const count = inboxCount(live, null)
+  const shown = (inboxOpen || view === 'Inbox') && search === null
+
+  return h.button
+    .class('shortcut')
+    .attrs({ type: 'button', 'aria-pressed': `${shown}` })
+    .on('click', inboxOpen && shown ? closedInbox : openedInbox)
+    .children(
+      icon(h, 'inbox'),
+      h.span.class('shortcut-label').children('Inbox'),
+      count > 0 && h.span.class(glyphBadge).children(String(count)),
+    )
 }
 
 const projectHeadingActions = <M>(actions: Actions<M>, project: string, name: string) => ({
@@ -165,107 +186,114 @@ const dragProjects = (groups: Sections, rename: InlineRename | null) => {
   return available
 }
 
+type Shelves<M> = ReturnType<typeof shelfGroups<M>>
+
+const noProjectThreads = <M>(h: Html.H<M>, state: SidebarState, actions: Actions<M>) =>
+  h.div
+    .class('sidebar-empty')
+    .children(
+      h.p
+        .class('sidebar-empty-title')
+        .children(state.noProjects ? 'No projects yet' : 'No active threads'),
+      h.p
+        .class('sidebar-empty-detail')
+        .children(
+          state.noProjects
+            ? 'A project is a folder on this machine that agents work in.'
+            : 'Start a chat in a project, or add another one.',
+        ),
+      ...(actions.pickedProjectSource === false
+        ? []
+        : sourceButtons(h, actions.pickedProjectSource)),
+    )
+
 const projects = <M>(
   h: Html.H<M>,
   groups: Sections,
   state: SidebarState,
   actions: Actions<M>,
-  completed: Lists['completed'],
-) => {
-  if (groups.length === 0) {
-    return h.div
-      .class('sidebar-empty')
-      .children(
-        h.p
-          .class('sidebar-empty-title')
-          .children(state.noProjects ? 'No projects yet' : 'No active threads'),
-        h.p
-          .class('sidebar-empty-detail')
-          .children(
-            state.noProjects
-              ? 'A project is a folder on this machine that agents work in.'
-              : 'Start a chat in a project, or add another one.',
-          ),
-        ...(actions.pickedProjectSource === false
-          ? []
-          : sourceButtons(h, actions.pickedProjectSource)),
-      )
+  lists: Lists,
+): View.Input<M> => {
+  const shelves = shelfGroups(h, sidebarShelves(lists, state), actions)
+
+  if (groups.length + shelves.length === 0) {
+    return noProjectThreads(h, state, actions)
   }
 
-  return sidebarList(
+  const list = sidebarList(
     h,
     {
       kind: 'projects',
-      groups: groups.map((section) => {
-        const { key, name, count, collapsed, groupId, threads, project } = section
-        const toggle = actions.toggledProject(key)
-        const menu = actions.changedGroupMenu
-        const picked = actions.pickedGroupAction
+      groups: [
+        ...groups.map((section) => {
+          const { key, name, count, collapsed, groupId, threads, project } = section
+          const toggle = actions.toggledProject(key)
+          const menu = actions.changedGroupMenu
+          const picked = actions.pickedGroupAction
 
-        return {
-          key,
-          threads,
-          heading: () =>
-            groupId !== null
-              ? groupHeading(h, section, state.groupMenu === key, {
-                  toggle,
-                  pick: actions.pickedThread,
-                  menu: menu && picked ? (open) => menu(key, open) : false,
-                  action: (action, ids) =>
-                    picked ? picked(project, groupId, action, ids) : toggle,
-                  completed: state.groupMenu === key ? completed : [],
-                  disabled: actions.groupingDisabled,
-                })
-              : projectHeading(
-                  h,
-                  {
-                    project: key,
-                    name,
-                    collapsed,
-                    count,
-                    menuOpen: state.projectOptions === key,
-                    rename: state.projectRename?.target === key ? state.projectRename : null,
-                  },
-                  projectHeadingActions(actions, key, name),
-                ),
-        }
-      }),
+          return {
+            key,
+            threads,
+            heading: () =>
+              groupId !== null
+                ? groupHeading(h, section, state.groupMenu === key, {
+                    toggle,
+                    pick: actions.pickedThread,
+                    menu: menu && picked ? (open) => menu(key, open) : false,
+                    action: (action, ids) =>
+                      picked ? picked(project, groupId, action, ids) : toggle,
+                    completed: state.groupMenu === key ? lists.completed : [],
+                    disabled: actions.groupingDisabled,
+                  })
+                : projectHeading(
+                    h,
+                    {
+                      project: key,
+                      name,
+                      collapsed,
+                      count,
+                      menuOpen: state.projectOptions === key,
+                      rename: state.projectRename?.target === key ? state.projectRename : null,
+                    },
+                    projectHeadingActions(actions, key, name),
+                  ),
+          }
+        }),
+        ...shelves,
+      ],
     },
     state,
     actions,
   )
+
+  return [groups.length === 0 && noProjectThreads(h, state, actions), list]
 }
 
 const activity = <M>(
   h: Html.H<M>,
-  groups: ReturnType<typeof statusGroups>,
+  threads: ReadonlyArray<ThreadSummary>,
   state: SidebarState,
   actions: Actions<M>,
-) => {
-  if (groups.length === 0) {
-    return h.p.class('search-empty').children('No thread activity.')
-  }
+  shelves: Shelves<M> = [],
+): View.Input<M> => {
+  const groups = statusGroups(threads).map(({ status, threads: members }) => ({
+    key: status,
+    threads: members,
+    heading: () =>
+      h.h2
+        .class('activity-heading')
+        .children(
+          threadStatus(h, status),
+          h.span(threadStatusLabel[status]),
+          h.span.class('sidebar-count').children(String(members.length)),
+        ),
+  }))
 
-  return sidebarList(
-    h,
-    {
-      kind: 'activity',
-      groups: groups.map(({ status, threads, snoozed }) => ({
-        key: snoozed ? 'Running:Snoozed' : status,
-        threads,
-        heading: () =>
-          h.h2
-            .class('activity-heading')
-            .children(
-              threadStatus(h, status),
-              h.span(snoozed ? 'Running · Snoozed' : threadStatusLabel[status]),
-              h.span.class('sidebar-count').children(String(threads.length)),
-            ),
-      })),
-    },
-    state,
-    actions,
-  )
+  return [
+    groups.length === 0 && h.p.class('search-empty').children('No active threads.'),
+    groups.length + shelves.length > 0 &&
+      sidebarList(h, { kind: 'activity', groups: [...groups, ...shelves] }, state, actions),
+  ]
 }
 
 const archivedList = <M>(
@@ -333,17 +361,8 @@ export const sidebar = <M, R, U>(
   controls?: View.Content<M, never>,
 ) => {
   const lists = sidebarLists(shown, state.archives)
-  const { live, archived, completed, snoozed } = lists
+  const { live, archived, completed } = lists
   const connection = shown.preview ? 'Preview' : state.reconnecting ? 'Reconnecting' : 'Connected'
-
-  const badges = {
-    Threads: 0,
-    Activity: live.filter((thread) => thread.status === 'Waiting').length,
-    Archived: 0,
-    Inbox: inboxCount(live, null),
-    Completed: completed.length,
-    Snoozed: snoozed.length,
-  }
 
   const groups = projectSections(live, shown.preview, state)
 
@@ -352,14 +371,18 @@ export const sidebar = <M, R, U>(
     : noDragProjects
 
   const views = {
-    Threads: () => projects(h, groups, { ...state, dragProjects: draggable }, actions, completed),
-    Activity: () => activity(h, statusGroups(live, snoozed), state, actions),
-    Inbox: () =>
-      inbox(h, attentionQueue(live), state, actions, (threads) =>
-        activity(h, statusGroups(threads), state, actions),
+    Threads: () =>
+      projects(h, groups, { ...state, completed, dragProjects: draggable }, actions, lists),
+    Activity: () =>
+      activity(
+        h,
+        live,
+        { ...state, completed },
+        actions,
+        shelfGroups(h, sidebarShelves(lists, state), actions),
       ),
-    Completed: () => lifecycleList(h, lists, 'Completed', { ...state, completed }, actions),
-    Snoozed: () => lifecycleList(h, lists, 'Snoozed', state, actions),
+    Inbox: () =>
+      inboxQueue(h, attentionQueue(live, state.keptResult), state.previews, state, actions),
     Archived: () => archivedList(h, archived, state, actions),
   }
 
@@ -377,37 +400,14 @@ export const sidebar = <M, R, U>(
         .children(
           shortcut(h, 'New chat', actions.startedChat),
           shortcut(h, 'Search', actions.toggledSearch),
+          inboxShortcut(h, live, state, actions),
         ),
       h.button
         .class('close-sidebar')
         .attrs({ type: 'button', 'aria-label': 'Close workspace sidebar' })
         .on('click', actions.closedSidebar)
         .children(icon(h, 'close')),
-      h.nav
-        .class('views', 'inbox-views', 'lifecycle-views')
-        .attr('aria-label', 'Thread views')
-        .children(
-          SidebarView.literals.map((view) =>
-            h.button
-              .key(view)
-              .attrs({
-                type: 'button',
-                'aria-pressed': `${view === state.view && state.search === null}`,
-              })
-              .on('click', actions.switchedView(view))
-              .children(
-                view,
-                badges[view] > 0 && h.span.class(glyphBadge).children(String(badges[view])),
-              ),
-          ),
-          actions.pickedProjectSource !== false &&
-            sourcesMenu(h, {
-              key: 'sidebar-project-sources',
-              open: state.projectMenu,
-              changedOpen: actions.changedProjectMenu,
-              picked: actions.pickedProjectSource,
-            }),
-        ),
+      state.search === null && sidebarHeading(h, state, actions),
       controls,
       state.search === null ? views[state.view]() : search(h, lists, state, actions, state.search),
       h.div.class('sidebar-footer').children(

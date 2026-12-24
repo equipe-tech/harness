@@ -8,22 +8,25 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
+import { advancedTriage, nextTriaged, triagedThread } from './app-inbox.ts'
 import { listedThread, liveSidebar, selectedId } from './app-queries.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
-import { pickedThread } from './app-thread-navigation.ts'
-import { bulkPending } from './workspace/bulk-threads.ts'
+import { pickedThread, shownSidebarOrder } from './app-thread-navigation.ts'
 import {
   currentLifecycleReview,
   currentReceipt,
   lifecycleChange,
+  lifecycleHold,
+  lifecycleLocked,
   lifecycleTargets,
   lifecycleUndo,
   visibleLifecycleBatch,
 } from './workspace/lifecycle-actions.ts'
 import type { LifecycleBatch } from './workspace/lifecycle-actions.ts'
 import { WorkspaceClient, workspaceFailure } from './workspace/services/WorkspaceClient.ts'
-import { adjacentThread, sidebarOrder } from './workspace/sidebar-order.ts'
+import { adjacentThread } from './workspace/sidebar-order.ts'
+import { shownRail } from './workspace/sidebar-rail.ts'
 import { activeCoordinator } from './workspace/thread-summary.ts'
 
 export class ChangeThreadLifecycle extends Command.Service<ChangeThreadLifecycle>()(
@@ -101,16 +104,24 @@ const quotaReset = ($: Update, id: ThreadId | undefined) => {
   return reset !== null && reset <= 8.64e15 && reset > ($.model.sidebarNow ?? 0) ? reset : null
 }
 
-const navigable = (workspace: Workspace, model: AppModel) =>
-  sidebarOrder(workspace, model).filter(
-    (row) => activeCoordinator(row) && !row.starting && !model.archives[row.id]?.sending,
-  )
+const navigable = ({ queries, model, props }: Update, workspace: Workspace) =>
+  shownSidebarOrder(
+    workspace,
+    model,
+    selectedId(queries.workspace, model, props.selected) ?? null,
+  ).filter((row) => activeCoordinator(row) && !row.starting && !model.archives[row.id]?.sending)
 
-const advanceAfter = ($: Update, workspace: Workspace, id: ThreadId) => {
-  const order = navigable(workspace, { ...$.model, selected: id })
+const advanceAfter = ($: Update, workspace: Workspace, id: ThreadId): LifecycleBatch['advance'] => {
+  const navigation = $.model.manualNavigation
+
+  if (triagedThread($) === id) {
+    return { next: nextTriaged($, id), navigation }
+  }
+
+  const order = navigable($, workspace)
   const next = adjacentThread(order, id, 'Next') ?? adjacentThread(order, id, 'Previous')
 
-  return next ? { next, navigation: $.model.manualNavigation } : null
+  return next ? { next, navigation } : null
 }
 
 const write = (request: number, payload: LifecycleRequest) => {
@@ -136,6 +147,7 @@ const send = ($: Update, batch: LifecycleBatch, writes: ReadonlyArray<LifecycleR
     lifecycleRequest: batch.request,
     lifecycleBatch: { ...batch, offset: 0, phase: writes.length ? 'Pending' : 'Results' },
     ...(!batch.undo && { selection: null }),
+    ...(batch.triage && { panelOpen: false }),
   }).run(...writes.map((payload) => write(batch.request, payload)))
 
 const submit = ($: Update, batch: LifecycleBatch) => {
@@ -152,18 +164,14 @@ const submit = ($: Update, batch: LifecycleBatch) => {
   return send($, batch, writes)
 }
 
-const locked = (model: AppModel) =>
-  model.lifecycleBatch?.phase === 'Pending' ||
-  model.groupPending ||
-  model.groupEditor !== null ||
-  bulkPending(model.bulkThreads) ||
-  model.bulkThreads?.phase === 'Review'
+const actsOnTriaged = ($: Update, ids: ReadonlyArray<ThreadId>) =>
+  ids.length === 1 && triagedThread($) === ids[0]
 
 const requested = AppDef.update('RequestedLifecycle', ($, { action, ids }) => {
   const workspace = currentWorkspace($)
   const [first] = ids
 
-  if (!workspace || !first || locked($.model)) {
+  if (!workspace || !first || lifecycleHold($.queries.workspace, $.model, ids) !== null) {
     return $.evolve(closedMenus)
   }
 
@@ -184,6 +192,7 @@ const requested = AppDef.update('RequestedLifecycle', ($, { action, ids }) => {
     phase: 'Review',
     offset: 0,
     undo: false,
+    triage: actsOnTriaged($, ids),
     advance: action === 'CompleteNext' ? advanceAfter($, workspace, first) : null,
     snooze: {
       preset: 'Hour',
@@ -194,14 +203,21 @@ const requested = AppDef.update('RequestedLifecycle', ($, { action, ids }) => {
   }
 
   return selection || action === 'Snooze'
-    ? $.evolve({ ...startedLifecycle, selection, lifecycleRequest: request, lifecycleBatch: batch })
+    ? $.evolve({
+        ...startedLifecycle,
+        selection,
+        lifecycleRequest: request,
+        lifecycleBatch: batch,
+        panelOpen: true,
+        rail: shownRail,
+      })
     : submit($, batch)
 })
 
 const confirmed = AppDef.update('ConfirmedLifecycle', ($, { request }) => {
   const batch = $.model.lifecycleBatch
 
-  if (batch?.request !== request || batch.phase !== 'Review' || locked($.model)) {
+  if (batch?.request !== request || batch.phase !== 'Review' || lifecycleLocked($.model)) {
     return $.model
   }
 
@@ -239,7 +255,7 @@ const undo = AppDef.update('RequestedLifecycleUndo', ($, { request }) => {
     batch?.request !== request ||
     batch.phase !== 'Results' ||
     batch.undo ||
-    locked($.model)
+    lifecycleLocked($.model)
   ) {
     return $.model
   }
@@ -258,26 +274,32 @@ const validSource = (workspace: Workspace, model: AppModel, item: Item) =>
     item,
   )
 
-const destination = ($: Update, batch: LifecycleBatch, item: Item) => {
-  const { advance } = batch
-
-  if (
-    !advance ||
-    advance.navigation !== $.model.manualNavigation ||
-    item.receipt?.state !== 'Completed'
-  ) {
+const completedSource = ($: Update, navigation: number, item: Item) => {
+  if (navigation !== $.model.manualNavigation || item.receipt?.state !== 'Completed') {
     return
   }
 
   const workspace = currentWorkspace($)
 
-  if (!workspace || !validSource(workspace, $.model, item)) {
+  return workspace && validSource(workspace, $.model, item) ? workspace : undefined
+}
+
+const advanced = ($: Update, { advance, triage }: LifecycleBatch, item: Item) => {
+  const workspace = advance && completedSource($, advance.navigation, item)
+
+  if (!workspace) {
     return
   }
 
-  const selected = selectedId($.queries.workspace, $.model, $.props.selected) ?? null
+  if (triage) {
+    return triagedThread($) === item.id
+      ? ($: Update) => advancedTriage($, item.id, advance.next)
+      : undefined
+  }
 
-  return navigable(workspace, { ...$.model, selected }).find((row) => row.id === advance.next)?.id
+  const next = navigable($, workspace).find((row) => row.id === advance.next)?.id
+
+  return next && (($: Update) => pickedThread($, AppMessage.PickedThread({ id: next })))
 }
 
 const pending = (item: Item) => !item.blocked && !item.receipt && !item.error
@@ -306,12 +328,10 @@ const settled = AppDef.update(
 
     const items = batch.items.map((entry) => (entry === item ? result : entry))
     const phase = items.some(pending) ? 'Pending' : 'Results'
-    const next = destination($, batch, result)
+    const advance = advanced($, batch, result)
     const update = ($: Update) => $.evolve({ lifecycleBatch: { ...batch, phase, items } })
 
-    return next
-      ? $.combine(update, ($) => pickedThread($, AppMessage.PickedThread({ id: next })))
-      : update($)
+    return advance ? $.combine(update, advance) : update($)
   },
 )
 

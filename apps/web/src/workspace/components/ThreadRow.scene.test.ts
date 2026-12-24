@@ -6,6 +6,7 @@ import { Schema } from 'effect'
 import { Html } from 'effect/ui/html'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
+import { Locator } from 'effect/ui/testing'
 
 import { SidebarSelection } from '../sidebar-selection.ts'
 import { threadRow } from './ThreadRow.ts'
@@ -54,7 +55,7 @@ const Row = Html.component({
         archives: {},
         selected: null,
         selection: h.props.selection,
-        sidebarNow: null,
+        sidebarNow: 300_000,
         threadMenu: null,
         threadRename: null,
         threadActionFailure: null,
@@ -70,6 +71,42 @@ const Row = Html.component({
 const open = HtmlLocator.role('button', { name: 'Notes' })
 const select = HtmlLocator.role('button', { name: 'Select Notes' })
 const menu = 'thread-menu-notes'
+
+test('writes out what an active row is doing and leaves an idle row on one line', () => {
+  const detail = Locator.className('thread-detail')
+  const scene = HtmlScene.start(Row, { thread, selection: null }).expect(detail).toBeAbsent()
+
+  const rows: ReadonlyArray<readonly [Partial<ThreadSummary>, string]> = [
+    [
+      { status: 'Waiting', alert: { kind: 'Waiting', sequence: 2, count: 2 } },
+      'Waiting for you · 2 questions',
+    ],
+    [{ status: 'Running', runStartedAt: 60_000 }, 'Running · 4m'],
+    [{ status: 'Running', starting: true }, 'Starting'],
+    [
+      {
+        status: 'Failed',
+        alert: { kind: 'Failed', sequence: 2, reason: 'InvalidRequest', paused: false },
+      },
+      'Failed · invalid request',
+    ],
+    [
+      {
+        status: 'Failed',
+        alert: { kind: 'Failed', sequence: 2, reason: 'UsageLimitReached', paused: true },
+      },
+      'Paused · usage limit reached',
+    ],
+    [{ status: 'Done' }, 'Finished'],
+  ]
+
+  for (const [change, text] of rows) {
+    scene
+      .props({ thread: { ...thread, ...change }, selection: null })
+      .expect(detail)
+      .toHaveText(text)
+  }
+})
 
 test('allows snoozing a run and a quota pause but not a question, without offering completion', () => {
   const snooze = MenuEvents.Picked({ value: 'Snooze' })

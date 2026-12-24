@@ -26,9 +26,11 @@ const pageSelection = ({ model, props, queries: { workspace } }: Shown) => {
   const page =
     model.settings !== null
       ? 'Settings'
-      : isComposing(workspace, model.composing, selected)
-        ? 'New chat'
-        : undefined
+      : model.inboxOpen
+        ? 'Inbox'
+        : isComposing(workspace, model.composing, selected)
+          ? 'New chat'
+          : undefined
 
   return { page, open: page === undefined ? selected : null }
 }

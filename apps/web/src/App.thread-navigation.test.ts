@@ -241,9 +241,49 @@ test('steps through Activity with the live status of the open thread', () => {
     status: 'Waiting',
   })
     .expectMount(blankEditor)
-    .click(HtmlLocator.role('button', { name: /^Activity/ }))
+    .childEmit(Menu, 'sidebar-view-menu', MenuEvents.Picked({ value: 'Activity' }))
     .fireDocument('keydown', { key: 'ArrowDown', alt: true })
     .expectExact(RememberThread.make({ id: done.id }))
+})
+
+test('steps from the ends of the visible list while the Inbox covers a thread in a closed shelf', () => {
+  const filed: ThreadSummary = {
+    ...first,
+    id: ThreadId.make('thread-filed'),
+    lifecycle: { state: 'Completed', revision: 'done', at: 1 },
+  }
+
+  const covered = () =>
+    Story.start(AppNoDeps, { selected: filed.id })
+      .loaded('workspace', { threads: [filed, first, second], preview: false })
+      .loaded('thread', { ...filed, ...settled })
+      .send(AppMessage.OpenedInbox())
+
+  covered()
+    .send(AppMessage.SteppedThread({ step: 'Next' }))
+    .expectExact(RememberThread.make({ id: ThreadId.make('thread-first') }))
+
+  covered()
+    .send(AppMessage.SteppedThread({ step: 'Previous' }))
+    .expectExact(RememberThread.make({ id: ThreadId.make('thread-second') }))
+})
+
+test('steps from the ends of the list, not from the visible thread that the Inbox covers', () => {
+  const third = { ...second, id: ThreadId.make('thread-third'), title: 'Tidy up' }
+
+  const covered = () =>
+    Story.start(AppNoDeps, { selected: second.id })
+      .loaded('workspace', { threads: [first, second, third], preview: false })
+      .loaded('thread', secondDetail)
+      .send(AppMessage.OpenedInbox())
+
+  covered()
+    .send(AppMessage.SteppedThread({ step: 'Next' }))
+    .expectExact(RememberThread.make({ id: ThreadId.make('thread-first') }))
+
+  covered()
+    .send(AppMessage.SteppedThread({ step: 'Previous' }))
+    .expectExact(RememberThread.make({ id: ThreadId.make('thread-third') }))
 })
 
 test('ignores the thread step keys while the deletion dialog is open', () => {

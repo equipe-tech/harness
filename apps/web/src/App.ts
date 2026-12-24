@@ -25,6 +25,7 @@ import {
 import { AppDef } from './app-definition.ts'
 import { desktopUpdateUpdates } from './app-desktop-update.ts'
 import { pullRequestMergeDialog } from './app-environment.ts'
+import { inboxUpdates } from './app-inbox.ts'
 import { shellLayoutUpdates } from './app-layout.ts'
 import { ChangeThreadLifecycle, lifecycleUpdates } from './app-lifecycle.ts'
 import { content, navigation } from './app-navigation.ts'
@@ -59,6 +60,7 @@ import {
 } from './app-settings.ts'
 import { railResizer, shellClass, sidebarScrim, workerDock } from './app-shell.ts'
 import { sidebarGroupUpdates } from './app-sidebar-groups.ts'
+import { sidebarViewUpdates } from './app-sidebar-views.ts'
 import { AppMessage, idleStop, initialModel } from './app-state.ts'
 import { appSubscriptions } from './app-subscriptions.ts'
 import { threadArchiveUpdates } from './app-thread-archive.ts'
@@ -67,6 +69,7 @@ import { navigated, threadNavigationUpdates } from './app-thread-navigation.ts'
 import { threadOrganizationUpdates } from './app-thread-organization.ts'
 import { RenameProject } from './projects/project-commands.ts'
 import { GetDiffFiles } from './queries/GetDiffFiles.ts'
+import { GetInboxPreviews } from './queries/GetInboxPreviews.ts'
 import { GetNewChat } from './queries/GetNewChat.ts'
 import { GetPullRequestDetail } from './queries/GetPullRequestDetail.ts'
 import { GetThread } from './queries/GetThread.ts'
@@ -124,6 +127,7 @@ export const AppNoDeps = AppDef.make({
   }),
   update: {
     ...threadNavigationUpdates,
+    ...inboxUpdates,
     ...startupUpdates,
     StartedChat: startedChat,
     OpenedBranchChat: openedBranchChat,
@@ -167,8 +171,7 @@ export const AppNoDeps = AppDef.make({
       ),
     ListedCreatedThread: ($, { id }) =>
       $.evolve({ created: (created) => (created === id ? null : created) }),
-    SwitchedView: ($, { view }) =>
-      $.evolve({ view, search: null, selection: null, groupMenu: null, groupEditor: null }),
+    ...sidebarViewUpdates,
     UpdatedSidebarTime: ($, { now }) => $.evolve({ sidebarNow: now }),
     ToggledProject: ($, { project }) =>
       $.evolve({
@@ -411,7 +414,16 @@ export const AppNoDeps = AppDef.make({
         h.div
           .class('desktop-rail-header')
           .children(brandMark(h), h.span.class('desktop-rail-name').children('Harness')),
-        navigation(h, { workspace, thread, projects: h.queries.projects }, state),
+        navigation(
+          h,
+          {
+            workspace,
+            thread,
+            projects: h.queries.projects,
+            previews: h.queries.inboxPreviews,
+          },
+          state,
+        ),
         showsSidebarOverlay(model) && sidebarScrim(h),
         AsyncResult.isSuccess(workspace) && railResizer(h, model.rail),
         content(
@@ -445,6 +457,7 @@ export const App = AppNoDeps.pipe(
       WatchWorkspace.layer,
       ChangeCoordination.layer,
       DeleteBackgroundCommand.layer,
+      GetInboxPreviews.layer,
       GetNewChat.layer,
       GetPullRequestDetail.layer,
       GetDiffFiles.layer,

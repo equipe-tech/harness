@@ -23,7 +23,7 @@ const labels: Record<LifecycleAction, string> = {
 
 type Item = LifecycleBatch['items'][number]
 
-const failure = (reason: NonNullable<Item['error']>) => {
+export const lifecycleFailure = (reason: NonNullable<Item['error']>) => {
   switch (reason) {
     case 'Busy':
       return 'Thread changed. Try again.'
@@ -48,7 +48,7 @@ const resultText = (item: Item, review: boolean) => {
   }
 
   if (item.error) {
-    return 'Failed: ' + failure(item.error)
+    return 'Failed: ' + lifecycleFailure(item.error)
   }
 
   return item.receipt ? 'Succeeded' : 'Pending'

@@ -3,10 +3,16 @@ import { expect, test } from 'bun:test'
 import { InputId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { Question } from '@harness/contracts/question'
 import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Schema } from 'effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 
-import { AnswerThreadQuestion, QuestionCardMessage, QuestionCardNoDeps } from './QuestionCard.ts'
+import {
+  AnswerThreadQuestion,
+  QuestionCardEvents,
+  QuestionCardMessage,
+  QuestionCardNoDeps,
+} from './QuestionCard.ts'
 
 const id = ThreadId.make('thread-question')
 const toolCallId = ToolCallId.make('ask-form')
@@ -27,6 +33,13 @@ const questions: ReadonlyArray<Question> = [
   { header: 'Name', question: 'What is the test called?', field: 'ShortText', options: [] },
 ]
 
+const sentInput = Schema.decodeUnknownSync(Schema.Struct({ inputId: InputId }))
+
+const submitted = ({ pending }: Pick<ReturnType<typeof start>, 'pending'>) =>
+  QuestionCardEvents.Submitted(sentInput(pending.at(-1)?.command.args))
+
+const refused = QuestionCardEvents.Settled({ accepted: false })
+
 const start = (live = true) =>
   Story.start(QuestionCardNoDeps, {
     id,
@@ -37,11 +50,20 @@ const start = (live = true) =>
 
 type QuestionStory = ReturnType<typeof start>
 
+const edited = ({ active, drafts, inputId, dismissed }: QuestionStory['model']) =>
+  QuestionCardEvents.Edited({ draft: { active, drafts, inputId, dismissed } })
+
+const edit = (story: QuestionStory, message: typeof QuestionCardMessage.Type) => {
+  story.send(message)
+
+  return story.emitted(edited(story.model))
+}
+
 const press = (story: QuestionStory, newInputId: string) =>
   story.send(QuestionCardMessage.PressedPrimary({ newInputId: InputId.make(newInputId) }))
 
 const sent = (story: QuestionStory) => {
-  story.expectExact(AnswerThreadQuestion)
+  story.emitted(edited(story.model), submitted(story)).expectExact(AnswerThreadQuestion)
 
   return story.pending.at(-1)?.command.args
 }
@@ -49,41 +71,41 @@ const sent = (story: QuestionStory) => {
 test('sends own text in place of a single choice and choices in option order', () => {
   const story = start()
 
-  story.send(QuestionCardMessage.PickedOption({ label: 'Per line' }))
+  edit(story, QuestionCardMessage.PickedOption({ label: 'Per line' }))
 
-  story.send(QuestionCardMessage.EditedText({ text: '  Once at the end  ' }))
+  edit(story, QuestionCardMessage.EditedText({ text: '  Once at the end  ' }))
 
-  press(story, 'unused')
+  press(story, 'unused').emitted(edited(story.model))
 
-  story.send(QuestionCardMessage.PressedDigit({ digit: 3 }))
+  edit(story, QuestionCardMessage.PressedDigit({ digit: 3 }))
 
-  story.send(QuestionCardMessage.PressedDigit({ digit: 1 }))
+  edit(story, QuestionCardMessage.PressedDigit({ digit: 1 }))
 
   story.send(QuestionCardMessage.PressedDigit({ digit: 9 }))
 
-  press(story, 'unused')
+  press(story, 'unused').emitted(edited(story.model))
 
   expect(story.pending).toEqual([])
 
-  story.send(QuestionCardMessage.PickedTab({ index: 0 }))
+  edit(story, QuestionCardMessage.PickedTab({ index: 0 }))
 
-  story.send(QuestionCardMessage.PickedTab({ index: 2 }))
+  edit(story, QuestionCardMessage.PickedTab({ index: 2 }))
 
-  story.send(QuestionCardMessage.EditedText({ text: 'rounds once' }))
+  edit(story, QuestionCardMessage.EditedText({ text: 'rounds once' }))
 
-  story.send(QuestionCardMessage.EditedText({ text: '   ' }))
+  edit(story, QuestionCardMessage.EditedText({ text: '   ' }))
 
-  story.send(QuestionCardMessage.PickedTab({ index: 1 }))
+  edit(story, QuestionCardMessage.PickedTab({ index: 1 }))
 
-  story.send(QuestionCardMessage.PressedDigit({ digit: 2 }))
+  edit(story, QuestionCardMessage.PressedDigit({ digit: 2 }))
 
-  story.send(QuestionCardMessage.PressedDigit({ digit: 2 }))
+  edit(story, QuestionCardMessage.PressedDigit({ digit: 2 }))
 
-  press(story, 'unused')
+  press(story, 'unused').emitted(edited(story.model))
 
   expect(story.pending).toEqual([])
 
-  story.send(QuestionCardMessage.EditedText({ text: 'rounds once' }))
+  edit(story, QuestionCardMessage.EditedText({ text: 'rounds once' }))
 
   press(story, 'answer')
 
@@ -106,27 +128,27 @@ test('sends own text in place of a single choice and choices in option order', (
 test('keeps one input ID for a retried answer and a new one after a dismissal', () => {
   const story = start()
 
-  story.send(QuestionCardMessage.PickedTab({ index: 2 }))
+  edit(story, QuestionCardMessage.PickedTab({ index: 2 }))
 
-  story.send(QuestionCardMessage.EditedText({ text: 'rounds once' }))
+  edit(story, QuestionCardMessage.EditedText({ text: 'rounds once' }))
 
   press(story, 'first')
 
   const first = sent(story)
 
-  story.fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'Unavailable' }))
+  story.fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'Unavailable' })).emitted(refused)
 
   press(story, 'second')
 
   const retried = sent(story)
 
-  story.fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'Unavailable' }))
+  story.fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'Unavailable' })).emitted(refused)
 
   story.send(QuestionCardMessage.PressedDismiss({ newInputId: InputId.make('dismiss') }))
 
   const dismissed = sent(story)
 
-  story.fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'Unavailable' }))
+  story.fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'Unavailable' })).emitted(refused)
 
   press(story, 'third')
 
@@ -143,9 +165,9 @@ test('keeps one input ID for a retried answer and a new one after a dismissal', 
 test('submits a form whose last question is skipped', () => {
   const story = start()
 
-  story.send(QuestionCardMessage.PickedOption({ label: 'After tax' }))
+  edit(story, QuestionCardMessage.PickedOption({ label: 'After tax' }))
 
-  story.send(QuestionCardMessage.PickedTab({ index: 2 }))
+  edit(story, QuestionCardMessage.PickedTab({ index: 2 }))
 
   press(story, 'answer')
 
@@ -160,27 +182,27 @@ test('submits a form whose last question is skipped', () => {
 test('sends nothing while the answers exceed the input limit together', () => {
   const story = start()
 
-  story.send(QuestionCardMessage.PickedTab({ index: 2 }))
+  edit(story, QuestionCardMessage.PickedTab({ index: 2 }))
 
-  story.send(QuestionCardMessage.EditedText({ text: 'x'.repeat(threadInputLength) }))
+  edit(story, QuestionCardMessage.EditedText({ text: 'x'.repeat(threadInputLength) }))
 
   press(story, 'answer')
 
   expect(story.pending).toEqual([])
 
-  story.send(QuestionCardMessage.EditedText({ text: 'x'.repeat(threadInputLength - 200) }))
+  edit(story, QuestionCardMessage.EditedText({ text: 'x'.repeat(threadInputLength - 200) }))
 
   press(story, 'answer')
 
-  story.expectExact(AnswerThreadQuestion)
+  sent(story)
 })
 
 test('sends nothing while the question is not live', () => {
   const story = start(false)
 
-  story.send(QuestionCardMessage.PickedTab({ index: 2 }))
+  edit(story, QuestionCardMessage.PickedTab({ index: 2 }))
 
-  story.send(QuestionCardMessage.EditedText({ text: 'rounds once' }))
+  edit(story, QuestionCardMessage.EditedText({ text: 'rounds once' }))
 
   press(story, 'answer')
 
@@ -188,6 +210,16 @@ test('sends nothing while the question is not live', () => {
 
   expect(story.pending).toEqual([])
 })
+
+const kept = (inputId: InputId | null, dismissed: boolean) =>
+  QuestionCardEvents.Edited({
+    draft: {
+      active: 0,
+      drafts: [{ choices: [], text: 'Keep my answer' }],
+      inputId,
+      dismissed,
+    },
+  })
 
 test('preserves the form on a failed dismissal and offers checkout repair only for folder errors', () => {
   const field = HtmlLocator.role('textbox')
@@ -201,7 +233,14 @@ test('preserves the form on a failed dismissal and offers checkout repair only f
     live: true,
   })
     .type(field, 'Keep my answer')
+    .emitted(kept(null, false))
     .click(dismiss)
+
+  const requested = (dismissed: boolean) =>
+    kept(sentInput(view.pending.at(-1)?.command.args).inputId, dismissed)
+
+  view
+    .emitted(requested(true), submitted(view))
     .expect(HtmlLocator.role('button', { name: 'Dismissing…' }))
     .toBeDisabled()
 
@@ -209,26 +248,57 @@ test('preserves the form on a failed dismissal and offers checkout repair only f
 
   view
     .fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'WorktreeMissing' }))
+    .emitted(refused)
     .expect(recovery)
     .toExist()
     .expect(field)
     .toHaveValue('Keep my answer')
     .expectNone()
     .click(dismiss)
-    .expectExact(AnswerThreadQuestion)
+
+  view.emitted(requested(true), submitted(view)).expectExact(AnswerThreadQuestion)
 
   expect(view.pending.at(-1)?.command.args).toEqual(request)
 
   view
     .fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'ModelUnavailable' }))
+    .emitted(refused)
     .expect(recovery)
     .toBeAbsent()
     .expect(HtmlLocator.role('alert'))
     .toExist()
     .click(HtmlLocator.role('button', { name: 'Submit' }))
+
+  view
+    .emitted(requested(false), submitted(view))
     .fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'WorkingDirectoryMissing' }))
+    .emitted(refused)
     .expect(recovery)
     .toExist()
     .expect(field)
     .toHaveValue('Keep my answer')
+})
+
+test('restores an unsent answer and retries a submission interrupted by leaving with its input ID', () => {
+  const saved = {
+    active: 2,
+    drafts: [
+      { choices: ['Per line'], text: '' },
+      { choices: [], text: '' },
+      { choices: [], text: 'rounds once' },
+    ],
+    inputId: InputId.make('interrupted'),
+    dismissed: false,
+  }
+
+  const story = Story.start(QuestionCardNoDeps, { id, toolCallId, questions, live: true, saved })
+
+  press(story, 'fresh')
+
+  expect(sent(story)).toMatchObject({
+    inputId: 'interrupted',
+    reply: {
+      answers: [{ choices: ['Per line'] }, { choices: [] }, { choices: [], text: 'rounds once' }],
+    },
+  })
 })

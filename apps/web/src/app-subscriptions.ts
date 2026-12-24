@@ -9,6 +9,7 @@ import { AppDef } from './app-definition.ts'
 import { desktopUpdateSubscription } from './app-desktop-update.ts'
 import { draftConnectionSubscription } from './app-draft-outbox.ts'
 import { escapeMessage } from './app-escape.ts'
+import { answeredSubscription } from './app-inbox.ts'
 import { retiredAlerts, threadStatusSubscription } from './app-notifications.ts'
 import { pullRequestSubscriptions } from './app-pull-request-watch.ts'
 import { selectedId, startingThread, threadListed } from './app-queries.ts'
@@ -115,6 +116,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
   draftEchoSubscription(model, queries.thread),
   ...archiveSubscriptions(model, queries.workspace),
   ...threadChangeSubscriptions({ model, props, queries }),
+  answeredSubscription(model, queries.thread),
   ...threadPrefetch(model, queries, props.selected),
   Subscription.make(
     'thread-history',

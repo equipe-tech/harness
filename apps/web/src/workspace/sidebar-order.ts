@@ -2,19 +2,25 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 import { Array as Arr, Order, Schema } from 'effect'
 
-import type { SidebarView } from './components/Sidebar.ts'
 import type { ArchiveChange } from './components/ThreadArchive.ts'
-import type { AttentionStep, InboxFilter } from './inbox.ts'
+import type { AttentionStep, KeptResult } from './inbox.ts'
+import { completedPage, SidebarShelf } from './sidebar-views.ts'
+import type { SidebarView } from './sidebar-views.ts'
 import { isArchived, isWorker, needsAttention, pinnedFirst } from './thread-summary.ts'
 
 export const ThreadStep = Schema.Literals(['Previous', 'Next'])
 
 type ThreadStep = typeof ThreadStep.Type
 
-type SidebarOrderState = {
-  readonly view: SidebarView
-  readonly inboxFilter?: InboxFilter
+type ShelfState = {
   readonly selected?: ThreadId | null
+  readonly openShelves?: ReadonlyArray<SidebarShelf>
+  readonly completedShown?: number
+}
+
+type SidebarOrderState = ShelfState & {
+  readonly view: SidebarView
+  readonly keptResult?: KeptResult | null
   readonly collapsed: ReadonlyArray<string>
   readonly search: string | null
   readonly archives?: Readonly<Record<string, ArchiveChange>>
@@ -34,18 +40,50 @@ export const inboxCount = (threads: ReadonlyArray<ThreadSummary>, seen: ThreadId
     (thread) => needsAttention(thread) && (thread.status === 'Waiting' || thread.id !== seen),
   )
 
-export const attentionQueue = (threads: ReadonlyArray<ThreadSummary>) =>
+export const keepResult = (
+  thread: ThreadSummary | undefined,
+  current: KeptResult | null,
+  id: ThreadId | null,
+): KeptResult | null => {
+  if (
+    thread &&
+    needsAttention(thread) &&
+    (thread.status === 'Done' || thread.status === 'Failed')
+  ) {
+    const { status, alert } = thread
+
+    return { id: thread.id, status, ...(alert !== undefined && { alert }) }
+  }
+
+  return current?.id === id ? current : null
+}
+
+const holdsResult = (thread: ThreadSummary, { id, status, alert }: KeptResult) =>
+  thread.id === id &&
+  (thread.status === 'Idle' || thread.status === status) &&
+  thread.alert?.kind === alert?.kind &&
+  thread.alert?.sequence === alert?.sequence
+
+const queued = (thread: ThreadSummary, kept: KeptResult | null) => {
+  if (needsAttention(thread)) {
+    return [thread]
+  }
+
+  return kept && holdsResult(thread, kept) ? [{ ...thread, status: kept.status }] : []
+}
+
+export const attentionQueue = (
+  threads: ReadonlyArray<ThreadSummary>,
+  kept: KeptResult | null = null,
+) =>
   threads
-    .filter(needsAttention)
+    .flatMap((thread): ReadonlyArray<ThreadSummary> => queued(thread, kept))
     .sort(
       (left, right) =>
         statuses.indexOf(left.status) - statuses.indexOf(right.status) ||
         (left.lastActivityAt ?? 0) - (right.lastActivityAt ?? 0) ||
         Order.String(left.id, right.id),
     )
-
-export const filteredInbox = (queue: ReadonlyArray<ThreadSummary>, filter: InboxFilter = 'All') =>
-  filter === 'All' ? queue : queue.filter((thread) => thread.status === filter)
 
 const restored = (thread: ThreadSummary) => {
   if (!isArchived(thread)) {
@@ -102,10 +140,34 @@ const latest = (left: ThreadSummary, right: ThreadSummary) =>
 
 const wake = (row: ThreadSummary) => row.lifecycle?.until ?? Number.MAX_SAFE_INTEGER
 
-export const lifecycleOrder = ({ completed, snoozed }: Lists, view: 'Completed' | 'Snoozed') =>
-  view === 'Completed'
+const shelfOrder = ({ completed, snoozed }: Lists, shelf: SidebarShelf) =>
+  shelf === 'Completed'
     ? completed.toSorted(latest)
     : snoozed.toSorted((left, right) => wake(left) - wake(right) || latest(left, right))
+
+export const sidebarShelves = (
+  lists: Lists,
+  { openShelves = [], completedShown = completedPage, selected = null }: ShelfState,
+) =>
+  SidebarShelf.literals.flatMap((name) => {
+    const rows = shelfOrder(lists, name)
+    const open = openShelves.includes(name)
+    const limit = !open ? 0 : name === 'Completed' ? completedShown : rows.length
+    const threads = rows.filter((row, index) => index < limit || row.id === selected)
+
+    return rows.length === 0
+      ? []
+      : [
+          {
+            name,
+            open,
+            threads,
+            count: rows.length,
+            running: rows.some((row) => row.status === 'Running'),
+            remaining: open ? rows.length - threads.length : 0,
+          },
+        ]
+  })
 
 type Section = {
   readonly key: string
@@ -195,22 +257,13 @@ export const projectGroups = (
   return sections
 }
 
-export const statusGroups = (
-  threads: ReadonlyArray<ThreadSummary>,
-  snoozed: ReadonlyArray<ThreadSummary> = [],
-) => {
+export const statusGroups = (threads: ReadonlyArray<ThreadSummary>) => {
   const groups = Map.groupBy(threads, (thread) => thread.status)
-  const running = snoozed.filter((thread) => thread.status === 'Running')
 
   return statuses.flatMap((status) => {
     const members = groups.get(status) ?? []
 
-    return [
-      ...(members.length > 0 ? [{ status, threads: members, snoozed: false }] : []),
-      ...(status === 'Running' && running.length > 0
-        ? [{ status, threads: running, snoozed: true }]
-        : []),
-    ]
+    return members.length > 0 ? [{ status, threads: members }] : []
   })
 }
 
@@ -229,26 +282,41 @@ export const searchGroups = ({ live, completed, snoozed }: Lists, value: string)
   ].filter((group) => group.threads.length > 0)
 }
 
+export const sidebarSelected = (
+  {
+    inboxOpen,
+    composing,
+    selected,
+  }: {
+    readonly inboxOpen: boolean
+    readonly composing: boolean
+    readonly selected: ThreadId | null
+  },
+  preview: boolean,
+) => (inboxOpen || (composing && !preview) ? null : selected)
+
 export const sidebarOrder = (workspace: Workspace, state: SidebarOrderState) => {
   const lists = sidebarLists(workspace, state.archives)
-  const { live, archived, snoozed } = lists
+  const { live, archived } = lists
 
   if (state.search !== null) {
     return searchGroups(lists, state.search).flatMap((group) => group.threads)
   }
 
+  const shelved = () => sidebarShelves(lists, state).flatMap((shelf) => shelf.threads)
+
   switch (state.view) {
     case 'Threads':
-      return projectGroups(live, workspace.preview, state.collapsed, state.selected).flatMap(
-        (group) => group.threads,
-      )
+      return [
+        ...projectGroups(live, workspace.preview, state.collapsed, state.selected).flatMap(
+          (group) => group.threads,
+        ),
+        ...shelved(),
+      ]
     case 'Inbox':
-      return filteredInbox(attentionQueue(live), state.inboxFilter)
+      return attentionQueue(live, state.keptResult)
     case 'Activity':
-      return statusGroups(live, snoozed).flatMap((group) => group.threads)
-    case 'Completed':
-    case 'Snoozed':
-      return lifecycleOrder(lists, state.view)
+      return [...statusGroups(live).flatMap((group) => group.threads), ...shelved()]
     case 'Archived':
       return archived
   }
@@ -273,8 +341,8 @@ export const attentionTarget = (
   selected: ThreadId | null,
   step: AttentionStep,
 ) => {
-  const filter = step === 'Waiting' ? 'Waiting' : step === 'Unread' ? 'Done' : 'All'
-  const threads = filteredInbox(queue, filter)
+  const status = step === 'Waiting' ? 'Waiting' : step === 'Unread' ? 'Done' : undefined
+  const threads = status ? queue.filter((thread) => thread.status === status) : queue
   const direction = step === 'Previous' ? 'Previous' : 'Next'
   const edge = direction === 'Next' ? threads[0] : threads.at(-1)
   const id = adjacentThread(threads, selected, direction) ?? edge?.id

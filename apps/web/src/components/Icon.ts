@@ -10,6 +10,8 @@ const marks = {
 const paths = {
   newChat:
     'M12 20H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h8m2-1 5 5M9 15l1-4 8-8a1.4 1.4 0 0 1 2 0l1 1a1.4 1.4 0 0 1 0 2l-8 8-4 1Z',
+  inbox: 'M3 13h5l1.5 3h5l1.5-3h5M3 13l3-8h12l3 8v6H3v-6Z',
+  list: 'M4 7h16M7 12h10M10 17h4',
   search: 'M21 21l-5-5M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Z',
   plus: 'M12 4v16M4 12h16',
   folder: 'M3 6h7l2 2h9v12H3V6Z',

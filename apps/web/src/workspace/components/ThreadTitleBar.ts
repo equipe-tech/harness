@@ -4,11 +4,13 @@ import type { Html } from 'effect/ui/html'
 
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
+import { arrivalAttributes, FocusArrival } from '../arrival-focus.ts'
 import { titlePullRequest } from './PullRequestMark.ts'
 import { ThreadUsage } from './ThreadUsage.ts'
 
 type TitleBar<M> = {
   readonly title: string | undefined
+  readonly arrived?: boolean
   readonly summary: ThreadSummary | undefined
   readonly detail: ThreadDetail | undefined
   readonly pullRequest?: { readonly badge: PullRequestBadge; readonly opened: M } | undefined
@@ -34,10 +36,22 @@ const usage = <M>(h: Html.H<M>, detail: ThreadDetail | undefined) => {
   })
 }
 
-export const threadTitleBar = <M>(
-  h: Html.H<M>,
-  { title, summary, detail, pullRequest }: TitleBar<M>,
-) => {
+const heading = <M>(h: Html.H<M>, { title, summary, detail, arrived = false }: TitleBar<M>) => {
+  if (title === undefined) {
+    return undefined
+  }
+
+  const element = h.h1
+    .key(summary?.id ?? detail?.id ?? 'title')
+    .class('truncate')
+    .attrs(arrivalAttributes(arrived))
+    .children(title)
+
+  return arrived ? element.onMount(FocusArrival({ target: 'Heading' })) : element
+}
+
+export const threadTitleBar = <M>(h: Html.H<M>, bar: TitleBar<M>) => {
+  const { summary, detail, pullRequest } = bar
   const status = detail?.status ?? summary?.status
   const where = location(summary, detail)
 
@@ -53,7 +67,7 @@ export const threadTitleBar = <M>(
     h.div
       .class('title-text')
       .children(
-        title !== undefined && h.h1.class('truncate').children(title),
+        heading(h, bar),
         where &&
           h.span.class('title-where truncate').attrs({ title: detail?.project }).children(where),
         where && h.span.class('desktop-title-divider').attr('aria-hidden', 'true').children('/'),

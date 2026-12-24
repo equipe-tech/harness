@@ -45,7 +45,7 @@ const ids = (threads: ReadonlyArray<ThreadSummary>) => threads.map(({ id }): str
 
 const threads = { view: 'Threads' as const, collapsed: ['/work/beta'], search: null }
 
-test('keeps hidden group members searchable but only running snoozes in Activity', () => {
+test('keeps set-aside threads searchable and lists only open shelves and the open thread after the live rows', () => {
   const group = { id: 'build', name: 'Release' }
   const completed = { state: 'Completed', revision: 'a', at: 1 } as const
   const snoozed = { state: 'Snoozed', revision: 'b', at: 2 } as const
@@ -65,14 +65,35 @@ test('keeps hidden group members searchable but only running snoozes in Activity
   }
 
   expect(ids(sidebarOrder(listed, threads))).toEqual(['active'])
-  expect(ids(sidebarOrder(listed, { ...threads, view: 'Activity' }))).toEqual(['soon', 'active'])
-  expect(ids(sidebarOrder(listed, { ...threads, view: 'Completed' }))).toEqual(['new', 'old'])
 
-  expect(ids(sidebarOrder(listed, { ...threads, view: 'Snoozed' }))).toEqual([
-    'soon',
-    'later',
-    'never',
-  ])
+  for (const view of ['Threads', 'Activity'] as const) {
+    const state = { ...threads, view }
+
+    expect(ids(sidebarOrder(listed, { ...state, selected: ThreadId.make('old') }))).toEqual([
+      'active',
+      'old',
+    ])
+
+    expect(ids(sidebarOrder(listed, { ...state, openShelves: ['Completed', 'Snoozed'] }))).toEqual([
+      'active',
+      'soon',
+      'later',
+      'never',
+      'new',
+      'old',
+    ])
+
+    expect(
+      ids(
+        sidebarOrder(listed, {
+          ...state,
+          openShelves: ['Completed'],
+          completedShown: 1,
+          selected: ThreadId.make('old'),
+        }),
+      ),
+    ).toEqual(['active', 'new', 'old'])
+  }
 
   expect(ids(sidebarOrder(listed, { ...threads, view: 'Archived' }))).toEqual(['stored'])
 
@@ -90,11 +111,11 @@ test('keeps hidden group members searchable but only running snoozes in Activity
 
   const restored = sidebarOrder(listed, {
     ...threads,
-    view: 'Completed',
+    openShelves: ['Completed'],
     archives: { stored: { ...idleArchiveChange, target: 'Active', sending: true } },
   })
 
-  expect(ids(restored)).toEqual(['new', 'old', 'stored'])
+  expect(ids(restored)).toEqual(['active', 'new', 'old', 'stored'])
   expect(restored.at(-1)?.group).toEqual(group)
 })
 
@@ -119,9 +140,28 @@ test('prioritizes live questions, unseen failures and unread results oldest firs
   expect(ids(attentionQueue(rows.toReversed()))).toEqual(['w1', 'w2', 'w3', 'f1', 'f2', 'd1', 'd2'])
 
   const listed = { preview: false, threads: rows }
-  const failed = sidebarOrder(listed, { ...threads, view: 'Inbox', inboxFilter: 'Failed' })
+  const inbox = { ...threads, view: 'Inbox' } as const
 
-  expect(ids(failed)).toEqual(['f1', 'f2'])
+  expect(ids(sidebarOrder(listed, inbox))).toEqual(['w1', 'w2', 'w3', 'f1', 'f2', 'd1', 'd2'])
+
+  const read = rows.map((row) => (row.id === 'd1' ? { ...row, status: 'Idle' as const } : row))
+  const keptResult = { id: ThreadId.make('d1'), status: 'Done' } as const
+
+  expect(ids(attentionQueue(read, keptResult))).toEqual(['w1', 'w2', 'w3', 'f1', 'f2', 'd1', 'd2'])
+
+  const rerun = rows.map((row) => (row.id === 'd1' ? { ...row, status: 'Running' as const } : row))
+
+  expect(ids(attentionQueue(rerun, keptResult))).toEqual(['w1', 'w2', 'w3', 'f1', 'f2', 'd2'])
+})
+
+test('drops a kept result once a newer event of its thread is read', () => {
+  const alert = { kind: 'Done', sequence: 4 } as const
+  const kept = { id: ThreadId.make('d1'), status: 'Done', alert } as const
+  const read = { ...thread('d1', 'one', 'Idle'), alert }
+  const rerun = { ...read, alert: { kind: 'Done', sequence: 9 } } as const
+
+  expect(ids(attentionQueue([read], kept))).toEqual(['d1'])
+  expect(ids(attentionQueue([rerun], kept))).toEqual([])
 })
 
 test('keeps the selected member visible once without dropping collapsed group membership', () => {

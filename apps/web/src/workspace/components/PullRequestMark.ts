@@ -29,10 +29,22 @@ const marks = <M>(h: Html.H<M>, badge: PullRequestBadge) => {
   ]
 }
 
-export const rowPullRequest = <M>(h: Html.H<M>, badge: PullRequestBadge) =>
-  h.span
+export const rowPullRequest = <M>(h: Html.H<M>, badge: PullRequestBadge, numbered = false) => {
+  const [state, ...rest] = marks(h, badge)
+
+  return h.span
     .class('row-pull-request')
-    .children(...marks(h, badge), h.span.class('visually-hidden').children(badgeLabel(badge)))
+    .children(
+      state,
+      numbered &&
+        h.span
+          .class('row-pull-request-number')
+          .attr('aria-hidden', 'true')
+          .children(`#${badge.number}`),
+      ...rest,
+      h.span.class('visually-hidden').children(badgeLabel(badge)),
+    )
+}
 
 export const composerPullRequest = <M>(h: Html.H<M>, badge: PullRequestBadge, opened: M) => {
   const stack = badgeStack(badge)

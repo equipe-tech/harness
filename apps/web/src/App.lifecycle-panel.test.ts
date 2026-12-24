@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { Component } from 'effect/ui'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
@@ -13,6 +14,8 @@ import { AppMessage } from './app-state.ts'
 import { button as panelButton } from './button-locator.fixture.ts'
 import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
 import { ArchiveThread } from './workspace/components/ThreadArchive.ts'
+import { RememberThread } from './workspace/remember-thread.ts'
+import { SaveShellLayout } from './workspace/shell-layout.ts'
 
 const notes: ThreadSummary = {
   id: ThreadId.make('notes'),
@@ -70,6 +73,35 @@ test('prioritizes the completed group archive review over an earlier lifecycle r
   expect(scene.all(Locator.className('bulk-thread-items')).map(Locator.textOf)).toEqual([
     'ChecksNot archived. Update the Harness server to archive completed threads.',
   ])
+})
+
+test('reveals the Snooze review when the Inbox triage header starts it from a hidden sidebar', () => {
+  const unread: ThreadSummary = {
+    ...notes,
+    status: 'Done',
+    alert: { kind: 'Done', sequence: 3 },
+  }
+
+  const sidebar = HtmlLocator.role('complementary', { name: 'Workspace' })
+  const triage = HtmlLocator.role('group', { name: 'Inbox triage' })
+
+  threadScene({ threads: [unread], preview: false })(threadDetail(unread))
+    .expectMount(blankEditor)
+    .click(HtmlLocator.role('button', { name: /^Inbox/ }))
+    .keepPending('inboxPreviews')
+    .click(Locator.className('inbox-row'))
+    .resolve(RememberThread, undefined)
+    .click(HtmlLocator.role('button', { name: 'Collapse workspace sidebar' }))
+    .resolve(SaveShellLayout, Component.noop)
+    .expect(sidebar)
+    .toHaveAttribute('class', 'sidebar')
+    .click(Locator.inside(triage, HtmlLocator.role('button', { name: 'Snooze' })))
+    .expect(panelButton('Snooze (1)'))
+    .toExist()
+    .expect(sidebar)
+    .toHaveAttribute('class', 'sidebar sidebar-open')
+    .expect(HtmlLocator.role('button', { name: 'Collapse workspace sidebar' }))
+    .toExist()
 })
 
 test('distinguishes fixed durations from local evening, morning and next Monday presets', () => {

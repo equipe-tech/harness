@@ -26,7 +26,6 @@ import { FileRejections, ImageKey, PickedImages } from './workspace/attachment-d
 import { CommandRemoval, CommandSnapshot, CommandTarget } from './workspace/background-commands.ts'
 import type { CommandList } from './workspace/background-commands.ts'
 import { bulkThreadMessages, BulkThreads } from './workspace/bulk-threads.ts'
-import { SidebarView } from './workspace/components/Sidebar.ts'
 import {
   ArchiveChange,
   ArchiveNotice,
@@ -57,6 +56,11 @@ import {
 } from './workspace/sidebar-groups.ts'
 import { ThreadStep } from './workspace/sidebar-order.ts'
 import { openRail, SidebarRail } from './workspace/sidebar-rail.ts'
+import {
+  initialSidebarViews,
+  sidebarViewFields,
+  sidebarViewMessages,
+} from './workspace/sidebar-views.ts'
 import { HeldUnread, ThreadChange } from './workspace/thread-changes.ts'
 import { DraftFailure, PendingMessage, ThreadDraft } from './workspace/thread-draft.ts'
 import { ThreadAction, ThreadActionFailure, ThreadMenu } from './workspace/thread-organization.ts'
@@ -67,6 +71,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ...bulkThreadMessages,
   ...lifecycleMessages,
   ...inboxMessages,
+  ...sidebarViewMessages,
   ...pullRequestMessages,
   PickedThread: { id: ThreadId, from: Schema.optionalKey(ThreadId) },
   HoveredThread: { id: Schema.NullOr(ThreadId) },
@@ -146,7 +151,6 @@ export const AppMessage = UiSchema.TaggedEnum({
     reason: WorkspaceError.fields.reason,
   },
   ListedCreatedThread: { id: ThreadId },
-  SwitchedView: { view: SidebarView },
   UpdatedSidebarTime: { now: Schema.Number },
   ToggledProject: { project: Schema.String },
   ToggledSearch: {},
@@ -299,7 +303,7 @@ export const AppModel = Schema.Struct({
   bulkThreadSequence: Schema.Natural,
   ...sidebarGroupFields,
   ...inboxFields,
-  view: SidebarView,
+  ...sidebarViewFields,
   sidebarNow: Schema.NullOr(Schema.Number),
   selected: Schema.NullOr(ThreadId),
   hoveredThread: Schema.NullOr(ThreadId),
@@ -407,7 +411,7 @@ export const initialModel = (
   lifecycleRequest: 0,
   bulkThreads: null,
   bulkThreadSequence: 0,
-  view: 'Threads',
+  ...initialSidebarViews,
   ...initialSidebarGroups,
   ...initialInbox,
   sidebarNow: null,

@@ -3,18 +3,17 @@ import type { ThreadDetail, ThreadSummary, WorkspaceError } from '@harness/contr
 import { AsyncResult } from 'effect/reactivity'
 import type { Html } from 'effect/ui/html'
 
-import { buttonClass } from '#components/Button'
-import { icon } from '#components/Icon'
-
-import { activitySlots, workerActions } from './app-activity.ts'
+import { activitySlots } from './app-activity.ts'
 import { threadCommandContext, threadDrawer } from './app-commands.ts'
 import type { Mentionable, MentionSources } from './app-commands.ts'
 import { escapeMessage } from './app-escape.ts'
+import type { Triage } from './app-inbox-view.ts'
 import { newChat } from './app-new-chat.ts'
 import { retainedEditor } from './app-retained-thread.ts'
+import { sheetHeader } from './app-sheet-header.ts'
 import { threadStartup } from './app-startup.ts'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
-import type { AppModel, Stop } from './app-state.ts'
+import type { AppModel } from './app-state.ts'
 import { stopRetry, submitDraft } from './app-stop-retry.ts'
 import { threadLinks } from './app-thread-links.ts'
 import { canAcknowledge } from './app-thread-read.ts'
@@ -29,13 +28,9 @@ import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { JumpToLatest } from './workspace/components/JumpToLatest.ts'
 import { QuestionCard } from './workspace/components/QuestionCard.ts'
 import { threadChangeFailureText, idleArchiveChange } from './workspace/components/ThreadArchive.ts'
-import type { ArchiveChange } from './workspace/components/ThreadArchive.ts'
 import { idleSettingsSave } from './workspace/components/ThreadModelMenu.ts'
 import type { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
-import { threadOptions } from './workspace/components/ThreadOptions.ts'
-import { threadTitleBar } from './workspace/components/ThreadTitleBar.ts'
 import { TurnNavigator } from './workspace/components/TurnNavigator.ts'
-import { workersOpener } from './workspace/components/Workers.ts'
 import type { Caret } from './workspace/composer-trigger.ts'
 import type { MessageDraft } from './workspace/message-draft.ts'
 import { steppedPrompt } from './workspace/prompt-history.ts'
@@ -52,7 +47,6 @@ import {
   queuedRetry,
 } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
-import { archiveState } from './workspace/thread-summary.ts'
 import { hasMultipleTurns, turnPreviews } from './workspace/turns.ts'
 import { coversCoordinator, workersOf } from './workspace/worker-panel.ts'
 import { workspaceNotice } from './workspace/workspace-notice.ts'
@@ -70,58 +64,6 @@ export const isComposing = (
   selected: ThreadId | null,
 ) =>
   AsyncResult.isSuccess(workspace) && !workspace.value.preview && (composing || selected === null)
-
-const optionsControl = (
-  h: H,
-  state: AppModel,
-  { detail: thread, summary }: Parameters<typeof threadTitleBar<typeof AppMessage.Type>>[1],
-) =>
-  thread !== undefined &&
-  !thread.starting &&
-  thread.coordinator === undefined &&
-  threadOptions(h, {
-    open: state.threadOptions,
-    ...archiveState(thread, state.archives[thread.id], summary),
-    changedOpen: (open) => AppMessage.ChangedThreadOptions({ open }),
-    archive: AppMessage.RequestedArchive({ id: thread.id }),
-    unarchive: AppMessage.RequestedUnarchive({ id: thread.id }),
-    remove: AppMessage.RequestedDelete({ id: thread.id }),
-  })
-
-const sheetHeader = (
-  h: H,
-  state: AppModel,
-  bar: Parameters<typeof threadTitleBar<typeof AppMessage.Type>>[1],
-  workers = false,
-  live = false,
-) =>
-  h.header.class('sheet-header').children(
-    h.button
-      .class('toggle-sidebar')
-      .attrs({
-        type: 'button',
-        'aria-label': 'Toggle workspace sidebar',
-        'aria-controls': 'workspace-sidebar',
-        'aria-expanded': `${state.panelOpen}`,
-      })
-      .on('click', AppMessage.ToggledSidebar())
-      .children(icon(h, 'panel')),
-    h.button
-      .class(`toggle-rail ${buttonClass({ variant: 'ghost', iconOnly: true })}`)
-      .attrs({
-        type: 'button',
-        'aria-label': state.rail.collapsed
-          ? 'Expand workspace sidebar'
-          : 'Collapse workspace sidebar',
-        'aria-controls': 'workspace-sidebar',
-        'aria-expanded': `${!state.rail.collapsed}`,
-      })
-      .on('click', AppMessage.ToggledRail())
-      .children(icon(h, 'panel')),
-    ...threadTitleBar(h, bar),
-    live && optionsControl(h, state, bar),
-    workers && !bar.detail?.starting && !state.workerPanel.open && workersOpener(h, workerActions),
-  )
 
 export const openThread = (thread: ThreadResult, selected: ThreadId | null) =>
   AsyncResult.isSuccess(thread) && thread.value.id === selected ? thread.value : undefined
@@ -157,13 +99,17 @@ const questionArea = (
   thread: ThreadDetail,
   question: NonNullable<ThreadDetail['pendingQuestion']>,
   live: boolean,
-  stop: typeof Stop.Type,
+  state: AppModel,
   slots: ReturnType<typeof composerSlots>,
-  archive: ArchiveChange,
+  next: string | undefined,
 ) => {
+  const { toolCallId } = question
+  const archive = state.archives[thread.id] ?? idleArchiveChange
+  const kept = state.answerDrafts[thread.id]
+
   const notice =
     archive.error === null
-      ? runNotice(thread, blankDraft, stop)
+      ? runNotice(thread, blankDraft, state.stops[thread.id] ?? idleStop)
       : threadChangeFailureText(archive.error, 'archive')
 
   return h.section
@@ -174,12 +120,22 @@ const questionArea = (
       slots.tray,
       notice !== undefined && h.p.class('composer-notice').attr('role', 'alert').children(notice),
       QuestionCard(h, {
-        key: `${thread.id}-${question.toolCallId}`,
+        key: `${thread.id}-${toolCallId}`,
         props: {
           id: thread.id,
-          toolCallId: question.toolCallId,
+          toolCallId,
           questions: question.questions,
           live,
+          ...(kept?.toolCallId === toolCallId && { saved: kept.draft }),
+          ...(next !== undefined && { next }),
+          ...(state.arrival === 'Question' && { arrived: true }),
+        },
+        onEmit: {
+          Edited: ({ draft }) => AppMessage.EditedAnswer({ id: thread.id, toolCallId, draft }),
+          Submitted: ({ inputId }) =>
+            AppMessage.SubmittedAnswer({ id: thread.id, toolCallId, inputId }),
+          Settled: ({ accepted }) =>
+            AppMessage.SettledAnswer({ id: thread.id, toolCallId, accepted }),
         },
       }),
     )
@@ -259,17 +215,15 @@ const threadArea = (
   pending: boolean,
   summary: ThreadSummary | undefined,
   retained: boolean,
+  next: string | undefined,
 ) => {
   const live = !retained && isLive(workspace)
-  const archive = state.archives[data.id] ?? idleArchiveChange
-
   const slots = composerSlots(h, data, state, mentions.workers, live)
 
   const question = pendingQuestion(data)
-  const stop = state.stops[data.id] ?? idleStop
 
   if (question !== undefined) {
-    return questionArea(h, data, question, live, stop, slots, archive)
+    return questionArea(h, data, question, live, state, slots, next)
   }
 
   if (retained) {
@@ -292,6 +246,7 @@ const threadView = (
   images: ImageControls<typeof AppMessage.Type> | undefined,
   sources: MentionSources,
   summary: ThreadSummary | undefined,
+  next: string | undefined,
 ) => {
   const data = openThread(thread, state.selected)
   const pending = pendingMessage(selectedDraft(state), thread.waiting ? undefined : data)
@@ -318,6 +273,7 @@ const threadView = (
     pending !== undefined,
     summary,
     thread.waiting,
+    next,
   )
 
   const markRead = canAcknowledge(state, workspace, thread) && !covered
@@ -372,12 +328,15 @@ const titledPullRequest = (state: AppModel, thread: ThreadDetail | ThreadSummary
   return badge && { badge, opened: AppMessage.OpenedWorkerOverview() }
 }
 
+const arrives = ({ arrival, inboxOpen }: AppModel) => arrival !== null && !inboxOpen
+
 export const sheet = (
   h: H,
   workspace: WorkspaceResult,
   thread: ThreadResult,
   state: AppModel,
   sources: MentionSources,
+  triage: Triage,
 ) => {
   const summary = AsyncResult.isSuccess(workspace)
     ? workspace.value.threads.find(({ id }) => id === state.selected)
@@ -411,14 +370,16 @@ export const sheet = (
       state,
       {
         title: summary?.title ?? detail?.title,
+        arrived: arrives(state),
         summary,
         detail,
         pullRequest: titledPullRequest(state, summary ?? detail),
       },
       current !== undefined,
       isLive(workspace, thread),
+      triage.controls,
     ),
-    threadView(h, workspace, thread, state, images, sources, summary),
+    threadView(h, workspace, thread, state, images, sources, summary, triage.next),
     overlay,
   )
 }

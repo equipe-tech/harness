@@ -18,13 +18,15 @@ import { selectableThread } from '../sidebar-selection.ts'
 import type { SidebarSelection } from '../sidebar-selection.ts'
 import { threadActionFailureText } from '../thread-organization.ts'
 import type { ThreadAction, ThreadActionFailure, ThreadMenu } from '../thread-organization.ts'
-import { activityAge, archiveState, isArchived } from '../thread-summary.ts'
+import { threadRowDetail } from '../thread-row-detail.ts'
+import { activityAge, archiveState, isArchived, isLifecycleHidden } from '../thread-summary.ts'
 import { inlineRenameField } from './InlineRenameField.ts'
 import { rowPullRequest } from './PullRequestMark.ts'
 import type { ArchiveChange } from './ThreadArchive.ts'
 import { threadRowMenu } from './ThreadRowMenu.ts'
 
 export type ThreadRowState = {
+  readonly inboxTexts?: Readonly<Record<string, string>>
   readonly completed?: ReadonlyArray<ThreadSummary>
   readonly dragProjects?: ReadonlySet<string>
   readonly archives: Readonly<Record<string, ArchiveChange>>
@@ -60,8 +62,47 @@ export type ThreadRowActions<M> = {
   readonly cancelledThreadRename: M
 }
 
-const rowAge = (thread: ThreadSummary, now: number | null) =>
-  thread.lastActivityAt !== null && now !== null ? activityAge(thread.lastActivityAt, now) : null
+const wakeClock = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' })
+const wakeDay = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' })
+
+const lifecycleTime = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+})
+
+const rowAge = ({ lifecycle, lastActivityAt }: ThreadSummary, now: number | null) => {
+  if (now === null) {
+    return null
+  }
+
+  if (lifecycle?.state === 'Snoozed') {
+    const { until } = lifecycle
+
+    return until === undefined
+      ? null
+      : (until - now < 86_400_000 ? wakeClock : wakeDay).format(until)
+  }
+
+  const at = lifecycle?.state === 'Completed' ? lifecycle.at : lastActivityAt
+
+  return at === null ? null : activityAge(at, now)
+}
+
+const lifecycleLabel = ({ lifecycle }: ThreadSummary) => {
+  if (lifecycle?.state === 'Completed') {
+    const reason = lifecycle.reason ? `, ${lifecycle.reason.toLowerCase()}` : ''
+
+    return `Completed ${lifecycleTime.format(lifecycle.at)}${reason}`
+  }
+
+  if (lifecycle?.state === 'Snoozed') {
+    return lifecycle.until === undefined
+      ? 'Snoozed indefinitely'
+      : `Snoozed until ${lifecycleTime.format(lifecycle.until)}`
+  }
+
+  return undefined
+}
 
 const rowTitle = (thread: ThreadSummary, tree: boolean) =>
   tree && thread.group && thread.pinnedAt !== undefined
@@ -208,7 +249,7 @@ const item = <M>(
     .key(`thread:${thread.id}`)
     .class(tree ? 'thread-item tree-row' : 'thread-item activity-row')
     .attrs({
-      'data-sidebar-key': `thread:${thread.id}`,
+      'data-window-key': `thread:${thread.id}`,
       'data-thread-id': thread.id,
       'data-project': thread.project,
       'aria-posinset': String(position),
@@ -230,10 +271,7 @@ const renameRow = <M>(
       {
         label: `Rename ${thread.title}`,
         limit: threadTitleLimit,
-        leading: [
-          tree && h.span.class('tree-branch').attr('aria-hidden', 'true'),
-          providerIcon(h, thread.provider),
-        ],
+        leading: [providerIcon(h, thread.provider)],
         rename,
       },
       {
@@ -249,9 +287,45 @@ const actionFailure = <M>(h: Html.H<M>, failure: ThreadActionFailure | null) =>
   h.p.class('thread-row-error').attr('role', 'alert').children(threadActionFailureText(failure))
 
 const dragAttributes = (thread: ThreadSummary, enabled: boolean | undefined) =>
-  enabled && selectableThread(thread)
+  enabled && selectableThread(thread) && !isLifecycleHidden(thread)
     ? { draggable: 'true' as const, 'data-drag-thread': thread.id }
     : {}
+
+const rowDetail = <M>(
+  h: Html.H<M>,
+  thread: ThreadSummary,
+  text: string,
+  badge: PullRequestBadge | undefined,
+  triaged: boolean,
+) => {
+  const announced = !triaged || text === threadRowDetail(thread, null)
+
+  return h.span.class('thread-detail').children(
+    !triaged && threadStatus(h, thread.status),
+    h.span
+      .class('truncate')
+      .attr('aria-hidden', announced ? 'true' : undefined)
+      .children(text),
+    !triaged && badge && rowPullRequest(h, badge, true),
+  )
+}
+
+const rowContent = <M>(
+  h: Html.H<M>,
+  thread: ThreadSummary,
+  tree: boolean,
+  age: string | null,
+  detail: string | null,
+  badge: PullRequestBadge | undefined,
+  triaged: boolean,
+) => [
+  triaged ? threadStatus(h, thread.status) : providerIcon(h, thread.provider),
+  h.span.class('thread-title').children(rowTitle(thread, tree)),
+  detail === null && badge && rowPullRequest(h, badge),
+  age !== null && h.span.class('row-age').children(age),
+  !tree && !triaged && avatar(h, thread),
+  detail !== null && rowDetail(h, thread, detail, badge, triaged),
+]
 
 const listedRow = <M>(
   h: Html.H<M>,
@@ -262,6 +336,7 @@ const listedRow = <M>(
   selected: boolean,
   pick: PickState,
   age: string | null,
+  detail: string | null,
   menu: ThreadMenu | null,
   failure: ThreadActionFailure | null,
   position: number,
@@ -269,13 +344,14 @@ const listedRow = <M>(
   archiveDisabled: boolean,
   badge: PullRequestBadge | undefined,
   archiveCompleted: M | undefined,
+  triaged: boolean,
 ) => {
-  const time = age !== null && h.span.class('row-age').children(age)
   const title = rowTitle(thread, tree)
 
   const described = [
     thread.projectName,
-    threadStatusLabel[thread.status],
+    threadRowDetail(thread, null) ?? threadStatusLabel.Idle,
+    lifecycleLabel(thread),
     badge && badgeLabel(badge),
   ]
     .filter(Boolean)
@@ -295,24 +371,24 @@ const listedRow = <M>(
           ...dragAttributes(thread, draggable),
           'aria-current': selected ? 'true' : 'false',
           'data-status': thread.status,
+          'data-detail': detail === null ? undefined : '',
+          'data-triaged': triaged ? '' : undefined,
           title: `${title} (${described})`,
         })
         .on('click', activateRow(thread, actions, pick))
-        .children(
-          tree && h.span.class('tree-branch').attr('aria-hidden', 'true'),
-          providerIcon(h, thread.provider),
-          h.span.class('thread-title').children(title),
-          badge && rowPullRequest(h, badge),
-          ...(tree
-            ? [thread.status === 'Idle' ? time : threadStatus(h, thread.status)]
-            : [time, avatar(h, thread)]),
-        ),
+        .children(rowContent(h, thread, tree, age, detail, badge, triaged)),
       pickButton(h, thread, pick, actions),
       !thread.starting &&
         rowActions(h, thread, menu, actions, archiveDisabled, pick, archiveCompleted),
       actionFailure(h, failure),
     )
 }
+
+const secondLine = (
+  thread: ThreadSummary,
+  { inboxTexts, sidebarNow }: ThreadRowState,
+  tree: boolean,
+) => inboxTexts?.[thread.id] ?? (tree ? threadRowDetail(thread, sidebarNow) : null)
 
 export const threadRow = <M>(
   h: Html.H<M>,
@@ -333,7 +409,8 @@ export const threadRow = <M>(
         state.dragProjects?.has(thread.project),
         state.selected === thread.id,
         pickState(thread, state.selection),
-        tree && thread.status !== 'Idle' ? null : rowAge(thread, state.sidebarNow),
+        rowAge(thread, state.sidebarNow),
+        secondLine(thread, state, tree),
         state.threadMenu?.id === thread.id ? state.threadMenu : null,
         state.threadActionFailure?.id === thread.id ? state.threadActionFailure : null,
         position,
@@ -341,4 +418,5 @@ export const threadRow = <M>(
         archiveState(thread, state.archives[thread.id]).archiveDisabled,
         state.pullRequestBadges[thread.id],
         archiveCompletedGroup(thread, state, actions),
+        state.inboxTexts !== undefined,
       )

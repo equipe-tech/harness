@@ -3,13 +3,16 @@ import { expect, test } from 'bun:test'
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { AsyncResult } from 'effect/reactivity'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
 
 import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
-import { AppMessage } from './app-state.ts'
+import { AppMessage, initialModel } from './app-state.ts'
+import { archiveAdvance } from './app-thread-navigation.ts'
 import { AppNoDeps } from './App.ts'
+import { defaultPreferences } from './settings/preferences.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { ArchiveThread, UnarchiveThread } from './workspace/components/ThreadArchive.ts'
@@ -502,4 +505,35 @@ test('undoes the archive with mod+z outside an editable field only', () => {
     .expectMount(blankEditor)
     .fireDocument('keydown', { key: 'z', meta: true })
     .expectIgnored()
+})
+
+test('archiving the last active thread does not open one from an open shelf', () => {
+  const live: ThreadSummary = {
+    id: ThreadId.make('live'),
+    project: '/work/shelf',
+    projectName: 'shelf',
+    title: 'Live',
+    provider: 'Codex',
+    status: 'Idle',
+    lastActivityAt: null,
+  }
+
+  const later: ThreadSummary = {
+    ...live,
+    id: ThreadId.make('later'),
+    title: 'Later',
+    lifecycle: { state: 'Snoozed', revision: 'later', at: 1 },
+  }
+
+  const advance = archiveAdvance(
+    {
+      workspace: AsyncResult.success({ preview: false, threads: [live, later] }),
+      thread: AsyncResult.initial(),
+    },
+    { ...initialModel(defaultPreferences, null, {}), selected: live.id, openShelves: ['Snoozed'] },
+    null,
+    live.id,
+  )
+
+  expect(advance).toMatchObject({ next: null })
 })

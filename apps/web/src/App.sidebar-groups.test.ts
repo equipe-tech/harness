@@ -14,6 +14,7 @@ import { button } from './button-locator.fixture.ts'
 import { ChangeCoordination } from './settings/components/CoordinationSection.ts'
 import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
 import { ArchiveThread } from './workspace/components/ThreadArchive.ts'
+import { RememberThread } from './workspace/remember-thread.ts'
 import { GetThreadLocation, PinThread } from './workspace/thread-organization.ts'
 
 const project = '/service'
@@ -394,4 +395,39 @@ test('a range in New chat skips the previously open member of a collapsed group'
     { thread: docs.id, group: null },
     { thread: end.id, group: 'z' },
   ])
+})
+
+test('a range under the Inbox overview skips the covered member of a collapsed group', () => {
+  const end = { ...docs, id: ThreadId.make('end'), group: { id: 'z', name: 'Zebra' } }
+
+  const story = groupStory()
+    .loaded('workspace', { preview: false, threads: [docs, grouped, end] })
+    .send(AppMessage.ToggledProject({ project: '["/service","release"]' }))
+    .send(AppMessage.OpenedInbox())
+    .send(AppMessage.PickedSelection({ id: docs.id, mode: 'Toggle' }))
+    .send(AppMessage.PickedSelection({ id: end.id, mode: 'Range' }))
+
+  expect(story.model.selection?.expectedMemberships).toEqual([
+    { thread: docs.id, group: null },
+    { thread: end.id, group: 'z' },
+  ])
+})
+
+test('a selected row that leaves a closed shelf with its conversation is no longer a bulk target', () => {
+  const ids = [completed.id, docs.id]
+
+  const selected = () =>
+    Story.start(AppNoDeps, { selected: completed.id })
+      .loaded('workspace', workspace)
+      .loaded('thread', threadDetail(completed))
+      .send(AppMessage.PickedThread({ id: completed.id }))
+      .resolve(RememberThread, undefined)
+      .send(AppMessage.PickedSelection({ id: completed.id, mode: 'Toggle' }))
+      .send(AppMessage.PickedSelection({ id: docs.id, mode: 'Toggle' }))
+
+  const request = AppMessage.RequestedLifecycle({ action: 'Complete', ids })
+
+  expect(selected().send(request).model.lifecycleBatch?.phase).toBe('Review')
+
+  expect(selected().send(AppMessage.StartedChat({})).send(request).model.lifecycleBatch).toBeNull()
 })

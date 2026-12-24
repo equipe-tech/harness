@@ -8,7 +8,7 @@ import {
   replyText,
   takesFreeText,
 } from '@harness/contracts/question'
-import type { Question, QuestionAnswer } from '@harness/contracts/question'
+import type { Question } from '@harness/contracts/question'
 import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema } from 'effect'
 import { Command, Component, UiSchema } from 'effect/ui'
@@ -17,7 +17,16 @@ import { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
-import { accountGuidance, checkoutFailureText } from '../checkout-failure.ts'
+import { answerFailureText } from '../answer-failure.ts'
+import { arrivalAttributes, FocusArrival } from '../arrival-focus.ts'
+import {
+  AnswerDraft,
+  blankDraft,
+  draftAnswer,
+  editedDraft,
+  pickedDraft,
+} from '../question-draft.ts'
+import type { QuestionDraft } from '../question-draft.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { checkoutRecovery } from './CheckoutRecovery.ts'
 
@@ -52,33 +61,6 @@ export class AnswerThreadQuestion extends Command.Service<AnswerThreadQuestion>(
   )
 }
 
-const QuestionDraft = Schema.Struct({ choices: Schema.Array(Schema.String), text: Schema.String })
-
-type QuestionDraft = typeof QuestionDraft.Type
-
-const blankDraft: QuestionDraft = { choices: [], text: '' }
-
-type Reason = WorkspaceError['reason']
-
-const failureCopy = new Map<Reason, string>([
-  ['InvalidInput', 'This answer could not be accepted. The question may be closed.'],
-  ['InvalidSettings', 'Check this thread’s working folder and model settings before retrying.'],
-  ['InvalidAccount', accountGuidance],
-  ['Busy', 'This thread is busy. Try again in a moment.'],
-  ['Archived', 'Unarchive the thread before replying.'],
-  ['OpenRun', 'Another run is active. Wait for it to finish before retrying.'],
-  ['NotFound', 'This thread no longer exists.'],
-  ['Unauthorized', 'Unlock Harness again to answer.'],
-  ['ReadOnly', 'This workspace is read-only.'],
-])
-
-const failureText = (reason: Reason, dismissed: boolean) =>
-  checkoutFailureText(reason) ??
-  failureCopy.get(reason) ??
-  (dismissed
-    ? 'Could not dismiss the question. Try again.'
-    : 'Could not send the answer. Try again.')
-
 export const QuestionCardMessage = UiSchema.TaggedEnum({
   PickedTab: { index: Schema.Number },
   PickedOption: { label: Schema.String },
@@ -89,6 +71,12 @@ export const QuestionCardMessage = UiSchema.TaggedEnum({
   SettledAnswer: { inputId: InputId, failure: Schema.NullOr(WorkspaceError.fields.reason) },
 })
 
+export const QuestionCardEvents = UiSchema.TaggedEnum({
+  Edited: { draft: AnswerDraft },
+  Submitted: { inputId: InputId },
+  Settled: { accepted: Schema.Boolean },
+})
+
 const QuestionCardDef = Html.component({
   name: 'QuestionCard',
   props: Schema.Struct({
@@ -96,43 +84,18 @@ const QuestionCardDef = Html.component({
     toolCallId: ToolCallId,
     questions: Questions,
     live: Schema.Boolean,
+    saved: Schema.optionalKey(AnswerDraft),
+    next: Schema.optionalKey(Schema.String),
+    arrived: Schema.optionalKey(Schema.Boolean),
   }),
   model: Schema.Struct({
-    active: Schema.Number,
-    drafts: Schema.Array(QuestionDraft),
-    inputId: Schema.NullOr(InputId),
-    dismissed: Schema.Boolean,
+    ...AnswerDraft.fields,
     sending: Schema.Boolean,
     failure: Schema.NullOr(WorkspaceError.fields.reason),
   }),
   message: QuestionCardMessage,
+  events: QuestionCardEvents,
 })
-
-const draftAnswer = ({ choices, text }: QuestionDraft): QuestionAnswer => {
-  const trimmed = text.trim()
-
-  return trimmed === '' ? { choices } : { choices, text: trimmed }
-}
-
-const pickedDraft = (question: Question, draft: QuestionDraft, label: string): QuestionDraft => {
-  if (question.field !== 'MultipleChoice') {
-    return { choices: draft.choices.includes(label) ? [] : [label], text: '' }
-  }
-
-  return {
-    ...draft,
-    choices: draft.choices.includes(label)
-      ? draft.choices.filter((choice) => choice !== label)
-      : question.options.flatMap(({ label: option }) =>
-          option === label || draft.choices.includes(option) ? [option] : [],
-        ),
-  }
-}
-
-const editedDraft = (question: Question, draft: QuestionDraft, text: string): QuestionDraft =>
-  question.field === 'SingleChoice' && text.trim() !== ''
-    ? { choices: [], text }
-    : { ...draft, text }
 
 const answeredAt = (drafts: ReadonlyArray<QuestionDraft>, index: number) =>
   isAnswered(draftAnswer(drafts[index] ?? blankDraft))
@@ -171,7 +134,7 @@ const tooLong = ({ questions }: Props, model: Model) =>
 
 const noticeOf = (props: Props, model: Model) => {
   if (model.failure !== null) {
-    return failureText(model.failure, model.dismissed)
+    return answerFailureText(model.failure, model.dismissed)
   }
 
   return tooLong(props, model) ? 'Shorten your answers to send them.' : undefined
@@ -183,6 +146,15 @@ const replyOf = (props: Props, model: Model): QuestionReply | undefined => {
   return fitsQuestions(props.questions, reply) && !tooLong(props, model) ? reply : undefined
 }
 
+const kept = <A>(step: {
+  readonly model: Model
+  readonly emit: (event: typeof QuestionCardEvents.Type) => A
+}) => {
+  const { active, drafts, inputId, dismissed } = step.model
+
+  return step.emit(QuestionCardEvents.Edited({ draft: { active, drafts, inputId, dismissed } }))
+}
+
 export const QuestionCardNoDeps = QuestionCardDef.make({
   init: ($) =>
     $.set({
@@ -190,48 +162,55 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
       drafts: $.props.questions.map(() => blankDraft),
       inputId: null,
       dismissed: false,
+      ...$.props.saved,
       sending: false,
       failure: null,
     }),
   update: {
     PickedTab: ($, { index }) =>
-      index >= 0 && index < $.props.questions.length ? $.evolve({ active: index }) : $.model,
+      index >= 0 && index < $.props.questions.length ? kept($.evolve({ active: index })) : $.model,
     PickedOption: ($, { label }) =>
       $.model.sending
         ? $.model
-        : $.evolve({
-            inputId: null,
-            failure: null,
-            drafts: editedDrafts($.props, $.model, (question, draft) =>
-              pickedDraft(question, draft, label),
-            ),
-          }),
+        : kept(
+            $.evolve({
+              inputId: null,
+              failure: null,
+              drafts: editedDrafts($.props, $.model, (question, draft) =>
+                pickedDraft(question, draft, label),
+              ),
+            }),
+          ),
     EditedText: ($, { text }) =>
       $.model.sending
         ? $.model
-        : $.evolve({
-            inputId: null,
-            failure: null,
-            drafts: editedDrafts($.props, $.model, (question, draft) =>
-              editedDraft(question, draft, text),
-            ),
-          }),
+        : kept(
+            $.evolve({
+              inputId: null,
+              failure: null,
+              drafts: editedDrafts($.props, $.model, (question, draft) =>
+                editedDraft(question, draft, text),
+              ),
+            }),
+          ),
     PressedDigit: ($, { digit }) => {
       const option = $.props.questions[$.model.active]?.options[digit - 1]
 
       return option === undefined || $.model.sending
         ? $.model
-        : $.evolve({
-            inputId: null,
-            failure: null,
-            drafts: editedDrafts($.props, $.model, (question, draft) =>
-              pickedDraft(question, draft, option.label),
-            ),
-          })
+        : kept(
+            $.evolve({
+              inputId: null,
+              failure: null,
+              drafts: editedDrafts($.props, $.model, (question, draft) =>
+                pickedDraft(question, draft, option.label),
+              ),
+            }),
+          )
     },
     PressedPrimary: ($, { newInputId }) => {
       if ($.model.active < $.props.questions.length - 1) {
-        return $.evolve({ active: $.model.active + 1 })
+        return kept($.evolve({ active: $.model.active + 1 }))
       }
 
       const reply = replyOf($.props, $.model)
@@ -242,9 +221,11 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
 
       const inputId = $.model.dismissed ? newInputId : ($.model.inputId ?? newInputId)
 
-      return $.evolve({ inputId, dismissed: false, sending: true, failure: null }).run(
-        answer($.props, inputId, reply),
-      )
+      return kept(
+        $.evolve({ inputId, dismissed: false, sending: true, failure: null }).run(
+          answer($.props, inputId, reply),
+        ),
+      ).emit(QuestionCardEvents.Submitted({ inputId }))
     },
     PressedDismiss: ($, { newInputId }) => {
       if (!$.props.live || $.model.sending) {
@@ -253,14 +234,18 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
 
       const inputId = $.model.dismissed ? ($.model.inputId ?? newInputId) : newInputId
 
-      return $.evolve({ inputId, dismissed: true, sending: true, failure: null }).run(
-        answer($.props, inputId, { _tag: 'Dismissed' }),
-      )
+      return kept(
+        $.evolve({ inputId, dismissed: true, sending: true, failure: null }).run(
+          answer($.props, inputId, { _tag: 'Dismissed' }),
+        ),
+      ).emit(QuestionCardEvents.Submitted({ inputId }))
     },
     SettledAnswer: ($, { inputId, failure }) =>
-      inputId !== $.model.inputId || failure === null
+      inputId !== $.model.inputId
         ? $.model
-        : $.evolve({ sending: false, failure }),
+        : $.evolve(failure === null ? {} : { sending: false, failure }).emit(
+            QuestionCardEvents.Settled({ accepted: failure === null }),
+          ),
   },
   view: (h, model) => {
     const { questions } = h.props
@@ -285,7 +270,7 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
           h.div
             .class('question-body')
             .children(
-              questionPrompt(h, question),
+              questionPrompt(h, question, h.props.arrived === true),
               hasChoices(question)
                 ? optionList(h, question, draft, model.sending)
                 : answerField(h, question, draft, model.sending),
@@ -327,14 +312,23 @@ const primaryLabel = (last: boolean, answered: boolean) => {
 
 type H = Html.H<typeof QuestionCardMessage.Type>
 
-const questionPrompt = (h: H, question: Question) =>
-  h.div
+const questionPrompt = (h: H, question: Question, arrived: boolean) => {
+  const text = h.p
+    .class('question-text')
+    .attrs({ id: 'question-text', ...arrivalAttributes(arrived) })
+    .children(question.question)
+
+  return h.div
     .class('question-prompt')
     .children(
-      h.p.class('question-text').attr('id', 'question-text').children(question.question),
+      arrived ? text.onMount(FocusArrival({ target: 'Question' })) : text,
       question.field === 'MultipleChoice' &&
         h.p.class('question-hint').children('Choose any that apply'),
     )
+}
+
+const nextThread = (h: H, title: string | undefined) =>
+  title !== undefined && h.span.class('question-next').children(`Next: ${title}`)
 
 const questionActions = (h: H, props: Props, model: Model) => {
   const { live } = props
@@ -344,6 +338,7 @@ const questionActions = (h: H, props: Props, model: Model) => {
   const submitting = last && model.sending && !model.dismissed
 
   return h.div.class('question-actions').children(
+    nextThread(h, props.next),
     h.button
       .class(buttonClass({ variant: 'ghost' }))
       .attrs({ type: 'button', 'aria-busy': `${dismissing}` })
