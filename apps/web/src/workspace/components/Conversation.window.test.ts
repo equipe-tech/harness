@@ -307,6 +307,11 @@ test('reaches an unmounted turn from the rail, then returns to live work without
     window.timeline = document.querySelector('.timeline')
     window.jump = document.querySelector('.jump-latest')
     window.rail = document.querySelector('.turn-rail')
+    window.currentMarks = () => {
+      const marks = [...rail.querySelectorAll('.turn-mark')]
+      return marks.flatMap((mark, index) =>
+        mark.matches('[data-current]') ? [index + 1 + ' / ' + marks.length] : []).join()
+    }
     window.atEnd = node => node.scrollHeight - node.clientHeight - node.scrollTop < 1
     window.target = () => timeline.querySelector('[data-turn="301"]')
     window.atTarget = () => target() && Math.abs(
@@ -325,7 +330,7 @@ test('reaches an unmounted turn from the rail, then returns to live work without
 
   await page.evaluate(pickTurn(150))
 
-  expect(await waitFor(page, `atTarget() && !jump.inert && ${currentTurn} === 'Task 150'`)).toBe(
+  expect(await waitFor(page, `atTarget() && !jump.inert && currentMarks() === '37 / 73'`)).toBe(
     true,
   )
 
