@@ -35,6 +35,14 @@ test('moves a printed character or a paste to the composer only from a free spot
   ).toEqual([true, true])
 })
 
+test('leaves focus on a conversation opened by an advance and still redirects typing from it', () => {
+  expect([
+    takesFocusOnOpen('Arrival'),
+    takesFocusOnReturn('Arrival', false),
+    redirectsKey(press('a'), 'Arrival'),
+  ]).toEqual([false, false, true])
+})
+
 test('leaves shortcuts, named keys, composition, and handled keys where they are', () => {
   expect(
     [

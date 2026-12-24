@@ -2,6 +2,7 @@ import { InputId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
+import { Arrival } from './arrival-focus.ts'
 import { AnswerDraft } from './question-draft.ts'
 
 const AttentionStep = Schema.Literals(['Previous', 'Next', 'Waiting', 'Unread'])
@@ -35,6 +36,7 @@ export const inboxMessages = {
 }
 
 export const inboxFields = {
+  arrival: Schema.NullOr(Arrival),
   inboxOpen: Schema.Boolean,
   keptResult: Schema.NullOr(KeptResult),
   pendingAnswer: Schema.NullOr(PendingAnswer),
@@ -45,6 +47,7 @@ export const inboxFields = {
 }
 
 export const initialInbox = {
+  arrival: null,
   inboxOpen: false,
   keptResult: null,
   pendingAnswer: null,

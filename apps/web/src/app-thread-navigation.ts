@@ -40,12 +40,14 @@ type Queries = {
 }
 
 export const navigated = {
+  arrival: null,
   manualNavigation: (current: number) => current + 1,
   creating: null,
   archiveRecovery: null,
 }
 
 export const openedChat = (queries: Queries, project: string | undefined, restart = false) => ({
+  arrival: null,
   composing: true,
   inboxOpen: false,
   pendingAnswer: null,
@@ -65,6 +67,7 @@ export const openedChat = (queries: Queries, project: string | undefined, restar
 })
 
 const openedThread = (queries: Queries, id: ThreadId | null) => ({
+  arrival: null,
   heldUnread: null,
   inboxOpen: false,
   pendingAnswer: null,

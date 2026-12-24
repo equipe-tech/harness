@@ -128,6 +128,7 @@ const questionArea = (
           live,
           ...(kept?.toolCallId === toolCallId && { saved: kept.draft }),
           ...(next !== undefined && { next }),
+          ...(state.arrival === 'Question' && { arrived: true }),
         },
         onEmit: {
           Edited: ({ draft }) => AppMessage.EditedAnswer({ id: thread.id, toolCallId, draft }),
@@ -327,6 +328,8 @@ const titledPullRequest = (state: AppModel, thread: ThreadDetail | ThreadSummary
   return badge && { badge, opened: AppMessage.OpenedWorkerOverview() }
 }
 
+const arrives = ({ arrival, inboxOpen }: AppModel) => arrival !== null && !inboxOpen
+
 export const sheet = (
   h: H,
   workspace: WorkspaceResult,
@@ -367,6 +370,7 @@ export const sheet = (
       state,
       {
         title: summary?.title ?? detail?.title,
+        arrived: arrives(state),
         summary,
         detail,
         pullRequest: titledPullRequest(state, summary ?? detail),

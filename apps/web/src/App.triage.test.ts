@@ -90,7 +90,7 @@ test('opens the announced next question once the answer lands, even after the li
     })
     .send(settled(true))
 
-  expect(story.model.selected).toBe(third.id)
+  expect(story.model).toMatchObject({ selected: 'third', arrival: 'Question' })
 
   story
     .resolve(RememberThread, undefined)
@@ -99,6 +99,10 @@ test('opens the announced next question once the answer lands, even after the li
     .send(settled(true))
 
   expect(story.model.selected).toBe(third.id)
+
+  story.send(AppMessage.PickedThread({ id: first.id })).resolve(RememberThread, undefined)
+
+  expect(story.model).toMatchObject({ selected: 'first', arrival: null })
 })
 
 test('moves on when the live question closes before the reply', () => {

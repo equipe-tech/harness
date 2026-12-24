@@ -10,6 +10,7 @@ import { Locator } from 'effect/ui/testing'
 import { ChangeThreadLifecycle } from './app-lifecycle.ts'
 import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { button } from './button-locator.fixture.ts'
+import { FocusArrival } from './workspace/arrival-focus.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
@@ -54,6 +55,7 @@ const advanced = () =>
     .resolve(SaveShellLayout, Component.noop)
     .click(inTriage('Complete'))
     .resolve(ChangeThreadLifecycle, completed)
+    .mounted(FocusArrival)
     .resolve(RememberThread, undefined)
     .loaded('thread', threadDetail(notes))
     .mounted(FollowLatestTurn)

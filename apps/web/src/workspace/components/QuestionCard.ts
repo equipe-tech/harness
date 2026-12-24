@@ -18,6 +18,7 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
 import { answerFailureText } from '../answer-failure.ts'
+import { arrivalAttributes, FocusArrival } from '../arrival-focus.ts'
 import {
   AnswerDraft,
   blankDraft,
@@ -85,6 +86,7 @@ const QuestionCardDef = Html.component({
     live: Schema.Boolean,
     saved: Schema.optionalKey(AnswerDraft),
     next: Schema.optionalKey(Schema.String),
+    arrived: Schema.optionalKey(Schema.Boolean),
   }),
   model: Schema.Struct({
     ...AnswerDraft.fields,
@@ -268,7 +270,7 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
           h.div
             .class('question-body')
             .children(
-              questionPrompt(h, question),
+              questionPrompt(h, question, h.props.arrived === true),
               hasChoices(question)
                 ? optionList(h, question, draft, model.sending)
                 : answerField(h, question, draft, model.sending),
@@ -310,14 +312,20 @@ const primaryLabel = (last: boolean, answered: boolean) => {
 
 type H = Html.H<typeof QuestionCardMessage.Type>
 
-const questionPrompt = (h: H, question: Question) =>
-  h.div
+const questionPrompt = (h: H, question: Question, arrived: boolean) => {
+  const text = h.p
+    .class('question-text')
+    .attrs({ id: 'question-text', ...arrivalAttributes(arrived) })
+    .children(question.question)
+
+  return h.div
     .class('question-prompt')
     .children(
-      h.p.class('question-text').attr('id', 'question-text').children(question.question),
+      arrived ? text.onMount(FocusArrival({ target: 'Question' })) : text,
       question.field === 'MultipleChoice' &&
         h.p.class('question-hint').children('Choose any that apply'),
     )
+}
 
 const nextThread = (h: H, title: string | undefined) =>
   title !== undefined && h.span.class('question-next').children(`Next: ${title}`)

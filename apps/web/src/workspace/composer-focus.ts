@@ -1,6 +1,6 @@
 import type { FocusCaret } from './chip-field.ts'
 
-export type FocusSpot = 'Hidden' | 'Composer' | 'Free' | 'Control' | 'Field' | 'Overlay'
+export type FocusSpot = 'Hidden' | 'Composer' | 'Arrival' | 'Free' | 'Control' | 'Field' | 'Overlay'
 
 export type KeyPress = {
   readonly key: string
@@ -61,18 +61,22 @@ const pastes = ({ key, ctrlKey, metaKey, altKey }: KeyPress) =>
   key.toLowerCase() === 'v' && ctrlKey !== metaKey && !altKey
 
 export const redirectsKey = (press: KeyPress, spot: FocusSpot) =>
-  spot === 'Free' &&
+  (spot === 'Free' || spot === 'Arrival') &&
   !press.defaultPrevented &&
   !press.isComposing &&
   (typesText(press) || pastes(press))
 
 export const takesFocusOnOpen = (spot: FocusSpot) =>
-  spot !== 'Hidden' && spot !== 'Field' && spot !== 'Overlay'
+  spot !== 'Hidden' && spot !== 'Arrival' && spot !== 'Field' && spot !== 'Overlay'
 
 export const takesFocusOnReturn = (spot: FocusSpot, selecting: boolean) =>
   !selecting && (spot === 'Free' || spot === 'Control')
 
-const placeOf = (element: Element): FocusSpot => {
+export const placeOf = (element: Element): FocusSpot => {
+  if (element.matches('[data-arrival]')) {
+    return 'Arrival'
+  }
+
   if (element.closest(overlays) !== null) {
     return 'Overlay'
   }

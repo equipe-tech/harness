@@ -7,6 +7,7 @@ import type { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { threadStatus } from '#components/ThreadStatus'
 
+import { arrivalAttributes, FocusArrival } from '../arrival-focus.ts'
 import { inboxText } from '../inbox-text.ts'
 import { statusGroups } from '../sidebar-order.ts'
 import { activityAge } from '../thread-summary.ts'
@@ -19,6 +20,7 @@ type Overview = {
   readonly previews: ReadonlyArray<ThreadAlertPreview>
   readonly now: number | null
   readonly badges: Readonly<Record<string, PullRequestBadge>>
+  readonly arrived?: boolean
 }
 
 type Actions<M> = {
@@ -75,14 +77,18 @@ export const inboxOverview = <M>(
   { picked, markSeen }: Actions<M>,
   toggles: View.Children<M, never>,
 ) => {
-  const { queue } = overview
+  const { queue, arrived = false } = overview
+  const heading = h.h1.attrs(arrivalAttributes(arrived)).children('Inbox')
 
   return [
     h.header.class('sheet-header').children(
       ...toggles,
       h.div
         .class('title-text')
-        .children(h.h1.children('Inbox'), h.span.class('title-where').children(summary(queue))),
+        .children(
+          arrived ? heading.onMount(FocusArrival({ target: 'Heading' })) : heading,
+          h.span.class('title-where').children(summary(queue)),
+        ),
       markSeen !== undefined &&
         h.button
           .class(buttonClass({ variant: 'ghost', size: 'xs' }))

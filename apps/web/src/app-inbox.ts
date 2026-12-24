@@ -14,6 +14,7 @@ import { attentionTarget } from './workspace/sidebar-order.ts'
 import { closedPanel } from './workspace/worker-panel.ts'
 
 const openedInbox = ({ listView }: AppModel) => ({
+  arrival: null,
   inboxOpen: true,
   keptResult: null,
   pendingAnswer: null,
@@ -45,8 +46,11 @@ export const advancedTriage = ($: Update, id: ThreadId, next: ThreadId | null) =
   const target = queue.find((thread) => thread.id === next) ?? queue[0]
 
   return target
-    ? pickedThread($, AppMessage.PickedThread({ id: target.id }))
-    : $.evolve(openedInbox($.model))
+    ? $.combine(
+        ($) => pickedThread($, AppMessage.PickedThread({ id: target.id })),
+        ($) => $.evolve({ arrival: target.status === 'Waiting' ? 'Question' : 'Heading' }),
+      )
+    : $.evolve({ ...openedInbox($.model), arrival: 'Heading' })
 }
 
 const editedAnswer = AppDef.update('EditedAnswer', ($, { id, toolCallId, draft }) =>
@@ -97,7 +101,7 @@ const settled = AppDef.update('SettledAnswer', ($, { id, toolCallId, accepted })
 
 export const inboxUpdates = {
   OpenedInbox: AppDef.update('OpenedInbox', ($) => $.evolve(openedInbox($.model))),
-  ClosedInbox: AppDef.update('ClosedInbox', ($) => $.evolve({ inboxOpen: false })),
+  ClosedInbox: AppDef.update('ClosedInbox', ($) => $.evolve({ inboxOpen: false, arrival: null })),
   PickedInboxThread: pickedInboxThread,
   SubmittedAnswer: submitted,
   EditedAnswer: editedAnswer,

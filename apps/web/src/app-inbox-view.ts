@@ -30,7 +30,13 @@ export const inboxSheet = (
   return h.main.class('sheet inbox-sheet').children(
     inboxOverview(
       h,
-      { queue, previews, now: state.sidebarNow, badges: state.pullRequestBadges },
+      {
+        queue,
+        previews,
+        now: state.sidebarNow,
+        badges: state.pullRequestBadges,
+        arrived: state.arrival !== null,
+      },
       {
         picked: (id) => AppMessage.PickedInboxThread({ id }),
         markSeen: plan && AppMessage.RequestedBulkThreads({ plan }),
