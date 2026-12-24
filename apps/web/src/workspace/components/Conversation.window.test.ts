@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { waitFor } from '../../browser.test-utils.ts'
-import { conversationBrowser } from './Conversation.window.test-utils.ts'
+import { conversationBrowser, currentTurn, pickTurn } from './Conversation.window.test-utils.ts'
 
 const openPage = conversationBrowser()
 
@@ -18,7 +18,6 @@ test('aligns the chosen turn after tall preceding replies are measured with redu
     window.timeline = document.querySelector('.timeline')
     window.previous = () => timeline.querySelector('[data-turn="41"]')
     window.target = () => timeline.querySelector('[data-turn="43"]')
-    window.dash = document.querySelector('[aria-label="Task 21"]')
     window.aligned = () => target() && Math.abs(
       target().getBoundingClientRect().top - timeline.getBoundingClientRect().top -
       parseFloat(getComputedStyle(target()).scrollMarginBlockStart)
@@ -27,9 +26,9 @@ test('aligns the chosen turn after tall preceding replies are measured with redu
 
   expect(await waitFor(page, 'timeline.scrollTop > 0 && !target()')).toBe(true)
 
-  await page.click('[aria-label="Task 21"]')
+  await page.evaluate(pickTurn(21))
 
-  expect(await waitFor(page, 'previous() && aligned() && dash.ariaCurrent === "true"')).toBe(true)
+  expect(await waitFor(page, `previous() && aligned() && ${currentTurn} === 'Task 21'`)).toBe(true)
 })
 
 test('keeps the reading position when a mounted reply above it wraps onto more lines', async () => {
@@ -307,10 +306,14 @@ test('reaches an unmounted turn from the rail, then returns to live work without
   await page.evaluate(`(() => {
     window.timeline = document.querySelector('.timeline')
     window.jump = document.querySelector('.jump-latest')
-    window.rail = document.querySelector('.turn-navigator')
+    window.rail = document.querySelector('.turn-rail')
+    window.currentMarks = () => {
+      const marks = [...rail.querySelectorAll('.turn-mark')]
+      return marks.flatMap((mark, index) =>
+        mark.matches('[data-current]') ? [index + 1 + ' / ' + marks.length] : []).join()
+    }
     window.atEnd = node => node.scrollHeight - node.clientHeight - node.scrollTop < 1
     window.target = () => timeline.querySelector('[data-turn="301"]')
-    window.pick = () => rail.querySelector('[aria-label="Task 150"]')
     window.atTarget = () => target() && Math.abs(
       target().getBoundingClientRect().top - timeline.getBoundingClientRect().top -
       parseFloat(getComputedStyle(target()).scrollMarginBlockStart)
@@ -321,17 +324,13 @@ test('reaches an unmounted turn from the rail, then returns to live work without
 
   expect(await page.evaluate("timeline.querySelectorAll('.message').length")).toBeLessThan(80)
 
-  expect(await page.evaluate("rail.querySelectorAll('button').length")).toBeLessThan(200)
+  expect(await page.evaluate("rail.querySelectorAll('.turn-mark').length")).toBeLessThan(100)
 
   expect(await page.evaluate('target()')).toBeNull()
 
-  await page.evaluate('rail.scrollTop = (rail.scrollHeight - rail.clientHeight) / 2')
+  await page.evaluate(pickTurn(150))
 
-  expect(await waitFor(page, 'pick() !== null')).toBe(true)
-
-  await page.evaluate('pick().click()')
-
-  expect(await waitFor(page, 'atTarget() && !jump.inert && pick()?.ariaCurrent === "true"')).toBe(
+  expect(await waitFor(page, `atTarget() && !jump.inert && currentMarks() === '37 / 73'`)).toBe(
     true,
   )
 

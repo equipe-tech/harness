@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test'
 
 import { waitFor } from '../../browser.test-utils.ts'
-import { conversationBrowser } from './Conversation.window.test-utils.ts'
+import { conversationBrowser, currentTurn, pickTurn } from './Conversation.window.test-utils.ts'
 
 const openPage = conversationBrowser()
 
-const interruptGlide = async (selector: string) => {
+const interruptGlide = async (interrupt: string) => {
   const page = await openPage({
     width: 1060,
     height: 720,
@@ -20,7 +20,7 @@ const interruptGlide = async (selector: string) => {
       node.getBoundingClientRect().top - timeline.getBoundingClientRect().top -
       parseFloat(getComputedStyle(node).scrollMarginBlockStart)
     ) < 1
-    window.current = () => document.querySelector('.turn-dash[aria-current="true"]')?.ariaLabel
+    window.current = () => ${currentTurn}
   })()`)
 
   expect(await waitFor(page, 'timeline.scrollTop > 0 && current() === "Latest task"')).toBe(true)
@@ -37,9 +37,9 @@ const interruptGlide = async (selector: string) => {
       timeline.addEventListener('scrollend', () => {
         requestAnimationFrame(() => { window.settled = true })
       }, { once: true })
-      document.querySelector('${selector}').click()
+      ${interrupt}
     })
-    document.querySelector('[aria-label="Task 60"]').click()
+    ${pickTurn(60)}
   })()`)
 
   expect(await waitFor(page, 'interrupted && settled')).toBe(true)
@@ -48,7 +48,7 @@ const interruptGlide = async (selector: string) => {
 }
 
 test('aligns the second offscreen turn when its rail jump interrupts a glide', async () => {
-  const page = await interruptGlide('[aria-label="Task 21"]')
+  const page = await interruptGlide(pickTurn(21))
 
   expect(await page.evaluate('unmounted')).toBe(true)
 
@@ -61,7 +61,7 @@ test('aligns the second offscreen turn when its rail jump interrupts a glide', a
 })
 
 test('stays with the new prompt when it interrupts a smooth rail jump', async () => {
-  const page = await interruptGlide('#prompt')
+  const page = await interruptGlide("document.querySelector('#prompt').click()")
 
   expect(
     await waitFor(
@@ -81,7 +81,7 @@ test('marks the historical Zen continuation current after its first page unmount
 
   await page.evaluate(`(() => {
     window.timeline = document.querySelector('.timeline')
-    window.current = () => document.querySelector('.turn-dash[aria-current="true"]')?.ariaLabel
+    window.current = () => ${currentTurn}
     window.inContinuation = () => [...timeline.querySelectorAll('[data-continued="3"]')].some(row => {
       const viewport = timeline.getBoundingClientRect()
       const { top, bottom } = row.getBoundingClientRect()
@@ -115,7 +115,7 @@ test('finishes a smooth rail jump in a short conversation while the latest run f
   expect(
     await waitFor(
       page,
-      'timeline.scrollTop > 0 && document.querySelector(".turn-dash[aria-current]")',
+      'timeline.scrollTop > 0 && document.querySelector(".turn-mark[data-current]")',
     ),
   ).toBe(true)
 
@@ -131,7 +131,7 @@ test('finishes a smooth rail jump in a short conversation while the latest run f
       window.folding = true
       document.querySelector('#finish').click()
     })
-    document.querySelector('[aria-label="Task 2"]').click()
+    ${pickTurn(2)}
   })()`)
 
   expect(
@@ -146,4 +146,162 @@ test('finishes a smooth rail jump in a short conversation while the latest run f
   ).toBe(true)
 
   expect(await page.evaluate("timeline.querySelector('[data-history-window]')")).toBeNull()
+})
+
+test('keeps a long rail whole and marks every turn in view', async () => {
+  const page = await openPage({
+    width: 1060,
+    height: 720,
+    head: '<title>Rail</title>',
+    body: '<body data-completed>',
+    reducedMotion: 'reduce',
+  })
+
+  await page.evaluate(`(() => {
+    window.timeline = document.querySelector('.timeline')
+    window.nav = document.querySelector('.turn-navigator')
+    window.rail = document.querySelector('.turn-rail')
+    window.inside = node => {
+      const box = node.getBoundingClientRect()
+      const bounds = nav.getBoundingClientRect()
+      return box.top >= bounds.top - 1 && box.bottom <= bounds.bottom + 1
+    }
+    window.marks = () => [...rail.querySelectorAll('.turn-mark')]
+    window.prompt = () => rail.querySelector('.turn-prompt').textContent
+  })()`)
+
+  expect(
+    await waitFor(
+      page,
+      'timeline.scrollTop > 0 && prompt() === "Latest task" && marks().every(mark => inside(mark) && mark.offsetHeight >= 5)',
+    ),
+  ).toBe(true)
+
+  await page.evaluate('timeline.scrollTop = timeline.scrollHeight / 2')
+
+  expect(
+    await waitFor(page, 'marks().filter(mark => mark.matches("[data-visible]")).length > 1'),
+  ).toBe(true)
+})
+
+const openShortRail = async () => {
+  const page = await openPage({
+    width: 1060,
+    height: 720,
+    head: '<title>Visible turns</title>',
+    body: '<body data-short data-reading data-completed>',
+    reducedMotion: 'reduce',
+  })
+
+  await page.evaluate(`(() => {
+    window.timeline = document.querySelector('.timeline')
+    window.usable = () => {
+      const { paddingTop, paddingBottom } = getComputedStyle(timeline.querySelector('.timeline-content'))
+      const { top } = timeline.getBoundingClientRect()
+      return { top: top + parseFloat(paddingTop), bottom: top + timeline.clientHeight - parseFloat(paddingBottom) }
+    }
+    window.box = turn => timeline.querySelector('[data-turn="' + turn + '"]').getBoundingClientRect()
+    window.marked = () => [...document.querySelectorAll('.turn-mark')].flatMap((mark, index) =>
+      mark.matches('[data-visible]') ? [index] : [])
+  })()`)
+
+  expect(await waitFor(page, 'timeline.scrollTop > 0 && marked().includes(12)')).toBe(true)
+
+  await page.evaluate('timeline.scrollTop += box(5).bottom - usable().top + 4')
+
+  expect(await waitFor(page, 'marked().includes(3)')).toBe(true)
+
+  return page
+}
+
+test('leaves out a turn that ends above the reading area', async () => {
+  const page = await openShortRail()
+
+  expect(await page.evaluate('box(5).bottom < usable().top && box(7).top > usable().top')).toBe(
+    true,
+  )
+
+  expect(await waitFor(page, 'marked()[0] === 3')).toBe(true)
+})
+
+test('unmarks a turn that a shorter timeline pushes out of view', async () => {
+  const page = await openShortRail()
+
+  await page.evaluate('window.before = marked().at(-1)')
+
+  await page.evaluate("document.querySelector('.sheet').style.height = '360px'")
+
+  expect(await waitFor(page, 'box(9).top > usable().bottom && marked().join() === "3"')).toBe(true)
+
+  expect(await page.evaluate('before')).toBeGreaterThan(3)
+})
+
+test('previews the turn under the pointer, then jumps to it on click', async () => {
+  const page = await openShortRail()
+
+  await page.evaluate(`(() => {
+    const rail = document.querySelector('.turn-rail')
+    const { top, height } = rail.getBoundingClientRect()
+    rail.dispatchEvent(new PointerEvent('pointermove', { clientY: top + height / 2 }))
+  })()`)
+
+  expect(
+    await waitFor(
+      page,
+      `getComputedStyle(document.querySelector('.turn-preview')).display === 'flex' &&
+       ${currentTurn} === 'Task 6' &&
+       document.querySelector('.turn-position').textContent === '7 / 13'`,
+    ),
+  ).toBe(true)
+
+  await page.click('.turn-rail')
+
+  expect(
+    await waitFor(
+      page,
+      `Math.abs(
+        box(13).top - timeline.getBoundingClientRect().top -
+        parseFloat(getComputedStyle(timeline.querySelector('[data-turn="13"]')).scrollMarginBlockStart)
+      ) < 1`,
+    ),
+  ).toBe(true)
+})
+
+test('jumps with Enter pressed right after the arrow keys', async () => {
+  const page = await openPage({
+    width: 1060,
+    height: 720,
+    head: '<title>Rail keys</title>',
+    body: '<body data-completed>',
+    reducedMotion: 'reduce',
+  })
+
+  await page.evaluate("window.timeline = document.querySelector('.timeline')")
+
+  expect(await waitFor(page, `timeline.scrollTop > 0 && ${currentTurn} === 'Latest task'`)).toBe(
+    true,
+  )
+
+  await page.evaluate("document.querySelector('.turn-rail').focus()")
+
+  await page.press('Home')
+
+  await page.press('ArrowDown')
+
+  await page.press('ArrowDown')
+
+  await page.press('Enter')
+
+  expect(
+    await waitFor(
+      page,
+      `(() => {
+        const turn = timeline.querySelector('[data-turn="5"]')
+        return turn && Math.abs(
+          turn.getBoundingClientRect().top - timeline.getBoundingClientRect().top -
+          parseFloat(getComputedStyle(turn).scrollMarginBlockStart)
+        ) < 1
+      })() && !document.querySelector('.turn-rail').matches('[data-selecting]')`,
+    ),
+  ).toBe(true)
 })

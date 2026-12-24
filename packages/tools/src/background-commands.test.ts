@@ -244,6 +244,34 @@ test('records the launch and acknowledges resume only when the output tool reads
     }).pipe(Effect.scoped, Effect.provide([ThreadStore.sqlite(':memory:'), BunServices.layer])),
   ))
 
+test('refuses resume in a worker thread before it starts the command', () => {
+  let reservations = 0
+
+  return Effect.gen(function* () {
+    const tools = ToolRegistry.make(yield* makeCommandTools)
+    const tool = Option.getOrThrow(tools.get('background_command'))
+
+    const invoke = yield* tool.prepare({ action: 'start', command: 'true', completion: 'resume' })
+    const failure = yield* Effect.flip(invoke.run({ ...context, worker: true }))
+
+    expect(failure.message).toContain('completion "resume" is not available')
+    expect(reservations).toBe(0)
+  }).pipe(
+    Effect.provide([
+      ThreadStore.sqlite(':memory:'),
+      CommandSessions.layerWithEnvironment(process.env, () =>
+        Effect.sync(() => {
+          reservations += 1
+
+          return () => undefined
+        }),
+      ).pipe(Layer.provide(BunServices.layer)),
+    ]),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
 test('publishes a fast exit and its output only after recording the opening', () => {
   const released = Deferred.makeUnsafe<void>()
 

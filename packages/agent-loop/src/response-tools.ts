@@ -35,7 +35,7 @@ export const responseTools = Effect.fnUntraced(function* (
   const work = base.workTools(registry)
 
   const bind = (catalog: typeof base, tools: ToolRegistry['Service']) => {
-    const nested = makeToolPipeline(store, tools, directories)
+    const nested = makeToolPipeline(store, tools, directories, undefined, !models)
 
     const pipeline = (
       threadId: ThreadId,

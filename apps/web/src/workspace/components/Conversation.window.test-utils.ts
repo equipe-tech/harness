@@ -1,5 +1,15 @@
 import { serveBrowserFixture } from '../../browser.test-utils.ts'
 
+export const pickTurn = (index: number) => `void (() => {
+  const rail = document.querySelector('.turn-rail')
+  const press = (key) => rail.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  press('Home')
+  for (let step = 0; step < ${index}; step += 1) press('ArrowDown')
+  rail.click()
+})()`
+
+export const currentTurn = `document.querySelector('.turn-prompt')?.textContent`
+
 export const conversationBrowser = () =>
   serveBrowserFixture(import.meta.resolve('./Conversation.window.fixture.ts'), {
     stylesheets: ['tokens', 'styles'],

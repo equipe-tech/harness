@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { Effect, Layer, Stream } from 'effect'
+import { Effect, Layer, Option, Schema, Stream } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 
 import {
@@ -20,6 +20,61 @@ const stored = (value: string) =>
 
     return yield* loadPreferences
   }).pipe(Effect.provide(KeyValueStore.layerMemory), Effect.runPromise)
+
+test('an older tab can edit settings without resetting preferences or losing the selected sound', async () => {
+  const result = await Effect.gen(function* () {
+    const store = yield* KeyValueStore.KeyValueStore
+
+    const previous = KeyValueStore.toSchemaStore(
+      store,
+      Schema.Struct({
+        theme: Schema.String,
+        systemNotifications: Schema.Boolean,
+        completionSound: Schema.Literals(['None', 'Chime', 'Ping']),
+      }),
+    )
+
+    yield* SavePreferences.make({
+      theme: 'Light',
+      systemNotifications: true,
+      completionSound: 'Glass',
+    }).effect
+
+    const saved = Option.getOrThrow(yield* previous.get('harness/preferences'))
+
+    yield* previous.set('harness/preferences', { ...saved, theme: 'System' })
+
+    const edited = yield* loadPreferences
+
+    yield* previous.set('harness/preferences', { ...saved, completionSound: 'None' })
+
+    yield* SavePreferences.make({ chatWidth: 'Wide' }).effect
+
+    const muted = yield* loadPreferences
+
+    yield* SavePreferences.make({ completionSound: 'Chime' }).effect
+
+    return { saved, edited, muted, restored: yield* loadPreferences }
+  }).pipe(
+    Effect.provide(SavePreferences.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
+    Effect.runPromise,
+  )
+
+  expect(result.saved).toEqual({
+    theme: 'Light',
+    systemNotifications: true,
+    completionSound: 'Chime',
+  })
+
+  expect(result.edited).toMatchObject({
+    theme: 'System',
+    systemNotifications: true,
+    completionSound: 'Glass',
+  })
+
+  expect(result.muted).toMatchObject({ chatWidth: 'Wide', completionSound: 'None' })
+  expect(result.restored.completionSound).toBe('Chime')
+})
 
 test('queued edits cannot restore another tab’s revoked system channel or preview content', async () => {
   const saved = await Effect.gen(function* () {
@@ -83,11 +138,22 @@ test('sync ignores other keys and resets only notification preferences on storag
       notificationChanges(Stream.make('harness/drafts/x', 'harness/preferences')),
     )
 
+    yield* store.set(
+      'harness/preferences',
+      JSON.stringify({ theme: 'Light', systemNotifications: true, completionSound: 'Chime' }),
+    )
+
+    yield* store.set('harness/completion-sound', 'Wire')
+
+    const sound = yield* Stream.runCollect(
+      notificationChanges(Stream.make('harness/completion-sound')),
+    )
+
     yield* store.clear
 
     const cleared = yield* Stream.runCollect(notificationChanges(Stream.make(null)))
 
-    return [...saved, ...cleared]
+    return [...saved, ...sound, ...cleared]
   }).pipe(Effect.provide(KeyValueStore.layerMemory), Effect.runPromise)
 
   expect(changes).toEqual([
@@ -96,6 +162,12 @@ test('sync ignores other keys and resets only notification preferences on storag
       systemNotifications: true,
       notificationContent: 'Private',
       completionSound: 'Ping',
+    },
+    {
+      inAppNotifications: false,
+      systemNotifications: true,
+      notificationContent: 'Private',
+      completionSound: 'Wire',
     },
     {
       inAppNotifications: false,

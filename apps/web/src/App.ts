@@ -72,6 +72,7 @@ import { GetThread } from './queries/GetThread.ts'
 import { ListSkills } from './queries/ListSkills.ts'
 import { SearchFiles } from './queries/SearchFiles.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
+import { PlayCompletionSound } from './settings/completion-sound.ts'
 import { ChangeCoordination } from './settings/components/CoordinationSection.ts'
 import { defaultPreferences, notificationPreferences } from './settings/preferences.ts'
 import { AnnounceQuota } from './settings/quota-alerts.ts'
@@ -370,11 +371,14 @@ export const AppNoDeps = AppDef.make({
         return $.model
       }
 
-      const synced = $.evolve({ preferences: { ...preferences, ...notifications } })
-
-      return preferences.systemNotifications && !notifications.systemNotifications
-        ? synced.run(Command.interrupt(AnnounceQuota))
-        : synced
+      return $.evolve({ preferences: { ...preferences, ...notifications } }).run(
+        ...(preferences.systemNotifications && !notifications.systemNotifications
+          ? [Command.interrupt(AnnounceQuota)]
+          : []),
+        ...(preferences.completionSound !== 'None' && notifications.completionSound === 'None'
+          ? [PlayCompletionSound.make({ sound: 'None' }).pipe(Command.asNoop)]
+          : []),
+      )
     },
     SettledPreferences: ($, { saved }) =>
       $.evolve({ preferencesSaved: saved, pendingPreferenceSaves: (count) => count - 1 }),
