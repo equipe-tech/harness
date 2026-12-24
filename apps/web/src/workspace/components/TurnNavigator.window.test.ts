@@ -266,3 +266,42 @@ test('previews the turn under the pointer, then jumps to it on click', async () 
     ),
   ).toBe(true)
 })
+
+test('jumps with Enter pressed right after the arrow keys', async () => {
+  const page = await openPage({
+    width: 1060,
+    height: 720,
+    head: '<title>Rail keys</title>',
+    body: '<body data-completed>',
+    reducedMotion: 'reduce',
+  })
+
+  await page.evaluate("window.timeline = document.querySelector('.timeline')")
+
+  expect(await waitFor(page, `timeline.scrollTop > 0 && ${currentTurn} === 'Latest task'`)).toBe(
+    true,
+  )
+
+  await page.evaluate("document.querySelector('.turn-rail').focus()")
+
+  await page.press('Home')
+
+  await page.press('ArrowDown')
+
+  await page.press('ArrowDown')
+
+  await page.press('Enter')
+
+  expect(
+    await waitFor(
+      page,
+      `(() => {
+        const turn = timeline.querySelector('[data-turn="5"]')
+        return turn && Math.abs(
+          turn.getBoundingClientRect().top - timeline.getBoundingClientRect().top -
+          parseFloat(getComputedStyle(turn).scrollMarginBlockStart)
+        ) < 1
+      })() && !document.querySelector('.turn-rail').matches('[data-selecting]')`,
+    ),
+  ).toBe(true)
+})
