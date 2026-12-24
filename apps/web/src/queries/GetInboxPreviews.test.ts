@@ -1,12 +1,8 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import { WorkspaceRpc } from '@harness/contracts/workspace-rpc'
-import type {
-  ThreadAlertPreview,
-  ThreadAlertPreviewKey,
-  WorkspaceError,
-} from '@harness/contracts/workspace-rpc'
+import { WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
+import type { ThreadAlertPreview, ThreadAlertPreviewKey } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer } from 'effect'
 import { RpcGroup } from 'effect/rpc'
 import { Query } from 'effect/ui'
@@ -67,4 +63,32 @@ test('splits a queue of seventeen into two requests and returns the seventeenth 
     sequence: 116,
     text: 'Result of thread-17',
   })
+})
+
+const failing = (reason: WorkspaceError['reason'], last: number) =>
+  read((chunk) =>
+    chunk.length === last
+      ? Effect.fail(new WorkspaceError({ reason }))
+      : Effect.succeed(excerpts(chunk)),
+  )
+
+test('keeps the excerpts that arrived when another request fails', async () => {
+  const rows = await failing('Unavailable', 16).pipe(Effect.runPromise)
+
+  expect(rows).toEqual([
+    { id: ThreadId.make('thread-17'), kind: 'Done', sequence: 116, text: 'Result of thread-17' },
+  ])
+})
+
+test('fails as a whole when the session is refused or nothing arrived', async () => {
+  const refused = await failing('Unauthorized', 16).pipe(Effect.flip, Effect.runPromise)
+
+  expect(refused.reason).toBe('Unauthorized')
+
+  const nothing = await read(() => Effect.fail(new WorkspaceError({ reason: 'Unavailable' }))).pipe(
+    Effect.flip,
+    Effect.runPromise,
+  )
+
+  expect(nothing.reason).toBe('Unavailable')
 })

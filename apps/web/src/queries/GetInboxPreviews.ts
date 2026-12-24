@@ -10,6 +10,16 @@ import { WorkspaceClient, workspaceFailure } from '../workspace/services/Workspa
 
 const requestSize = 16
 
+const merged = (
+  replies: ReadonlyArray<ReadonlyArray<ThreadAlertPreview>>,
+  failures: ReadonlyArray<WorkspaceError>,
+) => {
+  const refused = failures.find(({ reason }) => reason === 'Unauthorized')
+  const failure = refused ?? (replies.length === 0 ? failures[0] : undefined)
+
+  return failure ? Effect.fail(failure) : Effect.succeed(replies.flat())
+}
+
 export class GetInboxPreviews extends Query.Service<GetInboxPreviews>()(
   'workspace/GetInboxPreviews',
   {
@@ -25,14 +35,14 @@ export class GetInboxPreviews extends Query.Service<GetInboxPreviews>()(
       WorkspaceClient,
       (client) =>
         ({ keys }) =>
-          Effect.forEach(
+          Effect.partition(
             Arr.chunksOf(keys, requestSize),
-            (chunk) => client.GetThreadAlertPreviews({ keys: chunk }),
+            (chunk) =>
+              client
+                .GetThreadAlertPreviews({ keys: chunk })
+                .pipe(Effect.mapError(workspaceFailure)),
             { concurrency: 4 },
-          ).pipe(
-            Effect.map((rows) => rows.flat()),
-            Effect.mapError(workspaceFailure),
-          ),
+          ).pipe(Effect.flatMap(([replies, failures]) => merged(replies, failures))),
     ),
   )
 }
