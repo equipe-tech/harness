@@ -3,11 +3,12 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { Checkout, CreateThread } from '@harness/contracts/workspace-rpc'
 import type { SavedThread, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Option } from 'effect'
-import type { Scope } from 'effect'
+import type { FileSystem, Scope } from 'effect'
 
 import { branchExists, git } from './git-checkout.ts'
 import type { ThreadExecution } from './thread-execution.ts'
 import { unavailable } from './workspace-unavailable.ts'
+import { unlockPlacedWorktree } from './worktree-allocation.ts'
 import type { WorktreeReclaim } from './worktree-reclaim.ts'
 
 const commonDirectory = (cwd: string) =>
@@ -101,7 +102,8 @@ export const recoverThreadCheckout = Effect.fnUntraced(function* (
   catalog: ThreadCatalog['Service'],
   execution: ThreadExecution['Service'],
   reclaim: WorktreeReclaim['Service'],
-): Effect.fn.Return<void, WorkspaceError, Scope.Scope> {
+  agent?: { readonly source: ThreadId; readonly allocation: string | null },
+): Effect.fn.Return<void, WorkspaceError, Scope.Scope | FileSystem.FileSystem> {
   yield* reclaim.exclusive(
     Effect.gen(function* () {
       const saved = yield* catalog.find(id).pipe(Effect.mapError(unavailable))
@@ -116,6 +118,10 @@ export const recoverThreadCheckout = Effect.fnUntraced(function* (
         return yield* new WorkspaceError({ reason: 'Archived' })
       }
 
+      if (agent) {
+        yield* catalog.starts.access(agent.source, id)
+      }
+
       if (
         thread.project &&
         (yield* reclaim.recovery.inspect(thread)).failure === 'WorktreeMissing'
@@ -126,6 +132,12 @@ export const recoverThreadCheckout = Effect.fnUntraced(function* (
       yield* execution.checkout.use(thread.cwd)
 
       yield* verifyCheckout(reclaim, request, thread)
+
+      if (agent?.allocation && request.checkout._tag === 'NewWorktree') {
+        yield* unlockPlacedWorktree(request.project, thread.cwd, agent.allocation).pipe(
+          Effect.mapError(unavailable),
+        )
+      }
     }),
   )
 })

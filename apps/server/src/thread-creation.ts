@@ -33,7 +33,7 @@ import { automaticBranchName } from './thread-naming.ts'
 import type { ProjectNameSuggestion } from './thread-naming.ts'
 import { recoverThreadCheckout } from './thread-recovery.ts'
 import { threadStartup } from './thread-startup.ts'
-import { allocateWorktree } from './worktree-allocation.ts'
+import { allocateWorktree, unlockPlacedWorktree } from './worktree-allocation.ts'
 import { WorktreeReclaim, worktreeRoot } from './worktree-reclaim.ts'
 
 export class ThreadCreation extends Context.Service<
@@ -44,6 +44,7 @@ export class ThreadCreation extends Context.Service<
       target: ThreadId,
       request: CreateThread,
       title: string,
+      source: ThreadId,
     ) => Effect.Effect<void, WorkspaceError>
     readonly ensureReady: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
   }
@@ -202,7 +203,7 @@ export const threadCreationLayer = <E>(
         request: CreateThread,
         startId?: ThreadId,
         recovering = false,
-        agent?: { readonly title: string; readonly allocation: string },
+        agent?: { readonly source: ThreadId; readonly title: string; readonly allocation: string },
       ) =>
         Effect.gen(function* () {
           yield* listedProject(catalog, request.project)
@@ -305,7 +306,13 @@ export const threadCreationLayer = <E>(
                 origin: request.inputId,
                 project: cwd === request.project ? undefined : request.project,
               })
-              .pipe(Effect.mapError(rejected('Unavailable')))
+              .pipe(
+                Effect.mapError(({ cause }) =>
+                  cause instanceof WorkspaceError
+                    ? cause
+                    : new WorkspaceError({ reason: 'Unavailable' }),
+                ),
+              )
 
             if (agent || !nameBranch || !automaticBranch || !request.text.trim()) {
               return { id, mentions, cwd }
@@ -333,7 +340,16 @@ export const threadCreationLayer = <E>(
               : reclaim.exclusive
 
           return yield* reserve(
-            Effect.scoped(placed).pipe(Effect.tap(({ cwd }) => execution.checkout.use(cwd))),
+            Effect.scoped(placed).pipe(
+              Effect.tap(({ cwd }) =>
+                agent && request.checkout._tag === 'NewWorktree'
+                  ? unlockPlacedWorktree(request.project, cwd, agent.allocation).pipe(
+                      Effect.mapError(rejected('Unavailable')),
+                    )
+                  : Effect.void,
+              ),
+              Effect.tap(({ cwd }) => execution.checkout.use(cwd)),
+            ),
           )
         }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
 
@@ -375,18 +391,20 @@ export const threadCreationLayer = <E>(
           }
 
           return id
-        }).pipe(Effect.scoped)
+        }).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.scoped)
 
       return yield* threadStartup(
         catalog,
         execution.changes,
         submitFirst,
-        (request, { target, title }, reserved) =>
+        (request, { source, target, title }, reserved) =>
           reserved._tag === 'Saved'
-            ? recoverThreadCheckout(target, request, catalog, execution, reclaim).pipe(
-                Effect.scoped,
-              )
+            ? recoverThreadCheckout(target, request, catalog, execution, reclaim, {
+                source,
+                allocation: reserved.allocation,
+              }).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.scoped)
             : make(request, target, reserved._tag === 'Recover', {
+                source,
                 title,
                 allocation: reserved.allocation,
               }).pipe(Effect.scoped, Effect.asVoid),

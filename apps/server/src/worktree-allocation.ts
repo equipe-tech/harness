@@ -29,7 +29,13 @@ type Allocation = {
   readonly upstream?: ReadonlyArray<UpstreamSetting>
 }
 
-const unmovedRef = ({ project, ref, head, token, claim }: Allocation) =>
+const unmovedRef = ({
+  project,
+  ref,
+  head,
+  token,
+  claim,
+}: Pick<Allocation, 'project' | 'ref' | 'head' | 'token' | 'claim'>) =>
   Effect.gen(function* () {
     const direct = yield* git(project, ['for-each-ref', '--format=%(objectname)%00%(symref)', ref])
 
@@ -69,19 +75,24 @@ const unchangedCheckout = (allocation: Allocation) =>
     )
   })
 
+const ownsLock = Effect.fnUntraced(function* (real: string, token: string) {
+  const fs = yield* FileSystem.FileSystem
+  const admin = yield* git(real, ['rev-parse', '--absolute-git-dir'])
+  const lock = yield* fs.readFileString(join(admin, 'locked'))
+
+  return lock.trimEnd() === token
+})
+
 const releaseCheckout = (allocation: Allocation, entry: ReadonlyArray<string>, reserved: boolean) =>
   Effect.gen(function* () {
     const { project, path, real, token, ref, head } = allocation
     const fs = yield* FileSystem.FileSystem
 
-    if (!entry.includes(`locked ${token}`) || (yield* fs.realPath(path)) !== real) {
-      return false
-    }
-
-    const admin = yield* git(real, ['rev-parse', '--absolute-git-dir'])
-    const lock = yield* fs.readFileString(join(admin, 'locked'))
-
-    if (lock.trimEnd() !== token) {
+    if (
+      !entry.includes(`locked ${token}`) ||
+      (yield* fs.realPath(path)) !== real ||
+      !(yield* ownsLock(real, token))
+    ) {
       return false
     }
 
@@ -197,6 +208,36 @@ const addLockedWorktree = ({ project, real, token }: Allocation, branch: string)
 const noFreeName = () =>
   new GitFailure({ args: ['worktree', 'add'], output: 'No free worktree name' })
 
+export const unlockPlacedWorktree = Effect.fnUntraced(function* (
+  project: string,
+  path: string,
+  owner: string,
+) {
+  const fs = yield* FileSystem.FileSystem
+  const token = placementToken(owner)
+  const real = join(yield* fs.realPath(dirname(path)), owner)
+
+  if (basename(path) !== owner || (yield* fs.realPath(path)) !== real) {
+    return yield* noFreeName()
+  }
+
+  const entry = (yield* worktreeRegistrations(project)).find(
+    ([location]) => location === `worktree ${real}`,
+  )
+
+  if (!entry) {
+    return yield* noFreeName()
+  }
+
+  if (entry.includes(`locked ${token}`)) {
+    if (!(yield* ownsLock(real, token))) {
+      return yield* noFreeName()
+    }
+
+    yield* git(project, ['worktree', 'unlock', real])
+  }
+})
+
 type NewWorktree = BranchChoice & {
   readonly project: string
   readonly base: string
@@ -222,14 +263,56 @@ const placedWorktree = (
   automaticBranch: options.name === undefined ? { branch, head, token } : undefined,
 })
 
+const recoverBranch = Effect.fnUntraced(function* (
+  options: NewWorktree,
+  owner: string,
+  entries: ReadonlyArray<ReadonlyArray<string>>,
+) {
+  const { project, root, reserved } = options
+  const token = placementToken(owner)
+
+  for (const branch of options.branches) {
+    if (!allocatedBranch(options, branch)) {
+      continue
+    }
+
+    const ref = `refs/heads/${branch}`
+    const head = yield* git(project, ['show-ref', '--verify', '--hash', ref])
+    const claim = { project, ref, head, token, claim: 'Created' } as const
+
+    if (!(yield* unmovedRef(claim))) {
+      continue
+    }
+
+    const location = yield* freeLocation(root, owner, reserved)
+
+    if (
+      Option.isNone(location) ||
+      entries.some(
+        (lines) =>
+          lines.includes(`branch ${ref}`) || lines[0] === `worktree ${location.value.real}`,
+      )
+    ) {
+      return yield* noFreeName()
+    }
+
+    const allocation = { ...claim, ...location.value }
+
+    yield* Effect.acquireRelease(Effect.void, () => releaseAllocation(allocation, reserved))
+
+    yield* addLockedWorktree(allocation, branch)
+
+    return placedWorktree(options, allocation, branch)
+  }
+})
+
 const recoverAllocation = Effect.fnUntraced(function* (options: NewWorktree, owner: string) {
   const { project, root, reserved } = options
   const fs = yield* FileSystem.FileSystem
   const token = placementToken(owner)
 
-  const entry = (yield* worktreeRegistrations(project)).find((lines) =>
-    lines.includes(`locked ${token}`),
-  )
+  const entries = yield* worktreeRegistrations(project)
+  const entry = entries.find((lines) => lines.includes(`locked ${token}`))
 
   const path = join(root, owner)
 
@@ -238,7 +321,7 @@ const recoverAllocation = Effect.fnUntraced(function* (options: NewWorktree, own
       return yield* noFreeName()
     }
 
-    return
+    return yield* recoverBranch(options, owner, entries)
   }
 
   const real = join(yield* fs.realPath(root), owner)

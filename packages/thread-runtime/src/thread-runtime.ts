@@ -205,7 +205,7 @@ export const readOpenWorkers = (filename: string) =>
     })()
   }).pipe(Effect.provide(threadDatabaseReader(filename)))
 
-const makeThreadCatalog = Effect.gen(function* () {
+const makeThreadCatalog = Effect.fnUntraced(function* (filename: string) {
   const sql = yield* SqlClient.SqlClient
   const output = yield* ToolOutputSpill
 
@@ -225,7 +225,7 @@ const makeThreadCatalog = Effect.gen(function* () {
   const { record, branches } = storedThreadBranches(sql)
 
   return ThreadCatalog.of({
-    starts: storedThreadStarts(sql, savedProjects.includes),
+    starts: storedThreadStarts(sql, savedProjects.includes, filename),
     storage: storedThreadStorage(sql),
     create: storedThreadPlacement(sql, record),
     prepareWorker: (id, coordinator, task) => {
@@ -296,7 +296,7 @@ export const threadCatalogLayer = (filename: string) =>
 
       yield* fs.chmod(directory, 0o700)
 
-      return Layer.effect(ThreadCatalog, makeThreadCatalog).pipe(
+      return Layer.effect(ThreadCatalog, makeThreadCatalog(filename)).pipe(
         Layer.provide(ToolOutputSpill.forDatabase(filename)),
         Layer.provide(threadDatabaseWriter(filename)),
       )

@@ -4,6 +4,7 @@ import { Clock, Effect, Option, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 import { SqlSchema } from 'effect/sql'
 
+import { makeCoordination } from './coordination.ts'
 import type { storedProjects } from './saved-projects.ts'
 import { onFindError, onUpdateError } from './thread-catalog-error.ts'
 
@@ -14,6 +15,7 @@ const encodeRequest = Schema.encodeEffect(Start.fields.request)
 export const storedThreadStarts = (
   sql: SqlClient.SqlClient,
   hasProject: ReturnType<typeof storedProjects>['includes'],
+  filename: string,
 ) => {
   const find = SqlSchema.findOneOption({
     Request: InputId,
@@ -77,11 +79,13 @@ export const storedThreadStarts = (
           return { _tag: 'Conflict' } as const
         }
 
-        if (previous.allocation === null) {
-          return previous.placed ? ({ _tag: 'Saved' } as const) : ({ _tag: 'NotFound' } as const)
+        if (previous.digest === null) {
+          return previous.placed
+            ? ({ _tag: 'Saved', allocation: previous.allocation } as const)
+            : ({ _tag: 'NotFound' } as const)
         }
 
-        if (previous.digest !== digest) {
+        if (previous.digest !== digest || previous.allocation === null) {
           return { _tag: 'Conflict' } as const
         }
 
@@ -161,6 +165,13 @@ export const storedThreadStarts = (
   return {
     reserve,
     reserveAgent,
+    access: makeCoordination(filename).access,
+    finishAllocation: (id: ThreadId, allocation: string) =>
+      sql`UPDATE agent_thread_starts SET allocation = NULL
+          WHERE id = ${id} AND allocation = ${allocation} AND request_digest IS NULL`.pipe(
+        Effect.asVoid,
+        Effect.mapError(onUpdateError),
+      ),
     clientOrigin,
     sameRequest,
     unfinished: unfinished(undefined).pipe(Effect.mapError(onFindError)),

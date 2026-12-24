@@ -100,13 +100,7 @@ export const makeRequestDelivery = (
     if (!delivery.placed && create && title) {
       yield* policy.access(source)
 
-      if (delivery.recover && (yield* Effect.isSuccess(policy.access(source, target)))) {
-        delivery.placed = true
-
-        return yield* policy.access(source, target)
-      }
-
-      yield* place(target, create, title).pipe(
+      yield* place(target, create, title, source).pipe(
         Effect.tapError((error) =>
           Effect.sync(() => {
             if (error.reason === 'Unavailable') {
@@ -115,8 +109,6 @@ export const makeRequestDelivery = (
           }),
         ),
       )
-
-      yield* policy.started(source, target)
 
       delivery.placed = true
 

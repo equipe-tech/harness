@@ -2,13 +2,13 @@ import { ThreadGroup } from '@harness/contracts/coordination'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import { CreateThread, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import { Deferred, Effect, Exit, Schedule, Schema } from 'effect'
+import { Deferred, Effect, Equal, Exit, Schedule, Schema } from 'effect'
 
 import { rejection } from './thread-attempt.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
-type AgentStart = { readonly target: ThreadId; readonly title: string }
+type AgentStart = { readonly source: ThreadId; readonly target: ThreadId; readonly title: string }
 
 type PendingCreation = {
   readonly request: CreateThread
@@ -114,6 +114,10 @@ export const threadStartup = Effect.fnUntraced(function* (
 
     yield* place(request, agent, reserved)
 
+    if (reserved.allocation !== null) {
+      yield* starts.finishAllocation(target, reserved.allocation).pipe(Effect.mapError(unavailable))
+    }
+
     if (reserved._tag !== 'Saved') {
       changes.publish(target, 'Interactive')
     }
@@ -135,9 +139,7 @@ export const threadStartup = Effect.fnUntraced(function* (
       const current = pending.get(request.inputId)
 
       if (current) {
-        return current.agent?.target === agent?.target &&
-          current.agent?.title === agent?.title &&
-          starts.sameRequest(current.request, request)
+        return Equal.equals(current.agent, agent) && starts.sameRequest(current.request, request)
           ? restore(Deferred.await(current.done))
           : Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))
       }
@@ -157,8 +159,8 @@ export const threadStartup = Effect.fnUntraced(function* (
 
   return {
     create: (request: CreateThread) => create(request),
-    placeAgent: (target: ThreadId, request: CreateThread, title: string) =>
-      create(request, { target, title }).pipe(Effect.asVoid),
+    placeAgent: (target: ThreadId, request: CreateThread, title: string, source: ThreadId) =>
+      create(request, { source, target, title }).pipe(Effect.asVoid),
     ensureReady: (id: ThreadId) => check(starts.includes(id)),
   }
 })

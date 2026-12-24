@@ -4,6 +4,7 @@ import { Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
+import { recordStart } from './coordination.ts'
 import type { AutomaticBranch, storedThreadBranches } from './thread-branches.ts'
 import { ThreadCatalogError } from './thread-catalog-error.ts'
 
@@ -20,7 +21,9 @@ type Placement = Omit<typeof StoredThread.Type, 'account'> & {
   readonly automaticBranch?: AutomaticBranch | undefined
   readonly project?: string | undefined
   readonly origin?: InputId | undefined
-  readonly agent?: { readonly title: string; readonly allocation: string } | undefined
+  readonly agent?:
+    | { readonly source: ThreadId; readonly title: string; readonly allocation: string }
+    | undefined
 }
 
 export const storedThreadPlacement = (
@@ -53,7 +56,7 @@ export const storedThreadPlacement = (
       const allowed =
         allocation === null
           ? sql`NOT EXISTS (SELECT 1 FROM agent_thread_starts WHERE origin_input = ${origin} OR id = ${id})`
-          : sql`EXISTS (SELECT 1 FROM agent_thread_starts WHERE origin_input = ${origin} AND id = ${id} AND allocation = ${allocation})`
+          : sql`EXISTS (SELECT 1 FROM agent_thread_starts WHERE origin_input = ${origin} AND id = ${id} AND allocation = ${allocation} AND request_digest IS NOT NULL)`
 
       return sql`
         INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, account, project, origin_input, title)
@@ -68,13 +71,16 @@ export const storedThreadPlacement = (
   return ({ startId, project, origin, account, automaticBranch, agent, ...thread }: Placement) => {
     const id = startId ?? ThreadId.make(crypto.randomUUID())
 
+    const { title, allocation } = agent ?? { title: null, allocation: null }
+
     const save = insert({
       id,
       ...thread,
       account: account ?? null,
       project: project ?? null,
       origin: origin ?? null,
-      ...(agent ?? { title: null, allocation: null }),
+      title,
+      allocation,
     })
 
     const create =
@@ -85,7 +91,9 @@ export const storedThreadPlacement = (
               yield* save
 
               if (agent) {
-                yield* sql`UPDATE agent_thread_starts SET allocation = NULL, request_digest = NULL WHERE id = ${id}`
+                yield* recordStart(sql, agent.source, id)
+
+                yield* sql`UPDATE agent_thread_starts SET request_digest = NULL WHERE id = ${id}`
               }
 
               if (automaticBranch) {

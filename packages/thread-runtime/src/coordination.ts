@@ -233,7 +233,7 @@ const permitted = (
   ORDER BY t.id
 `
 
-const recordStart = Effect.fnUntraced(function* (
+export const recordStart = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   source: ThreadId,
   target: ThreadId,
