@@ -1,4 +1,4 @@
-import { ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { InputId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
@@ -17,6 +17,7 @@ export type KeptResult = typeof KeptResult.Type
 const PendingAnswer = Schema.Struct({
   id: ThreadId,
   toolCallId: ToolCallId,
+  inputId: InputId,
   next: Schema.NullOr(ThreadId),
   navigation: Schema.Natural,
 })
@@ -26,7 +27,7 @@ export const inboxMessages = {
   ClosedInbox: {},
   PickedInboxThread: { id: ThreadId },
   SteppedAttention: { step: AttentionStep },
-  SubmittedAnswer: { id: ThreadId, toolCallId: ToolCallId },
+  SubmittedAnswer: { id: ThreadId, toolCallId: ToolCallId, inputId: InputId },
   SettledAnswer: { id: ThreadId, toolCallId: ToolCallId, accepted: Schema.Boolean },
 }
 

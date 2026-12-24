@@ -1,13 +1,15 @@
 import { expect, test } from 'bun:test'
 
-import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { Story } from 'effect/ui/testing'
+import { HtmlLocator } from 'effect/ui/html/testing'
+import { Locator, Story } from 'effect/ui/testing'
 
 import { ChangeThreadLifecycle } from './app-lifecycle.ts'
-import { threadDetail } from './app-scene.test-utils.ts'
+import { blankEditor, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
+import { QuestionCard, QuestionCardEvents } from './workspace/components/QuestionCard.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 
 const toolCallId = ToolCallId.make('ask')
@@ -63,12 +65,23 @@ const triaging = (threads: ReadonlyArray<ThreadSummary>, open: ThreadSummary) =>
   return story
 }
 
+const inputId = InputId.make('reply')
+const submitted = AppMessage.SubmittedAnswer({ id: second.id, toolCallId, inputId })
+
+const answerEntry = (input: string): ThreadDetail['timeline'][number] => ({
+  _tag: 'Answer',
+  sequence: 5,
+  inputId: InputId.make(input),
+  questions: ['Which one?'],
+  reply: { _tag: 'Text', text: 'This one' },
+})
+
 const settled = (accepted: boolean) =>
   AppMessage.SettledAnswer({ id: second.id, toolCallId, accepted })
 
 test('opens the announced next question once the answer lands, even after the live list dropped it', () => {
   const story = triaging([first, second, third], second)
-    .send(AppMessage.SubmittedAnswer({ id: second.id, toolCallId }))
+    .send(submitted)
     .loaded('workspace', {
       preview: false,
       threads: [first, { ...second, status: 'Running', alert: null }, third],
@@ -87,27 +100,53 @@ test('opens the announced next question once the answer lands, even after the li
 })
 
 test('moves on when the live question closes before the reply', () => {
-  const story = triaging([first, second, third], second).send(
-    AppMessage.SubmittedAnswer({ id: second.id, toolCallId }),
-  )
+  const story = triaging([first, second, third], second).send(submitted)
 
   expect(story.subscriptions).not.toContain('answered-ask')
 
-  story.loaded('thread', { ...threadDetail(second), status: 'Running' })
+  story.loaded('thread', {
+    ...threadDetail(second),
+    status: 'Running',
+    timeline: [answerEntry('someone-else'), answerEntry('reply')],
+  })
 
   expect(story.subscriptions).toContain('answered-ask')
 })
 
+test('stays on the thread when its question closes without the submitted answer', () => {
+  const view = threadScene({ preview: false, threads: [first, second, third] })(asked(second))
+    .click(HtmlLocator.role('button', { name: /^Inbox/ }))
+    .keepPending('inboxPreviews')
+    .click(Locator.attr('data-inbox-thread', second.id))
+    .resolve(RememberThread, undefined)
+    .childEmit(QuestionCard, 'second-ask', QuestionCardEvents.Submitted({ inputId }))
+
+  const closed = { ...threadDetail(second), status: 'Idle' } as const
+
+  view.loaded('thread', { ...closed, timeline: [answerEntry('someone-else')] })
+
+  expect(view.subscriptions).not.toContain('answered-ask')
+
+  view
+    .expect(HtmlLocator.role('heading', { name: 'second' }))
+    .toExist()
+    .loaded('thread', { ...closed, timeline: [answerEntry('reply')] })
+    .keepPending('inboxPreviews')
+    .expectMount(blankEditor)
+    .subscription('answered-ask', settled(true))
+    .expectExact(RememberThread.make({ id: ThreadId.make('third') }))
+})
+
 test('stays on a refused answer and never pulls the user from a thread opened meanwhile', () => {
   const refused = triaging([first, second], second)
-    .send(AppMessage.SubmittedAnswer({ id: second.id, toolCallId }))
+    .send(submitted)
     .send(settled(false))
     .send(settled(true))
 
   expect(refused.model.selected).toBe(second.id)
 
   const moved = triaging([first, second, third], second)
-    .send(AppMessage.SubmittedAnswer({ id: second.id, toolCallId }))
+    .send(submitted)
     .send(AppMessage.PickedThread({ id: first.id }))
     .resolve(RememberThread, undefined)
     .loaded('thread', asked(first))
@@ -117,9 +156,7 @@ test('stays on a refused answer and never pulls the user from a thread opened me
 })
 
 test('returns to the overview after the last item', () => {
-  const answered = triaging([second], second)
-    .send(AppMessage.SubmittedAnswer({ id: second.id, toolCallId }))
-    .send(settled(true))
+  const answered = triaging([second], second).send(submitted).send(settled(true))
 
   expect([answered.model.inboxOpen, answered.model.view]).toEqual([true, 'Threads'])
 

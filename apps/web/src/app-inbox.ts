@@ -49,12 +49,13 @@ export const advancedTriage = ($: Update, id: ThreadId, next: ThreadId | null) =
     : $.evolve(openedInbox($.model))
 }
 
-const submitted = AppDef.update('SubmittedAnswer', ($, { id, toolCallId }) =>
+const submitted = AppDef.update('SubmittedAnswer', ($, { id, toolCallId, inputId }) =>
   triagedThread($) === id
     ? $.evolve({
         pendingAnswer: {
           id,
           toolCallId,
+          inputId,
           next: nextTriaged($, id),
           navigation: $.model.manualNavigation,
         },
@@ -90,7 +91,9 @@ export const answeredSubscription = ({ pendingAnswer }: AppModel, thread: Thread
     !AsyncResult.isSuccess(thread) ||
     thread.waiting ||
     thread.value.id !== pendingAnswer.id ||
-    thread.value.pendingQuestion?.toolCallId === pendingAnswer.toolCallId
+    !thread.value.timeline.some(
+      (entry) => entry._tag === 'Answer' && entry.inputId === pendingAnswer.inputId,
+    )
   ) {
     return false
   }

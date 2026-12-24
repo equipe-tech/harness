@@ -127,8 +127,8 @@ const questionArea = (
           ...(next !== undefined && { next }),
         },
         onEmit: {
-          Submitted: () =>
-            AppMessage.SubmittedAnswer({ id: thread.id, toolCallId: question.toolCallId }),
+          Submitted: ({ inputId }) =>
+            AppMessage.SubmittedAnswer({ id: thread.id, toolCallId: question.toolCallId, inputId }),
           Settled: ({ accepted }) =>
             AppMessage.SettledAnswer({ id: thread.id, toolCallId: question.toolCallId, accepted }),
         },

@@ -69,7 +69,7 @@ export const QuestionCardMessage = UiSchema.TaggedEnum({
 })
 
 export const QuestionCardEvents = UiSchema.TaggedEnum({
-  Submitted: {},
+  Submitted: { inputId: InputId },
   Settled: { accepted: Schema.Boolean },
 })
 
@@ -230,7 +230,7 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
 
       return $.evolve({ inputId, dismissed: false, sending: true, failure: null })
         .run(answer($.props, inputId, reply))
-        .emit(QuestionCardEvents.Submitted())
+        .emit(QuestionCardEvents.Submitted({ inputId }))
     },
     PressedDismiss: ($, { newInputId }) => {
       if (!$.props.live || $.model.sending) {
@@ -241,7 +241,7 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
 
       return $.evolve({ inputId, dismissed: true, sending: true, failure: null })
         .run(answer($.props, inputId, { _tag: 'Dismissed' }))
-        .emit(QuestionCardEvents.Submitted())
+        .emit(QuestionCardEvents.Submitted({ inputId }))
     },
     SettledAnswer: ($, { inputId, failure }) =>
       inputId !== $.model.inputId

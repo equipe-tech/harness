@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import { InputId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { Question } from '@harness/contracts/question'
 import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Schema } from 'effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 
@@ -32,7 +33,11 @@ const questions: ReadonlyArray<Question> = [
   { header: 'Name', question: 'What is the test called?', field: 'ShortText', options: [] },
 ]
 
-const submitted = QuestionCardEvents.Submitted()
+const sentInput = Schema.decodeUnknownSync(Schema.Struct({ inputId: InputId }))
+
+const submitted = ({ pending }: Pick<ReturnType<typeof start>, 'pending'>) =>
+  QuestionCardEvents.Submitted(sentInput(pending.at(-1)?.command.args))
+
 const refused = QuestionCardEvents.Settled({ accepted: false })
 
 const start = (live = true) =>
@@ -49,7 +54,7 @@ const press = (story: QuestionStory, newInputId: string) =>
   story.send(QuestionCardMessage.PressedPrimary({ newInputId: InputId.make(newInputId) }))
 
 const sent = (story: QuestionStory) => {
-  story.emitted(submitted).expectExact(AnswerThreadQuestion)
+  story.emitted(submitted(story)).expectExact(AnswerThreadQuestion)
 
   return story.pending.at(-1)?.command.args
 }
@@ -210,7 +215,9 @@ test('preserves the form on a failed dismissal and offers checkout repair only f
   })
     .type(field, 'Keep my answer')
     .click(dismiss)
-    .emitted(submitted)
+
+  view
+    .emitted(submitted(view))
     .expect(HtmlLocator.role('button', { name: 'Dismissing…' }))
     .toBeDisabled()
 
@@ -225,8 +232,8 @@ test('preserves the form on a failed dismissal and offers checkout repair only f
     .toHaveValue('Keep my answer')
     .expectNone()
     .click(dismiss)
-    .emitted(submitted)
-    .expectExact(AnswerThreadQuestion)
+
+  view.emitted(submitted(view)).expectExact(AnswerThreadQuestion)
 
   expect(view.pending.at(-1)?.command.args).toEqual(request)
 
@@ -238,7 +245,9 @@ test('preserves the form on a failed dismissal and offers checkout repair only f
     .expect(HtmlLocator.role('alert'))
     .toExist()
     .click(HtmlLocator.role('button', { name: 'Submit' }))
-    .emitted(submitted)
+
+  view
+    .emitted(submitted(view))
     .fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'WorkingDirectoryMissing' }))
     .emitted(refused)
     .expect(recovery)
