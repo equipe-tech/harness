@@ -6,16 +6,60 @@ import { mentionsFit, sameMentions } from '@harness/contracts/mention'
 import type { Mention, SubmittedMention } from '@harness/contracts/mention'
 import { fitsQuestions, QuestionReply, replyText } from '@harness/contracts/question'
 import { ThreadOrigin } from '@harness/contracts/thread-event'
-import type { Delivery, ThreadEvent } from '@harness/contracts/thread-event'
+import type { Delivery, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
-import { Data, Effect, Schema } from 'effect'
+import { Context, Data, Effect, Schema } from 'effect'
 
 import { AttachmentError } from './attachment-store.ts'
 import type { AttachmentStore } from './attachment-store.ts'
+import type { CoordinationGuard } from './coordination-append.ts'
 import { submittedInput } from './thread-projections.ts'
 import { delegatedWorkers, projectPendingQuestion } from './thread-status.ts'
 import type { PendingQuestion } from './thread-status.ts'
-import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
+import { ThreadStoreError } from './thread-store-error.ts'
+import type { ThreadStore } from './thread-store.ts'
+
+export type { CoordinationGuard }
+
+class AgentInputDenied extends ThreadStoreError {}
+
+export const isAgentInputDenied = Schema.is(Schema.instanceOf(AgentInputDenied))
+
+export const AgentInputGuard = Context.Reference<
+  | {
+      readonly inputId: InputId
+      readonly guard: CoordinationGuard
+    }
+  | undefined
+>('@harness/agent-loop/AgentInputGuard', { defaultValue: () => undefined })
+
+export const appendInput = Effect.fnUntraced(function* (
+  store: ThreadStore['Service'],
+  threadId: ThreadId,
+  batch: ReadonlyArray<ThreadEventData>,
+) {
+  const first = batch[0]
+  const admission = yield* AgentInputGuard
+
+  const guarded =
+    admission &&
+    first &&
+    (first._tag === 'InputAccepted' || first._tag === 'InputQueued') &&
+    first.inputId === admission.inputId
+
+  const saved = yield* store.appendBatch(
+    threadId,
+    batch,
+    undefined,
+    guarded ? admission.guard : undefined,
+  )
+
+  if (guarded && saved.length === 0) {
+    return yield* new AgentInputDenied({ operation: 'append', cause: 'Unauthorized' })
+  }
+
+  return saved
+})
 
 class InputIdConflict extends Data.TaggedError('InputIdConflict')<{
   readonly inputId: InputId
@@ -255,16 +299,18 @@ const commitAgentInput = Effect.fnUntraced(function* (
 
   yield* validateInputAttachments(attachmentIds.length, false)
 
-  yield* store.append(threadId, {
-    _tag: 'InputQueued',
-    inputId,
-    origin,
-    text,
-    delivery: 'FollowUp',
-    attachments: [],
-    mentions: [],
-    ...(account !== undefined && { account }),
-  })
+  yield* appendInput(store, threadId, [
+    {
+      _tag: 'InputQueued',
+      inputId,
+      origin,
+      text,
+      delivery: 'FollowUp',
+      attachments: [],
+      mentions: [],
+      ...(account !== undefined && { account }),
+    },
+  ])
 
   return { inputId, interrupt: false }
 })

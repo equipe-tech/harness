@@ -15,6 +15,7 @@ import { requestMemory } from './request-memory.ts'
 import type { RequestStart } from './response-recovery.ts'
 import type { responseTools } from './response-tools.ts'
 import type { AccountChoice } from './run-account.ts'
+import { appendInput } from './thread-input.ts'
 import {
   contextMessages,
   modelContext,
@@ -80,7 +81,7 @@ export const makeModelRequest = (
     const accept = Effect.gen(function* () {
       const account = yield* initialAccount(history, planned, runId, accounts)
 
-      return yield* store.appendBatch(threadId, [
+      return yield* appendInput(store, threadId, [
         ...input.map(({ inputId }) => ({ _tag: 'InputAccepted', inputId, runId }) as const),
         ...(account === undefined
           ? []

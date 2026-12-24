@@ -153,7 +153,7 @@ export const makeRequestDelivery = (
       return
     }
 
-    const authorize = Effect.asVoid(policy.access(source, target))
+    const authorize = Effect.as(policy.access(source, target), { coordination: { source, target } })
 
     if (Option.isSome(inputRun(events, request))) {
       if (delivery.recover) {
@@ -244,11 +244,23 @@ export const makeRequestDelivery = (
     }
 
     const authorize = Effect.gen(function* () {
-      const latest = yield* policy.access(source, recipient)
+      const events = yield* store
+        .read(source)
+        .pipe(Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })))
 
-      if (outcome.answer && results && !latest.results) {
+      if (requestWaited(events, request)) {
         return yield* denied()
       }
+
+      const latest = yield* policy.access(source, recipient)
+
+      const share = results && outcome.answer !== undefined
+
+      if (share && !latest.results) {
+        return yield* denied()
+      }
+
+      return { coordination: { source, target: recipient, results: share } }
     })
 
     yield* submitAgent(

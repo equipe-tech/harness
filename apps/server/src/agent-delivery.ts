@@ -1,7 +1,8 @@
 import type { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { exclusiveAgentRun, inputRun } from '@harness/agent-loop/run-cancellation'
 import { pendingThreadWaits, threadWaitReady } from '@harness/agent-loop/thread-coordination'
-import { matchInput } from '@harness/agent-loop/thread-input'
+import { isAgentInputDenied, AgentInputGuard, matchInput } from '@harness/agent-loop/thread-input'
+import type { CoordinationGuard } from '@harness/agent-loop/thread-input'
 import {
   hasQueuedUserInput,
   pendingInput,
@@ -18,7 +19,7 @@ import type { ThreadEvent, ThreadOrigin } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Option } from 'effect'
 
-type Authorization = Effect.Effect<void, WorkspaceError>
+type Authorization = Effect.Effect<void | CoordinationGuard, WorkspaceError>
 
 export type AgentWake = 'Pending' | { readonly readyRun: RunId }
 
@@ -235,25 +236,24 @@ export const deliverAgent = Effect.fnUntraced(function* (
     return yield* loop.run(id, 'NonAgent')
   }
 
-  yield* authorize.pipe(
+  const guard = yield* authorize.pipe(
     Effect.tapError((error) =>
       error.reason === 'Unauthorized' ? loop.withdrawInput(id, inputId) : Effect.void,
     ),
   )
 
-  yield* loop.submit(
-    id,
-    delivery.text,
-    'FollowUp',
-    inputId,
-    [],
-    undefined,
-    undefined,
-    [],
-    delivery.origin,
-  )
-
-  yield* loop.run(id, { agent: inputId })
+  yield* loop
+    .submit(id, delivery.text, 'FollowUp', inputId, [], undefined, undefined, [], delivery.origin)
+    .pipe(
+      Effect.andThen(loop.run(id, { agent: inputId })),
+      Effect.provideService(AgentInputGuard, guard ? { inputId, guard } : undefined),
+      Effect.catchIf(isAgentInputDenied, () =>
+        Effect.andThen(
+          loop.withdrawInput(id, inputId),
+          new WorkspaceError({ reason: 'Unauthorized' }),
+        ),
+      ),
+    )
 
   if (!Deferred.isDoneUnsafe(started)) {
     return yield* new WorkspaceError({ reason: 'Busy' })
