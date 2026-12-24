@@ -139,6 +139,10 @@
   font-size: var(--type-small-size);
 }
 
+[data-arrival]:focus-visible {
+  outline: 0;
+}
+
 .thread-row[data-triaged] > .thread-status {
   margin-inline: 0 var(--space-2);
 }
