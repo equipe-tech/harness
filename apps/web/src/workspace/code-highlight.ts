@@ -126,3 +126,5 @@ export const highlightCode = (
   streaming
     ? tokenizeChunk(language, code, streamingTokenizeLimitMs)
     : highlighted(`${language ?? ''}${separator}${code}`)
+
+export const highlightOnce = (language: string, code: string) => tokenizeChunk(language, code, 0)

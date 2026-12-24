@@ -65,6 +65,35 @@ test('hides acknowledged retry controls until a new attempt fails even with the 
     .toExist()
 })
 
+const failedRemoteStart = (failure: 'RemoteUnavailable' | 'Unavailable') =>
+  HtmlScene.start(AppNoDeps, { selected: thread.id })
+    .mounted(RailWidth)
+    .loaded('workspace', { threads: [thread], preview: false })
+    .loaded('thread', {
+      ...threadDetail(thread),
+      startup: {
+        request: {
+          ...request,
+          checkout: { _tag: 'NewWorktree', base: 'main', fromRemote: true },
+        },
+        failure,
+        revision: 0,
+      },
+    })
+    .expect(HtmlLocator.role('group', { name: 'Checkout recovery' }))
+    .toBeAbsent()
+    .expect(HtmlLocator.role('alert'))
+
+test('blames the remote only for a failed fetch and offers no checkout recovery for it', () => {
+  failedRemoteStart('RemoteUnavailable').toHaveText(
+    'Could not fetch the branch. Check the remote and your access.',
+  )
+
+  failedRemoteStart('Unavailable').toHaveText(
+    'Could not start the chat. Try again to send the same message.',
+  )
+})
+
 test('recovers the submitted prompt from startup and retries only that request without navigating', () => {
   const other = { ...thread, id: ThreadId.make('other'), title: 'Other chat' }
   const detail = threadDetail(thread)

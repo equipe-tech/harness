@@ -30,6 +30,7 @@
     "./thread-settings": "./src/thread-settings.ts",
     "./timeline-patch": "./src/timeline-patch.ts",
     "./turn-item": "./src/turn-item.ts",
+    "./worker-profile": "./src/worker-profile.ts",
     "./worker-role": "./src/worker-role.ts",
     "./workspace-rpc": "./src/workspace-rpc.ts",
     "./workspace-repair": "./src/workspace-repair.ts",

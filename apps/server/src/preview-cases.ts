@@ -1,6 +1,7 @@
 import type { Question } from '@harness/contracts/question'
 import type { RunFailure } from '@harness/contracts/thread-event'
 
+import { previewReferences } from './preview-github-items.ts'
 import { previewImage } from './preview-images.ts'
 import { exited, record, withPreviewUsage } from './preview-recorder.ts'
 import type { PreviewCase } from './preview-recorder.ts'
@@ -156,6 +157,10 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
 
   const worked = settled('worked', now - 20 * minute)
     .say(roundingAnswer)
+    .end()
+
+  const references = settled('references', now - 25 * minute)
+    .say(previewReferences)
     .end()
 
   const narrated = record('narrated', now - 30 * minute)
@@ -363,6 +368,12 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
       detail: {
         meters: { context: 7, contextSize: { tokens: 14_000, window: 200_000 } },
       },
+    },
+    {
+      id: 'case-references',
+      title: 'GitHub references',
+      status: 'Done',
+      events: references.events,
     },
     { id: 'case-narrated', title: 'Narrated mid-run', status: 'Done', events: narrated.events },
     { id: 'case-code-mode', title: 'Code mode cell', status: 'Done', events: codeMode.events },

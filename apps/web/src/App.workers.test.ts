@@ -173,6 +173,55 @@ test('lists every worker in delegation order on the Overview tab', () => {
   ])
 })
 
+test('names the role and settings of a worker in Overview and above its conversation', () => {
+  const overview = HtmlLocator.role('region', { name: 'All workers' })
+  const details = HtmlLocator.role('group', { name: 'Worker details' })
+  const row = (name: RegExp) => Locator.inside(overview, HtmlLocator.role('button', { name }))
+  const identity = Locator.text('reviewer \u00b7 gpt-6.2-sol \u00b7 high \u00b7 fast')
+
+  openWorker('Audit src/api')
+    .keepPending('worker')
+    .loaded('thread', {
+      ...detail(coordinator, [done, running, waiting]),
+      workerProfiles: [
+        {
+          id: running.id,
+          name: 'reviewer',
+          settings: { model: 'gpt-6.2-sol', thinking: 'high', speed: 'fast' },
+        },
+      ],
+    })
+    .expect(Locator.inside(details, identity))
+    .toExist()
+    .expect(Locator.inside(details, Locator.text('Audit src/api')))
+    .toExist()
+    .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'Overview' })))
+    .expect(Locator.inside(row(/^Audit src\/api/u), identity))
+    .toExist()
+    .expect(Locator.inside(row(/^Audit src\/cli/u), identity))
+    .toBeAbsent()
+    .expect(details)
+    .toBeAbsent()
+})
+
+test('stops counting run time above the conversation of a finished worker', () => {
+  const details = HtmlLocator.role('group', { name: 'Worker details' })
+
+  const finished = {
+    ...running,
+    status: 'Done' as const,
+    runStartedAt: 5000,
+    lastActivityAt: 20_000,
+  }
+
+  openWorker('Audit src/api')
+    .keepPending('worker')
+    .loaded('workspace', { ...workspace, threads: [coordinator, waiting, finished, done] })
+    .subscription('sidebar-clock', AppMessage.UpdatedSidebarTime({ now: 80_000 }))
+    .expect(Locator.inside(details, Locator.text('Last active 1m ago')))
+    .toExist()
+})
+
 test('closes only the worker tab and lets the user reopen it from Overview', () => {
   const worker = HtmlLocator.role('button', { name: 'Audit src/api' })
   const tab = Locator.inside(HtmlLocator.role('navigation', { name: 'Environment views' }), worker)

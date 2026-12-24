@@ -29,6 +29,7 @@ export const pullRequestActions = (
   project: string,
   preview: boolean,
 ): PullRequestActions<typeof AppMessage.Type> => ({
+  opened: (target) => AppMessage.ShownPullRequest({ id, target }),
   asked: (action, pullRequest) =>
     AppMessage.RequestedAgentAction({
       id,

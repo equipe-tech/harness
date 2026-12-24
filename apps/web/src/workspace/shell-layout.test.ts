@@ -79,6 +79,8 @@ test('merges edits from different tabs into the saved layout and clamps it on re
   const restored = await Effect.gen(function* () {
     yield* SaveShellLayout.make({ sidebarWidth: 900, sidebarCollapsed: true }).effect
 
+    yield* SaveShellLayout.make({ splitDiff: false }).effect
+
     yield* SaveShellLayout.make({ panelWidth: 10 }).effect
 
     return restoredShell(yield* loadShellLayout)
@@ -86,6 +88,6 @@ test('merges edits from different tabs into the saved layout and clamps it on re
 
   expect(restored).toEqual({
     rail: { ...openRail, width: 360, collapsed: true },
-    workerPanel: { ...closedWorkerPanel, width: 320 },
+    workerPanel: { ...closedWorkerPanel, width: 320, splitDiff: false },
   })
 })

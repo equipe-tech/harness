@@ -185,6 +185,17 @@ const missingLabel = (model: NewChatModel) => ({
 const existingBranchPlace = (checkout: ProjectCheckout, branch: string) =>
   checkout.current === branch ? 'current checkout' : 'worktree'
 
+const newWorktreeLabel = (
+  { branchName }: NewChatModel,
+  { base, fromRemote }: Extract<Checkout, { readonly _tag: 'NewWorktree' }>,
+) => {
+  if (branchName !== null) {
+    return { label: branchName, detail: 'new branch' }
+  }
+
+  return { label: base, detail: fromRemote === true ? 'remote worktree base' : 'worktree base' }
+}
+
 const branchLabel = (
   checkout: ProjectCheckout,
   model: NewChatModel,
@@ -207,9 +218,7 @@ const branchLabel = (
   }
 
   if (choice._tag === 'NewWorktree') {
-    return model.branchName === null
-      ? { label: choice.base, detail: 'worktree base' }
-      : { label: model.branchName, detail: 'new branch' }
+    return newWorktreeLabel(model, choice)
   }
 
   const label = choice._tag === 'Branch' ? choice.branch : (checkout.current ?? 'Current checkout')
@@ -219,9 +228,61 @@ const branchLabel = (
 
 export const offersBranches = (checkout: ProjectCheckout, choice: Checkout | undefined) =>
   checkout.branches.length > 0 ||
-  checkout.worktrees.length > 0 ||
   choice === undefined ||
-  choice._tag === 'BranchWorktree'
+  choice._tag === 'BranchWorktree' ||
+  choice._tag === 'Worktree'
+
+const isRemoteStart = (choice: Checkout | undefined) =>
+  choice?._tag === 'NewWorktree' && choice.fromRemote === true
+
+const checkoutModes = (
+  { branches, remoteBases }: ProjectCheckout,
+  choice: Checkout | undefined,
+  base: string | null,
+) => {
+  const hasRemote = base !== null && remoteBases?.includes(base) === true
+
+  if (branches.length === 0) {
+    return [{ value: 'current', label: 'Current checkout', hint: undefined }]
+  }
+
+  return [
+    { value: 'worktree:new', label: 'New worktree', hint: 'Keeps your checkout untouched' },
+    ...(hasRemote || isRemoteStart(choice)
+      ? [
+          {
+            value: 'worktree:remote',
+            label: 'Start from remote',
+            hint: hasRemote
+              ? 'Fetches the latest commits of the base branch'
+              : 'No Git remote for this base branch',
+          },
+        ]
+      : []),
+  ]
+}
+
+const isChecked = (
+  value: string,
+  model: NewChatModel,
+  choice: Checkout | undefined,
+  base: string | null,
+) => {
+  if (model.existingBranch !== null || model.worktree !== null) {
+    return false
+  }
+
+  switch (value) {
+    case 'current':
+      return choice?._tag === 'Current'
+    case 'worktree:new':
+      return model.newWorktree
+    case 'worktree:remote':
+      return isRemoteStart(choice)
+    default:
+      return base !== null && value === `branch:${base}`
+  }
+}
 
 export const branchMenu = (
   h: H,
@@ -235,6 +296,7 @@ export const branchMenu = (
   const naming = hasBranches && canNameWorktree(model)
   const placeholder = naming ? 'Search branches or name a new branch' : 'Search branches'
   const { label, detail } = branchLabel(checkout, model, choice)
+  const modes = checkoutModes(checkout, choice, base)
 
   const exactName =
     naming && isWorktreeName(state.search) && !checkout.branches.includes(state.search)
@@ -247,9 +309,7 @@ export const branchMenu = (
       label: branch,
       group: 'branches',
     })),
-    hasBranches
-      ? { value: 'worktree:new', label: 'New worktree', group: 'mode' }
-      : { value: 'current', label: 'Current checkout', group: 'mode' },
+    ...modes.map(({ value, label }) => ({ value, label, group: 'mode' })),
     ...(exactName !== null
       ? [
           {
@@ -262,30 +322,10 @@ export const branchMenu = (
     ...(naming && model.branchName !== null
       ? [{ value: 'name:automatic', label: 'Use automatic branch name', group: 'mode' }]
       : []),
-    ...checkout.worktrees.map(({ path, name }) => ({
-      value: `existing:${path}`,
-      label: name,
-      group: 'worktrees',
-    })),
   ]
 
-  const checked = (value: string) => {
-    if (model.existingBranch !== null) {
-      return false
-    }
-
-    if (value === 'current') {
-      return choice?._tag === 'Current'
-    }
-
-    if (value === 'worktree:new') {
-      return model.worktree === null && model.newWorktree
-    }
-
-    return model.worktree === null
-      ? base !== null && value === `branch:${base}`
-      : value === `existing:${model.worktree}`
-  }
+  const hintOf = (value: string) => modes.find((mode) => mode.value === value)?.hint
+  const checked = (value: string) => isChecked(value, model, choice, base)
 
   return Combobox(h, {
     key: 'branch',
@@ -346,27 +386,18 @@ export const branchMenu = (
                   })
                   .children(
                     index > 0 && combobox.separator(h.div.class('menu-divider')),
-                    group.key === 'worktrees' &&
-                      combobox
-                        .groupLabel({
-                          element: h.div.class('menu-group-label'),
-                          group: 'worktrees',
-                        })
-                        .children('Previous worktrees'),
                     ...group.items.map(({ value, label: text }) =>
                       combobox
                         .item({ element: h.div.class('menu-item'), value })
                         .attr('aria-checked', checked(value) ? 'true' : 'false')
                         .children(
                           icon(h, value.startsWith('branch:') ? 'branch' : 'worktree'),
-                          value === 'worktree:new'
+                          hintOf(value) !== undefined
                             ? h.span
                                 .class('menu-text')
                                 .children(
                                   h.span(text),
-                                  h.span
-                                    .class('menu-hint')
-                                    .children('Keeps your checkout untouched'),
+                                  h.span.class('menu-hint').children(hintOf(value)),
                                 )
                             : h.span.class('truncate').children(text),
                           checked(value) && h.span.class('menu-check').children(icon(h, 'check')),

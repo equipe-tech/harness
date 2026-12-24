@@ -27,6 +27,23 @@ const alignments: Record<Markdown.Alignment, string | undefined> = {
 
 type Views<M> = Markdown.Views<M, HttpClient.HttpClient>
 
+const plainText = (content: ReadonlyArray<Markdown.Inline>): string =>
+  content
+    .map((inline) => {
+      switch (inline._tag) {
+        case 'Text':
+        case 'InlineCode':
+          return inline.value
+        case 'Emphasis':
+        case 'Strong':
+        case 'Strikethrough':
+          return plainText(inline.content)
+        default:
+          return ' '
+      }
+    })
+    .join('')
+
 const linkView = <M>(thread: ThreadId, scope: string): Views<M>['Link'] => {
   let occurrence = 0
 
@@ -42,6 +59,7 @@ const linkView = <M>(thread: ThreadId, scope: string): Views<M>['Link'] => {
         props: {
           thread,
           title,
+          text: plainText(link.content),
           source:
             reference === undefined
               ? { _tag: 'Url', url: link.url }
