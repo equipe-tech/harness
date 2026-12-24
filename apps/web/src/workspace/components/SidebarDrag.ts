@@ -90,6 +90,13 @@ const dropTarget = (root: HTMLElement, target: EventTarget | null, { rows, sourc
   return { element, group: to.group }
 }
 
+const carriesThreads = (transfer: DataTransfer | null) =>
+  transfer?.types.length === 1 && transfer.types[0] === transferType
+
+type Target = ReturnType<typeof dropTarget>
+
+const sameTarget = (a: Target, b: Target) => a?.element === b?.element && a?.group === b?.group
+
 const attachDrag = (
   root: HTMLElement,
   initial: typeof DragArgs.Type,
@@ -97,13 +104,13 @@ const attachDrag = (
 ) => {
   let args = initial
   let active: Gesture | undefined
-  let hovered: ReturnType<typeof dropTarget>
+  let hovered: Target
   const listening = new AbortController()
   const { signal } = listening
   const document = root.ownerDocument
 
-  const highlight = (next?: typeof hovered) => {
-    if (next?.element === hovered?.element && next?.group === hovered?.group) {
+  const highlight = (next?: Target) => {
+    if (sameTarget(next, hovered)) {
       return
     }
 
@@ -193,10 +200,11 @@ const attachDrag = (
     const { dataTransfer } = event
     const dropping = event.type === 'drop'
 
-    const target =
-      dataTransfer?.types.length === 1 && dataTransfer.types[0] === transferType
-        ? dropTarget(root, event.target, active)
-        : undefined
+    const current = carriesThreads(dataTransfer)
+      ? dropTarget(root, event.target, active)
+      : undefined
+
+    const target = dropping && !sameTarget(current, hovered) ? undefined : current
 
     if (dropping) {
       clear()
