@@ -1,7 +1,11 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { InputAttachment } from '@harness/contracts/input-attachment'
 import { CreateThread, ProjectChoice, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { NewChat as NewChatData, ProjectCheckout } from '@harness/contracts/workspace-rpc'
+import type {
+  NewChat as NewChatData,
+  ProjectCheckout,
+  ThreadSummary,
+} from '@harness/contracts/workspace-rpc'
 import { Option, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { UiSchema } from 'effect/ui'
@@ -34,6 +38,8 @@ import { chosenModel, ModelSettings, modelSummary, pickedModel } from './model-s
 import type { ChosenModel } from './model-settings.ts'
 import { checkoutChoice, currentCheckout } from './new-chat-checkout.ts'
 import { NewChatDraft, WorktreeName } from './new-chat-draft.ts'
+import type { WatchedWorkspace } from './services/WorkspaceClient.ts'
+import { selectableThread } from './sidebar-selection.ts'
 import { listsSkills, skillDrawer, slashDrawer } from './skill-mentions.ts'
 import type { SkillList } from './skill-mentions.ts'
 
@@ -132,23 +138,38 @@ export const failureCopy = {
   Archived: 'This thread is archived.',
   OpenRun: 'Another run or command is using this checkout. Choose a new worktree or stop it first.',
   DeletionChanged: 'Could not start the thread. Try again.',
+  ServerOutdated:
+    'The Harness server is older than this page and cannot start a chat in a group. Update the server, then send again.',
+}
+
+const chatFailure = (model: NewChatModel, checkout: NewChatLoaded['checkout']) => {
+  const reason = Option.getOrUndefined(AsyncResult.error(checkout))?.reason
+  const failure = model.error ?? reason
+
+  if (
+    model.group !== undefined &&
+    (model.error === 'InvalidSettings' || model.error === 'NotFound')
+  ) {
+    return 'Could not start a thread in this group. Check the group, project and model settings.'
+  }
+
+  if (model.error === null && reason === 'Unavailable') {
+    return 'Could not inspect this project. Check folder access or choose another project.'
+  }
+
+  return failure === undefined ? undefined : failureCopy[failure]
 }
 
 export const composerNotice = (
   model: NewChatModel,
   saveFailed: boolean | undefined,
   checkout: NewChatLoaded['checkout'],
+  targetIssue?: string,
 ) => {
-  const reason = Option.getOrUndefined(AsyncResult.error(checkout))?.reason
-  const failure = model.error ?? reason
-
   const notice = withLengthNotice(
-    uploadFailureText(model.uploadErrors) ??
-      (model.error === null && reason === 'Unavailable'
-        ? 'Could not inspect this project. Check folder access or choose another project.'
-        : failure === undefined
-          ? undefined
-          : failureCopy[failure]) ??
+    targetIssue ??
+      uploadFailureText(model.uploadErrors) ??
+      chatFailure(model, checkout) ??
       limitNotice(model),
     model.message,
   )
@@ -160,7 +181,7 @@ export const composerNotice = (
 
 export const isPath = (text: string) => text.startsWith('~') || text.startsWith('/')
 
-type ProjectPick = Pick<NewChatModel, 'project' | 'pickedFor' | 'added'>
+type ProjectPick = Pick<NewChatModel, 'project' | 'pickedFor' | 'added' | 'group'>
 
 export const projectsOf = (data: NewChatData, model: Pick<NewChatModel, 'added'>) => [
   ...data.projects,
@@ -173,13 +194,61 @@ export const chosenProject = (
   initial: string | null,
 ): string | undefined => {
   const paths = projectsOf(data, model).map(({ path }) => path)
-  const picked = model.pickedFor === initial ? model.project : null
 
-  if (picked !== null) {
-    return paths.find((path) => path === picked)
+  if (model.group !== undefined) {
+    return paths.find((path) => path === model.project && path === initial)
   }
 
-  return paths.find((path) => path === initial) ?? paths[0]
+  const target = model.pickedFor === initial ? (model.project ?? initial) : initial
+
+  return target === null ? paths[0] : paths.find((path) => path === target)
+}
+
+type WorkspaceResult = AsyncResult.AsyncResult<typeof WatchedWorkspace.Type, WorkspaceError>
+
+export const confirmedThreads = (workspace: WorkspaceResult) =>
+  AsyncResult.isSuccess(workspace) &&
+  !workspace.waiting &&
+  !workspace.value.preview &&
+  !workspace.value.reconnecting
+    ? workspace.value.threads
+    : undefined
+
+export const currentGroup = (
+  threads: ReadonlyArray<ThreadSummary>,
+  project: string | null,
+  group: string,
+) =>
+  threads.find(
+    (thread) =>
+      thread.project === project && thread.group?.id === group && selectableThread(thread),
+  )?.group
+
+export const groupTarget = (
+  model: NewChatModel,
+  project: string | undefined,
+  workspace: WorkspaceResult,
+  refreshing: boolean,
+) => {
+  if (model.group === undefined) {
+    return undefined
+  }
+
+  const threads = confirmedThreads(workspace)
+  const group = currentGroup(threads ?? [], model.project, model.group)
+  const target = group ?? { id: model.group, name: model.group }
+
+  if (!threads || refreshing) {
+    return { target, issue: 'Waiting for the workspace to confirm this group.' }
+  }
+
+  return {
+    target,
+    issue:
+      group && project === model.project
+        ? undefined
+        : 'This group or project is no longer available. Copy your message to start a different chat.',
+  }
 }
 
 type NewChatLoaded = {

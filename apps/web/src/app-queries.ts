@@ -1,5 +1,11 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import type { ThreadDetail, Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type {
+  ThreadDetail,
+  ThreadSummary,
+  Workspace,
+  WorkspaceError,
+} from '@harness/contracts/workspace-rpc'
+import { Equal } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 
 import { detailArgs, filesArgs } from './app-pull-request-queries.ts'
@@ -17,6 +23,7 @@ import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { fileQuery } from './workspace/file-mentions.ts'
 import { listsSkills } from './workspace/skill-mentions.ts'
 import { changedWorkspace, deletingThread } from './workspace/thread-changes.ts'
+import { failureSeen, newerActivity } from './workspace/thread-read.ts'
 import { isArchived, isWorker } from './workspace/thread-summary.ts'
 import { shownWorker } from './workspace/worker-panel.ts'
 
@@ -250,6 +257,21 @@ const threadFileSearch = (
     : { scope: { _tag: 'Thread' as const, id }, query }
 }
 
+const liveActivity = (current: ThreadSummary, detail: ThreadDetail) => {
+  const { status, lastActivityAt, starting, alert } = detail
+  const { starting: _starting, alert: _alert, unseenFailure: _unseen, ...summary } = current
+  const unseenFailure = failureSeen(current, detail) ? false : detail.unseenFailure
+
+  return {
+    ...summary,
+    status,
+    lastActivityAt,
+    ...(starting && { starting }),
+    ...(alert !== undefined && { alert }),
+    ...(unseenFailure !== undefined && { unseenFailure }),
+  }
+}
+
 export const liveWorkspace = (
   workspace: Workspace,
   thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>,
@@ -259,20 +281,18 @@ export const liveWorkspace = (
     return workspace
   }
 
-  const { id, status, lastActivityAt, starting } = thread.value
+  const { id } = thread.value
   const current = workspace.threads.find((entry) => entry.id === id)
 
-  if (
-    current === undefined ||
-    (current.status === status &&
-      current.lastActivityAt === lastActivityAt &&
-      current.starting === starting)
-  ) {
+  if (current === undefined || newerActivity(current, thread.value)) {
     return workspace
   }
 
-  const { starting: _starting, ...summary } = current
-  const updated = { ...summary, status, lastActivityAt, ...(starting && { starting }) }
+  const updated = liveActivity(current, thread.value)
+
+  if (Equal.equals(current, updated)) {
+    return workspace
+  }
 
   return {
     ...workspace,

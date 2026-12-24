@@ -8,7 +8,7 @@ import { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 
 import { GetCoordination } from '../../queries/GetCoordination.ts'
-import { WorkspaceClient, workspaceFailure } from '../../workspace/services/WorkspaceClient.ts'
+import { requireServerSupport, WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
 import {
   CoordinationChange,
   coordinationChange,
@@ -18,7 +18,9 @@ import {
   eligibleThreads,
   emptyGroup,
   grantLocked,
+  observedGroup,
   projectedPolicy,
+  unobservedGroup,
 } from '../coordination.ts'
 import { coordinationThreads } from './CoordinationThreads.ts'
 import { switchRow } from './SwitchRow.ts'
@@ -49,8 +51,8 @@ export class ChangeCoordination extends Command.Service<ChangeCoordination>()(
       const client = yield* WorkspaceClient
 
       return ({ request }) =>
-        ('action' in request ? client.GroupThreads(request) : client.SetCoordination(request)).pipe(
-          Effect.mapError(workspaceFailure),
+        requireServerSupport(
+          'action' in request ? client.GroupThreads(request) : client.SetCoordination(request),
         )
     }),
   )
@@ -138,7 +140,7 @@ const status = (h: H, model: CoordinationSectionModel, live: boolean, waiting: b
       .attr('role', 'alert')
       .children(
         model.error === 'InvalidSettings'
-          ? 'Settings may have changed. Review permissions and group members before trying again.'
+          ? 'Settings may have changed. Review permissions, group names and members before trying again.'
           : 'Could not save coordination settings. Try again.',
       )
   }
@@ -190,10 +192,25 @@ export const CoordinationSectionNoDeps = Html.component({
 
       return $.evolve({ ...emptyGroup, group, search: '', page: 0, error: null })
     },
-    EditedName: ($, { name }) => ($.model.saving ? $.model : $.evolve({ name, error: null })),
+    EditedName: ($, { name }) => {
+      const settings = currentSettings($.queries.settings, $.props.project)
+
+      if ($.model.saving) {
+        return $.model
+      }
+
+      return $.evolve({
+        name,
+        error: null,
+        ...(settings && !$.queries.settings.waiting && observedGroup($.model, settings)),
+      })
+    },
     ChangedConfirmation: ($, { confirming }) => $.evolve({ confirming }),
     ToggledSelection: ($, { thread }) => {
+      const settings = currentSettings($.queries.settings, $.props.project)
+
       if (
+        !settings ||
         $.model.saving ||
         $.model.group !== null ||
         !eligibleThreads($.props).some(({ id }) => id === thread)
@@ -201,10 +218,11 @@ export const CoordinationSectionNoDeps = Html.component({
         return $.model
       }
 
-      return $.evolve({
-        selected: (ids) =>
-          ids.includes(thread) ? ids.filter((id) => id !== thread) : [...ids, thread],
-      })
+      const ids = $.model.selected
+
+      const selected = ids.includes(thread) ? ids.filter((id) => id !== thread) : [...ids, thread]
+
+      return $.evolve({ selected, ...observedGroup({ ...$.model, selected }, settings) })
     },
     EditedSearch: ($, { search }) => $.evolve({ search, page: 0 }),
     PickedPage: ($, { page }) => $.evolve({ page }),
@@ -230,7 +248,13 @@ export const CoordinationSectionNoDeps = Html.component({
         ChangeCoordination.make({ request: change }).pipe(
           Command.match({
             onSuccess: (result) => savedChange(change, result),
-            onFailure: ({ reason }) => Message.FailedChange({ project, reason }),
+            onFailure: ({ reason }) =>
+              Message.FailedChange({
+                project,
+                reason,
+                ...(reason === 'InvalidSettings' &&
+                  edit._tag === 'SubmittedName' && { review: true }),
+              }),
           }),
         ),
       )
@@ -239,9 +263,14 @@ export const CoordinationSectionNoDeps = Html.component({
       project === $.props.project && $.model.saving
         ? $.evolve({ saving: false, ...(group !== undefined && { ...emptyGroup, group }) })
         : $.model,
-    FailedChange: ($, { project, reason }) =>
+    FailedChange: ($, { project, reason, review }) =>
       project === $.props.project && $.model.saving
-        ? $.evolve({ saving: false, error: reason, confirming: null })
+        ? $.evolve({
+            saving: false,
+            error: reason,
+            confirming: null,
+            ...(review && unobservedGroup),
+          })
         : $.model,
     ClickedRefresh: ($) =>
       $.model.saving || $.queries.settings.waiting

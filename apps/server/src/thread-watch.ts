@@ -17,6 +17,8 @@ type Sent = {
   readonly revision: Omit<ThreadRevision, 'readSequence' | 'quotaCheck'>
   readonly sequence: number
   readonly completedSequence: number | undefined
+  readonly failureSequence: number | undefined
+  readonly unseenFailure: boolean | undefined
   readonly status: ThreadDetail['status']
   readonly streaming: string
   readonly unseen: ReadonlyArray<ThreadEvent>
@@ -43,6 +45,46 @@ const changedReadStatus = ({ completedSequence, status }: Sent, readSequence: nu
   const next = completedSequence > readSequence ? 'Done' : 'Idle'
 
   return next === status ? undefined : next
+}
+
+const failureRead = ({ alert, unseenFailure }: ThreadDetail) => ({
+  failureSequence: alert?.kind === 'Failed' ? alert.sequence : undefined,
+  unseenFailure,
+})
+
+type Accepts = {
+  readonly metadata: boolean
+  readonly failureReads?: boolean
+  readonly patches?: TimelineBases | undefined
+}
+
+const readUpdate = (
+  id: ThreadId,
+  sent: Sent,
+  readSequence: number,
+  accepts: Accepts,
+): { readonly sent: Sent; readonly frame: ThreadFrame | undefined } | undefined => {
+  const { sequence, failureSequence } = sent
+  const unseenFailure = failureSequence !== undefined && failureSequence > readSequence
+
+  if (failureSequence !== undefined && sent.unseenFailure !== unseenFailure) {
+    return accepts.failureReads
+      ? {
+          sent: { ...sent, unseenFailure },
+          frame: { _tag: 'FailureRead', id, sequence, unseenFailure },
+        }
+      : undefined
+  }
+
+  const status = changedReadStatus(sent, readSequence)
+
+  if (status === undefined) {
+    return { sent, frame: undefined }
+  }
+
+  return accepts.metadata
+    ? { sent: { ...sent, status }, frame: { _tag: 'Metadata', id, sequence, status } }
+    : undefined
 }
 
 export const replacementOffset = (previous: string, next: string) => {
@@ -117,9 +159,7 @@ export const watchThread = (
   reader: Reader & { readonly immediate?: Reader },
   { changes, tail }: Source,
   id: ThreadId,
-  accepts: { readonly metadata: boolean; readonly patches?: TimelineBases | undefined } = {
-    metadata: true,
-  },
+  accepts: Accepts = { metadata: true },
 ) =>
   Stream.suspend(() => {
     const patches = accepts.patches?.open()
@@ -134,7 +174,8 @@ export const watchThread = (
       let sent: Sent | undefined
 
       const urgent = (pending: PendingChanges) =>
-        pending.has('Interactive') || (pending.has('Read') && sent?.status === 'Done')
+        pending.has('Interactive') ||
+        (pending.has('Read') && (sent?.status === 'Done' || sent?.unseenFailure === true))
 
       const retry = inbox.wait((pending) => (urgent(pending) ? 0n : reads.remaining()))
 
@@ -191,22 +232,19 @@ export const watchThread = (
 
         const { readSequence, quotaCheck, ...revision } = yield* readers[priority].revision(id)
 
-        if (sent !== undefined && sameDetail(sent, revision, pending)) {
+        const update =
+          sent !== undefined && sameDetail(sent, revision, pending)
+            ? readUpdate(id, sent, readSequence, accepts)
+            : undefined
+
+        if (update) {
           if (idle) {
             idle = { ...idle, quotaCheck }
           }
 
-          const status = changedReadStatus(sent, readSequence)
+          sent = update.sent
 
-          if (status === undefined) {
-            return
-          }
-
-          if (accepts.metadata) {
-            sent = { ...sent, status }
-
-            return { _tag: 'Metadata', id, sequence: sent.sequence, status }
-          }
+          return update.frame
         }
 
         const { detail, events, current, live, quotaCheck: observed } = yield* readCurrent(priority)
@@ -217,6 +255,7 @@ export const watchThread = (
           revision: detailRevision(revision, detail, live),
           sequence: detail.sequence,
           completedSequence: projectThreadRun(events).completedSequence,
+          ...failureRead(detail),
           status: detail.status,
           streaming,
           unseen,

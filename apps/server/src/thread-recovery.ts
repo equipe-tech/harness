@@ -9,6 +9,7 @@ import type { FileSystem, Scope } from 'effect'
 
 import { branchExists, git } from './git-checkout.ts'
 import type { ThreadExecution } from './thread-execution.ts'
+import { placementError } from './thread-startup.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { unlockPlacedWorktree } from './worktree-allocation.ts'
 import type { WorktreeReclaim } from './worktree-reclaim.ts'
@@ -141,6 +142,8 @@ export const recoverThreadCheckout = Effect.fnUntraced(function* (
 
       if (agent) {
         yield* catalog.starts.access(agent.source, id)
+      } else {
+        yield* catalog.starts.checkGroup(request, id).pipe(Effect.mapError(placementError))
       }
 
       if (

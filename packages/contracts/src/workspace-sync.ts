@@ -44,6 +44,7 @@ export const ThreadSummary = Schema.Struct({
   provider: ProviderName,
   status: ThreadStatus,
   alert: Schema.optionalKey(Schema.NullOr(ThreadAlert)),
+  unseenFailure: Schema.optionalKey(Schema.Boolean),
   lastActivityAt: RecordedAt,
   runStartedAt: Schema.optionalKey(RecordedAt),
   coordinator: Schema.optionalKey(ThreadId),

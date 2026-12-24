@@ -19,6 +19,7 @@ type List<M> =
   | { readonly kind: 'flat'; readonly threads: ReadonlyArray<ThreadSummary> }
 
 type ListState = ThreadRowState & {
+  readonly groupMenu?: string | null
   readonly projectOptions: string | null
   readonly projectRename: { readonly target: string } | null
 }
@@ -32,7 +33,7 @@ const spacer = <M>(element: Html.H<M>['li'] | Html.H<M>['div'], index: number, h
     .onMount(SidebarSpace({ width: height }))
 
 const retainedKeys = (state: ListState) => {
-  const groups = [state.projectOptions, state.projectRename?.target]
+  const groups = [state.groupMenu, state.projectOptions, state.projectRename?.target]
 
   const threads = [
     state.selected,

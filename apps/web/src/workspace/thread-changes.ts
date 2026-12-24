@@ -1,12 +1,46 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadSummary } from '@harness/contracts/workspace-rpc'
-import type { Workspace } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
+
+import { canMarkUnread } from './thread-summary.ts'
+
+const UnreadResult = Schema.Struct({
+  kind: Schema.Literals(['Done', 'Failed']),
+  sequence: Schema.NullOr(Schema.Natural),
+  activity: ThreadSummary.fields.lastActivityAt,
+})
+
+export const HeldUnread = Schema.Struct({
+  id: ThreadId,
+  change: Schema.Natural,
+  result: UnreadResult,
+  detailSequence: Schema.NullOr(Schema.Natural),
+})
+
+export const unreadTarget = (row: ThreadSummary): typeof UnreadResult.Type => ({
+  kind: row.status === 'Failed' ? 'Failed' : 'Done',
+  sequence: row.alert?.sequence ?? null,
+  activity: row.lastActivityAt,
+})
+
+const sameResult = (row: ThreadSummary, result: typeof UnreadResult.Type) =>
+  result.kind === (row.status === 'Idle' ? 'Done' : row.status) &&
+  (result.sequence === null
+    ? !row.alert && row.lastActivityAt === result.activity
+    : row.alert?.sequence === result.sequence)
+
+export const heldUnreadResult = (held: typeof HeldUnread.Type | null, detail: ThreadDetail) =>
+  held?.id === detail.id &&
+  sameResult(detail, held.result) &&
+  (held.result.sequence !== null ||
+    held.detailSequence === null ||
+    held.detailSequence === detail.sequence)
 
 const ThreadEdit = Schema.TaggedUnion({
   Pin: {},
   Unpin: { previous: Schema.NullOr(Schema.Natural) },
-  MarkUnread: { activity: ThreadSummary.fields.lastActivityAt },
+  MarkUnread: { result: UnreadResult },
   Rename: { previous: Schema.String, title: Schema.NonEmptyString },
   Delete: {},
 })
@@ -69,11 +103,7 @@ const outstanding = (row: ThreadSummary, edit: ThreadChange['edit']) => {
         row.pinnedAt !== undefined && (edit.previous === null || row.pinnedAt === edit.previous)
       )
     case 'MarkUnread':
-      return (
-        row.status === 'Idle' &&
-        row.lastActivityAt === edit.activity &&
-        row.archivedAt === undefined
-      )
+      return canMarkUnread(row) && sameResult(row, edit.result)
     case 'Rename':
       return row.title !== edit.title
     case 'Delete':
@@ -128,7 +158,7 @@ const changedRow = (
       return unpinned
     }
     case 'MarkUnread':
-      return { ...row, status: 'Done' }
+      return row.status === 'Failed' ? { ...row, unseenFailure: true } : { ...row, status: 'Done' }
     case 'Rename':
       return { ...row, title: edit.title }
     case 'Delete':

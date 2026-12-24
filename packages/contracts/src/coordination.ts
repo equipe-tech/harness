@@ -3,9 +3,21 @@ import { Schema } from 'effect'
 import { ThreadId } from './ids.ts'
 import { ThreadTitle } from './thread-organization.ts'
 
+export const ThreadGroupIcon = Schema.Literals([
+  'folder',
+  'fileCode',
+  'bolt',
+  'alert',
+  'branch',
+  'package',
+])
+
+export type ThreadGroupIcon = typeof ThreadGroupIcon.Type
+
 export const ThreadGroup = Schema.Struct({
   id: Schema.NonEmptyString,
   name: ThreadTitle,
+  icon: Schema.optionalKey(ThreadGroupIcon),
 })
 
 const StartContact = Schema.Struct({ source: ThreadId, target: ThreadId })
@@ -42,8 +54,26 @@ export const GroupThreads = Schema.Struct({
   group: Schema.optionalKey(ThreadGroup.fields.id),
   expectedGroup: Schema.optionalKey(
     Schema.NullOr(ThreadGroup.fields.id).annotate({
-      description: 'For add, provide the observed source group ID, or null for ungrouped threads.',
+      description:
+        'For add without expectedMemberships, provide the shared source group ID or null.',
+    }),
+  ),
+  expectedMemberships: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({ thread: ThreadId, group: Schema.NullOr(ThreadGroup.fields.id) }),
+    ).annotate({
+      description:
+        'For create, add or remove, give each selected thread once with its observed group ID or null.',
     }),
   ),
   name: Schema.optionalKey(Schema.String),
+  expectedIcon: Schema.optionalKey(Schema.NullOr(ThreadGroupIcon)),
+  expectedName: Schema.optionalKey(
+    Schema.String.annotate({ description: 'The observed group name before editing.' }),
+  ),
+  icon: Schema.optionalKey(
+    Schema.NullOr(ThreadGroupIcon).annotate({
+      description: 'For create or rename. Omit to keep the existing icon or use null to clear it.',
+    }),
+  ),
 })

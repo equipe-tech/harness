@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { serveBrowserFixture, waitFor } from '../../browser.test-utils.ts'
 
 const openPage = serveBrowserFixture(import.meta.resolve('./Sidebar.window.fixture.ts'), {
-  stylesheets: ['tokens', 'styles'],
+  stylesheets: ['tokens', 'styles', 'sidebar-drag', 'sidebar-selection', 'bulk-threads', 'inbox'],
 })
 
 const mount = (width: number, height: number, projects = false) =>
@@ -18,6 +18,27 @@ const sidebar = "document.getElementById('workspace-sidebar')"
 const row = (index: number) => `document.querySelector('button[title^="Task ${index} ("]')`
 const rows = "document.querySelectorAll('button[data-status]').length"
 const search = "document.querySelector('input[type=search]')"
+
+test('windows the Inbox at phone width and reaches the oldest and newest unread results', async () => {
+  const page = await openPage({ width: 360, height: 640, body: '<body data-inbox>' })
+
+  await page.evaluate(`Array.from(document.querySelectorAll('nav button'))
+    .find(button => button.textContent.startsWith('Inbox')).click()`)
+
+  expect(
+    await waitFor(page, `${row(0)}?.closest('.inbox') && ${row(120)}?.ariaCurrent === 'true'`),
+  ).toBe(true)
+
+  expect(await page.evaluate(`${sidebar}.scrollWidth <= ${sidebar}.clientWidth`)).toBe(true)
+
+  expect(await page.evaluate(rows)).toBeLessThan(80)
+
+  await page.evaluate(`${sidebar}.scrollTop = ${sidebar}.scrollHeight`)
+
+  expect(await waitFor(page, `${row(238)}?.closest('li').ariaSetSize === '240'`)).toBe(true)
+
+  expect(await page.evaluate(rows)).toBeLessThan(80)
+})
 
 test('bounds the narrow sidebar and keeps the focused thread, its neighbors and menu reachable on a deep scroll', async () => {
   const page = await mount(360, 640)

@@ -53,11 +53,17 @@ const pending = ({ model, props, queries }: Scope) => {
   return pendingThreadChanges(model.threadChanges, liveWorkspace(workspace.value, thread, selected))
 }
 
+const releaseUnread = ({ heldUnread }: Scope['model'], id: ThreadId, sequence?: number) =>
+  heldUnread?.id === id && (sequence === undefined || sequence === heldUnread.change)
+    ? { heldUnread: null }
+    : {}
+
 export const clearedThreadChanges = (scope: Scope, id: ThreadId) => {
   const { model } = scope
 
   return {
     threadChanges: deletedThreadChanges(model.threadChanges, id),
+    ...releaseUnread(model, id),
     ...(model.threadMenu?.id === id && { threadMenu: null }),
     ...(model.threadRename?.target === id && { threadRename: null }),
     ...(model.threadActionFailure?.id === id && { threadActionFailure: null }),
@@ -135,7 +141,11 @@ const settledThreadChange = AppDef.update('SettledThreadChange', ($, { sequence,
     })
   }
 
-  return $.evolve({ threadChanges, threadActionFailure: { id, action: edit._tag, reason: error } })
+  return $.evolve({
+    threadChanges,
+    ...releaseUnread($.model, id, sequence),
+    threadActionFailure: { id, action: edit._tag, reason: error },
+  })
 })
 
 export const threadChangeUpdates = {

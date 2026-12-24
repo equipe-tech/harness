@@ -8,6 +8,7 @@ import { DraftImage, ImageKey } from './attachment-draft.ts'
 import { ChipTarget } from './message-draft.ts'
 import { blankNewChatDraft } from './new-chat-draft.ts'
 import {
+  loadGroupDrafts,
   loadNewChatDraft,
   loadSavedDrafts,
   SaveDraft,
@@ -179,4 +180,33 @@ test('keeps a draft that another tab saves while this tab saves a different thre
     [ThreadId.make('thread-a'), ThreadId.make('thread-b')],
     [ThreadId.make('thread-a')],
   ])
+})
+
+test('restores and clears only the matching project and group while retaining the ordinary draft', async () => {
+  const normal = { ...blankNewChatDraft, project: '/app', message: message('Normal') }
+  const one = { ...normal, group: 'one', message: message('First') }
+  const two = { ...normal, group: 'two', message: message('Second') }
+  const other = { ...one, project: '/other', message: message('Other') }
+
+  await Effect.gen(function* () {
+    yield* saveNewChatDraft(normal).effect
+
+    yield* saveNewChatDraft(one).effect
+
+    yield* saveNewChatDraft(two).effect
+
+    yield* saveNewChatDraft(other).effect
+
+    expect(yield* loadGroupDrafts).toEqual(expect.arrayContaining([one, two, other]))
+
+    yield* saveNewChatDraft({ ...one, message: message('') }).effect
+
+    const kept = yield* loadGroupDrafts
+
+    expect(kept.map(({ message }) => message.text).toSorted()).toEqual(['Other', 'Second'])
+    expect(yield* loadNewChatDraft).toEqual(normal)
+  }).pipe(
+    Effect.provide(SaveNewChatDraft.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
+    Effect.runPromise,
+  )
 })

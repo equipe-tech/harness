@@ -61,7 +61,14 @@ test('publishes creates, renames and ungrouping to a live workspace and keeps pr
           starts: [],
         }
 
-        const create = { project, action: 'create', name: 'API', threads: [id] } as const
+        const create = {
+          project,
+          action: 'create',
+          name: 'API',
+          icon: 'package',
+          threads: [id],
+          expectedMemberships: [{ thread: id, group: null }],
+        } as const
 
         yield* client.SetCoordination(enable)
 
@@ -78,16 +85,42 @@ test('publishes creates, renames and ungrouping to a live workspace and keeps pr
         const created = yield* client.GroupThreads(create)
         const group = created.groups[0]?.id ?? 'missing'
 
-        expect(yield* summary).toMatchObject({ id, group: { id: group, name: 'API' } })
+        expect(yield* summary).toMatchObject({
+          id,
+          group: { id: group, name: 'API', icon: 'package' },
+        })
 
         expect(yield* client.GetCoordination({ project })).toEqual({
           ...policy,
-          groups: [{ id: group, name: 'API', threads: [id] }],
+          groups: [{ id: group, name: 'API', icon: 'package', threads: [id] }],
         })
 
-        yield* client.GroupThreads({ project, group, action: 'rename', name: 'Client' })
+        const rename = { project, group, action: 'rename', expectedName: 'API' } as const
 
-        expect(yield* summary).toMatchObject({ id, group: { id: group, name: 'Client' } })
+        yield* client.GroupThreads({ ...rename, name: 'Client' })
+
+        const renamed = { id: group, name: 'Client', icon: 'package' } as const
+
+        expect((yield* summary)?.group).toEqual(renamed)
+        expect((yield* client.GetThread({ id })).group).toEqual(renamed)
+
+        expect(
+          yield* Effect.flip(client.GroupThreads({ ...rename, name: 'Stale', icon: null })),
+        ).toMatchObject({ reason: 'InvalidSettings' })
+
+        expect((yield* client.GetCoordination({ project })).groups).toEqual([
+          { ...renamed, threads: [id] },
+        ])
+
+        const clear = { ...rename, expectedName: 'Client', icon: null }
+
+        expect(
+          yield* Effect.flip(client.GroupThreads({ ...clear, expectedIcon: null })),
+        ).toMatchObject({ reason: 'InvalidSettings' })
+
+        yield* client.GroupThreads({ ...clear, expectedIcon: 'package' })
+
+        expect((yield* summary)?.group).toEqual({ id: group, name: 'Client' })
         expect((yield* client.GetThread({ id })).group).toEqual({ id: group, name: 'Client' })
 
         expect(yield* passive.GetCoordination({ project })).toMatchObject({

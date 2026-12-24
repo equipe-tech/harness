@@ -9,6 +9,8 @@ import { ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 
+import { groupRequest, validGroupName } from '../workspace/sidebar-groups.ts'
+import { SidebarSelection } from '../workspace/sidebar-selection.ts'
 import { isArchived, isWorker } from '../workspace/thread-summary.ts'
 
 export const CoordinationSectionProps = Schema.Struct({
@@ -28,7 +30,9 @@ export const CoordinationSectionModel = Schema.Struct({
   open: Schema.Boolean,
   group: Schema.NullOr(Schema.String),
   name: Schema.NullOr(Schema.String),
+  original: Confirmation,
   selected: Schema.Array(ThreadId),
+  memberships: SidebarSelection.fields.expectedMemberships,
   confirming: Confirmation,
   search: Schema.String,
   page: Schema.Natural,
@@ -62,11 +66,24 @@ export const CoordinationSectionMessage = UiSchema.TaggedEnum({
   PickedPage: { page: Schema.Natural },
   RequestedChange: { edit: Edit },
   SavedChange: { project: Schema.String, group: Schema.optionalKey(Schema.NullOr(Schema.String)) },
-  FailedChange: { project: Schema.String, reason: WorkspaceError.fields.reason },
+  FailedChange: {
+    project: Schema.String,
+    reason: WorkspaceError.fields.reason,
+    review: Schema.optionalKey(Schema.Literal(true)),
+  },
   ClickedRefresh: {},
 })
 
-export const emptyGroup = { group: null, name: null, selected: [], confirming: null, open: false }
+export const unobservedGroup = { original: null, memberships: [] }
+
+export const emptyGroup = {
+  ...unobservedGroup,
+  group: null,
+  name: null,
+  selected: [],
+  confirming: null,
+  open: false,
+}
 
 export const eligibleThreads = (
   { project, threads }: typeof CoordinationSectionProps.Type,
@@ -83,7 +100,37 @@ export const eligibleThreads = (
   )
 }
 
-const validName = Schema.is(ThreadGroup.fields.name)
+type ObservedFields = Pick<
+  CoordinationSectionModel,
+  'group' | 'original' | 'selected' | 'memberships'
+>
+
+export const observedGroup = (
+  { group, original, selected, memberships }: ObservedFields,
+  { groups }: CoordinationSettings,
+) => ({
+  original: original ?? groups.find(({ id }) => id === group) ?? null,
+  memberships: selected.map(
+    (thread) =>
+      memberships.find((entry) => entry.thread === thread) ?? {
+        thread,
+        group: groups.find(({ threads }) => threads.includes(thread))?.id ?? null,
+      },
+  ),
+})
+
+const renameRequest = (
+  { project, groups }: CoordinationSettings,
+  group: string,
+  original: typeof Confirmation.Type,
+  name: string,
+) => {
+  const current = groups.find(({ id }) => id === group)
+
+  return current && original && name !== current.name
+    ? groupRequest({ mode: 'Edit', project, original, name, icon: original.icon ?? null })
+    : undefined
+}
 
 export const groupEdit = (
   model: CoordinationSectionModel,
@@ -91,24 +138,28 @@ export const groupEdit = (
   threads: ReadonlyArray<ThreadSummary>,
 ): typeof GroupThreads.Type | undefined => {
   const name = model.name?.trim()
-  const { project } = settings
 
-  if (!validName(name) || model.confirming) {
+  if (!validGroupName(name) || model.confirming) {
     return undefined
   }
 
-  if (model.group !== null) {
-    const current = settings.groups.find(({ id }) => id === model.group)
+  const { original, memberships } = observedGroup(model, settings)
 
-    return current && name !== current.name
-      ? { project, action: 'rename', group: current.id, name }
-      : undefined
+  if (model.group !== null) {
+    return renameRequest(settings, model.group, original, name)
   }
 
   const active = new Set(threads.map(({ id }) => id))
 
-  return model.selected.length > 0 && model.selected.every((id) => active.has(id))
-    ? { project, action: 'create', name, threads: model.selected }
+  const [anchor] = model.selected
+
+  return anchor !== undefined && model.selected.every((id) => active.has(id))
+    ? groupRequest({
+        mode: 'Create',
+        selection: { project: settings.project, anchor, expectedMemberships: memberships },
+        name,
+        icon: null,
+      })
     : undefined
 }
 
@@ -209,13 +260,7 @@ export const coordinationChange = (
 
   if (edit._tag === 'ConfirmedUngroup') {
     return sameGroup(model.confirming, current)
-      ? {
-          project,
-          action: 'ungroup',
-          group: current.id,
-          name: current.name,
-          threads: current.threads,
-        }
+      ? groupRequest({ mode: 'Ungroup', project, original: current, threads: current.threads })
       : undefined
   }
 

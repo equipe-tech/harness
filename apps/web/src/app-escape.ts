@@ -25,6 +25,7 @@ const openLayers = (model: AppModel) => [
   showsPullRequestMenu(model),
   editsPullRequest(model),
   model.projectMenu,
+  model.groupMenu !== null,
   model.projectSource !== null,
   model.projectOptions !== null,
   model.rail.resize !== null,
@@ -36,12 +37,23 @@ const runsOnScreen = (model: AppModel, thread: ThreadDetail) =>
   model.settings === null &&
   !coversCoordinator(model.workerPanel, model.overlaidPanel)
 
+const dismissesSidebar = (model: AppModel) =>
+  model.groupEditor !== null ||
+  model.groupError !== null ||
+  model.selection !== null ||
+  model.search !== null ||
+  showsSidebarOverlay(model)
+
 export const escapeMessage = (model: AppModel, thread: ThreadDetail | undefined) => {
   if (openLayers(model).includes(true)) {
     return undefined
   }
 
-  if (model.search !== null || showsSidebarOverlay(model)) {
+  if (model.bulkThreads !== null) {
+    return AppMessage.DismissedBulkThreads({ request: model.bulkThreadSequence })
+  }
+
+  if (dismissesSidebar(model)) {
     return AppMessage.PressedEscape()
   }
 

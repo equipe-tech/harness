@@ -96,6 +96,7 @@ test('the authenticated watch opts into read metadata and keeps the timeline acr
 
           expect(headers.authorization).toBe('Bearer fixture')
           expect(headers['x-harness-thread-metadata']).toBe('1')
+          expect(headers['x-harness-thread-failure-read']).toBe('1')
           expect(headers['x-harness-thread-patch']).toBe('1')
           expect(headers['x-harness-thread-requests']).toBe('1')
 
@@ -291,6 +292,33 @@ test('metadata cannot replace a different thread, newer detail or active run', (
   expect(applyThreadFrame(undefined, frame)).toBeUndefined()
   expect(applyThreadFrame(other, frame)).toBe(other)
   expect(applyThreadFrame(newer, frame)).toBe(newer)
+  expect(applyThreadFrame(thread, frame)).toBe(thread)
+})
+
+test('a failure read keeps the timeline and applies only to the same failed result', () => {
+  const failed: ThreadDetail = {
+    ...thread,
+    status: 'Failed',
+    alert: { kind: 'Failed', sequence: 1, reason: 'InvalidRequest', paused: false },
+    unseenFailure: true,
+    timeline: [{ _tag: 'Message', sequence: 1, role: 'User', text: 'Check', sentAt: null }],
+  }
+
+  const frame: ThreadFrame = {
+    _tag: 'FailureRead',
+    id: thread.id,
+    sequence: 1,
+    unseenFailure: false,
+  }
+
+  const newer: ThreadDetail = { ...failed, sequence: 2 }
+  const other: ThreadDetail = { ...failed, id: ThreadId.make('other') }
+  const seen = applyThreadFrame(failed, frame)
+
+  expect(seen).toEqual({ ...failed, unseenFailure: false })
+  expect(seen?.timeline).toBe(failed.timeline)
+  expect(applyThreadFrame(newer, frame)).toBe(newer)
+  expect(applyThreadFrame(other, frame)).toBe(other)
   expect(applyThreadFrame(thread, frame)).toBe(thread)
 })
 

@@ -4,12 +4,14 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Head, Subscription } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
-import { selectedId } from './app-queries.ts'
+import { listedThread, liveSidebar, selectedId } from './app-queries.ts'
 import { isComposing, openThread } from './app-sheet.ts'
 import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage, foreground } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
-import { attentionCount } from './workspace/thread-summary.ts'
+import { heldUnread } from './app-thread-read.ts'
+import { inboxCount, sidebarLists } from './workspace/sidebar-order.ts'
+import { newerActivity } from './workspace/thread-read.ts'
 import { coversCoordinator } from './workspace/worker-panel.ts'
 
 type Shown = {
@@ -34,11 +36,15 @@ const pageSelection = ({ model, props, queries: { workspace } }: Shown) => {
 export const viewedCoordinator = (shown: Shown, open = pageSelection(shown).open) => {
   const {
     model,
-    queries: { thread },
+    queries: { thread, workspace },
   } = shown
 
+  const detail = openThread(thread, open)
+  const current = open === null ? undefined : listedThread(workspace, open)
+
   return foreground(model) &&
-    openThread(thread, open) !== undefined &&
+    detail !== undefined &&
+    !newerActivity(current, detail) &&
     !thread.waiting &&
     !coversCoordinator(model.workerPanel, model.overlaidPanel)
     ? open
@@ -53,11 +59,16 @@ const attention = (shown: Shown) => {
   }
 
   const { page, open } = pageSelection(shown)
-  const { threads } = workspace.value
+  const sidebar = liveSidebar(workspace.value, thread, open, shown.model.threadChanges)
+  const { live } = sidebarLists(sidebar, shown.model.archives)
+  const current = sidebar.threads.find(({ id }) => id === open)
 
   return {
-    count: attentionCount(threads, viewedCoordinator(shown, open)),
-    page: page ?? threads.find(({ id }) => id === open)?.title ?? openThread(thread, open)?.title,
+    count: inboxCount(
+      live,
+      heldUnread(shown.model, thread) ? null : viewedCoordinator(shown, open),
+    ),
+    page: page ?? current?.title ?? openThread(thread, open)?.title,
   }
 }
 

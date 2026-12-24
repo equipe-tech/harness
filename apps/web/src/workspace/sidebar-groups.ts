@@ -1,0 +1,139 @@
+import { GroupThreads, ThreadGroup, ThreadGroupIcon } from '@harness/contracts/coordination'
+import { ThreadId } from '@harness/contracts/ids'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Schema } from 'effect'
+
+import { SidebarSelection } from './sidebar-selection.ts'
+
+export const GroupAction = Schema.Literals([
+  'New',
+  'Edit',
+  'Select',
+  'Ungroup',
+  'Move',
+  'Pin',
+  'Unpin',
+  'MarkRead',
+  'MarkUnread',
+])
+
+export type GroupAction = typeof GroupAction.Type
+
+const GroupEditor = Schema.Union([
+  Schema.Struct({ mode: Schema.Literal('Move'), selection: SidebarSelection }),
+  Schema.Struct({
+    mode: Schema.Literal('Create'),
+    selection: SidebarSelection,
+    name: Schema.String,
+    icon: Schema.NullOr(ThreadGroupIcon),
+  }),
+  Schema.Struct({
+    mode: Schema.Literal('Edit'),
+    project: Schema.String,
+    original: ThreadGroup,
+    name: Schema.String,
+    icon: Schema.NullOr(ThreadGroupIcon),
+  }),
+  Schema.Struct({
+    mode: Schema.Literal('Ungroup'),
+    project: Schema.String,
+    original: ThreadGroup,
+    threads: Schema.Array(ThreadId),
+  }),
+])
+
+export type GroupEditor = typeof GroupEditor.Type
+
+const membershipFields = {
+  project: GroupThreads.fields.project,
+  expectedMemberships: SidebarSelection.fields.expectedMemberships,
+}
+
+export const sidebarGroupMessages = {
+  ChangedGroupMenu: { key: Schema.String, open: Schema.Boolean },
+  PickedGroupAction: { project: Schema.String, group: Schema.String, action: GroupAction },
+  PickedRowGroup: { id: ThreadId, action: Schema.Literals(['Move', 'Remove']) },
+  PickedSelection: { id: ThreadId, mode: Schema.Literals(['Toggle', 'Range']) },
+  ClearedSelection: {},
+  RequestedSelectionGroup: { action: Schema.Literals(['Move', 'Create', 'Remove']) },
+  DroppedThreads: { ...membershipFields, group: Schema.NullOr(ThreadGroup.fields.id) },
+  ChoseDestination: { group: ThreadGroup.fields.id },
+  EditedGroupTitle: { name: Schema.String },
+  PickedGroupIcon: { icon: Schema.NullOr(ThreadGroupIcon) },
+  SubmittedGroup: {},
+  ClosedGroupEditor: {},
+  SettledGroupChange: {
+    sequence: Schema.Natural,
+    error: Schema.NullOr(WorkspaceError.fields.reason),
+  },
+}
+
+export const sidebarGroupFields = {
+  selection: Schema.NullOr(SidebarSelection),
+  groupMenu: Schema.NullOr(Schema.String),
+  groupEditor: Schema.NullOr(GroupEditor),
+  groupSequence: Schema.Natural,
+  groupPending: Schema.Boolean,
+  groupError: Schema.NullOr(WorkspaceError.fields.reason),
+}
+
+export const initialSidebarGroups = {
+  selection: null,
+  groupMenu: null,
+  groupEditor: null,
+  groupSequence: 0,
+  groupPending: false,
+  groupError: null,
+}
+
+export const validGroupName = Schema.is(ThreadGroup.fields.name)
+
+export const membershipRequest = ({
+  project,
+  expectedMemberships,
+}: Pick<SidebarSelection, 'project' | 'expectedMemberships'>): Pick<
+  typeof GroupThreads.Type,
+  'project' | 'expectedMemberships' | 'threads'
+> => ({
+  project,
+  expectedMemberships,
+  threads: expectedMemberships.map(({ thread }) => thread),
+})
+
+export const groupRequest = (edit: GroupEditor): typeof GroupThreads.Type | undefined => {
+  switch (edit.mode) {
+    case 'Move':
+      return undefined
+    case 'Ungroup':
+      return {
+        project: edit.project,
+        action: 'ungroup',
+        group: edit.original.id,
+        threads: edit.threads,
+        name: edit.original.name,
+      }
+    case 'Create':
+    case 'Edit': {
+      const name = edit.name.trim()
+
+      if (!validGroupName(name)) {
+        return undefined
+      }
+
+      if (edit.mode === 'Create') {
+        return { ...membershipRequest(edit.selection), action: 'create', name, icon: edit.icon }
+      }
+
+      const { project, original, icon } = edit
+
+      return {
+        project,
+        action: 'rename',
+        group: original.id,
+        expectedName: original.name,
+        name,
+        ...((original.icon ?? null) !== icon && { icon, expectedIcon: original.icon ?? null }),
+      }
+    }
+  }
+}

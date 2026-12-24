@@ -7,6 +7,7 @@ import { migrateSavedProjects } from './saved-projects.ts'
 import { createTaskWorktrees } from './task-worktrees.ts'
 import { migrateThreadArchives } from './thread-archives.ts'
 import { migrateThreadBranches } from './thread-branches.ts'
+import { healGroups } from './thread-groups.ts'
 import { migrateThreadOrganization } from './thread-organization.ts'
 import { migrateThreadStorage } from './thread-storage.ts'
 import { migrateWorkspaceSettings } from './workspace-settings.ts'
@@ -32,7 +33,7 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
         AND NOT EXISTS (SELECT 1 FROM pragma_table_info('threads') WHERE name = 'tool_mode')
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('projects', 'reclaimed_worktrees', 'discarded_worktrees', 'automatic_branches', 'workspace_settings', 'thread_starts','memory_settings','memory_entries', 'task_worktrees')) = 9
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='forget_thread_memory')
-        AND EXISTS (SELECT 1 FROM pragma_table_info('threads') WHERE name = 'thread_group')
+        AND (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('thread_group', 'origin_group')) = 2
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('coordination_settings', 'coordination_recipients', 'coordination_starts')) = 3
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='forget_thread_coordination')
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type='index' AND name='coordination_senders')
@@ -103,6 +104,10 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
             yield* sql`ALTER TABLE threads ADD COLUMN origin_input TEXT`
           }
 
+          if (!named('origin_group')) {
+            yield* sql`ALTER TABLE threads ADD COLUMN origin_group TEXT`
+          }
+
           if (!named('read_sequence')) {
             yield* sql`ALTER TABLE threads ADD COLUMN read_sequence INTEGER NOT NULL DEFAULT 0`
           }
@@ -145,4 +150,6 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
         }),
       )
     }
+
+    yield* healGroups(sql).pipe(Effect.ignore({ log: 'Warn' }))
   })

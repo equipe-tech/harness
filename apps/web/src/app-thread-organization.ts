@@ -1,6 +1,6 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import { threadReference } from '@harness/contracts/mention'
-import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
 
@@ -8,7 +8,7 @@ import { AppDef } from './app-definition.ts'
 import { liveSidebar, selectedId, startingThread } from './app-queries.ts'
 import { AppMessage } from './app-state.ts'
 import { editedRename, renamedTo, startedRename } from './workspace/inline-rename.ts'
-import { startedThreadChange } from './workspace/thread-changes.ts'
+import { startedThreadChange, unreadTarget } from './workspace/thread-changes.ts'
 import type { ThreadChange } from './workspace/thread-changes.ts'
 import {
   CopyText,
@@ -19,6 +19,7 @@ import {
   RevealThreadFolder,
 } from './workspace/thread-organization.ts'
 import type { ThreadAction } from './workspace/thread-organization.ts'
+import { canMarkUnread } from './workspace/thread-summary.ts'
 
 const changedThreadMenu = AppDef.update('ChangedThreadMenu', ($, { id, open }) => {
   if (!open || startingThread($.queries, id)) {
@@ -94,20 +95,40 @@ const changeResult = (sequence: number) => ({
     AppMessage.SettledThreadChange({ sequence, error: reason }),
 })
 
-const organize = (
+const markUnread = ($: Update, row: ThreadSummary) => {
+  if (!canMarkUnread(row)) {
+    return $.evolve(closed)
+  }
+
+  const { id } = row
+  const { workspace, thread } = $.queries
+  const result = unreadTarget(row)
+  const change = startedThreadChange($.model, id, { _tag: 'MarkUnread', result })
+  const sequence = change.threadChangeSequence
+  const selected = selectedId(workspace, $.model, $.props.selected)
+
+  const detailSequence =
+    AsyncResult.isSuccess(thread) && thread.value.id === id ? thread.value.sequence : null
+
+  return $.evolve({
+    ...closed,
+    ...change,
+    ...(selected === id && { heldUnread: { id, result, change: sequence, detailSequence } }),
+  }).run(MarkThreadUnread.make({ id }).pipe(Command.match(changeResult(sequence))))
+}
+
+const changePin = (
   $: Update,
   id: ThreadId,
-  edit: Exclude<ThreadChange['edit'], { _tag: 'Delete' | 'Rename' }>,
+  edit: Extract<ThreadChange['edit'], { _tag: 'Pin' | 'Unpin' }>,
 ) => {
   const change = startedThreadChange($.model, id, edit)
-  const result = changeResult(change.threadChangeSequence)
 
-  const command =
-    edit._tag === 'MarkUnread'
-      ? MarkThreadUnread.make({ id }).pipe(Command.match(result))
-      : PinThread.make({ id, pinned: edit._tag === 'Pin' }).pipe(Command.match(result))
-
-  return $.evolve({ ...change, ...closed }).run(command)
+  return $.evolve({ ...change, ...closed }).run(
+    PinThread.make({ id, pinned: edit._tag === 'Pin' }).pipe(
+      Command.match(changeResult(change.threadChangeSequence)),
+    ),
+  )
 }
 
 const savedPin = ({ queries: { workspace } }: Update, id: ThreadId) =>
@@ -137,11 +158,11 @@ const pickedThreadAction = AppDef.update('PickedThreadAction', ($, { id, action 
         RevealThreadFolder.make({ id }).pipe(Command.match(reported(id, action))),
       )
     case 'Pin':
-      return organize($, id, { _tag: action })
+      return changePin($, id, { _tag: action })
     case 'Unpin':
-      return organize($, id, { _tag: action, previous: savedPin($, id) })
+      return changePin($, id, { _tag: action, previous: savedPin($, id) })
     case 'MarkUnread':
-      return organize($, id, { _tag: action, activity: row.lastActivityAt })
+      return markUnread($, row)
   }
 })
 

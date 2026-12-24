@@ -13,10 +13,11 @@ import { escapeMessage } from './app-escape.ts'
 import { newChat } from './app-new-chat.ts'
 import { retainedEditor } from './app-retained-thread.ts'
 import { threadStartup } from './app-startup.ts'
-import { AppMessage, foreground, idleStop, stopBlocksRun } from './app-state.ts'
+import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel, Stop } from './app-state.ts'
 import { stopRetry, submitDraft } from './app-stop-retry.ts'
 import { threadLinks } from './app-thread-links.ts'
+import { canAcknowledge } from './app-thread-read.ts'
 import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
 import type { Preferences } from './settings/preferences.ts'
 import type { FileRejection } from './workspace/attachment-draft.ts'
@@ -283,13 +284,6 @@ const threadArea = (
 const selectedDraft = ({ selected, drafts }: AppModel) =>
   selected === null ? blankDraft : (drafts[selected] ?? blankDraft)
 
-export const canAcknowledge = (state: AppModel, workspace: WorkspaceResult, thread: ThreadResult) =>
-  foreground(state) &&
-  state.settings === null &&
-  AsyncResult.isSuccess(workspace) &&
-  !workspace.value.reconnecting &&
-  isLive(workspace, thread)
-
 const threadView = (
   h: H,
   workspace: WorkspaceResult,
@@ -336,7 +330,7 @@ const threadView = (
   })
 
   const links = threadLinks(workspace, state, data.id)
-  const options = { pending, retry, links, retained: thread.waiting }
+  const options = { pending, retry, links, summary, retained: thread.waiting }
 
   return [
     conversation(h, data, markRead, workers, display, options),
@@ -345,7 +339,12 @@ const threadView = (
   ]
 }
 
-const homeSheet = (h: H, state: AppModel, listed: string | undefined) => {
+const homeSheet = (
+  h: H,
+  state: AppModel,
+  listed: string | undefined,
+  workspace: WorkspaceResult,
+) => {
   const { background } = state.preferences
   const image = state.backgroundImage
   const home = h.main.class('sheet sheet-home')
@@ -359,6 +358,7 @@ const homeSheet = (h: H, state: AppModel, listed: string | undefined) => {
       state,
       listed,
       sheetHeader(h, state, { title: 'New chat', summary: undefined, detail: undefined }),
+      workspace,
     ),
   )
 }
@@ -384,7 +384,7 @@ export const sheet = (
     : undefined
 
   if (isComposing(workspace, state.composing, state.selected)) {
-    return homeSheet(h, state, summary?.project)
+    return homeSheet(h, state, summary?.project, workspace)
   }
 
   const detail = openThread(thread, state.selected)

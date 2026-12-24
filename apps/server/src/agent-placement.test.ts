@@ -97,6 +97,14 @@ test('places one independent checkout without submitting and preserves a later r
       expect((yield* creation.create(input).pipe(Effect.flip)).reason).toBe('InvalidInput')
       expect(yield* threads.starts.unfinished).toEqual([])
 
+      yield* scenario.policy.group({
+        action: 'create',
+        project,
+        threads: [source],
+        name: 'API',
+        icon: 'fileCode',
+      })
+
       yield* Deferred.succeed(proceed, undefined)
 
       yield* Fiber.join(first)
@@ -112,6 +120,7 @@ test('places one independent checkout without submitting and preserves a later r
 
       expect(yield* reader.GetThread({ id: target })).toMatchObject({
         title: 'Client review',
+        group: { name: 'API', icon: 'fileCode' },
         timeline: [],
       })
 
@@ -228,6 +237,12 @@ test('refuses to switch a branch or take over an existing startup identity', asy
       }
 
       const place = creation.placeAgent
+
+      expect(
+        (yield* place(target, { ...input, group: 'user-group' }, 'Review', source).pipe(
+          Effect.flip,
+        )).reason,
+      ).toBe('InvalidInput')
 
       yield* git(project, ['branch', 'feature'])
 

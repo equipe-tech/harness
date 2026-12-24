@@ -143,7 +143,17 @@ test('creates a group from the final edit without enabling requests and addresse
     .expectExact(
       issued(
         ChangeCoordination.make({
-          request: { project, action: 'create', name: 'Shipping', threads: [api.id, client.id] },
+          request: {
+            project,
+            action: 'create',
+            name: 'Shipping',
+            icon: null,
+            threads: [api.id, client.id],
+            expectedMemberships: [
+              { thread: api.id, group: null },
+              { thread: client.id, group: null },
+            ],
+          },
         }),
       ),
     )
@@ -218,6 +228,76 @@ test('cannot create a partial group when a selected thread disappears before Ent
     .toBeDisabled()
     .keydown(name, 'Enter')
     .expectNone()
+})
+
+test('a rename keeps the name seen when typing began and asks for a review before replacing a newer one', () => {
+  const group = { id: 'shipping', name: 'Shipping', threads: [api.id] }
+  const newer = { ...settings, groups: [{ ...group, name: 'Billing' }] }
+  const rename = { project, action: 'rename', group: group.id, name: 'Release' } as const
+
+  HtmlScene.start(CoordinationSectionNoDeps, props)
+    .loaded('settings', { ...settings, groups: [group] })
+    .given((model) => ({ ...model, panel: 'Groups', group: group.id }))
+    .type(name, 'Rel')
+    .loaded('settings', newer)
+    .type(name, 'Release')
+    .click(button('Rename group'))
+    .expectExact(
+      issued(ChangeCoordination.make({ request: { ...rename, expectedName: 'Shipping' } })),
+    )
+    .fail(ChangeCoordination, new WorkspaceError({ reason: 'InvalidSettings' }))
+    .loaded('settings', newer)
+    .expect(HtmlLocator.role('alert'))
+    .toHaveText(
+      'Settings may have changed. Review permissions, group names and members before trying again.',
+    )
+    .expect(name)
+    .toHaveValue('Release')
+    .click(button('Rename group'))
+    .expectExact(
+      issued(ChangeCoordination.make({ request: { ...rename, expectedName: 'Billing' } })),
+    )
+})
+
+test('a new group sends the memberships seen at selection and keeps its text after a conflict', () => {
+  const billing = { id: 'billing', name: 'Billing', threads: [api.id] }
+
+  const create = {
+    project,
+    action: 'create',
+    name: 'Release',
+    icon: null,
+    threads: [api.id],
+  } as const
+
+  HtmlScene.start(CoordinationSectionNoDeps, props)
+    .loaded('settings', settings)
+    .given((model) => ({ ...model, panel: 'Groups' }))
+    .click(button('Select Service'))
+    .loaded('settings', { ...settings, groups: [billing] })
+    .type(name, 'Release')
+    .click(button('Create group'))
+    .expectExact(
+      issued(
+        ChangeCoordination.make({
+          request: { ...create, expectedMemberships: [{ thread: api.id, group: null }] },
+        }),
+      ),
+    )
+    .fail(ChangeCoordination, new WorkspaceError({ reason: 'InvalidSettings' }))
+    .loaded('settings', { ...settings, groups: [billing] })
+    .expect(HtmlLocator.role('alert'))
+    .toExist()
+    .expect(name)
+    .toHaveValue('Release')
+    .click(button('Create group'))
+    .expectExact(
+      issued(
+        ChangeCoordination.make({
+          request: { ...create, expectedMemberships: [{ thread: api.id, group: 'billing' }] },
+        }),
+      ),
+    )
 })
 
 test('requires fresh confirmation when a group gains another member before ungrouping', () => {

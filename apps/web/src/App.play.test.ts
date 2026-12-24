@@ -33,8 +33,9 @@ import { App } from './App.ts'
 import { defaultPreferences, loadPreferences } from './settings/preferences.ts'
 import { interruptibleWatch, workspaceHttp, workspaceProtocol } from './workspace-rpc.test-utils.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
+import { blankNewChatDraft } from './workspace/new-chat-draft.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
-import { loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
+import { loadGroupDrafts, loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
 import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 
 const id = ThreadId.make('mounted-thread')
@@ -70,12 +71,14 @@ const workspaceRequests = RpcGroup.make(
   ...requests.filter(
     (rpc) =>
       rpc._tag === 'MarkThreadRead' ||
+      rpc._tag === 'MarkThreadUnread' ||
       rpc._tag === 'PinThread' ||
       rpc._tag === 'UploadAttachment' ||
       rpc._tag === 'SubmitThreadInput' ||
       rpc._tag === 'DeleteBackgroundCommand' ||
       rpc._tag === 'ArchiveThread' ||
-      rpc._tag === 'CreateThread',
+      rpc._tag === 'CreateThread' ||
+      rpc._tag === 'CreateThreadInGroup',
   ),
 )
 
@@ -83,6 +86,11 @@ const transcript = HtmlLocator.role('region', { name: 'Conversation timeline' })
 const unavailable = () => Effect.fail(new WorkspaceError({ reason: 'Unavailable' }))
 
 const liveValue = <A>(value: A) => Stream.succeed(value).pipe(Stream.concat(Stream.never))
+
+const requestHttp = (groupStarts: 'Known' | 'Unknown' | undefined, before?: Effect.Effect<void>) =>
+  groupStarts === 'Unknown'
+    ? workspaceHttp(workspaceRequests.omit('CreateThreadInGroup'), before)
+    : workspaceHttp(workspaceRequests, before)
 
 const app = (
   markRead: (request: {
@@ -99,6 +107,7 @@ const app = (
     deleteCommand = unavailable,
     beforeRequest,
     create = unavailable,
+    groupStarts,
     upload,
     submit = unavailable,
     archive = unavailable,
@@ -119,6 +128,7 @@ const app = (
     }) => Effect.Effect<void, WorkspaceError>
     readonly beforeRequest?: Effect.Effect<void>
     readonly create?: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError>
+    readonly groupStarts?: 'Known' | 'Unknown'
     readonly upload?: (request: AttachmentUpload) => Effect.Effect<InputAttachment, WorkspaceError>
     readonly submit?: (input: SubmitThreadInput) => Effect.Effect<InputId, WorkspaceError>
     readonly archive?: (request: {
@@ -128,13 +138,14 @@ const app = (
     readonly store?: Layer.Layer<KeyValueStore.KeyValueStore>
   } = {},
 ) => {
-  const client = workspaceHttp(workspaceRequests, beforeRequest).pipe(
+  const client = requestHttp(groupStarts, beforeRequest).pipe(
     Layer.provide(
       workspaceRequests.toLayer({
         GetThreadAlertPreviews: ({ keys }) => previews?.(keys) ?? unavailable(),
         GetThread: () => Effect.succeed(snapshot),
         GetProviderUsage: () => usage ?? Effect.succeed({ accounts: [] }),
         MarkThreadRead: markRead,
+        MarkThreadUnread: () => Effect.void,
         PinThread: () => Effect.void,
         GetThreadLocation: unavailable,
         GetNewChat: () =>
@@ -159,6 +170,7 @@ const app = (
         GetProjectCheckout: ({ project }) =>
           Effect.succeed({ project, current: null, branches: [], worktrees: [] }),
         CreateThread: create,
+        CreateThreadInGroup: create,
         UploadAttachment: (request) => upload?.(request) ?? unavailable(),
         SubmitThreadInput: submit,
         DeleteBackgroundCommand: deleteCommand,
@@ -838,6 +850,109 @@ const runningConversation = Effect.gen(function* () {
   return { play, frames, acknowledged }
 })
 
+test.each(['single', 'bulk'])(
+  'keeps a foreground %s unread mark until reopen or a newer result',
+  async (mode) => {
+    await Effect.gen(function* () {
+      const bulk = mode === 'bulk'
+
+      const seen: ThreadDetail = bulk
+        ? {
+            ...snapshot,
+            status: 'Failed',
+            alert: { kind: 'Failed', sequence: 12, reason: 'InvalidRequest', paused: false },
+            unseenFailure: false,
+          }
+        : { ...snapshot, status: 'Idle', alert: { kind: 'Done', sequence: 12 } }
+
+      const unread: ThreadDetail = bulk
+        ? { ...seen, unseenFailure: true }
+        : { ...seen, status: 'Done' }
+
+      const reads: Array<number> = []
+      const rows = yield* Queue.unbounded<Workspace>()
+      const details = yield* Queue.unbounded<ThreadDetail>()
+
+      yield* Queue.offer(rows, { preview: false, threads: [seen] })
+
+      yield* Queue.offer(details, seen)
+
+      const play = yield* HtmlPlay.make(
+        app(
+          ({ sequence }) =>
+            Effect.sync(() => {
+              reads.push(sequence)
+            }),
+          { workspace: Stream.fromQueue(rows), watchThread: () => Stream.fromQueue(details) },
+        ),
+        { selected: id },
+      )
+
+      yield* play.expect(Locator.inside(transcript, Locator.text(answer))).toExist()
+
+      if (bulk) {
+        play.root.send({ _tag: 'PickedSelection', id, mode: 'Toggle' })
+
+        yield* play.click(HtmlLocator.role('button', { name: /^Mark unread/ }))
+      } else {
+        play.root.send({ _tag: 'PickedThreadAction', id, action: 'MarkUnread' })
+      }
+
+      yield* Queue.offer(details, unread)
+
+      yield* Queue.offer(rows, { preview: false, threads: [unread] })
+
+      yield* TestHost.settle
+
+      expect(reads).toEqual([])
+
+      yield* play.expect(HtmlLocator.role('button', { name: /^Inbox/ })).toHaveText('Inbox1')
+
+      if (bulk) {
+        yield* Queue.offer(details, {
+          ...unread,
+          alert: { kind: 'Failed', sequence: 14, reason: 'InvalidRequest', paused: false },
+          sequence: 14,
+        })
+      } else {
+        play.root.send({ _tag: 'PickedThread', id })
+      }
+
+      yield* TestHost.settle
+
+      expect(reads).toEqual(bulk ? [14] : [12])
+    }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+  },
+)
+
+test('views a question without acknowledging it and marks only the subsequent failure event seen', async () => {
+  await Effect.gen(function* () {
+    const { frames, acknowledged } = yield* runningConversation
+
+    yield* Queue.offer(frames, {
+      ...snapshot,
+      status: 'Waiting',
+      alert: { kind: 'Waiting', sequence: 12, count: 1 },
+    })
+
+    yield* TestHost.settle
+
+    expect(acknowledged).toEqual([])
+
+    yield* Queue.offer(frames, {
+      ...snapshot,
+      status: 'Failed',
+      alert: { kind: 'Failed', sequence: 15, reason: 'InvalidRequest', paused: false },
+      unseenFailure: true,
+      sequence: 17,
+    })
+
+    yield* TestHost.settle
+
+    expect(acknowledged).toEqual([{ id, sequence: 15 }])
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
 test('acknowledges a run finished behind Settings only after returning to the conversation', async () => {
   await Effect.gen(function* () {
     const { play, frames, acknowledged } = yield* runningConversation
@@ -1251,6 +1366,156 @@ test('keeps the latest New chat draft through Settings and a visit to a thread b
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )
+})
+
+const draftEditor = (text: string) =>
+  ChipEditor({
+    value: edited(text).message,
+    readOnly: false,
+    acceptsImages: false,
+    autofocus: true,
+  })
+
+test('recovers a dissolved group from New chat without sending to its replacement or discarding other drafts', async () => {
+  const project = snapshot.project
+  const group = { id: 'reviews', name: 'Reviews' }
+  const target = { project, group: group.id }
+  const normal = { ...blankNewChatDraft, project, message: edited('Plan release').message }
+  const review = { ...normal, ...target, message: edited('Review totals').message }
+  const other = { ...normal, group: 'notes', message: edited('Check notes').message }
+  const open = button(/Release Tools.*Review totals.*Open draft/)
+
+  await Effect.gen(function* () {
+    const frames = yield* Queue.unbounded<Workspace>()
+
+    const member = { ...snapshot, projectName: 'Release Tools', group }
+
+    yield* Queue.offer(frames, { threads: [member], preview: false })
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, { workspace: Stream.fromQueue(frames) }),
+      { selected: id, initialNewChatDraft: normal, initialGroupDrafts: [review, other] },
+    )
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* play.click(button('New chat'))
+
+    yield* play.expectMount(draftEditor('Plan release'))
+
+    yield* play.expect(open).toBeAbsent()
+
+    yield* Queue.offer(frames, {
+      threads: [
+        { ...member, group: { ...group, id: 'replacement' } },
+        { ...snapshot, id: ThreadId.make('foreign'), project: '/other', group },
+      ],
+      preview: false,
+    })
+
+    yield* play.click(open)
+
+    yield* play.expectMount(draftEditor('Review totals'))
+
+    yield* play.expect(button('Send message')).toBeDisabled()
+
+    expect(play.root.model()).toMatchObject({ chatProject: '/work/harness', chatGroup: 'reviews' })
+
+    yield* play.mounted(ChipEditor, edited('Keep the totals'))
+
+    yield* play.click(button('Back to New chat'))
+
+    yield* play.expectMount(draftEditor('Plan release'))
+
+    yield* play.click(button(/Keep the totals.*Open draft/))
+
+    yield* play.expectMount(draftEditor('Keep the totals'))
+
+    yield* play.click(button('Discard draft'))
+
+    yield* play.expectMount(draftEditor('Plan release'))
+
+    yield* play.expect(button(/Keep the totals.*Open draft/)).toBeAbsent()
+
+    yield* play.expect(button(/Check notes.*Open draft/)).toExist()
+  }).pipe(Effect.scoped, Effect.provide(alertHost), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('restores a group draft, switches before autosave and sends the final edit to that group', async () => {
+  const group = { id: 'review', name: 'Release review' }
+  const target = { project: snapshot.project, group: group.id }
+
+  const normal = {
+    ...blankNewChatDraft,
+    project: snapshot.project,
+    message: edited('Normal').message,
+  }
+
+  const grouped = { ...normal, ...target, message: edited('Saved review').message }
+
+  await Effect.gen(function* () {
+    const frames = yield* Queue.unbounded<Workspace>()
+    const request = yield* Deferred.make<CreateThread>()
+
+    yield* Queue.offer(frames, { threads: [{ ...snapshot, group }], preview: false })
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace: Stream.fromQueue(frames),
+        create: (input) => Deferred.succeed(request, input).pipe(Effect.andThen(unavailable())),
+      }),
+      { selected: id, initialNewChatDraft: normal, initialGroupDrafts: [grouped] },
+    )
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* play.click(button('Group options for Release review'))
+
+    yield* play.click(HtmlLocator.role('menuitem', { name: 'New chat in group' }))
+
+    yield* play.expectMount(draftEditor('Saved review'))
+
+    yield* play.expect(Locator.text('Group: Release review')).toExist()
+
+    yield* play.mounted(ChipEditor, edited('Unsent review'))
+
+    yield* play.click(button('New chat'))
+
+    yield* play.expectMount(draftEditor('Normal'))
+
+    yield* play.mounted(ChipEditor, edited('New normal'))
+
+    play.root.send({ _tag: 'StartedChat', ...target })
+
+    yield* play.expectMount(draftEditor('Unsent review'))
+
+    yield* play.mounted(ChipEditor, edited('Final review'))
+
+    yield* play.click(button('Send message'))
+
+    yield* play.expect(HtmlLocator.role('alert')).toExist()
+
+    yield* play.expectMount(draftEditor('Final review'))
+
+    expect(yield* Deferred.await(request)).toMatchObject({
+      project: '/work/harness',
+      group: 'review',
+      text: 'Final review',
+      background: true,
+    })
+
+    yield* play.click(button('New chat'))
+
+    yield* play.expectMount(draftEditor('New normal'))
+
+    play.root.send({ _tag: 'StartedChat', project: '/removed' })
+
+    yield* play.expectMount(draftEditor(''))
+
+    yield* play.click(button('New chat'))
+
+    yield* play.expectMount(draftEditor('New normal'))
+  }).pipe(Effect.scoped, Effect.provide(alertHost), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
 test('restores a rejected New chat draft after reload and clears only its draft on retry', async () => {
@@ -2236,6 +2501,66 @@ test('acknowledges coordinator output only after the narrow workers overlay clos
   }).pipe(
     Effect.scoped,
     Effect.provide(Layer.merge(host, TestMediaQueries.layer)),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
+test('keeps a group draft and explains the refusal when an older server cannot place the chat', () => {
+  const grouped = { ...snapshot, group: { id: 'api', name: 'API' } }
+  const title = 'Review the contract'
+
+  return Effect.gen(function* () {
+    const store = yield* KeyValueStore.KeyValueStore
+    const created: Array<CreateThread> = []
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace: liveValue({ threads: [grouped], preview: false }),
+        watchThread: () => liveValue(grouped),
+        store: Layer.succeed(KeyValueStore.KeyValueStore, store),
+        groupStarts: 'Unknown',
+        create: (request) =>
+          Effect.sync(() => {
+            created.push(request)
+
+            return ThreadId.make('outside-the-group')
+          }),
+      }),
+      { selected: id },
+    )
+
+    yield* play.click(button('Group options for API'))
+
+    yield* play.click(HtmlLocator.role('menuitem', { name: 'New chat in group' }))
+
+    yield* play.mounted(ChipEditor, edited(title))
+
+    yield* play.click(button('Send message'))
+
+    yield* play
+      .expect(HtmlLocator.role('alert'))
+      .toHaveText(
+        'The Harness server is older than this page and cannot start a chat in a group. Update the server, then send again.',
+      )
+
+    yield* play.expectMount(
+      ChipEditor({
+        value: { text: title, mentions: [] },
+        readOnly: false,
+        acceptsImages: false,
+        autofocus: true,
+      }),
+    )
+
+    expect(created).toEqual([])
+
+    expect(yield* loadGroupDrafts).toMatchObject([
+      { project: '/work/harness', group: 'api', message: { text: 'Review the contract' } },
+    ])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([alertHost, KeyValueStore.layerMemory]),
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )

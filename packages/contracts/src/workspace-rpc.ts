@@ -55,7 +55,7 @@ import { GetThreadAlertPreviews } from './thread-alert-preview.ts'
 import { ArchiveThread, UnarchiveThread } from './thread-archive.ts'
 import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
 import { RecordedAt, ThreadEvent, ThreadSequence } from './thread-event.ts'
-import { CreateThread, SubmitThreadInput } from './thread-input.ts'
+import { CreateThread, CreateThreadInGroup, SubmitThreadInput } from './thread-input.ts'
 import { RunUsage, ThreadMeters } from './thread-meters.ts'
 import { ThreadLocation, ThreadTitle } from './thread-organization.ts'
 import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
@@ -138,6 +138,8 @@ export { ContinueWithModel, matchingQuota, ResumeSchedule, SetQuotaResume } from
 
 export const threadMetadataHeader = 'x-harness-thread-metadata'
 
+export const threadFailureReadHeader = 'x-harness-thread-failure-read'
+
 export const threadPatchHeader = 'x-harness-thread-patch'
 
 export const threadRequestsHeader = 'x-harness-thread-requests'
@@ -151,6 +153,7 @@ export const ThreadFrame = Schema.TaggedUnion({
     workerProfiles: ThreadDetail.fields.workerProfiles,
   },
   Metadata: { id: ThreadId, sequence: ThreadSequence, status: Schema.Literals(['Done', 'Idle']) },
+  FailureRead: { id: ThreadId, sequence: ThreadSequence, unseenFailure: Schema.Boolean },
   Streaming: { from: Schema.Natural, text: Schema.String },
 })
 
@@ -404,6 +407,11 @@ export const WorkspaceRpc = RpcGroup.make(
     success: ThreadId,
     error: WorkspaceError,
   }),
+  Rpc.make('CreateThreadInGroup', {
+    payload: CreateThreadInGroup,
+    success: ThreadId,
+    error: WorkspaceError,
+  }).annotate(Rpc.ParseOptions, { onExcessProperty: 'error' }),
   ArchiveThread,
   UnarchiveThread,
   Rpc.make('RenameThread', {

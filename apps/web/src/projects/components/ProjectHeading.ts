@@ -139,6 +139,7 @@ export const projectHeading = <M>(
     .children(
       h.button
         .class('project-row')
+        .attr('data-drop-project', heading.project)
         .attrs({ type: 'button', 'aria-expanded': `${!heading.collapsed}`, title: heading.name })
         .on('click', actions.toggled)
         .children(

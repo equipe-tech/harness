@@ -2,6 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { ProviderName, ProviderUsage } from '@harness/contracts/provider-account'
 import { workspaceRecoverySpan } from '@harness/contracts/server-trace'
 import {
+  threadFailureReadHeader,
   threadMetadataHeader,
   threadPatchHeader,
   WorkspaceError,
@@ -9,6 +10,7 @@ import {
   WorkspaceRpc,
   workspaceSyncHeader,
 } from '@harness/contracts/workspace-rpc'
+import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import { workspaceResumeHeader } from '@harness/contracts/workspace-sync'
 import { Effect, Layer, Stream } from 'effect'
 import { RateLimiter } from 'effect/persistence'
@@ -109,6 +111,12 @@ export const workspaceHandlers = (live: boolean, port: number) =>
 
         const changed = (id: ThreadId, change: 'Interactive' | 'Read' = 'Interactive') =>
           Effect.sync(() => execution.changes.publish(id, change))
+
+        const createThread = (request: CreateThread) =>
+          creation.create(request).pipe(
+            Effect.tap((id) => folders.restoreThreadProject(id)),
+            Effect.tap(changed),
+          )
 
         const published = () => Effect.sync(() => execution.changes.publishWorkspace())
 
@@ -252,11 +260,8 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           GetProjectCheckout: ({ project }) => folders.checkout(project),
           SearchFiles: sources.searchFiles,
           ListSkills: sources.listSkills,
-          CreateThread: (request) =>
-            creation.create(request).pipe(
-              Effect.tap((id) => folders.restoreThreadProject(id)),
-              Effect.tap(changed),
-            ),
+          CreateThread: createThread,
+          CreateThreadInGroup: createThread,
           ArchiveThread: ({ id, withRevision }) =>
             archive.archive(id).pipe(
               Effect.map((worktree) => {
@@ -312,6 +317,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           WatchThread: ({ id }, { headers }) => {
             const frames = watchThread(watches, execution, id, {
               metadata: headers[threadMetadataHeader] === '1',
+              failureReads: headers[threadFailureReadHeader] === '1',
               patches: live && headers[threadPatchHeader] === '1' ? bases : undefined,
             })
 

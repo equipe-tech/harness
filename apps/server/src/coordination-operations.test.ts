@@ -126,6 +126,14 @@ test('searches only eligible metadata and hides titles and title-derived groups 
 
       expect(group?.name).toBe('Sender title')
 
+      yield* coordination.group({
+        project,
+        group: groupId,
+        action: 'rename',
+        name: 'Sender title',
+        icon: 'bolt',
+      })
+
       const listed = {
         id: target,
         location: project,
@@ -160,7 +168,11 @@ test('searches only eligible metadata and hides titles and title-derived groups 
 
       expect(yield* call('threads', { query: 'CONTRACT' })).toEqual({
         threads: [
-          { ...listed, title: 'Public contract', group: { id: groupId, name: 'Sender title' } },
+          {
+            ...listed,
+            title: 'Public contract',
+            group: { id: groupId, name: 'Sender title', icon: 'bolt' },
+          },
         ],
       })
 
@@ -405,7 +417,9 @@ test('requires management and every affected group member before editing or publ
 
       const ungroup = { action: 'ungroup', group, threads: [target, peer] }
       const rename = { action: 'rename', group, name: 'Changed' }
+      const move = { ...create, expectedMemberships: [{ thread: target, group }] }
 
+      expect(yield* Effect.flip(call('group_threads', move))).toMatchObject(denied)
       expect(yield* Effect.flip(call('group_threads', rename))).toMatchObject(denied)
       expect(yield* Effect.flip(call('group_threads', ungroup))).toMatchObject(denied)
 

@@ -22,10 +22,14 @@ const validTitle = Schema.is(ThreadGroup.fields.name)
 const validAgentStart = (request: CreateThread, title: string) =>
   validRequest(request) &&
   validTitle(title) &&
+  request.group === undefined &&
   !request.mentions?.length &&
   !request.attachmentIds?.length &&
   request.checkout._tag !== 'Branch' &&
   request.checkout._tag !== 'BranchWorktree'
+
+export const placementError = ({ cause }: { readonly cause: unknown }) =>
+  cause instanceof WorkspaceError ? cause : unavailable()
 
 type AgentReservation = Exclude<
   Effect.Success<ReturnType<ThreadCatalog['Service']['starts']['reserveAgent']>>,
@@ -76,7 +80,7 @@ export const threadStartup = Effect.fnUntraced(function* (
     )
 
   const reserve = Effect.fnUntraced(function* (request: CreateThread) {
-    const reserved = yield* starts.reserve(request).pipe(Effect.mapError(unavailable))
+    const reserved = yield* starts.reserve(request).pipe(Effect.mapError(placementError))
 
     if (reserved._tag === 'NotFound') {
       return yield* new WorkspaceError({ reason: 'NotFound' })

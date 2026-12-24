@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test'
 
-import { InputId } from '@harness/contracts/ids'
+import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { NewChat, ProjectCheckout } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Combobox, ComboboxEvents } from 'effect/ui/kit'
-import { Story } from 'effect/ui/testing'
+import { Locator, Story } from 'effect/ui/testing'
 
 import { noModelPreferences } from '../../settings/model-preferences.ts'
 import { blankNewChatDraft } from '../new-chat-draft.ts'
@@ -195,4 +195,68 @@ test('requires an explicit current checkout pick when no branches remain', () =>
     .expectExact(CreateThread)
 
   expect(view.pending.at(-1)?.command.args).toHaveProperty('checkout', { _tag: 'Current' })
+})
+
+const groupDraft = { ...draft, group: 'reviews' }
+
+const member = {
+  id: ThreadId.make('member'),
+  title: 'Check release',
+  project: '/atlas',
+  projectName: 'atlas',
+  group: { id: 'reviews', name: 'Release reviews' },
+  provider: 'Codex',
+  status: 'Idle',
+  lastActivityAt: null,
+} as const
+
+const grouped = { ...props, project: '/atlas', draft: groupDraft }
+
+test('a group draft stays bound to its project and submits the group ID, not the name', () => {
+  const inputId = InputId.make('group-input')
+
+  Story.start(NewChatNoDeps, grouped)
+    .loaded('newChat', choices)
+    .loaded('workspace', { preview: false, threads: [member] })
+    .loaded('checkout', checkout)
+    .send(NewChatMessage.PickedProject({ value: 'project:/app' }))
+    .send(NewChatMessage.SubmittedDraft({ newInputId: inputId }))
+    .emitted(
+      NewChatEvents.Submitted({
+        inputId,
+        request: {
+          inputId,
+          project: '/atlas',
+          group: 'reviews',
+          text: 'Review changes',
+          checkout: { _tag: 'NewWorktree', base: 'release', name: 'feature/login' },
+          model: 'sol',
+          thinking: 'medium',
+          speed: 'standard',
+        },
+      }),
+    )
+})
+
+test('shows the live target and blocks Enter when only a different project has that group', () => {
+  HtmlScene.start(NewChatNoDeps, grouped)
+    .loaded('newChat', choices)
+    .loaded('checkout', checkout)
+    .loaded('workspace', { preview: false, threads: [member] })
+    .expectMount(
+      ChipEditor({ value: draft.message, readOnly: false, acceptsImages: false, autofocus: true }),
+    )
+    .expect(Locator.text('Release reviews'))
+    .toExist()
+    .expect(send)
+    .toBeDisabled(false)
+    .loaded('workspace', { preview: false, threads: [{ ...member, project: '/app' }] })
+    .expect(HtmlLocator.role('alert'))
+    .toExist()
+    .expect(send)
+    .toBeDisabled()
+    .keydown(editor, 'Enter')
+    .expectNone()
+    .expect(editor)
+    .toExist()
 })

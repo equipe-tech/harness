@@ -3,6 +3,7 @@ import type {
   NewChat as NewChatData,
   ProjectCheckout,
   ProjectFolder,
+  ThreadSummary,
 } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
 import { Combobox } from 'effect/ui/kit'
@@ -60,12 +61,22 @@ export const projectMenu = (
   model: NewChatModel,
   project: string | undefined,
   folders: ReadonlyArray<ProjectFolder>,
+  group?: ThreadSummary['group'],
 ) => {
   const state = menuState(model, 'Project')
   const pathMode = isPath(state.search)
   const browsed = pathMode ? folders : []
   const projects = projectsOf(data, model)
   const current = projects.find(({ path }) => path === project)
+
+  if (group !== undefined) {
+    const label = `Group: ${group.name} · ${current?.name ?? model.project}`
+
+    return h.span
+      .class('selector')
+      .attr('title', `${label} (${model.project}) · ${group.id}`)
+      .children(...contextLabel(h, group.icon ?? 'folder', label))
+  }
 
   const items = pathMode
     ? browsed.map((folder) => ({ value: `folder:${folder.path}`, label: folder.name }))

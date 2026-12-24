@@ -3,7 +3,13 @@ import { expect, test } from 'bun:test'
 import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 
-import { adjacentThread, sidebarOrder } from './sidebar-order.ts'
+import {
+  adjacentThread,
+  attentionQueue,
+  inboxCount,
+  projectGroups,
+  sidebarOrder,
+} from './sidebar-order.ts'
 
 const thread = (
   id: string,
@@ -37,6 +43,82 @@ const workspace: Workspace = {
 const ids = (threads: ReadonlyArray<ThreadSummary>) => threads.map(({ id }): string => id)
 
 const threads = { view: 'Threads' as const, collapsed: ['/work/beta'], search: null }
+
+test('prioritizes live questions, unseen failures and unread results oldest first with stable ties', () => {
+  const seen = { ...thread('seen', 'one', 'Failed'), unseenFailure: false }
+
+  const rows = [
+    thread('d2', 'two', 'Done', { lastActivityAt: 4, pinnedAt: 80 }),
+    thread('f2', 'one', 'Failed', { lastActivityAt: 9 }),
+    thread('w2', 'two', 'Waiting', { lastActivityAt: 30 }),
+    thread('d1', 'one', 'Done', { lastActivityAt: 2 }),
+    thread('f1', 'two', 'Failed', { lastActivityAt: 6 }),
+    thread('w1', 'one', 'Waiting', { lastActivityAt: 20 }),
+    thread('w3', 'two', 'Waiting', { lastActivityAt: 30 }),
+    thread('worker', 'one', 'Waiting', { coordinator: ThreadId.make('w1') }),
+    thread('archived', 'two', 'Done', { archivedAt: 1 }),
+    thread('running', 'one', 'Running'),
+    thread('idle', 'two', 'Idle', { alert: { kind: 'Done', sequence: 3 } }),
+    seen,
+  ]
+
+  expect(ids(attentionQueue(rows.toReversed()))).toEqual(['w1', 'w2', 'w3', 'f1', 'f2', 'd1', 'd2'])
+
+  const listed = { preview: false, threads: rows }
+  const failed = sidebarOrder(listed, { ...threads, view: 'Inbox', inboxFilter: 'Failed' })
+
+  expect(ids(failed)).toEqual(['f1', 'f2'])
+})
+
+test('keeps the selected member visible once without dropping collapsed group membership', () => {
+  const group = { id: 'api', name: 'API' }
+  const pin = thread('pin', 'one', 'Idle', { group, pinnedAt: 3 })
+  const member = thread('member', 'one', 'Waiting', { group })
+  const other = thread('other', 'one', 'Done', { group: { name: 'UI', id: 'ui' } })
+  const rows = [other, member, thread('hidden', 'one', 'Idle', { group }), pin]
+  const folded = { ...threads, collapsed: ['["/work/one","api"]'] }
+  const grouped = { preview: false, threads: rows }
+  const sections = projectGroups(rows, false, folded.collapsed, member.id)
+
+  expect(
+    sections.map(({ project, groupId, members, threads: shown }) => [
+      project,
+      groupId,
+      ids(members),
+      ids(shown),
+    ]),
+  ).toEqual([
+    ['/work/one', null, ['other', 'member', 'hidden', 'pin'], []],
+    ['/work/one', 'api', ['pin', 'member', 'hidden'], ['member']],
+    ['/work/one', 'ui', ['other'], ['other']],
+  ])
+
+  expect(ids(sidebarOrder(grouped, { ...folded, selected: pin.id }))).toEqual(['pin', 'other'])
+
+  expect(ids(sidebarOrder(grouped, { ...folded, selected: member.id }))).toEqual([
+    'member',
+    'other',
+  ])
+
+  expect(ids(sidebarOrder({ ...grouped, threads: [member, other] }, threads))).toEqual([
+    'member',
+    'other',
+  ])
+
+  expect(ids(sidebarOrder({ ...grouped, threads: [other, member] }, threads))).toEqual([
+    'member',
+    'other',
+  ])
+})
+
+test('keeps failed startups in Activity without a permanent Inbox entry or badge', () => {
+  const start = thread('startup', 'one', 'Failed', { starting: true, alert: null })
+  const listed = { preview: false, threads: [start] }
+
+  expect(ids(sidebarOrder(listed, { ...threads, view: 'Activity' }))).toEqual(['startup'])
+  expect(ids(sidebarOrder(listed, { ...threads, view: 'Inbox' }))).toEqual([])
+  expect(inboxCount(listed.threads, null)).toBe(0)
+})
 
 test('orders the shown coordinators like the sidebar in each view', () => {
   expect([

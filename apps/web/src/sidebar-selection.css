@@ -1,0 +1,54 @@
+.thread-pick {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  display: grid;
+  place-items: center;
+  width: var(--control-height-sm);
+  height: var(--control-height-sm);
+  border-radius: var(--rounded-control-sm);
+  color: var(--ink-text-muted);
+}
+
+.thread-pick:hover {
+  color: var(--ink-text);
+  background: var(--state-hover);
+}
+
+.thread-pick .icon {
+  width: var(--space-5);
+  height: var(--space-5);
+}
+
+.thread-pick[aria-pressed='true'] .icon {
+  color: var(--control-on-primary);
+  background: var(--control-primary);
+  border-radius: 50%;
+  stroke-width: 2;
+}
+
+.thread-item:has(> .thread-pick) .tree-branch {
+  visibility: hidden;
+}
+
+.activity-row:has(> .thread-pick) > .thread-row {
+  padding-inline-start: var(--control-height-sm);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .thread-pick:not([data-selecting]) {
+    display: none;
+  }
+
+  .thread-item:has(> .thread-pick:not([data-selecting])) .tree-branch {
+    visibility: visible;
+  }
+
+  .activity-row:has(> .thread-pick:not([data-selecting])) > .thread-row {
+    padding-inline-start: var(--space-2);
+  }
+}
+
+.thread-row-menu {
+  overflow-y: auto;
+}

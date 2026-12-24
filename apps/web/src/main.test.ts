@@ -96,6 +96,42 @@ test('sending an older draft cannot remove a newer version saved in another tab'
   expect(result).toEqual(['Older draft', [1, 2], 'Newer draft', null])
 })
 
+test('checks ownership separately when clearing group and ordinary drafts across tabs', async () => {
+  const result = await sessionTab(`
+    const { openTab } = await import('/access.js')
+    const other = openTab()
+    const one = { project: '/atlas', group: 'one' }
+    const two = { project: '/atlas', group: 'two' }
+    await other.save('Older', one)
+    await access.loadGroups()
+    await access.save('Second', two)
+    await access.save('Normal')
+    await other.save('Newer', one)
+    await access.save('', one)
+    await access.save('', two)
+    await access.save(null)
+    return [(await other.loadGroups()).map(d => d.message.text), await other.load()]
+  `)
+
+  expect(result).toEqual([['Newer'], null])
+})
+
+test('reports a discard that keeps a newer group draft from another tab, even when retried', async () => {
+  const result = await sessionTab(`
+    const { openTab } = await import('/access.js')
+    const other = openTab()
+    const group = { project: '/atlas', group: 'one' }
+    await other.save('Older', group)
+    await access.loadGroups()
+    await other.save('Newer', group)
+    const refused = [await access.discard(group), await access.discard(group)]
+    const kept = (await other.loadGroups()).map(d => d.message.text)
+    return [refused, kept, await other.discard(group), await other.loadGroups()]
+  `)
+
+  expect(result).toEqual([['NewerKept', 'NewerKept'], ['Newer'], 'Discarded', []])
+})
+
 test('rejects a pending save before the other tab receives the session removal', async () => {
   const result = await sessionTab(`
     access.storage.setItem(draft, 'first prompt')

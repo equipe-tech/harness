@@ -10,7 +10,7 @@ import { withoutChips } from './chip-text.ts'
 import { unchangedDraft } from './draft-submission.ts'
 import { ChipTarget } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
-import { blankNewChatDraft, NewChatDraft, newChatTarget } from './new-chat-draft.ts'
+import { blankNewChatDraft, groupDraftKey, NewChatDraft, newChatTarget } from './new-chat-draft.ts'
 import { blankDraft } from './thread-draft.ts'
 import type { ThreadDraft } from './thread-draft.ts'
 
@@ -46,10 +46,15 @@ const savedDraftPrefix = 'harness/drafts/'
 
 export const newChatDraftKey = 'harness/new-chat-draft'
 
+const groupDraftPrefix = `${newChatDraftKey}/`
+
+export const isNewChatDraftKey = (key: string) =>
+  key === newChatDraftKey || key.startsWith(groupDraftPrefix)
+
 const legacyDraftsKey = 'harness/drafts'
 
 export const isSavedDraftKey = (key: string) =>
-  key === newChatDraftKey || key === legacyDraftsKey || key.startsWith(savedDraftPrefix)
+  isNewChatDraftKey(key) || key === legacyDraftsKey || key.startsWith(savedDraftPrefix)
 
 const savedDraftLimit = 50
 
@@ -79,7 +84,33 @@ export const loadNewChatDraft = Effect.gen(function* () {
   const store = KeyValueStore.toSchemaStore(yield* KeyValueStore.KeyValueStore, SavedNewChatDraft)
   const saved = yield* Effect.orElseSucceed(store.get(newChatDraftKey), Option.none)
 
-  return Option.isSome(saved) ? { ...blankNewChatDraft, ...saved.value } : null
+  return Option.isSome(saved) && saved.value.group === undefined
+    ? { ...blankNewChatDraft, ...saved.value }
+    : null
+})
+
+export const loadGroupDrafts = Effect.gen(function* () {
+  const store = KeyValueStore.prefix(yield* KeyValueStore.KeyValueStore, groupDraftPrefix)
+  const drafts = KeyValueStore.toSchemaStore(store, SavedNewChatDraft)
+  const keys = yield* Effect.orElseSucceed(drafts.keys, (): ReadonlyArray<string> => [])
+
+  const loaded = yield* Effect.forEach(keys, (key) =>
+    Effect.gen(function* () {
+      const saved = yield* Effect.orElseSucceed(drafts.get(key), Option.none)
+
+      if (Option.isNone(saved)) {
+        return []
+      }
+
+      const { project, group } = saved.value
+
+      return project && group && key === groupDraftKey(project, group)
+        ? [{ ...blankNewChatDraft, ...saved.value }]
+        : []
+    }),
+  )
+
+  return loaded.flat()
 })
 
 const StoredNewChatDraft = Schema.Struct({
@@ -87,7 +118,9 @@ const StoredNewChatDraft = Schema.Struct({
   version: Schema.String,
 })
 
-const withDraftLock = (write: Effect.Effect<void, 'Unsaved'>) =>
+const DraftWriteFailure = Schema.Literals(['Unsaved', 'NewerKept'])
+
+const withDraftLock = (write: Effect.Effect<void, typeof DraftWriteFailure.Type>) =>
   typeof navigator === 'undefined' || !navigator.locks
     ? write
     : Effect.tryPromise({
@@ -101,42 +134,63 @@ const withDraftLock = (write: Effect.Effect<void, 'Unsaved'>) =>
 export class SaveNewChatDraft extends Command.Service<SaveNewChatDraft>()(
   'workspace/SaveNewChatDraft',
   {
-    args: { draft: Schema.NullOr(SavedNewChatDraft) },
-    error: Schema.Literal('Unsaved'),
+    args: {
+      draft: Schema.NullOr(SavedNewChatDraft),
+      key: Schema.String,
+      discard: Schema.optionalKey(Schema.Literal(true)),
+    },
+    error: DraftWriteFailure,
     mode: 'queue',
+    group: ['key'],
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.map(KeyValueStore.KeyValueStore, (store) => {
       const drafts = KeyValueStore.toSchemaStore(store, StoredNewChatDraft)
 
-      return ({ draft }) =>
+      return ({ draft, key, discard }) =>
         (draft === null
-          ? drafts.remove(newChatDraftKey)
-          : drafts.set(newChatDraftKey, { ...draft, version: crypto.randomUUID() })
+          ? drafts.remove(key)
+          : drafts.set(key, { ...draft, version: crypto.randomUUID() })
         ).pipe(
+          Effect.andThen(
+            discard ? Effect.map(store.keys, (keys) => keys.includes(key)) : Effect.succeed(false),
+          ),
           Effect.mapError(() => 'Unsaved' as const),
+          Effect.flatMap((kept) => (kept ? Effect.fail('NewerKept' as const) : Effect.void)),
           withDraftLock,
         )
     }),
   )
 }
 
-export const saveNewChatDraft = (current: NewChatDraft | null) => {
+const savedChat = (current: NewChatDraft | null) => {
   const message = current && savedMessage(current.message)
 
-  const draft =
-    current && message && message.text.trim() !== ''
-      ? {
-          ...Struct.pick(current, Struct.keys(newChatTarget)),
-          message,
-          settings: current.settings,
-          ...(current.submitted?.text === current.message.text && { submitted: current.submitted }),
-        }
-      : null
-
-  return SaveNewChatDraft.make({ draft })
+  return current && message && message.text.trim() !== ''
+    ? {
+        ...Struct.pick(current, Struct.keys(newChatTarget)),
+        message,
+        settings: current.settings,
+        ...(current.submitted?.text === current.message.text && { submitted: current.submitted }),
+      }
+    : null
 }
+
+export const saveNewChatDraft = (current: NewChatDraft | null, clearedGroup?: string) => {
+  const group =
+    current?.group === undefined
+      ? clearedGroup
+      : groupDraftKey(current.project ?? '', current.group)
+
+  return SaveNewChatDraft.make({
+    draft: savedChat(current),
+    key: group === undefined ? newChatDraftKey : groupDraftPrefix + group,
+  })
+}
+
+export const discardGroupDraft = (group: string) =>
+  SaveNewChatDraft.make({ draft: null, key: groupDraftPrefix + group, discard: true })
 
 export const sameSavedDraft = Schema.toEquivalence(SavedDraft)
 

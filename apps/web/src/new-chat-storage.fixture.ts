@@ -3,8 +3,10 @@ import { Effect, Layer } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 
 import { openAccess, storeAccess } from './Access.ts'
-import { blankNewChatDraft } from './workspace/new-chat-draft.ts'
+import { blankNewChatDraft, groupDraftKey } from './workspace/new-chat-draft.ts'
 import {
+  discardGroupDraft,
+  loadGroupDrafts,
   loadNewChatDraft,
   loadSavedDrafts,
   SaveDraft,
@@ -35,12 +37,20 @@ export const openTab = (session?: string, workspace?: string) => {
       }).effect.pipe(Effect.provide(SaveDraft.layer), Effect.provide(store), Effect.runPromise)
     },
     load: () => loadNewChatDraft.pipe(Effect.provide(store), Effect.runPromise),
-    save: (text: string | null) =>
+    loadGroups: () => loadGroupDrafts.pipe(Effect.provide(store), Effect.runPromise),
+    discard: ({ project, group }: { readonly project: string; readonly group: string }) =>
+      discardGroupDraft(groupDraftKey(project, group)).effect.pipe(
+        Effect.match({ onSuccess: () => 'Discarded', onFailure: (failure) => failure }),
+        Effect.provide(layer),
+        Effect.runPromise,
+      ),
+    save: (text: string | null, target?: { readonly project: string; readonly group: string }) =>
       saveNewChatDraft(
         text === null
           ? null
           : {
               ...blankNewChatDraft,
+              ...target,
               message: { text, mentions: [] },
             },
       ).effect.pipe(Effect.provide(layer), Effect.runPromise),

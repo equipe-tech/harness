@@ -1,16 +1,19 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
-import { Schema } from 'effect'
+import { Array as Arr, Order, Schema } from 'effect'
 
 import type { ArchiveChange } from './components/ThreadArchive.ts'
-import { isArchived, isWorker, pinnedFirst } from './thread-summary.ts'
+import type { AttentionStep, InboxFilter } from './inbox.ts'
+import { isArchived, isWorker, needsAttention, pinnedFirst } from './thread-summary.ts'
 
 export const ThreadStep = Schema.Literals(['Previous', 'Next'])
 
 type ThreadStep = typeof ThreadStep.Type
 
 type SidebarOrderState = {
-  readonly view: 'Threads' | 'Activity' | 'Archived'
+  readonly view: 'Threads' | 'Inbox' | 'Activity' | 'Archived'
+  readonly inboxFilter?: InboxFilter
+  readonly selected?: ThreadId | null
   readonly collapsed: ReadonlyArray<string>
   readonly search: string | null
   readonly archives?: Readonly<Record<string, ArchiveChange>>
@@ -23,6 +26,25 @@ const statuses: ReadonlyArray<ThreadSummary['status']> = [
   'Done',
   'Idle',
 ]
+
+export const inboxCount = (threads: ReadonlyArray<ThreadSummary>, seen: ThreadId | null) =>
+  Arr.countBy(
+    threads,
+    (thread) => needsAttention(thread) && (thread.status === 'Waiting' || thread.id !== seen),
+  )
+
+export const attentionQueue = (threads: ReadonlyArray<ThreadSummary>) =>
+  threads
+    .filter(needsAttention)
+    .sort(
+      (left, right) =>
+        statuses.indexOf(left.status) - statuses.indexOf(right.status) ||
+        (left.lastActivityAt ?? 0) - (right.lastActivityAt ?? 0) ||
+        Order.String(left.id, right.id),
+    )
+
+export const filteredInbox = (queue: ReadonlyArray<ThreadSummary>, filter: InboxFilter = 'All') =>
+  filter === 'All' ? queue : queue.filter((thread) => thread.status === filter)
 
 export const sidebarLists = ({ threads }: Workspace, archives: SidebarOrderState['archives']) => {
   const live: Array<ThreadSummary> = []
@@ -54,6 +76,9 @@ export const sidebarLists = ({ threads }: Workspace, archives: SidebarOrderState
 
 type Section = {
   readonly key: string
+  readonly project: string
+  readonly groupId: string | null
+  readonly members: ReadonlyArray<ThreadSummary>
   readonly name: string
   readonly count: number
   readonly collapsed: boolean
@@ -68,17 +93,23 @@ const threadGroup = (
   id: string,
   rows: ReadonlyArray<ThreadSummary>,
   hidden: ReadonlySet<string>,
+  selected: ThreadId | null,
 ): Section => {
   const key = groupKey(project, id)
   const collapsed = hidden.has(key)
 
   return {
     key,
+    project,
+    groupId: id,
+    members: rows,
     name: rows[0]?.group?.name ?? id,
     count: rows.length,
     collapsed,
     subgroup: true,
-    threads: collapsed ? [] : rows.filter((thread) => thread.pinnedAt === undefined),
+    threads: rows.filter(
+      (thread) => thread.pinnedAt === undefined && (!collapsed || thread.id === selected),
+    ),
   }
 }
 
@@ -86,6 +117,7 @@ export const projectGroups = (
   threads: ReadonlyArray<ThreadSummary>,
   preview: boolean,
   collapsed: ReadonlyArray<string>,
+  selected: ThreadId | null = null,
 ) => {
   const sections: Array<Section> = []
   const hidden = new Set(collapsed)
@@ -97,6 +129,9 @@ export const projectGroups = (
 
     sections.push({
       key: project,
+      project,
+      groupId: null,
+      members,
       name: members[0]?.projectName ?? project,
       count: members.length,
       collapsed: closed,
@@ -104,15 +139,24 @@ export const projectGroups = (
       threads: ordered.filter(
         (thread) =>
           thread.group === undefined ||
-          (thread.pinnedAt !== undefined && !hidden.has(groupKey(project, thread.group.id))),
+          (thread.pinnedAt !== undefined &&
+            (thread.id === selected || !hidden.has(groupKey(project, thread.group.id)))),
       ),
     })
 
+    const subgroups: Array<Section> = []
+
     for (const [id, rows] of groups) {
       if (id !== undefined) {
-        sections.push(threadGroup(project, id, rows, hidden))
+        subgroups.push(threadGroup(project, id, rows, hidden, selected))
       }
     }
+
+    sections.push(
+      ...subgroups.sort(
+        (left, right) => Order.String(left.name, right.name) || Order.String(left.key, right.key),
+      ),
+    )
   }
 
   return sections
@@ -147,9 +191,11 @@ export const sidebarOrder = (workspace: Workspace, state: SidebarOrderState) => 
 
   switch (state.view) {
     case 'Threads':
-      return projectGroups(live, workspace.preview, state.collapsed).flatMap(
+      return projectGroups(live, workspace.preview, state.collapsed, state.selected).flatMap(
         (group) => group.threads,
       )
+    case 'Inbox':
+      return filteredInbox(attentionQueue(live), state.inboxFilter)
     case 'Activity':
       return statusGroups(live).flatMap((group) => group.threads)
     case 'Archived':
@@ -169,4 +215,18 @@ export const adjacentThread = (
   }
 
   return threads[step === 'Next' ? index + 1 : index - 1]?.id
+}
+
+export const attentionTarget = (
+  queue: ReadonlyArray<ThreadSummary>,
+  selected: ThreadId | null,
+  step: AttentionStep,
+) => {
+  const filter = step === 'Waiting' ? 'Waiting' : step === 'Unread' ? 'Done' : 'All'
+  const threads = filteredInbox(queue, filter)
+  const direction = step === 'Previous' ? 'Previous' : 'Next'
+  const edge = direction === 'Next' ? threads[0] : threads.at(-1)
+  const id = adjacentThread(threads, selected, direction) ?? edge?.id
+
+  return id === selected ? undefined : id
 }

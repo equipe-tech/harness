@@ -65,6 +65,14 @@ const readSnapshot = (
     : thread
 }
 
+const failureReadSnapshot = (
+  thread: Watched,
+  { id, sequence, unseenFailure }: Extract<ThreadFrame, { _tag: 'FailureRead' }>,
+): Watched =>
+  thread.id === id && thread.sequence === sequence && thread.alert?.kind === 'Failed'
+    ? { ...thread, unseenFailure }
+    : thread
+
 export const applyThreadFrame = (
   thread: Watched | undefined,
   frame: ThreadFrame,
@@ -84,6 +92,10 @@ export const applyThreadFrame = (
 
   if (frame._tag === 'Metadata') {
     return readSnapshot(thread, frame)
+  }
+
+  if (frame._tag === 'FailureRead') {
+    return failureReadSnapshot(thread, frame)
   }
 
   const { streaming = '', ...detail } = thread

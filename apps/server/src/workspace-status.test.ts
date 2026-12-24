@@ -106,7 +106,7 @@ test('publishes a repeated startup failure even when the watcher misses the runn
           ThreadCatalog,
         )
 
-        yield* starts.reserve(request)
+        expect(yield* starts.reserve(request)).toEqual({ _tag: 'Start', id })
 
         yield* starts.settle(id, 'BranchNameConflict')
 

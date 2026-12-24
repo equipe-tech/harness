@@ -13,11 +13,18 @@ import {
   threadListed,
 } from './app-queries.ts'
 import { isComposing } from './app-sheet.ts'
+import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { linkedThread } from './app-thread-links.ts'
 import { leftThread } from './workspace/pull-request-state.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
-import { adjacentThread, sidebarOrder } from './workspace/sidebar-order.ts'
+import {
+  adjacentThread,
+  attentionQueue,
+  attentionTarget,
+  sidebarLists,
+  sidebarOrder,
+} from './workspace/sidebar-order.ts'
 import { deletingThread, openedThreadChanges } from './workspace/thread-changes.ts'
 import { isArchived, isWorker } from './workspace/thread-summary.ts'
 import { closedPanel } from './workspace/worker-panel.ts'
@@ -35,13 +42,14 @@ export const navigated = {
   archiveRecovery: null,
 }
 
-export const openedChat = (queries: Queries, project: string | undefined, sending = false) => ({
+export const openedChat = (queries: Queries, project: string | undefined, restart = false) => ({
   composing: true,
   previousThread: shownThread(queries.thread),
   hoveredThread: null,
   archiveRecovery: null,
   chatProject: project ?? null,
-  chatStart: (start: number) => (project === undefined && !sending ? start : start + 1),
+  chatGroup: null,
+  chatStart: (start: number) => (project === undefined && !restart ? start : start + 1),
   panelOpen: false,
   search: null,
   workerPanel: closedPanel,
@@ -51,6 +59,7 @@ export const openedChat = (queries: Queries, project: string | undefined, sendin
 })
 
 const openedThread = (queries: Queries, id: ThreadId | null) => ({
+  heldUnread: null,
   threadChanges: (changes: AppModel['threadChanges']) => openedThreadChanges(changes, id),
   selected: id,
   threadGeneration: (current: number) =>
@@ -71,7 +80,11 @@ const openedThread = (queries: Queries, id: ThreadId | null) => ({
   pullRequests: leftThread,
 })
 
-const shownThreadId = (workspace: WorkspaceResult, model: AppModel, initial: ThreadId | null) => {
+export const shownThreadId = (
+  workspace: WorkspaceResult,
+  model: AppModel,
+  initial: ThreadId | null,
+) => {
   const selected = selectedId(workspace, model, initial) ?? null
 
   return isComposing(workspace, model.composing, selected) ? null : selected
@@ -82,7 +95,11 @@ const shownSidebarOrder = (
   thread: Queries['thread'],
   model: AppModel,
   selected: ThreadId | null,
-) => sidebarOrder(liveSidebar(workspace, thread, selected, model.threadChanges), model)
+) =>
+  sidebarOrder(liveSidebar(workspace, thread, selected, model.threadChanges), {
+    ...model,
+    selected: model.composing && !workspace.preview ? null : selected,
+  })
 
 const successor = (
   workspace: Workspace,
@@ -276,7 +293,31 @@ const steppedThread = AppDef.update('SteppedThread', ($, { step }) => {
       )
 })
 
+const steppedAttention = AppDef.update('SteppedAttention', ($, { step }) => {
+  const { workspace, thread } = $.queries
+
+  if (!AsyncResult.isSuccess(workspace)) {
+    return $.model
+  }
+
+  const selected = shownThreadId(workspace, $.model, $.props.selected)
+  const sidebar = liveSidebar(workspace.value, thread, selected, $.model.threadChanges)
+  const { live } = sidebarLists(sidebar, $.model.archives)
+
+  const id = attentionTarget(
+    attentionQueue(live),
+    $.model.settings === null ? selected : null,
+    step,
+  )
+
+  return id === undefined ? $.model : pickedThread($, AppMessage.PickedThread({ id }))
+})
+
 export const threadNavigationUpdates = {
+  FilteredInbox: AppDef.update('FilteredInbox', ($, { filter }) =>
+    $.evolve({ inboxFilter: filter }),
+  ),
+  SteppedAttention: steppedAttention,
   HoveredThread: AppDef.update('HoveredThread', ($, { id }) => $.evolve({ hoveredThread: id })),
   ExpiredPreviousThread: AppDef.update('ExpiredPreviousThread', ($, { id }) =>
     $.model.previousThread === id ? $.evolve({ previousThread: null }) : $.model,

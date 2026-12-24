@@ -22,5 +22,6 @@ export class WorkspaceError extends Schema.TaggedError<WorkspaceError>()('Worksp
     'Archived',
     'OpenRun',
     'DeletionChanged',
+    'ServerOutdated',
   ]),
 }) {}

@@ -11,6 +11,8 @@ import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
 import type { InlineRename } from '../inline-rename.ts'
 import { badgeLabel } from '../pull-request-label.ts'
+import { selectableThread } from '../sidebar-selection.ts'
+import type { SidebarSelection } from '../sidebar-selection.ts'
 import { threadActionFailureText } from '../thread-organization.ts'
 import type { ThreadAction, ThreadActionFailure, ThreadMenu } from '../thread-organization.ts'
 import { activityAge, archiveState, isArchived } from '../thread-summary.ts'
@@ -20,9 +22,11 @@ import type { ArchiveChange } from './ThreadArchive.ts'
 import { threadRowMenu } from './ThreadRowMenu.ts'
 
 export type ThreadRowState = {
+  readonly dragProjects?: ReadonlySet<string>
   readonly archives: Readonly<Record<string, ArchiveChange>>
   readonly sidebarNow: number | null
   readonly selected: ThreadId | null
+  readonly selection?: SidebarSelection | null
   readonly threadMenu: ThreadMenu | null
   readonly threadRename: InlineRename | null
   readonly threadActionFailure: ThreadActionFailure | null
@@ -31,6 +35,9 @@ export type ThreadRowState = {
 
 export type ThreadRowActions<M> = {
   readonly pickedThread: (id: ThreadId) => M
+  readonly pickSelection?: (id: ThreadId, mode: 'Toggle' | 'Range') => M
+  readonly groupAction?: (id: ThreadId, action: 'Move' | 'Remove') => M
+  readonly groupingDisabled?: boolean
   readonly hoveredThread: (id: ThreadId | null) => M
   readonly archivedThread: ((id: ThreadId) => M) | false
   readonly unarchivedThread: ((id: ThreadId) => M) | false
@@ -55,6 +62,60 @@ const avatar = <M>(h: Html.H<M>, thread: ThreadSummary) =>
     .class('avatar')
     .attr('aria-hidden', 'true')
     .children(thread.projectName.slice(0, 1).toUpperCase())
+
+type PickState = 'Available' | 'Picked' | 'Unpicked' | null
+
+const pickState = (thread: ThreadSummary, selection: ThreadRowState['selection']): PickState => {
+  if (!selectableThread(thread) || (selection && selection.project !== thread.project)) {
+    return null
+  }
+
+  if (!selection) {
+    return 'Available'
+  }
+
+  return selection.expectedMemberships.some((entry) => entry.thread === thread.id)
+    ? 'Picked'
+    : 'Unpicked'
+}
+
+const activateRow =
+  <M>(thread: ThreadSummary, actions: ThreadRowActions<M>, pick: PickState) =>
+  ({ meta, ctrl, shift }: Html.PointerPayload) => {
+    if (actions.pickSelection && (meta || ctrl || shift)) {
+      return pick === null
+        ? undefined
+        : actions.pickSelection(thread.id, shift ? 'Range' : 'Toggle')
+    }
+
+    return actions.pickedThread(thread.id)
+  }
+
+const pickButton = <M>(
+  h: Html.H<M>,
+  thread: ThreadSummary,
+  pick: PickState,
+  { pickSelection: select, groupingDisabled = false }: ThreadRowActions<M>,
+) => {
+  if (!select || pick === null) {
+    return null
+  }
+
+  const pressed = pick === 'Picked'
+
+  return h.button
+    .class('thread-pick')
+    .attrs({
+      type: 'button',
+      'aria-label': `Select ${thread.title}`,
+      'aria-pressed': pressed ? 'true' : 'false',
+      'data-selecting': pick === 'Available' ? undefined : '',
+      title: pressed ? 'Deselect thread' : 'Select thread',
+    })
+    .disabled(groupingDisabled)
+    .on('click', ({ shift }) => select(thread.id, shift ? 'Range' : 'Toggle'))
+    .children(icon(h, pressed ? 'check' : 'circle'))
+}
 
 const archiveButton = <M>(h: Html.H<M>, thread: ThreadSummary, actions: ThreadRowActions<M>) => {
   const archived = isArchived(thread)
@@ -81,6 +142,7 @@ const rowActions = <M>(
   menu: ThreadMenu | null,
   actions: ThreadRowActions<M>,
   archiveDisabled: boolean,
+  pick: PickState,
 ) => {
   const archive = archiveDisabled ? null : archiveButton(h, thread, actions)
   const changedMenu = actions.changedThreadMenu
@@ -89,10 +151,13 @@ const rowActions = <M>(
     changedMenu !== false &&
     threadRowMenu(
       h,
-      { thread, menu, archiveDisabled },
+      { thread, menu, archiveDisabled, picked: pick === 'Picked' },
       {
         changedOpen: (open) => changedMenu(thread.id, open),
         picked: (action) => actions.pickedThreadAction(thread.id, action),
+        toggle: pick === null ? undefined : actions.pickSelection?.(thread.id, 'Toggle'),
+        groupAction: actions.groupAction,
+        groupingDisabled: actions.groupingDisabled,
         archived: actions.archivedThread,
         unarchived: actions.unarchivedThread,
         deleted: actions.deletedThread,
@@ -116,6 +181,8 @@ const item = <M>(
     .class(tree ? 'thread-item tree-row' : 'thread-item activity-row')
     .attrs({
       'data-sidebar-key': `thread:${thread.id}`,
+      'data-thread-id': thread.id,
+      'data-project': thread.project,
       'aria-posinset': String(position),
       'aria-setsize': String(count),
     })
@@ -153,12 +220,19 @@ const actionFailure = <M>(h: Html.H<M>, failure: ThreadActionFailure | null) =>
   failure !== null &&
   h.p.class('thread-row-error').attr('role', 'alert').children(threadActionFailureText(failure))
 
+const dragAttributes = (thread: ThreadSummary, enabled: boolean | undefined) =>
+  enabled && selectableThread(thread)
+    ? { draggable: 'true' as const, 'data-drag-thread': thread.id }
+    : {}
+
 const listedRow = <M>(
   h: Html.H<M>,
   thread: ThreadSummary,
   actions: ThreadRowActions<M>,
   tree: boolean,
+  draggable: boolean | undefined,
   selected: boolean,
+  pick: PickState,
   age: string | null,
   menu: ThreadMenu | null,
   failure: ThreadActionFailure | null,
@@ -189,11 +263,12 @@ const listedRow = <M>(
         .class('thread-row')
         .attrs({
           type: 'button',
+          ...dragAttributes(thread, draggable),
           'aria-current': selected ? 'true' : 'false',
           'data-status': thread.status,
           title: `${title} (${described})`,
         })
-        .on('click', actions.pickedThread(thread.id))
+        .on('click', activateRow(thread, actions, pick))
         .children(
           tree && h.span.class('tree-branch').attr('aria-hidden', 'true'),
           providerIcon(h, thread.provider),
@@ -203,7 +278,8 @@ const listedRow = <M>(
             ? [thread.status === 'Idle' ? time : threadStatus(h, thread.status)]
             : [time, avatar(h, thread)]),
         ),
-      !thread.starting && rowActions(h, thread, menu, actions, archiveDisabled),
+      pickButton(h, thread, pick, actions),
+      !thread.starting && rowActions(h, thread, menu, actions, archiveDisabled, pick),
       actionFailure(h, failure),
     )
 }
@@ -224,7 +300,9 @@ export const threadRow = <M>(
         thread,
         actions,
         tree,
+        state.dragProjects?.has(thread.project),
         state.selected === thread.id,
+        pickState(thread, state.selection),
         tree && thread.status !== 'Idle' ? null : rowAge(thread, state.sidebarNow),
         state.threadMenu?.id === thread.id ? state.threadMenu : null,
         state.threadActionFailure?.id === thread.id ? state.threadActionFailure : null,

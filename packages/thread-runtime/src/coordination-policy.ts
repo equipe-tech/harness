@@ -11,8 +11,9 @@ export const requireMembers = Effect.fnUntraced(function* (
   project: string,
   ids: ReadonlyArray<ThreadId>,
 ) {
-  const members = yield* sql`
-    SELECT id FROM threads WHERE id IN ${sql.in(ids)} AND coordinator IS NULL
+  const members = yield* sql<{ readonly id: ThreadId; readonly groupId: string | null }>`
+    SELECT id, json_extract(thread_group, '$.id') AS groupId
+    FROM threads WHERE id IN ${sql.in(ids)} AND coordinator IS NULL
       AND COALESCE(project, cwd) = ${project} AND archived_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM thread_starts s WHERE s.id = threads.id)
   `
@@ -20,6 +21,8 @@ export const requireMembers = Effect.fnUntraced(function* (
   if (members.length !== ids.length) {
     return yield* invalidCoordination()
   }
+
+  return members
 })
 
 const requireEnabled = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, project: string) {

@@ -6,6 +6,7 @@ import type { CreateProject, ProjectCreation } from '@harness/contracts/project-
 import type { AccountSignIn, ProviderName } from '@harness/contracts/provider-account'
 import type { PullRequestBadge, ThreadEnvironment } from '@harness/contracts/pull-request'
 import {
+  threadFailureReadHeader,
   threadMetadataHeader,
   threadPatchHeader,
   threadRequestsHeader,
@@ -231,6 +232,21 @@ const workspaceSnapshots = (open: OpenWatch) =>
 export const workspaceFailure = (error: { readonly _tag: string }) =>
   error instanceof WorkspaceError ? error : new WorkspaceError({ reason: 'Unavailable' })
 
+const unknownRequest = (defect: unknown) =>
+  typeof defect === 'string' && defect.startsWith('Unknown request tag: ')
+
+export const requireServerSupport = <A, E extends { readonly _tag: string }, R>(
+  request: Effect.Effect<A, E, R>,
+) =>
+  request.pipe(
+    Effect.mapError(workspaceFailure),
+    Effect.catchDefect((defect) =>
+      Effect.fail(
+        new WorkspaceError({ reason: unknownRequest(defect) ? 'ServerOutdated' : 'Unavailable' }),
+      ),
+    ),
+  )
+
 export class ThreadWatch extends Context.Service<
   ThreadWatch,
   (id: ThreadId) => Stream.Stream<typeof WatchedThread.Type, WorkspaceError>
@@ -324,6 +340,7 @@ const threadSnapshots = (
           streamBufferSize: 0,
           headers: Headers.setAll(Headers.fromInput(headers), {
             [threadMetadataHeader]: '1',
+            [threadFailureReadHeader]: '1',
             [threadPatchHeader]: '1',
             [threadRequestsHeader]: '1',
           }),

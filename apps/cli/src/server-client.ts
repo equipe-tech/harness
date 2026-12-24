@@ -116,6 +116,7 @@ const reasons: Record<WorkspaceError['reason'], string> = {
   Archived: 'The thread was archived while the message was sent. Send it again.',
   OpenRun: 'The thread has an open run.',
   DeletionChanged: 'The thread changed after the deletion was confirmed.',
+  ServerOutdated: 'The Harness server is older than this client. Update it and retry.',
 }
 
 export const workspaceErrorMessage = ({ reason }: Pick<WorkspaceError, 'reason'>) => reasons[reason]

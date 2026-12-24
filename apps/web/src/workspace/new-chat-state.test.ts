@@ -42,6 +42,12 @@ test('does not retarget a restored draft when its project is no longer listed', 
   expect(chosenProject(data, draft, '/work/atlas')).toBeUndefined()
 })
 
+test('a missing project from a sidebar handoff never falls back to the first project', () => {
+  const opened = { project: null, pickedFor: '/work/removed', added: [] }
+
+  expect(chosenProject(data, opened, '/work/removed')).toBeUndefined()
+})
+
 test('starts in the current checkout of a repository without commits', () => {
   const model = {
     base: null,
