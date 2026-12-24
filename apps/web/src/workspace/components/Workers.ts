@@ -259,32 +259,36 @@ const overview = <M, R>(
   { workers, profiles, list, panel, now, markRead, environment }: PanelView<M, R>,
   actions: WorkerActions<M>,
 ) =>
-  h.div.class('worker-overview').children(
-    environment,
-    (workers.length > 0 || !list?.commands.length) &&
-      h.section.attr('aria-label', 'All workers').children(
-        overviewHeading(h, 'Workers', workers.length),
-        h.ul(
-          workers.map((worker) =>
-            workerRow(
-              h,
-              worker,
-              workerAge(worker, now),
-              false,
-              actions.openedWorker(worker.id),
-              profiles?.find(({ id }) => id === worker.id),
+  h.div
+    .class('worker-overview')
+    .children(
+      environment,
+      (workers.length > 0 || !list?.commands.length) &&
+        h.section
+          .attr('aria-label', 'All workers')
+          .children(
+            overviewHeading(h, 'Workers', workers.length),
+            h.ul(
+              workers.map((worker) =>
+                workerRow(
+                  h,
+                  worker,
+                  workerAge(worker, now),
+                  false,
+                  actions.openedWorker(worker.id),
+                  profiles.get(worker.id),
+                ),
+              ),
             ),
           ),
-        ),
-      ),
-    list && commandOverview(h, { list, panel, now, live: markRead }, actions),
-  )
+      list && commandOverview(h, { list, panel, now, live: markRead }, actions),
+    )
 
 type PanelView<M, R> = {
   readonly id: ThreadId
   readonly list: CommandList | null
   readonly workers: ReadonlyArray<ThreadSummary>
-  readonly profiles?: ReadonlyArray<WorkerProfile> | undefined
+  readonly profiles: ReadonlyMap<ThreadId, WorkerProfile>
   readonly panel: WorkerPanel
   readonly now: number | null
   readonly workspace: Result<unknown>
@@ -314,7 +318,7 @@ const workerHeader = <M, R>(
     return undefined
   }
 
-  const profile = profiles?.find(({ id }) => id === worker.id)
+  const profile = profiles.get(worker.id)
   const time = workerTrayTime(worker, now)
 
   return h.div
