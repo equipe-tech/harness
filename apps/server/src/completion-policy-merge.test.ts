@@ -101,12 +101,14 @@ test('later sweeps recover a merge time after a failed read and an answer withou
 
       yield* panel.until(({ pullRequests }) => pullRequests[0]?.pullRequest.mergedAt === 300)
 
-      expect(yield* policies.sweep()).toEqual([id])
-
       expect(github.queries).toEqual([
         { branches: [], numbers: [8] },
         { branches: [], numbers: [8] },
         { branches: [], numbers: [8] },
       ])
+
+      yield* service.refresh(id)
+
+      expect(yield* policies.sweep()).toEqual([id])
     }),
   ))
