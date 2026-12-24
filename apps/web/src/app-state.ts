@@ -197,7 +197,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   StoppedRun: { id: ThreadId, runId: RunId },
   FailedStop: { id: ThreadId, runId: RunId, reason: WorkspaceError.fields.reason },
   ChangedSettingsSave: { id: ThreadId, ...SettingsSave.fields },
-  RequestedArchive: { id: ThreadId },
+  RequestedArchive: { id: ThreadId, completedRevision: Schema.optionalKey(Schema.NonEmptyString) },
   ArchivedThread: {
     id: ThreadId,
     worktree: WorktreeOutcome,

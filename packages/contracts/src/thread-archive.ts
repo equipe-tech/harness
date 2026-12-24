@@ -3,6 +3,7 @@ import { Rpc } from 'effect/rpc'
 
 import { ThreadId } from './ids.ts'
 import { WorktreeOutcome } from './thread-deletion.ts'
+import { ThreadLifecycle } from './thread-lifecycle.ts'
 import { WorkspaceError } from './workspace-error.ts'
 
 const ArchiveRequest = Schema.Struct({
@@ -18,7 +19,10 @@ export const ArchiveResult = Schema.Union([
 export const UnarchiveResult = Schema.Union([Schema.Natural, Schema.Void])
 
 export const ArchiveThread = Rpc.make('ArchiveThread', {
-  payload: ArchiveRequest,
+  payload: Schema.Struct({
+    ...ArchiveRequest.fields,
+    completedRevision: Schema.optionalKey(ThreadLifecycle.fields.revision),
+  }),
   success: ArchiveResult,
   error: WorkspaceError,
 })

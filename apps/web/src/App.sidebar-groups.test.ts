@@ -261,7 +261,7 @@ test('archives only completed group members after review and rejects a reopened 
     .childEmit(Menu, groupMenu, MenuEvents.Picked({ value: 'ArchiveCompleted' }))
     .expectExact()
     .click(button('Confirm archive (1)'))
-    .expectExact(issued(ArchiveThread.make({ id: completed.id })))
+    .expectExact(issued(ArchiveThread.make({ id: completed.id, completedRevision: 'done-1' })))
 
   const stale = groupStory()
     .send(AppMessage.PickedGroupAction({ project, group: group.id, action: 'ArchiveCompleted' }))
@@ -305,8 +305,8 @@ test('reviews a completed-only group from a completed row without including anot
     .expectExact()
     .click(button('Confirm archive (2)'))
     .expectExact(
-      issued(ArchiveThread.make({ id: completed.id })),
-      issued(ArchiveThread.make({ id: second.id })),
+      issued(ArchiveThread.make({ id: completed.id, completedRevision: 'done-1' })),
+      issued(ArchiveThread.make({ id: second.id, completedRevision: 'second-1' })),
     )
 })
 

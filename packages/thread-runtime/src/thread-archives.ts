@@ -9,7 +9,13 @@ import type { SqlClient } from 'effect/sql'
 import { authorizeOrganization } from './coordination.ts'
 import { onFindError, onUpdateError } from './thread-catalog-error.ts'
 import type { ThreadCatalogError } from './thread-catalog-error.ts'
+import { ThreadDeletionChanged } from './thread-deletions.ts'
 import { storedThreadSettings, ThreadSettingsOpenRun } from './thread-settings.ts'
+
+export type ArchiveCondition = {
+  readonly source?: ThreadId | undefined
+  readonly completedRevision?: string | undefined
+}
 
 export const WorktreeRevision = Schema.Struct({
   path: Schema.NonEmptyString,
@@ -94,12 +100,29 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
 
   return {
     withWorkers: (id: ThreadId) => members(id).pipe(Effect.mapError(onFindError)),
-    archive: (id: ThreadId, at: number, checkout: string | null = null, source?: ThreadId) =>
+    archive: (
+      id: ThreadId,
+      at: number,
+      checkout: string | null = null,
+      { source, completedRevision }: ArchiveCondition = {},
+    ) =>
       sql
         .withTransaction(
           Effect.gen(function* () {
             if (source !== undefined) {
               yield* authorizeOrganization(sql, source, id)
+            }
+
+            if (completedRevision !== undefined) {
+              const completed = yield* sql`
+                SELECT 1 FROM threads WHERE id = ${id}
+                  AND json_extract(lifecycle, '$.state') = 'Completed'
+                  AND json_extract(lifecycle, '$.revision') = ${completedRevision}
+              `
+
+              if (completed.length === 0) {
+                return yield* new ThreadDeletionChanged()
+              }
             }
 
             yield* ensureEditable(id)
@@ -133,7 +156,9 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
         )
         .pipe(
           Effect.mapError((cause) =>
-            cause._tag === 'ThreadSettingsOpenRun' ? cause : onUpdateError(cause),
+            cause._tag === 'ThreadSettingsOpenRun' || cause._tag === 'ThreadDeletionChanged'
+              ? cause
+              : onUpdateError(cause),
           ),
         ),
     unarchive: (id: ThreadId) =>

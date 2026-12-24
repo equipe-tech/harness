@@ -14,7 +14,7 @@ import { buttonClass } from '#components/Button'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 
 export class ArchiveThread extends Command.Service<ArchiveThread>()('workspace/ArchiveThread', {
-  args: { id: ThreadId },
+  args: { id: ThreadId, completedRevision: Schema.optionalKey(Schema.NonEmptyString) },
   success: ArchiveResult,
   error: WorkspaceError,
 }) {
@@ -22,8 +22,10 @@ export class ArchiveThread extends Command.Service<ArchiveThread>()('workspace/A
     Effect.gen(function* () {
       const client = yield* WorkspaceClient
 
-      return ({ id }) =>
-        client.ArchiveThread({ id, withRevision: true }).pipe(Effect.mapError(workspaceFailure))
+      return (request) =>
+        client
+          .ArchiveThread({ ...request, withRevision: true })
+          .pipe(Effect.mapError(workspaceFailure))
     }),
   )
 }
