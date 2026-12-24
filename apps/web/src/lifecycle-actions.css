@@ -39,6 +39,9 @@
   max-width: min(480px, 100% - var(--space-6));
   border-radius: var(--rounded-control-lg);
   background: var(--surface-popover);
+}
+
+.lifecycle-line:not(:empty) {
   box-shadow:
     0 0 0 var(--edge-hairline-width) var(--elevation-2-ring),
     0 1px 2px var(--elevation-2-contact);
