@@ -5,7 +5,8 @@ import { Html } from 'effect/ui/html'
 import { releaseFollow } from '../timeline-follow.ts'
 import { timelineGlide } from '../timeline-glide.ts'
 import { isNearTimelineEnd, turnScrollTarget } from '../timeline-scroll.ts'
-import { HistoryWindow, renderedTurnsEvent, revealTurnEvent } from './HistoryWindow.ts'
+import { markCount, markOfTurn, turnAtOffset } from '../turn-rail.ts'
+import { renderedTurnsEvent, revealTurnEvent } from './HistoryWindow.ts'
 
 const Jump = Schema.Struct({ turn: Schema.Number, count: Schema.Number })
 
@@ -19,14 +20,26 @@ const TurnNavigatorProps = Schema.Struct({
   ),
 })
 
+const TurnsInView = Schema.Struct({
+  active: Schema.Number,
+  first: Schema.Number,
+  last: Schema.Number,
+})
+
 const TurnNavigatorModel = Schema.Struct({
-  active: Schema.NullOr(Schema.Number),
+  inView: Schema.NullOr(TurnsInView),
+  selected: Schema.NullOr(Schema.Number),
+  height: Schema.Number,
   jump: Schema.NullOr(Jump),
 })
 
-const TurnNavigatorMessage = UiSchema.TaggedEnum({
-  ReachedTurn: { turn: Schema.Number },
-  ClickedTurn: { turn: Schema.Number },
+export const TurnNavigatorMessage = UiSchema.TaggedEnum({
+  ReachedTurns: { inView: TurnsInView },
+  ResizedRail: { height: Schema.Number },
+  PointedRail: { offset: Schema.NullOr(Schema.Number) },
+  ClickedRail: { offset: Schema.NullOr(Schema.Number) },
+  MovedSelection: { by: Schema.Number },
+  ClearedSelection: {},
 })
 
 const readingLine = 1 / 3
@@ -88,12 +101,43 @@ const trackTurnJumps = (timeline: HTMLElement, signal: AbortSignal) => {
   }
 }
 
-const activeTurn = (timeline: HTMLElement) => {
-  const line = timeline.getBoundingClientRect().top + timeline.clientHeight * readingLine
-  const turns = [...timeline.querySelectorAll<HTMLElement>('[data-turn], [data-continued]')]
-  const turn = turns.findLast((node) => node.getBoundingClientRect().top <= line) ?? turns[0]
+const contentPadding = (timeline: HTMLElement) => {
+  const content = timeline.querySelector(':scope > .timeline-content')
 
-  return turn === undefined ? undefined : Number(turn.dataset['turn'] ?? turn.dataset['continued'])
+  if (content === null) {
+    return { start: 0, end: 0 }
+  }
+
+  const { paddingTop, paddingBottom } = getComputedStyle(content)
+
+  return { start: Number.parseFloat(paddingTop) || 0, end: Number.parseFloat(paddingBottom) || 0 }
+}
+
+const turnsInView = (timeline: HTMLElement): typeof TurnsInView.Type | undefined => {
+  const { top } = timeline.getBoundingClientRect()
+  const { start, end } = contentPadding(timeline)
+
+  const turns = [...timeline.querySelectorAll<HTMLElement>('[data-turn], [data-continued]')].map(
+    (node) => ({
+      turn: Number(node.dataset['turn'] ?? node.dataset['continued']),
+      top: node.getBoundingClientRect().top - top,
+    }),
+  )
+
+  const [earliest] = turns
+
+  if (earliest === undefined) {
+    return undefined
+  }
+
+  const turnAt = (line: number) => (turns.findLast((turn) => turn.top <= line) ?? earliest).turn
+  const active = turnAt(timeline.clientHeight * readingLine)
+
+  return {
+    active,
+    first: Math.min(turnAt(start + 1), active),
+    last: Math.max(turnAt(timeline.clientHeight - end), active),
+  }
 }
 
 const railTimeline = (rail: HTMLElement) =>
@@ -103,7 +147,7 @@ export const TrackTurns = Mount.makeStream(
   'TrackTurns',
   { args: { turns: Schema.Number, jump: Schema.NullOr(Jump) } },
   (rail: HTMLElement, initial, changes) =>
-    Stream.callback<number>((queue) =>
+    Stream.callback<typeof TurnsInView.Type>((queue) =>
       Effect.gen(function* () {
         const timeline = railTimeline(rail)
 
@@ -112,10 +156,10 @@ export const TrackTurns = Mount.makeStream(
         }
 
         const report = () => {
-          const turn = activeTurn(timeline)
+          const inView = turnsInView(timeline)
 
-          if (turn !== undefined) {
-            Queue.offerUnsafe(queue, turn)
+          if (inView !== undefined) {
+            Queue.offerUnsafe(queue, inView)
           }
         }
 
@@ -182,67 +226,213 @@ export const TrackTurns = Mount.makeStream(
     ).pipe(Stream.changes),
 )
 
+export const TrackRail = Mount.makeStream('TrackRail', {}, (rail: HTMLElement) =>
+  Stream.callback<typeof TurnNavigatorMessage.Type>((queue) =>
+    Effect.gen(function* () {
+      const nav = rail.parentElement
+
+      if (nav === null) {
+        return
+      }
+
+      const listening = new AbortController()
+      const { signal } = listening
+
+      const offsetOf = ({ clientY }: MouseEvent) => {
+        const { top, height } = rail.getBoundingClientRect()
+
+        return height === 0 ? null : (clientY - top) / height
+      }
+
+      const point = (event: PointerEvent) => {
+        if (event.buttons === 0) {
+          Queue.offerUnsafe(queue, TurnNavigatorMessage.PointedRail({ offset: offsetOf(event) }))
+        }
+      }
+
+      rail.addEventListener('pointermove', point, { passive: true, signal })
+
+      rail.addEventListener(
+        'pointerleave',
+        () => Queue.offerUnsafe(queue, TurnNavigatorMessage.PointedRail({ offset: null })),
+        { signal },
+      )
+
+      rail.addEventListener(
+        'click',
+        (event) => {
+          const offset = event.detail === 0 ? null : offsetOf(event)
+
+          Queue.offerUnsafe(queue, TurnNavigatorMessage.ClickedRail({ offset }))
+        },
+        { signal },
+      )
+
+      const resizes = new ResizeObserver(() =>
+        Queue.offerUnsafe(queue, TurnNavigatorMessage.ResizedRail({ height: nav.clientHeight })),
+      )
+
+      resizes.observe(nav)
+
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          listening.abort()
+
+          resizes.disconnect()
+        }),
+      )
+    }),
+  ),
+)
+
+const selectionSteps = new Map([
+  ['ArrowDown', 1],
+  ['ArrowRight', 1],
+  ['ArrowUp', -1],
+  ['ArrowLeft', -1],
+  ['PageDown', 10],
+  ['PageUp', -10],
+  ['Home', -Infinity],
+  ['End', Infinity],
+])
+
+const railKey = ({ key, alt, ctrl, meta, shift }: Html.KeyPayload) => {
+  const by = selectionSteps.get(key)
+
+  return by === undefined || alt || ctrl || meta || shift
+    ? undefined
+    : TurnNavigatorMessage.MovedSelection({ by })
+}
+
+const shownIndex = (
+  turns: typeof TurnNavigatorProps.Type.turns,
+  { selected, inView }: typeof TurnNavigatorModel.Type,
+) => {
+  const indices = turnIndices(turns)
+
+  return indices.get(selected ?? -1) ?? indices.get(inView?.active ?? -1) ?? turns.length - 1
+}
+
+const railMarks = (
+  turns: typeof TurnNavigatorProps.Type.turns,
+  model: typeof TurnNavigatorModel.Type,
+) => {
+  const { inView, selected, height } = model
+  const count = markCount(turns.length, height)
+  const indices = turnIndices(turns)
+
+  const markOf = (turn: number | undefined) =>
+    markOfTurn(indices.get(turn ?? -1) ?? turns.length - 1, turns.length, count)
+
+  const current = markOf(inView?.active)
+  const first = markOf(inView?.first)
+  const last = markOf(inView?.last)
+  const shown = markOfTurn(shownIndex(turns, model), turns.length, count)
+
+  return Array.from({ length: count }, (_, index) => {
+    const distance = Math.abs(index - shown)
+
+    return {
+      'data-visible': index >= first && index <= last ? '' : undefined,
+      'data-current': index === current ? '' : undefined,
+      'data-shown': distance === 0 ? '' : undefined,
+      'data-near': selected !== null && distance <= 2 ? String(distance) : undefined,
+    }
+  })
+}
+
 export const TurnNavigator = Html.component({
   name: 'TurnNavigator',
   props: TurnNavigatorProps,
   model: TurnNavigatorModel,
   message: TurnNavigatorMessage,
 }).make({
-  init: () => ({ active: null, jump: null }),
+  init: () => ({ inView: null, selected: null, height: 480, jump: null }),
   update: {
-    ReachedTurn: ($, { turn }) => $.evolve({ active: turn }),
-    ClickedTurn: ($, { turn }) =>
-      $.evolve({
-        active: turn,
-        jump: (jump) => ({ turn, count: (jump?.count ?? 0) + 1 }),
-      }),
+    ReachedTurns: ($, { inView }) => $.evolve({ inView }),
+    ResizedRail: ($, { height }) => $.evolve({ height }),
+    PointedRail: ($, { offset }) => {
+      const { turns } = $.props
+
+      return $.evolve({
+        selected:
+          offset === null ? null : (turns[turnAtOffset(offset, turns.length)]?.sequence ?? null),
+      })
+    },
+    MovedSelection: ($, { by }) => {
+      const { turns } = $.props
+      const index = Math.max(0, Math.min(turns.length - 1, shownIndex(turns, $.model) + by))
+
+      return $.evolve({ selected: turns[index]?.sequence ?? null })
+    },
+    ClearedSelection: ($) => $.evolve({ selected: null }),
+    ClickedRail: ($, { offset }) => {
+      const { turns } = $.props
+
+      const index =
+        offset === null ? shownIndex(turns, $.model) : turnAtOffset(offset, turns.length)
+
+      const turn = turns[index]?.sequence
+
+      return turn === undefined
+        ? $.model
+        : $.evolve({
+            selected: offset === null ? null : turn,
+            jump: (jump) => ({ turn, count: (jump?.count ?? 0) + 1 }),
+          })
+    },
   },
   view: (h, model) => {
     const { turns } = h.props
-    const active = model.active ?? turns.at(-1)?.sequence
+    const { selected, jump } = model
+    const shown = shownIndex(turns, model)
+    const turn = turns[shown]
+    const position = `${shown + 1} / ${turns.length}`
 
-    const nav = h.nav.class('turn-navigator').attr('aria-label', 'Turns')
-
-    const track = TrackTurns({ turns: turns.length, jump: model.jump }).pipe(
-      Mount.map((turn) => TurnNavigatorMessage.ReachedTurn({ turn })),
+    const track = TrackTurns({ turns: turns.length, jump }).pipe(
+      Mount.map((reached) => TurnNavigatorMessage.ReachedTurns({ inView: reached })),
     )
 
-    const dash = ({ sequence, prompt, reply }: (typeof turns)[number]) =>
-      h.button
-        .key(String(sequence))
-        .class('turn-dash')
-        .attrs({
-          type: 'button',
-          'aria-label': prompt,
-          'aria-current': sequence === active ? 'true' : undefined,
-        })
-        .on('click', TurnNavigatorMessage.ClickedTurn({ turn: sequence }))
-        .children(
-          h.span.class('turn-mark'),
-          h.span
-            .class('turn-preview')
-            .attr('aria-hidden', 'true')
-            .children(
-              h.span.class('turn-prompt').children(prompt),
-              reply !== null && h.span.class('turn-reply').children(reply),
+    return h.nav
+      .class('turn-navigator')
+      .attr('aria-label', 'Turns')
+      .onMount(track)
+      .children(
+        h.button
+          .class('turn-rail')
+          .attrs({
+            type: 'button',
+            role: 'slider',
+            'aria-label': 'Jump to turn',
+            'aria-orientation': 'vertical',
+            'aria-valuemin': '1',
+            'aria-valuemax': String(turns.length),
+            'aria-valuenow': String(shown + 1),
+            'aria-valuetext': `${position}: ${turn?.prompt ?? ''}`,
+            'data-selecting': selected === null ? undefined : '',
+          })
+          .onMount(TrackRail())
+          .on('keydown', railKey, { preventDefault: true })
+          .on('blur', TurnNavigatorMessage.ClearedSelection())
+          .children(
+            railMarks(turns, model).map((mark, index) =>
+              h.span.key(String(index)).class('turn-mark').attrs(mark),
             ),
-        )
-
-    if (turns.length <= 180) {
-      return nav.onMount(track).children(turns.map(dash))
-    }
-
-    return HistoryWindow(h, {
-      props: { kind: 'Rail', count: turns.length, active: turnIndices(turns).get(active ?? -1) },
-      view: ({ list, indices }) =>
-        list(nav).children(
-          h.span.attr('hidden', '').onMount(track),
-          indices.map((index) => {
-            const turn = turns[index]
-
-            return turn !== undefined && dash(turn)
-          }),
-        ),
-    })
+            turn !== undefined &&
+              h.span
+                .key('preview')
+                .class('turn-preview')
+                .attr('aria-hidden', 'true')
+                .children(
+                  h.span
+                    .class('turn-heading')
+                    .children(
+                      h.span.class('turn-prompt').children(turn.prompt),
+                      h.span.class('turn-position').children(position),
+                    ),
+                  turn.reply !== null && h.span.class('turn-reply').children(turn.reply),
+                ),
+          ),
+      )
   },
 })

@@ -8,13 +8,12 @@ import { canFoldThought } from './Thought.ts'
 const Indices = Schema.Array(Schema.Natural)
 
 const HistoryWindowProps = Schema.Struct({
-  kind: Schema.Literals(['History', 'Latest', 'Steps', 'Rail']),
+  kind: Schema.Literals(['History', 'Latest', 'Steps']),
   count: Schema.Natural,
   keys: Schema.optionalKey(Schema.Array(Schema.String)),
   entries: Schema.optionalKey(Schema.Array(Indices)),
   candidates: Schema.optionalKey(Indices),
   firstStep: Schema.optionalKey(Schema.Natural),
-  active: Schema.optional(Schema.Natural),
 })
 
 type Props = typeof HistoryWindowProps.Type
@@ -23,24 +22,22 @@ const HistoryWindowMessage = UiSchema.TaggedEnum({
   ChangedWindow: { indices: Indices },
 })
 
-const estimate = { History: 200, Latest: 200, Steps: 28, Rail: 4 }
+const estimate = { History: 200, Latest: 200, Steps: 28 }
 const overscan = 4
 
 const layout = ({ count, keys, kind }: Props): Virtualizer.Props => ({
   itemSize: estimate[kind],
   sizes: Array.from({ length: count }, () => estimate[kind]),
-  overscan: kind === 'Rail' ? 12 : overscan,
+  overscan,
   count,
   keys,
 })
 
-const withEdges = (indices: ReadonlyArray<number>, { count, active }: Props) =>
-  [...new Set([0, active ?? 0, ...indices.filter((index) => index < count), count - 1])].sort(
-    (a, b) => a - b,
-  )
+const withEdges = (indices: ReadonlyArray<number>, { count }: Props) =>
+  [...new Set([0, ...indices.filter((index) => index < count), count - 1])].sort((a, b) => a - b)
 
 const initialWindow = ({ count, kind, candidates = [] }: Props) => {
-  const size = Math.min(count, kind === 'Rail' ? 96 : 12)
+  const size = Math.min(count, 12)
   const start = kind === 'History' ? count - size : 0
 
   return [
