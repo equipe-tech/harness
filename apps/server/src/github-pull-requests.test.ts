@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import type { PullRequest } from '@harness/contracts/pull-request'
-import { Effect, FileSystem, Layer } from 'effect'
+import { Clock, Effect, FileSystem, Layer } from 'effect'
 
 import {
   checks,
@@ -52,6 +52,39 @@ test('reports the merge instant without substituting the last pull request updat
 
   expect(pullRequests.get(1)?.mergedAt).toBe(1_767_225_600_000)
   expect(pullRequests.get(2)?.mergedAt).toBeUndefined()
+})
+
+test('dates an observation after GitHub answers so a merge during the read is not in its future', async () => {
+  let now = Date.parse('2026-01-01T00:00:00Z')
+  const mergedAt = now + 1000
+  const pulls = [pull(1, { state: 'MERGED', mergedAt: '2026-01-01T00:00:01Z' })]
+
+  const state = world({
+    repositories: {
+      get 'team/app'() {
+        now = mergedAt + 500
+
+        return repository(pulls)
+      },
+    },
+  })
+
+  const { pullRequests } = await withGitHub(state, ({ service }) =>
+    Effect.gen(function* () {
+      const clock = Object.create(yield* Clock.Clock, {
+        currentTimeMillis: { value: Effect.sync(() => now) },
+      })
+
+      return yield* service
+        .observe(app, { branches: [], numbers: [1] })
+        .pipe(Effect.provideService(Clock.Clock, clock))
+    }),
+  )
+
+  expect(pullRequests.get(1)).toMatchObject({
+    mergedAt: 1_767_225_601_000,
+    observedAt: 1_767_225_601_500,
+  })
 })
 
 test('reports the latest run of each check instead of a run that was replaced', async () => {
