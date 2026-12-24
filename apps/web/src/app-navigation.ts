@@ -1,9 +1,15 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import type { NewChat, ThreadDetail, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type {
+  NewChat,
+  ThreadAlertPreview,
+  ThreadDetail,
+  WorkspaceError,
+} from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 
 import type { MentionSources } from './app-commands.ts'
-import { liveSidebar } from './app-queries.ts'
+import { inboxSheet, noTriage, triage } from './app-inbox-view.ts'
+import { liveSidebar, triageQueue } from './app-queries.ts'
 import { appSettingsMenu, appUsage, settingsSheet } from './app-settings.ts'
 import { isComposing, sheet } from './app-sheet.ts'
 import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
@@ -11,21 +17,23 @@ import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import type { ProjectSource } from './projects/project-sources.ts'
 import { sidebar } from './workspace/components/Sidebar.ts'
-import type { SidebarView } from './workspace/components/Sidebar.ts'
 import type { SidebarDrop } from './workspace/components/SidebarDrag.ts'
 import { sidebarGroups } from './workspace/components/SidebarGroups.ts'
 import { UpdatePill } from './workspace/components/UpdatePill.ts'
-import type { AttentionStep, InboxFilter } from './workspace/inbox.ts'
 import type { LifecycleAction } from './workspace/lifecycle-actions.ts'
 import type { GroupAction } from './workspace/sidebar-groups.ts'
+import type { SidebarShelf, SidebarView } from './workspace/sidebar-views.ts'
 import type { ThreadAction } from './workspace/thread-organization.ts'
 
 const sidebarActions = (preview: boolean) => ({
   pickedThread: (id: ThreadId) => AppMessage.PickedThread({ id }),
   hoveredThread: (id: ThreadId | null) => AppMessage.HoveredThread({ id }),
   switchedView: (view: SidebarView) => AppMessage.SwitchedView({ view }),
-  filteredInbox: (filter: InboxFilter) => AppMessage.FilteredInbox({ filter }),
-  steppedAttention: (step: AttentionStep) => AppMessage.SteppedAttention({ step }),
+  changedViewMenu: (open: boolean) => AppMessage.ChangedViewMenu({ open }),
+  toggledShelf: (shelf: SidebarShelf) => AppMessage.ToggledShelf({ shelf }),
+  showedMoreCompleted: AppMessage.ShowedMoreCompleted(),
+  openedInbox: AppMessage.OpenedInbox(),
+  closedInbox: AppMessage.ClosedInbox(),
   toggledProject: (project: string) => AppMessage.ToggledProject({ project }),
   changedSearch: (text: string) => AppMessage.ChangedSearch({ text }),
   toggledSearch: AppMessage.ToggledSearch(),
@@ -86,6 +94,8 @@ type Queries = {
 
 type Projects = AsyncResult.AsyncResult<NewChat, WorkspaceError>
 
+type Previews = AsyncResult.AsyncResult<ReadonlyArray<ThreadAlertPreview>, WorkspaceError>
+
 const settingsArea = (workspace: WorkspaceResult, state: AppModel) =>
   AsyncResult.isSuccess(workspace) ? state.settings : null
 
@@ -98,7 +108,12 @@ const updatePill = (h: H, { desktopUpdate }: AppModel) =>
 
 export const navigation = (
   h: H,
-  { workspace, thread, projects }: Queries & { readonly projects: Projects },
+  {
+    workspace,
+    thread,
+    projects,
+    previews = AsyncResult.initial(),
+  }: Queries & { readonly projects: Projects; readonly previews?: Previews },
   state: AppModel,
 ) => {
   const settings = settingsArea(workspace, state)
@@ -119,7 +134,10 @@ export const navigation = (
     {
       ...state,
       reconnecting: workspace.value.reconnecting === true,
-      ...(isComposing(workspace, state.composing, state.selected) && { selected: null }),
+      previews: AsyncResult.getOrElse(previews, () => []),
+      ...((state.inboxOpen || isComposing(workspace, state.composing, state.selected)) && {
+        selected: null,
+      }),
       noProjects: AsyncResult.isSuccess(projects) && projects.value.projects.length === 0,
     },
     workspace.value.preview ? previewActions : liveActions,
@@ -145,7 +163,9 @@ const displayedThread = (
     : thread
 
 export const content = (
-  h: H & { readonly queries: { readonly recentThread: RecentThread } },
+  h: H & {
+    readonly queries: { readonly recentThread: RecentThread; readonly inboxPreviews: Previews }
+  },
   { workspace, thread, ...sources }: Queries & MentionSources,
   state: AppModel,
   maximized: boolean,
@@ -153,10 +173,29 @@ export const content = (
   const settings = settingsArea(workspace, state)
   const shown = displayedThread({ workspace, thread }, h.queries.recentThread, state.selected)
 
+  const inbox = AsyncResult.isSuccess(workspace) && settings === null && state.inboxOpen
+
+  const queue = triageQueue({
+    model: state,
+    props: { selected: state.selected },
+    queries: { workspace, thread },
+  })
+
+  const composing = isComposing(workspace, state.composing, state.selected)
+  const controls = composing || inbox ? noTriage : triage(h, queue, state)
+
   return [
-    sheet(h, workspace, shown, state, sources)
+    sheet(h, workspace, shown, state, sources, controls)
       .key('sheet')
-      .attr('hidden', maximized || settings !== null ? '' : undefined),
+      .attr('hidden', maximized || inbox || settings !== null ? '' : undefined),
+    inbox &&
+      inboxSheet(
+        h,
+        liveSidebar(workspace.value, thread, state.selected, state.threadChanges),
+        queue,
+        AsyncResult.getOrElse(h.queries.inboxPreviews, () => []),
+        state,
+      ).key('inbox'),
     settings !== null && settingsSheet(h, settings, workspace, state).key('settings'),
   ]
 }

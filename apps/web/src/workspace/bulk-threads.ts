@@ -5,10 +5,11 @@ import { Schema } from 'effect'
 
 import type { AppModel } from '../app-state.ts'
 import type { WatchedWorkspace } from './services/WorkspaceClient.ts'
-import { attentionQueue, filteredInbox, sidebarLists } from './sidebar-order.ts'
+import { attentionQueue, sidebarLists } from './sidebar-order.ts'
 import { selectableThread, SidebarSelection } from './sidebar-selection.ts'
+import { isListView } from './sidebar-views.ts'
 import { threadReadRequest } from './thread-read.ts'
-import { archiveState, canMarkUnread, isLifecycleHidden } from './thread-summary.ts'
+import { archiveState, canMarkUnread } from './thread-summary.ts'
 
 export const BulkAction = Schema.Literals(['Pin', 'Unpin', 'MarkRead', 'MarkUnread', 'Archive'])
 
@@ -68,19 +69,14 @@ const blockedReason: Record<BulkAction, (row: ThreadSummary) => string | null> =
   Archive: (row) => (archiveState(row, undefined).archiveDisabled ? 'Run still open' : null),
 }
 
-const inView = (row: ThreadSummary, { view, search }: AppModel) => {
-  if (search !== null) {
+const inView = (row: ThreadSummary, { view, search, openShelves, selected }: AppModel) => {
+  const state = row.lifecycle?.state
+
+  if (search !== null || state === undefined || state === 'Active') {
     return true
   }
 
-  if (view === 'Completed' || view === 'Snoozed') {
-    return row.lifecycle?.state === view
-  }
-
-  return (
-    !isLifecycleHidden(row) ||
-    (view === 'Activity' && row.lifecycle?.state === 'Snoozed' && row.status === 'Running')
-  )
+  return isListView(view) && (openShelves.includes(state) || row.id === selected)
 }
 
 const matches = (
@@ -153,18 +149,12 @@ export const inboxReadPlan = (
   workspace: typeof WatchedWorkspace.Type,
   model: AppModel,
 ): BulkPlan | undefined => {
-  if (
-    model.view !== 'Inbox' ||
-    model.search !== null ||
-    model.selection ||
-    workspace.preview ||
-    workspace.reconnecting
-  ) {
+  if (!model.inboxOpen || model.selection || workspace.preview || workspace.reconnecting) {
     return undefined
   }
 
   const { live } = sidebarLists(workspace, model.archives)
-  const shown = filteredInbox(attentionQueue(live), model.inboxFilter)
+  const shown = attentionQueue(live)
   const busy = changeInProgress(model, 'Read')
 
   const items = shown.flatMap((row) => {

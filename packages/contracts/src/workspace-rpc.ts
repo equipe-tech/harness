@@ -67,9 +67,11 @@ const PendingQuestion = Schema.Struct({
 
 export type PendingQuestion = typeof PendingQuestion.Type
 
-export { ThreadAlertPreview, ThreadAlertPreviewKeys } from './thread-alert-preview.ts'
-
-export type { ThreadAlertPreviewKey } from './thread-alert-preview.ts'
+export {
+  ThreadAlertPreview,
+  ThreadAlertPreviewKey,
+  ThreadAlertPreviewKeys,
+} from './thread-alert-preview.ts'
 
 export { ThreadSummary, Workspace } from './workspace-sync.ts'
 

@@ -241,7 +241,7 @@ test('steps through Activity with the live status of the open thread', () => {
     status: 'Waiting',
   })
     .expectMount(blankEditor)
-    .click(HtmlLocator.role('button', { name: /^Activity/ }))
+    .childEmit(Menu, 'sidebar-view-menu', MenuEvents.Picked({ value: 'Activity' }))
     .fireDocument('keydown', { key: 'ArrowDown', alt: true })
     .expectExact(RememberThread.make({ id: done.id }))
 })

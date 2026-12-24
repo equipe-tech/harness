@@ -1,21 +1,50 @@
+import { ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
-
-export const InboxFilter = Schema.Literals(['All', 'Waiting', 'Failed', 'Done'])
-
-export type InboxFilter = typeof InboxFilter.Type
 
 const AttentionStep = Schema.Literals(['Previous', 'Next', 'Waiting', 'Unread'])
 
 export type AttentionStep = typeof AttentionStep.Type
 
+const KeptResult = Schema.Struct({
+  id: ThreadId,
+  status: Schema.Literals(['Done', 'Failed']),
+  alert: ThreadSummary.fields.alert,
+})
+
+export type KeptResult = typeof KeptResult.Type
+
+const PendingAnswer = Schema.Struct({
+  id: ThreadId,
+  toolCallId: ToolCallId,
+  next: Schema.NullOr(ThreadId),
+  navigation: Schema.Natural,
+})
+
 export const inboxMessages = {
-  FilteredInbox: { filter: InboxFilter },
+  OpenedInbox: {},
+  ClosedInbox: {},
+  PickedInboxThread: { id: ThreadId },
   SteppedAttention: { step: AttentionStep },
+  SubmittedAnswer: { id: ThreadId, toolCallId: ToolCallId },
+  SettledAnswer: { id: ThreadId, toolCallId: ToolCallId, accepted: Schema.Boolean },
 }
 
-export const inboxFields = { inboxFilter: InboxFilter }
+export const inboxFields = {
+  inboxOpen: Schema.Boolean,
+  keptResult: Schema.NullOr(KeptResult),
+  pendingAnswer: Schema.NullOr(PendingAnswer),
+}
 
-export const initialInbox = { inboxFilter: 'All' } as const
+export const initialInbox = { inboxOpen: false, keptResult: null, pendingAnswer: null }
+
+export const coversThread = ({
+  settings,
+  inboxOpen,
+}: {
+  readonly settings: unknown
+  readonly inboxOpen: boolean
+}) => settings !== null || inboxOpen
 
 export const attentionShortcuts = [
   { step: 'Previous', key: 'ArrowUp', label: 'Previous in queue' },

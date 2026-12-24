@@ -10,6 +10,7 @@ import { listedThread, selectedId, startingThread } from './app-queries.ts'
 import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { coversThread } from './workspace/inbox.ts'
 import { awaits, followedMerge, pullRequestKey } from './workspace/pull-request-state.ts'
 import type { PullRequestPanel, PullRequestRequest } from './workspace/pull-request-state.ts'
 import { PullRequestWatch } from './workspace/services/WorkspaceClient.ts'
@@ -42,8 +43,14 @@ const environmentSubscription = (id: ThreadId, attempt: number, generation: numb
     ),
   )
 
-const showsEnvironment = ({ settings, composing, workerPanel, pullRequests }: AppModel) =>
-  settings === null &&
+const showsEnvironment = ({
+  settings,
+  inboxOpen,
+  composing,
+  workerPanel,
+  pullRequests,
+}: AppModel) =>
+  !coversThread({ settings, inboxOpen }) &&
   !composing &&
   ((workerPanel.open && workerPanel.view === 'Overview') ||
     showsPullRequest(workerPanel) ||

@@ -5,7 +5,7 @@ import type {
   Workspace,
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
-import { Equal } from 'effect'
+import { Equal, Order } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 
 import { detailArgs, filesArgs } from './app-pull-request-queries.ts'
@@ -13,6 +13,7 @@ import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { isComposing } from './app-sheet.ts'
 import type { AppModel } from './app-state.ts'
 import { GetDiffFiles } from './queries/GetDiffFiles.ts'
+import { GetInboxPreviews } from './queries/GetInboxPreviews.ts'
 import { GetNewChat } from './queries/GetNewChat.ts'
 import { GetPullRequestDetail } from './queries/GetPullRequestDetail.ts'
 import { GetRecentThread } from './queries/GetRecentThread.ts'
@@ -21,6 +22,7 @@ import { ListSkills } from './queries/ListSkills.ts'
 import { fileSearchDebounce, SearchFiles } from './queries/SearchFiles.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { fileQuery } from './workspace/file-mentions.ts'
+import { attentionQueue, sidebarLists } from './workspace/sidebar-order.ts'
 import { listsSkills } from './workspace/skill-mentions.ts'
 import { changedWorkspace, deletingThread } from './workspace/thread-changes.ts'
 import { failureSeen, newerActivity } from './workspace/thread-read.ts'
@@ -201,6 +203,10 @@ export const workspaceQueries = {
     args: (scope: Selection) =>
       filesArgs(scope, selectedId(scope.queries.workspace, scope.model, scope.props.selected)),
   },
+  inboxPreviews: {
+    query: GetInboxPreviews,
+    args: (scope: QueueScope) => previewArgs(scope),
+  },
   files: {
     query: SearchFiles,
     dropPrevious: true as const,
@@ -228,6 +234,43 @@ export const workspaceQueries = {
       }
     }) => threadSkillList(model, queries.thread),
   },
+}
+
+type QueueScope = {
+  readonly model: AppModel
+  readonly props: { readonly selected: ThreadId | null }
+  readonly queries: { readonly workspace: WorkspaceResult; readonly thread: ThreadResult }
+}
+
+export const triageQueue = ({ model, props, queries: { workspace, thread } }: QueueScope) => {
+  if (!AsyncResult.isSuccess(workspace)) {
+    return []
+  }
+
+  const selected = selectedId(workspace, model, props.selected) ?? null
+  const shown = liveSidebar(workspace.value, thread, selected, model.threadChanges)
+
+  return attentionQueue(sidebarLists(shown, model.archives).live, model.keptResult)
+}
+
+const previewArgs = (scope: QueueScope) => {
+  const { model, queries } = scope
+
+  if (
+    (!model.inboxOpen && model.view !== 'Inbox') ||
+    !AsyncResult.isSuccess(queries.workspace) ||
+    queries.workspace.value.preview
+  ) {
+    return undefined
+  }
+
+  const keys = triageQueue(scope)
+    .flatMap(({ id, alert }) =>
+      alert && alert.kind !== 'Failed' ? [{ id, kind: alert.kind, sequence: alert.sequence }] : [],
+    )
+    .sort((left, right) => Order.String(left.id, right.id))
+
+  return keys.length > 0 ? { keys } : undefined
 }
 
 const threadSkillList = (

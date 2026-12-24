@@ -17,7 +17,7 @@ import { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
-import { accountGuidance, checkoutFailureText } from '../checkout-failure.ts'
+import { answerFailureText } from '../answer-failure.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { checkoutRecovery } from './CheckoutRecovery.ts'
 
@@ -58,27 +58,6 @@ type QuestionDraft = typeof QuestionDraft.Type
 
 const blankDraft: QuestionDraft = { choices: [], text: '' }
 
-type Reason = WorkspaceError['reason']
-
-const failureCopy = new Map<Reason, string>([
-  ['InvalidInput', 'This answer could not be accepted. The question may be closed.'],
-  ['InvalidSettings', 'Check this thread’s working folder and model settings before retrying.'],
-  ['InvalidAccount', accountGuidance],
-  ['Busy', 'This thread is busy. Try again in a moment.'],
-  ['Archived', 'Unarchive the thread before replying.'],
-  ['OpenRun', 'Another run is active. Wait for it to finish before retrying.'],
-  ['NotFound', 'This thread no longer exists.'],
-  ['Unauthorized', 'Unlock Harness again to answer.'],
-  ['ReadOnly', 'This workspace is read-only.'],
-])
-
-const failureText = (reason: Reason, dismissed: boolean) =>
-  checkoutFailureText(reason) ??
-  failureCopy.get(reason) ??
-  (dismissed
-    ? 'Could not dismiss the question. Try again.'
-    : 'Could not send the answer. Try again.')
-
 export const QuestionCardMessage = UiSchema.TaggedEnum({
   PickedTab: { index: Schema.Number },
   PickedOption: { label: Schema.String },
@@ -89,6 +68,11 @@ export const QuestionCardMessage = UiSchema.TaggedEnum({
   SettledAnswer: { inputId: InputId, failure: Schema.NullOr(WorkspaceError.fields.reason) },
 })
 
+export const QuestionCardEvents = UiSchema.TaggedEnum({
+  Submitted: {},
+  Settled: { accepted: Schema.Boolean },
+})
+
 const QuestionCardDef = Html.component({
   name: 'QuestionCard',
   props: Schema.Struct({
@@ -96,6 +80,7 @@ const QuestionCardDef = Html.component({
     toolCallId: ToolCallId,
     questions: Questions,
     live: Schema.Boolean,
+    next: Schema.optionalKey(Schema.String),
   }),
   model: Schema.Struct({
     active: Schema.Number,
@@ -106,6 +91,7 @@ const QuestionCardDef = Html.component({
     failure: Schema.NullOr(WorkspaceError.fields.reason),
   }),
   message: QuestionCardMessage,
+  events: QuestionCardEvents,
 })
 
 const draftAnswer = ({ choices, text }: QuestionDraft): QuestionAnswer => {
@@ -171,7 +157,7 @@ const tooLong = ({ questions }: Props, model: Model) =>
 
 const noticeOf = (props: Props, model: Model) => {
   if (model.failure !== null) {
-    return failureText(model.failure, model.dismissed)
+    return answerFailureText(model.failure, model.dismissed)
   }
 
   return tooLong(props, model) ? 'Shorten your answers to send them.' : undefined
@@ -242,9 +228,9 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
 
       const inputId = $.model.dismissed ? newInputId : ($.model.inputId ?? newInputId)
 
-      return $.evolve({ inputId, dismissed: false, sending: true, failure: null }).run(
-        answer($.props, inputId, reply),
-      )
+      return $.evolve({ inputId, dismissed: false, sending: true, failure: null })
+        .run(answer($.props, inputId, reply))
+        .emit(QuestionCardEvents.Submitted())
     },
     PressedDismiss: ($, { newInputId }) => {
       if (!$.props.live || $.model.sending) {
@@ -253,14 +239,16 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
 
       const inputId = $.model.dismissed ? ($.model.inputId ?? newInputId) : newInputId
 
-      return $.evolve({ inputId, dismissed: true, sending: true, failure: null }).run(
-        answer($.props, inputId, { _tag: 'Dismissed' }),
-      )
+      return $.evolve({ inputId, dismissed: true, sending: true, failure: null })
+        .run(answer($.props, inputId, { _tag: 'Dismissed' }))
+        .emit(QuestionCardEvents.Submitted())
     },
     SettledAnswer: ($, { inputId, failure }) =>
-      inputId !== $.model.inputId || failure === null
+      inputId !== $.model.inputId
         ? $.model
-        : $.evolve({ sending: false, failure }),
+        : $.evolve(failure === null ? {} : { sending: false, failure }).emit(
+            QuestionCardEvents.Settled({ accepted: failure === null }),
+          ),
   },
   view: (h, model) => {
     const { questions } = h.props
@@ -336,6 +324,9 @@ const questionPrompt = (h: H, question: Question) =>
         h.p.class('question-hint').children('Choose any that apply'),
     )
 
+const nextThread = (h: H, title: string | undefined) =>
+  title !== undefined && h.span.class('question-next').children(`Next: ${title}`)
+
 const questionActions = (h: H, props: Props, model: Model) => {
   const { live } = props
   const last = model.active === props.questions.length - 1
@@ -344,6 +335,7 @@ const questionActions = (h: H, props: Props, model: Model) => {
   const submitting = last && model.sending && !model.dismissed
 
   return h.div.class('question-actions').children(
+    nextThread(h, props.next),
     h.button
       .class(buttonClass({ variant: 'ghost' }))
       .attrs({ type: 'button', 'aria-busy': `${dismissing}` })

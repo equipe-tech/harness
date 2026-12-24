@@ -4,15 +4,18 @@ import { Html } from 'effect/ui/html'
 
 const initialCount = 32
 const initialRow = 32
+const initialDetail = 16
 
 const SidebarWindowProps = Schema.Struct({
   keys: Schema.Array(Schema.String),
   headings: Schema.Array(Schema.Number),
+  detailed: Schema.Array(Schema.Number),
 })
 
 const SidebarWindowModel = Schema.Struct({
   row: Schema.Number,
   gap: Schema.Number,
+  detail: Schema.Number,
   viewport: Virtualizer.Model,
 })
 
@@ -20,6 +23,7 @@ const SidebarWindowMessage = UiSchema.TaggedEnum({
   MeasuredSidebar: {
     row: Schema.Number,
     gap: Schema.Number,
+    detail: Schema.Number,
     start: Schema.Number,
     height: Schema.Number,
     length: Schema.Number,
@@ -28,12 +32,12 @@ const SidebarWindowMessage = UiSchema.TaggedEnum({
 })
 
 const layout = (
-  { keys, headings }: typeof SidebarWindowProps.Type,
-  { row, gap }: Pick<typeof SidebarWindowModel.Type, 'row' | 'gap'>,
+  { keys, headings, detailed }: typeof SidebarWindowProps.Type,
+  { row, gap, detail }: Pick<typeof SidebarWindowModel.Type, 'row' | 'gap' | 'detail'>,
 ): Virtualizer.Props => {
   const props = { keys, itemSize: row, measure: false, overscan: 8, initialCount }
 
-  if (headings.length < 2) {
+  if (headings.length < 2 && detailed.length === 0) {
     return props
   }
 
@@ -41,6 +45,10 @@ const layout = (
 
   for (const heading of headings.slice(1)) {
     sizes[heading] = row + gap
+  }
+
+  for (const index of detailed) {
+    sizes[index] = row + detail
   }
 
   return { ...props, sizes }
@@ -52,16 +60,20 @@ const sidebarSizes = (list: HTMLElement) => {
   )
 
   const row = control?.getBoundingClientRect().height || initialRow
-  const gap = Number.parseFloat(getComputedStyle(list).rowGap) || 0
+  const style = getComputedStyle(list)
+  const gap = Number.parseFloat(style.rowGap) || 0
+  const detail = Number.parseFloat(style.getPropertyValue('--type-mini-leading')) || initialDetail
   let extra = 0
 
   for (const alert of list.querySelectorAll('[role=alert]')) {
-    const height = alert.parentElement?.getBoundingClientRect().height ?? row
+    const item = alert.parentElement
+    const height = item?.getBoundingClientRect().height ?? row
+    const expected = item?.querySelector('[data-detail]') ? row + detail : row
 
-    extra += Math.max(0, height - row)
+    extra += Math.max(0, height - expected)
   }
 
-  return { row, gap, extra }
+  return { row, gap, detail, extra }
 }
 
 const TrackSidebar = Mount.makeStream('TrackSidebar', {}, (list: HTMLElement) =>
@@ -82,7 +94,7 @@ const TrackSidebar = Mount.makeStream('TrackSidebar', {}, (list: HTMLElement) =>
           return
         }
 
-        const { row, gap, extra } = dimensions
+        const { row, gap, detail, extra } = dimensions
         const box = list.getBoundingClientRect()
         const start = sidebar.getBoundingClientRect().top - box.top - extra
 
@@ -91,6 +103,7 @@ const TrackSidebar = Mount.makeStream('TrackSidebar', {}, (list: HTMLElement) =>
           SidebarWindowMessage.MeasuredSidebar({
             row,
             gap,
+            detail,
             start: Math.floor(start / row) * row,
             height: height + extra + row,
             length: box.height,
@@ -150,11 +163,12 @@ export const SidebarWindow = Html.component({
   init: ($) => ({
     row: initialRow,
     gap: 8,
+    detail: initialDetail,
     viewport: Virtualizer.init({ itemSize: initialRow, keys: $.props.keys }),
   }),
   update: {
     MeasuredSidebar: ($, dimensions) => {
-      const { row, gap, start, height, length } = dimensions
+      const { row, gap, detail, start, height, length } = dimensions
 
       const moved = Virtualizer.Message.MovedViewport({
         start,
@@ -170,6 +184,7 @@ export const SidebarWindow = Html.component({
       return {
         row,
         gap,
+        detail,
         viewport: Virtualizer.update($.model.viewport, layout($.props, dimensions), moved).model,
       }
     },
@@ -198,6 +213,7 @@ export const SidebarWindow = Html.component({
         : Virtualizer.plan(model.viewport, layout(p.props, model)).items,
       row: model.row,
       gap: model.gap,
+      detail: model.detail,
     }
   },
 })

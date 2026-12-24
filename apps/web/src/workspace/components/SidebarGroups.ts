@@ -9,7 +9,6 @@ import { inputClass } from '#components/Input'
 import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
 import type { AppModel } from '../../app-state.ts'
-import { inboxReadPlan } from '../bulk-threads.ts'
 import { visibleLifecycleBatch } from '../lifecycle-actions.ts'
 import { validGroupName } from '../sidebar-groups.ts'
 import type { GroupEditor } from '../sidebar-groups.ts'
@@ -177,20 +176,7 @@ export const sidebarGroups = (h: H, model: AppModel, workspace: Workspace) => {
     return lifecyclePanel(h, model, workspace)
   }
 
-  if (!showGroups(model)) {
-    const plan = inboxReadPlan(workspace, model)
-
-    return (
-      plan &&
-      button(
-        h,
-        'Mark all shown results as seen (' + String(plan.items.length) + ')',
-        AppMessage.RequestedBulkThreads({ plan }),
-      )
-    )
-  }
-
-  if (workspace.preview) {
+  if (!showGroups(model) || workspace.preview) {
     return undefined
   }
 

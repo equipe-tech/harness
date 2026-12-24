@@ -1,90 +1,51 @@
-import type { ThreadId } from '@harness/contracts/ids'
-import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import type { ThreadAlertPreview, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { buttonClass } from '#components/Button'
-import { icon } from '#components/Icon'
-import { threadStatus } from '#components/ThreadStatus'
+import { threadStatusLabel } from '#components/ThreadStatus'
 
-import { attentionShortcuts, InboxFilter } from '../inbox.ts'
-import type { AttentionStep } from '../inbox.ts'
-import { attentionTarget, filteredInbox } from '../sidebar-order.ts'
+import { inboxText } from '../inbox-text.ts'
+import { statusGroups } from '../sidebar-order.ts'
+import { sidebarList } from './SidebarList.ts'
+import type { ThreadRowActions } from './ThreadRow.ts'
 
-type InboxState = {
-  readonly selected: ThreadId | null
-  readonly inboxFilter: InboxFilter
-}
-
-type InboxActions<M> = {
-  readonly filteredInbox: (filter: InboxFilter) => M
-  readonly steppedAttention: (step: AttentionStep) => M
-}
-
-const stepIcon = <M>(h: Html.H<M>, step: AttentionStep) => {
-  switch (step) {
-    case 'Previous':
-      return icon(h, 'chevronUp')
-    case 'Next':
-      return icon(h, 'chevronDown')
+export const inboxHeading = (status: ThreadSummary['status']) => {
+  switch (status) {
     case 'Waiting':
-      return threadStatus(h, 'Waiting')
-    case 'Unread':
-      return threadStatus(h, 'Done')
+      return 'Needs you'
+    case 'Done':
+      return 'Finished'
+    default:
+      return threadStatusLabel[status]
   }
 }
 
-const stepButton = buttonClass({ size: 'xs', variant: 'ghost', iconOnly: true })
-
-export const inbox = <M, R>(
+export const inboxQueue = <M>(
   h: Html.H<M>,
   queue: ReadonlyArray<ThreadSummary>,
-  { selected, inboxFilter }: InboxState,
-  actions: InboxActions<M>,
-  activity: (threads: ReadonlyArray<ThreadSummary>) => View.Content<M, R>,
-) => {
-  const shown = filteredInbox(queue, inboxFilter)
+  previews: ReadonlyArray<ThreadAlertPreview>,
+  state: Parameters<typeof sidebarList<M>>[2],
+  actions: ThreadRowActions<M>,
+): View.Input<M> => {
+  if (queue.length === 0) {
+    return h.p.class('search-empty').children('All caught up.')
+  }
 
-  return h.div.class('inbox').children(
-    h.div.class('inbox-steps').children(
-      h.h2('Up next'),
-      attentionShortcuts.map(({ key, label, step }) =>
-        h.button
-          .key(step)
-          .class(stepButton)
-          .attrs({
-            type: 'button',
-            'aria-label': label,
-            'aria-keyshortcuts': `Alt+Shift+${key}`,
-            title: `${label} · Alt+Shift+${key.slice(5)}`,
-          })
-          .disabled(attentionTarget(queue, selected, step) === undefined)
-          .on('click', actions.steppedAttention(step))
-          .children(stepIcon(h, step)),
-      ),
-    ),
-    h.div
-      .class('inbox-filters')
-      .attrs({ role: 'group', 'aria-label': 'Filter Inbox' })
-      .children(
-        InboxFilter.literals.map((filter) =>
-          h.button
-            .key(filter)
-            .class(
-              buttonClass({ size: 'xs', variant: filter === inboxFilter ? 'secondary' : 'ghost' }),
-            )
-            .attrs({ type: 'button', 'aria-pressed': `${filter === inboxFilter}` })
-            .on('click', actions.filteredInbox(filter))
-            .children(filter === 'Done' ? 'Unread' : filter),
-        ),
-      ),
-    h.p
-      .class('inbox-hint')
-      .children('Opening a result marks it seen. Questions stay until answered.'),
-    shown.length > 0
-      ? activity(shown)
-      : h.p
-          .class('search-empty')
-          .children(queue.length === 0 ? 'All caught up.' : 'No matching threads.'),
+  const inboxTexts = Object.fromEntries(
+    queue.map((thread) => [thread.id, inboxText(thread, previews)]),
+  )
+
+  return sidebarList(
+    h,
+    {
+      kind: 'activity',
+      groups: statusGroups(queue).map(({ status, threads }) => ({
+        key: status,
+        threads,
+        heading: () => h.h2.class('activity-heading').children(inboxHeading(status)),
+      })),
+    },
+    { ...state, inboxTexts },
+    actions,
   )
 }

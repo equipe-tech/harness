@@ -31,6 +31,7 @@ const waiting: ThreadSummary = {
   title: 'Pick a version',
   status: 'Waiting',
   lastActivityAt: 30,
+  alert: { kind: 'Waiting', sequence: 9, count: 1 },
 }
 
 const failure = {
@@ -55,7 +56,9 @@ const done: ThreadSummary = {
 const workspace = { preview: false, threads: [current, done, failure, waiting] }
 const scene = () => threadScene(workspace)(threadDetail(current)).expectMount(blankEditor)
 const inbox = HtmlLocator.role('button', { name: /^Inbox/ })
-const archived = () => scene().click(HtmlLocator.role('button', { name: 'Archived' }))
+
+const archived = () =>
+  scene().childEmit(Menu, 'sidebar-view-menu', MenuEvents.Picked({ value: 'Archived' }))
 
 test('bulk reads use only the matching live result sequence, never a question or seen failure', () => {
   const targets: ReadonlyArray<ThreadSummary> = [
@@ -104,28 +107,30 @@ test('an old detail cannot acknowledge, hide or inherit the seen flag of a diffe
   expect(story.subscriptions).toContain('attention-0')
 })
 
-test('updates the filtered Inbox and badge from the live list while Activity retains seen failures', () => {
-  const view = scene().click(inbox)
-  const titles = () => view.all(Locator.className('thread-title')).map((row) => Locator.textOf(row))
+test('lists the live queue by what it needs and drops results seen elsewhere', () => {
+  const view = scene()
+    .click(inbox)
+    .loaded('inboxPreviews', [
+      { id: waiting.id, kind: 'Waiting', sequence: 9, text: 'Which version?' },
+      { id: done.id, kind: 'Done', sequence: 2, text: 'An older result' },
+    ])
 
-  expect(titles()).toEqual(['Pick a version', 'Broken build', 'Release notes'])
+  const listed = () => view.all(Locator.className('inbox-row')).map((row) => Locator.textOf(row))
 
-  view.click(HtmlLocator.role('button', { name: 'Failed' }))
+  expect(listed()).toEqual([
+    'Pick a versionWhich version?Two',
+    'Broken buildThe provider rejected the request.One'.replace('The provider', 'Codex'),
+    'Release notesFinishedOne',
+  ])
 
-  expect(titles()).toEqual(['Broken build'])
+  view.loaded('workspace', {
+    preview: false,
+    threads: [current, { ...failure, unseenFailure: false }, waiting],
+  })
 
-  const seen = { ...failure, unseenFailure: false }
+  expect(listed()).toEqual(['Pick a versionWhich version?Two'])
 
-  view.loaded('workspace', { preview: false, threads: [current, seen, waiting] })
-
-  expect(titles()).toEqual([])
-
-  view
-    .expect(inbox)
-    .toHaveText('Inbox1')
-    .click(HtmlLocator.role('button', { name: /^Activity/ }))
-
-  expect(titles()).toEqual(['Pick a version', 'Broken build', 'Current'])
+  view.expect(inbox).toHaveText('Inbox1')
 })
 
 test('seeing a question does not clear attention until the live conversation leaves Waiting', () => {
@@ -140,10 +145,8 @@ test('seeing a question does not clear attention until the live conversation lea
   expect(story.subscriptions).toContain('attention-2')
 })
 
-test('global steps ignore Inbox filters and open the latest target before its detail arrives', () => {
-  const view = scene()
-    .click(inbox)
-    .click(HtmlLocator.role('button', { name: 'Unread' }))
+test('global steps from the Inbox start triage at the first item before its detail arrives', () => {
+  const view = scene().click(inbox).keepPending('inboxPreviews')
 
   const shortcut = (key: string) =>
     view.fireDocument('keydown', { key, alt: true, shift: true, editable: true })
@@ -169,12 +172,15 @@ test('jumps to waiting and unread coordinators even from Archived', () => {
     .expectExact(RememberThread.make({ id: done.id }))
 })
 
-test('marks only results in the chosen Inbox filter seen, never a question or a hidden failure', () => {
+test('marks every result in the Inbox seen, never a question', () => {
   scene()
     .click(inbox)
-    .click(HtmlLocator.role('button', { name: 'Unread' }))
-    .click(HtmlLocator.role('button', { name: 'Mark all shown results as seen (1)' }))
-    .expectExact(issued(MarkThreadRead.make({ id: done.id, sequence: 3 })))
+    .keepPending('inboxPreviews')
+    .click(HtmlLocator.role('button', { name: 'Mark results as seen' }))
+    .expectExact(
+      issued(MarkThreadRead.make({ id: failure.id, sequence: 7 })),
+      issued(MarkThreadRead.make({ id: done.id, sequence: 3 })),
+    )
 })
 
 test('Inbox bulk reads skip a pending mark unread but not an unrelated pin', () => {
@@ -187,7 +193,8 @@ test('Inbox bulk reads skip a pending mark unread but not an unrelated pin', () 
     .childEmit(Menu, 'thread-menu-done', MenuEvents.Picked({ value: 'Pin' }))
     .keepPending(PinThread)
     .click(inbox)
-    .click(HtmlLocator.role('button', { name: /^Mark all shown results as seen/ }))
+    .keepPending('inboxPreviews')
+    .click(HtmlLocator.role('button', { name: 'Mark results as seen' }))
     .expectExact(
       MarkThreadUnread,
       PinThread,

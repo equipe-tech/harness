@@ -8,7 +8,8 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
-import { listedThread, liveSidebar, selectedId } from './app-queries.ts'
+import { openedInbox, triagedThread } from './app-inbox.ts'
+import { listedThread, liveSidebar, selectedId, triageQueue } from './app-queries.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { pickedThread } from './app-thread-navigation.ts'
@@ -279,6 +280,13 @@ const destination = ($: Update, batch: LifecycleBatch, item: Item) => {
   return navigable(workspace, { ...$.model, selected }).find((row) => row.id === advance.next)?.id
 }
 
+const finishesTriage = ($: Update, { action, undo }: LifecycleBatch, item: Item) =>
+  action === 'CompleteNext' &&
+  !undo &&
+  item.receipt?.state === 'Completed' &&
+  triagedThread($) === item.id &&
+  triageQueue($).every(({ id }) => id === item.id)
+
 const pending = (item: Item) => !item.blocked && !item.receipt && !item.error
 
 const matchingItem = (batch: LifecycleBatch, id: ThreadId, revision: string | null) =>
@@ -308,8 +316,12 @@ const settled = AppDef.update(
     const next = destination($, batch, result)
     const update = ($: Update) => $.evolve({ lifecycleBatch: { ...batch, phase, items } })
 
-    return next
-      ? $.combine(update, ($) => pickedThread($, AppMessage.PickedThread({ id: next })))
+    if (next) {
+      return $.combine(update, ($) => pickedThread($, AppMessage.PickedThread({ id: next })))
+    }
+
+    return finishesTriage($, batch, result)
+      ? $.combine(update, ($) => $.evolve(openedInbox($.model)))
       : update($)
   },
 )

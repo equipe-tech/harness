@@ -1,22 +1,57 @@
-.views.lifecycle-views {
-  container: lifecycle-views / inline-size;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+.sidebar-heading {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--control-height-sm);
+  padding-inline: var(--space-2) var(--space-1);
+  color: var(--ink-text-muted);
 }
 
-.lifecycle-views > button:is(:nth-child(4), :nth-child(6)) {
-  grid-column: 2 / -1;
+.shortcut.sidebar-back {
+  color: var(--ink-text-muted);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
 }
 
-.lifecycle-views > button {
-  gap: var(--space-0-5) var(--space-1);
+.sidebar-heading > .button:first-child {
+  margin-inline-start: calc(var(--space-1) * -1);
 }
 
-.lifecycle-label {
+.sidebar-heading > h2 {
+  flex: 1;
+  font-size: var(--type-small-size);
+  font-weight: var(--type-weight-medium);
+  line-height: var(--type-small-leading);
+}
+
+.sidebar-heading > .pull-request-menu {
+  margin-block: 0;
+}
+
+.shortcut[aria-pressed='true'] {
+  background: var(--theme-sidebar-selection, var(--control-secondary));
+}
+
+.sidebar > :is(.projects, .activity) {
+  flex: 1 0 auto;
+}
+
+:not(.sidebar-shelf) + .sidebar-shelf,
+.sidebar-shelf:first-child {
+  margin-block-start: auto;
+}
+
+.sidebar-shelf > .project-row {
+  color: var(--ink-text-muted);
+  font-weight: var(--type-weight-regular);
+}
+
+.sidebar-shelf > .project-row > .icon {
+  width: var(--space-4);
+  height: var(--space-4);
+}
+
+.sidebar-shelf .row-age {
   font-variant-numeric: tabular-nums;
-}
-
-@container lifecycle-views (width < 220px) {
-  .lifecycle-views > button:nth-child(n + 5) {
-    grid-column: 1 / -1;
-  }
 }

@@ -11,6 +11,7 @@ import { defaultPreferences } from '../../settings/preferences.ts'
 
 const projects = document.body.hasAttribute('data-projects')
 const inbox = document.body.hasAttribute('data-inbox')
+const active = document.body.hasAttribute('data-active')
 const lifecycle = document.body.hasAttribute('data-lifecycle')
 
 const filed = (index: number): Partial<ThreadSummary> => {
@@ -33,7 +34,7 @@ const threads = Array.from({ length: 360 }, (_, index): ThreadSummary => ({
   project: projects ? `/project/${index}` : '/work',
   projectName: projects ? `Project ${index}` : 'Work',
   provider: 'Codex',
-  status: inbox ? 'Done' : 'Idle',
+  status: inbox || (active && index % 3 === 0) ? 'Done' : 'Idle',
   lastActivityAt: inbox ? index : null,
   ...(lifecycle && filed(index)),
   ...(index >= 240 && { archivedAt: index }),
@@ -44,6 +45,12 @@ const queries = {
   thread: AsyncResult.initial(),
   projects: AsyncResult.initial(),
 }
+
+const menus = (message: typeof AppMessage.Type) => ({
+  ...(message._tag === 'ChangedSearch' && { search: message.text }),
+  ...(message._tag === 'ChangedViewMenu' && { viewMenu: message.open }),
+  ...(message._tag === 'ShowedMoreCompleted' && { completedShown: 20 }),
+})
 
 const Fixture = Html.component({
   name: 'SidebarFixture',
@@ -58,11 +65,11 @@ const Fixture = Html.component({
   update: ($, message) => {
     switch (message._tag) {
       case 'ToggledSearch':
-        return $.evolve({ search: '' })
-      case 'ChangedSearch':
-        return $.evolve({ search: message.text })
+        return $.evolve({ search: (search) => (search === null ? '' : null) })
+      case 'OpenedInbox':
+        return $.evolve({ view: 'Inbox', search: null })
       case 'SwitchedView':
-        return $.evolve({ view: message.view, search: null })
+        return $.evolve({ view: message.view, viewMenu: false, search: null })
       case 'ToggledProject':
         return $.evolve({ collapsed: (current) => (current.length === 0 ? [message.project] : []) })
       case 'PickedThread':
@@ -71,8 +78,15 @@ const Fixture = Html.component({
         return $.evolve({
           threadMenu: message.open ? { id: message.id, opening: 1, location: null } : null,
         })
+      case 'ToggledShelf':
+        return $.evolve({
+          openShelves: (open) =>
+            open.includes(message.shelf)
+              ? open.filter((shelf) => shelf !== message.shelf)
+              : [...open, message.shelf],
+        })
       default:
-        return $.model
+        return $.evolve(menus(message))
     }
   },
   view: (h, model) => h.div.class('shell').children(navigation(h, queries, model)),

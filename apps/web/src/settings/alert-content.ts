@@ -41,7 +41,10 @@ const failureDetail = ({ reason }: Failure, provider: AlertContent['provider']) 
 const labels = { Done: 'Completed', Waiting: 'Answer needed', Failed: 'Run failed' }
 const tones = { Done: 'success', Waiting: 'warning', Failed: 'error' }
 
-const detail = ({ alert, provider }: AlertContent, excerpt: string | null) => {
+export const alertDetail = (
+  { alert, provider }: Pick<AlertContent, 'alert' | 'provider'>,
+  excerpt: string | null,
+) => {
   if (alert?.kind === 'Failed') {
     return failureDetail(alert, provider)
   }
@@ -53,7 +56,7 @@ const detail = ({ alert, provider }: AlertContent, excerpt: string | null) => {
   return excerpt
 }
 
-const labelText = (value: string) => value.replaceAll(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim()
+export const labelText = (value: string) => value.replaceAll(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim()
 
 export const alertText = (content: AlertContent, excerpt: string | null) => {
   const { alert, status, level, projectName, title } = content
@@ -64,7 +67,7 @@ export const alertText = (content: AlertContent, excerpt: string | null) => {
     return { type, title: 'Harness', description: event }
   }
 
-  const context = level === 'Preview' ? detail(content, excerpt) : undefined
+  const context = level === 'Preview' ? alertDetail(content, excerpt) : undefined
   const project = labelText(projectName)
 
   return {

@@ -1,0 +1,100 @@
+import { Stream } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
+import { Subscription } from 'effect/ui'
+
+import { AppDef } from './app-definition.ts'
+import { triageQueue } from './app-queries.ts'
+import type { ThreadResult } from './app-sheet.ts'
+import { AppMessage } from './app-state.ts'
+import type { AppModel } from './app-state.ts'
+import {
+  navigated,
+  pickedInboxThread,
+  pickedThread,
+  shownThreadId,
+} from './app-thread-navigation.ts'
+import { coversThread } from './workspace/inbox.ts'
+import { attentionTarget } from './workspace/sidebar-order.ts'
+import { closedPanel } from './workspace/worker-panel.ts'
+
+export const openedInbox = ({ listView }: AppModel) => ({
+  ...navigated,
+  inboxOpen: true,
+  keptResult: null,
+  pendingAnswer: null,
+  view: listView,
+  search: null,
+  selection: null,
+  hoveredThread: null,
+  panelOpen: false,
+  threadOptions: false,
+  modelMenu: null,
+  settings: null,
+  workerPanel: closedPanel,
+})
+
+type Update = Parameters<typeof pickedThread>[0]
+
+export const triagedThread = ({ queries, model, props }: Update) =>
+  model.view === 'Inbox' && !coversThread(model)
+    ? shownThreadId(queries.workspace, model, props.selected)
+    : null
+
+const submitted = AppDef.update('SubmittedAnswer', ($, { id, toolCallId }) =>
+  triagedThread($) === id
+    ? $.evolve({
+        pendingAnswer: {
+          id,
+          toolCallId,
+          next: attentionTarget(triageQueue($), id, 'Next') ?? null,
+          navigation: $.model.manualNavigation,
+        },
+      })
+    : $.model,
+)
+
+const settled = AppDef.update('SettledAnswer', ($, { id, toolCallId, accepted }) => {
+  const pending = $.model.pendingAnswer
+
+  if (pending?.id !== id || pending.toolCallId !== toolCallId) {
+    return $.model
+  }
+
+  if (!accepted || pending.navigation !== $.model.manualNavigation || triagedThread($) !== id) {
+    return $.evolve({ pendingAnswer: null })
+  }
+
+  const queue = triageQueue($).filter((thread) => thread.id !== id)
+  const next = queue.find((thread) => thread.id === pending.next) ?? queue[0]
+
+  return next
+    ? pickedThread($, AppMessage.PickedThread({ id: next.id }))
+    : $.evolve(openedInbox($.model))
+})
+
+export const inboxUpdates = {
+  OpenedInbox: AppDef.update('OpenedInbox', ($) => $.evolve(openedInbox($.model))),
+  ClosedInbox: AppDef.update('ClosedInbox', ($) => $.evolve({ inboxOpen: false })),
+  PickedInboxThread: pickedInboxThread,
+  SubmittedAnswer: submitted,
+  SettledAnswer: settled,
+}
+
+export const answeredSubscription = ({ pendingAnswer }: AppModel, thread: ThreadResult) => {
+  if (
+    pendingAnswer === null ||
+    !AsyncResult.isSuccess(thread) ||
+    thread.waiting ||
+    thread.value.id !== pendingAnswer.id ||
+    thread.value.pendingQuestion?.toolCallId === pendingAnswer.toolCallId
+  ) {
+    return false
+  }
+
+  const { id, toolCallId } = pendingAnswer
+
+  return Subscription.make(
+    `answered-${toolCallId}`,
+    Stream.make(AppMessage.SettledAnswer({ id, toolCallId, accepted: true })),
+  )
+}

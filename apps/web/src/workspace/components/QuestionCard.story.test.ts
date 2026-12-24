@@ -6,7 +6,12 @@ import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 
-import { AnswerThreadQuestion, QuestionCardMessage, QuestionCardNoDeps } from './QuestionCard.ts'
+import {
+  AnswerThreadQuestion,
+  QuestionCardEvents,
+  QuestionCardMessage,
+  QuestionCardNoDeps,
+} from './QuestionCard.ts'
 
 const id = ThreadId.make('thread-question')
 const toolCallId = ToolCallId.make('ask-form')
@@ -27,6 +32,9 @@ const questions: ReadonlyArray<Question> = [
   { header: 'Name', question: 'What is the test called?', field: 'ShortText', options: [] },
 ]
 
+const submitted = QuestionCardEvents.Submitted()
+const refused = QuestionCardEvents.Settled({ accepted: false })
+
 const start = (live = true) =>
   Story.start(QuestionCardNoDeps, {
     id,
@@ -41,7 +49,7 @@ const press = (story: QuestionStory, newInputId: string) =>
   story.send(QuestionCardMessage.PressedPrimary({ newInputId: InputId.make(newInputId) }))
 
 const sent = (story: QuestionStory) => {
-  story.expectExact(AnswerThreadQuestion)
+  story.emitted(submitted).expectExact(AnswerThreadQuestion)
 
   return story.pending.at(-1)?.command.args
 }
@@ -114,19 +122,19 @@ test('keeps one input ID for a retried answer and a new one after a dismissal', 
 
   const first = sent(story)
 
-  story.fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'Unavailable' }))
+  story.fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'Unavailable' })).emitted(refused)
 
   press(story, 'second')
 
   const retried = sent(story)
 
-  story.fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'Unavailable' }))
+  story.fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'Unavailable' })).emitted(refused)
 
   story.send(QuestionCardMessage.PressedDismiss({ newInputId: InputId.make('dismiss') }))
 
   const dismissed = sent(story)
 
-  story.fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'Unavailable' }))
+  story.fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'Unavailable' })).emitted(refused)
 
   press(story, 'third')
 
@@ -172,7 +180,7 @@ test('sends nothing while the answers exceed the input limit together', () => {
 
   press(story, 'answer')
 
-  story.expectExact(AnswerThreadQuestion)
+  sent(story)
 })
 
 test('sends nothing while the question is not live', () => {
@@ -202,6 +210,7 @@ test('preserves the form on a failed dismissal and offers checkout repair only f
   })
     .type(field, 'Keep my answer')
     .click(dismiss)
+    .emitted(submitted)
     .expect(HtmlLocator.role('button', { name: 'Dismissing…' }))
     .toBeDisabled()
 
@@ -209,24 +218,29 @@ test('preserves the form on a failed dismissal and offers checkout repair only f
 
   view
     .fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'WorktreeMissing' }))
+    .emitted(refused)
     .expect(recovery)
     .toExist()
     .expect(field)
     .toHaveValue('Keep my answer')
     .expectNone()
     .click(dismiss)
+    .emitted(submitted)
     .expectExact(AnswerThreadQuestion)
 
   expect(view.pending.at(-1)?.command.args).toEqual(request)
 
   view
     .fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'ModelUnavailable' }))
+    .emitted(refused)
     .expect(recovery)
     .toBeAbsent()
     .expect(HtmlLocator.role('alert'))
     .toExist()
     .click(HtmlLocator.role('button', { name: 'Submit' }))
+    .emitted(submitted)
     .fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'WorkingDirectoryMissing' }))
+    .emitted(refused)
     .expect(recovery)
     .toExist()
     .expect(field)

@@ -1,0 +1,142 @@
+import { expect, test } from 'bun:test'
+
+import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { Story } from 'effect/ui/testing'
+
+import { ChangeThreadLifecycle } from './app-lifecycle.ts'
+import { threadDetail } from './app-scene.test-utils.ts'
+import { AppMessage } from './app-state.ts'
+import { AppNoDeps } from './App.ts'
+import { RememberThread } from './workspace/remember-thread.ts'
+
+const toolCallId = ToolCallId.make('ask')
+
+const asking = (name: string, lastActivityAt: number): ThreadSummary => ({
+  id: ThreadId.make(name),
+  project: '/one',
+  projectName: 'One',
+  title: name,
+  provider: 'Codex',
+  status: 'Waiting',
+  lastActivityAt,
+  alert: { kind: 'Waiting', sequence: 4, count: 1 },
+})
+
+const first = asking('first', 1)
+const second = asking('second', 2)
+const third = asking('third', 3)
+
+const result: ThreadSummary = {
+  ...first,
+  id: ThreadId.make('result'),
+  title: 'result',
+  status: 'Done',
+  alert: { kind: 'Done', sequence: 6 },
+}
+
+const question: NonNullable<ThreadDetail['pendingQuestion']> = {
+  runId: RunId.make('run'),
+  toolCallId,
+  questions: [{ field: 'ShortText', question: 'Which one?', options: [] }],
+}
+
+const asked = (thread: ThreadSummary) => ({ ...threadDetail(thread), pendingQuestion: question })
+
+const triaging = (threads: ReadonlyArray<ThreadSummary>, open: ThreadSummary) => {
+  const detail = open.status === 'Waiting' ? asked(open) : threadDetail(open)
+
+  const story = Story.start(AppNoDeps, { selected: open.id })
+    .loaded('workspace', { preview: false, threads })
+    .loaded('thread', detail)
+    .send(AppMessage.OpenedInbox())
+    .keepPending('inboxPreviews')
+    .send(AppMessage.PickedInboxThread({ id: open.id }))
+    .resolve(RememberThread, undefined)
+
+  expect([story.model.view, story.model.inboxOpen, story.model.selected]).toEqual([
+    'Inbox',
+    false,
+    open.id,
+  ])
+
+  return story
+}
+
+const settled = (accepted: boolean) =>
+  AppMessage.SettledAnswer({ id: second.id, toolCallId, accepted })
+
+test('opens the announced next question once the answer lands, even after the live list dropped it', () => {
+  const story = triaging([first, second, third], second)
+    .send(AppMessage.SubmittedAnswer({ id: second.id, toolCallId }))
+    .loaded('workspace', {
+      preview: false,
+      threads: [first, { ...second, status: 'Running', alert: null }, third],
+    })
+    .send(settled(true))
+
+  expect(story.model.selected).toBe(third.id)
+
+  story
+    .resolve(RememberThread, undefined)
+    .loaded('thread', asked(third))
+    .keepPending('inboxPreviews')
+    .send(settled(true))
+
+  expect(story.model.selected).toBe(third.id)
+})
+
+test('moves on when the live question closes before the reply', () => {
+  const story = triaging([first, second, third], second).send(
+    AppMessage.SubmittedAnswer({ id: second.id, toolCallId }),
+  )
+
+  expect(story.subscriptions).not.toContain('answered-ask')
+
+  story.loaded('thread', { ...threadDetail(second), status: 'Running' })
+
+  expect(story.subscriptions).toContain('answered-ask')
+})
+
+test('stays on a refused answer and never pulls the user from a thread opened meanwhile', () => {
+  const refused = triaging([first, second], second)
+    .send(AppMessage.SubmittedAnswer({ id: second.id, toolCallId }))
+    .send(settled(false))
+    .send(settled(true))
+
+  expect(refused.model.selected).toBe(second.id)
+
+  const moved = triaging([first, second, third], second)
+    .send(AppMessage.SubmittedAnswer({ id: second.id, toolCallId }))
+    .send(AppMessage.PickedThread({ id: first.id }))
+    .resolve(RememberThread, undefined)
+    .loaded('thread', asked(first))
+    .send(settled(true))
+
+  expect(moved.model.selected).toBe(first.id)
+})
+
+test('returns to the overview after the last item', () => {
+  const answered = triaging([second], second)
+    .send(AppMessage.SubmittedAnswer({ id: second.id, toolCallId }))
+    .send(settled(true))
+
+  expect([answered.model.inboxOpen, answered.model.view]).toEqual([true, 'Threads'])
+
+  const story = triaging([result], result)
+
+  story
+    .send(AppMessage.RequestedLifecycle({ ids: [result.id], action: 'CompleteNext' }))
+    .resolve(ChangeThreadLifecycle, { state: 'Completed', at: 9, revision: 'done' })
+
+  expect([story.model.inboxOpen, story.model.view]).toEqual([true, 'Threads'])
+})
+
+test('does not acknowledge a result hidden behind the overview', () => {
+  const story = Story.start(AppNoDeps, { selected: result.id })
+    .loaded('workspace', { preview: false, threads: [result] })
+    .loaded('thread', threadDetail(result))
+    .send(AppMessage.OpenedInbox())
+
+  expect(story.subscriptions).toContain('attention-1')
+})

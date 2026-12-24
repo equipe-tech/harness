@@ -14,6 +14,7 @@ import { AppMessage, commandListFor } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { canAcknowledge } from './app-thread-read.ts'
 import { workerPanel } from './workspace/components/Workers.ts'
+import { coversThread } from './workspace/inbox.ts'
 import { railLimits } from './workspace/sidebar-rail.ts'
 import type { SidebarRail } from './workspace/sidebar-rail.ts'
 import { workersOf } from './workspace/worker-panel.ts'
@@ -64,7 +65,7 @@ export const workerDock = (
 
   if (
     !state.workerPanel.open ||
-    state.settings !== null ||
+    coversThread(state) ||
     coordinator === undefined ||
     !AsyncResult.isSuccess(workspace)
   ) {

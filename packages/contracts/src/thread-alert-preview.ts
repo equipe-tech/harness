@@ -5,7 +5,7 @@ import { ThreadId } from './ids.ts'
 import { ThreadSequence } from './thread-event.ts'
 import { WorkspaceError } from './workspace-error.ts'
 
-const ThreadAlertPreviewKey = Schema.Struct({
+export const ThreadAlertPreviewKey = Schema.Struct({
   id: ThreadId,
   kind: Schema.Literals(['Done', 'Waiting']),
   sequence: ThreadSequence,

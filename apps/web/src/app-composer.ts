@@ -43,6 +43,7 @@ import {
 } from './workspace/composer-trigger.ts'
 import type { Trigger } from './workspace/composer-trigger.ts'
 import { editedChips } from './workspace/image-chips.ts'
+import { coversThread } from './workspace/inbox.ts'
 import { holdsOnlyBranch } from './workspace/new-chat-draft.ts'
 import { movedRecall, steppedPrompt } from './workspace/prompt-history.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
@@ -132,7 +133,7 @@ const activeThread = ({ model, queries, props }: Update, id: ThreadId) => {
     ? selectedId(queries.workspace, model, props.selected)
     : (model.selected ?? props.selected)
 
-  return !model.composing && model.settings === null && selected === id
+  return !model.composing && !coversThread(model) && selected === id
 }
 
 export const activeComposer = ($: Update, id: ThreadId) =>

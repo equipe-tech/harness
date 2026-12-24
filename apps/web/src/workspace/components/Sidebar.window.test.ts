@@ -28,9 +28,19 @@ const rows = "document.querySelectorAll('button[data-status]').length"
 const search = "document.querySelector('input[type=search]')"
 
 const view = (name: string) =>
-  `Array.from(document.querySelectorAll('nav button')).find(button => button.textContent.startsWith('${name}'))`
+  `Array.from(document.querySelectorAll('.sidebar button')).find(button => button.textContent.startsWith('${name}'))`
 
-test('keeps dated sections bounded and reaches indefinite snoozes on a narrow sidebar', async () => {
+const pickView = async (page: Awaited<ReturnType<typeof openPage>>, label: string) => {
+  await page.evaluate('document.querySelector(\'[aria-label="View options"]\').click()')
+
+  const item = `Array.from(document.querySelectorAll('[role=menuitem]')).find(item => item.textContent === '${label}')`
+
+  expect(await waitFor(page, `!!${item}`)).toBe(true)
+
+  await page.evaluate(`${item}.click()`)
+}
+
+test('keeps set-aside threads in bounded shelves at the end of a narrow sidebar', async () => {
   const page = await openPage({ width: 360, height: 640, body: '<body data-lifecycle>' })
 
   expect(
@@ -39,30 +49,27 @@ test('keeps dated sections bounded and reaches indefinite snoozes on a narrow si
     ),
   ).toEqual(['Completed120', 'Snoozed120', 'Inbox'])
 
+  expect(await page.evaluate(`${rows} === 1 && ${row(120)}?.ariaCurrent === 'true'`)).toBe(true)
+
   await page.evaluate(`${view('Completed')}.click()`)
 
-  expect(
-    await waitFor(page, `${row(119)}?.closest('section').innerText.includes('Inactivity')`),
-  ).toBe(true)
+  expect(await waitFor(page, `${rows} === 11 && !!${row(119)} && !${row(109)}`)).toBe(true)
 
-  expect(await page.evaluate(`${sidebar}.scrollWidth <= ${sidebar}.clientWidth`)).toBe(true)
+  await page.evaluate(`${view('Show 10 more')}.click()`)
 
-  expect(await page.evaluate(rows)).toBeLessThan(80)
+  expect(await waitFor(page, `${rows} === 21 && !!${row(100)} && !${row(99)}`)).toBe(true)
+
+  await page.evaluate(`${view('Completed')}.click()`)
 
   await page.evaluate(`${view('Snoozed')}.click()`)
 
-  expect(await waitFor(page, `${row(120)}?.closest('section').innerText.includes('Until')`)).toBe(
-    true,
-  )
+  expect(await waitFor(page, `${row(121)}?.title.includes('Snoozed until')`)).toBe(true)
 
   await page.evaluate(`${sidebar}.scrollTop = ${sidebar}.scrollHeight`)
 
-  expect(
-    await waitFor(
-      page,
-      `!!${row(238)} && ${row(239)}.closest('section').innerText.includes('Indefinite')`,
-    ),
-  ).toBe(true)
+  expect(await waitFor(page, `${row(239)}?.title.includes('Snoozed indefinitely')`)).toBe(true)
+
+  expect(await page.evaluate(`${sidebar}.scrollWidth <= ${sidebar}.clientWidth`)).toBe(true)
 
   expect(await page.evaluate(rows)).toBeLessThan(80)
 })
@@ -73,7 +80,10 @@ test('windows the Inbox at phone width and reaches the oldest and newest unread 
   await page.evaluate(`${view('Inbox')}.click()`)
 
   expect(
-    await waitFor(page, `${row(0)}?.closest('.inbox') && ${row(120)}?.ariaCurrent === 'true'`),
+    await waitFor(
+      page,
+      `${row(0)}?.hasAttribute('data-triaged') && ${row(120)}?.ariaCurrent === 'true'`,
+    ),
   ).toBe(true)
 
   expect(await page.evaluate(`${sidebar}.scrollWidth <= ${sidebar}.clientWidth`)).toBe(true)
@@ -138,6 +148,29 @@ test('bounds the narrow sidebar and keeps the focused thread, its neighbors and 
   expect(await waitFor(page, `${row(238)}.ariaCurrent === 'true'`)).toBe(true)
 })
 
+test('keeps the scroll extent and reaches the end when active rows are taller than idle ones', async () => {
+  const page = await openPage({ width: 360, height: 640, body: '<body data-active>' })
+
+  expect(await waitFor(page, `${row(120)}?.ariaCurrent === 'true'`)).toBe(true)
+
+  expect(await page.evaluate(`[${row(0)}.offsetHeight, ${row(1)}.offsetHeight]`)).toEqual([48, 32])
+
+  const extent = await page.evaluate(`${sidebar}.scrollHeight`)
+
+  for (const [share, index] of [
+    ['0.5', 124],
+    ['1', 239],
+  ] as const) {
+    await page.evaluate(`${sidebar}.scrollTop = ${sidebar}.scrollHeight * ${share}`)
+
+    expect(await waitFor(page, `!!${row(index)}`)).toBe(true)
+
+    expect(await page.evaluate(`${sidebar}.scrollHeight`)).toBe(extent)
+
+    expect(await page.evaluate(rows)).toBeLessThan(80)
+  }
+})
+
 test('filters across all threads without losing search focus or expanding the DOM on view changes', async () => {
   const page = await mount(1200, 640)
 
@@ -171,13 +204,17 @@ test('filters across all threads without losing search focus or expanding the DO
 
   expect(await page.evaluate(rows)).toBeLessThan(80)
 
-  await page.evaluate("document.querySelectorAll('nav button')[1].click()")
+  await page.evaluate("document.querySelectorAll('aside button')[1].click()")
+
+  expect(await waitFor(page, `!${search}`)).toBe(true)
+
+  await pickView(page, 'Group by status')
 
   expect(await waitFor(page, `!${search} && !!${row(1)}`)).toBe(true)
 
   expect(await page.evaluate(rows)).toBeLessThan(80)
 
-  await page.evaluate("document.querySelectorAll('nav button')[2].click()")
+  await pickView(page, 'Archived threads')
 
   expect(await waitFor(page, `${row(359)}?.closest('li').ariaSetSize === '120'`)).toBe(true)
 

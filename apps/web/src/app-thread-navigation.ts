@@ -16,17 +16,19 @@ import { isComposing } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { linkedThread } from './app-thread-links.ts'
+import { coversThread } from './workspace/inbox.ts'
 import { leftThread } from './workspace/pull-request-state.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import {
   adjacentThread,
   attentionQueue,
   attentionTarget,
+  keepResult,
   sidebarLists,
   sidebarOrder,
 } from './workspace/sidebar-order.ts'
 import { deletingThread, openedThreadChanges } from './workspace/thread-changes.ts'
-import { isArchived, isWorker } from './workspace/thread-summary.ts'
+import { isArchived, isLifecycleHidden, isWorker } from './workspace/thread-summary.ts'
 import { closedPanel } from './workspace/worker-panel.ts'
 
 type WorkspaceResult = AsyncResult.AsyncResult<Workspace, WorkspaceError>
@@ -44,6 +46,8 @@ export const navigated = {
 
 export const openedChat = (queries: Queries, project: string | undefined, restart = false) => ({
   composing: true,
+  inboxOpen: false,
+  pendingAnswer: null,
   previousThread: shownThread(queries.thread),
   hoveredThread: null,
   archiveRecovery: null,
@@ -60,6 +64,10 @@ export const openedChat = (queries: Queries, project: string | undefined, restar
 
 const openedThread = (queries: Queries, id: ThreadId | null) => ({
   heldUnread: null,
+  inboxOpen: false,
+  pendingAnswer: null,
+  keptResult: (current: AppModel['keptResult']) =>
+    keepResult(listedThread(queries.workspace, id), current, id),
   threadChanges: (changes: AppModel['threadChanges']) => openedThreadChanges(changes, id),
   selected: id,
   threadGeneration: (current: number) =>
@@ -108,7 +116,8 @@ const successor = (
   id: ThreadId,
 ) => {
   const order = shownSidebarOrder(workspace, thread, model, id).filter(
-    (entry) => entry.id === id || model.archives[entry.id]?.sending !== true,
+    (entry) =>
+      entry.id === id || (!isLifecycleHidden(entry) && model.archives[entry.id]?.sending !== true),
   )
 
   return order.some((entry) => entry.id === id)
@@ -124,7 +133,7 @@ export const archiveAdvance = (
 ) => {
   if (
     !AsyncResult.isSuccess(workspace) ||
-    model.settings !== null ||
+    coversThread(model) ||
     shownThreadId(workspace, model, initial) !== id
   ) {
     return undefined
@@ -177,7 +186,7 @@ export const archiveRecovery = (
   id: ThreadId,
   kind: 'Advance' | 'InPlace',
 ): AppModel['archiveRecovery'] =>
-  kind === 'InPlace' && (model.settings !== null || model.archiveRecovery?.advanced === true)
+  kind === 'InPlace' && (coversThread(model) || model.archiveRecovery?.advanced === true)
     ? model.archiveRecovery
     : {
         id,
@@ -202,7 +211,7 @@ export const recoveredArchive = AppDef.update('FailedArchiveChange', ($, { id })
   }
 
   if (
-    $.model.settings !== null ||
+    coversThread($.model) ||
     deletingThread($.model.threadChanges, id) ||
     !threadListed($.queries.workspace, id) ||
     shownThreadId($.queries.workspace, $.model, $.props.selected) !== recovery.destination
@@ -235,7 +244,7 @@ export const pickedThread = AppDef.update('PickedThread', ($, { id, from }) => {
   }
 
   const shown =
-    AsyncResult.isSuccess(workspace) && $.model.settings === null
+    AsyncResult.isSuccess(workspace) && !coversThread($.model)
       ? shownThreadId(workspace, $.model, $.props.selected)
       : null
 
@@ -293,6 +302,13 @@ const steppedThread = AppDef.update('SteppedThread', ($, { step }) => {
       )
 })
 
+export const pickedInboxThread = AppDef.update('PickedInboxThread', ($, { id }) =>
+  $.combine(
+    ($) => pickedThread($, AppMessage.PickedThread({ id })),
+    ($) => $.evolve({ view: 'Inbox', search: null, selection: null }),
+  ),
+)
+
 const steppedAttention = AppDef.update('SteppedAttention', ($, { step }) => {
   const { workspace, thread } = $.queries
 
@@ -305,18 +321,21 @@ const steppedAttention = AppDef.update('SteppedAttention', ($, { step }) => {
   const { live } = sidebarLists(sidebar, $.model.archives)
 
   const id = attentionTarget(
-    attentionQueue(live),
-    $.model.settings === null ? selected : null,
+    attentionQueue(live, $.model.keptResult),
+    coversThread($.model) ? null : selected,
     step,
   )
 
-  return id === undefined ? $.model : pickedThread($, AppMessage.PickedThread({ id }))
+  if (id === undefined) {
+    return $.model
+  }
+
+  return $.model.inboxOpen
+    ? pickedInboxThread($, AppMessage.PickedInboxThread({ id }))
+    : pickedThread($, AppMessage.PickedThread({ id }))
 })
 
 export const threadNavigationUpdates = {
-  FilteredInbox: AppDef.update('FilteredInbox', ($, { filter }) =>
-    $.evolve({ inboxFilter: filter }),
-  ),
   SteppedAttention: steppedAttention,
   HoveredThread: AppDef.update('HoveredThread', ($, { id }) => $.evolve({ hoveredThread: id })),
   ExpiredPreviousThread: AppDef.update('ExpiredPreviousThread', ($, { id }) =>

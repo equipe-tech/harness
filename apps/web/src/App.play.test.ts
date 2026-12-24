@@ -1049,8 +1049,8 @@ test('opens the thread model picker from its toolbar selector', async () => {
   )
 })
 
-test('updates Activity row ages while the workspace list stays unchanged', async () => {
-  const active = { ...snapshot, lastActivityAt: 100_000 }
+test('updates sidebar row ages while the workspace list stays unchanged', async () => {
+  const active = { ...snapshot, status: 'Idle' as const, lastActivityAt: 100_000 }
   const age = Locator.className('row-age')
 
   await Effect.gen(function* () {
@@ -1063,8 +1063,6 @@ test('updates Activity row ages while the workspace list stays unchanged', async
       }),
       { selected: id },
     )
-
-    yield* play.click(HtmlLocator.role('button', { name: 'Activity' }))
 
     yield* play.expect(age).toHaveText('5s')
 
