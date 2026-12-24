@@ -5,6 +5,7 @@ import { Deferred, Effect, Exit, Fiber, Latch, Layer, Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { playCell } from './cell-playback.ts'
+import type { HostMessage } from './cell-protocol.ts'
 import {
   CellStream,
   CellWorkerFactory,
@@ -19,11 +20,22 @@ import { ThreadStore } from './thread-store.ts'
 const workerCounts = () => {
   let started = 0
   let closed = 0
+  let configured = 0
   const idle = Latch.makeUnsafe(true)
   const counts = () => ({ started, closed })
 
+  class TrackedWorker extends Worker {
+    override postMessage(message: HostMessage) {
+      if (message._tag === 'Configure') {
+        configured++
+      }
+
+      super.postMessage(message)
+    }
+  }
+
   const create = (url: URL) => {
-    const worker = new Worker(url, { smol: true })
+    const worker = new TrackedWorker(url, { smol: true })
 
     started++
 
@@ -43,6 +55,7 @@ const workerCounts = () => {
   return {
     create,
     counts,
+    configured: () => configured,
     settled: Effect.map(idle.await, counts).pipe(Effect.timeout('30 seconds')),
   }
 }
@@ -51,14 +64,18 @@ const cellsLayer = CodeModeCells.layer.pipe(
   Layer.provide([ThreadStore.sqlite(':memory:'), CellWorkerPool.layer]),
 )
 
-const execute = Effect.fnUntraced(function* (name: string, source: string) {
+const execute = Effect.fnUntraced(function* (
+  name: string,
+  source: string,
+  tools: ReadonlyArray<{ readonly name: string; readonly help: string }> = [{ name, help: name }],
+) {
   const cells = yield* CodeModeCells
   const owner = { threadId: ThreadId.make(name), runId: RunId.make(name) }
 
   const id = yield* cells.start({
     ...owner,
     source,
-    tools: [{ name, help: name }],
+    tools,
     toolCallId: ToolCallId.make(name),
     invoke: (_, call) => Effect.succeed({ _tag: 'Completed', content: call.name }),
   })
@@ -345,6 +362,7 @@ test('an unused worker closes before its service and a later cell starts a repla
 
 test('resets prototypes, randomness, and oversized linear memory cleanly across reused worker sessions', async () => {
   const hosts = workerCounts()
+  const sharedTools = [{ name: 'shared', help: 'shared' }]
 
   const observed = await Effect.runPromise(
     Effect.gen(function* () {
@@ -357,6 +375,7 @@ test('resets prototypes, randomness, and oversized linear memory cleanly across 
         Promise.resolve().then(() => { globalThis.late = 3 });
         [Math.random(), Math.random(), Math.random()]
         `,
+        sharedTools,
       )
 
       const second = yield* execute(
@@ -372,9 +391,14 @@ test('resets prototypes, randomness, and oversized linear memory cleanly across 
           [Math.random(), Math.random(), Math.random()]
         ]
         `,
+        sharedTools,
       )
 
-      const heavy = yield* execute('shared', 'new Uint8Array(6 * 1024 * 1024).byteLength')
+      const heavy = yield* execute(
+        'shared',
+        'new Uint8Array(6 * 1024 * 1024).byteLength',
+        sharedTools,
+      )
 
       const afterHeavy = yield* execute(
         'shared',
@@ -383,9 +407,17 @@ test('resets prototypes, randomness, and oversized linear memory cleanly across 
         try { new ArrayBuffer(64 * 1024 * 1024) } catch { oom = true }
         [oom, await tools.shared({})]
         `,
+        sharedTools,
       )
 
-      return { first, second, heavy, afterHeavy, counts: hosts.counts() }
+      return {
+        first,
+        second,
+        heavy,
+        afterHeavy,
+        counts: hosts.counts(),
+        configured: hosts.configured(),
+      }
     }).pipe(
       Effect.provide(cellsLayer),
       Effect.provideService(CellWorkerFactory, hosts.create),
@@ -394,6 +426,7 @@ test('resets prototypes, randomness, and oversized linear memory cleanly across 
   )
 
   expect(observed.counts).toEqual({ started: 1, closed: 0 })
+  expect(observed.configured).toBe(1)
   expect(observed.heavy.state).toEqual({ _tag: 'Completed', value: String(6 * 1024 * 1024) })
   expect(observed.afterHeavy.state).toEqual({ _tag: 'Completed', value: '[true,"shared"]' })
 
