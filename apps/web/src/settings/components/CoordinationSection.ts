@@ -222,6 +222,10 @@ export const CoordinationSectionNoDeps = Html.component({
         return $.model
       }
 
+      if (change === 'InvalidSettings') {
+        return $.evolve({ error: change }).run(RefreshCoordination.make({ project }))
+      }
+
       return $.evolve({ saving: true, error: null }).run(
         ChangeCoordination.make({ request: change }).pipe(
           Command.match({

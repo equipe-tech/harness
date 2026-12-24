@@ -257,13 +257,15 @@ test('group edits reject foreign members and stale removals without moving any t
 
     const id = first?.id ?? 'missing'
 
-    expect(
-      yield* Effect.flip(group({ project, action: 'add', group: id, threads: [target, other] })),
-    ).toMatchObject({ reason: 'InvalidSettings' })
+    const add = { project, action: 'add', group: id, expectedGroup: null } as const
+
+    expect(yield* Effect.flip(group({ ...add, threads: [target, other] }))).toMatchObject({
+      reason: 'InvalidSettings',
+    })
 
     expect((yield* get(project)).groups).toEqual([{ id, name: 'API', threads: [source] }])
 
-    yield* group({ project, action: 'add', group: id, threads: [target] })
+    yield* group({ ...add, threads: [target] })
 
     expect((yield* get(project)).groups).toEqual([{ id, name: 'API', threads: [source, target] }])
 
@@ -277,6 +279,55 @@ test('group edits reject foreign members and stale removals without moving any t
     yield* remove(source)
 
     expect((yield* get(project)).groups).toMatchObject([{ name: 'Client', threads: [target] }])
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise))
+
+test('stale adds and moves preserve the membership chosen by another client', () =>
+  Effect.gen(function* () {
+    const { source, target, create, coordination, filename } = yield* fixture
+    const peer = yield* create('c')
+    const second = makeCoordination(filename)
+
+    const api = yield* coordination.group({
+      project,
+      action: 'create',
+      name: 'API',
+      threads: [source],
+    })
+
+    const group = api.groups[0]?.id ?? 'missing'
+    const add = { project, group, action: 'add', threads: [target] } as const
+    const staleAdd = coordination.group({ ...add, threads: [peer, target], expectedGroup: null })
+
+    const move = (name: string) =>
+      second.group({ project, action: 'create', name, threads: [target] })
+
+    const client = yield* move('Client')
+    const previous = client.groups.find(({ name }) => name === 'Client')?.id ?? 'missing'
+
+    expect(yield* Effect.flip(staleAdd)).toMatchObject({ reason: 'InvalidSettings' })
+    expect(yield* Effect.flip(coordination.group(add))).toMatchObject({ reason: 'InvalidSettings' })
+
+    expect((yield* coordination.get(project)).groups).toEqual([
+      { id: group, name: 'API', threads: [source] },
+      { id: previous, name: 'Client', threads: [target] },
+    ])
+
+    const staleMove = coordination.group({ ...add, expectedGroup: previous })
+    const next = yield* move('Web')
+    const current = next.groups.find(({ name }) => name === 'Web')?.id ?? 'missing'
+
+    expect(yield* Effect.flip(staleMove)).toMatchObject({ reason: 'InvalidSettings' })
+
+    expect((yield* coordination.get(project)).groups).toEqual([
+      { id: group, name: 'API', threads: [source] },
+      { id: current, name: 'Web', threads: [target] },
+    ])
+
+    yield* coordination.group({ ...add, expectedGroup: current })
+
+    expect((yield* second.get(project)).groups).toEqual([
+      { id: group, name: 'API', threads: [source, target] },
+    ])
   }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise))
 
 test('delayed edits to other grants and recipients preserve revocations across tabs', () =>
@@ -389,7 +440,7 @@ test('ungroup rejects an old confirmation even when the member count is unchange
 
     expect(yield* Effect.flip(confirmed)).toMatchObject({ reason: 'InvalidSettings' })
 
-    yield* second.group({ project, group, action: 'add', threads: [other] })
+    yield* second.group({ project, group, action: 'add', threads: [other], expectedGroup: null })
 
     expect(yield* Effect.flip(confirmed)).toMatchObject({ reason: 'InvalidSettings' })
 

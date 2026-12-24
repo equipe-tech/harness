@@ -1,12 +1,14 @@
-import { test } from 'bun:test'
+import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Story } from 'effect/ui/testing'
 
 import { issued } from '../../app-scene.test-utils.ts'
 import { button } from '../../projects/components/project-dialog-play.test-utils.ts'
+import { GetCoordination } from '../../queries/GetCoordination.ts'
 import { ChangeCoordination, CoordinationSectionNoDeps } from './CoordinationSection.ts'
 
 const project = '/work/ledger'
@@ -155,6 +157,53 @@ test('creates a group from the final edit without enabling requests and addresse
         }),
       ),
     )
+})
+
+test('sends the displayed membership and requires review after a conflicting add', () => {
+  const group = { id: 'shipping', name: 'Shipping', threads: [api.id] }
+  const other = { id: 'billing', name: 'Billing', threads: [client.id] }
+  const request = { project, action: 'add', group: group.id, threads: [client.id] } as const
+
+  const scene = HtmlScene.start(CoordinationSectionNoDeps, props)
+    .loaded('settings', { ...settings, groups: [group] })
+    .given((model) => ({ ...model, panel: 'Groups', group: group.id }))
+    .click(button('Add Client'))
+    .expectExact(issued(ChangeCoordination.make({ request: { ...request, expectedGroup: null } })))
+
+  expect(scene.pending[0]?.command.invalidates).toEqual([GetCoordination.entry({ project })])
+
+  scene
+    .fail(ChangeCoordination, new WorkspaceError({ reason: 'InvalidSettings' }))
+    .loaded('settings', { ...settings, groups: [group, other] })
+    .expectNone()
+    .expect(HtmlLocator.role('alert'))
+    .toExist()
+    .click(button('Move here Client'))
+    .expectExact(
+      issued(ChangeCoordination.make({ request: { ...request, expectedGroup: 'billing' } })),
+    )
+})
+
+test('refreshes instead of reinterpreting a delayed add after a membership update', () => {
+  const story = Story.start(CoordinationSectionNoDeps, props)
+    .loaded('settings', {
+      ...settings,
+      groups: [
+        { id: 'shipping', name: 'Shipping', threads: [api.id] },
+        { id: 'billing', name: 'Billing', threads: [client.id] },
+      ],
+    })
+    .given((model) => ({ ...model, panel: 'Groups', group: 'shipping' }))
+    .send({
+      _tag: 'RequestedChange',
+      edit: { _tag: 'ChangedMember', thread: client.id, group: 'shipping', expectedGroup: null },
+    })
+
+  expect(story.model).toMatchObject({ error: 'InvalidSettings', saving: false })
+
+  expect(story.pending.map(({ command }) => [command.name, command.args])).toEqual([
+    ['settings/RefreshCoordination', { project }],
+  ])
 })
 
 test('cannot create a partial group when a selected thread disappears before Enter', () => {

@@ -40,5 +40,10 @@ export const GroupThreads = Schema.Struct({
     }),
   ),
   group: Schema.optionalKey(ThreadGroup.fields.id),
+  expectedGroup: Schema.optionalKey(
+    Schema.NullOr(ThreadGroup.fields.id).annotate({
+      description: 'For add, provide the observed source group ID, or null for ungrouped threads.',
+    }),
+  ),
   name: Schema.optionalKey(Schema.String),
 })

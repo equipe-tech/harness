@@ -106,7 +106,7 @@ const assignGroup = (
 
 const selectedThreads = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
-  { project, threads }: typeof GroupThreads.Type,
+  { project, threads, action, expectedGroup }: typeof GroupThreads.Type,
 ) {
   const ids = [...new Set(threads)]
 
@@ -115,6 +115,21 @@ const selectedThreads = Effect.fnUntraced(function* (
   }
 
   yield* requireMembers(sql, project, ids)
+
+  if (action === 'add') {
+    if (expectedGroup === undefined) {
+      return yield* invalid()
+    }
+
+    const stale = yield* sql`
+      SELECT 1 FROM threads WHERE id IN ${sql.in(ids)}
+        AND json_extract(thread_group, '$.id') IS NOT ${expectedGroup} LIMIT 1
+    `
+
+    if (stale.length) {
+      return yield* invalid()
+    }
+  }
 
   return ids
 })

@@ -42,7 +42,11 @@ export const CoordinationChange = Schema.Union([SetCoordination, GroupThreads])
 
 const Edit = UiSchema.TaggedEnum({
   ChangedPolicy: { change: SetCoordination.fields.change },
-  ChangedMember: { thread: ThreadId, group: Schema.String, member: Schema.Boolean },
+  ChangedMember: {
+    thread: ThreadId,
+    group: ThreadGroup.fields.id,
+    expectedGroup: Schema.NullOr(ThreadGroup.fields.id),
+  },
   SubmittedName: {},
   ConfirmedUngroup: { group: Schema.String },
 })
@@ -157,22 +161,32 @@ export const projectedPolicy = (
 }
 
 const membershipChange = (
-  edit: Extract<typeof Edit.Type, { _tag: 'ChangedMember' }>,
-  current: CoordinationSettings['groups'][number],
-  project: string,
+  { thread, group, expectedGroup }: Extract<typeof Edit.Type, { _tag: 'ChangedMember' }>,
+  { project, groups }: CoordinationSettings,
   active: ReadonlySet<ThreadId>,
   confirming: boolean,
-): typeof GroupThreads.Type | undefined =>
-  !confirming && active.has(edit.thread) && current.threads.includes(edit.thread) !== edit.member
-    ? { project, action: edit.member ? 'add' : 'remove', group: current.id, threads: [edit.thread] }
-    : undefined
+): typeof GroupThreads.Type | 'InvalidSettings' | undefined => {
+  if (confirming || !active.has(thread)) {
+    return undefined
+  }
+
+  const membership = groups.find(({ threads }) => threads.includes(thread))
+
+  if ((membership?.id ?? null) !== expectedGroup) {
+    return 'InvalidSettings'
+  }
+
+  return expectedGroup === group
+    ? { project, action: 'remove', group, threads: [thread] }
+    : { project, action: 'add', group, threads: [thread], expectedGroup }
+}
 
 export const coordinationChange = (
   edit: typeof Edit.Type,
   model: CoordinationSectionModel,
   settings: CoordinationSettings,
   props: typeof CoordinationSectionProps.Type,
-): typeof CoordinationChange.Type | undefined => {
+): typeof CoordinationChange.Type | 'InvalidSettings' | undefined => {
   if (edit._tag === 'ChangedPolicy') {
     return validPolicyChange(edit.change, settings, props)
       ? { project: settings.project, change: edit.change }
@@ -205,5 +219,5 @@ export const coordinationChange = (
       : undefined
   }
 
-  return membershipChange(edit, current, project, active, model.confirming !== null)
+  return membershipChange(edit, settings, active, model.confirming !== null)
 }

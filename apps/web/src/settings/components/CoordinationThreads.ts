@@ -231,7 +231,7 @@ const threadRow = (
                 _tag: 'ChangedMember',
                 thread: id,
                 group: model.group,
-                member: membership?.id !== model.group,
+                expectedGroup: membership?.id ?? null,
               },
             }),
       )
