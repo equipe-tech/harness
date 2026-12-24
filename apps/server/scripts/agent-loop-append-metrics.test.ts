@@ -73,6 +73,14 @@ test('turn checkpoints divide window totals and separate the first resumed turn'
 
   window.add(turn(4), 2)
 
+  expect(window.snapshot(true)).toMatchObject({
+    window: 3,
+    committed_events: 12,
+    append_commits: 6,
+    events_per_commit: 2,
+    resume_first_turn: { committed_events: 9, append_commits: 6 },
+  })
+
   expect(window.snapshot(false)).toMatchObject({
     window: 3,
     committed_events: 12,
