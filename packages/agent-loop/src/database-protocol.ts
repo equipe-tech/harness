@@ -6,6 +6,7 @@ import { classifySqliteError, ConnectionError, SqlError } from 'effect/sql/SqlEr
 
 import type { CellCommit, CellEnd } from './cell-commit.ts'
 import type { CellValues } from './cell-values.ts'
+import type { CoordinationGuard } from './coordination-append.ts'
 import type { RetainedOutput } from './retained-output.ts'
 
 export type CellReceipt =
@@ -23,11 +24,13 @@ export type AppendReceipt = {
   readonly cell?: CellReceipt
 }
 
-export type AppendGuard = {
-  readonly threadId: ThreadId
-  readonly after: number
-  readonly tags: ReadonlyArray<ThreadEventData['_tag']>
-}
+export type AppendGuard =
+  | CoordinationGuard
+  | {
+      readonly threadId: ThreadId
+      readonly after: number
+      readonly tags: ReadonlyArray<ThreadEventData['_tag']>
+    }
 
 export type AppendInput = {
   readonly threadId: ThreadId

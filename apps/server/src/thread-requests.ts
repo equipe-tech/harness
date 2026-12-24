@@ -50,28 +50,42 @@ const waitForRequest = Effect.fnUntraced(function* (
   }
 
   const outcome = recordedOutcome(history, request)
+  const { target } = intent
 
   if (outcome && !outcome.targetRun) {
-    return outcomeText(intent.target, outcome, false)
+    return [{ content: outcomeText(target, outcome, false), guard: { coordination: { source } } }]
   }
+
+  const guard = { coordination: { source, target } }
 
   if (outcome) {
-    const { results } = yield* policy.access(source, intent.target)
+    const { results } = yield* policy.access(source, target)
+    const status = { content: outcomeText(target, outcome, false), guard }
 
-    return outcomeText(intent.target, outcome, results)
+    if (!results || outcome.answer === undefined) {
+      return [status]
+    }
+
+    return [
+      {
+        content: outcomeText(target, outcome, true),
+        guard: { coordination: { source, target, results: true } },
+      },
+      status,
+    ]
   }
 
-  const events = yield* store.read(intent.target)
+  const events = yield* store.read(target)
 
   if (requestOutcome(intent, events, false) === 'waiting') {
-    yield* policy.access(source, intent.target)
+    yield* policy.access(source, target)
 
-    return JSON.stringify({ thread: intent.target, request, status: 'waiting' })
+    return [{ content: JSON.stringify({ thread: target, request, status: 'waiting' }), guard }]
   }
 
-  yield* checkWaitCycle(store, source, intent.target)
+  yield* checkWaitCycle(store, source, target)
 
-  return 'pending'
+  return []
 })
 
 const requireDelivery = (
@@ -199,8 +213,9 @@ const commands = (
           return yield* submit(identity, name, args)
         case 'wait_thread': {
           const { request } = yield* Schema.decodeUnknownEffect(WaitThread)(args)
+          const [reply] = yield* waitForRequest(policy, store, source, request)
 
-          return yield* waitForRequest(policy, store, source, request)
+          return reply?.content ?? 'pending'
         }
         case 'cancel_thread_request': {
           const { request } = yield* Schema.decodeUnknownEffect(WaitThread)(args)
@@ -233,6 +248,10 @@ export const makeThreadRequests = Effect.fnUntraced(function* (database: string)
 
   const service = ThreadCoordination.of({
     allowed: (source) => policy.access(source).pipe(Effect.isSuccess),
+    wait: (source, request) =>
+      waitForRequest(policy, store, source, request).pipe(
+        Effect.catchTag(['ThreadStoreError', 'WorkspaceError'], () => Effect.fail(unavailable())),
+      ),
     execute: (identity, name, args) =>
       Effect.flatMap(Deferred.await(ready), (execute) => execute(identity, name, args)),
   })

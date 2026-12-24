@@ -6,14 +6,24 @@ import { Context, Effect, HashSet, Option, Schema } from 'effect'
 import { callRecoveryDraft, emptyCallRecovery } from './call-recovery.ts'
 import type { CallRecovery } from './call-recovery.ts'
 import { callKey } from './cell-collection.ts'
+import type { AppendGuard } from './database-protocol.ts'
 import { operationalState } from './history-lineage.ts'
 import { ToolFailure } from './tool-registry.ts'
 import type { ToolCallIdentity } from './tool-registry.ts'
+
+type WaitReply = {
+  readonly content: string
+  readonly guard: Extract<AppendGuard, { readonly coordination: unknown }>
+}
 
 export class ThreadCoordination extends Context.Service<
   ThreadCoordination,
   {
     readonly allowed: (thread: ThreadId, run: RunId) => Effect.Effect<boolean>
+    readonly wait?: (
+      source: ThreadId,
+      request: string,
+    ) => Effect.Effect<ReadonlyArray<WaitReply>, ToolFailure>
     readonly execute: (
       identity: ToolCallIdentity,
       name: string,
@@ -22,22 +32,45 @@ export class ThreadCoordination extends Context.Service<
   }
 >()('@harness/agent-loop/ThreadCoordination') {}
 
+const authorizedCoordination = Effect.fnUntraced(function* (
+  service: ThreadCoordination['Service'] | undefined,
+  identity: ToolCallIdentity,
+) {
+  if (!service || !(yield* service.allowed(identity.threadId, identity.runId))) {
+    return yield* new ToolFailure({ message: 'Thread coordination is unavailable for this run.' })
+  }
+
+  return service
+})
+
 export const executeCoordination = (
   service: ThreadCoordination['Service'] | undefined,
   identity: ToolCallIdentity,
   name: string,
   args: Schema.Json,
 ) =>
-  Effect.gen(function* () {
-    if (!service || !(yield* service.allowed(identity.threadId, identity.runId))) {
-      return yield* new ToolFailure({ message: 'Thread coordination is unavailable for this run.' })
-    }
-
-    return yield* service.execute(identity, name, args)
-  })
+  Effect.flatMap(authorizedCoordination(service, identity), (authorized) =>
+    authorized.execute(identity, name, args),
+  )
 
 export const waitThreadName = 'wait_thread'
 export const WaitThread = Schema.Struct({ request: Schema.NonEmptyString })
+
+export const threadWaitReplies = Effect.fnUntraced(function* (
+  service: ThreadCoordination['Service'] | undefined,
+  identity: ToolCallIdentity,
+  request: string,
+) {
+  const authorized = yield* authorizedCoordination(service, identity)
+
+  if (authorized.wait) {
+    return yield* authorized.wait(identity.threadId, request)
+  }
+
+  const content = yield* authorized.execute(identity, waitThreadName, { request })
+
+  return content === 'pending' ? [] : [{ content, guard: undefined }]
+})
 
 export const decodeThreadWait = Schema.decodeUnknownOption(WaitThread, {
   onExcessProperty: 'error',

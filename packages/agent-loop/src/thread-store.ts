@@ -8,6 +8,7 @@ import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { storedCells } from './cell-persistence.ts'
 import type { CellPersistence } from './cell-persistence.ts'
+import { coordinationAccessSql, coordinationBindings } from './coordination-append.ts'
 import type { AppendGuard } from './database-protocol.ts'
 import { openEventDatabase } from './event-schema.ts'
 import { eventWriter } from './event-writer.ts'
@@ -267,13 +268,22 @@ const makeStore = (
   const read = (threadId: ThreadId) =>
     (database ? database.history.read(threadId) : saved(threadId)).pipe(Effect.mapError(readError))
 
-  const superseded = ({ threadId, after, tags }: AppendGuard) =>
-    sql`
+  const superseded = (guard: AppendGuard) => {
+    if ('coordination' in guard) {
+      return sql
+        .unsafe(coordinationAccessSql, coordinationBindings(guard))
+        .pipe(Effect.map((rows) => rows.length === 0))
+    }
+
+    const { threadId, after, tags } = guard
+
+    return sql`
       SELECT 1 FROM thread_events
       WHERE thread_id = ${threadId} AND sequence > ${after}
         AND json_extract(payload, '$._tag') IN ${sql.in(tags)}
       LIMIT 1
     `.pipe(Effect.map((rows) => rows.length > 0))
+  }
 
   const commit = (
     threadId: ThreadId,

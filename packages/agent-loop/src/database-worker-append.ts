@@ -4,6 +4,7 @@ import { ThreadId } from '@harness/contracts/ids'
 import { StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import { Schema } from 'effect'
 
+import { coordinationAccessSql, coordinationBindings } from './coordination-append.ts'
 import { serializeSqlError } from './database-protocol.ts'
 import type { AppendReceipt, AppendResult, AppendWrite } from './database-protocol.ts'
 import { applyCell } from './database-worker-cell.ts'
@@ -92,10 +93,16 @@ const guardedInsert = (
 ): AppendResult => {
   const guard = member.write.unless
 
-  return guard &&
-    db.query(supersededSql).get(guard.threadId, guard.after, JSON.stringify(guard.tags))
-    ? { _tag: 'Superseded' }
-    : insertBatch(db, member)
+  if (!guard) {
+    return insertBatch(db, member)
+  }
+
+  const denied =
+    'coordination' in guard
+      ? !db.query(coordinationAccessSql).get(...coordinationBindings(guard))
+      : db.query(supersededSql).get(guard.threadId, guard.after, JSON.stringify(guard.tags))
+
+  return denied ? { _tag: 'Superseded' } : insertBatch(db, member)
 }
 
 const saveMember = (db: Database, member: ReturnType<typeof prepare>, shared: boolean) => {
