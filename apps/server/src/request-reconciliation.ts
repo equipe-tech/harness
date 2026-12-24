@@ -52,7 +52,7 @@ const restoreSender = Effect.fnUntraced(function* (
     const { request } = intent
 
     if (!outcome || pendingDelivery) {
-      register(trackRequest(source, project, intent, true))
+      register(trackRequest(source, project, intent, true, outcome))
     } else if (runId && Option.contains(inputRun(history, notificationId(request)), runId)) {
       yield* services
         .resumeAcceptedAgent(

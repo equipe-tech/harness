@@ -32,17 +32,29 @@ export const trackRequest = (
   project: string,
   intent: ThreadRequest,
   recover: boolean,
+  outcome?: RequestOutcome,
 ) => ({
   source,
   project,
   intent,
   recover,
+  closed: outcome !== undefined,
   placed: !intent.create,
   gate: Semaphore.makeUnsafe(1),
   placementFailures: 0,
 })
 
 export type Delivery = ReturnType<typeof trackRequest>
+
+const observeOutcome = (delivery: Delivery, history: ReadonlyArray<ThreadEvent>) => {
+  const outcome = recordedOutcome(history, delivery.intent.request)
+
+  if (outcome) {
+    delivery.closed = true
+  }
+
+  return outcome
+}
 
 const permanent = (error: WorkspaceError) =>
   error.reason !== 'Busy' && error.reason !== 'Unavailable'
@@ -86,11 +98,14 @@ export const makeRequestDelivery = (
 ) => {
   const { changes, agentBusy, submitAgent, resumeAcceptedAgent, resumeAgent, place } = services
 
-  const close = Effect.fnUntraced(function* (source: ThreadId, outcome: RequestOutcome) {
+  const close = Effect.fnUntraced(function* (delivery: Delivery, outcome: RequestOutcome) {
+    const { source } = delivery
     const history = yield* store.read(source)
 
-    if (recordedRequest(history, outcome.request) && !recordedOutcome(history, outcome.request)) {
+    if (recordedRequest(history, outcome.request) && !observeOutcome(delivery, history)) {
       yield* store.append(source, outcome)
+
+      delivery.closed = true
 
       changes.publish(source, 'Durable')
     }
@@ -202,7 +217,7 @@ export const makeRequestDelivery = (
     const state = requestOutcome(intent, events, results)
 
     if (typeof state === 'object') {
-      return yield* close(source, state)
+      return yield* close(delivery, state)
     }
 
     const wake = yield* progress(delivery, events, state)
@@ -291,7 +306,7 @@ export const makeRequestDelivery = (
       return true
     }
 
-    const outcome = recordedOutcome(history, request)
+    const outcome = observeOutcome(delivery, history)
 
     if (outcome) {
       return yield* finish(delivery, history, outcome)
@@ -309,7 +324,7 @@ export const makeRequestDelivery = (
               ? 'unavailable'
               : 'failed'
 
-          return close(source, { _tag: 'ThreadRequestClosed', request, status })
+          return close(delivery, { _tag: 'ThreadRequestClosed', request, status })
         },
       ),
     )
@@ -321,18 +336,19 @@ export const makeRequestDelivery = (
     return false
   })
 
-  const cancel = Effect.fnUntraced(function* ({ source, intent }: Delivery) {
+  const cancel = Effect.fnUntraced(function* (delivery: Delivery) {
+    const { source, intent } = delivery
     const { target, request } = intent
     const history = yield* store.read(source)
 
-    if (recordedOutcome(history, request)) {
+    if (observeOutcome(delivery, history)) {
       return 'unchanged'
     }
 
     const events = yield* store.read(target)
 
     if (!submittedInput(events, request)) {
-      yield* close(source, { _tag: 'ThreadRequestClosed', request, status: 'cancelled' })
+      yield* close(delivery, { _tag: 'ThreadRequestClosed', request, status: 'cancelled' })
 
       return 'withdrawn'
     }

@@ -12,6 +12,7 @@ import {
   responseEnded,
   scriptedProvider,
   stop,
+  stubModel,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { pollUntil, resultOf, run, threadProject } from './scenario.test-utils.ts'
@@ -176,6 +177,66 @@ test('queued cancellation withdraws only the sender request and leaves the activ
       ])
 
       expect(execution.agentBusy?.(target)).toBe(true)
+    }),
+  ))
+
+test('a withdrawn request frees a slot before its notification reaches the busy sender', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, directory, source, target } = yield* projectPair
+      const started = yield* Deferred.make<void>()
+
+      const send = (id: string) =>
+        toolCall('message_thread', id, { thread: target, text: id, notify: true })
+
+      const provider = scriptedProvider(
+        [
+          () => hold(started),
+          () =>
+            Stream.make(
+              ...Array.from({ length: 8 }, (_, index) => send('ask-' + index)),
+              responseEnded('ToolUse'),
+            ),
+          () => Stream.make(send('overflow'), responseEnded('ToolUse')),
+          (request) =>
+            Stream.make(
+              toolCall('cancel_thread_request', 'withdraw', {
+                request: receipt(completed(request, 'ask-0')).request,
+              }),
+              responseEnded('ToolUse'),
+            ),
+          () => Stream.make(send('replacement'), responseEnded('ToolUse')),
+          stop,
+          stop,
+        ],
+        [{ ...stubModel, contextWindow: 32_000 }],
+      )
+
+      const { execution, store } = yield* requestServer(database, directory, provider)
+
+      yield* execution.submit({ id: target, inputId: InputId.make('busy'), text: 'Long task' })
+
+      yield* Deferred.await(started)
+
+      yield* execution.submit({ id: source, inputId: InputId.make('send'), text: 'Coordinate' })
+
+      const events = yield* pollUntil(store.read(source), (history) =>
+        history.some((event) => event._tag === 'InputQueued' && event.origin?.kind === 'Outcome'),
+      )
+
+      const { request } = receipt(completed(provider.requestAt(2), 'ask-0'))
+
+      expect(resultOf(provider.requestAt(3), 'overflow')?.outcome._tag).toBe('Failed')
+      expect(completed(provider.requestAt(5), 'replacement')).toContain('"status":"queued"')
+
+      expect(events.filter((event) => event._tag === 'ThreadRequestClosed')).toMatchObject([
+        { request, status: 'cancelled' },
+      ])
+
+      expect(events.filter((event) => event._tag === 'InputQueued')).toMatchObject([
+        { text: 'Coordinate' },
+        { origin: { request, kind: 'Outcome' } },
+      ])
     }),
   ))
 

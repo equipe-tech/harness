@@ -110,6 +110,10 @@ const capacity = (active: ReadonlyMap<string, Delivery>, source: ThreadId, proje
   let total = 0
 
   for (const entry of active.values()) {
+    if (entry.closed) {
+      continue
+    }
+
     if (entry.source === source) {
       sender++
     }
