@@ -200,7 +200,7 @@ The [recording reader](../scripts/code-mode-recording.ts) opens the named databa
 
 [CI](../../.github/workflows/ci.yml) runs on pull requests, merge groups, pushes to `next`, a daily schedule, and manual dispatch.
 `Plan validation` ([`scripts/ci/plan.ts`](../../scripts/ci/plan.ts)) runs alongside `Verify` (`bun run verify`) without installing `node_modules`.
-On pull requests, `SELECT_BASE_SHA=HEAD^1` selects only the `core` and `browser` test files reached by the changed files through [`scripts/ci/select-tests.ts`](../../scripts/ci/select-tests.ts) (fail-closed on unrecognized files and global inputs) and assigns 0 to 4 `core` shards and 0 to 2 `browser` shards from cached per-file durations.
+On pull requests, `SELECT_BASE_SHA=HEAD^1` selects only the `core` and `browser` test files reached by the changed files through [`scripts/ci/select-tests.ts`](../../scripts/ci/select-tests.ts) (fail-closed on unrecognized files and global inputs) and assigns 0 to 4 `core` shards and at most one `browser` shard from cached per-file durations.
 On merge groups, pushes to `next`, and scheduled runs, `SELECT_BASE_SHA` is empty so every test file runs across all shards.
 `Required validation` verifies that every planned job succeeded and runs `bun scripts/ci/shards.ts prove` to confirm that the shards together reported every planned file.
 The `next` ruleset requires a pull request, `Required validation`, and `Secret scan`, and merges through the merge queue.

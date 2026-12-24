@@ -11,7 +11,7 @@ const root = join(import.meta.dirname, '../..')
 
 const suiteShardLimits = {
   core: { maxShards: 4, targetShardMs: 30_000 },
-  browser: { maxShards: 2, targetShardMs: 25_000 },
+  browser: { maxShards: 1, targetShardMs: 25_000 },
 } as const
 
 type PlannedSuite = {
