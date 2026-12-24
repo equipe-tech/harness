@@ -4,7 +4,7 @@ import { BunServices } from '@effect/platform-bun'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolFailure, ToolRegistry } from '@harness/agent-loop/tool-registry'
 import { BackgroundCommand } from '@harness/contracts/background-command'
-import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Clock, Deferred, Effect, Fiber, FileSystem, Layer, Option, Result, Schema } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -242,6 +242,31 @@ test('records the launch and acknowledges resume only when the output tool reads
           ._tag,
       ).toBe('ToolFailure')
     }).pipe(Effect.scoped, Effect.provide([ThreadStore.sqlite(':memory:'), BunServices.layer])),
+  ))
+
+test('refuses resume in a worker thread before it starts the command', () =>
+  run(
+    Effect.gen(function* () {
+      const { background } = yield* CommandSessions
+      const store = yield* ThreadStore
+      const tools = ToolRegistry.make(yield* makeCommandTools)
+      const tool = Option.getOrThrow(tools.get('background_command'))
+
+      yield* store.append(threadId, {
+        _tag: 'InputQueued',
+        inputId: InputId.make('task:call'),
+        text: 'Watch the checks.',
+        delivery: 'FollowUp',
+        mentions: [],
+        attachments: [],
+      })
+
+      const invoke = yield* tool.prepare({ action: 'start', command: 'true', completion: 'resume' })
+      const failure = yield* Effect.flip(invoke.run(context))
+
+      expect(failure).toMatchObject({ _tag: 'ToolFailure' })
+      expect(background.list(threadId)).toEqual([])
+    }).pipe(Effect.provide(ThreadStore.sqlite(':memory:'))),
   ))
 
 test('publishes a fast exit and its output only after recording the opening', () => {

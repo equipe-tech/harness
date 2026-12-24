@@ -1,6 +1,7 @@
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { compileTool, ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { ToolContext } from '@harness/agent-loop/tool-registry'
+import { isWorkerInputId } from '@harness/agent-loop/worker-input-id'
 import {
   BackgroundCommand,
   BackgroundCompletion,
@@ -89,7 +90,7 @@ const toOutput = (result: CommandResult): typeof CommandOutput.Type => ({
 const execTool = compileTool({
   name: 'exec_command',
   description:
-    'Run a shell command. Use stream_stdin or tty for input. Poll result.session_id with write_stdin. Jobs started with & end when the shell exits.',
+    'Run a shell command. For CI, deploys, and other long waits, see background_command. Use stream_stdin or tty for input. Poll result.session_id with write_stdin. Jobs started with & end when the shell exits.',
   lockMode: 'exclusive',
   yieldOnStop: true,
   outputSchema: CommandOutput,
@@ -165,11 +166,19 @@ const writeTool = compileTool({
 const backgroundCommandTool = compileTool({
   name: 'background_command',
   description:
-    'Run across turns without stdin. Timeout in seconds. Default notify; resume wakes the agent. Output snapshots the last 50 KiB/2000 lines.',
+    'Run across turns without stdin. Timeout in seconds. Default notify, which does not wake you. For CI, deploys, and other long waits, a coordinator sets completion resume and a timeout, then ends its turn. Harness wakes it on exit. Workers cannot use resume. Output snapshots the last 50 KiB/2000 lines.',
   inputSchema: BackgroundInput,
   outputSchema: BackgroundOutput,
   lockMode: ({ action }) => (action === 'start' || action === 'stop' ? 'exclusive' : 'none'),
   yieldOnStop: true,
+})
+
+const resumeNotice =
+  'Harness wakes you when this command exits. Finish any independent work, then end your turn. Do not poll.'
+
+const workerResume = new ToolFailure({
+  message:
+    'Harness does not wake a worker, so completion "resume" is not available. Run the command with exec_command and collect it with write_stdin in this turn.',
 })
 
 export const makeCommandTools = Effect.gen(function* () {
@@ -221,16 +230,27 @@ export const makeCommandTools = Effect.gen(function* () {
 
   const background = sessions.background
 
+  const threadEvents = (threadId: ThreadId) =>
+    store
+      .read(threadId)
+      .pipe(
+        Effect.mapError(() => new ToolFailure({ message: 'Could not read the thread events.' })),
+      )
+
+  const requireCoordinator = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const events = yield* threadEvents(threadId)
+
+    if (events.some((event) => event._tag === 'InputQueued' && isWorkerInputId(event.inputId))) {
+      return yield* workerResume
+    }
+  })
+
   const hasBackgroundExit = Effect.fnUntraced(function* (threadId: ThreadId, id: number) {
     if (background.exits.get(threadId)?.has(id)) {
       return true
     }
 
-    const events = yield* store
-      .read(threadId)
-      .pipe(
-        Effect.mapError(() => new ToolFailure({ message: 'Could not read the thread events.' })),
-      )
+    const events = yield* threadEvents(threadId)
 
     const session = events.findLast(
       (event) =>
@@ -249,7 +269,7 @@ export const makeCommandTools = Effect.gen(function* () {
     const { threadId, runId } = context
 
     if (args.action === 'start') {
-      return sessions.startBackground(
+      const start = sessions.startBackground(
         args,
         context,
         (command) =>
@@ -261,6 +281,13 @@ export const makeCommandTools = Effect.gen(function* () {
           }).pipe(Effect.asVoid),
         stop,
       )
+
+      return args.completion === 'resume'
+        ? requireCoordinator(threadId).pipe(
+            Effect.andThen(start),
+            Effect.map((command) => ({ ...command, next: resumeNotice })),
+          )
+        : start
     }
 
     const invoke = () =>

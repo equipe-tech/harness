@@ -72,7 +72,8 @@ When upgrading Effect, read the release notes, update the `repos.json` pin, and 
 - Local tests use controlled fixtures or disposable infrastructure and never require production.
 - While iterating, run only the focused file or check you touched (`bun test ./<file>`).
 - When finished editing, run `bun run verify` and `bun run test`. Fix failures from the change without asking between steps.
-- Watch CI with `gh pr checks --watch` and read failures with `gh run view <id> --log-failed`. Never poll with `sleep`.
+- To wait for CI, a coordinator runs `gh pr checks <number> --watch --fail-fast` through `background_command` with `completion: "resume"` and a timeout, then ends its turn. A worker waits with `write_stdin`. Never poll with `sleep`.
+- Read CI failures with `gh run view <id> --log-failed`.
 - Report blocked or failed checks exactly. Never call them green.
 - Deploys, external publication, and production data operations require specific authorization.
 - Keep verification evidence, logs, receipts, and benchmarks in the pull request or the issue.

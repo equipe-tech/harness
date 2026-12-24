@@ -117,7 +117,7 @@ test('gives a read-only worker no way to run a command or patch a file', async (
   )
 
   expect(worker.systemPrompt).toBe(
-    `${provider.requestAt(0).systemPrompt}\n\n# Worker role: reviewer\n\nReview carefully.\n\nYou are a read-only worker. You have no shell and cannot change files. Report what you could not verify.`,
+    `${provider.requestAt(0).systemPrompt}\n\n# Worker\n\nYou are a worker. Your coordinator, another agent, gave you this task. You cannot see its conversation. If you need a decision, call ask, and the coordinator answers. Your final message is the result that it receives. State what you did, what you checked, and what you could not verify.\n\n# Worker role: reviewer\n\nReview carefully.\n\nYou are a read-only worker. You have no shell and cannot change files. Report what you could not verify.`,
   )
 
   expect(

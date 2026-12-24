@@ -11,8 +11,10 @@ class ProjectPromptError extends Data.TaggedError('ProjectPromptError')<{
   }
 }
 
-const basePrompt =
-  'You are a coding assistant working in the current project. Follow the user request and project instructions. Verify changes and summarize what you did. Do not commit or publish without the user asking.'
+const basePrompt = [
+  'You are a coding assistant working in the current project. Follow the user request and project instructions. Verify changes and summarize what you did. Do not commit or publish without the user asking.',
+  'To wait for CI, a deploy, or another long command, start it in exec with await tools.background_command({action: "start", name, command, completion: "resume", timeout}). The timeout is in seconds. Finish any independent work, then end your turn. Harness wakes you when the command exits. Do not hold the turn with sleep, polling, or a watch command in exec_command.',
+].join('\n')
 
 const mayHaveRepository = (fs: FileSystem.FileSystem, cwd: string) =>
   Effect.gen(function* () {

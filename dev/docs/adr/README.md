@@ -112,6 +112,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0104](0104-recover-workspaces-from-verified-checkouts.md) | Recover workspaces from verified checkouts | Accepted |
 | [0105](0105-track-pull-requests-beside-the-thread-history.md) | Track pull requests beside the thread history | Accepted |
 | [0106](0106-review-pull-requests-in-the-thread.md) | Review pull requests in the thread | Accepted |
+| [0109](0109-tell-agents-how-to-wait-and-report.md) | Tell agents how to wait and report | Accepted |
 
 ## When to write an ADR
 

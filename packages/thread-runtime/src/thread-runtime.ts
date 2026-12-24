@@ -13,7 +13,7 @@ import { runLifecycleTags } from '@harness/agent-loop/thread-status'
 import { lifecycleEvent, ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
-import { workerRolePrompt } from '@harness/agent-loop/worker-role'
+import { workerPrompt } from '@harness/agent-loop/worker-role'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { ThreadSettings } from '@harness/contracts/thread-settings'
 import type { WorkerRole } from '@harness/contracts/worker-role'
@@ -163,7 +163,7 @@ const workerColumns = ({
     model,
     thinking,
     speed,
-    prompt: role ? workerRolePrompt(role) : '',
+    prompt: workerPrompt(role),
     readOnly: role?.readOnly ? 1 : 0,
     ...checkoutColumns(checkout),
   }
