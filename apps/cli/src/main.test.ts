@@ -29,6 +29,7 @@ import { ConfigProvider, Effect, Schema } from 'effect'
 import type { Option } from 'effect'
 
 import { imageBase64, imageUpload } from '../../../packages/agent-loop/src/attachment.fixture.ts'
+import { guardProcesses } from './process-guard.fixture.ts'
 import { ServerClient } from './server-client.ts'
 
 const entrypoint = fileURLToPath(new URL('./main.ts', import.meta.url))
@@ -46,6 +47,8 @@ const cellWorker = fileURLToPath(
 )
 
 const home = await realpath(await mkdtemp(join(tmpdir(), 'harness-cli-')))
+
+const guard = guardProcesses(home)
 
 const native = process.env.HARNESS_TEST_NATIVE === '1'
 const portable = join(home, 'Portable Harness')
@@ -69,8 +72,8 @@ const start = (
   directory: string,
   args: ReadonlyArray<string>,
   env: Readonly<Record<string, string>> = {},
-) =>
-  Bun.spawn({
+) => {
+  const child = Bun.spawn({
     cmd: [...command, ...args],
     cwd: directory,
     detached: true,
@@ -84,6 +87,11 @@ const start = (
     stdout: 'pipe',
     stderr: 'pipe',
   })
+
+  guard.watch(child)
+
+  return child
+}
 
 type HarnessProcess = ReturnType<typeof start>
 
@@ -462,7 +470,7 @@ afterAll(async () => {
 
   servers.forEach(stop)
 
-  await rm(home, { recursive: true, force: true })
+  await guard.close()
 })
 
 if (native) {
