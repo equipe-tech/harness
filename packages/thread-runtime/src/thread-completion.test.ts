@@ -104,6 +104,38 @@ test('protects both sides of a request and the sender until the notification is 
     }),
   ))
 
+test('lets the sender complete once an owed notification is skipped', () =>
+  run(
+    Effect.gen(function* () {
+      const { id, filename, peer, store, change } = yield* fixture
+      const target = yield* peer()
+      const request = InputId.make('skipped')
+
+      yield* store.appendBatch(id, [
+        accepted,
+        {
+          _tag: 'ThreadRequested',
+          request,
+          target,
+          runId,
+          toolCallId,
+          text: 'Review',
+          notify: true,
+        },
+        ended,
+        { _tag: 'ThreadRequestClosed', request, status: 'completed' },
+      ])
+
+      expect(yield* Effect.flip(change(complete(id, 4)))).toMatchObject({ reason: 'OpenRun' })
+
+      yield* store.append(id, { _tag: 'ThreadNotificationSkipped', request })
+
+      yield* change(complete(id, 5))
+
+      expect(saved(filename, id)).toMatchObject({ state: 'Completed', reason: 'Manual' })
+    }),
+  ))
+
 test('serializes an automatic decision with incoming work so a late input always wins', () =>
   run(
     Effect.gen(function* () {
