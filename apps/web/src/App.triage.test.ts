@@ -132,6 +132,17 @@ test('returns to the overview after the last item', () => {
   expect([story.model.inboxOpen, story.model.view]).toEqual([true, 'Threads'])
 })
 
+test('never reopens a result already read as the next unread one', () => {
+  const story = triaging([result], result)
+    .loaded('workspace', { preview: false, threads: [{ ...result, status: 'Idle' }] })
+    .loaded('thread', { ...threadDetail(result), status: 'Idle' })
+    .send(AppMessage.StartedChat({}))
+    .send(AppMessage.SteppedAttention({ step: 'Unread' }))
+    .expectNone()
+
+  expect(story.model.composing).toBe(true)
+})
+
 test('does not acknowledge a result hidden behind the overview', () => {
   const story = Story.start(AppNoDeps, { selected: result.id })
     .loaded('workspace', { preview: false, threads: [result] })

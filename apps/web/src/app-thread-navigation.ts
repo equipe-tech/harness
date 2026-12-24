@@ -322,7 +322,7 @@ const steppedAttention = AppDef.update('SteppedAttention', ($, { step }) => {
   const { live } = sidebarLists(sidebar, $.model.archives)
 
   const id = attentionTarget(
-    attentionQueue(live, $.model.keptResult),
+    attentionQueue(live, step === 'Unread' ? null : $.model.keptResult),
     coversThread($.model) ? null : selected,
     step,
   )
