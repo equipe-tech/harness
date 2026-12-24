@@ -14,6 +14,7 @@ import { buttonClass } from '#components/Button'
 
 import { RemoveProject, RenameProject } from '../../projects/project-commands.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
+import { CompletionSection } from './CompletionSection.ts'
 import { CoordinationSection } from './CoordinationSection.ts'
 import { ProjectNamingSection } from './ProjectNamingSection.ts'
 
@@ -310,6 +311,7 @@ export const ProjectDetailNoDeps = Html.component({
         .class('settings-rows')
         .children(nameRow(h, model, project, editable), folderRow(h, project)),
       ProjectNamingSection(h, { key: project.path, props: { live, project: project.path } }),
+      CompletionSection(h, { key: project.path, props: { live: editable, project: project.path } }),
       CoordinationSection(h, {
         key: project.path,
         props: { project: project.path, live: editable, threads: h.props.threads ?? [] },

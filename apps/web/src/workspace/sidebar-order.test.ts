@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 
+import { idleArchiveChange } from './components/ThreadArchive.ts'
 import {
   adjacentThread,
   attentionQueue,
@@ -43,6 +44,59 @@ const workspace: Workspace = {
 const ids = (threads: ReadonlyArray<ThreadSummary>) => threads.map(({ id }): string => id)
 
 const threads = { view: 'Threads' as const, collapsed: ['/work/beta'], search: null }
+
+test('keeps hidden group members searchable but only running snoozes in Activity', () => {
+  const group = { id: 'build', name: 'Release' }
+  const completed = { state: 'Completed', revision: 'a', at: 1 } as const
+  const snoozed = { state: 'Snoozed', revision: 'b', at: 2 } as const
+
+  const listed = {
+    preview: false,
+    threads: [
+      thread('old', 'one', 'Failed', { group, lifecycle: completed, pinnedAt: 8 }),
+      thread('later', 'one', 'Done', { group, lifecycle: { ...snoozed, until: 9 } }),
+      thread('active', 'one', 'Idle', { group, lifecycle: { ...completed, state: 'Active' } }),
+      thread('never', 'one', 'Failed', { group, lifecycle: snoozed }),
+      thread('new', 'one', 'Done', { group, lifecycle: { ...completed, at: 5 } }),
+      thread('soon', 'one', 'Running', { group, lifecycle: { ...snoozed, until: 7 } }),
+      thread('stored', 'one', 'Done', { group, lifecycle: completed, archivedAt: 8 }),
+      thread('worker', 'one', 'Running', { group, coordinator: ThreadId.make('soon') }),
+    ],
+  }
+
+  expect(ids(sidebarOrder(listed, threads))).toEqual(['active'])
+  expect(ids(sidebarOrder(listed, { ...threads, view: 'Activity' }))).toEqual(['soon', 'active'])
+  expect(ids(sidebarOrder(listed, { ...threads, view: 'Completed' }))).toEqual(['new', 'old'])
+
+  expect(ids(sidebarOrder(listed, { ...threads, view: 'Snoozed' }))).toEqual([
+    'soon',
+    'later',
+    'never',
+  ])
+
+  expect(ids(sidebarOrder(listed, { ...threads, view: 'Archived' }))).toEqual(['stored'])
+
+  expect(ids(sidebarOrder(listed, { ...threads, search: 'release' }))).toEqual([
+    'active',
+    'old',
+    'new',
+    'later',
+    'never',
+    'soon',
+  ])
+
+  expect(attentionQueue(listed.threads)).toEqual([])
+  expect(inboxCount(listed.threads, null)).toBe(0)
+
+  const restored = sidebarOrder(listed, {
+    ...threads,
+    view: 'Completed',
+    archives: { stored: { ...idleArchiveChange, target: 'Active', sending: true } },
+  })
+
+  expect(ids(restored)).toEqual(['new', 'old', 'stored'])
+  expect(restored.at(-1)?.group).toEqual(group)
+})
 
 test('prioritizes live questions, unseen failures and unread results oldest first with stable ties', () => {
   const seen = { ...thread('seen', 'one', 'Failed'), unseenFailure: false }

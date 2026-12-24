@@ -1,0 +1,26 @@
+.lifecycle-panel {
+  font-size: var(--type-mini-size);
+  line-height: var(--type-mini-leading);
+}
+
+.lifecycle-snooze {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+}
+
+.lifecycle-snooze > p {
+  color: var(--ink-text-muted);
+}
+
+.lifecycle-snooze > input {
+  min-width: 0;
+  width: 100%;
+}
+
+.lifecycle-panel .button {
+  white-space: normal;
+  height: auto;
+  min-height: var(--space-6);
+  padding-block: var(--space-1);
+}

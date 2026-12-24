@@ -9,6 +9,8 @@ import type { AppModel } from '../../app-state.ts'
 import { BulkAction, bulkTargets } from '../bulk-threads.ts'
 import type { BulkPlan, BulkThreads } from '../bulk-threads.ts'
 import { counted } from '../count-label.ts'
+import { lifecycleChoices } from '../lifecycle-choices.ts'
+import type { SidebarSelection } from '../sidebar-selection.ts'
 
 type H = Html.H<typeof AppMessage.Type>
 
@@ -117,7 +119,7 @@ const review = (h: H, batch: BulkThreads, request: number, current: BulkPlan | u
     .class('bulk-thread-report')
     .children(
       h.p.children(
-        `Archive ${counted(count, 'thread')}? ${blocked} blocked. Blocked threads stay active.`,
+        `Archive ${counted(count, batch.plan.completedOnly ? 'completed thread' : 'thread')}? ${blocked} blocked. Blocked threads stay unarchived.`,
       ),
       itemList(h, batch),
       h.div
@@ -134,11 +136,27 @@ const review = (h: H, batch: BulkThreads, request: number, current: BulkPlan | u
     )
 }
 
-const controls = (h: H, plan: ReturnType<typeof bulkTargets>) =>
+const lifecycleButtons = (h: H, workspace: Workspace, selection: SidebarSelection) => {
+  const ids = selection.expectedMemberships.map(({ thread }) => thread)
+  const selected = new Set(ids)
+  const rows = workspace.threads.filter((row) => selected.has(row.id))
+
+  return lifecycleChoices(rows, false).map(({ value: action, label }) =>
+    bulkButton(h, label, AppMessage.RequestedLifecycle({ action, ids })),
+  )
+}
+
+const controls = (
+  h: H,
+  plan: ReturnType<typeof bulkTargets>,
+  workspace: Workspace,
+  selection: SidebarSelection,
+) =>
   plan
-    ? h.div
-        .class('bulk-thread-buttons')
-        .children(BulkAction.literals.map((action) => actionButton(h, plan(action))))
+    ? h.div.class('bulk-thread-buttons').children(
+        lifecycleButtons(h, workspace, selection),
+        BulkAction.literals.map((action) => actionButton(h, plan(action))),
+      )
     : h.p
         .attr('role', 'alert')
         .children('Selection unavailable. Check the connection and select the threads again.')
@@ -146,7 +164,10 @@ const controls = (h: H, plan: ReturnType<typeof bulkTargets>) =>
 export const bulkThreadActions = (h: H, model: AppModel, workspace: Workspace) => {
   const { bulkThreads, bulkThreadSequence } = model
   const selection = model.selection
-  const plan = selection ? bulkTargets(workspace, model, selection) : null
+
+  const plan = selection
+    ? bulkTargets(workspace, model, selection, bulkThreads?.plan.completedOnly)
+    : null
 
   if (bulkThreads !== null && bulkThreads.phase !== 'Results') {
     return review(
@@ -160,7 +181,7 @@ export const bulkThreadActions = (h: H, model: AppModel, workspace: Workspace) =
   return h.div
     .class('bulk-thread-actions')
     .children(
-      selection && !bulkThreads && controls(h, plan),
+      selection && !bulkThreads && controls(h, plan, workspace, selection),
       bulkThreads && results(h, bulkThreads, bulkThreadSequence),
     )
 }

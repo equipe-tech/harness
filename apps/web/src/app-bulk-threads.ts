@@ -31,7 +31,12 @@ const currentPlan = ($: Update, plan: BulkPlan) => {
   const live = liveSidebar(workspace.value, thread, selected, $.model.threadChanges)
 
   const fresh = selection
-    ? bulkTargets(live, $.model, selection)?.(plan.action)
+    ? bulkTargets(
+        live,
+        $.model,
+        selection,
+        plan.action === 'Archive' && plan.completedOnly,
+      )?.(plan.action)
     : inboxReadPlan(live, $.model)
 
   return Equal.equals(plan, fresh) && !plan.items.some(({ id }) => startingThread($.queries, id))
@@ -142,11 +147,18 @@ export const bulkThreadUpdates = {
       ? submit($, bulkThreads.plan, true)
       : $.model
   }),
-  DismissedBulkThreads: AppDef.update('DismissedBulkThreads', ($, { request }) =>
-    request === $.model.bulkThreadSequence && !bulkPending($.model.bulkThreads)
-      ? $.evolve({ bulkThreads: null })
-      : $.model,
-  ),
+  DismissedBulkThreads: AppDef.update('DismissedBulkThreads', ($, { request }) => {
+    const { bulkThreadSequence, bulkThreads, selection } = $.model
+    const plan = bulkThreads?.plan
+
+    return request === bulkThreadSequence && !bulkPending(bulkThreads)
+      ? $.evolve({
+          bulkThreads: null,
+          ...(plan?.completedOnly &&
+            Equal.equals(plan.selection, selection) && { selection: null }),
+        })
+      : $.model
+  }),
   SettledBulkRead: AppDef.update('SettledBulkRead', ($, { request, id, error }) =>
     $.evolve({
       bulkThreads: (batch) =>

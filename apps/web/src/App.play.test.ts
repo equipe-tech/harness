@@ -62,6 +62,7 @@ const workspaceRequests = RpcGroup.make(
   ...requests.filter(
     (rpc) =>
       rpc._tag === 'GetThreadAlertPreviews' ||
+      rpc._tag === 'GetCompletionPolicy' ||
       rpc._tag === 'GetThread' ||
       rpc._tag === 'GetProviderUsage' ||
       rpc._tag === 'GetThreadLocation' ||
@@ -134,6 +135,11 @@ const app = (
     Layer.provide(
       workspaceRequests.toLayer({
         GetThreadAlertPreviews: ({ keys }) => previews?.(keys) ?? unavailable(),
+        GetCompletionPolicy: () => {
+          const policy = { inactivityDays: null, merged: false, suggestClosed: false }
+
+          return Effect.succeed({ project: null, revision: 'initial', policy, inherited: policy })
+        },
         GetThread: () => Effect.succeed(snapshot),
         GetProviderUsage: () => usage ?? Effect.succeed({ accounts: [] }),
         MarkThreadRead: markRead,

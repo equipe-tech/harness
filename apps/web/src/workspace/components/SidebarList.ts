@@ -18,7 +18,7 @@ type List<M> =
   | { readonly kind: 'projects' | 'activity'; readonly groups: ReadonlyArray<Group<M>> }
   | { readonly kind: 'flat'; readonly threads: ReadonlyArray<ThreadSummary> }
 
-type ListState = ThreadRowState & {
+export type ListState = ThreadRowState & {
   readonly groupMenu?: string | null
   readonly projectOptions: string | null
   readonly projectRename: { readonly target: string } | null

@@ -50,6 +50,7 @@ import { ArchiveThread, UnarchiveThread } from './thread-archive.ts'
 import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
 import { RecordedAt, ThreadEvent, ThreadSequence } from './thread-event.ts'
 import { CreateThread, SubmitThreadInput } from './thread-input.ts'
+import { lifecycleRpcs } from './thread-lifecycle.ts'
 import { RunUsage, ThreadMeters } from './thread-meters.ts'
 import { ThreadLocation, ThreadTitle } from './thread-organization.ts'
 import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
@@ -259,6 +260,7 @@ const GitHubRepositoryRequest = Schema.UndefinedOr(
 
 export const WorkspaceRpc = RpcGroup.make(
   ...checkoutRpcs,
+  ...lifecycleRpcs,
   ...memoryRpcs,
   Rpc.make('GetCoordination', {
     payload: { project: CoordinationSettings.fields.project },

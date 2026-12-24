@@ -32,6 +32,10 @@ import { ToolFailure } from './tool-registry.ts'
 
 export { workspaceWaitIndex, workspaceWaitSequences } from './workspace-thread-waits.ts'
 
+export { activateLifecycle, installLifecycleEvents } from './thread-lifecycle-events.ts'
+
+export { deliverySettlement } from './thread-event-filters.ts'
+
 export { workspaceStateTriggers } from './thread-workspace-state.ts'
 
 export { latestThreadAccount } from './event-schema.ts'

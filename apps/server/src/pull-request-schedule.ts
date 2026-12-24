@@ -10,7 +10,7 @@ export type ReadFacts = {
   readonly ended: boolean
 }
 
-export type ReadRequest = 'Auto' | 'Manual'
+export type ReadRequest = 'Auto' | 'Manual' | 'MergeTime'
 
 export type ReadState = {
   readonly readAt: number | undefined
@@ -47,6 +47,10 @@ export const readDue = (
   connected: boolean,
   now: number,
 ) => {
+  if (request === 'MergeTime' && readAt === undefined) {
+    return true
+  }
+
   if (request === 'Manual' || (request === 'Auto' && connected)) {
     return true
   }

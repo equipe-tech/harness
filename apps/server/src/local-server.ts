@@ -62,6 +62,7 @@ import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
 import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
 import { threadDeletionLayer } from './thread-deletion.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import { ThreadLifecycleStore } from './thread-lifecycle.ts'
 import { automaticThreadTitle } from './thread-naming.ts'
 import type { ProjectNameSuggestion } from './thread-naming.ts'
 import { ThreadOrganization, threadOrganizationLayer } from './thread-organization.ts'
@@ -306,6 +307,7 @@ const serve = Effect.fnUntraced(function* (
     folders,
     naming,
     memory: Layer.succeed(WorkspaceMemory, threads.memory),
+    lifecycle: ThreadLifecycleStore.layer(database),
     coordination: CoordinationStore.sqlite(database),
     sources: mentionSourcesLayer(homedir()).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),

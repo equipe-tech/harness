@@ -38,6 +38,7 @@ import { CommandName } from './workspace/composer-commands.ts'
 import { Caret, Trigger } from './workspace/composer-trigger.ts'
 import { inboxFields, inboxMessages, initialInbox } from './workspace/inbox.ts'
 import { InlineRename } from './workspace/inline-rename.ts'
+import { LifecycleBatch, lifecycleMessages } from './workspace/lifecycle-actions.ts'
 import { ChipTarget, MessageDraft } from './workspace/message-draft.ts'
 import {
   DraftSave,
@@ -64,6 +65,7 @@ import { closedWorkerPanel, WorkerPanel } from './workspace/worker-panel.ts'
 export const AppMessage = UiSchema.TaggedEnum({
   ...sidebarGroupMessages,
   ...bulkThreadMessages,
+  ...lifecycleMessages,
   ...inboxMessages,
   ...pullRequestMessages,
   PickedThread: { id: ThreadId, from: Schema.optionalKey(ThreadId) },
@@ -286,6 +288,8 @@ export const stopBlocksRun = (stop: typeof Stop.Type, runId: RunId | undefined) 
   stop.sending || (stop.error === null && stop.runId === runId)
 
 export const AppModel = Schema.Struct({
+  lifecycleBatch: Schema.NullOr(LifecycleBatch),
+  lifecycleRequest: Schema.Natural,
   bulkThreads: Schema.NullOr(BulkThreads),
   bulkThreadSequence: Schema.Natural,
   ...sidebarGroupFields,
@@ -394,6 +398,8 @@ export const initialModel = (
   newChatDraft: NewChatDraft | null = null,
   groupDrafts: ReadonlyArray<NewChatDraft> = [],
 ): AppModel => ({
+  lifecycleBatch: null,
+  lifecycleRequest: 0,
   bulkThreads: null,
   bulkThreadSequence: 0,
   view: 'Threads',

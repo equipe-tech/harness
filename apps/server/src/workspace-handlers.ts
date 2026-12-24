@@ -33,6 +33,7 @@ import { ThreadArchive } from './thread-archive.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadDeletion } from './thread-deletion.ts'
 import { ThreadExecution } from './thread-execution.ts'
+import { ThreadLifecycleStore } from './thread-lifecycle.ts'
 import { ThreadOrganization } from './thread-organization.ts'
 import { makeThreadWatchReads, watchThread } from './thread-watch.ts'
 import { makeTimelineBases } from './timeline-bases.ts'
@@ -88,6 +89,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const folders = yield* ProjectFolders
         const naming = yield* ProjectNamingStore
         const memory = yield* WorkspaceMemory
+        const lifecycle = yield* ThreadLifecycleStore
         const coordination = yield* CoordinationStore
         const maintenance = yield* WorkspaceMaintenance
         const creation = yield* ThreadCreation
@@ -108,6 +110,10 @@ export const workspaceHandlers = (live: boolean, port: number) =>
 
         return {
           GetMemory: ({ project }) => memory.read(project),
+          ChangeThreadLifecycle: lifecycle.change,
+          GetCompletionPolicy: ({ project }) => lifecycle.get(project),
+          SetCompletionPolicy: lifecycle.set,
+          PreviewCompletion: lifecycle.preview,
           GetCoordination: ({ project }) => coordination.get(project),
           SetCoordination: (request) => coordination.set(request).pipe(Effect.tap(published)),
           GroupThreads: (request) => coordination.group(request).pipe(Effect.tap(published)),

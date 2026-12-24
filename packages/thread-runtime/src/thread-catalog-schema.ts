@@ -1,3 +1,4 @@
+import { installLifecycleEvents } from '@harness/agent-loop/thread-store'
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
@@ -22,6 +23,24 @@ const migrateWorkerColumns = (sql: SqlClient.SqlClient, named: (column: string) 
     }
   })
 
+const migrateInboxColumns = (sql: SqlClient.SqlClient, named: (column: string) => boolean) =>
+  Effect.gen(function* () {
+    if (!named('lifecycle')) {
+      yield* sql`ALTER TABLE threads ADD COLUMN lifecycle TEXT`
+    }
+
+    if (!named('lifecycle_touched_at')) {
+      yield* sql`ALTER TABLE threads ADD COLUMN lifecycle_touched_at INTEGER`
+    }
+
+    if (!named('read_sequence')) {
+      yield* sql`ALTER TABLE threads ADD COLUMN read_sequence INTEGER NOT NULL DEFAULT 0`
+    }
+  })
+
+const eventHistory = (sql: SqlClient.SqlClient) =>
+  sql`SELECT 1 FROM pragma_table_info('thread_events') WHERE name = 'recorded_at'`
+
 export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
     const startRevision = sql`SELECT 1 FROM pragma_table_info('thread_starts') WHERE name = 'revision'`
@@ -32,7 +51,9 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
         AND NOT EXISTS (SELECT 1 FROM pragma_table_info('threads') WHERE name = 'tool_mode')
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('projects', 'reclaimed_worktrees', 'discarded_worktrees', 'automatic_branches', 'workspace_settings', 'thread_starts','memory_settings','memory_entries', 'task_worktrees')) = 9
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='forget_thread_memory')
-        AND (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('thread_group', 'origin_group')) = 2
+        AND (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('thread_group', 'origin_group', 'lifecycle', 'lifecycle_touched_at')) = 4
+        AND (NOT EXISTS (${eventHistory(sql)}) OR (SELECT COUNT(*) FROM sqlite_schema
+          WHERE type = 'trigger' AND name IN ('touch_thread_lifecycle', 'wake_thread_lifecycle')) = 2)
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('coordination_settings', 'coordination_recipients', 'coordination_starts')) = 3
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='forget_thread_coordination')
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type='index' AND name='coordination_senders')
@@ -107,9 +128,7 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
             yield* sql`ALTER TABLE threads ADD COLUMN origin_group TEXT`
           }
 
-          if (!named('read_sequence')) {
-            yield* sql`ALTER TABLE threads ADD COLUMN read_sequence INTEGER NOT NULL DEFAULT 0`
-          }
+          yield* migrateInboxColumns(sql, named)
 
           if (!named('account')) {
             yield* sql`ALTER TABLE threads ADD COLUMN account TEXT`
@@ -132,6 +151,10 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
           yield* migrateThreadStorage(sql)
 
           yield* migrateThreadOrganization(sql, named)
+
+          if ((yield* eventHistory(sql)).length) {
+            yield* installLifecycleEvents(sql)
+          }
 
           yield* migrateMemory(sql)
 

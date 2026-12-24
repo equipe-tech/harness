@@ -10,9 +10,11 @@ import { makePullRequestSync } from './pull-request-sync.ts'
 import { PullRequests } from './pull-requests.ts'
 import { pace } from './thread-changes.ts'
 import type { makeInbox } from './thread-changes.ts'
+import type { ThreadCheckout } from './thread-checkouts.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import {
   badgeOf,
+  landedCheckout,
   layerThreads,
   shownMerge,
   shownPullRequests,
@@ -22,6 +24,11 @@ import {
 type Inbox = Effect.Success<typeof makeInbox>
 
 const coalescing = 150_000_000n
+
+const sameCheckout = (
+  checkout: ThreadCheckout,
+  { cwd, branch, commit }: Parameters<PullRequests['Service']['completionReady']>[1],
+) => checkout.cwd === cwd && checkout.branch === branch && (checkout.head?.head ?? null) === commit
 
 const follow = <A, E>(inbox: Inbox, compose: Effect.Effect<A, E>) =>
   Effect.gen(function* () {
@@ -109,6 +116,24 @@ const makePullRequests = (database: string) =>
       badges: Stream.unwrap(
         sync.audience.subscribe().pipe(Effect.flatMap((inbox) => follow(inbox, badges))),
       ),
+      requestMergeTime: sync.reads.requestMergeTime,
+      completionReady: (id, expected, snapshots, now) => {
+        const checkout = sync.checkouts.find(id)
+
+        if (!checkout || !sameCheckout(checkout, expected) || !sync.reads.checked(checkout, true)) {
+          return false
+        }
+
+        const links = [...sync.store.links(id).values()].filter(({ dismissed }) => !dismissed)
+        const repositories = [checkout.head?.repository, ...links]
+
+        return (
+          (expected.commit !== null || links.length === 0) &&
+          (!expected.unpublished || landedCheckout(checkout, snapshots)) &&
+          holdOf(repositories, now) === null &&
+          !links.some((link) => sync.reads.merges.has(pullRequestKey(link)))
+        )
+      },
       watch: (id) =>
         Stream.unwrap(
           Effect.gen(function* () {

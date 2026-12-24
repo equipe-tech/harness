@@ -1,11 +1,29 @@
 import { GroupThreads, ThreadGroup, ThreadGroupIcon } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
-import { SidebarSelection } from './sidebar-selection.ts'
+import { selectableThread, SidebarSelection } from './sidebar-selection.ts'
+
+export const completedGroupIds = (
+  completed: ReadonlyArray<ThreadSummary>,
+  project: string,
+  group: string | null,
+) =>
+  completed
+    .values()
+    .filter((row) => row.project === project && row.group?.id === group && selectableThread(row))
+    .map(({ id }) => id)
+    .toArray()
+
+const GroupLifecycle = Schema.Literals(['Complete', 'Snooze', 'Never', 'Inherit'])
+
+export const groupLifecycle = Schema.is(GroupLifecycle)
 
 export const GroupAction = Schema.Literals([
+  ...GroupLifecycle.literals,
+  'ArchiveCompleted',
   'New',
   'Edit',
   'Select',
@@ -51,7 +69,12 @@ const membershipFields = {
 
 export const sidebarGroupMessages = {
   ChangedGroupMenu: { key: Schema.String, open: Schema.Boolean },
-  PickedGroupAction: { project: Schema.String, group: Schema.String, action: GroupAction },
+  PickedGroupAction: {
+    project: Schema.String,
+    group: Schema.String,
+    action: GroupAction,
+    ids: Schema.optionalKey(Schema.Array(ThreadId)),
+  },
   PickedRowGroup: { id: ThreadId, action: Schema.Literals(['Move', 'Remove']) },
   PickedSelection: { id: ThreadId, mode: Schema.Literals(['Toggle', 'Range']) },
   ClearedSelection: {},

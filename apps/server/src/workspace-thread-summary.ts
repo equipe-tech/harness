@@ -2,6 +2,7 @@ import { basename } from 'node:path'
 
 import { ThreadGroup } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
+import { ThreadLifecycle } from '@harness/contracts/thread-lifecycle'
 import { CreateThread, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { threadSummaryTitle } from '@harness/contracts/workspace-sync'
@@ -23,6 +24,7 @@ export const ThreadRow = Schema.Struct({
   archivedAt: Schema.NullOr(Schema.Natural),
   pinnedAt: Schema.NullOr(Schema.Natural),
   threadGroup: Schema.optionalKey(Schema.NullOr(Schema.fromJsonString(ThreadGroup))),
+  lifecycle: Schema.NullOr(Schema.fromJsonString(ThreadLifecycle)),
 })
 
 export const ThreadStart = Schema.Struct({
@@ -62,6 +64,7 @@ export const startingSummary = (
 ): ThreadSummary => ({
   ...summaryFields(sources, { id, projectName, ...request }, threadSummaryTitle(request.text)),
   starting: true,
+  lifecycleSequence: 0,
   alert: null,
   status: failure === null ? 'Running' : 'Failed',
   lastActivityAt: startedAt,
@@ -69,7 +72,10 @@ export const startingSummary = (
 
 export type SummaryStatus = Required<Pick<ThreadDetail, 'status' | 'runStartedAt' | 'alert'>>
 
-type SummaryRow = typeof ThreadRow.Type & Pick<ThreadSummary, 'lastActivityAt'>
+type SummaryRow = typeof ThreadRow.Type &
+  Pick<ThreadSummary, 'lastActivityAt'> & {
+    readonly lifecycleSequence: number
+  }
 
 const summaryAlert = (row: SummaryRow, alert: SummaryStatus['alert']) =>
   row.coordinator === null && row.archivedAt === null
@@ -94,6 +100,8 @@ export const toProjectedSummary = (
   ...(row.archivedAt !== null && { archivedAt: row.archivedAt }),
   ...(row.pinnedAt !== null && { pinnedAt: row.pinnedAt }),
   ...(row.threadGroup && { group: row.threadGroup }),
+  ...(row.lifecycle !== null && { lifecycle: row.lifecycle }),
+  lifecycleSequence: row.lifecycleSequence,
 })
 
 export const toSummary = (sources: MeterSources, row: SummaryRow, status: SummaryStatus) =>

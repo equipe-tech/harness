@@ -78,6 +78,39 @@ test('keeps the status of a hidden thread, so its return announces nothing', () 
   expect(threadAlerts(returned, threadStatuses(hidden, previous), false, sound)).toEqual([])
 })
 
+test('records hidden causes silently and alerts only for new causes on wake', () => {
+  const done = { kind: 'Done', sequence: 7 } as const
+  const snoozed = { state: 'Snoozed', revision: 'a', at: 5 } as const
+
+  const hidden = observedThreads({
+    preview: false,
+    threads: [
+      thread('timer', { status: 'Done', alert: done, lifecycle: snoozed }),
+      thread('asked', { lifecycle: snoozed }),
+      thread('filed', {
+        status: 'Done',
+        alert: done,
+        lifecycle: { ...snoozed, state: 'Completed' },
+      }),
+    ],
+  })
+
+  const active = observedThreads({
+    preview: false,
+    threads: [
+      thread('timer', { status: 'Done', alert: done }),
+      thread('asked', { status: 'Waiting', alert: { kind: 'Waiting', sequence: 8, count: 1 } }),
+      thread('filed', { status: 'Done', alert: done }),
+    ],
+  })
+
+  expect(threadAlerts(hidden, {}, false, sound)).toEqual([])
+
+  expect(threadAlerts(active, threadStatuses(hidden, null), false, sound)).toEqual([
+    { id: ThreadId.make('asked'), status: 'Waiting' },
+  ])
+})
+
 test('alerts for nothing before the first snapshot, in the preview, or with both alerts off', () => {
   expect(threadAlerts(threads, null, false, sound)).toEqual([])
   expect(threadAlerts(threads, previous, true, sound)).toEqual([])

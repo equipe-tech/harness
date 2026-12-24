@@ -46,7 +46,7 @@ fragment pull on PullRequest {
   id number title url state isDraft mergeable mergeStateStatus reviewDecision
   headRefOid headRefName baseRefName isCrossRepository headRepositoryOwner { login }
   headRepository { name owner { login } }
-  additions deletions changedFiles updatedAt
+  additions deletions changedFiles updatedAt mergedAt
   isInMergeQueue isMergeQueueEnabled mergeQueueEntry { position }
   reviewThreads(first: 100) { nodes { isResolved } }
   commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) ${contextSelection} } } } }
@@ -208,6 +208,7 @@ export const PullRequestNode = Schema.Struct({
   deletions: Schema.Natural,
   changedFiles: Schema.Natural,
   updatedAt: Schema.String,
+  mergedAt: Schema.optionalKey(Schema.NullOr(Schema.DateTimeUtcFromString)),
   isInMergeQueue: Schema.Boolean,
   isMergeQueueEnabled: Schema.Boolean,
   mergeQueueEntry: Schema.NullOr(Schema.Struct({ position: Schema.NullOr(Schema.Natural) })),

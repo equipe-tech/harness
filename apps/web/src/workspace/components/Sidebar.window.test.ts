@@ -3,7 +3,15 @@ import { expect, test } from 'bun:test'
 import { serveBrowserFixture, waitFor } from '../../browser.test-utils.ts'
 
 const openPage = serveBrowserFixture(import.meta.resolve('./Sidebar.window.fixture.ts'), {
-  stylesheets: ['tokens', 'styles', 'sidebar-drag', 'sidebar-selection', 'bulk-threads', 'inbox'],
+  stylesheets: [
+    'tokens',
+    'styles',
+    'sidebar-drag',
+    'sidebar-selection',
+    'bulk-threads',
+    'inbox',
+    'lifecycle-views',
+  ],
 })
 
 const mount = (width: number, height: number, projects = false) =>
@@ -19,11 +27,50 @@ const row = (index: number) => `document.querySelector('button[title^="Task ${in
 const rows = "document.querySelectorAll('button[data-status]').length"
 const search = "document.querySelector('input[type=search]')"
 
+const view = (name: string) =>
+  `Array.from(document.querySelectorAll('nav button')).find(button => button.textContent.startsWith('${name}'))`
+
+test('keeps dated sections bounded and reaches indefinite snoozes on a narrow sidebar', async () => {
+  const page = await openPage({ width: 360, height: 640, body: '<body data-lifecycle>' })
+
+  expect(
+    await page.evaluate(
+      `[${view('Completed')}.textContent, ${view('Snoozed')}.textContent, ${view('Inbox')}.textContent]`,
+    ),
+  ).toEqual(['Completed120', 'Snoozed120', 'Inbox'])
+
+  await page.evaluate(`${view('Completed')}.click()`)
+
+  expect(
+    await waitFor(page, `${row(119)}?.closest('section').innerText.includes('Inactivity')`),
+  ).toBe(true)
+
+  expect(await page.evaluate(`${sidebar}.scrollWidth <= ${sidebar}.clientWidth`)).toBe(true)
+
+  expect(await page.evaluate(rows)).toBeLessThan(80)
+
+  await page.evaluate(`${view('Snoozed')}.click()`)
+
+  expect(await waitFor(page, `${row(120)}?.closest('section').innerText.includes('Until')`)).toBe(
+    true,
+  )
+
+  await page.evaluate(`${sidebar}.scrollTop = ${sidebar}.scrollHeight`)
+
+  expect(
+    await waitFor(
+      page,
+      `!!${row(238)} && ${row(239)}.closest('section').innerText.includes('Indefinite')`,
+    ),
+  ).toBe(true)
+
+  expect(await page.evaluate(rows)).toBeLessThan(80)
+})
+
 test('windows the Inbox at phone width and reaches the oldest and newest unread results', async () => {
   const page = await openPage({ width: 360, height: 640, body: '<body data-inbox>' })
 
-  await page.evaluate(`Array.from(document.querySelectorAll('nav button'))
-    .find(button => button.textContent.startsWith('Inbox')).click()`)
+  await page.evaluate(`${view('Inbox')}.click()`)
 
   expect(
     await waitFor(page, `${row(0)}?.closest('.inbox') && ${row(120)}?.ariaCurrent === 'true'`),

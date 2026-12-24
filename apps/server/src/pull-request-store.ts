@@ -10,7 +10,7 @@ import { PullRequest, PullRequestTarget } from '@harness/contracts/pull-request'
 import { Context, Effect, Equal, Layer, Option, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
-const SavedLink = Schema.Struct({
+export const SavedLink = Schema.Struct({
   thread: ThreadId,
   ...PullRequestTarget.fields,
   source: Schema.Literals(['Branch', 'Manual']),

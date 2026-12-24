@@ -1,0 +1,22 @@
+.views.lifecycle-views {
+  container: lifecycle-views / inline-size;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+}
+
+.lifecycle-views > button:is(:nth-child(4), :nth-child(6)) {
+  grid-column: 2 / -1;
+}
+
+.lifecycle-views > button {
+  gap: var(--space-0-5) var(--space-1);
+}
+
+.lifecycle-label {
+  font-variant-numeric: tabular-nums;
+}
+
+@container lifecycle-views (width < 220px) {
+  .lifecycle-views > button:nth-child(n + 5) {
+    grid-column: 1 / -1;
+  }
+}

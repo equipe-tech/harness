@@ -38,6 +38,22 @@ const layers = (found: PullRequest | undefined) =>
         numbers: found.stack.layers.map(({ number }) => number),
       }
 
+test('reports the merge instant without substituting the last pull request update', async () => {
+  const state = world({
+    repositories: {
+      'team/app': repository([
+        pull(1, { state: 'MERGED', mergedAt: '2026-01-01T00:00:00Z' }),
+        pull(2, { state: 'MERGED', mergedAt: null }),
+      ]),
+    },
+  })
+
+  const { pullRequests } = await observe(state, { numbers: [1, 2] })
+
+  expect(pullRequests.get(1)?.mergedAt).toBe(1_767_225_600_000)
+  expect(pullRequests.get(2)?.mergedAt).toBeUndefined()
+})
+
 test('reports the latest run of each check instead of a run that was replaced', async () => {
   const cancelled = run('validate', 'CANCELLED', '2026-12-01T10:00:00Z')
   const passed = run('validate', 'SUCCESS', '2026-12-01T10:05:00Z')

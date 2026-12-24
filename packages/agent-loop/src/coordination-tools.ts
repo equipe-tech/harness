@@ -1,5 +1,7 @@
 import { GroupThreads as WorkspaceGroupThreads, ThreadGroup } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
+import { LifecycleRequest, ThreadLifecycle } from '@harness/contracts/thread-lifecycle'
+import { ThreadSummary } from '@harness/contracts/workspace-sync'
 import { Schema, Struct } from 'effect'
 
 import { speeds, thinkingLevels } from './model-provider.ts'
@@ -80,33 +82,44 @@ const wait = toolDefinition({
 
 export const ListThreads = Schema.Struct({
   query: Schema.optionalKey(Schema.String),
+  lifecycle: Schema.optionalKey(ThreadLifecycle.fields.state),
+  group: Schema.optionalKey(Schema.NullOr(ThreadGroup.fields.id)),
+  status: Schema.optionalKey(ThreadSummary.fields.status),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
 })
 
 export const ThreadStatus = Schema.Struct({ threads: Schema.Array(ThreadId) })
 
-export const OrganizeThread = Schema.Struct({
-  thread: ThreadId,
-  action: Schema.Literals(['rename', 'pin', 'unpin', 'archive']),
-  title: Schema.optionalKey(ThreadGroup.fields.name),
-})
+export const OrganizeThread = Schema.Union([
+  Schema.Struct({
+    thread: ThreadId,
+    action: Schema.Literals(['rename', 'pin', 'unpin', 'archive']),
+    title: Schema.optionalKey(ThreadGroup.fields.name),
+  }),
+  Schema.Struct({
+    thread: ThreadId,
+    action: Schema.Literals(['complete', 'reopen']),
+    sequence: LifecycleRequest.fields.sequence,
+    revision: LifecycleRequest.fields.revision,
+  }),
+])
 
 export const GroupThreads = Schema.Struct(Struct.omit(WorkspaceGroupThreads.fields, ['project']))
 
 const nested = [
   threadTool(
     'threads',
-    'List eligible threads in this project without conversation text. Returns JSON.',
+    'List eligible threads in this project without conversation text. Filter by status, group ID (null for ungrouped) or, with management permission, lifecycle. Returns JSON.',
     ListThreads,
   ),
   threadTool(
     'thread_status',
-    'Check thread state and request progress without conversation text. Returns JSON.',
+    'Check thread state and request progress without conversation text. Management permission adds lifecycle, sequence, revision and canComplete/canReopen hints. Returns JSON.',
     ThreadStatus,
   ),
   threadTool(
     'organize_thread',
-    'Rename, pin, unpin or archive a thread with management permission. Provide title for rename.',
+    'Rename, pin, unpin, archive, complete or reopen a thread with management permission. Provide title for rename. For complete or reopen, pass the exact sequence and revision (including null) from tools.threads or tools.thread_status. Eligibility is rechecked on write.',
     OrganizeThread,
   ),
   threadTool(

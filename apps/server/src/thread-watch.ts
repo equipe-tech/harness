@@ -25,11 +25,12 @@ type Sent = {
 }
 
 const detailRevision = (
-  { start: _start, cwd: _cwd, ...revision }: Sent['revision'],
+  { start: _start, cwd: _cwd, lifecycle: _lifecycle, ...revision }: Sent['revision'],
   detail: ThreadDetail,
   live: ThreadRevision['live'],
 ): Sent['revision'] => ({
   ...revision,
+  ...(detail.lifecycle && { lifecycle: detail.lifecycle }),
   ...(detail.cwd !== undefined && { cwd: detail.cwd }),
   ...(detail.startup && { start: { ...detail.startup, startedAt: detail.lastActivityAt } }),
   branch: detail.branch ?? null,

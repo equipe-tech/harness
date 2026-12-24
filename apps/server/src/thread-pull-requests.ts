@@ -92,6 +92,15 @@ export const shownPullRequests = (
     })
     .map(({ source, current, pullRequest }) => ({ source, current, pullRequest }))
 
+const landed = (commit: string | null, current: boolean, pullRequest: PullRequest) =>
+  current && pullRequest.state === 'Merged' && pullRequest.head === commit
+
+export const landedCheckout = (checkout: ThreadCheckout, snapshots: ReadonlyArray<PullRequest>) =>
+  checkout.head?.remoteRef === null &&
+  snapshots.some((snapshot) =>
+    landed(checkout.head?.head ?? null, pushesTo(checkout, snapshot), snapshot),
+  )
+
 export const unlandedChanges = (
   read: CheckoutRead | null,
   shown: ReadonlyArray<ShownPullRequest>,
@@ -102,12 +111,9 @@ export const unlandedChanges = (
 
   const { commit, ...changes } = read
 
-  const landed = shown.some(
-    ({ current, pullRequest }) =>
-      current && pullRequest.state === 'Merged' && pullRequest.head === commit,
-  )
+  const merged = shown.some(({ current, pullRequest }) => landed(commit, current, pullRequest))
 
-  return landed ? { ...changes, ahead: 0 } : changes
+  return merged ? { ...changes, ahead: 0 } : changes
 }
 
 export const badgeOf = (

@@ -510,3 +510,189 @@ test('organizes only eligible peers under a current grant and publishes confirme
       expect(yield* Effect.flip(pin)).toMatchObject(denied)
     }),
   ))
+
+test('restricts lifecycle tools to permitted targets, actions and explicit observations', () =>
+  run(
+    Effect.gen(function* () {
+      const { call, coordination, manage } = yield* fixture
+      const complete = { thread: target, action: 'complete', sequence: 0, revision: null }
+
+      expect(yield* Effect.flip(call('organize_thread', complete))).toMatchObject(denied)
+
+      yield* coordination.set(manage)
+
+      for (const args of [
+        { ...complete, thread: peer },
+        { thread: target, action: 'complete', sequence: 0 },
+        { thread: target, action: 'complete', revision: null },
+        { ...complete, action: 'snooze' },
+        { ...complete, action: 'automatic' },
+        { ...complete, action: 'read' },
+        { ...complete, source: peer },
+      ]) {
+        expect(yield* Effect.flip(call('organize_thread', args))).toMatchObject(denied)
+      }
+
+      yield* call('organize_thread', { action: 'pin', thread: target })
+
+      expect(yield* call('threads', {})).toMatchObject({
+        threads: [{ id: target, pinned: true, canComplete: false, canReopen: false }],
+      })
+
+      expect(yield* Effect.flip(call('organize_thread', complete))).toMatchObject(denied)
+    }),
+  ))
+
+test('completes and reopens only with the observed event sequence and lifecycle revision', () =>
+  run(
+    Effect.gen(function* () {
+      const { call, changes, coordination, manage, project, store } = yield* fixture
+      const row = { id: target, location: project, pinned: false, status: 'Idle' }
+      const active = { ...row, lifecycle: 'Active', canComplete: true, canReopen: false }
+      const complete = { thread: target, action: 'complete', sequence: 0, revision: null }
+
+      yield* coordination.set(manage)
+
+      expect(yield* call('threads', {})).toEqual({
+        threads: [{ ...active, revision: null, sequence: 0 }],
+      })
+
+      const inputId = InputId.make('withdrawn')
+
+      yield* store.appendBatch(target, [
+        {
+          _tag: 'InputQueued',
+          inputId,
+          text: 'Private input',
+          delivery: 'FollowUp',
+          attachments: [],
+          mentions: [],
+        },
+        { _tag: 'InputWithdrawn', inputId },
+      ])
+
+      expect(yield* Effect.flip(call('organize_thread', complete))).toMatchObject(denied)
+
+      const status = call('thread_status', { threads: [target] })
+
+      expect(yield* status).toEqual({
+        threads: [{ ...active, revision: null, sequence: 2, requests: [] }],
+      })
+
+      const watcher = yield* changes.subscribeWorkspace(() => false)
+
+      expect(yield* call('organize_thread', { ...complete, sequence: 2 })).toEqual({
+        thread: target,
+        action: 'complete',
+      })
+
+      expect(yield* watcher.take).toEqual(new Set(['Interactive']))
+      expect(yield* call('threads', { lifecycle: 'Active' })).toEqual({ threads: [] })
+
+      const listed = yield* call('threads', { lifecycle: 'Completed' })
+
+      const observed = yield* Schema.decodeUnknownEffect(
+        Schema.Struct({
+          threads: Schema.Tuple([Schema.Struct({ revision: Schema.NonEmptyString })]),
+        }),
+      )(listed)
+
+      const { revision } = observed.threads[0]
+
+      expect(listed).toEqual({
+        threads: [
+          {
+            ...row,
+            lifecycle: 'Completed',
+            revision,
+            sequence: 2,
+            canComplete: false,
+            canReopen: true,
+          },
+        ],
+      })
+
+      const reopen = { thread: target, action: 'reopen', sequence: 2, revision }
+
+      expect(
+        yield* Effect.flip(call('organize_thread', { ...reopen, revision: null })),
+      ).toMatchObject(denied)
+
+      yield* call('organize_thread', reopen)
+
+      expect(yield* watcher.take).toEqual(new Set(['Interactive']))
+
+      expect(yield* status).toEqual({
+        threads: [{ ...active, revision: expect.any(String), sequence: 2, requests: [] }],
+      })
+
+      expect(
+        yield* Effect.flip(call('organize_thread', { ...complete, sequence: 2 })),
+      ).toMatchObject(denied)
+    }),
+  ))
+
+test('filters permitted groups and live status before limiting and protects unseen results', () =>
+  run(
+    Effect.gen(function* () {
+      const { call, coordination, manage, project, store } = yield* fixture
+      const runId = RunId.make('unseen')
+
+      yield* store.appendBatch(peer, [
+        { _tag: 'InputAccepted', inputId: InputId.make('private'), runId },
+        { _tag: 'RunEnded', runId },
+      ])
+
+      const { groups } = yield* coordination.group({
+        project,
+        action: 'create',
+        threads: [peer],
+        name: 'Private group',
+      })
+
+      const group = groups[0]?.id ?? 'missing'
+      const filtered = call('threads', { group, status: 'Done', lifecycle: 'Active' })
+
+      yield* coordination.set(manage)
+
+      expect(yield* filtered).toEqual({ threads: [] })
+
+      yield* coordination.set({
+        project,
+        change: { _tag: 'Recipient', thread: peer, checked: true },
+      })
+
+      const unseen = {
+        id: peer,
+        location: project,
+        pinned: false,
+        status: 'Done',
+        group: { id: group },
+        lifecycle: 'Active',
+        sequence: 2,
+        revision: null,
+        canComplete: false,
+        canReopen: false,
+      }
+
+      expect(yield* filtered).toEqual({ threads: [unseen] })
+      expect(yield* call('threads', { status: 'Done', limit: 1 })).toEqual({ threads: [unseen] })
+      expect(yield* call('threads', { group: null, status: 'Done' })).toEqual({ threads: [] })
+      expect(yield* call('threads', { group, status: 'Idle' })).toEqual({ threads: [] })
+
+      const complete = { thread: peer, action: 'complete', sequence: 2, revision: null }
+
+      expect(yield* Effect.flip(call('organize_thread', complete))).toMatchObject(denied)
+      expect(yield* filtered).toEqual({ threads: [unseen] })
+
+      yield* coordination.set({ ...manage, change: { ...manage.change, checked: false } })
+
+      expect(yield* filtered).toEqual({ threads: [] })
+
+      expect(yield* call('threads', { group })).toEqual({
+        threads: [
+          { id: peer, location: project, pinned: false, status: 'Done', group: { id: group } },
+        ],
+      })
+    }),
+  ))

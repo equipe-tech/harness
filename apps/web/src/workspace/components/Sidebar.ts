@@ -14,18 +14,18 @@ import { sourceButtons, sourcesMenu } from '../../projects/project-sources.ts'
 import type { ProjectSource } from '../../projects/project-sources.ts'
 import type { AttentionStep, InboxFilter } from '../inbox.ts'
 import type { InlineRename } from '../inline-rename.ts'
-import type { GroupAction } from '../sidebar-groups.ts'
 import {
   attentionQueue,
   inboxCount,
   projectGroups,
-  searchMatches,
+  searchGroups,
   sidebarLists,
   statusGroups,
 } from '../sidebar-order.ts'
 import { selectableThread } from '../sidebar-selection.ts'
 import { groupHeading } from './GroupHeading.ts'
 import { inbox } from './Inbox.ts'
+import { lifecycleList } from './LifecycleList.ts'
 import { sidebarDrag } from './SidebarDrag.ts'
 import type { SidebarDrop } from './SidebarDrag.ts'
 import { sidebarList } from './SidebarList.ts'
@@ -33,7 +33,14 @@ import { archiveNotice } from './ThreadArchive.ts'
 import type { ArchiveNotice } from './ThreadArchive.ts'
 import type { ThreadRowActions, ThreadRowState } from './ThreadRow.ts'
 
-export const SidebarView = Schema.Literals(['Threads', 'Activity', 'Archived', 'Inbox'])
+export const SidebarView = Schema.Literals([
+  'Threads',
+  'Activity',
+  'Archived',
+  'Inbox',
+  'Completed',
+  'Snoozed',
+])
 
 export type SidebarView = typeof SidebarView.Type
 
@@ -59,7 +66,6 @@ type SidebarState = ThreadRowState & {
 type Actions<M> = ThreadRowActions<M> & {
   readonly droppedThreads?: (payload: SidebarDrop) => M
   readonly changedGroupMenu?: (key: string, open: boolean) => M
-  readonly pickedGroupAction?: (project: string, group: string, action: GroupAction) => M
   readonly switchedView: (view: SidebarView) => M
   readonly filteredInbox: (filter: InboxFilter) => M
   readonly steppedAttention: (step: AttentionStep) => M
@@ -123,9 +129,11 @@ const projectHeadingActions = <M>(actions: Actions<M>, project: string, name: st
 
 type Sections = ReturnType<typeof projectGroups>
 
-const projectSections = (workspace: Workspace, state: SidebarState) =>
+type Lists = ReturnType<typeof sidebarLists>
+
+const projectSections = (live: Lists['live'], preview: boolean, state: SidebarState) =>
   state.view === 'Threads' && state.search === null
-    ? projectGroups(workspace.threads, workspace.preview, state.collapsed, state.selected)
+    ? projectGroups(live, preview, state.collapsed, state.selected)
     : []
 
 const noDragProjects: ReadonlySet<string> = new Set()
@@ -157,14 +165,20 @@ const dragProjects = (groups: Sections, rename: InlineRename | null) => {
   return available
 }
 
-const projects = <M>(h: Html.H<M>, groups: Sections, state: SidebarState, actions: Actions<M>) => {
+const projects = <M>(
+  h: Html.H<M>,
+  groups: Sections,
+  state: SidebarState,
+  actions: Actions<M>,
+  completed: Lists['completed'],
+) => {
   if (groups.length === 0) {
     return h.div
       .class('sidebar-empty')
       .children(
         h.p
           .class('sidebar-empty-title')
-          .children(state.noProjects ? 'No projects yet' : 'No threads yet'),
+          .children(state.noProjects ? 'No projects yet' : 'No active threads'),
         h.p
           .class('sidebar-empty-detail')
           .children(
@@ -197,7 +211,9 @@ const projects = <M>(h: Html.H<M>, groups: Sections, state: SidebarState, action
                   toggle,
                   pick: actions.pickedThread,
                   menu: menu && picked ? (open) => menu(key, open) : false,
-                  action: (action) => (picked ? picked(project, groupId, action) : toggle),
+                  action: (action, ids) =>
+                    picked ? picked(project, groupId, action, ids) : toggle,
+                  completed: state.groupMenu === key ? completed : [],
                 })
               : projectHeading(
                   h,
@@ -221,23 +237,27 @@ const projects = <M>(h: Html.H<M>, groups: Sections, state: SidebarState, action
 
 const activity = <M>(
   h: Html.H<M>,
-  workspace: Workspace,
+  groups: ReturnType<typeof statusGroups>,
   state: SidebarState,
   actions: Actions<M>,
 ) => {
+  if (groups.length === 0) {
+    return h.p.class('search-empty').children('No thread activity.')
+  }
+
   return sidebarList(
     h,
     {
       kind: 'activity',
-      groups: statusGroups(workspace.threads).map(({ status, threads }) => ({
-        key: status,
+      groups: groups.map(({ status, threads, snoozed }) => ({
+        key: snoozed ? 'Running:Snoozed' : status,
         threads,
         heading: () =>
           h.h2
             .class('activity-heading')
             .children(
               threadStatus(h, status),
-              h.span(threadStatusLabel[status]),
+              h.span(snoozed ? 'Running · Snoozed' : threadStatusLabel[status]),
               h.span.class('sidebar-count').children(String(threads.length)),
             ),
       })),
@@ -271,12 +291,19 @@ const FocusThreadSearch = Mount.make('FocusThreadSearch', {}, (input: HTMLInputE
 
 const search = <M>(
   h: Html.H<M>,
-  workspace: Workspace,
+  lists: Lists,
   state: SidebarState,
   actions: Actions<M>,
   value: string,
 ) => {
-  const threads = searchMatches(workspace.threads, value)
+  const groups = searchGroups(lists, value).map(({ key, threads }) => ({
+    key,
+    threads,
+    heading: () =>
+      h.h2
+        .class('activity-heading')
+        .children(key, h.span.class('sidebar-count').children(String(threads.length))),
+  }))
 
   return h.div.class('sidebar-search').children(
     h.input
@@ -289,8 +316,8 @@ const search = <M>(
       .onMount(FocusThreadSearch({}))
       .value(value)
       .on('input', ({ value: searchText }) => actions.changedSearch(searchText)),
-    threads.length > 0
-      ? sidebarList(h, { kind: 'flat', threads }, state, actions)
+    groups.length > 0
+      ? sidebarList(h, { kind: 'activity', groups }, state, actions)
       : h.p.class('search-empty').children('No matching threads.'),
   )
 }
@@ -304,8 +331,8 @@ export const sidebar = <M, R, U>(
   update: View.Content<M, U> | false,
   controls?: View.Content<M, never>,
 ) => {
-  const { live, archived } = sidebarLists(shown, state.archives)
-  const workspace = { threads: live, preview: shown.preview }
+  const lists = sidebarLists(shown, state.archives)
+  const { live, archived, completed, snoozed } = lists
   const connection = shown.preview ? 'Preview' : state.reconnecting ? 'Reconnecting' : 'Connected'
 
   const badges = {
@@ -313,21 +340,25 @@ export const sidebar = <M, R, U>(
     Activity: live.filter((thread) => thread.status === 'Waiting').length,
     Archived: 0,
     Inbox: inboxCount(live, null),
+    Completed: completed.length,
+    Snoozed: snoozed.length,
   }
 
-  const groups = projectSections(workspace, state)
+  const groups = projectSections(live, shown.preview, state)
 
   const draggable = actions.droppedThreads
     ? dragProjects(groups, state.threadRename)
     : noDragProjects
 
   const views = {
-    Threads: () => projects(h, groups, { ...state, dragProjects: draggable }, actions),
-    Activity: () => activity(h, workspace, state, actions),
+    Threads: () => projects(h, groups, { ...state, dragProjects: draggable }, actions, completed),
+    Activity: () => activity(h, statusGroups(live, snoozed), state, actions),
     Inbox: () =>
       inbox(h, attentionQueue(live), state, actions, (threads) =>
-        activity(h, { ...workspace, threads }, state, actions),
+        activity(h, statusGroups(threads), state, actions),
       ),
+    Completed: () => lifecycleList(h, lists, 'Completed', { ...state, completed }, actions),
+    Snoozed: () => lifecycleList(h, lists, 'Snoozed', state, actions),
     Archived: () => archivedList(h, archived, state, actions),
   }
 
@@ -352,7 +383,7 @@ export const sidebar = <M, R, U>(
         .on('click', actions.closedSidebar)
         .children(icon(h, 'close')),
       h.nav
-        .class('views', 'inbox-views')
+        .class('views', 'inbox-views', 'lifecycle-views')
         .attr('aria-label', 'Thread views')
         .children(
           SidebarView.literals.map((view) =>
@@ -377,9 +408,7 @@ export const sidebar = <M, R, U>(
             }),
         ),
       controls,
-      state.search === null
-        ? views[state.view]()
-        : search(h, workspace, state, actions, state.search),
+      state.search === null ? views[state.view]() : search(h, lists, state, actions, state.search),
       h.div.class('sidebar-footer').children(
         archiveNotice(h, state.archiveNotice, actions.requestedArchiveUndo),
         usage,

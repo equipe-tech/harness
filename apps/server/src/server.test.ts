@@ -250,6 +250,7 @@ test('reads saved thread history without pending input or tool outputs', async (
         status: 'Done',
         alert: { kind: 'Done', sequence: 8 },
         lastActivityAt: null,
+        lifecycleSequence: 8,
       },
       {
         id: pendingId,
@@ -260,6 +261,7 @@ test('reads saved thread history without pending input or tool outputs', async (
         status: 'Idle',
         alert: null,
         lastActivityAt: null,
+        lifecycleSequence: 1,
       },
     ],
   })

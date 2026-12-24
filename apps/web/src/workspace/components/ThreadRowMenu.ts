@@ -7,6 +7,8 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 
+import type { LifecycleAction } from '../lifecycle-actions.ts'
+import { lifecycleChoices } from '../lifecycle-choices.ts'
 import { selectableThread } from '../sidebar-selection.ts'
 import type { ThreadAction, ThreadMenu } from '../thread-organization.ts'
 import { canMarkUnread, isArchived } from '../thread-summary.ts'
@@ -22,7 +24,9 @@ type ThreadRowMenuActions<M> = {
   readonly changedOpen: (open: boolean) => M
   readonly picked: (action: ThreadAction) => M
   readonly toggle: M | undefined
+  readonly archiveCompleted: M | undefined
   readonly groupAction: ((id: ThreadId, action: 'Move' | 'Remove') => M) | undefined
+  readonly requestedLifecycle: ((id: ThreadId, action: LifecycleAction) => M) | undefined
   readonly archived: ((id: ThreadId) => M) | false
   readonly unarchived: ((id: ThreadId) => M) | false
   readonly deleted: ((id: ThreadId) => M) | false
@@ -103,13 +107,22 @@ const organizing = <M>(
 
 const grouping = <M>(
   { thread, picked }: ThreadRowMenu,
-  { toggle, groupAction }: ThreadRowMenuActions<M>,
+  { toggle, groupAction, archiveCompleted }: ThreadRowMenuActions<M>,
 ): ReadonlyArray<Choice<M>> => {
   if (!selectableThread(thread)) {
     return []
   }
 
   const choices: Array<Choice<M>> = []
+
+  if (archiveCompleted !== undefined) {
+    choices.push({
+      value: 'ArchiveCompleted',
+      label: 'Archive completed in group…',
+      icon: 'archive',
+      message: archiveCompleted,
+    })
+  }
 
   if (toggle !== undefined) {
     choices.push({
@@ -142,6 +155,17 @@ const grouping = <M>(
 }
 
 const lifecycle = <M>(
+  { thread }: ThreadRowMenu,
+  { requestedLifecycle }: ThreadRowMenuActions<M>,
+): ReadonlyArray<Choice<M>> =>
+  requestedLifecycle && selectableThread(thread)
+    ? lifecycleChoices([thread], true).map((choice) => ({
+        ...choice,
+        message: requestedLifecycle(thread.id, choice.value),
+      }))
+    : []
+
+const removal = <M>(
   { thread, archiveDisabled }: ThreadRowMenu,
   actions: ThreadRowMenuActions<M>,
 ): ReadonlyArray<Choice<M>> => {
@@ -180,9 +204,10 @@ export const threadRowMenu = <M>(
   actions: ThreadRowMenuActions<M>,
 ) => {
   const choices = [
+    ...lifecycle(row, actions),
     ...grouping(row, actions),
     ...organizing(row, actions.picked),
-    ...lifecycle(row, actions),
+    ...removal(row, actions),
   ]
 
   const byValue = new Map(choices.map((choice) => [choice.value, choice.message]))

@@ -10,7 +10,10 @@ import { icon } from '#components/Icon'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
 import type { InlineRename } from '../inline-rename.ts'
+import type { LifecycleAction } from '../lifecycle-actions.ts'
 import { badgeLabel } from '../pull-request-label.ts'
+import { completedGroupIds } from '../sidebar-groups.ts'
+import type { GroupAction } from '../sidebar-groups.ts'
 import { selectableThread } from '../sidebar-selection.ts'
 import type { SidebarSelection } from '../sidebar-selection.ts'
 import { threadActionFailureText } from '../thread-organization.ts'
@@ -22,6 +25,7 @@ import type { ArchiveChange } from './ThreadArchive.ts'
 import { threadRowMenu } from './ThreadRowMenu.ts'
 
 export type ThreadRowState = {
+  readonly completed?: ReadonlyArray<ThreadSummary>
   readonly dragProjects?: ReadonlySet<string>
   readonly archives: Readonly<Record<string, ArchiveChange>>
   readonly sidebarNow: number | null
@@ -37,6 +41,13 @@ export type ThreadRowActions<M> = {
   readonly pickedThread: (id: ThreadId) => M
   readonly pickSelection?: (id: ThreadId, mode: 'Toggle' | 'Range') => M
   readonly groupAction?: (id: ThreadId, action: 'Move' | 'Remove') => M
+  readonly pickedGroupAction?: (
+    project: string,
+    group: string,
+    action: GroupAction,
+    ids: ReadonlyArray<ThreadId>,
+  ) => M
+  readonly requestedLifecycle?: (id: ThreadId, action: LifecycleAction) => M
   readonly hoveredThread: (id: ThreadId | null) => M
   readonly archivedThread: ((id: ThreadId) => M) | false
   readonly unarchivedThread: ((id: ThreadId) => M) | false
@@ -134,6 +145,20 @@ const archiveButton = <M>(h: Html.H<M>, thread: ThreadSummary, actions: ThreadRo
     .children(icon(h, archived ? 'unarchive' : 'archive'))
 }
 
+const archiveCompletedGroup = <M>(
+  thread: ThreadSummary,
+  { completed, threadMenu }: ThreadRowState,
+  { pickedGroupAction }: ThreadRowActions<M>,
+) => {
+  if (!completed || threadMenu?.id !== thread.id || !thread.group || !pickedGroupAction) {
+    return undefined
+  }
+
+  const ids = completedGroupIds(completed, thread.project, thread.group.id)
+
+  return pickedGroupAction(thread.project, thread.group.id, 'ArchiveCompleted', ids)
+}
+
 const rowActions = <M>(
   h: Html.H<M>,
   thread: ThreadSummary,
@@ -141,6 +166,7 @@ const rowActions = <M>(
   actions: ThreadRowActions<M>,
   archiveDisabled: boolean,
   pick: PickState,
+  archiveCompleted: M | undefined,
 ) => {
   const archive = archiveDisabled ? null : archiveButton(h, thread, actions)
   const changedMenu = actions.changedThreadMenu
@@ -155,6 +181,8 @@ const rowActions = <M>(
         picked: (action) => actions.pickedThreadAction(thread.id, action),
         toggle: pick === null ? undefined : actions.pickSelection?.(thread.id, 'Toggle'),
         groupAction: actions.groupAction,
+        archiveCompleted,
+        requestedLifecycle: actions.requestedLifecycle,
         archived: actions.archivedThread,
         unarchived: actions.unarchivedThread,
         deleted: actions.deletedThread,
@@ -237,6 +265,7 @@ const listedRow = <M>(
   count: number,
   archiveDisabled: boolean,
   badge: PullRequestBadge | undefined,
+  archiveCompleted: M | undefined,
 ) => {
   const time = age !== null && h.span.class('row-age').children(age)
   const title = rowTitle(thread, tree)
@@ -276,7 +305,8 @@ const listedRow = <M>(
             : [time, avatar(h, thread)]),
         ),
       pickButton(h, thread, pick, actions.pickSelection),
-      !thread.starting && rowActions(h, thread, menu, actions, archiveDisabled, pick),
+      !thread.starting &&
+        rowActions(h, thread, menu, actions, archiveDisabled, pick, archiveCompleted),
       actionFailure(h, failure),
     )
 }
@@ -307,4 +337,5 @@ export const threadRow = <M>(
         count,
         archiveState(thread, state.archives[thread.id]).archiveDisabled,
         state.pullRequestBadges[thread.id],
+        archiveCompletedGroup(thread, state, actions),
       )
