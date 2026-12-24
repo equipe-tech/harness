@@ -37,7 +37,11 @@ export type AgentDelivery = {
     authorize: Authorization,
   ) => Effect.Effect<void, WorkspaceError>
   readonly agentBusy?: (id: ThreadId) => boolean
-  readonly cancelAgent?: (id: ThreadId, inputId: InputId) => Effect.Effect<void, WorkspaceError>
+  readonly cancelAgent?: (
+    id: ThreadId,
+    inputId: InputId,
+    requester?: { readonly source: ThreadId; readonly queuedOnly?: boolean },
+  ) => Effect.Effect<'unchanged' | 'withdrawn' | 'cancelled', WorkspaceError>
 }
 
 type Delivery = { readonly text: string; readonly origin: ThreadOrigin }

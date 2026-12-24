@@ -324,7 +324,21 @@ export const makeRequestDelivery = (
               ? 'unavailable'
               : 'failed'
 
-          return close(delivery, { _tag: 'ThreadRequestClosed', request, status })
+          const record = close(delivery, { _tag: 'ThreadRequestClosed', request, status })
+
+          if (error.reason !== 'Unauthorized') {
+            return record
+          }
+
+          return services
+            .cancelAgent(delivery.intent.target, request, { source, queuedOnly: true })
+            .pipe(
+              Effect.catchIf(
+                ({ reason }) => reason === 'NotFound',
+                () => Effect.void,
+              ),
+              Effect.andThen(record),
+            )
         },
       ),
     )
@@ -355,12 +369,7 @@ export const makeRequestDelivery = (
 
     yield* policy.access(source, target)
 
-    yield* services.cancelAgent(target, request)
-
-    const after = yield* store.read(target)
-    const result = requestOutcome(intent, after, false)
-
-    return typeof result === 'object' && result.status === 'cancelled' ? 'cancelled' : 'unchanged'
+    return yield* services.cancelAgent(target, request, { source })
   })
 
   return { reconcile, cancel }

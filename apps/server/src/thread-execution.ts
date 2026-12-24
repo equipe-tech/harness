@@ -447,16 +447,24 @@ export const threadExecutionLayer = <E>(
               ? Effect.void
               : Effect.flatMap(continuation(id, undefined, wake), Deferred.await),
           ),
-        cancelAgent: (id, inputId) =>
+        cancelAgent: (id, inputId, requester) =>
           cancel(
             Effect.gen(function* () {
-              const result = yield* cancelAgent(id, inputId)
+              const result = yield* cancelAgent(id, { inputId, requester })
 
-              if (Option.isSome(result)) {
-                tasks.taskFinished(id, result.value.runId)
-
-                yield* tasks.wake
+              if (result === 'denied') {
+                return yield* new WorkspaceError({ reason: 'Unauthorized' })
               }
+
+              if (typeof result === 'string') {
+                return result
+              }
+
+              tasks.taskFinished(id, result.runId)
+
+              yield* tasks.wake
+
+              return 'cancelled' as const
             }),
           ),
         acceptedInput: (request) =>
