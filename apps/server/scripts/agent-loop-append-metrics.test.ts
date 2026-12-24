@@ -1,7 +1,15 @@
+import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
+import { join } from 'node:path'
 
-import { makeAppendCounter } from './agent-loop-database.ts'
+import { BunFileSystem } from '@effect/platform-bun'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { ThreadId } from '@harness/contracts/ids'
+import { Effect, FileSystem } from 'effect'
+
+import { agentLoopWorkers, makeAppendCounter } from './agent-loop-database.ts'
 import { makeTurnWindow, summarizeWindow } from './agent-loop-turn-metrics.ts'
+import { historyOf, seedDatabase } from './thread-history-workload.ts'
 
 const turn = (events: number) => ({
   events,
@@ -111,3 +119,43 @@ test('tail counters separate anchor checks from rows fetched after the anchor', 
   expect(snapshot()).toEqual({ history_tail_checks: 2, history_tail_payload_rows: 1 })
   expect(next()).toEqual({ history_tail_checks: 1, history_tail_payload_rows: 1 })
 })
+
+test('worker tail metrics exclude the cold load and count an external append on the warm read', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const cwd = yield* fs.makeTempDirectoryScoped()
+    const filename = join(cwd, 'threads.sqlite')
+    const id = ThreadId.make('measured')
+    const counter = makeAppendCounter()
+
+    seedDatabase(filename, cwd, [{ id, payloads: historyOf(2, 1) }])
+
+    yield* ThreadStore.use((store) =>
+      Effect.gen(function* () {
+        const cold = counter.measureReads()
+
+        expect(yield* store.readForRun(id)).toHaveLength(2)
+        expect(cold()).toEqual({ history_tail_checks: 0, history_tail_payload_rows: 0 })
+
+        using external = new Database(filename)
+
+        external.run(
+          'INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (?, 3, ?, 1)',
+          [id, JSON.stringify({ _tag: 'RunEnded', runId: 'run-10000' })],
+        )
+
+        const warm = counter.measureReads()
+
+        expect(yield* store.readForRun(id)).toHaveLength(3)
+        expect(warm()).toEqual({ history_tail_checks: 1, history_tail_payload_rows: 1 })
+      }),
+    ).pipe(
+      Effect.provide(ThreadStore.sqlite(filename)),
+      Effect.provide(agentLoopWorkers(filename, counter)),
+    )
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))
