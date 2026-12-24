@@ -24,3 +24,48 @@
   min-height: var(--space-6);
   padding-block: var(--space-1);
 }
+
+.sheet > .sheet-header {
+  anchor-name: --sheet-header;
+}
+
+.lifecycle-line {
+  position: absolute;
+  z-index: 1;
+  grid-column: 2;
+  inset-block-start: calc(var(--title-bar) + var(--space-1));
+  inset-block-start: calc(anchor(--sheet-header bottom, var(--title-bar)) + var(--space-1));
+  justify-self: center;
+  max-width: min(480px, 100% - var(--space-6));
+  border-radius: var(--rounded-control-lg);
+  background: var(--surface-popover);
+  box-shadow:
+    0 0 0 var(--edge-hairline-width) var(--elevation-2-ring),
+    0 1px 2px var(--elevation-2-contact);
+}
+
+.lifecycle-line[data-place='overview'] {
+  inset-block: auto var(--space-4);
+}
+
+.lifecycle-line > .archive-notice-text {
+  color: var(--ink-text);
+}
+
+.lifecycle-line-outcome {
+  flex: none;
+  max-width: 70%;
+}
+
+.lifecycle-line > .button-icon {
+  margin-inline-end: calc(-1 * var(--space-1));
+}
+
+@media (max-width: 760px) {
+  .lifecycle-line {
+    inset-inline: var(--space-3);
+    max-width: none;
+    margin-inline: auto;
+    width: fit-content;
+  }
+}

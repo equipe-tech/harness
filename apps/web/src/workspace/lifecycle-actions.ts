@@ -58,9 +58,9 @@ export const LifecycleBatch = Schema.Struct({
   items: Schema.Array(target),
   offset: Schema.Natural,
   undo: Schema.Boolean,
+  triage: Schema.Boolean,
   advance: Schema.NullOr(
     Schema.Struct({
-      triage: Schema.Boolean,
       next: Schema.NullOr(ThreadId),
       navigation: Schema.Natural,
     }),
@@ -278,6 +278,9 @@ export const visibleLifecycleBatch = (model: AppModel) => {
 
   return lifecycleBatch
 }
+
+export const showsLifecycleLine = ({ triage, phase }: LifecycleBatch) =>
+  triage && (phase === 'Pending' || phase === 'Results')
 
 const localTime = (value: string) => {
   const time = DateTime.makeZoned(value + 'Z', {

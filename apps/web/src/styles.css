@@ -416,6 +416,7 @@ textarea:focus-visible {
 }
 
 .shell {
+  position: relative;
   --rail-open: var(--sidebar-width, 264px);
   --rail: var(--rail-open);
   display: grid;

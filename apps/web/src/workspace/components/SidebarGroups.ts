@@ -9,7 +9,7 @@ import { inputClass } from '#components/Input'
 import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
 import type { AppModel } from '../../app-state.ts'
-import { visibleLifecycleBatch } from '../lifecycle-actions.ts'
+import { showsLifecycleLine, visibleLifecycleBatch } from '../lifecycle-actions.ts'
 import { validGroupName } from '../sidebar-groups.ts'
 import type { GroupEditor } from '../sidebar-groups.ts'
 import { selectableThread } from '../sidebar-selection.ts'
@@ -172,7 +172,9 @@ const closeEditor = (h: H, { groupEditor: editor, groupError, groupPending }: Ap
 export const sidebarGroups = (h: H, model: AppModel, workspace: Workspace) => {
   const { groupEditor: editor, groupPending, groupError } = model
 
-  if (visibleLifecycleBatch(model)) {
+  const lifecycle = visibleLifecycleBatch(model)
+
+  if (lifecycle && !showsLifecycleLine(lifecycle)) {
     return lifecyclePanel(h, model, workspace)
   }
 

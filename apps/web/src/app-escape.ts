@@ -5,7 +5,7 @@ import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { commandMessage } from './workspace/composer-commands.ts'
 import { coversThread } from './workspace/inbox.ts'
-import { visibleLifecycleBatch } from './workspace/lifecycle-actions.ts'
+import { showsLifecycleLine, visibleLifecycleBatch } from './workspace/lifecycle-actions.ts'
 import { shownMergePrompt } from './workspace/pull-request-state.ts'
 import { showsSidebarOverlay } from './workspace/sidebar-rail.ts'
 import { coversCoordinator, showsPullRequest } from './workspace/worker-panel.ts'
@@ -46,14 +46,20 @@ const dismissesSidebar = (model: AppModel) =>
   model.search !== null ||
   showsSidebarOverlay(model)
 
+const triages = (model: AppModel) => model.view === 'Inbox' && !coversThread(model)
+
+const dismissibleLifecycle = (model: AppModel) => {
+  const batch = visibleLifecycleBatch(model)
+
+  return batch && !(showsLifecycleLine(batch) && triages(model)) ? batch : null
+}
+
 const threadEscape = (model: AppModel, thread: ThreadDetail | undefined) => {
   if (model.preferences.escapeStopsRun && thread !== undefined && runsOnScreen(model, thread)) {
     return commandMessage(threadCommands, threadCommandContext(thread, model), 'stop')
   }
 
-  return model.view === 'Inbox' && !coversThread(model) && !model.usageDialogOpen
-    ? AppMessage.OpenedInbox()
-    : undefined
+  return triages(model) && !model.usageDialogOpen ? AppMessage.OpenedInbox() : undefined
 }
 
 export const escapeMessage = (model: AppModel, thread: ThreadDetail | undefined) => {
@@ -61,7 +67,7 @@ export const escapeMessage = (model: AppModel, thread: ThreadDetail | undefined)
     return undefined
   }
 
-  const lifecycle = visibleLifecycleBatch(model)
+  const lifecycle = dismissibleLifecycle(model)
 
   if (lifecycle && model.settings === null) {
     return AppMessage.DismissedLifecycle({ request: lifecycle.request })

@@ -115,13 +115,13 @@ const advanceAfter = ($: Update, workspace: Workspace, id: ThreadId): LifecycleB
   const navigation = $.model.manualNavigation
 
   if (triagedThread($) === id) {
-    return { triage: true, next: nextTriaged($, id), navigation }
+    return { next: nextTriaged($, id), navigation }
   }
 
   const order = navigable($, workspace)
   const next = adjacentThread(order, id, 'Next') ?? adjacentThread(order, id, 'Previous')
 
-  return next ? { triage: false, next, navigation } : null
+  return next ? { next, navigation } : null
 }
 
 const write = (request: number, payload: LifecycleRequest) => {
@@ -147,6 +147,7 @@ const send = ($: Update, batch: LifecycleBatch, writes: ReadonlyArray<LifecycleR
     lifecycleRequest: batch.request,
     lifecycleBatch: { ...batch, offset: 0, phase: writes.length ? 'Pending' : 'Results' },
     ...(!batch.undo && { selection: null }),
+    ...(batch.triage && { panelOpen: false }),
   }).run(...writes.map((payload) => write(batch.request, payload)))
 
 const submit = ($: Update, batch: LifecycleBatch) => {
@@ -162,6 +163,9 @@ const submit = ($: Update, batch: LifecycleBatch) => {
 
   return send($, batch, writes)
 }
+
+const actsOnTriaged = ($: Update, ids: ReadonlyArray<ThreadId>) =>
+  ids.length === 1 && triagedThread($) === ids[0]
 
 const requested = AppDef.update('RequestedLifecycle', ($, { action, ids }) => {
   const workspace = currentWorkspace($)
@@ -188,6 +192,7 @@ const requested = AppDef.update('RequestedLifecycle', ($, { action, ids }) => {
     phase: 'Review',
     offset: 0,
     undo: false,
+    triage: actsOnTriaged($, ids),
     advance: action === 'CompleteNext' ? advanceAfter($, workspace, first) : null,
     snooze: {
       preset: 'Hour',
@@ -279,14 +284,14 @@ const completedSource = ($: Update, navigation: number, item: Item) => {
   return workspace && validSource(workspace, $.model, item) ? workspace : undefined
 }
 
-const advanced = ($: Update, { advance }: LifecycleBatch, item: Item) => {
+const advanced = ($: Update, { advance, triage }: LifecycleBatch, item: Item) => {
   const workspace = advance && completedSource($, advance.navigation, item)
 
   if (!workspace) {
     return
   }
 
-  if (advance.triage) {
+  if (triage) {
     return triagedThread($) === item.id
       ? ($: Update) => advancedTriage($, item.id, advance.next)
       : undefined

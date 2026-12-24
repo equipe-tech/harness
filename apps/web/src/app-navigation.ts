@@ -17,6 +17,7 @@ import { groupingAvailable } from './app-sidebar-groups.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import type { ProjectSource } from './projects/project-sources.ts'
+import { lifecycleLine } from './workspace/components/LifecycleLine.ts'
 import { sidebar } from './workspace/components/Sidebar.ts'
 import type { SidebarDrop } from './workspace/components/SidebarDrag.ts'
 import { sidebarGroups } from './workspace/components/SidebarGroups.ts'
@@ -200,5 +201,6 @@ export const content = (
         state,
       ).key('inbox'),
     settings !== null && settingsSheet(h, settings, workspace, state).key('settings'),
+    lifecycleLine(h, workspace, state, maximized).key('lifecycle'),
   ]
 }
