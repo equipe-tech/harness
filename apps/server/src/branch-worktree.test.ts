@@ -646,6 +646,43 @@ test('offers files and skills from the remote branch before it is checked out', 
 
 const accepted = (branch: string) => Schema.is(Checkout)({ _tag: 'BranchWorktree', branch })
 
+test('lists the skills of the cached remote base without fetching', async () => {
+  await run(
+    Effect.gen(function* () {
+      const scoped = yield* scenario
+      const { project, commitFile } = scoped
+
+      const commitSkill = (name: string) =>
+        commitFile(
+          'release',
+          '.agents/skills/ship/SKILL.md',
+          `---\nname: ${name}\ndescription: Ship it\n---\n`,
+        )
+
+      const local = yield* commitSkill('local')
+      const cached = yield* commitSkill('cached')
+
+      yield* commitSkill('live')
+
+      yield* git(project, ['push', '--quiet', 'origin', 'release'])
+
+      yield* git(project, ['update-ref', 'refs/heads/release', local])
+
+      yield* git(project, ['update-ref', 'refs/remotes/origin/release', cached])
+
+      const { listSkills } = yield* scoped.sources
+
+      const checkout = { _tag: 'NewWorktree', base: 'release', fromRemote: true } as const
+
+      expect(yield* listSkills({ scope: { _tag: 'NewChat', project, checkout } })).toEqual([
+        { name: 'cached', description: 'Ship it', source: 'Project' },
+      ])
+
+      expect(yield* git(project, ['rev-parse', 'refs/remotes/origin/release'])).toBe(cached)
+    }),
+  )
+})
+
 test('accepts only branch names that are safe to pass to Git', () => {
   expect(['main', 'feat/Login-2', 'release/v1.2'].filter(accepted)).toEqual([
     'main',
