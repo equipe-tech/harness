@@ -58,14 +58,18 @@ export const keepResult = (
   return current?.id === id ? current : null
 }
 
+const holdsResult = (thread: ThreadSummary, { id, status, alert }: KeptResult) =>
+  thread.id === id &&
+  (thread.status === 'Idle' || thread.status === status) &&
+  thread.alert?.kind === alert?.kind &&
+  thread.alert?.sequence === alert?.sequence
+
 const queued = (thread: ThreadSummary, kept: KeptResult | null) => {
   if (needsAttention(thread)) {
     return [thread]
   }
 
-  return kept?.id === thread.id && (thread.status === 'Idle' || thread.status === kept.status)
-    ? [{ ...thread, ...kept }]
-    : []
+  return kept && holdsResult(thread, kept) ? [{ ...thread, status: kept.status }] : []
 }
 
 export const attentionQueue = (

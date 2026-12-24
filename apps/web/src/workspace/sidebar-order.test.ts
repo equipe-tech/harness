@@ -154,6 +154,16 @@ test('prioritizes live questions, unseen failures and unread results oldest firs
   expect(ids(attentionQueue(rerun, keptResult))).toEqual(['w1', 'w2', 'w3', 'f1', 'f2', 'd2'])
 })
 
+test('drops a kept result once a newer event of its thread is read', () => {
+  const alert = { kind: 'Done', sequence: 4 } as const
+  const kept = { id: ThreadId.make('d1'), status: 'Done', alert } as const
+  const read = { ...thread('d1', 'one', 'Idle'), alert }
+  const rerun = { ...read, alert: { kind: 'Done', sequence: 9 } } as const
+
+  expect(ids(attentionQueue([read], kept))).toEqual(['d1'])
+  expect(ids(attentionQueue([rerun], kept))).toEqual([])
+})
+
 test('keeps the selected member visible once without dropping collapsed group membership', () => {
   const group = { id: 'api', name: 'API' }
   const pin = thread('pin', 'one', 'Idle', { group, pinnedAt: 3 })
