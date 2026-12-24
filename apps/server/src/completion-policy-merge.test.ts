@@ -1,6 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
+import { InputId, ThreadId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -47,6 +48,33 @@ test('ages a thread with an undated input but never completes it from the merge 
 
       expect(yield* policies.sweep()).toEqual([id])
       expect(saved(id).lifecycle?.reason).toBe('Inactivity')
+    }),
+  ))
+
+test('completes a merged thread that only another agent has ever given input', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { project, github, finished, open, saved } = yield* fixture
+
+      const id = yield* finished(project, {
+        thread: ThreadId.make('requester'),
+        request: InputId.make('request'),
+        kind: 'Request',
+      })
+
+      const head = yield* git(project, ['rev-parse', 'HEAD'])
+      const target = pullRequest(9, 'change', head, { state: 'Merged', mergedAt: 300 })
+
+      github.world.set(9, { ...target, observedAt: 400 })
+
+      const { service, policies } = yield* open(id, 1000)
+
+      yield* service.link({ id, target })
+
+      yield* policies.set({ ...(yield* policies.get(null)), policy: merged })
+
+      expect(yield* policies.sweep()).toEqual([id])
+      expect(saved(id).lifecycle?.reason).toBe('Merged')
     }),
   ))
 
@@ -107,7 +135,9 @@ test('later sweeps recover a merge time after a failed read and an answer withou
         { branches: [], numbers: [8] },
       ])
 
-      yield* service.refresh(id)
+      const reopened = yield* TestClock.withLive(follow(service.watch(id)))
+
+      yield* reopened.until(({ repository }) => repository !== null)
 
       expect(yield* policies.sweep()).toEqual([id])
     }),

@@ -1,5 +1,7 @@
+import { BunFileSystem } from '@effect/platform-bun'
 import { threadDatabaseWriter } from '@harness/agent-loop/thread-database'
-import { lifecycleEvent } from '@harness/agent-loop/thread-store'
+import { projectThreadStatus } from '@harness/agent-loop/thread-status'
+import { lifecycleEvent, readSavedHistory } from '@harness/agent-loop/thread-store'
 import type { ThreadId } from '@harness/contracts/ids'
 import { LifecycleRequest, ThreadLifecycle } from '@harness/contracts/thread-lifecycle'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -9,6 +11,7 @@ import { SqlClient, SqlError } from 'effect/sql'
 import { authorizeOrganization } from './coordination.ts'
 import { checkCompletion, checkSnooze } from './thread-completion.ts'
 import { ensureLifecycleSchema, wakeDue } from './thread-lifecycle-wake.ts'
+import { threadRunIsLive } from './thread-runtime.ts'
 
 export { checkCompletion } from './thread-completion.ts'
 
@@ -235,8 +238,40 @@ const transition = (
   }
 }
 
+const alreadyInterrupted = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  database: string,
+  id: ThreadId,
+) {
+  const live = yield* threadRunIsLive(database, id).pipe(
+    Effect.provide(BunFileSystem.layer),
+    Effect.orElseSucceed(() => true),
+  )
+
+  if (live) {
+    return false
+  }
+
+  const { alert } = projectThreadStatus(yield* readSavedHistory(sql)(id), 0, false)
+
+  return alert?.kind === 'Failed' && alert.reason === 'RunInterrupted'
+})
+
+const recordInterruption = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  database: string,
+  { id, change }: LifecycleRequest,
+  { sequence }: Snapshot,
+  next: ThreadLifecycle,
+) {
+  return change._tag === 'Snooze' && (yield* alreadyInterrupted(sql, database, id))
+    ? { ...next, interruptedSequence: sequence }
+    : next
+})
+
 const changeLifecycle = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
+  database: string,
   request: LifecycleRequest,
   options: Options,
 ) {
@@ -267,11 +302,13 @@ const changeLifecycle = Effect.fnUntraced(function* (
     yield* checkSnooze(sql, id)
   }
 
-  const next = transition(snapshot, change, at, options.reason)
+  const changed = transition(snapshot, change, at, options.reason)
 
-  if (!next) {
+  if (!changed) {
     return yield* invalid()
   }
+
+  const next = yield* recordInterruption(sql, database, request, snapshot, changed)
 
   const updated = yield* sql`
     UPDATE threads SET lifecycle = ${JSON.stringify(next)}
@@ -307,7 +344,7 @@ export const makeThreadLifecycle = (database: string) => {
       request: LifecycleRequest,
       options: Options = {},
     ): Effect.Effect<ThreadLifecycle, WorkspaceError> =>
-      write(true, (sql) => changeLifecycle(sql, request, options)).pipe(
+      write(true, (sql) => changeLifecycle(sql, database, request, options)).pipe(
         Effect.mapError(workspaceFailure),
       ),
     wakeDue: () => write(false, wakeDue),

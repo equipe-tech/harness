@@ -476,7 +476,7 @@ test('orders archive and Undo receipts against the live workspace even when both
   expect(result.snapshot.threads.map(({ archivedAt }) => archivedAt)).toEqual([undefined])
 })
 
-test('ArchiveThread rejects a completion that no longer matches and leaves the thread in place', async () => {
+test('ArchiveCompletedThread rejects a completion that no longer matches and leaves the thread in place', async () => {
   const result = await Effect.runPromise(
     servedScenario(({ rpc, url, project }) =>
       Effect.gen(function* () {
@@ -493,7 +493,7 @@ test('ArchiveThread rejects a completion that no longer matches and leaves the t
         yield* settled(url, id)
 
         const refused = yield* Effect.flip(
-          rpc.ArchiveThread({ id, withRevision: true, completedRevision: 'reviewed' }),
+          rpc.ArchiveCompletedThread({ id, completedRevision: 'reviewed' }),
         )
 
         const fs = yield* FileSystem.FileSystem

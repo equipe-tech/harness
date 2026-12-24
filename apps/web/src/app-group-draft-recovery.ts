@@ -10,6 +10,7 @@ import type { AppModel } from './app-state.ts'
 import { fileName } from './workspace/file-mentions.ts'
 import { groupDraftKey } from './workspace/new-chat-draft.ts'
 import { confirmedThreads, currentGroup } from './workspace/new-chat-state.ts'
+import { isLifecycleHidden } from './workspace/thread-summary.ts'
 
 type Threads = ReadonlyArray<ThreadSummary>
 
@@ -21,36 +22,70 @@ export const missingGroup = (workspace: WorkspaceResult, project: string, group:
   return threads !== undefined && !currentGroup(threads, project, group)
 }
 
-const recoveryList = (h: H, drafts: Drafts, threads: Threads) => {
-  const rows = Record.toEntries(drafts).flatMap(([key, { draft }]) => {
-    if (!draft?.project || !draft.group || currentGroup(threads, draft.project, draft.group)) {
+type GroupDraft = {
+  readonly key: string
+  readonly project: string
+  readonly group: string
+  readonly text: string
+}
+
+const recoveryRow = (
+  h: H,
+  { key, project, group, text }: GroupDraft,
+  threads: Threads,
+  name: string | undefined,
+) => {
+  const folder = threads.find((row) => row.project === project)?.projectName ?? fileName(project)
+  const preview = text.trim().slice(0, 100) || 'Untitled draft'
+
+  return h.li.key(key).children(
+    h.button
+      .class('draft-recovery-row')
+      .attrs({ type: 'button', title: `${project} · ${name ?? group}` })
+      .on('click', AppMessage.StartedChat({ project, group }))
+      .children(
+        icon(h, 'folder'),
+        h.span.class('truncate').children(name === undefined ? folder : `${folder} · ${name}`),
+        h.span.class('truncate').children(preview),
+        h.span.children('Open draft'),
+      ),
+  )
+}
+
+const recoveryRows = (h: H, drafts: Drafts, threads: Threads, hidden: boolean) => {
+  const active = threads.filter((row) => !isLifecycleHidden(row))
+
+  return Record.toEntries(drafts).flatMap(([key, { draft }]) => {
+    if (!draft?.project || !draft.group || currentGroup(active, draft.project, draft.group)) {
       return []
     }
 
     const { project, group, message } = draft
-    const folder = threads.find((row) => row.project === project)?.projectName ?? fileName(project)
-    const preview = message.text.trim().slice(0, 100) || 'Untitled draft'
+    const current = currentGroup(threads, project, group)
 
-    return [
-      h.li.key(key).children(
-        h.button
-          .class('draft-recovery-row')
-          .attrs({ type: 'button', title: `${project} · ${group}` })
-          .on('click', AppMessage.StartedChat({ project, group }))
-          .children(
-            icon(h, 'folder'),
-            h.span.class('truncate').children(folder),
-            h.span.class('truncate').children(preview),
-            h.span.children('Open draft'),
-          ),
-      ),
-    ]
+    return hidden === (current !== undefined)
+      ? [recoveryRow(h, { key, project, group, text: message.text }, threads, current?.name)]
+      : []
   })
+}
 
-  return rows.length > 0
+const recoveryList = (h: H, drafts: Drafts, threads: Threads) => {
+  const unavailable = recoveryRows(h, drafts, threads, false)
+  const hidden = recoveryRows(h, drafts, threads, true)
+
+  return unavailable.length + hidden.length > 0
     ? h.section
         .class('draft-recovery')
-        .children(h.p.children('Drafts from unavailable groups'), h.ul.children(rows))
+        .children(
+          unavailable.length > 0 && [
+            h.p.children('Drafts from unavailable groups'),
+            h.ul.children(unavailable),
+          ],
+          hidden.length > 0 && [
+            h.p.children('Drafts from groups without active threads'),
+            h.ul.children(hidden),
+          ],
+        )
     : h.text('')
 }
 

@@ -3,6 +3,7 @@ import { Database } from 'bun:sqlite'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
+import type { ThreadOrigin } from '@harness/contracts/thread-event'
 import { ThreadLifecycle } from '@harness/contracts/thread-lifecycle'
 import { makeThreadLifecycle } from '@harness/thread-runtime/thread-lifecycle'
 import { CommandSessions } from '@harness/tools/command-sessions'
@@ -41,12 +42,15 @@ export const fixture = Effect.gen(function* () {
   const execution = { ...executions, checkout, withIdleCheckout }
   const github = fakeGitHub()
 
-  const finished = Effect.fnUntraced(function* (cwd: string = project) {
+  const finished = Effect.fnUntraced(function* (cwd: string = project, origin?: ThreadOrigin) {
     const id = yield* thread(cwd)
 
     yield* TestClock.setTime(100)
 
-    yield* store.appendBatch(id, [queued, { _tag: 'InputAccepted', inputId, runId }])
+    yield* store.appendBatch(id, [
+      { ...queued, ...(origin && { origin }) },
+      { _tag: 'InputAccepted', inputId, runId },
+    ])
 
     yield* TestClock.setTime(200)
 

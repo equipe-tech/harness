@@ -136,6 +136,45 @@ test('lets the sender complete once an owed notification is skipped', () =>
     }),
   ))
 
+test('a skipped notification already queued blocks completion until its input is withdrawn', () =>
+  run(
+    Effect.gen(function* () {
+      const { id, filename, peer, store, change } = yield* fixture
+      const target = yield* peer()
+      const request = InputId.make('revoked')
+      const notification = InputId.make('outcome:revoked')
+
+      yield* store.appendBatch(id, [
+        accepted,
+        {
+          _tag: 'ThreadRequested',
+          request,
+          target,
+          runId,
+          toolCallId,
+          text: 'Review',
+          notify: true,
+        },
+        ended,
+        { _tag: 'ThreadRequestClosed', request, status: 'completed' },
+        {
+          ...queued,
+          inputId: notification,
+          origin: { thread: target, request, kind: 'Outcome' },
+        },
+        { _tag: 'ThreadNotificationSkipped', request },
+      ])
+
+      expect(yield* Effect.flip(change(complete(id, 6)))).toMatchObject({ reason: 'OpenRun' })
+
+      yield* store.append(id, { _tag: 'InputWithdrawn', inputId: notification })
+
+      yield* change(complete(id, 7))
+
+      expect(saved(filename, id)).toMatchObject({ state: 'Completed', reason: 'Manual' })
+    }),
+  ))
+
 test('serializes an automatic decision with incoming work so a late input always wins', () =>
   run(
     Effect.gen(function* () {

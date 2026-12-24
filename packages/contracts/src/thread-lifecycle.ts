@@ -13,6 +13,7 @@ export const ThreadLifecycle = Schema.Struct({
   reason: Schema.optionalKey(Schema.Literals(['Manual', 'Inactivity', 'Merged'])),
   until: Schema.optionalKey(instant),
   wakeOnResult: Schema.optionalKey(Schema.Boolean),
+  interruptedSequence: Schema.optionalKey(Schema.Natural),
   never: Schema.optionalKey(Schema.Boolean),
 })
 

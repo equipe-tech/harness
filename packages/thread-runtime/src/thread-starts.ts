@@ -35,6 +35,21 @@ export const storedThreadStarts = (
       sql`SELECT id, request FROM thread_starts WHERE failure IS NULL ORDER BY started_at`,
   })
 
+  const committedAllocations = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: Schema.Struct({
+      id: ThreadId,
+      cwd: Schema.NonEmptyString,
+      project: Schema.NullOr(Schema.NonEmptyString),
+      allocation: Schema.NonEmptyString,
+    }),
+    execute: () => sql`
+      SELECT s.id, t.cwd, t.project, s.allocation
+      FROM agent_thread_starts s JOIN threads t ON t.id = s.id
+      WHERE s.allocation IS NOT NULL AND s.request_digest IS NULL
+    `,
+  })
+
   const clientOrigin = ({ inputId: origin, project, group }: CreateThread) =>
     sql<
       | { readonly _tag: 'Conflict'; readonly id: ThreadId }
@@ -187,6 +202,7 @@ export const storedThreadStarts = (
     reserve,
     reserveAgent,
     access: makeCoordination(filename).access,
+    committedAllocations: committedAllocations(undefined).pipe(Effect.mapError(onFindError)),
     finishAllocation: (id: ThreadId, allocation: string) =>
       sql`UPDATE agent_thread_starts SET allocation = NULL
           WHERE id = ${id} AND allocation = ${allocation} AND request_digest IS NULL`.pipe(

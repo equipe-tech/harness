@@ -177,9 +177,15 @@ export const exclusiveAgentRun = (
   )
 }
 
+export type AgentRequester = {
+  readonly source: ThreadId
+  readonly queuedOnly?: boolean
+  readonly outcomeOf?: InputId
+}
+
 export type AgentCancellation = {
   readonly inputId: InputId
-  readonly requester: { readonly source: ThreadId; readonly queuedOnly?: boolean } | undefined
+  readonly requester: AgentRequester | undefined
 }
 
 type NoRun = 'unchanged' | 'withdrawn' | 'denied'
@@ -193,11 +199,12 @@ const matchesRequest = (
   { inputId, requester }: AgentCancellation,
 ) => {
   const input = submittedInput(events, inputId)
+  const outcomeOf = requester?.outcomeOf
 
   return (
     input?._tag === 'InputQueued' &&
-    input.origin?.kind === 'Request' &&
-    input.origin.request === inputId &&
+    input.origin?.kind === (outcomeOf ? 'Outcome' : 'Request') &&
+    input.origin.request === (outcomeOf ?? inputId) &&
     (!requester || input.origin.thread === requester.source)
   )
 }

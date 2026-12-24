@@ -1,6 +1,7 @@
-import { test } from 'bun:test'
+import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Component } from 'effect/ui'
 import { HtmlLocator } from 'effect/ui/html/testing'
@@ -60,13 +61,18 @@ test('makes selection and group editing reachable without an inert Undo after a 
 test('prioritizes the completed group archive review over an earlier lifecycle result', () => {
   const key = 'group-options-["/suite","qa"]'
 
-  afterChange()
+  const scene = afterChange()
     .childEmit(Menu, key, MenuEvents.RequestedOpen({ reason: 'trigger-press', triggerId: null }))
     .childEmit(Menu, key, MenuEvents.Picked({ value: 'ArchiveCompleted' }))
     .expect(panelButton('Undo'))
     .toBeAbsent()
     .click(panelButton('Confirm archive (1)'))
     .expectExact(issued(ArchiveThread.make({ id: done.id, completedRevision: 'completed' })))
+    .fail(ArchiveThread, new WorkspaceError({ reason: 'ServerOutdated' }))
+
+  expect(scene.all(Locator.className('bulk-thread-items')).map(Locator.textOf)).toEqual([
+    'ChecksNot archived. Update the Harness server to archive completed threads.',
+  ])
 })
 
 test('reveals the Snooze review when the Inbox triage header starts it from a hidden sidebar', () => {

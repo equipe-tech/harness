@@ -10,6 +10,7 @@ import {
   WorkspaceRpc,
   workspaceSyncHeader,
 } from '@harness/contracts/workspace-rpc'
+import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import { workspaceResumeHeader } from '@harness/contracts/workspace-sync'
 import { Effect, Layer, Stream } from 'effect'
 import { RateLimiter } from 'effect/persistence'
@@ -23,6 +24,12 @@ import { CoordinationStore } from './coordination-settings.ts'
 import { GitHubConnection, listForGitHubLogin } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
 import { GitHubRepositories } from './github-repositories.ts'
+import {
+  acceptsThreadRequests,
+  legacyDetail,
+  legacyFrame,
+  legacyOutput,
+} from './legacy-thread-requests.ts'
 import { MentionSources } from './mention-sources.ts'
 import { ProjectCreation } from './project-creation.ts'
 import { ProjectFolders } from './project-folders.ts'
@@ -107,6 +114,12 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const changed = (id: ThreadId, change: 'Interactive' | 'Read' = 'Interactive') =>
           Effect.sync(() => execution.changes.publish(id, change))
 
+        const createThread = (request: CreateThread) =>
+          creation.create(request).pipe(
+            Effect.tap((id) => folders.restoreThreadProject(id)),
+            Effect.tap(changed),
+          )
+
         const published = () => Effect.sync(() => execution.changes.publishWorkspace())
 
         return {
@@ -138,7 +151,10 @@ export const workspaceHandlers = (live: boolean, port: number) =>
               ),
               Effect.ignore,
             ),
-          GetThread: reader.GetThread,
+          GetThread: (request, { headers }) =>
+            acceptsThreadRequests(headers)
+              ? reader.GetThread(request)
+              : Effect.map(reader.GetThread(request), legacyDetail),
           GetThreadSession: reader.GetThreadSession,
           GetThreadOptions: ({ includeAccounts, cwd }) =>
             folders.threadOptions(includeAccounts, cwd),
@@ -250,18 +266,22 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           GetProjectCheckout: ({ project }) => folders.checkout(project),
           SearchFiles: sources.searchFiles,
           ListSkills: sources.listSkills,
-          CreateThread: (request) =>
-            creation.create(request).pipe(
-              Effect.tap((id) => folders.restoreThreadProject(id)),
-              Effect.tap(changed),
-            ),
-          ArchiveThread: ({ id, withRevision, completedRevision }) =>
-            archive.archive(id, { completedRevision }).pipe(
+          CreateThread: createThread,
+          CreateThreadInGroup: createThread,
+          ArchiveThread: ({ id, withRevision }) =>
+            archive.archive(id).pipe(
               Effect.map((worktree) => {
                 const revision = execution.changes.publishArchive(id)
 
                 return withRevision ? { revision, worktree } : worktree
               }),
+            ),
+          ArchiveCompletedThread: ({ id, completedRevision }) =>
+            archive.archive(id, { completedRevision }).pipe(
+              Effect.map((worktree) => ({
+                revision: execution.changes.publishArchive(id),
+                worktree,
+              })),
             ),
           UnarchiveThread: ({ id, withRevision }) =>
             archive.unarchive(id).pipe(
@@ -307,18 +327,24 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           ...(reader.background ?? backgroundWatch(execution.background)),
           WatchPullRequests: () => pullRequests.badges,
           WatchThreadEnvironment: ({ id }) => pullRequests.watch(id),
-          WatchThread: ({ id }, { headers }) =>
-            watchThread(watches, execution, id, {
+          WatchThread: ({ id }, { headers }) => {
+            const frames = watchThread(watches, execution, id, {
               metadata: headers[threadMetadataHeader] === '1',
               failureReads: headers[threadFailureReadHeader] === '1',
               patches: live && headers[threadPatchHeader] === '1' ? bases : undefined,
-            }),
-          FollowThread: (request) =>
-            request.resume
+            })
+
+            return acceptsThreadRequests(headers) ? frames : Stream.map(frames, legacyFrame)
+          },
+          FollowThread: (request, { headers }) => {
+            const outputs = request.resume
               ? Stream.unwrap(
                   Effect.as(creation.ensureReady(request.id), execution.follow(request)),
                 )
-              : execution.follow(request),
+              : execution.follow(request)
+
+            return acceptsThreadRequests(headers) ? outputs : Stream.filter(outputs, legacyOutput)
+          },
           AddAccount: ({ provider }) => accounts.add(provider),
           ConnectGitHub: () => github.connect,
           CloneRepository: live

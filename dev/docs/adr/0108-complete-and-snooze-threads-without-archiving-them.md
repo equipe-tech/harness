@@ -28,7 +28,7 @@ The [catalog](../../../packages/thread-runtime/src/thread-catalog-schema.ts) sto
 | Wake | `Active` | Snoozed only. |
 | Never auto-complete or Use project settings | Same state with the new preference | The preference survives completion, snooze, reopen and wake. |
 
-Lifecycle changes do not change history, the read sequence, pin, group, permissions, workers or checkout. They neither stop nor resume execution. Archive takes precedence and suspends deadline processing. Unarchive preserves the lifecycle and original deadline. An overdue snooze can then expire. There is no automatic archive, deletion or retention period for completed threads.
+Lifecycle changes do not change history, the read sequence, pin, group, permissions, workers or checkout. They neither stop nor resume execution. Archive takes precedence and suspends deadline processing. Archiving a reviewed completion uses `ArchiveCompletedThread`, which archives only at the reviewed revision. It is a separate RPC because an older server ignores an unknown payload field and would archive unconditionally. That server rejects the unknown request instead, nothing is archived, and the browser asks the user to update the server. Unarchive preserves the lifecycle and original deadline. An overdue snooze can then expire. There is no automatic archive, deletion or retention period for completed threads.
 
 ### Write contract
 
@@ -44,7 +44,7 @@ The [completion check](../../../packages/thread-runtime/src/thread-completion.ts
 
 A [SQLite trigger](../../../packages/agent-loop/src/thread-lifecycle-events.ts) returns an unarchived completed or snoozed coordinator to active in the transaction that queues or accepts input, asks or answers a question, pauses a run or records a failed run end. A successful run end wakes a snooze only if requested. Progress and cancellation alone do not wake it. An indefinite snooze omits only the deadline.
 
-The server reconciles deadlines even without a browser. It also [checks for interruptions](../../../apps/server/src/interrupted-snoozes.ts) because loss of a live run owner need not append an event. It takes the thread lock and rechecks ownership and the saved run before waking, so a continuation that already holds the lock keeps the snooze. A parked wait or a pause that predates the snooze is not a new failure.
+The server reconciles deadlines even without a browser. It also [checks for interruptions](../../../apps/server/src/interrupted-snoozes.ts) because loss of a live run owner need not append an event. It takes the thread lock and rechecks ownership and the saved run before waking, so a continuation that already holds the lock keeps the snooze. A parked wait or a pause that predates the snooze is not a new failure. Neither is an interruption that predates it: when no live owner holds an open, unparked run, Snooze stores the last event sequence as `interruptedSequence`. The check then ignores that interruption until the same run records a later event. A snooze saved without the field keeps the earlier behavior and wakes.
 
 ### Automatic completion
 
@@ -53,7 +53,7 @@ The server reconciles deadlines even without a browser. It also [checks for inte
 The [server](../../../apps/server/src/completion-policy.ts) considers only active, unpinned coordinators that have not opted out. The latest run must have ended successfully and the user must have acknowledged that result. Two rules can trigger completion:
 
 1. **Inactivity.** Count 1 to 3,650 whole 24-hour days from the latest thread activity, lifecycle write or catalog touch. Acknowledging a new terminal event, unpinning or unarchiving touches the thread. Repeated reads do not.
-2. **Merge.** Use GitHub's `mergedAt` for a manually linked pull request, not an automatic branch match, observation time or `updatedAt`. The merge must follow the last recorded user input or answer and the last lifecycle write. A catalog touch at or after the merge disqualifies it if either the merge or the last thread activity predates that touch by at least 24 hours. Reopening always disqualifies the old merge and restarts inactivity.
+2. **Merge.** Use GitHub's `mergedAt` for a manually linked pull request, not an automatic branch match, observation time or `updatedAt`. The merge must follow the last recorded user input or answer and the last lifecycle write. Input from another agent does not count, so a thread without user input has only the lifecycle bound. A user input without a recorded time holds this rule. A catalog touch at or after the merge disqualifies it if either the merge or the last thread activity predates that touch by at least 24 hours. Reopening always disqualifies the old merge and restarts inactivity.
 
 Both rules respect all undismissed links. An open or draft pull request, an inconsistent or unavailable observation, or a close without merge blocks automatic completion. A manually linked, closed pull request can produce a suggestion in preview only. Missing merge time cannot establish a merge, but does not by itself prevent inactivity completion. When a saved merge rule needs that time, a sweep can request a targeted read through the [pull request synchronizer](0105-track-pull-requests-beside-the-thread-history.md). Preview never requests that read.
 
@@ -72,6 +72,8 @@ The write rechecks the policy revision and values, candidate, saved links and ob
 ## Consequences
 
 Completed and snoozed threads remain available to search and authorized contact. The server must reconcile saved state after downtime. Preview estimates the effect of a draft, not a set of writes to replay. Saving or disabling a rule never reverses earlier completions. Reopen and Wake are new decisions, not a rollback of intervening work.
+
+An older build ignores the lifecycle. Completed and snoozed threads reappear among the active ones, deadlines stop and rules no longer run, but the saved state and rules stay in the database and apply again after an upgrade. The [downgrade runbook](../runbooks/downgrade-before-thread-lifecycle.md) covers the preparation.
 
 ## References
 

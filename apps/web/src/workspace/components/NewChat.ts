@@ -77,7 +77,7 @@ import {
 } from '../new-chat-state.ts'
 import { newChatSubmission } from '../new-chat-submission.ts'
 import { ProjectsTag } from '../projects-tag.ts'
-import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { requireServerSupport, WorkspaceClient } from '../services/WorkspaceClient.ts'
 import { PendingMessage, submittedMessage } from '../thread-draft.ts'
 import { preparation, startingConversation } from '../workspace-notice.ts'
 import { chipEditor } from './ChipEditor.ts'
@@ -110,14 +110,15 @@ export class CreateThread extends Command.Service<CreateThread>()('workspace/Cre
       const client = yield* WorkspaceClient
       const scope = yield* Effect.scope
 
-      return (request) =>
-        client
-          .CreateThread({ ...request, background: true })
-          .pipe(
-            Effect.mapError(workspaceFailure),
-            Effect.forkIn(scope, { startImmediately: true }),
-            Effect.flatMap(Fiber.join),
-          )
+      return ({ group, ...input }) => {
+        const request = { ...input, background: true } as const
+
+        return requireServerSupport(
+          group === undefined
+            ? client.CreateThread(request)
+            : client.CreateThreadInGroup({ ...request, group }),
+        ).pipe(Effect.forkIn(scope, { startImmediately: true }), Effect.flatMap(Fiber.join))
+      }
     }),
   )
 }

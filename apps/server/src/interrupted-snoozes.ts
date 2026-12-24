@@ -39,20 +39,34 @@ const candidates = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   return rows.flatMap((row) => Option.toArray(decodeCandidate(row))).map(({ id }) => id)
 })
 
-const failedDuringSnooze = Effect.fnUntraced(function* ({ lifecycle, runEvents }: ActiveEventRow) {
+const failedDuringSnooze = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  { id, lifecycle, runEvents }: ActiveEventRow,
+) {
   if (lifecycle?.state !== 'Snoozed') {
     return false
   }
 
   const events = (yield* decodeLifecycle(runEvents)).map(toEvent)
-  const { alert } = projectThreadStatus(events, 0, false)
+  const { alert, runId } = projectThreadStatus(events, 0, false)
 
   if (alert?.kind !== 'Failed') {
     return false
   }
 
   if (alert.reason === 'RunInterrupted') {
-    return true
+    if (lifecycle.interruptedSequence === undefined || runId === undefined) {
+      return true
+    }
+
+    const continued = yield* sql`
+      SELECT 1 FROM thread_events
+      WHERE thread_id = ${id} AND sequence > ${lifecycle.interruptedSequence}
+        AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$.runId') = ${runId} END
+      LIMIT 1
+    `
+
+    return continued.length > 0
   }
 
   const failure = events.findLast(({ sequence }) => sequence === alert.sequence)
@@ -85,7 +99,7 @@ export const wakeInterrupted = (database: string) =>
       const { rows } = yield* threads.listByIds(ids)
 
       return yield* Effect.filter(rows, (row) =>
-        failedDuringSnooze(row).pipe(Effect.orElseSucceed(() => false)),
+        failedDuringSnooze(sql, row).pipe(Effect.orElseSucceed(() => false)),
       )
     })
 

@@ -52,10 +52,10 @@ import { ContinueWithModel, QuotaPause, SetQuotaResume } from './quota-resume.ts
 import { ServerStatus } from './server-status.ts'
 import { WorkspaceRecovery } from './server-trace.ts'
 import { GetThreadAlertPreviews } from './thread-alert-preview.ts'
-import { ArchiveThread, UnarchiveThread } from './thread-archive.ts'
+import { ArchiveCompletedThread, ArchiveThread, UnarchiveThread } from './thread-archive.ts'
 import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
 import { RecordedAt, ThreadEvent, ThreadSequence } from './thread-event.ts'
-import { CreateThread, SubmitThreadInput } from './thread-input.ts'
+import { CreateThread, CreateThreadInGroup, SubmitThreadInput } from './thread-input.ts'
 import { lifecycleRpcs } from './thread-lifecycle.ts'
 import { RunUsage, ThreadMeters } from './thread-meters.ts'
 import { ThreadLocation, ThreadTitle } from './thread-organization.ts'
@@ -144,6 +144,8 @@ export const threadMetadataHeader = 'x-harness-thread-metadata'
 export const threadFailureReadHeader = 'x-harness-thread-failure-read'
 
 export const threadPatchHeader = 'x-harness-thread-patch'
+
+export const threadRequestsHeader = 'x-harness-thread-requests'
 
 export const ThreadFrame = Schema.TaggedUnion({
   Detail: { thread: ThreadDetail },
@@ -409,7 +411,13 @@ export const WorkspaceRpc = RpcGroup.make(
     success: ThreadId,
     error: WorkspaceError,
   }),
+  Rpc.make('CreateThreadInGroup', {
+    payload: CreateThreadInGroup,
+    success: ThreadId,
+    error: WorkspaceError,
+  }).annotate(Rpc.ParseOptions, { onExcessProperty: 'error' }),
   ArchiveThread,
+  ArchiveCompletedThread,
   UnarchiveThread,
   Rpc.make('RenameThread', {
     payload: { id: ThreadId, title: ThreadTitle },

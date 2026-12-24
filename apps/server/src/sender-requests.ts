@@ -1,4 +1,5 @@
 import { pendingThreadWaits } from '@harness/agent-loop/thread-coordination'
+import { isQueuedInput } from '@harness/agent-loop/thread-projections'
 import { consumedThreadWaits } from '@harness/agent-loop/thread-requests'
 import type { RequestOutcome, ThreadRequest } from '@harness/agent-loop/thread-requests'
 import type { InputId } from '@harness/contracts/ids'
@@ -19,7 +20,12 @@ const requestIndex = (events: ReadonlyArray<ThreadEvent>) => {
       outcomes.getOrInsert(event.request, event)
     } else if (event._tag === 'ThreadNotificationSkipped') {
       notifications.getOrInsert(notificationId(event.request), []).push(event)
-    } else if (event._tag === 'InputAccepted' || event._tag === 'QuestionAnswered') {
+    } else if (
+      event._tag === 'InputQueued' ||
+      event._tag === 'InputAccepted' ||
+      event._tag === 'InputWithdrawn' ||
+      event._tag === 'QuestionAnswered'
+    ) {
       notifications.getOrInsert(event.inputId, []).push(event)
     }
   }
@@ -38,6 +44,7 @@ export function* senderRequests(events: ReadonlyArray<ThreadEvent>) {
 
     const pendingDelivery =
       waits.has(request) ||
+      isQueuedInput(history, notificationId(request)) ||
       (outcome?.status !== 'unavailable' && !consumed.has(request) && !delivered(history, intent))
 
     yield { intent, outcome, history, pendingDelivery }

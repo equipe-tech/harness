@@ -4,9 +4,8 @@ import type {
   CoordinationSettings,
   GroupThreads,
   SetCoordination,
-  ThreadGroupIcon,
 } from '@harness/contracts/coordination'
-import { ThreadId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -19,6 +18,7 @@ import {
 } from './coordination-policy.ts'
 import { memoryOwner } from './memory-views.ts'
 import { storedProjects } from './saved-projects.ts'
+import { assignGroup, groupMetadata, healGroups, readGroups } from './thread-groups.ts'
 
 const denied = () => new WorkspaceError({ reason: 'Unauthorized' })
 
@@ -38,26 +38,7 @@ const requireProject = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, pr
   }
 })
 
-const decodeGroups = Schema.decodeUnknownEffect(
-  Schema.Array(
-    Schema.Struct({
-      metadata: Schema.fromJsonString(ThreadGroup),
-      threads: Schema.fromJsonString(Schema.Array(ThreadId)),
-    }),
-  ),
-)
-
 type Policy = { readonly enabled: number; readonly results: number; readonly manage: number }
-
-const readGroups = (sql: SqlClient.SqlClient, project: string, group?: string) =>
-  sql`
-    SELECT thread_group AS metadata,
-      json_group_array(threads.id ORDER BY threads.id) AS threads
-    FROM threads WHERE thread_group IS NOT NULL AND coordinator IS NULL
-      AND COALESCE(project, cwd) = ${project}
-      AND ${group === undefined ? sql`1` : sql`json_extract(thread_group, '$.id') = ${group}`}
-    GROUP BY thread_group ORDER BY json_extract(thread_group, '$.name'), thread_group
-  `.pipe(Effect.flatMap(decodeGroups))
 
 const settings = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, project: string) {
   const [policy] = yield* sql<Policy>`
@@ -97,12 +78,6 @@ const groupName = (name?: string) => {
   return validName(trimmed) ? Effect.succeed(trimmed) : Effect.fail(invalid())
 }
 
-const groupMetadata = (name: string, icon?: ThreadGroupIcon | null, id?: string) => ({
-  id: id ?? crypto.randomUUID(),
-  name,
-  ...(icon && { icon }),
-})
-
 const renamedGroup = (
   current: typeof ThreadGroup.Type,
   { name, icon, expectedIcon }: typeof GroupThreads.Type,
@@ -117,16 +92,6 @@ const renamedGroup = (
     groupMetadata(validated, icon === undefined ? current.icon : icon, current.id),
   )
 }
-
-const assignGroup = (
-  sql: SqlClient.SqlClient,
-  ids: ReadonlyArray<ThreadId>,
-  group: typeof ThreadGroup.Type | null,
-) => sql<{ readonly id: ThreadId; readonly groupId: string | null }>`
-  UPDATE threads SET thread_group = ${group ? JSON.stringify(group) : null}
-  WHERE id IN ${sql.in(ids)}
-  RETURNING id, json_extract(thread_group, '$.id') AS groupId
-`
 
 const matchesMemberships = (
   members: Effect.Success<ReturnType<typeof requireMembers>>,
@@ -198,6 +163,8 @@ const editGroup = Effect.fnUntraced(function* (
   input: typeof GroupThreads.Type,
 ) {
   const { action, name, icon } = input
+
+  yield* healGroups(sql, input.project)
 
   if (action === 'create') {
     const threads = yield* selectedThreads(sql, input)

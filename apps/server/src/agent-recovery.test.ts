@@ -185,3 +185,37 @@ test.each(blocked)('startup leaves the accepted run alone after %s', (_, event) 
   expect(prepared).toBe(false)
   expect(Deferred.isDoneUnsafe(started)).toBe(true)
 })
+
+const outcome = {
+  ...queued,
+  inputId: InputId.make('outcome:request'),
+  origin: { ...queued.origin, kind: 'Outcome' },
+} as const
+
+const withdrawal = {
+  source: outcome.origin.thread,
+  queuedOnly: true,
+  outcomeOf: outcome.origin.request,
+}
+
+const anotherThread = { ...outcome.origin, thread: ThreadId.make('other') }
+const anotherRequest = { ...outcome.origin, request: other }
+
+const kept: ReadonlyArray<readonly [string, ReadonlyArray<ThreadEventData>]> = [
+  ['accepted', [outcome, { ...accepted, inputId: outcome.inputId }]],
+  ['written by a user', [{ ...human, inputId: outcome.inputId }]],
+  ['from another thread', [{ ...outcome, origin: anotherThread }]],
+  ['about another request', [{ ...outcome, origin: anotherRequest }]],
+]
+
+test.each(kept)('withdrawing a notification keeps an input that is %s', (_, events) =>
+  run(
+    Effect.gen(function* () {
+      const { append, cancel, events: history } = yield* deliveryFixture(scriptedProvider([]))
+      const saved = yield* append(events)
+
+      expect(yield* cancel(outcome.inputId, withdrawal)).toBe('unchanged')
+      expect(yield* history).toEqual(saved)
+    }),
+  ),
+)

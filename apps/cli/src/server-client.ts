@@ -1,5 +1,6 @@
 import { BunSocket } from '@effect/platform-bun'
 import {
+  threadRequestsHeader,
   WorkspaceError,
   WorkspaceLiveRpc,
   WorkspaceRpc,
@@ -52,15 +53,21 @@ const connect = Effect.gen(function* () {
     Effect.provide(protocol(workspaceUploadPath)),
   )
 
+  const requests = { [threadRequestsHeader]: '1' }
+
+  const readThread = (request: Parameters<typeof client.GetThread>[0]) =>
+    client.GetThread(request, { headers: requests })
+
   return {
     ...client,
     ...uploads,
-    GetThreadSession: threadSession ? client.GetThreadSession : client.GetThread,
+    GetThread: readThread,
+    GetThreadSession: threadSession ? client.GetThreadSession : readThread,
     GetThreadOptions: threadSession ? client.GetThreadOptions : () => client.GetNewChat(),
     FollowThread: (request: FollowThread) =>
       Stream.unwrap(
         Effect.map(RpcClient.make(WorkspaceLiveRpc), (rpc) =>
-          rpc.FollowThread(request, { headers: { authorization } }),
+          rpc.FollowThread(request, { headers: { authorization, ...requests } }),
         ),
       ).pipe(Stream.provide(live)),
   }
@@ -109,6 +116,7 @@ const reasons: Record<WorkspaceError['reason'], string> = {
   Archived: 'The thread was archived while the message was sent. Send it again.',
   OpenRun: 'The thread has an open run.',
   DeletionChanged: 'The thread changed after the deletion was confirmed.',
+  ServerOutdated: 'The Harness server is older than this client. Update it and retry.',
 }
 
 export const workspaceErrorMessage = ({ reason }: Pick<WorkspaceError, 'reason'>) => reasons[reason]

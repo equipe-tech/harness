@@ -64,7 +64,7 @@ export const successfulRead = (sql: SqlClient.SqlClient, { id, readSequence }: C
 
 const lastUserActivity = (sql: SqlClient.SqlClient, id: ThreadId) =>
   sql<{ readonly at: number | null }>`
-    SELECT CASE WHEN COUNT(recorded_at) = COUNT(*) THEN MAX(recorded_at) END AS at
+    SELECT CASE WHEN COUNT(recorded_at) = COUNT(*) THEN COALESCE(MAX(recorded_at), 0) END AS at
     FROM thread_events INDEXED BY thread_events_input_receipt WHERE thread_id = ${id}
       AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') IN ('InputQueued', 'QuestionAnswered') END
       AND json_type(payload, '$.origin') IS NULL AND json_type(payload, '$.background') IS NULL
