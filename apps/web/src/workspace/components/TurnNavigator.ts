@@ -168,21 +168,21 @@ export const TrackTurns = Mount.makeStream(
           }
         }
 
-        let scrollFrame: number | undefined
+        let reportFrame: number | undefined
 
-        const onScroll = () => {
+        const scheduleReport = () => {
           if (typeof requestAnimationFrame !== 'function') {
             report()
 
             return
           }
 
-          if (scrollFrame !== undefined) {
+          if (reportFrame !== undefined) {
             return
           }
 
-          scrollFrame = requestAnimationFrame(() => {
-            scrollFrame = undefined
+          reportFrame = requestAnimationFrame(() => {
+            reportFrame = undefined
 
             report()
           })
@@ -191,12 +191,17 @@ export const TrackTurns = Mount.makeStream(
         const listening = new AbortController()
         const jumpToTurn = trackTurnJumps(timeline, listening.signal)
 
-        timeline.addEventListener('scroll', onScroll, { passive: true, signal: listening.signal })
+        timeline.addEventListener('scroll', scheduleReport, {
+          passive: true,
+          signal: listening.signal,
+        })
 
-        timeline.addEventListener(renderedTurnsEvent, report, { signal: listening.signal })
+        timeline.addEventListener(renderedTurnsEvent, scheduleReport, { signal: listening.signal })
 
         const content = timeline.querySelector(':scope > .timeline-content')
-        const resizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(report)
+
+        const resizes =
+          typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(scheduleReport)
 
         resizes?.observe(timeline)
 
@@ -206,8 +211,8 @@ export const TrackTurns = Mount.makeStream(
 
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
-            if (scrollFrame !== undefined && typeof cancelAnimationFrame === 'function') {
-              cancelAnimationFrame(scrollFrame)
+            if (reportFrame !== undefined && typeof cancelAnimationFrame === 'function') {
+              cancelAnimationFrame(reportFrame)
             }
 
             listening.abort()
@@ -226,7 +231,7 @@ export const TrackTurns = Mount.makeStream(
               jumpToTurn(jump.turn)
             }
 
-            report()
+            scheduleReport()
           }),
         ).pipe(Effect.forkScoped)
       }),
