@@ -5,7 +5,7 @@ import { Schema } from 'effect'
 
 import type { AppModel } from '../app-state.ts'
 import type { WatchedWorkspace } from './services/WorkspaceClient.ts'
-import { attentionQueue, sidebarLists } from './sidebar-order.ts'
+import { attentionQueue, sidebarLists, sidebarSelected } from './sidebar-order.ts'
 import { selectableThread, SidebarSelection } from './sidebar-selection.ts'
 import { isListView } from './sidebar-views.ts'
 import { threadReadRequest } from './thread-read.ts'
@@ -71,14 +71,17 @@ const blockedReason: Record<BulkAction, (row: ThreadSummary) => string | null> =
   Archive: (row) => (archiveState(row, undefined).archiveDisabled ? 'Run still open' : null),
 }
 
-const inView = (row: ThreadSummary, { view, search, openShelves, selected }: AppModel) => {
+const inView = (row: ThreadSummary, model: AppModel) => {
+  const { view, search, openShelves } = model
   const state = row.lifecycle?.state
 
   if (search !== null || state === undefined || state === 'Active') {
     return true
   }
 
-  return isListView(view) && (openShelves.includes(state) || row.id === selected)
+  return (
+    isListView(view) && (openShelves.includes(state) || row.id === sidebarSelected(model, false))
+  )
 }
 
 const matches = (

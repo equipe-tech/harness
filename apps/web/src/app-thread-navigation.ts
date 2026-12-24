@@ -26,6 +26,7 @@ import {
   keepResult,
   sidebarLists,
   sidebarOrder,
+  sidebarSelected,
 } from './workspace/sidebar-order.ts'
 import { deletingThread, openedThreadChanges } from './workspace/thread-changes.ts'
 import { isArchived, isLifecycleHidden, isWorker } from './workspace/thread-summary.ts'
@@ -98,15 +99,14 @@ export const shownThreadId = (
   return isComposing(workspace, model.composing, selected) ? null : selected
 }
 
-const shownSidebarOrder = (
+export const shownSidebarOrder = (
   workspace: Workspace,
-  thread: Queries['thread'],
   model: AppModel,
   selected: ThreadId | null,
 ) =>
-  sidebarOrder(liveSidebar(workspace, thread, selected, model.threadChanges), {
+  sidebarOrder(workspace, {
     ...model,
-    selected: model.inboxOpen || (model.composing && !workspace.preview) ? null : selected,
+    selected: sidebarSelected({ ...model, selected }, workspace.preview),
   })
 
 const successor = (
@@ -115,7 +115,9 @@ const successor = (
   model: AppModel,
   id: ThreadId,
 ) => {
-  const order = shownSidebarOrder(workspace, thread, model, id).filter(
+  const live = liveSidebar(workspace, thread, id, model.threadChanges)
+
+  const order = shownSidebarOrder(live, model, id).filter(
     (entry) =>
       entry.id === id || (!isLifecycleHidden(entry) && model.archives[entry.id]?.sending !== true),
   )
@@ -287,12 +289,11 @@ const steppedThread = AppDef.update('SteppedThread', ($, { step }) => {
   }
 
   const selected = selectedId(workspace, $.model, $.props.selected) ?? null
-
-  const shown = $.model.inboxOpen ? null : shownThreadId(workspace, $.model, $.props.selected)
+  const live = liveSidebar(workspace.value, thread, selected, $.model.threadChanges)
 
   const id = adjacentThread(
-    shownSidebarOrder(workspace.value, thread, $.model, selected),
-    shown,
+    shownSidebarOrder(live, $.model, selected),
+    sidebarSelected({ ...$.model, selected }, live.preview),
     step,
   )
 

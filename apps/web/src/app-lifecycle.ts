@@ -12,7 +12,7 @@ import { advancedTriage, nextTriaged, triagedThread } from './app-inbox.ts'
 import { listedThread, liveSidebar, selectedId } from './app-queries.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
-import { pickedThread } from './app-thread-navigation.ts'
+import { pickedThread, shownSidebarOrder } from './app-thread-navigation.ts'
 import { bulkPending } from './workspace/bulk-threads.ts'
 import {
   currentLifecycleReview,
@@ -24,7 +24,7 @@ import {
 } from './workspace/lifecycle-actions.ts'
 import type { LifecycleBatch } from './workspace/lifecycle-actions.ts'
 import { WorkspaceClient, workspaceFailure } from './workspace/services/WorkspaceClient.ts'
-import { adjacentThread, sidebarOrder } from './workspace/sidebar-order.ts'
+import { adjacentThread } from './workspace/sidebar-order.ts'
 import { shownRail } from './workspace/sidebar-rail.ts'
 import { activeCoordinator } from './workspace/thread-summary.ts'
 
@@ -103,10 +103,12 @@ const quotaReset = ($: Update, id: ThreadId | undefined) => {
   return reset !== null && reset <= 8.64e15 && reset > ($.model.sidebarNow ?? 0) ? reset : null
 }
 
-const navigable = (workspace: Workspace, model: AppModel) =>
-  sidebarOrder(workspace, model).filter(
-    (row) => activeCoordinator(row) && !row.starting && !model.archives[row.id]?.sending,
-  )
+const navigable = ({ queries, model, props }: Update, workspace: Workspace) =>
+  shownSidebarOrder(
+    workspace,
+    model,
+    selectedId(queries.workspace, model, props.selected) ?? null,
+  ).filter((row) => activeCoordinator(row) && !row.starting && !model.archives[row.id]?.sending)
 
 const advanceAfter = ($: Update, workspace: Workspace, id: ThreadId): LifecycleBatch['advance'] => {
   const navigation = $.model.manualNavigation
@@ -115,7 +117,7 @@ const advanceAfter = ($: Update, workspace: Workspace, id: ThreadId): LifecycleB
     return { triage: true, next: nextTriaged($, id), navigation }
   }
 
-  const order = navigable(workspace, { ...$.model, selected: id })
+  const order = navigable($, workspace)
   const next = adjacentThread(order, id, 'Next') ?? adjacentThread(order, id, 'Previous')
 
   return next ? { triage: false, next, navigation } : null
@@ -296,9 +298,7 @@ const advanced = ($: Update, { advance }: LifecycleBatch, item: Item) => {
       : undefined
   }
 
-  const selected = selectedId($.queries.workspace, $.model, $.props.selected) ?? null
-  const order = navigable(workspace, { ...$.model, selected })
-  const next = order.find((row) => row.id === advance.next)?.id
+  const next = navigable($, workspace).find((row) => row.id === advance.next)?.id
 
   return next && (($: Update) => pickedThread($, AppMessage.PickedThread({ id: next })))
 }

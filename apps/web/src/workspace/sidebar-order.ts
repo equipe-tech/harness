@@ -282,6 +282,19 @@ export const searchGroups = ({ live, completed, snoozed }: Lists, value: string)
   ].filter((group) => group.threads.length > 0)
 }
 
+export const sidebarSelected = (
+  {
+    inboxOpen,
+    composing,
+    selected,
+  }: {
+    readonly inboxOpen: boolean
+    readonly composing: boolean
+    readonly selected: ThreadId | null
+  },
+  preview: boolean,
+) => (inboxOpen || (composing && !preview) ? null : selected)
+
 export const sidebarOrder = (workspace: Workspace, state: SidebarOrderState) => {
   const lists = sidebarLists(workspace, state.archives)
   const { live, archived } = lists

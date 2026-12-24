@@ -23,6 +23,7 @@ import { sidebarGroups } from './workspace/components/SidebarGroups.ts'
 import { UpdatePill } from './workspace/components/UpdatePill.ts'
 import type { LifecycleAction } from './workspace/lifecycle-actions.ts'
 import type { GroupAction } from './workspace/sidebar-groups.ts'
+import { sidebarSelected } from './workspace/sidebar-order.ts'
 import type { SidebarShelf, SidebarView } from './workspace/sidebar-views.ts'
 import type { ThreadAction } from './workspace/thread-organization.ts'
 
@@ -139,9 +140,7 @@ export const navigation = (
       ...state,
       reconnecting: workspace.value.reconnecting === true,
       previews: AsyncResult.getOrElse(previews, () => []),
-      ...((state.inboxOpen || isComposing(workspace, state.composing, state.selected)) && {
-        selected: null,
-      }),
+      selected: sidebarSelected(state, workspace.value.preview),
       noProjects: AsyncResult.isSuccess(projects) && projects.value.projects.length === 0,
     },
     workspace.value.preview ? previewActions : actions,
