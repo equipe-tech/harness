@@ -1,3 +1,5 @@
+import { basename } from 'node:path'
+
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { Checkout, CreateThread } from '@harness/contracts/workspace-rpc'
@@ -94,6 +96,25 @@ const verifyCheckout = Effect.fnUntraced(function* (
   }
 
   yield* verifyBranch(reclaim, saved, checkout)
+})
+
+export const releasePlacementLocks = Effect.fnUntraced(function* (
+  { starts }: ThreadCatalog['Service'],
+  reclaim: WorktreeReclaim['Service'],
+) {
+  for (const { id, cwd, project, allocation } of yield* starts.committedAllocations) {
+    const release =
+      project && basename(cwd) === allocation
+        ? reclaim.exclusive(unlockPlacedWorktree(project, cwd, allocation))
+        : Effect.void
+
+    yield* release.pipe(
+      Effect.andThen(starts.finishAllocation(id, allocation)),
+      Effect.catch((error) =>
+        Effect.logWarning('Could not release the placement lock of a thread.', { id, error }),
+      ),
+    )
+  }
 })
 
 export const recoverThreadCheckout = Effect.fnUntraced(function* (
