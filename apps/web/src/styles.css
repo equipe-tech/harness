@@ -1868,35 +1868,57 @@ textarea:focus-visible {
   justify-self: start;
   display: flex;
   flex-direction: column;
-  max-height: 60%;
+  justify-content: center;
+  height: min(60%, 480px);
   margin-inline-start: var(--space-2);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: none;
+  pointer-events: none;
 }
-.sheet > .turn-navigator::-webkit-scrollbar {
-  display: none;
-}
-.turn-dash {
-  position: relative;
+.turn-rail {
   display: flex;
-  flex: 0 1 var(--space-3);
-  align-items: center;
-  min-height: var(--space-1);
+  flex-direction: column;
+  width: var(--space-8);
+  min-height: 0;
   padding-inline: var(--space-2);
+  pointer-events: auto;
 }
 .turn-mark {
-  width: var(--space-4);
+  display: flex;
+  flex: 0 1 var(--space-2);
+  align-items: center;
+  width: var(--space-2);
+  min-height: 0;
+}
+.turn-mark::before {
+  content: '';
+  flex: none;
+  width: 100%;
   height: var(--space-0-5);
   border-radius: var(--rounded-full);
   background: var(--control-outline);
-  transition: background-color 150ms var(--ease-out);
+  transform-origin: left;
 }
-.turn-dash:hover .turn-mark {
+.turn-mark:is([data-visible], [data-near='0'])::before {
   background: var(--ink-text-muted);
 }
-.turn-dash[aria-current='true'] .turn-mark {
+.turn-mark[data-near='2']::before {
+  transform: scaleX(1.125);
+}
+.turn-mark[data-near='1']::before {
+  transform: scaleX(1.375);
+}
+.turn-mark[data-current]::before {
   background: var(--ink-text);
+  transform: scaleX(1.5);
+}
+.turn-mark[data-near='0']::before {
+  transform: scaleX(1.75);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .turn-mark::before {
+    transition:
+      background-color 150ms var(--ease-out),
+      transform 150ms var(--ease-out);
+  }
 }
 .turn-preview {
   display: none;
@@ -1926,21 +1948,32 @@ textarea:focus-visible {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
 }
-@supports (anchor-name: --turn-dash) {
-  .turn-dash:hover,
-  .turn-dash:focus-visible {
-    anchor-name: --turn-dash;
+.turn-heading {
+  display: flex;
+  gap: var(--space-3);
+  justify-content: space-between;
+}
+.turn-position {
+  flex: none;
+  color: var(--ink-text-muted);
+  font-size: var(--type-small-size);
+  font-variant-numeric: tabular-nums;
+}
+@supports (anchor-name: --turn-mark) {
+  .turn-mark[data-shown] {
+    anchor-name: --turn-mark;
   }
   .turn-preview {
     position: fixed;
-    position-anchor: --turn-dash;
+    position-anchor: --turn-mark;
     top: anchor(center);
     left: anchor(right);
-    margin-inline-start: var(--space-2);
+    margin-inline-start: var(--space-4);
+    text-align: start;
+    pointer-events: none;
     translate: 0 -50%;
   }
-  .turn-dash:hover .turn-preview,
-  .turn-dash:focus-visible .turn-preview {
+  .turn-rail:is(:focus-visible, [data-selecting]) .turn-preview {
     display: flex;
   }
 }

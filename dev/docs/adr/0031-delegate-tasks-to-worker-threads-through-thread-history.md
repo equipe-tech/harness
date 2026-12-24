@@ -102,3 +102,5 @@ Workers cannot send messages to each other or to their coordinator before they f
 2026-12-22: [ADR-0102](0102-stop-workers-and-resume-on-each-reply.md) amends items 1, 6, and 10. A coordinator also receives `stop_worker`, which closes one task and keeps the run and its other tasks. A worker does not receive it. Each result and `Interrupt` input resume a coordinator with pending tasks, so a user no longer has to cancel the run to redirect it.
 
 2026-12-22: [ADR-0103](0103-isolate-a-worker-in-its-own-worktree.md) adopts a worktree for a worker that its coordinator delegates with `isolate`. It supersedes the rejected alternative on worktrees for that case. Without `isolate`, a worker still shares the working directory of its coordinator.
+
+2026-12-24: [ADR-0109](0109-tell-agents-how-to-wait-and-report.md) amends item 5. The server appends a worker brief to the system prompt that a worker takes from its coordinator.

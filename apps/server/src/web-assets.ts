@@ -9,7 +9,7 @@ const browserBundle = (entry: 'main' | 'dither-worker', options: Pick<Bun.BuildC
     entrypoints: [Bun.fileURLToPath(new URL(`src/${entry}.ts`, web))],
     target: 'browser',
     splitting: entry === 'main',
-    naming: { chunk: 'chunks/[hash].[ext]' },
+    naming: { chunk: 'chunks/[hash].[ext]', asset: 'chunks/[hash].[ext]' },
     minify: true,
     ...options,
   })

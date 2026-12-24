@@ -70,3 +70,5 @@ Older builds ignore the `role` field and the `read_only` column. After a rollbac
 - [`apps/server/src/agent-definitions.ts`](../../../apps/server/src/agent-definitions.ts) reads definition files.
 - [`packages/thread-runtime/src/thread-runtime.ts`](../../../packages/thread-runtime/src/thread-runtime.ts) saves the restriction of a worker thread.
 - [`apps/server/src/worker-roles.test.ts`](../../../apps/server/src/worker-roles.test.ts) proves the restriction through code mode.
+
+2026-12-24: [ADR-0109](0109-tell-agents-how-to-wait-and-report.md) amends item 6. A worker brief precedes the instructions of the role, and a worker without a role also gets it.

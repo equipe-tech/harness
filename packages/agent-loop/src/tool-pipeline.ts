@@ -56,6 +56,7 @@ export const makeToolPipeline = (
   registry: typeof ToolRegistry.Service,
   directories: typeof ToolWorkingDirectory.Service,
   unavailable?: (name: string) => string | undefined,
+  worker = false,
 ) => {
   const runTool = Effect.fnUntraced(function* (
     identity: ToolCallIdentity,
@@ -143,7 +144,7 @@ export const makeToolPipeline = (
                 return Effect.succeed(cancelled)
               }
 
-              const context = { ...identity, workingDirectory }
+              const context = { ...identity, workingDirectory, worker }
 
               return Effect.map(invoke.run(context, control), (content) => ({
                 _tag: 'Completed',
