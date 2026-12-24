@@ -33,3 +33,20 @@ test('keeps the turn chosen with the arrow keys while the pointer crosses the ra
     .mounted(TrackRail, TurnNavigatorMessage.ClickedRail({ offset: null }))
     .expectMount(TrackTurns({ turns: 3, jump: { turn: 2, count: 1 } }))
 })
+
+test('repeats a jump to its target until the timeline settles', () => {
+  const passing = TurnNavigatorMessage.ReachedTurns({ inView: { active: 6, first: 6, last: 6 } })
+  const activated = TurnNavigatorMessage.ClickedRail({ offset: null })
+
+  HtmlScene.start(TurnNavigator, { turns })
+    .expectMount(TrackTurns({ turns: 3, jump: null }))
+    .expectMount(TrackRail())
+    .keydown(rail, 'Home')
+    .mounted(TrackRail, activated)
+    .mounted(TrackTurns, passing)
+    .mounted(TrackRail, activated)
+    .expectMount(TrackTurns({ turns: 3, jump: { turn: 2, count: 2 } }))
+    .mounted(TrackTurns, TurnNavigatorMessage.SettledTimeline())
+    .mounted(TrackRail, activated)
+    .expectMount(TrackTurns({ turns: 3, jump: { turn: 6, count: 3 } }))
+})

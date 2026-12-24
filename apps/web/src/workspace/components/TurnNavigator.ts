@@ -1,9 +1,9 @@
-import { Effect, Function, Queue, Schema, Stream } from 'effect'
+import { Effect, Equal, Function, Queue, Schema, Stream } from 'effect'
 import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { releaseFollow } from '../timeline-follow.ts'
-import { timelineGlide } from '../timeline-glide.ts'
+import { isTimelineNavigating, timelineGlide } from '../timeline-glide.ts'
 import { isNearTimelineEnd, turnScrollTarget } from '../timeline-scroll.ts'
 import { markCount, markOfTurn, turnAtOffset } from '../turn-rail.ts'
 import { renderedTurnsEvent, revealTurnEvent } from './HistoryWindow.ts'
@@ -30,12 +30,14 @@ const TurnNavigatorModel = Schema.Struct({
   inView: Schema.NullOr(TurnsInView),
   pointed: Schema.NullOr(Schema.Number),
   selected: Schema.NullOr(Schema.Number),
+  jumping: Schema.Boolean,
   height: Schema.Number,
   jump: Schema.NullOr(Jump),
 })
 
 export const TurnNavigatorMessage = UiSchema.TaggedEnum({
   ReachedTurns: { inView: TurnsInView },
+  SettledTimeline: {},
   ResizedRail: { height: Schema.Number },
   PointedRail: { offset: Schema.NullOr(Schema.Number) },
   ClickedRail: { offset: Schema.NullOr(Schema.Number) },
@@ -153,7 +155,7 @@ export const TrackTurns = Mount.makeStream(
   'TrackTurns',
   { args: { turns: Schema.Number, jump: Schema.NullOr(Jump) } },
   (rail: HTMLElement, initial, changes) =>
-    Stream.callback<typeof TurnsInView.Type>((queue) =>
+    Stream.callback<typeof TurnNavigatorMessage.Type>((queue) =>
       Effect.gen(function* () {
         const timeline = railTimeline(rail)
 
@@ -165,7 +167,7 @@ export const TrackTurns = Mount.makeStream(
           const inView = turnsInView(timeline)
 
           if (inView !== undefined) {
-            Queue.offerUnsafe(queue, inView)
+            Queue.offerUnsafe(queue, TurnNavigatorMessage.ReachedTurns({ inView }))
           }
         }
 
@@ -196,6 +198,18 @@ export const TrackTurns = Mount.makeStream(
           passive: true,
           signal: listening.signal,
         })
+
+        timeline.addEventListener(
+          'scrollend',
+          () => {
+            if (!isTimelineNavigating(timeline)) {
+              report()
+
+              Queue.offerUnsafe(queue, TurnNavigatorMessage.SettledTimeline())
+            }
+          },
+          { signal: listening.signal },
+        )
 
         timeline.addEventListener(renderedTurnsEvent, scheduleReport, { signal: listening.signal })
 
@@ -236,7 +250,11 @@ export const TrackTurns = Mount.makeStream(
           }),
         ).pipe(Effect.forkScoped)
       }),
-    ).pipe(Stream.changes),
+    ).pipe(
+      Stream.changesWith(
+        (previous, next) => next._tag === 'ReachedTurns' && Equal.equals(previous, next),
+      ),
+    ),
 )
 
 export const TrackRail = Mount.makeStream('TrackRail', {}, (rail: HTMLElement) =>
@@ -368,9 +386,18 @@ export const TurnNavigator = Html.component({
   model: TurnNavigatorModel,
   message: TurnNavigatorMessage,
 }).make({
-  init: () => ({ inView: null, pointed: null, selected: null, height: 480, jump: null }),
+  init: () => ({
+    inView: null,
+    pointed: null,
+    selected: null,
+    jumping: false,
+    height: 480,
+    jump: null,
+  }),
   update: {
     ReachedTurns: ($, { inView }) => $.evolve({ inView }),
+    SettledTimeline: ($) =>
+      $.model.jumping ? $.evolve({ selected: null, jumping: false }) : $.model,
     ResizedRail: ($, { height }) => $.evolve({ height }),
     PointedRail: ($, { offset }) => {
       const { turns } = $.props
@@ -384,9 +411,13 @@ export const TurnNavigator = Html.component({
       const { turns } = $.props
       const index = Math.max(0, Math.min(turns.length - 1, selectedIndex(turns, $.model) + by))
 
-      return $.evolve({ pointed: null, selected: turns[index]?.sequence ?? null })
+      return $.evolve({
+        pointed: null,
+        selected: turns[index]?.sequence ?? null,
+        jumping: false,
+      })
     },
-    ClearedSelection: ($) => $.evolve({ selected: null }),
+    ClearedSelection: ($) => $.evolve({ selected: null, jumping: false }),
     ClickedRail: ($, { offset }) => {
       const { turns } = $.props
 
@@ -399,7 +430,8 @@ export const TurnNavigator = Html.component({
         ? $.model
         : $.evolve({
             pointed: offset === null ? null : turn,
-            selected: offset === null ? null : turn,
+            selected: turn,
+            jumping: true,
             jump: (jump) => ({ turn, count: (jump?.count ?? 0) + 1 }),
           })
     },
@@ -411,9 +443,7 @@ export const TurnNavigator = Html.component({
     const selected = selectedIndex(turns, model)
     const positionOf = (index: number) => `${index + 1} / ${turns.length}`
 
-    const track = TrackTurns({ turns: turns.length, jump: model.jump }).pipe(
-      Mount.map((reached) => TurnNavigatorMessage.ReachedTurns({ inView: reached })),
-    )
+    const track = TrackTurns({ turns: turns.length, jump: model.jump })
 
     return h.nav
       .class('turn-navigator')
