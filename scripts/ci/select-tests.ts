@@ -34,7 +34,7 @@ const fileRules: ReadonlyArray<FileRule> = [
     why: 'the workflow that runs the tests',
   },
   {
-    pattern: /^scripts\/ci\/(?:budget|plan|run-tests|select-tests|shards|within)\.ts$/u,
+    pattern: /^scripts\/ci\/(?:budget|plan|run-tests|select-tests|shards|test-passes|within)\.ts$/u,
     suites: allSuites,
     why: 'test selection and shard harness',
   },
@@ -314,7 +314,7 @@ const dependenciesOf = (path: string): ReadonlyArray<string> => {
   return dependencies
 }
 
-const reachableFrom = (entries: ReadonlyArray<string>) => {
+export const reachableFrom = (entries: ReadonlyArray<string>) => {
   const seen = new Set<string>()
   const pending = [...entries]
 
@@ -334,6 +334,13 @@ const reachableFrom = (entries: ReadonlyArray<string>) => {
 
   return seen
 }
+
+export const suiteInputs = (suite: Suite, paths: ReadonlyArray<string>): ReadonlyArray<string> =>
+  paths.filter(
+    (path) =>
+      fileRules.find(({ pattern }) => pattern.test(path))?.suites.includes(suite) ??
+      !isWorkspaceModule(path),
+  )
 
 export type Selection = {
   readonly mode: 'all' | 'selected'

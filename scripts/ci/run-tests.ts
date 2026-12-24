@@ -3,9 +3,10 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
-import { changedSince, selectTests } from './select-tests.ts'
+import { allSuites, changedSince, selectTests } from './select-tests.ts'
 import type { Suite } from './select-tests.ts'
 import { assignShards, durationsPath, parseDurations, parsePlan } from './shards.ts'
+import { runUnpassedTests } from './test-passes.ts'
 
 const root = resolve(import.meta.dirname, '../..')
 const agentLoop = join(root, 'packages/agent-loop/src')
@@ -94,7 +95,7 @@ const runSuite = async (
       ? selectTests(suite, base === undefined || base === '' ? undefined : changedSince(base))
       : { mode: 'planned', reason: 'from plan.json', files: planned }
 
-  const files =
+  const assigned =
     planPath === undefined
       ? (assignShards(selection.files, await readDurations(), Number(total))[Number(index) - 1] ??
         [])
@@ -115,14 +116,13 @@ const runSuite = async (
   console.log(`${suite}: ${selection.mode}, ${selection.reason}`)
 
   console.log(
-    `Shard ${index}/${total} runs ${String(files.length)} of ${String(selection.files.length)} file(s).`,
+    `Shard ${index}/${total} has ${String(assigned.length)} of ${String(selection.files.length)} file(s).`,
   )
 
-  if (files.length === 0) {
-    return 0
-  }
-
-  const runCommand = async (extraEnv: Readonly<Record<string, string>>) => {
+  const runFiles = async (
+    files: ReadonlyArray<string>,
+    extraEnv: Readonly<Record<string, string>>,
+  ) => {
     const child = Bun.spawn(
       [
         process.execPath,
@@ -144,7 +144,11 @@ const runSuite = async (
     return await child.exited
   }
 
-  return suite === 'browser' ? runCommand({}) : withBundledWorkers(runCommand)
+  return await runUnpassedTests([{ suite, files: assigned }], (files) =>
+    suite === 'browser'
+      ? runFiles(files, {})
+      : withBundledWorkers((workerEnv) => runFiles(files, workerEnv)),
+  )
 }
 
 const runDirect = (args: ReadonlyArray<string>): Promise<number> =>
@@ -161,11 +165,19 @@ const runDirect = (args: ReadonlyArray<string>): Promise<number> =>
     return await child.exited
   })
 
+const runAll = (): Promise<number> =>
+  runUnpassedTests(
+    allSuites.map((suite) => ({ suite, files: selectTests(suite, undefined).files })),
+    (files) => runDirect(files.map((file) => `./${file}`)),
+  )
+
 if (import.meta.main) {
   const args = process.argv.slice(2)
   const [first, index, total, planPath] = args
 
   process.exitCode = isSuite(first)
     ? await runSuite(first, index, total, planPath)
-    : await runDirect(args)
+    : args.length === 0
+      ? await runAll()
+      : await runDirect(args)
 }

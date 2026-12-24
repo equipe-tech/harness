@@ -38,6 +38,9 @@ Both checks read source text, so they follow the formatter's layout and compare 
 [`verified-tree.ts`](../../scripts/ci/verified-tree.ts) runs those steps and records a pass in `.cache/verified-trees`. The record covers the content of every tracked and untracked file that Git does not ignore, the commands, the Bun version, and the installed package versions. Verifying the same content again, including after a commit or from the pre-push hook, reports the recorded pass. A failure, or a file that changes during the run, records nothing. CI ignores the records. Set `HARNESS_FRESH_CHECKS=1` to run the steps again.
 
 `bun run test` runs [`scripts/ci/run-tests.ts`](../../scripts/ci/run-tests.ts), which pre-bundles the database and cell workers into a disposable directory once and then runs every `*.test.ts` file in parallel workers, isolates modules per file, and runs in random order. Pass `core` or `browser` (plus shard indices) to run one suite with JUnit output, or pass `bun test` arguments directly.
+
+Without `bun test` arguments, [`test-passes.ts`](../../scripts/ci/test-passes.ts) skips a test file that passed in the last 24 hours with the same inputs. The inputs are the file, every workspace module it reaches through the import graph of [`select-tests.ts`](../../scripts/ci/select-tests.ts), the suite-wide files and the files outside that graph, the Bun version, the installed package versions, and the test environment variables. A run records its files in `.cache/test-passes.json` only when every test passes. The pre-push hook reads the same record. CI ignores it. Set `HARNESS_FRESH_CHECKS=1` to run every file, for example after updating Chrome or Git, or to look for a flaky test.
+
 [`bunfig.toml`](../../bunfig.toml) loads [`dev/scripts/test-environment.ts`](../scripts/test-environment.ts), which removes `HARNESS_DATABASE` and `HARNESS_PORT` before each test file and routes worker URLs to the pre-bundled files when present. A shell inside a Harness thread inherits both variables, and a spawned CLI or server would otherwise reach the live database and server instead of its temporary home.
 No suite retries a failed test.
 
@@ -216,7 +219,7 @@ The [setup action](../../.github/actions/setup/action.yml) installs the Bun rele
 
 - `pre-commit` lints and formats the staged files, fixes what it can, and stages the fixes.
 - `commit-msg` checks Conventional Commits through [`commitlint.config.cjs`](../../commitlint.config.cjs).
-- `pre-push` runs [`pre-push.ts`](../../scripts/hooks/pre-push.ts): the secret scan of the pushed commits, `bun run verify` unless the same files already passed, and the `core` and `browser` tests reached by changes since `origin/next`.
+- `pre-push` runs [`pre-push.ts`](../../scripts/hooks/pre-push.ts): the secret scan of the pushed commits, `bun run verify` unless the same files already passed, and the `core` and `browser` tests reached by changes since `origin/next` that have not already passed with the same inputs.
 
 Never bypass hooks or commit with a red gate.
 The local secret scan skips with a hint when `gitleaks` is not installed.
