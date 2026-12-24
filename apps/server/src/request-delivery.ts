@@ -118,8 +118,12 @@ export const makeRequestDelivery = (
   const prepare = Effect.fnUntraced(function* (delivery: Delivery) {
     const {
       source,
-      intent: { target, create, title },
+      intent: { target, request, create, title },
     } = delivery
+
+    if (!delivery.placed && submittedInput(yield* store.read(target), request)) {
+      delivery.placed = true
+    }
 
     if (!delivery.placed && create && title) {
       yield* policy.access(source)
