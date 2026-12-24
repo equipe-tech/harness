@@ -88,7 +88,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0080](0080-reuse-idle-cell-workers.md) | Reuse idle cell workers | Superseded by [0083](0083-pace-cell-worker-starts.md) |
 | [0081](0081-checkpoint-the-run-history-index.md) | Checkpoint the run history index | Accepted |
 | [0082](0082-group-waiting-event-appends.md) | Group waiting event appends | Accepted |
-| [0083](0083-pace-cell-worker-starts.md) | Pace cell worker starts | Accepted |
+| [0083](0083-pace-cell-worker-starts.md) | Pace cell worker starts | Superseded in part by [0110](0110-reset-pooled-cell-vms-in-place.md) |
 | [0084](0084-share-connections-for-thread-locks.md) | Share connections for thread locks | Superseded by [0087](0087-size-thread-lock-groups-at-runtime.md) |
 | [0085](0085-confirm-local-run-activity.md) | Confirm local run activity | Accepted |
 | [0086](0086-locate-tool-sources-in-run-checkpoints.md) | Locate tool sources in run checkpoints | Accepted |
@@ -115,6 +115,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0107](0107-coordinate-independent-threads-through-requests.md) | Coordinate independent threads through requests | Accepted |
 | [0108](0108-complete-and-snooze-threads-without-archiving-them.md) | Complete and snooze threads without archiving them | Accepted |
 | [0109](0109-tell-agents-how-to-wait-and-report.md) | Tell agents how to wait and report | Accepted |
+| [0110](0110-reset-pooled-cell-vms-in-place.md) | Reset pooled cell VMs in place | Accepted |
 
 ## When to write an ADR
 

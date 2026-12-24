@@ -155,28 +155,32 @@ export class CellStream {
   }
 }
 
-const shareTools = Fn.memoize((tools: ReadonlyArray<CellTool>) =>
-  tools.map(({ name, help }) => {
+let nextCatalog = 0
+
+const shareTools = Fn.memoize((tools: ReadonlyArray<CellTool>) => ({
+  id: ++nextCatalog,
+  tools: tools.map(({ name, help }) => {
     const bytes = new SharedArrayBuffer(Buffer.byteLength(help))
 
     Buffer.from(bytes).write(help)
 
     return { name, help: bytes }
   }),
-)
+}))
 
 type WorkerStart = Omit<
   Extract<HostMessage, { _tag: 'Start' }>,
-  '_tag' | 'port' | 'interrupt' | 'tools'
+  '_tag' | 'session' | 'catalog' | 'interrupt' | 'wasm' | 'tools'
 > & {
+  readonly wasm: WebAssembly.Module
   readonly tools: ReadonlyArray<CellTool>
 }
 
 type Lease = Effect.Success<ReturnType<typeof checkoutCellWorker>>
 
 const connect = (lease: Lease, output: CellStream, inbox: Queue.Queue<CellMessage>) => {
-  const { worker } = lease
-  const channel = lease.pooled ? new MessageChannel() : undefined
+  const { worker, pooled } = lease
+  const session = pooled ? lease.nextSession() : undefined
   const { flag } = output
   const controller = new AbortController()
   const { signal } = controller
@@ -186,7 +190,10 @@ const connect = (lease: Lease, output: CellStream, inbox: Queue.Queue<CellMessag
   let accepted = false
   let failed = false
 
-  const post = (message: HostMessage) => (channel?.port1 ?? worker).postMessage(message)
+  const post = (message: HostMessage) =>
+    worker.postMessage(
+      session === undefined || message._tag === 'Configure' ? message : { ...message, session },
+    )
 
   const fail = (message: string) => {
     failed = true
@@ -207,6 +214,10 @@ const connect = (lease: Lease, output: CellStream, inbox: Queue.Queue<CellMessag
   }
 
   const receive = (message: WorkerMessage) => {
+    if (message.session !== session) {
+      return
+    }
+
     switch (message._tag) {
       case 'Output':
         append(message)
@@ -230,8 +241,11 @@ const connect = (lease: Lease, output: CellStream, inbox: Queue.Queue<CellMessag
         Deferred.doneUnsafe(stopped, Effect.void)
 
         break
-      default:
-        Queue.offerUnsafe(inbox, message)
+      default: {
+        const { session: _session, ...payload } = message
+
+        Queue.offerUnsafe(inbox, payload)
+      }
     }
   }
 
@@ -253,25 +267,34 @@ const connect = (lease: Lease, output: CellStream, inbox: Queue.Queue<CellMessag
 
   worker.addEventListener('error', () => fail('The JavaScript cell worker failed.'), { signal })
 
-  if (channel) {
-    channel.port1.onmessage = onMessage
-  } else {
-    worker.addEventListener('message', onMessage, { signal })
-  }
+  worker.addEventListener('message', onMessage, { signal })
 
-  const begin = (start: WorkerStart) => {
-    const message = {
-      _tag: 'Start',
-      interrupt: flag.buffer,
-      ...start,
-      tools: shareTools(start.tools),
-    } as const
+  const begin = ({ wasm, tools, ...rest }: WorkerStart) => {
+    const shared = shareTools(tools)
 
-    if (channel) {
-      worker.postMessage({ ...message, port: channel.port2 }, [channel.port2])
-    } else {
-      post(message)
+    if (session !== undefined) {
+      if (lease.configure(wasm, shared.id)) {
+        worker.postMessage({ _tag: 'Configure', wasm, catalog: shared.id, tools: shared.tools })
+      }
+
+      worker.postMessage({
+        _tag: 'Start',
+        session,
+        catalog: shared.id,
+        interrupt: flag.buffer,
+        ...rest,
+      })
+
+      return
     }
+
+    post({
+      _tag: 'Start',
+      wasm,
+      interrupt: flag.buffer,
+      tools: shared.tools,
+      ...rest,
+    })
   }
 
   const accept = (message: CellMessage) => {
@@ -284,7 +307,7 @@ const connect = (lease: Lease, output: CellStream, inbox: Queue.Queue<CellMessag
     success: boolean,
     recordShutdown?: (outcome: CellWorkerShutdown) => void,
   ) {
-    const completed = channel && success && accepted
+    const completed = pooled && success && accepted
 
     if (!Deferred.isDoneUnsafe(stopped)) {
       if (!completed) {
@@ -305,12 +328,6 @@ const connect = (lease: Lease, output: CellStream, inbox: Queue.Queue<CellMessag
 
   const detach = () => {
     controller.abort()
-
-    if (channel) {
-      channel.port1.onmessage = null
-
-      channel.port1.close()
-    }
 
     if (!flushed) {
       output.append({

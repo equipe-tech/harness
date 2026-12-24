@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-20
 
-**Status:** Accepted
+**Status:** Accepted in part. Items 4 and 5 (except idle expiry and service shutdown) superseded by [ADR-0110](0110-reset-pooled-cell-vms-in-place.md).
 
 **Supersedes:** [ADR-0080](0080-reuse-idle-cell-workers.md)
 
@@ -40,3 +40,7 @@ An ordinary cell may wait before it starts. Its run can still cancel it, and the
 - [Cell playback](../../../packages/agent-loop/src/cell-playback.ts)
 - [Worker session](../../../packages/agent-loop/src/cell-worker-session.ts)
 - [Isolation and lifecycle tests](../../../packages/agent-loop/src/cell-worker-pool.test.ts)
+
+## Amendment on 2026-12-24
+
+[ADR-0110](0110-reset-pooled-cell-vms-in-place.md) keeps admission, start pacing, pool capacity, dedicated fallbacks, idle expiry and service shutdown. It replaces per-cell message channels and per-cell VM creation/disposal on pooled workers with a persistent session-tagged worker channel and bounded in-place QuickJS linear memory snapshot resets.

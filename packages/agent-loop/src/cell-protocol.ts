@@ -2,7 +2,7 @@ import { cellImageByteLimit, CheckpointDigest, ScriptCall } from '@harness/contr
 import { ImageMediaType } from '@harness/contracts/input-attachment'
 import { Schema } from 'effect'
 
-import { CellValues, CellWrites } from './cell-values.ts'
+import { CellValues, CellWrites, isCellJson } from './cell-values.ts'
 
 export const cellTransportLimit = 4 * 1024 * 1024 + 1024
 export const observerSlot = 1
@@ -15,6 +15,8 @@ export const workerFlag = {
 } as const
 
 const Sequence = Schema.Int.check(Schema.isGreaterThan(0))
+const CellJson = Schema.declare(isCellJson)
+const sessionField = { session: Schema.optionalKey(Sequence) }
 
 export type CellTool = { readonly name: string; readonly help: string }
 
@@ -23,13 +25,21 @@ const SharedTool = Schema.Struct({
   help: Schema.instanceOf(SharedArrayBuffer),
 })
 
+export type SharedTools = ReadonlyArray<typeof SharedTool.Type>
+
 export const HostMessage = Schema.TaggedUnion({
-  Start: {
+  Configure: {
     wasm: Schema.instanceOf(WebAssembly.Module),
-    port: Schema.optionalKey(Schema.instanceOf(MessagePort)),
+    catalog: Sequence,
+    tools: Schema.Array(SharedTool),
+  },
+  Start: {
+    ...sessionField,
+    wasm: Schema.optionalKey(Schema.instanceOf(WebAssembly.Module)),
+    catalog: Schema.optionalKey(Sequence),
     interrupt: Schema.instanceOf(SharedArrayBuffer),
     source: Schema.String,
-    tools: Schema.Array(SharedTool),
+    tools: Schema.optionalKey(Schema.Array(SharedTool)),
     snapshot: Schema.optionalKey(CellValues),
     historical: Schema.optionalKey(Schema.Literal(true)),
     durability: Schema.optionalKey(
@@ -42,35 +52,54 @@ export const HostMessage = Schema.TaggedUnion({
     ),
   },
   Result: {
+    ...sessionField,
     id: Sequence,
     result: Schema.TaggedUnion({
-      Success: { value: Schema.Json },
+      Success: { value: CellJson },
       Failure: { message: Schema.String },
     }),
   },
-  Flush: {},
-  Cancel: {},
+  Flush: sessionField,
+  Cancel: sessionField,
 })
 
 const truncated = Schema.optionalKey(Schema.Literal(true))
-const printed = { text: Schema.String, truncated }
+const printed = { ...sessionField, text: Schema.String, truncated }
 
 export const WorkerMessage = Schema.TaggedUnion({
-  Call: { id: Sequence, ...ScriptCall.fields },
+  Call: {
+    ...sessionField,
+    id: Sequence,
+    line: ScriptCall.fields.line,
+    name: ScriptCall.fields.name,
+    arguments: CellJson,
+    size: Schema.optionalKey(Schema.Natural),
+  },
   Output: printed,
-  Yield: { observer: Sequence, output: Schema.optionalKey(Schema.Struct(printed)) },
+  Yield: {
+    ...sessionField,
+    observer: Sequence,
+    output: Schema.optionalKey(Schema.Struct({ text: Schema.String, truncated })),
+  },
   Image: {
+    ...sessionField,
     mediaType: ImageMediaType,
     bytes: Schema.Uint8Array.check(Schema.isMinLength(1), Schema.isMaxLength(cellImageByteLimit)),
   },
   Done: {
+    ...sessionField,
     value: Schema.optionalKey(Schema.String),
     truncated,
     writes: Schema.optionalKey(CellWrites),
     checkpoint: Schema.optionalKey(CheckpointDigest),
   },
-  Error: { message: Schema.String, line: Schema.optionalKey(ScriptCall.fields.line), truncated },
-  Stopped: { reusable: Schema.optionalKey(Schema.Literal(true)) },
+  Error: {
+    ...sessionField,
+    message: Schema.String,
+    line: Schema.optionalKey(ScriptCall.fields.line),
+    truncated,
+  },
+  Stopped: { ...sessionField, reusable: Schema.optionalKey(Schema.Literal(true)) },
 })
 
 export type HostMessage = typeof HostMessage.Type

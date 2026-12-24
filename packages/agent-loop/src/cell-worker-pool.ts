@@ -1,11 +1,24 @@
 import type { CellWorkerShutdown } from '@harness/contracts/thread-event'
-import { Context, Deferred, Effect, Exit, Layer, Option, Pool, Scope, Semaphore } from 'effect'
+import {
+  Clock,
+  Context,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Pool,
+  Scope,
+  Semaphore,
+} from 'effect'
 
 import { ToolFailure } from './tool-registry.ts'
 
 const workerUrl = new URL('./cell-worker.ts', import.meta.url)
 const closeGrace = '250 millis'
-const burstWindow = '250 millis'
+const burstWindowNs = 250_000_000n
+const minWaitNs = 1_000_000n
 const concurrentStarts = 8
 const capacity = concurrentStarts * 2
 
@@ -21,9 +34,16 @@ type Host = {
   readonly closed: Deferred.Deferred<void>
   failed: boolean
   shutdown?: CellWorkerShutdown
+  configuredWasm?: WebAssembly.Module
+  configuredCatalog?: number
+  nextSession: number
 }
 
 type Lease = { host?: Host }
+
+type StartPermit = { readonly releaseAt: bigint }
+
+type StartWaiter = { readonly wake: Deferred.Deferred<void>; active: boolean }
 
 const close = Effect.fnUntraced(function* (host: Host) {
   if (host.shutdown) {
@@ -57,7 +77,13 @@ const open = (factory: Factory) =>
     Effect.try({
       try: () => {
         const worker = factory(workerUrl)
-        const host: Host = { worker, closed: Deferred.makeUnsafe(), failed: false }
+
+        const host: Host = {
+          worker,
+          closed: Deferred.makeUnsafe(),
+          failed: false,
+          nextSession: 0,
+        }
 
         worker.addEventListener('close', () => Deferred.doneUnsafe(host.closed, Effect.void), {
           once: true,
@@ -76,9 +102,97 @@ const open = (factory: Factory) =>
     close,
   )
 
+const makeStartPacer = () => {
+  const permits = new Set<StartPermit>()
+  const waiters = new Set<StartWaiter>()
+
+  const prune = (now: bigint) => {
+    for (const permit of permits) {
+      if (permit.releaseAt <= now) {
+        permits.delete(permit)
+      }
+    }
+  }
+
+  const earliest = (fallback: bigint) => {
+    let min: bigint | undefined
+
+    for (const permit of permits) {
+      if (min === undefined || permit.releaseAt < min) {
+        min = permit.releaseAt
+      }
+    }
+
+    return min ?? fallback
+  }
+
+  const wakeNext = () => {
+    for (const waiter of waiters) {
+      waiters.delete(waiter)
+
+      if (waiter.active) {
+        waiter.active = false
+
+        Deferred.doneUnsafe(waiter.wake, Effect.void)
+
+        return
+      }
+    }
+  }
+
+  const retireWaiter = (waiter: StartWaiter, interrupted: boolean) => {
+    waiters.delete(waiter)
+
+    const wasActive = waiter.active
+
+    waiter.active = false
+
+    if (interrupted && !wasActive) {
+      wakeNext()
+    }
+  }
+
+  return Effect.gen(function* () {
+    const clock = yield* Clock.Clock
+
+    while (true) {
+      const now = clock.monotonicTimeNanosUnsafe()
+
+      prune(now)
+
+      if (permits.size < concurrentStarts) {
+        const permit: StartPermit = { releaseAt: now + burstWindowNs }
+
+        permits.add(permit)
+
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            if (permits.delete(permit)) {
+              wakeNext()
+            }
+          }),
+        )
+
+        return
+      }
+
+      const remaining = earliest(now + minWaitNs) - now
+      const wait = Duration.nanos(remaining > 0n ? remaining : minWaitNs)
+      const waiter: StartWaiter = { wake: Deferred.makeUnsafe(), active: true }
+
+      waiters.add(waiter)
+
+      yield* Effect.raceFirst(Deferred.await(waiter.wake), Effect.sleep(wait)).pipe(
+        Effect.onInterrupt(() => Effect.sync(() => retireWaiter(waiter, true))),
+        Effect.ensuring(Effect.sync(() => retireWaiter(waiter, false))),
+      )
+    }
+  })
+}
+
 const make = Effect.gen(function* () {
   const factory = yield* CellWorkerFactory
-  const starts = yield* Semaphore.make(concurrentStarts)
+  const takeStartPermit = makeStartPacer()
   const slots = yield* Semaphore.make(capacity)
 
   const pool = yield* Pool.makeWithTTL({
@@ -109,13 +223,7 @@ const make = Effect.gen(function* () {
   })
 
   const checkout = Effect.gen(function* () {
-    const permit = yield* Scope.fork(yield* Effect.scope)
-
-    yield* Scope.provide(permit)(starts.takeScoped(1))
-
-    yield* Effect.forkScoped(Effect.delay(Scope.close(permit, Exit.void), burstWindow), {
-      startImmediately: true,
-    })
+    yield* takeStartPermit
 
     const scope = yield* Scope.fork(yield* Effect.scope)
 
@@ -146,6 +254,17 @@ export const checkoutCellWorker = Effect.fnUntraced(function* (reusable: boolean
   return {
     worker: host.worker,
     pooled: borrowed !== undefined,
+    nextSession: () => ++host.nextSession,
+    configure: (wasm: WebAssembly.Module, catalog: number) => {
+      if (host.configuredWasm === wasm && host.configuredCatalog === catalog) {
+        return false
+      }
+
+      host.configuredWasm = wasm
+      host.configuredCatalog = catalog
+
+      return true
+    },
     healthy: () => available(host),
     close: close(host),
   }

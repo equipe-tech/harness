@@ -1,8 +1,8 @@
 import { Function as Fn, Option, Schema } from 'effect'
 
-import type { HostMessage } from './cell-protocol.ts'
+import type { SharedTools } from './cell-protocol.ts'
 
-type Catalog = Extract<HostMessage, { _tag: 'Start' }>['tools']
+type Catalog = SharedTools
 
 const Term = Schema.NonEmptyString.check(
   Schema.isMaxLength(256),

@@ -10,25 +10,15 @@ import { cellTransportLimit, observerSlot, workerFlag } from './cell-protocol.ts
 import type { HostMessage, WorkerMessage } from './cell-protocol.ts'
 import { fixedEnvironment, suspension } from './cell-suspension.ts'
 import { cellKeyLimit, decodeCellJson, stageCellValues } from './cell-values.ts'
+import { cellMemoryLimit, makeCellVmCache } from './cell-vm.ts'
 import { serveCells } from './cell-worker-session.ts'
-import type { CellLink } from './cell-worker-session.ts'
+import type { CellLink, ResolvedStart } from './cell-worker-session.ts'
 
-const memoryLimit = 32 * 1024 * 1024
 const callLimit = 256
 const pendingLimit = 32
 const filename = 'cell.js'
 const preludeFilename = 'cell-prelude.js'
-let compiledPrelude: Uint8Array | undefined
-
-const loadPrelude = (vm: QuickJS, pooled: boolean) => {
-  if (!pooled) {
-    return vm.evalCode(prelude, preludeFilename)
-  }
-
-  compiledPrelude ??= vm.compile(pooledPrelude.source, preludeFilename)
-
-  return vm.evalBytecode(compiledPrelude)
-}
+const vmCache = makeCellVmCache()
 
 const lineIn = (stack: string | undefined) => {
   const match = /\bcell\.js:(\d+)/.exec(stack ?? '')
@@ -123,6 +113,23 @@ const stringBridge = (
   return { invoke, [Symbol.dispose]: () => previous?.dispose() }
 }
 
+const decodeCallArguments = (args: JSValueHandle) => {
+  const json = args.toString()
+  const size = Buffer.byteLength(json)
+
+  if (size > cellTransportLimit) {
+    throw new Error('Nested tool arguments exceed the cell transport limit.')
+  }
+
+  return {
+    size,
+    arguments: Option.getOrThrowWith(
+      decodeCellJson(json),
+      () => new Error('Nested tool arguments must be JSON values.'),
+    ),
+  }
+}
+
 const makeBridge = (
   send: CellLink['send'],
   vm: QuickJS,
@@ -133,12 +140,7 @@ const makeBridge = (
   const pending = new Map<number, Deferred>()
   let issued = 0
 
-  const invoke = (
-    name: JSValueHandle,
-    args: JSValueHandle,
-    stack: JSValueHandle,
-    flush: JSValueHandle,
-  ) => {
+  const invoke: HostFunction = (name, args, stack, flush) => {
     if (!name.isString || !args.isString || !stack.isString) {
       throw new Error('Nested tool arguments must be JSON values.')
     }
@@ -147,18 +149,11 @@ const makeBridge = (
       throw new Error('Cell nested tool call limit reached.')
     }
 
-    const json = args.toString()
+    const decoded = decodeCallArguments(args)
 
-    if (Buffer.byteLength(json) > cellTransportLimit) {
-      throw new Error('Nested tool arguments exceed the cell transport limit.')
+    if (flush && !flush.isUndefined) {
+      vm.callFunction(flush, vm.undefined).dispose()
     }
-
-    const argsValue = Option.getOrThrowWith(
-      decodeCellJson(json),
-      () => new Error('Nested tool arguments must be JSON values.'),
-    )
-
-    vm.callFunction(flush, vm.undefined).dispose()
 
     const id = issued + 1
 
@@ -166,8 +161,8 @@ const makeBridge = (
       _tag: 'Call',
       id,
       name: name.toString(),
-      arguments: argsValue,
       line: lineIn(stack.toString()) ?? 1,
+      ...decoded,
     } as const
 
     session?.call(call, pending.size)
@@ -374,34 +369,78 @@ const guestError = (error: unknown) =>
 const canReuse = (terminal: WorkerMessage, pending: number, interrupted: boolean) =>
   terminal._tag === 'Done' && pending === 0 && !interrupted
 
-const runCell = async (
-  {
-    wasm,
-    interrupt,
-    source,
-    tools,
-    snapshot = [],
-    historical,
-    durability,
-    port: channel,
-  }: Extract<HostMessage, { _tag: 'Start' }>,
+const runPooledCell = async (
+  { wasm, interrupt, source, tools, snapshot = [] }: ResolvedStart,
   { send, listen }: CellLink,
 ) => {
   const flag = new Int32Array(interrupt)
+  const interrupted = () => Atomics.load(flag, 0) === workerFlag.interrupted
+  const names = JSON.stringify(tools.map(({ name }) => name))
 
+  const { vm, render, flush, bind } = await vmCache.acquire(
+    wasm,
+    names,
+    pooledPrelude.source,
+    preludeFilename,
+  )
+
+  using port = makeBridge(send, vm, flag, undefined, true)
+  using discovery = stringBridge(vm, { lookup: cellDiscovery(tools) })
+  const staged = stageCellValues(snapshot)
+  using storage = stringBridge(vm, { storage: staged })
+
+  bind({
+    interrupted,
+    invoke: port.invoke,
+    print: port.print,
+    lookup: discovery.invoke,
+    access: storage.invoke,
+  })
+
+  let terminal: WorkerMessage
+
+  try {
+    const result = await evaluate(listen, vm, source, flag, flush, interrupted, port, undefined)
+
+    terminal = terminalMessage(vm, render, result, staged.writes, undefined)
+  } catch (error) {
+    terminal = guestError(error)
+  }
+
+  vm.callFunction(flush, vm.undefined, vm.true).dispose()
+
+  const clean = canReuse(terminal, port.pending.size, interrupted())
+
+  return {
+    terminal,
+    clean,
+    afterSend: () => {
+      if (clean) {
+        vmCache.reset()
+      } else {
+        vmCache.clear()
+      }
+    },
+  }
+}
+
+const runDedicatedCell = async (
+  { wasm, interrupt, source, tools, snapshot = [], historical, durability }: ResolvedStart,
+  { send, listen }: CellLink,
+) => {
+  const flag = new Int32Array(interrupt)
   const interrupted = () => Atomics.load(flag, 0) === workerFlag.interrupted
 
   using vm = await QuickJS.create({
     wasm,
-    memoryLimit,
+    memoryLimit: cellMemoryLimit,
     interruptHandler: interrupted,
     ...(durability && fixedEnvironment),
   })
 
   const names = JSON.stringify(tools.map(({ name }) => name))
-  const pooled = channel !== undefined
   using session = durability ? suspension(vm, durability, source, names) : undefined
-  using port = makeBridge(send, vm, flag, session, pooled)
+  using port = makeBridge(send, vm, flag, session, false)
 
   using discovery = session ? undefined : stringBridge(vm, { lookup: cellDiscovery(tools) })
   const staged = historical || session ? undefined : stageCellValues(snapshot)
@@ -410,7 +449,7 @@ const runCell = async (
   using bridge = vm.withScope((scope) =>
     scope.escape(
       vm.callFunction(
-        loadPrelude(vm, pooled),
+        vm.evalCode(prelude, preludeFilename),
         vm.undefined,
         vm.newFunction('invoke', port.invoke),
         vm.newFunction('print', port.print),
@@ -438,7 +477,10 @@ const runCell = async (
 
   vm.callFunction(flush, vm.undefined, vm.true).dispose()
 
-  return { terminal, clean: canReuse(terminal, port.pending.size, interrupted()) }
+  return { terminal, clean: false }
 }
 
-serveCells(runCell)
+const runCell = (start: ResolvedStart, link: CellLink) =>
+  start.pooled ? runPooledCell(start, link) : runDedicatedCell(start, link)
+
+serveCells(runCell, vmCache.clear)

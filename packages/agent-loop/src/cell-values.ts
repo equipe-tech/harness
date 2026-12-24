@@ -6,7 +6,38 @@ const threadLimit = 1024 * 1024
 const keyCountLimit = 1024
 const writeLimit = 2 * keyCountLimit
 
-export const decodeCellJson = Schema.decodeOption(Schema.fromJsonString(Schema.Json))
+const isJsonRecord = (value: unknown): boolean => {
+  if (typeof value !== 'object' || value === null) {
+    return false
+  }
+
+  const prototype: unknown = Object.getPrototypeOf(value)
+
+  return (
+    (prototype === Object.prototype || prototype === null) && Object.values(value).every(isCellJson)
+  )
+}
+
+export const isCellJson = (value: unknown): value is Schema.Json => {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+    return true
+  }
+
+  if (typeof value === 'number') {
+    return Number.isFinite(value)
+  }
+
+  return Array.isArray(value) ? value.every(isCellJson) : isJsonRecord(value)
+}
+
+const parseJson = Option.liftThrowable((json: string): Option.Option<Schema.Json> => {
+  const parsed: unknown = JSON.parse(json)
+
+  return isCellJson(parsed) ? Option.some(parsed) : Option.none()
+})
+
+export const decodeCellJson = (json: string): Option.Option<Schema.Json> =>
+  Option.flatten(parseJson(json))
 
 const Key = Schema.NonEmptyString.check(
   Schema.makeFilter((key) => key.isWellFormed() && !key.includes('\0')),
