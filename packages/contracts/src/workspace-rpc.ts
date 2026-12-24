@@ -143,8 +143,9 @@ export const ThreadFrame = Schema.TaggedUnion({
   Detail: { thread: ThreadDetail },
   Patch: {
     from: Schema.Natural,
-    thread: ThreadDetail.mapFields(Struct.omit(['timeline'])),
+    thread: ThreadDetail.mapFields(Struct.omit(['timeline', 'workerProfiles'])),
     timeline: TimelinePatch,
+    workerProfiles: ThreadDetail.fields.workerProfiles,
   },
   Metadata: { id: ThreadId, sequence: ThreadSequence, status: Schema.Literals(['Done', 'Idle']) },
   Streaming: { from: Schema.Natural, text: Schema.String },
