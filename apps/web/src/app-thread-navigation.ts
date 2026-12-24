@@ -106,7 +106,7 @@ const shownSidebarOrder = (
 ) =>
   sidebarOrder(liveSidebar(workspace, thread, selected, model.threadChanges), {
     ...model,
-    selected: model.composing && !workspace.preview ? null : selected,
+    selected: model.inboxOpen || (model.composing && !workspace.preview) ? null : selected,
   })
 
 const successor = (
@@ -287,7 +287,8 @@ const steppedThread = AppDef.update('SteppedThread', ($, { step }) => {
   }
 
   const selected = selectedId(workspace, $.model, $.props.selected) ?? null
-  const shown = shownThreadId(workspace, $.model, $.props.selected)
+
+  const shown = $.model.inboxOpen ? null : shownThreadId(workspace, $.model, $.props.selected)
 
   const id = adjacentThread(
     shownSidebarOrder(workspace.value, thread, $.model, selected),

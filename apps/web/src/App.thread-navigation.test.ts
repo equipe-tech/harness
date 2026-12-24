@@ -246,6 +246,28 @@ test('steps through Activity with the live status of the open thread', () => {
     .expectExact(RememberThread.make({ id: done.id }))
 })
 
+test('steps from the ends of the visible list while the Inbox covers a thread in a closed shelf', () => {
+  const filed: ThreadSummary = {
+    ...first,
+    id: ThreadId.make('thread-filed'),
+    lifecycle: { state: 'Completed', revision: 'done', at: 1 },
+  }
+
+  const covered = () =>
+    Story.start(AppNoDeps, { selected: filed.id })
+      .loaded('workspace', { threads: [filed, first, second], preview: false })
+      .loaded('thread', { ...filed, ...settled })
+      .send(AppMessage.OpenedInbox())
+
+  covered()
+    .send(AppMessage.SteppedThread({ step: 'Next' }))
+    .expectExact(RememberThread.make({ id: ThreadId.make('thread-first') }))
+
+  covered()
+    .send(AppMessage.SteppedThread({ step: 'Previous' }))
+    .expectExact(RememberThread.make({ id: ThreadId.make('thread-second') }))
+})
+
 test('ignores the thread step keys while the deletion dialog is open', () => {
   scene(firstDetail)
     .expectMount(blankEditor)
