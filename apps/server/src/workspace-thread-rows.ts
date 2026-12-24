@@ -96,7 +96,7 @@ const threadQueries = (
   const lifecycle = lifecycleEvent(sql)
 
   const lifecycleTable = tables.lifecycleIndex
-    ? sql`thread_events INDEXED BY thread_events_lifecycle`
+    ? sql`thread_events INDEXED BY thread_events_lifecycle_by_tag`
     : sql`thread_events`
 
   const runLifecycle = (id: Statement.Fragment) => {

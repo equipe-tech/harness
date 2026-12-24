@@ -1,10 +1,18 @@
 import type { InputId, ThreadId } from '@harness/contracts/ids'
-import { Clock, Effect, Option, RcMap, Schema, Semaphore } from 'effect'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { Clock, Effect, Option, RcMap, Semaphore } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import { prependCommitted } from './committed-history-tail.ts'
 import { completeEvents } from './complete-history.ts'
 import { appendHistory, followHistory } from './history-lineage.ts'
-import { continues, extendHistory, projectHistory, reuseHeld } from './history-prefix.ts'
+import {
+  continues,
+  extendHistory,
+  projectHistory,
+  reuseHeld,
+  publishConfirmed,
+} from './history-prefix.ts'
 import {
   lastSequence,
   makeHistoryRetention,
@@ -13,21 +21,16 @@ import {
 } from './history-retention.ts'
 import type { CachedHistory } from './history-retention.ts'
 import { historyRevisionCoverage, missingHistoryRevisions } from './history-revisions.ts'
+import { historyRows } from './history-rows.ts'
 import { makeReaderAdmission, ReaderPriority, ThreadReadPolicy } from './reader-admission.ts'
 import { makeRunCheckpoints, selectColdHistory } from './run-checkpoint.ts'
 import { needsFullHistory, reopensArchive } from './run-history.ts'
 import type { RunRead } from './run-history.ts'
-import { readHistoryRows, readSavedHistory } from './saved-thread-history.ts'
-import type { SavedRow } from './saved-thread-history.ts'
+import { readSavedHistory } from './saved-thread-history.ts'
 import { readEventSources } from './saved-thread-log.ts'
 import { isReaderAdmissionFailure } from './thread-store-error.ts'
 
 export const retainedCharacters = 64 * 1024 * 1024
-
-const HistoryVersion = Schema.Struct({ revision: Schema.Natural, schema: Schema.Int })
-const decodeVersion = Schema.decodeUnknownEffect(HistoryVersion)
-
-type HistoryVersion = typeof HistoryVersion.Type
 
 type DetailRead = 'Resident' | 'Once' | 'Watched'
 
@@ -62,34 +65,7 @@ const historyReader = (
     return undefined
   }
 
-  const select = Effect.fnUntraced(function* (threadId: ThreadId, after: number, retain = true) {
-    const rows = yield* sql<SavedRow>`
-      SELECT sequence, recorded_at AS recordedAt,
-        CASE WHEN sequence > ${after} THEN payload END AS payload,
-        CASE WHEN sequence > ${after} THEN output_zstd END AS output_zstd,
-        COALESCE(
-          (SELECT revision FROM thread_history_revisions WHERE thread_id = ${threadId}), 0
-        ) AS revision,
-        (SELECT schema_version FROM pragma_schema_version) AS schema
-      FROM thread_events WHERE thread_id = ${threadId} AND sequence >= ${after}
-      ORDER BY sequence
-    `
-
-    return yield* decodeRows(rows, after, retain)
-  })
-
-  const decodeRows = Effect.fnUntraced(function* (
-    rows: ReadonlyArray<SavedRow>,
-    after: number,
-    retain = true,
-  ) {
-    const [head] = rows
-
-    return {
-      version: head === undefined ? undefined : yield* decodeVersion(head),
-      ...(yield* readHistoryRows(rows, after, retain ? histories.textAllowance(rows) : Infinity)),
-    }
-  })
+  const { select, decodeRows } = historyRows(sql, histories.textAllowance)
 
   const remember = (
     threadId: ThreadId,
@@ -171,6 +147,17 @@ const historyReader = (
     return restored ?? (yield* select(threadId, 0))
   })
 
+  const snapshot = (
+    events: ReadonlyArray<ThreadEvent>,
+    base?: Pick<CachedHistory, 'revision' | 'schema' | 'archive'>,
+  ) => ({
+    events,
+    revision: base?.revision ?? 0,
+    schema: base?.schema ?? trustedSchema,
+    trusted: trustedSchema !== undefined && (base === undefined || base.schema === trustedSchema),
+    archive: base?.archive,
+  })
+
   const reload = Effect.fnUntraced(function* (
     threadId: ThreadId,
     run: RunRead | undefined,
@@ -183,7 +170,9 @@ const historyReader = (
     if ('archive' in saved) {
       const usedAt = yield* Clock.currentTimeMillis
 
-      return remember(threadId, { ...saved, usedAt }, run, true)
+      const events = remember(threadId, { ...saved, usedAt }, run, true)
+
+      return snapshot(events, histories.peek(threadId) ?? saved)
     }
 
     const { version, ...history } = saved
@@ -191,7 +180,9 @@ const historyReader = (
     if (version && version.schema === trustedSchema) {
       const usedAt = yield* Clock.currentTimeMillis
 
-      return rememberComplete(threadId, { ...version, ...history, usedAt }, run)
+      const events = rememberComplete(threadId, { ...version, ...history, usedAt }, run)
+
+      return snapshot(events, histories.peek(threadId) ?? version)
     }
 
     if (version) {
@@ -202,7 +193,7 @@ const historyReader = (
 
     followHistory(undefined, history.events)
 
-    return history.events
+    return snapshot(history.events, version)
   })
 
   const withPrefix = (threadId: ThreadId, held: NonNullable<ReturnType<typeof histories.get>>) => {
@@ -211,6 +202,28 @@ const historyReader = (
     return latest?.prefix && 'events' in held && latest.events === held.events ? latest : held
   }
 
+  const readTail = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    held: NonNullable<ReturnType<typeof histories.get>>,
+    run: RunRead | undefined,
+  ) {
+    const local =
+      run && 'inputId' in run && 'events' in held
+        ? histories.committed.take(threadId, held)
+        : undefined
+
+    const cursor = local?.events.at(-1)?.sequence ?? lastSequence(held)
+    const tail = yield* select(threadId, cursor)
+
+    if (!local || !continues(held, tail.version)) {
+      return tail
+    }
+
+    return { ...prependCommitted(local, tail), version: tail.version }
+  })
+
+  const retainedVersion = (id: ThreadId, current: CachedHistory) => histories.peek(id) ?? current
+
   const read = Effect.fnUntraced(function* (threadId: ThreadId, run?: RunRead) {
     const held = histories.get(threadId)
 
@@ -218,7 +231,7 @@ const historyReader = (
       return yield* fullRead(reload(threadId, run))
     }
 
-    const tail = yield* select(threadId, lastSequence(held))
+    const tail = yield* readTail(threadId, held, run)
 
     const cached =
       continues(held, tail.version) && !reopensArchive(held.archive, tail.events)
@@ -234,9 +247,12 @@ const historyReader = (
 
     const checkCut = tail.events.some((event) => event._tag === 'HistoryCompacted')
 
-    return !checkCut && histories.extendPacked(threadId, held, current)
-      ? current.events
-      : remember(threadId, current, run, checkCut)
+    const events =
+      !checkCut && histories.extendPacked(threadId, held, current)
+        ? current.events
+        : remember(threadId, current, run, checkCut)
+
+    return snapshot(events, retainedVersion(threadId, current))
   })
 
   const load = Effect.fnUntraced(function* (threadId: ThreadId, run?: RunRead) {
@@ -252,7 +268,7 @@ const historyReader = (
       Effect.catchIf(missingHistoryRevisions, () => {
         discard()
 
-        return fullRead(saved(threadId))
+        return Effect.map(fullRead(saved(threadId)), (events) => snapshot(events))
       }),
     )
 
@@ -438,6 +454,18 @@ const historyReader = (
     })
 
     return {
+      record: histories.committed.record,
+      runCursor: (threadId: ThreadId, inputId?: InputId) => {
+        const held = histories.get(threadId)
+
+        if (!held || (!held.prefix && needsFullHistory(held.archive, { inputId }))) {
+          return undefined
+        }
+
+        const local = 'events' in held ? histories.committed.cursor(threadId, held) : undefined
+
+        return local ?? lastSequence(held)
+      },
       watch: (id: ThreadId) => Effect.asVoid(RcMap.get(watching, id)),
       detail: (id: ThreadId) =>
         detail(id).pipe(Effect.catchIf(missingHistoryRevisions, () => Effect.sync(discard))),
@@ -445,7 +473,9 @@ const historyReader = (
         checkpoints.startWriter(writer, histories.peek),
       checkpoint: (writer: SqlClient.SqlClient, id: ThreadId) =>
         checkpoints.write(writer, id, histories.peek(id)),
-      read: (threadId: ThreadId) => load(threadId),
+      publish: publishConfirmed(histories, remember),
+      validate: (threadId: ThreadId, inputId?: InputId) => load(threadId, { inputId }),
+      read: (threadId: ThreadId) => Effect.map(load(threadId), (state) => state.events),
       readForSequence: Effect.fnUntraced(function* (threadId: ThreadId, sequence: number) {
         histories.expire(yield* Clock.currentTimeMillis)
 
@@ -453,8 +483,10 @@ const historyReader = (
           Effect.catchIf(missingHistoryRevisions, () => Effect.sync(discard)),
         )
       }),
-      readForFollow: (threadId: ThreadId, after: number) => load(threadId, { after }),
-      readForRun: (threadId: ThreadId, inputId?: InputId) => load(threadId, { inputId }),
+      readForFollow: (threadId: ThreadId, after: number) =>
+        Effect.map(load(threadId, { after }), (state) => state.events),
+      readForRun: (threadId: ThreadId, inputId?: InputId) =>
+        Effect.map(load(threadId, { inputId }), (state) => state.events),
       peek: (threadId: ThreadId) =>
         peek(threadId, 'Resident').pipe(
           Effect.catchIf(missingHistoryRevisions, () => Effect.sync(discard)),

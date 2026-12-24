@@ -4,7 +4,7 @@ import type { Question } from '@harness/contracts/question'
 import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
-import { Context, Layer, Option, Result, Schema, SchemaIssue } from 'effect'
+import { Context, Effect, Layer, Option, Result, Schema, SchemaIssue } from 'effect'
 
 import { speeds, thinkingLevels } from './model-provider.ts'
 import type { ModelCapability } from './model-provider.ts'
@@ -440,8 +440,14 @@ export const recordRunEnd = (
   runId: RunId,
   history: ReadonlyArray<ThreadEvent>,
   failure?: RunFailure,
-) =>
-  store.appendBatch(threadId, [
+  conditional = false,
+) => {
+  const events: ReadonlyArray<ThreadEventData> = [
     ...closeOpenTasks(history, runId),
     failure ? { _tag: 'RunEnded', runId, failure } : { _tag: 'RunEnded', runId },
-  ])
+  ]
+
+  return conditional
+    ? store.tryEnd(threadId, events)
+    : Effect.map(store.appendBatch(threadId, events, undefined, runId), (saved) => saved.length > 0)
+}

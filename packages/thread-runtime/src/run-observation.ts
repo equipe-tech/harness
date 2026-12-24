@@ -1,8 +1,9 @@
 import { ModelProvider } from '@harness/agent-loop/model-provider'
-import type { ModelRequest } from '@harness/agent-loop/model-provider'
+import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
+import type { Array as Arr } from 'effect'
 import { Context, Effect, Layer, Option, Semaphore, Sink, Stream } from 'effect'
 
 export type RunOutput =
@@ -38,6 +39,23 @@ export class RunObserver extends Context.Service<
   static readonly silent = Layer.succeed(RunObserver, () => undefined)
 }
 
+const observationGroups = ([first, ...tail]: Arr.NonEmptyReadonlyArray<ProviderEvent>) => {
+  let group: Arr.NonEmptyArray<ProviderEvent> = [first]
+  const groups: Arr.NonEmptyArray<Arr.NonEmptyArray<ProviderEvent>> = [group]
+
+  for (const event of tail) {
+    if (event._tag === 'ResponseEnded' && group[0]._tag === 'ItemClosed' && group.length === 1) {
+      group.push(event)
+    } else {
+      group = [event]
+
+      groups.push(group)
+    }
+  }
+
+  return groups
+}
+
 export const observeRun = Layer.effectContext(
   Effect.gen(function* () {
     const store = yield* ThreadStore
@@ -45,16 +63,28 @@ export const observeRun = Layer.effectContext(
     const observe = yield* RunObserver
     const appends = yield* Semaphore.make(1)
 
-    const committed = (threadId: ThreadId, event: ThreadEvent) =>
-      Effect.sync(() => observe({ _tag: 'EventAppended', threadId, event }))
+    const observed = <A, E>(
+      threadId: ThreadId,
+      write: Effect.Effect<A, E>,
+      events: (saved: A) => ReadonlyArray<ThreadEvent>,
+      guarded = false,
+    ) => {
+      const notified = Effect.tap(write, (saved) => {
+        const notify = Effect.sync(() =>
+          events(saved).forEach((event) => observe({ _tag: 'EventAppended', threadId, event })),
+        )
 
-    const append = <A extends ThreadEvent, E>(threadId: ThreadId, write: Effect.Effect<A, E>) =>
-      appends.withPermit(
-        write.pipe(
-          Effect.tap((event) => committed(threadId, event)),
-          Effect.uninterruptible,
-        ),
-      )
+        return guarded ? store.afterCommit(notify) : notify
+      })
+
+      const unlessOwned = (next: Effect.Effect<A, E>) =>
+        Effect.flatMap(store.owned(threadId), (owned) => (owned ? write : next))
+
+      return unlessOwned(appends.withPermit(Effect.uninterruptible(unlessOwned(notified))))
+    }
+
+    const afterEvents = (id: ThreadId, notify: () => void) =>
+      store.settle(id).pipe(Effect.match({ onSuccess: notify, onFailure: () => undefined }))
 
     const withHandoff = (request: ModelRequest) => {
       const stream = provider.stream(request)
@@ -101,31 +131,25 @@ export const observeRun = Layer.effectContext(
     }
 
     return Context.make(ThreadStore, {
-      read: store.read,
-      readForSequence: store.readForSequence,
-      evidence: store.evidence,
-      searchLog: store.searchLog,
-      readLog: store.readLog,
-      readForFollow: store.readForFollow,
-      readForRun: store.readForRun,
-      append: (threadId, data, output) => append(threadId, store.append(threadId, data, output)),
+      ...store,
+      own: (id, notify) =>
+        store.own(id, (event) => {
+          observe({ _tag: 'EventAppended', threadId: id, event })
+
+          notify?.(event)
+        }),
+      append: (threadId, data, output) =>
+        observed(threadId, store.append(threadId, data, output), (event) => [event]),
       startCell: (threadId, data) =>
-        appends.withPermit(
-          store.startCell(threadId, data).pipe(
-            Effect.tap(({ event }) => committed(threadId, event)),
-            Effect.uninterruptible,
-          ),
-        ),
+        observed(threadId, store.startCell(threadId, data), ({ event }) => [event]),
       commitCell: (threadId, data, writes, stopped) =>
-        append(threadId, store.commitCell(threadId, data, writes, stopped)),
-      appendBatch: (threadId, events, lastOutput) =>
-        appends.withPermit(
-          store
-            .appendBatch(threadId, events, lastOutput)
-            .pipe(
-              Effect.tap(Effect.forEach((event) => committed(threadId, event), { discard: true })),
-              Effect.uninterruptible,
-            ),
+        observed(threadId, store.commitCell(threadId, data, writes, stopped), (event) => [event]),
+      appendBatch: (threadId, events, lastOutput, ifActive) =>
+        observed(
+          threadId,
+          store.appendBatch(threadId, events, lastOutput, ifActive),
+          (saved) => saved,
+          ifActive !== undefined,
         ),
     }).pipe(
       Context.add(ModelProvider, {
@@ -134,11 +158,12 @@ export const observeRun = Layer.effectContext(
           const { threadId, runId, responseId } = request
 
           return withHandoff(request).pipe(
-            Stream.tap((event) => {
+            Stream.mapArray(observationGroups),
+            Stream.tap(([event]) => {
               if (event._tag === 'TextDelta') {
                 const { itemIndex, text } = event
 
-                return Effect.sync(() =>
+                return afterEvents(threadId, () =>
                   observe({ _tag: 'TextDelta', threadId, runId, responseId, itemIndex, text }),
                 )
               }
@@ -146,13 +171,14 @@ export const observeRun = Layer.effectContext(
               if (event._tag === 'ItemClosed' && event.item._tag === 'AssistantText') {
                 const { itemIndex } = event
 
-                return Effect.sync(() =>
+                return afterEvents(threadId, () =>
                   observe({ _tag: 'TextClosed', threadId, runId, responseId, itemIndex }),
                 )
               }
 
               return Effect.void
             }),
+            Stream.flattenArray,
           )
         },
       }),

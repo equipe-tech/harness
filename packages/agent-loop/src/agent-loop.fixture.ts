@@ -1,8 +1,9 @@
-import { appendFile } from 'node:fs/promises'
+import { appendFile, readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 
 import { BunServices } from '@effect/platform-bun'
 import { ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Layer, Schema, Stream } from 'effect'
+import { Deferred, Effect, Layer, Queue, Schema, Stream } from 'effect'
 import type { Scope } from 'effect'
 
 import { AgentLoop } from './agent-loop.ts'
@@ -83,10 +84,37 @@ const sameProviderModel: ModelCapability = { ...stubModel, id: 'stub-mini', spee
 
 export const withOtherProvider = [stubModel, otherProviderModel, sameProviderModel]
 
+export const retryReceipts = () => {
+  const deadlines = Effect.runSync(Queue.unbounded<number>())
+
+  const store = Layer.effect(
+    ThreadStore,
+    Effect.map(ThreadStore, (source) =>
+      ThreadStore.of({
+        ...source,
+        append: (...args) =>
+          source
+            .append(...args)
+            .pipe(
+              Effect.tap((saved) =>
+                saved._tag === 'ResponseRetryScheduled'
+                  ? Queue.offer(deadlines, saved.retryAt)
+                  : Effect.void,
+              ),
+            ),
+      }),
+    ),
+  ).pipe(Layer.provide(ThreadStore.sqlite(':memory:')))
+
+  return { store, nextDeadline: Queue.take(deadlines) }
+}
+
+type ScenarioStore = string | Layer.Layer<ThreadStore, ThreadStoreError>
+
 export const loopLayer = (
   provider: Layer.Layer<ModelProvider>,
   tools: ReadonlyArray<Tool>,
-  store: string | Layer.Layer<ThreadStore, ThreadStoreError> = ':memory:',
+  store: ScenarioStore = ':memory:',
   directories = ToolWorkingDirectory.layer(process.cwd()),
   spill = ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
   instructions: Layer.Layer<DirectoryInstructions> | Layer.Layer<never> = Layer.empty,
@@ -118,14 +146,14 @@ export const loopScenario = <A, E>(
   provider: Layer.Layer<ModelProvider>,
   tools: ReadonlyArray<Tool>,
   program: Effect.Effect<A, E, AgentLoop | ThreadStore | Scope.Scope>,
-  filename?: string,
+  store?: ScenarioStore,
   directories?: Layer.Layer<ToolWorkingDirectory>,
   spill?: Layer.Layer<ToolOutputSpill>,
   instructions?: Layer.Layer<DirectoryInstructions>,
 ) =>
   program.pipe(
     Effect.scoped,
-    Effect.provide(loopLayer(provider, tools, filename, directories, spill, instructions)),
+    Effect.provide(loopLayer(provider, tools, store, directories, spill, instructions)),
   )
 
 export const runWithLoop = <A, E>(...args: Parameters<typeof loopScenario<A, E>>) =>
@@ -190,4 +218,35 @@ export const handle = (messages: ReadonlyArray<ModelMessage>) => {
   }
 
   return content.split('\n')[0]?.slice('Script running with cell ID '.length) ?? ''
+}
+
+export const crashCellHost = (database: string, marker: string) => {
+  const fixture = fileURLToPath(new URL('./agent-loop-crash.fixture.ts', import.meta.url))
+
+  return Effect.acquireUseRelease(
+    Effect.sync(() =>
+      Bun.spawn([process.execPath, '--no-env-file', fixture, database, marker], {
+        stdin: 'ignore',
+        stdout: 'ignore',
+        stderr: 'inherit',
+      }),
+    ),
+    (child) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() => child.exited)
+
+        return {
+          marker: yield* Effect.promise(() => readFile(marker, 'utf8')),
+          signal: child.signalCode,
+        }
+      }),
+    (child) =>
+      Effect.promise(async () => {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill('SIGKILL')
+        }
+
+        await child.exited
+      }),
+  )
 }

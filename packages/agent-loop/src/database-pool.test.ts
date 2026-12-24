@@ -4,9 +4,24 @@ import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, FileSystem, Queue, Result } from 'effect'
+import {
+  Cause,
+  Clock,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  FileSystem,
+  Queue,
+  Result,
+  Tracer,
+  Option,
+} from 'effect'
 import { SqlClient } from 'effect/sql'
+import { TestClock } from 'effect/testing'
 
+import type { WorkerResponse } from './database-protocol.ts'
+import { stagedThreadScenario } from './staged-thread.fixture.ts'
 import {
   serverDatabase,
   threadDatabaseReader,
@@ -338,4 +353,143 @@ test('task invalidation follows a successful commit, never a rolled-back batch',
 
 test('interrupting a transaction rolls back before releasing the writer', () => {
   expect(observed.interrupted).toEqual([[8]])
+})
+
+test('worker reply spans omit fast successes and preserve the real wait, parent and reply status across cancellation', () => {
+  let holding: Deferred.Deferred<() => void> | undefined
+  const replies: Array<Tracer.NativeSpan> = []
+  const parents: Array<Tracer.AnySpan> = []
+
+  const tracer = Tracer.make({
+    span(options) {
+      const span = new Tracer.NativeSpan(options)
+
+      if (options.name === 'database.worker.reply') {
+        replies.push(span)
+      }
+
+      if (options.name === 'run') {
+        parents.push(span)
+      }
+
+      return span
+    },
+  })
+
+  return stagedThreadScenario(
+    (_, __, storage) =>
+      Effect.gen(function* () {
+        const clock = yield* TestClock.make()
+
+        const read = storage.reader`SELECT 1`.pipe(
+          Effect.withSpan('run'),
+          Effect.withTracer(tracer),
+          Effect.provideService(Clock.Clock, clock),
+        )
+
+        const controlled = Effect.fnUntraced(function* (nanos: bigint, interrupt = false) {
+          const held = Deferred.makeUnsafe<() => void>()
+
+          holding = held
+
+          const fiber = yield* Effect.forkChild(read)
+
+          const release = yield* Deferred.await(held)
+
+          holding = undefined
+
+          const opened = replies.length
+
+          yield* clock.adjust(nanos)
+
+          if (interrupt) {
+            fiber.interruptUnsafe()
+          }
+
+          const early = fiber.pollUnsafe()
+
+          release()
+
+          expect(opened).toBe(interrupt ? 2 : 0)
+          expect(early).toBeUndefined()
+
+          return yield* Fiber.await(fiber)
+        })
+
+        yield* clock.setTime(1234)
+
+        expect(Exit.isSuccess(yield* controlled(9_999_499n))).toBe(true)
+        expect(Exit.isSuccess(yield* controlled(9_999_500n))).toBe(true)
+
+        yield* Effect.flip(
+          storage.writer.sql`SELECT * FROM no_such_table`.pipe(
+            Effect.withSpan('run'),
+            Effect.withTracer(tracer),
+            Effect.provideService(Clock.Clock, clock),
+          ),
+        )
+
+        const stopped = yield* controlled(10_000_000n, true)
+
+        expect(Exit.isFailure(stopped) && Cause.hasInterruptsOnly(stopped.cause)).toBe(true)
+
+        expect(
+          replies.map((span) => ({
+            role: span.attributes.get('role'),
+            operation: span.attributes.get('operation'),
+            parent: parents.indexOf(Option.getOrThrow(span.parent)),
+            times: span.status._tag === 'Ended' && [span.startTime, span.status.endTime],
+            outcome:
+              span.status._tag === 'Ended' &&
+              (Exit.isSuccess(span.status.exit)
+                ? 'ok'
+                : Cause.hasInterruptsOnly(span.status.exit.cause)
+                  ? 'interrupt'
+                  : 'fail'),
+          })),
+        ).toEqual([
+          {
+            role: 'reader',
+            operation: 'Query',
+            parent: 1,
+            times: [1_243_999_499n, 1_253_998_999n],
+            outcome: 'ok',
+          },
+          {
+            role: 'writer',
+            operation: 'Query',
+            parent: 2,
+            times: [1_253_998_999n, 1_253_998_999n],
+            outcome: 'fail',
+          },
+          {
+            role: 'reader',
+            operation: 'Query',
+            parent: 3,
+            times: [1_253_998_999n, 1_263_998_999n],
+            outcome: 'ok',
+          },
+        ])
+      }),
+    (url, readonly) => {
+      const worker = new Worker(url)
+
+      if (readonly) {
+        worker.addEventListener('message', (event: MessageEvent<WorkerResponse>) => {
+          if (holding && event.data._tag === 'Query') {
+            event.stopImmediatePropagation()
+
+            Deferred.doneUnsafe(
+              holding,
+              Effect.succeed(() => {
+                worker.dispatchEvent(new MessageEvent('message', { data: event.data }))
+              }),
+            )
+          }
+        })
+      }
+
+      return worker
+    },
+  )
 })

@@ -7,7 +7,7 @@ import { askTool } from './ask-tool.ts'
 import { waitToolName } from './cell-collection.ts'
 import type { InvokeCellTool } from './cell-playback.ts'
 import { cellTransportLimit } from './cell-protocol.ts'
-import { durableTools, restartReceipts } from './cell-recovery.ts'
+import { durableRead, durableTools, restartReceipts } from './cell-recovery.ts'
 import type { CellObservation, CellOwner, CodeModeCells } from './code-mode-cells.ts'
 import { accessor, cellCatalog } from './code-mode-declarations.ts'
 import type { ModelCapability } from './model-provider.ts'
@@ -176,6 +176,7 @@ const wait = compileTool({
     'New output or same ID on yield (default 10s, 10000 tokens). terminate stops the cell and pending calls, returning remaining output. Offline: resume suspension or replay_code over saved reads after restart. Check outcomes before retrying.',
   inputSchema: WaitInput,
   lockMode: 'none',
+  effectFree: true,
   yieldOnStop: true,
   allowExtraArguments: true,
 })
@@ -196,6 +197,7 @@ export const codeModeCatalog = (
     inputSchema: ExecInput,
     format: { type: 'grammar', syntax: 'lark', definition: grammar },
     lockMode: 'none',
+    effectFree: true,
     yieldOnStop: true,
   })
 
@@ -211,7 +213,12 @@ export const codeModeCatalog = (
     ToolRegistry.of({
       definitions: work,
       fileOperations: operations(registry),
-      get: (name) => (names.has(name) ? registry.get(name) : Option.none()),
+      get: (name) =>
+        names.has(name)
+          ? Option.map(registry.get(name), (tool) =>
+              durableRead(tool.definition.name) ? { ...tool, effectFree: true } : tool,
+            )
+          : Option.none(),
     })
 
   const directCallError = (name: string) =>

@@ -6,12 +6,13 @@ import { hasRequestImages } from './model-provider.ts'
 import type { ProviderError } from './model-provider.ts'
 import { scheduleRetry } from './response-retry.ts'
 import type { AccountChoice } from './run-account.ts'
-import type { Run, Streaming } from './run-response.ts'
+import type { idle, Run, Streaming } from './thread-control.ts'
 import { pendingInput, runAccount, runBindings } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 
 export type RequestStart = {
+  readonly fresh?: true
   readonly overflow?: { readonly failure: ProviderError; readonly hadMemory: boolean }
   readonly compactedForOverflow: boolean
   readonly withheldForRejection: boolean
@@ -29,15 +30,17 @@ export const firstRequest: RequestStart = {
 const interruptInput = (history: ReadonlyArray<ThreadEvent>) =>
   pendingInput(history).filter(({ delivery }) => delivery === 'Interrupt')
 
+export type OpenResponse = (
+  run: Run,
+  history: ReadonlyArray<ThreadEvent>,
+  input: ReadonlyArray<PendingInput>,
+  start: RequestStart,
+) => Effect.Effect<Streaming | typeof idle, ThreadStoreError | ProviderError>
+
 export const recoverResponse = (
   store: ThreadStore['Service'],
   threadId: ThreadId,
-  openResponse: (
-    run: Run,
-    history: ReadonlyArray<ThreadEvent>,
-    input: ReadonlyArray<PendingInput>,
-    start: RequestStart,
-  ) => Effect.Effect<Streaming, ThreadStoreError | ProviderError>,
+  openResponse: OpenResponse,
   failRun: (
     run: Run,
     failure: ProviderError,

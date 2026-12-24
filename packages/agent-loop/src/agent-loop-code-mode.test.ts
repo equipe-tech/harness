@@ -7,6 +7,7 @@ import { Deferred, Duration, Effect, Fiber, Stream } from 'effect'
 import type { Scope } from 'effect'
 
 import {
+  crashCellHost,
   handle,
   loopLayer,
   responseEnded,
@@ -532,6 +533,7 @@ test('bounds cancellation when a cell worker never closes and reuses all eight s
   }
 
   let faulted: UnresponsiveWorker | undefined
+  let withholdClose = true
 
   const workerFactory = (url: URL) => {
     if (faulted) {
@@ -540,10 +542,20 @@ test('bounds cancellation when a cell worker never closes and reuses all eight s
 
     faulted = new UnresponsiveWorker(url, { smol: true })
 
+    faulted.addEventListener('close', (event) => {
+      if (withholdClose) {
+        event.stopImmediatePropagation()
+      }
+    })
+
     return faulted
   }
 
-  const lateClose = Effect.sync(() => faulted?.dispatchEvent(new Event('close')))
+  const lateClose = Effect.sync(() => {
+    withholdClose = false
+
+    faulted?.dispatchEvent(new Event('close'))
+  })
 
   const code = '// @exec: {"yield_time_ms":0}\nawait tools.hold({})'
 
@@ -643,13 +655,12 @@ const recoverCrashedCell = async () => {
   const marker = join(directory, 'marker')
 
   try {
-    const fixture = new URL('./agent-loop-crash.fixture.ts', import.meta.url)
+    const crashed = await crashCellHost(database, marker).pipe(
+      Effect.timeout('30 seconds'),
+      Effect.runPromise,
+    )
 
-    const child = Bun.spawn([process.execPath, fixture.pathname, database, marker], {
-      stderr: 'inherit',
-    })
-
-    await child.exited
+    expect(crashed).toEqual({ marker: 'x', signal: 'SIGKILL' })
 
     let original = ''
 

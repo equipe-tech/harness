@@ -2173,3 +2173,85 @@ test('an outstanding request on the monitor reader cannot stall an external dele
       )
     }).pipe(Effect.provide(TestClock.layer())),
   ))
+
+const quietReaders = (database: string) =>
+  threadDatabaseWorkers(database, (url) => {
+    const connection = new Worker(url)
+
+    connection.addEventListener('message', (event: MessageEvent<{ readonly _tag: string }>) => {
+      if (event.data._tag === 'ProjectionChanged') {
+        event.stopImmediatePropagation()
+      }
+    })
+
+    return connection
+  })
+
+test('a run that ends while its tasks are read wakes the idle monitor again', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* project
+
+      yield* Effect.gen(function* () {
+        const submitted = yield* Queue.unbounded<ThreadId>()
+        let running = true
+
+        const tasks: Effect.Success<ReturnType<typeof makeDelegatedTasks>> =
+          yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+            ...noCancellation,
+            submit: ({ id: target, inputId }) => Effect.as(Queue.offer(submitted, target), inputId),
+            resume: () => Effect.void,
+            isRunning: (thread) => {
+              if (thread !== id || !running) {
+                return false
+              }
+
+              running = false
+
+              Effect.runSync(tasks.wake)
+
+              return true
+            },
+          })
+
+        yield* Effect.forkScoped(tasks.watch)
+
+        expect(yield* nextMaintenance).toBe(5000)
+
+        yield* save(database, id, parked)
+
+        expect(yield* Queue.take(submitted)).toBe(worker)
+      }).pipe(Effect.scoped, Effect.provide(quietReaders(database)))
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('a finished task wakes the idle monitor to stop the work it left on its worker', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* savedTask([], cancelledCoordinator)
+
+      yield* Effect.gen(function* () {
+        const withdrawn = yield* Queue.unbounded<InputId>()
+
+        const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+          ...noCancellation,
+          submit: () => Effect.succeed(taskInput),
+          resume: () => Effect.void,
+          withdrawInput: (_, input) => Effect.asVoid(Queue.offer(withdrawn, input)),
+          isRunning: () => false,
+        })
+
+        yield* Effect.forkScoped(tasks.watch)
+
+        expect(yield* nextMaintenance).toBe(5000)
+
+        yield* save(database, worker, accepted.slice(0, 1))
+
+        tasks.taskFinished(id, runId)
+
+        yield* tasks.wake
+
+        expect(yield* Queue.take(withdrawn)).toBe(taskInput)
+      }).pipe(Effect.scoped, Effect.provide(quietReaders(database)))
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))

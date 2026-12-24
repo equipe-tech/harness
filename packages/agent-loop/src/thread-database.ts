@@ -12,6 +12,8 @@ import type { TaskProgressRow } from './database-protocol.ts'
 import { batchThreadLookup } from './database-statements.ts'
 import { decodeTaskProgress } from './open-task-runs.ts'
 import { ThreadReadPolicy } from './reader-admission.ts'
+import { admittedThread, AdmittedSchema, AdmittedTail } from './thread-admission.ts'
+import type { AdmissionQuestions } from './thread-admission.ts'
 import { makeThreadHistoryCache } from './thread-history-cache.ts'
 import { makeLogSearch } from './thread-log.ts'
 import { matchesJournalCoverage, workspaceChanges } from './workspace-change-journal.ts'
@@ -26,6 +28,16 @@ export { workspaceListRow } from './database-protocol.ts'
 export { ReaderPriority } from './reader-admission.ts'
 
 export { ThreadReadPolicy }
+
+export { AdmittedSchema, AdmittedTail }
+
+export { withoutTail } from './thread-admission.ts'
+
+export { savedThreadSql } from './thread-admission-query.ts'
+
+export type { SavedThreadRow } from './database-protocol.ts'
+
+export type { AdmissionQuestions }
 
 export type {
   WorkspaceSnapshotData,
@@ -54,12 +66,22 @@ const inlineWriter = (filename: string) =>
         Layer.provide([processWriters, BunFileSystem.layer]),
       )
 
-const eventSchema = (reader: SqlClient.SqlClient, writer: SqlClient.SqlClient) => {
+const eventSchema = (
+  reader: SqlClient.SqlClient,
+  writer: SqlClient.SqlClient,
+  read: Effect.Success<ReturnType<typeof databasePool>>['admitThread'],
+) => {
   const guard = Semaphore.makeUnsafe(1)
   let verified: JournalCoverage | undefined
 
-  return Effect.fnUntraced(function* <E>(inspect: Effect.Effect<JournalCoverage | null, E>) {
+  const ensure = Effect.fnUntraced(function* <E>(
+    inspect: Effect.Effect<JournalCoverage | null, E>,
+  ) {
     let prior = verified
+
+    if (prior && (yield* AdmittedSchema) === prior) {
+      return
+    }
 
     if (prior && (yield* matchesJournalCoverage(reader, prior).pipe(batchThreadLookup))) {
       return
@@ -103,6 +125,34 @@ const eventSchema = (reader: SqlClient.SqlClient, writer: SqlClient.SqlClient) =
       prior = published
     }
   })
+
+  const admit = (threadId: ThreadId, questions: AdmissionQuestions) =>
+    Effect.suspend(() => {
+      const known = verified
+
+      if (!known) {
+        return Effect.succeed(undefined)
+      }
+
+      const { inputId, after, titles, quota } = questions
+
+      return read({
+        threadId,
+        sources: known.signature,
+        schema: known.version,
+        receipt: inputId === undefined ? undefined : JSON.stringify(inputId),
+        after,
+        titles,
+        quota,
+      }).pipe(Effect.map((rows) => rows && admittedThread(threadId, questions, rows, known)))
+    }).pipe(
+      Effect.catchIf(
+        ({ reason }) => reason._tag === 'UnknownError',
+        () => Effect.succeed(undefined),
+      ),
+    )
+
+  return { ensure, admit }
 }
 
 const openServerDatabase = Effect.fnUntraced(function* (
@@ -121,9 +171,13 @@ const openServerDatabase = Effect.fnUntraced(function* (
       (unsubscribe) => Effect.sync(unsubscribe),
     )
 
-  const writer = yield* databasePool(filename, false, start, ({ threadId, events }) => {
+  const writer = yield* databasePool(filename, false, start, ({ threadId, events }, result) => {
     if (events.length === 0) {
       return
+    }
+
+    if (!result.staged) {
+      histories.record(threadId, result)
     }
 
     const keys = historyKeys(threadId)
@@ -151,11 +205,13 @@ const openServerDatabase = Effect.fnUntraced(function* (
   const reader = yield* databasePool(filename, true, start)
   const histories = yield* makeThreadHistoryCache(reader.sql)
   const scheduleCheckpoint = yield* histories.startCheckpointWriter(writer.sql)
+  const { ensure, admit } = eventSchema(reader.sql, writer.sql, reader.admitThread)
 
   return {
     filename,
     writer,
     reader: reader.sql,
+    readerIdle: reader.idle,
     monitor: reader.monitor,
     trackVersions: reader.trackVersions,
     history: histories,
@@ -164,7 +220,8 @@ const openServerDatabase = Effect.fnUntraced(function* (
       Effect.flatMap(reader.taskProgress(threads), decodeOptionalTaskProgress),
     workspaceSnapshot: reader.workspaceSnapshot,
     workspaceChanges: workspaceChanges(reader.sql),
-    ensureEventSchema: eventSchema(reader.sql, writer.sql),
+    ensureEventSchema: ensure,
+    admitThread: admit,
     subscribeTasks: (notify: () => void) => subscribe(tasks, notify),
     notifyHistory: (id: ThreadId) => changes.invalidateUnsafe(historyKeys(id)),
     subscribeHistory: (id: ThreadId | undefined, notify: () => void) =>

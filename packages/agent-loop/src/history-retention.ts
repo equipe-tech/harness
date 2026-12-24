@@ -2,6 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { ThreadEvent } from '@harness/contracts/thread-event'
 import { Option, Schema } from 'effect'
 
+import { makeCommittedHistoryTail } from './committed-history-tail.ts'
 import { makeCompleteHistoryReaders } from './complete-history-readers.ts'
 import { completeEvents, joinActive } from './complete-history.ts'
 import { compressHistory, decompressHistory, hasCompressedReply } from './history-compression.ts'
@@ -107,6 +108,7 @@ export const makeHistoryRetention = (capacity: number) => {
   const readers = makeCompleteHistoryReaders(idleMillis)
   const details = new Map<ThreadId, Detail>()
   const entries = new Map<ThreadId, CachedHistory>()
+  const committed = makeCommittedHistoryTail(entries)
   const reserve = new Map<ThreadId, PackedHistory>()
   const recent = new Map<ThreadId, { usedAt: number; history: WeakRef<CachedHistory> }>()
   const reserveLimit = Math.floor(capacity / 8)
@@ -116,6 +118,8 @@ export const makeHistoryRetention = (capacity: number) => {
 
   const clear = () => {
     details.clear()
+
+    committed.clear()
 
     entries.clear()
 
@@ -171,6 +175,8 @@ export const makeHistoryRetention = (capacity: number) => {
     const prior = reserve.get(id)
 
     if (entry) {
+      committed.forget(id)
+
       entries.delete(id)
 
       retained -= weight(entry)
@@ -451,6 +457,7 @@ export const makeHistoryRetention = (capacity: number) => {
   }
 
   return {
+    committed,
     textAllowance,
     clear,
     expire,

@@ -44,7 +44,7 @@ export interface CellPersistence {
 export const cellStorageReady = (sql: SqlClient.SqlClient) =>
   sql`
     SELECT 1 FROM sqlite_schema WHERE (type = 'table' AND name = 'thread_cell_values')
-      OR (type = 'index' AND name = 'thread_events_cell_lifecycle')
+      OR (type = 'index' AND name = 'thread_events_cell_lifecycle_by_tag')
       OR (type = 'trigger' AND name = 'thread_cell_values_delete')
   `.pipe(Effect.map((rows) => rows.length === 3))
 
@@ -57,7 +57,7 @@ export const installCellStorage = Effect.fnUntraced(function* (sql: SqlClient.Sq
   `
 
   yield* sql`
-    CREATE INDEX IF NOT EXISTS thread_events_cell_lifecycle
+    CREATE INDEX IF NOT EXISTS thread_events_cell_lifecycle_by_tag
     ON thread_events (thread_id, json_extract(payload, '$.runId'), COALESCE(json_extract(payload, '$.cellId'), ''))
     WHERE ${sql.literal(cellLifecycle)}
   `

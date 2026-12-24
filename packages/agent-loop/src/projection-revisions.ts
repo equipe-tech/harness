@@ -132,7 +132,7 @@ export const makeProjectionVersion = (
 
       const revision = covered.tasks
         ? db
-            .query<{ readonly tasks: number }, []>(
+            .query<{ readonly tasks: unknown }, []>(
               'SELECT tasks FROM thread_projection_revisions WHERE id = 1',
             )
             .get()
@@ -141,7 +141,7 @@ export const makeProjectionVersion = (
       return {
         ...current,
         covered,
-        tasks: revision?.tasks,
+        tasks: typeof revision?.tasks === 'number' ? revision.tasks : undefined,
         cursor: covered.workspace ? checkpoint(db) : undefined,
       }
     },

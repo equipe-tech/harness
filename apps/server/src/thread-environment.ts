@@ -17,15 +17,19 @@ import {
   Duration,
   Effect,
   Exit,
+  Fiber,
   FileSystem,
   Layer,
   RcMap,
+  Scope,
   ScopedCache,
   Tracer,
 } from 'effect'
-import type { Scope } from 'effect'
 
 import { makeCheckoutAccess } from './checkout-access.ts'
+import type { DirectoryInspection } from './checkout-access.ts'
+import { makeRecentDirectories } from './recent-directories.ts'
+import type { AttemptAdmission } from './thread-admission.ts'
 
 const invalidSettings = () => new WorkspaceError({ reason: 'InvalidSettings' })
 
@@ -37,14 +41,17 @@ export const makeThreadEnvironment = <E>(
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
-    const { checkout, reserveCommand } = makeCheckoutAccess(fs)
+    const scope = yield* Effect.scope
+    const recentDirectories = makeRecentDirectories()
+
+    const { checkout, inspectDirectory, useDirectory, reserveCommand } = makeCheckoutAccess(fs)
     const commands = CommandSessions.layerWithEnvironment(undefined, reserveCommand)
     const tools = yield* Layer.build(workToolServices(database, commands))
     const sessions = Context.get(tools, CommandSessions)
     const worker = Context.add(tools, RunObserver, observe)
     const coordinator = Context.merge(worker, yield* Layer.build(TaskDelegation.layer()))
 
-    const build = makeThreadRuntime(database, runtimeLoop)
+    const { open, start } = yield* makeThreadRuntime(database, runtimeLoop)
 
     const directoryProviders = yield* RcMap.make({
       lookup: (cwd: string) =>
@@ -65,11 +72,26 @@ export const makeThreadEnvironment = <E>(
         Effect.mapError(invalidSettings),
       )
 
-    const runtime = (thread: SavedThread) =>
-      Effect.gen(function* () {
-        yield* checkout.use(thread.cwd)
+    const inspect = (id: ThreadId) =>
+      Effect.suspend(() => {
+        const cwd = recentDirectories.find(id)
 
-        yield* workingDirectory(thread)
+        return cwd === undefined
+          ? Effect.succeed(undefined)
+          : Effect.provideService(inspectDirectory(cwd), Scope.Scope, scope)
+      })
+
+    const prepare = (
+      thread: SavedThread,
+      admitted: AttemptAdmission['coverage'] | undefined,
+      checked: Effect.Effect<void, WorkspaceError>,
+    ) =>
+      Effect.gen(function* () {
+        const opened = yield* open(admitted)
+
+        if (!(yield* RcMap.has(directoryProviders, thread.cwd))) {
+          yield* checked
+        }
 
         const provider = yield* RcMap.get(directoryProviders, thread.cwd).pipe(
           Effect.tap(() => ScopedCache.get(recent, thread.cwd)),
@@ -85,18 +107,41 @@ export const makeThreadEnvironment = <E>(
 
         const services = thread.coordinator === null ? coordinator : worker
 
-        const built = yield* build(thread.cwd, settings).pipe(
+        const built = yield* start(opened, thread.cwd, settings).pipe(
           Effect.provideContext(Context.merge(services, provider)),
         )
 
         return Context.merge(built, provider)
       })
 
+    const runtime = (
+      thread: SavedThread,
+      admitted?: AttemptAdmission['coverage'],
+      inspection?: DirectoryInspection,
+    ) =>
+      Effect.gen(function* () {
+        const checking = yield* Effect.forkScoped(useDirectory(thread.cwd, inspection), {
+          startImmediately: true,
+        })
+
+        const checked = Fiber.join(checking)
+
+        const prepared = yield* prepare(thread, admitted, checked).pipe(
+          Effect.tapError(() => checked),
+        )
+
+        yield* checked
+
+        return prepared
+      })
+
     return {
-      locks: makeThreadLocks(),
+      locks: yield* makeThreadLocks(database),
       checkout,
       background: sessions.background,
       workingDirectory,
+      inspect,
+      remember: recentDirectories.remember,
       runtime,
       withIdleCheckout: sessions.withIdleCheckout,
       closeCommandSessions: (ids: ReadonlyArray<ThreadId>) =>

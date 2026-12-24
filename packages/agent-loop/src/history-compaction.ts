@@ -2,11 +2,11 @@ import type { RunId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Function, Option } from 'effect'
 
-import { contextProjection } from './context-prefix.ts'
+import { contextBefore, contextProjection } from './context-prefix.ts'
 import { historyPrefix, operationalState } from './history-lineage.ts'
 import { windowStart } from './history-scan.ts'
 import { compileSummary } from './history-summary.ts'
-import { heldBeforeCut, latestCompaction, measuredContext, modelContext } from './model-context.ts'
+import { heldBeforeCut, latestCompaction, modelContext } from './model-context.ts'
 import type { ModelCapability } from './model-provider.ts'
 import { promptCharacters } from './prompt-characters.ts'
 import { messageImages, projectRequestInput, withheldThrough } from './request-attachments.ts'
@@ -125,27 +125,38 @@ const eventsBefore = (events: ReadonlyArray<ThreadEvent>, sequence: number) => {
   return historyPrefix(events, end)
 }
 
+const measuredRequest = (
+  events: ReadonlyArray<ThreadEvent>,
+  context: ModelContext,
+  sequence: number,
+) => {
+  const through = withheldThrough(events)
+  const known = through.cell < sequence ? contextBefore(events, context, sequence) : undefined
+
+  if (known) {
+    return { context: known, through }
+  }
+
+  const measuredEvents = eventsBefore(events, sequence)
+
+  return { context: modelContext(measuredEvents), through: withheldThrough(measuredEvents) }
+}
+
 const measuredSize = (
   events: ReadonlyArray<ThreadEvent>,
   measured: Extract<ThreadEvent, { _tag: 'ResponseEnded' }>,
   model: ModelImageInput,
-  tail: ReadonlyArray<HistoryEntry>,
+  context: ModelContext,
 ) => {
-  const answered = tail.find(
+  const answered = context.tail.findLast(
     (entry) => entry._tag === 'Response' && entry.response.responseId === measured.responseId,
   )
 
-  const until = answered?.sequence ?? measured.sequence
-  const measuredEvents = eventsBefore(events, until)
+  const request = measuredRequest(events, context, answered?.sequence ?? measured.sequence)
 
-  const context = projectRequestInput(
-    measuredContext(measuredEvents),
-    model,
-    withheldThrough(measuredEvents),
-    measured.runId,
+  const sent = contextSize(
+    projectRequestInput(request.context, model, request.through, measured.runId),
   )
-
-  const sent = contextSize(context)
 
   return answered?._tag === 'Response' ? combinedSize(sent, requestSize([answered.response])) : sent
 }
@@ -198,7 +209,7 @@ export const estimateContext = (
 
   const { input, output, cacheRead, cacheWrite } = measured.usage
   const used = input + output + cacheRead + cacheWrite
-  const sent = measuredSize(events, measured, model, context.tail)
+  const sent = measuredSize(events, measured, model, context)
   const textTokens = Math.max(0, used - sent.imageTokens)
   const sentCharacters = measured.promptCharacters + sent.characters
   const assumed = model.contextWindow * assumedFraction

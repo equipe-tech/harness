@@ -92,7 +92,7 @@ const inputContent = (
       ]
     : text
 
-const messageInput = (
+export const messageInput = (
   message: ModelMessage,
   model: string,
   images: RequestImages,
@@ -153,6 +153,11 @@ const earlierInput = (prefix: ModelRequest['messages'], model: string, images: R
   return items
 }
 
+export const developerInput = (systemPrompt: string): Schema.Json => ({
+  role: 'developer',
+  content: systemPrompt,
+})
+
 const requestInput = (
   messages: ModelRequest['messages'],
   model: string,
@@ -160,7 +165,7 @@ const requestInput = (
   systemPrompt: string,
 ) => {
   const batches = requestMessageBatches(messages)
-  const input: Array<Schema.Json> = [{ role: 'developer', content: systemPrompt }]
+  const input: Array<Schema.Json> = [developerInput(systemPrompt)]
 
   if (batches) {
     for (const item of earlierInput(batches.earlier, model, images)) {
@@ -179,31 +184,49 @@ const serviceTiers: Record<Speed, 'priority' | 'ultrafast' | undefined> = {
   ultrafast: 'ultrafast',
 }
 
-export const responsesRequest = (
-  { threadId, model, systemPrompt, messages, tools, thinking, speed }: ModelRequest,
-  images: RequestImages,
-) => {
+export const toolInput = ({
+  name,
+  description,
+  inputSchema,
+  format,
+}: ModelRequest['tools'][number]) =>
+  format !== undefined
+    ? { type: 'custom', name, description, format }
+    : { type: 'function', name, description, parameters: inputSchema, strict: false }
+
+export const requestSections = ({ threadId, model, thinking, speed }: ModelRequest) => {
   const key = new Bun.CryptoHasher('sha256').update(threadId).digest('hex')
 
   return {
     key,
-    body: {
+    beforeInput: {
       model,
       service_tier: serviceTiers[speed],
       stream: true,
       store: false,
       include: ['reasoning.encrypted_content'],
       prompt_cache_key: key,
-      input: requestInput(messages, model, images, systemPrompt),
-      tools: tools.map(({ name, description, inputSchema, format }) =>
-        format !== undefined
-          ? { type: 'custom', name, description, format }
-          : { type: 'function', name, description, parameters: inputSchema, strict: false },
-      ),
+    },
+    afterTools: {
       tool_choice: 'auto',
       parallel_tool_calls: true,
       text: { verbosity: 'low' },
       reasoning: { effort: thinking === 'off' ? 'none' : thinking, summary: 'auto' },
+    },
+  }
+}
+
+export const responsesRequest = (request: ModelRequest, images: RequestImages) => {
+  const { key, beforeInput, afterTools } = requestSections(request)
+  const { messages, model, systemPrompt, tools } = request
+
+  return {
+    key,
+    body: {
+      ...beforeInput,
+      input: requestInput(messages, model, images, systemPrompt),
+      tools: tools.map(toolInput),
+      ...afterTools,
     },
   }
 }

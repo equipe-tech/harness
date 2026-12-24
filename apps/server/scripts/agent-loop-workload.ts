@@ -2,9 +2,9 @@ import { ModelProvider, ProviderError } from '@harness/agent-loop/model-provider
 import type { ModelCapability, ModelRequest } from '@harness/agent-loop/model-provider'
 import { ToolCallId } from '@harness/contracts/ids'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
-import { Layer, Stream } from 'effect'
+import { Effect, Layer, Option, Stream } from 'effect'
 
-import { responsesRequest } from '../../../packages/provider-codex/src/responses-request.ts'
+import { responsesBodyEncoder } from '../../../packages/provider-codex/src/responses-body.ts'
 
 const words = [
   'ledger',
@@ -136,9 +136,6 @@ const answerResponse = (input: number) =>
     } as const,
   )
 
-const requestBody = (request: ModelRequest) =>
-  JSON.stringify(responsesRequest(request, () => '').body)
-
 const emptyTurn = (turn: number): ModelTurn => ({
   turn,
   requests: 0,
@@ -179,6 +176,19 @@ export const makeScriptedModel = (calls: number, hooks: ScriptedModelHooks) => {
   let current = emptyTurn(0)
   let digested = 0
   const digest = new Bun.CryptoHasher('sha256')
+  const undigested: Array<string> = []
+
+  const digestBodies = () => {
+    for (const body of undigested) {
+      digest.update(body)
+    }
+
+    digested += undigested.length
+
+    undigested.length = 0
+  }
+
+  const encodeBody = Effect.runSync(responsesBodyEncoder)
 
   const stream = (request: ModelRequest) => {
     const turn = current
@@ -188,14 +198,18 @@ export const makeScriptedModel = (calls: number, hooks: ScriptedModelHooks) => {
     hooks.request(turn.requests, request, turn.turn)
 
     const started = performance.now()
-    const body = requestBody(request)
+
+    const { json: body } = encodeBody(
+      request,
+      () => '',
+      Option.getOrElse(request.account, () => 'workload'),
+    )
+
     const input = Math.ceil(body.length / 4)
     const problem = previousResult(request, turn, calls)
     const spent = performance.now() - started
 
-    digest.update(body)
-
-    digested += 1
+    undigested.push(body)
 
     turn.maxInputTokens = Math.max(turn.maxInputTokens, input)
     turn.providerMs += spent
@@ -229,13 +243,19 @@ export const makeScriptedModel = (calls: number, hooks: ScriptedModelHooks) => {
   return {
     layer: Layer.succeed(ModelProvider, ModelProvider.of({ models: [benchmarkModel], stream })),
     start: (turn: number) => {
+      digestBodies()
+
       current = emptyTurn(turn)
 
       return current
     },
-    digest: () => ({
-      digested_requests: digested,
-      request_digest: digest.copy().digest('hex').slice(0, 16),
-    }),
+    digest: () => {
+      digestBodies()
+
+      return {
+        digested_requests: digested,
+        request_digest: digest.copy().digest('hex').slice(0, 16),
+      }
+    },
   }
 }

@@ -7,7 +7,7 @@ import type { Mention, SubmittedMention } from '@harness/contracts/mention'
 import { fitsQuestions, QuestionReply, replyText } from '@harness/contracts/question'
 import type { Delivery, ThreadEvent } from '@harness/contracts/thread-event'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
-import { Data, Effect, Schema } from 'effect'
+import { Data, Effect, Option, Schema } from 'effect'
 
 import { AttachmentError } from './attachment-store.ts'
 import type { AttachmentStore } from './attachment-store.ts'
@@ -68,7 +68,7 @@ const savedAnswer = (
     ? { toolCallId: prior.toolCallId, reply: prior.reply }
     : undefined
 
-export const matchInput = (
+const matchInput = (
   prior: NonNullable<ReturnType<typeof submittedInput>>,
   { text, attachmentIds, mentions, answer, continuation = false }: Submission,
 ) =>
@@ -80,6 +80,60 @@ export const matchInput = (
   ) &&
   sameMentions(prior._tag === 'InputQueued' ? prior.mentions : [], mentions) &&
   sameAnswer(savedAnswer(prior), answer)
+
+export type Receipt = {
+  readonly inputId: InputId
+  readonly resume: 'Queued' | 'Answer' | undefined
+}
+
+const receiptResume = (
+  prior: NonNullable<ReturnType<typeof submittedInput>>,
+  last: ThreadEvent | undefined,
+): Receipt['resume'] => {
+  if (prior._tag === 'InputQueued') {
+    return last?._tag === 'InputAccepted' ? undefined : 'Queued'
+  }
+
+  return last?._tag === 'ToolCallFinished' && last.sequence === prior.sequence + 1
+    ? 'Answer'
+    : undefined
+}
+
+export const inputReceipt = (events: ReadonlyArray<ThreadEvent>, request: SubmitThreadInput) =>
+  Effect.gen(function* () {
+    const prior = submittedInput(events, request.inputId)
+
+    if (prior === undefined) {
+      return Option.none<Receipt>()
+    }
+
+    const submission: Submission = {
+      text: request.text,
+      attachmentIds: request.attachmentIds ?? [],
+      mentions: request.mentions ?? [],
+      answer: request.answer,
+      continuation: request.continuation,
+    }
+
+    const last =
+      prior._tag === 'InputQueued'
+        ? events.find(
+            (event) =>
+              (event._tag === 'InputAccepted' || event._tag === 'InputWithdrawn') &&
+              event.inputId === prior.inputId &&
+              event.sequence > prior.sequence,
+          )
+        : events.at(-1)
+
+    if (
+      !matchInput(prior, submission) ||
+      (prior._tag === 'InputQueued' && last?._tag === 'InputWithdrawn')
+    ) {
+      return yield* new InputIdConflict({ inputId: request.inputId })
+    }
+
+    return Option.some<Receipt>({ inputId: prior.inputId, resume: receiptResume(prior, last) })
+  })
 
 const validateInputAttachments = Effect.fnUntraced(function* (count: number, imageInput: boolean) {
   if (count > attachmentCountLimit) {
@@ -109,6 +163,9 @@ const resolveInputAttachments = Effect.fnUntraced(function* (
   return yield* Effect.forEach(ids, store.find)
 })
 
+const matchesAnswer = ({ questions }: PendingQuestion, answer: QuestionAnswerInput, text: string) =>
+  fitsQuestions(questions, answer.reply) && replyText(questions, answer.reply) === text
+
 const commitAnswer = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   threadId: ThreadId,
@@ -131,31 +188,37 @@ const commitAnswer = Effect.fnUntraced(function* (
     return yield* new AnswerRejected({ reason: 'InvalidAnswer' })
   }
 
-  const { runId, toolCallId, questions } = question
+  const { runId, toolCallId } = question
 
-  if (
-    answer !== undefined &&
-    !(fitsQuestions(questions, answer.reply) && replyText(questions, answer.reply) === text)
-  ) {
+  if (answer !== undefined && !matchesAnswer(question, answer, text)) {
     return yield* new AnswerRejected({ reason: 'InvalidAnswer' })
   }
 
-  yield* store.appendBatch(threadId, [
-    {
-      _tag: 'QuestionAnswered',
-      runId,
-      toolCallId,
-      inputId,
-      text,
-      ...(answer !== undefined && { reply: answer.reply }),
-    },
-    {
-      _tag: 'ToolCallFinished',
-      runId,
-      toolCallId,
-      outcome: { _tag: 'Completed', content: text },
-    },
-  ])
+  const saved = yield* store.appendBatch(
+    threadId,
+    [
+      {
+        _tag: 'QuestionAnswered',
+        runId,
+        toolCallId,
+        inputId,
+        text,
+        ...(answer !== undefined && { reply: answer.reply }),
+      },
+      {
+        _tag: 'ToolCallFinished',
+        runId,
+        toolCallId,
+        outcome: { _tag: 'Completed', content: text },
+      },
+    ],
+    undefined,
+    runId,
+  )
+
+  if (saved.length === 0) {
+    return yield* new AnswerRejected({ reason: 'QuestionClosed' })
+  }
 })
 
 const availableWorkers = (
@@ -203,6 +266,7 @@ export const commitThreadInput = Effect.fnUntraced(function* (
   },
   imageInput: boolean,
   attachmentStore: AttachmentStore['Service'] | undefined,
+  stage: boolean,
 ) {
   const { text, delivery, mentions, account } = submission
   const inputId = submission.inputId ?? InputId.make(crypto.randomUUID())
@@ -217,6 +281,9 @@ export const commitThreadInput = Effect.fnUntraced(function* (
     return { inputId, interrupt: false }
   }
 
+  const queue = (event: Parameters<typeof store.append>[1]) =>
+    stage ? store.stage(threadId, [event]) : store.append(threadId, event)
+
   const question = projectPendingQuestion(events)
 
   if (submission.continuation === true) {
@@ -224,7 +291,7 @@ export const commitThreadInput = Effect.fnUntraced(function* (
       return yield* new ContinuationRejected()
     }
 
-    yield* store.append(threadId, {
+    yield* queue({
       _tag: 'InputQueued',
       inputId,
       text: '',
@@ -251,7 +318,7 @@ export const commitThreadInput = Effect.fnUntraced(function* (
     availableWorkers(mentions, events),
   )
 
-  yield* store.append(threadId, {
+  yield* queue({
     _tag: 'InputQueued',
     inputId,
     text,

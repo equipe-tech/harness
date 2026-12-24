@@ -4,10 +4,10 @@ import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { CellId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, FileSystem, Layer, Tracer } from 'effect'
+import { Deferred, Effect, Fiber, FileSystem, Layer } from 'effect'
 
 import { CodeModeCells } from './code-mode-cells.ts'
-import type { WorkerResponse } from './database-protocol.ts'
+import type { WorkerInbound, WorkerResponse } from './database-protocol.ts'
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import { ThreadStore } from './thread-store.ts'
 
@@ -33,18 +33,25 @@ const scenario = Effect.gen(function* () {
   let watching = false
   let replies = 0
 
-  const tracer = Tracer.make({
-    span: (options) => {
-      if (watching && options.name === 'database.worker.reply') {
+  class CellWriter extends Worker {
+    override postMessage(message: WorkerInbound) {
+      super.postMessage(message)
+
+      if (
+        watching &&
+        message._tag === 'Append' &&
+        message.group.some(
+          (write) =>
+            write.threadId === 'late' && write.events.some((event) => event._tag === 'CellEnded'),
+        )
+      ) {
         Deferred.doneUnsafe(sent, Effect.void)
       }
-
-      return new Tracer.NativeSpan(options)
-    },
-  })
+    }
+  }
 
   const workers = threadDatabaseWorkers(filename, (url, readonly) => {
-    const worker = new Worker(url)
+    const worker = readonly ? new Worker(url) : new CellWriter(url)
 
     if (!readonly) {
       worker.addEventListener('message', ({ data }: MessageEvent<WorkerResponse>) => {
@@ -189,7 +196,6 @@ const scenario = Effect.gen(function* () {
   }).pipe(
     Effect.provide(CodeModeCells.layer.pipe(Layer.provideMerge(ThreadStore.sqlite(filename)))),
     Effect.provide(workers),
-    Effect.withTracer(tracer),
   )
 })
 

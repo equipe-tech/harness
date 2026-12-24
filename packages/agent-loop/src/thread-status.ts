@@ -23,8 +23,10 @@ export const runLifecycleTags = [
 
 type RunLifecycleEvent = Extract<ThreadEvent, { _tag: (typeof runLifecycleTags)[number] }>
 
+const lifecycleTags: ReadonlySet<ThreadEvent['_tag']> = new Set(runLifecycleTags)
+
 const isRunLifecycleEvent = (event: ThreadEvent): event is RunLifecycleEvent =>
-  runLifecycleTags.some((tag) => event._tag === tag)
+  lifecycleTags.has(event._tag)
 
 type ThreadRun = {
   readonly runId?: RunId

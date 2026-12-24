@@ -10,9 +10,10 @@ import { Effect, FileSystem } from 'effect'
 import { previousTaskTriggers } from './open-task-runs.ts'
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import type { WorkspaceSnapshotData } from './thread-database.ts'
+import { previousLifecycleEvent } from './thread-event-filters.ts'
 import { readOpenTaskRuns, ThreadStore, workspaceStateTriggers } from './thread-store.ts'
 import { workspaceTriggerStatements } from './thread-workspace-state.ts'
-import { open, seedCatalog } from './workspace-change-journal.fixture.ts'
+import { open, seedCatalog, withJournal } from './workspace-change-journal.fixture.ts'
 import { installWorkspaceJournal } from './workspace-change-journal.ts'
 
 const firstRow = (snapshot: WorkspaceSnapshotData | null) => {
@@ -215,6 +216,9 @@ test('reopening compatible workspace triggers keeps the resume cursor and tracks
       }
 
       const sql = database.writer.sql
+
+      yield* sql`CREATE INDEX thread_events_lifecycle ON thread_events (thread_id, sequence, recorded_at, payload)
+        WHERE ${previousLifecycleEvent(sql)}`
 
       for (const name of workspaceStateTriggers) {
         yield* sql`DROP TRIGGER ${sql(name)}`
@@ -458,3 +462,36 @@ test('external edits to ordinary events advance only the affected open coordinat
     deleted: [],
   })
 })
+
+test('an active tool call advances the journal without rewriting the lifecycle boundary', () =>
+  withJournal((read, db) =>
+    Effect.gen(function* () {
+      db.exec(`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at)
+        VALUES ('live', 1, '{"_tag":"InputAccepted","inputId":"in","runId":"a"}', 20)`)
+
+      const prior = yield* read()
+
+      if (!prior) {
+        return yield* Effect.die('Missing workspace cursor')
+      }
+
+      const state = db.query(
+        'SELECT last_sequence, last_activity_at, settled_kind, completed_sequence FROM thread_workspace_state',
+      )
+
+      db.exec(`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at)
+        VALUES ('live', 3, '{"_tag":"ToolCallStarted","runId":"a"}', 10)`)
+
+      expect(state.values()).toEqual([[1, 20, 'Active', null]])
+
+      expect(yield* read(prior.cursor)).toEqual({
+        cursor: { epoch: prior.cursor.epoch, sequence: 2 },
+        changes: [{ kind: 'Thread', id: 'live' }],
+      })
+
+      db.exec(`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at)
+        VALUES ('live', 2, '{"_tag":"RunEnded","runId":"a"}', 30)`)
+
+      expect(state.values()).toEqual([[2, 30, 'Active', null]])
+    }),
+  ))

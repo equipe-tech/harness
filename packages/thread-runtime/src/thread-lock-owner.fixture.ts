@@ -10,24 +10,28 @@ if (filename === undefined) {
   throw new Error('Expected a database path')
 }
 
-const { withThreadLock, trackThreadRun } = makeThreadLocks()
+await Effect.gen(function* () {
+  const { withThreadLock, trackThreadRun } = yield* makeThreadLocks(filename)
 
-const own = <R>(id: string, run: Effect.Effect<void, unknown, R>) => {
-  const thread = ThreadId.make(id)
+  const own = <R>(id: string, run: Effect.Effect<void, unknown, R>) => {
+    const thread = ThreadId.make(id)
 
-  return withThreadLock(filename, thread, trackThreadRun(filename, thread, run))
-}
+    return withThreadLock(thread, trackThreadRun(thread, run))
+  }
 
-await own(
-  'first',
-  own(
-    'second',
-    Effect.gen(function* () {
-      yield* own('released', Effect.void)
+  yield* own('first', Effect.void)
 
-      yield* Effect.promise(() => Bun.write(Bun.stdout, 'ready\n'))
+  yield* own(
+    'first',
+    own(
+      'second',
+      Effect.gen(function* () {
+        yield* own('released', Effect.void)
 
-      yield* Effect.promise(() => Bun.stdin.text())
-    }),
-  ),
-).pipe(Effect.provide(BunFileSystem.layer), Effect.runPromise)
+        yield* Effect.promise(() => Bun.write(Bun.stdout, 'ready\n'))
+
+        yield* Effect.promise(() => Bun.stdin.text())
+      }),
+    ),
+  )
+}).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)

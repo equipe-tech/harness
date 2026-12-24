@@ -101,3 +101,127 @@ test('parallel reads respect the working directory and requested path order', ()
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   ))
+
+const holdProbes = (paths: ReadonlyArray<string>, roots: number) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped())
+    const dir = join(root, 'src')
+    const ready = Deferred.makeUnsafe<void>()
+    const calls: Array<string> = []
+    const release = Deferred.makeUnsafe<void>()
+
+    yield* fs.makeDirectory(dir)
+
+    yield* fs.writeFileString(join(dir, 'main.ts'), '')
+
+    yield* fs.writeFileString(join(dir, 'AGENTS.md'), 'Read this')
+
+    const blocked = <A, E>(label: string, task: Effect.Effect<A, E>) =>
+      Effect.gen(function* () {
+        calls.push(label)
+
+        if (calls.filter((value) => value === 'root').length === roots) {
+          yield* Deferred.succeed(ready, undefined)
+        }
+
+        yield* Deferred.await(release)
+
+        return yield* task
+      })
+
+    return yield* Effect.gen(function* () {
+      const { find } = yield* DirectoryInstructions
+
+      const reads = yield* start(
+        Effect.forEach(paths, (path) => find(root, [path]), { concurrency: paths.length }),
+      )
+
+      yield* Deferred.await(ready)
+
+      yield* Effect.yieldNow
+
+      const initial = calls.slice().sort()
+
+      yield* Deferred.succeed(release, undefined)
+
+      const results = yield* Fiber.join(reads)
+
+      return { initial, results, calls: calls.sort() }
+    }).pipe(
+      Effect.provide(DirectoryInstructions.layer),
+      Effect.provideService(FileSystem.FileSystem, {
+        ...fs,
+        realPath: (path) =>
+          blocked(
+            path === root ? 'root' : path.endsWith('AGENTS.md') ? 'instruction' : 'target',
+            fs.realPath(path),
+          ),
+        stat: (path) => blocked('stat', fs.stat(path)),
+      }),
+    )
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
+
+test('a single touched file overlaps root, target and metadata without opening unverified instructions', async () => {
+  const { initial, calls, results } = await holdProbes(['src/main.ts', 'src/main.ts'], 1)
+
+  expect(initial).toEqual(['root', 'stat', 'target'])
+  expect(calls).toEqual(['instruction', 'root', 'stat', 'target'])
+
+  expect(results).toEqual([
+    [{ path: 'src/AGENTS.md', text: 'Read this' }],
+    [{ path: 'src/AGENTS.md', text: 'Read this' }],
+  ])
+})
+
+test('two blocked lookups leave no budget to speculate on a third single file', async () => {
+  const { initial } = await holdProbes(['first', 'second', 'third'], 3)
+
+  expect(initial).toEqual(['root', 'root', 'root', 'stat', 'stat', 'target', 'target'])
+})
+
+test('a symlinked root resolves parent traversals physically and missing files use the nearest real parent', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const { find } = yield* DirectoryInstructions
+    const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped())
+    const actual = join(root, 'nested', 'work')
+    const src = join(actual, 'src')
+    const alias = join(root, 'alias')
+    const wrong = join(root, 'work', 'src')
+
+    yield* fs.makeDirectory(src, { recursive: true })
+
+    yield* fs.makeDirectory(wrong, { recursive: true })
+
+    yield* fs.symlink(actual, alias)
+
+    yield* fs.symlink(wrong, join(actual, 'outside'))
+
+    yield* fs.writeFileString(join(src, 'AGENTS.md'), 'Inside')
+
+    yield* fs.writeFileString(join(src, 'file'), '')
+
+    yield* fs.writeFileString(join(wrong, 'AGENTS.md'), 'Outside')
+
+    yield* fs.writeFileString(join(wrong, 'file'), '')
+
+    expect(yield* find(alias, ['../work/src/file'])).toEqual([
+      { path: 'src/AGENTS.md', text: 'Inside' },
+    ])
+
+    expect(yield* find(actual, ['outside/file'])).toEqual([])
+
+    expect(yield* find(actual, ['src/deleted/file'])).toEqual([
+      { path: 'src/AGENTS.md', text: 'Inside' },
+    ])
+
+    expect(yield* find(alias, ['src/deleted/file'])).toEqual([
+      { path: 'src/AGENTS.md', text: 'Inside' },
+    ])
+  }).pipe(
+    Effect.provide(DirectoryInstructions.layer),
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.runPromise,
+  ))

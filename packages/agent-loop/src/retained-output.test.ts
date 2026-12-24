@@ -319,7 +319,7 @@ test('a failed link in a shared append rolls back only its own thread', () =>
       }),
     )
 
-    expect(results.map((result) => result._tag)).toEqual(['Rejected', 'Committed'])
+    expect(results.value.map((result) => result._tag)).toEqual(['Rejected', 'Committed'])
 
     for (const table of ['thread_events', 'thread_output_refs', 'thread_tool_outputs']) {
       expect(db.query(`SELECT thread_id FROM ${table}`).values()).toEqual([['kept']])

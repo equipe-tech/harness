@@ -152,7 +152,7 @@ test('recovery repairs stale open and closed runs after an incomplete migration'
 
     const repaired = yield* readOpenTaskRuns(filename)
 
-    writer.run('DROP INDEX thread_events_worker_progress')
+    writer.run('DROP INDEX thread_events_worker_progress_by_tag')
 
     const restored = yield* readOpenTaskRuns(filename)
 
@@ -165,6 +165,41 @@ test('recovery repairs stale open and closed runs after an incomplete migration'
   expect(result).toEqual({
     repaired: [{ threadId: ThreadId.make('open'), sequence: 1 }],
     restored: [{ threadId: ThreadId.make('open'), sequence: 1 }],
+    closed: [],
+  })
+})
+
+test('later task activity keeps the open run marker without deleting and reinserting it', async () => {
+  const result = await Effect.gen(function* () {
+    const filename = yield* database
+    using writer = new Database(filename)
+
+    writer.exec(`
+      CREATE TEMP TABLE removals (id TEXT);
+      CREATE TEMP TRIGGER record_removal AFTER DELETE ON thread_open_task_runs
+        BEGIN INSERT INTO removals VALUES (OLD.thread_id); END;
+      INSERT INTO thread_events (thread_id, sequence, payload) VALUES
+        ('owner', 2, '{"_tag":"TaskDelegated"}'),
+        ('owner', 4, '{"_tag":"WorkerMessaged"}'),
+        ('owner', 3, '{"_tag":"RunCancelled"}'),
+        ('owner', 5, '{"_tag":"RunPaused"}');
+    `)
+
+    const pending = yield* readOpenTaskRuns(filename)
+
+    writer.run(`INSERT INTO thread_events (thread_id, sequence, payload)
+      VALUES ('owner', 6, '{"_tag":"RunEnded"}')`)
+
+    return {
+      pending,
+      removed: writer.query('SELECT id FROM removals').values(),
+      closed: yield* readOpenTaskRuns(filename),
+    }
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
+
+  expect(result).toEqual({
+    pending: [{ threadId: ThreadId.make('owner'), sequence: 5 }],
+    removed: [['owner']],
     closed: [],
   })
 })

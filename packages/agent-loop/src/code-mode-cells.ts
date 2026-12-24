@@ -12,6 +12,7 @@ import { checkpointReads } from './cell-recovery.ts'
 import { CellStream } from './cell-runtime.ts'
 import type { CellValues } from './cell-values.ts'
 import { CellWorkerPool } from './cell-worker-pool.ts'
+import { stageEvent } from './staged-commands.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
 import { ToolFailure } from './tool-registry.ts'
@@ -134,7 +135,7 @@ const finishCell = Effect.fnUntraced(function* (
   const state = stopped() ? interrupted(yield* Deferred.await(cell.stop)) : result
 
   if (state._tag !== 'Done') {
-    yield* store.append(cell.threadId, { ...event, status: state._tag })
+    yield* stageEvent(store, cell.threadId, { ...event, status: state._tag })
 
     return state
   }
@@ -149,12 +150,8 @@ const finishCell = Effect.fnUntraced(function* (
 
   cell.commitStop = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
 
-  const saved = yield* store.commitCell(
-    cell.threadId,
-    completed,
-    writes ?? [],
-    cell.commitStop.buffer,
-  )
+  const commit = (yield* store.owned(cell.threadId)) ? store.stageCellEnd : store.commitCell
+  const saved = yield* commit(cell.threadId, completed, writes ?? [], cell.commitStop.buffer)
 
   if (saved.status === 'Failed') {
     return { _tag: 'Failed', message: 'Concurrent writes exceeded the thread storage limit.' }
@@ -269,8 +266,10 @@ export class CodeModeCells extends Context.Service<
 
           const started: Effect.Effect<{ snapshot: CellValues }, ThreadStoreError> =
             'replay' in input || input.durable
-              ? store.append(threadId, event).pipe(Effect.as({ snapshot: [] }))
-              : store.startCell(threadId, event)
+              ? stageEvent(store, threadId, event).pipe(Effect.as({ snapshot: [] }))
+              : (yield* store.owned(threadId))
+                ? store.stageCellStart(threadId, event)
+                : store.startCell(threadId, event)
 
           const { snapshot } = yield* started.pipe(
             Effect.mapError(journalFailure),

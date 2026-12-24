@@ -36,6 +36,8 @@ const raceStatusReads = () =>
       const id = ThreadId.make('contended-thread')
       const status = threadRunIsLive(filename, id)
       const run = withThreadLock(filename, id, trackThreadRun(filename, id, status))
+      const locks = yield* makeThreadLocks(filename)
+      const reused = locks.withThreadLock(id, locks.trackThreadRun(id, status))
       const before = yield* status
       const during = yield* run
       const retained = yield* withThreadLock(filename, id, status)
@@ -57,7 +59,10 @@ const raceStatusReads = () =>
 
       yield* waitForReady(reader.stdout)
 
-      const acquired = yield* Effect.forEach(Array.from({ length: 256 }), () => run)
+      const acquired = yield* Effect.forEach(Array.from({ length: 256 }), (_, index) =>
+        index % 4 === 0 ? run : reused,
+      )
+
       const readerExit = yield* Effect.promise(() => reader.exited)
       const after = yield* status
 
@@ -194,18 +199,19 @@ test('a WAL ownership file falls back to a dedicated lock without changing its j
 
       yield* acquire
 
-      const locks = join(directory, 'thread-locks')
-      const [file] = yield* fs.readDirectory(locks)
+      const lockDirectory = join(directory, 'thread-locks')
+      const [file] = yield* fs.readDirectory(lockDirectory)
 
       if (!file) {
         throw new Error('Expected a thread lock file')
       }
 
-      using observer = new Database(join(locks, file))
+      using observer = new Database(join(lockDirectory, file))
 
       observer.run('PRAGMA journal_mode = WAL')
 
-      const held = yield* makeThreadLocks().withThreadLock(filename, id, Effect.result(acquire))
+      const locks = yield* makeThreadLocks(filename)
+      const held = yield* locks.withThreadLock(id, Effect.result(acquire))
 
       expect(held).toMatchObject({ _tag: 'Failure', failure: { threadId: id, reason: 'Busy' } })
 
@@ -221,13 +227,13 @@ test('interrupting and failing a run returns only its own reservations', () =>
       const fs = yield* FileSystem.FileSystem
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-release-' })
       const filename = join(directory, 'threads.sqlite')
-      const locks = makeThreadLocks()
+      const locks = yield* makeThreadLocks(filename)
       const first = ThreadId.make('survivor')
       const second = ThreadId.make('interrupted')
       const ready = yield* Deferred.make<void>()
 
       const run = <A, E, R>(id: ThreadId, work: Effect.Effect<A, E, R>) =>
-        locks.withThreadLock(filename, id, locks.trackThreadRun(filename, id, work))
+        locks.withThreadLock(id, locks.trackThreadRun(id, work))
 
       yield* run(
         first,
@@ -255,5 +261,35 @@ test('interrupting and failing a run returns only its own reservations', () =>
       )
 
       expect(yield* withThreadLock(filename, first, threadRunIsLive(filename, first))).toBe(false)
+    }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds')),
+  ))
+
+test('locks keep the database they opened when its symlink moves to another directory', () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-lock-alias-' })
+      const [opened, other] = [join(directory, 'opened'), join(directory, 'other')]
+      const alias = join(directory, 'alias')
+      const id = ThreadId.make('aliased')
+
+      yield* fs.makeDirectory(opened)
+
+      yield* fs.makeDirectory(other)
+
+      yield* fs.symlink(opened, alias)
+
+      const locks = yield* makeThreadLocks(join(alias, 'threads.sqlite'))
+
+      yield* fs.remove(alias)
+
+      yield* fs.symlink(other, alias)
+
+      const refused = yield* locks.withThreadLock(
+        id,
+        Effect.flip(withThreadLock(join(opened, 'threads.sqlite'), id, Effect.void)),
+      )
+
+      expect(refused).toMatchObject({ threadId: id, reason: 'Busy' })
     }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds')),
   ))

@@ -2,7 +2,7 @@ import { RetriedFailure } from '@harness/contracts/thread-event'
 import { Clock, Duration, Effect, Option, Random, Schema } from 'effect'
 
 import type { ProviderError } from './model-provider.ts'
-import type { Streaming } from './run-response.ts'
+import type { Streaming } from './thread-control.ts'
 import type { ThreadStore } from './thread-store.ts'
 
 const steps = [Duration.seconds(2), Duration.seconds(8), Duration.seconds(30)]

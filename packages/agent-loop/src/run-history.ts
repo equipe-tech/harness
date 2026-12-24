@@ -13,6 +13,7 @@ type Cut = Pick<NonNullable<OperationalState['compaction']>, 'sequence' | 'first
 
 export class ArchivedIds<Id extends string> {
   readonly #fingerprints: BigUint64Array
+  #latest: { readonly id: Id; readonly found: boolean } | undefined
 
   constructor(ids: ReadonlySet<Id> | Uint8Array, previous?: ArchivedIds<Id>) {
     if (Predicate.isUint8Array(ids)) {
@@ -45,6 +46,14 @@ export class ArchivedIds<Id extends string> {
   }
 
   has(id: Id) {
+    if (this.#latest?.id !== id) {
+      this.#latest = { id, found: this.#search(id) }
+    }
+
+    return this.#latest.found
+  }
+
+  #search(id: Id) {
     const key = Bun.hash.wyhash(id)
     let low = 0
     let high = this.#fingerprints.length

@@ -6,6 +6,7 @@ import { BunFileSystem } from '@effect/platform-bun'
 import { InputId, ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect, FileSystem } from 'effect'
+import { Statement } from 'effect/sql'
 
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import { pendingInput } from './thread-projections.ts'
@@ -342,6 +343,82 @@ test('continues reading saved events when a live store loses its revision table'
         expect(yield* server.history.peek(thread)).toBeUndefined()
         expect(yield* readLabels).toEqual(['1:after'])
         expect(yield* server.history.peek(thread)).toBeUndefined()
+      }),
+    )
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
+
+test('a run reuses only a contiguous committed suffix and still sees external appends and edits', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+    const cursors: Array<unknown> = []
+
+    const trace: Statement.Transformer = (statement) => {
+      const [text, params] = statement.compile()
+
+      if (text.includes('CASE WHEN sequence >')) {
+        cursors.push(params[0])
+      }
+
+      return Effect.succeed(statement)
+    }
+
+    yield* withServerStore(
+      filename,
+      Effect.gen(function* () {
+        const store = yield* ThreadStore
+
+        using external = new Database(filename)
+
+        const insert = (sequence: number, text: string) =>
+          external.run(
+            'INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (?, ?, ?, 1)',
+            [thread, sequence, JSON.stringify(assistantText(text))],
+          )
+
+        const read = store.readForRun(thread).pipe(
+          Effect.map((events) => events.map(label)),
+          Effect.provideService(Statement.CurrentTransformer, trace),
+        )
+
+        yield* store.append(thread, assistantText('first'))
+
+        yield* store.readForRun(thread)
+
+        const item = { _tag: 'AssistantText' as const, text: 'local' }
+
+        yield* store.appendBatch(thread, [
+          { _tag: 'ItemCompleted', runId, responseId: ResponseId.make('second'), item },
+          assistantText('next'),
+        ])
+
+        item.text = 'changed by caller'
+
+        insert(4, 'external')
+
+        expect(yield* read).toEqual(['1:first', '2:local', '3:next', '4:external'])
+        expect(cursors).toEqual([3])
+
+        insert(5, 'between')
+
+        yield* store.append(thread, assistantText('last'))
+
+        expect((yield* read).slice(-2)).toEqual(['5:between', '6:last'])
+        expect(cursors).toEqual([3, 4])
+
+        yield* store.append(thread, assistantText('superseded'))
+
+        external.run('UPDATE thread_events SET payload = ? WHERE thread_id = ? AND sequence = 7', [
+          JSON.stringify(assistantText('newer')),
+          thread,
+        ])
+
+        expect((yield* read).at(-1)).toBe('7:newer')
+
+        yield* store.append(thread, assistantText('x'.repeat(8192)))
+
+        expect((yield* read).at(-1)?.length).toBe(8194)
+        expect(cursors.at(-1)).toBe(7)
       }),
     )
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))

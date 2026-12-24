@@ -11,7 +11,9 @@ import type {
   WorkspaceStartRow,
   WorkspaceThreadRow,
 } from './database-protocol.ts'
+import { readSchemaVersion } from './database-schema-version.ts'
 import {
+  priorTaskIndexes,
   workerProgressIndex,
   workerProgressPredicate,
   workerTaskProjection,
@@ -58,8 +60,6 @@ export const makeWorkerQueryCache = (): WorkerQueryCache => ({
   workspace: null,
 })
 
-const priorTaskIndexes = ['thread_events_task_waits', 'thread_events_task_progress']
-
 const openTaskRunsSql = `
   SELECT open.thread_id AS threadId, (
     SELECT sequence FROM thread_events WHERE thread_id = open.thread_id
@@ -73,7 +73,7 @@ const threadTaskProgressSql = `
   WITH progress AS MATERIALIZED (
     SELECT worker.value AS threadId, (
       SELECT sequence FROM thread_events
-      INDEXED BY thread_events_worker_progress
+      INDEXED BY thread_events_worker_progress_by_tag
       WHERE thread_id = worker.value AND ${workerProgressPredicate}
       ORDER BY sequence DESC LIMIT 1
     ) AS sequence
@@ -81,12 +81,6 @@ const threadTaskProgressSql = `
   )
   SELECT threadId, sequence FROM progress WHERE sequence IS NOT NULL ORDER BY threadId
 `
-
-const schemaVersion = (db: Database): number => {
-  const row = db.query<{ schema_version: number }, []>('PRAGMA schema_version').get()
-
-  return row?.schema_version ?? 0
-}
 
 const inspectTaskMode = (db: Database): TaskCache['mode'] => {
   const indexNames = [workerProgressIndex, ...priorTaskIndexes]
@@ -117,7 +111,7 @@ export const readTaskProgressWorker = (
   cache: WorkerQueryCache,
   threads: ReadonlyArray<ThreadId> | null,
 ): ReadonlyArray<TaskProgressRow> | null => {
-  const version = schemaVersion(db)
+  const version = readSchemaVersion(db)
 
   if (cache.task === null || cache.task.schemaVersion !== version) {
     cache.task = { schemaVersion: version, mode: inspectTaskMode(db) }
@@ -274,7 +268,7 @@ const buildThreadsSql = (tables: WorkspaceTables): string | null => {
 }
 
 const resolveWorkspaceCache = (db: Database, cache: WorkerQueryCache): WorkspaceCache => {
-  const version = schemaVersion(db)
+  const version = readSchemaVersion(db)
 
   if (cache.workspace !== null && cache.workspace.schemaVersion === version) {
     return cache.workspace

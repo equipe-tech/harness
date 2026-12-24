@@ -341,6 +341,18 @@ const readText = async (path: string, options: ReadOptions, signal: AbortSignal)
     throw new Error('Path is not a regular file.')
   }
 
+  if (info.size > 0 && info.size <= scanBatch) {
+    const bytes = await file.slice(0, scanBatch + 1).bytes()
+
+    signal.throwIfAborted()
+
+    if (bytes.length <= scanBatch) {
+      const window = new ReadWindow(options)
+
+      return window.finish(window.push(bytes) ? 'window' : 'eof')
+    }
+  }
+
   return readTextStream(file.slice(0, scanLimit + 1).stream(), options, signal)
 }
 

@@ -3,7 +3,35 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Deferred, Effect, Semaphore, TxReentrantLock } from 'effect'
 
 import type { CodeModeCells } from './code-mode-cells.ts'
-import type { Run, Streaming } from './run-response.ts'
+import type { ModelRequest, ProviderError } from './model-provider.ts'
+import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
+import type { makeToolPipeline } from './tool-pipeline.ts'
+
+export type Run = {
+  readonly id: RunId
+  readonly lock: TxReentrantLock.TxReentrantLock
+  readonly cancel: Deferred.Deferred<void>
+  readonly authorize: Effect.Effect<boolean, ThreadStoreError>
+  readonly done: Deferred.Deferred<void>
+  readonly callIds: Set<ToolCallId>
+}
+
+export type Streaming = {
+  readonly _tag: 'Streaming'
+  readonly run: Run
+  readonly request: ModelRequest
+  readonly rebuild: Effect.Effect<
+    { readonly request: ModelRequest; readonly history: ReadonlyArray<ThreadEvent> } | undefined,
+    ThreadStoreError | ProviderError
+  >
+  readonly pendingWorkers: ReadonlySet<ThreadId>
+  readonly stop: Deferred.Deferred<void>
+  readonly compactedForOverflow: boolean
+  readonly withheldForRejection: boolean
+  readonly retries: number
+  readonly startAt: number
+  readonly executeCall: ReturnType<typeof makeToolPipeline>
+}
 
 type Idle = { readonly _tag: 'Idle' }
 
@@ -61,7 +89,13 @@ export const closeInterruptedRun = Effect.fnUntraced(function* (
   yield* cells.closeRun({ threadId, runId: run.id }, cancelled ? 'Cancelled' : 'Interrupted')
 })
 
-export const makeRun = (id: RunId, history: ReadonlyArray<ThreadEvent>, done: Run['done']) =>
+export const makeRun = (
+  store: ThreadStore['Service'],
+  threadId: ThreadId,
+  id: RunId,
+  history: ReadonlyArray<ThreadEvent>,
+  done: Run['done'],
+) =>
   Effect.gen(function* () {
     const lock = yield* TxReentrantLock.make()
     const cancel = yield* Deferred.make<void>()
@@ -73,5 +107,12 @@ export const makeRun = (id: RunId, history: ReadonlyArray<ThreadEvent>, done: Ru
       }
     }
 
-    return { id, lock, cancel, callIds, done } satisfies Run
+    return {
+      id,
+      lock,
+      cancel,
+      callIds,
+      done,
+      authorize: Effect.suspend(() => store.isRunActive(threadId, id)),
+    } satisfies Run
   })

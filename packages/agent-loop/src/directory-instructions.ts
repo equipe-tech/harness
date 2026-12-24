@@ -1,4 +1,4 @@
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { dirname, join, normalize, relative, resolve, sep } from 'node:path'
 
 import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { InstructionFile, ThreadEvent } from '@harness/contracts/thread-event'
@@ -66,6 +66,19 @@ const boundedText = (bytes: Uint8Array, path: string) => {
 
 const inside = (root: string, path: string) => path === root || path.startsWith(`${root}${sep}`)
 
+const ancestors = (root: string, file: string, directory: boolean) => {
+  const found: Array<string> = []
+  let current = directory ? file : dirname(file)
+
+  while (current !== root && inside(root, current)) {
+    found.unshift(current)
+
+    current = dirname(current)
+  }
+
+  return found
+}
+
 export class DirectoryInstructions extends Context.Service<
   DirectoryInstructions,
   {
@@ -95,20 +108,55 @@ export class DirectoryInstructions extends Context.Service<
           }
 
           const info = yield* Effect.option(fs.stat(real.value))
-          const found: Array<string> = []
 
-          let current = Option.exists(info, ({ type }) => type === 'Directory')
-            ? real.value
-            : dirname(real.value)
+          return ancestors(
+            root,
+            real.value,
+            Option.exists(info, ({ type }) => type === 'Directory'),
+          )
+        })
 
-          while (current !== root && inside(root, current)) {
-            found.unshift(current)
+      const active = Ref.makeUnsafe(0)
+      const budget = () => Math.max(1, Math.floor(readConcurrency / Ref.getUnsafe(active)))
 
-            current = dirname(current)
+      const locations = Effect.fnUntraced(function* (
+        workingDirectory: string,
+        paths: ReadonlyArray<string>,
+      ) {
+        const rootPath = fs
+          .realPath(workingDirectory)
+          .pipe(Effect.orElseSucceed(() => resolve(workingDirectory)))
+
+        const [only] = paths
+
+        if (paths.length === 1 && only && budget() >= 3 && normalize(only).split(sep)[0] !== '..') {
+          const path = resolve(workingDirectory, only)
+
+          const [root, file, info] = yield* Effect.all(
+            [rootPath, Effect.option(fs.realPath(path)), Effect.option(fs.stat(path))],
+            { concurrency: 3 },
+          )
+
+          if (Option.isSome(file) && Option.isSome(info)) {
+            return {
+              root,
+              directories: ancestors(root, file.value, info.value.type === 'Directory'),
+            }
           }
 
-          return found
+          const missing = Option.isNone(file) && path === resolve(root, only)
+
+          return { root, directories: yield* directoriesTo(root, missing ? dirname(path) : only) }
+        }
+
+        const root = yield* rootPath
+
+        const chains = yield* Effect.forEach(paths, (path) => directoriesTo(root, path), {
+          concurrency: paths.length < 2 ? 1 : budget(),
         })
+
+        return { root, directories: [...new Set(chains.flat())] }
+      })
 
       const readInstructions = (root: string, directory: string) => {
         const file = join(directory, instructionFileName)
@@ -139,30 +187,17 @@ export class DirectoryInstructions extends Context.Service<
         )
       }
 
-      const active = Ref.makeUnsafe(0)
-
       const find = Effect.fnUntraced(function* (
         workingDirectory: string,
         paths: ReadonlyArray<string>,
       ) {
-        const root = yield* fs
-          .realPath(workingDirectory)
-          .pipe(Effect.orElseSucceed(() => resolve(workingDirectory)))
-
-        const running = yield* Ref.get(active)
-        const concurrency = Math.max(1, Math.floor(readConcurrency / running))
-
-        const chains = yield* Effect.forEach(paths, (path) => directoriesTo(root, path), {
-          concurrency: paths.length < 2 ? 1 : concurrency,
-        })
-
-        const directories = [...new Set(chains.flat())]
+        const { root, directories } = yield* locations(workingDirectory, paths)
 
         const files = yield* Effect.forEach(
           directories,
           (directory) => readInstructions(root, directory),
           {
-            concurrency: directories.length < 2 ? 1 : concurrency,
+            concurrency: directories.length < 2 ? 1 : budget(),
           },
         )
 
@@ -180,56 +215,67 @@ export class DirectoryInstructions extends Context.Service<
   )
 }
 
-const loadWith =
-  (
-    store: ThreadStore['Service'],
-    directories: ToolWorkingDirectory['Service'],
-    paths: ReturnType<typeof instructionPaths>,
-    instructions: DirectoryInstructions['Service'],
-  ) =>
-  (threadId: ThreadId, runId: RunId, events: ReadonlyArray<ThreadEvent>) =>
-    Effect.gen(function* () {
-      const { touched, delivered } = paths(events)
-
-      if (touched.length === 0) {
-        return []
-      }
-
-      const workingDirectory = yield* Effect.option(directories.forThread(threadId))
-
-      if (Option.isNone(workingDirectory)) {
-        return []
-      }
-
-      const found = yield* instructions.find(workingDirectory.value, touched)
-
-      const files = withinEventLimit(
-        found
-          .filter(({ path, text }) => delivered.get(path) !== text)
-          .map((file): InstructionFile => ({ ...file, changed: delivered.has(file.path) })),
-      )
-
-      return Arr.isArrayNonEmpty(files)
-        ? [yield* store.append(threadId, { _tag: 'InstructionsLoaded', runId, files })]
-        : []
-    })
-
-export type InstructionLoader = (
+const findInstructions = (
+  directories: ToolWorkingDirectory['Service'],
+  instructions: DirectoryInstructions['Service'],
   threadId: ThreadId,
-  runId: RunId,
-  events: ReadonlyArray<ThreadEvent>,
-) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
+  { touched, delivered }: ReturnType<ReturnType<typeof instructionPaths>>,
+) =>
+  Effect.gen(function* () {
+    const workingDirectory = yield* Effect.option(directories.forThread(threadId))
 
-export const instructionLoader = (
+    if (Option.isNone(workingDirectory)) {
+      return []
+    }
+
+    const found = yield* instructions.find(workingDirectory.value, touched)
+
+    return withinEventLimit(
+      found
+        .filter(({ path, text }) => delivered.get(path) !== text)
+        .map((file): InstructionFile => ({ ...file, changed: delivered.has(file.path) })),
+    )
+  })
+
+export const instructionLoader = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   directories: ToolWorkingDirectory['Service'],
   fileOperations: FileOperations,
-) =>
-  Effect.map(
-    Effect.serviceOption(DirectoryInstructions),
-    Option.match({
-      onNone: () => () => Effect.succeed<ReadonlyArray<ThreadEvent>>([]),
-      onSome: (instructions) =>
-        loadWith(store, directories, instructionPaths(fileOperations), instructions),
-    }),
-  )
+) {
+  const instructions = Option.getOrUndefined(yield* Effect.serviceOption(DirectoryInstructions))
+  const paths = instructionPaths(fileOperations)
+
+  const lookup = (threadId: ThreadId, events: ReadonlyArray<ThreadEvent>) => {
+    if (!instructions) {
+      return
+    }
+
+    const window = paths(events)
+
+    return window.touched.length
+      ? findInstructions(directories, instructions, threadId, window)
+      : undefined
+  }
+
+  const load = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    runId: RunId,
+    events: ReadonlyArray<ThreadEvent>,
+    staged = false,
+    prepared?: ReadonlyArray<InstructionFile>,
+  ): Effect.fn.Return<ReadonlyArray<ThreadEvent>, ThreadStoreError> {
+    const files = prepared ?? (yield* lookup(threadId, events) ?? Effect.succeed([]))
+
+    if (!Arr.isReadonlyArrayNonEmpty(files)) {
+      return []
+    }
+
+    const event = { _tag: 'InstructionsLoaded', runId, files } as const
+
+    return staged ? yield* store.stage(threadId, [event]) : [yield* store.append(threadId, event)]
+  })
+
+  return Object.assign(load, { lookup })
+})
+
+export type InstructionLoader = Effect.Success<ReturnType<typeof instructionLoader>>

@@ -35,15 +35,17 @@ const access = (filename: string, sql: string) => {
 }
 
 test.each([
-  ['Immediate', 'ok'],
-  ['Exclusive', 'SQLITE_BUSY'],
+  ['Immediate', 'ok', 'retained', 16],
+  ['Immediate', 'ok', 'grouped', 0],
+  ['Exclusive', 'SQLITE_BUSY', 'retained', 16],
+  ['Exclusive', 'SQLITE_BUSY', 'grouped', 0],
 ] as const)(
-  '%s excludes writers through contention, detach and slot reuse without initializing lock files',
-  async (mode, reader) => {
-    const reserve = makeFileReservations()[mode]
-    const first = join(directory, `${mode}-first`)
-    const second = join(directory, `${mode}-second`)
-    const existing = join(directory, `${mode}-existing`)
+  '%s reservations (readers: %s, %s) exclude writers through contention, detach and slot reuse without initializing lock files',
+  async (mode, reader, kind, retained) => {
+    const reserve = makeFileReservations(undefined, retained)[mode]
+    const first = join(directory, `${mode}-${kind}-first`)
+    const second = join(directory, `${mode}-${kind}-second`)
+    const existing = join(directory, `${mode}-${kind}-existing`)
     const read = 'SELECT * FROM sqlite_schema'
 
     {
@@ -113,7 +115,7 @@ test('returning slots across groups keeps every other activity lock exclusive', 
     return
   }
 
-  const reserve = makeFileReservations().Exclusive
+  const reserve = makeFileReservations(undefined, 0).Exclusive
 
   const pairs = Array.from(
     { length: 12 },
@@ -186,7 +188,7 @@ test('four locks share two connections and refill a slot after the attachment li
     }
 
     return db
-  }).Exclusive
+  }, 0).Exclusive
 
   const held: Array<() => void> = []
 

@@ -1,9 +1,21 @@
 import { Database, SQLiteError } from 'bun:sqlite'
 import { dirname } from 'node:path'
 
-import { Clock, Context, Data, Duration, Effect, FileSystem, Layer, Semaphore } from 'effect'
+import {
+  Clock,
+  Context,
+  Data,
+  Duration,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Semaphore,
+} from 'effect'
 
 import { makeFileReservations } from './file-reservations.ts'
+import type { LockMode } from './lock-connection.ts'
+import { closeIdleConnection } from './retained-locks.ts'
 
 class SqliteFileLockError extends Data.TaggedError('SqliteFileLockError')<{
   readonly reason: 'Timeout' | 'Failed'
@@ -60,7 +72,15 @@ const makeFileLock = Effect.fnUntraced(function* (
   const timeout = Duration.toMillis(wait)
   let opened: Database | undefined
 
-  yield* Effect.addFinalizer(() => Effect.sync(() => opened?.close()))
+  const close = () => {
+    closeIdleConnection(filename)
+
+    opened?.close()
+
+    opened = undefined
+  }
+
+  yield* Effect.addFinalizer(() => Effect.sync(close))
 
   const directory = fs
     .makeDirectory(dirname(filename), { recursive: true, mode: 0o700 })
@@ -81,13 +101,7 @@ const makeFileLock = Effect.fnUntraced(function* (
 
   const rollback = (target: Database) =>
     Effect.try({ try: () => target.run('ROLLBACK'), catch: lockFailed }).pipe(
-      Effect.catch(() =>
-        Effect.sync(() => {
-          target.close(false)
-
-          opened = undefined
-        }),
-      ),
+      Effect.catch(() => Effect.sync(close)),
       Effect.asVoid,
     )
 
@@ -151,7 +165,7 @@ export class SqliteFileLock extends Context.Service<SqliteFileLock, SqliteFileLo
 
   static readonly hold = <A, E, R>(
     filename: string,
-    mode: 'Immediate' | 'Exclusive',
+    mode: LockMode,
     task: Effect.Effect<A, E, R>,
   ): Effect.Effect<A, E | SqliteFileLockError, R | FileSystem.FileSystem> =>
     Effect.flatMap(SqliteFileLock, (lock) => lock.exclusive(() => task)).pipe(
@@ -162,38 +176,27 @@ export class SqliteFileLock extends Context.Service<SqliteFileLock, SqliteFileLo
       ),
     )
 
-  static readonly makeReservations = () => {
-    const reservations = makeFileReservations()
-
-    return <A, E, R>(
-      filename: string,
-      mode: keyof typeof reservations,
-      task: Effect.Effect<A, E, R>,
-    ) =>
-      Effect.uninterruptibleMask((restore) =>
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem
-
-          yield* fs
-            .makeDirectory(dirname(filename), { recursive: true, mode: 0o700 })
-            .pipe(Effect.mapError(lockFailed))
-
-          const release = yield* Effect.try(() => reservations[mode](filename)).pipe(
+  static readonly makeReservations = Effect.acquireRelease(
+    Effect.sync(() => makeFileReservations()),
+    (reservations) => Effect.sync(reservations.close),
+  ).pipe(
+    Effect.map((reservations) => ({
+      claim: Option.liftThrowable(reservations.claim),
+      hold: <A, E, R>(filename: string, mode: LockMode, task: Effect.Effect<A, E, R>) =>
+        Effect.uninterruptibleMask((restore) =>
+          Effect.try(() => reservations[mode](filename)).pipe(
             Effect.orElseSucceed(() => undefined),
-          )
-
-          if (!release) {
-            return yield* restore(SqliteFileLock.hold(filename, mode, task))
-          }
-
-          const exit = yield* Effect.exit(restore(task))
-
-          yield* Effect.try({ try: release, catch: lockFailed })
-
-          return yield* exit
-        }),
-      )
-  }
+            Effect.flatMap((release) =>
+              release
+                ? Effect.flatMap(Effect.exit(restore(task)), (exit) =>
+                    Effect.andThen(Effect.try({ try: release, catch: lockFailed }), exit),
+                  )
+                : restore(SqliteFileLock.hold(filename, mode, task)),
+            ),
+          ),
+        ),
+    })),
+  )
 
   static isActive(filename: string) {
     return Effect.gen(function* () {
@@ -205,6 +208,8 @@ export class SqliteFileLock extends Context.Service<SqliteFileLock, SqliteFileLo
 
       return yield* Effect.try({
         try: () => {
+          closeIdleConnection(filename)
+
           using database = new Database(filename, { readonly: true })
 
           database.run('PRAGMA busy_timeout = 0')

@@ -18,6 +18,15 @@ export const lifecycleEvent = (
   sql: SqlClient.SqlClient,
   payload: Statement.Fragment = sql`payload`,
 ) => sql`
+  CASE WHEN json_valid(${payload}) THEN
+    CASE json_extract(${payload}, '$._tag') ${sql.literal(eventTagCases(runLifecycleTags))} ELSE 0 END
+  ELSE 1 END
+`
+
+export const previousLifecycleEvent = (
+  sql: SqlClient.SqlClient,
+  payload: Statement.Fragment = sql`payload`,
+) => sql`
   CASE WHEN json_valid(${payload}) THEN json_extract(${payload}, '$._tag') IN (${sql.literal(lifecycleTagList)}) ELSE 1 END
 `
 

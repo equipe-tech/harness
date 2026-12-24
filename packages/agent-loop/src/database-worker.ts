@@ -1,6 +1,7 @@
 import { constants, Database } from 'bun:sqlite'
 import type { SQLQueryBindings } from 'bun:sqlite'
 
+import { makeWalCheckpoint } from './database-checkpoint.ts'
 import { projectionIntervalMs, serializeSqlError } from './database-protocol.ts'
 import type {
   Lookup,
@@ -12,6 +13,7 @@ import type {
   WorkerResponse,
   WorkspaceSnapshotData,
 } from './database-protocol.ts'
+import { makeQueryText } from './database-query-text.ts'
 import { appendEvents } from './database-worker-append.ts'
 import {
   makeWorkerQueryCache,
@@ -19,38 +21,19 @@ import {
   readWorkspaceCheckpoint,
   readWorkspaceSnapshotWorker,
 } from './database-worker-queries.ts'
+import {
+  isBusyError,
+  makeWriterAdmission,
+  writerBusyTimeoutMs,
+} from './database-writer-admission.ts'
 import { makeProjectionProbe } from './projection-probe.ts'
 import { makeProjectionVersion } from './projection-revisions.ts'
+import { readThreadAdmission } from './thread-admission-query.ts'
 
 declare const self: Worker
 
 const reusableWalBytes = 8 * 1024 * 1024
-const writerBusyTimeoutMs = 5000
 const readerBusyTimeoutMs = 250
-
-const isBusyError = (cause: unknown): boolean => {
-  if (typeof cause !== 'object' || cause === null) {
-    return false
-  }
-
-  const code = 'code' in cause ? cause.code : undefined
-
-  if (
-    typeof code === 'string' &&
-    (code.startsWith('SQLITE_BUSY') || code.startsWith('SQLITE_LOCKED'))
-  ) {
-    return true
-  }
-
-  const errno = 'errno' in cause ? cause.errno : undefined
-
-  return typeof errno === 'number' && ((errno & 0xff) === 5 || (errno & 0xff) === 6)
-}
-
-const pause = (ms: number) =>
-  new Promise<void>((resolve) => {
-    setTimeout(resolve, ms)
-  })
 
 const enableWal = async (db: Database, busyTimeoutMs: number) => {
   const deadline = performance.now() + busyTimeoutMs
@@ -69,7 +52,7 @@ const enableWal = async (db: Database, busyTimeoutMs: number) => {
         throw error
       }
 
-      await pause(10)
+      await Bun.sleep(10)
     }
   }
 
@@ -87,11 +70,7 @@ const createConnection = ({ filename, readonly }: WorkerInit): Database => {
     return new Database(filename, flags)
   }
 
-  return new Database(filename, {
-    readonly,
-    readwrite: !readonly,
-    create: !readonly,
-  })
+  return new Database(filename, { readonly, readwrite: !readonly, create: !readonly })
 }
 
 const openDatabase = async (init: WorkerInit): Promise<Database> => {
@@ -118,35 +97,6 @@ const openDatabase = async (init: WorkerInit): Promise<Database> => {
     db.close()
 
     throw error
-  }
-}
-
-const beginImmediate = async (db: Database) => {
-  const deadline = performance.now() + writerBusyTimeoutMs
-  let attempt = 0
-
-  db.run('PRAGMA busy_timeout = 0')
-
-  try {
-    while (true) {
-      try {
-        db.run('BEGIN IMMEDIATE')
-
-        return
-      } catch (error) {
-        if (!isBusyError(error) || performance.now() >= deadline) {
-          throw error
-        }
-
-        const delayMs = attempt < 8 ? 1 : Math.min(2 ** (attempt - 7), 16)
-
-        attempt += 1
-
-        await pause(delayMs)
-      }
-    }
-  } finally {
-    db.run(`PRAGMA busy_timeout = ${writerBusyTimeoutMs}`)
   }
 }
 
@@ -195,15 +145,22 @@ const lookup = (db: Database, request: Lookup): LookupResult => {
   }
 }
 
+type ActiveDatabase = {
+  readonly db: Database
+  readonly init: WorkerInit
+  readonly queries: ReturnType<typeof makeQueryText>
+  readonly checkpoint: ReturnType<typeof makeWalCheckpoint>
+  readonly admission: ReturnType<typeof makeWriterAdmission>
+}
+
 const executeRows = async (
-  db: Database,
-  readonly: boolean,
+  { db, init: { readonly }, admission }: ActiveDatabase,
   text: string,
   params: ReadonlyArray<unknown>,
   safeIntegers: boolean,
 ): Promise<ReadonlyArray<object>> => {
   if (!readonly && params.length === 0 && text.trim() === 'BEGIN IMMEDIATE') {
-    await beginImmediate(db)
+    await admission.begin()
 
     return []
   }
@@ -212,14 +169,13 @@ const executeRows = async (
 }
 
 const executeValues = async (
-  db: Database,
-  readonly: boolean,
+  { db, init: { readonly }, admission }: ActiveDatabase,
   text: string,
   params: ReadonlyArray<unknown>,
   safeIntegers: boolean,
 ): Promise<ReadonlyArray<ReadonlyArray<unknown>>> => {
   if (!readonly && params.length === 0 && text.trim() === 'BEGIN IMMEDIATE') {
-    await beginImmediate(db)
+    await admission.begin()
 
     return []
   }
@@ -231,7 +187,7 @@ const executeValues = async (
   return statement.values(...toSqlBindings(params))
 }
 
-let active: { readonly db: Database; readonly init: WorkerInit } | undefined
+let active: ActiveDatabase | undefined
 let openError: SerializedSqlError | null = null
 const queryCache = makeWorkerQueryCache()
 let projectionVersion: ReturnType<typeof makeProjectionVersion>
@@ -354,20 +310,33 @@ const readLookups = (
   }
 }
 
+const opened = () => (openError === null ? active : undefined)
+
+const openFailure = (id: number): WorkerResponse => ({
+  id,
+  _tag: 'Error',
+  error: openError ?? serializeSqlError('Database worker not initialized', 'connect'),
+})
+
+const readAdmissions = (
+  db: Database,
+  { id, group }: Extract<WorkerRequest, { readonly _tag: 'ThreadAdmission' }>,
+): WorkerResponse => ({
+  id,
+  _tag: 'ThreadAdmission',
+  value: group.map((member) => readThreadAdmission(db, member)),
+})
+
 const dispatchRequest = async (request: WorkerRequest): Promise<WorkerResponse> => {
-  if (openError !== null) {
-    return { id: request.id, _tag: 'Error', error: openError }
+  const current = opened()
+
+  if (!current) {
+    return openFailure(request.id)
   }
 
-  if (!active) {
-    return {
-      id: request.id,
-      _tag: 'Error',
-      error: serializeSqlError('Database worker not initialized', 'connect'),
-    }
-  }
+  const { db, init, checkpoint, queries, admission } = current
 
-  const { db, init } = active
+  admission.prepare(request)
 
   switch (request._tag) {
     case 'Close':
@@ -380,14 +349,15 @@ const dispatchRequest = async (request: WorkerRequest): Promise<WorkerResponse> 
       return { id: request.id, _tag: 'Closed' }
     case 'Lookups':
       return readLookups(db, init.readonly, request)
+    case 'ThreadAdmission':
+      return readAdmissions(db, request)
     case 'Query':
       return {
         id: request.id,
         _tag: 'Query',
         value: await executeRows(
-          db,
-          init.readonly,
-          request.text,
+          current,
+          queries.decode(request.id, request.text),
           request.params,
           request.safeIntegers,
         ),
@@ -396,13 +366,7 @@ const dispatchRequest = async (request: WorkerRequest): Promise<WorkerResponse> 
       return {
         id: request.id,
         _tag: 'Values',
-        value: await executeValues(
-          db,
-          init.readonly,
-          request.text,
-          request.params,
-          request.safeIntegers,
-        ),
+        value: await executeValues(current, request.text, request.params, request.safeIntegers),
       }
     case 'TaskProgress':
     case 'WorkspaceSnapshot':
@@ -411,19 +375,45 @@ const dispatchRequest = async (request: WorkerRequest): Promise<WorkerResponse> 
       return {
         id: request.id,
         _tag: 'Append',
-        value: await appendEvents(db, request.group, beginImmediate),
+        ...(await appendEvents(db, request.group, admission.begin, checkpoint)),
       }
   }
 }
 
 let monitoring: ReturnType<typeof setInterval> | undefined
 
+const replyToRequest = async (message: WorkerRequest) => {
+  let reply: WorkerResponse
+
+  try {
+    active?.checkpoint?.before(message)
+
+    reply = await dispatchRequest(message)
+
+    self.postMessage(reply)
+  } catch (error) {
+    reply = { id: message.id, _tag: 'Error', error: serializeSqlError(error, 'execute') }
+
+    self.postMessage(reply)
+  }
+
+  active?.checkpoint?.observe(message, reply)
+}
+
 const handleInbound = async (message: WorkerInbound) => {
   if (message._tag === 'Init') {
     try {
       const database = await openDatabase(message)
 
-      active = { db: database, init: message }
+      const checkpoint = message.readonly ? undefined : makeWalCheckpoint(database)
+
+      active = {
+        db: database,
+        init: message,
+        checkpoint,
+        queries: makeQueryText(),
+        admission: makeWriterAdmission(database, checkpoint !== undefined),
+      }
 
       projectionVersion = makeProjectionVersion(database, (db) =>
         readWorkspaceCheckpoint(db, queryCache),
@@ -449,17 +439,7 @@ const handleInbound = async (message: WorkerInbound) => {
     return
   }
 
-  try {
-    self.postMessage(await dispatchRequest(message))
-  } catch (error) {
-    const reply: WorkerResponse = {
-      id: message.id,
-      _tag: 'Error',
-      error: serializeSqlError(error, 'execute'),
-    }
-
-    self.postMessage(reply)
-  }
+  await replyToRequest(message)
 }
 
 let queue = Promise.resolve()

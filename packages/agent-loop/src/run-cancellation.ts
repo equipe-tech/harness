@@ -1,10 +1,13 @@
 import { RunId } from '@harness/contracts/ids'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import { Context, Effect, Option, Ref } from 'effect'
+import { Context, Deferred, Effect, Option, Ref } from 'effect'
 
+import type { CodeModeCells } from './code-mode-cells.ts'
 import { recoverRun } from './run-recovery.ts'
 import { closeOpenTasks } from './task-delegation.ts'
+import type { Run } from './thread-control.ts'
+import type { ThreadControl } from './thread-control.ts'
 import { activeRun, isQueuedInput } from './thread-projections.ts'
 import { projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
@@ -46,6 +49,30 @@ const commitCancellation = (
 
     return result
   })
+
+export const stopCurrentRun = (control: ThreadControl) =>
+  Effect.sync(() => {
+    const { phase } = control
+
+    if ('stop' in phase) {
+      Deferred.doneUnsafe(phase.run.cancel, Effect.void)
+
+      Deferred.doneUnsafe(phase.stop, Effect.void)
+    }
+  })
+
+const cancelTools = (run: Run) => Effect.asVoid(Deferred.succeed(run.cancel, undefined))
+
+export const closeCancelledRun = (cells: CodeModeCells['Service'], threadId: ThreadId, run: Run) =>
+  Effect.andThen(cancelTools(run), cells.closeRun({ threadId, runId: run.id }, 'Cancelled'))
+
+export const stopPausedRun = (
+  store: ThreadStore['Service'],
+  cells: CodeModeCells['Service'],
+  threadId: ThreadId,
+  run: Run,
+) =>
+  Effect.andThen(store.recover(threadId, cancelTools(run)), closeCancelledRun(cells, threadId, run))
 
 export const recordRunCancellation = (
   store: ThreadStore['Service'],

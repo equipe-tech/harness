@@ -124,11 +124,38 @@ export const followHistory = (previous: History | undefined, next: History) => {
   publish(next, extend(base ?? undefined, next))
 }
 
-export const appendHistory = (history: History, added: History) => {
-  if (added.length === 0) {
-    return history
+const continuedFrom = (source: History, history: History, added: History) => {
+  if (nearestAncestor(source, history.length) !== history) {
+    return false
   }
 
+  for (let index = history.length; index < source.length; index += 1) {
+    if (source[index] !== added[index - history.length]) {
+      return false
+    }
+  }
+
+  return true
+}
+
+const continuation = (history: History, added: History) => {
+  for (let index = added.length - 1; index >= 0; index -= 1) {
+    const event = added[index]
+    const source = event === undefined ? undefined : tails.get(event)?.source.deref()
+
+    if (
+      source?.length === history.length + index + 1 &&
+      snapshots.get(source) &&
+      continuedFrom(source, history, added)
+    ) {
+      return source
+    }
+  }
+
+  return undefined
+}
+
+const extendWith = (history: History, added: History) => {
   const events = history.concat(added)
   const source = snapshots.get(history)
 
@@ -141,6 +168,22 @@ export const appendHistory = (history: History, added: History) => {
   }
 
   return events
+}
+
+export const appendHistory = (history: History, added: History) => {
+  if (added.length === 0) {
+    return history
+  }
+
+  const known = snapshots.get(history) ? continuation(history, added) : undefined
+
+  if (known === undefined) {
+    return extendWith(history, added)
+  }
+
+  const rest = known.length - history.length
+
+  return rest === added.length ? known : extendWith(known, added.slice(rest))
 }
 
 export const historySnapshot = (history: History): HistorySnapshot | undefined => {

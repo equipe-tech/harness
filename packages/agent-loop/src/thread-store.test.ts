@@ -152,14 +152,23 @@ test('worker recovery upgrades old indexes to cover background reads before the 
       ('closed', 1, '{"_tag":"TaskFinished","runId":"run","toolCallId":"call"}', 102),
       ('closed', 2, '{"_tag":"RunEnded","runId":"run"}', 103)`)
 
+    db.run(`CREATE INDEX thread_events_cell_lifecycle ON thread_events (thread_id)
+      WHERE CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
+        IN ('CellStarted', 'CellEnded', 'RunCancelled', 'RunEnded') END`)
+
     const open = yield* readOpenTaskRuns(filename)
     const columns = db.query('SELECT name FROM pragma_index_info(?) ORDER BY seqno')
 
     return {
       open,
-      progress: columns.values('thread_events_worker_progress').flat(),
-      lifecycle: columns.values('thread_events_lifecycle').flat(),
+      progress: columns.values('thread_events_worker_progress_by_tag').flat(),
+      lifecycle: columns.values('thread_events_lifecycle_by_tag').flat(),
       activity: columns.values('thread_events_activity_time').flat(),
+      retired: db
+        .query(`SELECT name FROM sqlite_schema WHERE type = 'index'
+        AND name IN ('thread_events_worker_progress', 'thread_events_lifecycle', 'thread_events_cell_lifecycle')`)
+        .values(),
+      cells: columns.values('thread_events_cell_lifecycle_by_tag').flat(),
     }
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
 
@@ -168,6 +177,8 @@ test('worker recovery upgrades old indexes to cover background reads before the 
     progress: ['thread_id', 'sequence', null, 'payload'],
     lifecycle: ['thread_id', 'sequence', 'recorded_at', 'payload'],
     activity: [],
+    retired: [],
+    cells: ['thread_id', null, null],
   })
 })
 

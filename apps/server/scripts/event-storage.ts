@@ -186,7 +186,9 @@ export const appendBatch = async (db: Database, format: StorageFormat, batch: St
 
   const { events, recordedAt } = batch
 
-  const [result] = await appendEvents(db, [{ threadId: thread, events, recordedAt }], begin)
+  const {
+    value: [result],
+  } = await appendEvents(db, [{ threadId: thread, events, recordedAt }], begin)
 
   if (result?._tag !== 'Committed') {
     throw new Error('Current writer rejected batch')

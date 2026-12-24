@@ -1,24 +1,26 @@
-import { dirname, join } from 'node:path'
+import { dirname } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop, CommandSessionRecovery } from '@harness/agent-loop/agent-loop'
 import { ModelSettings } from '@harness/agent-loop/model-provider'
 import {
+  AdmittedSchema,
   batchThreadLookup,
-  canonicalDatabase,
+  savedThreadSql,
+  serverDatabase,
   threadDatabaseReader,
   threadDatabaseWriter,
 } from '@harness/agent-loop/thread-database'
+import type { SavedThreadRow } from '@harness/agent-loop/thread-database'
 import { runLifecycleTags } from '@harness/agent-loop/thread-status'
 import { lifecycleEvent, ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { ThreadSettings } from '@harness/contracts/thread-settings'
-import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
 import { closeLostCommandSessions } from '@harness/tools/command-session-closure'
 import { CommandSessions } from '@harness/tools/command-sessions'
-import { Context, Data, Effect, FileSystem, Layer, Option, Schema } from 'effect'
+import { Context, Duration, Effect, FileSystem, Layer, Option, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { observeRun } from './run-observation.ts'
@@ -128,19 +130,25 @@ const findStoredThread = (sql: SqlClient.SqlClient) =>
   SqlSchema.findOneOption({
     Request: ThreadId,
     Result: SavedThread,
-    execute: (id) => sql`
-    SELECT cwd, system_prompt AS systemPrompt, model, thinking, speed, account, coordinator,
-      project, archived_at AS archivedAt
-    FROM threads WHERE id = ${id}
-  `,
+    execute: (id) => sql.unsafe(savedThreadSql, [id]),
   })
 
-export const readStoredThread = (filename: string, id: ThreadId) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient
+const decodeThread = Schema.decodeUnknownEffect(SavedThread)
 
-    return yield* findStoredThread(sql)(id).pipe(batchThreadLookup)
-  }).pipe(Effect.provide(threadDatabaseReader(filename)))
+export const savedThreadFrom = (row: SavedThreadRow | undefined) =>
+  row === undefined ? Effect.succeedNone : Effect.asSome(decodeThread(row))
+
+export const readStoredThread = (filename: string, id: ThreadId) => {
+  const read = (sql: SqlClient.SqlClient) => findStoredThread(sql)(id).pipe(batchThreadLookup)
+
+  return Effect.flatMap(serverDatabase(filename), (active) =>
+    active
+      ? read(active.reader)
+      : Effect.flatMap(SqlClient.SqlClient, read).pipe(
+          Effect.provide(threadDatabaseReader(filename)),
+        ),
+  )
+}
 
 const OpenWorker = Schema.Struct({ worker: ThreadId, coordinator: ThreadId })
 
@@ -178,8 +186,9 @@ export const readOpenWorkers = (filename: string) =>
     })()
   }).pipe(Effect.provide(threadDatabaseReader(filename)))
 
-const makeThreadCatalog = Effect.gen(function* () {
+const makeThreadCatalog = Effect.fnUntraced(function* (filename: string) {
   const sql = yield* SqlClient.SqlClient
+  const reader = (yield* serverDatabase(filename))?.reader
   const output = yield* ToolOutputSpill
 
   yield* migrateThreadCatalog(sql)
@@ -210,7 +219,7 @@ const makeThreadCatalog = Effect.gen(function* () {
 
   const settings = storedThreadSettings(sql)
   const workspaceSettings = storedWorkspaceSettings(sql)
-  const savedProjects = storedProjects(sql)
+  const savedProjects = storedProjects(sql, reader)
   const { record, branches } = storedThreadBranches(sql)
 
   return ThreadCatalog.of({
@@ -295,7 +304,7 @@ const makeThreadCatalog = Effect.gen(function* () {
     archives: storedThreadArchives(sql),
     branches,
     deletions: storedThreadDeletions(sql, output.purge),
-    organization: storedThreadOrganization(sql),
+    organization: storedThreadOrganization(sql, reader),
   })
 })
 
@@ -309,7 +318,7 @@ export const threadCatalogLayer = (filename: string) =>
 
       yield* fs.chmod(directory, 0o700)
 
-      return Layer.effect(ThreadCatalog, makeThreadCatalog).pipe(
+      return Layer.effect(ThreadCatalog, makeThreadCatalog(filename)).pipe(
         Layer.provide(ToolOutputSpill.forDatabase(filename)),
         Layer.provide(threadDatabaseWriter(filename)),
       )
@@ -321,80 +330,14 @@ export const threadCatalogLayer = (filename: string) =>
     ),
   )
 
-export class ThreadLockError extends Data.TaggedError('ThreadLockError')<{
-  readonly threadId: ThreadId
-  readonly reason: 'Busy' | 'Unavailable'
-}> {
-  override get message() {
-    return this.reason === 'Busy'
-      ? `Thread ${this.threadId} is already open in another harness process.`
-      : `Could not lock thread ${this.threadId}.`
-  }
-}
-
-const threadLocksDirectory = (filename: string) =>
-  canonicalDatabase(filename).pipe(
-    Effect.map((database) => join(dirname(database), 'thread-locks')),
-  )
-
-const threadLockPath = (directory: string, threadId: ThreadId) => {
-  const key = new Bun.CryptoHasher('sha256').update(threadId).digest('hex')
-
-  return join(directory, `${key}.lock`)
-}
-
-const threadActivityPath = (directory: string, threadId: ThreadId) =>
-  `${threadLockPath(directory, threadId)}.active`
-
-const threadLock =
-  (mode: 'Immediate' | 'Exclusive', hold = SqliteFileLock.hold) =>
-  <A, E, R>(filename: string, threadId: ThreadId, run: Effect.Effect<A, E, R>) =>
-    Effect.gen(function* () {
-      const directory = yield* threadLocksDirectory(filename)
-
-      const path =
-        mode === 'Immediate'
-          ? threadLockPath(directory, threadId)
-          : threadActivityPath(directory, threadId)
-
-      const result = yield* hold(path, mode, Effect.result(run)).pipe(
-        Effect.mapError(
-          ({ reason }) =>
-            new ThreadLockError({
-              threadId,
-              reason: reason === 'Timeout' && mode === 'Immediate' ? 'Busy' : 'Unavailable',
-            }),
-        ),
-      )
-
-      return yield* Effect.fromResult(result)
-    })
-
-export const withThreadLock = threadLock('Immediate')
-export const trackThreadRun = threadLock('Exclusive')
-
-export const makeThreadLocks = () => {
-  const hold = SqliteFileLock.makeReservations()
-
-  return {
-    withThreadLock: threadLock('Immediate', hold),
-    trackThreadRun: threadLock('Exclusive', hold),
-  }
-}
-
-const checkRun = (directory: string) => (threadId: ThreadId) =>
-  SqliteFileLock.isActive(threadActivityPath(directory, threadId))
-
-export const threadRunIsLive = (filename: string, threadId: ThreadId) =>
-  threadLocksDirectory(filename).pipe(Effect.flatMap((directory) => checkRun(directory)(threadId)))
-
-export const threadRunProbe = Effect.fnUntraced(function* (filename: string) {
-  const fs = yield* FileSystem.FileSystem
-  const directory = yield* threadLocksDirectory(filename)
-  const exists = yield* fs.exists(directory).pipe(Effect.orElseSucceed(() => true))
-
-  return exists ? checkRun(directory) : undefined
-})
+export {
+  makeThreadLocks,
+  ThreadLockError,
+  threadRunIsLive,
+  threadRunProbe,
+  trackThreadRun,
+  withThreadLock,
+} from './thread-locks.ts'
 
 export { readThreadMemory } from './memory-reader.ts'
 
@@ -414,19 +357,36 @@ export const runtimeConfiguration = (
   ...(typeof thread.account === 'string' && { preferredAccount: thread.account }),
 })
 
-export const makeThreadRuntime = (filename: string, loop: RuntimeLoop = workLoop) => {
-  const observe = Layer.build(observeRun.pipe(Layer.provide(ThreadStore.sqlite(filename))))
-  const spill = Layer.build(ToolOutputSpill.forDatabase(filename))
+export const makeThreadRuntime = Effect.fnUntraced(function* (
+  filename: string,
+  loop: RuntimeLoop = workLoop,
+) {
+  const scope = yield* Effect.scope
+  const store = Layer.build(ThreadStore.sqlite(filename))
   const storage = Layer.build(runStorage(filename))
 
-  return Effect.fnUntraced(function* (cwd: string, configuration: typeof ModelSettings.Service) {
-    const observed = yield* observe
+  const spill = yield* Layer.buildWithScope(ToolOutputSpill.forDatabase(filename), scope).pipe(
+    Effect.cachedWithTTL((exit) => (exit._tag === 'Success' ? Duration.infinity : 0)),
+  )
+
+  const open = Effect.fnUntraced(function* (admitted?: typeof AdmittedSchema.Service) {
+    const opened = yield* Effect.provideService(store, AdmittedSchema, admitted)
+
+    return Context.mergeAll(opened, yield* spill, yield* storage)
+  })
+
+  const start = Effect.fnUntraced(function* (
+    opened: Effect.Success<ReturnType<typeof open>>,
+    cwd: string,
+    configuration: typeof ModelSettings.Service,
+  ) {
+    const observed = yield* Layer.build(observeRun).pipe(Effect.provideContext(opened))
 
     const sessions = Context.make(ThreadStore, Context.get(observed, ThreadStore)).pipe(
       Context.add(CommandSessions, yield* CommandSessions),
     )
 
-    const services = Context.mergeAll(observed, yield* storage, yield* spill).pipe(
+    const services = Context.merge(opened, observed).pipe(
       Context.add(CommandSessionRecovery, (threadId, open) =>
         Effect.provideContext(closeLostCommandSessions(threadId, open), sessions),
       ),
@@ -436,11 +396,20 @@ export const makeThreadRuntime = (filename: string, loop: RuntimeLoop = workLoop
 
     return Context.add(observed, AgentLoop, yield* Effect.provideContext(loop, services))
   })
-}
+
+  return { open, start }
+})
 
 export const harnessRuntimeLayer = (
   filename: string,
   cwd: string,
   configuration: typeof ModelSettings.Service,
   loop?: RuntimeLoop,
-) => Layer.effectContext(makeThreadRuntime(filename, loop)(cwd, configuration))
+) =>
+  Layer.effectContext(
+    Effect.gen(function* () {
+      const { open, start } = yield* makeThreadRuntime(filename, loop)
+
+      return yield* start(yield* open(), cwd, configuration)
+    }),
+  )

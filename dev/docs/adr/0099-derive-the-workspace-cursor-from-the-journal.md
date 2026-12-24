@@ -43,3 +43,5 @@ An older version finds unknown journal definitions when it opens the database. I
 An ordinary source change no longer updates either singleton. It still updates the workspace state and adds a journal row. The number of pages in a commit depends on its events, page splits and the removal of expired rows. That removal is a small burst every 256 changes.
 
 The [regression test](../../../packages/agent-loop/src/workspace-change-journal.test.ts) covers one case: four commits of one small event each, with a full journal and no removal of expired rows. Together they write 12 WAL frames.
+
+2026-12-24: Each source now has one trigger for updates that keep its key and another for updates that change it. The single trigger wrote the previous key with `INSERT ... SELECT`, and SQLite opened a temporary table for it on every event. The journal rows and their order do not change. The first open replaces the triggers and starts a new epoch, as in the rollout above. An older version leaves the extra trigger in place, so a change of key can add repeated rows to its journal.

@@ -8,6 +8,7 @@ import {
   assistantText,
   loopLayer,
   responseEnded,
+  retryReceipts,
   runWithLoop,
   scriptedProvider,
   signal,
@@ -36,13 +37,16 @@ const afterOneSecond = (
     Stream.concat(events),
   )
 
+const advanceRetries = (deadline: Effect.Effect<number>, count: number) =>
+  Effect.replicateEffect(Effect.flatMap(deadline, TestClock.setTime), count, { discard: true })
+
 const readTool = testTool('read', { lockMode: 'shared', run: () => Effect.succeed('kept') })
 
 const readCell = { code: 'await tools.read({})' }
 
 test('retries a failed response after its wait and continues from the closed items', async () => {
   const ready = Deferred.makeUnsafe<void>()
-  const scheduled = Deferred.makeUnsafe<void>()
+  const retries = retryReceipts()
   const openDraft: ProviderEvent = { _tag: 'TextDelta', text: 'incomplete' }
 
   const provider = scriptedProvider([
@@ -56,54 +60,34 @@ test('retries a failed response after its wait and continues from the closed ite
     stop,
   ])
 
-  const signalledStore = Layer.effect(
-    ThreadStore,
-    ThreadStore.use((store) =>
-      Effect.succeed(
-        ThreadStore.of({
-          ...store,
-          append: (id, event) =>
-            store
-              .append(id, event)
-              .pipe(
-                Effect.tap(() =>
-                  event._tag === 'ResponseRetryScheduled' ? signal(scheduled) : Effect.void,
-                ),
-              ),
-        }),
-      ),
-    ),
-  ).pipe(Layer.provide(ThreadStore.sqlite(':memory:')))
+  const { beforeWaitEnds, events } = await runWithLoop(
+    provider.layer,
+    [readTool],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
 
-  const { beforeWaitEnds, events } = await Effect.gen(function* () {
-    const loop = yield* AgentLoop
-    const store = yield* ThreadStore
+      yield* loop.submit(thread, 'read this', 'Interrupt')
 
-    yield* loop.submit(thread, 'read this', 'Interrupt')
+      const running = yield* loop.run(thread).pipe(Effect.forkChild)
 
-    const running = yield* loop.run(thread).pipe(Effect.forkChild)
+      yield* Deferred.await(ready)
 
-    yield* Deferred.await(ready)
+      yield* TestClock.adjust('1 second')
 
-    yield* TestClock.adjust('1 second')
+      yield* retries.nextDeadline
 
-    yield* Deferred.await(scheduled)
+      yield* TestClock.adjust('999 millis')
 
-    yield* TestClock.adjust('999 millis')
+      const beforeWaitEnds = provider.requests.length
 
-    const beforeWaitEnds = provider.requests.length
+      yield* TestClock.adjust('1001 millis')
 
-    yield* TestClock.adjust('1001 millis')
+      yield* Fiber.join(running)
 
-    yield* Fiber.join(running)
-
-    return { beforeWaitEnds, events: yield* store.read(thread) }
-  }).pipe(
-    Effect.provide(TestClock.layer()),
-    Effect.scoped,
-    Effect.provide(loopLayer(provider.layer, [readTool], signalledStore)),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
+      return { beforeWaitEnds, events: yield* store.read(thread) }
+    }).pipe(Effect.provide(TestClock.layer())),
+    retries.store,
   )
 
   const failed = provider.requestAt(0)
@@ -191,6 +175,7 @@ test('retries an unconfirmed account on the same run and reads the reason from h
 
 test('retries a stream that ends without a response end from the closed item', async () => {
   const ready = Deferred.makeUnsafe<void>()
+  const retries = retryReceipts()
 
   const provider = scriptedProvider([
     () => afterOneSecond(ready, Stream.make(assistantText('persisted answer'))),
@@ -210,12 +195,17 @@ test('retries a stream that ends without a response end from the closed item', a
 
       yield* Deferred.await(ready)
 
-      yield* TestClock.adjust('3 seconds')
+      yield* TestClock.adjust('1 second')
+
+      yield* retries.nextDeadline
+
+      yield* TestClock.adjust('2 seconds')
 
       yield* Fiber.join(running)
 
       return yield* store.read(thread)
     }).pipe(Effect.provide(TestClock.layer())),
+    retries.store,
   )
 
   const failed = provider.requestAt(0)
@@ -310,6 +300,7 @@ test('a retry omits notes that the user turned off while it waited', async () =>
 
 test('fails the run after three retries and leaves it open', async () => {
   const ready = Deferred.makeUnsafe<void>()
+  const retries = retryReceipts()
 
   const provider = scriptedProvider([
     () => afterOneSecond(ready, streamFailed),
@@ -339,10 +330,13 @@ test('fails the run after three retries and leaves it open', async () => {
 
       yield* Deferred.await(ready)
 
-      yield* TestClock.adjust('1 hour')
+      yield* TestClock.adjust('1 second')
+
+      yield* advanceRetries(retries.nextDeadline, 3)
 
       return { failure: yield* Fiber.join(running), events: yield* store.read(thread) }
     }).pipe(Effect.provide(TestClock.layer())),
+    retries.store,
   )
 
   expect(failure).toMatchObject({
@@ -371,6 +365,7 @@ test('fails the run after three retries and leaves it open', async () => {
 
 test('starts a new count of retries after a response ends', async () => {
   const ready = Deferred.makeUnsafe<void>()
+  const retries = retryReceipts()
 
   const provider = scriptedProvider([
     () => afterOneSecond(ready, streamFailed),
@@ -394,12 +389,15 @@ test('starts a new count of retries after a response ends', async () => {
 
       yield* Deferred.await(ready)
 
-      yield* TestClock.adjust('1 hour')
+      yield* TestClock.adjust('1 second')
+
+      yield* advanceRetries(retries.nextDeadline, 4)
 
       yield* Fiber.join(running)
 
       return yield* store.read(thread)
     }).pipe(Effect.provide(TestClock.layer())),
+    retries.store,
   )
 
   expect(
@@ -411,6 +409,7 @@ test('starts a new count of retries after a response ends', async () => {
 
 test('ends the wait and the run on a cancel', async () => {
   const ready = Deferred.makeUnsafe<void>()
+  const retries = retryReceipts()
   const provider = scriptedProvider([() => afterOneSecond(ready, streamFailed), stop])
 
   const events = await runWithLoop(
@@ -428,12 +427,15 @@ test('ends the wait and the run on a cancel', async () => {
 
       yield* TestClock.adjust('1 second')
 
+      yield* retries.nextDeadline
+
       yield* loop.cancel(thread)
 
       yield* Fiber.join(running)
 
       return yield* store.read(thread)
     }).pipe(Effect.provide(TestClock.layer())),
+    retries.store,
   )
 
   expect(events.map((event) => event._tag)).toEqual([
@@ -448,6 +450,7 @@ test('ends the wait and the run on a cancel', async () => {
 
 test('ends the wait for interrupt input and keeps the count of retries', async () => {
   const ready = Deferred.makeUnsafe<void>()
+  const retries = retryReceipts()
   const carried = Deferred.makeUnsafe<void>()
 
   const provider = scriptedProvider([
@@ -471,16 +474,21 @@ test('ends the wait for interrupt input and keeps the count of retries', async (
 
       yield* TestClock.adjust('1 second')
 
+      yield* retries.nextDeadline
+
       yield* loop.submit(thread, 'a correction', 'Interrupt')
 
       yield* Deferred.await(carried)
 
-      yield* TestClock.adjust('1 hour')
+      yield* TestClock.adjust('1 second')
+
+      yield* TestClock.setTime(yield* retries.nextDeadline)
 
       yield* Fiber.join(running)
 
       return yield* store.read(thread)
     }).pipe(Effect.provide(TestClock.layer())),
+    retries.store,
   )
 
   expect(provider.requestAt(1).messages).toEqual([

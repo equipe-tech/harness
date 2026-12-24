@@ -3,7 +3,6 @@ import { beforeAll, describe, expect, test } from 'bun:test'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
 import { ToolCallId } from '@harness/contracts/ids'
 import { ThreadEventData } from '@harness/contracts/thread-event'
@@ -11,6 +10,7 @@ import { Deferred, Effect, Fiber, Schema, Stream } from 'effect'
 
 import {
   assistantText,
+  crashCellHost,
   hold,
   responseEnded,
   loopScenario,
@@ -542,40 +542,9 @@ test('rejects a repeated tool call ID after reopening SQLite', async () => {
   expect(observed.marker).toBe('x')
 })
 
-const crashChild = (database: string, marker: string) => {
-  const fixture = fileURLToPath(new URL('./agent-loop-crash.fixture.ts', import.meta.url))
-
-  return Effect.acquireUseRelease(
-    Effect.sync(() =>
-      Bun.spawn([process.execPath, fixture, database, marker], {
-        stdin: 'ignore',
-        stdout: 'ignore',
-        stderr: 'inherit',
-      }),
-    ),
-    (child) =>
-      Effect.gen(function* () {
-        yield* Effect.promise(() => child.exited)
-
-        return {
-          marker: yield* Effect.promise(() => readFile(marker, 'utf8')),
-          signal: child.signalCode,
-        }
-      }),
-    (child) =>
-      Effect.promise(async () => {
-        if (child.exitCode === null && child.signalCode === null) {
-          child.kill('SIGKILL')
-        }
-
-        await child.exited
-      }),
-  )
-}
-
 const recoverAfterCrash = () =>
   withDatabase(function* (database, marker) {
-    const crashed = yield* crashChild(database, marker)
+    const crashed = yield* crashCellHost(database, marker)
 
     const beforeRestart = yield* Effect.gen(function* () {
       const store = yield* ThreadStore

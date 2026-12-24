@@ -20,8 +20,8 @@ import { codexModels } from './codex-models.ts'
 import { codexQuota, probeUsage } from './codex-usage.ts'
 import { ChatGptAccountId } from './credential-store.ts'
 import type { StoreUnavailable } from './credential-store.ts'
+import { responsesBodyEncoder } from './responses-body.ts'
 import { ErrorBody, responsesFailure, responsesHttpFailure } from './responses-errors.ts'
-import { responsesRequest } from './responses-request.ts'
 import { responsesStream } from './responses-stream.ts'
 
 const endpoint = 'https://chatgpt.com/backend-api/codex/responses'
@@ -115,6 +115,7 @@ const quotaEvents = (
 
 const makeProvider = Effect.gen(function* () {
   const auth = yield* ChatGptAuth
+  const encodeBody = yield* responsesBodyEncoder.pipe(Effect.orDie)
 
   const client = (yield* HttpClient.HttpClient).pipe(
     HttpClient.withScope,
@@ -127,11 +128,12 @@ const makeProvider = Effect.gen(function* () {
   )
 
   const send = Effect.fnUntraced(function* (
-    request: ReturnType<typeof responsesRequest>,
+    model: string,
+    body: ReturnType<typeof encodeBody>,
     access: ChatGptAccess,
     hasImages: boolean,
   ) {
-    const { key, body } = request
+    const { key, json } = body
 
     const post = HttpClientRequest.post(endpoint).pipe(
       HttpClientRequest.bearerToken(access.accessToken),
@@ -144,7 +146,7 @@ const makeProvider = Effect.gen(function* () {
         'session-id': key,
         'x-client-request-id': key,
       }),
-      HttpClientRequest.bodyJsonUnsafe(body),
+      HttpClientRequest.bodyText(json, 'application/json'),
     )
 
     const startedAt = yield* Clock.monotonicTimeNanos
@@ -170,7 +172,7 @@ const makeProvider = Effect.gen(function* () {
       response.status === 401
         ? Stream.fail(new Unauthorized({ response }))
         : response.status === 200
-          ? responsesStream(response, body.model, hasImages, startedAt)
+          ? responsesStream(response, model, hasImages, startedAt)
           : Stream.fromEffect(rejectResponse(response, hasImages))
 
     return Stream.concat(quota, output)
@@ -236,10 +238,10 @@ const makeProvider = Effect.gen(function* () {
             onSome: (account) => auth.accountCredential(ChatGptAccountId.make(account)),
           }).pipe(Effect.mapError(authError(bound)))
 
-          const wire = responsesRequest(request, images)
+          const body = encodeBody(request, images, access.accountId)
           const hasImages = hasRequestImages(request.messages)
 
-          const response = Stream.unwrap(send(wire, access, hasImages)).pipe(
+          const response = Stream.unwrap(send(request.model, body, access, hasImages)).pipe(
             Stream.catchTag('Unauthorized', () =>
               Stream.unwrap(
                 auth.refreshRejectedAccess(access).pipe(
@@ -248,7 +250,7 @@ const makeProvider = Effect.gen(function* () {
                     (renewed) => renewed.accountId === access.accountId,
                     accountChanged,
                   ),
-                  Effect.flatMap((renewed) => send(wire, renewed, hasImages)),
+                  Effect.flatMap((renewed) => send(request.model, body, renewed, hasImages)),
                 ),
               ).pipe(
                 Stream.catchTag('Unauthorized', ({ response }) =>

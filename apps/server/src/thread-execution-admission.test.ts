@@ -16,6 +16,7 @@ import {
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { run, serve, threadProject } from './scenario.test-utils.ts'
+import { databaseSpans } from './thread-admission.fixture.ts'
 import { makeThreadWatchReads } from './thread-watch.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
@@ -124,15 +125,16 @@ test('an acknowledged prompt survives a full thread queue and starts exactly onc
         const provider = scriptedProvider([response])
         const execution = yield* serve(database, provider)
         const store = yield* ThreadStore
-        const committed = yield* Deferred.make<void>()
+        const preparing = yield* Deferred.make<void>()
         const resume = yield* Deferred.make<void>()
         const pressure = yield* Deferred.make<string>()
 
-        yield* storage.subscribeHistory(id, () => Deferred.doneUnsafe(committed, Effect.void))
-
-        const pauseAfterCommit: Statement.Transformer = (statement) =>
-          Deferred.isDoneUnsafe(committed)
-            ? Deferred.await(resume).pipe(Effect.as(statement))
+        const pauseMemoryRead: Statement.Transformer = (statement) =>
+          statement.compile()[0].includes('WITH owner AS MATERIALIZED')
+            ? Deferred.succeed(preparing, undefined).pipe(
+                Effect.andThen(Deferred.await(resume)),
+                Effect.as(statement),
+              )
             : Effect.succeed(statement)
 
         const tracer = Tracer.make({
@@ -154,11 +156,13 @@ test('an acknowledged prompt survives a full thread queue and starts exactly onc
         const receipt = yield* execution
           .submit(request)
           .pipe(
-            Effect.provideService(Statement.CurrentTransformer, pauseAfterCommit),
+            Effect.provideService(Statement.CurrentTransformer, pauseMemoryRead),
             Effect.withTracer(tracer),
           )
 
         expect(receipt).toBe(InputId.make('acknowledged'))
+
+        yield* Deferred.await(preparing)
 
         const idle = execution.working.pipe(
           Stream.filter((working) => !working),
@@ -335,21 +339,17 @@ test('a burst of inputs and replies shares a busy command queue and finishes eve
               )
             })
 
-            const queries: Array<string> = []
+            const spans: Array<string> = []
 
             const abandoned = yield* execution
               .submit({ id, inputId: abandonedId, text: 'Cancelled' })
               .pipe(
-                Effect.provideService(Statement.CurrentTransformer, (statement) => {
-                  queries.push(statement.compile()[0])
-
-                  return Effect.succeed(statement)
-                }),
+                Effect.withTracer(databaseSpans(spans)),
                 Effect.forkChild({ startImmediately: true }),
               )
 
             expect(abandoned.pollUnsafe()).toBeUndefined()
-            expect(queries).toEqual([])
+            expect(spans).toEqual([])
 
             yield* Fiber.interrupt(abandoned)
 

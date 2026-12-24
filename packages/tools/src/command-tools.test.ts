@@ -868,7 +868,7 @@ const commandPipeline = (...additionalTools: Array<Tool>) =>
         ToolRegistry.make([...tools, ...additionalTools]),
         directories,
       ),
-      run: { id: context.runId, lock, cancel },
+      run: { id: context.runId, lock, cancel, authorize: Effect.succeed(true) },
     }
   })
 

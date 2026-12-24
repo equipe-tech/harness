@@ -1,11 +1,15 @@
-import { constants, Database, SQLiteError } from 'bun:sqlite'
+import { Database, SQLiteError } from 'bun:sqlite'
 
-import { Option } from 'effect'
+import {
+  beginStatements,
+  isLockState,
+  journalMode,
+  keepJournalInMemory,
+} from './lock-connection.ts'
+import type { LockMode } from './lock-connection.ts'
+import { closeIdleConnection, makeRetainedLocks } from './retained-locks.ts'
 
-const reserved = 2
-const exclusive = 4
-
-type Mode = 'Immediate' | 'Exclusive'
+const retainedConnections = 16
 
 type Group = {
   readonly db: Database
@@ -29,32 +33,20 @@ const makeGroup = (open: () => Database): Group => {
   }
 }
 
-const lockState = Option.liftThrowable((db: Database, alias: string) => {
-  const state = new Int32Array(2)
+const reserve = (db: Database, alias: string, mode: LockMode) => {
+  keepJournalInMemory(db, alias)
 
-  return db.fileControl(alias, constants.SQLITE_FCNTL_LOCKSTATE, state) === 0 ? state[0] : undefined
-})
-
-const journalMode = (db: Database, alias: string) => {
-  using statement = db.prepare<{ journal_mode: string }, []>(`PRAGMA ${alias}.journal_mode`)
-
-  return statement.get()?.journal_mode
-}
-
-const reserve = (db: Database, alias: string, mode: Mode) => {
-  db.run(`PRAGMA ${alias}.journal_mode = MEMORY`)
-
-  db.run(mode === 'Exclusive' ? 'BEGIN EXCLUSIVE' : 'BEGIN IMMEDIATE')
+  db.run(beginStatements[mode])
 
   db.run('ROLLBACK')
 
-  return Option.contains(lockState(db, alias), mode === 'Exclusive' ? exclusive : reserved)
+  return isLockState(db, alias, mode)
 }
 
 const attachmentRejected = (error: unknown) =>
   error instanceof SQLiteError && error.code === 'SQLITE_ERROR'
 
-const reservations = (mode: Mode, open: () => Database) => {
+const reservations = (mode: LockMode, open: () => Database) => {
   const available = new Set<Group>()
   let capacity = Infinity
   let supported = true
@@ -83,6 +75,8 @@ const reservations = (mode: Mode, open: () => Database) => {
   }
 
   const take = (filename: string, existing?: Group): (() => void) | undefined => {
+    closeIdleConnection(filename)
+
     const group = existing ?? makeGroup(open)
     const { db, used } = group
     const index = claimSlot(group)
@@ -158,7 +152,32 @@ const reservations = (mode: Mode, open: () => Database) => {
     supported ? take(filename, available.values().next().value) : undefined
 }
 
-export const makeFileReservations = (open = () => new Database(':memory:')) => ({
-  Immediate: reservations('Immediate', open),
-  Exclusive: reservations('Exclusive', open),
-})
+export const makeFileReservations = (
+  open = () => new Database(':memory:'),
+  retained = retainedConnections,
+) => {
+  const reservationsFor = (mode: LockMode) => {
+    const recent = makeRetainedLocks(mode, retained)
+    const grouped = reservations(mode, open)
+
+    return {
+      close: recent.close,
+      reserve: (filename: string) => recent.reserve(filename) ?? grouped(filename),
+      claim: (filename: string) => recent.reserve(filename, false),
+    }
+  }
+
+  const immediate = reservationsFor('Immediate')
+  const exclusive = reservationsFor('Exclusive')
+
+  return {
+    Immediate: immediate.reserve,
+    claim: immediate.claim,
+    Exclusive: exclusive.reserve,
+    close: () => {
+      immediate.close()
+
+      exclusive.close()
+    },
+  }
+}

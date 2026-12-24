@@ -1,10 +1,11 @@
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
+import type { AgentAttempt } from '@harness/agent-loop/agent-loop'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { inputRun } from '@harness/agent-loop/run-cancellation'
-import { ThreadReadPolicy } from '@harness/agent-loop/thread-database'
-import { matchInput, sameAnswer, sameAttachmentIds } from '@harness/agent-loop/thread-input'
-import type { Submission } from '@harness/agent-loop/thread-input'
-import { pendingInput, submittedInput } from '@harness/agent-loop/thread-projections'
+import { AdmittedTail, ThreadReadPolicy, withoutTail } from '@harness/agent-loop/thread-database'
+import { inputReceipt, sameAnswer, sameAttachmentIds } from '@harness/agent-loop/thread-input'
+import type { Receipt } from '@harness/agent-loop/thread-input'
+import { pendingInput } from '@harness/agent-loop/thread-projections'
 import { readInputReceiptEvents, ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { sameMentions } from '@harness/contracts/mention'
@@ -15,10 +16,13 @@ import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import { readStoredThread } from '@harness/thread-runtime/thread-runtime'
 import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Option } from 'effect'
-import type { Cause, FileSystem, Semaphore } from 'effect'
+import type { Cause, FileSystem } from 'effect'
 
 import { resolveSkillMentions } from './skills.ts'
+import type { AttemptAdmission } from './thread-admission.ts'
 import { attachmentRejection } from './thread-attachments.ts'
+
+export type { Receipt } from '@harness/agent-loop/thread-input'
 
 export type ContinuationClaim = {
   readonly runId: RunId
@@ -33,7 +37,7 @@ export type Attempt =
       readonly mentions: ReadonlyArray<Mention> | undefined
       readonly priority?: 'Command'
       readonly model?: string | undefined
-      readonly hold?: Effect.Effect<boolean, WorkspaceError> | undefined
+      readonly hold?: ((scheduled?: boolean) => Effect.Effect<boolean, WorkspaceError>) | undefined
       readonly accepted: Deferred.Deferred<InputId, WorkspaceError>
     }
   | {
@@ -179,35 +183,6 @@ export type InputOptions = Pick<
   'model' | 'hold' | 'priority'
 >
 
-export const clientSubmission =
-  <A>(
-    database: string,
-    holds: (id: ThreadId) => Effect.Effect<boolean, WorkspaceError>,
-    submit: (
-      request: SubmitThreadInput,
-      account: undefined,
-      mentions: ReadonlyArray<Mention> | undefined,
-      options: InputOptions,
-    ) => Effect.Effect<A, WorkspaceError>,
-  ) =>
-  (request: SubmitThreadInput, mentions?: ReadonlyArray<Mention>) =>
-    storedThread(database, request.id).pipe(
-      Effect.flatMap((found) => {
-        const rejected = clientInputRejection(found)
-
-        if (rejected !== undefined) {
-          return Effect.fail(rejected)
-        }
-
-        const immediate = request.continuation === true || request.answer !== undefined
-
-        return submit(request, undefined, mentions, {
-          priority: 'Command',
-          hold: immediate ? undefined : holds(request.id),
-        })
-      }),
-    )
-
 const workerAccount = (
   database: string,
   thread: Pick<SavedThread, 'coordinator' | 'model'>,
@@ -233,92 +208,21 @@ export const savedEvents = (database: string, id: ThreadId, after?: number) =>
     after === undefined ? store.read(id) : store.readForFollow(id, after),
   ).pipe(Effect.provide(ThreadStore.sqlite(database)))
 
-type Receipt = {
-  readonly inputId: InputId
-  readonly resume: 'Queued' | 'Answer' | undefined
-}
-
-export const needsAttempt = (saved: Receipt, thread: SavedThread, current: Attempt | undefined) =>
-  saved.resume === 'Queued'
-    ? thread.coordinator === null
-    : saved.resume === 'Answer' && current === undefined
-
-const receiptResume = (
-  prior: NonNullable<ReturnType<typeof submittedInput>>,
-  last: ThreadEvent | undefined,
-): Receipt['resume'] => {
-  if (prior._tag === 'InputQueued') {
-    return last?._tag === 'InputAccepted' ? undefined : 'Queued'
-  }
-
-  return last?._tag === 'ToolCallFinished' && last.sequence === prior.sequence + 1
-    ? 'Answer'
-    : undefined
-}
+export const requestReceipt = <E>(
+  events: Effect.Effect<ReadonlyArray<ThreadEvent>, E>,
+  request: SubmitThreadInput,
+) =>
+  Effect.flatMap(events, (saved) =>
+    inputReceipt(saved, request).pipe(Effect.catchTag('InputIdConflict', invalidInput)),
+  )
 
 export const savedReceipt = (database: string, request: SubmitThreadInput) =>
-  Effect.gen(function* () {
-    const events = yield* readInputReceiptEvents(database, request.id, request.inputId).pipe(
+  requestReceipt(
+    readInputReceiptEvents(database, request.id, request.inputId).pipe(
       Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })),
-    )
-
-    const prior = submittedInput(events, request.inputId)
-
-    if (prior === undefined) {
-      return Option.none<Receipt>()
-    }
-
-    const submission: Submission = {
-      text: request.text,
-      attachmentIds: request.attachmentIds ?? [],
-      mentions: request.mentions ?? [],
-      answer: request.answer,
-      continuation: request.continuation,
-    }
-
-    const last = events.at(-1)
-
-    if (
-      !matchInput(prior, submission) ||
-      (prior._tag === 'InputQueued' && last?._tag === 'InputWithdrawn')
-    ) {
-      return yield* new WorkspaceError({ reason: 'InvalidInput' })
-    }
-
-    return Option.some<Receipt>({ inputId: prior.inputId, resume: receiptResume(prior, last) })
-  })
-
-const replyReceipt = (database: string, request: SubmitThreadInput) =>
-  Effect.gen(function* () {
-    const found = yield* storedThread(database, request.id)
-
-    if (Option.isSome(found) && found.value.coordinator !== null) {
-      return yield* new WorkspaceError({ reason: 'WorkerThread' })
-    }
-
-    return Option.getOrUndefined(yield* savedReceipt(database, request))
-  })
-
-export const submitReply = (
-  database: string,
-  request: SubmitThreadInput,
-  reopen: Effect.Effect<void, WorkspaceError>,
-  submit: Effect.Effect<{ readonly inputId: InputId; readonly started: boolean }, WorkspaceError>,
-  submissions: Semaphore.Semaphore,
-) =>
-  Effect.gen(function* () {
-    const saved = yield* submissions.withPermit(replyReceipt(database, request))
-
-    if (saved && saved.resume === undefined) {
-      return { inputId: saved.inputId, started: false }
-    }
-
-    if (saved?.resume !== 'Queued') {
-      yield* reopen
-    }
-
-    return yield* submissions.withPermit(submit)
-  })
+    ),
+    request,
+  )
 
 const attemptMentions = (
   fs: FileSystem.FileSystem,
@@ -331,7 +235,8 @@ const attemptMentions = (
     : Effect.succeed(mentions)
 
 const submitInput = (
-  loop: AgentLoop['Service'],
+  attempt: AgentAttempt,
+  held: boolean,
   request: SubmitThreadInput,
   {
     account,
@@ -343,45 +248,29 @@ const submitInput = (
     readonly model: string | undefined
   },
 ) =>
-  (request.continuation === true
-    ? loop.requestContinuation(request.id, request.inputId, model)
-    : loop.submit(
-        request.id,
-        request.text,
-        'Interrupt',
-        request.inputId,
-        request.attachmentIds,
+  attempt
+    .submit(
+      {
+        inputId: request.inputId,
+        text: request.text,
+        attachmentIds: request.attachmentIds,
+        answer: request.answer,
+        continuation: request.continuation,
         account,
-        request.answer,
         mentions,
-      )
-  ).pipe(
-    Effect.catchTags({
-      InputIdConflict: invalidInput,
-      AnswerRejected: invalidInput,
-      InvalidMentions: invalidInput,
-      ContinuationRejected: invalidInput,
-      AttachmentError: (error) => Effect.fail(attachmentRejection(error)),
-    }),
-  )
-
-const resumeQueuedInput = Effect.fnUntraced(function* (
-  database: string,
-  loop: AgentLoop['Service'],
-  { request, accepted }: Extract<Attempt, { readonly _tag: 'Input' }>,
-) {
-  const events = yield* savedEvents(database, request.id)
-
-  if (!pendingInput(events).some(({ inputId }) => inputId === request.inputId)) {
-    return yield* new WorkspaceError({ reason: 'InvalidAccount' })
-  }
-
-  yield* loop.run(request.id)
-
-  if (!Deferred.isDoneUnsafe(accepted)) {
-    return yield* new WorkspaceError({ reason: 'Busy' })
-  }
-})
+        model,
+      },
+      held ? 'Hold' : 'Run',
+    )
+    .pipe(
+      Effect.catchTags({
+        InputIdConflict: invalidInput,
+        AnswerRejected: invalidInput,
+        InvalidMentions: invalidInput,
+        ContinuationRejected: invalidInput,
+        AttachmentError: (error) => Effect.fail(attachmentRejection(error)),
+      }),
+    )
 
 const continueRun = Effect.fnUntraced(function* (
   loop: AgentLoop['Service'],
@@ -400,9 +289,53 @@ const continueRun = Effect.fnUntraced(function* (
   }
 })
 
+const replayInput = Effect.fnUntraced(function* (
+  database: string,
+  loop: AgentLoop['Service'],
+  current: Extract<Attempt, { readonly _tag: 'Input' }>,
+  prior: Receipt,
+  queued: boolean | undefined,
+  thread: SavedThread,
+  held: boolean,
+) {
+  const { request, accepted } = current
+
+  if (prior.resume === 'Queued' && thread.coordinator === null && !held) {
+    const pending =
+      queued ??
+      pendingInput(yield* savedEvents(database, request.id)).some(
+        ({ inputId }) => inputId === request.inputId,
+      )
+
+    if (!pending) {
+      return yield* new WorkspaceError({ reason: 'InvalidAccount' })
+    }
+
+    yield* loop.run(request.id)
+
+    if (!Deferred.isDoneUnsafe(accepted)) {
+      return yield* new WorkspaceError({ reason: 'Busy' })
+    }
+
+    return
+  }
+
+  yield* Deferred.succeed(accepted, prior.inputId)
+
+  if (prior.resume === 'Answer') {
+    yield* loop.run(request.id)
+  }
+})
+
+const withoutAdmission = { tail: withoutTail, scheduled: undefined }
+
 export const runAttempt =
   (database: string, fs: FileSystem.FileSystem, home: string) =>
-  (current: Attempt, thread: SavedThread) =>
+  (
+    current: Attempt,
+    thread: SavedThread,
+    { tail, scheduled }: Pick<AttemptAdmission, 'tail' | 'scheduled'> = withoutAdmission,
+  ) =>
     Effect.gen(function* () {
       const loop = yield* AgentLoop
 
@@ -410,38 +343,47 @@ export const runAttempt =
         return yield* new WorkspaceError({ reason: 'Archived' })
       }
 
+      const attempt = yield* loop.beginAttempt(threadOf(current), (inputId) => {
+        if (current._tag === 'Input' && current.request.inputId === inputId) {
+          Deferred.doneUnsafe(current.accepted, Effect.succeed(inputId))
+        }
+      })
+
       if (current._tag === 'Continuation') {
         return yield* continueRun(loop, current)
       }
 
-      const { request, accepted, account, model } = current
-      const held = current.hold ? yield* current.hold : false
+      const { request, account, model } = current
+      const held = current.hold ? yield* current.hold(scheduled) : false
 
-      const prior = yield* savedReceipt(database, request)
+      const receipt = yield* attempt
+        .receipt(request)
+        .pipe(
+          Effect.provideService(AdmittedTail, tail.take),
+          Effect.catchTag('InputIdConflict', invalidInput),
+        )
+
+      const prior = receipt?.prior ?? (yield* savedReceipt(database, request))
 
       if (Option.isSome(prior)) {
-        if (prior.value.resume === 'Queued' && thread.coordinator === null && !held) {
-          return yield* resumeQueuedInput(database, loop, current)
-        }
-
-        yield* Deferred.succeed(accepted, prior.value.inputId)
-
-        if (prior.value.resume === 'Answer') {
-          yield* loop.run(request.id)
-        }
-
-        return
+        return yield* replayInput(
+          database,
+          loop,
+          current,
+          prior.value,
+          receipt?.queued,
+          thread,
+          held,
+        )
       }
 
-      const id = yield* submitInput(loop, request, {
+      yield* submitInput(attempt, held, request, {
         account: yield* workerAccount(database, thread, account),
         mentions: yield* attemptMentions(fs, home, thread, current),
         model,
       })
 
-      yield* Deferred.succeed(accepted, id)
-
       if (!held) {
         yield* loop.run(request.id)
       }
-    })
+    }).pipe(Effect.scoped)

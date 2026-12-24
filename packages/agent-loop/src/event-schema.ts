@@ -112,7 +112,11 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
       ON thread_events (thread_id, sequence) WHERE ${assistantText(sql)}
     `
 
-      for (const index of yield* eventIndexes(sql, storeIndexes)) {
+      const indexes = yield* eventIndexes(sql, storeIndexes)
+
+      const upgrade = !indexes.some(({ name }) => name === lifecycleIndex)
+
+      for (const index of indexes) {
         if (index.outdated) {
           yield* sql`DROP INDEX ${sql(index.name)}`
         }
@@ -121,23 +125,31 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
       yield* sql`DROP INDEX IF EXISTS thread_events_activity_time`
 
       yield* sql`
-      CREATE INDEX IF NOT EXISTS thread_events_lifecycle
+      CREATE INDEX IF NOT EXISTS thread_events_lifecycle_by_tag
       ON thread_events (thread_id, sequence, recorded_at, payload) WHERE ${lifecycleEvent(sql)}
     `
 
       yield* sql`DROP INDEX IF EXISTS thread_events_task_waits`
 
       yield* sql`
-      CREATE INDEX IF NOT EXISTS thread_events_worker_progress
+      CREATE INDEX IF NOT EXISTS thread_events_worker_progress_by_tag
       ON thread_events (thread_id, sequence, json_extract(payload, '$._tag'), payload)
       WHERE ${workerProgress(sql)}
     `
 
-      yield* installOpenTaskRuns(sql)
+      yield* installOpenTaskRuns(sql, upgrade)
 
-      yield* installWorkspaceState(sql)
+      yield* installWorkspaceState(sql, upgrade)
 
       yield* installCellStorage(sql)
+
+      if (upgrade) {
+        yield* sql`DROP INDEX IF EXISTS thread_events_lifecycle`
+
+        yield* sql`DROP INDEX IF EXISTS thread_events_worker_progress`
+
+        yield* sql`DROP INDEX IF EXISTS thread_events_cell_lifecycle`
+      }
 
       yield* installRetainedOutputs(sql)
 

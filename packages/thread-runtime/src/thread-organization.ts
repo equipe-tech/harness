@@ -37,19 +37,22 @@ export const firstAcceptedInput = (sql: SqlClient.SqlClient, threadId: Statement
   `
 }
 
-export const storedThreadOrganization = (sql: SqlClient.SqlClient) => ({
+const findTitleInput = (sql: SqlClient.SqlClient, id: ThreadId, sequence: number) =>
+  sql<{
+    readonly project: string
+    readonly cwd: string
+    readonly text: string
+  }>`
+    SELECT COALESCE(t.project, t.cwd) AS project, t.cwd, input.text
+    FROM threads t, (${firstAcceptedInput(sql, sql`${id}`)}) input
+    WHERE t.id = ${id} AND t.coordinator IS NULL AND t.title IS NULL
+      AND input.sequence = ${sequence} AND input.text IS NOT NULL
+  `.pipe(Effect.map(([row]) => row))
+
+export const storedThreadOrganization = (sql: SqlClient.SqlClient, reader = sql) => ({
   firstTitleInput: (id: ThreadId, sequence: number) =>
-    sql<{
-      readonly project: string
-      readonly cwd: string
-      readonly text: string
-    }>`
-      SELECT COALESCE(t.project, t.cwd) AS project, t.cwd, input.text
-      FROM threads t, (${firstAcceptedInput(sql, sql`${id}`)}) input
-      WHERE t.id = ${id} AND t.coordinator IS NULL AND t.title IS NULL
-        AND input.sequence = ${sequence} AND input.text IS NOT NULL
-    `.pipe(
-      Effect.map(([row]) => row),
+    findTitleInput(reader, id, sequence).pipe(
+      Effect.catch(() => findTitleInput(sql, id, sequence)),
       Effect.mapError(onFindError),
     ),
   setAutomaticTitle: (id: ThreadId, title: string) =>

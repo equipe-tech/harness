@@ -10,12 +10,13 @@ import type { Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { toolCall } from './agent-loop.fixture.ts'
+import type { ProviderEvent } from './model-provider.ts'
 import { makeResponseRunner } from './run-response.ts'
 import { ThreadStore, ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
 import { makeToolPipeline } from './tool-pipeline.ts'
 import { defineTool, ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
-import type { ToolContext, ToolOutput, ToolStop, ToolStopped } from './tool-registry.ts'
+import type { Tool, ToolContext, ToolOutput, ToolStop, ToolStopped } from './tool-registry.ts'
 
 const invokeNested = (output: (path: string, context: ToolContext) => ToolOutput) =>
   Effect.gen(function* () {
@@ -28,7 +29,7 @@ const invokeNested = (output: (path: string, context: ToolContext) => ToolOutput
 
     const result = yield* execute(
       ThreadId.make('worker'),
-      { id: RunId.make('run'), lock, cancel },
+      { id: RunId.make('run'), lock, cancel, authorize: Effect.succeed(true) },
       {
         name: 'nested',
         toolCallId: ToolCallId.make('cell-call'),
@@ -99,7 +100,7 @@ const setup = Effect.gen(function* () {
 
   return {
     store,
-    run: { id: RunId.make('run'), lock, cancel },
+    run: { id: RunId.make('run'), lock, cancel, authorize: Effect.succeed(true) },
     directories: ToolWorkingDirectory.of({ forThread: () => Effect.succeed('/fixture') }),
   }
 })
@@ -275,13 +276,168 @@ test('discards an unpublished resource when recording the tool result fails', as
   expect(released).toBe(true)
 })
 
+const runResponse = (
+  { store, run, directories }: Effect.Success<typeof setup>,
+  tool: Tool,
+  stream: () => Stream.Stream<ProviderEvent>,
+  stop: Deferred.Deferred<void>,
+  settle = Effect.void,
+) => {
+  const registry = ToolRegistry.make([tool])
+  const execute = makeToolPipeline(store, registry, directories)
+
+  const runner = makeResponseRunner(
+    store,
+    { models: [], stream },
+    Effect.succeed,
+    () => Effect.void,
+    () => Effect.void,
+  )
+
+  return runner(
+    {
+      _tag: 'Streaming',
+      run: { ...run, done: Deferred.makeUnsafe<void>(), callIds: new Set() },
+      pendingWorkers: new Set(),
+      stop,
+      compactedForOverflow: false,
+      withheldForRejection: false,
+      retries: 0,
+      startAt: 0,
+      executeCall: execute,
+      rebuild: Effect.die('unexpected rebuild'),
+      request: {
+        threadId: thread,
+        runId: run.id,
+        responseId: ResponseId.make('response'),
+        model: 'fixture',
+        systemPrompt: 'Fixture',
+        thinking: 'off',
+        speed: 'standard',
+        account: Option.none(),
+        messages: [],
+        tools: registry.definitions,
+      },
+    },
+    settle,
+  )
+}
+
+test('does not dispatch or finish a tool when its item and start cannot commit together', async () => {
+  const attempts: Array<ReadonlyArray<string>> = []
+  const invoked = Deferred.makeUnsafe<void>()
+
+  const { settled, events } = await runPipelineTest(
+    Effect.gen(function* () {
+      const env = yield* setup
+
+      const store = ThreadStore.of({
+        ...env.store,
+        appendBatch: (_, events) => {
+          attempts.push(events.map(({ _tag }) => _tag))
+
+          return Effect.fail(new ThreadStoreError({ operation: 'append', cause: 'rejected' }))
+        },
+      })
+
+      const settled = yield* runResponse(
+        { ...env, store },
+        yielding(() => Deferred.succeed(invoked, undefined)),
+        () => Stream.make(toolCall('yielding')),
+        env.run.cancel,
+      )
+
+      return { settled, events: yield* store.read(thread) }
+    }),
+  )
+
+  expect(attempts).toEqual([['ItemCompleted', 'ToolCallStarted']])
+
+  expect(settled.response).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ThreadStoreError', operation: 'append' },
+  })
+
+  expect(Deferred.isDoneUnsafe(invoked)).toBe(false)
+  expect(events).toEqual([])
+})
+
+test('honors an interrupt before the batch receipt without running the tool', async () => {
+  const invoked = Deferred.makeUnsafe<void>()
+
+  const events = await runPipelineTest(
+    Effect.gen(function* () {
+      const env = yield* setup
+      const stop = yield* Deferred.make<void>()
+
+      const store = ThreadStore.of({
+        ...env.store,
+        appendBatch: (id, events) =>
+          env.store
+            .appendBatch(id, events)
+            .pipe(Effect.tap(() => Deferred.succeed(stop, undefined))),
+      })
+
+      yield* runResponse(
+        { ...env, store },
+        yielding(() => Deferred.succeed(invoked, undefined)),
+        () => Stream.make(toolCall('yielding')),
+        stop,
+      )
+
+      return yield* store.read(thread)
+    }),
+  )
+
+  expect(Deferred.isDoneUnsafe(invoked)).toBe(false)
+
+  expect(events).toMatchObject([
+    { _tag: 'ItemCompleted', sequence: 1, item: { toolCallId: 'yielding' } },
+    { _tag: 'ToolCallStarted', sequence: 2, toolCallId: 'yielding' },
+    {
+      _tag: 'ToolCallFinished',
+      sequence: 3,
+      toolCallId: 'yielding',
+      outcome: { _tag: 'Cancelled' },
+    },
+  ])
+})
+
+test('streams past a locked tool and cancels it without recording a start', async () => {
+  const events = await runPipelineTest(
+    Effect.gen(function* () {
+      const env = yield* setup
+      const stop = yield* Deferred.make<void>()
+
+      yield* TxReentrantLock.withWriteLock(
+        env.run.lock,
+        runResponse(
+          env,
+          yielding(() => Effect.die('Queued tool must not run')),
+          () =>
+            Stream.make(toolCall('yielding')).pipe(
+              Stream.concat(
+                Stream.fromEffect(Deferred.succeed(stop, undefined)).pipe(Stream.drain),
+              ),
+            ),
+          stop,
+        ),
+      )
+
+      return yield* env.store.read(thread)
+    }),
+  )
+
+  expect(events.map(({ _tag }) => _tag)).toEqual(['ItemCompleted', 'ToolCallFinished'])
+  expect(events.at(-1)).toMatchObject({ outcome: { _tag: 'Cancelled' } })
+})
+
 test('keeps provider EOF visible when a settling interrupt yields a tool', async () => {
   const { settled, events } = await runPipelineTest(
     Effect.gen(function* () {
-      const { store, run, directories } = yield* setup
+      const env = yield* setup
       const stop = yield* Deferred.make<void>()
       const committed = yield* Deferred.make<void>()
-      const done = yield* Deferred.make<void>()
 
       const tool = yielding((control) =>
         control
@@ -289,52 +445,18 @@ test('keeps provider EOF visible when a settling interrupt yields a tool', async
           .pipe(Effect.andThen(control.requested)),
       )
 
-      const registry = ToolRegistry.make([tool])
-      const execute = makeToolPipeline(store, registry, directories)
-
-      const { streamResponse: runner } = makeResponseRunner(
-        store,
-        {
-          models: [],
-          stream: () =>
-            Stream.make(toolCall('yielding')).pipe(
-              Stream.concat(Stream.fromEffect(Deferred.await(committed)).pipe(Stream.drain)),
-            ),
-        },
-        Effect.succeed,
-        () => Effect.void,
-        () => Effect.void,
-      )
-
-      const settled = yield* runner(
-        {
-          _tag: 'Streaming',
-          run: { ...run, done, callIds: new Set() },
-          pendingWorkers: new Set(),
-          stop,
-          compactedForOverflow: false,
-          withheldForRejection: false,
-          retries: 0,
-          startAt: 0,
-          executeCall: execute,
-          refresh: Effect.die('unexpected refresh'),
-          request: {
-            threadId: thread,
-            runId: run.id,
-            responseId: ResponseId.make('response'),
-            model: 'fixture',
-            systemPrompt: 'Fixture',
-            thinking: 'off',
-            speed: 'standard',
-            account: Option.none(),
-            messages: [],
-            tools: registry.definitions,
-          },
-        },
+      const settled = yield* runResponse(
+        env,
+        tool,
+        () =>
+          Stream.make(toolCall('yielding')).pipe(
+            Stream.concat(Stream.fromEffect(Deferred.await(committed)).pipe(Stream.drain)),
+          ),
+        stop,
         Deferred.succeed(stop, undefined).pipe(Effect.asVoid),
       )
 
-      return { settled, events: yield* store.read(thread) }
+      return { settled, events: yield* env.store.read(thread) }
     }),
   )
 

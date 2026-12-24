@@ -1,33 +1,37 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { Deferred, Effect, Exit, Pool, Scope } from 'effect'
+import { Clock, Deferred, Effect, Exit, Pool, References, Scope, Tracer } from 'effect'
 import { SqlClient, Statement } from 'effect/sql'
 import type { SqlConnection } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
 
 import { deserializeSqlError, lostWorkerError } from './database-protocol.ts'
 import type {
-  AppendInput,
   AppendResult,
   AppendWrite,
   Lookup,
   LookupResult,
   ProjectionNotice,
   TaskProgressRow,
+  ThreadAdmissionRead,
   WorkerInit,
   WorkerRequest,
   WorkerResponse,
   WorkerSuccess,
   WorkspaceSnapshotData,
 } from './database-protocol.ts'
+import { makeQueryText } from './database-query-text.ts'
 import { makeLookupBorrower, statementConnection } from './database-statements.ts'
 import { makeProjectionMonitor } from './projection-monitor.ts'
 import { makeQueuedAppend } from './queued-database-append.ts'
+import type { AppendCommitted } from './queued-database-append.ts'
 import { coalesceQueuedRead } from './queued-database-read.ts'
+import { makeQueuedThreadAdmission } from './queued-thread-admission.ts'
 import { makeReaderAdmission, ReaderPriority } from './reader-admission.ts'
 import { trackReaderVersions } from './reader-versions.ts'
 
 const entry = new URL('./database-worker.ts', import.meta.url)
 
+const slowReplyMicros = 10_000
 const requestTimeoutMs = 120_000
 const closeTimeoutMs = 1000
 
@@ -74,6 +78,7 @@ const acquire = Effect.fnUntraced(function* (
 ) {
   const worker = startWorker(entry, readonly)
   const pending = new Map<number, PendingRequest>()
+  const queries = readonly ? makeQueryText() : undefined
   let closed = false
   let nextId = 1
 
@@ -113,6 +118,8 @@ const acquire = Effect.fnUntraced(function* (
 
   worker.addEventListener('error', retire, { once: true })
 
+  worker.addEventListener('messageerror', retire, { once: true })
+
   worker.addEventListener('message', (event: MessageEvent<WorkerResponse | ProjectionNotice>) => {
     const response = event.data
 
@@ -151,7 +158,7 @@ const acquire = Effect.fnUntraced(function* (
     makeRequest: (id: number) => WorkerRequest,
     timeoutMs = requestTimeoutMs,
   ): Effect.Effect<WorkerSuccess, SqlError> =>
-    Effect.suspend(() => {
+    Effect.withFiber((fiber) => {
       if (closed) {
         return Effect.fail(lostWorkerError())
       }
@@ -167,17 +174,45 @@ const acquire = Effect.fnUntraced(function* (
 
       const request = makeRequest(id)
 
-      worker.postMessage(request)
+      try {
+        worker.postMessage(request)
+      } catch {
+        retire()
+      }
 
-      return Deferred.await(reply).pipe(
-        Effect.withSpan(
-          'database.worker.reply',
-          {
+      const wait = Deferred.await(reply)
+
+      if (
+        !fiber.cache.tracerEnabled ||
+        !fiber.cache.tracer ||
+        fiber.cache.tracer === Tracer.nativeTracer
+      ) {
+        return Effect.uninterruptible(wait)
+      }
+
+      const tracer = fiber.cache.tracer
+      const clock = fiber.getRef(Clock.Clock)
+      const timing = fiber.getRef(References.TracerTimingEnabled)
+      const startTime = timing ? clock.currentTimeNanosUnsafe() : 0n
+
+      return Effect.uninterruptible(
+        Effect.onExit(wait, (exit) => {
+          const endTime = timing ? clock.currentTimeNanosUnsafe() : 0n
+
+          if (
+            Exit.isSuccess(exit) &&
+            Math.round(Number(endTime - startTime) / 1000) < slowReplyMicros
+          ) {
+            return Effect.void
+          }
+
+          return Effect.makeSpan('database.worker.reply', {
             attributes: { role: readonly ? 'reader' : 'writer', operation: request._tag },
-          },
-          { captureStackTrace: false },
-        ),
-        Effect.uninterruptible,
+          }).pipe(
+            Effect.withTracer({ span: (options) => tracer.span({ ...options, startTime }) }),
+            Effect.map((span) => span.end(endTime, exit)),
+          )
+        }),
       )
     })
 
@@ -193,7 +228,13 @@ const acquire = Effect.fnUntraced(function* (
   const rows = (text: string, params: ReadonlyArray<unknown>) =>
     Effect.flatMap(SqlClient.SafeIntegers, (safeIntegers) =>
       Effect.flatMap(
-        send((id) => ({ _tag: 'Query', id, text, params, safeIntegers })),
+        send((id) => ({
+          _tag: 'Query',
+          id,
+          text: queries?.encode(id, text) ?? text,
+          params,
+          safeIntegers,
+        })),
         (response) =>
           response._tag === 'Query'
             ? Effect.succeed(response.value)
@@ -239,6 +280,14 @@ const acquire = Effect.fnUntraced(function* (
         send((id) => ({ _tag: 'Lookups', id, group })),
         (response) =>
           response._tag === 'Lookups'
+            ? Effect.succeed(response.value)
+            : Effect.fail(lostWorkerError()),
+      ),
+    admitThreads: (group: ReadonlyArray<ThreadAdmissionRead>) =>
+      Effect.flatMap(
+        send((id) => ({ _tag: 'ThreadAdmission', id, group })),
+        (response) =>
+          response._tag === 'ThreadAdmission'
             ? Effect.succeed(response.value)
             : Effect.fail(lostWorkerError()),
       ),
@@ -293,7 +342,7 @@ export const databasePool = Effect.fnUntraced(function* (
   filename: string,
   readonly: boolean,
   startWorker: StartDatabaseWorker = (url) => new Worker(url),
-  committed?: (request: AppendInput) => void,
+  committed?: AppendCommitted,
 ) {
   const monitor = makeProjectionMonitor()
   const size = readonly ? 2 : 1
@@ -308,7 +357,7 @@ export const databasePool = Effect.fnUntraced(function* (
     : checkout(pool)
 
   const scope = yield* Effect.scope
-  const { append, barrier } = makeQueuedAppend(lease, scope, committed)
+  const { append, commit, barrier } = makeQueuedAppend(lease, scope, committed)
   const idle = Effect.map(Pool.stats(pool), (stats) => stats.idle > 0 && stats.pending === 0)
   const connections = new WeakMap<SqlConnection.Connection, WorkerLease>()
 
@@ -353,8 +402,10 @@ export const databasePool = Effect.fnUntraced(function* (
 
   return {
     sql,
+    idle,
     monitor: monitor.subscribe,
     trackVersions: trackReaderVersions(sql, size),
+    admitThread: makeQueuedThreadAdmission(lease, scope, idle),
     taskProgress: (threads: ReadonlyArray<ThreadId> | null) =>
       threads === null
         ? openTasks
@@ -362,6 +413,7 @@ export const databasePool = Effect.fnUntraced(function* (
             Effect.provideService(ReaderPriority, 'Tasks'),
           ),
     append,
+    commit,
     workspaceSnapshot: () => snapshot,
   }
 })

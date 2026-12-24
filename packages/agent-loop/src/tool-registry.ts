@@ -75,6 +75,7 @@ export type FileOperations = (call: {
 
 export type Tool = {
   readonly definition: ToolDefinition
+  readonly effectFree?: boolean
   readonly yieldOnStop?: boolean
   readonly fileOperations: (input: Schema.Json, nested?: boolean) => ReadonlyArray<FileOperation>
   readonly prepare: (
@@ -122,6 +123,7 @@ export const toolDefinition = <A, O>({
 
 type ToolSpec<A, O extends ToolOutput> = DefinitionInput<A, O> & {
   readonly lockMode: ToolLockMode | ((args: A) => ToolLockMode)
+  readonly effectFree?: boolean
   readonly yieldOnStop?: boolean
   readonly allowExtraArguments?: boolean
   readonly fileOperations?: (args: A) => ReadonlyArray<FileOperation>
@@ -163,6 +165,7 @@ export const compileTool = <A, O extends ToolOutput = ToolOutput>(spec: ToolSpec
   const bind = (run: RunTool<A, O>): Tool => ({
     definition,
     yieldOnStop,
+    effectFree: spec.effectFree === true,
     fileOperations: operations,
     prepare: (input, nested) =>
       decode(scriptInput(input, nested)).pipe(

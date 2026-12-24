@@ -20,6 +20,9 @@ _Avoid_: Bot, assistant
 The cycle that sends a model request, runs the tool calls in the response, and repeats until the model stops.
 _Avoid_: Runtime, harness
 
+**Agent kernel**:
+The part of the agent loop that orders commands for each thread, decides run transitions and checks when work may proceed.
+
 **Tool**:
 An operation that the agent loop runs for a model, such as reading a file, running a command, or sending a message.
 _Avoid_: Function, action, command
@@ -127,6 +130,14 @@ _Avoid_: Turn, request
 **Run pause**:
 A recorded error that stops the agent loop without ending its run. The same run can continue later.
 _Avoid_: Cancel, retry
+
+**Staged event**:
+A thread event that a run has added to its own view of the history but that has no confirmed commit yet. Only the run that staged it can read it.
+_Avoid_: Pending event, draft
+
+**Barrier**:
+A point where a run waits until its staged events are committed, such as before a provider request or a tool with side effects.
+_Avoid_: Flush, checkpoint
 
 **Continuation**:
 An input without content that asks the agent to continue after its run stopped. The model receives a run note instead of a user message.

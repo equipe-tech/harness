@@ -136,6 +136,7 @@ const setup = Effect.fnUntraced(function* (
   const store = yield* makeQuotaResumeStore(database)
   const fs = yield* FileSystem.FileSystem
   const timers = yield* FiberMap.make<string>()
+  const saving = new Set<ThreadId>()
   const changed = (id: ThreadId) => Effect.sync(() => execution.changes.publish(id, 'Interactive'))
 
   const live = (id: ThreadId) =>
@@ -231,8 +232,12 @@ const setup = Effect.fnUntraced(function* (
 
   yield* Effect.forEach(store.saved, ({ job }) => watch(job), { discard: true })
 
-  const holds = (id: ThreadId) =>
+  const holds = (id: ThreadId, scheduled?: boolean) =>
     Effect.gen(function* () {
+      if (scheduled === false && !saving.has(id)) {
+        return false
+      }
+
       const job = yield* store.find(id)
 
       if (job === undefined) {
@@ -325,6 +330,8 @@ const setup = Effect.fnUntraced(function* (
 
     yield* Effect.uninterruptible(
       Effect.gen(function* () {
+        saving.add(id)
+
         if (!(yield* store.save(job))) {
           return yield* stale()
         }
@@ -347,12 +354,12 @@ export const makeQuotaResumes = (
   execution: Execution,
 ) =>
   sources === undefined
-    ? Effect.succeed({ set: readOnly, holds: () => Effect.succeed(false), continueWith: readOnly })
+    ? Effect.succeed({ set: readOnly, holds: undefined, continueWith: readOnly })
     : setup(database, sources, execution).pipe(
         Effect.catch(() =>
           Effect.as(Effect.logWarning('Could not load scheduled quota resumes.'), {
             set: () => Effect.fail(unavailable()),
-            holds: () => Effect.succeed(false),
+            holds: undefined,
             continueWith: () => Effect.fail(unavailable()),
           }),
         ),

@@ -14,6 +14,12 @@ const tasks = taskTags.map((tag) => `'${tag}'`).join(', ')
 const stops = stopTags.map((tag) => `'${tag}'`).join(', ')
 
 export const workerProgressPredicate = `
+  CASE WHEN json_valid(payload) THEN
+    CASE json_extract(payload, '$._tag') ${eventTagCases([...taskTags, 'QuestionAsked', ...stopTags, 'RunPaused'])} ELSE 0 END
+  END
+`
+
+const previousWorkerProgress = `
   CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
     IN (${tasks}, 'QuestionAsked', ${stops}, 'RunPaused') END
 `
@@ -52,24 +58,38 @@ const previousChangesRun = (payload: Payload) => `
     IN (${tasks}, ${stops}) END
 `
 
-const refreshRun = (id: 'NEW.thread_id' | 'OLD.thread_id', condition: string) => `
+const refreshRun = (id: 'NEW.thread_id' | 'OLD.thread_id', condition: string, progress: string) => `
   DELETE FROM thread_open_task_runs WHERE thread_id = ${id};
   INSERT INTO thread_open_task_runs (thread_id)
   SELECT ${id} WHERE (
     SELECT json_extract(payload, '$._tag') FROM thread_events
-    WHERE thread_id = ${id} AND ${workerProgressPredicate}
+    WHERE thread_id = ${id} AND ${progress}
       AND ${condition}
     ORDER BY sequence DESC LIMIT 1
   ) IN (${tasks});
 `
 
-const taskTriggers = (version: 'Current' | 'Previous'): ReadonlyArray<Definition> => {
-  const change = version === 'Current' ? changesRun : previousChangesRun
-  const indent = ' '.repeat(version === 'Current' ? 6 : 4)
+const changesOpenRun = `(
+  json_extract(NEW.payload, '$._tag') NOT IN (${stops})
+    OR EXISTS (SELECT 1 FROM thread_open_task_runs WHERE thread_id = NEW.thread_id)
+)`
+
+const insertTaskChange = `
+  DELETE FROM thread_open_task_runs
+  WHERE thread_id = NEW.thread_id AND json_extract(NEW.payload, '$._tag') IN (${stops});
+  INSERT INTO thread_open_task_runs (thread_id)
+  SELECT NEW.thread_id WHERE json_extract(NEW.payload, '$._tag') NOT IN (${stops})
+  ON CONFLICT (thread_id) DO NOTHING;
+`
+
+const taskTriggers = (version: 'Current' | 'Covering' | 'Previous'): ReadonlyArray<Definition> => {
+  const change = version !== 'Previous' ? changesRun : previousChangesRun
+  const indent = ' '.repeat(version !== 'Previous' ? 6 : 4)
   const inserted = change('NEW.payload')
   const deleted = change('OLD.payload')
-  const refreshNew = refreshRun('NEW.thread_id', change('payload'))
-  const refreshOld = refreshRun('OLD.thread_id', change('payload'))
+  const progress = version === 'Current' ? workerProgressPredicate : previousWorkerProgress
+  const refreshNew = refreshRun('NEW.thread_id', change('payload'), progress)
+  const refreshOld = refreshRun('OLD.thread_id', change('payload'), progress)
 
   const trigger = (name: string, action: string, condition: string, body: string) => ({
     name,
@@ -79,7 +99,18 @@ ${indent}BEGIN ${body} END`,
   })
 
   return [
-    trigger('thread_open_task_insert', 'INSERT', inserted, refreshNew),
+    version === 'Current'
+      ? trigger(
+          'thread_open_task_insert',
+          'INSERT',
+          `${inserted} AND ${changesOpenRun} AND NOT EXISTS (
+            SELECT 1 FROM thread_events
+            WHERE thread_id = NEW.thread_id AND sequence > NEW.sequence
+              AND ${progress} AND ${change('payload')}
+          )`,
+          insertTaskChange,
+        )
+      : trigger('thread_open_task_insert', 'INSERT', inserted, refreshNew),
     trigger('thread_open_task_delete', 'DELETE', deleted, refreshOld),
     trigger(
       'thread_open_task_update',
@@ -91,6 +122,7 @@ ${indent}BEGIN ${body} END`,
 }
 
 const triggers = taskTriggers('Current')
+const coveringTriggers = taskTriggers('Covering')
 export const previousTaskTriggers = taskTriggers('Previous')
 
 const projectionSql = `
@@ -110,7 +142,7 @@ const projectionState = (rows: ReadonlyArray<Definition>) => {
     expected.every((trigger) => existing.get(trigger.name) === trigger.sql)
 
   return existing.has('thread_open_task_runs') &&
-    (matches(triggers) || matches(previousTaskTriggers))
+    (matches(triggers) || matches(coveringTriggers) || matches(previousTaskTriggers))
     ? 'Ready'
     : 'Partial'
 }
@@ -121,8 +153,13 @@ export const taskProjectionState = (sql: SqlClient.SqlClient) =>
 export const workerTaskProjection = (db: Database) =>
   projectionState(db.query<Definition, []>(projectionSql).all())
 
-export const installOpenTaskRuns = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
-  if ((yield* taskProjectionState(sql)) === 'Ready') {
+export const installOpenTaskRuns = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  upgrade: boolean,
+) {
+  const ready = (yield* taskProjectionState(sql)) === 'Ready'
+
+  if (ready && !upgrade) {
     return
   }
 
@@ -130,24 +167,30 @@ export const installOpenTaskRuns = Effect.fnUntraced(function* (sql: SqlClient.S
     yield* sql`DROP TRIGGER IF EXISTS ${sql(trigger.name)}`
   }
 
-  yield* sql`DROP TABLE IF EXISTS thread_open_task_runs`
+  if (!ready) {
+    yield* sql`DROP TABLE IF EXISTS thread_open_task_runs`
 
-  yield* sql`
+    yield* sql`
     CREATE TABLE thread_open_task_runs (thread_id TEXT PRIMARY KEY) WITHOUT ROWID
   `
 
-  yield* sql`INSERT INTO thread_open_task_runs (thread_id) ${openThreads(sql)}`
+    yield* sql`INSERT INTO thread_open_task_runs (thread_id) ${openThreads(sql)}`
+  }
 
   for (const trigger of triggers) {
     yield* sql.unsafe(trigger.sql)
   }
 })
 
-export const workerProgressIndex = 'thread_events_worker_progress'
+export const workerProgressIndex = 'thread_events_worker_progress_by_tag'
 
-export const lifecycleIndex = 'thread_events_lifecycle'
+export const lifecycleIndex = 'thread_events_lifecycle_by_tag'
 
-const priorTaskIndexes = ['thread_events_task_waits', 'thread_events_task_progress']
+export const priorTaskIndexes = [
+  'thread_events_task_waits',
+  'thread_events_task_progress',
+  'thread_events_worker_progress',
+]
 
 const taskIndexes = [workerProgressIndex, ...priorTaskIndexes]
 
@@ -179,7 +222,7 @@ export const taskProgress = (
           WITH progress AS MATERIALIZED (
             SELECT worker.value AS threadId, (
               SELECT sequence FROM thread_events
-              ${projected ? sql`INDEXED BY thread_events_worker_progress` : sql``}
+              ${projected ? sql`INDEXED BY thread_events_worker_progress_by_tag` : sql``}
               WHERE thread_id = worker.value AND ${workerProgress(sql)}
               ORDER BY sequence DESC LIMIT 1
             ) AS sequence

@@ -6,7 +6,7 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
   sql<{
     readonly name: string
   }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events', 'thread_starts', 'thread_workspace_state', 'thread_quota_resumes', 'provider_quota')
-    UNION ALL SELECT name FROM sqlite_schema WHERE type = 'index' AND name = 'thread_events_lifecycle'
+    UNION ALL SELECT name FROM sqlite_schema WHERE type = 'index' AND name = 'thread_events_lifecycle_by_tag'
     UNION ALL SELECT name FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'thread_events' AND name IN ${sql.in(workspaceStateTriggers)}
     UNION ALL SELECT 'thread_workspace_state.last_terminal' FROM pragma_table_info('thread_workspace_state') WHERE name = 'last_terminal'
     UNION ALL SELECT 'thread_starts.revision' FROM pragma_table_info('thread_starts') WHERE name = 'revision'
@@ -30,7 +30,7 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
         starts: names.has('thread_starts'),
         startRevision: names.has('thread_starts.revision'),
         events: names.has('thread_events'),
-        lifecycleIndex: names.has('thread_events_lifecycle'),
+        lifecycleIndex: names.has('thread_events_lifecycle_by_tag'),
         workspaceState:
           names.has('thread_workspace_state') &&
           names.has('thread_workspace_state.last_terminal') &&

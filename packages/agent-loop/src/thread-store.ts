@@ -1,9 +1,18 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { RunId } from '@harness/contracts/ids'
-import { historyWriteSpan } from '@harness/contracts/server-trace'
 import { RecordedAt } from '@harness/contracts/thread-event'
 import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import { Array as Arr, Context, Effect, Function, Layer, Predicate, Schema } from 'effect'
+import {
+  Array as Arr,
+  Clock,
+  Context,
+  Effect,
+  Function,
+  Layer,
+  Predicate,
+  Schema,
+  Scope,
+} from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { storedCells } from './cell-persistence.ts'
@@ -11,18 +20,22 @@ import type { CellPersistence } from './cell-persistence.ts'
 import { openEventDatabase } from './event-schema.ts'
 import { eventWriter } from './event-writer.ts'
 import { projectedTasks, taskProgress } from './open-task-runs.ts'
-import { loadEvidence, saveOutput } from './retained-output.ts'
+import { loadEvidence } from './retained-output.ts'
 import type { RetainedOutput } from './retained-output.ts'
 import { makeLogLookup } from './saved-search.ts'
 import { readHistoryRows, readSavedHistory } from './saved-thread-history.ts'
 import type { SavedRow } from './saved-thread-history.ts'
 import { makeLogReader, readEventSources } from './saved-thread-log.ts'
+import { confirmed, RunOwners } from './staged-commands.ts'
+import type { Confirmation } from './staged-commands.ts'
+import { makeStagedThread } from './staged-thread.ts'
 import {
   batchThreadLookup,
   ReaderPriority,
   serverDatabase,
   threadDatabaseReader,
 } from './thread-database.ts'
+import { appendError, threadEventAppend } from './thread-event-append.ts'
 import { assistantText, lifecycleEvent, receiptEvent } from './thread-event-filters.ts'
 import { makeLogSearch } from './thread-log.ts'
 import { isReaderAdmissionFailure, ThreadStoreError } from './thread-store-error.ts'
@@ -48,11 +61,37 @@ export { inaccessible } from './log-access.ts'
 
 const readError = (cause: unknown) => new ThreadStoreError({ operation: 'read', cause })
 
-const appendError = (cause: unknown) => new ThreadStoreError({ operation: 'append', cause })
-
 export class ThreadStore extends Context.Service<
   ThreadStore,
   CellPersistence & {
+    readonly own: (
+      threadId: ThreadId,
+      notify?: (event: ThreadEvent) => void,
+    ) => Effect.Effect<boolean, ThreadStoreError, Scope.Scope>
+    readonly isRunActive: (
+      threadId: ThreadId,
+      runId: RunId,
+    ) => Effect.Effect<boolean, ThreadStoreError>
+    readonly afterCommit: SqlClient.SqlClient['afterCommit']
+    readonly owned: (threadId: ThreadId) => Effect.Effect<boolean>
+    readonly flushForLaunch: (threadId: ThreadId) => Effect.Effect<void>
+    readonly settle: (threadId: ThreadId) => Effect.Effect<boolean, ThreadStoreError>
+    readonly recover: (threadId: ThreadId, stop?: Effect.Effect<void>) => Effect.Effect<void>
+    readonly stage: (
+      threadId: ThreadId,
+      events: ReadonlyArray<ThreadEventData>,
+      lastOutput?: RetainedOutput,
+    ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
+    readonly stageCall: (
+      threadId: ThreadId,
+      event: Extract<ThreadEventData, { _tag: 'ToolCallStarted' }>,
+    ) => Effect.Effect<Confirmation, ThreadStoreError>
+    readonly stageCellStart: CellPersistence['startCell']
+    readonly stageCellEnd: CellPersistence['commitCell']
+    readonly tryEnd: (
+      threadId: ThreadId,
+      events: ReadonlyArray<ThreadEventData>,
+    ) => Effect.Effect<boolean, ThreadStoreError>
     readonly evidence: (
       threadId: ThreadId,
       events: ReadonlyArray<ThreadEvent>,
@@ -70,6 +109,7 @@ export class ThreadStore extends Context.Service<
       threadId: ThreadId,
       events: ReadonlyArray<ThreadEventData>,
       lastOutput?: RetainedOutput,
+      ifActive?: RunId,
     ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
     readonly read: (
       threadId: ThreadId,
@@ -85,6 +125,7 @@ export class ThreadStore extends Context.Service<
     readonly readForRun: (
       threadId: ThreadId,
       inputId?: InputId,
+      refresh?: 'Revalidate',
     ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
   }
 >()('@harness/agent-loop/ThreadStore') {
@@ -257,85 +298,149 @@ const makeStore = (
   search: Effect.Success<typeof makeLogSearch>,
   filename: string,
 ) => {
-  const write = eventWriter(sql)
+  const writer = database?.writer.sql ?? sql
+  const { commit, isRunActive } = threadEventAppend(sql, database?.writer)
   const saved = readSavedHistory(sql)
 
   const read = (threadId: ThreadId) =>
     (database ? database.history.read(threadId) : saved(threadId)).pipe(Effect.mapError(readError))
 
-  const commit = (
-    threadId: ThreadId,
-    events: ReadonlyArray<ThreadEventData>,
-    lastOutput?: RetainedOutput,
-  ) => {
-    if (events.length === 0) {
-      return Effect.succeed([])
+  const owners = new Map<ThreadId, ReturnType<typeof makeStagedThread>>()
+
+  const own = Effect.fnUntraced(function* (
+    id: ThreadId,
+    notify: (event: ThreadEvent) => void = () => undefined,
+  ) {
+    if (!database) {
+      return false
     }
 
-    const append = database
-      ? database.writer.append({ threadId, events, lastOutput }).pipe(
-          Effect.map((saved) =>
-            events.map((event, index) => {
-              const receipt = saved[index]
+    const scope = yield* Scope.fork(yield* Effect.scope)
+    const owner = makeStagedThread(database, id, scope, yield* Clock.Clock, notify)
 
-              if (receipt === undefined) {
-                throw new Error('Missing committed event')
-              }
+    yield* Effect.acquireRelease(
+      Effect.suspend(() => {
+        if (owners.has(id)) {
+          return Effect.fail(appendError('Thread already owned.'))
+        }
 
-              return { ...event, ...receipt }
-            }),
-          ),
-        )
-      : sql.withTransaction(
-          Effect.forEach(events, (event) => write(threadId, event)).pipe(
-            Effect.tap((saved) =>
-              lastOutput
-                ? saveOutput(sql, threadId, Arr.getUnsafe(saved, saved.length - 1), lastOutput)
-                : Effect.void,
-            ),
-          ),
-        )
+        owners.set(id, owner)
 
-    return append.pipe(
-      Effect.mapError(appendError),
-      Effect.withSpan(historyWriteSpan, {
-        attributes: { threadId, eventCount: events.length },
+        return Effect.void
       }),
+      () => owner.close.pipe(Effect.ensuring(Effect.sync(() => owners.delete(id)))),
     )
-  }
+
+    yield* Effect.updateServiceScoped(RunOwners, (current) => new Set(current).add(owner.token))
+
+    return true
+  })
+
+  const settle = (id: ThreadId) =>
+    Effect.suspend(() => owners.get(id)?.settle ?? Effect.succeed(false))
+
+  const committed = <A, E>(id: ThreadId, read: Effect.Effect<A, E>) =>
+    Effect.suspend(() => {
+      const owner = owners.get(id)
+
+      return owner ? Effect.andThen(Effect.ignore(owner.settle), read) : read
+    })
+
+  const lookup = makeLogLookup(sql, writer, filename, search)
+  const log = makeLogReader(sql, filename)
+  const cells = storedCells(writer, appendError, database)
+
+  const start =
+    (durable: boolean): CellPersistence['startCell'] =>
+    (id, event) =>
+      Effect.suspend(() => {
+        const direct = () => cells.startCell(id, event)
+
+        return owners.get(id)?.start(event, direct, durable) ?? direct()
+      })
+
+  const complete =
+    (durable: boolean): CellPersistence['commitCell'] =>
+    (id, event, writes, stop) =>
+      Effect.suspend(() => {
+        const direct = () => cells.commitCell(id, event, writes, stop)
+
+        return owners.get(id)?.complete(event, writes, stop, direct, durable) ?? direct()
+      })
+
+  const batch =
+    (durable: boolean): ThreadStore['Service']['appendBatch'] =>
+    (id, events, output, ifActive) =>
+      Effect.suspend(() => {
+        const direct = () => commit(id, events, output, ifActive)
+
+        return owners.get(id)?.write(events, output, direct, durable, ifActive) ?? direct()
+      })
+
+  const appendBatch = batch(true)
 
   return ThreadStore.of({
+    own,
+    isRunActive,
+    afterCommit: writer.afterCommit,
+    owned: (id) => Effect.sync(() => owners.has(id)),
+    flushForLaunch: (id) => Effect.suspend(() => owners.get(id)?.flushForLaunch ?? Effect.void),
+    settle,
+    recover: (id, stop = Effect.void) =>
+      Effect.suspend(() => owners.get(id)?.recover(stop) ?? stop),
+    stage: batch(false),
+    stageCall: (id, event) =>
+      Effect.suspend(() => {
+        const direct = () => commit(id, [event])
+
+        return owners.get(id)?.call(event, direct) ?? Effect.as(direct(), confirmed)
+      }),
+    tryEnd: (id, events) =>
+      Effect.suspend(() => owners.get(id)?.finish(events) ?? Effect.as(commit(id, events), true)),
+    startCell: start(true),
+    commitCell: complete(true),
+    stageCellStart: start(false),
+    stageCellEnd: complete(false),
     evidence: (id, events, from, through) =>
-      loadEvidence(sql, id, events, from, through, filename).pipe(
+      committed(id, loadEvidence(sql, id, events, from, through, filename)).pipe(
         Effect.mapError((error) =>
           error._tag === 'ToolFailure'
             ? error
             : new ToolFailure({ message: 'Could not read retained output.' }),
         ),
       ),
-    searchLog: makeLogLookup(sql, database?.writer.sql ?? sql, filename, search),
-    readLog: makeLogReader(sql, filename),
-    ...storedCells(database?.writer.sql ?? sql, appendError, database),
+    searchLog: (id, ...args) => committed(id, lookup(id, ...args)),
+    readLog: (id, ...args) => committed(id, log(id, ...args)),
     append: (threadId, event, output) =>
-      commit(threadId, [event], output).pipe(Effect.map((saved) => Arr.getUnsafe(saved, 0))),
-    appendBatch: commit,
-    read,
+      appendBatch(threadId, [event], output).pipe(Effect.map((saved) => Arr.getUnsafe(saved, 0))),
+    appendBatch,
+    read: (id) => committed(id, read(id)),
     readForSequence: (threadId, sequence) =>
-      (database
-        ? database.history.readForSequence(threadId, sequence)
-        : readEventSources(sql, threadId, sequence)
+      committed(
+        threadId,
+        database
+          ? database.history.readForSequence(threadId, sequence)
+          : readEventSources(sql, threadId, sequence),
       ).pipe(
         Effect.mapError(readError),
         Effect.flatMap((events) => (events ? Effect.succeed(events) : read(threadId))),
       ),
     readForFollow: (threadId, after) =>
-      (database ? database.history.readForFollow(threadId, after) : saved(threadId)).pipe(
-        Effect.mapError(readError),
-      ),
-    readForRun: (threadId, inputId) =>
-      (database ? database.history.readForRun(threadId, inputId) : saved(threadId)).pipe(
-        Effect.mapError(readError),
-      ),
+      committed(
+        threadId,
+        database ? database.history.readForFollow(threadId, after) : saved(threadId),
+      ).pipe(Effect.mapError(readError)),
+    readForRun: (threadId, inputId, refresh) =>
+      Effect.flatMap(RunOwners, (current) => {
+        const owner = owners.get(threadId)
+
+        return owner && current.has(owner.token)
+          ? owner.readForRun(inputId, refresh)
+          : committed(
+              threadId,
+              database ? database.history.readForRun(threadId, inputId) : saved(threadId),
+            ).pipe(Effect.mapError(readError))
+      }),
   })
 }
 

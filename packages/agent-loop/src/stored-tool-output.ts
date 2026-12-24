@@ -55,7 +55,7 @@ export const storeEventPayload = (event: typeof StoredThreadEventData.Encoded) =
   const metadata = JSON.stringify({ ...event, outcome: { _tag: 'Completed', zstd } })
 
   return Buffer.byteLength(metadata) + output.byteLength < bytes
-    ? { payload: metadata, output }
+    ? { payload: metadata, output, characters: payload.length }
     : inline
 }
 

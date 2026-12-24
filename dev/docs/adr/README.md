@@ -106,6 +106,12 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0098](0098-lease-complete-histories-to-readers.md) | Lease complete histories to readers | Accepted |
 | [0099](0099-derive-the-workspace-cursor-from-the-journal.md) | Derive the workspace cursor from the change journal | Accepted |
 | [0100](0100-recheck-the-claude-account-when-it-changes.md) | Recheck the Claude account when it changes | Accepted |
+| [0101](0101-read-active-activity-from-history.md) | Read active thread activity from history | Accepted |
+| [0102](0102-own-run-transitions-in-a-resident-kernel.md) | Own run transitions in a resident kernel | Proposed |
+| [0103](0103-retain-lock-connections.md) | Retain lock connections between holds | Proposed |
+| [0104](0104-reuse-the-cell-vm.md) | Reuse the cell VM | Proposed |
+| [0105](0105-stage-run-events-between-barriers.md) | Stage run events between barriers | Proposed |
+| [0106](0106-admit-a-reply-under-the-thread-lock.md) | Admit a reply under the thread lock | Proposed |
 
 ## When to write an ADR
 

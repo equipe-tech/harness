@@ -358,7 +358,7 @@ test('the list keeps healthy threads when one activity file or saved run is unre
         const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
 
         const lifecycleIndex = db.query(
-          "SELECT partial FROM pragma_index_list('thread_events') WHERE name = 'thread_events_lifecycle'",
+          "SELECT partial FROM pragma_index_list('thread_events') WHERE name = 'thread_events_lifecycle_by_tag'",
         )
 
         expect(lifecycleIndex.get()).toBeNull()

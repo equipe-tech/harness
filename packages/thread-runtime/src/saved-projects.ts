@@ -28,8 +28,17 @@ export const migrateSavedProjects = (sql: SqlClient.SqlClient) =>
     }
   })
 
-export const storedProjects = (sql: SqlClient.SqlClient) => {
+export const storedProjects = (sql: SqlClient.SqlClient, reader = sql) => {
   const { ensureEditable } = storedThreadSettings(sql)
+
+  const removedProject = (id: ThreadId) =>
+    reader`
+      SELECT 1 FROM projects WHERE removed_at IS NOT NULL
+        AND path = (SELECT COALESCE(project, cwd) FROM threads WHERE id = ${id})
+    `.pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.orElseSucceed(() => true),
+    )
 
   return {
     includes: (path: string) =>
@@ -64,11 +73,14 @@ export const storedProjects = (sql: SqlClient.SqlClient) => {
         ON CONFLICT (path) DO UPDATE SET name = excluded.name
       `.pipe(Effect.asVoid, Effect.mapError(onUpdateError)),
     restoreThreadProject: (id: ThreadId) =>
-      sql`
+      Effect.when(
+        sql`
         UPDATE projects SET removed_at = NULL
         WHERE removed_at IS NOT NULL
           AND path = (SELECT COALESCE(project, cwd) FROM threads WHERE id = ${id})
-      `.pipe(Effect.asVoid, Effect.mapError(onUpdateError)),
+      `,
+        removedProject(id),
+      ).pipe(Effect.asVoid, Effect.mapError(onUpdateError)),
     remove: (path: string, at: number) =>
       sql
         .withTransaction(

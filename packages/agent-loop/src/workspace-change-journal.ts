@@ -85,25 +85,35 @@ const maintenance = [
 
 const journalKey = (key: string) => `CASE WHEN typeof(${key}) = 'text' THEN ${key} ELSE '' END`
 
-const triggers = sources.flatMap(({ table, key, kind }) =>
-  ['insert', 'update', 'delete'].map((action) => {
-    const name = `workspace_change_${table}_${action}`
-    const row = action === 'delete' ? 'OLD' : 'NEW'
+const sourceTriggers = [
+  { action: 'insert', event: () => 'INSERT', rows: ['NEW'] },
+  { action: 'update', event: () => 'UPDATE', rows: ['NEW'], moved: 'IS' },
+  {
+    action: 'move',
+    event: (key: string) => `UPDATE OF ${key}`,
+    rows: ['OLD', 'NEW'],
+    moved: 'IS NOT',
+  },
+  { action: 'delete', event: () => 'DELETE', rows: ['OLD'] },
+]
 
-    const previous =
-      action === 'update'
-        ? `INSERT INTO workspace_changes (kind, id) SELECT '${kind}', ${journalKey(`OLD.${key}`)}
-           WHERE OLD.${key} IS NOT NEW.${key};`
-        : ''
+const triggers = sources.flatMap(({ table, key, kind }) =>
+  sourceTriggers.map(({ action, event, rows, moved }) => {
+    const name = `workspace_change_${table}_${action}`
+    const condition = moved ? ` WHEN OLD.${key} ${moved} NEW.${key}` : ''
+
+    const changes = rows
+      .map(
+        (row) =>
+          `INSERT INTO workspace_changes (kind, id) VALUES ('${kind}', ${journalKey(`${row}.${key}`)});`,
+      )
+      .join(' ')
 
     return {
       table,
       name,
-      sql: `CREATE TRIGGER ${name} AFTER ${action} ON ${table}
-        BEGIN
-          ${previous}
-          INSERT INTO workspace_changes (kind, id) VALUES ('${kind}', ${journalKey(`${row}.${key}`)});
-        END`,
+      sql: `CREATE TRIGGER ${name} AFTER ${event(key)} ON ${table}${condition}
+        BEGIN ${changes} END`,
     }
   }),
 )

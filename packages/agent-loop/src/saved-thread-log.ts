@@ -26,7 +26,7 @@ export const referencesInRun = (
   run: RunId,
   source: ThreadId,
 ) => sql`
-  SELECT 1 FROM thread_events a INDEXED BY thread_events_lifecycle
+  SELECT 1 FROM thread_events a INDEXED BY thread_events_lifecycle_by_tag
   CROSS JOIN thread_events q INDEXED BY thread_events_input_receipt
   WHERE a.thread_id = ${caller} AND ${lifecycleEvent(sql, sql`a.payload`)}
     AND json_extract(a.payload, '$._tag') = 'InputAccepted'

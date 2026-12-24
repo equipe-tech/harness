@@ -3,7 +3,6 @@ import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-eve
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Effect, Option } from 'effect'
 
-import { appendHistory } from './history-lineage.ts'
 import { captureOutput } from './retained-output.ts'
 import { projectCallReply } from './task-delegation.ts'
 import type { WorkerReply } from './task-delegation.ts'
@@ -37,7 +36,7 @@ export const collectWorkerReplies = Effect.fnUntraced(function* (
     return history
   }
 
-  const collected = yield* Effect.forEach(tasks, ({ task, pending }) =>
+  yield* Effect.forEach(tasks, ({ task, pending }) =>
     Effect.gen(function* () {
       if (pending === undefined) {
         return []
@@ -61,9 +60,10 @@ export const collectWorkerReplies = Effect.fnUntraced(function* (
         threadId,
         replyEvents(task, pending, reply.value, outcome),
         output.forOutcome(outcome),
+        pending.runId,
       )
     }),
   )
 
-  return appendHistory(history, collected.flat())
+  return yield* store.readForRun(threadId, undefined, 'Revalidate')
 })

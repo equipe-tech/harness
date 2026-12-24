@@ -1,12 +1,13 @@
+import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 
 import { completeEvents } from './complete-history.ts'
 import { hasCompressedReply, sharedReplyCharacters } from './history-compression.ts'
-import { appendHistory } from './history-lineage.ts'
+import { appendHistory, followHistory } from './history-lineage.ts'
 import { payloadCharacters } from './history-retention.ts'
-import type { CachedHistory } from './history-retention.ts'
-import { reduceRunHistory } from './run-history.ts'
-import type { RunHistory } from './run-history.ts'
+import type { CachedHistory, makeHistoryRetention } from './history-retention.ts'
+import { reduceRunHistory, reopensArchive } from './run-history.ts'
+import type { RunHistory, RunRead } from './run-history.ts'
 
 const reuseEvents = (source: ReadonlyArray<ThreadEvent>, added: ReadonlyArray<ThreadEvent>) => {
   const [first] = added
@@ -57,26 +58,48 @@ const appendSizes = (prior: Uint32Array, added: Uint32Array) => {
   return sizes
 }
 
+const sharedCharactersInTail = (
+  added: ReadonlyArray<ThreadEvent>,
+  tail: Pick<RunHistory, 'events' | 'sizes'>,
+  end: number,
+) =>
+  added === tail.events
+    ? 0
+    : added.reduce(
+        (sum, event, index) =>
+          event.sequence > end || event === tail.events[index]
+            ? sum
+            : sum + (tail.sizes[index] ?? 0),
+        0,
+      )
+
+const sourceOfTail = (
+  cached: CachedHistory,
+  detail: (Version & Pick<CachedHistory, 'events'>) | undefined,
+  end: number,
+) => {
+  const ahead = detail && (detail.events.at(-1)?.sequence ?? 0) >= end
+
+  return cached.prefix && !ahead ? { ...cached, events: cached.prefix.events } : detail
+}
+
 export const extendHistory = (
   cached: CachedHistory,
   tail: Pick<RunHistory, 'events' | 'sizes' | 'characters'>,
   detail: (Version & Pick<CachedHistory, 'events'>) | undefined,
+  materialized?: ReadonlyArray<ThreadEvent>,
 ) => {
   const { prefix } = cached
   const end = prefix?.events.at(-1)?.sequence ?? 0
-  const ahead = detail && (detail.events.at(-1)?.sequence ?? 0) >= end
-  const source = prefix && !ahead ? { ...cached, events: prefix.events } : detail
+  const source = sourceOfTail(cached, detail, end)
   const added = reuseHeld(source, cached, tail.events)
 
-  const shared = added.reduce(
-    (sum, event, index) =>
-      event.sequence > end || event === tail.events[index] ? sum : sum + (tail.sizes[index] ?? 0),
-    0,
-  )
+  const shared = sharedCharactersInTail(added, tail, end)
 
   return {
     ...cached,
-    events: appendHistory(cached.events, added),
+    events:
+      materialized && added === tail.events ? materialized : appendHistory(cached.events, added),
     characters: cached.characters + tail.characters,
     sizes: appendSizes(cached.sizes, tail.sizes),
     prefix: prefix && { ...prefix, characters: prefix.characters - shared },
@@ -106,3 +129,57 @@ export const projectHistory = (entry: CachedHistory, keepPrefix: boolean) => {
 
   return { ...entry, ...history, sharedCharacters, prefix }
 }
+
+export const publishConfirmed =
+  (
+    histories: ReturnType<typeof makeHistoryRetention>,
+    remember: (id: ThreadId, entry: CachedHistory, run: RunRead, checkCut: boolean) => void,
+  ) =>
+  (
+    id: ThreadId,
+    base: Pick<CachedHistory, 'events' | 'revision'> & { readonly schema: number | undefined },
+    events: ReadonlyArray<ThreadEvent>,
+    sizes: ReadonlyArray<number>,
+    usedAt: number,
+    materialized?: ReadonlyArray<ThreadEvent>,
+  ) => {
+    const held = histories.peek(id)
+
+    if (!events.length || reopensArchive(held?.archive, events)) {
+      return
+    }
+
+    const tail = {
+      events,
+      sizes: Uint32Array.from(sizes),
+      characters: sizes.reduce((a, b) => a + b, 0),
+    }
+
+    if (!held) {
+      if (base.events.length === 0 && base.schema !== undefined && !histories.get(id)) {
+        followHistory(base.events, events)
+
+        remember(
+          id,
+          { ...tail, schema: base.schema, revision: base.revision, usedAt },
+          { inputId: undefined },
+          true,
+        )
+      }
+
+      return
+    }
+
+    if (held.events !== base.events) {
+      return
+    }
+
+    const entry = extendHistory(held, tail, histories.detail(id), materialized)
+
+    remember(
+      id,
+      { ...entry, usedAt },
+      { inputId: undefined },
+      events.some((event) => event._tag === 'HistoryCompacted'),
+    )
+  }

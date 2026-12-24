@@ -3,7 +3,7 @@ import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-eve
 import { Option } from 'effect'
 
 import { callKey } from './cell-collection.ts'
-import { appendContext, contextPrefix } from './context-prefix.ts'
+import { contextPrefix } from './context-prefix.ts'
 import {
   acceptedEntries,
   completeEntries,
@@ -119,32 +119,22 @@ const projectWindow = (
   }
 }
 
-const projectContext = (
+export const modelContext = (
   events: ReadonlyArray<ThreadEvent>,
-  cut: Option.Option<HistoryCut>,
-  purpose: 'Request' | 'Measurement',
+  cut: Option.Option<HistoryCut> = latestCompaction(events),
 ): ModelContext => {
   const window = Option.getOrUndefined(cut)
   const bound = window === undefined ? 0 : windowStart(events, window.firstKept)
   const facts = historyFacts(events, window, bound)
   const reuse = contextPrefix(events, window, facts)
-  const prior = reuse?.prefix
+  const prior = reuse?.start
 
-  const context = prior
-    ? appendContext(prior.context, projectWindow(events, prior.source.length, facts, Option.none()))
-    : projectWindow(events, facts.misplaced ? 0 : bound, facts, cut)
+  const context =
+    reuse && prior !== undefined
+      ? reuse.extend(projectWindow(events, prior, facts, Option.none()))
+      : projectWindow(events, facts.misplaced ? 0 : bound, facts, cut)
 
-  if (!prior || purpose === 'Measurement') {
-    reuse?.save(context)
-  }
+  reuse?.save(context)
 
   return context
 }
-
-export const modelContext = (
-  events: ReadonlyArray<ThreadEvent>,
-  cut: Option.Option<HistoryCut> = latestCompaction(events),
-) => projectContext(events, cut, 'Request')
-
-export const measuredContext = (events: ReadonlyArray<ThreadEvent>) =>
-  projectContext(events, latestCompaction(events), 'Measurement')

@@ -79,6 +79,7 @@ export const makeDelegatedTasks = <E>(
     const watched = new Map<ThreadId, Watch>()
     const stopping = new Map<ThreadId, WorkerStop>()
     const closed = new Map<string, { readonly id: ThreadId; readonly runId: RunId }>()
+    let quiet = false
 
     const withCoordinator =
       (id: ThreadId) =>
@@ -398,7 +399,11 @@ export const makeDelegatedTasks = <E>(
 
     yield* onTaskCommit(database, notify)
 
-    const wake = Effect.sync(notify)
+    const wake = Effect.sync(() => {
+      if (!storage || !quiet || !isIdle(0)) {
+        notify()
+      }
+    })
 
     const stopAllWorkWithoutTask = readOpenWorkers(database).pipe(
       Effect.flatMap(
@@ -436,7 +441,11 @@ export const makeDelegatedTasks = <E>(
 
         safety.mark()
 
+        quiet = false
+
         idle = yield* reconcile(reason)
+
+        quiet = idle
 
         const poll = storage && confirmedIdle ? safety : idlePoll
         const remaining: bigint = (idle ? poll : retry).remaining()

@@ -4,11 +4,11 @@ import { join } from 'node:path'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId } from '@harness/contracts/ids'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Effect, FileSystem, Layer } from 'effect'
+import { Deferred, Effect, Fiber, FileSystem, Layer } from 'effect'
 
 import { makeCheckoutAccess } from './checkout-access.ts'
 import { git } from './git-checkout.ts'
-import { failure, run } from './scenario.test-utils.ts'
+import { failure, pollUntil, run } from './scenario.test-utils.ts'
 
 const aliasedCheckout = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
@@ -162,3 +162,53 @@ test('a persisted open run under a checkout alias blocks a switch until cancella
 
   expect(refused).toMatchObject({ _tag: 'WorkspaceError', reason: 'OpenRun' })
 })
+
+test('a directory inspected before a switch is inspected again when the switch ends first', () =>
+  run(
+    Effect.gen(function* () {
+      const { catalog, fs } = yield* aliasedCheckout
+      const directory = yield* fs.realPath(yield* fs.makeTempDirectoryScoped())
+      const cwd = join(directory, 'client')
+      const resolved = yield* Deferred.make<void>()
+      const inspected: Array<string> = []
+
+      yield* git(directory, ['init', '--quiet'])
+
+      yield* fs.makeDirectory(cwd)
+
+      const { checkout, useDirectory } = makeCheckoutAccess({
+        ...fs,
+        stat: (path) =>
+          Effect.tap(fs.stat(path), ({ type }) => Effect.sync(() => inspected.push(type))),
+        realPath: (path) =>
+          path === cwd
+            ? Effect.andThen(Deferred.await(resolved), Effect.succeed(cwd))
+            : fs.realPath(path),
+      })
+
+      const starting = yield* useDirectory(cwd).pipe(
+        Effect.result,
+        Effect.scoped,
+        Effect.forkChild({ startImmediately: true }),
+      )
+
+      yield* pollUntil(
+        Effect.sync(() => inspected.length),
+        (count) => count === 1,
+      )
+
+      yield* Effect.scoped(
+        Effect.andThen(
+          checkout.reserveSwitch(directory, catalog),
+          Effect.andThen(fs.remove(cwd), fs.writeFileString(cwd, 'not a directory')),
+        ),
+      )
+
+      yield* Deferred.succeed(resolved, undefined)
+
+      expect(failure(yield* Fiber.join(starting))).toMatchObject({ reason: 'InvalidSettings' })
+      expect(inspected).toEqual(['Directory', 'File'])
+
+      yield* Effect.scoped(checkout.reserveSwitch(directory, catalog))
+    }),
+  ))

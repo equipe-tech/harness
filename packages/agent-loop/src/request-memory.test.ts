@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test'
 
-import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import { InputId, ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { SummaryExcerpt, ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect, Option } from 'effect'
 
 import type { VisibleMemory } from './context-memory.ts'
 import { recallInstructions } from './history-compaction.ts'
+import { appendHistory, followHistory } from './history-lineage.ts'
 import { priorRequests } from './memory-evidence.ts'
 import { requestMemory } from './request-memory.ts'
 import { sequenced } from './thread-events.test-utils.ts'
@@ -90,6 +91,60 @@ const prepare = (
       after: JSON.stringify(messages).length + recallInstructions(context, true).length,
     }
   }).pipe(Effect.provide(ThreadStore.sqlite(':memory:')), Effect.scoped, Effect.runPromise)
+
+test('revoking memory hides the note without replacing a reused response', async () => {
+  const events = sequenced([
+    ...request('stock', 'Check stock', current),
+    {
+      _tag: 'ItemCompleted',
+      runId: current,
+      responseId: ResponseId.make('reply'),
+      item: { _tag: 'AssistantText', text: 'In stock' },
+    },
+    { _tag: 'RunEnded', runId: current },
+  ])
+
+  const initial = events.slice(0, -1)
+
+  followHistory(undefined, initial)
+
+  const before = modelContext(initial)
+  const messages = contextMessages(before)
+  let enabled = true
+
+  const { visible, hidden } = await Effect.gen(function* () {
+    const memory = yield* requestMemory(
+      yield* ThreadStore,
+      thread,
+      Option.none(),
+      before,
+      initial,
+      () => Effect.sync(() => (enabled ? { history: 'User' as const, entries: [] } : undefined)),
+      true,
+      false,
+    )
+
+    const visible = yield* memory.include(messages, before)
+
+    enabled = false
+
+    const hidden = yield* memory.refresh(messages, before)
+
+    return { visible, hidden }
+  }).pipe(Effect.provide(ThreadStore.sqlite(':memory:')), Effect.scoped, Effect.runPromise)
+
+  expect(visible.messages[0]).toMatchObject({ _tag: 'RunNote', memory: true })
+  expect(hidden.messages).toEqual(messages)
+
+  const after = modelContext(appendHistory(initial, events.slice(-1)))
+
+  expect(contextMessages(after)[1]).toBe(messages[1])
+
+  expect(contextMessages(after)).toMatchObject([
+    { text: 'Check stock' },
+    { items: [{ text: 'In stock' }] },
+  ])
+})
 
 test('the newest look back uses the source limit before earlier ones', async () => {
   const { notes } = await prepare(() => shared)

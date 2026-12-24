@@ -167,8 +167,9 @@ const shareTools = Fn.memoize((tools: ReadonlyArray<CellTool>) =>
 
 type WorkerStart = Omit<
   Extract<HostMessage, { _tag: 'Start' }>,
-  '_tag' | 'port' | 'interrupt' | 'tools'
+  '_tag' | 'port' | 'interrupt' | 'tools' | 'wasm'
 > & {
+  readonly wasm: WebAssembly.Module
   readonly tools: ReadonlyArray<CellTool>
 }
 
@@ -259,11 +260,12 @@ const connect = (lease: Lease, output: CellStream, inbox: Queue.Queue<CellMessag
     worker.addEventListener('message', onMessage, { signal })
   }
 
-  const begin = (start: WorkerStart) => {
+  const begin = ({ wasm, ...start }: WorkerStart) => {
     const message = {
       _tag: 'Start',
       interrupt: flag.buffer,
       ...start,
+      ...lease.loadEngine(wasm),
       tools: shareTools(start.tools),
     } as const
 

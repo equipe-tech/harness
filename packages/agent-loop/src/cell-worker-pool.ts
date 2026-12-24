@@ -19,6 +19,7 @@ export const CellWorkerFactory = Context.Reference<Factory>(
 type Host = {
   readonly worker: Worker
   readonly closed: Deferred.Deferred<void>
+  engine?: WebAssembly.Module
   failed: boolean
   shutdown?: CellWorkerShutdown
 }
@@ -52,6 +53,16 @@ const close = Effect.fnUntraced(function* (host: Host) {
 const available = (host: Host) =>
   !host.failed && !host.shutdown && !Deferred.isDoneUnsafe(host.closed)
 
+const loadEngine = (host: Host, wasm: WebAssembly.Module) => {
+  if (host.engine === wasm) {
+    return {}
+  }
+
+  host.engine = wasm
+
+  return { wasm }
+}
+
 const open = (factory: Factory) =>
   Effect.acquireRelease(
     Effect.try({
@@ -59,9 +70,15 @@ const open = (factory: Factory) =>
         const worker = factory(workerUrl)
         const host: Host = { worker, closed: Deferred.makeUnsafe(), failed: false }
 
-        worker.addEventListener('close', () => Deferred.doneUnsafe(host.closed, Effect.void), {
-          once: true,
-        })
+        worker.addEventListener(
+          'close',
+          () => {
+            host.failed = true
+
+            Deferred.doneUnsafe(host.closed, Effect.void)
+          },
+          { once: true },
+        )
 
         worker.addEventListener('error', (event) => {
           event.preventDefault()
@@ -146,6 +163,7 @@ export const checkoutCellWorker = Effect.fnUntraced(function* (reusable: boolean
   return {
     worker: host.worker,
     pooled: borrowed !== undefined,
+    loadEngine: (wasm: WebAssembly.Module) => loadEngine(host, wasm),
     healthy: () => available(host),
     close: close(host),
   }

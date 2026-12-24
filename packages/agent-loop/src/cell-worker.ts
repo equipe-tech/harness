@@ -10,25 +10,15 @@ import { cellTransportLimit, observerSlot, workerFlag } from './cell-protocol.ts
 import type { HostMessage, WorkerMessage } from './cell-protocol.ts'
 import { fixedEnvironment, suspension } from './cell-suspension.ts'
 import { cellKeyLimit, decodeCellJson, stageCellValues } from './cell-values.ts'
+import { cellMemoryLimit, cellVms, installPrelude, preludeFilename } from './cell-vm.ts'
+import type { CellHosts } from './cell-vm.ts'
 import { serveCells } from './cell-worker-session.ts'
 import type { CellLink } from './cell-worker-session.ts'
 
-const memoryLimit = 32 * 1024 * 1024
 const callLimit = 256
 const pendingLimit = 32
 const filename = 'cell.js'
-const preludeFilename = 'cell-prelude.js'
-let compiledPrelude: Uint8Array | undefined
-
-const loadPrelude = (vm: QuickJS, pooled: boolean) => {
-  if (!pooled) {
-    return vm.evalCode(prelude, preludeFilename)
-  }
-
-  compiledPrelude ??= vm.compile(pooledPrelude.source, preludeFilename)
-
-  return vm.evalBytecode(compiledPrelude)
-}
+const vms = cellVms()
 
 const lineIn = (stack: string | undefined) => {
   const match = /\bcell\.js:(\d+)/.exec(stack ?? '')
@@ -46,78 +36,100 @@ const formatError = (message: string, stack?: string): WorkerMessage => {
   return line === undefined ? error : { ...error, line }
 }
 
+const stringBudget = () => {
+  let remaining = 8 * 1024 * 1024
+
+  return (bytes: number) => {
+    remaining -= bytes
+
+    return remaining
+  }
+}
+
+const discoveryChannel = (lookup: ReturnType<typeof cellDiscovery>) => {
+  const reserve = stringBudget()
+
+  return (key: string, ranked: boolean) => {
+    if (reserve(128 + Buffer.byteLength(key)) <= 0) {
+      return false
+    }
+
+    const result = lookup(key, ranked)
+
+    if (result === undefined || result === false) {
+      return result
+    }
+
+    const bytes = typeof result === 'string' ? Buffer.byteLength(result) : result.byteLength
+
+    if (reserve(bytes) < 0) {
+      return false
+    }
+
+    return typeof result === 'string' ? result : Buffer.from(result).toString('utf8')
+  }
+}
+
+const storageChannel = (storage: ReturnType<typeof stageCellValues>) => {
+  const reserve = stringBudget()
+
+  return (key: string, json?: string | null) => {
+    const bytes = Buffer.byteLength(key)
+
+    if (reserve(128 + bytes + Buffer.byteLength(json ?? '')) < 0 || bytes > cellKeyLimit) {
+      return false
+    }
+
+    if (json !== undefined) {
+      return storage.put(key, json)
+    }
+
+    const result = storage.get(key)
+
+    return result === undefined || reserve(Buffer.byteLength(result)) >= 0 ? result : false
+  }
+}
+
 const stringBridge = (
   vm: QuickJS,
   channel:
-    | { readonly lookup: ReturnType<typeof cellDiscovery> }
-    | { readonly storage: ReturnType<typeof stageCellValues> },
+    | { readonly lookup: ReturnType<typeof discoveryChannel> }
+    | { readonly storage: ReturnType<typeof storageChannel> },
 ) => {
-  let remaining = 8 * 1024 * 1024
   let previous: JSValueHandle | undefined
 
-  const deliver = (result: string | SharedArrayBuffer | undefined | false) => {
+  const deliver = (result: string | boolean | undefined) => {
     if (result === undefined) {
       return vm.undefined
     }
 
-    if (result === false) {
-      return vm.false
-    }
-
-    remaining -= typeof result === 'string' ? Buffer.byteLength(result) : result.byteLength
-
-    if (remaining < 0) {
-      return vm.false
+    if (typeof result === 'boolean') {
+      return result ? vm.true : vm.false
     }
 
     previous?.dispose()
 
-    previous = vm.newString(
-      typeof result === 'string' ? result : Buffer.from(result).toString('utf8'),
-    )
+    previous = vm.newString(result)
 
     return previous
   }
 
-  const access = (
-    storage: ReturnType<typeof stageCellValues>,
-    name: string,
-    value?: JSValueHandle,
-  ) => {
-    const json = value?.isString ? value.toString() : null
-    const bytes = Buffer.byteLength(name)
-
-    remaining -= 128 + bytes + Buffer.byteLength(json ?? '')
-
-    if (remaining < 0 || bytes > cellKeyLimit) {
-      return vm.false
-    }
-
-    if (!value) {
-      return deliver(storage.get(name))
-    }
-
-    return storage.put(name, json) ? vm.true : vm.false
-  }
-
   const invoke: HostFunction = (key, argument) => {
-    if (remaining <= 0 || !key.isString) {
+    if (!key.isString) {
       return vm.false
     }
 
     const name = key.toString()
 
-    if ('storage' in channel) {
-      if (argument && !argument.isNull && !argument.isString) {
-        return vm.false
-      }
-
-      return access(channel.storage, name, argument)
+    if ('lookup' in channel) {
+      return deliver(channel.lookup(name, argument.toBoolean()))
     }
 
-    remaining -= 128 + Buffer.byteLength(name)
+    if (argument && !argument.isNull && !argument.isString) {
+      return vm.false
+    }
 
-    return remaining > 0 ? deliver(channel.lookup(name, argument.toBoolean())) : vm.false
+    return deliver(channel.storage(name, argument?.isNull ? null : argument?.toString()))
   }
 
   return { invoke, [Symbol.dispose]: () => previous?.dispose() }
@@ -374,58 +386,45 @@ const guestError = (error: unknown) =>
 const canReuse = (terminal: WorkerMessage, pending: number, interrupted: boolean) =>
   terminal._tag === 'Done' && pending === 0 && !interrupted
 
-const runCell = async (
-  {
-    wasm,
-    interrupt,
-    source,
-    tools,
-    snapshot = [],
-    historical,
-    durability,
-    port: channel,
-  }: Extract<HostMessage, { _tag: 'Start' }>,
+type Start = Parameters<Parameters<typeof serveCells>[0]>[0]
+
+const stageValues = ({ historical, durability, snapshot = [] }: Start) =>
+  historical || durability ? undefined : stageCellValues(snapshot)
+
+type Guest = {
+  readonly vm: QuickJS
+  readonly names: string
+  readonly pooled: boolean
+  readonly interrupted: () => boolean
+  readonly attach: (hosts: CellHosts) => ReturnType<typeof installPrelude>
+}
+
+const playCell = async (
+  { vm, names, pooled, interrupted, attach }: Guest,
+  start: Start,
   { send, listen }: CellLink,
 ) => {
-  const flag = new Int32Array(interrupt)
-
-  const interrupted = () => Atomics.load(flag, 0) === workerFlag.interrupted
-
-  using vm = await QuickJS.create({
-    wasm,
-    memoryLimit,
-    interruptHandler: interrupted,
-    ...(durability && fixedEnvironment),
-  })
-
-  const names = JSON.stringify(tools.map(({ name }) => name))
-  const pooled = channel !== undefined
+  const { source, tools, durability } = start
+  const flag = new Int32Array(start.interrupt)
   using session = durability ? suspension(vm, durability, source, names) : undefined
   using port = makeBridge(send, vm, flag, session, pooled)
 
-  using discovery = session ? undefined : stringBridge(vm, { lookup: cellDiscovery(tools) })
-  const staged = historical || session ? undefined : stageCellValues(snapshot)
-  using storage = staged && stringBridge(vm, { storage: staged })
+  using discovery = session
+    ? undefined
+    : stringBridge(vm, { lookup: discoveryChannel(cellDiscovery(tools)) })
 
-  using bridge = vm.withScope((scope) =>
-    scope.escape(
-      vm.callFunction(
-        loadPrelude(vm, pooled),
-        vm.undefined,
-        vm.newFunction('invoke', port.invoke),
-        vm.newFunction('print', port.print),
-        vm.newString(names),
-        discovery ? vm.newFunction('lookup', discovery.invoke) : vm.undefined,
-        storage ? vm.newFunction('access', storage.invoke) : vm.undefined,
-        session
-          ? vm.newFunction('suspend', () => session.suspend(port.pending.size))
-          : vm.undefined,
-      ),
-    ),
-  )
+  const staged = stageValues(start)
+  using storage = staged && stringBridge(vm, { storage: storageChannel(staged) })
 
-  using render = bridge.getProp('render')
-  using flush = bridge.getProp('flush')
+  const { render, flush } = attach({
+    interrupted,
+    invoke: port.invoke,
+    print: port.print,
+    lookup: discovery?.invoke,
+    access: storage?.invoke,
+    suspend: session && (() => session.suspend(port.pending.size)),
+  })
+
   let terminal: WorkerMessage
 
   try {
@@ -439,6 +438,34 @@ const runCell = async (
   vm.callFunction(flush, vm.undefined, vm.true).dispose()
 
   return { terminal, clean: canReuse(terminal, port.pending.size, interrupted()) }
+}
+
+const runCell = async (start: Start, link: CellLink) => {
+  const { wasm, durability } = start
+  const flag = new Int32Array(start.interrupt)
+  const names = JSON.stringify(start.tools.map(({ name }) => name))
+
+  const interrupted = () => Atomics.load(flag, 0) === workerFlag.interrupted
+
+  if (start.port && !start.historical && !durability) {
+    const guest = await vms.take(wasm, names)
+
+    const played = await playCell({ ...guest, pooled: true, interrupted }, start, link)
+
+    return { ...played, settle: () => vms.settle(wasm, guest) }
+  }
+
+  using vm = await QuickJS.create({
+    wasm,
+    memoryLimit: cellMemoryLimit,
+    interruptHandler: interrupted,
+    ...(durability && fixedEnvironment),
+  })
+
+  const attach = (hosts: CellHosts) =>
+    installPrelude(vm, () => vm.evalCode(prelude, preludeFilename), names, hosts)
+
+  return await playCell({ vm, names, pooled: false, interrupted, attach }, start, link)
 }
 
 serveCells(runCell)

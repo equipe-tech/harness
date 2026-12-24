@@ -1,5 +1,6 @@
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { RunObserver } from '@harness/thread-runtime/run-observation'
+import { Number as Num } from 'effect'
 
 import type { ModelTurn } from './agent-loop-workload.ts'
 import { memoryBytes, memoryMetric } from './benchmark-memory.ts'
@@ -191,21 +192,33 @@ export const makeTurnTimeline = () => {
   }
 }
 
+type SingleTurn = TurnRecord & { readonly commits: number }
+
 export const makeTurnWindow = (size: number) => {
-  const recent: Array<TurnRecord> = []
-  let first: TurnRecord | undefined
+  const recent: Array<SingleTurn> = []
+  let first: SingleTurn | undefined
 
   return {
-    add: (record: TurnRecord) => {
-      first ??= record
+    add: (record: TurnRecord, commits: number) => {
+      const turn = { ...record, commits }
 
-      recent.push(record)
+      first ??= turn
+
+      recent.push(turn)
 
       if (recent.length > size) {
         recent.shift()
       }
     },
-    snapshot: () => ({ first, recent }),
+    snapshot: (resumed: boolean) => {
+      const records = resumed && recent.length > 1 && recent[0] === first ? recent.slice(1) : recent
+      const commits = Num.sumAll(records.map((turn) => turn.commits))
+
+      return {
+        ...summarizeWindow(records, commits),
+        resume_first_turn: resumed && first ? firstTurn(first) : null,
+      }
+    },
   }
 }
 
@@ -247,9 +260,17 @@ export const phaseMeans = <R>(records: ReadonlyArray<R>, pick: (record: R) => Ph
   )
 }
 
-export const summarizeWindow = (records: ReadonlyArray<TurnRecord>) => {
+const appendMetrics = (events: number, commits: number, turns: number) => ({
+  committed_events: events,
+  append_commits: commits,
+  commits_per_turn: round(commits / turns),
+  events_per_commit: round(events / commits),
+})
+
+export const summarizeWindow = (records: ReadonlyArray<TurnRecord>, commits: number) => {
   const of = (pick: (record: TurnRecord) => number) => records.map(pick)
   const wall = of(({ wallMs }) => wallMs)
+  const events = Num.sumAll(of((record) => record.events))
 
   return {
     window: records.length,
@@ -262,14 +283,16 @@ export const summarizeWindow = (records: ReadonlyArray<TurnRecord>) => {
     provider_ms_per_turn: round(mean(of(({ providerMs }) => providerMs))),
     model_requests_per_turn: round(mean(of(({ requests }) => requests))),
     max_input_tokens: Math.max(0, ...of(({ maxInputTokens }) => maxInputTokens)),
-    events_per_turn: round(mean(of(({ events }) => events))),
+    events_per_turn: round(events / records.length),
+    ...appendMetrics(events, commits, records.length),
     phases_ms: phaseMeans(records, ({ phases }) => phases),
     tool_phases_ms: phaseMeans(records, ({ toolPhases }) => toolPhases),
   }
 }
 
-export const firstTurn = (record: TurnRecord) => ({
+const firstTurn = (record: SingleTurn) => ({
   turn_ms: round(record.wallMs),
   cpu_ms: round(record.cpuMs),
+  ...appendMetrics(record.events, record.commits, 1),
   phases_ms: Object.fromEntries(record.phases.map(([name, ms]) => [name, round(ms)])),
 })

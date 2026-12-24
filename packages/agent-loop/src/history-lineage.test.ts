@@ -227,6 +227,33 @@ test('a shared last event cannot import pending input from a different prefix', 
   expect(pendingInput(original).map(accountOf)).toEqual(['first'])
 })
 
+test('the same appended events continue each history from its own earlier input', () => {
+  const added = sequenced([queued('unused'), { _tag: 'RunEnded', runId }]).slice(1)
+  const first = held([queued('first')])
+  const second = held([queued('second')])
+
+  expect(pendingInput(appendHistory(first, added)).map(accountOf)).toEqual(['first'])
+  expect(pendingInput(appendHistory(second, added)).map(accountOf)).toEqual(['second'])
+})
+
+test('two suffixes that end in the same event keep their own input', () => {
+  const initial = held([{ _tag: 'RunEnded', runId }])
+  const last: ThreadEvent = { _tag: 'RunEnded', runId, sequence: 3, recordedAt: null }
+  const suffix = (account: string) => [{ ...queued(account), sequence: 2, recordedAt: null }, last]
+
+  expect(pendingInput(appendHistory(initial, suffix('first'))).map(accountOf)).toEqual(['first'])
+  expect(pendingInput(appendHistory(initial, suffix('second'))).map(accountOf)).toEqual(['second'])
+})
+
+test('a history that receives known events in parts reuses the longer continuation', () => {
+  const initial = held([queued('first')])
+  const added = sequenced([queued('unused'), { _tag: 'RunEnded', runId }, queued('later')]).slice(1)
+  const extended = appendHistory(initial, added.slice(0, 1))
+  const complete = appendHistory(extended, added.slice(1))
+
+  expect(appendHistory(initial, added)).toBe(complete)
+})
+
 test('requeuing the same input preserves the account of its original submission', () => {
   const events = held([
     queued('first'),

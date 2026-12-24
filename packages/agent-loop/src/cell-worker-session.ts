@@ -41,6 +41,14 @@ const connect = (port?: MessagePort) => {
     close()
   }
 
+  const reject = (message: string) => {
+    send({ _tag: 'Error', message })
+
+    send({ _tag: 'Stopped' })
+
+    close()
+  }
+
   const listen = (receive: (message: HostMessage) => void) =>
     subscribe(({ data }) => {
       const message = decode(data)
@@ -48,26 +56,24 @@ const connect = (port?: MessagePort) => {
       if (Option.isSome(message)) {
         receive(message.value)
       } else if (!port && pooledStart(data)) {
-        const link = connect(data.port)
-
-        link.send({ _tag: 'Error', message: invalidMessage })
-
-        link.send({ _tag: 'Stopped' })
-
-        link.close()
+        connect(data.port).reject(invalidMessage)
       } else {
         fail(invalidMessage)
       }
     })
 
-  return { send, listen, close, fail }
+  return { send, listen, close, fail, reject }
 }
 
 export type CellLink = Pick<ReturnType<typeof connect>, 'send' | 'listen'>
 
-type Start = Extract<HostMessage, { _tag: 'Start' }>
+type Start = Extract<HostMessage, { _tag: 'Start' }> & { readonly wasm: WebAssembly.Module }
 
-type Completed = { readonly terminal: WorkerMessage; readonly clean: boolean }
+type Completed = {
+  readonly terminal: WorkerMessage
+  readonly clean: boolean
+  readonly settle?: () => void
+}
 
 export const serveCells = (run: (start: Start, link: CellLink) => Promise<Completed>) => {
   if (Bun.isMainThread) {
@@ -76,6 +82,7 @@ export const serveCells = (run: (start: Start, link: CellLink) => Promise<Comple
 
   const host = connect()
   let running = false
+  let engine: WebAssembly.Module | undefined
 
   const start = (message: HostMessage) => {
     if (message._tag === 'Cancel') {
@@ -88,11 +95,23 @@ export const serveCells = (run: (start: Start, link: CellLink) => Promise<Comple
       return
     }
 
-    running = true
-
     const link = message.port ? connect(message.port) : host
 
-    const stop = ({ terminal, clean }: Completed) => {
+    engine = message.wasm ?? engine
+
+    if (!engine) {
+      if (message.port) {
+        link.reject(invalidMessage)
+      } else {
+        link.fail(invalidMessage)
+      }
+
+      return
+    }
+
+    running = true
+
+    const stop = ({ terminal, clean, settle }: Completed) => {
       const reusable = message.port !== undefined && clean
 
       link.send(terminal)
@@ -102,13 +121,15 @@ export const serveCells = (run: (start: Start, link: CellLink) => Promise<Comple
       link.close()
 
       if (reusable) {
+        settle?.()
+
         running = false
       } else {
         host.close()
       }
     }
 
-    void run(message, link).then(stop, () => {
+    void run({ ...message, wasm: engine }, link).then(stop, () => {
       link.fail('Could not run the JavaScript cell.')
 
       host.close()

@@ -1,8 +1,7 @@
 import { ThreadId } from '@harness/contracts/ids'
-import type { RunId, ToolCallId } from '@harness/contracts/ids'
+import type { ToolCallId } from '@harness/contracts/ids'
 import type { ResponseDecision, ThreadEventData } from '@harness/contracts/thread-event'
-import { Clock, Deferred, Duration, Effect, Fiber, Option, Result, Stream } from 'effect'
-import type { Scope, TxReentrantLock } from 'effect'
+import { Deferred, Effect, Fiber, Option, Result, Stream, Tracer } from 'effect'
 
 import { askTool, decodeAsk } from './ask-tool.ts'
 import { ProviderError, selectModelSettings } from './model-provider.ts'
@@ -10,6 +9,7 @@ import type { ModelProvider, ModelRequest, ProviderEvent } from './model-provide
 import { traceModelResponse } from './model-response-span.ts'
 import { promptCharacters } from './prompt-characters.ts'
 import type { QuotaLedger } from './quota-ledger.ts'
+import { stageBatch, stageEvent } from './staged-commands.ts'
 import {
   decodeTask,
   decodeWorkerMessage,
@@ -18,33 +18,10 @@ import {
   selectionRefusal,
   workerMessageEvent,
 } from './task-delegation.ts'
+import type { Streaming } from './thread-control.ts'
 import type { ResponseItem } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
-import type { makeToolPipeline, ToolOutcomeProjection } from './tool-pipeline.ts'
-
-export type Run = {
-  readonly id: RunId
-  readonly lock: TxReentrantLock.TxReentrantLock
-  readonly cancel: Deferred.Deferred<void>
-  readonly done: Deferred.Deferred<void>
-  readonly callIds: Set<ToolCallId>
-}
-
-export type Streaming = {
-  readonly _tag: 'Streaming'
-  readonly run: Run
-  readonly request: ModelRequest
-  readonly refresh: Effect.Effect<ModelRequest>
-  readonly pendingWorkers: ReadonlySet<ThreadId>
-  readonly stop: Deferred.Deferred<void>
-  readonly compactedForOverflow: boolean
-  readonly withheldForRejection: boolean
-  readonly retries: number
-  readonly startAt: number
-  readonly executeCall: ReturnType<typeof makeToolPipeline>
-}
-
-type ToolFiber = Fiber.Fiber<void, ThreadStoreError>
+import type { ToolOutcomeProjection } from './tool-pipeline.ts'
 
 type ResponseEnded = Extract<ProviderEvent, { _tag: 'ResponseEnded' }>
 
@@ -54,12 +31,6 @@ type RunWait = Extract<
 >
 
 type StagedCall = Extract<ResponseItem, { _tag: 'ToolCall' }>
-
-const unsettledWait = {
-  QuestionAsked: 'The response did not finish asking the question.',
-  TaskDelegated: 'The response did not finish delegating the task.',
-  WorkerMessaged: 'The response did not finish sending the message.',
-} as const
 
 const responseDecision = (toolsRan: boolean, end?: ResponseEnded): ResponseDecision => {
   if (toolsRan || end?.unfinished) {
@@ -81,29 +52,6 @@ const responseEndEvent = (request: ModelRequest, end: ResponseEnded, toolsRan: b
     promptCharacters: promptCharacters(request),
   }) satisfies ThreadEventData
 
-export const responseFailure = ({
-  response,
-  ended,
-  interrupted,
-}: {
-  readonly response: Result.Result<void, ProviderError | ThreadStoreError>
-  readonly ended: Option.Option<ReturnType<typeof responseEndEvent>>
-  readonly interrupted: boolean
-}) => {
-  if (Result.isFailure(response)) {
-    return response.failure
-  }
-
-  if (Option.isNone(ended) && !interrupted) {
-    return new ProviderError({
-      reason: 'MissingResponseEnd',
-      message: 'The provider stream ended without a response end.',
-    })
-  }
-
-  return undefined
-}
-
 export const makeResponseRunner = (
   store: typeof ThreadStore.Service,
   provider: typeof ModelProvider.Service,
@@ -112,72 +60,11 @@ export const makeResponseRunner = (
   observeQuota: typeof QuotaLedger.Service.observe,
   taskLimit?: number,
 ) => {
-  const closeItem = (
-    { run, request, stop, executeCall }: Streaming,
-    item: ResponseItem,
-    scope: Scope.Scope,
-    stage: Readonly<
-      Record<
-        'question' | 'task' | 'message',
-        (item: StagedCall) => Effect.Effect<void, ThreadStoreError>
-      >
-    >,
-  ) =>
-    Effect.gen(function* () {
-      const { threadId, runId, responseId } = request
-
-      if (item._tag === 'ToolCall' && run.callIds.has(item.toolCallId)) {
-        return yield* new ProviderError({
-          reason: 'DuplicateToolCall',
-          message: 'The provider repeated a committed tool call ID.',
-        })
-      }
-
-      yield* store.append(threadId, { _tag: 'ItemCompleted', runId, responseId, item })
-
-      if (item._tag !== 'ToolCall') {
-        return Option.none<ToolFiber>()
-      }
-
-      const { toolCallId, name, arguments: args } = item
-
-      run.callIds.add(toolCallId)
-
-      if (name === askTool.name) {
-        yield* stage.question(item)
-
-        return Option.none<ToolFiber>()
-      }
-
-      if (taskLimit !== undefined && name === delegateToolName) {
-        yield* stage.task(item)
-
-        return Option.none<ToolFiber>()
-      }
-
-      if (taskLimit !== undefined && name === messageWorkerTool.name) {
-        yield* stage.message(item)
-
-        return Option.none<ToolFiber>()
-      }
-
-      return Option.some(
-        yield* Effect.forkIn(
-          executeCall(threadId, run, { toolCallId, name, arguments: args }, project, stop).pipe(
-            Effect.asVoid,
-          ),
-          scope,
-          { startImmediately: true },
-        ),
-      )
-    })
-
   const streamResponse = (phase: Streaming, settle: Effect.Effect<void>) =>
     Effect.scopedWith((toolScope) =>
       Effect.gen(function* () {
-        const tools: Array<ToolFiber> = []
-        const { refresh, stop, startAt, pendingWorkers } = phase
-        let { request } = phase
+        const tools: Array<Fiber.Fiber<void, ThreadStoreError>> = []
+        const { stop, request, pendingWorkers } = phase
         let ended = Option.none<ReturnType<typeof responseEndEvent>>()
         const waits: Array<RunWait> = []
         let account = Option.getOrUndefined(request.account)
@@ -314,86 +201,159 @@ export const makeResponseRunner = (
             waits.push(event.value)
           })
 
-        const receive = (event: ProviderEvent) =>
-          Effect.gen(function* () {
-            if (Deferred.isDoneUnsafe(stop)) {
-              return false
-            }
+        const stages = new Map<string, (item: StagedCall) => Effect.Effect<void, ThreadStoreError>>(
+          [[askTool.name, question]],
+        )
 
-            switch (event._tag) {
-              case 'AccountBound': {
-                if (Option.isNone(request.account)) {
-                  yield* store.append(request.threadId, {
-                    _tag: 'ProviderAccountBound',
-                    runId: request.runId,
-                    account: event.account,
-                  })
+        if (taskLimit !== undefined) {
+          stages.set(delegateToolName, task)
 
-                  account = event.account
-                }
-
-                return true
-              }
-              case 'QuotaObserved': {
-                yield* observeQuota(event.observation).pipe(
-                  Effect.catch(() => Effect.logWarning('Could not store provider quota.')),
-                )
-
-                return true
-              }
-              case 'TextDelta': {
-                produced = true
-
-                yield* publish(request, event.text)
-
-                return true
-              }
-              case 'ItemClosed': {
-                produced = true
-
-                const tool = yield* closeItem(phase, event.item, toolScope, {
-                  question,
-                  task,
-                  message,
-                })
-
-                toolsRan ||= event.item._tag === 'ToolCall'
-
-                tools.push(...Option.toArray(tool))
-
-                return true
-              }
-              case 'ResponseEnded': {
-                const end = responseEndEvent(request, event, toolsRan)
-
-                if (waits.length === 0) {
-                  yield* store.append(request.threadId, end)
-                }
-
-                ended = Option.some(end)
-
-                return false
-              }
-            }
-          })
-
-        const remaining = startAt - (yield* Clock.currentTimeMillis)
-
-        if (remaining > 0) {
-          yield* Effect.raceFirst(Effect.sleep(Duration.millis(remaining)), Deferred.await(stop))
-
-          request = yield* refresh
+          stages.set(messageWorkerTool.name, message)
         }
 
-        const response = yield* traceModelResponse(provider.models, request, (observe) =>
+        const closeItem = Effect.fnUntraced(function* (item: ResponseItem, next?: ResponseEnded) {
+          produced = true
+
+          const { threadId, runId, responseId } = request
+          const completed = { _tag: 'ItemCompleted', runId, responseId, item } as const
+          const end = next && responseEndEvent(request, next, toolsRan || item._tag === 'ToolCall')
+
+          if (item._tag !== 'ToolCall') {
+            if (end) {
+              yield* stageBatch(store, threadId, [completed, end])
+
+              ended = Option.some(end)
+            } else {
+              yield* stageEvent(store, threadId, completed)
+            }
+
+            return
+          }
+
+          const { run, executeCall } = phase
+          const { toolCallId, name } = item
+
+          if (run.callIds.has(toolCallId)) {
+            return yield* new ProviderError({
+              reason: 'DuplicateToolCall',
+              message: 'The provider repeated a committed tool call ID.',
+            })
+          }
+
+          const stage = stages.get(name)
+
+          if (stage) {
+            yield* stageEvent(store, threadId, completed)
+
+            run.callIds.add(toolCallId)
+
+            yield* stage(item)
+          } else {
+            const dispatched = yield* executeCall.dispatch(phase, item, project, toolScope, end)
+
+            run.callIds.add(toolCallId)
+
+            tools.push(dispatched.fiber)
+
+            if (dispatched.endCommitted && end) {
+              ended = Option.some(end)
+            }
+          }
+
+          toolsRan = true
+        })
+
+        const receive = Effect.fnUntraced(function* (event: ProviderEvent, next?: ResponseEnded) {
+          switch (event._tag) {
+            case 'AccountBound': {
+              if (Option.isNone(request.account)) {
+                yield* store.append(request.threadId, {
+                  _tag: 'ProviderAccountBound',
+                  runId: request.runId,
+                  account: event.account,
+                })
+
+                account = event.account
+              }
+
+              return
+            }
+            case 'QuotaObserved': {
+              return yield* observeQuota(event.observation).pipe(
+                Effect.catch(() => Effect.logWarning('Could not store provider quota.')),
+              )
+            }
+            case 'TextDelta': {
+              produced = true
+
+              yield* store.settle(request.threadId)
+
+              return yield* publish(request, event.text)
+            }
+            case 'ItemClosed': {
+              return yield* closeItem(event.item, next)
+            }
+            case 'ResponseEnded': {
+              const end = responseEndEvent(request, event, toolsRan)
+
+              if (waits.length === 0) {
+                yield* stageEvent(store, request.threadId, end)
+              }
+
+              ended = Option.some(end)
+            }
+          }
+        })
+
+        const consume = (observe: (event: ProviderEvent) => Effect.Effect<void>) =>
           Stream.suspend(() =>
             Deferred.isDoneUnsafe(stop) ? Stream.empty : provider.stream(request),
           ).pipe(
             Stream.interruptWhen(Deferred.await(stop)),
-            Stream.tap(observe),
-            Stream.runForEachWhile(receive),
-          ),
-        ).pipe(Effect.result)
+            Stream.chunks,
+            Stream.runForEachWhile((chunk) =>
+              Effect.gen(function* () {
+                for (const [index, event] of chunk.entries()) {
+                  if (Deferred.isDoneUnsafe(stop)) {
+                    return false
+                  }
+
+                  yield* observe(event)
+
+                  if (Deferred.isDoneUnsafe(stop)) {
+                    return false
+                  }
+
+                  const next = chunk[index + 1]
+
+                  const end =
+                    event._tag === 'ItemClosed' &&
+                    next?._tag === 'ResponseEnded' &&
+                    waits.length === 0
+                      ? next
+                      : undefined
+
+                  yield* receive(event, end)
+
+                  if (Option.isSome(ended)) {
+                    if (end) {
+                      yield* observe(end)
+                    }
+
+                    return false
+                  }
+                }
+
+                return true
+              }),
+            ),
+          )
+
+        const response = yield* Effect.result(
+          (yield* Effect.tracer) === Tracer.nativeTracer
+            ? consume(() => Effect.void)
+            : traceModelResponse(provider.models, request, consume),
+        )
 
         const interrupted = Deferred.isDoneUnsafe(stop)
 
@@ -415,72 +375,7 @@ export const makeResponseRunner = (
       }),
     )
 
-  const releaseSession = provider.releaseSession ?? (() => Effect.void)
-
-  const waitingForSiblings = (
-    { pendingWorkers, stop }: Streaming,
-    { ended, response }: Effect.Success<ReturnType<typeof streamResponse>>,
-  ) =>
-    pendingWorkers.size > 0 &&
-    !Deferred.isDoneUnsafe(stop) &&
-    Result.isSuccess(response) &&
-    Option.exists(ended, (event) => event.decision !== 'Continue')
-
-  const settleWaits = Effect.fnUntraced(function* (
-    phase: Streaming,
-    settled: Effect.Success<ReturnType<typeof streamResponse>>,
-    closeCells: Effect.Effect<void>,
-  ) {
-    const { request, stop } = phase
-    const { waits, ended: end, response } = settled
-
-    if (waitingForSiblings(phase, settled)) {
-      yield* releaseSession(request)
-
-      yield* closeCells
-
-      return true
-    }
-
-    if (waits.length === 0) {
-      return false
-    }
-
-    const stopped = Deferred.isDoneUnsafe(stop)
-    let failure: ProviderError | undefined
-
-    if (Option.isSome(end) && Result.isSuccess(response) && !stopped) {
-      const released = yield* Effect.result(releaseSession(request))
-
-      if (Result.isSuccess(released)) {
-        yield* closeCells
-
-        yield* store.appendBatch(request.threadId, [end.value, ...waits])
-
-        return true
-      }
-
-      failure = released.failure
-    }
-
-    yield* store.appendBatch(request.threadId, [
-      ...Option.toArray(end),
-      ...waits.map(({ _tag, runId, toolCallId }): ThreadEventData => ({
-        _tag: 'ToolCallFinished',
-        runId,
-        toolCallId,
-        outcome: stopped
-          ? { _tag: 'Cancelled' }
-          : { _tag: 'Failed', message: failure?.message ?? unsettledWait[_tag] },
-      })),
-    ])
-
-    if (failure) {
-      return yield* failure
-    }
-
-    return false
-  })
-
-  return { streamResponse, settleWaits }
+  return streamResponse
 }
+
+export type Settled = Effect.Success<ReturnType<ReturnType<typeof makeResponseRunner>>>

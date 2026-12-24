@@ -156,7 +156,7 @@ export const storedMemory = (
       return yield* new MemoryError({ reason: 'Unavailable' })
     }
 
-    return (yield* readMemory(sql, project)).local
+    return yield* readMemory(sql, project)
   })
 
   const apply = Effect.fnUntraced(function* (update: MemoryUpdate) {
@@ -173,7 +173,7 @@ export const storedMemory = (
 
     const savedId = yield* applyChange(sql, current, change)
 
-    return { ...(yield* readMemory(sql, project)).local, savedId: savedId ?? null }
+    return { ...(yield* readMemory(sql, project)), savedId: savedId ?? null }
   })
 
   const transaction = <A, E>(program: Effect.Effect<A, E>) =>

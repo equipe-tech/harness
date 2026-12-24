@@ -25,7 +25,7 @@ const SharedTool = Schema.Struct({
 
 export const HostMessage = Schema.TaggedUnion({
   Start: {
-    wasm: Schema.instanceOf(WebAssembly.Module),
+    wasm: Schema.optionalKey(Schema.instanceOf(WebAssembly.Module)),
     port: Schema.optionalKey(Schema.instanceOf(MessagePort)),
     interrupt: Schema.instanceOf(SharedArrayBuffer),
     source: Schema.String,

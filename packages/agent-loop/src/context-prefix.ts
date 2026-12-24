@@ -1,9 +1,10 @@
 import type { ResponseId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Function } from 'effect'
+import { Function, HashMap } from 'effect'
 
 import { historyPrefix, historySnapshot, sharesPrefix } from './history-lineage.ts'
 import type { HistorySnapshot } from './history-lineage.ts'
+import { windowStart } from './history-scan.ts'
 import type { HistoryCut, HistoryFacts } from './history-scan.ts'
 import type { OperationalState } from './operational-state.ts'
 import type { ModelContext } from './thread-projections.ts'
@@ -25,29 +26,62 @@ type Prefix = {
 
 const prefixes = new WeakMap<object, Prefix>()
 
-type Parts = { readonly earlier: ModelContext; readonly recent: ModelContext }
+type Parts = {
+  readonly earlier: ModelContext
+  readonly recent: ModelContext
+  readonly origin: { readonly history: History; readonly start: number } | undefined
+}
 
 const parts = new WeakMap<ModelContext, Parts>()
 
-export const appendContext = (earlier: ModelContext, recent: ModelContext): ModelContext => {
+export const appendContext = (
+  earlier: ModelContext,
+  recent: ModelContext,
+  origin?: Parts['origin'],
+): ModelContext => {
   const context = { ...earlier, tail: earlier.tail.concat(recent.tail) }
 
-  parts.set(context, { earlier, recent })
+  parts.set(context, { earlier, recent, origin })
 
   return context
 }
+
+const carriers: Array<(source: ModelContext, copy: ModelContext) => void> = []
 
 export const contextProjection = <A extends object | boolean>(
   project: (context: ModelContext) => A,
   combine: (earlier: A, recent: A) => A,
 ) => {
-  const read = Function.memoize(project)
+  const known = new WeakMap<ModelContext, A>()
 
-  return (context: ModelContext) => {
+  const read = (context: ModelContext): A => {
+    const found = known.get(context)
+
+    if (found !== undefined) {
+      return found
+    }
+
     const pair = parts.get(context)
+    const value = pair ? combine(read(pair.earlier), read(pair.recent)) : project(context)
 
-    return pair ? combine(read(pair.earlier), read(pair.recent)) : read(context)
+    known.set(context, value)
+
+    return value
   }
+
+  carriers.push((source, copy) => known.set(copy, read(source)))
+
+  return read
+}
+
+const standalone = (source: ModelContext): ModelContext => {
+  const copy = { ...source }
+
+  for (const carry of carriers) {
+    carry(source, copy)
+  }
+
+  return copy
 }
 
 const maxSuffix = 64
@@ -118,9 +152,14 @@ const prefixEnd = (events: History) => {
   return end
 }
 
-const canAdvance = (snapshot: HistorySnapshot, previous: Prefix | undefined, end: number) =>
+const canAdvance = (
+  snapshot: HistorySnapshot,
+  previous: Prefix | undefined,
+  end: number,
+  trimmed: boolean,
+) =>
   end >= (prefixes.get(snapshot.lineage)?.source.length ?? 0) &&
-  (!previous || end - previous.source.length >= advanceAfter)
+  (!previous || end - previous.source.length >= (trimmed ? advanceAfter : 1))
 
 const save = (
   events: History,
@@ -140,21 +179,18 @@ const save = (
     return
   }
 
-  if (!canAdvance(snapshot, previous, end)) {
+  const trimmed = end < events.length
+
+  if (!canAdvance(snapshot, previous, end, trimmed)) {
     return
   }
 
-  const source = historyPrefix(events, end)
-
-  const tail =
-    end === events.length
-      ? context.tail
-      : context.tail.filter((entry) => entry.sequence <= sequence)
-
   prefixes.set(lineage, {
-    source,
+    source: historyPrefix(events, end),
     cut,
-    context: { ...context, tail },
+    context: trimmed
+      ? { ...context, tail: context.tail.filter((entry) => entry.sequence <= sequence) }
+      : standalone(context),
     indexed: previous && dependencies(previous),
   })
 }
@@ -180,7 +216,65 @@ export const contextPrefix = (
   const prefix = stored && stored.cut === cut && canExtend(stored, events) ? stored : undefined
 
   return {
-    prefix,
+    start: prefix?.source.length,
+    extend: (recent: ModelContext) =>
+      prefix
+        ? appendContext(prefix.context, recent, { history: events, start: prefix.source.length })
+        : recent,
     save: (context: ModelContext) => save(events, snapshot, context, prefix),
   }
+}
+
+const rewritesBefore = (events: History, start: number, end: number) => {
+  const responses = new Set<ResponseId>()
+  const calls = new Set<ToolCallId>()
+
+  for (const event of events.slice(start, end)) {
+    if (event._tag === 'CellStarted') {
+      return true
+    }
+
+    if (event._tag === 'ItemCompleted') {
+      responses.add(event.responseId)
+
+      if (event.item._tag === 'ToolCall') {
+        calls.add(event.item.toolCallId)
+      }
+    }
+  }
+
+  return events
+    .slice(end)
+    .some((event) =>
+      event._tag === 'ItemCompleted'
+        ? responses.has(event.responseId)
+        : (event._tag === 'ToolCallStarted' || event._tag === 'ToolCallFinished') &&
+          event.nested === undefined &&
+          calls.has(event.toolCallId),
+    )
+}
+
+export const contextBefore = (events: History, context: ModelContext, sequence: number) => {
+  const pair = parts.get(context)
+  const state = historySnapshot(events)?.state
+
+  if (pair?.origin?.history !== events || !state || !HashMap.isEmpty(state.tasks)) {
+    return undefined
+  }
+
+  const {
+    earlier,
+    recent,
+    origin: { start },
+  } = pair
+
+  const end = windowStart(events, sequence)
+
+  if (end < start || rewritesBefore(events, start, end)) {
+    return undefined
+  }
+
+  const tail = recent.tail.filter((entry) => entry.sequence < sequence)
+
+  return appendContext(earlier, { ...recent, tail })
 }

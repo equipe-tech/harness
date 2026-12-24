@@ -96,10 +96,24 @@ const messageBatches = new WeakMap<Messages, MessageBatches>()
 
 export const requestMessageBatches = (messages: Messages) => messageBatches.get(messages)
 
+const recentLimit = 64
+
+const joinedBatches = (earlier: Messages, recent: Messages): MessageBatches => {
+  const previous = messageBatches.get(earlier)
+
+  if (!previous) {
+    return { earlier, recent }
+  }
+
+  return previous.recent.length + recent.length > recentLimit
+    ? { earlier: earlier.slice(), recent }
+    : { earlier: previous.earlier, recent: previous.recent.concat(recent) }
+}
+
 const joinedMessages = (earlier: Messages, recent: Messages) => {
   const messages = earlier.concat(recent)
 
-  messageBatches.set(messages, { earlier, recent })
+  messageBatches.set(messages, joinedBatches(earlier, recent))
 
   return messages
 }

@@ -1,5 +1,5 @@
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
-import type { InputHandoff, RunObserver } from '@harness/thread-runtime/run-observation'
+import type { InputHandoff, RunOutput } from '@harness/thread-runtime/run-observation'
 import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Effect, FiberSet } from 'effect'
 import type { FileSystem } from 'effect'
@@ -76,8 +76,13 @@ export const makeTitleObserver = Effect.fnUntraced(function* (
 ) {
   const fork = yield* FiberSet.makeRuntime()
 
-  const observe: RunObserver['Service'] = (output) => {
-    if (!titleOnHandoff || output._tag !== 'InputHandoff') {
+  const observe = (output: RunOutput | InputHandoff, untitledFrom?: number | null) => {
+    if (
+      !titleOnHandoff ||
+      output._tag !== 'InputHandoff' ||
+      untitledFrom === null ||
+      (untitledFrom && untitledFrom !== output.sequence)
+    ) {
       return
     }
 
