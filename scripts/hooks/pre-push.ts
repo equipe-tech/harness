@@ -31,6 +31,10 @@ const readOption = (prefix: string): string => {
 const fromRefArg = readOption('--from-ref=') || (process.env.HK_FROM_REF ?? '').trim()
 const toRefArg = readOption('--to-ref=') || (process.env.HK_TO_REF ?? '').trim()
 
+if (toRefArg === zeroOid) {
+  process.exit(0)
+}
+
 const readStdin = (): Promise<string> =>
   new Promise((resolve) => {
     const chunks: Array<Buffer> = []
