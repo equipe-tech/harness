@@ -810,3 +810,15 @@ test('extends the selected lines from either end', () => {
 
   expect(view.model.pullRequests.page.selection).toMatchObject({ from: 12, to: 18 })
 })
+
+test('keeps the initial of the author under an avatar that loads when it is visible', () => {
+  const src = 'https://avatars.githubusercontent.com/u/1?s=40'
+  const avatar = Locator.inside(panel, Locator.className('page-avatar'))
+
+  pageScene()
+    .loaded('pullRequestDetail', { ...detailOf(), author: 'ana', avatars: { ana: src } })
+    .expect(Locator.inside(avatar, Locator.attr('src', src)))
+    .toHaveAttribute('loading', 'lazy')
+    .expect(Locator.inside(avatar, Locator.text('A', { exact: true })))
+    .toExist()
+})

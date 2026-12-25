@@ -25,7 +25,7 @@ const detailQuery = `query($owner: String!, $name: String!, $number: Int!, $head
       latestOpinionatedReviews(first: 50) { nodes { author { ${actorFields} } state commit { oid } } }
       reviewRequests(first: 50) { nodes { requestedReviewer {
         ... on User { ${actorFields} } ... on Bot { ${actorFields} }
-        ... on Mannequin { ${actorFields} } ... on Team { slug }
+        ... on Mannequin { ${actorFields} } ... on Team { slug teamAvatarUrl: avatarUrl(size: 40) }
       } } }
       suggestedReviewers { reviewer { login } }
       comments(last: 50) { totalCount nodes { ${commentFields} } }
@@ -90,6 +90,7 @@ const DetailNode = Schema.Struct({
             login: Schema.optionalKey(Schema.String),
             avatarUrl: Schema.optionalKey(Schema.String),
             slug: Schema.optionalKey(Schema.String),
+            teamAvatarUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
           }),
         ),
       }),
@@ -260,12 +261,12 @@ const actorsOf = (node: DetailNode): ReadonlyArray<typeof Actor.Type | undefined
 
 const avatarsOf = (node: DetailNode) => {
   const requested = (node.reviewRequests?.nodes ?? []).map(({ requestedReviewer }) => ({
-    login: requestedReviewer?.login,
-    avatarUrl: requestedReviewer?.avatarUrl,
+    login: requestedReviewer?.login ?? requestedReviewer?.slug,
+    avatarUrl: requestedReviewer?.avatarUrl ?? requestedReviewer?.teamAvatarUrl ?? undefined,
   }))
 
   return Object.fromEntries(
-    [...actorsOf(node), ...requested].flatMap((actor) => {
+    [...requested, ...actorsOf(node)].flatMap((actor) => {
       const { login, avatarUrl } = actor ?? {}
 
       const url =
