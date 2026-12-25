@@ -1,16 +1,15 @@
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import { ThreadSequence } from '@harness/contracts/thread-event'
-import { SubmitThreadInput, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import {
+  hasInputContent,
+  SubmitThreadInput,
+  WorkspaceError,
+} from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
-import {
-  attachmentDraftFields,
-  emptyAttachments,
-  hasSendableContent,
-  isUploading,
-} from './attachment-draft.ts'
+import { attachmentDraftFields, emptyAttachments, isUploading } from './attachment-draft.ts'
 import { closedTrigger, Trigger } from './composer-trigger.ts'
 import { emptyMessage, MessageDraft } from './message-draft.ts'
 import { PromptRecall } from './prompt-history.ts'
@@ -153,4 +152,4 @@ export const draftBlocked = (draft: ThreadDraft, busy: boolean) =>
   busy ||
   draft.sending ||
   isUploading(draft) ||
-  !hasSendableContent({ text: draft.message.text, images: draft.images })
+  !hasInputContent(draft.message.text, draft.images.length)

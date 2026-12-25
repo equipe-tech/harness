@@ -42,7 +42,7 @@ export class StartClone extends Command.Service<StartClone>()('projects/StartClo
   mode: 'switch',
   invalidates: () => [ProjectsTag],
 }) {
-  static readonly layer = this.toLayer(Effect.map(CloneRepositoryStream, (clone) => clone))
+  static readonly layer = this.toLayer(CloneRepositoryStream)
 }
 
 export class RefreshGitHub extends Command.Service<RefreshGitHub>()('projects/RefreshGitHub', {

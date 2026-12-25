@@ -3,8 +3,7 @@ import { Layer, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Subscription } from 'effect/ui'
 
-import { icon } from '#components/Icon'
-
+import { sidebarToggle } from './app-sheet-header.ts'
 import type { H } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
@@ -283,19 +282,12 @@ export const settingsSheet = (
   state: AppModel,
 ) =>
   h.main.class('sheet settings-sheet').children(
-    h.header.class('sheet-header settings-header').children(
-      h.button
-        .class('toggle-sidebar')
-        .attrs({
-          type: 'button',
-          'aria-label': 'Toggle settings menu',
-          'aria-controls': 'workspace-sidebar',
-          'aria-expanded': `${state.panelOpen}`,
-        })
-        .on('click', AppMessage.ToggledSidebar())
-        .children(icon(h, 'panel')),
-      h.span.class('desktop-settings-label').children('Settings'),
-    ),
+    h.header
+      .class('sheet-header settings-header')
+      .children(
+        sidebarToggle(h, state, 'Toggle settings menu'),
+        h.span.class('desktop-settings-label').children('Settings'),
+      ),
     !state.preferencesSaved &&
       h.div
         .class('settings-notice settings-save-notice')

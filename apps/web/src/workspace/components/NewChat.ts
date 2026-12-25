@@ -131,7 +131,6 @@ const NewChatDef = Html.component({
     draft: Schema.optionalKey(Schema.NullOr(NewChatDraft)),
     saveFailed: Schema.optionalKey(Schema.Boolean),
     error: Schema.optionalKey(Schema.NullOr(WorkspaceError.fields.reason)),
-    live: Schema.Boolean,
     models: ModelPreferences,
     skillsInSlashMenu: Schema.Boolean,
   }),
@@ -201,7 +200,7 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
   const data = $.queries.newChat
   const loaded = $.queries.checkout
 
-  if (!AsyncResult.isSuccess(data) || sendBlocked($.model, $.props.live)) {
+  if (!AsyncResult.isSuccess(data) || sendBlocked($.model)) {
     return $.model
   }
 
@@ -292,14 +291,14 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
   const chosen = newChatModel(data, model)
   const settings = modelSettings(data, chosen)
 
-  const { images, area, overlay } = chatImages(h, model, h.props.live && settings.imageInput)
+  const { images, area, overlay } = chatImages(h, model, settings.imageInput)
   const drawer = newChatDrawer(model, h.queries.files, h.queries.skills, h.props.skillsInSlashMenu)
 
   const composer = h.div.class('new-chat').children(
     composerFrame(h, {
       drawer,
       label: 'New chat',
-      live: h.props.live,
+      live: true,
       notice: composerNotice(model, h.props.saveFailed, h.queries.checkout, issue),
       submit,
       raised: [
@@ -326,7 +325,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
         machineMenu(h, data, model),
         sendButton(h, {
           sending: model.sending,
-          disabled: sendBlocked(model, h.props.live && ready),
+          disabled: !ready || sendBlocked(model),
         }),
       ],
     }),

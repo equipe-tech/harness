@@ -1,6 +1,11 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { InputAttachment } from '@harness/contracts/input-attachment'
-import { CreateThread, ProjectChoice, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import {
+  CreateThread,
+  hasInputContent,
+  ProjectChoice,
+  WorkspaceError,
+} from '@harness/contracts/workspace-rpc'
 import type {
   NewChat as NewChatData,
   ProjectCheckout,
@@ -17,7 +22,6 @@ import {
   attachmentDraftFields,
   attachmentFailureCopy,
   FileRejections,
-  hasSendableContent,
   ImageKey,
   isUploading,
   limitNotice,
@@ -396,11 +400,8 @@ export const modelSettings = (data: NewChatData, chosen: ChosenModel) => {
 
 export const retriedCreate = inputRetry(CreateThread)
 
-export const sendBlocked = (model: NewChatModel, available: boolean) =>
-  !available ||
-  model.sending ||
-  isUploading(model) ||
-  !hasSendableContent({ text: model.message.text, images: model.images })
+export const sendBlocked = (model: NewChatModel) =>
+  model.sending || isUploading(model) || !hasInputContent(model.message.text, model.images.length)
 
 export const projectHint = (projects: ReadonlyArray<ProjectChoice>, project: ProjectChoice) =>
   projects.filter(({ name }) => name === project.name).length > 1
