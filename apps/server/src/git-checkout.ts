@@ -327,6 +327,8 @@ const unreachable = (project: string, head: string) =>
     'refs/tags',
   ]).pipe(Effect.map((holders) => holders.length === 0))
 
+const withoutMonitor = ['-c', 'core.fsmonitor=false']
+
 export const inspectWorktree = (project: string, path: string) =>
   Effect.gen(function* () {
     if (!(yield* isLinkedWorktree(project, path))) {
@@ -342,6 +344,8 @@ export const inspectWorktree = (project: string, path: string) =>
     const index = new Bun.CryptoHasher('sha256').update(entries).digest('hex')
 
     const status = yield* git(path, [
+      '--no-optional-locks',
+      ...withoutMonitor,
       'status',
       '--porcelain=v1',
       '-z',
@@ -363,7 +367,9 @@ export const inspectWorktree = (project: string, path: string) =>
   }).pipe(Effect.orElseSucceed((): WorktreeInspection => ({ _tag: 'Unavailable' })))
 
 export const removeWorktree = (project: string, path: string, force: boolean) =>
-  git(project, ['worktree', 'remove', ...(force ? ['--force'] : []), path]).pipe(Effect.asVoid)
+  git(project, [...withoutMonitor, 'worktree', 'remove', ...(force ? ['--force'] : []), path]).pipe(
+    Effect.asVoid,
+  )
 
 export const restoreWorktree = (options: {
   readonly project: string
