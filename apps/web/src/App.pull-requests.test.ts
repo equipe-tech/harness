@@ -300,21 +300,45 @@ test('keeps the dialog and reloads when GitHub reports that the stack changed', 
   expect(view.pending.map(({ command }) => command.args)).toEqual([{ id }])
 })
 
-test('shows in the dialog that the reload after a stale merge failed', () => {
-  const unavailable = new WorkspaceError({ reason: 'Unavailable' })
-  const waiting = staleMerge().fail(RefreshEnvironment, unavailable)
+const unavailable = new WorkspaceError({ reason: 'Unavailable' })
+const reloadFailed = 'Harness or GitHub did not answer. Try again.'
+
+test('shows a failed reload in the dialog, also after a newer head arrived', () => {
+  const waiting = staleMerge()
+    .keepPending(RefreshEnvironment)
+    .send(received(environment({ pullRequests: [linked({ head: commit('b') })] })))
+    .fail(RefreshEnvironment, unavailable)
 
   expect(waiting.model.pullRequests.merge).toMatchObject({
     changed: true,
-    error: 'Harness or GitHub did not answer. Try again.',
+    head: commit('b'),
+    error: reloadFailed,
   })
+})
 
+test('ignores a failed reload once the change was reviewed or another merge went stale', () => {
   const reviewed = staleMerge()
     .keepPending(RefreshEnvironment)
     .send(AppMessage.ReviewedMergeChange())
     .fail(RefreshEnvironment, unavailable)
 
   expect(reviewed.model.pullRequests.merge).toMatchObject({ changed: false, error: null })
+
+  const retried = staleMerge()
+    .keepPending(RefreshEnvironment)
+    .send(AppMessage.ReviewedMergeChange())
+    .send(AppMessage.ConfirmedMerge())
+    .fail(SendPullRequestMerge, new PullRequestError({ reason: 'Changed', detail: 'Head moved.' }))
+    .keepPending(RefreshEnvironment)
+    .fail(RefreshEnvironment, unavailable)
+
+  expect(retried.model.pullRequests.merge?.error).toBe(
+    'The pull request changed on GitHub. Reloading it.',
+  )
+
+  retried.fail(RefreshEnvironment, unavailable)
+
+  expect(retried.model.pullRequests.merge?.error).toBe(reloadFailed)
 })
 
 test('offers Merge when the reply to Mark as ready arrives after the new state', () => {

@@ -182,6 +182,7 @@ const openedMergeDialog = AppDef.update(
         ...landingOf(linked),
         method: methodFor(linked.pullRequest, method ?? panel.method),
         changed: false,
+        reload: null,
         sending: false,
         error: null,
       },
@@ -271,8 +272,10 @@ const failedMerge = AppDef.update(
     }
 
     const prompt = promptFor(panel, id, key)
+    const reload = panel.submissions + 1
 
     const failed = changed($, {
+      submissions: reload,
       requests: settled(panel, { id, pullRequest: key, kind: 'Merge', status: 'Failed' }, detail),
       merge:
         prompt === null
@@ -281,6 +284,7 @@ const failedMerge = AppDef.update(
               ...prompt,
               sending: false,
               changed: stale,
+              reload: stale ? reload : null,
               error: stale ? staleText : detail,
             },
     })
@@ -294,6 +298,7 @@ const failedMerge = AppDef.update(
                 AppMessage.FailedMergeReload({
                   id,
                   pullRequest: key,
+                  reload,
                   detail: requestFailure(error),
                 }),
             }),
@@ -305,12 +310,10 @@ const failedMerge = AppDef.update(
 
 const failedMergeReload = AppDef.update(
   'FailedMergeReload',
-  ($, { id, pullRequest: key, detail }) => {
+  ($, { id, pullRequest: key, reload, detail }) => {
     const prompt = promptFor($.model.pullRequests, id, key)
 
-    return prompt?.error === staleText
-      ? changed($, { merge: { ...prompt, error: detail } })
-      : $.model
+    return prompt?.reload === reload ? changed($, { merge: { ...prompt, error: detail } }) : $.model
   },
 )
 
@@ -360,7 +363,7 @@ export const pullRequestActionUpdates = {
 
     return merge === null
       ? $.model
-      : changed($, { merge: { ...merge, changed: false, error: null } })
+      : changed($, { merge: { ...merge, changed: false, reload: null, error: null } })
   }),
   ConfirmedMerge: confirmedMerge,
   ClosedMergeDialog: closedMerge,

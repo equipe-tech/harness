@@ -52,6 +52,7 @@ export const MergePrompt = Schema.Struct({
   ...Landing.fields,
   method: MergeMethodChoice,
   changed: Schema.Boolean,
+  reload: Schema.NullOr(Schema.Natural),
   sending: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
 })
