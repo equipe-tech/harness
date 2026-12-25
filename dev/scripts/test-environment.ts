@@ -1,5 +1,7 @@
 import { join, resolve } from 'node:path'
 
+import './browser-profile.test-utils.ts'
+
 for (const variable of ['HARNESS_DATABASE', 'HARNESS_PORT']) {
   Reflect.deleteProperty(process.env, variable)
 }

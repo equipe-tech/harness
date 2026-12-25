@@ -1,6 +1,6 @@
 import { beforeAll, expect, test } from 'bun:test'
 
-import { browserFixture, waitFor } from '../../browser.test-utils.ts'
+import { browserFixture, browserPage, waitFor } from '../../browser.test-utils.ts'
 
 let fixture: string
 
@@ -29,7 +29,7 @@ const visibleSelection = (page: Bun.WebView, position: number) =>
   )
 
 test('scrolls the keyboard-selected repository fully into view beyond the first screen', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
+  await using page = browserPage(360, 640)
 
   await page.navigate(
     'data:text/html,<meta http-equiv="Content-Security-Policy" content="default-src %27none%27"><body>',

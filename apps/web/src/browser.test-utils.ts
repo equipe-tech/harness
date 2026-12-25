@@ -1,5 +1,15 @@
 import { afterAll, beforeAll } from 'bun:test'
 
+import { browserDataStore } from '../../../dev/scripts/browser-profile.test-utils.ts'
+
+export const browserPage = (width?: number, height?: number) =>
+  new Bun.WebView({
+    backend: { type: 'chrome', url: false },
+    dataStore: browserDataStore(),
+    ...(width !== undefined && { width }),
+    ...(height !== undefined && { height }),
+  })
+
 const stylesheetText = async (names: ReadonlyArray<string>) => {
   const sheets = names.map((name) => Bun.file(new URL(`./${name}.css`, import.meta.url)).text())
 
@@ -63,13 +73,7 @@ export const sharedBrowserPage = () => {
 
     const existing = pages.get(key)
 
-    const page =
-      existing ??
-      new Bun.WebView({
-        backend: 'chrome',
-        ...(width !== undefined && { width }),
-        ...(height !== undefined && { height }),
-      })
+    const page = existing ?? browserPage(width, height)
 
     if (!existing) {
       await page.navigate('about:blank')
