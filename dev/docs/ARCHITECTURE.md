@@ -929,7 +929,7 @@ The browser never projects events. See [ADR-0032](adr/0032-push-thread-views-and
 | --- | --- |
 | `apps/*` | Deployable entry points. Apps compose packages and provide platform Layers |
 | `packages/*` | Owners of domain logic, services, and Effect UI components shared by apps |
-| `dev/` | Developer scripts and documentation |
+| `dev/` | Developer scripts, agent evals, and documentation |
 | `scripts/` | The check gate and Git hook entrypoints |
 | `repos/` | Read-only references pinned in `repos.json`, never imported |
 
