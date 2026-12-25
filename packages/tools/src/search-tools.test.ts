@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -13,6 +13,7 @@ import type { Schema } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import type { ChildProcessHandle } from 'effect/process/ChildProcessSpawner'
 
+import { makeFileSearch } from './files.ts'
 import { makeSearchTools } from './search-tools.ts'
 
 let directory: string
@@ -183,6 +184,55 @@ test('search distinguishes no matches from an invalid regex', async () => {
   await expect(run('search', { pattern: '(' })).rejects.toMatchObject({
     _tag: 'ToolFailure',
     message: expect.stringContaining('unclosed group'),
+  })
+})
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'search and files keep their results and report the paths they could not read',
+  async () => {
+    const path = join(directory, 'partly-readable')
+    const locked = join(path, 'data')
+
+    await mkdir(locked, { recursive: true })
+
+    await writeFile(join(path, 'helper.ts'), 'side effect\n')
+
+    await chmod(locked, 0o000)
+
+    try {
+      const searchNote =
+        '[Incomplete results. Could not read some paths, for example ./data: IO error for operation on ./data: Permission denied (os error 13)]'
+
+      expect(await run('search', { pattern: 'side effect', path })).toBe(
+        `../partly-readable/helper.ts:1: side effect\n${searchNote}`,
+      )
+
+      expect(await run('search', { pattern: 'missing symbol', path })).toBe(
+        `No matches found.\n${searchNote}`,
+      )
+
+      expect(await run('files', { query: 'helper.ts', path })).toBe(
+        '../partly-readable/helper.ts\n[Incomplete results. Could not read some paths, for example ./data: Permission denied (os error 13)]',
+      )
+
+      const suggested = await Effect.runPromise(
+        makeFileSearch.pipe(
+          Effect.flatMap((search) => search(path, 'helper', 10)),
+          Effect.provide(BunServices.layer),
+        ),
+      )
+
+      expect(suggested).toEqual(['helper.ts'])
+    } finally {
+      await chmod(locked, 0o700)
+    }
+  },
+)
+
+test('files reports an invalid glob', async () => {
+  await expect(run('files', { glob: '[' })).rejects.toMatchObject({
+    _tag: 'ToolFailure',
+    message: expect.stringContaining('unclosed character class'),
   })
 })
 

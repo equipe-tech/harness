@@ -11,7 +11,8 @@ const query = (
 ) => {
   const search = makeSearch({
     resolveTarget: () => Effect.succeed({ path: '.', cwd: '/project', display }),
-    run: (_target, _flags, consume) => consume(Stream.fromArray(chunks)),
+    run: (_target, _flags, consume) =>
+      Effect.map(consume(Stream.fromArray(chunks)), (output) => ({ ...output, notes: [] })),
   })
 
   return Effect.runPromise(

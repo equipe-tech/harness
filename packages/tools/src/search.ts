@@ -81,7 +81,7 @@ const formatLine = ({ path, number, text }: SearchLine, separator: ':' | '-') =>
 
 type SearchRow = { readonly text: string; readonly order: number }
 
-const previewBudget = toolOutputLimit - 200
+const previewBudget = toolOutputLimit - 600
 
 class SearchWindow {
   private readonly matches: Array<SearchRow> = []
@@ -94,6 +94,7 @@ class SearchWindow {
   private order = 0
   private matchesFull = false
   private contextTruncated = false
+  scanned = false
 
   constructor(
     private readonly limit: number,
@@ -196,9 +197,9 @@ class SearchWindow {
     }
   }
 
-  render() {
+  render(notes: ReadonlyArray<string>) {
     if (this.totalMatches === 0) {
-      return 'No matches found.'
+      return ['No matches found.', ...notes].join('\n')
     }
 
     const rows = [...this.matches, ...this.contexts]
@@ -217,7 +218,7 @@ class SearchWindow {
       rows.push('[Context truncated. Reduce context or narrow the search.]')
     }
 
-    return rows.join('\n')
+    return [...rows, ...notes].join('\n')
   }
 }
 
@@ -240,6 +241,8 @@ const collectRecords = Effect.fnUntraced(function* (
     for (const record of records.value) {
       if ('data' in record) {
         window.add(record)
+      } else if (record.type === 'summary') {
+        window.scanned = true
       }
     }
   }
@@ -276,13 +279,14 @@ export const makeSearch = ({ resolveTarget, run }: Ripgrep): Tool =>
 
         const window = new SearchWindow(limit, context, target.display)
 
-        yield* run(target, flags, (stdout) =>
+        const { notes } = yield* run(target, flags, (stdout) =>
           stdout.pipe(
             Stream.splitLines,
             Stream.runForEachArray((lines) => collectRecords(window, lines)),
+            Effect.map(() => ({ scanned: window.scanned })),
           ),
         )
 
-        return window.render()
+        return window.render(notes)
       }),
   )
