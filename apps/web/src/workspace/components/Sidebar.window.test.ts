@@ -171,6 +171,31 @@ test('gives active and idle rows one height and keeps the scroll extent to the e
   }
 })
 
+test('adds only the alert to the scroll extent while a failed rename stays offscreen', async () => {
+  const extent = `${sidebar}.scrollHeight`
+  const field = 'document.querySelector(\'[aria-label="Rename Task 120"]\')'
+
+  const plain = await openPage({ width: 360, height: 640, body: '<body data-active>' })
+
+  expect(await waitFor(plain, `${row(120)}?.ariaCurrent === 'true'`)).toBe(true)
+
+  const baseline = await plain.evaluate<number>(extent)
+
+  const page = await openPage({ width: 360, height: 640, body: '<body data-active data-renaming>' })
+
+  expect(await waitFor(page, `document.activeElement === ${field}`)).toBe(true)
+
+  expect(await page.evaluate(`${field}.closest('.inline-rename-row').offsetHeight`)).toBe(48)
+
+  expect(await waitFor(page, `${extent} === ${baseline + 20}`)).toBe(true)
+
+  await page.evaluate(`${sidebar}.scrollTop = ${sidebar}.scrollHeight`)
+
+  expect(await waitFor(page, `!!${row(239)}`)).toBe(true)
+
+  expect(await page.evaluate(`[!!${field}, ${extent}]`)).toEqual([true, baseline + 20])
+})
+
 test('filters across all threads without losing search focus or expanding the DOM on view changes', async () => {
   const page = await mount(1200, 640)
 

@@ -8,11 +8,13 @@ import { BrowserHost, Html } from 'effect/ui/html'
 import { navigation } from '../../app-navigation.ts'
 import { AppMessage, AppModel, initialModel } from '../../app-state.ts'
 import { defaultPreferences } from '../../settings/preferences.ts'
+import { startedRename } from '../inline-rename.ts'
 
 const projects = document.body.hasAttribute('data-projects')
 const inbox = document.body.hasAttribute('data-inbox')
 const active = document.body.hasAttribute('data-active')
 const lifecycle = document.body.hasAttribute('data-lifecycle')
+const renaming = document.body.hasAttribute('data-renaming')
 
 const filed = (index: number): Partial<ThreadSummary> => {
   const at = 1_800_000_000_000 + index * 86_400_000
@@ -61,6 +63,9 @@ const Fixture = Html.component({
     ...initialModel(defaultPreferences, null, {}),
     selected: ThreadId.make('entry-120'),
     panelOpen: true,
+    threadRename: renaming
+      ? { ...startedRename('entry-120', 'Task 120'), error: 'Unavailable' as const }
+      : null,
   }),
   update: ($, message) => {
     switch (message._tag) {
