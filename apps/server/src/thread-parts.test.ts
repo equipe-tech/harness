@@ -1,17 +1,17 @@
 import { expect, test } from 'bun:test'
 
 import { BunServices } from '@effect/platform-bun'
-import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
-import { patchTimeline } from '@harness/contracts/timeline-patch'
-import type { ThreadDetail, ThreadFrame, TimelineEntry } from '@harness/contracts/workspace-rpc'
-import { Effect, Redacted, Stream } from 'effect'
+import { InputId, RunId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
+import { ThreadDetail, workspaceSocketPath } from '@harness/contracts/workspace-rpc'
+import type { ThreadFrame, TimelineEntry } from '@harness/contracts/workspace-rpc'
+import { Effect, Queue, Redacted, Schema, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { access, setup } from './attachments.fixture.ts'
 import { runTimed } from './scenario.test-utils.ts'
 import { threadDetail } from './thread-detail.fixture.ts'
 import { sendInParts } from './thread-parts.ts'
-import { workspaceStream } from './workspace-rpc.fixture.ts'
 
 const text = (length: number) => 'word '.repeat(length).slice(0, length)
 
@@ -49,45 +49,47 @@ const timelineOf = (blocks: ReadonlyArray<readonly [steps: number, length: numbe
 
 type Link = { readonly bytesPerMillisecond: number; readonly roundTrip: number }
 
+const decodeThread = Schema.decodeUnknownSync(Schema.fromJsonString(ThreadDetail))
+
 const receive = (thread: ThreadDetail, { bytesPerMillisecond, roundTrip }: Link) =>
   Effect.gen(function* () {
     const pull = yield* Stream.toPull(
       sendInParts(Stream.make<[ThreadFrame]>({ _tag: 'Detail', thread })),
     )
 
-    const parts: Array<{ readonly frame: ThreadFrame; readonly milliseconds: number }> = []
-    let held: ThreadDetail | undefined
-    let incomplete = true
+    const seconds: Array<number> = []
+    const tags: Array<string> = []
+    let latest: ThreadDetail | undefined
+    let text = ''
 
-    while (incomplete) {
+    while (true) {
       const [frame] = yield* pull
-      const milliseconds = JSON.stringify(frame).length / bytesPerMillisecond + roundTrip
+      const taken = Buffer.byteLength(JSON.stringify(frame)) / bytesPerMillisecond + roundTrip
 
-      parts.push({ frame, milliseconds })
+      seconds.push(taken / 1000)
 
-      if (frame._tag === 'Detail') {
-        held = frame.thread
-      } else if (frame._tag === 'Patch' && held?.sequence === frame.from) {
-        held = {
-          ...held,
-          ...frame.thread,
-          timeline: patchTimeline(held.timeline, frame.timeline) ?? [],
+      tags.push(frame._tag)
+
+      if (frame._tag === 'Latest') {
+        latest = frame.thread
+      } else if (frame._tag === 'Part') {
+        text += frame.text
+
+        if (frame.last) {
+          return { tags, seconds, latest, held: decodeThread(text) }
         }
       }
 
-      const { sequence, timeline } = held ?? thread
-
-      expect(sequence).toBe(thread.sequence)
-      expect(timeline.slice(1)).toEqual(thread.timeline.slice(-timeline.length).slice(1))
-      expect(timeline[0]?.sequence).toBe(thread.timeline.at(-timeline.length)?.sequence)
-
-      incomplete = 'incomplete' in frame
-
-      yield* TestClock.adjust(milliseconds)
+      yield* TestClock.adjust(taken)
     }
-
-    return { parts, held }
   }).pipe(runTimed, Effect.runPromise)
+
+const answer = (sequence: number, length: number): TimelineEntry => ({
+  _tag: 'Answer',
+  sequence,
+  questions: [],
+  reply: { _tag: 'Text', text: text(length) },
+})
 
 const turns: ReadonlyArray<readonly [steps: number, length: number]> = Array.from(
   { length: 300 },
@@ -99,60 +101,80 @@ const turns: ReadonlyArray<readonly [steps: number, length: number]> = Array.fro
     ] as const,
 ).flat()
 
-const timelines = {
-  empty: timelineOf([]),
-  answer: timelineOf([[0, 900]]),
-  hugeAnswer: timelineOf([[0, 900_000]]),
-  stepsBetweenHugeAnswers: timelineOf([
-    [0, 200_000],
-    [1, 0],
-    [0, 200_000],
-  ]),
-  oneLongRun: timelineOf([
-    [0, 400],
-    [2000, 700],
-  ]),
-  manyTurns: timelineOf(turns),
+const threads = {
+  manyTurns: { ...threadDetail, timeline: timelineOf(turns) },
+  oneLongRun: {
+    ...threadDetail,
+    timeline: timelineOf([
+      [0, 400],
+      [2000, 700],
+    ]),
+  },
+  oneHugeMessage: { ...threadDetail, timeline: timelineOf([[0, 900_000]]) },
+  largeMessageBeforeSmallOnes: {
+    ...threadDetail,
+    timeline: timelineOf([
+      [0, 80_000],
+      [0, 15_000],
+    ]),
+  },
+  largeAnswers: {
+    ...threadDetail,
+    timeline: [
+      ...Array.from({ length: 200 }, (_, index) => answer(index + 1, 4000)),
+      message(201, 100),
+    ],
+  },
+  largeDraft: {
+    ...threadDetail,
+    streaming: text(75_000),
+    timeline: timelineOf(turns.slice(0, 90)),
+  },
+  wideText: {
+    ...threadDetail,
+    timeline: Array.from({ length: 200 }, (_, index) => ({
+      ...message(index + 1, 1),
+      text: '\u{1F9EA}\u6F22"\n'.repeat(300),
+    })),
+  },
 }
 
-const links = {
-  local: { bytesPerMillisecond: 1_000_000, roundTrip: 1 },
-  slow: { bytesPerMillisecond: 50, roundTrip: 400 },
-  slowest: { bytesPerMillisecond: 6, roundTrip: 1000 },
-}
+test.each(Object.entries(threads))(
+  'every message of a large thread stays well below the ping timeout and rebuilds it: %s',
+  async (_name, thread) => {
+    for (const link of [
+      { bytesPerMillisecond: 1_000_000, roundTrip: 1 },
+      { bytesPerMillisecond: 50, roundTrip: 400 },
+      { bytesPerMillisecond: 6, roundTrip: 1000 },
+    ]) {
+      const { held, seconds, latest } = await receive(thread, link)
 
-test.each(Object.entries(timelines))(
-  'the parts of a thread rebuild its detail and only add earlier entries: %s',
-  async (_name, timeline) => {
-    const workerProfiles = [{ id: ThreadId.make('reviewer'), name: 'reviewer' }]
-    const thread = { ...threadDetail, sequence: 9, streaming: 'Now', workerProfiles, timeline }
+      expect(held).toEqual(thread)
+      expect(Math.max(...seconds)).toBeLessThan(12)
 
-    for (const link of Object.values(links)) {
-      expect((await receive(thread, link)).held).toEqual(thread)
+      const shown = latest?.timeline.length ?? 0
+
+      expect(latest).toEqual(
+        shown === 0 ? undefined : { ...thread, timeline: thread.timeline.slice(-shown) },
+      )
     }
   },
 )
 
-test('a slow link receives each part of a long run well before the ping timeout', async () => {
-  const thread = { ...threadDetail, timeline: timelines.oneLongRun }
+test('the latest entries come first unless none fits, and a fast link gets the rest at once', async () => {
+  const link = { bytesPerMillisecond: 1_000_000, roundTrip: 1 }
 
-  for (const link of [links.slow, links.slowest]) {
-    const { parts } = await receive(thread, link)
+  const fast = await receive(threads.manyTurns, link)
 
-    expect(parts.length).toBeGreaterThan(5)
-    expect(Math.max(...parts.map(({ milliseconds }) => milliseconds))).toBeLessThan(10_000)
-  }
-})
+  const huge = await receive(threads.oneHugeMessage, link)
 
-test('a fast link receives everything after the first part at once', async () => {
-  const { parts } = await receive({ ...threadDetail, timeline: timelines.manyTurns }, links.local)
-
-  expect(parts.map(({ frame }) => frame._tag)).toEqual(['Detail', 'Patch'])
+  expect(fast.tags).toEqual(['Latest', 'Part'])
+  expect(huge.tags[0]).toBe('Part')
 })
 
 test('a small thread and the frames after a detail pass unchanged', async () => {
   const frames: ReadonlyArray<ThreadFrame> = [
-    { _tag: 'Detail', thread: { ...threadDetail, timeline: timelines.answer } },
+    { _tag: 'Detail', thread: { ...threadDetail, timeline: timelineOf([[0, 900]]) } },
     { _tag: 'Streaming', from: 0, text: 'x'.repeat(200_000) },
     { _tag: 'Metadata', id: threadDetail.id, sequence: 1, status: 'Done' },
   ]
@@ -162,41 +184,80 @@ test('a small thread and the frames after a detail pass unchanged', async () => 
   expect(sent).toEqual([...frames])
 })
 
-test('only a client that announces parts receives a large thread in parts', () =>
-  Effect.gen(function* () {
-    const { url, store, id } = yield* setup()
-    const authorization = `Bearer ${Redacted.value(access)}`
-    const runId = RunId.make('long')
+const Reply = Schema.fromJsonString(
+  Schema.Struct({
+    requestId: Schema.String,
+    values: Schema.Tuple([Schema.Struct({ _tag: Schema.String })]),
+  }),
+)
 
-    yield* store.appendBatch(
-      id,
-      Array.from({ length: 40 }, (_, index) => InputId.make(`input-${index}`)).flatMap(
-        (inputId) => [
-          {
-            _tag: 'InputQueued',
-            inputId,
-            text: text(4000),
-            delivery: 'FollowUp',
-            attachments: [],
-            mentions: [],
-          },
-          { _tag: 'InputAccepted', inputId, runId },
-        ],
-      ),
+test('only a client that asks for parts gets them, each after it acknowledged the previous one', () =>
+  Effect.gen(function* () {
+    const { url, store, id, other } = yield* setup()
+    const inputId = InputId.make('long')
+    const address = new URL(workspaceSocketPath, url)
+
+    address.protocol = 'ws:'
+
+    yield* store.appendBatch(id, [
+      {
+        _tag: 'InputQueued',
+        inputId,
+        text: text(200_000),
+        delivery: 'FollowUp',
+        attachments: [],
+        mentions: [],
+      },
+      { _tag: 'InputAccepted', inputId, runId: RunId.make('long') },
+    ])
+
+    const replies = yield* Queue.unbounded<string>()
+
+    const socket = yield* Effect.acquireRelease(
+      Effect.sync(() => new WebSocket(address, { headers: { Origin: url.origin } })),
+      (open) => Effect.sync(() => open.close()),
     )
 
-    const received = (count: number, headers: Record<string, string>) =>
-      workspaceStream(url, (client) =>
-        client.WatchThread({ id }, { headers: { authorization, ...headers } }),
-      ).pipe(Stream.take(count), Stream.runCollect)
+    socket.addEventListener('message', ({ data }) => Queue.offerUnsafe(replies, String(data)))
 
-    const [whole] = yield* received(1, {})
-    const [latest, earlier] = yield* received(2, { 'x-harness-thread-parts': '1' })
+    const next = Effect.map(
+      Effect.flatMap(Queue.take(replies), Schema.decodeEffect(Reply)),
+      ({ requestId, values: [{ _tag }] }) => `${requestId} ${_tag}`,
+    )
 
-    expect(whole).toMatchObject({ _tag: 'Detail', thread: { timeline: { length: 40 } } })
-    expect(whole).not.toHaveProperty('incomplete')
-    expect(latest).toMatchObject({ _tag: 'Detail', incomplete: true })
-    expect(earlier).toMatchObject({ _tag: 'Patch' })
+    const watch = (requestId: string, thread: ThreadId, headers: Record<string, string> = {}) =>
+      socket.send(
+        JSON.stringify({
+          _tag: 'Request',
+          id: requestId,
+          tag: 'WatchThread',
+          payload: { id: thread },
+          headers: Object.entries({
+            authorization: `Bearer ${Redacted.value(access)}`,
+            ...headers,
+          }),
+        }),
+      )
+
+    yield* Effect.callback<void>((resume) => {
+      socket.addEventListener('open', () => resume(Effect.void))
+    })
+
+    watch('1', id, { 'x-harness-thread-parts': '1' })
+
+    expect(yield* next).toBe('1 Part')
+
+    watch('2', other)
+
+    expect(yield* next).toBe('2 Detail')
+
+    watch('3', id)
+
+    expect(yield* next).toBe('3 Detail')
+
+    socket.send(JSON.stringify({ _tag: 'Ack', requestId: '1' }))
+
+    expect(yield* next).toBe('1 Part')
   }).pipe(
     Effect.scoped,
     Effect.provide(BunServices.layer),

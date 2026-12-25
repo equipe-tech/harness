@@ -4,6 +4,7 @@ import { ThreadId } from '@harness/contracts/ids'
 import type {
   ThreadDetail,
   ThreadFrame,
+  ThreadPart,
   ThreadSummary,
   Workspace,
 } from '@harness/contracts/workspace-rpc'
@@ -270,6 +271,44 @@ test('a patch from another base reconnects and shows the fresh detail instead of
       const [restored] = yield* afterWatchRetry(detail, Queue.offer(frames, fresh))
 
       expect(restored).toMatchObject(fresh)
+    }).pipe(Effect.provide(watches))
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestClock.layer()),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
+test('a replacement in parts publishes only the joined thread and a cut part reconnects', async () => {
+  const replacement = { ...thread, sequence: 4, title: 'Résumé 🧪' }
+  const text = JSON.stringify(replacement)
+  const middle = text.indexOf('🧪') + 1
+  const latest = { _tag: 'Latest', thread: { ...replacement, timeline: [] } } as const
+  const start = { _tag: 'Part', text: text.slice(0, middle), last: false } as const
+  const end = { _tag: 'Part', text: text.slice(middle), last: true } as const
+
+  await Effect.gen(function* () {
+    const frames = yield* Queue.unbounded<ThreadDetail | ThreadFrame | ThreadPart | null>()
+    const protocol = workspaceProtocol(Stream.never, () => interruptibleWatch(frames))
+    const watches = workspaceWatches(protocol, { token: () => undefined, lock: () => undefined })
+
+    yield* Effect.gen(function* () {
+      const detail = yield* Stream.toPull((yield* ThreadWatch)(thread.id))
+
+      yield* Queue.offer(frames, thread)
+
+      expect(yield* detail).toMatchObject([thread])
+
+      yield* Queue.offerAll(frames, [latest, start, end])
+
+      expect(yield* detail).toMatchObject([replacement])
+
+      yield* Queue.offer(frames, end)
+
+      const next = { ...thread, sequence: 5 }
+
+      expect(yield* afterWatchRetry(detail, Queue.offer(frames, next))).toMatchObject([next])
     }).pipe(Effect.provide(watches))
   }).pipe(
     Effect.scoped,

@@ -1,14 +1,14 @@
 import { ThreadId } from '@harness/contracts/ids'
-import { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Cache, Context, Effect, Layer, Option, Schema, Stream, SubscriptionRef } from 'effect'
 import { Query } from 'effect/ui'
+
+import { OpeningThread, PartialThread } from '../workspace/services/thread-frames.ts'
 
 export const BrowserAccessSignal = Context.Reference<AbortSignal | undefined>(
   'workspace/BrowserAccessSignal',
   { defaultValue: () => undefined },
 )
-
-const openingDelay = '300 millis'
 
 const snapshots = (capacity: number) =>
   Cache.make<ThreadId, ThreadDetail | null>({
@@ -17,17 +17,13 @@ const snapshots = (capacity: number) =>
     lookup: () => Effect.succeed(null),
   })
 
-const dropOpening = (opening: SubscriptionRef.SubscriptionRef<ThreadDetail | null>, id: ThreadId) =>
-  SubscriptionRef.update(opening, (detail) => (detail?.id === id ? null : detail))
+type Opening = typeof PartialThread.Type
 
 const makeRecentThreads = Effect.gen(function* () {
   const signal = yield* BrowserAccessSignal
+  const stores = Effect.all({ visited: snapshots(12), prepared: snapshots(1) })
 
-  const stores = Effect.all({
-    visited: snapshots(12),
-    prepared: snapshots(1),
-    opening: SubscriptionRef.make<ThreadDetail | null>(null),
-  })
+  const openings = yield* SubscriptionRef.make<ReadonlyMap<ThreadId, Opening>>(new Map())
 
   let cache: Effect.Success<typeof stores> | undefined = yield* stores
 
@@ -52,13 +48,9 @@ const makeRecentThreads = Effect.gen(function* () {
   const retain = (detail: ThreadDetail) =>
     Effect.suspend(() =>
       cache
-        ? Effect.all(
-            [
-              Cache.invalidate(cache.prepared, detail.id),
-              Cache.set(cache.visited, detail.id, detail),
-              dropOpening(cache.opening, detail.id),
-            ],
-            { discard: true },
+        ? Effect.andThen(
+            Cache.invalidate(cache.prepared, detail.id),
+            Cache.set(cache.visited, detail.id, detail),
           )
         : Effect.void,
     )
@@ -84,46 +76,63 @@ const makeRecentThreads = Effect.gen(function* () {
   })
 
   const opening = (id: ThreadId) =>
-    Stream.suspend(() =>
-      cache
-        ? SubscriptionRef.changes(cache.opening).pipe(
-            Stream.debounce(openingDelay),
-            Stream.filter((detail) => detail?.id === id && cache !== undefined),
-          )
-        : Stream.empty,
+    SubscriptionRef.changes(openings).pipe(
+      Stream.map((current) => (cache && current.get(id)) ?? null),
+      Stream.changesWith((previous, next) => previous === next),
+      Stream.debounce('300 millis'),
     )
+
+  const trackOpening = <A, E, R>(id: ThreadId, watch: Stream.Stream<A, E, R>) =>
+    Stream.suspend(() => {
+      let shown: Opening | undefined
+
+      const show = (next: Opening | undefined) =>
+        SubscriptionRef.update(openings, (current) => {
+          if (next === undefined && current.get(id) !== shown) {
+            return current
+          }
+
+          const kept = new Map(current)
+
+          if (next) {
+            kept.set(id, next)
+          } else {
+            kept.delete(id)
+          }
+
+          shown = next
+
+          return kept
+        })
+
+      const hide = Effect.suspend(() => (shown ? show(undefined) : Effect.void))
+
+      return watch.pipe(
+        Stream.tap(() => hide),
+        Stream.provideService(OpeningThread, show),
+        Stream.ensuring(hide),
+      )
+    })
 
   return {
     retain,
     get,
     opening,
-    open: (detail: ThreadDetail) =>
-      Effect.suspend(() => (cache ? SubscriptionRef.set(cache.opening, detail) : Effect.void)),
+    trackOpening,
     prepare: (detail: ThreadDetail) =>
       Effect.suspend(() => (cache ? Cache.set(cache.prepared, detail.id, detail) : Effect.void)),
     forget: (id: ThreadId) =>
       Effect.suspend(() =>
         cache
-          ? Effect.all(
-              [
-                Cache.invalidate(cache.visited, id),
-                Cache.invalidate(cache.prepared, id),
-                dropOpening(cache.opening, id),
-              ],
-              { discard: true },
+          ? Effect.andThen(
+              Cache.invalidate(cache.visited, id),
+              Cache.invalidate(cache.prepared, id),
             )
           : Effect.void,
       ),
     clear: Effect.suspend(() =>
       cache
-        ? Effect.all(
-            [
-              Cache.invalidateAll(cache.visited),
-              Cache.invalidateAll(cache.prepared),
-              SubscriptionRef.set(cache.opening, null),
-            ],
-            { discard: true },
-          )
+        ? Effect.andThen(Cache.invalidateAll(cache.visited), Cache.invalidateAll(cache.prepared))
         : Effect.void,
     ),
     close: Effect.sync(close),
@@ -141,7 +150,7 @@ export class GetRecentThread extends Query.StreamService<GetRecentThread>()(
   'workspace/GetRecentThread',
   {
     args: { id: ThreadId, navigation: Schema.Natural },
-    success: Schema.NullOr(ThreadDetail),
+    success: Schema.NullOr(PartialThread),
     idleTimeToLive: 0,
   },
 ) {

@@ -1,8 +1,10 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import { patchTimeline } from '@harness/contracts/timeline-patch'
 import { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import type { ThreadFrame, Workspace } from '@harness/contracts/workspace-rpc'
+import type { ThreadFrame, ThreadPart, Workspace } from '@harness/contracts/workspace-rpc'
 import { Context, Effect, Equal, Schema, Stream } from 'effect'
+
+import { withoutCutRun } from '../run-folds.ts'
 
 export const reconnectGeneration = Schema.optionalKey(Schema.Natural)
 
@@ -104,38 +106,47 @@ export const applyThreadFrame = (
   return updated === '' ? detail : { ...detail, streaming: updated }
 }
 
-const joinPart = (
-  opening: ThreadDetail | undefined,
-  frame: ThreadFrame,
-): readonly [ThreadDetail | undefined, ReadonlyArray<ThreadFrame>] => {
-  const last = !('incomplete' in frame)
+export const PartialThread = Schema.Struct({
+  ...ThreadDetail.fields,
+  incomplete: Schema.optionalKey(Schema.Literal(true)),
+})
 
-  if (opening === undefined && last) {
-    return [undefined, [frame]]
-  }
+export const OpeningThread = Context.Reference<
+  (latest: typeof PartialThread.Type) => Effect.Effect<void>
+>('web/OpeningThread', { defaultValue: () => () => Effect.void })
 
-  const thread = applyThreadFrame(opening, frame)
+type Joined = Effect.Effect<
+  readonly [held: string, frames: ReadonlyArray<ThreadFrame>],
+  Schema.SchemaError
+>
 
-  if (thread === undefined) {
-    return [undefined, [frame]]
-  }
+const decodeThread = Schema.decodeEffect(Schema.fromJsonString(ThreadDetail))
 
-  return last ? [undefined, [{ _tag: 'Detail', thread }]] : [thread, []]
-}
+export const joinThreadParts = <E, R>(frames: Stream.Stream<ThreadFrame | ThreadPart, E, R>) =>
+  Stream.mapAccumEffect(
+    frames,
+    () => '',
+    (held, frame): Joined => {
+      switch (frame._tag) {
+        case 'Latest': {
+          const timeline = withoutCutRun(frame.thread.timeline)
 
-export const OpeningThread = Context.Reference<(latest: ThreadDetail) => Effect.Effect<void>>(
-  'web/OpeningThread',
-  { defaultValue: () => () => Effect.void },
-)
-
-export const joinThreadParts = <E, R>(frames: Stream.Stream<ThreadFrame, E, R>) =>
-  frames.pipe(
-    Stream.tap((frame) =>
-      frame._tag === 'Detail' && frame.incomplete
-        ? Effect.flatMap(OpeningThread, (opened) => opened(frame.thread))
-        : Effect.void,
-    ),
-    Stream.mapAccum(() => undefined, joinPart),
+          return OpeningThread.pipe(
+            Effect.flatMap((open) => open({ ...frame.thread, timeline, incomplete: true })),
+            Effect.as(['', []]),
+          )
+        }
+        case 'Part':
+          return frame.last
+            ? Effect.map(decodeThread(held + frame.text), (thread) => [
+                '',
+                [{ _tag: 'Detail', thread }],
+              ])
+            : Effect.succeed([held + frame.text, []])
+        default:
+          return Effect.succeed([held, [frame]])
+      }
+    },
   )
 
 type Followed = {

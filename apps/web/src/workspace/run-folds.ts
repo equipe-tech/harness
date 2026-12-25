@@ -2,7 +2,7 @@ import type { TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
 import { WorkDisplay } from '../settings/preferences.ts'
-import { isAssistantMessage, isUserMessage } from './turns.ts'
+import { isAssistantMessage, isUserMessage, startsTurn } from './turns.ts'
 import { callTotal, stoppedCounts, toolStatus, workDuration } from './work-summary.ts'
 
 type Timeline = ReadonlyArray<TimelineEntry>
@@ -198,4 +198,12 @@ export const foldSettledRuns = (turns: ReadonlyArray<Timeline>, shownSteps: Show
   const settled = settledTurns(turns)
 
   return (turn: Timeline) => (settled.has(turn) ? turnBlocks(turn, shownSteps) : unfolded(turn))
+}
+
+export const withoutCutRun = (timeline: Timeline) => {
+  const turn = timeline.findIndex(startsTurn)
+  const cut = turn < 0 ? timeline : timeline.slice(0, turn)
+  const answer = cut.findLastIndex(isFinalAnswer)
+
+  return timeline.slice(Math.max(0, answer < 0 ? turn : answer))
 }

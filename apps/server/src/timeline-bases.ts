@@ -25,11 +25,11 @@ type Base = {
   readonly bytes: number
 }
 
-export const itemWeight = (item: TimelineEntry | WorkStep) =>
+const itemWeight = (item: TimelineEntry | WorkStep) =>
   itemOverheadBytes +
   2 * (('text' in item ? item.text.length : 0) + ('target' in item ? item.target.length : 0))
 
-export const timelineWeight = (timeline: Timeline) => {
+const timelineWeight = (timeline: Timeline) => {
   let bytes = 0
 
   for (const entry of timeline) {

@@ -1,97 +1,80 @@
-import { diffTimeline } from '@harness/contracts/timeline-patch'
-import type { ThreadDetail, ThreadFrame, TimelineEntry } from '@harness/contracts/workspace-rpc'
-import { Clock, Effect, Option, Stream } from 'effect'
+import { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import type { ThreadFrame, ThreadPart } from '@harness/contracts/workspace-rpc'
+import { Clock, Effect, Option, Schema, Stream } from 'effect'
 
-import { itemWeight, timelineWeight } from './timeline-bases.ts'
-
-const firstPartWeight = 64 * 1024
+const wholeBytes = 64 * 1024
+const latestBytes = 32 * 1024
+const smallestPart = 16 * 1024
 const partNanos = 4_000_000_000
 
-type Timeline = ThreadDetail['timeline']
+const encodeThread = Schema.encodeEffect(Schema.fromJsonString(ThreadDetail))
 
-type Tail = { readonly timeline: Timeline; readonly weight: number }
+const encodedBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value))
 
-const latestSteps = (work: Extract<TimelineEntry, { _tag: 'Work' }>, budget: number): Tail => {
-  let start = work.steps.length
-  let weight = itemWeight(work)
+const latestEntries = (detail: ThreadDetail) => {
+  const { timeline } = detail
+  let bytes = encodedBytes({ ...detail, timeline: [] })
 
-  for (const step of work.steps.toReversed()) {
-    if (weight >= budget) {
-      break
-    }
+  const older = timeline.findLastIndex((entry) => {
+    bytes += encodedBytes(entry)
 
-    start--
+    return bytes > latestBytes
+  })
 
-    weight += itemWeight(step)
-  }
-
-  return { timeline: [start === 0 ? work : { ...work, steps: work.steps.slice(start) }], weight }
+  return timeline.slice(older + 1)
 }
 
-const latestEntries = (timeline: Timeline, budget: number): Tail => {
-  const kept: Array<TimelineEntry> = []
-  let weight = 0
+type Sent = { readonly end: number; readonly length: number; readonly at: bigint }
 
-  for (const entry of timeline.toReversed()) {
-    if (weight >= budget) {
-      return { timeline: kept.toReversed(), weight }
-    }
+type Step = readonly [ReadonlyArray<ThreadPart>, Option.Option<Sent>]
 
-    const latest =
-      entry._tag === 'Work'
-        ? latestSteps(entry, budget - weight)
-        : { timeline: [entry], weight: itemWeight(entry) }
+const latestPart = (detail: ThreadDetail, at: bigint): Step => {
+  const timeline = latestEntries(detail)
 
-    kept.push(...latest.timeline)
-
-    weight += latest.weight
+  if (timeline.length === 0) {
+    return [[], Option.some({ end: 0, length: 0, at })]
   }
 
-  return { timeline: kept.at(-1) === timeline[0] ? timeline : kept.toReversed(), weight }
+  const thread = { ...detail, timeline }
+  const { length } = JSON.stringify(thread)
+
+  return [[{ _tag: 'Latest', thread }], Option.some({ end: 0, length, at })]
 }
 
-type Sent = Tail & { readonly part: number; readonly at: bigint }
+const nextPart = (encoded: string, sent: Sent, at: bigint): Step => {
+  const lengthInTime = (sent.length * partNanos) / Math.max(1, Number(at - sent.at))
+  const end = sent.end + Math.max(smallestPart, Math.floor(lengthInTime))
+  const text = encoded.slice(sent.end, end)
+  const last = end >= encoded.length
 
-const threadParts = (detail: ThreadDetail) => {
-  const { timeline, workerProfiles: _workerProfiles, ...thread } = detail
+  return [
+    [{ _tag: 'Part', text, last }],
+    last ? Option.none() : Option.some({ end, length: text.length, at }),
+  ]
+}
 
-  const partFrame = (sent: Sent | undefined, tail: Tail): ThreadFrame => {
-    const incomplete = tail.timeline !== timeline && { incomplete: true as const }
-
-    return sent === undefined
-      ? { _tag: 'Detail', thread: { ...detail, timeline: tail.timeline }, ...incomplete }
-      : {
-          _tag: 'Patch',
-          from: thread.sequence,
-          thread,
-          timeline: diffTimeline(sent.timeline, tail.timeline),
-          ...incomplete,
-        }
-  }
-
-  return Stream.paginate<Sent | undefined, ThreadFrame>(undefined, (sent) =>
+const threadParts = (detail: ThreadDetail, encoded: string) =>
+  Stream.paginate(Option.none<Sent>(), (sent) =>
     Effect.map(Clock.monotonicTimeNanos, (at) => {
-      const weight = sent?.weight ?? 0
+      const [parts, next] = Option.match(sent, {
+        onNone: () => latestPart(detail, at),
+        onSome: (previous) => nextPart(encoded, previous, at),
+      })
 
-      const part = sent
-        ? (sent.part * partNanos) / Math.max(1, Number(at - sent.at))
-        : firstPartWeight
-
-      const tail = latestEntries(timeline, weight + part)
-
-      return [
-        [partFrame(sent, tail)],
-        tail.timeline === timeline
-          ? Option.none()
-          : Option.some({ ...tail, part: tail.weight - weight, at }),
-      ]
+      return [parts, Option.map(next, Option.some)] as const
     }),
   )
-}
+
+const detailParts = (detail: ThreadDetail) =>
+  Effect.map(
+    Effect.orDie(encodeThread(detail)),
+    (encoded): Stream.Stream<ThreadFrame | ThreadPart> =>
+      Buffer.byteLength(encoded) > wholeBytes
+        ? threadParts(detail, encoded)
+        : Stream.make({ _tag: 'Detail', thread: detail }),
+  )
 
 export const sendInParts = <E, R>(frames: Stream.Stream<ThreadFrame, E, R>) =>
-  Stream.flatMap(frames, (frame) =>
-    frame._tag === 'Detail' && timelineWeight(frame.thread.timeline) > firstPartWeight
-      ? threadParts(frame.thread)
-      : Stream.succeed(frame),
+  Stream.flatMap(frames, (frame): Stream.Stream<ThreadFrame | ThreadPart> =>
+    frame._tag === 'Detail' ? Stream.unwrap(detailParts(frame.thread)) : Stream.succeed(frame),
   )

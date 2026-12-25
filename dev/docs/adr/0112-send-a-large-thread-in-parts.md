@@ -12,11 +12,13 @@
 
 ## Decision
 
-1. A client that sends `x-harness-thread-parts: 1` can receive a large `Detail` in parts. The first part is a `Detail` with the latest entries. Each `Patch` after it adds earlier entries at the same sequence. Every part except the last carries `incomplete: true`.
-2. A part can start inside a work block, because one long run can hold most of the thread.
+1. A client that sends `x-harness-thread-parts: 1` can receive a `Detail` above 64 KiB in parts. The first message is `Latest`, a thread with the newest entries that fit in 32 KiB. When none fits, the server leaves it out.
+2. The encoded thread follows as text in `Part` messages, cut at any character. The browser joins the text and decodes the thread once, after the last part. A cut never depends on the size of one entry, one answer or the streaming draft.
 3. The server waits for the acknowledgment of each part and sizes the next one to take about four seconds. On a fast link the second part carries everything that remains.
-4. Threads under an estimated 64 KiB, and clients without the header, keep one `Detail`.
-5. The browser joins the parts and publishes only the complete thread. If a conversation without a retained copy takes more than 300 ms to complete, the browser shows the first part in the read-only view that it uses for retained conversations.
+4. Smaller threads, and clients without the header, keep one `Detail`.
+5. The browser publishes only the complete thread. If a conversation without a retained copy takes more than 300 ms to complete, the browser shows `Latest` in the read-only view that it uses for retained conversations.
+6. The early view starts at the start of a turn, or at the last final answer before it. The work that the cut left without its start stays out, so the folds, rows and pages of the early view equal the end of the complete view. If the entries hold neither, the turn is still open and unfolded, and the early view shows them all.
+7. The early view belongs to the watch that received it. It disappears when the thread arrives or the watch ends.
 
 ## Invariants
 
@@ -30,12 +32,13 @@
 - **A longer ping timeout.** The thread would open after the whole transfer, and the browser would take longer to notice a dead connection.
 - **Count arriving bytes as activity.** The browser WebSocket API does not report the progress of a message.
 - **Compression alone.** It makes the transfer three to four times smaller, which helps every size, but the reader still waits for the whole thread and the limit only moves.
+- **Cut the timeline by entries and steps.** Each part would be a valid patch, but the server would need a size for every entry, one large entry could not be cut, and every patch would repeat the thread fields.
 - **Show each part when it arrives.** Each part would move the scroll position, folds and turn list again.
 - **Resume a dropped transfer.** The server would have to prove which entries the browser holds. With parts, the reader already has the latest entries.
 
 ## Consequences
 
-This supersedes the sixth decision of [ADR-0096](0096-patch-the-watched-timeline.md) for clients with the header. A slow link pays one more round trip per part. A single message larger than the link can carry in 15 seconds still fails.
+This supersedes the sixth decision of [ADR-0096](0096-patch-the-watched-timeline.md) for clients with the header. A slow link pays one more round trip per part and receives the latest entries twice.
 
 ## References
 

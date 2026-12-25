@@ -2,7 +2,12 @@ import { WatchBackgroundLog } from '@harness/contracts/background-command'
 import type { BackgroundLog, CommandSummary } from '@harness/contracts/background-command'
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceAccess, WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
-import type { ThreadDetail, ThreadFrame, Workspace } from '@harness/contracts/workspace-rpc'
+import type {
+  ThreadDetail,
+  ThreadFrame,
+  ThreadPart,
+  Workspace,
+} from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Scheduler, Schema, Stream } from 'effect'
 import type { Queue } from 'effect'
 import type { HttpClientError } from 'effect/http'
@@ -51,7 +56,7 @@ export const requestProtocol = (
 
 export const workspaceProtocol = (
   workspace: Stream.Stream<Workspace, WorkspaceError>,
-  thread: (id: ThreadId) => Stream.Stream<ThreadDetail | ThreadFrame, WorkspaceError>,
+  thread: (id: ThreadId) => Stream.Stream<ThreadDetail | ThreadFrame | ThreadPart, WorkspaceError>,
   background?: BackgroundStreams,
 ) =>
   requestProtocol((request, write) => {
@@ -74,7 +79,7 @@ export const workspaceProtocol = (
       case 'WatchThread':
         return send(
           thread(watchedThread(request.payload).id).pipe(
-            Stream.map((frame): ThreadFrame =>
+            Stream.map((frame): ThreadFrame | ThreadPart =>
               '_tag' in frame ? frame : { _tag: 'Detail', thread: frame },
             ),
           ),
