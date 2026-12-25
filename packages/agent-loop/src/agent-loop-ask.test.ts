@@ -254,13 +254,7 @@ test('exposes ask beside exec but does not expose it inside the cell', async () 
 })
 
 test('rejects a continuation while a question waits and leaves the history unchanged', async () => {
-  const provider = scriptedProvider([
-    () =>
-      Stream.make(
-        toolCall('ask', 'ask-color', { questions: [{ question: 'Which color?' }] }),
-        responseEnded('ToolUse'),
-      ),
-  ])
+  const provider = scriptedProvider([askOnce])
 
   const { rejection, before, after } = await runWithLoop(
     provider.layer,
@@ -283,7 +277,7 @@ test('rejects a continuation while a question waits and leaves the history uncha
     }),
   )
 
-  expect(projectPendingQuestion(before)?.toolCallId).toBe(ToolCallId.make('ask-color'))
+  expect(projectPendingQuestion(before)?.toolCallId).toBe(ToolCallId.make('ask-place'))
   expect(rejection._tag).toBe('ContinuationRejected')
   expect(after).toEqual(before)
 })
