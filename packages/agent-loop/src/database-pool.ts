@@ -30,8 +30,11 @@ const entry = new URL('./database-worker.ts', import.meta.url)
 
 const closeTimeoutMs = 1000
 
-export const RequestLimit = Context.Reference<number>('harness/RequestLimit', {
-  defaultValue: () => 120_000,
+export const RequestPolicy = Context.Reference<{
+  readonly limitMs: number
+  readonly interrupt: 'Wait' | 'Retire'
+}>('harness/RequestPolicy', {
+  defaultValue: () => ({ limitMs: 120_000, interrupt: 'Wait' }),
 })
 
 export type StartDatabaseWorker = (entry: URL, readonly: boolean) => Worker
@@ -94,6 +97,8 @@ const acquire = Effect.fnUntraced(function* (
     closed = true
 
     if (reason === 'Retired') {
+      worker.unref()
+
       worker.terminate()
     }
 
@@ -154,35 +159,42 @@ const acquire = Effect.fnUntraced(function* (
     makeRequest: (id: number) => WorkerRequest,
     timeoutMs?: number,
   ): Effect.Effect<WorkerSuccess, SqlError> =>
-    Effect.flatMap(RequestLimit, (limitMs) => {
-      if (closed) {
-        return Effect.fail(lostWorkerError())
-      }
+    Effect.uninterruptibleMask((restore) =>
+      Effect.flatMap(RequestPolicy, ({ limitMs, interrupt }) => {
+        if (closed) {
+          return Effect.fail(lostWorkerError())
+        }
 
-      const id = nextId
+        const id = nextId
 
-      nextId += 1
+        nextId += 1
 
-      const reply = Deferred.makeUnsafe<WorkerSuccess, SqlError>()
-      const timer = setTimeout(retire, timeoutMs ?? limitMs)
+        const reply = Deferred.makeUnsafe<WorkerSuccess, SqlError>()
+        const timer = setTimeout(retire, timeoutMs ?? limitMs)
 
-      pending.set(id, { reply, timer })
+        pending.set(id, { reply, timer })
 
-      const request = makeRequest(id)
+        const request = makeRequest(id)
 
-      worker.postMessage(request)
+        worker.postMessage(request)
 
-      return Deferred.await(reply).pipe(
-        Effect.withSpan(
-          'database.worker.reply',
-          {
-            attributes: { role: readonly ? 'reader' : 'writer', operation: request._tag },
-          },
-          { captureStackTrace: false },
-        ),
-        Effect.uninterruptible,
-      )
-    })
+        const answer = Deferred.await(reply)
+
+        return (
+          interrupt === 'Retire'
+            ? Effect.onInterrupt(restore(answer), () => Effect.sync(retire))
+            : answer
+        ).pipe(
+          Effect.withSpan(
+            'database.worker.reply',
+            {
+              attributes: { role: readonly ? 'reader' : 'writer', operation: request._tag },
+            },
+            { captureStackTrace: false },
+          ),
+        )
+      }),
+    )
 
   yield* Effect.addFinalizer(() =>
     closed || pending.size > 0

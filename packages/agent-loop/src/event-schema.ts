@@ -3,7 +3,7 @@ import { SqlClient } from 'effect/sql'
 import type { Statement } from 'effect/sql'
 
 import { cellStorageReady, installCellStorage } from './cell-persistence.ts'
-import { RequestLimit } from './database-pool.ts'
+import { RequestPolicy } from './database-pool.ts'
 import { historyRevisionCoverage, installHistoryRevisions } from './history-revisions.ts'
 import {
   eventIndexes,
@@ -28,7 +28,7 @@ import { installLifecycleEvents } from './thread-lifecycle-events.ts'
 import { installWorkspaceState, workspaceStateStatus } from './thread-workspace-state.ts'
 import { installWorkspaceJournal, workspaceJournalCoverage } from './workspace-change-journal.ts'
 
-const migrationLimitMs = 3_600_000
+const migrationPolicy = { limitMs: 3_600_000, interrupt: 'Retire' } as const
 
 const hasColumn = (columns: ReadonlyArray<{ readonly name: string }>, column: string) =>
   columns.some(({ name }) => name === column)
@@ -186,7 +186,7 @@ const updateEvents = Effect.fnUntraced(function* (
   const saved = yield* eventColumns(reader)
 
   const migration = migrateEvents(writer, true).pipe(
-    Effect.provideService(RequestLimit, migrationLimitMs),
+    Effect.provideService(RequestPolicy, migrationPolicy),
   )
 
   return yield* saved.length === 0 ? migration : reportUpdate(migration)

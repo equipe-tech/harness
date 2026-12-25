@@ -7,7 +7,7 @@ import { Deferred, Effect, Fiber, FileSystem } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
-import { RequestLimit } from './database-pool.ts'
+import { RequestPolicy } from './database-pool.ts'
 import type { WorkerInbound } from './database-protocol.ts'
 import { openEventDatabase } from './event-schema.ts'
 import { ReportSchemaUpdate } from './schema-update.ts'
@@ -81,7 +81,7 @@ const outlastRequestLimit = Effect.fnUntraced(function* (filename: string) {
 
     return { ordinary: failure.reason._tag, update: _tag, index: updateIndex(filename) }
   }).pipe(
-    Effect.provideService(RequestLimit, 3000),
+    Effect.provideService(RequestPolicy, { limitMs: 3000, interrupt: 'Wait' }),
     Effect.provide(
       threadDatabaseWorkers(filename, (url, readonly) =>
         (readonly ? ordinary : migration).start(url),
@@ -123,6 +123,65 @@ const slowOpen = Effect.fnUntraced(function* (filename: string, outcome: 'releas
   return { _tag, during, after: reports, index: updateIndex(filename) }
 }, Effect.provide(TestClock.layer()))
 
+const interruptOrdinary = Effect.fnUntraced(function* (filename: string) {
+  const ordinary = holdStatement('SELECT 1 AS ordinary')
+
+  return yield* Effect.gen(function* () {
+    yield* openEventDatabase(filename)
+
+    const reader = yield* SqlClient.SqlClient.pipe(Effect.provide(threadDatabaseReader(filename)))
+    const request = yield* Effect.forkChild(reader`SELECT 1 AS ordinary`)
+
+    yield* ordinary.reached
+
+    yield* reader`SELECT 2 AS other`
+
+    request.interruptUnsafe()
+
+    yield* reader`SELECT 2 AS other`
+
+    const waiting = request.pollUnsafe() === undefined
+
+    yield* ordinary.release
+
+    yield* Fiber.await(request)
+
+    return waiting
+  }).pipe(
+    Effect.provide(
+      threadDatabaseWorkers(filename, (url, readonly) =>
+        readonly ? ordinary.start(url) : new Worker(url),
+      ),
+    ),
+  )
+})
+
+const interruptUpdate = Effect.fnUntraced(function* (filename: string) {
+  yield* saveEarlierHistory(filename)
+
+  const child = Bun.spawn(
+    [process.execPath, '--no-env-file', join(import.meta.dir, 'interrupted-update.fixture.ts')],
+    {
+      env: { ...process.env, HARNESS_DATABASE: filename },
+      stdin: 'ignore',
+      stdout: 'pipe',
+      timeout: 20_000,
+      killSignal: 'SIGKILL',
+    },
+  )
+
+  const output = yield* Effect.promise(() => new Response(child.stdout).text())
+  const code = yield* Effect.promise(() => child.exited)
+  const index = updateIndex(filename)
+
+  yield* openEventDatabase(filename).pipe(
+    Effect.provide(threadDatabaseWorkers(filename)),
+    Effect.scoped,
+  )
+
+  return { output, code, index, reopened: updateIndex(filename) }
+})
+
 const scenario = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const directory = yield* fs.makeTempDirectoryScoped()
@@ -140,6 +199,8 @@ const scenario = Effect.gen(function* () {
   return yield* Effect.all(
     {
       limits: outlastRequestLimit(join(directory, 'limits.sqlite')),
+      waiting: interruptOrdinary(join(directory, 'ordinary.sqlite')),
+      interrupted: interruptUpdate(join(directory, 'interrupted.sqlite')),
       created: slowOpen(join(directory, 'created.sqlite'), 'release'),
       retried,
     },
@@ -165,6 +226,19 @@ test('a schema update outlasts the limit that ends an ordinary request', () => {
     ordinary: 'ConnectionError',
     update: 'Success',
     index: current,
+  })
+})
+
+test('interrupting an ordinary request waits for its reply', () => {
+  expect(observed.waiting).toBe(true)
+})
+
+test('interrupting an update stops a busy statement and leaves the update to the next open', () => {
+  expect(observed.interrupted).toEqual({
+    output: 'interrupted\n',
+    code: 0,
+    index: [],
+    reopened: current,
   })
 })
 
