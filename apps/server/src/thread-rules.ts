@@ -1,13 +1,13 @@
 import { ThreadRules } from '@harness/contracts/thread-lifecycle'
 import type { ThreadRuleChange } from '@harness/contracts/thread-lifecycle'
-import { Effect, Schema } from 'effect'
+import { Effect, Option, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { unavailable } from './workspace-unavailable.ts'
 
 export const defaultRules: ThreadRules = { inactivityDays: null, merged: false, coordination: true }
 
-const { inactivityDays, merged, coordination } = ThreadRules.fields
+const { inactivityDays, merged } = ThreadRules.fields
 
 const completion = Schema.fromJsonString(
   Schema.Struct({
@@ -16,9 +16,8 @@ const completion = Schema.fromJsonString(
   }),
 )
 
-const decodeCompletion = Schema.decodeUnknownEffect(completion)
+const decodeCompletion = Schema.decodeUnknownOption(completion)
 const encodeCompletion = Schema.encodeEffect(completion)
-const decodeCoordination = Schema.decodeUnknownEffect(Schema.fromJsonString(coordination))
 const completionKey = 'completion:'
 const coordinationKey = 'coordination'
 
@@ -28,23 +27,19 @@ export const readRules = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) 
   `
 
   const saved = new Map(rows.map(({ name, value }) => [name, value]))
-  const policy = saved.get(completionKey)
-  const contact = saved.get(coordinationKey)
-  const { inactivityDays, merged } = defaultRules
 
-  const completion =
-    policy === undefined
-      ? { revision: '0', policy: { inactivityDays, merged } }
-      : yield* decodeCompletion(policy)
+  const { revision, policy } = Option.getOrElse(decodeCompletion(saved.get(completionKey)), () => ({
+    revision: '0',
+    policy: defaultRules,
+  }))
 
   const rules: ThreadRules = {
-    inactivityDays: completion.policy.inactivityDays,
-    merged: completion.policy.merged,
-    coordination:
-      contact === undefined ? defaultRules.coordination : yield* decodeCoordination(contact),
+    inactivityDays: policy.inactivityDays,
+    merged: policy.merged,
+    coordination: saved.get(coordinationKey) !== 'false',
   }
 
-  return { revision: completion.revision, rules }
+  return { revision, rules }
 }, Effect.mapError(unavailable))
 
 export const saveRule = (sql: SqlClient.SqlClient, change: ThreadRuleChange) =>

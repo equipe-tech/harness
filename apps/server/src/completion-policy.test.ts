@@ -460,3 +460,23 @@ test('recovers a missing merge time once through the synchronizer only for a sav
       expect(github.queries).toEqual([{ branches: [], numbers: [6] }])
     }),
   ))
+
+test('turns collaboration off and replaces completion rules that cannot be decoded', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { database, finished, open } = yield* fixture
+      const { policies } = yield* open(yield* finished())
+
+      using db = new Database(database)
+
+      db.run("INSERT INTO workspace_settings (name, value) VALUES ('completion:', '{')")
+
+      const off = { inactivityDays: null, merged: false, coordination: false }
+
+      expect(yield* policies.update({ field: 'coordination', value: false })).toEqual(off)
+      expect(yield* policies.get).toEqual(off)
+      expect(yield* policies.sweep()).toEqual([])
+      expect(yield* policies.update(age)).toEqual({ ...off, inactivityDays: 1 })
+      expect(yield* policies.get).toEqual({ ...off, inactivityDays: 1 })
+    }),
+  ))
