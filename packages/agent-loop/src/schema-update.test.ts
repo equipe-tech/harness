@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { beforeAll, expect, test } from 'bun:test'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { Deferred, Effect, Fiber, FileSystem } from 'effect'
@@ -10,7 +10,7 @@ import { TestClock } from 'effect/testing'
 import { RequestPolicy } from './database-pool.ts'
 import type { WorkerInbound } from './database-protocol.ts'
 import { openEventDatabase } from './event-schema.ts'
-import { ReportSchemaUpdate } from './schema-update.ts'
+import { ReadSavedHistory, ReportSchemaUpdate } from './schema-update.ts'
 import { threadDatabaseReader, threadDatabaseWorkers } from './thread-database.ts'
 
 const holdStatement = (fragment: string) => {
@@ -44,11 +44,13 @@ const holdStatement = (fragment: string) => {
 
 const holdMigration = () => holdStatement('CREATE INDEX IF NOT EXISTS thread_events_requests')
 
-const updateIndex = (filename: string) => {
+const savedNames = (filename: string, name: string) => {
   using db = new Database(filename, { readonly: true })
 
-  return db.query("SELECT name FROM sqlite_schema WHERE name = 'thread_events_requests'").values()
+  return db.query('SELECT name FROM sqlite_schema WHERE name = ?').values(name)
 }
+
+const updateIndex = (filename: string) => savedNames(filename, 'thread_events_requests')
 
 const saveEarlierHistory = Effect.fnUntraced(function* (filename: string) {
   yield* openEventDatabase(filename).pipe(
@@ -182,6 +184,51 @@ const interruptUpdate = Effect.fnUntraced(function* (filename: string) {
   return { output, code, index, reopened: updateIndex(filename) }
 })
 
+const readsBefore = Effect.fnUntraced(function* (
+  directory: string,
+  kind: 'INDEX' | 'TRIGGER',
+  name: string,
+) {
+  const filename = join(directory, `${name}.sqlite`)
+  const reads = new Array<{ readonly file: string; readonly saved: Array<unknown> }>()
+
+  const open = openEventDatabase(filename).pipe(
+    Effect.provideService(ReadSavedHistory, (file) =>
+      Effect.sync(() => {
+        reads.push({ file: basename(file), saved: savedNames(file, name) })
+      }),
+    ),
+    Effect.provide(threadDatabaseWorkers(filename)),
+    Effect.scoped,
+  )
+
+  yield* open
+
+  yield* open
+
+  const unchanged = reads.splice(0)
+
+  using db = new Database(filename)
+
+  db.run(`DROP ${kind} ${name}`)
+
+  yield* open
+
+  return { unchanged, reads, saved: savedNames(filename, name) }
+})
+
+const readWholeFile = Effect.fnUntraced(function* (pipe: string) {
+  const read = yield* ReadSavedHistory
+
+  yield* Effect.promise(() => Bun.$`mkfifo ${pipe}`.quiet())
+
+  const writer = Bun.spawn(['sh', '-c', 'head -c 9000000 /dev/zero > "$0"', pipe])
+
+  yield* read(pipe)
+
+  return yield* Effect.promise(() => writer.exited)
+})
+
 const scenario = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const directory = yield* fs.makeTempDirectoryScoped()
@@ -203,6 +250,12 @@ const scenario = Effect.gen(function* () {
       interrupted: interruptUpdate(join(directory, 'interrupted.sqlite')),
       created: slowOpen(join(directory, 'created.sqlite'), 'release'),
       retried,
+      indexes: Effect.forEach(
+        ['thread_events_requests', 'thread_events_workspace_waits', 'thread_events_cell_lifecycle'],
+        (name) => readsBefore(directory, 'INDEX', name),
+      ),
+      trigger: readsBefore(directory, 'TRIGGER', 'thread_cell_values_delete'),
+      written: readWholeFile(join(directory, 'pipe')),
     },
     { concurrency: 'unbounded' },
   )
@@ -262,4 +315,30 @@ test('a slow update reports its start and end, even after an earlier attempt fai
     after: [true, false],
     index: current,
   })
+})
+
+const updated = (name: string) => ({
+  unchanged: [],
+  reads: [{ file: `${name}.sqlite`, saved: [] }],
+  saved: [[name]],
+})
+
+test('an update that builds an event index first reads the saved history, once', () => {
+  expect(observed.indexes).toEqual([
+    updated('thread_events_requests'),
+    updated('thread_events_workspace_waits'),
+    updated('thread_events_cell_lifecycle'),
+  ])
+})
+
+test('a new database, a current schema and an update without an index read nothing first', () => {
+  expect(observed.trigger).toEqual({
+    unchanged: [],
+    reads: [],
+    saved: [['thread_cell_values_delete']],
+  })
+})
+
+test('reading the saved history reaches the end of the file', () => {
+  expect(observed.written).toBe(0)
 })

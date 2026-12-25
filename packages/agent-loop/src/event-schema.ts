@@ -15,7 +15,7 @@ import {
 } from './open-task-runs.ts'
 import { installProjectionRevisions, projectionRevisionsReady } from './projection-revisions.ts'
 import { installRetainedOutputs, retainedOutputsReady } from './retained-output.ts'
-import { reportUpdate } from './schema-update.ts'
+import { ReadSavedHistory, reportUpdate } from './schema-update.ts'
 import { installSearchStorage, searchStorageReady } from './search-schema.ts'
 import { serverDatabase, threadDatabaseWriter } from './thread-database.ts'
 import {
@@ -27,6 +27,7 @@ import {
 import { installLifecycleEvents } from './thread-lifecycle-events.ts'
 import { installWorkspaceState, workspaceStateReady } from './thread-workspace-state.ts'
 import { installWorkspaceJournal, workspaceJournalCoverage } from './workspace-change-journal.ts'
+import { workspaceWaitIndex } from './workspace-thread-waits.ts'
 
 const isOutputColumn = ({ name }: { readonly name: string }) => name === 'output_zstd'
 
@@ -47,6 +48,8 @@ const storeIndexes = [
   lifecycleIndex,
 ]
 
+const historyIndexes = [...storeIndexes, workspaceWaitIndex, 'thread_events_cell_lifecycle']
+
 export const latestThreadAccount = (
   sql: SqlClient.SqlClient,
   threadId: Statement.Fragment,
@@ -58,6 +61,12 @@ export const latestThreadAccount = (
 const eventColumns = (db: SqlClient.SqlClient) =>
   db<{ name: string }>`SELECT name FROM pragma_table_info('thread_events')`
 
+const missesIndex = (reader: SqlClient.SqlClient, names: ReadonlyArray<string>) =>
+  Effect.map(
+    eventIndexes(reader, names),
+    (indexes) => indexes.filter((index) => !index.outdated).length < names.length,
+  )
+
 const needsEventMigration = Effect.fnUntraced(function* (reader: SqlClient.SqlClient) {
   const columns = yield* eventColumns(reader)
 
@@ -65,9 +74,7 @@ const needsEventMigration = Effect.fnUntraced(function* (reader: SqlClient.SqlCl
     return true
   }
 
-  const indexes = yield* eventIndexes(reader, storeIndexes)
-
-  if (indexes.filter((index) => !index.outdated).length < storeIndexes.length) {
+  if (yield* missesIndex(reader, storeIndexes)) {
     return true
   }
 
@@ -171,6 +178,7 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
   )
 
 const updateEvents = Effect.fnUntraced(function* (
+  filename: string,
   reader: SqlClient.SqlClient,
   writer: SqlClient.SqlClient,
 ) {
@@ -180,10 +188,24 @@ const updateEvents = Effect.fnUntraced(function* (
     Effect.provideService(RequestPolicy, migrationPolicy),
   )
 
-  return yield* saved.length === 0 ? migration : reportUpdate(migration)
+  if (saved.length === 0) {
+    return yield* migration
+  }
+
+  if (!(yield* missesIndex(reader, historyIndexes))) {
+    return yield* reportUpdate(migration)
+  }
+
+  const read = yield* ReadSavedHistory
+
+  return yield* reportUpdate(Effect.andThen(read(filename), migration))
 })
 
-const inspectEvents = (reader: SqlClient.SqlClient, writer: SqlClient.SqlClient) =>
+const inspectEvents = (
+  filename: string,
+  reader: SqlClient.SqlClient,
+  writer: SqlClient.SqlClient,
+) =>
   reader
     .withTransaction(
       Effect.gen(function* () {
@@ -196,7 +218,7 @@ const inspectEvents = (reader: SqlClient.SqlClient, writer: SqlClient.SqlClient)
     )
     .pipe(
       Effect.flatMap((checked) =>
-        checked === undefined ? updateEvents(reader, writer) : Effect.succeed(checked),
+        checked === undefined ? updateEvents(filename, reader, writer) : Effect.succeed(checked),
       ),
     )
 
@@ -204,7 +226,7 @@ export const openEventDatabase = Effect.fnUntraced(function* (filename: string) 
   const database = yield* serverDatabase(filename)
 
   if (database) {
-    yield* database.ensureEventSchema(inspectEvents(database.reader, database.writer.sql))
+    yield* database.ensureEventSchema(inspectEvents(filename, database.reader, database.writer.sql))
 
     return { sql: database.reader, database }
   }
