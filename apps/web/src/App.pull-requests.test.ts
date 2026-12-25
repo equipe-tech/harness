@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { PullRequestError } from '@harness/contracts/pull-request'
 import type { PullRequestBadge, ThreadEnvironment } from '@harness/contracts/pull-request'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
@@ -25,6 +26,7 @@ import { emptyMessage } from './workspace/message-draft.ts'
 import {
   LinkThreadPullRequest,
   ReadyPullRequest,
+  RefreshEnvironment,
   SendPullRequestMerge,
   UnlinkThreadPullRequest,
 } from './workspace/pull-request-commands.ts'
@@ -286,16 +288,33 @@ test('asks to confirm again when the head changes under the dialog', () => {
   expect(view.pending.map(({ command }) => command.args)).toEqual([sent(commit('b'))])
 })
 
-test('keeps the dialog and reloads when GitHub reports that the stack changed', () => {
-  const view = mergeReady().send(AppMessage.ConfirmedMerge())
+const staleMerge = () =>
+  mergeReady()
+    .send(AppMessage.ConfirmedMerge())
+    .fail(SendPullRequestMerge, new PullRequestError({ reason: 'Changed', detail: 'Head moved.' }))
 
-  view.fail(
-    SendPullRequestMerge,
-    new PullRequestError({ reason: 'Changed', detail: 'Head moved.' }),
-  )
+test('keeps the dialog and reloads when GitHub reports that the stack changed', () => {
+  const view = staleMerge()
 
   expect(view.model.pullRequests.merge).toMatchObject({ changed: true, sending: false })
   expect(view.pending.map(({ command }) => command.args)).toEqual([{ id }])
+})
+
+test('shows in the dialog that the reload after a stale merge failed', () => {
+  const unavailable = new WorkspaceError({ reason: 'Unavailable' })
+  const waiting = staleMerge().fail(RefreshEnvironment, unavailable)
+
+  expect(waiting.model.pullRequests.merge).toMatchObject({
+    changed: true,
+    error: 'Harness or GitHub did not answer. Try again.',
+  })
+
+  const reviewed = staleMerge()
+    .keepPending(RefreshEnvironment)
+    .send(AppMessage.ReviewedMergeChange())
+    .fail(RefreshEnvironment, unavailable)
+
+  expect(reviewed.model.pullRequests.merge).toMatchObject({ changed: false, error: null })
 })
 
 test('offers Merge when the reply to Mark as ready arrives after the new state', () => {

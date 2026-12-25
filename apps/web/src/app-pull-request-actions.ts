@@ -5,7 +5,7 @@ import type {
   ThreadEnvironment,
 } from '@harness/contracts/pull-request'
 import { AsyncResult } from 'effect/reactivity'
-import { Command } from 'effect/ui'
+import { Command, Component } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
 import { pullRequestLinkUpdates, writable } from './app-pull-request-link.ts'
@@ -287,9 +287,30 @@ const failedMerge = AppDef.update(
 
     return stale
       ? failed.run(
-          RefreshEnvironment.make({ id }).pipe(Command.match(answered(id, key, 'Refresh'))),
+          RefreshEnvironment.make({ id }).pipe(
+            Command.match({
+              onSuccess: () => Component.noop,
+              onFailure: (error) =>
+                AppMessage.FailedMergeReload({
+                  id,
+                  pullRequest: key,
+                  detail: requestFailure(error),
+                }),
+            }),
+          ),
         )
       : failed
+  },
+)
+
+const failedMergeReload = AppDef.update(
+  'FailedMergeReload',
+  ($, { id, pullRequest: key, detail }) => {
+    const prompt = promptFor($.model.pullRequests, id, key)
+
+    return prompt?.error === staleText
+      ? changed($, { merge: { ...prompt, error: detail } })
+      : $.model
   },
 )
 
@@ -345,4 +366,5 @@ export const pullRequestActionUpdates = {
   ClosedMergeDialog: closedMerge,
   MergedPullRequest: mergedPullRequest,
   FailedMerge: failedMerge,
+  FailedMergeReload: failedMergeReload,
 }
