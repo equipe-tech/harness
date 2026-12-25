@@ -5,7 +5,7 @@ import {
   RepairCheckout,
 } from '@harness/contracts/workspace-repair'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Schema } from 'effect'
+import { Layer, Schema } from 'effect'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { AlertDialog } from 'effect/ui/kit'
@@ -19,33 +19,21 @@ import {
   checkoutFailureText,
   repairableFailure,
 } from '../checkout-failure.ts'
-import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { WorkspaceClient, workspaceCall } from '../services/WorkspaceClient.ts'
 
 export class CheckCheckout extends Command.Service<CheckCheckout>()('workspace/CheckCheckout', {
   args: { id: ThreadId },
   success: CheckoutReport,
   error: WorkspaceError,
 }) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (request) => client.GetCheckout(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.GetCheckout))
 }
 
 export class ApplyCheckoutRepair extends Command.Service<ApplyCheckoutRepair>()(
   'workspace/ApplyCheckoutRepair',
   { args: RepairCheckout.fields, error: WorkspaceError },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (request) => client.RepairCheckout(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.RepairCheckout))
 }
 
 const Source = Schema.Literals(['Restore', 'Commit', 'Remote', 'Fetch', 'Reconnect'])

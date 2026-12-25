@@ -1,7 +1,7 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadDeletion, WorkspaceError, WorktreeOutcome } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { Effect, Schema } from 'effect'
+import { Schema } from 'effect'
 import { Command } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { AlertDialog } from 'effect/ui/kit'
@@ -9,20 +9,14 @@ import { AlertDialog } from 'effect/ui/kit'
 import { buttonClass } from '#components/Button'
 import { threadStatus } from '#components/ThreadStatus'
 
-import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { workspaceCall } from '../services/WorkspaceClient.ts'
 import { threadChangeFailureText } from './ThreadArchive.ts'
 
 export class GetThreadDeletion extends Command.Service<GetThreadDeletion>()(
   'workspace/GetThreadDeletion',
   { args: { id: ThreadId }, success: ThreadDeletion, error: WorkspaceError },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (request) => client.GetThreadDeletion(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.GetThreadDeletion))
 }
 
 export class DeleteThread extends Command.Service<DeleteThread>()('workspace/DeleteThread', {
@@ -30,13 +24,7 @@ export class DeleteThread extends Command.Service<DeleteThread>()('workspace/Del
   success: WorktreeOutcome,
   error: WorkspaceError,
 }) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (request) => client.DeleteThread(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.DeleteThread))
 }
 
 const KeptWorktree = WorktreeOutcome.cases.Kept

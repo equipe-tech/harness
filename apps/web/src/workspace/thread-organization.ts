@@ -3,7 +3,7 @@ import { ThreadLocation, WorkspaceError } from '@harness/contracts/workspace-rpc
 import { Effect, Schema } from 'effect'
 import { Command } from 'effect/ui'
 
-import { WorkspaceClient, workspaceFailure } from './services/WorkspaceClient.ts'
+import { WorkspaceClient, workspaceCall } from './services/WorkspaceClient.ts'
 import { markThreadRead } from './thread-read.ts'
 
 export const ThreadAction = Schema.Literals([
@@ -66,13 +66,7 @@ export class RenameThread extends Command.Service<RenameThread>()('workspace/Ren
   mode: 'queue',
   group: ['id'],
 }) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (request) => client.RenameThread(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.RenameThread))
 }
 
 export class PinThread extends Command.Service<PinThread>()('workspace/PinThread', {
@@ -81,13 +75,7 @@ export class PinThread extends Command.Service<PinThread>()('workspace/PinThread
   mode: 'queue',
   group: ['id'],
 }) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (request) => client.PinThread(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.PinThread))
 }
 
 export class MarkThreadRead extends Command.Service<MarkThreadRead>()('workspace/MarkThreadRead', {
@@ -107,39 +95,21 @@ export class MarkThreadUnread extends Command.Service<MarkThreadUnread>()(
   'workspace/MarkThreadUnread',
   { args: { id: ThreadId }, error: WorkspaceError },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (request) => client.MarkThreadUnread(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.MarkThreadUnread))
 }
 
 export class GetThreadLocation extends Command.Service<GetThreadLocation>()(
   'workspace/GetThreadLocation',
   { args: { id: ThreadId }, success: ThreadLocation, error: WorkspaceError },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (request) => client.GetThreadLocation(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.GetThreadLocation))
 }
 
 export class RevealThreadFolder extends Command.Service<RevealThreadFolder>()(
   'workspace/RevealThreadFolder',
   { args: { id: ThreadId }, error: WorkspaceError },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (request) => client.RevealThreadFolder(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.RevealThreadFolder))
 }
 
 export class CopyText extends Command.Service<CopyText>()('workspace/CopyText', {

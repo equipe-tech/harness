@@ -7,20 +7,14 @@ import { Html, HtmlFiles } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
-import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { workspaceCall } from '../services/WorkspaceClient.ts'
 import { CopyText } from '../thread-organization.ts'
 
 export class RevealMessageFile extends Command.Service<RevealMessageFile>()(
   'workspace/RevealMessageFile',
   { args: { id: ThreadId, path: Schema.String }, error: WorkspaceError },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (request) => client.RevealMessageFile(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.RevealMessageFile))
 }
 
 const Action = Schema.Literals(['Copy', 'Reveal', 'Download'])
