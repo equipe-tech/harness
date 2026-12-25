@@ -78,23 +78,35 @@ const partialLineHint = (
   before: ReadonlyArray<string>,
   start: number,
 ) => {
-  const wholeLines = new Set<string>()
+  const unmatched = new Set(before.map((line) => line.trim()))
 
-  for (const line of lines.slice(start)) {
+  unmatched.delete('')
+
+  for (let index = start; index < lines.length; index += 1) {
+    const line = lines[index] ?? ''
+
     charge(1 + line.length)
 
-    wholeLines.add(line.trim())
+    unmatched.delete(line.trim())
   }
 
-  const unmatched = before.map((line) => line.trim()).find((line) => !wholeLines.has(line))
+  const [partial] = unmatched
 
-  const index = unmatched
-    ? lines.findIndex((line, position) => position >= start && line.includes(unmatched))
-    : -1
+  if (partial === undefined) {
+    return ''
+  }
 
-  return index === -1
-    ? ''
-    : `\nLine ${index + 1} of the file is longer than this patch line: ${JSON.stringify(unmatched?.slice(0, 80))}. Context and - lines must match whole lines. For an edit inside a long line, run a command that replaces the exact text.`
+  for (let index = start; index < lines.length; index += 1) {
+    const line = lines[index] ?? ''
+
+    charge(1 + line.length + partial.length)
+
+    if (line.includes(partial)) {
+      return `\nLine ${index + 1} of the file is longer than this patch line: ${JSON.stringify(partial.slice(0, 80))}. Context and - lines must match whole lines. For an edit inside a long line, run a command that replaces the exact text.`
+    }
+  }
+
+  return ''
 }
 
 const findChunk = (
