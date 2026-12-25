@@ -1,21 +1,14 @@
-import { beforeAll, expect, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 
-import { browserFixture } from '../../browser.test-utils.ts'
+import { serveBrowserFixture } from '../../browser.test-utils.ts'
 
-let fixture: string
-
-beforeAll(async () => {
-  fixture = await browserFixture(import.meta.resolve('./InsetTimeline.fixture.ts'))
+const openPage = serveBrowserFixture(import.meta.resolve('./InsetTimeline.fixture.ts'), {
+  extraCss:
+    '.timeline{height:200px;overflow:auto}.history{height:2000px}.composer-area{height:50px}',
 })
 
 test('sending above the end reveals the pending message without resizing the composer', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360 })
-
-  await page.navigate(
-    'data:text/html,<style>.timeline{height:200px;overflow:auto}.history{height:2000px}.composer-area{height:50px}</style>',
-  )
-
-  await page.evaluate(`(() => { ${fixture} })()`)
+  const page = await openPage({ width: 360 })
 
   const visible = await page.evaluate(`new Promise(resolve => {
     const timeline = document.querySelector('.timeline')
