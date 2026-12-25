@@ -9,11 +9,14 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Deferred, Effect, Fiber, Layer, Stream } from 'effect'
 
 import {
+  answer,
   assistantText,
+  calls,
   delegatePair,
   hold,
-  loopLayer,
   responseEnded,
+  runTask,
+  runWithDelegation,
   scriptedProvider,
   signal,
   stop,
@@ -34,21 +37,7 @@ const withDelegation = <A, E>(
   program: Effect.Effect<A, E, AgentLoop | ThreadStore>,
   store?: string | Layer.Layer<ThreadStore, ThreadStoreError>,
   taskLimit = 2,
-) =>
-  program.pipe(
-    Effect.provide(
-      loopLayer(provider.layer, [], store).pipe(Layer.provide(TaskDelegation.layer(taskLimit))),
-    ),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
-
-const answer = (text: string) => () => Stream.make(assistantText(text), responseEnded())
-
-const calls =
-  (...events: ReadonlyArray<() => ReturnType<typeof toolCall>>) =>
-  () =>
-    Stream.make(...events.map((event) => event()), responseEnded('ToolUse'))
+) => runWithDelegation(provider, TaskDelegation.layer(taskLimit), program, [], store)
 
 const askFolder = () =>
   Stream.make(
@@ -71,14 +60,6 @@ const startPair = Effect.gen(function* () {
   }
 
   return { files: files.worker, tests: tests.worker }
-})
-
-const runTask = Effect.fnUntraced(function* (worker: ThreadId, call: string, text: string) {
-  const loop = yield* AgentLoop
-
-  yield* loop.submit(worker, text, 'Interrupt', taskInputId(ToolCallId.make(call)))
-
-  yield* loop.run(worker)
 })
 
 const steer = Effect.fnUntraced(function* (text: string) {

@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { withTestSlot } from './test-slot.ts'
+import { waitingMessage, withTestSlot } from './test-slot.ts'
 
 const directory = await mkdtemp(join(tmpdir(), 'harness-test-slot-'))
 
@@ -15,9 +15,9 @@ const holder = (file: string) =>
       '-e',
       `import { withTestSlot } from ${JSON.stringify(join(import.meta.dirname, 'test-slot.ts'))}
        await withTestSlot(async () => {
-         console.log('held')
+         console.log('held', performance.timeOrigin + performance.now())
          await new Response(Bun.stdin.stream()).text()
-         console.log('released')
+         console.log('released', performance.timeOrigin + performance.now())
        }, ${JSON.stringify(file)})`,
     ],
     { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' },
@@ -31,6 +31,14 @@ const nextOutput = async (child: ReturnType<typeof holder>) => {
   reader.releaseLock()
 
   return new TextDecoder().decode(value)
+}
+
+const nextTime = async (child: ReturnType<typeof holder>, event: string) => {
+  const [name, time] = (await nextOutput(child)).trim().split(' ')
+
+  expect(name).toBe(event)
+
+  return Number(time)
 }
 
 const isBusy = (file: string) => {
@@ -58,10 +66,7 @@ beforeAll(async () => {
 
   abandoned = holder(killed)
 
-  expect(await Promise.all([nextOutput(active), nextOutput(abandoned)])).toEqual([
-    'held\n',
-    'held\n',
-  ])
+  await Promise.all([nextTime(active, 'held'), nextTime(abandoned, 'held')])
 
   waiter = holder(queued)
 
@@ -85,13 +90,13 @@ test('a full run starts anyway when its longest wait ends', async () => {
 })
 
 test('a full run starts only after the run of another process releases the slot', async () => {
-  expect(waiterOutput).toBe('Waiting for a full test run in another checkout to finish.\n')
+  expect(waiterOutput).toBe(`${waitingMessage}\n`)
 
   void active.stdin.end()
 
-  expect(await nextOutput(active)).toBe('released\n')
+  const released = await nextTime(active, 'released')
 
-  expect(await nextOutput(waiter)).toBe('held\n')
+  expect(await nextTime(waiter, 'held')).toBeGreaterThan(released)
 })
 
 test('a killed run leaves the slot free', async () => {

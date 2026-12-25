@@ -176,7 +176,13 @@ const main = async () => {
   const browserSelection = selectTests('browser', changed)
   const results: Array<StepResult> = []
 
-  results.push(await runStep('verify', ['bash', 'scripts/verify.sh']))
+  results.push(
+    await runStep(
+      'verify',
+      ['bash', 'scripts/verify.sh'],
+      options.useCache ? {} : { HARNESS_FRESH_CHECKS: '1' },
+    ),
+  )
 
   if (coreSelection.files.length > 0) {
     results.push(

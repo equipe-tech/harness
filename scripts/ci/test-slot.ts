@@ -1,10 +1,13 @@
 import { Database, SQLiteError } from 'bun:sqlite'
-import { mkdir } from 'node:fs/promises'
+import { chmod, mkdir } from 'node:fs/promises'
 import { availableParallelism, homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 const userSlot = join(homedir(), '.cache', 'harness', 'test-slot.sqlite')
 const pollMilliseconds = 250
+
+export const waitingMessage = 'Waiting for a full test run in another checkout to finish.'
+
 const longestWaitMilliseconds = 20 * 60 * 1000
 
 const claim = (slot: Database) => {
@@ -26,14 +29,18 @@ export const withTestSlot = async <A>(
   file = userSlot,
   longestWait = longestWaitMilliseconds,
 ): Promise<A> => {
-  await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+  const directory = dirname(file)
+
+  await mkdir(directory, { recursive: true })
+
+  await chmod(directory, 0o700)
 
   using slot = new Database(file, { create: true })
 
   slot.run('PRAGMA busy_timeout = 0')
 
   if (!claim(slot)) {
-    console.log('Waiting for a full test run in another checkout to finish.')
+    console.log(waitingMessage)
 
     const deadline = performance.now() + longestWait
 

@@ -9,6 +9,7 @@ import type {
 import { Effect, Option } from 'effect'
 
 import { unavailable } from './workspace-unavailable.ts'
+import { isBackupDirectory } from './worktree-backup-files.ts'
 import { backupRef } from './worktree-backup.ts'
 import { placementRoot } from './worktree-root.ts'
 import { inspectStorage, openRunPaths, revisionOf } from './worktree-storage-inspection.ts'
@@ -107,7 +108,7 @@ const orphans = Effect.fnUntraced(function* (
     for (const child of children) {
       const path = join(root, child.name)
 
-      if (child.type !== 'Directory' || known.has(path)) {
+      if (child.type !== 'Directory' || known.has(path) || isBackupDirectory(child.name)) {
         continue
       }
 

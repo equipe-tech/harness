@@ -10,7 +10,13 @@ import { withoutChips } from './chip-text.ts'
 import { unchangedDraft } from './draft-submission.ts'
 import { ChipTarget } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
-import { blankNewChatDraft, groupDraftKey, NewChatDraft, newChatTarget } from './new-chat-draft.ts'
+import {
+  blankNewChatDraft,
+  groupDraftKey,
+  hasGroupChoices,
+  NewChatDraft,
+  newChatTarget,
+} from './new-chat-draft.ts'
 import { blankDraft } from './thread-draft.ts'
 import type { ThreadDraft } from './thread-draft.ts'
 
@@ -167,7 +173,7 @@ export class SaveNewChatDraft extends Command.Service<SaveNewChatDraft>()(
 const savedChat = (current: NewChatDraft | null) => {
   const message = current && savedMessage(current.message)
 
-  return current && message && message.text.trim() !== ''
+  return current && message && (message.text.trim() !== '' || hasGroupChoices(current))
     ? {
         ...Struct.pick(current, Struct.keys(newChatTarget)),
         message,

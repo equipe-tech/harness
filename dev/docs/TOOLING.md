@@ -35,12 +35,14 @@ bun run test
 `unimported.ts` also reports an export that only tests use and its own module never calls.
 Both checks read source text, so they follow the formatter's layout and compare production files and test files separately.
 
+[`verified-tree.ts`](../../scripts/ci/verified-tree.ts) runs those steps and records a pass in `.cache/verified-trees`. The record covers the bytes on disk of every file that Git does not ignore, the ignored sources in the workspace, the commands, the Bun version, and the installed packages. Verifying the same content again, including after a commit, prints that the files already passed. The pre-push hook uses the same record and prints the same `ok` line for a recorded pass and a new one. A failure, or a file that changes during the run, records nothing, even when the file gets its old content back. A record that cannot be read or saved prints a warning and never changes the result. CI ignores the records. Set `HARNESS_FRESH_CHECKS=1` to run the steps again.
+
 `bun run test` runs [`scripts/ci/run-tests.ts`](../../scripts/ci/run-tests.ts), which creates a disposable directory (in `/tmp` on macOS, which keeps Unix socket paths short), uses it as `TMPDIR` for the tests, pre-bundles the database and cell workers into it once and then runs every `*.test.ts` file in parallel workers, isolates modules per file, and runs in random order. Pass `core` or `browser` (plus shard indices) to run one suite with JUnit output, or pass `bun test` arguments directly.
 [`bunfig.toml`](../../bunfig.toml) loads [`dev/scripts/test-environment.ts`](../scripts/test-environment.ts), which removes `HARNESS_DATABASE` and `HARNESS_PORT` before each test file and routes worker URLs to the pre-bundled files when present. A shell inside a Harness thread inherits both variables, and a spawned CLI or server would otherwise reach the live database and server instead of its temporary home.
 A full run uses every core, so [`test-slot.ts`](../../scripts/ci/test-slot.ts) lets one run at a time across the checkouts on a machine. A second full run prints that it is waiting and starts when the first ends or is killed. After 20 minutes it starts anyway. A run of named test files, or of a selection with no more files than cores, starts immediately.
 No suite retries a failed test.
 
-Run `bun run check:changed` during local iteration to run `scripts/verify.sh` plus only the `core` and `browser` test files reached by changes since `origin/next`. Passing results are cached in `.cache/check-changed.json` by a SHA-256 fingerprint of the working tree; pass `--no-cache` to bypass it.
+Run `bun run check:changed` during local iteration to run `scripts/verify.sh` plus only the `core` and `browser` test files reached by changes since `origin/next`. Passing results are cached in `.cache/check-changed.json` by a SHA-256 fingerprint of the working tree; pass `--no-cache` to bypass it and the recorded verification.
 
 Run `bun run test:native` to build the optional [native executable](GETTING_STARTED.md#build-the-native-cli-and-server) and exercise the [CLI suite](../../apps/cli/src/main.test.ts) against it. The suite copies the executable and its runtime directory into a temporary directory with spaces in its name. The normal test command uses the source bundle.
 
@@ -55,10 +57,35 @@ On a machine with a graphical session, run `bun run --cwd apps/desktop smoke` to
 | Types | `bun check` |
 | Lint | `bun lint <files>` |
 
-For code fixes, run `bun lint --fix <files>` before `bun fmt <files>`.
+For code fixes, run `bun fmt <files>` before `bun lint --fix <files>`. Formatting can split a statement over several lines, and the lint rule for blank lines then applies to it. `bun run fix` does both for the whole repository.
 To reproduce an order-dependent failure, rerun with the printed `--seed=<n>`.
 [`oxlint.config.ts`](../../oxlint.config.ts) owns lint rules and numeric limits. Never raise a limit for new code.
 No automated check covers Markdown links, anchors, or factual accuracy. The formatter ignores Markdown.
+
+## Agent evals
+
+`bun dev/evals/run.ts` measures how agents behave with the prompts, tools and skills of this repository. Each case recreates a failure that happened repeatedly in real threads. It runs the real agent loop, the real tools and the `claude` CLI with your subscription login, so every trial spends quota. It needs `jq` and `zsh`.
+
+```bash
+bun dev/evals/run.ts --case slow-suite --trials 5
+bun dev/evals/run.ts --ref HEAD --ref worktree --trials 4 --concurrency 6
+```
+
+Each `--ref` is a commit, or `worktree` for the files as they are now, including uncommitted changes. To test an idea, edit one of these files and compare `worktree` with `HEAD`:
+
+| What | File |
+| --- | --- |
+| Base prompt | [`project-prompt.ts`](../../packages/thread-runtime/src/project-prompt.ts) |
+| Worker brief | [`worker-role.ts`](../../packages/agent-loop/src/worker-role.ts) |
+| `exec` and `wait` | [`code-mode-declarations.ts`](../../packages/agent-loop/src/code-mode-declarations.ts) and [`code-mode-tools.ts`](../../packages/agent-loop/src/code-mode-tools.ts) |
+| Commands and patches | [`packages/tools/src`](../../packages/tools/src) |
+| Project instructions and skills | [`AGENTS.md`](../../AGENTS.md) and [`.agents/skills`](../../.agents/skills) |
+
+A trial passes when the agent finishes the task and avoids the failure of its case. It ends with the first turn: the server is not running, so a coordinator that resumes on exit is scored on that choice, and [`background-completions.test.ts`](../../apps/server/src/background-completions.test.ts) covers the continuation. The report lists each failed check. A trial that crashes or loses its provider is invalid and does not count.
+
+The [cases](../evals/cases) hold the prompt, files, fake commands and checks. A project contains only the instructions and skills by default, `docs` adds the developer documentation, and `repository` copies the whole workspace. Cases marked `heldOut` are never used to tune a prompt. If only the other cases improve, the change fits the eval and not the failure.
+
+The driver keeps the transcript of each trial in the temporary directory that it prints. It stops when a quota window reaches `--max-quota` percent. The agent runs commands with your permissions, without a sandbox. It gets a temporary home directory and an invalid GitHub token.
 
 ## Offline code mode comparison
 
@@ -225,7 +252,7 @@ The [setup action](../../.github/actions/setup/action.yml) installs the Bun rele
 
 - `pre-commit` lints and formats the staged files, fixes what it can, and stages the fixes.
 - `commit-msg` checks Conventional Commits through [`commitlint.config.cjs`](../../commitlint.config.cjs).
-- `pre-push` runs [`pre-push.ts`](../../scripts/hooks/pre-push.ts): the secret scan of the pushed commits, `bun run verify`, and the `core` and `browser` tests reached by changes since `origin/next`. It stops after the first stage that fails: scan and verify, then `core`, then `browser`.
+- `pre-push` runs [`pre-push.ts`](../../scripts/hooks/pre-push.ts): the secret scan of the pushed commits, `bun run verify` unless the same files already passed, and the `core` and `browser` tests reached by changes since `origin/next`. It stops after the first stage that fails: scan and verify, then `core`, then `browser`.
 
 Never bypass hooks or commit with a red gate.
 The local secret scan skips with a hint when `gitleaks` is not installed.

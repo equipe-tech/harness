@@ -147,13 +147,10 @@ const makeAuth = Effect.fn(function* (port: number) {
   }, Effect.scoped)
 
   const persistRotation = Effect.fn(function* (rotation: Rotation) {
-    const { accountId } = rotation.credential
     const saved = yield* Effect.result(store.set(rotation.credential))
 
-    if (saved._tag === 'Failure') {
-      unsaved.set(accountId, rotation)
-    } else {
-      unsaved.delete(accountId)
+    if (saved._tag === 'Success') {
+      yield* forgetRotation(rotation.credential.accountId)
     }
   })
 
@@ -203,12 +200,16 @@ const makeAuth = Effect.fn(function* (port: number) {
 
     const renewed: ChatGptCredential = email === undefined ? issued : { ...issued, email }
 
-    yield* requireSaved(yield* store.get(stored.accountId), stored.accountId)
-
-    yield* persistRotation({
+    const rotation: Rotation = {
       replaces: unsaved.get(stored.accountId)?.replaces ?? stored,
       credential: renewed,
-    })
+    }
+
+    unsaved.set(stored.accountId, rotation)
+
+    yield* requireSaved(yield* store.get(stored.accountId), stored.accountId)
+
+    yield* persistRotation(rotation)
 
     return renewed
   }, Effect.uninterruptible)

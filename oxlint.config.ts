@@ -141,13 +141,18 @@ export default {
       },
     },
     {
-      files: ['apps/desktop/src/update-install-record.ts', 'apps/desktop/src/window-state.ts'],
+      files: [
+        'apps/desktop/src/update-install-record.ts',
+        'apps/desktop/src/window-state.ts',
+        'packages/thread-runtime/src/git-executable.ts',
+      ],
       rules: { 'no-restricted-imports': runtimeImports('!node:fs') },
     },
     {
       files: [
         'apps/desktop/src/packaged-runtime.ts',
         'apps/server/src/git-checkout.ts',
+        'packages/thread-runtime/src/git-executable.ts',
         'packages/tools/src/command-sessions.ts',
       ],
       rules: {

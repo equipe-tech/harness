@@ -1,45 +1,35 @@
 import { expect, test } from 'bun:test'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider, ModelSettings } from '@harness/agent-loop/model-provider'
-import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { defineTool, ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import type { Tool } from '@harness/agent-loop/tool-registry'
-import { ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { ThreadId } from '@harness/contracts/ids'
 import { Deferred, Effect, Layer, Schema, Stream } from 'effect'
 
+import { exec, responseEnded, signal, stop } from '../../agent-loop/src/agent-loop.fixture.ts'
 import { makeApplyPatch } from './apply-patch.ts'
 import { FileMutationLocks } from './file-mutation-locks.ts'
-import { end } from './provider-events.test-utils.ts'
 import { read } from './read.ts'
+import { withTemporaryDirectory } from './temporary-directory.test-utils.ts'
 
-const signal = (gate: Deferred.Deferred<void>) => Deferred.succeed(gate, undefined)
-
-const cell = (id: string, lines: ReadonlyArray<string>): ProviderEvent => ({
-  _tag: 'ItemClosed',
-  item: {
-    _tag: 'ToolCall',
-    name: 'exec',
-    toolCallId: ToolCallId.make(id),
-    arguments: { code: lines.join('\n') },
-  },
-})
-
-const patch = (old: string, replacement: string) =>
-  `tools.apply_patch(${JSON.stringify(`*** Begin Patch\n*** Update File: fixture.txt\n@@\n-${old}\n+${replacement}\n*** End Patch`)})`
+const patch = `*** Begin Patch
+*** Update File: fixture.txt
+@@
+-old
++new
+*** End Patch`
 
 const loopLayer = (
   cwd: string,
   locks: Layer.Layer<FileMutationLocks>,
-  script: (request: ModelRequest) => Stream.Stream<ProviderEvent>,
-  tools: ReadonlyArray<Tool> = [],
+  tools: ReadonlyArray<Tool>,
 ) =>
   AgentLoop.layer.pipe(
     Layer.provide(QuotaLedger.discard),
@@ -48,8 +38,21 @@ const loopLayer = (
         models: [],
         stream: (request) =>
           request.messages.some((message) => message._tag === 'ToolResult')
-            ? Stream.make(end('Stop'))
-            : script(request),
+            ? stop()
+            : Stream.make(
+                exec(
+                  'patch-and-read',
+                  [
+                    `const patched = tools.apply_patch(${JSON.stringify(patch)});`,
+                    'await tools.entered({});',
+                    'const reading = tools.read({ path: "fixture.txt" });',
+                    'text(await tools.release({}));',
+                    'text(await patched);',
+                    'text(await reading);',
+                  ].join('\n'),
+                ),
+                responseEnded('ToolUse'),
+              ),
       }),
       Layer.succeed(ModelSettings, {
         model: 'fixture',
@@ -69,50 +72,23 @@ const loopLayer = (
     ]),
   )
 
-const watchLocks = (
-  wrap: (underlying: typeof FileMutationLocks.Service) => typeof FileMutationLocks.Service,
-) =>
-  Layer.effect(FileMutationLocks, FileMutationLocks.pipe(Effect.map(wrap))).pipe(
-    Layer.provide(FileMutationLocks.layer),
-  )
-
-const withFixture = async (run: (directory: string) => Promise<void>) => {
-  const directory = await mkdtemp(join(tmpdir(), 'harness-file-locks-'))
-
-  try {
-    await writeFile(join(directory, 'fixture.txt'), 'old\n')
-
-    await run(directory)
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
-}
-
-const patchAndRead = () =>
-  Stream.make(
-    cell('patch-and-read', [
-      `const patched = ${patch('old', 'new')};`,
-      'await tools.entered({});',
-      'const reading = tools.read({ path: "fixture.txt" });',
-      'text(await tools.release({}));',
-      'text(await patched);',
-      'text(await reading);',
-    ]),
-    end('ToolUse'),
-  )
-
 test('keeps read out of a live apply_patch while a no-lock tool can run', () =>
-  withFixture(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
+    await writeFile(join(cwd, 'fixture.txt'), 'old\n')
+
     const entered = Deferred.makeUnsafe<void>()
     const release = Deferred.makeUnsafe<void>()
 
-    const locks = watchLocks((underlying) => ({
-      withPaths: (paths, work) =>
-        underlying.withPaths(
-          paths,
-          signal(entered).pipe(Effect.andThen(Deferred.await(release)), Effect.andThen(work)),
-        ),
-    }))
+    const locks = Layer.effect(
+      FileMutationLocks,
+      Effect.map(FileMutationLocks, (underlying) => ({
+        withPaths: (paths, work) =>
+          underlying.withPaths(
+            paths,
+            signal(entered).pipe(Effect.andThen(Deferred.await(release)), Effect.andThen(work)),
+          ),
+      })),
+    ).pipe(Layer.provide(FileMutationLocks.layer))
 
     const barrier = defineTool({
       name: 'release',
@@ -144,7 +120,7 @@ test('keeps read out of a live apply_patch while a no-lock tool can run', () =>
 
         return yield* store.read(thread)
       }).pipe(
-        Effect.provide(loopLayer(cwd, locks, patchAndRead, [barrier, patchEntered])),
+        Effect.provide(loopLayer(cwd, locks, [barrier, patchEntered])),
         Effect.timeout('30 seconds'),
       ),
     )

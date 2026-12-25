@@ -231,17 +231,8 @@ export const catalogFileOperations = (names: ReadonlySet<string>) => {
   }
 }
 
-const lookupFileOperations =
-  (registry: Pick<ToolRegistry['Service'], 'get'>): FileOperations =>
-  ({ name, arguments: input, nested }) =>
-    Option.match(registry.get(name), {
-      onNone: () => [],
-      onSome: (tool) => tool.fileOperations(input, nested),
-    })
-
-export const registryFileOperations = (
-  registry: Pick<ToolRegistry['Service'], 'get' | 'fileOperations'>,
-) => registry.fileOperations ?? lookupFileOperations(registry)
+export const registryFileOperations = (registry: { readonly fileOperations: FileOperations }) =>
+  registry.fileOperations
 
 export class ToolRegistry extends Context.Service<
   ToolRegistry,

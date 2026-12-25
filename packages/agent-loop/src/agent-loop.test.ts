@@ -14,8 +14,9 @@ import {
   scriptedProvider,
   signal,
   stop,
-  thread,
+  submitAndRead,
   testTool,
+  thread,
   toolCall,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
@@ -739,16 +740,7 @@ test('discards an open item at the output limit and runs closed tool calls', asy
   const events = await runWithLoop(
     provider.layer,
     [testTool('read', { lockMode: 'shared', run: () => Effect.succeed('kept') })],
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-
-      yield* loop.submit(thread, 'read this', 'Interrupt')
-
-      yield* loop.run(thread)
-
-      return yield* store.read(thread)
-    }),
+    submitAndRead('read this'),
   )
 
   expect(

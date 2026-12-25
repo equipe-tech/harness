@@ -79,13 +79,13 @@ const linePreview = (text: string) => {
 const formatLine = ({ path, number, text }: SearchLine, separator: ':' | '-') =>
   `${formatRipgrepPath(path)}${separator}${number}${separator} ${text}`
 
-type SearchRow = { readonly text: string; readonly order: number }
+type SearchRow = { readonly text: string; readonly bytes: number; readonly order: number }
 
 const previewBudget = toolOutputLimit - 200
 
 class SearchWindow {
   private readonly matches: Array<SearchRow> = []
-  private readonly contexts: Array<SearchRow & { readonly bytes: number }> = []
+  private readonly contexts: Array<SearchRow> = []
   private pending: Array<SearchLine> = []
   private lastMatch: SearchLine | undefined
   private totalMatches = 0
@@ -94,6 +94,7 @@ class SearchWindow {
   private order = 0
   private matchesFull = false
   private contextTruncated = false
+  scanned = false
 
   constructor(
     private readonly limit: number,
@@ -125,18 +126,30 @@ class SearchWindow {
 
     this.matchBytes += bytes
 
-    while (this.matchBytes + this.contextBytes > previewBudget) {
+    this.trimContext(previewBudget)
+
+    return true
+  }
+
+  private trimContext(budget: number) {
+    while (this.matchBytes + this.contextBytes > budget) {
       const removed = this.contexts.pop()
 
       if (removed === undefined) {
-        break
+        return
       }
 
       this.contextBytes -= removed.bytes
       this.contextTruncated = true
     }
+  }
 
-    return true
+  private fit(budget: number) {
+    this.trimContext(budget)
+
+    while (this.matchBytes > budget) {
+      this.matchBytes -= this.matches.pop()?.bytes ?? this.matchBytes
+    }
   }
 
   add(record: typeof lineRecord.Type) {
@@ -177,7 +190,7 @@ class SearchWindow {
 
     this.pending = []
 
-    this.matches.push({ text, order: this.order++ })
+    this.matches.push({ text, bytes, order: this.order++ })
 
     this.lastMatch = line
   }
@@ -196,10 +209,12 @@ class SearchWindow {
     }
   }
 
-  render() {
+  render(notes: ReadonlyArray<string>) {
     if (this.totalMatches === 0) {
-      return 'No matches found.'
+      return ['No matches found.', ...notes].join('\n')
     }
+
+    this.fit(previewBudget - Buffer.byteLength(notes.join('\n')))
 
     const rows = [...this.matches, ...this.contexts]
       .sort((a, b) => a.order - b.order)
@@ -217,7 +232,7 @@ class SearchWindow {
       rows.push('[Context truncated. Reduce context or narrow the search.]')
     }
 
-    return rows.join('\n')
+    return [...rows, ...notes].join('\n')
   }
 }
 
@@ -240,6 +255,8 @@ const collectRecords = Effect.fnUntraced(function* (
     for (const record of records.value) {
       if ('data' in record) {
         window.add(record)
+      } else if (record.type === 'summary') {
+        window.scanned = true
       }
     }
   }
@@ -276,13 +293,14 @@ export const makeSearch = ({ resolveTarget, run }: Ripgrep): Tool =>
 
         const window = new SearchWindow(limit, context, target.display)
 
-        yield* run(target, flags, (stdout) =>
+        const { notes } = yield* run(target, flags, (stdout) =>
           stdout.pipe(
             Stream.splitLines,
             Stream.runForEachArray((lines) => collectRecords(window, lines)),
+            Effect.map(() => ({ scanned: window.scanned })),
           ),
         )
 
-        return window.render()
+        return window.render(notes)
       }),
   )
