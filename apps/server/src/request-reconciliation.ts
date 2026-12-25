@@ -9,9 +9,9 @@ import { Effect, Option, Queue, Schedule, Schema, Semaphore } from 'effect'
 import { waitingForAgent } from './agent-delivery.ts'
 import { makeRequestDelivery, trackRequest } from './request-delivery.ts'
 import type { Delivery, DeliveryServices } from './request-delivery.ts'
-import { notificationId, notificationTarget, requestSources } from './request-intent.ts'
+import { notificationId, notificationTarget } from './request-intent.ts'
 import type { Policy } from './request-intent.ts'
-import { senderRequests } from './sender-requests.ts'
+import { senderRequests, unsettledSenders } from './sender-requests.ts'
 
 const backoff = Schedule.min([Schedule.exponential('250 millis'), Schedule.spaced('30 seconds')])
 
@@ -122,7 +122,11 @@ export const makeRequestTracker = Effect.fnUntraced(function* (
     active.delete(request)
   }, Effect.scoped)
 
-  for (const { source, project } of yield* requestSources(database)) {
+  const senders = yield* unsettledSenders(database).pipe(
+    Effect.provideService(ThreadReadPolicy, () => 'Wait'),
+  )
+
+  for (const { source, project } of senders) {
     const restore = restoreSender(source, project, policy, store, services, register).pipe(
       Effect.provideService(ThreadReadPolicy, () => 'Wait'),
       Effect.tapError(({ operation }) =>

@@ -24,21 +24,39 @@ export const installWorkspaceWaitIndex = (sql: SqlClient.SqlClient) =>
     ON thread_events (thread_id, ${callId(sql, sql`payload`)}, sequence)
     WHERE ${indexed(sql, sql`payload`)}`
 
+const waitCalls = (
+  sql: SqlClient.SqlClient,
+  id: Statement.Fragment,
+  after: Statement.Fragment,
+  index: Statement.Fragment,
+) => sql`
+    SELECT sequence, json_extract(payload, '$.runId') AS run, json_extract(payload, '$.item.toolCallId') AS call
+    FROM thread_events ${index}
+    WHERE thread_id = ${id} AND ${indexed(sql, sql`payload`)}
+      AND ${callId(sql, sql`payload`)} IS NULL AND sequence > ${after}
+`
+
+const waitIndex = (sql: SqlClient.SqlClient) => sql`INDEXED BY ${sql(workspaceWaitIndex)}`
+
+export const threadWaitSequences = (sql: SqlClient.SqlClient, id: Statement.Fragment) => sql`
+  WITH waits AS MATERIALIZED (${waitCalls(sql, id, sql`0`, waitIndex(sql))})
+  SELECT sequence FROM waits
+  UNION ALL
+  SELECT step.sequence FROM thread_events step ${waitIndex(sql)}
+  WHERE step.thread_id = ${id} AND ${indexed(sql, sql`step.payload`)}
+    AND ${callId(sql, sql`step.payload`)} IN (SELECT call FROM waits)
+`
+
 export const workspaceWaitSequences = (
   sql: SqlClient.SqlClient,
   id: Statement.Fragment,
   after: Statement.Fragment,
   useIndex: boolean,
 ) => {
-  const index = useIndex ? sql`INDEXED BY ${sql(workspaceWaitIndex)}` : sql``
+  const index = useIndex ? waitIndex(sql) : sql``
 
   return sql`
-  WITH waits AS MATERIALIZED (
-    SELECT sequence, json_extract(payload, '$.runId') AS run, json_extract(payload, '$.item.toolCallId') AS call
-    FROM thread_events ${index}
-    WHERE thread_id = ${id} AND ${indexed(sql, sql`payload`)}
-      AND ${callId(sql, sql`payload`)} IS NULL AND sequence > ${after}
-  ), parked AS MATERIALIZED (
+  WITH waits AS MATERIALIZED (${waitCalls(sql, id, after, index)}), parked AS MATERIALIZED (
     SELECT waits.sequence AS item, MAX(step.sequence) AS started
     FROM waits CROSS JOIN thread_events step ${index}
     WHERE step.thread_id = ${id} AND ${indexed(sql, sql`step.payload`)}
