@@ -6831,20 +6831,13 @@ textarea:focus-visible {
 }
 
 .pull-request-state,
-.check-state {
-  display: grid;
-  flex: none;
-  color: var(--ink-text-muted);
-}
-.pull-request-state[data-state='Open'],
-.check-state[data-check='Passing'] {
+.pull-request-state[data-state='Open'] {
   color: var(--status-ready);
 }
 .pull-request-state[data-state='Merged'] {
   color: var(--status-merged);
 }
-.pull-request-state[data-state='Closed'],
-.check-state[data-check='Failing'] {
+.pull-request-state[data-state='Closed'] {
   color: var(--status-failed);
 }
 .row-pull-request {
@@ -7003,7 +6996,6 @@ textarea:focus-visible {
 .changed-state[data-change='Conflicted'] {
   color: var(--control-destructive-ink);
 }
-.check-link:hover,
 .pull-request-title:hover {
   text-decoration: underline;
 }

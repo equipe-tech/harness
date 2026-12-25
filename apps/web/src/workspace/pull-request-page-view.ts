@@ -11,6 +11,7 @@ import { actionSlot, changeOf, sendingChange } from './pull-request-page.ts'
 import type { PagePopover, PullRequestPage } from './pull-request-page.ts'
 import { methodFor, pullRequestKey } from './pull-request-state.ts'
 import type { PullRequestRequest } from './pull-request-state.ts'
+import type { ActivityFilter } from './pull-request-timeline.ts'
 import type { Step, Verdict } from './pull-request-verdict.ts'
 import { elsewhereMessage, isBusy } from './pull-request-view.ts'
 import type { PullRequestActions } from './pull-request-view.ts'
@@ -20,6 +21,7 @@ export type PageView = {
   readonly key: string
   readonly target: PullRequestTarget
   readonly linked: LinkedPullRequest
+  readonly owned: boolean
   readonly detail: PullRequestDetail | null
   readonly detailFailed: boolean
   readonly verdict: Verdict
@@ -42,6 +44,10 @@ export type PageActions<M> = {
   readonly replied: (conversation: string | null) => M
   readonly edited: (slot: string, text: string) => M
   readonly helped: (conversation: string) => M
+  readonly fixed: (check: string) => M
+  readonly toggledChecks: (open: boolean) => M
+  readonly filtered: (filter: ActivityFilter) => M
+  readonly shownOlder: M
   readonly openedChanges: M
   readonly openedDiff: (path: string) => M
   readonly refreshed: M
@@ -67,6 +73,11 @@ export const actionFailure = (view: PageView) => {
 const requestBusy = ({ requests, key }: PageView, kind: PullRequestRequest['kind']) =>
   isBusy(requests.find((request) => request.pullRequest === key && request.kind === kind)?.status)
 
+export const mergesNow = ({ verdict }: PageView) =>
+  verdict.steps.some(({ step }) => step._tag === 'Merge' || step._tag === 'MergeOnGitHub')
+
+export const sendingAction = ({ page, key }: PageView) => sendingChange(page, actionSlot(key))
+
 export const autoMergeChange = ({ linked, method }: PageView, on: boolean): PullRequestChange => ({
   _tag: 'AutoMerge',
   method: on ? (methodFor(linked.pullRequest, method) ?? 'Merge') : null,
@@ -75,8 +86,6 @@ export const autoMergeChange = ({ linked, method }: PageView, on: boolean): Pull
 
 const changeStep = (view: PageView, step: Step): PullRequestChange | undefined => {
   switch (step._tag) {
-    case 'AutoMerge':
-      return autoMergeChange(view, step.on)
     case 'Reopen':
       return { _tag: 'Reopen' }
     case 'DeleteBranch':
@@ -142,7 +151,7 @@ export const stepTarget = <M>(
     ? writeStep(view, step, actions)
     : {
         message: actions.changed(view.target, slot, change),
-        pending: sendingChange(view.page, slot),
+        pending: sendingAction(view),
       }
 }
 

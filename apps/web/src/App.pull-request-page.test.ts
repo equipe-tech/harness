@@ -10,7 +10,7 @@ import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
 
-import { blankEditor, threadDetail, threadScene } from './app-scene.test-utils.ts'
+import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { PanelWidth } from './workspace/components/Workers.ts'
@@ -199,6 +199,43 @@ test('posts a comment once while its first request is pending', () => {
   const view = page().send(post).keepPending(SendPullRequestChange).send(post)
 
   expect(view.pending).toHaveLength(1)
+})
+
+test('turns off auto-merge from its switch', () => {
+  const autoMerge = { method: 'Squash' as const }
+
+  pageScene()
+    .loaded('pullRequestDetail', { ...detailOf(), autoMerge })
+    .click(Locator.inside(panel, HtmlLocator.role('switch', { name: 'Auto-merge' })))
+    .expectExact(
+      issued(
+        SendPullRequestChange.make({
+          id,
+          target,
+          change: { _tag: 'AutoMerge', method: null, head: commit('a') },
+        }),
+      ),
+    )
+})
+
+test('asks the agent to fix one failing check and ignores a check that passed', () => {
+  const checkRuns = [
+    { name: 'lint', state: 'Failing', url: 'https://ci.test/lint' },
+    { name: 'build', state: 'Passing', url: null },
+  ] as const
+
+  const view = page().send(received(environment({ pullRequests: [linked({ checkRuns })] })))
+  const draft = () => view.model.drafts[id]?.message.text ?? ''
+
+  view.send(AppMessage.RequestedCheckFix({ id, check: 'build', newInputId }))
+
+  expect(draft()).toBe('')
+
+  view.send(AppMessage.RequestedCheckFix({ id, check: 'lint', newInputId }))
+
+  expect(draft()).toStartWith('Fix the failing check `lint` of pull request #236')
+
+  expect(draft()).toContain('Its log: https://ci.test/lint\n')
 })
 
 test('sends a line comment to the agent without a GitHub post', () => {

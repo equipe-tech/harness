@@ -97,6 +97,7 @@ export const pageView = (scope: PageScope, shown: ShownPullRequest): PageView | 
       key: pullRequestKey(shown.target),
       target: shown.target,
       linked,
+      owned: shown.linked !== undefined,
       detail,
       detailFailed: failedQuery(queries.detail),
       verdict: verdictOf(scope, shown, base.snapshot?.value ?? null, linked, detail),

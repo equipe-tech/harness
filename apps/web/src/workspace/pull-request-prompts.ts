@@ -1,6 +1,7 @@
 import type {
   LinkedPullRequest,
   PullRequest,
+  PullRequestCheck,
   PullRequestTarget,
   ThreadEnvironment,
 } from '@harness/contracts/pull-request'
@@ -120,6 +121,18 @@ export const linePrompt = (
     [safety],
   )
 }
+
+export const checkPrompt = (pullRequest: PullRequest, { name, url, summary }: PullRequestCheck) =>
+  fitted(
+    [
+      `Fix the failing check ${quoted(name)} of ${named(pullRequest)}.`,
+      branches(pullRequest),
+      ...(url === null ? [] : [`Its log: ${url}`]),
+      ...(summary === undefined ? [] : ['It reports:', ...quotedText(summary)]),
+      'Read the log, fix the cause, verify locally and push. Leave the other checks alone.',
+    ],
+    [safety, untrusted],
+  )
 
 export const conversationPrompt = (
   pullRequest: PullRequest,

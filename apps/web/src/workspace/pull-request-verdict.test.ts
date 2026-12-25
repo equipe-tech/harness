@@ -91,7 +91,7 @@ test.each([
       { checks: 'Pending', checkRuns: [...passed, check('d', 'Pending'), check('e', 'Pending')] },
       { detail: { autoMerge: { method: 'Squash' } } },
     ),
-    ['3 of 5 checks passed', 'Merges once checks pass', ['Cancel auto-merge']],
+    ['3 of 5 checks passed', 'Merges once checks pass', []],
   ],
   [
     'requested changes',
@@ -125,6 +125,28 @@ test.each([
       'It cannot merge until they are resolved',
       ['Ask agent to rebase'],
     ],
+  ],
+  [
+    'conflicts, failing checks and requested changes together',
+    seen({
+      merge: 'Conflict',
+      checks: 'Failing',
+      review: 'ChangesRequested',
+      checkRuns: [...passed, check('lint', 'Failing')],
+    }),
+    [
+      'Conflicts with refactor/money-type, 1 of 4 checks failing and changes requested',
+      'It cannot merge until they are resolved',
+      ['Ask agent to rebase'],
+    ],
+  ],
+  [
+    'a workflow that needs approval',
+    seen({
+      checks: 'Failing',
+      checkRuns: [...passed, { ...check('deploy', 'Failing'), reason: 'ActionRequired' }],
+    }),
+    ['1 of 4 checks awaiting approval', 'deploy', ['Approve on GitHub']],
   ],
   [
     'a branch behind its base',

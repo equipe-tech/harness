@@ -39,6 +39,10 @@ const pageActions = (
   edited: (slot, text) => AppMessage.EditedPageText({ slot, text }),
   helped: (conversation) =>
     AppMessage.RequestedConversationHelp({ id, conversation, newInputId: newInputId() }),
+  fixed: (check) => AppMessage.RequestedCheckFix({ id, check, newInputId: newInputId() }),
+  toggledChecks: (open) => AppMessage.ToggledPageChecks({ open }),
+  filtered: (filter) => AppMessage.PickedActivityFilter({ filter }),
+  shownOlder: AppMessage.ShownOlderActivity(),
   openedChanges: AppMessage.OpenedPullRequestView({ view: 'Changes' }),
   openedDiff: (path) => AppMessage.OpenedConversationDiff({ path }),
   refreshed: AppMessage.RefreshedPullRequestPage({ id }),
@@ -183,11 +187,16 @@ const tabFacts = (view: PageView | undefined, { state, thread: { id } }: PageSco
   }
 }
 
-const barOf = (h: H, view: PageView, actions: PageActions<typeof AppMessage.Type>) => ({
-  url: view.linked.pullRequest.url,
+const barOf = (
+  h: H,
+  view: PageView,
+  changes: boolean,
+  actions: PageActions<typeof AppMessage.Type>,
+) => ({
+  url: changes ? view.linked.pullRequest.url : undefined,
   stack: stackPopover(h, view, actions),
   refresh: view.live ? actions.refreshed : undefined,
-  controls: view.wide && verdictControls(h, view, actions),
+  controls: view.wide && changes && verdictControls(h, view, actions),
 })
 
 export const pullRequestTabs = (
@@ -209,13 +218,14 @@ export const pullRequestTabs = (
   const shown = shownPullRequest(state.pullRequests, id, state.pullRequestBadges[id]?.number)
   const view = shown && pageView(scope, shown)
   const actions = pageActions(id, project, workspace.value.preview)
+  const changes = state.workerPanel.view === 'Changes'
 
   return {
     ...tabFacts(view, scope),
     opened: (next) => AppMessage.OpenedPullRequestView({ view: next }),
-    bar: view && barOf(h, view, actions),
+    bar: view && barOf(h, view, changes, actions),
     body: () =>
-      state.workerPanel.view === 'Changes'
+      changes
         ? diffBody(h, scope, view, shown !== undefined)
         : pullRequestBody(h, scope, view, shown !== undefined, actions),
   }

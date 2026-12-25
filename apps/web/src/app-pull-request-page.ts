@@ -27,7 +27,7 @@ import {
   withoutText,
 } from './workspace/pull-request-page.ts'
 import type { PullRequestPage } from './workspace/pull-request-page.ts'
-import { conversationPrompt, linePrompt } from './workspace/pull-request-prompts.ts'
+import { checkPrompt, conversationPrompt, linePrompt } from './workspace/pull-request-prompts.ts'
 import { pullRequestKey, shownPullRequest } from './workspace/pull-request-state.ts'
 import { savedDiffLayout } from './workspace/shell-layout.ts'
 import { openedPullRequestView } from './workspace/worker-panel.ts'
@@ -141,6 +141,18 @@ const requestedHelp = AppDef.update(
       : $.model
   },
 )
+
+const requestedCheckFix = AppDef.update('RequestedCheckFix', ($, { id, check, newInputId }) => {
+  const linked = shownOf($, id)?.linked
+
+  const failing = linked?.pullRequest.checkRuns.find(
+    ({ name, state }) => name === check && state === 'Failing',
+  )
+
+  return writable($, id) && linked?.current === true && failing !== undefined
+    ? delivered($, id, checkPrompt(linked.pullRequest, failing), newInputId)
+    : $.model
+})
 
 const clearedLine = ($: Update, slot: string, body: string) =>
   paged($, (page) => ({ ...withoutText(page, slot, body), selection: null, alsoPost: false }))
@@ -262,6 +274,16 @@ export const pullRequestPageUpdates = {
   ChangedPagePopover: AppDef.update('ChangedPagePopover', ($, { popover }) =>
     paged($, (page) => ({ ...page, popover })),
   ),
+  ToggledPageChecks: AppDef.update('ToggledPageChecks', ($, { open }) =>
+    paged($, (page) => ({ ...page, checks: open })),
+  ),
+  PickedActivityFilter: AppDef.update('PickedActivityFilter', ($, { filter }) =>
+    paged($, (page) => ({ ...page, activity: filter, older: false, popover: null })),
+  ),
+  ShownOlderActivity: AppDef.update('ShownOlderActivity', ($) =>
+    paged($, (page) => ({ ...page, older: true })),
+  ),
+  RequestedCheckFix: requestedCheckFix,
   PickedDiffFile: AppDef.update('PickedDiffFile', ($, { path }) => pickedFile($, path)),
   OpenedConversationDiff: AppDef.update('OpenedConversationDiff', ($, { path }) =>
     $.combine(

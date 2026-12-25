@@ -72,6 +72,7 @@ export const PullRequestDetail = Schema.Struct({
   canAutoMerge: Schema.Boolean,
   canReopen: Schema.Boolean,
   canDeleteBranch: Schema.Boolean,
+  avatars: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 })
 
 export type PullRequestDetail = typeof PullRequestDetail.Type

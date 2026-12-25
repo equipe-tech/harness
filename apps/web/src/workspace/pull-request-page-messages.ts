@@ -4,6 +4,7 @@ import { PullRequestChange } from '@harness/contracts/pull-request-detail'
 import { Schema } from 'effect'
 
 import { LineRange, PagePopoverChoice } from './pull-request-page.ts'
+import { ActivityFilter } from './pull-request-timeline.ts'
 import { PullRequestView } from './worker-panel.ts'
 
 const LinePost = Schema.Struct({
@@ -18,6 +19,10 @@ export const pullRequestPageMessages = {
   OpenedPullRequestView: { view: PullRequestView },
   ShownPullRequest: { id: ThreadId, target: PullRequestTarget },
   ChangedPagePopover: { popover: PagePopoverChoice },
+  ToggledPageChecks: { open: Schema.Boolean },
+  PickedActivityFilter: { filter: ActivityFilter },
+  ShownOlderActivity: {},
+  RequestedCheckFix: { id: ThreadId, check: Schema.String, newInputId: InputId },
   PickedDiffFile: { path: Schema.String },
   OpenedConversationDiff: { path: Schema.String },
   ShownMoreLines: { path: Schema.String },

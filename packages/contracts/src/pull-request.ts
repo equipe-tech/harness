@@ -34,6 +34,7 @@ const PullRequestCheck = Schema.Struct({
   name: Schema.NonEmptyString,
   state: Schema.Literals(['Pending', 'Passing', 'Failing', 'Skipped']),
   url: Schema.NullOr(Schema.String),
+  reason: Schema.optionalKey(Schema.Literals(['Queued', 'Cancelled', 'ActionRequired'])),
   summary: Schema.optionalKey(Schema.String),
   seconds: Schema.optionalKey(Schema.Natural),
 })

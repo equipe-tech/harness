@@ -5,8 +5,9 @@ import type { DiffFile } from '@harness/contracts/pull-request-detail'
 import { Record, Schema } from 'effect'
 
 import { rowLimit } from './diff-lines.ts'
+import { ActivityFilter } from './pull-request-timeline.ts'
 
-const PagePopover = Schema.Literals(['Stack', 'Merge', 'Reviewers', 'ReviewStep'])
+const PagePopover = Schema.Literals(['Stack', 'Merge', 'Reviewers', 'ReviewStep', 'Activity'])
 
 export type PagePopover = typeof PagePopover.Type
 
@@ -46,6 +47,9 @@ export const PullRequestPage = Schema.Struct({
   selection: Schema.NullOr(LineRange),
   alsoPost: Schema.Boolean,
   reply: Schema.NullOr(Schema.String),
+  checks: Schema.Boolean,
+  activity: ActivityFilter,
+  older: Schema.Boolean,
   texts: Schema.Record(Schema.String, Schema.String),
   viewed: Schema.Record(Schema.String, Schema.Boolean),
   changes: Schema.Array(PageChange),
@@ -65,6 +69,9 @@ const unopenedPage = {
   selection: null,
   alsoPost: false,
   reply: null,
+  checks: false,
+  activity: 'All' as const,
+  older: false,
 }
 
 export const emptyPullRequestPage: PullRequestPage = {

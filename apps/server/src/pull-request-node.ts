@@ -76,6 +76,21 @@ const runState = (status: string, conclusion: string | null): PullRequestCheck['
   }
 }
 
+const runReason = (status: string, conclusion: string | null): Pick<PullRequestCheck, 'reason'> => {
+  if (status !== 'COMPLETED') {
+    return status === 'IN_PROGRESS' ? {} : { reason: 'Queued' }
+  }
+
+  switch (conclusion) {
+    case 'CANCELLED':
+      return { reason: 'Cancelled' }
+    case 'ACTION_REQUIRED':
+      return { reason: 'ActionRequired' }
+    default:
+      return {}
+  }
+}
+
 export const statusState = (state: string): Exclude<PullRequestCheck['state'], 'Skipped'> => {
   switch (state) {
     case 'SUCCESS':
@@ -120,6 +135,7 @@ const checkRun = (context: CheckContext) => {
       name:
         workflow === undefined || workflow === '' ? context.name : `${workflow} / ${context.name}`,
       state: runState(context.status, context.conclusion),
+      ...runReason(context.status, context.conclusion),
       url: secureUrl(context.detailsUrl),
       ...checkFacts(context.title, started, finished),
     },

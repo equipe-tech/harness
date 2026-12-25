@@ -1,6 +1,7 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import { pullRequestTextLimit } from '@harness/contracts/pull-request-detail'
 import type { PullRequestActivity } from '@harness/contracts/pull-request-detail'
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
@@ -18,17 +19,18 @@ import {
   sendingChange,
 } from '../pull-request-page.ts'
 import type { PullRequestPage } from '../pull-request-page.ts'
+import { ActivityFilter, pullRequestTimeline } from '../pull-request-timeline.ts'
+import type { TimelineEntry } from '../pull-request-timeline.ts'
 import { placeLabel } from '../pull-request-verdict.ts'
 import { activityAge } from '../thread-summary.ts'
+import { choiceMenu } from './ChoiceMenu.ts'
 import { outbound } from './ExternalLink.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
-import { initial } from './PullRequestFacts.ts'
+import { authorOf, pullRequestAvatar } from './PullRequestAvatar.ts'
 
 type Conversation = Extract<PullRequestActivity, { _tag: 'Conversation' }>
 
 type Remark = Conversation['comments'][number]
-
-const authorOf = (author: string | null) => author ?? 'ghost'
 
 const timeOf = <M>(h: Html.H<M>, at: number, now: number | null) =>
   now !== null &&
@@ -40,24 +42,26 @@ const timeOf = <M>(h: Html.H<M>, at: number, now: number | null) =>
 export const remarkBody = <M>(h: Html.H<M>, thread: ThreadId, scope: string, text: string) =>
   h.div.class('page-markdown').children(h.lazy(messageMarkdown<M>, thread, scope, text, 0))
 
-const remark = <M>(
+const byline = <M>(
   h: Html.H<M>,
-  view: PageView,
-  { id, author, body, at }: Remark,
-  place?: string,
+  { now }: PageView,
+  { author, at }: Pick<Remark, 'author' | 'at'>,
+  ...action: ReadonlyArray<View.Input<M>>
 ) =>
   h.div
-    .key(id)
-    .class('page-remark')
+    .class('page-byline')
     .children(
-      h.div
-        .class('page-byline')
-        .children(
-          initial(h, authorOf(author)),
-          h.span.class('page-author').children(authorOf(author)),
-          place !== undefined && h.span.class('page-place truncate').children(place),
-          timeOf(h, at, view.now),
-        ),
+      h.span.class('page-author truncate').children(authorOf(author)),
+      ...action,
+      timeOf(h, at, now),
+    )
+
+const reply = <M>(h: Html.H<M>, view: PageView, { id, author, body, at }: Remark) =>
+  h.div
+    .key(id)
+    .class('page-reply')
+    .children(
+      byline(h, view, { author, at }, h.span.children('replied')),
       remarkBody(h, view.id, `pull-request-${id}`, body),
     )
 
@@ -172,27 +176,50 @@ const conversationActions = <M>(
     )
 }
 
-const remarks = <M>(
+const replies = <M>(
   h: Html.H<M>,
   view: PageView,
   conversation: Conversation,
   actions: PageActions<M>,
-  place?: string,
-) => [
-  conversation.comments.map((entry, index) =>
-    remark(h, view, entry, index === 0 ? place : undefined),
-  ),
-  conversation.omitted > 0 &&
-    h.p
-      .class('environment-note')
-      .children(
-        `and ${conversation.omitted} more ${conversation.omitted === 1 ? 'reply' : 'replies'}`,
-      ),
-  failure(h, view.page, resolveSlot(conversation.id)),
-  view.page.reply === conversation.id
-    ? replyForm(h, view, conversation.id, actions)
-    : conversationActions(h, view, conversation, actions),
-]
+) => {
+  const { id, comments, omitted } = conversation
+
+  return [
+    ...comments.slice(1).map((entry) => reply(h, view, entry)),
+    omitted > 0 &&
+      h.p
+        .class('environment-note')
+        .children(`and ${omitted} more ${omitted === 1 ? 'reply' : 'replies'}`),
+    failure(h, view.page, resolveSlot(id)),
+    view.page.reply === id
+      ? replyForm(h, view, id, actions)
+      : conversationActions(h, view, conversation, actions),
+  ]
+}
+
+const entryRow = <M, R = never>(
+  h: Html.H<M>,
+  id: string,
+  mark: View.Input<M>,
+  ...content: ReadonlyArray<View.Input<M, R>>
+) =>
+  h.li
+    .key(id)
+    .class('page-entry')
+    .children(
+      h.span.class('page-entry-mark').children(mark),
+      h.div.class('page-entry-content').children(...content),
+    )
+
+const placeText = <M>(h: Html.H<M>, { wide }: PageView, conversation: Conversation) => {
+  const { path, line, outdated } = conversation
+  const place = placeLabel({ path: wide ? path : fileName(path), line })
+
+  return [
+    h.span.class('page-place truncate').attr('title', placeLabel({ path, line })).children(place),
+    outdated && h.span.class('page-outdated').children('Outdated'),
+  ]
+}
 
 const conversationEntry = <M>(
   h: Html.H<M>,
@@ -200,112 +227,198 @@ const conversationEntry = <M>(
   conversation: Conversation,
   actions: PageActions<M>,
 ) => {
-  const { id, path, line, resolved, outdated, comments } = conversation
-  const place = placeLabel({ path: view.wide ? path : fileName(path), line })
+  const { id, resolved, comments } = conversation
+  const [first] = comments
+  const place = placeText(h, view, conversation)
+  const body = remarkBody(h, view.id, `pull-request-${first.id}`, first.body)
 
   if (!resolved) {
-    return h.li
-      .key(id)
-      .class('page-conversation')
-      .children(
-        ...remarks(h, view, conversation, actions, outdated ? `${place} · Outdated` : place),
-      )
-  }
-
-  return h.li
-    .key(id)
-    .children(
-      h.details
-        .class('page-conversation page-resolved')
+    return entryRow(
+      h,
+      id,
+      pullRequestAvatar(h, view.detail?.avatars, authorOf(first.author)),
+      h.div
+        .class('page-conversation')
         .children(
-          h.summary.children(
-            icon(h, 'circleCheck'),
-            h.span.class('page-author').children(authorOf(comments[0].author)),
-            h.span.class('page-place truncate').children(place),
-            h.span.class('page-time').children('Resolved'),
-          ),
-          ...remarks(h, view, conversation, actions),
+          byline(h, view, first, h.span.children('on'), ...place),
+          body,
+          ...replies(h, view, conversation, actions),
         ),
     )
+  }
+
+  return entryRow(
+    h,
+    id,
+    h.span.class('page-tone').children(icon(h, 'circleCheck')),
+    h.details
+      .class('page-resolved')
+      .children(
+        h.summary.children(
+          byline(h, view, first, h.span.children('on'), ...place, h.span.children('· resolved')),
+        ),
+        h.div.class('page-conversation').children(body, ...replies(h, view, conversation, actions)),
+      ),
+  )
 }
 
 const reviewVerbs = {
-  Approved: 'approved',
-  ChangesRequested: 'requested changes',
-  Commented: 'reviewed',
+  Approved: { text: 'approved', tone: 'Ready' },
+  ChangesRequested: { text: 'requested changes', tone: 'Waiting' },
+  Commented: { text: 'reviewed', tone: undefined },
 }
 
-const event = <M>(
+const spokenEntry = <M>(
   h: Html.H<M>,
   view: PageView,
-  entry: Extract<PullRequestActivity, { _tag: 'Commit' | 'Review' }>,
+  entry: Extract<PullRequestActivity, { _tag: 'Comment' | 'Review' }>,
 ) => {
-  const { url } = view.linked.pullRequest
-  const commit = entry._tag === 'Commit'
+  const { id, author, body } = entry
 
-  return h.li
-    .key(entry.id)
-    .class('page-event')
-    .children(
-      h.div.class('page-byline').children(
-        icon(h, commit ? 'commit' : 'thought'),
-        h.span.class('page-author').children(authorOf(entry.author)),
-        h.span.children(commit ? 'committed' : reviewVerbs[entry.state]),
-        commit &&
-          h.a
-            .class('page-place truncate')
-            .attrs({ ...outbound, href: `${url}/commits/${entry.id}`, title: entry.headline })
-            .children(entry.id.slice(0, 7)),
-        timeOf(h, entry.at, view.now),
-      ),
-      entry._tag === 'Review' &&
-        entry.body.trim() !== '' &&
-        remarkBody(h, view.id, `pull-request-${entry.id}`, entry.body),
-    )
+  const verb =
+    entry._tag === 'Review' ? reviewVerbs[entry.state] : { text: 'commented', tone: undefined }
+
+  return entryRow(
+    h,
+    id,
+    pullRequestAvatar(h, view.detail?.avatars, authorOf(author)),
+    byline(
+      h,
+      view,
+      entry,
+      h.span.class('page-verb').attr('data-tone', verb.tone).children(verb.text),
+    ),
+    body.trim() !== '' && remarkBody(h, view.id, `pull-request-${id}`, body),
+  )
 }
+
+const commitEntry = <M>(
+  h: Html.H<M>,
+  view: PageView,
+  { id, author, headline, at }: Extract<PullRequestActivity, { _tag: 'Commit' }>,
+) =>
+  entryRow(
+    h,
+    id,
+    h.span.class('page-tone').children(icon(h, 'commit')),
+    byline(
+      h,
+      view,
+      { author, at },
+      h.span.children('committed'),
+      h.a
+        .class('page-place')
+        .attrs({ ...outbound, href: `${view.linked.pullRequest.url}/commits/${id}` })
+        .children(id.slice(0, 7)),
+    ),
+    h.p.class('page-headline').children(headline),
+  )
+
+const milestoneLooks = {
+  Opened: { icon: 'pullRequest', tone: 'Ready', text: 'opened this pull request' },
+  Merged: { icon: 'pullRequestMerged', tone: 'Merged', text: 'merged this pull request' },
+  Closed: { icon: 'pullRequestClosed', tone: 'Failed', text: 'closed this pull request' },
+} as const
 
 const activityEntry = <M>(
   h: Html.H<M>,
   view: PageView,
-  entry: PullRequestActivity,
+  entry: TimelineEntry,
   actions: PageActions<M>,
 ) => {
   switch (entry._tag) {
     case 'Conversation':
       return conversationEntry(h, view, entry, actions)
     case 'Comment':
-      return h.li
-        .key(entry.id)
-        .class('page-conversation')
-        .children(remark(h, view, entry))
-    default:
-      return event(h, view, entry)
+    case 'Review':
+      return spokenEntry(h, view, entry)
+    case 'Commit':
+      return commitEntry(h, view, entry)
+    default: {
+      const look = milestoneLooks[entry._tag]
+
+      return entryRow(
+        h,
+        entry.id,
+        h.span.class('page-tone').attr('data-tone', look.tone).children(icon(h, look.icon)),
+        byline(h, view, entry, h.span.children(look.text)),
+      )
+    }
   }
 }
 
-export const pullRequestActivity = <M>(h: Html.H<M>, view: PageView, actions: PageActions<M>) => {
-  const { detail } = view
+const filterLabels = {
+  All: 'All activity',
+  Conversation: 'Conversation',
+  Unresolved: 'Unresolved',
+  Commits: 'Commits',
+}
 
-  return (
-    detail !== null &&
-    h.section
-      .key('activity')
-      .class('page-section')
-      .attr('aria-label', 'Activity')
-      .children(
-        h.h3.children('Activity'),
-        detail.activity.length === 0
-          ? h.p.class('environment-note').children('No activity yet')
-          : h.ol
-              .class('page-activity')
-              .children(detail.activity.map((entry) => activityEntry(h, view, entry, actions))),
-        detail.omitted &&
-          h.a
-            .class('environment-note')
-            .attrs({ ...outbound, href: view.linked.pullRequest.url })
-            .children('Older activity is on GitHub'),
-      )
-  )
+const filterIcons = {
+  All: 'history',
+  Conversation: 'thought',
+  Unresolved: 'alert',
+  Commits: 'commit',
+} as const
+
+const filterMenu = <M>(h: Html.H<M>, { page }: PageView, actions: PageActions<M>) =>
+  choiceMenu(h, {
+    key: 'activity-filter',
+    open: page.popover === 'Activity',
+    label: `Filter activity: ${filterLabels[page.activity]}`,
+    look: `page-filter ${buttonClass({ variant: 'ghost', size: 'xs' })}`,
+    content: [icon(h, 'list'), filterLabels[page.activity]],
+    choices: ActivityFilter.literals.map((filter) => ({
+      value: filter,
+      label: filterLabels[filter],
+      icon: filterIcons[filter],
+      message: actions.filtered(filter),
+    })),
+    changed: (open) => actions.popover(open ? 'Activity' : null),
+  })
+
+export const pullRequestActivity = <M>(h: Html.H<M>, view: PageView, actions: PageActions<M>) => {
+  const { detail, page } = view
+
+  if (detail === null) {
+    return undefined
+  }
+
+  const { shown, hidden } = pullRequestTimeline(detail, {
+    filter: page.activity,
+    older: page.older,
+  })
+
+  return h.section
+    .key('activity')
+    .class('page-section')
+    .attr('aria-label', 'Activity')
+    .children(
+      h.div
+        .class('page-section-heading')
+        .children(
+          h.h3.children('Activity'),
+          detail.openConversations > 0 &&
+            h.span.class('page-tally').children(`${detail.openConversations} unresolved`),
+          filterMenu(h, view, actions),
+        ),
+      detail.omitted &&
+        h.a
+          .class('page-older environment-note')
+          .attrs({ ...outbound, href: view.linked.pullRequest.url })
+          .children('Older activity is on GitHub'),
+      hidden > 0 &&
+        h.button
+          .class(`page-more ${buttonClass({ variant: 'ghost', size: 'xs' })}`)
+          .attr('type', 'button')
+          .on('click', actions.shownOlder)
+          .children(`Show ${hidden} older`),
+      shown.length === 0
+        ? h.p.class('environment-note').children('No activity yet')
+        : h.ol
+            .class('page-activity')
+            .children(shown.map((entry) => activityEntry(h, view, entry, actions))),
+    )
 }
 
 export const commentForm = <M>(

@@ -125,6 +125,37 @@ test('reports the latest run of each check instead of a run that was replaced', 
   ])
 })
 
+test('says why a check that did not pass has no result', async () => {
+  const state = world({
+    repositories: {
+      'team/app': repository([
+        pull(
+          1,
+          checks([
+            run('cancelled', 'CANCELLED', '2026-12-01T10:00:00Z'),
+            run('approval', 'ACTION_REQUIRED', '2026-12-01T10:00:00Z'),
+            run('failed', 'FAILURE', '2026-12-01T10:00:00Z'),
+            { ...run('queued', null, '2026-12-01T10:00:00Z'), status: 'QUEUED' },
+            { ...run('running', null, '2026-12-01T10:00:00Z'), status: 'IN_PROGRESS' },
+          ]),
+        ),
+      ]),
+    },
+  })
+
+  const result = await observe(state, { numbers: [1] })
+
+  expect(
+    result.pullRequests.get(1)?.checkRuns.map((check) => [check.name, check.state, check.reason]),
+  ).toEqual([
+    ['CI / cancelled', 'Failing', 'Cancelled'],
+    ['CI / approval', 'Failing', 'ActionRequired'],
+    ['CI / failed', 'Failing', undefined],
+    ['CI / queued', 'Pending', 'Queued'],
+    ['CI / running', 'Pending', undefined],
+  ])
+})
+
 test('does not let a skipped run hide the result of a run that executed', async () => {
   const failed = run('validate', 'FAILURE', '2026-12-01T10:00:00Z')
   const skipped = run('validate', 'SKIPPED', '2026-12-01T10:05:00Z')
