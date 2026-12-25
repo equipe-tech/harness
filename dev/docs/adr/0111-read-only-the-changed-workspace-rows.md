@@ -48,7 +48,7 @@ The cost of a refresh follows the number of changed threads instead of the numbe
 
 The journal is the only proof that a row did not change. A client that rewrites the journal and restores the previous epoch by hand can hide a change until that thread changes again or the server restarts.
 
-SQLite does not run delete triggers for a row that conflict replacement removes, unless the connection enables recursive triggers. The server never uses `OR REPLACE` on the journaled tables. An external client that does, and gives a thread the `origin_input` of another one, removes the second thread without a journal entry. The thread count finds this. It misses one case: the same client also adds a thread that the list does not show, so the count stays equal. The removed thread then stays in the list until the next full read.
+SQLite does not run delete triggers for a row that conflict replacement removes, unless the connection enables recursive triggers. The server never uses `OR REPLACE` on the journaled tables. An external client that does, and gives a thread the `origin_input` of another one, removes the second thread without a journal entry. The thread count finds this, unless the same client also adds a thread that the list does not show. The removed thread then stays in the list until the next full read. The count does not cover `thread_starts`: a start removed in the same way can keep its saved thread out of the list until the next full read.
 
 ## References
 
