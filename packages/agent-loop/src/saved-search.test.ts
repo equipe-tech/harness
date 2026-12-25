@@ -10,7 +10,7 @@ import { Deferred, Effect, Fiber, FileSystem } from 'effect'
 import { Statement } from 'effect/sql'
 
 import { threadDatabaseWorkers } from './thread-database.ts'
-import { ThreadStore } from './thread-store.ts'
+import { inaccessible, ThreadStore } from './thread-store.ts'
 
 const id = ThreadId.make('source')
 const foreign = ThreadId.make('foreign')
@@ -170,7 +170,7 @@ test('keeps arguments and consumes delayed receipts across the search page bound
     )
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
 
-test('broad local searches reuse the same ranking corpus until a new event or revision changes it', () =>
+test('broad local searches follow a new event and a revision', () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const filename = join(yield* fs.makeTempDirectoryScoped(), 'broad.sqlite')
@@ -189,20 +189,9 @@ test('broad local searches reuse the same ranking corpus until a new event or re
           300, 299, 298, 297, 296,
         ])
 
-        let reads = 0
-
-        const search = lookup(store, 'today').pipe(
-          Effect.provideService(Statement.CurrentTransformer, (statement) => {
-            if (statement.compile()[0].includes('e.payload')) {
-              reads++
-            }
-
-            return Effect.succeed(statement)
-          }),
-        )
+        const search = lookup(store, 'today')
 
         expect((yield* search).counts).toEqual({ assistant: 300, user: 0, tool: 0 })
-        expect(reads).toBe(0)
 
         yield* store.append(id, answer('Forecast today'))
 
@@ -306,6 +295,9 @@ const accepted = (call: string, text: string): ReadonlyArray<ThreadEventData> =>
   { ...input, inputId: InputId.make(call), text },
   { _tag: 'InputAccepted', inputId: InputId.make(call), runId: RunId.make(call) },
 ]
+
+const repeated = (count: number, event: ThreadEventData) =>
+  Array.from({ length: count }, () => event)
 
 const positions = (page: { readonly events: ReadonlyArray<{ readonly sequence: number }> }) =>
   page.events.map(({ sequence }) => sequence)
@@ -584,3 +576,145 @@ test('a rejected cursor write still searches retained output within the requeste
       expect(db.query('SELECT * FROM thread_search_state').all()).toEqual([])
     }),
   ))
+
+test('a common word in a log above the text budget returns its best matches', () =>
+  isolated((store) =>
+    Effect.gen(function* () {
+      const long = answer(`tide ${'sand '.repeat(12_000)}`)
+
+      yield* store.appendBatch(id, [
+        ...repeated(140, long),
+        answer('tide tide tide'),
+        answer('tide and a few other words'),
+        ...repeated(140, long),
+      ])
+
+      const page = yield* store.searchLog(id, { search: 'tide', limit: 3 }, () => [])
+
+      expect(positions(page)).toEqual([141, 142, 282])
+      expect(page.events[0]?.text).toBe('tide tide tide')
+      expect(page.counts).toEqual({ user: 0, assistant: 282, tool: 0 })
+      expect(page.more).toBe(true)
+    }),
+  ))
+
+test('ranks by word use and length within the thread, whatever other threads contain', () =>
+  isolated((store) =>
+    Effect.gen(function* () {
+      yield* store.appendBatch(id, [
+        answer('harbor harbor harbor'),
+        answer('harbor lantern'),
+        answer('harbor harbor and many other plain words follow in this longer line'),
+        ...repeated(300, answer('harbor with some plain words')),
+        answer('नमस्ते दुनिया'),
+        answer('नम दुनिया स्ते'),
+      ])
+
+      const search = (words: string) =>
+        store.searchLog(id, { search: words, limit: 4 }, () => []).pipe(Effect.map(positions))
+
+      expect(yield* search('harbor')).toEqual([1, 2, 303, 302])
+      expect(yield* search('Harbor lantern')).toEqual([2, 1, 303, 302])
+      expect(yield* search('नमस्ते')).toEqual([304])
+
+      yield* store.appendBatch(foreign, repeated(600, answer('lantern lantern')))
+
+      expect(positions(yield* lookup(store, 'lantern', foreign))).toEqual([600, 599, 598, 597, 596])
+      expect(yield* search('Harbor lantern')).toEqual([2, 1, 303, 302])
+    }),
+  ))
+
+test('a referenced thread yields only what its access allows, after a local search indexed all of it', () =>
+  isolated((store) =>
+    Effect.gen(function* () {
+      const image = {
+        id: AttachmentId.make('b'.repeat(64)),
+        name: 'anchor-secret.png',
+        mediaType: 'image/png' as const,
+        size: 1,
+        sha256: 'b'.repeat(64),
+      }
+
+      yield* store.appendBatch(id, [
+        ...accepted('first', 'anchor by the pier'),
+        { ...input, text: 'anchor never accepted' },
+        ...repeated(300, answer('anchor anchor')),
+        { ...input, inputId: InputId.make('photo'), text: 'See photo', attachments: [image] },
+        { _tag: 'InputAccepted', inputId: InputId.make('photo'), runId },
+      ])
+
+      expect(positions(yield* lookup(store, 'secret'))).toEqual([304])
+      expect((yield* lookup(store, 'anchor')).counts).toEqual({ user: 2, assistant: 300, tool: 0 })
+
+      const shared = (mode: 'user' | 'all', search: string) =>
+        store.searchLog(
+          id,
+          { search },
+          () => [],
+          () => Effect.succeed(mode),
+        )
+
+      const user = yield* shared('user', 'anchor')
+
+      expect(positions(user)).toEqual([1])
+      expect(user.counts).toEqual({ user: 2, assistant: 0, tool: 0 })
+      expect((yield* shared('user', 'secret')).events).toEqual([])
+      expect((yield* shared('all', 'secret')).events).toEqual([])
+      expect(positions(yield* shared('all', 'pier'))).toEqual([1])
+
+      const refused = yield* Effect.flip(
+        store.searchLog(
+          id,
+          { search: 'anchor' },
+          () => [],
+          () => Effect.fail(inaccessible()),
+        ),
+      )
+
+      expect(refused.message).toBe('Referenced thread is unavailable for this request.')
+    }),
+  ))
+
+test('opening a database whose index lacks word positions rebuilds it on the next search', () =>
+  Effect.gen(function* () {
+    const filename = yield* storage
+
+    const standalone = <A, E>(program: Effect.Effect<A, E, ThreadStore>) =>
+      program.pipe(Effect.provide(ThreadStore.sqlite(filename)))
+
+    yield* standalone(ThreadStore.use((store) => store.append(id, answer('Windward forecast'))))
+
+    using db = new Database(filename)
+
+    for (const table of ['words', 'terms', 'records', 'state']) {
+      db.run(`DROP TABLE thread_search_${table}`)
+    }
+
+    db.run(`CREATE TABLE thread_search_state (thread_id TEXT PRIMARY KEY, format INTEGER NOT NULL,
+      revision INTEGER NOT NULL, schema_version INTEGER NOT NULL, through INTEGER NOT NULL,
+      records INTEGER NOT NULL, token TEXT NOT NULL) WITHOUT ROWID`)
+
+    db.run(`CREATE TABLE thread_search_records (id INTEGER PRIMARY KEY, thread_id TEXT NOT NULL,
+      sequence INTEGER NOT NULL, source TEXT NOT NULL, recorded_at INTEGER, run_id TEXT, tool TEXT,
+      files TEXT, reference INTEGER, checksum TEXT NOT NULL, signals INTEGER NOT NULL,
+      UNIQUE(thread_id,sequence))`)
+
+    db.run(`CREATE VIRTUAL TABLE thread_search_terms USING fts5(scope, body, content='',
+      contentless_delete=1, detail=column, tokenize='unicode61 remove_diacritics 2')`)
+
+    db.run("INSERT INTO thread_search_state VALUES ('source', 3, 0, 1, 1, 1, 'old')")
+
+    yield* standalone(
+      Effect.gen(function* () {
+        const store = yield* ThreadStore
+
+        yield* store.append(id, answer('Windward windward'))
+
+        expect(positions(yield* lookup(store, 'windward'))).toEqual([2, 1])
+
+        expect(db.query('SELECT through,records FROM thread_search_state').all()).toEqual([
+          { through: 2, records: 2 },
+        ])
+      }),
+    )
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
