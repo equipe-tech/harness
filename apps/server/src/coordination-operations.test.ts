@@ -454,7 +454,7 @@ test('edits only groups of its own project and publishes every affected thread',
   run(
     Effect.gen(function* () {
       const { call, source, coordination, collaborate, changes, project } = yield* fixture
-      const watcher = yield* changes.subscribeWorkspace(() => false)
+      const inboxes = [yield* changes.subscribe(source), yield* changes.subscribe(target)]
       const create = { action: 'create', name: 'Client', threads: [source, target] }
 
       expect(
@@ -469,7 +469,11 @@ test('edits only groups of its own project and publishes every affected thread',
 
       yield* call('group_threads', create)
 
-      expect(yield* watcher.take).toEqual(new Set(['Interactive']))
+      for (const inbox of inboxes) {
+        expect(yield* inbox.take.pipe(Effect.timeout('5 seconds'))).toEqual(
+          new Set(['Interactive']),
+        )
+      }
 
       const { groups } = yield* coordination.get(project)
 

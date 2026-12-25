@@ -279,6 +279,22 @@ export const authorizeOrganization = (
   target: ThreadId,
 ) => Effect.asVoid(access(sql, source, target))
 
+const manageGroup = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  source: ThreadId,
+  input: Omit<typeof GroupThreads.Type, 'project'>,
+) {
+  const { project } = yield* access(sql, source)
+
+  if ((input.action === 'rename' || input.action === 'ungroup') && input.group !== undefined) {
+    for (const { threads } of yield* readGroups(sql, project, input.group)) {
+      yield* requireMembers(sql, project, threads)
+    }
+  }
+
+  return yield* editGroup(sql, { ...input, project })
+})
+
 export const makeCoordination = (database: string) => {
   const read = transaction(threadDatabaseReader(database))
   const write = transaction(threadDatabaseWriter(database))
@@ -288,9 +304,7 @@ export const makeCoordination = (database: string) => {
     authorizeOrganization: (source: ThreadId, target: ThreadId) =>
       read((sql) => authorizeOrganization(sql, source, target)),
     manageGroup: (source: ThreadId, input: Omit<typeof GroupThreads.Type, 'project'>) =>
-      write((sql) =>
-        Effect.flatMap(access(sql, source), ({ project }) => editGroup(sql, { ...input, project })),
-      ),
+      write((sql) => manageGroup(sql, source, input)),
     get: (project: string) =>
       read((sql) => Effect.andThen(requireProject(sql, project), projectGroups(sql, project))),
     group: (input: typeof GroupThreads.Type) =>

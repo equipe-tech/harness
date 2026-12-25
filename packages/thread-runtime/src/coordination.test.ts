@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
 import { ThreadStore } from '@harness/agent-loop/thread-store'
@@ -375,4 +376,73 @@ test('ungroup rejects an old confirmation even when the member count is unchange
     expect((yield* coordination.get(project)).groups).toEqual([
       { id: group, name, threads: [source, other] },
     ])
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise))
+
+test('an upgraded project that had requests turned off collaborates until the global switch is off', () =>
+  Effect.gen(function* () {
+    const { filename, source, target } = yield* fixture
+
+    using db = new Database(filename)
+
+    db.run(
+      'INSERT INTO coordination_settings (project, enabled, results, manage) VALUES (?, 0, 0, 0)',
+      [project],
+    )
+
+    expect(yield* makeCoordination(filename).access(source, target)).toEqual({ project })
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise))
+
+test('refuses a thread whose start is unfinished until the start settles', () =>
+  Effect.gen(function* () {
+    const { catalog, filename, source, target, coordination } = yield* fixture
+
+    using db = new Database(filename)
+
+    db.run(
+      'INSERT INTO thread_starts (id, origin_input, request, started_at) VALUES (?, ?, ?, 1)',
+      [target, 'starting', '{}'],
+    )
+
+    expect(yield* Effect.flip(coordination.access(source, target))).toMatchObject(unauthorized)
+
+    expect(yield* Effect.flip(coordination.authorizeOrganization(source, target))).toMatchObject(
+      unauthorized,
+    )
+
+    yield* catalog.starts.settle(target, null)
+
+    expect(yield* coordination.access(source, target)).toEqual({ project })
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise))
+
+test('an agent cannot rename or dissolve a group that holds an archived thread', () =>
+  Effect.gen(function* () {
+    const { catalog, source, target, coordination } = yield* fixture
+
+    const { groups } = yield* coordination.group({
+      project,
+      action: 'create',
+      name: 'Client',
+      threads: [source, target],
+    })
+
+    const group = groups[0]?.id ?? 'missing'
+
+    yield* catalog.archives.archive(target, 1)
+
+    for (const edit of [
+      { action: 'rename', group, name: 'Changed' },
+      { action: 'ungroup', group, threads: [source, target] },
+    ] as const) {
+      expect(yield* Effect.flip(coordination.manageGroup(source, edit))).toMatchObject({
+        reason: 'InvalidSettings',
+      })
+    }
+
+    expect((yield* coordination.get(project)).groups).toEqual(groups)
+
+    yield* catalog.archives.unarchive(target)
+
+    yield* coordination.manageGroup(source, { action: 'rename', group, name: 'Changed' })
+
+    expect((yield* coordination.get(project)).groups).toMatchObject([{ name: 'Changed' }])
   }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise))

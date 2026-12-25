@@ -20,6 +20,7 @@ export const coordinationAccessSql = `
     AND (? IS NULL OR (
       recipient.id <> sender.id AND recipient.coordinator IS NULL AND recipient.archived_at IS NULL
       AND COALESCE(recipient.project, recipient.cwd) = COALESCE(sender.project, sender.cwd)
+      AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id = recipient.id)
     ))
 `
 
