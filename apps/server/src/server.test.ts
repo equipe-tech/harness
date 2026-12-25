@@ -44,7 +44,7 @@ const seedDatabase = (filename: string) => {
   seedCatalog(db)
 
   db.run(
-    'CREATE TABLE thread_events (thread_id TEXT, sequence INTEGER, payload TEXT, PRIMARY KEY (thread_id, sequence))',
+    'CREATE TABLE thread_events (thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence))',
   )
 
   db.run(
@@ -52,7 +52,7 @@ const seedDatabase = (filename: string) => {
     [pendingId, '/work/drafts', 'private system prompt', 'gpt-6.2-sol', 'high', 'standard', 'code'],
   )
 
-  db.run('INSERT INTO thread_events VALUES (?, ?, ?)', [
+  db.run('INSERT INTO thread_events (thread_id, sequence, payload) VALUES (?, ?, ?)', [
     pendingId,
     1,
     JSON.stringify({
@@ -117,7 +117,11 @@ const seedDatabase = (filename: string) => {
   ]
 
   for (const [index, event] of events.entries()) {
-    db.run('INSERT INTO thread_events VALUES (?, ?, ?)', [id, index + 1, JSON.stringify(event)])
+    db.run('INSERT INTO thread_events (thread_id, sequence, payload) VALUES (?, ?, ?)', [
+      id,
+      index + 1,
+      JSON.stringify(event),
+    ])
   }
 }
 
@@ -446,7 +450,7 @@ test('reads the same run status when a failed end commits during a detail read',
 
     using writer = new Database(filename)
 
-    writer.run('INSERT INTO thread_events VALUES (?, ?, ?)', [
+    writer.run('INSERT INTO thread_events (thread_id, sequence, payload) VALUES (?, ?, ?)', [
       pendingId,
       2,
       JSON.stringify({ _tag: 'InputAccepted', inputId: 'never-accepted', runId: 'draft-run' }),
@@ -465,15 +469,18 @@ test('reads the same run status when a failed end commits during a detail read',
               .compile()[0]
               .includes('FROM thread_events WHERE thread_id = ? ORDER BY sequence')
           ) {
-            writer.run('INSERT INTO thread_events VALUES (?, ?, ?)', [
-              pendingId,
-              3,
-              JSON.stringify({
-                _tag: 'RunEnded',
-                runId: 'draft-run',
-                failure: { reason: 'BillingRestricted', message: 'Usage credits denied' },
-              }),
-            ])
+            writer.run(
+              'INSERT INTO thread_events (thread_id, sequence, payload) VALUES (?, ?, ?)',
+              [
+                pendingId,
+                3,
+                JSON.stringify({
+                  _tag: 'RunEnded',
+                  runId: 'draft-run',
+                  failure: { reason: 'BillingRestricted', message: 'Usage credits denied' },
+                }),
+              ],
+            )
 
             committed = true
           }
@@ -513,10 +520,10 @@ test('reads a sent image only through its thread and leaves the saved files unch
       seedCatalog(db)
 
       db.run(
-        'CREATE TABLE thread_events (thread_id TEXT, sequence INTEGER, payload TEXT, PRIMARY KEY (thread_id, sequence))',
+        'CREATE TABLE thread_events (thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence))',
       )
 
-      db.run('INSERT INTO thread_events VALUES (?, ?, ?)', [
+      db.run('INSERT INTO thread_events (thread_id, sequence, payload) VALUES (?, ?, ?)', [
         id,
         1,
         JSON.stringify({
@@ -529,7 +536,7 @@ test('reads a sent image only through its thread and leaves the saved files unch
         }),
       ])
 
-      db.run('INSERT INTO thread_events VALUES (?, ?, ?)', [
+      db.run('INSERT INTO thread_events (thread_id, sequence, payload) VALUES (?, ?, ?)', [
         damagedId,
         1,
         JSON.stringify({
