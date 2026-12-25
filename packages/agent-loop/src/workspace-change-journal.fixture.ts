@@ -3,6 +3,7 @@ import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { Effect, FileSystem } from 'effect'
+import type { Scope } from 'effect'
 import type { SqlError } from 'effect/sql/SqlError'
 
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
@@ -12,7 +13,7 @@ export type ReadChanges = NonNullable<
   Effect.Success<ReturnType<typeof serverDatabase>>
 >['workspaceChanges']
 
-export const seedCatalog = Effect.gen(function* () {
+const seedCatalog = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
   using seed = new Database(filename)
@@ -46,12 +47,14 @@ export const open = <A, E>(
     Effect.provide(threadDatabaseWorkers(filename)),
   )
 
-export const withJournal = (
-  use: (read: ReadChanges, db: Database) => Effect.Effect<void, SqlError>,
-) =>
-  Effect.flatMap(seedCatalog, (filename) => open(filename, use)).pipe(
+export const withCatalog = <E>(use: (filename: string) => Effect.Effect<void, E, Scope.Scope>) =>
+  Effect.flatMap(seedCatalog, use).pipe(
     Effect.scoped,
     Effect.provide(BunFileSystem.layer),
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )
+
+export const withJournal = (
+  use: (read: ReadChanges, db: Database) => Effect.Effect<void, SqlError>,
+) => withCatalog((filename) => open(filename, use))
