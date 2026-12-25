@@ -1,17 +1,13 @@
-import {
-  MemoryError,
-  memoryEntryLimit,
-  MemoryUpdate,
-  privateMemory,
-} from '@harness/contracts/memory'
+import { MemoryError, memoryEntryLimit, privateMemory } from '@harness/contracts/memory'
 import type {
   MemoryChange,
   MemoryPolicy,
   MemoryScope,
+  MemoryUpdate,
   MemoryView,
   SourceQuery,
 } from '@harness/contracts/memory'
-import { Clock, Effect, Schema } from 'effect'
+import { Clock, Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { confirmEvidence, sourcePage } from './memory-evidence.ts'
@@ -24,8 +20,6 @@ const unavailable = (error: unknown) =>
 const changed = () => new MemoryError({ reason: 'Changed' })
 
 const invalid = () => new MemoryError({ reason: 'Invalid' })
-
-const validUpdate = Schema.is(MemoryUpdate)
 
 type Save = Extract<MemoryChange, { _tag: 'Save' }>
 
@@ -160,10 +154,6 @@ export const storedMemory = (
   })
 
   const apply = Effect.fnUntraced(function* (update: MemoryUpdate) {
-    if (!validUpdate(update)) {
-      return yield* invalid()
-    }
-
     const { project, change, version } = update
     const current = yield* read(project)
 

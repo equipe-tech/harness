@@ -25,10 +25,21 @@ beforeAll(async () => {
   fixture = await bundle.text()
 })
 
-export const mountCodeBlock = async (page: Bun.WebView, width: number) => {
+export const mountCodeBlock = async (
+  page: Bun.WebView,
+  width: number,
+  heldCode?: string,
+  earlierCode?: string,
+) => {
   await page.navigate(
     `data:text/html,<!doctype html><style>${css}</style><body class="markdown" style="width:${width}px">`,
   )
+
+  if (heldCode !== undefined) {
+    await page.evaluate(
+      `Object.assign(document.body.dataset, ${JSON.stringify({ hold: '', code: heldCode, earlier: earlierCode })})`,
+    )
+  }
 
   await page.evaluate(`(() => { ${fixture} })()`)
 }

@@ -12,17 +12,17 @@ import { promptCacheTtl, supportsStructuredImport } from '../src/claude-launch.t
 import { checkCli, startProcess } from '../src/claude-process.ts'
 import { makeToolAliases } from '../src/mcp-inband.ts'
 import { makeExchange } from '../src/tool-exchange.ts'
+import { probeModel, streamReply } from './stream-reply.ts'
 
 const heldQuestion = 'Remember the word cobalt.'
 const heldAnswer = 'I will remember the word cobalt.'
-const model = 'claude-haiku-4-5-20251001'
 const apiKey = 'sk-ant-probe-not-a-real-key'
 const markerLimit = 4
 
 const signedThinking = {
   _tag: 'Reasoning',
   text: 'Synthetic thinking.',
-  signature: { model, value: 'probe-signature' },
+  signature: { model: probeModel, value: 'probe-signature' },
 } satisfies ResponseItem
 
 const makeRequest = (secondMarker: boolean): ModelRequest => ({
@@ -31,7 +31,7 @@ const makeRequest = (secondMarker: boolean): ModelRequest => ({
   responseId: ResponseId.make(crypto.randomUUID()),
   account: Option.none(),
   systemPrompt: 'Answer in one word.',
-  model,
+  model: probeModel,
   thinking: secondMarker ? 'medium' : 'off',
   speed: 'standard',
   tools: [],
@@ -91,21 +91,8 @@ const findMarkers = (value: Schema.Json | undefined, path: string): ReadonlyArra
   ]
 }
 
-const success = () => {
-  const events = [
-    {
-      type: 'message_start',
-      message: {
-        id: 'msg_probe',
-        type: 'message',
-        role: 'assistant',
-        model,
-        content: [],
-        stop_reason: null,
-        stop_sequence: null,
-        usage: { input_tokens: 5, output_tokens: 0 },
-      },
-    },
+const success = () =>
+  streamReply([
     { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
     { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Cobalt' } },
     { type: 'content_block_stop', index: 0 },
@@ -115,13 +102,7 @@ const success = () => {
       usage: { output_tokens: 1 },
     },
     { type: 'message_stop' },
-  ]
-
-  return new Response(
-    events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''),
-    { headers: { 'content-type': 'text/event-stream' } },
-  )
-}
+  ])
 
 type InspectedModelCall = {
   readonly markers: ReadonlyArray<Marker>

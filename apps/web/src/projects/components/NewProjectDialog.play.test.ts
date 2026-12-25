@@ -43,29 +43,23 @@ const dialog = (
   NewProjectDialogNoDeps.pipe(
     Component.provide(
       Layer.mergeAll(
-        GetGitHubStatus.toLayer(
-          Effect.succeed(() => (Effect.isEffect(status) ? status : Effect.succeed(status))),
+        GetGitHubStatus.toLayer(() => (Effect.isEffect(status) ? status : Effect.succeed(status))),
+        GetProjectDefaults.toLayer(() =>
+          Effect.succeed({ host: 'studio', folder: '~/Workspaces' }),
         ),
-        GetProjectDefaults.toLayer(
-          Effect.succeed(() => Effect.succeed({ host: 'studio', folder: '~/Workspaces' })),
-        ),
-        ListGitHubOrganizations.toLayer(Effect.succeed(() => organizations)),
-        InspectProjectTarget.toLayer(
-          Effect.succeed(({ path }) => {
-            inspected.push(path)
+        ListGitHubOrganizations.toLayer(() => organizations),
+        InspectProjectTarget.toLayer(({ path }) => {
+          inspected.push(path)
 
-            return Effect.succeed({ shown: path, exists: exists(path) })
-          }),
-        ),
-        ConnectGitHub.toLayer(Effect.succeed(() => Stream.never)),
-        StartProjectCreation.toLayer(Effect.succeed(create)),
-        AddProject.toLayer(
-          Effect.succeed(({ path }) => {
-            added.push(path)
+          return Effect.succeed({ shown: path, exists: exists(path) })
+        }),
+        ConnectGitHub.toLayer(() => Stream.never),
+        StartProjectCreation.toLayer(create),
+        AddProject.toLayer(({ path }) => {
+          added.push(path)
 
-            return add
-          }),
-        ),
+          return add
+        }),
         RefreshGitHub.layer,
       ),
     ),

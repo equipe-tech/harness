@@ -101,12 +101,13 @@ const draftKeys = Struct.keys(NewChatDraft.fields)
 
 const hasContent = (model: NewChatDraft) => model.message.text !== '' || model.images.length > 0
 
-const hasGroupChoices = (model: NewChatDraft) =>
+export const hasGroupChoices = (model: NewChatDraft) =>
   model.group !== undefined &&
   (model.settings !== null ||
     model.base !== null ||
     model.branchName !== null ||
     model.worktree !== null ||
+    model.fromRemote ||
     !model.newWorktree)
 
 const hasDraft = (model: NewChatDraft) =>

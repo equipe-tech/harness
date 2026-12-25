@@ -41,6 +41,16 @@ const note = (path: string, text: string) =>
     `## ${path}\n\n${text}`,
   ].join('\n\n')
 
+const look = defineTool({
+  name: 'look',
+  description: 'Look at a file.',
+  outputSchema: Schema.Json,
+  inputSchema: Schema.Struct({ path: Schema.String }),
+  lockMode: 'shared',
+  fileOperations: ({ path }) => [{ operation: 'Read', path }],
+  run: () => Effect.succeed('seen'),
+})
+
 const touchDeep = (id: string) => () =>
   Stream.make(
     exec(id, "await tools.look({ path: 'packages/deep/a/b/main.ts' })"),
@@ -182,16 +192,6 @@ test('loads instructions for tool results that a resumed run sends after a resta
 
   await writeFile(join(root, 'packages', 'resumed', 'AGENTS.md'), 'Resumed rule\n')
 
-  const look = defineTool({
-    name: 'look',
-    description: 'Look at a file.',
-    outputSchema: Schema.Json,
-    inputSchema: Schema.Struct({ path: Schema.String }),
-    lockMode: 'shared',
-    fileOperations: ({ path }) => [{ operation: 'Read', path }],
-    run: () => Effect.succeed('seen'),
-  })
-
   const before = scriptedProvider(
     [
       () =>
@@ -246,16 +246,6 @@ test('sends the instructions again when an overflow compaction cuts their delive
   await mkdir(join(root, 'packages', 'compact'), { recursive: true })
 
   await writeFile(join(root, 'packages', 'compact', 'AGENTS.md'), 'Compact rule\n')
-
-  const look = defineTool({
-    name: 'look',
-    description: 'Look at a file.',
-    outputSchema: Schema.Json,
-    inputSchema: Schema.Struct({ path: Schema.String }),
-    lockMode: 'shared',
-    fileOperations: ({ path }) => [{ operation: 'Read', path }],
-    run: () => Effect.succeed('seen'),
-  })
 
   const provider = scriptedProvider(
     [
@@ -318,16 +308,6 @@ test('sends instruction files beyond 64 KiB with the next request', async () => 
       writeFile(join(directory, 'AGENTS.md'), 'r'.repeat(30_000)),
     ),
   )
-
-  const look = defineTool({
-    name: 'look',
-    description: 'Look at a file.',
-    outputSchema: Schema.Json,
-    inputSchema: Schema.Struct({ path: Schema.String }),
-    lockMode: 'shared',
-    fileOperations: ({ path }) => [{ operation: 'Read', path }],
-    run: () => Effect.succeed('seen'),
-  })
 
   const provider = scriptedProvider([touchDeep('first'), touchDeep('second'), stop], [wideModel])
 

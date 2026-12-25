@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test'
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -9,6 +8,7 @@ import { Effect, Layer, Stream } from 'effect'
 
 import { running } from './child-processes.test-utils.ts'
 import { GitHubConnection, listForGitHubLogin } from './github-connection.ts'
+import { withGitHubStub } from './github-stub.test-utils.ts'
 
 const stub = `#!/bin/sh
 dir="$(dirname "$0")"
@@ -33,28 +33,10 @@ const account = (login: string, state: string) =>
     },
   })
 
-const withStub = async <A>(
+const withStub = <A>(
   files: Readonly<Record<string, string>>,
   run: (command: string) => Promise<A>,
-) => {
-  const directory = await mkdtemp(join(tmpdir(), 'harness-gh-'))
-
-  const command = join(directory, 'gh')
-
-  try {
-    await writeFile(command, stub)
-
-    await chmod(command, 0o755)
-
-    await Promise.all(
-      Object.entries(files).map(([name, content]) => writeFile(join(directory, name), content)),
-    )
-
-    return await run(command)
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
-}
+) => withGitHubStub(stub, files, ({ command }) => run(command))
 
 const observe = (command: string) =>
   Effect.gen(function* () {

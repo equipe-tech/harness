@@ -215,6 +215,8 @@ const fail = (message: string) => Effect.fail(new ToolFailure({ message }))
 export const oversizedLog = () =>
   fail('Log exceeds the index budget. Narrow from, through or source.')
 
+export const logWords = (search = '') => Array.from(new Set(search.match(/[\p{L}\p{N}\p{M}]+/gu)))
+
 export const logExpression = ({ from = 1, through, since = 0, until, search }: LogQuery) => {
   if (through !== undefined && through < from) {
     return fail('Log through must be at least from.')
@@ -228,22 +230,22 @@ export const logExpression = ({ from = 1, through, since = 0, until, search }: L
     return Effect.succeed(undefined)
   }
 
-  const words = new Set(search.match(/[\p{L}\p{N}\p{M}]+/gu))
+  const words = logWords(search)
 
-  if (words.size === 0 || words.size > 16) {
+  if (words.length === 0 || words.length > 16) {
     return fail('Search for 1 to 16 words.')
   }
 
-  return Effect.succeed(Array.from(words, (word) => `"${word}"`).join(' OR '))
+  return Effect.succeed(words.map((word) => `"${word}"`).join(' OR '))
 }
 
-export const makeLogSearch = Effect.map(makeThreadLogIndex, ({ search, cached }) => {
+export const makeLogSearch = Effect.map(makeThreadLogIndex, ({ search }) => {
   const rank = Effect.fnUntraced(function* (
     thread: ThreadId,
     projection: LogProjection,
     expression: string,
     limit: number,
-    token?: string,
+    ranking?: { readonly order: ReadonlyArray<number>; readonly more: boolean },
   ) {
     const { counts, records } = projection
 
@@ -253,7 +255,6 @@ export const makeLogSearch = Effect.map(makeThreadLogIndex, ({ search, cached })
       projection.characters,
       expression,
       limit + 1,
-      token ? { token, projection } : undefined,
     )
 
     const matches = hits.slice(0, limit).flatMap(({ position, excerpt }) => {
@@ -262,7 +263,19 @@ export const makeLogSearch = Effect.map(makeThreadLogIndex, ({ search, cached })
       return record ? [preview(record, excerpt)] : []
     })
 
-    return { counts, events: matches, more: hits.length > limit }
+    if (!ranking) {
+      return { counts, events: matches, more: hits.length > limit }
+    }
+
+    const { order, more } = ranking
+
+    return {
+      counts,
+      events: matches.sort(
+        (left, right) => order.indexOf(left.sequence) - order.indexOf(right.sequence),
+      ),
+      more,
+    }
   })
 
   const query = Effect.fnUntraced(function* (
@@ -295,7 +308,7 @@ export const makeLogSearch = Effect.map(makeThreadLogIndex, ({ search, cached })
     return yield* rank(thread, projection, expression, limit)
   })
 
-  return { query, rank, cached }
+  return { query, rank }
 })
 
 export const makeThreadLog = Effect.map(makeLogSearch, (search) => search.query)

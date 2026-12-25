@@ -3,6 +3,7 @@ import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { Effect, FileSystem } from 'effect'
+import type { Scope } from 'effect'
 import type { SqlError } from 'effect/sql/SqlError'
 
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
@@ -46,12 +47,14 @@ export const open = <A, E>(
     Effect.provide(threadDatabaseWorkers(filename)),
   )
 
-export const withJournal = (
-  use: (read: ReadChanges, db: Database) => Effect.Effect<void, SqlError>,
-) =>
-  Effect.flatMap(seedCatalog, (filename) => open(filename, use)).pipe(
+export const withCatalog = <E>(use: (filename: string) => Effect.Effect<void, E, Scope.Scope>) =>
+  Effect.flatMap(seedCatalog, use).pipe(
     Effect.scoped,
     Effect.provide(BunFileSystem.layer),
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )
+
+export const withJournal = (
+  use: (read: ReadChanges, db: Database) => Effect.Effect<void, SqlError>,
+) => withCatalog((filename) => open(filename, use))

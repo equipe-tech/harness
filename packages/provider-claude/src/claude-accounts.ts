@@ -292,10 +292,17 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
         return
       }
 
-      const signedIn = yield* readAccount(spawner, command, pending).pipe(
-        Effect.map(Option.isSome),
+      const used = yield* fs.readDirectory(pending).pipe(
+        Effect.map((entries) => entries.length > 0),
         Effect.orElseSucceed(() => true),
       )
+
+      const signedIn =
+        used &&
+        (yield* readAccount(spawner, command, pending).pipe(
+          Effect.map(Option.isSome),
+          Effect.orElseSucceed(() => true),
+        ))
 
       yield* signedIn ? discard(pending) : fs.remove(pending, { recursive: true, force: true })
     }).pipe(Effect.ignore)

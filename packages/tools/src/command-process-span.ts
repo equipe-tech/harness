@@ -14,10 +14,7 @@ const peakRssBytes = (maxRSS: number) =>
 
 export type RecordLaunch = (launched: Result.Result<CommandProcess, ToolFailure>) => void
 
-export const traceCommandProcess = (
-  launch: { readonly cmd: string; readonly cwd: string; readonly tty?: boolean | undefined },
-  context: ToolContext,
-) =>
+export const traceCommandProcess = (tty: boolean | undefined, context: ToolContext) =>
   Effect.gen(function* () {
     const clock = yield* Clock.Clock
 
@@ -25,7 +22,7 @@ export const traceCommandProcess = (
       attributes: {
         threadId: context.threadId,
         toolCallId: context.toolCallId,
-        tty: launch.tty === true,
+        tty: tty === true,
       },
     })
 

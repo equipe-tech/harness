@@ -119,6 +119,9 @@ const pullState = ({ pullState: state, isDraft }: PullRequest) => {
   return isDraft ? 'Draft' : 'Open'
 }
 
+export const closedIssueState = (reason: string | null | undefined) =>
+  reason === 'NOT_PLANNED' || reason === 'DUPLICATE' ? 'NotPlanned' : 'Completed'
+
 const itemState = (item: Item): GitHubItemStatus['item'] => {
   const { number } = item
 
@@ -133,10 +136,7 @@ const itemState = (item: Item): GitHubItemStatus['item'] => {
   return {
     _tag: 'Issue',
     number,
-    state:
-      item.stateReason === 'NOT_PLANNED' || item.stateReason === 'DUPLICATE'
-        ? 'NotPlanned'
-        : 'Completed',
+    state: closedIssueState(item.stateReason),
   }
 }
 

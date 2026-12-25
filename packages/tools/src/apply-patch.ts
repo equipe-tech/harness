@@ -26,7 +26,7 @@ const description = `Send one raw text patch without fences or commentary. Use a
 *** Delete File: obsolete.txt
 *** End Patch
 
-Add: prefix all lines with +, even blanks. Delete: path only. Update: optional Move to, then chunks starting @@ or @@ <locator>. Prefix unique context with space, deletions with -, insertions with +. End of File anchors a chunk at EOF. Check files before retrying errors and verify changes.`
+Add: prefix all lines with +, even blanks. Delete: path only. Update: optional Move to, then chunks starting @@ or @@ <locator>. Context and - lines must be whole lines, however long. Prefix unique context with space, deletions with -, insertions with +. End of File anchors a chunk at EOF. Check files before retrying errors and verify changes.`
 
 const patchFailure = (error: unknown) => new ToolFailure({ message: fileErrorMessage(error) })
 

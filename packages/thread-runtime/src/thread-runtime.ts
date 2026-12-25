@@ -2,10 +2,10 @@ import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop, CommandSessionRecovery } from '@harness/agent-loop/agent-loop'
+import { canonicalDatabase } from '@harness/agent-loop/database-path'
 import { ModelSettings } from '@harness/agent-loop/model-provider'
 import {
   batchThreadLookup,
-  canonicalDatabase,
   threadDatabaseReader,
   threadDatabaseWriter,
 } from '@harness/agent-loop/thread-database'
@@ -264,15 +264,12 @@ const makeThreadCatalog = Effect.fnUntraced(function* (filename: string) {
         GROUP BY cwd ORDER BY cwd
       `.pipe(
         Effect.map((rows) => rows.map(({ cwd }) => cwd)),
-        Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),
+        Effect.mapError(onFindError),
       ),
     addProject: savedProjects.add,
     markRead: (id, sequence) =>
       markSavedThreadRead(sql, id, sequence).pipe(Effect.mapError(onUpdateError)),
-    find: (id) =>
-      find(id).pipe(
-        Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),
-      ),
+    find: (id) => find(id).pipe(Effect.mapError(onFindError)),
     openRunDirectories: settings.openRunDirectories.pipe(Effect.mapError(onFindError)),
     ensureSettingsEditable: (id) =>
       settings.ensureEditable(id).pipe(Effect.mapError(onSettingsError)),

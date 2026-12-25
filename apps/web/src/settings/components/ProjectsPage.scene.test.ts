@@ -1,6 +1,7 @@
 import { test } from 'bun:test'
 
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
 
 import { ProjectDetail, ProjectDetailEvents } from './ProjectDetail.ts'
 import { ProjectsPageNoDeps } from './ProjectsPage.ts'
@@ -59,4 +60,18 @@ test('keeps a confirmed rename through refresh without renaming a different sele
     .loaded('projects', [{ ...ledger, name: 'Other tab' }, atlas])
     .expect(HtmlLocator.role('button', { name: 'Other tab settings' }))
     .toExist()
+})
+
+test.each([
+  ['🚀 Launch', '🚀'],
+  ['🇧🇷 Ledger', '🇧🇷'],
+  ['atlas', 'A'],
+])('shows the whole first character of %s in its avatar', (name, shown) => {
+  const row = HtmlLocator.role('button', { name: `${name} settings` })
+
+  HtmlScene.start(ProjectsPageNoDeps, { live: true, project: null })
+    .loaded('defaults', { folder: '/work', host: 'desktop' })
+    .loaded('projects', [{ ...ledger, name }])
+    .expect(Locator.inside(row, Locator.className('avatar')))
+    .toHaveText(shown)
 })

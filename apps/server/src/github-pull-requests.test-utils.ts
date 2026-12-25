@@ -141,18 +141,18 @@ const spawnerFor = ({ respond }: ReturnType<typeof fakeGitHubCli>) =>
     }),
   )
 
+export type DecodedCall = {
+  readonly kind: string
+  readonly path: string
+  readonly input: unknown
+  readonly token: string | undefined
+}
+
 export const withGitHub = <A, E>(
   state: World,
   use: (context: {
     readonly service: GitHubPullRequests['Service']
-    readonly calls: Effect.Effect<
-      ReadonlyArray<{
-        readonly kind: string
-        readonly path: string
-        readonly input: unknown
-        readonly token: string | undefined
-      }>
-    >
+    readonly calls: Effect.Effect<ReadonlyArray<DecodedCall>>
   }) => Effect.Effect<A, E, Scope.Scope>,
 ) => {
   const cli = fakeGitHubCli(state)

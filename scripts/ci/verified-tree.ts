@@ -1,0 +1,145 @@
+#!/usr/bin/env bun
+import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { lstat, mkdir, readFile, readlink, writeFile } from 'node:fs/promises'
+import { dirname, join, relative } from 'node:path'
+
+import { installedPackages } from './installed-packages.ts'
+
+const git = (args: ReadonlyArray<string>, cwd = process.cwd()) => {
+  const result = Bun.spawnSync(['git', ...args], { cwd })
+
+  if (result.exitCode !== 0) {
+    throw new Error(`git ${args.join(' ')} failed: ${result.stderr.toString().trim()}`)
+  }
+
+  return result.stdout.toString()
+}
+
+const listFiles = (root: string) => {
+  const visible = ['ls-files', '--cached', '--others', '--exclude-standard', '-z']
+
+  const ignoredSources = [
+    'ls-files',
+    '--others',
+    '-z',
+    ...['node_modules', 'dist', '*.tsbuildinfo', '.DS_Store'].flatMap((name) => ['-x', name]),
+    '--',
+    'apps',
+    'packages',
+    'scripts',
+    'dev',
+  ]
+
+  const listed = [visible, ignoredSources].flatMap((args) => git(args, root).split('\0'))
+
+  return [...new Set(listed)].filter((path) => path !== '').toSorted()
+}
+
+const readEntry = async (root: string, path: string) => {
+  const absolute = join(root, path)
+
+  const stats = await lstat(absolute).catch(() => undefined)
+
+  if (stats === undefined) {
+    return []
+  }
+
+  const content = stats.isSymbolicLink()
+    ? ['link', await readlink(absolute)]
+    : stats.isFile()
+      ? [
+          'file',
+          createHash('sha256')
+            .update(await readFile(absolute))
+            .digest('hex'),
+        ]
+      : ['other', '']
+
+  return [{ content: [path, ...content], changedAt: [path, stats.ino, stats.ctimeMs] }]
+}
+
+const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+
+const takeSnapshot = async (command: ReadonlyArray<string>) => {
+  const root = git(['rev-parse', '--show-toplevel']).trimEnd()
+
+  const read = await Promise.all(listFiles(root).map((path) => readEntry(root, path)))
+
+  const entries = read.flat()
+
+  const key = digest([
+    Bun.version,
+    process.platform,
+    process.arch,
+    relative(root, process.cwd()),
+    command,
+    installedPackages(root),
+    entries.map(({ content }) => content),
+  ])
+
+  return {
+    record: join(root, '.cache/verified-trees', key),
+    changes: digest(entries.map(({ changedAt }) => changedAt)),
+  }
+}
+
+type Snapshot = Awaited<ReturnType<typeof takeSnapshot>>
+
+const warn = (cause: unknown) => {
+  console.warn(`Could not reuse or record this verification: ${String(cause)}`)
+
+  return undefined
+}
+
+const recordPass = async (command: ReadonlyArray<string>, before: Snapshot) => {
+  const after = await takeSnapshot(command)
+
+  if (after.record === before.record && after.changes === before.changes) {
+    await mkdir(dirname(before.record), { recursive: true })
+
+    await writeFile(before.record, '')
+  }
+}
+
+const run = async (command: ReadonlyArray<string>) => {
+  const child = Bun.spawn([...command], { stdio: ['inherit', 'inherit', 'inherit'] })
+  const interrupt = () => child.kill('SIGINT')
+  const terminate = () => child.kill('SIGTERM')
+
+  process.on('SIGINT', interrupt)
+
+  process.on('SIGTERM', terminate)
+
+  const exitCode = await child.exited
+
+  process.off('SIGINT', interrupt)
+
+  process.off('SIGTERM', terminate)
+
+  return exitCode
+}
+
+const verify = async (command: ReadonlyArray<string>) => {
+  if (process.env.CI || process.env.HARNESS_FRESH_CHECKS) {
+    return await run(command)
+  }
+
+  const before = await takeSnapshot(command).catch(warn)
+
+  if (before !== undefined && existsSync(before.record)) {
+    console.log('ok   these files already passed (HARNESS_FRESH_CHECKS=1 runs the checks again)')
+
+    return 0
+  }
+
+  const exitCode = await run(command)
+
+  if (exitCode === 0 && before !== undefined) {
+    await recordPass(command, before).catch(warn)
+  }
+
+  return exitCode
+}
+
+process.exitCode = await verify(process.argv.slice(2))

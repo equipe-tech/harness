@@ -1,10 +1,10 @@
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import { DateTime, Effect, Layer, Option, Redacted, Schema } from 'effect'
-import { Base64Url } from 'effect/encoding'
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http'
 import { TestClock } from 'effect/testing'
 
+import { jwt } from './chatgpt-auth.fixture.ts'
 import { ChatGptAuth } from './chatgpt-auth.ts'
 import { CredentialLock } from './credential-lock.ts'
 import { ChatGptAccountId, ChatGptCredential, CredentialStore } from './credential-store.ts'
@@ -35,20 +35,13 @@ const credential = Redacted.make(
   }),
 )
 
-export const accessToken = (accountId: string) =>
-  `header.${Base64Url.encode(
-    JSON.stringify({
-      'https://api.openai.com/auth': { chatgpt_account_id: accountId },
-    }),
-  )}.signature`
-
 export const addAccount = Effect.fnUntraced(function* (accountId: string, expiresAt = 3_600_000) {
   const store = yield* CredentialStore
 
   yield* store.set(
     ChatGptCredential.make({
       accountId: ChatGptAccountId.make(accountId),
-      accessToken: Redacted.make(accessToken(accountId)),
+      accessToken: Redacted.make(jwt(accountId)),
       refreshToken: Redacted.make(`${accountId}-refresh`),
       expiresAt: DateTime.toUtc(DateTime.makeUnsafe(expiresAt)),
     }),
