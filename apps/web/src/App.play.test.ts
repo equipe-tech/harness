@@ -1015,6 +1015,20 @@ test('requests no read for a result behind the Inbox overview and one once its t
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
+test('acknowledges only the finished sequence while the conversation stays visible', async () => {
+  await Effect.gen(function* () {
+    const { play, frames, acknowledged } = yield* runningConversation
+
+    expect(acknowledged).toEqual([])
+
+    yield* Queue.offer(frames, snapshot)
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    expect(acknowledged).toEqual([{ id, sequence: 12 }])
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
 test('retries a transient read acknowledgement without another snapshot', async () => {
   const attempts: Array<number> = []
 
