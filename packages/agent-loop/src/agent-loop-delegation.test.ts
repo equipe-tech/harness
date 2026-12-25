@@ -109,7 +109,7 @@ test('parks the run for delegated tasks and continues it with each worker result
       expect(projectThreadStatus(parked, 0, false)).toMatchObject({ status: 'Running' })
 
       if (files === undefined || tests === undefined) {
-        return
+        throw new Error('Expected two delegated tasks.')
       }
 
       yield* loop.submit(files.worker, files.task, 'Interrupt', taskInputId(files.toolCallId))
@@ -246,7 +246,7 @@ test('resumes on the answer at once while the task of the same response is still
       expect(projectPendingCalls(answered)).toMatchObject([{ toolCallId: 'task-files' }])
 
       if (files === undefined) {
-        return
+        throw new Error('Expected a delegated task.')
       }
 
       yield* loop.submit(
