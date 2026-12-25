@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test'
-import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider, ProviderError } from '@harness/agent-loop/model-provider'
@@ -8,13 +7,10 @@ import type { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import { AttachmentId } from '@harness/contracts/input-attachment'
-import {
-  ThreadLockError,
-  threadRunIsLive,
-  trackThreadRun,
-  withThreadLock,
-} from '@harness/thread-runtime/thread-runtime'
+import type { ThreadOwner, ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
+import { ThreadLockError, makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Fiber, Layer, Option, Result, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
 
 import {
   assistantText,
@@ -23,7 +19,7 @@ import {
   scriptedProvider,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { pollUntil, run, threadProject } from './scenario.test-utils.ts'
+import { pollUntil, run, serve, threadProject } from './scenario.test-utils.ts'
 import { savedEvents } from './thread-attempt.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 
@@ -46,37 +42,43 @@ const provider = scriptedProvider([
   () => Stream.make(assistantText('Collected the cell.'), responseEnded()),
 ])
 
-const settled = (
-  database: string,
-  id: ThreadId,
-  done: (events: Effect.Success<ReturnType<ThreadStore['Service']['read']>>) => boolean,
+const executionThread = (
+  providerLayer: typeof provider.layer,
+  decorate?: (id: ThreadId, owner: ThreadOwner) => ThreadOwner,
 ) =>
-  pollUntil(
-    Effect.all([savedEvents(database, id), threadRunIsLive(database, id)]),
-    ([events, live]) => !live && done(events),
-  ).pipe(Effect.map(([events]) => events))
-
-const executionThread = (providerLayer: typeof provider.layer, track?: typeof trackThreadRun) =>
   Effect.gen(function* () {
-    const { fs, directory, database, id } = yield* threadProject
+    const { database, id } = yield* threadProject
+    const authority = yield* makeThreadAuthority
+
+    const service: ThreadAuthority = decorate
+      ? {
+          ...authority,
+          get revision() {
+            return authority.revision
+          },
+          withOwnership: (thread, use) =>
+            authority.withOwnership(thread, (owner) => use(decorate(thread, owner))),
+        }
+      : authority
 
     const execution = Context.get(
       yield* Layer.build(
-        threadExecutionLayer(
-          database,
-          () => providerLayer,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          track,
-        ).pipe(Layer.provide(BunServices.layer)),
+        threadExecutionLayer(database, service, () => providerLayer).pipe(
+          Layer.provide(BunServices.layer),
+        ),
       ),
       ThreadExecution,
     )
 
-    return { fs, directory, database, id, execution }
+    const settled = (
+      done: (events: Effect.Success<ReturnType<ThreadStore['Service']['read']>>) => boolean,
+    ) =>
+      pollUntil(
+        Effect.all([savedEvents(database, id), authority.isLive(id)]),
+        ([events, live]) => !live && done(events),
+      ).pipe(Effect.map(([events]) => events))
+
+    return { authority, id, execution, settled }
   })
 
 const scenario = Effect.gen(function* () {
@@ -92,15 +94,13 @@ const scenario = Effect.gen(function* () {
     })),
   ).pipe(Layer.provide(provider.layer))
 
-  const { database, id, execution } = yield* executionThread(vision)
+  const { authority, id, execution, settled } = yield* executionThread(vision)
 
   yield* execution.submit({ id, inputId: InputId.make('start-cell'), text: 'Start the cell.' })
 
-  const failed = yield* settled(database, id, (events) =>
-    events.some((event) => event._tag === 'RunPaused'),
-  )
+  const failed = yield* settled((events) => events.some((event) => event._tag === 'RunPaused'))
 
-  const terminal = yield* withThreadLock(database, id, Effect.void).pipe(Effect.result)
+  const terminal = yield* authority.withOwnership(id, () => Effect.void).pipe(Effect.result)
 
   const rejected = yield* execution
     .submit({
@@ -111,11 +111,11 @@ const scenario = Effect.gen(function* () {
     })
     .pipe(Effect.result)
 
-  yield* settled(database, id, () => true)
+  yield* settled(() => true)
 
   yield* execution.submit({ id, inputId: InputId.make('collect-cell'), text: 'Collect it.' })
 
-  const finished = yield* settled(database, id, (events) => Option.isNone(activeRun(events)))
+  const finished = yield* settled((events) => Option.isNone(activeRun(events)))
 
   return { failed, terminal, rejected, finished }
 })
@@ -142,7 +142,7 @@ test('keeps a failed browser run and its cells until the next send resumes it', 
   expect(finished.at(-1)?._tag).toBe('RunEnded')
 })
 
-test('rejects a retained run’s next send when activity cannot open and accepts a later send', async () => {
+test('rejects a retained run’s next send when tracking fails and accepts a later send', async () => {
   const provider = scriptedProvider([
     () => Stream.fail(new ProviderError({ reason: 'InvalidRequest', message: 'Fixture failure.' })),
     () => Stream.make(assistantText('Resumed.'), responseEnded()),
@@ -150,32 +150,30 @@ test('rejects a retained run’s next send when activity cannot open and accepts
 
   await run(
     Effect.gen(function* () {
-      const { fs, directory, database, id, execution } = yield* executionThread(provider.layer)
+      let attempts = 0
 
-      const activity = join(
-        directory,
-        'thread-locks',
-        `${new Bun.CryptoHasher('sha256').update(id).digest('hex')}.lock.active`,
+      const { authority, id, execution, settled } = yield* executionThread(
+        provider.layer,
+        (threadId, owner) => ({
+          trackRun: (run) =>
+            ++attempts === 2
+              ? Effect.fail(new ThreadLockError({ threadId, reason: 'Unavailable' }))
+              : owner.trackRun(run),
+        }),
       )
 
       yield* execution.submit({ id, inputId: InputId.make('pause'), text: 'Pause.' })
 
-      yield* settled(database, id, (events) => events.at(-1)?._tag === 'RunPaused')
-
-      yield* fs.remove(activity)
-
-      yield* fs.makeDirectory(activity)
+      yield* settled((events) => events.at(-1)?._tag === 'RunPaused')
 
       const failed = yield* execution
         .submit({ id, inputId: InputId.make('unavailable'), text: 'Resume.' })
         .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }))
 
       yield* pollUntil(
-        withThreadLock(database, id, Effect.void).pipe(Effect.result),
+        authority.withOwnership(id, () => Effect.void).pipe(Effect.result),
         Result.isSuccess,
       )
-
-      yield* fs.remove(activity)
 
       const receipt = yield* execution
         .submit({ id, inputId: InputId.make('recovered'), text: 'Resume now.' })
@@ -191,7 +189,7 @@ test('rejects a retained run’s next send when activity cannot open and accepts
   )
 })
 
-test('rejects buffered input and accepts the next send when a paused run fails to release its activity lock', async () => {
+test('rejects buffered input and accepts the next send when tracking fails after a pause', async () => {
   const provider = scriptedProvider([
     () => Stream.fail(new ProviderError({ reason: 'InvalidRequest', message: 'Fixture failure.' })),
     () => Stream.make(assistantText('Resumed.'), responseEnded()),
@@ -200,22 +198,25 @@ test('rejects buffered input and accepts the next send when a paused run fails t
   const registered = Deferred.makeUnsafe<void>()
   const release = Deferred.makeUnsafe<void>()
 
-  const track: typeof trackThreadRun = (database, threadId, run) =>
-    trackThreadRun(database, threadId, run).pipe(
-      Effect.tap(() =>
-        Effect.gen(function* () {
-          if (yield* Deferred.succeed(registered, undefined)) {
-            yield* Deferred.await(release)
-
-            return yield* new ThreadLockError({ threadId, reason: 'Unavailable' })
-          }
-        }),
-      ),
-    )
-
   await run(
     Effect.gen(function* () {
-      const { database, id, execution } = yield* executionThread(provider.layer, track)
+      const { id, execution, settled } = yield* executionThread(
+        provider.layer,
+        (threadId, owner) => ({
+          trackRun: (run) =>
+            owner.trackRun(run).pipe(
+              Effect.tap(() =>
+                Effect.gen(function* () {
+                  if (yield* Deferred.succeed(registered, undefined)) {
+                    yield* Deferred.await(release)
+
+                    return yield* new ThreadLockError({ threadId, reason: 'Unavailable' })
+                  }
+                }),
+              ),
+            ),
+        }),
+      )
 
       yield* execution.submit({ id, inputId: InputId.make('pause'), text: 'Pause.' })
 
@@ -249,10 +250,50 @@ test('rejects buffered input and accepts the next send when a paused run fails t
 
       expect(receipt).toMatchObject({ _tag: 'Success', success: 'resume' })
 
-      const finished = yield* settled(database, id, (events) => Option.isNone(activeRun(events)))
+      const finished = yield* settled((events) => Option.isNone(activeRun(events)))
 
       expect(finished.at(-1)?._tag).toBe('RunEnded')
       expect(provider.requestAt(1).runId).toBe(provider.requestAt(0).runId)
     }),
   )
 })
+
+test('a paused coordinator remains owned but not running until the five-minute hold expires', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+
+      const provider = scriptedProvider([
+        () => Stream.fail(new ProviderError({ reason: 'InvalidRequest', message: 'Pause.' })),
+      ])
+
+      const execution = yield* serve(database, provider)
+      const { authority } = execution
+      const claim = authority.withOwnership(id, () => Effect.void)
+
+      yield* execution.submit({ id, inputId: InputId.make('first'), text: 'Start.' })
+
+      yield* Stream.runDrain(execution.follow({ id, after: 0, resume: false }))
+
+      yield* TestClock.testClockWith((clock) =>
+        TestClock.withLive(
+          pollUntil(
+            Effect.sync(() => clock.stateUnsafe()),
+            ({ timestamp, sleeps }) => sleeps.some(([at]) => at === timestamp + 300_000),
+          ),
+        ),
+      )
+
+      yield* TestClock.adjust('299 seconds')
+
+      expect(yield* execution.activeRuns).toBe(0)
+      expect(yield* authority.isLive(id)).toBe(false)
+      expect(yield* Effect.flip(claim)).toMatchObject({ reason: 'Busy' })
+
+      yield* TestClock.adjust('1 second')
+
+      yield* TestClock.withLive(pollUntil(Effect.result(claim), Result.isSuccess))
+
+      expect((yield* savedEvents(database, id)).at(-1)).toMatchObject({ _tag: 'RunPaused' })
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Console, Effect, FileSystem, Queue, Stream } from 'effect'
 
 import { workspaceCatalogTables } from '../../../packages/agent-loop/src/workspace-catalog.fixture.ts'
@@ -122,7 +123,7 @@ const benchmark = Effect.gen(function* () {
     return { workspaceMs, taskMs: performance.now() - taskStart }
   }).pipe(
     Effect.scoped,
-    Effect.provide(localWorkspace(filename)),
+    Effect.provide(localWorkspace(filename, yield* makeThreadAuthority)),
     Effect.provide(ThreadStore.sqlite(filename)),
     Effect.provide(threadDatabaseWorkers(filename, (url) => new Probe(url))),
   )

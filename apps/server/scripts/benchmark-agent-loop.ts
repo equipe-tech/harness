@@ -5,6 +5,8 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { makeProjectPrompt } from '@harness/thread-runtime/project-prompt'
 import type { RunObserver } from '@harness/thread-runtime/run-observation'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Cause, Console, Effect, Exit, FileSystem, Layer } from 'effect'
 import { Statement } from 'effect/sql'
 
@@ -242,6 +244,7 @@ const checkpoint = (
 
 const turnServices = (
   database: string,
+  authority: ThreadAuthority,
   home: string,
   providers: (cwd: string) => ScriptedModel['layer'],
   observe: RunObserver['Service'],
@@ -251,6 +254,7 @@ const turnServices = (
 
     const services: TurnServices = {
       database,
+      authority,
       home,
       environment: yield* makeThreadEnvironment(database, providers, observe, home, loop),
     }
@@ -280,6 +284,7 @@ const createThread = (
 
 const benchmark = (
   database: string,
+  authority: ThreadAuthority,
   project: string,
   home: string,
   saved: SavedThreadState,
@@ -300,7 +305,7 @@ const benchmark = (
       observe: instruments.observe,
     }
 
-    const { threads, services } = yield* turnServices(database, home, providers, observe)
+    const { threads, services } = yield* turnServices(database, authority, home, providers, observe)
 
     if (saved.turns === 0) {
       yield* createThread(threads, project)
@@ -396,9 +401,11 @@ const program = Effect.gen(function* () {
           coldResume,
         )
 
-  yield* benchmark(database, project, home, saved, group).pipe(
+  const authority = yield* makeThreadAuthority
+
+  yield* benchmark(database, authority, project, home, saved, group).pipe(
     Effect.provideService(Statement.CurrentTransformer, agentStatements.transformer),
-    Effect.provide(localWorkspace(database)),
+    Effect.provide(localWorkspace(database, authority)),
     Effect.provide(agentLoopWorkers(database, appends)),
     withCellWorker(cellWorker, join(root, 'bundle')),
     Effect.scoped,

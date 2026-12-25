@@ -7,7 +7,8 @@ import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId } from '@harness/contracts/ids'
-import { trackThreadRun } from '@harness/thread-runtime/thread-runtime'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Fiber, Layer, Queue, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -31,6 +32,7 @@ const nextCheck = TestClock.testClockWith((clock) =>
 test('a stalled version baseline allows the first detail, timed checks and a wake on recovery', () =>
   Effect.gen(function* () {
     const { database, id } = yield* threadProject
+    const authority = yield* makeThreadAuthority
     const replies = yield* Queue.unbounded<() => void>()
     let hold = false
 
@@ -88,7 +90,7 @@ test('a stalled version baseline allows the first detail, timed checks and a wak
       expect(yield* Queue.take(titles)).toBe('Ready')
     }).pipe(
       Effect.scoped,
-      Effect.provide(localWorkspace(database)),
+      Effect.provide(localWorkspace(database, authority)),
       Effect.provide(ThreadStore.sqlite(database)),
       Effect.provide(workers),
     )
@@ -99,19 +101,24 @@ test('a stalled version baseline allows the first detail, timed checks and a wak
     Effect.runPromise,
   ))
 
-const settledMonitor = Effect.fnUntraced(function* (filename: string, sources: MeterSources) {
+const settledMonitor = Effect.fnUntraced(function* (
+  filename: string,
+  sources: MeterSources,
+  authority: ThreadAuthority,
+) {
   const database = yield* serverDatabase(filename).pipe(
     Effect.filterOrFail((db) => db !== undefined),
   )
 
   const changed = yield* database.trackVersions
 
-  return yield* makeIdleThreads(filename, Effect.succeed(changed), sources)
+  return yield* makeIdleThreads(authority.running, Effect.succeed(changed), sources)
 })
 
 test('quiet watches skip thread reads until an external commit, a branch change or a quota change', () =>
   Effect.gen(function* () {
     const { fs, cwd, id, database: filename } = yield* threadProject
+    const authority = yield* makeThreadAuthority
 
     const head = (name: string) =>
       fs.writeFileString(join(cwd, '.git', 'HEAD'), `ref: refs/heads/${name}\n`)
@@ -146,7 +153,7 @@ test('quiet watches skip thread reads until an external commit, a branch change 
 
       const reader = yield* makeThreadWatchReads({
         ...workspace,
-        idleThread: (yield* settledMonitor(filename, sources)).subscribe,
+        idleThread: (yield* settledMonitor(filename, sources, authority)).subscribe,
         revision: (thread) =>
           Queue.offer(requested, thread).pipe(Effect.andThen(workspace.revision(thread))),
       })
@@ -210,7 +217,7 @@ test('quiet watches skip thread reads until an external commit, a branch change 
       expect(yield* tick).toEqual(['Updated', 'topic', undefined])
     }).pipe(
       Effect.scoped,
-      Effect.provide(localWorkspace(filename, undefined, sources)),
+      Effect.provide(localWorkspace(filename, authority, undefined, sources)),
       Effect.provide(ThreadStore.sqlite(filename)),
       Effect.provide(threadDatabaseWorkers(filename)),
     )
@@ -224,6 +231,7 @@ test('quiet watches skip thread reads until an external commit, a branch change 
 test('a move on the same branch updates the detail and watches the new checkout', () =>
   Effect.gen(function* () {
     const { fs, directory, cwd, id, database } = yield* threadProject
+    const authority = yield* makeThreadAuthority
     const moved = join(directory, 'moved')
 
     for (const path of [cwd, moved]) {
@@ -232,11 +240,14 @@ test('a move on the same branch updates the detail and watches the new checkout'
       yield* fs.writeFileString(join(path, '.git', 'HEAD'), 'ref: refs/heads/main\n')
     }
 
-    const workspace = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+    const workspace = yield* WorkspaceReader.pipe(
+      Effect.provide(localWorkspace(database, authority)),
+    )
+
     const changes = makeThreadChanges()
 
     const { subscribe } = yield* makeIdleThreads(
-      database,
+      authority.running,
       Effect.succeed(Effect.succeed(false)),
       noMeterSources,
     )
@@ -268,9 +279,10 @@ test('a move on the same branch updates the detail and watches the new checkout'
     Effect.runPromise,
   ))
 
-test('one clock serves both tabs and checks the run activity lock without a database write', () =>
+test('one clock serves both tabs and checks run activity without a database write', () =>
   Effect.gen(function* () {
     const { database, id } = yield* threadProject
+    const authority = yield* makeThreadAuthority
 
     yield* Effect.gen(function* () {
       const store = yield* ThreadStore
@@ -302,10 +314,10 @@ test('one clock serves both tabs and checks the run activity lock without a data
         expect(yield* other).toBe('Failed')
         expect(yield* nextCheck).toBe(1)
 
-        const during = yield* trackThreadRun(
-          database,
-          id,
-          check.pipe(Effect.andThen(Effect.all([active, other], { concurrency: 2 }))),
+        const during = yield* authority.withOwnership(id, (owner) =>
+          owner.trackRun(
+            check.pipe(Effect.andThen(Effect.all([active, other], { concurrency: 2 }))),
+          ),
         )
 
         expect(during).toEqual(['Running', 'Running'])
@@ -316,7 +328,7 @@ test('one clock serves both tabs and checks the run activity lock without a data
       expect(yield* active).toBe('Failed')
     }).pipe(
       Effect.scoped,
-      Effect.provide(localWorkspace(database)),
+      Effect.provide(localWorkspace(database, authority)),
       Effect.provide(ThreadStore.sqlite(database)),
       Effect.provide(threadDatabaseWorkers(database)),
     )

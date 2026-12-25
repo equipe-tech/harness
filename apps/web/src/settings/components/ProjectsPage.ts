@@ -1,5 +1,4 @@
-import { FolderPath } from '@harness/contracts/project-folders'
-import { ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ProjectDefaults, ProjectSummary } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
@@ -12,9 +11,7 @@ import { fieldKeys } from '#components/Input'
 import { projectAvatar } from '#components/ProjectAvatar'
 
 import { SetDefaultFolder } from '../../projects/project-commands.ts'
-import { GetNewChat } from '../../queries/GetNewChat.ts'
 import { GetProjectDefaults } from '../../queries/GetProjectDefaults.ts'
-import { GetProjectNamingSettings } from '../../queries/GetProjectNamingSettings.ts'
 import { ListProjects } from '../../queries/ListProjects.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
 import { ProjectDetail } from './ProjectDetail.ts'
@@ -48,8 +45,6 @@ const ProjectsPageModel = Schema.Struct({
 })
 
 type ProjectsPageModel = typeof ProjectsPageModel.Type
-
-const isFolderPath = Schema.is(FolderPath)
 
 type ProjectList = AsyncResult.AsyncResult<ReadonlyArray<ProjectSummary>, WorkspaceError>
 
@@ -225,13 +220,7 @@ const missingProjectText = (projects: ProjectList) => {
   return AsyncResult.isSuccess(projects) ? 'This project is no longer listed.' : null
 }
 
-const detailPage = (
-  h: Html.H<Message>,
-  path: string,
-  projects: ProjectList,
-  live: boolean,
-  threads: ReadonlyArray<ThreadSummary>,
-) => {
+const detailPage = (h: Html.H<Message>, path: string, projects: ProjectList, live: boolean) => {
   const project = AsyncResult.isSuccess(projects)
     ? projects.value.find((entry) => entry.path === path)
     : undefined
@@ -252,7 +241,7 @@ const detailPage = (
       ? h.ul.class('settings-rows').children(statusRow(h, missingProjectText(projects)))
       : ProjectDetail(h, {
           key: project.path,
-          props: { live, project, refreshing: projects.waiting, threads },
+          props: { live, project, refreshing: projects.waiting },
           onEmit: {
             RenamedProject: ({ project: change }) => ProjectsPageMessage.ChangedProject({ change }),
             RemovedProject: () =>
@@ -279,16 +268,6 @@ const queries = {
     onChange: (result: ProjectList) =>
       result.waiting ? undefined : ProjectsPageMessage.RefreshedProjects(),
   },
-  naming: {
-    query: GetProjectNamingSettings,
-    dropPrevious: true as const,
-    args: ({ props }: ProjectInput) =>
-      isFolderPath(props.project) ? { project: props.project } : undefined,
-  },
-  choices: {
-    query: GetNewChat,
-    args: ({ props }: ProjectInput) => (props.project === null ? undefined : {}),
-  },
 }
 
 export const ProjectsPageNoDeps = Html.component({
@@ -296,7 +275,6 @@ export const ProjectsPageNoDeps = Html.component({
   props: Schema.Struct({
     live: Schema.Boolean,
     project: Schema.NullOr(Schema.String),
-    threads: Schema.optionalKey(Schema.Array(ThreadSummary)),
   }),
   model: ProjectsPageModel,
   message: ProjectsPageMessage,
@@ -346,7 +324,7 @@ export const ProjectsPageNoDeps = Html.component({
     const projects = currentProjects(h.queries.projects, model.pending, h.props.project)
 
     if (h.props.project !== null) {
-      return detailPage(h, h.props.project, projects, h.props.live, h.props.threads ?? [])
+      return detailPage(h, h.props.project, projects, h.props.live)
     }
 
     return h.div
@@ -364,12 +342,8 @@ export const ProjectsPageNoDeps = Html.component({
 
 export const ProjectsPage = ProjectsPageNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(
-      GetProjectDefaults.layer,
-      ListProjects.layer,
-      SetDefaultFolder.layer,
-      GetProjectNamingSettings.layer,
-      GetNewChat.layer,
-    ).pipe(Layer.provide(WorkspaceClient.layer)),
+    Layer.mergeAll(GetProjectDefaults.layer, ListProjects.layer, SetDefaultFolder.layer).pipe(
+      Layer.provide(WorkspaceClient.layer),
+    ),
   ),
 )

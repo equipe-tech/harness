@@ -76,7 +76,9 @@ test('links a queued request to its sending thread even in Zen without a user bu
       },
     ],
   })
-    .expect(HtmlLocator.role('link', { name: 'Request from thread api&v2' }))
+    .expect(HtmlLocator.role('button', { name: 'Request from thread api&v2' }))
+    .toHaveAttribute('aria-expanded', 'true')
+    .expect(HtmlLocator.role('link', { name: 'Open thread' }))
     .toHaveAttribute('href', '?thread=api%26v2')
     .expect(Locator.text('Queued'))
     .toExist()

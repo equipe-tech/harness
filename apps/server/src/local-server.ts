@@ -19,6 +19,7 @@ import {
   runtimeToolDefinitions,
   ThreadCatalog,
   threadCatalogLayer,
+  makeThreadAuthority,
 } from '@harness/thread-runtime/thread-runtime'
 import {
   Config,
@@ -35,7 +36,6 @@ import {
 import type { PlatformError } from 'effect'
 
 import { sessionKeyLength } from './browser-session.ts'
-import { CoordinationStore } from './coordination-settings.ts'
 import { GitHubConnection } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
 import { GitHubPullRequests } from './github-pull-requests.ts'
@@ -43,10 +43,10 @@ import { GitHubRepositories } from './github-repositories.ts'
 import { keepAwake } from './keep-awake.ts'
 import { localDatabase } from './local-connection.ts'
 import { mentionSourcesLayer } from './mention-sources.ts'
+import { NamingStore } from './naming-settings.ts'
 import { readPrivateFile, requirePrivateDirectory } from './private-file.ts'
 import { ProjectCreation } from './project-creation.ts'
 import { localProjectFolders } from './project-folders.ts'
-import { ProjectNamingStore } from './project-naming-settings.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { makeUsageSync } from './provider-usage-sync.ts'
 import { pullRequestsLayer } from './pull-request-service.ts'
@@ -63,9 +63,10 @@ import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
 import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
 import { threadDeletionLayer } from './thread-deletion.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import { ThreadGroupStore } from './thread-group-store.ts'
 import { ThreadLifecycleStore } from './thread-lifecycle.ts'
 import { automaticThreadTitle } from './thread-naming.ts'
-import type { ProjectNameSuggestion } from './thread-naming.ts'
+import type { NameSuggestion } from './thread-naming.ts'
 import { ThreadOrganization, threadOrganizationLayer } from './thread-organization.ts'
 import { makeThreadRequests } from './thread-requests.ts'
 import { WorkspaceMaintenance } from './workspace-maintenance.ts'
@@ -212,15 +213,16 @@ const serve = Effect.fnUntraced(function* (
   const catalogContext = yield* Layer.build(threadCatalogLayer(database))
   const catalog = Layer.succeedContext(catalogContext)
 
-  const requests = yield* makeThreadRequests(database)
+  const authority = yield* makeThreadAuthority
+  const requests = yield* makeThreadRequests(database, authority)
 
-  const namingContext = yield* Layer.build(ProjectNamingStore.sqlite(database))
+  const namingContext = yield* Layer.build(NamingStore.sqlite(database))
   const naming = Layer.succeedContext(namingContext)
-  const namingStore = Context.get(namingContext, ProjectNamingStore)
+  const namingStore = Context.get(namingContext, NamingStore)
   const suggestWorkspaceName = makeWorkspaceNaming(namingProviders)
 
-  const suggest: ProjectNameSuggestion = (project, request) =>
-    namingStore.get(project).pipe(
+  const suggest: NameSuggestion = (request) =>
+    namingStore.get.pipe(
       Effect.flatMap(({ automaticTitles, namingModel }) =>
         request.kind === 'branch' || automaticTitles
           ? suggestWorkspaceName({ ...request, namingModel })
@@ -246,11 +248,11 @@ const serve = Effect.fnUntraced(function* (
     ),
   )
 
-  const archive = threadArchiveLayer(database).pipe(
+  const archive = threadArchiveLayer(authority).pipe(
     Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
   )
 
-  const deletion = threadDeletionLayer(database).pipe(
+  const deletion = threadDeletionLayer(authority).pipe(
     Layer.provide([
       catalog,
       Layer.succeedContext(reclaim),
@@ -265,13 +267,13 @@ const serve = Effect.fnUntraced(function* (
 
   const execution = threadExecutionLayer(
     database,
+    authority,
     providers,
     catalog,
     homedir(),
     titleOnHandoff,
     tools.loop,
     { models, usage },
-    undefined,
     worktrees.recovery,
     requests.service,
   ).pipe(
@@ -304,19 +306,19 @@ const serve = Effect.fnUntraced(function* (
       serviceStatus(database).pipe(Effect.provide(BunServices.layer)),
       trace.latestVitals,
     ),
-    workspace: localWorkspace(database, catalog, { models, tools, accounts, usage }),
+    workspace: localWorkspace(database, authority, catalog, { models, tools, accounts, usage }),
     folders,
     naming,
     memory: Layer.succeed(WorkspaceMemory, threads.memory),
-    lifecycle: ThreadLifecycleStore.layer(database),
-    coordination: CoordinationStore.sqlite(database),
+    lifecycle: ThreadLifecycleStore.layer(database, authority),
+    threadGroups: ThreadGroupStore.sqlite(database),
     sources: mentionSourcesLayer(homedir()).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
     ),
     execution: Layer.succeed(ThreadExecution, Context.get(runtime, ThreadExecution)),
     creation: Layer.succeed(ThreadCreation, Context.get(runtime, ThreadCreation)),
     archive: Layer.succeed(ThreadArchive, Context.get(runtime, ThreadArchive)),
-    maintenance: WorkspaceMaintenance.layer(database).pipe(
+    maintenance: WorkspaceMaintenance.layer(authority).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
     ),
     deletion,
@@ -327,7 +329,7 @@ const serve = Effect.fnUntraced(function* (
       Layer.provide([folders, catalog, BunServices.layer]),
     ),
     previews: GitHubPreviews.layer.pipe(Layer.provide([catalog, BunServices.layer])),
-    pullRequests: pullRequestsLayer(database).pipe(
+    pullRequests: pullRequestsLayer(database, authority).pipe(
       Layer.provide([
         GitHubPullRequests.layer.pipe(Layer.provide(BunServices.layer)),
         BunServices.layer,

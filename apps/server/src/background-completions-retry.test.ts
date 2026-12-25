@@ -4,9 +4,9 @@ import { expect, test } from 'bun:test'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { RunId, ToolCallId } from '@harness/contracts/ids'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
-import { withThreadLock } from '@harness/thread-runtime/thread-runtime'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { CommandSessions } from '@harness/tools/command-sessions'
-import { Array as Arr, Context, Deferred, Effect, FileSystem, Layer, Queue, Stream } from 'effect'
+import { Array as Arr, Context, Deferred, Effect, Layer, Queue, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import {
@@ -47,6 +47,7 @@ test('delivers an exit and follow-up once after four failed writes without delay
       const secondExit = yield* Deferred.make<number>()
 
       yield* makeBackgroundCompletions(database, sessions.background, {
+        authority: yield* makeThreadAuthority,
         owned: () => false,
         submit: ({ id: thread }) =>
           Queue.offer(resumed, thread).pipe(
@@ -153,7 +154,7 @@ test('delivers an exit and follow-up once after four failed writes without delay
 test('retries a busy start with the saved input until the loop accepts it exactly once', () =>
   run(
     Effect.gen(function* () {
-      const { database, cwd, id, fs } = yield* threadProject
+      const { database, cwd, id } = yield* threadProject
       const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
       const sessions = yield* CommandSessions
 
@@ -168,6 +169,7 @@ test('retries a busy start with the saved input until the loop accepts it exactl
       const blocked = yield* Deferred.make<string>()
 
       yield* makeBackgroundCompletions(database, sessions.background, {
+        authority: execution.authority,
         owned: () => false,
         changes: makeThreadChanges(),
         submit: (request) =>
@@ -177,10 +179,9 @@ test('retries a busy start with the saved input until the loop accepts it exactl
             const send = execution.submit(request)
 
             if (tries.length === 1) {
-              const result = yield* withThreadLock(database, id, Effect.result(send)).pipe(
-                Effect.provideService(FileSystem.FileSystem, fs),
-                Effect.orDie,
-              )
+              const result = yield* execution.authority
+                .withOwnership(id, () => Effect.result(send))
+                .pipe(Effect.orDie)
 
               if (result._tag === 'Failure') {
                 yield* Deferred.succeed(blocked, result.failure.reason)

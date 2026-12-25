@@ -4,7 +4,13 @@ import type { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
-import { badgeDot, badgeLabel, badgeStack, badgeStatus, stateIcons } from '../pull-request-label.ts'
+import {
+  badgeAttention,
+  badgeDot,
+  badgeLabel,
+  badgeStack,
+  stateIcons,
+} from '../pull-request-label.ts'
 import { titleParts } from '../pull-request-title.ts'
 
 export const pullRequestTitle = <M>(h: Html.H<M>, title: string) => {
@@ -47,8 +53,13 @@ export const rowPullRequest = <M>(h: Html.H<M>, badge: PullRequestBadge, numbere
 }
 
 export const composerPullRequest = <M>(h: Html.H<M>, badge: PullRequestBadge, opened: M) => {
-  const stack = badgeStack(badge)
-  const { tone, text } = badgeStatus(badge)
+  const attention = badgeAttention(badge)
+
+  if (attention === undefined) {
+    return undefined
+  }
+
+  const { tone, text } = attention
 
   return h.button
     .class('worker-badge pull-request-badge')
@@ -58,11 +69,16 @@ export const composerPullRequest = <M>(h: Html.H<M>, badge: PullRequestBadge, op
     })
     .on('click', opened)
     .children(
-      pullRequestState(h, badge.state),
-      h.span.class('pull-request-number').children(`#${badge.number}`),
-      stack !== undefined && h.span.class('pull-request-count').children(stack),
-      h.span.class('page-dot').attrs({ 'data-tone': tone, 'aria-hidden': 'true' }),
-      h.span.children(text),
+      h.span
+        .class('worker-count')
+        .children(
+          h.span
+            .class('page-tone')
+            .attr('data-tone', tone)
+            .children(icon(h, stateIcons[badge.state])),
+          `#${badge.number} · ${text}`,
+        ),
+      icon(h, 'chevronRight'),
     )
 }
 

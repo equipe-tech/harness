@@ -5,7 +5,7 @@ import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
 import { makeThreadLifecycle } from '@harness/thread-runtime/thread-lifecycle'
-import { trackThreadRun, withThreadLock } from '@harness/thread-runtime/thread-runtime'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer } from 'effect'
 import { Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
@@ -19,37 +19,38 @@ const accepted = { _tag: 'InputAccepted', inputId: InputId.make('input'), runId 
 const progress = { _tag: 'ProviderAccountChanged', runId } as const
 const snooze = { _tag: 'Snooze', until: null, wakeOnResult: false } as const
 
-test('an indefinite snooze ends when the activity lock disappears without an event', () =>
+test('an indefinite snooze ends when the run stops without an event', () =>
   run(
     Effect.gen(function* () {
       const { database, id } = yield* threadProject
-      const { change } = makeThreadLifecycle(database)
+      const authority = yield* makeThreadAuthority
+      const { change } = makeThreadLifecycle(database, authority)
 
       yield* Effect.gen(function* () {
         const store = yield* ThreadStore
         const reader = yield* WorkspaceReader
 
-        const hidden = yield* trackThreadRun(
-          database,
-          id,
-          Effect.gen(function* () {
-            yield* store.append(id, accepted)
+        const hidden = yield* authority.withOwnership(id, (owner) =>
+          owner.trackRun(
+            Effect.gen(function* () {
+              yield* store.append(id, accepted)
 
-            const saved = yield* change({ id, sequence: 1, revision: null, change: snooze })
+              const saved = yield* change({ id, sequence: 1, revision: null, change: snooze })
 
-            yield* store.append(id, progress)
+              yield* store.append(id, progress)
 
-            expect(yield* wakeInterrupted(database)).toEqual([])
+              expect(yield* wakeInterrupted(database, authority)).toEqual([])
 
-            expect((yield* reader.readWorkspace()).threads).toMatchObject([
-              { id, status: 'Running', lifecycle: saved },
-            ])
+              expect((yield* reader.readWorkspace()).threads).toMatchObject([
+                { id, status: 'Running', lifecycle: saved },
+              ])
 
-            return saved
-          }),
+              return saved
+            }),
+          ),
         )
 
-        expect(yield* wakeInterrupted(database)).toEqual([id])
+        expect(yield* wakeInterrupted(database, authority)).toEqual([id])
 
         const { threads } = yield* reader.readWorkspace()
 
@@ -65,9 +66,9 @@ test('an indefinite snooze ends when the activity lock disappears without an eve
         ])
 
         expect(threads[0]?.lifecycle?.revision).not.toBe(hidden.revision)
-        expect(yield* wakeInterrupted(database)).toEqual([])
+        expect(yield* wakeInterrupted(database, authority)).toEqual([])
       }).pipe(
-        Effect.provide(localWorkspace(database)),
+        Effect.provide(localWorkspace(database, authority)),
         Effect.provide(ThreadStore.sqlite(database)),
         Effect.provide(threadDatabaseWorkers(database)),
       )
@@ -78,9 +79,13 @@ test('a parked wait and a previously paused quota stay snoozed despite later pro
   run(
     Effect.gen(function* () {
       const { database, id } = yield* threadProject
-      const { change } = makeThreadLifecycle(database)
+      const authority = yield* makeThreadAuthority
+      const { change } = makeThreadLifecycle(database, authority)
       const toolCallId = ToolCallId.make('wait')
-      const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+
+      const reader = yield* WorkspaceReader.pipe(
+        Effect.provide(localWorkspace(database, authority)),
+      )
 
       yield* ThreadStore.use((store) =>
         Effect.gen(function* () {
@@ -102,7 +107,7 @@ test('a parked wait and a previously paused quota stay snoozed despite later pro
 
           yield* change({ id, sequence: 3, revision: null, change: snooze })
 
-          expect(yield* wakeInterrupted(database)).toEqual([])
+          expect(yield* wakeInterrupted(database, authority)).toEqual([])
 
           yield* store.append(id, {
             _tag: 'RunPaused',
@@ -126,7 +131,7 @@ test('a parked wait and a previously paused quota stay snoozed despite later pro
 
           yield* store.append(id, progress)
 
-          expect(yield* wakeInterrupted(database)).toEqual([])
+          expect(yield* wakeInterrupted(database, authority)).toEqual([])
           expect((yield* reader.GetThread({ id })).lifecycle).toEqual(paused)
         }),
       ).pipe(Effect.provide(ThreadStore.sqlite(database)))
@@ -137,6 +142,7 @@ test('only a recorded failure newer than the snooze surfaces after a missed trig
   run(
     Effect.gen(function* () {
       const { database, id } = yield* threadProject
+      const authority = yield* makeThreadAuthority
 
       yield* TestClock.setTime(50)
 
@@ -149,14 +155,14 @@ test('only a recorded failure newer than the snooze surfaces after a missed trig
 
       yield* TestClock.setTime(100)
 
-      yield* makeThreadLifecycle(database).change({
+      yield* makeThreadLifecycle(database, authority).change({
         id,
         sequence: 2,
         revision: null,
         change: snooze,
       })
 
-      expect(yield* wakeInterrupted(database)).toEqual([])
+      expect(yield* wakeInterrupted(database, authority)).toEqual([])
 
       using db = new Database(database)
 
@@ -164,7 +170,7 @@ test('only a recorded failure newer than the snooze surfaces after a missed trig
 
       yield* TestClock.setTime(200)
 
-      expect(yield* wakeInterrupted(database)).toEqual([id])
+      expect(yield* wakeInterrupted(database, authority)).toEqual([id])
     }).pipe(Effect.provide(TestClock.layer())),
   ))
 
@@ -172,20 +178,21 @@ test('a newer snooze wins between the interrupted status read and wake', () =>
   run(
     Effect.gen(function* () {
       const { database, id } = yield* threadProject
+      const authority = yield* makeThreadAuthority
       const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
       let reads = 0
       let compared = false
 
       yield* store.append(id, accepted)
 
-      yield* makeThreadLifecycle(database).change({
+      yield* makeThreadLifecycle(database, authority).change({
         id,
         sequence: 1,
         revision: null,
         change: snooze,
       })
 
-      yield* trackThreadRun(database, id, store.append(id, progress))
+      yield* authority.withOwnership(id, (owner) => owner.trackRun(store.append(id, progress)))
 
       const reschedule: Statement.Transformer = (statement) => {
         const [text] = statement.compile()
@@ -201,11 +208,13 @@ test('a newer snooze wins between the interrupted status read and wake', () =>
         return Effect.succeed(statement)
       }
 
-      const changed = yield* wakeInterrupted(database).pipe(
+      const changed = yield* wakeInterrupted(database, authority).pipe(
         Effect.provideService(Statement.CurrentTransformer, reschedule),
       )
 
-      const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+      const reader = yield* WorkspaceReader.pipe(
+        Effect.provide(localWorkspace(database, authority)),
+      )
 
       expect(compared).toBe(true)
       expect(changed).toEqual([])
@@ -219,36 +228,46 @@ test('a newer snooze wins between the interrupted status read and wake', () =>
 
 const interruptedSnooze = Effect.gen(function* () {
   const { database, id } = yield* threadProject
+  const authority = yield* makeThreadAuthority
   const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
 
   yield* store.append(id, accepted)
 
-  yield* trackThreadRun(
-    database,
-    id,
-    makeThreadLifecycle(database).change({ id, sequence: 1, revision: null, change: snooze }),
+  yield* authority.withOwnership(id, (owner) =>
+    owner.trackRun(
+      makeThreadLifecycle(database, authority).change({
+        id,
+        sequence: 1,
+        revision: null,
+        change: snooze,
+      }),
+    ),
   )
 
-  return { database, id, store }
+  return { database, id, store, authority }
 })
 
 test('snoozing an interrupted thread holds until its run continues and stops again', () =>
   run(
     Effect.gen(function* () {
       const { database, id } = yield* threadProject
+      const authority = yield* makeThreadAuthority
       const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
-      const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+
+      const reader = yield* WorkspaceReader.pipe(
+        Effect.provide(localWorkspace(database, authority)),
+      )
 
       yield* store.append(id, accepted)
 
-      const saved = yield* makeThreadLifecycle(database).change({
+      const saved = yield* makeThreadLifecycle(database, authority).change({
         id,
         sequence: 1,
         revision: null,
         change: snooze,
       })
 
-      expect(yield* wakeInterrupted(database)).toEqual([])
+      expect(yield* wakeInterrupted(database, authority)).toEqual([])
 
       yield* store.append(id, {
         _tag: 'ThreadRequestClosed',
@@ -256,12 +275,12 @@ test('snoozing an interrupted thread holds until its run continues and stops aga
         status: 'completed',
       })
 
-      expect(yield* wakeInterrupted(database)).toEqual([])
+      expect(yield* wakeInterrupted(database, authority)).toEqual([])
       expect((yield* reader.GetThread({ id })).lifecycle).toEqual(saved)
 
-      yield* trackThreadRun(database, id, store.append(id, progress))
+      yield* authority.withOwnership(id, (owner) => owner.trackRun(store.append(id, progress)))
 
-      expect(yield* wakeInterrupted(database)).toEqual([id])
+      expect(yield* wakeInterrupted(database, authority)).toEqual([id])
       expect((yield* reader.GetThread({ id })).lifecycle).toMatchObject({ state: 'Active' })
     }),
   ))
@@ -269,17 +288,20 @@ test('snoozing an interrupted thread holds until its run continues and stops aga
 test('a snooze holds while a continuation owns the thread before its run becomes live', () =>
   run(
     Effect.gen(function* () {
-      const { database, id } = yield* interruptedSnooze
+      const { database, id, authority } = yield* interruptedSnooze
 
-      expect(yield* withThreadLock(database, id, wakeInterrupted(database))).toEqual([])
-      expect(yield* wakeInterrupted(database)).toEqual([id])
+      expect(
+        yield* authority.withOwnership(id, () => wakeInterrupted(database, authority)),
+      ).toEqual([])
+
+      expect(yield* wakeInterrupted(database, authority)).toEqual([id])
     }),
   ))
 
 test('a run that continued and parked before the wake stays snoozed', () =>
   run(
     Effect.gen(function* () {
-      const { database, id, store } = yield* interruptedSnooze
+      const { database, id, store, authority } = yield* interruptedSnooze
       const toolCallId = ToolCallId.make('later-wait')
       let reads = 0
 
@@ -304,12 +326,12 @@ test('a run that continued and parked before the wake stays snoozed', () =>
           : Effect.succeed(statement)
 
       expect(
-        yield* wakeInterrupted(database).pipe(
+        yield* wakeInterrupted(database, authority).pipe(
           Effect.provideService(Statement.CurrentTransformer, resume),
         ),
       ).toEqual([])
 
       expect(reads).toBe(2)
-      expect(yield* wakeInterrupted(database)).toEqual([])
+      expect(yield* wakeInterrupted(database, authority)).toEqual([])
     }),
   ))

@@ -1,5 +1,4 @@
 import type { InputId, ThreadId } from '@harness/contracts/ids'
-import { activePullRequest } from '@harness/contracts/pull-request'
 import type { LinkedPullRequest, ThreadEnvironment } from '@harness/contracts/pull-request'
 import { threadInputLength } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
@@ -12,9 +11,9 @@ import { changedDraft, savedDraftUpdates } from './app-saved-drafts.ts'
 import { composerThread } from './app-sheet.ts'
 import { AppMessage, idleStop } from './app-state.ts'
 import { FocusComposer } from './workspace/composer-field.ts'
-import { checkedOut } from './workspace/pull-request-action.ts'
+import { acceptsRequest, checkedOut } from './workspace/pull-request-action.ts'
 import type { AgentAction } from './workspace/pull-request-action.ts'
-import { agentPrompt, repeats } from './workspace/pull-request-prompts.ts'
+import { agentPrompt, checkPrompt, repeats } from './workspace/pull-request-prompts.ts'
 import { currentEnvironment, linkedByKey } from './workspace/pull-request-state.ts'
 import { blankDraft, pendingMessage } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
@@ -139,7 +138,27 @@ const targetsCheckout = (
 ) =>
   action === 'Create'
     ? checkedOut(pullRequests) === undefined
-    : linked?.current === true && activePullRequest(linked.pullRequest)
+    : linked !== undefined && acceptsRequest(action, linked)
+
+const requestedCheckFix = AppDef.update(
+  'RequestedCheckFix',
+  ($, { id, pullRequest, check, newInputId }) => {
+    const linked = linkedByKey($.model.pullRequests, id, pullRequest)
+
+    if (
+      linked === undefined ||
+      currentEnvironment($.model.pullRequests, id) === null ||
+      !writable($, id) ||
+      !acceptsRequest('Checks', linked)
+    ) {
+      return $.model
+    }
+
+    return linked.pullRequest.checkRuns.some((run) => run.id === check && run.state === 'Failing')
+      ? delivered($, id, checkPrompt(linked.pullRequest, check), newInputId)
+      : $.model
+  },
+)
 
 const requestedAgentAction = AppDef.update(
   'RequestedAgentAction',
@@ -165,5 +184,6 @@ const requestedComposerFocus = AppDef.update('RequestedComposerFocus', ($, { id 
 
 export const pullRequestAgentUpdates = {
   RequestedAgentAction: requestedAgentAction,
+  RequestedCheckFix: requestedCheckFix,
   RequestedComposerFocus: requestedComposerFocus,
 }

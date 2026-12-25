@@ -45,7 +45,7 @@ const seen = (
 }
 
 const commented = (body: string): Partial<PullRequestDetail> => ({
-  reviewers: [{ name: 'ayla', avatarUrl: null, state: 'ChangesRequested' }],
+  reviewers: [{ name: 'ayla', state: 'ChangesRequested' }],
   activity: [
     {
       _tag: 'Conversation',
@@ -54,7 +54,7 @@ const commented = (body: string): Partial<PullRequestDetail> => ({
       line: 14,
       resolved: false,
       outdated: false,
-      comments: [{ id: 'c', author: { login: 'ayla', avatarUrl: null }, body, at: 0 }],
+      comments: [{ id: 'c', author: 'ayla', body, at: 0 }],
       omitted: 0,
       at: 0,
     },
@@ -91,7 +91,7 @@ test.each([
       { checks: 'Pending', checkRuns: [...passed, check('d', 'Pending'), check('e', 'Pending')] },
       { detail: { autoMerge: { method: 'Squash' } } },
     ),
-    ['3 of 5 checks passed', 'Merges once checks pass', ['Cancel auto-merge']],
+    ['3 of 5 checks passed', 'Merges once checks pass', []],
   ],
   [
     'requested changes',
@@ -125,6 +125,72 @@ test.each([
       'It cannot merge until they are resolved',
       ['Ask agent to rebase'],
     ],
+  ],
+  [
+    'a comment with Markdown and hidden HTML',
+    seen(
+      { review: 'ChangesRequested', unresolved: 1 },
+      { detail: commented('<!-- finding -->\n**Round** the total once') },
+    ),
+    [
+      '1 review asks for changes',
+      'totals.ts:14 · “Round the total once”',
+      ['Send to agent', 'Reply'],
+    ],
+  ],
+  [
+    'conflicts, failing checks and requested changes together',
+    seen({
+      merge: 'Conflict',
+      checks: 'Failing',
+      review: 'ChangesRequested',
+      checkRuns: [...passed, check('lint', 'Failing')],
+    }),
+    [
+      'Conflicts with refactor/money-type, 1 of 4 checks failing and changes requested',
+      'It cannot merge until they are resolved',
+      ['Ask agent to rebase'],
+    ],
+  ],
+  [
+    'a workflow that needs approval beside a real failure',
+    seen({
+      checks: 'Failing',
+      checkRuns: [
+        ...passed,
+        { ...check('deploy', 'Failing'), reason: 'ActionRequired' },
+        { ...check('lint', 'Failing'), url: 'https://ci.test/lint' },
+      ],
+    }),
+    ['2 of 5 checks failing', 'deploy, lint', ['Fix CI', 'View logs']],
+  ],
+  [
+    'checks that only wait in the queue',
+    seen({
+      checks: 'Pending',
+      checkRuns: [...passed, { ...check('deploy', 'Pending'), reason: 'Queued' }],
+    }),
+    ['3 of 4 checks passed', '1 check queued', []],
+  ],
+  [
+    'checks that run while another waits in the queue',
+    seen({
+      checks: 'Pending',
+      checkRuns: [
+        ...passed,
+        check('test', 'Pending'),
+        { ...check('deploy', 'Pending'), reason: 'Queued' },
+      ],
+    }),
+    ['3 of 5 checks passed', '1 check running, 1 queued', []],
+  ],
+  [
+    'a workflow that needs approval',
+    seen({
+      checks: 'Failing',
+      checkRuns: [...passed, { ...check('deploy', 'Failing'), reason: 'ActionRequired' }],
+    }),
+    ['1 of 4 checks awaiting approval', 'deploy', ['Approve on GitHub']],
   ],
   [
     'a branch behind its base',
@@ -193,4 +259,33 @@ test('offers no write for a layer that the thread does not own', () => {
   expect(seen({}, other)[2]).toEqual([])
 
   expect(seen({ merge: 'Conflict' }, other)[2]).toEqual(['Open #236 in a new thread'])
+})
+
+test('sends an approval to the pull request instead of the address that a check reports', () => {
+  const subject = linked({
+    checks: 'Failing',
+    checkRuns: [
+      {
+        name: 'deploy',
+        state: 'Failing',
+        reason: 'ActionRequired',
+        url: 'https://ci.test/approve',
+      },
+    ],
+  })
+
+  const { steps } = pullRequestVerdict({
+    linked: subject,
+    owned: true,
+    detail: null,
+    hold: null,
+    repository: null,
+    merging: false,
+    now,
+    time: () => '14:02',
+  })
+
+  expect(steps.map(({ step }) => step)).toEqual([
+    { _tag: 'Logs', url: 'https://github.com/acme/app/pull/236' },
+  ])
 })

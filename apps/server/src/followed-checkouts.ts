@@ -2,7 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Clock, Effect, Equal, FileSystem, Semaphore } from 'effect'
 
-import type { executionActivity } from './execution-count.ts'
+import type { ExecutionActivity } from './execution-count.ts'
 import { readCheckout } from './git-checkout.ts'
 import type { PullRequestAudience } from './pull-request-audience.ts'
 import type { PullRequestRepositories } from './pull-request-repositories.ts'
@@ -15,13 +15,12 @@ type Sources = {
   readonly store: PullRequestStore
   readonly repositories: PullRequestRepositories
   readonly audience: PullRequestAudience
-  readonly activity: ReturnType<typeof executionActivity> | undefined
+  readonly activity: ExecutionActivity
   readonly moved: (checkout: ThreadCheckout) => void
 }
 
 const second = 1000
 const turnover = 5 * second
-const idle = new Set<ThreadId>()
 
 const changedRemotely = (before: ThreadCheckout, next: ThreadCheckout) =>
   before.head?.headBranch !== next.head?.headBranch ||
@@ -48,13 +47,13 @@ export const makeFollowedCheckouts = Effect.fnUntraced(function* ({
   let revision = 0
   let lastScan: number | undefined
 
-  const running = () => activity?.running ?? idle
+  const { running } = activity
 
   const read = (rows: ReadonlyArray<ThreadRow>) =>
     scanner.scan(rows).pipe(Effect.provideService(FileSystem.FileSystem, fs))
 
   const finished = (before: ThreadCheckout, next: ThreadCheckout) =>
-    !running().has(next.id) &&
+    !running.has(next.id) &&
     (seenRunning.has(next.id) || (next.activeAt ?? 0) > (before.activeAt ?? 0))
 
   const ran = (id: ThreadId, branch: string | null) => {
@@ -64,7 +63,7 @@ export const makeFollowedCheckouts = Effect.fnUntraced(function* ({
   }
 
   const ranSince = (before: ThreadCheckout | undefined, next: ThreadCheckout) =>
-    running().has(next.id) ||
+    running.has(next.id) ||
     (before?.read === true &&
       before.branch === next.branch &&
       (next.activeAt ?? 0) > (before.activeAt ?? 0))
@@ -107,10 +106,10 @@ export const makeFollowedCheckouts = Effect.fnUntraced(function* ({
     Effect.gen(function* () {
       audience.scanStarted()
 
-      revision = activity?.revision ?? 0
+      revision = activity.revision
 
       const known = new Set(checkouts.keys())
-      const asked = new Set([...audience.watched().keys(), ...running()])
+      const asked = new Set([...audience.watched().keys(), ...running])
       const next = yield* read(yield* store.threads([...asked]))
 
       for (const checkout of next) {
@@ -130,7 +129,7 @@ export const makeFollowedCheckouts = Effect.fnUntraced(function* ({
 
       checkouts = merged
 
-      seenRunning = new Set(running())
+      seenRunning = new Set(running)
 
       lastScan = yield* Clock.currentTimeMillis
 
@@ -145,7 +144,7 @@ export const makeFollowedCheckouts = Effect.fnUntraced(function* ({
       return 600 * second
     }
 
-    return audience.watched().size > 0 || running().size > 0 ? turnover : 30 * second
+    return audience.watched().size > 0 || running.size > 0 ? turnover : 30 * second
   }
 
   const stale = (now: number) => {
@@ -153,12 +152,12 @@ export const makeFollowedCheckouts = Effect.fnUntraced(function* ({
       return true
     }
 
-    if ([...running()].some((id) => !checkouts.has(id))) {
+    if ([...running].some((id) => !checkouts.has(id))) {
       return true
     }
 
     const age = now - lastScan
-    const ran = audience.connected() && (activity?.revision ?? 0) !== revision
+    const ran = audience.connected() && activity.revision !== revision
 
     return age >= interval() || (ran && age >= turnover)
   }
@@ -177,7 +176,7 @@ export const makeFollowedCheckouts = Effect.fnUntraced(function* ({
     }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
 
   const scanWhenStale = Effect.gen(function* () {
-    yield* Effect.forEach(running(), witness, { discard: true })
+    yield* Effect.forEach(running, witness, { discard: true })
 
     if (stale(yield* Clock.currentTimeMillis)) {
       yield* scan

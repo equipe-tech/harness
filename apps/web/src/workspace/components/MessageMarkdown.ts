@@ -10,6 +10,7 @@ import { assistantMarkdown, parseAssistantMarkdown } from '../assistant-markdown
 import { isGitHubUrl } from '../github-links.ts'
 import { messageFileTarget } from '../message-file-target.ts'
 import { linkReference } from '../message-links.ts'
+import { threadLinkTarget } from '../thread-reference-links.ts'
 import { CodeBlock } from './CodeBlock.ts'
 import { externalLink, outbound } from './ExternalLink.ts'
 import { GitHubLink } from './GitHubLink.ts'
@@ -17,6 +18,8 @@ import { MarkdownTable } from './MarkdownTable.ts'
 import { MathFormula } from './MathFormula.ts'
 import { MermaidBlock } from './MermaidBlock.ts'
 import { MessageFileLink } from './MessageFileLink.ts'
+import { threadChip } from './ThreadLink.ts'
+import type { PickThread } from './ThreadLink.ts'
 
 const alignments: Record<Markdown.Alignment, string | undefined> = {
   None: undefined,
@@ -44,7 +47,26 @@ const plainText = (content: ReadonlyArray<Markdown.Inline>): string =>
     })
     .join('')
 
-const linkView = <M>(thread: ThreadId, scope: string): Views<M>['Link'] => {
+type Origin = 'Thread' | 'Agent' | 'UnlistedAgent' | 'GitHub'
+
+const origins: Record<
+  Origin,
+  { readonly files: 'Inline' | 'Preview' | 'Text'; readonly threads: boolean }
+> = {
+  Thread: { files: 'Inline', threads: true },
+  Agent: { files: 'Preview', threads: true },
+  UnlistedAgent: { files: 'Text', threads: true },
+  GitHub: { files: 'Text', threads: false },
+}
+
+const isWebUrl = (url: string) => /^https?:$/u.test(URL.parse(url)?.protocol ?? '')
+
+const linkView = <M>(
+  thread: ThreadId,
+  scope: string,
+  origin: Origin,
+  pick: PickThread<M> | undefined,
+): Views<M>['Link'] => {
   let occurrence = 0
 
   return (h, link, content) => {
@@ -69,6 +91,16 @@ const linkView = <M>(thread: ThreadId, scope: string): Views<M>['Link'] => {
       })
     }
 
+    const linked = origins[origin].threads ? threadLinkTarget(link.url) : undefined
+
+    if (linked !== undefined) {
+      return threadChip(h, key, linked, pick, content)
+    }
+
+    if (origins[origin].files === 'Text' && !isWebUrl(link.url)) {
+      return h.span.attr('title', title).children(content)
+    }
+
     const target = messageFileTarget(link.url)
 
     return target
@@ -84,12 +116,27 @@ const imageView = <M>(
   scope: string,
   streaming: boolean,
   parsed: Parsed,
+  origin: Origin,
+  pick: PickThread<M> | undefined,
 ): Views<M>['Image'] => {
+  const { files, threads } = origins[origin]
+  const inline = files === 'Inline' && !streaming
   let occurrence = 0
 
   return (h, { url, alt, title }) => {
-    const target = messageFileTarget(url)
     const label = parsed.restore(alt || url)
+
+    const linked = threads ? threadLinkTarget(url) : undefined
+
+    if (linked !== undefined) {
+      return threadChip(h, `${scope}-image-${occurrence++}`, linked, pick, label)
+    }
+
+    if (files === 'Text' && !isWebUrl(url)) {
+      return h.span.children(label)
+    }
+
+    const target = messageFileTarget(url)
 
     return target
       ? MessageFileLink(h, {
@@ -97,7 +144,7 @@ const imageView = <M>(
           props: {
             thread,
             ...target,
-            image: !streaming && /\.(?:a?png|jpe?g|gif|webp|avif|bmp|ico)$/iu.test(target.path),
+            image: inline && /\.(?:a?png|jpe?g|gif|webp|avif|bmp|ico)$/iu.test(target.path),
             alt: label,
             title: Option.getOrUndefined(title),
           },
@@ -144,9 +191,11 @@ const views = <M>(
   slot: number,
   streaming: boolean,
   parsed: Parsed,
+  origin: Origin,
+  pick: PickThread<M> | undefined,
 ): Partial<Views<M>> => ({
-  Link: linkView<M>(thread, scope),
-  Image: imageView<M>(thread, scope, streaming, parsed),
+  Link: linkView<M>(thread, scope, origin, pick),
+  Image: imageView<M>(thread, scope, streaming, parsed, origin, pick),
   Text: formulaView<M>(scope, parsed),
   CodeBlock: (h, { language, value }, occurrence) => {
     const block = `${slot}:${occurrence}`
@@ -188,13 +237,15 @@ const markdownView = <M>(
   scope: string,
   text: string,
   slot: number,
+  origin: Origin,
+  pick?: PickThread<M>,
 ) => {
   const streaming = scope === 'streaming'
   const parsed = streaming ? parseAssistantMarkdown(text) : assistantMarkdown(text)
 
   return h.div.class('markdown').children(
     Markdown.viewBlocks(h, parsed.document, {
-      views: views(thread, `${thread}-${scope}`, slot, streaming, parsed),
+      views: views(thread, `${thread}-${scope}`, slot, streaming, parsed, origin, pick),
     }),
   )
 }
@@ -205,7 +256,9 @@ export const messageMarkdown = <M>(
   scope: string,
   text: string,
   slot: number,
+  origin: Origin = 'Thread',
+  pick?: PickThread<M>,
 ) =>
   scope === 'streaming'
-    ? h.div.children(h.lazy(markdownView<M>, thread, scope, text, slot))
-    : markdownView(h, thread, scope, text, slot)
+    ? h.div.children(h.lazy(markdownView<M>, thread, scope, text, slot, origin, pick))
+    : markdownView(h, thread, scope, text, slot, origin, pick)

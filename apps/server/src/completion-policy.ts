@@ -4,20 +4,11 @@ import {
   threadDatabaseReader,
   threadDatabaseWriter,
 } from '@harness/agent-loop/thread-database'
-import type {
-  CompletionDraft,
-  CompletionMatch,
-  CompletionPolicy,
-  CompletionSettings,
-} from '@harness/contracts/thread-lifecycle'
+import type { ThreadId } from '@harness/contracts/ids'
+import type { ThreadRuleChange, ThreadRules } from '@harness/contracts/thread-lifecycle'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { threadSummaryTitle } from '@harness/contracts/workspace-sync'
-import {
-  checkCompletion,
-  makeThreadLifecycle,
-  workspaceFailure,
-} from '@harness/thread-runtime/thread-lifecycle'
-import { threadRunIsLive } from '@harness/thread-runtime/thread-runtime'
+import { makeThreadLifecycle, workspaceFailure } from '@harness/thread-runtime/thread-lifecycle'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Clock, Effect, Equal, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -25,20 +16,14 @@ import { checkoutChecks, quiet } from './completion-policy-checkout.ts'
 import {
   candidates,
   decide,
-  hold,
   inactive,
   linkedRequests,
   successfulRead,
 } from './completion-policy-facts.ts'
-import type { Candidate, Decision } from './completion-policy-facts.ts'
-import {
-  checkDraft,
-  currentPolicy,
-  readPolicies,
-  savePolicy,
-} from './completion-policy-settings.ts'
+import type { Candidate } from './completion-policy-facts.ts'
 import type { PullRequests } from './pull-requests.ts'
 import type { ThreadExecution } from './thread-execution.ts'
+import { readRules, saveRule } from './thread-rules.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 const stale = () => new WorkspaceError({ reason: 'Busy' })
@@ -46,66 +31,35 @@ const stale = () => new WorkspaceError({ reason: 'Busy' })
 type Evaluation = {
   readonly candidate: Candidate
   readonly revision: string
-  readonly policy: CompletionPolicy
+  readonly rules: ThreadRules
   readonly now: number
-  readonly preview: boolean
   readonly trustedCheckout: Effect.Success<ReturnType<typeof checkoutChecks>>
 }
 
-const applies = (candidate: Candidate, policy: CompletionPolicy, preview: boolean, now: number) =>
-  inactive(candidate, policy, now) ||
-  (candidate.manual && (policy.merged || (preview && policy.suggestClosed)))
-
-const evaluationFor = (
-  settings: CompletionSettings | undefined,
-  proposal: CompletionPolicy | undefined,
-  global: boolean,
-) => {
-  if (!settings || (global && settings.policy !== null)) {
-    return undefined
-  }
-
-  return { policy: proposal ?? settings.policy ?? settings.inherited, revision: settings.revision }
-}
-
-const match = (
-  candidate: Candidate,
-  decision: Decision | undefined,
-): ReadonlyArray<CompletionMatch> =>
-  decision
-    ? [
-        {
-          id: candidate.id,
-          title: candidate.title ?? threadSummaryTitle(candidate.derived),
-          ...decision,
-        },
-      ]
-    : []
-
 export const makeCompletionPolicies = (
   database: string,
+  authority: ThreadAuthority,
   execution: ThreadExecution['Service'],
   pullRequests: PullRequests['Service'],
 ) => {
   const reader = threadDatabaseReader(database)
-  const lifecycle = makeThreadLifecycle(database)
+  const lifecycle = makeThreadLifecycle(database, authority)
 
   const verify =
     (
-      { candidate, revision, policy }: Evaluation,
+      { candidate, revision }: Evaluation,
       links: Effect.Success<ReturnType<typeof linkedRequests>>,
       trusted: () => boolean,
     ) =>
     (sql: SqlClient.SqlClient) =>
       Effect.gen(function* () {
-        const { project, id } = candidate
-        const settings = yield* currentPolicy(sql, project)
-        const [current] = yield* candidates(sql, project, id)
+        const { id } = candidate
+        const saved = yield* readRules(sql)
+        const [current] = yield* candidates(sql, id)
         const observed = yield* linkedRequests(sql, id).pipe(Effect.mapError(unavailable))
 
         if (
-          settings.revision !== revision ||
-          !Equal.equals(settings.policy ?? settings.inherited, policy) ||
+          saved.revision !== revision ||
           !Equal.equals(current, candidate) ||
           !Equal.equals(observed, links) ||
           !quiet(execution, candidate) ||
@@ -115,37 +69,27 @@ export const makeCompletionPolicies = (
         }
       })
 
-  const evaluate = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, evaluation: Evaluation) {
-    const { candidate, policy, now, preview, trustedCheckout } = evaluation
+  const complete = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, evaluation: Evaluation) {
+    const { candidate, rules, now, trustedCheckout } = evaluation
     const { id, cwd, sequence, lifecycle: prior } = candidate
     const links = yield* linkedRequests(sql, id)
-    const decision = yield* decide(sql, candidate, policy, links, now)
+    const reason = yield* decide(sql, candidate, rules, links, now)
 
-    if (decision === 'MissingMergeTime') {
-      if (!preview) {
-        pullRequests.requestMergeTime(id)
-      }
+    if (reason === 'MissingMergeTime') {
+      pullRequests.requestMergeTime(id)
 
-      return hold('Merge time unavailable')
+      return false
     }
 
-    if (!decision || decision.outcome === 'Hold' || (!preview && decision.outcome === 'Suggest')) {
-      return decision
-    }
-
-    if (!(yield* successfulRead(sql, candidate)) || !quiet(execution, candidate)) {
-      return hold('Unseen result or pending work')
+    if (!reason || !(yield* successfulRead(sql, candidate)) || !quiet(execution, candidate)) {
+      return false
     }
 
     const inspect = Effect.gen(function* () {
       yield* execution.checkout.use(cwd)
 
-      if (yield* threadRunIsLive(database, id)) {
-        return hold('Active thread')
-      }
-
-      if (preview) {
-        yield* checkCompletion(sql, id, candidate.readSequence, true)
+      if (yield* authority.isLive(id)) {
+        return false
       }
 
       const trusted = yield* trustedCheckout(
@@ -154,83 +98,58 @@ export const makeCompletionPolicies = (
       )
 
       if (!trusted || !trusted()) {
-        return hold('Checkout changes or unverified pull requests')
+        return false
       }
 
-      if (!preview && decision.outcome === 'Complete') {
-        yield* lifecycle.change(
-          { id, sequence, revision: prior?.revision ?? null, change: { _tag: 'Complete' } },
-          { reason: decision.reason, guard: verify(evaluation, links, trusted) },
-        )
-      }
+      yield* lifecycle.change(
+        { id, sequence, revision: prior?.revision ?? null, change: { _tag: 'Complete' } },
+        { reason, guard: verify(evaluation, links, trusted) },
+      )
 
-      return decision
+      return true
     }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer))
 
-    const result = yield* execution.withIdleCheckout(cwd, inspect)
-
-    return Option.getOrElse(result, () => hold('Checkout in use'))
+    return Option.getOrElse(yield* execution.withIdleCheckout(cwd, inspect), () => false)
   })
 
-  const scan = (draft?: CompletionDraft) =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient
-      const proposed = draft && (yield* checkDraft(sql, draft))
-      const policies = yield* readPolicies(sql)
-
-      if (!policies.enabled(proposed)) {
-        return []
-      }
-
-      const now = yield* Clock.currentTimeMillis
-      const rows = yield* candidates(sql, draft?.project ?? null)
-      const trustedCheckout = yield* checkoutChecks(pullRequests, now, rows.length)
-      const matches: Array<CompletionMatch> = []
-
-      for (const candidate of rows) {
-        const target = evaluationFor(
-          policies.settings(candidate.project),
-          proposed,
-          draft?.project === null,
-        )
-
-        if (!target || !applies(candidate, target.policy, !!draft, now)) {
-          continue
-        }
-
-        const evaluation = { candidate, ...target, now, preview: !!draft, trustedCheckout }
-
-        const result = yield* evaluate(sql, evaluation).pipe(
-          Effect.orElseSucceed(() => hold('Pending work or unavailable data')),
-        )
-
-        matches.push(...match(candidate, result))
-      }
-
-      return matches
-    }).pipe(Effect.provide(reader))
-
   return {
-    get: (project: string | null): Effect.Effect<CompletionSettings, WorkspaceError> =>
-      Effect.flatMap(SqlClient.SqlClient, (sql) => currentPolicy(sql, project)).pipe(
-        Effect.provide(reader),
-        Effect.mapError(workspaceFailure),
-      ),
-    set: (draft: CompletionDraft): Effect.Effect<CompletionSettings, WorkspaceError> =>
-      Effect.flatMap(SqlClient.SqlClient, (sql) => savePolicy(sql, draft)).pipe(
+    get: Effect.flatMap(SqlClient.SqlClient, readRules).pipe(
+      Effect.map(({ rules }) => rules),
+      Effect.provide(reader),
+      Effect.mapError(workspaceFailure),
+    ),
+    update: (change: ThreadRuleChange) =>
+      Effect.flatMap(SqlClient.SqlClient, (sql) => saveRule(sql, change)).pipe(
         Effect.provide(threadDatabaseWriter(database)),
         Effect.mapError(workspaceFailure),
       ),
-    preview: (
-      draft: CompletionDraft,
-    ): Effect.Effect<ReadonlyArray<CompletionMatch>, WorkspaceError> =>
-      scan(draft).pipe(Effect.mapError(workspaceFailure)),
     sweep: () =>
-      scan().pipe(
-        Effect.map((matches) =>
-          matches.filter(({ outcome }) => outcome === 'Complete').map(({ id }) => id),
-        ),
-        Effect.provideService(ReaderPriority, 'Maintenance'),
-      ),
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const { revision, rules } = yield* readRules(sql)
+
+        if (!rules.merged && rules.inactivityDays === null) {
+          return []
+        }
+
+        const now = yield* Clock.currentTimeMillis
+        const rows = yield* candidates(sql)
+        const trustedCheckout = yield* checkoutChecks(pullRequests, now, rows.length)
+        const completed: Array<ThreadId> = []
+
+        for (const candidate of rows) {
+          if (!inactive(candidate, rules, now) && !(candidate.manual && rules.merged)) {
+            continue
+          }
+
+          const evaluation = { candidate, revision, rules, now, trustedCheckout }
+
+          if (yield* complete(sql, evaluation).pipe(Effect.orElseSucceed(() => false))) {
+            completed.push(candidate.id)
+          }
+        }
+
+        return completed
+      }).pipe(Effect.provide(reader), Effect.provideService(ReaderPriority, 'Maintenance')),
   }
 }

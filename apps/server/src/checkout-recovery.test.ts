@@ -3,6 +3,7 @@ import { basename, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { InputId, ToolCallId } from '@harness/contracts/ids'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Option, Stream } from 'effect'
 
 import {
@@ -37,12 +38,14 @@ const fixture = Effect.gen(function* () {
     () => Stream.make(assistantText('Received.'), responseEnded()),
   ])
 
+  const authority = yield* makeThreadAuthority
+
   const execution = threadExecutionLayer(
     database,
+    authority,
     () => provider.layer,
     catalog,
     directory,
-    undefined,
     undefined,
     undefined,
     undefined,
@@ -55,10 +58,10 @@ const fixture = Effect.gen(function* () {
   const { url } = yield* serveWorkspace({
     port: 0,
     token: access,
-    workspace: localWorkspace(database),
+    workspace: localWorkspace(database, authority),
     folders: localProjectFolders([]).pipe(Layer.provide([catalog, BunServices.layer])),
     execution: Layer.succeedContext(runtime),
-    maintenance: WorkspaceMaintenance.layer(database).pipe(
+    maintenance: WorkspaceMaintenance.layer(authority).pipe(
       Layer.provide([catalog, reclaim, BunServices.layer]),
     ),
   })

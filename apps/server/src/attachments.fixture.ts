@@ -13,7 +13,11 @@ import {
   workspaceRpcPath,
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  makeThreadAuthority,
+} from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, FileSystem, Layer, Redacted, Stream } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
@@ -156,14 +160,18 @@ export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Servic
 
   const reclaim = worktreeReclaimLayer(worktrees).pipe(Layer.provide([catalog, BunServices.layer]))
 
+  const authority = yield* makeThreadAuthority
+
   const execution = yield* Layer.build(
-    threadExecutionLayer(database, providers, catalog, home).pipe(Layer.provide(BunServices.layer)),
+    threadExecutionLayer(database, authority, providers, catalog, home).pipe(
+      Layer.provide(BunServices.layer),
+    ),
   )
 
   const { url } = yield* serveWorkspace({
     port: 0,
     token: access,
-    workspace: localWorkspace(database),
+    workspace: localWorkspace(database, authority),
     folders: localProjectFolders(models).pipe(Layer.provide([catalog, BunServices.layer])),
     execution: Layer.succeedContext(execution),
     creation: threadCreationLayer(providers, worktrees, home).pipe(
@@ -179,6 +187,7 @@ export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Servic
 
   return {
     fs,
+    authority,
     database,
     directory,
     home,

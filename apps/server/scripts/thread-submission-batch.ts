@@ -3,7 +3,7 @@ import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { serverDatabase } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ThreadId } from '@harness/contracts/ids'
-import { threadRunIsLive } from '@harness/thread-runtime/thread-runtime'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Latch, Layer, Result, Stream } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
@@ -213,10 +213,13 @@ export const runSubmissionBatch = Effect.fnUntraced(function* (
     SELECT value, ${cwd}, 'Fixture system prompt.', ${benchmarkModel.id}, 'low', 'standard'
     FROM json_each(${JSON.stringify(inputs.map(({ id }) => id))})`
 
+  const authority = yield* makeThreadAuthority
+
   const execution = Context.get(
     yield* Layer.build(
       threadExecutionLayer(
         database,
+        authority,
         () => provider.layer,
         catalog,
         directory,
@@ -229,14 +232,26 @@ export const runSubmissionBatch = Effect.fnUntraced(function* (
 
   let probes = 0
 
-  const probe: typeof threadRunIsLive = (path, id) => {
+  const probe = (id: ThreadId) => {
     probes++
 
-    return threadRunIsLive(path, id)
+    return authority.isLive(id)
   }
 
   const workspace = Context.get(
-    yield* Layer.build(localWorkspace(database, catalog, undefined, probe)),
+    yield* Layer.build(
+      localWorkspace(
+        database,
+        {
+          isLive: probe,
+          running: authority.running,
+          get revision() {
+            return authority.revision
+          },
+        },
+        catalog,
+      ),
+    ),
     WorkspaceReader,
   )
 

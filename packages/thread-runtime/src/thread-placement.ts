@@ -4,8 +4,8 @@ import { Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
-import { invalidCoordination } from './coordination-policy.ts'
 import { recordStart } from './coordination.ts'
+import { invalidMembers } from './group-members.ts'
 import type { AutomaticBranch, storedThreadBranches } from './thread-branches.ts'
 import { ThreadCatalogError } from './thread-catalog-error.ts'
 
@@ -48,7 +48,7 @@ export const placementGroup = Effect.fnUntraced(function* (
   `
 
   if (!row) {
-    return yield* invalidCoordination()
+    return yield* invalidMembers()
   }
 
   return row.thread_group

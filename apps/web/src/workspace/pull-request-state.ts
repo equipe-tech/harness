@@ -136,6 +136,19 @@ export const linkedByKey = (
     ({ pullRequest }) => pullRequestKey(pullRequest) === key,
   )
 
+export const reachesPullRequest = (
+  pullRequests: ReadonlyArray<LinkedPullRequest>,
+  target: PullRequestTarget,
+) => {
+  const key = pullRequestKey(target)
+
+  return pullRequests.some(
+    ({ pullRequest: { owner, name, number, stack } }) =>
+      pullRequestKey({ owner, name, number }) === key ||
+      stack?.layers.some((layer) => pullRequestKey({ owner, name, number: layer.number }) === key),
+  )
+}
+
 export const shownPullRequest = (
   panel: PullRequestPanel,
   id: ThreadId,

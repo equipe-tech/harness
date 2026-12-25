@@ -6,10 +6,15 @@ import { BunFileSystem } from '@effect/platform-bun'
 import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  makeThreadAuthority,
+} from '@harness/thread-runtime/thread-runtime'
 import { Effect, FileSystem } from 'effect'
 
 import { workspaceCatalogTables } from '../../../packages/agent-loop/src/workspace-catalog.fixture.ts'
+import { observeActivity } from './scenario.test-utils.ts'
 import { noMeterSources } from './workspace-meters.ts'
 import { makeWorkspaceProjectionCache } from './workspace-projection-cache.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
@@ -104,7 +109,7 @@ test('worker-backed workspace list refreshes the derived title when queued input
     }).pipe(
       Effect.scoped,
       Effect.provide(ThreadStore.sqlite(filename)),
-      Effect.provide(localWorkspace(filename)),
+      Effect.provide(localWorkspace(filename, yield* makeThreadAuthority)),
       Effect.provide(threadDatabaseWorkers(filename)),
     )
   }).pipe(
@@ -169,7 +174,7 @@ test('renaming a project during active resolution keeps one consistent snapshot 
 
     let renamed = false
 
-    const probeActivity = (_db: string, _id: ThreadId) =>
+    const probeActivity = () =>
       Effect.sync(() => {
         if (!renamed) {
           renamed = true
@@ -196,7 +201,12 @@ test('renaming a project during active resolution keeps one consistent snapshot 
     }).pipe(
       Effect.provide(ThreadStore.sqlite(filename)),
       Effect.provide(
-        localWorkspace(filename, threadCatalogLayer(filename), noMeterSources, probeActivity),
+        localWorkspace(
+          filename,
+          observeActivity(yield* makeThreadAuthority, probeActivity),
+          threadCatalogLayer(filename),
+          noMeterSources,
+        ),
       ),
       Effect.provide(threadDatabaseWorkers(filename)),
     )

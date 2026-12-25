@@ -1,6 +1,8 @@
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { String as Str } from 'effect'
 
+import { threadStatusLabel } from '#components/ThreadStatus'
+
 import { counted } from './count-label.ts'
 import { activityAge } from './thread-summary.ts'
 
@@ -24,6 +26,9 @@ const failedDetail = ({ alert }: ThreadSummary) =>
     ? `${alert.paused ? 'Paused' : 'Failed'} · ${Str.noCase(alert.reason)}`
     : 'Failed'
 
+const lastActive = ({ lastActivityAt }: ThreadSummary, now: number | null) =>
+  lastActivityAt === null || now === null ? undefined : activityAge(lastActivityAt, now)
+
 export const threadRowDetail = (thread: ThreadSummary, now: number | null) => {
   switch (thread.status) {
     case 'Idle':
@@ -37,4 +42,15 @@ export const threadRowDetail = (thread: ThreadSummary, now: number | null) => {
     case 'Failed':
       return failedDetail(thread)
   }
+}
+
+export const projectRowDetail = (thread: ThreadSummary, now: number | null) => {
+  const detail = threadRowDetail(thread, now)
+  const age = lastActive(thread, now)
+
+  if (detail === null) {
+    return age === undefined ? threadStatusLabel.Idle : `${age} ago`
+  }
+
+  return thread.status === 'Done' && age !== undefined ? `${detail} · ${age}` : detail
 }

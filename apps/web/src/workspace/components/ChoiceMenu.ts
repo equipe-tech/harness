@@ -12,6 +12,7 @@ export type Choice<M> = {
   readonly message: M | undefined
   readonly disabled?: boolean | undefined
   readonly danger?: boolean
+  readonly divided?: boolean
 }
 
 type ChoiceMenu<M> = {
@@ -83,7 +84,10 @@ export const choiceMenu = <M>(
         menu.mounted &&
           menu.positioner(h.div.class('menu-positioner')).children(
             menu.popup(h.div.class('menu', menuClass)).children(
-              choices.map((choice) =>
+              choices.flatMap((choice) => [
+                ...(choice.divided === true
+                  ? [menu.separator(h.div.key(`divider-${choice.value}`).class('menu-divider'))]
+                  : []),
                 menu
                   .item({
                     element: h.div
@@ -96,7 +100,7 @@ export const choiceMenu = <M>(
                     choice.icon !== undefined && icon(h, choice.icon),
                     h.span.class('truncate').children(choice.label),
                   ),
-              ),
+              ]),
             ),
           ),
       ),

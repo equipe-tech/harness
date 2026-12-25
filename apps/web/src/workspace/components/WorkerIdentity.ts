@@ -4,14 +4,14 @@ import type { Html } from 'effect/ui/html'
 
 import { providerIcon } from '#components/Icon'
 
+export const identityText = ({ name, settings }: WorkerProfile) =>
+  settings ? [name, settings.model, settings.thinking, settings.speed].join(' \u00b7 ') : name
+
 export const workerIdentity = <M>(
   h: Html.H<M>,
   provider: ThreadSummary['provider'],
-  { name, settings }: WorkerProfile,
-) => {
-  const facts = settings
-    ? [name, settings.model, settings.thinking, settings.speed].join(' \u00b7 ')
-    : name
-
-  return h.span.class('worker-identity').children(providerIcon(h, provider), h.span.children(facts))
-}
+  profile: WorkerProfile,
+) =>
+  h.span
+    .class('worker-identity')
+    .children(providerIcon(h, provider), h.span.children(identityText(profile)))

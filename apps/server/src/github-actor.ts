@@ -1,5 +1,5 @@
-const avatarUrl = (raw: string | null) => {
-  const url = raw === null ? null : URL.parse(raw)
+const avatarUrl = (raw: string) => {
+  const url = URL.parse(raw)
 
   if (
     url === null ||
@@ -14,7 +14,7 @@ const avatarUrl = (raw: string | null) => {
   return url.href
 }
 
-export const gitHubActor = (login: string, avatar: string | null) => ({
+export const gitHubActor = (login: string, avatar: string) => ({
   login: login.replace(/\[bot\]$/u, ''),
   avatarUrl: avatarUrl(avatar),
 })

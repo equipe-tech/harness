@@ -6,6 +6,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadOrigin } from '@harness/contracts/thread-event'
 import { ThreadLifecycle } from '@harness/contracts/thread-lifecycle'
 import { makeThreadLifecycle } from '@harness/thread-runtime/thread-lifecycle'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { CommandSessions } from '@harness/tools/command-sessions'
 import { Context, Deferred, Effect, Fiber, FileSystem, Layer, Schema } from 'effect'
 import { TestClock } from 'effect/testing'
@@ -29,6 +30,7 @@ export const queued = {
 
 export const fixture = Effect.gen(function* () {
   const { database, project, thread, catalog } = yield* server()
+  const authority = yield* makeThreadAuthority
   const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
   const fs = yield* FileSystem.FileSystem
   const executions = Context.get(yield* Layer.build(ThreadExecution.readOnly), ThreadExecution)
@@ -68,7 +70,7 @@ export const fixture = Effect.gen(function* () {
   const open = Effect.fnUntraced(function* (id: ThreadId, now: number = 86_400_200) {
     yield* TestClock.setTime(now)
 
-    const { service } = yield* start(database, github)
+    const { service } = yield* start(database, github, authority)
 
     yield* service.refresh(id)
 
@@ -77,6 +79,7 @@ export const fixture = Effect.gen(function* () {
 
       const waiting = makeCompletionPolicies(
         database,
+        authority,
         {
           ...execution,
           withIdleCheckout: (cwd, work) =>
@@ -92,7 +95,11 @@ export const fixture = Effect.gen(function* () {
       return Deferred.succeed(barrier.released, undefined).pipe(Effect.andThen(Fiber.join(sweep)))
     })
 
-    return { service, policies: makeCompletionPolicies(database, execution, service), pauseSweep }
+    return {
+      service,
+      policies: makeCompletionPolicies(database, authority, execution, service),
+      pauseSweep,
+    }
   })
 
   const saved = (id: ThreadId) => {
@@ -107,12 +114,24 @@ export const fixture = Effect.gen(function* () {
   }
 
   const reopen = (id: ThreadId) =>
-    makeThreadLifecycle(database).change({
+    makeThreadLifecycle(database, authority).change({
       id,
       sequence: 3,
       revision: saved(id).lifecycle?.revision ?? null,
       change: { _tag: 'Reopen' },
     })
 
-  return { database, project, catalog, execution, store, github, finished, open, saved, reopen }
+  return {
+    database,
+    authority,
+    project,
+    catalog,
+    execution,
+    store,
+    github,
+    finished,
+    open,
+    saved,
+    reopen,
+  }
 })

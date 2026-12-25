@@ -20,7 +20,7 @@ const wording: Record<LifecycleAction, Wording> = {
   Snooze: { pending: 'Snoozing', done: 'snoozed', refused: 'not snoozed' },
   Wake: { pending: 'Waking', done: 'woken', refused: 'not woken' },
   Never: { ...automatic, done: 'excluded from auto-complete' },
-  Inherit: { ...automatic, done: 'uses project settings' },
+  Inherit: { ...automatic, done: 'allowed to auto-complete' },
 }
 
 const restoration = { pending: 'Restoring', done: 'restored', refused: 'not restored' }

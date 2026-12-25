@@ -14,6 +14,7 @@ type Row<M> = {
   readonly open: M
   readonly label?: string
   readonly description?: string
+  readonly hint?: string | undefined
   readonly identity?: View.Input<M> | undefined
 }
 
@@ -22,7 +23,7 @@ export const activityRow = <M>(h: Html.H<M>, row: Row<M>) =>
     .class('worker-row')
     .attrs({
       type: 'button',
-      title: row.description ?? row.title,
+      title: row.hint ?? row.description ?? row.title,
       'data-status': row.status,
       'aria-current': row.current ? 'true' : undefined,
       'aria-label': row.label,
@@ -55,3 +56,11 @@ export const overviewHeading = <M>(h: Html.H<M>, title: string, count: number) =
   h.h2
     .class('worker-overview-heading')
     .children(title, h.span.class('worker-age').children(String(count)))
+
+export const finishedToggle = <M>(h: Html.H<M>, folded: number, expanded: boolean, toggled: M) =>
+  folded > 0 &&
+  h.button
+    .class('worker-more')
+    .attrs({ type: 'button', 'aria-expanded': `${expanded}` })
+    .on('click', toggled)
+    .children(icon(h, 'chevronRight'), expanded ? 'Show less' : `Show ${folded} more`)

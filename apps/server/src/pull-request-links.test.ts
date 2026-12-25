@@ -4,6 +4,7 @@ import { expect, test } from 'bun:test'
 import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { PullRequestHold } from '@harness/contracts/pull-request'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Fiber, Layer } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -64,7 +65,7 @@ test('reads all branches of a repository at once and never looks up the default 
 
       github.world.set(5, pullRequest(5, 'feat/tracked', head))
 
-      const { service } = yield* start(database, github)
+      const { service } = yield* start(database, github, yield* makeThreadAuthority)
 
       yield* service.refresh(first)
 
@@ -105,7 +106,7 @@ test('keeps a reused branch name from bringing back an old pull request and reme
 
       github.world.set(8, landed)
 
-      const { service } = yield* start(database, github)
+      const { service } = yield* start(database, github, yield* makeThreadAuthority)
       const target = { owner: 'acme', name: 'widgets', number: 8 }
 
       yield* service.refresh(id)
@@ -146,14 +147,14 @@ test('keeps an unlinked pull request hidden after a restart', () =>
 
       github.world.set(13, pullRequest(13, 'feat/dismissed', head))
 
-      yield* start(database, github).pipe(
+      yield* start(database, github, yield* makeThreadAuthority).pipe(
         Effect.flatMap(({ service }) =>
           service.refresh(id).pipe(Effect.andThen(service.unlink({ id, target }))),
         ),
         Effect.scoped,
       )
 
-      const { service } = yield* start(database, github)
+      const { service } = yield* start(database, github, yield* makeThreadAuthority)
 
       yield* service.refresh(id)
 
@@ -174,7 +175,7 @@ test('links a pull request of the parent repository from a fork that was never r
 
       github.world.set(5, pullRequest(5, 'patch', 'a'.repeat(40), { owner: 'upstream' }))
 
-      const { service } = yield* start(database, github)
+      const { service } = yield* start(database, github, yield* makeThreadAuthority)
 
       yield* service.link({ id, target: { owner: 'upstream', name: 'widgets', number: 5 } })
 
@@ -214,7 +215,7 @@ test('follows the branch of a renamed repository whose remote keeps the old name
         pullRequest(7, 'feat/renamed', head, { ...renamed, headRepository: renamed }),
       )
 
-      const { service } = yield* start(database, github)
+      const { service } = yield* start(database, github, yield* makeThreadAuthority)
 
       yield* service.refresh(id)
 
@@ -246,7 +247,7 @@ test('reads and links with the remotes of the worktree that the thread runs in',
 
       github.world.set(5, pullRequest(5, 'patch', 'a'.repeat(40), { owner: 'other' }))
 
-      const { service } = yield* start(database, github)
+      const { service } = yield* start(database, github, yield* makeThreadAuthority)
 
       yield* service.refresh(first)
 
@@ -302,7 +303,7 @@ test('keeps the newer state when a slower read of the fork finishes last', () =>
         linkedAt: 1,
       })
 
-      const { service } = yield* start(database, github)
+      const { service } = yield* start(database, github, yield* makeThreadAuthority)
       const slow = yield* gate
 
       github.behavior.observing = slow.wait
@@ -343,7 +344,7 @@ test('refuses to confirm a link when the thread was deleted while GitHub answere
 
       github.behavior.observing = slow.wait
 
-      const { service } = yield* start(database, github)
+      const { service } = yield* start(database, github, yield* makeThreadAuthority)
 
       const linking = yield* service
         .link({ id, target: { owner: 'acme', name: 'widgets', number: 5 } })
@@ -382,7 +383,7 @@ test('discards a read that started before the pull request was unlinked', () =>
 
       github.world.set(9, pullRequest(9, 'feat/slow', head, { title: 'First title' }))
 
-      const { service } = yield* start(database, github)
+      const { service } = yield* start(database, github, yield* makeThreadAuthority)
 
       yield* service.refresh(id)
 
@@ -434,7 +435,7 @@ test.each([
 
       yield* Layer.build(ThreadStore.sqlite(database)).pipe(inServer)
 
-      yield* start(database, fakeGitHub()).pipe(inServer)
+      yield* start(database, fakeGitHub(), yield* makeThreadAuthority).pipe(inServer)
 
       const setUp = yield* storage.workspaceChanges()
       const id = yield* thread(project)
@@ -474,7 +475,10 @@ test('keeps the workspace journal and the saved badges across a restart', () =>
         workers,
       )
 
-      const restart = Effect.provideContext(start(database, github), workers)
+      const restart = Effect.provideContext(
+        start(database, github, yield* makeThreadAuthority),
+        workers,
+      )
 
       yield* openStore
 
@@ -519,7 +523,7 @@ test('keeps the last state while GitHub limits reads and retries after other fai
 
       github.world.set(12, pullRequest(12, 'feat/held', head))
 
-      const { service } = yield* start(database, github)
+      const { service } = yield* start(database, github, yield* makeThreadAuthority)
       const refused = { _tag: 'WorkspaceError', reason: 'Unavailable' } as const
 
       yield* service.refresh(id)

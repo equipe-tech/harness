@@ -5,19 +5,21 @@ import type { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { gitHubMark, icon } from '#components/Icon'
 
+import { PullsTab } from '../pull-request-page-fields.ts'
 import type { PullRequestView, WorkerPanel } from '../worker-panel.ts'
 import { showsPullRequest } from '../worker-panel.ts'
 import { outbound } from './ExternalLink.ts'
 import { pullRequestState } from './PullRequestMark.ts'
 
 export type PullRequestTabs<M, R = never> = {
+  readonly count: number
   readonly number: number | undefined
   readonly state: PullRequest['state'] | undefined
   readonly changes: { readonly additions: number; readonly deletions: number } | null
   readonly opened: (view: typeof PullRequestView.Type) => M
   readonly bar:
     | {
-        readonly url: string
+        readonly url: string | undefined
         readonly stack: View.Content<M, R> | undefined
         readonly refresh: M | undefined
         readonly controls: View.Content<M, R> | false
@@ -32,35 +34,44 @@ export const panelTab = <M>(h: Html.H<M>, pressed: boolean, open: M) =>
     .attrs({ type: 'button', 'aria-pressed': `${pressed}` })
     .on('click', open)
 
+const pullsLabel = <M, R>(h: Html.H<M>, { count, state }: PullRequestTabs<M, R>) =>
+  count > 1
+    ? [icon(h, 'pullRequest'), 'Pulls', h.span.class('pull-request-count').children(String(count))]
+    : [state === undefined ? icon(h, 'pullRequest') : pullRequestState(h, state), 'Pulls']
+
+const changedLines = <M, R>(h: Html.H<M>, { changes }: PullRequestTabs<M, R>) =>
+  changes !== null && [
+    changes.additions > 0 && h.span.class('diff-added').children(`+${changes.additions}`),
+    changes.deletions > 0 && h.span.class('diff-removed').children(`−${changes.deletions}`),
+  ]
+
 export const pullRequestTabList = <M, R>(
   h: Html.H<M>,
   { view }: WorkerPanel,
-  { number, state, changes, opened }: PullRequestTabs<M, R>,
-) => [
-  h.div
-    .key('pull-request')
-    .class('worker-tab pull-request-tab')
-    .children(
-      panelTab(h, view === 'PullRequest', opened('PullRequest')).children(
-        state === undefined ? icon(h, 'pullRequest') : pullRequestState(h, state),
-        number === undefined ? 'Pull request' : `#${number}`,
+  tabs: PullRequestTabs<M, R>,
+) => {
+  const { count, number, opened } = tabs
+
+  return [
+    h.div
+      .key('pull-request')
+      .class('worker-tab pull-request-tab')
+      .children(
+        panelTab(h, view === 'Pulls' || view === 'PullRequest', opened('Pulls'))
+          .ref(PullsTab)
+          .attr('aria-label', count > 1 ? `Pulls, ${count}` : undefined)
+          .children(pullsLabel(h, tabs)),
       ),
-    ),
-  h.div
-    .key('changes')
-    .class('worker-tab pull-request-tab')
-    .children(
-      panelTab(h, view === 'Changes', opened('Changes')).children(
-        'Changes',
-        changes !== null &&
-          changes.additions > 0 &&
-          h.span.class('diff-added').children(`+${changes.additions}`),
-        changes !== null &&
-          changes.deletions > 0 &&
-          h.span.class('diff-removed').children(`−${changes.deletions}`),
+    h.div
+      .key('changes')
+      .class('worker-tab pull-request-tab')
+      .children(
+        panelTab(h, view === 'Changes', opened('Changes'))
+          .attr('title', number === undefined ? undefined : `Changes in #${number}`)
+          .children('Changes', changedLines(h, tabs)),
       ),
-    ),
-]
+  ]
+}
 
 export const pullRequestBar = <M, R>(
   h: Html.H<M>,
@@ -84,16 +95,17 @@ export const pullRequestBar = <M, R>(
     (refresh === undefined ? refreshButton : refreshButton.on('click', refresh)).children(
       icon(h, 'retry'),
     ),
-    h.a
-      .key('github')
-      .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-      .attrs({
-        ...outbound,
-        href: url,
-        'aria-label': 'Open on GitHub',
-        title: 'Open on GitHub',
-      })
-      .children(gitHubMark(h)),
+    url !== undefined &&
+      h.a
+        .key('github')
+        .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
+        .attrs({
+          ...outbound,
+          href: url,
+          'aria-label': 'Open on GitHub',
+          title: 'Open on GitHub',
+        })
+        .children(gitHubMark(h)),
     controls,
   ]
 }

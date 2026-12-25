@@ -4,18 +4,18 @@ import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
-import { Story } from 'effect/ui/testing'
+import { Locator, Story } from 'effect/ui/testing'
 
 import { ChangeThreadLifecycle } from './app-lifecycle.ts'
 import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { button } from './button-locator.fixture.ts'
-import { ChangeCoordination } from './settings/components/CoordinationSection.ts'
+import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
 import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
 import { ArchiveThread } from './workspace/components/ThreadArchive.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
-import { GetThreadLocation, PinThread } from './workspace/thread-organization.ts'
+import { GetThreadLocation, MarkThreadUnread, PinThread } from './workspace/thread-organization.ts'
 
 const project = '/service'
 
@@ -61,13 +61,13 @@ test('creates a group from the selected threads with the last name and icon, not
   threadScene({ preview: false, threads: [api, docs] })(threadDetail(api))
     .expectMount(blankEditor)
     .click(HtmlLocator.role('button', { name: 'Select Docs' }))
-    .click(HtmlLocator.role('button', { name: 'New group…' }))
+    .childEmit(Menu, 'selection-options', MenuEvents.Picked({ value: 'Create' }))
     .click(HtmlLocator.role('button', { name: 'Group icon: bolt' }))
     .type(name, 'Release ')
     .keydown(name, 'Enter')
     .expectExact(
       issued(
-        ChangeCoordination.make({
+        ChangeThreadGroup.make({
           request: {
             project,
             action: 'create',
@@ -134,7 +134,7 @@ test('edits and dissolves the original group including archived members but pins
     .send(AppMessage.SubmittedGroup())
     .expectExact(
       issued(
-        ChangeCoordination.make({
+        ChangeThreadGroup.make({
           request: {
             project,
             group: group.id,
@@ -154,7 +154,7 @@ test('edits and dissolves the original group including archived members but pins
     .send(AppMessage.SubmittedGroup())
     .expectExact(
       issued(
-        ChangeCoordination.make({
+        ChangeThreadGroup.make({
           request: {
             project,
             group: group.id,
@@ -178,6 +178,53 @@ const groupScene = (...extra: ReadonlyArray<ThreadSummary>) =>
   threadScene({ ...workspace, threads: [...workspace.threads, ...extra] })(threadDetail(grouped))
     .expectMount(blankEditor)
     .expectMount(sidebarDrag([grouped, docs, ...extra], null, AppMessage.DroppedThreads))
+
+test('replaces the list heading with only the actions that apply to the selected threads', () => {
+  const heading = HtmlLocator.role('heading', { name: 'Projects' })
+  const running: ThreadSummary = { ...api, id: ThreadId.make('build'), title: 'Build', pinnedAt: 3 }
+
+  const scene = groupScene({ ...running, status: 'Running' })
+    .click(button('Select Build'))
+    .expect(heading)
+    .toBeAbsent()
+    .expect(button('Complete'))
+    .toBeDisabled()
+    .click(button('Select API'))
+    .expect(button('Complete'))
+    .toBeDisabled(false)
+    .childEmit(Menu, 'selection-options', opened)
+
+  expect(scene.all(HtmlLocator.role('menuitem')).map(Locator.textOf)).toEqual([
+    'Complete',
+    'Snooze…',
+    'Never auto-complete',
+    'Pin (1)',
+    'Unpin (1)',
+    'Mark unread (1)',
+    'Move to group…',
+    'New group…',
+    'Remove from group',
+    'Archive (1)…',
+  ])
+
+  scene
+    .childEmit(Menu, 'selection-options', MenuEvents.RequestedClose({ reason: 'escape-key' }))
+    .click(button('Archive'))
+    .expect(button('Confirm archive (1)'))
+    .toExist()
+    .click(button('Cancel'))
+    .click(button('Clear selection'))
+    .expect(heading)
+    .toExist()
+})
+
+test('marks only the eligible selected thread unread from the selection menu', () => {
+  groupScene({ ...api, id: ThreadId.make('build'), title: 'Build', status: 'Running' })
+    .click(button('Select Build'))
+    .click(button('Select API'))
+    .childEmit(Menu, 'selection-options', MenuEvents.Picked({ value: 'MarkUnread' }))
+    .expectExact(issued(MarkThreadUnread.make({ id: api.id })))
+})
 
 test('targets only the row for complete and open next, not an unrelated selection', () => {
   groupScene()

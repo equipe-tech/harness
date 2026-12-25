@@ -30,7 +30,7 @@ export const GitHubTarget = Schema.TaggedUnion({
 
 export type GitHubTarget = typeof GitHubTarget.Type
 
-export const GitHubActor = Schema.Struct({
+const GitHubActor = Schema.Struct({
   login: Schema.String,
   avatarUrl: Schema.NullOr(Schema.String),
 })

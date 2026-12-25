@@ -17,7 +17,6 @@ import { Effect, Layer, Stream } from 'effect'
 import { RateLimiter } from 'effect/persistence'
 
 import { backgroundWatch, deleteBackgroundCommand } from './background-watch.ts'
-import { CoordinationStore } from './coordination-settings.ts'
 import { GitHubConnection, listForGitHubLogin } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
 import { GitHubRepositories } from './github-repositories.ts'
@@ -28,9 +27,9 @@ import {
   legacyOutput,
 } from './legacy-thread-requests.ts'
 import { MentionSources } from './mention-sources.ts'
+import { NamingStore } from './naming-settings.ts'
 import { ProjectCreation } from './project-creation.ts'
 import { ProjectFolders } from './project-folders.ts'
-import { ProjectNamingStore } from './project-naming-settings.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { PullRequests } from './pull-requests.ts'
 import { ServerStatusReader } from './server-status.ts'
@@ -38,6 +37,7 @@ import { ThreadArchive } from './thread-archive.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadDeletion } from './thread-deletion.ts'
 import { ThreadExecution } from './thread-execution.ts'
+import { ThreadGroupStore } from './thread-group-store.ts'
 import { ThreadLifecycleStore } from './thread-lifecycle.ts'
 import { ThreadOrganization } from './thread-organization.ts'
 import { sendInParts } from './thread-parts.ts'
@@ -93,10 +93,10 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         })
 
         const folders = yield* ProjectFolders
-        const naming = yield* ProjectNamingStore
+        const naming = yield* NamingStore
         const memory = yield* WorkspaceMemory
         const lifecycle = yield* ThreadLifecycleStore
-        const coordination = yield* CoordinationStore
+        const threadGroups = yield* ThreadGroupStore
         const maintenance = yield* WorkspaceMaintenance
         const creation = yield* ThreadCreation
         const archive = yield* ThreadArchive
@@ -128,12 +128,9 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         return {
           GetMemory: ({ project }) => memory.read(project),
           ChangeThreadLifecycle: lifecycle.change,
-          GetCompletionPolicy: ({ project }) => lifecycle.get(project),
-          SetCompletionPolicy: lifecycle.set,
-          PreviewCompletion: lifecycle.preview,
-          GetCoordination: ({ project }) => coordination.get(project),
-          SetCoordination: (request) => coordination.set(request).pipe(Effect.tap(published)),
-          GroupThreads: (request) => coordination.group(request).pipe(Effect.tap(published)),
+          GetThreadRules: () => lifecycle.get,
+          UpdateThreadRule: ({ change }) => lifecycle.update(change).pipe(Effect.tap(published)),
+          EditThreadGroup: (request) => threadGroups.group(request).pipe(Effect.tap(published)),
           GetCheckout: ({ id }) => maintenance.inspect(id),
           RepairCheckout: maintenance.repair,
           GetStorage: () => maintenance.storage,
@@ -244,19 +241,16 @@ export const workspaceHandlers = (live: boolean, port: number) =>
             ? ({ path }) => folders.remove(path).pipe(Effect.tap(published))
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           GetProjectDefaults: () => folders.defaults,
-          GetProjectNamingSettings: ({ project }) =>
-            folders.ensureListed(project).pipe(Effect.andThen(naming.get(project))),
-          UpdateProjectNamingSetting: live
-            ? ({ project, change }) =>
+          GetNamingSettings: () => naming.get,
+          UpdateNamingSetting: live
+            ? ({ change }) =>
                 Effect.gen(function* () {
-                  yield* folders.ensureListed(project)
-
                   const models =
                     change.field === 'namingModel' && change.value !== null
                       ? (yield* folders.threadOptions(false)).models
                       : []
 
-                  return yield* naming.update(project, change, models)
+                  return yield* naming.update(change, models)
                 })
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           SetDefaultFolder: live

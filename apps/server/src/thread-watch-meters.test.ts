@@ -6,7 +6,11 @@ import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { RunId } from '@harness/contracts/ids'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  makeThreadAuthority,
+} from '@harness/thread-runtime/thread-runtime'
 import { Effect, FileSystem, Layer } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -134,7 +138,12 @@ test('watchers share account discovery and keep bindings, branches and quota win
       expect(listings).toBe(3)
     }).pipe(
       Effect.scoped,
-      Effect.provide(localWorkspace(filename, catalog, { ...noMeterSources, accounts })),
+      Effect.provide(
+        localWorkspace(filename, yield* makeThreadAuthority, catalog, {
+          ...noMeterSources,
+          accounts,
+        }),
+      ),
       Effect.provide(ThreadStore.sqlite(filename)),
       Effect.provide(threadDatabaseWorkers(filename)),
     )

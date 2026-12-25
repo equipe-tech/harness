@@ -1,12 +1,12 @@
 import { ThreadId } from '@harness/contracts/ids'
-import { PullRequestTarget } from '@harness/contracts/pull-request'
+import { MergeMethod, PullRequestTarget } from '@harness/contracts/pull-request'
 import type { LinkedPullRequest } from '@harness/contracts/pull-request'
 import type { DiffFile } from '@harness/contracts/pull-request-detail'
 import { Record, Schema } from 'effect'
 
 import { rowLimit } from './diff-lines.ts'
 
-const PagePopover = Schema.Literals(['Stack', 'Merge', 'Reviewers', 'ReviewStep'])
+const PagePopover = Schema.Literals(['Stack', 'Merge', 'Reviewers', 'ReviewStep', 'Activity'])
 
 export type PagePopover = typeof PagePopover.Type
 
@@ -28,10 +28,20 @@ const PageChange = Schema.Struct({
   detail: Schema.String,
 })
 
+const ConfirmedAutoMerge = Schema.Struct({
+  slot: Schema.String,
+  method: Schema.NullOr(MergeMethod),
+  observedAt: Schema.Number,
+})
+
 export const DiffReveal = Schema.Struct({
   request: Schema.Natural,
   block: Schema.Literals(['start', 'nearest']),
 })
+
+export const ActivityFilter = Schema.Literals(['All', 'Conversation', 'Unresolved', 'Commits'])
+
+export type ActivityFilter = typeof ActivityFilter.Type
 
 export const PullRequestPage = Schema.Struct({
   shown: Schema.NullOr(Schema.Struct({ id: ThreadId, target: PullRequestTarget })),
@@ -40,15 +50,21 @@ export const PullRequestPage = Schema.Struct({
   reveal: DiffReveal,
   rows: Schema.Record(Schema.String, Schema.Natural),
   folds: Schema.Record(Schema.String, Schema.Boolean),
+  entries: Schema.Record(Schema.String, Schema.Boolean),
   collapsed: Schema.Record(Schema.String, Schema.Boolean),
   folders: Schema.Record(Schema.String, Schema.Boolean),
   tree: Schema.NullOr(Schema.Boolean),
   selection: Schema.NullOr(LineRange),
   alsoPost: Schema.Boolean,
   reply: Schema.NullOr(Schema.String),
+  focused: Schema.NullOr(Schema.String),
+  checks: Schema.Boolean,
+  activity: ActivityFilter,
+  older: Schema.Boolean,
   texts: Schema.Record(Schema.String, Schema.String),
   viewed: Schema.Record(Schema.String, Schema.Boolean),
   changes: Schema.Array(PageChange),
+  autoMerge: Schema.NullOr(ConfirmedAutoMerge),
   sequence: Schema.Natural,
   revision: Schema.Natural,
 })
@@ -60,11 +76,16 @@ const unopenedPage = {
   file: null,
   rows: {},
   folds: {},
+  entries: {},
   collapsed: {},
   folders: {},
   selection: null,
   alsoPost: false,
   reply: null,
+  focused: null,
+  checks: false,
+  activity: 'All' as const,
+  older: false,
 }
 
 export const emptyPullRequestPage: PullRequestPage = {
@@ -75,6 +96,7 @@ export const emptyPullRequestPage: PullRequestPage = {
   texts: {},
   viewed: {},
   changes: [],
+  autoMerge: null,
   sequence: 0,
   revision: 0,
 }
@@ -86,6 +108,24 @@ export const openedPage = (
   ...page,
   ...unopenedPage,
   shown,
+})
+
+export const entryOpen = ({ entries }: PullRequestPage, ids: ReadonlyArray<string>) =>
+  ids.some((id) => entries[id] === true)
+
+export const toggledEntry = (
+  page: PullRequestPage,
+  ids: ReadonlyArray<string>,
+  open: boolean,
+): PullRequestPage => ({
+  ...page,
+  entries: { ...page.entries, ...Object.fromEntries(ids.map((id) => [id, open])) },
+  reply: !open && page.reply !== null && ids.includes(page.reply) ? null : page.reply,
+})
+
+export const openedReply = (page: PullRequestPage, id: string | null): PullRequestPage => ({
+  ...(id === null ? page : toggledEntry(page, [id], true)),
+  reply: id,
 })
 
 export const commentSlot = (key: string) => `comment:${key}`

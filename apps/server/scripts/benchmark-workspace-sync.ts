@@ -7,7 +7,11 @@ import { ThreadId } from '@harness/contracts/ids'
 import type { Workspace } from '@harness/contracts/workspace-rpc'
 import { confirmWorkspaceFrame, WireWorkspace } from '@harness/contracts/workspace-sync'
 import type { WorkspaceState } from '@harness/contracts/workspace-sync'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  makeThreadAuthority,
+} from '@harness/thread-runtime/thread-runtime'
 import { Clock, Console, Effect, Equal, FileSystem, Number, Schema, Stream } from 'effect'
 
 import { makeThreadChanges } from '../src/thread-changes.ts'
@@ -235,7 +239,7 @@ const benchmark = Effect.fnUntraced(function* (threads: number) {
 
   yield* measure(threads).pipe(
     Effect.scoped,
-    Effect.provide(localWorkspace(filename)),
+    Effect.provide(localWorkspace(filename, yield* makeThreadAuthority)),
     Effect.provide(ThreadStore.sqlite(filename)),
     Effect.provide(threadCatalogLayer(filename)),
     Effect.provide(threadDatabaseWorkers(filename)),

@@ -20,7 +20,7 @@ test('a blocked shared check cannot suppress subsequent ticks and stops with the
     )
 
     const { subscribe } = yield* makeIdleThreads(
-      'fixture',
+      new Set<ThreadId>(),
       Deferred.await(baseline).pipe(Effect.as(blocked)),
       noMeterSources,
     )

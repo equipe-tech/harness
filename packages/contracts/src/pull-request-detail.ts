@@ -1,11 +1,11 @@
 import { Schema } from 'effect'
 import { Rpc } from 'effect/rpc'
 
-import { GitHubActor } from './github-links.ts'
 import { ThreadId } from './ids.ts'
 import {
   CommitId,
   MergeMethod,
+  NodeId,
   PullRequest,
   PullRequestError,
   PullRequestTarget,
@@ -16,15 +16,11 @@ export const pullRequestTextLimit = 60_000
 
 const PullRequestText = Schema.NonEmptyString.check(Schema.isMaxLength(pullRequestTextLimit))
 
-const NodeId = Schema.String.check(Schema.isPattern(/^[\w=-]{1,200}$/u))
-
 const Login = Schema.String.check(Schema.isPattern(/^[\w-]{1,100}$/u))
 
 const LineNumber = Schema.Int.check(Schema.isGreaterThan(0))
 
-const Author = Schema.NullOr(GitHubActor)
-
-const AuthorName = Schema.NullOr(Schema.String)
+const Author = Schema.NullOr(Schema.String)
 
 const PullRequestComment = Schema.Struct({
   id: Schema.String,
@@ -37,7 +33,7 @@ const ReviewState = Schema.Literals(['Approved', 'ChangesRequested', 'Commented'
 
 export const PullRequestActivity = Schema.TaggedUnion({
   Comment: PullRequestComment.fields,
-  Review: { ...PullRequestComment.fields, author: AuthorName, state: ReviewState },
+  Review: { ...PullRequestComment.fields, state: ReviewState },
   Conversation: {
     id: NodeId,
     path: Schema.String,
@@ -48,7 +44,7 @@ export const PullRequestActivity = Schema.TaggedUnion({
     omitted: Schema.Natural,
     at: Schema.Number,
   },
-  Commit: { id: Schema.String, author: AuthorName, headline: Schema.String, at: Schema.Number },
+  Commit: { id: Schema.String, author: Author, headline: Schema.String, at: Schema.Number },
 })
 
 export type PullRequestActivity = typeof PullRequestActivity.Type
@@ -58,13 +54,13 @@ export const PullRequestDetail = Schema.Struct({
   author: Author,
   createdAt: Schema.Number,
   body: Schema.String,
-  ended: Schema.NullOr(Schema.Struct({ by: AuthorName, at: Schema.Number })),
+  ended: Schema.NullOr(Schema.Struct({ by: Author, at: Schema.Number })),
   behindBy: Schema.NullOr(Schema.Natural),
   reviewers: Schema.Array(
     Schema.Struct({
       name: Schema.String,
-      avatarUrl: GitHubActor.fields.avatarUrl,
       state: Schema.Literals(['Approved', 'ChangesRequested', 'Requested']),
+      commit: Schema.optionalKey(CommitId),
     }),
   ),
   suggested: Schema.Array(Login),
@@ -76,6 +72,7 @@ export const PullRequestDetail = Schema.Struct({
   canAutoMerge: Schema.Boolean,
   canReopen: Schema.Boolean,
   canDeleteBranch: Schema.Boolean,
+  avatars: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 })
 
 export type PullRequestDetail = typeof PullRequestDetail.Type

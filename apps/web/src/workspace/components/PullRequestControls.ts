@@ -4,10 +4,11 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
 import { mergeable } from '../pull-request-action.ts'
-import { autoMergeChange, stepTarget } from '../pull-request-page-view.ts'
+import { mergesNow, stepTarget } from '../pull-request-page-view.ts'
 import type { PageActions, PageView } from '../pull-request-page-view.ts'
 import { actionSlot } from '../pull-request-page.ts'
 import type { PagePopover } from '../pull-request-page.ts'
+import { methodFor } from '../pull-request-state.ts'
 import type { VerdictStep } from '../pull-request-verdict.ts'
 import { choiceMenu } from './ChoiceMenu.ts'
 import type { Choice } from './ChoiceMenu.ts'
@@ -28,7 +29,6 @@ const reviewerChoices = <M>(
   (detail?.suggested ?? []).map((login) => ({
     value: login,
     label: login,
-    icon: 'thought',
     message: actions.changed(target, actionSlot(key), { _tag: 'RequestReview', login }),
     disabled: false,
   }))
@@ -94,41 +94,24 @@ export const stepControl = <M>(
   return (message === undefined ? button : button.on('click', message)).children(label)
 }
 
-const mergeChoices = <M>(view: PageView, actions: PageActions<M>): ReadonlyArray<Choice<M>> => {
-  const { linked, detail, key, target } = view
+const mergeChoices = <M>(
+  { linked, key }: PageView,
+  actions: PageActions<M>,
+): ReadonlyArray<Choice<M>> => {
   const { pullRequest } = linked
-
   const methods = mergeable(linked) && !pullRequest.usesQueue ? pullRequest.methods : []
-  const automatic = detail?.canAutoMerge === true && detail.autoMerge === null
 
-  return [
-    ...methods.map((method) => ({
-      value: method,
-      label: methodLabels[method],
-      icon: 'pullRequestMerged' as const,
-      message: actions.mergedWith(key, method),
-      disabled: false,
-    })),
-    ...(automatic
-      ? [
-          {
-            value: 'auto',
-            label: 'Merge when ready',
-            icon: 'history' as const,
-            message: actions.changed(target, actionSlot(key), autoMergeChange(view, true)),
-            disabled: false,
-          },
-        ]
-      : []),
-  ]
+  return methods.map((method) => ({
+    value: method,
+    label: methodLabels[method],
+    icon: 'pullRequestMerged',
+    message: actions.mergedWith(key, method),
+    disabled: false,
+  }))
 }
 
 const mergeMenu = <M>(h: Html.H<M>, view: PageView, actions: PageActions<M>) => {
-  const merges = view.verdict.steps.some(
-    ({ step }) => step._tag === 'Merge' || step._tag === 'MergeOnGitHub',
-  )
-
-  const choices = merges && view.live ? mergeChoices(view, actions) : []
+  const choices = mergesNow(view) && view.live ? mergeChoices(view, actions) : []
 
   return (
     choices.length > 1 &&
@@ -136,6 +119,7 @@ const mergeMenu = <M>(h: Html.H<M>, view: PageView, actions: PageActions<M>) => 
       key: 'merge-options',
       open: view.page.popover === 'Merge',
       label: 'Merge options',
+      wrapperClass: 'pull-request-menu merge-menu',
       look: buttonClass({ size: 'sm', iconOnly: true }),
       side: view.wide ? 'bottom' : 'top',
       content: icon(h, 'chevronDown'),
@@ -145,8 +129,18 @@ const mergeMenu = <M>(h: Html.H<M>, view: PageView, actions: PageActions<M>) => 
   )
 }
 
+const mergeLabels = { ...methodLabels, Merge: 'Merge' }
+
+const namedStep = ({ linked, method }: PageView, step: VerdictStep): VerdictStep => {
+  const picked = methodFor(linked.pullRequest, method)
+
+  return step.step._tag === 'Merge' && picked !== null
+    ? { ...step, label: mergeLabels[picked] }
+    : step
+}
+
 export const verdictControls = <M>(h: Html.H<M>, view: PageView, actions: PageActions<M>) =>
   h.div.class('page-controls').children(
-    view.verdict.steps.map((step) => stepControl(h, view, step, 'sm', actions)),
+    view.verdict.steps.map((step) => stepControl(h, view, namedStep(view, step), 'sm', actions)),
     mergeMenu(h, view, actions),
   )

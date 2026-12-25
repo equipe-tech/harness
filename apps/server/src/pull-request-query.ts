@@ -34,10 +34,10 @@ const contextSelection = `{
     nodes {
       __typename
       ... on CheckRun {
-        name title status conclusion detailsUrl startedAt completedAt
+        id name title status conclusion detailsUrl startedAt completedAt
         checkSuite { workflowRun { workflow { name } } }
       }
-      ... on StatusContext { context state targetUrl createdAt }
+      ... on StatusContext { id context state targetUrl createdAt }
     }
   }`
 
@@ -133,6 +133,7 @@ export const RepositoryNode = Schema.Struct({
 export const CheckContextNode = Schema.Union([
   Schema.Struct({
     __typename: Schema.Literal('CheckRun'),
+    id: Schema.optionalKey(Schema.String),
     name: Schema.NonEmptyString,
     title: Schema.optionalKey(Schema.NullOr(Schema.String)),
     status: Schema.String,
@@ -148,6 +149,7 @@ export const CheckContextNode = Schema.Union([
   }),
   Schema.Struct({
     __typename: Schema.Literal('StatusContext'),
+    id: Schema.optionalKey(Schema.String),
     context: Schema.NonEmptyString,
     state: Schema.String,
     targetUrl: Schema.NullOr(Schema.String),

@@ -40,7 +40,10 @@ const placed = Effect.fnUntraced(function* (
 
   const recover = Effect.gen(function* () {
     const execution = yield* serve(database, provider)
-    const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+
+    const reader = yield* WorkspaceReader.pipe(
+      Effect.provide(localWorkspace(database, execution.authority)),
+    )
 
     const creation = yield* restart({ ...scenario, execution })
 

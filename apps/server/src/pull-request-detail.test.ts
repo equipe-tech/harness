@@ -1,15 +1,19 @@
 import { expect, test } from 'bun:test'
 
-import { pull, reply, repository, withGitHub, world } from './github-pull-requests.test-utils.ts'
+import { Effect } from 'effect'
 
-const at = '2026-12-01T00:00:00Z'
-const none = { totalCount: 0, nodes: [] }
+import { GitHubFailure } from './github-graphql.ts'
+import { pullRequestDetails } from './pull-request-detail.ts'
+import { pullRequest } from './pull-request.fixture.ts'
 
-const avatar = (path: string) => `https://avatars.githubusercontent.com/${path}?v=4`
+const target = { owner: 'team', name: 'app', number: 7 }
+const reviewed = 'a'.repeat(40)
 
-const detail = {
-  author: { login: 'ana', avatarUrl: avatar('u/1') },
-  createdAt: at,
+const empty = { totalCount: 0, nodes: [] }
+
+const node = {
+  author: { login: 'author', avatarUrl: 'https://avatars.githubusercontent.com/u/1?v=4' },
+  createdAt: '2026-12-01T00:00:00Z',
   body: '',
   mergedAt: null,
   mergedBy: null,
@@ -19,68 +23,62 @@ const detail = {
   headRef: null,
   baseRef: null,
   latestOpinionatedReviews: {
-    nodes: [{ author: { login: 'review-bot', avatarUrl: avatar('in/2') }, state: 'APPROVED' }],
-  },
-  reviewRequests: {
-    nodes: [
-      { requestedReviewer: { login: 'davi', avatarUrl: avatar('u/3') } },
-      { requestedReviewer: { slug: 'core', teamAvatarUrl: avatar('t/4') } },
-      { requestedReviewer: { slug: 'design', teamAvatarUrl: null } },
-    ],
-  },
-  suggestedReviewers: [],
-  comments: {
-    totalCount: 1,
     nodes: [
       {
-        id: 'IC_1',
-        author: { login: 'eve', avatarUrl: 'https://evil.example/a.png' },
-        body: 'Looks right',
-        createdAt: at,
+        author: { login: 'ayla', avatarUrl: 'https://evil.example/a.png' },
+        state: 'APPROVED',
+        commit: { oid: reviewed },
       },
+      { author: { login: 'bruno' }, state: 'CHANGES_REQUESTED', commit: null },
     ],
   },
-  reviews: none,
-  reviewThreads: none,
-  commits: none,
+  reviewRequests: null,
+  suggestedReviewers: [],
+  comments: empty,
+  reviews: empty,
+  reviewThreads: empty,
+  commits: empty,
   timelineItems: { nodes: [] },
 }
 
-test('carries the GitHub avatars of people, bots and teams and drops other image hosts', async () => {
-  const data = { repository: { autoMergeAllowed: false, pullRequest: detail } }
+const detail = () => {
+  const data = { repository: { autoMergeAllowed: false, pullRequest: node } }
 
-  const state = world({
-    repositories: { 'team/app': repository([pull(7, { state: 'MERGED' })]) },
-    script: { query: [null, reply(0, { data })] },
+  const failure = new GitHubFailure({
+    hold: { reason: 'Offline', until: null },
+    detail: 'Unreadable reply',
   })
 
-  const found = await withGitHub(state, ({ service }) =>
-    service.detail({ owner: 'team', name: 'app', number: 7 }),
+  return Effect.runPromise(
+    pullRequestDetails(
+      {
+        graphql: () => Effect.succeed({ body: { data }, data, errors: [], status: 200, failure }),
+      },
+      {
+        observe: () =>
+          Effect.succeed({
+            repository: { owner: 'team', name: 'app' },
+            defaultBranch: 'main',
+            parent: null,
+            branches: new Map(),
+            pullRequests: new Map([[7, pullRequest(7, 'feat/review', 'b'.repeat(40))]]),
+          }),
+      },
+    )(target),
   )
+}
 
-  expect(found.author).toEqual({
-    login: 'ana',
-    avatarUrl: 'https://avatars.githubusercontent.com/u/1?v=4&s=40',
-  })
+test('names the commit of a review only when GitHub still has it', async () => {
+  const { reviewers } = await detail()
 
-  expect(found.reviewers).toEqual([
-    {
-      name: 'review-bot',
-      avatarUrl: 'https://avatars.githubusercontent.com/in/2?v=4&s=40',
-      state: 'Approved',
-    },
-    {
-      name: 'davi',
-      avatarUrl: 'https://avatars.githubusercontent.com/u/3?v=4&s=40',
-      state: 'Requested',
-    },
-    {
-      name: 'core',
-      avatarUrl: 'https://avatars.githubusercontent.com/t/4?v=4&s=40',
-      state: 'Requested',
-    },
-    { name: 'design', avatarUrl: null, state: 'Requested' },
+  expect(reviewers).toEqual([
+    { name: 'ayla', state: 'Approved', commit: reviewed },
+    { name: 'bruno', state: 'ChangesRequested' },
   ])
+})
 
-  expect(found.activity).toMatchObject([{ author: { login: 'eve', avatarUrl: null } }])
+test('keeps an avatar only from the GitHub image host', async () => {
+  const { avatars } = await detail()
+
+  expect(avatars).toEqual({ author: 'https://avatars.githubusercontent.com/u/1?v=4&s=40' })
 })

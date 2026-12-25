@@ -8,6 +8,7 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { legacyQuestion } from '@harness/contracts/question'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Effect, FileSystem } from 'effect'
 
 import { workspaceCatalogTables } from '../../../packages/agent-loop/src/workspace-catalog.fixture.ts'
@@ -151,7 +152,7 @@ test('previews only the current form or committed final answer of a listed coord
       ])
     }).pipe(
       Effect.provide(ThreadStore.sqlite(filename)),
-      Effect.provide(localWorkspace(filename)),
+      Effect.provide(localWorkspace(filename, yield* makeThreadAuthority)),
       Effect.provide(threadDatabaseWorkers(filename)),
     )
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)

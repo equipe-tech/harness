@@ -11,11 +11,12 @@ import { DeleteBackgroundCommand } from './app-background.ts'
 import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage, commandListFor } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
-import { ChangeCoordination } from './settings/components/CoordinationSection.ts'
+import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
 import { GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
+import { PromptFolds } from './workspace/components/UserMessage.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 
 const first: ThreadSummary = {
@@ -51,9 +52,10 @@ const request = {
   sentAt: null,
 } as const
 
-const outgoing = HtmlLocator.role('link', { name: 'Request to Draft release notes' })
+const outgoing = HtmlLocator.role('button', { name: 'Request to Draft release notes' })
+const openThread = HtmlLocator.role('link', { name: 'Open thread' })
 
-test('shows running and waiting on the same outbound link without changing the idle recipient', () => {
+test('shows running and waiting on the same outbound request without changing the idle recipient', () => {
   const status = Locator.inside(Locator.attr('data-entry', '2'), HtmlLocator.role('status'))
 
   scene({ ...firstDetail, timeline: [request] })
@@ -65,7 +67,8 @@ test('shows running and waiting on the same outbound link without changing the i
     .loaded('thread', { ...firstDetail, timeline: [{ ...request, status: 'waiting' }] })
     .expect(status)
     .toHaveText('Waiting')
-    .expect(outgoing)
+    .givenChild(PromptFolds, first.id, { expanded: { 2: true } })
+    .expect(openThread)
     .toHaveAttribute('href', '?thread=thread-second')
 })
 
@@ -95,7 +98,10 @@ test('opens the linked recipient in the app and keeps request status independent
     .expect(outgoing)
     .toHaveCount(2)
     .expectMount(blankEditor)
-    .click(Locator.inside(Locator.attr('data-entry', '2'), outgoing))
+    .givenChild(PromptFolds, first.id, { expanded: { 2: true } })
+    .expect(openThread)
+    .toHaveCount(1)
+    .click(openThread)
     .expectExact(RememberThread.make({ id: second.id }))
     .resolve(RememberThread, undefined)
     .loaded('thread', secondDetail)
@@ -107,20 +113,167 @@ test('opens the linked recipient in the app and keeps request status independent
 
 test('retains the outbound record but removes its link when the recipient becomes inaccessible', () => {
   scene({ ...firstDetail, timeline: [request] })
-    .expect(outgoing)
+    .givenChild(PromptFolds, first.id, { expanded: { 2: true } })
+    .expect(openThread)
     .toHaveAttribute('href', '?thread=thread-second')
     .loaded('workspace', { preview: false, threads: [first, { ...second, archivedAt: 50 }] })
-    .expect(outgoing)
+    .expect(openThread)
     .toBeAbsent()
-    .expect(Locator.text('Request to Draft release notes (archived)'))
+    .expect(Locator.text('Draft release notes (archived)'))
     .toExist()
     .loaded('workspace', { preview: false, threads: [first, { ...second, project: '/other' }] })
-    .expect(outgoing)
+    .expect(openThread)
     .toBeAbsent()
     .loaded('workspace', { preview: false, threads: [first] })
-    .expect(Locator.text('Request to unavailable thread'))
+    .expect(Locator.text('Unavailable thread'))
     .toExist()
     .expect(Locator.text('Check the changelog'))
+    .toExist()
+})
+
+test('keeps the recipient title without a link while the workspace reconnects', () => {
+  const threads = [first, second]
+
+  scene({ ...firstDetail, timeline: [request] })
+    .givenChild(PromptFolds, first.id, { expanded: { 2: true } })
+    .loaded('workspace', { preview: false, threads, reconnecting: true })
+    .expect(openThread)
+    .toBeAbsent()
+    .expect(outgoing)
+    .toExist()
+    .loaded('workspace', { preview: false, threads })
+    .expect(openThread)
+    .toExist()
+})
+
+test('opens a thread that a reply links and leaves an unlisted one as plain text', () => {
+  const chip = HtmlLocator.role('link', { name: 'Release work' })
+
+  scene({
+    ...firstDetail,
+    timeline: [
+      {
+        _tag: 'Message',
+        role: 'Assistant',
+        final: true,
+        sequence: 1,
+        sentAt: null,
+        text: '[Release work](thread://thread-second) and [Old work](thread://thread-gone)',
+      },
+    ],
+  })
+    .expect(chip)
+    .toHaveAttribute('title', 'Draft release notes · Idle')
+    .expect(HtmlLocator.role('link', { name: 'Old work' }))
+    .toBeAbsent()
+    .expect(Locator.text('Old work'))
+    .toExist()
+    .expectMount(blankEditor)
+    .click(chip)
+    .expectExact(RememberThread.make({ id: second.id }))
+    .resolve(RememberThread, undefined)
+    .loaded('thread', secondDetail)
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
+    .expect(secondHeading)
+    .toExist()
+})
+
+test('shows the status and answer of a returned result instead of its stored record', () => {
+  const result = HtmlLocator.role('button', { name: 'Result from Draft release notes' })
+
+  scene({
+    ...firstDetail,
+    timeline: [
+      { _tag: 'Message', role: 'User', sequence: 1, sentAt: null, text: 'Prepare release' },
+      {
+        _tag: 'Message',
+        role: 'Agent',
+        sequence: 2,
+        sentAt: null,
+        origin: { thread: second.id, request: request.request, kind: 'Outcome' },
+        text: '{"thread":"thread-second","request":"release","status":"failed","answer":"No tag."}',
+      },
+    ],
+  })
+    .expect(result)
+    .toHaveText('Draft release notesNo tag.')
+    .expect(Locator.inside(Locator.attr('data-entry', '2'), HtmlLocator.role('status')))
+    .toHaveText('Failed')
+})
+
+test('shows a result without an answer as status only and keeps it queued until accepted', () => {
+  const result = {
+    _tag: 'Message',
+    role: 'Agent',
+    sequence: 1,
+    sentAt: null,
+    origin: { thread: second.id, request: request.request, kind: 'Outcome' },
+    text: '{"thread":"thread-second","request":"release","status":"completed"}',
+  } as const
+
+  const row = Locator.attr('data-entry', '1')
+  const status = Locator.inside(row, HtmlLocator.role('status'))
+
+  scene({ ...firstDetail, timeline: [{ ...result, queued: true }] })
+    .expect(status)
+    .toHaveCount(2)
+    .expect(Locator.inside(row, Locator.text('Queued')))
+    .toExist()
+    .loaded('thread', { ...firstDetail, timeline: [result] })
+    .expect(status)
+    .toHaveText('Completed')
+    .expect(row)
+    .toHaveText('Draft release notesCompletedOpen thread')
+    .expect(HtmlLocator.role('button', { name: 'Copy message' }))
+    .toBeAbsent()
+})
+
+test('updates the chip of an unchanged streaming reply when its thread starts', () => {
+  const chip = Locator.inside(
+    Locator.attr('aria-busy', 'true'),
+    HtmlLocator.role('link', { name: 'Release work' }),
+  )
+
+  scene({
+    ...firstDetail,
+    status: 'Running',
+    streaming: '[Release work](thread://thread-second)',
+  })
+    .expect(chip)
+    .toHaveAttribute('title', 'Draft release notes · Idle')
+    .loaded('workspace', { preview: false, threads: [first, { ...second, status: 'Running' }] })
+    .expect(chip)
+    .toHaveAttribute('title', 'Draft release notes · Running')
+    .expect(chip)
+    .toHaveAttribute('href', '?thread=thread-second')
+})
+
+test('resolves every form of thread link and keeps image syntax inside the project', () => {
+  const replies = [
+    '[Notes](?thread=thread-second#notes)',
+    '[View](?view=1&thread=thread-second)',
+    '![Shot](thread://thread-second)',
+    '![Hidden](thread://thread-gone)',
+  ]
+
+  scene({
+    ...firstDetail,
+    timeline: replies.map((text, index) => ({
+      _tag: 'Message',
+      role: 'Assistant',
+      sequence: index + 1,
+      sentAt: null,
+      text,
+    })),
+  })
+    .expect(
+      Locator.and(Locator.className('thread-chip'), Locator.attr('href', '?thread=thread-second')),
+    )
+    .toHaveCount(3)
+    .expect(HtmlLocator.role('link', { name: 'Hidden' }))
+    .toBeAbsent()
+    .expect(Locator.text('Hidden'))
     .toExist()
 })
 
@@ -204,7 +357,7 @@ test('enables dragging only in a project that gains a group and submits the obse
     })
     .expectExact(
       issued(
-        ChangeCoordination.make({
+        ChangeThreadGroup.make({
           request: {
             action: 'add',
             project: '/work/harness',

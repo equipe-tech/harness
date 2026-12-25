@@ -1,10 +1,9 @@
-import { BunFileSystem } from '@effect/platform-bun'
 import { ReaderPriority, threadDatabaseReader } from '@harness/agent-loop/thread-database'
 import { projectThreadStatus } from '@harness/agent-loop/thread-status'
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadLifecycle } from '@harness/contracts/thread-lifecycle'
 import { makeThreadLifecycle } from '@harness/thread-runtime/thread-lifecycle'
-import { threadRunIsLive, withThreadLock } from '@harness/thread-runtime/thread-runtime'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -74,25 +73,19 @@ const failedDuringSnooze = Effect.fnUntraced(function* (
   return (failure?.recordedAt ?? 0) > lifecycle.at
 })
 
-export const wakeInterrupted = (database: string) =>
+export const wakeInterrupted = (database: string, authority: ThreadAuthority) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const snoozes = yield* candidates(sql)
 
-    const inactive = (id: ThreadId) =>
-      threadRunIsLive(database, id).pipe(
-        Effect.map((live) => !live),
-        Effect.orElseSucceed(() => false),
-      )
-
-    const stopped = yield* Effect.filter(snoozes, inactive, { concurrency: 4 })
+    const stopped = snoozes.filter((id) => !authority.running.has(id))
 
     if (!stopped.length) {
       return []
     }
 
     const threads = yield* workspaceThreadRows(sql)
-    const { change } = makeThreadLifecycle(database)
+    const { change } = makeThreadLifecycle(database, authority)
     const woken: Array<ThreadId> = []
 
     const interrupted = Effect.fnUntraced(function* (ids: ReadonlyArray<ThreadId>) {
@@ -104,7 +97,7 @@ export const wakeInterrupted = (database: string) =>
     })
 
     const wake = Effect.fnUntraced(function* (id: ThreadId) {
-      const [row] = (yield* inactive(id)) ? yield* interrupted([id]) : []
+      const [row] = yield* interrupted([id])
 
       if (!row?.lifecycle) {
         return false
@@ -121,7 +114,9 @@ export const wakeInterrupted = (database: string) =>
     })
 
     for (const { id } of yield* interrupted(stopped)) {
-      if (yield* withThreadLock(database, id, wake(id)).pipe(Effect.orElseSucceed(() => false))) {
+      if (
+        yield* authority.withOwnership(id, () => wake(id)).pipe(Effect.orElseSucceed(() => false))
+      ) {
         woken.push(id)
       }
     }
@@ -130,6 +125,5 @@ export const wakeInterrupted = (database: string) =>
   }).pipe(
     Effect.scoped,
     Effect.provide(threadDatabaseReader(database)),
-    Effect.provide(BunFileSystem.layer),
     Effect.provideService(ReaderPriority, 'Maintenance'),
   )

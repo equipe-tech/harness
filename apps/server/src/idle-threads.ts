@@ -1,6 +1,5 @@
 import { BunFileSystem } from '@effect/platform-bun'
 import type { ThreadId } from '@harness/contracts/ids'
-import { threadRunProbe } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Option, RcRef, Schedule, Semaphore } from 'effect'
 
 import { readCheckout } from './git-checkout.ts'
@@ -23,45 +22,6 @@ type Watch = {
   readonly wake: () => void
 }
 
-const verifyRuns = Effect.fnUntraced(function* (
-  filename: string,
-  runs: ReadonlyMap<ThreadId, ReadonlyArray<Watch>>,
-  running?: ReadonlySet<ThreadId>,
-) {
-  if (runs.size === 0) {
-    return
-  }
-
-  const probe = yield* threadRunProbe(filename)
-
-  const check = (watches: ReadonlyArray<Watch>, current: boolean | null) => {
-    for (const watch of watches) {
-      if (watch.view()?.live !== current) {
-        watch.wake()
-      }
-    }
-  }
-
-  if (probe === undefined) {
-    for (const [id, watches] of runs) {
-      check(watches, running?.has(id) ?? false)
-    }
-
-    return
-  }
-
-  yield* Effect.forEach(
-    runs,
-    ([id, watches]) =>
-      Effect.gen(function* () {
-        const live = running?.has(id) || (yield* probe(id).pipe(Effect.orElseSucceed(() => null)))
-
-        check(watches, live)
-      }),
-    { concurrency: 8, discard: true },
-  )
-})
-
 const verifyCheckouts = (checkouts: ReadonlyMap<string, ReadonlyArray<Watch>>) =>
   Effect.forEach(
     checkouts,
@@ -77,13 +37,11 @@ const verifyCheckouts = (checkouts: ReadonlyMap<string, ReadonlyArray<Watch>>) =
   )
 
 const verifyViews = Effect.fnUntraced(function* (
-  filename: string,
+  running: ReadonlySet<ThreadId>,
   subscribed: ReadonlySet<Watch>,
   meters: ReturnType<typeof watchMeters>,
-  running?: ReadonlySet<ThreadId>,
 ) {
   const checkouts = new Map<string, Array<Watch>>()
-  const runs = new Map<ThreadId, Array<Watch>>()
   let due: Effect.Success<typeof meters> | undefined
 
   for (const watch of subscribed) {
@@ -105,8 +63,10 @@ const verifyViews = Effect.fnUntraced(function* (
       }
     }
 
-    if (view.checkRun) {
-      runs.getOrInsertComputed(view.id, () => []).push(watch)
+    if (view.checkRun && view.live !== running.has(view.id)) {
+      watch.wake()
+
+      continue
     }
 
     if (view.cwd !== undefined) {
@@ -114,17 +74,13 @@ const verifyViews = Effect.fnUntraced(function* (
     }
   }
 
-  yield* Effect.all([verifyCheckouts(checkouts), verifyRuns(filename, runs, running)], {
-    concurrency: 2,
-    discard: true,
-  })
+  yield* verifyCheckouts(checkouts)
 })
 
 export const makeIdleThreads = Effect.fnUntraced(function* (
-  filename: string,
+  running: ReadonlySet<ThreadId>,
   trackVersions: Effect.Effect<Effect.Effect<boolean>>,
   sources: MeterSources,
-  running?: ReadonlySet<ThreadId>,
 ) {
   const active = yield* RcRef.make({
     acquire: Effect.gen(function* () {
@@ -154,7 +110,7 @@ export const makeIdleThreads = Effect.fnUntraced(function* (
           return yield* refresh
         }
 
-        yield* verifyViews(filename, subscribed, meters, running)
+        yield* verifyViews(running, subscribed, meters)
       })
 
       const tick = inspect.pipe(

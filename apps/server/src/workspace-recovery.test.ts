@@ -7,7 +7,11 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { confirmWorkspaceFrame } from '@harness/contracts/workspace-sync'
 import type { WireWorkspace } from '@harness/contracts/workspace-sync'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  makeThreadAuthority,
+} from '@harness/thread-runtime/thread-runtime'
 import { Effect, FileSystem, Stream } from 'effect'
 
 import { run } from './scenario.test-utils.ts'
@@ -17,12 +21,14 @@ import { makeWorkspaceFeed } from './workspace-watch.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const withDatabase = <A, E, R>(filename: string, effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(
-    Effect.scoped,
-    Effect.provide(localWorkspace(filename)),
-    Effect.provide(ThreadStore.sqlite(filename)),
-    Effect.provide(threadCatalogLayer(filename)),
-    Effect.provide(threadDatabaseWorkers(filename)),
+  Effect.flatMap(makeThreadAuthority, (authority) =>
+    effect.pipe(
+      Effect.scoped,
+      Effect.provide(localWorkspace(filename, authority)),
+      Effect.provide(ThreadStore.sqlite(filename)),
+      Effect.provide(threadCatalogLayer(filename)),
+      Effect.provide(threadDatabaseWorkers(filename)),
+    ),
   )
 
 const subscribe = Effect.gen(function* () {
