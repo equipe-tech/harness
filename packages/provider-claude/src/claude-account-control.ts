@@ -88,6 +88,8 @@ export const makeClaudeAccountControl = (
   const setDefault = (id: string) =>
     listed(id).pipe(
       Effect.andThen(fs.writeFileString(defaultAccountFile(root), id)),
+      Effect.andThen(accounts.fresh),
+      Effect.asVoid,
       Effect.catchTag('PlatformError', (error) =>
         Effect.fail(
           unavailable(`Could not save the default Claude account (${error.reason._tag}).`),
