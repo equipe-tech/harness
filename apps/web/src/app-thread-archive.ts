@@ -75,7 +75,7 @@ const requestedUnarchive = AppDef.update('RequestedUnarchive', ($, { id }) => {
   }).run(
     UnarchiveThread.make({ id }).pipe(
       Command.match({
-        onSuccess: (revision) => AppMessage.UnarchivedThread({ id, revision: revision ?? null }),
+        onSuccess: (revision) => AppMessage.UnarchivedThread({ id, revision }),
         onFailure: ({ reason }) => AppMessage.FailedArchiveChange({ id, reason }),
       }),
     ),
