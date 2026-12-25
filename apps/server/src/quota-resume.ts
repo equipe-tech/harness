@@ -81,21 +81,17 @@ const currentPause = Effect.fnUntraced(function* (
     return yield* stale()
   }
 
-  return { id: target.id, ...pause, model, provider }
+  return {
+    thread: { ...thread.value, id: target.id },
+    pause: { id: target.id, ...pause, model, provider },
+  }
 })
 
 const freshBlockers = (job: ResumeJob, quota: ReturnType<typeof matchingQuota>, now: number) => {
   const { windows, health } = quota
 
   if (health) {
-    const success = health.lastSuccessAt ?? health.checkedAt
-
-    if (
-      health.status !== 'Ready' ||
-      success < job.resetsAt ||
-      health.checkedAt > now ||
-      success > health.checkedAt
-    ) {
+    if (health.status !== 'Ready' || health.checkedAt < job.resetsAt || health.checkedAt > now) {
       return undefined
     }
   }
@@ -149,7 +145,7 @@ const setup = Effect.fnUntraced(function* (
   const validate = (job: ResumeJob) =>
     currentPause(database, sources, job).pipe(
       Effect.filterOrFail(
-        (pause) =>
+        ({ pause }) =>
           pause.model === job.model &&
           pause.account === job.account &&
           pause.provider === job.provider,
@@ -254,19 +250,14 @@ const setup = Effect.fnUntraced(function* (
       return
     }
 
-    const pause = yield* currentPause(database, sources, { id, runId, stopSequence })
+    const { thread, pause } = yield* currentPause(database, sources, { id, runId, stopSequence })
 
     if (model === pause.model || !sources.models.some((choice) => choice.id === model)) {
       return yield* new WorkspaceError({ reason: 'InvalidSettings' })
     }
 
     if (execution.recovery) {
-      const thread = yield* storedThread(database, id).pipe(
-        Effect.flatMap(Effect.fromOption),
-        Effect.catchTag('NoSuchElementError', () => Effect.fail(stale())),
-      )
-
-      yield* execution.recovery.ensure({ ...thread, id })
+      yield* execution.recovery.ensure(thread)
     }
 
     const job = yield* store.find(id)
@@ -315,7 +306,7 @@ const setup = Effect.fnUntraced(function* (
       return
     }
 
-    const pause = yield* currentPause(database, sources, request)
+    const { pause } = yield* currentPause(database, sources, request)
     const usage = yield* sources.usage(false, pause)
     const quota = matchingQuota(usage, pause, yield* Clock.currentTimeMillis)
     const windows = quota.exhausted.map(({ window }) => window)
