@@ -113,7 +113,6 @@ export type ModelRequest = ModelConfiguration & {
     readonly characters: number
     readonly preferences: number
     readonly decisions: number
-    readonly sources: number
   }
   readonly messages: ReadonlyArray<ModelMessage>
   readonly readAttachment?: ReadAttachment | undefined

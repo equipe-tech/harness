@@ -60,7 +60,6 @@ export const traceModelResponse = <A, E, R>(
           memoryCharacters: request.memory.characters,
           memoryPreferences: request.memory.preferences,
           memoryDecisions: request.memory.decisions,
-          memorySources: request.memory.sources,
         }),
       },
     }),
