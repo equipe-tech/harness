@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 import { Schema } from 'effect'
 
-const worker = new URL('./ask-worker.fixture.ts', import.meta.url).pathname
+import { runStage } from './stage-process.fixture.ts'
 
 const decode = Schema.decodeUnknownSync(
   Schema.fromJsonString(
@@ -23,24 +23,8 @@ const decode = Schema.decodeUnknownSync(
   ),
 )
 
-const run = async (database: string, stage: 'ask' | 'answer') => {
-  const child = Bun.spawn([process.execPath, worker, database, stage], {
-    stdout: 'pipe',
-    stderr: 'pipe',
-  })
-
-  const [code, stdout, stderr] = await Promise.all([
-    child.exited,
-    child.stdout.text(),
-    child.stderr.text(),
-  ])
-
-  if (code !== 0) {
-    throw new Error(`Codex fixture ${stage} exited with ${code}: ${stderr}`)
-  }
-
-  return decode(stdout)
-}
+const run = async (database: string, stage: 'ask' | 'answer') =>
+  decode(await runStage('./ask-worker.fixture.ts', database, stage))
 
 let directory: string
 let asked: Awaited<ReturnType<typeof run>>
