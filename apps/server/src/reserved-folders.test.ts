@@ -20,8 +20,18 @@ test('sees a reserved folder behind links whose target does not exist yet', () =
 
     yield* fs.symlink('loop', join(home, 'loop'))
 
+    yield* fs.makeDirectory(join(home, '.agents/skills'), { recursive: true })
+
+    yield* fs.symlink('.agents/skills', join(home, 'skills'))
+
+    yield* fs.symlink('skills/../new', join(home, 'climbing'))
+
+    yield* fs.symlink('twice/twice', join(home, 'twice'))
+
     expect(yield* inside('direct')).toBe(true)
     expect(yield* inside('chained/app')).toBe(true)
     expect(yield* inside('harmless/app')).toBe(false)
+    expect(yield* inside('climbing/app')).toBe(true)
     expect(yield* inside('loop/app')).toBe(false)
+    expect(yield* inside('twice/app')).toBe(false)
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
