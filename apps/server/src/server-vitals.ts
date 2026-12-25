@@ -122,7 +122,7 @@ const writeStall = (write: (record: TraceRecord) => void, lagMs: number) =>
     })
   })
 
-const diskFree = (directory: string) =>
+export const diskFree = (directory: string) =>
   Effect.tryPromise(() => statfs(directory)).pipe(Effect.map(({ bavail, bsize }) => bavail * bsize))
 
 export const watchServerVitals = (

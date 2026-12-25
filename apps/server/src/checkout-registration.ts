@@ -15,9 +15,9 @@ import {
   repository,
 } from './checkout-repair-path.ts'
 
-type Thread = SavedThread & { readonly id: ThreadId }
+export type PlacedThread = SavedThread & { readonly id: ThreadId }
 
-const checkoutReceipt = (admin: string, thread: Thread) => {
+const checkoutReceipt = (admin: string, thread: PlacedThread) => {
   const owner = new Bun.CryptoHasher('sha256').update(thread.coordinator ?? thread.id).digest('hex')
 
   return join(admin, 'harness-checkout-' + owner)
@@ -25,7 +25,7 @@ const checkoutReceipt = (admin: string, thread: Thread) => {
 
 export const rememberWorktree = Effect.fnUntraced(function* (
   fs: FileSystem.FileSystem,
-  thread: Thread,
+  thread: PlacedThread,
   project: string,
 ) {
   const common = yield* repository(fs, project)
@@ -102,7 +102,7 @@ const adminDirectory = Effect.fnUntraced(function* (
 
 export const worktreeRegistration = Effect.fnUntraced(function* (
   fs: FileSystem.FileSystem,
-  thread: Thread,
+  thread: PlacedThread,
   common: string,
   path: string,
 ) {
