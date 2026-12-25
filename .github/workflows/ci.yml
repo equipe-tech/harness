@@ -26,8 +26,30 @@ env:
   SELECT_BASE_SHA: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
 
 jobs:
+  proof:
+    name: Find merge queue result
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    continue-on-error: true
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - name: Find a merge queue run that passed on this commit
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNS: repos/${{ github.repository }}/actions/workflows/ci.yml/runs?event=merge_group&status=success&head_sha=${{ github.sha }}
+        run: |
+          run=$(timeout 30 gh api "$RUNS" --jq '.workflow_runs[0].id // empty') || run=''
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   verify:
     name: Verify
+    needs: [proof]
+    if: ${{ !cancelled() && needs.proof.outputs.run == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -45,6 +67,8 @@ jobs:
 
   core:
     name: Core tests (${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: [proof]
+    if: ${{ !cancelled() && needs.proof.outputs.run == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -76,6 +100,8 @@ jobs:
 
   browser:
     name: Browser tests (${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: [proof]
+    if: ${{ !cancelled() && needs.proof.outputs.run == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -107,8 +133,8 @@ jobs:
 
   validation:
     name: Required validation
-    if: always()
-    needs: [verify, core, browser]
+    if: ${{ always() && needs.proof.outputs.run == '' }}
+    needs: [proof, verify, core, browser]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -118,6 +144,7 @@ jobs:
         run: |
           jq -ne --argjson results "$RESULTS" '
             $results
+            | del(.proof)
             | to_entries
             | map(select(.value.result != "success"))
             | if length == 0 then true
