@@ -3,7 +3,8 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
-import { InputId, ThreadId } from '@harness/contracts/ids'
+import { InputId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Layer, Stream } from 'effect'
 
@@ -217,7 +218,17 @@ test('replies to a coordinator and cancels another while eight checkout hooks ar
 
       yield* pollUntil(steps, (lines) => lines.length === 16)
 
-      expect(stuck.map(provider.worker)).toEqual(stuck.map(() => ThreadId.make('unknown')))
+      yield* pollUntil(harnessRefs(root), (refs) => results(refs).length === 8)
+
+      const cancelled = (yield* savedEvents(database, id)).flatMap((event) =>
+        event._tag === 'TaskDelegated' ? [event.worker] : [],
+      )
+
+      expect(cancelled).toHaveLength(8)
+
+      expect(yield* Effect.forEach(cancelled, (worker) => savedEvents(database, worker))).toEqual(
+        cancelled.map(() => []),
+      )
     }),
   )
 })

@@ -10,6 +10,7 @@ type Begin = TaskWorktrees['begin']
 
 type Setup = {
   readonly coordinator: ThreadId
+  readonly sequence: number
   readonly worker: ThreadId
   exit?: Exit.Exit<boolean, Effect.Error<ReturnType<Begin>>>
 }
@@ -57,7 +58,7 @@ export const makeWorktreeSetups = Effect.fnUntraced(function* (begin: Begin, fin
         return outcome(key)
       }
 
-      const setup: Setup = { coordinator, worker: task.worker }
+      const setup: Setup = { coordinator, sequence: call.sequence, worker: task.worker }
 
       setups.set(key, setup)
 
@@ -76,13 +77,21 @@ export const makeWorktreeSetups = Effect.fnUntraced(function* (begin: Begin, fin
 
   const settingUp = (worker: ThreadId) => running().some((setup) => setup.worker === worker)
 
-  const forget = (open: ReadonlySet<ThreadId>) => {
-    for (const [key, { coordinator, exit }] of setups) {
-      if (exit !== undefined && !open.has(coordinator)) {
+  const forget = (settled: (setup: Setup) => boolean) => {
+    for (const [key, setup] of setups) {
+      if (setup.exit !== undefined && settled(setup)) {
         setups.delete(key)
       }
     }
   }
 
-  return { held, advance, settingUp, forget }
+  const settle = (coordinator: ThreadId, pending: ReadonlyArray<WorkerCall>) => {
+    forget(
+      (setup) =>
+        setup.coordinator === coordinator &&
+        !pending.some(({ sequence }) => sequence === setup.sequence),
+    )
+  }
+
+  return { held, advance, settingUp, forget, settle }
 })

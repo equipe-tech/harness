@@ -17,7 +17,6 @@ import {
   lostLink,
   presentWorktree,
   refusedWorktree,
-  rereadRegistrations,
 } from './task-allocation.ts'
 import { isolatedPrompt } from './task-prompt.ts'
 import {
@@ -228,7 +227,7 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
       'worktree',
       'remove',
       row.path,
-    ]).pipe(rereadRegistrations)
+    ])
 
     yield* catalog.taskWorktrees.setReady(row.worker, false)
   })

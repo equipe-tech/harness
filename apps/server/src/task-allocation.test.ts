@@ -101,7 +101,7 @@ test('claims no worktree that another program put at its path', () =>
   ))
 
 test.each(['Owned', 'Unfinished'] as const)(
-  'discards an %s worktree while Git writes another registration',
+  'does not repeat the failed removal of an %s worktree by its path',
   (state) =>
     run(
       Effect.gen(function* () {
@@ -110,14 +110,22 @@ test.each(['Owned', 'Unfinished'] as const)(
         yield* createAllocation(allocation, head)
 
         if (state === 'Unfinished') {
-          yield* git(allocation.repository, ['worktree', 'lock', allocation.path])
+          yield* git(allocation.repository, [
+            'worktree',
+            'lock',
+            '--reason',
+            'harness task worktree of worker',
+            allocation.path,
+          ])
         }
 
         yield* changeRegistration('')
 
-        yield* discardAllocation(allocation, state)
+        expect(yield* Effect.flip(discardAllocation(allocation, state))).toMatchObject({
+          _tag: 'GitFailure',
+        })
 
-        expect(yield* inspectAllocation(allocation)).toBe('Absent')
+        expect(yield* inspectAllocation(allocation)).toBe(state)
       }),
     ),
 )

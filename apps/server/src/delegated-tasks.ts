@@ -173,14 +173,14 @@ export const makeDelegatedTasks = <E>(
       attempted?: ReadonlySet<number>,
     ) =>
       Effect.gen(function* () {
-        if (attempted?.has(call.sequence)) {
+        const waiting = setups.settingUp(call.worker)
+          ? 'SettingUp'
+          : attempted?.has(call.sequence) && 'Pending'
+
+        if (waiting) {
           return Option.isSome(projectCallReply(yield* read(call.worker), call))
             ? 'Replied'
-            : 'Pending'
-        }
-
-        if (task.task.isolation && setups.held(coordinator, call.sequence)) {
-          return 'SettingUp'
+            : waiting
         }
 
         return yield* start(coordinator, task, call)
@@ -219,6 +219,9 @@ export const makeDelegatedTasks = <E>(
 
         const calls = pending.map(({ call }) => call)
         const workers = calls.map(({ worker }) => worker)
+
+        setups.settle(id, calls)
+
         const revision = yield* revisionOf(sequence, workers)
 
         const deliveries = yield* Effect.forEach(
@@ -294,7 +297,7 @@ export const makeDelegatedTasks = <E>(
       Effect.gen(function* () {
         const stop = stops.pending(worker)
 
-        if (stop !== undefined || reason === 'Recovery') {
+        if (!setups.settingUp(worker) && (stop !== undefined || reason === 'Recovery')) {
           yield* stops.stopWorker(worker, stop ?? { coordinator, reason: 'Recovery' })
         }
       }).pipe(withCoordinator(coordinator))
@@ -375,7 +378,7 @@ export const makeDelegatedTasks = <E>(
 
         const ids = new Set(open.map(({ threadId }) => threadId))
 
-        setups.forget(ids)
+        setups.forget(({ coordinator }) => !ids.has(coordinator))
 
         for (const id of watched.keys()) {
           if (!ids.has(id)) {

@@ -21,7 +21,7 @@ const registrationReads = 5
 const changingRegistration =
   /worktrees\/[^/\n]+\/commondir\b|Invalid path '[^'\n]+\/worktrees\/[^/'\n]+'/u
 
-export const rereadRegistrations = <A, E extends { readonly _tag: string }, R>(
+const rereadRegistrations = <A, E extends { readonly _tag: string }, R>(
   command: Effect.Effect<A, E | GitFailure, R>,
 ) =>
   Effect.retry(command, {
@@ -31,9 +31,6 @@ export const rereadRegistrations = <A, E extends { readonly _tag: string }, R>(
       'output' in error &&
       changingRegistration.test(String(error.output)),
   })
-
-const unlock = (repository: string, path: string) =>
-  rereadRegistrations(git(repository, ['worktree', 'unlock', path]))
 
 const isLink = (path: string) =>
   Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readLink(path)).pipe(
@@ -116,7 +113,7 @@ export const createAllocation = Effect.fnUntraced(function* (allocation: Allocat
 
   yield* fs.writeFileString(join(yield* adminDirectory(path), marker), worker)
 
-  yield* unlock(repository, path)
+  yield* rereadRegistrations(git(repository, ['worktree', 'unlock', path]))
 })
 
 export const discardAllocation = (
@@ -125,10 +122,10 @@ export const discardAllocation = (
 ) =>
   Effect.gen(function* () {
     if (state === 'Unfinished') {
-      yield* unlock(repository, path)
+      yield* git(repository, ['worktree', 'unlock', path])
     }
 
-    yield* rereadRegistrations(git(repository, ['worktree', 'remove', '--force', path]))
+    yield* git(repository, ['worktree', 'remove', '--force', path])
   })
 
 type Saved = Allocation & { readonly ready: boolean }
