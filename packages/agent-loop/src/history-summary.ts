@@ -330,7 +330,7 @@ const mergeExcerpts = (
   return { excerpts, dropped }
 }
 
-export const excerptLine = ({ source, text, origin }: SummaryExcerpt) =>
+const excerptLine = ({ source, text, origin }: SummaryExcerpt) =>
   `- [${source}] ${origin ? `${agentInputLabel(origin)}: ` : ''}${text.replaceAll('\n', '\n  ')}`
 
 const encodedLength = (text: string) => JSON.stringify(text).length - 2
