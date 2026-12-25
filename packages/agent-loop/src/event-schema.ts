@@ -138,8 +138,6 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
       ON thread_events (thread_id, sequence, recorded_at, payload) WHERE ${lifecycleEvent(sql)}
     `
 
-      yield* sql`DROP INDEX IF EXISTS thread_events_task_waits`
-
       yield* sql`
       CREATE INDEX IF NOT EXISTS thread_events_worker_progress
       ON thread_events (thread_id, sequence, json_extract(payload, '$._tag'), payload)

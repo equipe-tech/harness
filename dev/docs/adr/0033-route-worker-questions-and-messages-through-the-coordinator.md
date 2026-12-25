@@ -73,9 +73,9 @@ A worker question returns to the coordinator as the result of its pending worker
 
 ## Consequences
 
-The decision adds three events, `WorkerMessaged`, `TaskAsked`, and `InputWithdrawn`, and no table. The reconciliation reads the new index `thread_events_worker_progress`. The thread store creates it when it opens, and the reconciliation opens the store when it finds only the prior index `thread_events_task_progress`.
+The decision adds three events, `WorkerMessaged`, `TaskAsked`, and `InputWithdrawn`, and no table. The reconciliation reads the new index `thread_events_worker_progress`. The thread store creates it when it opens.
 
-The thread store keeps the prior index, because the previous build finds open tasks only through it. The previous build can therefore run on the same database until a thread holds `WorkerMessaged`, `TaskAsked`, or `InputWithdrawn`. It cannot read a thread that holds one of these events, so a rollback after that point needs a database copy from before the upgrade. A later release can drop the prior index.
+No tagged release created the prior index `thread_events_task_progress`, so the thread store no longer looks for it. A build from before this decision cannot read a thread that holds `WorkerMessaged`, `TaskAsked`, or `InputWithdrawn`, so a rollback after that point needs a database copy from before the upgrade.
 
 Every result of a worker call starts with the worker thread ID, including the result of a `delegate` call that finished. The coordinator learns a worker thread ID only from these results.
 

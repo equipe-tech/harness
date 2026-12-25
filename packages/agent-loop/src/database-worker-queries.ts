@@ -11,17 +11,13 @@ import type {
   WorkspaceStartRow,
   WorkspaceThreadRow,
 } from './database-protocol.ts'
-import {
-  workerProgressIndex,
-  workerProgressPredicate,
-  workerTaskProjection,
-} from './open-task-runs.ts'
+import { openTaskRunsSql, threadTaskProgressSql, workerTaskMode } from './open-task-runs.ts'
 import { workspaceStateTriggers } from './thread-workspace-state.ts'
 import { latestWorkspaceChange } from './workspace-change-journal.ts'
 
 type TaskCache = {
   schemaVersion: number
-  mode: 'Empty' | 'Ready' | 'Fallback'
+  mode: ReturnType<typeof workerTaskMode>
 }
 
 type WorkspaceTables = {
@@ -60,58 +56,10 @@ export const makeWorkerQueryCache = (): WorkerQueryCache => ({
   workspace: null,
 })
 
-const priorTaskIndexes = ['thread_events_task_waits', 'thread_events_task_progress']
-
-const openTaskRunsSql = `
-  SELECT open.thread_id AS threadId, (
-    SELECT sequence FROM thread_events WHERE thread_id = open.thread_id
-    ORDER BY sequence DESC LIMIT 1
-  ) AS sequence
-  FROM thread_open_task_runs open
-  ORDER BY open.thread_id
-`
-
-const threadTaskProgressSql = `
-  WITH progress AS MATERIALIZED (
-    SELECT worker.value AS threadId, (
-      SELECT sequence FROM thread_events
-      INDEXED BY thread_events_worker_progress
-      WHERE thread_id = worker.value AND ${workerProgressPredicate}
-      ORDER BY sequence DESC LIMIT 1
-    ) AS sequence
-    FROM json_each(?) worker GROUP BY worker.value
-  )
-  SELECT threadId, sequence FROM progress WHERE sequence IS NOT NULL ORDER BY threadId
-`
-
 const schemaVersion = (db: Database): number => {
   const row = db.query<{ schema_version: number }, []>('PRAGMA schema_version').get()
 
   return row?.schema_version ?? 0
-}
-
-const inspectTaskMode = (db: Database): TaskCache['mode'] => {
-  const indexNames = [workerProgressIndex, ...priorTaskIndexes]
-  const indexList = indexNames.map((name) => `'${name}'`).join(', ')
-
-  const indexes = db
-    .query<{ readonly name: string; readonly outdated: number }, []>(
-      `SELECT i.name, i.name = '${workerProgressIndex}' AND NOT EXISTS (
-        SELECT 1 FROM pragma_index_info(i.name) WHERE name = 'payload'
-      ) AS outdated
-      FROM sqlite_schema i WHERE i.type = 'index' AND i.name IN (${indexList})`,
-    )
-    .all()
-
-  const projection = workerTaskProjection(db)
-
-  if (indexes.length === 0 && projection === 'Missing') {
-    return 'Empty'
-  }
-
-  const current = indexes.some(({ name, outdated }) => name === workerProgressIndex && !outdated)
-
-  return current && projection === 'Ready' ? 'Ready' : 'Fallback'
 }
 
 export const readTaskProgressWorker = (
@@ -122,7 +70,7 @@ export const readTaskProgressWorker = (
   const version = schemaVersion(db)
 
   if (cache.task === null || cache.task.schemaVersion !== version) {
-    cache.task = { schemaVersion: version, mode: inspectTaskMode(db) }
+    cache.task = { schemaVersion: version, mode: workerTaskMode(db) }
   }
 
   if (cache.task.mode === 'Empty') {
@@ -134,10 +82,12 @@ export const readTaskProgressWorker = (
   }
 
   if (threads === null) {
-    return db.query<TaskProgressRow, []>(openTaskRunsSql).all()
+    return db.query<TaskProgressRow, []>(openTaskRunsSql(true)).all()
   }
 
-  return db.query<TaskProgressRow, [string]>(threadTaskProgressSql).all(JSON.stringify(threads))
+  return db
+    .query<TaskProgressRow, [string]>(threadTaskProgressSql(true))
+    .all(JSON.stringify(threads))
 }
 
 const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
