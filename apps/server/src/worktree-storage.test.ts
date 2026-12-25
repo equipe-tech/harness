@@ -330,12 +330,19 @@ test('restart recovers a held draft before activating the existing checkout', as
       expect(yield* fs.exists(draft)).toBe(false)
       expect(yield* fs.readFileString(held)).toBe('preserved')
 
-      yield* fs.makeDirectory(join(path, '..', '.harness-stage-running'))
+      yield* fs.makeTempDirectory({ directory: join(path, '..'), prefix: '.harness-stage-' })
+
+      const notes = join(path, '..', '.harness-transfer-notes')
+
+      yield* fs.makeDirectory(notes)
 
       const restarted = yield* service()
       const listed = (yield* restarted.storage).entries
 
-      expect(listed.map((row) => [row.path, row.state])).toEqual([[path, 'Archived']])
+      expect(listed.map((row) => [row.path, row.state])).toEqual([
+        [path, 'Archived'],
+        [notes, 'Orphan'],
+      ])
 
       yield* restarted.restore(thread, catalog.archives.unarchive(thread.id))
 

@@ -14,7 +14,7 @@ const stagePrefix = '.harness-stage-'
 const transferPrefix = '.harness-transfer-'
 
 export const isBackupDirectory = (name: string) =>
-  name.startsWith(stagePrefix) || name.startsWith(transferPrefix)
+  /^\.harness-(?:stage-[a-zA-Z0-9]{6}|transfer-[0-9a-f]{64})$/u.test(name)
 
 const maxBytes = 128n * 1024n * 1024n
 
