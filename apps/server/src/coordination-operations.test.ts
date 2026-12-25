@@ -200,6 +200,18 @@ test('reports only caller request progress, never questions, notifications or la
         origin: { thread, request: InputId.make('request-' + id), kind },
       })
 
+      const asked = (id: string) => ({
+        _tag: 'ThreadRequested' as const,
+        runId: RunId.make('sender'),
+        toolCallId: ToolCallId.make('send-' + id),
+        request: InputId.make('request-' + id),
+        target,
+        text: 'Private prompt',
+        notify: false,
+      })
+
+      yield* store.appendBatch(source, [asked('job'), asked('next')])
+
       yield* store.appendBatch(target, [
         queued('other', peer),
         queued('notice', source, 'Outcome'),
@@ -254,6 +266,8 @@ test('reports only caller request progress, never questions, notifications or la
       expect(yield* status).toEqual(expected('Idle', 'taken_over'))
 
       const next = RunId.make('next-run')
+
+      yield* store.append(source, asked('withdrawn'))
 
       yield* store.appendBatch(target, [
         { _tag: 'InputAccepted', inputId: InputId.make('next'), runId: next },
