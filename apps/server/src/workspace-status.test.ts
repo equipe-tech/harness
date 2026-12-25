@@ -78,14 +78,19 @@ test('publishes a repeated startup failure even when the watcher misses the runn
         }
 
         db.exec(`CREATE TABLE thread_starts (
-          id TEXT PRIMARY KEY, origin_input TEXT UNIQUE, request TEXT, started_at INTEGER, failure TEXT, revision INTEGER
+          id TEXT PRIMARY KEY, origin_input TEXT UNIQUE, request TEXT, started_at INTEGER, failure TEXT
         ) WITHOUT ROWID`)
 
-        db.run("INSERT INTO thread_starts VALUES (?, ?, ?, 100, 'BranchNameConflict', 0)", [
+        db.run("INSERT INTO thread_starts VALUES (?, ?, ?, 100, 'BranchNameConflict')", [
           id,
           request.inputId,
           JSON.stringify(request),
         ])
+
+        const { starts } = Context.get(
+          yield* Layer.build(threadCatalogLayer(filename)),
+          ThreadCatalog,
+        )
 
         const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
         const changes = makeThreadChanges()
@@ -103,11 +108,6 @@ test('publishes a repeated startup failure even when the watcher misses the runn
         expect(yield* pull).toMatchObject([
           { thread: { startup: { revision: 0, failure: 'BranchNameConflict' } } },
         ])
-
-        const { starts } = Context.get(
-          yield* Layer.build(threadCatalogLayer(filename)),
-          ThreadCatalog,
-        )
 
         expect(yield* starts.reserve(request)).toEqual({ _tag: 'Start', id })
 
