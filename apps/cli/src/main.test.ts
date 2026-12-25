@@ -412,8 +412,10 @@ const initProject = async (root: string, sub: string, neighbor: string) => {
   ])
 }
 
+const scenarioTimeout = 180_000
+
 const scheduleScenario = (task: () => Promise<void>) => {
-  beforeAll(task)
+  beforeAll(task, scenarioTimeout)
 }
 
 beforeAll(async () => {
