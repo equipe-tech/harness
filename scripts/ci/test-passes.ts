@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, readFileSync, readlinkSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs'
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
 import { installedPackages } from './installed-packages.ts'
-import { reachableFrom, readerInputs, suiteInputs } from './select-tests.ts'
+import { forgetDependencies, reachableFrom, readerInputs, suiteInputs } from './select-tests.ts'
 import type { Suite } from './select-tests.ts'
 
 type SuiteTests = { readonly suite: Suite; readonly files: ReadonlyArray<string> }
@@ -65,6 +65,8 @@ const contentOf = (path: string) => {
 }
 
 const readInputs = (suites: ReadonlyArray<SuiteTests>): InputsByTest => {
+  forgetDependencies()
+
   const paths = repositoryFiles()
   const readers = readerInputs(paths)
   const contents = new Map<string, string>()
@@ -95,7 +97,7 @@ const readInputs = (suites: ReadonlyArray<SuiteTests>): InputsByTest => {
     suites.flatMap(({ suite, files }) => {
       const shared = suiteInputs(suite, paths)
       const sharedFingerprint = hashOf(JSON.stringify([machine, shared.map(describe)]))
-      const sharedChanges = hashOf(JSON.stringify([paths, shared.map(changedAt)]))
+      const sharedChanges = hashOf(JSON.stringify(shared.map(changedAt)))
 
       return files.map((file): [string, Inputs] => {
         const modules = reachableFrom([file])
@@ -136,6 +138,10 @@ const hasPassed = (inputs: Inputs | undefined) =>
 
 const recordPasses = async (before: InputsByTest, suites: ReadonlyArray<SuiteTests>) => {
   await mkdir(passes, { recursive: true })
+
+  if (realpathSync(passes) !== join(realpathSync(root), '.cache/test-passes')) {
+    throw new Error(`${passes} is outside this checkout`)
+  }
 
   const expired = (await readdir(passes)).filter(
     (name) => /^[0-9a-f]{64}$/u.test(name) && !isCurrentPass(join(passes, name)),

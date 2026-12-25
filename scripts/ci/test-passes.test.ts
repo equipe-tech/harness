@@ -92,11 +92,13 @@ type Step =
   | 'futurePass'
   | 'unreadableInput'
   | 'unrecorded'
+  | 'redirected'
   | 'withoutGit'
 
 let outcomes: Readonly<Record<Step, typeof Outcome.Type>>
 
 let keptUnrelatedFile: boolean
+let redirectedFiles: ReadonlyArray<string>
 
 const runTests = async (
   testExitCode: number,
@@ -127,7 +129,7 @@ beforeAll(async () => {
 
   await Promise.all([
     Bun.write(join(directory, 'scripts/ci/test-passes-driver.ts'), driver),
-    Bun.write(join(directory, '.gitignore'), '.cache\nnode_modules\n*.log\n'),
+    Bun.write(join(directory, '.gitignore'), '.cache\nnode_modules\n*.log\noptional.ts\n'),
     Bun.write(join(directory, 'bunfig.toml'), '[test]\n'),
     Bun.write(join(directory, 'package.json'), '{ "name": "fixture" }\n'),
     Bun.write(
@@ -246,8 +248,22 @@ beforeAll(async () => {
   const unrecorded = await runTests(0)
 
   await Promise.all(
-    ['.git', '.cache', 'bunfig.toml'].map((name) => rm(join(directory, name), { recursive: true })),
+    ['.cache', 'bunfig.toml'].map((name) => rm(join(directory, name), { recursive: true })),
   )
+
+  const elsewhere = join(directory, 'elsewhere.log')
+
+  await mkdir(elsewhere)
+
+  await mkdir(join(directory, '.cache'))
+
+  await symlink(elsewhere, join(directory, '.cache/test-passes'))
+
+  const redirected = await runTests(0)
+
+  redirectedFiles = await readdir(elsewhere)
+
+  await rm(join(directory, '.git'), { recursive: true })
 
   const withoutGit = await runTests(7)
 
@@ -273,6 +289,7 @@ beforeAll(async () => {
     futurePass,
     unreadableInput,
     unrecorded,
+    redirected,
     withoutGit,
     importCreated,
     afterImportCreated,
@@ -320,6 +337,10 @@ test('runs every file when a pass is too old, is in the future, or cannot be rea
   })
 })
 
-test('leaves files that are not records in the record directory', () => {
+test('changes only its own records inside the checkout', () => {
   expect(keptUnrelatedFile).toBe(true)
+
+  expect(outcomes.redirected).toEqual({ exitCode: 0, ran: [alpha, beta, gamma] })
+
+  expect(redirectedFiles).toEqual([])
 })

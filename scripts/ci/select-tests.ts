@@ -219,6 +219,10 @@ const dependenciesOf = (path: string): ReadonlyArray<string> => {
   return dependencies
 }
 
+export const forgetDependencies = () => {
+  dependencyCache.clear()
+}
+
 export const reachableFrom = (entries: ReadonlyArray<string>) => {
   const seen = new Set<string>()
   const pending = [...entries]
