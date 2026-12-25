@@ -455,6 +455,29 @@ test('scrolls full work on a narrow sheet, follows an append at the bottom and l
   expect(await page.evaluate('list.scrollTop')).toBe(position)
 })
 
+test('follows an append at the bottom while a step above the list shrinks', async () => {
+  const page = await openPage({ width: 360, height: 640, head: '<title>Shrinking step</title>' })
+
+  await page.evaluate(`(() => {
+    window.list = document.querySelector('.work-steps-full')
+    window.row = (file) => [...list.children].find(node => node.textContent.includes(file))
+    window.atEnd = () => list.scrollHeight - list.clientHeight - list.scrollTop < 1
+    list.scrollTop = list.scrollHeight
+  })()`)
+
+  expect(await waitFor(page, 'atEnd() && row("file-139.ts") && !row("file-130.ts")')).toBe(true)
+
+  await page.evaluate(`(() => {
+    const step = row('file-139.ts')
+    const before = list.scrollTop
+    step.style.cssText = 'min-height: 0; height: 4px'
+    window.moved = list.scrollTop < before
+    document.querySelector('#append').click()
+  })()`)
+
+  expect(await waitFor(page, 'moved && atEnd() && row("file-150.ts")')).toBe(true)
+})
+
 test('keeps the middle of a work-only worker history reachable by scrolling without the turn rail', async () => {
   const page = await openPage({
     width: 360,
