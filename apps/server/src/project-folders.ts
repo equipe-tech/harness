@@ -147,9 +147,17 @@ export const localProjectFolders = (
               Effect.gen(function* () {
                 const path = join(target.directory, name)
                 const real = yield* fs.realPath(path).pipe(Effect.orElseSucceed(() => path))
-                const { git, branch } = yield* readCheckout(path)
+                const { git, branch } = yield* readCheckout(real)
+                const project = [path, real].find((candidate) => added.has(candidate))
 
-                return { name, path, git, branch, added: added.has(path) || added.has(real) }
+                return {
+                  name,
+                  path,
+                  ...(project !== undefined && project !== path && { project }),
+                  git,
+                  branch,
+                  added: project !== undefined,
+                }
               }),
             { concurrency: 16 },
           )

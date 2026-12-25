@@ -220,13 +220,26 @@ test('marks an added project when the browser reaches it through a symlinked fol
         ProjectFolders,
       )
 
-      yield* folders.add('~/work/app')
+      const { path: saved } = yield* folders.add('~/work/app')
 
       const rows = yield* folders.browse('~/work/')
 
-      expect(rows.map(({ path, added }) => [path, added])).toEqual([
-        [join(home, 'work', 'app'), true],
-        [join(home, 'work', 'other'), false],
+      expect(rows).toEqual([
+        {
+          name: 'app',
+          path: join(home, 'work', 'app'),
+          project: saved,
+          git: false,
+          branch: null,
+          added: true,
+        },
+        {
+          name: 'other',
+          path: join(home, 'work', 'other'),
+          git: false,
+          branch: null,
+          added: false,
+        },
       ])
     }),
   ))
