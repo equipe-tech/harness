@@ -234,7 +234,11 @@ export class AgentLoop extends Context.Service<
           }
 
           if (pending.length > 0) {
-            return yield* startRun(yield* store.readForRun(threadId))
+            const next = yield* startRun(yield* store.readForRun(threadId))
+
+            if (next._tag === 'Streaming') {
+              return next
+            }
           }
 
           return deferredOutputLimit ? yield* deferredOutputLimit : idle
@@ -428,8 +432,5 @@ export class AgentLoop extends Context.Service<
       })
     })
 
-  static readonly layerWithCatalog = (catalog?: LoopCatalog) =>
-    Layer.effect(AgentLoop, AgentLoop.make(catalog))
-
-  static readonly layer = AgentLoop.layerWithCatalog()
+  static readonly layer = Layer.effect(AgentLoop, AgentLoop.make())
 }

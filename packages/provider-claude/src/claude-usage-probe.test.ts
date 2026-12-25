@@ -3,36 +3,20 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
-import { Deferred, Effect, Fiber, FileSystem, Layer, Stream } from 'effect'
-import { ChildProcess, ChildProcessSpawner } from 'effect/process'
+import { Deferred, Effect, Fiber, FileSystem, Stream } from 'effect'
+import type { ChildProcessSpawner } from 'effect/process'
 import { TestClock } from 'effect/testing'
 
-import { stubLayer } from './provider-claude.fixture.ts'
+import { streamPlatform, stubLayer } from './provider-claude.fixture.ts'
 
 const holdResponse = (started: Deferred.Deferred<ChildProcessSpawner.ChildProcessHandle>) =>
-  Layer.effect(
-    ChildProcessSpawner.ChildProcessSpawner,
-    Effect.map(ChildProcessSpawner.ChildProcessSpawner, (spawner) =>
-      ChildProcessSpawner.make((command) =>
-        spawner.spawn(command).pipe(
-          Effect.map((child) => {
-            if (!ChildProcess.isStandardCommand(command) || !command.args.includes('stream-json')) {
-              return child
-            }
-
-            return ChildProcessSpawner.makeHandle({
-              ...child,
-              stdout: child.stdout.pipe(
-                Stream.tap(() =>
-                  Deferred.succeed(started, child).pipe(Effect.andThen(Effect.never)),
-                ),
-              ),
-            })
-          }),
-        ),
+  streamPlatform((child) =>
+    Effect.succeed(
+      child.stdout.pipe(
+        Stream.tap(() => Deferred.succeed(started, child).pipe(Effect.andThen(Effect.never))),
       ),
     ),
-  ).pipe(Layer.provideMerge(BunServices.layer))
+  )
 
 const signInChanges = new Map<string, readonly [string, string]>([
   ['before', ['stub-email', 'other@example.com']],

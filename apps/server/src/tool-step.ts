@@ -12,7 +12,9 @@ const targetLimit = 160
 export const clipTarget = (text: string) => {
   const line = text.replaceAll(/[\s\p{Cc}]+/gu, ' ').trim()
 
-  return line.length > targetLimit ? `${line.slice(0, targetLimit - 1)}…` : line
+  return line.length > targetLimit
+    ? `${line.slice(0, targetLimit - 1).replace(/\p{Cs}$/u, '')}…`
+    : line
 }
 
 export const questionTarget = ({

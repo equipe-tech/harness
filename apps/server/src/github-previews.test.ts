@@ -1,6 +1,4 @@
 import { expect, test } from 'bun:test'
-import { chmod, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
@@ -9,6 +7,7 @@ import { threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Layer } from 'effect'
 
 import { GitHubPreviews } from './github-previews.ts'
+import { withGitHubStub } from './github-stub.test-utils.ts'
 
 const stub = `#!/bin/sh
 [ "$5" = --hostname ] && [ "$6" = github.com ] || exit 1
@@ -16,22 +15,12 @@ file="$(dirname "$0")/$(printf '%s' "$4" | tr '/' '_').json"
 if [ -f "$file" ]; then cat "$file"; else exit 1; fi
 `
 
-const preview = async (responses: Readonly<Record<string, string>>, target: GitHubTarget) => {
-  const directory = await realpath(await mkdtemp(join(tmpdir(), 'harness-previews-')))
+const preview = (responses: Readonly<Record<string, string>>, target: GitHubTarget) => {
+  const files = Object.fromEntries(
+    Object.entries(responses).map(([path, body]) => [`${path.replaceAll('/', '_')}.json`, body]),
+  )
 
-  const command = join(directory, 'gh')
-
-  try {
-    await writeFile(command, stub)
-
-    await chmod(command, 0o755)
-
-    await Promise.all(
-      Object.entries(responses).map(([path, body]) =>
-        writeFile(join(directory, `${path.replaceAll('/', '_')}.json`), body),
-      ),
-    )
-
+  return withGitHubStub(stub, files, ({ directory, command }) => {
     const layer = GitHubPreviews.make(command).pipe(
       Layer.provide([threadCatalogLayer(join(directory, 'threads.sqlite')), BunServices.layer]),
     )
@@ -42,7 +31,7 @@ const preview = async (responses: Readonly<Record<string, string>>, target: GitH
       return yield* previews.preview(target)
     })
 
-    return await previewed.pipe(
+    return previewed.pipe(
       Effect.match({
         onFailure: ({ reason }) => reason,
         onSuccess: ({ checkedAt: _, ...rest }) => rest,
@@ -50,9 +39,7 @@ const preview = async (responses: Readonly<Record<string, string>>, target: GitH
       Effect.provide(layer),
       Effect.runPromise,
     )
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
+  })
 }
 
 const avatar = 'https://avatars.githubusercontent.com/u/1?v=4'
@@ -214,4 +201,21 @@ test('shows the title and opener of an issue closed as not planned', async () =>
       text: 'Crash on start',
     },
   })
+})
+
+test('shows an issue closed as a duplicate as not planned', async () => {
+  const result = await preview(
+    {
+      'repos/team/app/issues/6': JSON.stringify({
+        title: 'Crash on start again',
+        state: 'closed',
+        state_reason: 'duplicate',
+        user: { login: 'reporter', avatar_url: avatar },
+        created_at: '2026-11-30T08:00:00Z',
+      }),
+    },
+    { ...item, number: 6 },
+  )
+
+  expect(result).toMatchObject({ item: { _tag: 'Issue', number: 6, state: 'NotPlanned' } })
 })

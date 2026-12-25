@@ -43,6 +43,7 @@ import { ThreadDeletion } from './thread-deletion.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { ThreadLifecycleStore } from './thread-lifecycle.ts'
 import { ThreadOrganization } from './thread-organization.ts'
+import { webAssetResponse } from './web-asset.ts'
 import { browserAssets } from './web-assets.ts'
 import { workspaceHandlers } from './workspace-handlers.ts'
 import { WorkspaceMaintenance } from './workspace-maintenance.ts'
@@ -64,6 +65,7 @@ const headers = {
 const revalidatedAssets = new Set([
   '/main.js',
   '/dither-worker.js',
+  '/highlight-worker.js',
   '/tokens.css',
   '/styles.css',
   '/sidebar-drag.css',
@@ -84,7 +86,7 @@ const revalidatedAssets = new Set([
 ])
 
 const responseHeaders = (method: string, path: string, status: number) => {
-  if (method !== 'GET' || status !== 200) {
+  if ((method !== 'GET' && method !== 'HEAD') || (status !== 200 && status !== 304)) {
     return headers
   }
 
@@ -147,7 +149,7 @@ type Authorize = (authorization: string | undefined) => Effect.Effect<boolean>
 
 const scriptRoute = (
   client: BrowserAssets['scripts'],
-  name: '/main.js' | '/dither-worker.js' | '/chunks/:name',
+  name: '/main.js' | '/dither-worker.js' | '/highlight-worker.js' | '/chunks/:name',
 ) =>
   HttpRouter.add(
     'GET',
@@ -159,18 +161,19 @@ const scriptRoute = (
 
       return script === undefined
         ? HttpServerResponse.empty({ status: 404 })
-        : HttpServerResponse.fromWeb(new Response(script))
+        : webAssetResponse(script, request)
     }),
   )
 
 const pages = (sessions: BrowserSessions | undefined, { scripts, file }: BrowserAssets) => {
   const fileResponse = (path: string) =>
-    Effect.sync(() => {
-      const asset = file(path)
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest
+      const asset = yield* file(path)
 
       return asset === undefined
         ? HttpServerResponse.empty({ status: 404 })
-        : HttpServerResponse.fromWeb(new Response(asset))
+        : webAssetResponse(asset, request)
     })
 
   return Layer.mergeAll(
@@ -185,6 +188,7 @@ const pages = (sessions: BrowserSessions | undefined, { scripts, file }: Browser
         ),
     scriptRoute(scripts, '/main.js'),
     scriptRoute(scripts, '/dither-worker.js'),
+    scriptRoute(scripts, '/highlight-worker.js'),
     scriptRoute(scripts, '/chunks/:name'),
     HttpRouter.add('GET', '/tokens.css', fileResponse('src/tokens.css')),
     HttpRouter.add('GET', '/styles.css', fileResponse('src/styles.css')),

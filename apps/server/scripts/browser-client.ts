@@ -1,6 +1,19 @@
 import { join } from 'node:path'
 
-import { buildBrowserClient, web } from '../src/web-assets.ts'
+import { compressible } from '../src/web-asset.ts'
+import { buildBrowserClient, compressedSuffix, web } from '../src/web-assets.ts'
+
+const smallestStaged = 64 * 1024
+
+export const stageCompressedCopies = async (client: string) => {
+  for (const path of new Bun.Glob('**/*').scanSync({ cwd: client })) {
+    const file = Bun.file(join(client, path))
+
+    if (file.size >= smallestStaged && compressible(file.type, file.size)) {
+      await Bun.write(join(client, `${path}${compressedSuffix}`), Bun.gzipSync(await file.bytes()))
+    }
+  }
+}
 
 export const writeBrowserClient = async (client: string) => {
   await buildBrowserClient({ outdir: client })
@@ -30,4 +43,6 @@ export const writeBrowserClient = async (client: string) => {
   ]) {
     await Bun.write(join(client, path), Bun.file(new URL(path, web)))
   }
+
+  await stageCompressedCopies(client)
 }

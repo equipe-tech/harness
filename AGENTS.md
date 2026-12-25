@@ -45,6 +45,7 @@ Skills live in `.agents/skills`. `.claude/skills` points to the same source.
 - Use English for identifiers, file names, types, domain values, and developer documentation.
 - Name production modules after the concrete concept they own. Never create generic `utils`, `helpers`, `common`, or `misc` modules.
 - Reuse or generalize existing logic before creating a parallel implementation.
+- Lint rejects a function with a complexity above 10 and a file above 500 lines. Use a lookup table or a named function before a branch goes past the limit.
 - When a file reaches the line limit, move one responsibility into a named module. Never compress statements to fit.
 - Export a name only when another file imports it. `bun run verify` rejects unimported exports and duplicate function declarations.
 - Never write code comments without an explicit request. `landmines/no-comments` enforces this.
@@ -71,7 +72,10 @@ When upgrading Effect, read the release notes, update the `repos.json` pin, and 
 - Do not add tests by default. Add a test only when it fails if the change is reverted, hardcodes expected values, and runs at the cheapest layer owning the behavior.
 - Local tests use controlled fixtures or disposable infrastructure and never require production.
 - While iterating, run only the focused file or check you touched (`bun test ./<file>`).
-- When finished editing, run `bun run verify` and `bun run test`. Fix failures from the change without asking between steps.
+- When finished editing, run `bun run fix`, then `bun run verify` and `bun run test`. Fix failures from the change without asking between steps.
+- Run a check on its own, never through `| tail`, `| head` or `| grep`. A pipe replaces the exit code of the check with its own. The tool already limits long output.
+- Every push to a pull request starts CI and can start a new automated review. The work is not finished while either is pending. Wait for both, then fix or answer what they report. Do this after opening a pull request and after every later push, without being asked.
+- After pushing a fix for a review finding, reply on its thread with the commit that fixes it. The automated review does not approve while a finding has no answer.
 - To wait for CI, a coordinator runs `gh pr checks <number> --watch --fail-fast` through `background_command` with `completion: "resume"` and a timeout, then ends its turn. A worker with a shell waits with `write_stdin`. Never poll with `sleep`.
 - Read CI failures with `gh run view <id> --log-failed`.
 - Report blocked or failed checks exactly. Never call them green.
@@ -84,7 +88,7 @@ When upgrading Effect, read the release notes, update the `repos.json` pin, and 
 - `repos.json` pins reference sources and commits. Run `bun run repos:sync` when those references are needed.
 - `next` is the default branch and receives development.
 - Name branches `<type>/<short-description>`.
-- Use Conventional Commits with headers of at most 100 characters.
+- Use Conventional Commits. Keep the header and every line of the body at 100 characters or less.
 - Every `TODO`, `FIXME`, or `HACK` must reference an issue as `#nnn`.
 - Stage exact paths. Preserve changes from the user or another agent.
 - Never bypass hooks or commit with a red gate.

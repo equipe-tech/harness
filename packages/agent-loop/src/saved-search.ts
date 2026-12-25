@@ -1,45 +1,36 @@
 import { normalize } from 'node:path'
 
 import type { ThreadId } from '@harness/contracts/ids'
-import { Effect, Schema } from 'effect'
+import { Effect, Semaphore } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 
 import { signalBits } from './evidence-signals.ts'
 import { authorizeIndex, sharedEvents } from './log-access.ts'
 import type { LogAccess } from './log-access.ts'
-import { isOutputPreview, loadRetainedOutputs } from './retained-output.ts'
-import { expandedLog, readLogPositions, readSavedLog, visibleLog } from './saved-thread-log.ts'
+import { loadRetainedOutputs } from './retained-output.ts'
+import {
+  hasSplitWord,
+  hitColumns,
+  inventory,
+  locatedHits,
+  matchingTexts,
+  rankSavedRecords,
+} from './saved-ranking.ts'
+import { expandedLog, readLogPositions, visibleLog } from './saved-thread-log.ts'
 import { indexCursor, recordLocator, searchScope, updateSearchIndex } from './search-cursor.ts'
 import {
   collectLog,
   logExpression,
   logOperation,
   logRecordLimit,
+  logWords,
   oversizedLog,
 } from './thread-log.ts'
-import type { LogQuery, makeLogSearch } from './thread-log.ts'
+import type { LogQuery, LogRecord, makeLogSearch } from './thread-log.ts'
 import { toolFailureOr } from './tool-registry.ts'
 import type { FileOperations } from './tool-registry.ts'
 
 type QueryLog = Effect.Success<typeof makeLogSearch>
-
-const counts = Schema.decodeUnknownEffect(
-  Schema.Struct({
-    user: Schema.Natural,
-    assistant: Schema.Natural,
-    tool: Schema.Natural,
-  }),
-)
-
-const hits = Schema.decodeUnknownEffect(
-  Schema.Array(
-    Schema.Struct({
-      sequence: Schema.Natural,
-      reference: Schema.NullOr(Schema.Natural),
-      locator: Schema.fromJsonString(Schema.Array(Schema.Json)),
-    }),
-  ),
-)
 
 const fileFilter = (sql: SqlClient.SqlClient, { file, operation }: LogQuery) => {
   const filters: Array<Statement.Fragment> = []
@@ -92,121 +83,96 @@ const recordFilter = (sql: SqlClient.SqlClient, id: ThreadId, query: LogQuery) =
   return sql.and(filters)
 }
 
-const maximumCandidates = 256
+type SavedSearch = {
+  readonly sql: SqlClient.SqlClient
+  readonly id: ThreadId
+  readonly query: LogQuery
+  readonly filename: string
+  readonly fileOperations: FileOperations
+  readonly expression: string
+  readonly match: string
+  readonly stamp: Effect.Success<ReturnType<typeof indexCursor>>
+}
 
-const localRanking = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  id: ThreadId,
-  match: string,
-  fileOperations: FileOperations,
-  ranking: QueryLog,
-  token: string,
-  records: number,
+const verifiedRecords = Effect.fnUntraced(function* (
+  { sql, id, filename, fileOperations, stamp }: SavedSearch,
+  found: Effect.Success<ReturnType<typeof locatedHits>>,
 ) {
-  const [common] = yield* sql`SELECT 1 FROM thread_search_terms t
-    CROSS JOIN thread_search_records r ON r.id=t.rowid
-    WHERE thread_search_terms MATCH ${match} AND r.thread_id=${id}
-    LIMIT 1 OFFSET ${maximumCandidates}`
-
-  if (!common) {
-    return undefined
-  }
-
-  const cached = ranking.cached(id, token)
-
-  if (cached) {
-    return cached
-  }
-
-  const events = yield* readSavedLog(sql, id, {}).pipe(
-    Effect.catchTag('ToolFailure', () => Effect.succeed(undefined)),
+  const positions = found.flatMap((row) =>
+    row.reference ? [row.sequence, row.reference] : [row.sequence],
   )
 
-  if (!events || events.some(isOutputPreview)) {
-    return undefined
+  const selected = positions.length ? yield* readLogPositions(sql, id, positions) : []
+  const events = yield* loadRetainedOutputs(sql, id, selected, 1, stamp.last, filename)
+  const projection = collectLog(events, {}, fileOperations)
+
+  if (!projection) {
+    return yield* oversizedLog()
   }
 
-  const log = collectLog(events, {}, fileOperations)
-
-  if (log?.records.length !== records) {
-    return undefined
-  }
-
-  return {
-    ...log,
-    records: log.records.map(({ sequence, label, recordedAt, text }) => ({
-      sequence,
-      label,
-      recordedAt,
-      text,
-    })),
-  }
-})
-
-const unfiltered = (query: LogQuery, records: number) =>
-  records > maximumCandidates &&
-  records <= logRecordLimit &&
-  Object.keys(query).every((key) => key === 'search' || key === 'limit')
-
-const select = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  id: ThreadId,
-  query: LogQuery,
-  expression: string,
-  filename: string,
-  fileOperations: FileOperations,
-  ranking: QueryLog,
-  access?: LogAccess,
-) {
-  const stamp = yield* indexCursor(sql, id)
-
-  if (stamp.last !== stamp.after) {
-    return undefined
-  }
-
-  const match = 'scope:' + searchScope(id) + ' AND body:(' + expression + ')'
-
-  if (!access && stamp.token && unfiltered(query, stamp.records)) {
-    const projection = yield* localRanking(
-      sql,
-      id,
-      match,
-      fileOperations,
-      ranking,
-      stamp.token,
-      stamp.records,
+  const intact =
+    projection.records.length === found.length &&
+    projection.records.every((record, i) =>
+      Bun.deepEquals(recordLocator(record), found[i]?.locator),
     )
 
-    if (projection) {
-      return { projection, token: stamp.token }
-    }
-  }
-
-  return yield* candidates(sql, id, query, filename, fileOperations, match, stamp, access)
+  return intact ? { events, projection } : undefined
 })
 
-const candidates = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  id: ThreadId,
-  query: LogQuery,
-  filename: string,
-  fileOperations: FileOperations,
-  match: string,
-  stamp: Effect.Success<ReturnType<typeof indexCursor>>,
-  access?: LogAccess,
-) {
+const unfiltered = (query: LogQuery) =>
+  Object.keys(query).every((key) => key === 'search' || key === 'limit')
+
+const localMatches = Effect.fnUntraced(function* (search: SavedSearch) {
+  const { sql, id, query, match, stamp } = search
+
+  const { counts, top, more } = yield* rankSavedRecords(sql, {
+    match,
+    words: logWords(query.search),
+    filter: recordFilter(sql, id, query),
+    wholeThread: !stamp.previews && unfiltered(query),
+    limit: query.limit ?? 5,
+  })
+
+  const found = yield* verifiedRecords(
+    search,
+    top.toSorted((left, right) => left.sequence - right.sequence),
+  )
+
+  return found
+    ? {
+        projection: { ...found.projection, counts },
+        ranking: { order: top.map(({ sequence }) => sequence), more },
+        token: stamp.token,
+      }
+    : { token: stamp.token }
+})
+
+const permittedMatches = (
+  indexed: ReadonlyArray<LogRecord>,
+  permitted: ReadonlyArray<LogRecord>,
+  expression: string,
+) => {
+  const texts = new Map(indexed.map(({ sequence, text }) => [sequence, text]))
+  const redacted = permitted.filter(({ sequence, text }) => texts.get(sequence) !== text)
+
+  const matching = matchingTexts(
+    redacted.map(({ text }) => text),
+    expression,
+  )
+
+  const hidden = new Set(redacted.filter((_, position) => !matching.has(position)))
+
+  return permitted.filter((record) => !hidden.has(record))
+}
+
+const sharedMatches = Effect.fnUntraced(function* (search: SavedSearch) {
+  const { sql, id, query, match, stamp, fileOperations, expression } = search
   const filter = recordFilter(sql, id, query)
+  const { counts } = yield* inventory(sql, filter)
 
-  const [inventory] = yield* sql`SELECT
-    COUNT(*) FILTER (WHERE source='user') AS user,
-    COUNT(*) FILTER (WHERE source='assistant') AS assistant,
-    COUNT(*) FILTER (WHERE source='tool') AS tool
-    FROM thread_search_records r WHERE ${filter}`
-
-  const found = yield* hits(
+  const found = yield* locatedHits(
     yield* sql`
-    SELECT r.sequence,r.reference,json_array(r.sequence,r.source,r.recorded_at,r.run_id,
-      r.tool,r.files,r.reference,r.checksum,r.signals) AS locator FROM thread_search_terms t
+    SELECT ${hitColumns(sql)} FROM thread_search_terms t
     CROSS JOIN thread_search_records r ON r.id=t.rowid
     WHERE thread_search_terms MATCH ${match} AND ${filter}
     ORDER BY r.sequence LIMIT ${logRecordLimit + 1}`,
@@ -216,30 +182,58 @@ const candidates = Effect.fnUntraced(function* (
     return undefined
   }
 
-  const positions = found.flatMap((row) =>
-    row.reference ? [row.sequence, row.reference] : [row.sequence],
-  )
+  const verified = yield* verifiedRecords(search, found)
 
-  const selected = positions.length ? yield* readLogPositions(sql, id, positions) : []
-  const events = yield* loadRetainedOutputs(sql, id, selected, 1, stamp.last, filename)
-  const projected = collectLog(events, {}, fileOperations)
-
-  if (!projected) {
-    return yield* oversizedLog()
+  if (!verified) {
+    return { token: stamp.token }
   }
 
-  if (
-    projected.records.length !== found.length ||
-    projected.records.some((record, i) => !Bun.deepEquals(recordLocator(record), found[i]?.locator))
-  ) {
-    return { damaged: stamp.token }
+  const visible = collectLog(sharedEvents(verified.events), {}, fileOperations)
+
+  if (!visible) {
+    return undefined
   }
 
-  const visible = access ? collectLog(sharedEvents(events), {}, fileOperations) : projected
+  const records = permittedMatches(verified.projection.records, visible.records, expression)
 
-  return (
-    visible && { projection: { ...visible, counts: yield* counts(inventory) }, token: undefined }
-  )
+  return { projection: { ...visible, records, counts }, ranking: undefined, token: stamp.token }
+})
+
+const select = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  id: ThreadId,
+  query: LogQuery,
+  expression: string,
+  filename: string,
+  fileOperations: FileOperations,
+  access?: LogAccess,
+) {
+  const stamp = yield* indexCursor(sql, id)
+
+  if (stamp.last !== stamp.after) {
+    return undefined
+  }
+
+  const match = 'scope:' + searchScope(id) + ' AND body:(' + expression + ')'
+  const search = { sql, id, query, filename, fileOperations, expression, match, stamp }
+
+  return yield* access ? sharedMatches(search) : localMatches(search)
+})
+
+const rankPage = Effect.fnUntraced(function* (
+  queryLog: QueryLog,
+  id: ThreadId,
+  query: LogQuery,
+  expression: string,
+  { projection, ranking }: NonNullable<Effect.Success<ReturnType<typeof select>>>,
+) {
+  if (!projection) {
+    return undefined
+  }
+
+  const result = yield* queryLog.rank(id, projection, expression, query.limit ?? 5, ranking)
+
+  return ranking && result.events.length !== ranking.order.length ? undefined : result
 })
 
 const indexedLookup = (
@@ -247,8 +241,10 @@ const indexedLookup = (
   writer: SqlClient.SqlClient,
   filename: string,
   queryLog: QueryLog,
-) =>
-  Effect.fnUntraced(function* (
+) => {
+  const ranking = Semaphore.makeUnsafe(1)
+
+  return Effect.fnUntraced(function* (
     id: ThreadId,
     query: LogQuery,
     expression: string,
@@ -256,22 +252,26 @@ const indexedLookup = (
     access?: LogAccess,
   ) {
     for (let attempt = 0; attempt < 3; attempt++) {
-      const page = yield* reader.withTransaction(
+      const lookup = reader.withTransaction(
         Effect.andThen(
           authorizeIndex(reader, id, access),
-          select(reader, id, query, expression, filename, fileOperations, queryLog, access),
+          select(reader, id, query, expression, filename, fileOperations, access),
         ),
       )
 
-      if (page?.projection) {
-        return yield* queryLog.rank(id, page.projection, expression, query.limit ?? 5, page.token)
+      const page = yield* access ? lookup : ranking.withPermit(lookup)
+
+      const result = page && (yield* rankPage(queryLog, id, query, expression, page))
+
+      if (result) {
+        return result
       }
 
-      if (page?.damaged) {
+      if (page) {
         yield* writer.withTransaction(
           Effect.andThen(
             authorizeIndex(writer, id, access),
-            writer`DELETE FROM thread_search_state WHERE thread_id=${id} AND token=${page.damaged}`,
+            writer`DELETE FROM thread_search_state WHERE thread_id=${id} AND token=${page.token}`,
           ),
         )
       }
@@ -283,6 +283,7 @@ const indexedLookup = (
 
     return undefined
   })
+}
 
 export const makeLogLookup = (
   reader: SqlClient.SqlClient,
@@ -300,7 +301,7 @@ export const makeLogLookup = (
   ) {
     const expression = yield* logExpression(query)
 
-    if (expression) {
+    if (expression && !(access && hasSplitWord(logWords(query.search)))) {
       const result = yield* indexed(id, query, expression, fileOperations, access).pipe(
         Effect.catch(() => Effect.succeed(undefined)),
       )

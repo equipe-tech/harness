@@ -1,15 +1,13 @@
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { Question } from '@harness/contracts/question'
 import type { ThreadLifecycle } from '@harness/contracts/thread-lifecycle'
-import { WorkspaceRpc } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Stream, SubscriptionRef } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
-import { RpcGroup } from 'effect/rpc'
 import { BrowserHost } from 'effect/ui/html'
 
 import { App } from './App.ts'
-import { workspaceHttp, workspaceProtocol } from './workspace-rpc.test-utils.ts'
+import { workspaceHttp, workspaceProtocol, workspaceRequests } from './workspace-rpc.test-utils.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 
@@ -53,15 +51,12 @@ const threads = [
   finished('Schema', 4),
 ]
 
-const requests = RpcGroup.make(
-  ...Array.from(WorkspaceRpc.requests.values()).filter(
-    (rpc) =>
-      rpc._tag === 'GetProviderUsage' ||
-      rpc._tag === 'MarkThreadRead' ||
-      rpc._tag === 'GetThreadAlertPreviews' ||
-      rpc._tag === 'SubmitThreadInput' ||
-      rpc._tag === 'ChangeThreadLifecycle',
-  ),
+const requests = workspaceRequests(
+  'GetProviderUsage',
+  'MarkThreadRead',
+  'GetThreadAlertPreviews',
+  'SubmitThreadInput',
+  'ChangeThreadLifecycle',
 )
 
 const settle = Effect.callback<void>((resume) => {

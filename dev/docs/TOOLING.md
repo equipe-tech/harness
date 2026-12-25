@@ -27,7 +27,7 @@ bun run test
 [`scripts/verify.sh`](../../scripts/verify.sh) runs these steps in parallel and prints the output of each failed step:
 
 - Formatting with `bun fmt --check`, configured by [`.oxfmtrc.json`](../../.oxfmtrc.json).
-- Browser type checks with `bun check --project apps/web/tsconfig.json`. The web project enables DOM types without changing Bun's server types.
+- Browser type checks with `bun check --incremental --project apps/web/tsconfig.json`. The web project enables DOM types without changing Bun's server types. The check saves its results in the ignored `apps/web/tsconfig.bun-check.tsbuildinfo`, so a later run checks only what a change affects. Pass `--force` to `bun check` to check every file.
 - Lint and type checks in one pass with `bun lint --type-aware --type-check --max-warnings 0`, configured by [`oxlint.config.ts`](../../oxlint.config.ts) and [`tsconfig.json`](../../tsconfig.json).
 - Import checks with [`unimported.ts`](../scripts/unimported.ts). It reports an export, a package entrypoint, or a dependency that nothing imports.
 - Duplicate checks with [`duplicate-declarations.ts`](../scripts/duplicate-declarations.ts). It reports a function that two files of one package declare with the same text, and a selector that a stylesheet opens twice.
@@ -35,11 +35,13 @@ bun run test
 `unimported.ts` also reports an export that only tests use and its own module never calls.
 Both checks read source text, so they follow the formatter's layout and compare production files and test files separately.
 
+[`verified-tree.ts`](../../scripts/ci/verified-tree.ts) runs those steps and records a pass in `.cache/verified-trees`. The record covers the bytes on disk of every file that Git does not ignore, the ignored sources in the workspace, the commands, the Bun version, and the installed packages. Verifying the same content again, including after a commit, prints that the files already passed. The pre-push hook uses the same record and prints the same `ok` line for a recorded pass and a new one. A failure, or a file that changes during the run, records nothing, even when the file gets its old content back. A record that cannot be read or saved prints a warning and never changes the result. CI ignores the records. Set `HARNESS_FRESH_CHECKS=1` to run the steps again.
+
 `bun run test` runs [`scripts/ci/run-tests.ts`](../../scripts/ci/run-tests.ts), which pre-bundles the database and cell workers into a disposable directory once and then runs every `*.test.ts` file in parallel workers, isolates modules per file, and runs in random order. Pass `core` or `browser` (plus shard indices) to run one suite with JUnit output, or pass `bun test` arguments directly.
 [`bunfig.toml`](../../bunfig.toml) loads [`dev/scripts/test-environment.ts`](../scripts/test-environment.ts), which removes `HARNESS_DATABASE` and `HARNESS_PORT` before each test file and routes worker URLs to the pre-bundled files when present. A shell inside a Harness thread inherits both variables, and a spawned CLI or server would otherwise reach the live database and server instead of its temporary home.
 No suite retries a failed test.
 
-Run `bun run check:changed` during local iteration to run `scripts/verify.sh` plus only the `core` and `browser` test files reached by changes since `origin/next`. Passing results are cached in `.cache/check-changed.json` by a SHA-256 fingerprint of the working tree; pass `--no-cache` to bypass it.
+Run `bun run check:changed` during local iteration to run `scripts/verify.sh` plus only the `core` and `browser` test files reached by changes since `origin/next`. Passing results are cached in `.cache/check-changed.json` by a SHA-256 fingerprint of the working tree; pass `--no-cache` to bypass it and the recorded verification.
 
 Run `bun run test:native` to build the optional [native executable](GETTING_STARTED.md#build-the-native-cli-and-server) and exercise the [CLI suite](../../apps/cli/src/main.test.ts) against it. The suite copies the executable and its runtime directory into a temporary directory with spaces in its name. The normal test command uses the source bundle.
 
@@ -54,10 +56,35 @@ On a machine with a graphical session, run `bun run --cwd apps/desktop smoke` to
 | Types | `bun check` |
 | Lint | `bun lint <files>` |
 
-For code fixes, run `bun lint --fix <files>` before `bun fmt <files>`.
+For code fixes, run `bun fmt <files>` before `bun lint --fix <files>`. Formatting can split a statement over several lines, and the lint rule for blank lines then applies to it. `bun run fix` does both for the whole repository.
 To reproduce an order-dependent failure, rerun with the printed `--seed=<n>`.
 [`oxlint.config.ts`](../../oxlint.config.ts) owns lint rules and numeric limits. Never raise a limit for new code.
 No automated check covers Markdown links, anchors, or factual accuracy. The formatter ignores Markdown.
+
+## Agent evals
+
+`bun dev/evals/run.ts` measures how agents behave with the prompts, tools and skills of this repository. Each case recreates a failure that happened repeatedly in real threads. It runs the real agent loop, the real tools and the `claude` CLI with your subscription login, so every trial spends quota. It needs `jq` and `zsh`.
+
+```bash
+bun dev/evals/run.ts --case slow-suite --trials 5
+bun dev/evals/run.ts --ref HEAD --ref worktree --trials 4 --concurrency 6
+```
+
+Each `--ref` is a commit, or `worktree` for the files as they are now, including uncommitted changes. To test an idea, edit one of these files and compare `worktree` with `HEAD`:
+
+| What | File |
+| --- | --- |
+| Base prompt | [`project-prompt.ts`](../../packages/thread-runtime/src/project-prompt.ts) |
+| Worker brief | [`worker-role.ts`](../../packages/agent-loop/src/worker-role.ts) |
+| `exec` and `wait` | [`code-mode-declarations.ts`](../../packages/agent-loop/src/code-mode-declarations.ts) and [`code-mode-tools.ts`](../../packages/agent-loop/src/code-mode-tools.ts) |
+| Commands and patches | [`packages/tools/src`](../../packages/tools/src) |
+| Project instructions and skills | [`AGENTS.md`](../../AGENTS.md) and [`.agents/skills`](../../.agents/skills) |
+
+A trial passes when the agent finishes the task and avoids the failure of its case. It ends with the first turn: the server is not running, so a coordinator that resumes on exit is scored on that choice, and [`background-completions.test.ts`](../../apps/server/src/background-completions.test.ts) covers the continuation. The report lists each failed check. A trial that crashes or loses its provider is invalid and does not count.
+
+The [cases](../evals/cases) hold the prompt, files, fake commands and checks. A project contains only the instructions and skills by default, `docs` adds the developer documentation, and `repository` copies the whole workspace. Cases marked `heldOut` are never used to tune a prompt. If only the other cases improve, the change fits the eval and not the failure.
+
+The driver keeps the transcript of each trial in the temporary directory that it prints. It stops when a quota window reaches `--max-quota` percent. The agent runs commands with your permissions, without a sandbox. It gets a temporary home directory and an invalid GitHub token.
 
 ## Offline code mode comparison
 
@@ -127,7 +154,7 @@ Use an external checkout of [DolphinBench](https://github.com/mem0ai/dolphinbenc
 bun dev/scripts/dolphin-retrieval.ts "$checkout"
 ```
 
-The driver stores only session messages as accepted input in a temporary SQLite thread per persona. It preserves session IDs for scoring. It builds the search index, validates the covered sequences, closes the workers and opens the database again. It rotates three methods for each of the 600 prompts. Each uses the same longest 16 distinct words and returns up to five events. `scan` and `memory` start with decoded history. `persisted` uses the store, including the read transaction and any local ranking projection. A separate no-match lookup checks that saved postings can answer without loading payloads.
+The driver stores only session messages as accepted input in a temporary SQLite thread per persona. It preserves session IDs for scoring. It builds the search index, validates the covered sequences, closes the workers and opens the database again. It rotates three methods for each of the 600 prompts. Each uses the same longest 16 distinct words and returns up to five events. `scan` and `memory` start with decoded history. `persisted` uses the store, including the read transaction and the ranking. A separate no-match lookup checks that saved postings can answer without loading payloads.
 
 - `any` counts tasks with at least one required fact linked to a returned session. `all` counts tasks where every required fact has such a link. `found` and `total` count required facts across tasks. Multiple events from the same session cannot increase the score for a fact.
 - `buildMs` measures the first store search after seeding. `indexBytes` measures the increase in SQLite page count times page size. It excludes temporary files and WAL traffic. `lookupMs` covers only the individual retrieval operation.
@@ -202,7 +229,8 @@ The [recording reader](../scripts/code-mode-recording.ts) opens the named databa
 `Verify` (`bun run verify`), six `core` shards, and two `browser` shards start together. No job waits for a plan.
 Each shard runs [`scripts/ci/run-tests.ts`](../../scripts/ci/run-tests.ts), which selects the test files and takes its share by the per-file durations in [`scripts/ci/test-durations.json`](../../scripts/ci/test-durations.json). Every shard reads the same commit, so all shards compute the same split.
 On pull requests, `SELECT_BASE_SHA=HEAD^1` selects only the test files reached by the changed files through [`scripts/ci/select-tests.ts`](../../scripts/ci/select-tests.ts) (fail-closed on unrecognized files and global inputs). A shard without files runs no tests, but still writes its selection, proves its empty share, uploads its artifact, and checks its budgets.
-On merge groups, pushes to `next`, and scheduled runs, `SELECT_BASE_SHA` is empty so every test file runs.
+On merge groups and scheduled runs, `SELECT_BASE_SHA` is empty so every test file runs.
+A push to `next` first looks for a merge group run that passed on the same commit. When it finds one, it skips every other job. Without one, or if the lookup fails, it also runs every test file.
 Each shard then runs `shards.ts prove`, which fails when its report misses an assigned file. `Required validation` only checks that every job succeeded.
 A file without a recorded duration counts as the median. When the shards drift apart, refresh the durations from a green full run. `record` refuses a download that misses a selected file or an existing file with a recorded duration:
 
@@ -223,7 +251,7 @@ The [setup action](../../.github/actions/setup/action.yml) installs the Bun rele
 
 - `pre-commit` lints and formats the staged files, fixes what it can, and stages the fixes.
 - `commit-msg` checks Conventional Commits through [`commitlint.config.cjs`](../../commitlint.config.cjs).
-- `pre-push` runs [`pre-push.ts`](../../scripts/hooks/pre-push.ts): the secret scan of the pushed commits, `bun run verify`, and the `core` and `browser` tests reached by changes since `origin/next`. It stops after the first stage that fails: scan and verify, then `core`, then `browser`.
+- `pre-push` runs [`pre-push.ts`](../../scripts/hooks/pre-push.ts): the secret scan of the pushed commits, `bun run verify` unless the same files already passed, and the `core` and `browser` tests reached by changes since `origin/next`. It stops after the first stage that fails: scan and verify, then `core`, then `browser`.
 
 Never bypass hooks or commit with a red gate.
 The local secret scan skips with a hint when `gitleaks` is not installed.

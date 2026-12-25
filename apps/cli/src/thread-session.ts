@@ -20,7 +20,7 @@ export type ThreadSession = {
 }
 
 const signIn =
-  'Sign in with `bun run packages/provider-codex/scripts/sign-in.ts` from the Harness checkout.'
+  'Sign in with `bun run packages/provider-codex/scripts/sign-in.ts sign-in` from the Harness checkout.'
 
 const reportFailure = ({ reason, message }: RunFailure, { line }: TimelineWriter) => {
   reportError(message, line)

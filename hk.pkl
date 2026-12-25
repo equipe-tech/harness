@@ -6,13 +6,13 @@ local formatted = scripts + List("**/*.json", "**/*.jsonc", "**/*.yml", "**/*.ya
 
 local lintStep = new Step {
   glob = scripts
+  depends = "fmt"
   check = "bun lint --max-warnings 0 {{files}}"
   fix = "bun lint --fix --max-warnings 0 {{files}}"
 }
 
 local fmtStep = new Step {
   glob = formatted
-  depends = "lint"
   check = "bun fmt --check {{files}}"
   fix = "bun fmt {{files}}"
 }

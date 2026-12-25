@@ -237,9 +237,13 @@ export class ToolOutputSpill extends Context.Service<
             ),
           )
 
-          yield* fs.open(path, { mode: 0o600, flag: 'wx', noFollow: true }).pipe(
+          const pending = join(directory, `${crypto.randomUUID()}.tmp`)
+
+          yield* fs.open(pending, { mode: 0o600, flag: 'wx', noFollow: true }).pipe(
             Effect.flatMap((file) => file.writeAll(bytes)),
             Effect.scoped,
+            Effect.andThen(fs.rename(pending, path)),
+            Effect.onError(() => Effect.ignore(fs.remove(pending))),
           )
 
           return path

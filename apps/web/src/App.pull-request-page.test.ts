@@ -148,8 +148,8 @@ const changes = (value = environment()) => {
 
 const panel = HtmlLocator.role('complementary', { name: 'Environment' })
 
-test('swaps to the blocking layer and never shows the previous detail', () => {
-  const view = HtmlScene.start(AppNoDeps, { selected: id })
+const pageScene = () =>
+  HtmlScene.start(AppNoDeps, { selected: id })
     .mounted(RailWidth)
     .loaded('workspace', workspace)
     .loaded('thread', thread)
@@ -163,8 +163,6 @@ test('swaps to the blocking layer and never shows the previous detail', () => {
         autofocus: true,
       }),
     )
-
-  view
     .subscription(
       'pull-request-badges:0',
       AppMessage.ReceivedPullRequestBadges({
@@ -174,6 +172,9 @@ test('swaps to the blocking layer and never shows the previous detail', () => {
     .click(HtmlLocator.role('button', { name: 'Open pull request #236: 3 checks passed' }))
     .expectMount(PanelWidth({ width: 420 }))
     .subscription('thread-environment:"alpha",0,0', received())
+
+test('swaps to the blocking layer and never shows the previous detail', () => {
+  pageScene()
     .loaded('pullRequestDetail', detailOf({ stack }))
     .expect(Locator.inside(panel, Locator.text('Body of 236')))
     .toExist()
@@ -182,6 +183,28 @@ test('swaps to the blocking layer and never shows the previous detail', () => {
     .toBeAbsent()
     .loaded('pullRequestDetail', detailOf({ number: 227 }))
     .expect(Locator.inside(panel, Locator.text('Body of 227')))
+    .toExist()
+})
+
+test.each([
+  [1, 'and 1 more reply'],
+  [2, 'and 2 more replies'],
+])('labels a count of %d omitted thread replies', (omitted, note) => {
+  const conversation = {
+    _tag: 'Conversation' as const,
+    id: 'PRRT_1',
+    path: 'src/totals.ts',
+    line: 14,
+    resolved: false,
+    outdated: false,
+    comments: [{ id: 'c', author: 'ayla', body: 'round before?', at: 0 }] as const,
+    omitted,
+    at: 0,
+  }
+
+  pageScene()
+    .loaded('pullRequestDetail', { ...detailOf(), activity: [conversation] })
+    .expect(Locator.inside(panel, Locator.text(note, { exact: true })))
     .toExist()
 })
 

@@ -2,13 +2,14 @@ import { expect, test } from 'bun:test'
 
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import { Effect, Layer, Option, Stream } from 'effect'
+import { Effect, Option, Stream } from 'effect'
 
 import {
+  answer,
   assistantText,
   delegatePair,
-  loopLayer,
   responseEnded,
+  runWithDelegation,
   scriptedProvider,
   stop,
   testTool,
@@ -21,6 +22,7 @@ import { retiredModel } from './model-provider.ts'
 import { cancelSavedRun } from './run-cancellation.ts'
 import { projectStoppedTasks, projectWorkerReply, TaskDelegation } from './task-delegation.ts'
 import type { WorkerReply } from './task-delegation.ts'
+import { sequenced } from './thread-events.test-utils.ts'
 import { pendingInput } from './thread-projections.ts'
 import { projectOpenTasks, projectPendingCalls, projectThreadStatus } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
@@ -35,24 +37,12 @@ const delegateThree = () =>
     responseEnded('ToolUse'),
   )
 
-const answer =
-  (...texts: ReadonlyArray<string>) =>
-  () =>
-    Stream.make(...texts.map(assistantText), responseEnded())
-
 const sample = testTool('sample', { lockMode: 'none', run: () => Effect.succeed('sampled') })
 
 const withDelegation = <A, E>(
   provider: ReturnType<typeof scriptedProvider>,
   program: Effect.Effect<A, E, AgentLoop | ThreadStore>,
-) =>
-  program.pipe(
-    Effect.provide(
-      loopLayer(provider.layer, [sample]).pipe(Layer.provide(TaskDelegation.layer(2))),
-    ),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+) => runWithDelegation(provider, TaskDelegation.layer(2), program, [sample])
 
 test('parks the run for delegated tasks and continues it with each worker result', async () => {
   const provider = scriptedProvider([
@@ -109,7 +99,7 @@ test('parks the run for delegated tasks and continues it with each worker result
       expect(projectThreadStatus(parked, 0, false)).toMatchObject({ status: 'Running' })
 
       if (files === undefined || tests === undefined) {
-        return
+        throw new Error('Expected two delegated tasks.')
       }
 
       yield* loop.submit(files.worker, files.task, 'Interrupt', taskInputId(files.toolCallId))
@@ -246,7 +236,7 @@ test('resumes on the answer at once while the task of the same response is still
       expect(projectPendingCalls(answered)).toMatchObject([{ toolCallId: 'task-files' }])
 
       if (files === undefined) {
-        return
+        throw new Error('Expected a delegated task.')
       }
 
       yield* loop.submit(
@@ -360,19 +350,7 @@ test('keeps a withdrawn input out of every later run, whatever a client repeats 
 })
 
 test('cancels the run that accepted a task input and no later run of the worker', async () => {
-  const provider = scriptedProvider([
-    answer('Seven files.'),
-    () =>
-      Stream.make(
-        toolCall('ask', 'question', { questions: [{ question: 'Which folder?' }] }),
-        responseEnded('ToolUse'),
-      ),
-    () =>
-      Stream.make(
-        toolCall('ask', 'question', { questions: [{ question: 'Which folder?' }] }),
-        responseEnded('ToolUse'),
-      ),
-  ])
+  const provider = scriptedProvider([answer('Seven files.'), askFolder, askFolder])
 
   await withDelegation(
     provider,
@@ -413,14 +391,7 @@ test('cancels the run that accepted a task input and no later run of the worker'
 })
 
 test('cancels the run that an answer resumed when the input of the answer is cancelled', async () => {
-  const provider = scriptedProvider([
-    () =>
-      Stream.make(
-        toolCall('ask', 'question', { questions: [{ question: 'Which folder?' }] }),
-        responseEnded('ToolUse'),
-      ),
-    stop,
-  ])
+  const provider = scriptedProvider([askFolder, stop])
 
   await withDelegation(
     provider,
@@ -450,14 +421,7 @@ test('cancels the run that an answer resumed when the input of the answer is can
 })
 
 test('cancels the waiting run that a queued input would join, so the input never runs', async () => {
-  const provider = scriptedProvider([
-    () =>
-      Stream.make(
-        toolCall('delegate', 'task-files', { task: 'Count the files.' }),
-        responseEnded('ToolUse'),
-      ),
-    stop,
-  ])
+  const provider = scriptedProvider([delegateFiles, stop])
 
   await withDelegation(
     provider,
@@ -1226,9 +1190,7 @@ const said = (text: string): ThreadEventData => ({
 })
 
 const history = (...data: ReadonlyArray<ThreadEventData>) =>
-  [{ _tag: 'InputAccepted', runId, inputId: task } as const, ...data].map(
-    (event, index): ThreadEvent => ({ ...event, sequence: index + 1, recordedAt: null }),
-  )
+  sequenced([{ _tag: 'InputAccepted', runId, inputId: task }, ...data])
 
 const question: WorkerReply = {
   _tag: 'Asked',

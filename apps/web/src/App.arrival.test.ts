@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { beforeAll, expect, test } from 'bun:test'
 
 import { serveBrowserFixture, waitFor } from './browser.test-utils.ts'
 
@@ -14,10 +14,16 @@ const opened = (title: string) =>
 
 const complete = "document.querySelector('.triage [aria-label=Complete]:enabled')"
 
-test('moves focus with each automatic advance but never out of a field the user moved to', async () => {
-  const page = await openPage({ width: 1280, height: 780 })
+let page: Bun.WebView
 
-  await waitFor(page, "document.querySelector('.shortcut[aria-pressed]')")
+beforeAll(async () => {
+  page = await openPage({ width: 1280, height: 780 })
+
+  await waitFor(page, "document.querySelector('.shortcut[aria-pressed]')", 30_000)
+}, 60_000)
+
+test('moves focus with each automatic advance but never out of a field the user moved to', async () => {
+  expect(await waitFor(page, "document.querySelector('.shortcut[aria-pressed]')")).toBe(true)
 
   await page.evaluate("document.querySelector('.shortcut[aria-pressed]').click()")
 

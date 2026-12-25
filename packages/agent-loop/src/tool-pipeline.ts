@@ -1,9 +1,10 @@
 import type { RunId, ThreadId } from '@harness/contracts/ids'
-import type { CellDelivery } from '@harness/contracts/thread-event'
+import type { CellDelivery, ThreadEventData } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Cause, Deferred, Effect, Exit, Option, TxReentrantLock } from 'effect'
 import type { Schema } from 'effect'
 
+import type { AppendGuard } from './database-protocol.ts'
 import { captureOutput } from './retained-output.ts'
 import type { ThreadStore } from './thread-store.ts'
 import { RetainToolOutput } from './tool-output.ts'
@@ -29,6 +30,29 @@ export type ToolOutcomeProjection = (
   outcome: ToolOutcome,
   identity: ToolCallIdentity,
 ) => Effect.Effect<ToolOutcome>
+
+export const settleToolCall = Effect.fnUntraced(function* (
+  store: ThreadStore['Service'],
+  project: ToolOutcomeProjection,
+  identity: ToolCallIdentity,
+  reply: ToolOutcome,
+  closing: ReadonlyArray<ThreadEventData> = [],
+  guard?: AppendGuard,
+) {
+  const { threadId, runId, toolCallId } = identity
+  const output = captureOutput()
+
+  const outcome = yield* project(reply, identity).pipe(
+    Effect.provideService(RetainToolOutput, output.retain),
+  )
+
+  return yield* store.appendBatch(
+    threadId,
+    [...closing, { _tag: 'ToolCallFinished', runId, toolCallId, outcome }],
+    output.forOutcome(outcome),
+    guard,
+  )
+})
 
 type ToolRun = {
   readonly id: RunId

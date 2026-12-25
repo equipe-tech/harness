@@ -170,7 +170,7 @@ export const mergeDialog = <M>(h: Html.H<M>, view: MergeDialog, actions: MergeDi
     props: { open: prompt !== null },
     onEmit: {
       RequestedOpen: () => undefined,
-      RequestedClose: () => (prompt?.sending === true ? undefined : actions.closed),
+      RequestedClose: () => actions.closed,
       Settled: () => undefined,
     },
     view: (dialog) =>

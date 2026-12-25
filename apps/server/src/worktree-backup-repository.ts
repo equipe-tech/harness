@@ -1,5 +1,6 @@
 import { dirname, join } from 'node:path'
 
+import { spawnGit } from '@harness/thread-runtime/git-executable'
 import { Effect, FileSystem } from 'effect'
 
 import { gitProcess } from './git-checkout.ts'
@@ -20,12 +21,28 @@ const snapshotGit = (cwd: string, environment: Readonly<Record<string, string>>)
 
   return (...args: ReadonlyArray<string>) =>
     Effect.tryPromise({
-      try: () =>
-        Bun.$`git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.splitIndex=false ${args}`
-          .cwd(cwd)
-          .env(env)
-          .quiet()
-          .text(),
+      try: async () => {
+        const child = spawnGit(
+          [
+            '-c',
+            'core.hooksPath=/dev/null',
+            '-c',
+            'core.fsmonitor=false',
+            '-c',
+            'core.splitIndex=false',
+            ...args,
+          ],
+          { cwd, env, stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' },
+        )
+
+        const [code, output] = await Promise.all([child.exited, child.stdout.text()])
+
+        if (code !== 0) {
+          throw new UnverifiedBackup()
+        }
+
+        return output
+      },
       catch: () => new UnverifiedBackup(),
     }).pipe(Effect.map((output) => (output.endsWith('\n') ? output.slice(0, -1) : output)))
 }
