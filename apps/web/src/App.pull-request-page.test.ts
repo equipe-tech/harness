@@ -211,6 +211,30 @@ test.each([
     .toExist()
 })
 
+test.each(['```\nexpected result: 42\n```', '---'])('opens a review without prose: %j', (body) => {
+  const review = {
+    _tag: 'Review' as const,
+    id: 'PRR_1',
+    author: 'ayla',
+    state: 'ChangesRequested' as const,
+    body,
+    at: 0,
+  }
+
+  const activity = Locator.inside(panel, HtmlLocator.role('region', { name: 'Activity' }))
+  const entry = Locator.inside(activity, HtmlLocator.role('button', { name: /requested changes/u }))
+
+  pageScene()
+    .loaded('pullRequestDetail', { ...detailOf(), activity: [review] })
+    .expect(entry)
+    .toHaveAttribute('aria-expanded', 'false')
+    .click(entry)
+    .expect(entry)
+    .toHaveAttribute('aria-expanded', 'true')
+    .expect(Locator.inside(activity, Locator.className('markdown')))
+    .toExist()
+})
+
 test('keeps a comment that GitHub refused and clears it once it is posted', () => {
   const slot = commentSlot(key)
   const view = page()

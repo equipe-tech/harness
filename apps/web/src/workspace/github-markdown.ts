@@ -200,11 +200,21 @@ function firstText(blocks: ReadonlyArray<Markdown.Block>) {
   return blocks.map(blockText).find((text) => text !== '') ?? ''
 }
 
-const markdownPreview = (text: string) => {
-  const { document, restore } = assistantMarkdown(text)
-  const prose = document.blocks.filter(({ _tag }) => _tag !== 'Blockquote')
+const firstCodeLine = (blocks: ReadonlyArray<Markdown.Block>) =>
+  blocks
+    .flatMap((block) => (block._tag === 'CodeBlock' ? block.value.split('\n') : []))
+    .find((line) => line.trim() !== '')
+    ?.trim() ?? ''
 
-  return restore(firstText(prose) || firstText(document.blocks))
+const markdownPreview = (text: string) => {
+  const {
+    document: { blocks },
+    restore,
+  } = assistantMarkdown(text)
+
+  const prose = blocks.filter(({ _tag }) => _tag !== 'Blockquote')
+
+  return restore(firstText(prose) || firstText(blocks) || firstCodeLine(blocks))
 }
 
 type OpenDetails = {

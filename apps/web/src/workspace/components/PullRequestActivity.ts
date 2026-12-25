@@ -9,7 +9,7 @@ import { inputClass } from '#components/Input'
 
 import { counted, listed } from '../count-label.ts'
 import { fileName } from '../file-mentions.ts'
-import { githubPreview } from '../github-markdown.ts'
+import { githubMarkdown, githubPreview } from '../github-markdown.ts'
 import { groupedActivity } from '../pull-request-activity.ts'
 import type { ActivityGroup } from '../pull-request-activity.ts'
 import { ReplyField } from '../pull-request-page-fields.ts'
@@ -313,7 +313,7 @@ const reviewEntry = <M>(
   const time = timeOf(h, at, view.now)
   const summary = authored(h, author, reviewVerbs[state])
 
-  if (preview === '') {
+  if (githubMarkdown(body).length === 0) {
     return h.li
       .key(id)
       .class('page-entry')
@@ -334,7 +334,9 @@ const reviewEntry = <M>(
           lead,
           title: [
             ...summary,
-            !open && h.span.class('page-entry-preview truncate').children(preview),
+            !open &&
+              preview !== '' &&
+              h.span.class('page-entry-preview truncate').children(preview),
           ],
           aside: time,
         },

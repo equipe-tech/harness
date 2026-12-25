@@ -82,6 +82,8 @@ test.each([
   ['> [!NOTE]\n> Track this run.\n\n`tests` Two findings.', 'tests Two findings.'],
   ['> [!NOTE]\n> Track this run.', 'Note Track this run.'],
   ['<!-- only a marker -->', ''],
+  ['```ts\n\n  expected()\n```', 'expected()'],
+  ['```\ncode\n```\n\nThen prose', 'Then prose'],
   ['Keep Array<string> and a < b', 'Keep Array<string> and a < b'],
 ])('previews a body in one line: %#', (body, preview) => {
   expect(githubPreview(body)).toBe(preview)
