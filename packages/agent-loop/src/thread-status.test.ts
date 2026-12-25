@@ -11,14 +11,6 @@ const newRun = RunId.make('next-run')
 const inputId = InputId.make('accepted-input')
 const toolCallId = ToolCallId.make('question')
 
-const questions = [
-  {
-    question: 'Which color?',
-    field: 'SingleChoice' as const,
-    options: [{ label: 'blue' }, { label: 'green' }],
-  },
-]
-
 const event = (
   sequence: number,
   recordedAt: number | null,
@@ -41,7 +33,13 @@ const waiting = event(4, 300, {
   _tag: 'QuestionAsked',
   runId,
   toolCallId,
-  questions,
+  questions: [
+    {
+      question: 'Which color?',
+      field: 'SingleChoice' as const,
+      options: [{ label: 'blue' }, { label: 'green' }],
+    },
+  ],
 })
 
 const answered = event(5, 400, {
@@ -74,7 +72,17 @@ const next = event(9, 800, {
 
 const cancelled = event(7, 600, { _tag: 'RunCancelled', runId })
 
-const question = { runId, toolCallId, questions }
+const question = {
+  runId,
+  toolCallId,
+  questions: [
+    {
+      question: 'Which color?',
+      field: 'SingleChoice' as const,
+      options: [{ label: 'blue' }, { label: 'green' }],
+    },
+  ],
+}
 
 const waitingAlert = { kind: 'Waiting', sequence: 4, count: 1 } as const
 const endedAlert = { kind: 'Done', sequence: 7 } as const
