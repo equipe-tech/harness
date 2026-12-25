@@ -4,13 +4,13 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { makeSelect } from 'effect/ui/kit'
 
-import { buttonClass } from '#components/Button'
 import { gitHubMark, icon } from '#components/Icon'
 import { styleLength } from '#components/StyleLength'
 import { styleVariables } from '#components/StyleVariables'
 
 import type { CloneFailure, CloneJob } from './clone-state.ts'
 import { CloneRepositoryWindow } from './components/clone-repository-window.ts'
+import { dialogButton } from './project-dialog.ts'
 import { progressDetail, pushedLabel, repositoryKey, sentence } from './repository-list.ts'
 
 const OwnerSelect = makeSelect({ value: Schema.String })
@@ -56,16 +56,14 @@ export const listMessage = <M>(
     .children(options.alert === true && icon(h, 'alert'), h.span.children(text))
 
 export const connectPanel = <M>(h: Html.H<M>, host: string, connect: M) =>
-  h.div.class('clone-connect').children(
-    gitHubMark(h),
-    h.p.class('clone-notice-title').children('Connect GitHub to see your repositories'),
-    h.p.class('clone-notice-text').children(`Harness signs in with the GitHub CLI on ${host}.`),
-    h.button
-      .class(buttonClass({ variant: 'primary', size: 'xs' }))
-      .attr('type', 'button')
-      .on('click', connect)
-      .children('Connect GitHub'),
-  )
+  h.div
+    .class('clone-connect')
+    .children(
+      gitHubMark(h),
+      h.p.class('clone-notice-title').children('Connect GitHub to see your repositories'),
+      h.p.class('clone-notice-text').children(`Harness signs in with the GitHub CLI on ${host}.`),
+      dialogButton(h, 'primary', 'Connect GitHub', connect),
+    )
 
 type OwnerOptions<M> = {
   readonly key: string
