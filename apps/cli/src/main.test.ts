@@ -467,17 +467,29 @@ afterAll(async () => {
 
 describe('version', () => {
   let printed: Awaited<ReturnType<typeof result>>
+  let release: string | undefined
 
   scheduleScenario(async () => {
+    const tags = Bun.spawnSync(['git', 'tag', '--merged', 'HEAD', '--sort=-version:refname'], {
+      cwd: import.meta.dir,
+    })
+
+    release = tags.stdout
+      .toString()
+      .split('\n')
+      .find((tag) => native && /^v\d+\.\d+\.\d+$/.test(tag))
+
     printed = await result(start(home, home, ['--version']))
   })
 
   test('names the release of a native build and marks a source checkout', () => {
     expect(printed).toEqual({
       code: 0,
-      out: native
-        ? expect.stringMatching(/^harness v(?!0\.0\.0-dev)\d+\.\d+\.\d+/u)
-        : 'harness v0.0.0-dev\n',
+      out: expect.stringMatching(
+        release
+          ? new RegExp(`^harness ${release}(-\\d+-g[\\da-f]+)?(-dirty)?\\n$`)
+          : /^harness v0\.0\.0-dev\n$/,
+      ),
       err: '',
     })
   })
