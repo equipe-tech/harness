@@ -4,7 +4,11 @@ import {
   ProviderError,
   readRequestImages,
 } from '@harness/agent-loop/model-provider'
-import type { ProviderAccountControl, ProviderEvent } from '@harness/agent-loop/model-provider'
+import type {
+  ModelRequest,
+  ProviderAccountControl,
+  ProviderEvent,
+} from '@harness/agent-loop/model-provider'
 import { Clock, Data, Duration, Effect, Layer, Option, Schema, Stream } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import type { HttpClientResponse } from 'effect/http'
@@ -19,6 +23,7 @@ import type { StoreUnavailable } from './credential-store.ts'
 import { ErrorBody, responsesFailure, responsesHttpFailure } from './responses-errors.ts'
 import { responsesRequest } from './responses-request.ts'
 import { responsesStream } from './responses-stream.ts'
+import { makeTurnStates, turnStateHeader } from './turn-state.ts'
 
 const endpoint = 'https://chatgpt.com/backend-api/codex/responses'
 const httpDeadline = '30 seconds'
@@ -107,6 +112,7 @@ const quotaEvents = (
 
 const makeProvider = Effect.gen(function* () {
   const auth = yield* ChatGptAuth
+  const turnStates = makeTurnStates()
 
   const client = (yield* HttpClient.HttpClient).pipe(
     HttpClient.withScope,
@@ -119,11 +125,13 @@ const makeProvider = Effect.gen(function* () {
   )
 
   const send = Effect.fnUntraced(function* (
-    request: ReturnType<typeof responsesRequest>,
+    request: ModelRequest,
+    wire: ReturnType<typeof responsesRequest>,
     access: ChatGptAccess,
     hasImages: boolean,
   ) {
-    const { key, body } = request
+    const { key, body } = wire
+    const turnState = turnStates.get(request, access.accountId)
 
     const post = HttpClientRequest.post(endpoint).pipe(
       HttpClientRequest.bearerToken(access.accessToken),
@@ -135,6 +143,7 @@ const makeProvider = Effect.gen(function* () {
         'user-agent': 'harness',
         'session-id': key,
         'x-client-request-id': key,
+        ...(turnState !== undefined && { [turnStateHeader]: turnState }),
       }),
       HttpClientRequest.bodyJsonUnsafe(body),
     )
@@ -154,6 +163,10 @@ const makeProvider = Effect.gen(function* () {
           }),
       ),
     )
+
+    if (response.status === 200) {
+      turnStates.record(request, access.accountId, response.headers[turnStateHeader])
+    }
 
     const observedAt = yield* Clock.currentTimeMillis
     const quota = Stream.fromIterable(quotaEvents(response, access.accountId, observedAt))
@@ -213,12 +226,12 @@ const makeProvider = Effect.gen(function* () {
           const wire = responsesRequest(request, images)
           const hasImages = hasRequestImages(request.messages)
 
-          const response = Stream.unwrap(send(wire, access, hasImages)).pipe(
+          const response = Stream.unwrap(send(request, wire, access, hasImages)).pipe(
             Stream.catchTag('Unauthorized', () =>
               Stream.unwrap(
                 auth.refreshRejectedAccess(access).pipe(
                   Effect.mapError(authError(true)),
-                  Effect.flatMap((renewed) => send(wire, renewed, hasImages)),
+                  Effect.flatMap((renewed) => send(request, wire, renewed, hasImages)),
                 ),
               ).pipe(
                 Stream.catchTag('Unauthorized', ({ response }) =>
