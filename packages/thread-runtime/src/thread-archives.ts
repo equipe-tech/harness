@@ -1,5 +1,6 @@
 import { sep } from 'node:path'
 
+import { releaseThreadWaits } from '@harness/agent-loop/background-waits'
 import { archiveHistory } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { Effect, Schema } from 'effect'
@@ -140,7 +141,11 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
               RETURNING id
             `
 
-            yield* history.withdrawBackgroundInputs(archived.map((member) => member.id))
+            const ids = archived.map((member) => member.id)
+
+            yield* history.withdrawBackgroundInputs(ids)
+
+            yield* releaseThreadWaits(sql, ids)
           }),
         )
         .pipe(

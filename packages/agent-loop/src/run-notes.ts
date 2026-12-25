@@ -25,16 +25,57 @@ const cancellationNote = (sessions: ReadonlyArray<number>) =>
     ? 'The user cancelled the run. Tools may have partly run, and command sessions may still be running.'
     : `The user cancelled the run. Tools may have partly run. The run left command sessions ${sessions.join(', ')} running. Use write_stdin to poll or stop them.`
 
+type Report = NonNullable<Extract<ThreadEvent, { _tag: 'InputQueued' }>['background']>[number]
+
+const finishedLine = ({ id, status, exitCode }: Report) =>
+  `#${id}: ${status}${exitCode === undefined ? '' : ` (exit ${exitCode})`}`
+
+const reportSection = (
+  heading: string,
+  reports: ReadonlyArray<Report>,
+  line: (report: Report) => string,
+) => (reports.length === 0 ? [] : [[heading, ...reports.map(line)].join('\n')])
+
+const backgroundNote = (reports: ReadonlyArray<Report>) =>
+  [
+    ...reportSection(
+      'Background work finished. Outcomes are saved, but logs can expire. To read a retained log, use background_command with action "output" and the command ID.',
+      reports.filter(({ lost }) => !lost),
+      finishedLine,
+    ),
+    ...reportSection(
+      'Harness stopped and lost background work that you waited for. Its outcome is unknown.',
+      reports.filter(({ lost }) => lost),
+      ({ id, name }) => `#${id}: ${name ?? 'Background command'}`,
+    ),
+  ].join('\n\n')
+
 export const continuationNote = (input: Extract<ThreadEvent, { _tag: 'InputQueued' }>) =>
   input.background
-    ? [
-        'Background work finished. Outcomes are saved, but logs can expire. To read a retained log, use background_command with action "output" and the command ID.',
-        ...input.background.map(
-          ({ id, status, exitCode }) =>
-            `#${id}: ${status}${exitCode === undefined ? '' : ` (exit ${exitCode})`}`,
-        ),
-      ].join('\n')
+    ? backgroundNote(input.background)
     : 'The user asked you to continue. Pick up the work where the last run stopped.'
+
+const note = (runId: RunId, text: string) => ({
+  runId,
+  message: { _tag: 'RunNote', text } as const,
+})
+
+const lostSessionNote = ({
+  runId,
+  sessionId,
+  reason,
+  lost,
+}: Extract<ThreadEvent, { _tag: 'CommandSessionClosed' }>) => {
+  if (reason !== 'Lost' || lost?.completion === 'silent') {
+    return undefined
+  }
+
+  const text = lost
+    ? `Harness stopped and lost background command ${JSON.stringify(lost.name)} (#${sessionId}). Its outcome is unknown, and it may have partly run. Check the current state before you decide whether to run it again.`
+    : `Harness no longer holds command session ${sessionId}. Its session ID no longer works. Start the command again if you still need it.`
+
+  return note(runId, text)
+}
 
 const instructionsNote = (files: ReadonlyArray<InstructionFile>) =>
   [
@@ -57,11 +98,6 @@ const cellRestartNote = (event: Extract<ThreadEvent, { _tag: 'CellEnded' }>) =>
   event.replayOf
     ? `Restart interrupted historical cell ${event.cellId}. No live tools ran. Use wait on the source cell ${event.replayOf} for recorded outcomes.`
     : `Restart interrupted cell ${event.cellId}. Its tools may have partly run. The cell was not replayed. Use wait for recorded outcomes before retrying.`
-
-const note = (runId: RunId, text: string) => ({
-  runId,
-  message: { _tag: 'RunNote', text } as const,
-})
 
 export const runNote = (event: ThreadEvent, sessions: RetainedSessions) => {
   if (event._tag === 'ThreadRequested') {
@@ -87,12 +123,5 @@ export const runNote = (event: ThreadEvent, sessions: RetainedSessions) => {
     return note(event.runId, cellRestartNote(event))
   }
 
-  if (event._tag === 'CommandSessionClosed' && event.reason === 'Lost') {
-    return note(
-      event.runId,
-      `Harness no longer holds command session ${event.sessionId}. Its session ID no longer works. Start the command again if you still need it.`,
-    )
-  }
-
-  return undefined
+  return event._tag === 'CommandSessionClosed' ? lostSessionNote(event) : undefined
 }

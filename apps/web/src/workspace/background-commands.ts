@@ -46,7 +46,12 @@ export const commandTime = (command: CommandSummary, now: number | null) => {
 export const commandOutcome = ({
   status,
   exitCode,
-}: Pick<CommandSummary, 'status' | 'exitCode'>) => {
+  lost,
+}: Pick<CommandSummary, 'status' | 'exitCode'> & { readonly lost?: true }) => {
+  if (lost) {
+    return 'Lost when Harness stopped'
+  }
+
   const label = String.capitalize(status)
 
   return exitCode === undefined ? label : `${label} · exit ${exitCode}`

@@ -1,3 +1,4 @@
+import { releaseThreadWaits } from '@harness/agent-loop/background-waits'
 import type { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ThreadId } from '@harness/contracts/ids'
 import { WorktreeLoss } from '@harness/contracts/workspace-rpc'
@@ -105,6 +106,8 @@ export const storedThreadDeletions = (
             }
 
             yield* sql`DELETE FROM threads WHERE id = ${id} OR coordinator = ${id}`
+
+            yield* releaseThreadWaits(sql, removed)
 
             yield* Effect.forEach(removed, purge, { discard: true })
 

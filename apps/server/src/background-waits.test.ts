@@ -1,0 +1,316 @@
+import { expect, test } from 'bun:test'
+
+import { savedWaits } from '@harness/agent-loop/background-waits'
+import type { ProviderEvent } from '@harness/agent-loop/model-provider'
+import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { InputId, RunId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import { Effect, Exit, Scope, Stream } from 'effect'
+import { SqlClient } from 'effect/sql'
+
+import {
+  assistantText,
+  exec,
+  responseEnded,
+  scriptedProvider,
+} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { pollUntil, run, serve, startedInput, threadProject } from './scenario.test-utils.ts'
+import { savedEvents } from './thread-attempt.ts'
+import { projectWork } from './timeline.ts'
+import { localWorkspace, WorkspaceReader } from './workspace.ts'
+
+type Server = Effect.Success<ReturnType<typeof serve>>
+
+const start = (name: string, completion: string) =>
+  `await tools.background_command({ action: "start", name: "${name}", command: "exec tail -f /dev/null", completion: "${completion}" })`
+
+const startJobs =
+  (...jobs: ReadonlyArray<string>) =>
+  () =>
+    Stream.make<ReadonlyArray<ProviderEvent>>(
+      exec('start', jobs.join('\n')),
+      responseEnded('ToolUse'),
+    )
+
+const reply = (text: string) => () =>
+  Stream.make<ReadonlyArray<ProviderEvent>>(assistantText(text), responseEnded())
+
+const read = (database: string, id: ThreadId, { authority }: Server) =>
+  Effect.gen(function* () {
+    const reader = yield* WorkspaceReader
+    const { threads } = yield* reader.readWorkspace()
+
+    return {
+      summary: threads.find((thread) => thread.id === id),
+      detail: yield* reader.GetThread({ id }),
+    }
+  }).pipe(Effect.provide(localWorkspace(database, authority)))
+
+const tagged = <Tag extends ThreadEvent['_tag']>(events: ReadonlyArray<ThreadEvent>, tag: Tag) =>
+  events.filter((event): event is Extract<ThreadEvent, { _tag: Tag }> => event._tag === tag)
+
+const runsEnded = (database: string, id: ThreadId, count: number) =>
+  pollUntil(savedEvents(database, id), (events) => tagged(events, 'RunEnded').length === count)
+
+const serveUntilStopped = (database: string, provider: ReturnType<typeof scriptedProvider>) =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.make()
+    const execution = yield* serve(database, provider).pipe(Scope.provide(scope))
+
+    return { execution, stop: Scope.close(scope, Exit.void) }
+  })
+
+const savedRows = (database: string, id: ThreadId) =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) => savedWaits(sql).read(id)).pipe(
+    Effect.provide(threadDatabaseReader(database)),
+  )
+
+const append = (database: string, id: ThreadId, events: ReadonlyArray<ThreadEventData>) =>
+  Effect.flatMap(ThreadStore, (store) => store.appendBatch(id, events)).pipe(
+    Effect.provide(ThreadStore.sqlite(database)),
+  )
+
+const deploy = 900_001
+const origin = RunId.make('origin')
+
+const opened = (
+  sessionId: number,
+  name: string,
+  completion: 'resume' | 'notify' | 'silent',
+): ThreadEventData => ({
+  _tag: 'CommandSessionOpened',
+  runId: origin,
+  sessionId,
+  background: {
+    id: sessionId,
+    name,
+    command: 'true',
+    completion,
+    status: 'running',
+    startedAt: 1,
+    lastLine: '',
+  },
+})
+
+const waitedDeploy: ReadonlyArray<ThreadEventData> = [
+  ...startedInput(InputId.make('first'), origin),
+  opened(deploy, 'Deploy', 'resume'),
+  { _tag: 'RunEnded', runId: origin },
+]
+
+const notes = (provider: ReturnType<typeof scriptedProvider>, request: number) =>
+  provider
+    .requestAt(request)
+    .messages.flatMap((message) => (message._tag === 'RunNote' ? [message.text] : []))
+
+test('continues the agent once after a restart loses the command it waited for', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+
+      const provider = scriptedProvider([
+        startJobs(
+          start('Deploy', 'resume'),
+          start('Preview server', 'notify'),
+          start('Asset watcher', 'silent'),
+        ),
+        reply('Started.'),
+        reply('Checked the deploy.'),
+      ])
+
+      const first = yield* serveUntilStopped(database, provider)
+
+      yield* first.execution.submit({ id, inputId: InputId.make('start'), text: 'Deploy.' })
+
+      yield* runsEnded(database, id, 1)
+
+      yield* first.stop
+
+      const second = yield* serveUntilStopped(database, provider)
+      const events = yield* runsEnded(database, id, 2)
+      const text = notes(provider, 2).join('\n')
+
+      expect(text).toContain('lost background command "Deploy"')
+      expect(text).toContain('lost background command "Preview server"')
+      expect(text).not.toContain('Asset watcher')
+
+      expect(
+        projectWork(events).timeline.filter((entry) => entry._tag === 'BackgroundFinished'),
+      ).toMatchObject([
+        { name: 'Deploy', lost: true },
+        { name: 'Preview server', lost: true },
+      ])
+
+      yield* second.stop
+
+      const third = yield* serve(database, provider)
+      const { summary } = yield* read(database, id, third)
+
+      expect(summary).toMatchObject({ status: 'Done' })
+      expect(yield* savedRows(database, id)).toEqual([])
+
+      expect(tagged(yield* savedEvents(database, id), 'InputQueued')).toHaveLength(2)
+      expect(provider.requests).toHaveLength(3)
+    }),
+  ))
+
+test('submits a follow-up that a restart left queued instead of adding another', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+      const inputId = InputId.make('follow-up')
+
+      yield* append(database, id, [
+        ...waitedDeploy,
+        {
+          _tag: 'CommandSessionClosed',
+          runId: origin,
+          sessionId: deploy,
+          reason: 'Exited',
+          background: { name: 'Deploy', completion: 'resume', status: 'completed', finishedAt: 2 },
+        },
+        {
+          _tag: 'InputQueued',
+          inputId,
+          text: '',
+          delivery: 'FollowUp',
+          continuation: true,
+          background: [{ id: deploy, status: 'completed' }],
+          mentions: [],
+          attachments: [],
+        },
+      ])
+
+      const provider = scriptedProvider([reply('Deployed.')])
+
+      yield* serve(database, provider)
+
+      const events = yield* runsEnded(database, id, 2)
+
+      expect(tagged(events, 'InputQueued')).toHaveLength(2)
+      expect(tagged(events, 'InputAccepted').at(-1)).toMatchObject({ inputId })
+      expect(provider.requests).toHaveLength(1)
+    }),
+  ))
+
+test('reports the saved outcome of a command that finished before the restart', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+
+      yield* append(database, id, [
+        ...waitedDeploy.slice(0, 3),
+        {
+          _tag: 'CommandSessionClosed',
+          runId: origin,
+          sessionId: deploy,
+          reason: 'Exited',
+          background: {
+            name: 'Deploy',
+            completion: 'resume',
+            status: 'error',
+            finishedAt: 2,
+            exitCode: 7,
+          },
+        },
+        { _tag: 'RunEnded', runId: origin },
+      ])
+
+      const provider = scriptedProvider([reply('Saw the failure.')])
+
+      yield* serve(database, provider)
+
+      yield* runsEnded(database, id, 2)
+
+      expect(notes(provider, 0).join('\n')).toContain(`#${deploy}: error (exit 7)`)
+      expect(notes(provider, 0).join('\n')).not.toContain('lost')
+    }),
+  ))
+
+const later = RunId.make('later')
+
+const ineligible = {
+  cancelled: [
+    ...startedInput(InputId.make('later'), later),
+    { _tag: 'RunCancelled', runId: later },
+  ],
+  failed: [
+    ...startedInput(InputId.make('later'), later),
+    {
+      _tag: 'RunEnded',
+      runId: later,
+      failure: { reason: 'ThreadStoreFailed', message: 'failed' },
+    },
+  ],
+} satisfies Readonly<Record<string, ReadonlyArray<ThreadEventData>>>
+
+for (const [name, events] of Object.entries(ineligible)) {
+  test(`a restart does not continue a thread whose latest run is ${name}`, () =>
+    run(
+      Effect.gen(function* () {
+        const { database, id } = yield* threadProject
+
+        yield* append(database, id, [...waitedDeploy, ...events])
+
+        const provider = scriptedProvider([])
+
+        yield* serve(database, provider)
+
+        yield* pollUntil(savedRows(database, id), (rows) => rows.length === 0)
+
+        expect(tagged(yield* savedEvents(database, id), 'InputQueued')).toHaveLength(2)
+        expect(provider.requests).toHaveLength(0)
+      }),
+    ))
+}
+
+test('a paused run learns about the lost command when the user continues it', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+
+      yield* append(database, id, [
+        ...waitedDeploy,
+        ...startedInput(InputId.make('later'), later),
+        { _tag: 'RunPaused', runId: later, reason: 'ThreadStoreFailed', message: 'paused' },
+      ])
+
+      const provider = scriptedProvider([reply('Checked.')])
+      const server = yield* serve(database, provider)
+
+      expect((yield* read(database, id, server)).summary).toMatchObject({ status: 'Failed' })
+
+      yield* server.submit({ id, inputId: InputId.make('continue'), text: 'Continue.' })
+
+      const events = yield* runsEnded(database, id, 2)
+
+      expect(notes(provider, 0).join('\n')).toContain('lost background command "Deploy"')
+      expect(tagged(events, 'InputQueued').filter(({ background }) => background)).toEqual([])
+      expect(yield* savedRows(database, id)).toEqual([])
+      expect(provider.requests).toHaveLength(1)
+    }),
+  ))
+
+test('archiving a waiting thread cancels its wait for good', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+
+      yield* append(database, id, waitedDeploy)
+
+      const catalog = Effect.provide(threadCatalogLayer(database))
+
+      yield* Effect.flatMap(ThreadCatalog, ({ archives }) =>
+        Effect.andThen(archives.archive(id, 5), archives.unarchive(id)),
+      ).pipe(catalog)
+
+      expect(yield* savedRows(database, id)).toEqual([])
+
+      const server = yield* serve(database, scriptedProvider([]))
+
+      expect((yield* read(database, id, server)).summary).toMatchObject({ status: 'Done' })
+    }),
+  ))

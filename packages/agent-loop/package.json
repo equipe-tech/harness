@@ -5,6 +5,7 @@
   "exports": {
     "./agent-loop": "./src/agent-loop.ts",
     "./attachment-store": "./src/attachment-store.ts",
+    "./background-waits": "./src/background-waits.ts",
     "./bounded-output": "./src/bounded-output.ts",
     "./code-mode-tools": "./src/code-mode-tools.ts",
     "./coordination-append": "./src/coordination-append.ts",

@@ -284,7 +284,17 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
         tool.finishedAt = event.recordedAt
       },
       CommandSessionOpened: () => {},
-      CommandSessionClosed: ({ sequence, background }) => {
+      CommandSessionClosed: ({ sequence, background, lost }) => {
+        if (lost && lost.completion !== 'silent') {
+          entries.push({
+            _tag: 'BackgroundFinished',
+            sequence,
+            name: lost.name,
+            status: 'error',
+            lost: true,
+          })
+        }
+
         if (background && background.completion !== 'silent') {
           const { name, status, exitCode } = background
 

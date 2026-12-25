@@ -118,6 +118,7 @@ export const TimelineEntry = Schema.TaggedUnion({
     name: BackgroundCommand.fields.name,
     status: BackgroundCommand.fields.status,
     exitCode: BackgroundCommand.fields.exitCode,
+    lost: Schema.optionalKey(Schema.Literal(true)),
   },
   RunContinued: {
     sequence: ThreadSequence,

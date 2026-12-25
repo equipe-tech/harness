@@ -1,0 +1,184 @@
+import type { SavedWait } from '@harness/agent-loop/background-waits'
+import { openCommandSessions, pendingInput } from '@harness/agent-loop/thread-projections'
+import { projectThreadRun } from '@harness/agent-loop/thread-status'
+import type { BackgroundCommand } from '@harness/contracts/background-command'
+import { InputId } from '@harness/contracts/ids'
+import type { RunId, ThreadId } from '@harness/contracts/ids'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import type { CommandSessions } from '@harness/tools/command-sessions'
+
+type Commands = Pick<CommandSessions['Service']['background'], 'pending' | 'list'>
+
+type ExitRecord = Omit<BackgroundCommand, 'command' | 'lastLine'>
+
+type Tagged<Tag extends ThreadEventData['_tag']> = Extract<ThreadEventData, { _tag: Tag }>
+
+type Reports = Exclude<Tagged<'InputQueued'>['background'], undefined>
+
+const report = ({
+  id,
+  status,
+  exitCode,
+}: Pick<ExitRecord, 'id' | 'status' | 'exitCode'>): Reports =>
+  status === 'completed' || status === 'error'
+    ? [{ id, status, ...(exitCode !== undefined && { exitCode }) }]
+    : []
+
+const continuation = (reports: Reports): Extract<ThreadEventData, { _tag: 'InputQueued' }> => ({
+  _tag: 'InputQueued',
+  inputId: InputId.make(crypto.randomUUID()),
+  text: '',
+  delivery: 'FollowUp',
+  continuation: true,
+  background: reports,
+  mentions: [],
+  attachments: [],
+})
+
+export const backgroundClosure = (
+  command: ExitRecord,
+  runId: RunId | undefined,
+): ThreadEventData | undefined => {
+  const { name, completion, status, finishedAt, exitCode, diagnostic } = command
+
+  if (
+    runId === undefined ||
+    finishedAt === undefined ||
+    status === 'running' ||
+    status === 'stopping'
+  ) {
+    return
+  }
+
+  return {
+    _tag: 'CommandSessionClosed',
+    sessionId: command.id,
+    runId,
+    reason: 'Exited',
+    background: {
+      name,
+      completion,
+      status,
+      finishedAt,
+      ...(exitCode !== undefined && { exitCode }),
+      ...(diagnostic !== undefined && { diagnostic }),
+    },
+  }
+}
+
+const completionHistory = (events: ReadonlyArray<ThreadEvent>) => {
+  const completed = new Set<RunId>()
+  const saved = new Map<number, RunId>()
+
+  for (const event of events) {
+    if (event._tag === 'RunEnded' && event.failure === undefined) {
+      completed.add(event.runId)
+    } else if (event._tag === 'CommandSessionClosed' && event.background) {
+      saved.set(event.sessionId, event.runId)
+    } else if (event._tag === 'CommandSessionOpened') {
+      saved.delete(event.sessionId)
+    }
+  }
+
+  return { completed, saved }
+}
+
+type Source = {
+  readonly id: ThreadId
+  readonly commands: Commands
+  readonly exits: ReadonlyMap<number, ExitRecord>
+  readonly waits: ReadonlyArray<SavedWait>
+  readonly events: ReadonlyArray<ThreadEvent>
+  readonly coordinator: boolean
+}
+
+const exitBatch = ({ id, commands, exits, events, coordinator }: Source, waiting: boolean) => {
+  const { completed, saved } = completionHistory(events)
+  const open = openCommandSessions(events)
+  const batch: Array<ThreadEventData> = []
+  const reports: Array<Reports[number]> = []
+  const done: Array<number> = []
+
+  for (const command of exits.values()) {
+    const key = command.id
+    const closed = backgroundClosure(command, open.get(key))
+
+    if (closed) {
+      batch.push(closed)
+    }
+
+    const resume = coordinator && commands.pending(id, key)
+
+    if (resume && waiting) {
+      continue
+    }
+
+    done.push(key)
+
+    const origin = open.get(key) ?? saved.get(key)
+
+    if (resume && origin !== undefined && completed.has(origin)) {
+      reports.push(...report(command))
+    }
+  }
+
+  return { batch, reports, done }
+}
+
+const savedReport = ({ id, name }: SavedWait, events: ReadonlyArray<ThreadEvent>): Reports => {
+  const closed = events.findLast(
+    (event) => event._tag === 'CommandSessionClosed' && event.sessionId === id,
+  )
+
+  return closed?._tag === 'CommandSessionClosed' && closed.background
+    ? report({ id, ...closed.background })
+    : [{ id, status: 'error', name, lost: true }]
+}
+
+const recoverable = ({ id, commands, exits, waits }: Source) => {
+  const held = new Set(commands.list(id).map((command) => command.id))
+
+  return waits.filter((wait) => !exits.has(wait.id) && !held.has(wait.id))
+}
+
+const queuedFollowUp = (waits: ReadonlyArray<SavedWait>, events: ReadonlyArray<ThreadEvent>) => {
+  const queued = new Set(pendingInput(events).map(({ inputId }) => inputId))
+
+  return waits.find(({ inputId }) => inputId !== null && queued.has(inputId))?.inputId ?? undefined
+}
+
+export const completionBatch = (source: Source) => {
+  const { events, waits } = source
+  const run = projectThreadRun(events)
+  const recovered = recoverable(source)
+
+  if (run.runId === undefined) {
+    const inputId = queuedFollowUp(recovered, events)
+
+    if (inputId !== undefined) {
+      return { batch: [], done: [], released: [], inputId, held: true }
+    }
+  }
+
+  const waiting = run.runId !== undefined || pendingInput(events).length > 0
+  const { batch, reports: exited, done } = exitBatch(source, waiting)
+
+  const reports =
+    run.completedSequence === undefined || waiting
+      ? []
+      : [...exited, ...recovered.flatMap((wait) => (wait.ready ? savedReport(wait, events) : []))]
+
+  const reported = new Set(reports.map(({ id }) => id))
+  const settled = new Set([...done, ...(waiting ? [] : recovered.map(({ id }) => id))])
+
+  const released = waits.flatMap(({ id }) => (settled.has(id) && !reported.has(id) ? [id] : []))
+  const held = waiting && recovered.length > 0
+
+  if (reports.length === 0) {
+    return { batch, done, released, inputId: undefined, held }
+  }
+
+  const followUp = continuation(reports)
+
+  return { batch: [...batch, followUp], done, released, inputId: followUp.inputId, held }
+}

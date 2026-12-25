@@ -1,151 +1,24 @@
-import { openCommandSessions, pendingInput } from '@harness/agent-loop/thread-projections'
-import { projectThreadRun } from '@harness/agent-loop/thread-status'
+import { savedWaits } from '@harness/agent-loop/background-waits'
+import { threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import type { BackgroundCommand } from '@harness/contracts/background-command'
-import { InputId } from '@harness/contracts/ids'
-import type { RunId, ThreadId } from '@harness/contracts/ids'
-import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { SubmitThreadInput, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
+import type { SavedThread, ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import type { CommandSessions } from '@harness/tools/command-sessions'
 import { Effect, Option, Queue, Schedule } from 'effect'
+import { SqlClient } from 'effect/sql'
 
+import { completionBatch } from './completion-batch.ts'
 import { storedThread } from './thread-attempt.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 
 type Commands = CommandSessions['Service']['background']
-
-type ExitRecord = Omit<BackgroundCommand, 'command' | 'lastLine'>
 
 type Delivery = {
   readonly authority: ThreadAuthority
   readonly owned: (id: ThreadId) => boolean
   readonly submit: (request: SubmitThreadInput) => Effect.Effect<unknown, WorkspaceError>
   readonly changes: ThreadChanges
-}
-
-type Reports = Exclude<
-  Extract<ThreadEventData, { _tag: 'InputQueued' }>['background'],
-  true | undefined
->
-
-const report = ({ id, status, exitCode }: ExitRecord): Reports =>
-  status === 'completed' || status === 'error'
-    ? [{ id, status, ...(exitCode !== undefined && { exitCode }) }]
-    : []
-
-const continuation = (reports: Reports): Extract<ThreadEventData, { _tag: 'InputQueued' }> => ({
-  _tag: 'InputQueued',
-  inputId: InputId.make(crypto.randomUUID()),
-  text: '',
-  delivery: 'FollowUp',
-  continuation: true,
-  background: reports,
-  mentions: [],
-  attachments: [],
-})
-
-export const backgroundClosure = (
-  command: ExitRecord,
-  runId: RunId | undefined,
-): ThreadEventData | undefined => {
-  const { name, completion, status, finishedAt, exitCode, diagnostic } = command
-
-  if (
-    runId === undefined ||
-    finishedAt === undefined ||
-    status === 'running' ||
-    status === 'stopping'
-  ) {
-    return
-  }
-
-  return {
-    _tag: 'CommandSessionClosed',
-    sessionId: command.id,
-    runId,
-    reason: 'Exited',
-    background: {
-      name,
-      completion,
-      status,
-      finishedAt,
-      ...(exitCode !== undefined && { exitCode }),
-      ...(diagnostic !== undefined && { diagnostic }),
-    },
-  }
-}
-
-const completionHistory = (events: ReadonlyArray<ThreadEvent>) => {
-  const completed = new Set<RunId>()
-  const saved = new Map<number, RunId>()
-
-  for (const event of events) {
-    if (event._tag === 'RunEnded' && event.failure === undefined) {
-      completed.add(event.runId)
-    } else if (event._tag === 'CommandSessionClosed' && event.background) {
-      saved.set(event.sessionId, event.runId)
-    } else if (event._tag === 'CommandSessionOpened') {
-      saved.delete(event.sessionId)
-    }
-  }
-
-  return { completed, saved }
-}
-
-const completionBatch = (
-  commands: Commands,
-  id: ThreadId,
-  exits: ReadonlyMap<number, ExitRecord>,
-  events: ReadonlyArray<ThreadEvent>,
-  coordinator: boolean,
-) => {
-  const run = projectThreadRun(events)
-  const { completed, saved } = completionHistory(events)
-
-  const open = openCommandSessions(events)
-  const waiting = run.runId !== undefined || pendingInput(events).length > 0
-
-  const canContinue = (key: number) => {
-    const origin = open.get(key) ?? saved.get(key)
-
-    return origin !== undefined && completed.has(origin) && run.completedSequence !== undefined
-  }
-
-  const batch: Array<ThreadEventData> = []
-  const reports: Array<Reports[number]> = []
-  const done: Array<number> = []
-
-  for (const command of exits.values()) {
-    const key = command.id
-    const closed = backgroundClosure(command, open.get(key))
-
-    if (closed) {
-      batch.push(closed)
-    }
-
-    const resume = coordinator && commands.pending(id, key)
-
-    if (resume && waiting) {
-      continue
-    }
-
-    done.push(key)
-
-    if (resume && canContinue(key)) {
-      reports.push(...report(command))
-    }
-  }
-
-  if (reports.length === 0) {
-    return { batch, done, inputId: undefined }
-  }
-
-  const followUp = continuation(reports)
-
-  batch.push(followUp)
-
-  return { batch, done, inputId: followUp.inputId }
 }
 
 export const makeBackgroundCompletions = (
@@ -158,9 +31,13 @@ export const makeBackgroundCompletions = (
     const pending = commands.exits
     const queued = new Set<ThreadId>()
     const delivering = new Set<ThreadId>()
+    const recovering = new Set<ThreadId>()
+    const unsettled = (id: ThreadId) => pending.has(id) || recovering.has(id)
+
+    const access = Effect.provide([ThreadStore.sqlite(database), threadDatabaseWriter(database)])
 
     const wake = (id: ThreadId) => {
-      if (pending.has(id) && !queued.has(id) && !delivery.owned(id)) {
+      if (unsettled(id) && !queued.has(id) && !delivery.owned(id)) {
         queued.add(id)
 
         if (!delivering.has(id)) {
@@ -173,42 +50,68 @@ export const makeBackgroundCompletions = (
 
     yield* Effect.addFinalizer(() => Effect.sync(detach))
 
-    const commit = (id: ThreadId) =>
+    const saveBatch = Effect.fnUntraced(function* (
+      id: ThreadId,
+      thread: Pick<SavedThread, 'coordinator'>,
+    ) {
+      const waits = savedWaits(yield* SqlClient.SqlClient)
+      const store = yield* ThreadStore
+      const events = yield* store.read(id)
+
+      if (delivery.owned(id)) {
+        return undefined
+      }
+
+      const { batch, done, released, inputId, held } = completionBatch({
+        id,
+        commands,
+        exits: pending.get(id) ?? new Map<number, never>(),
+        waits: yield* waits.read(id),
+        events,
+        coordinator: thread.coordinator === null,
+      })
+
+      yield* waits.release(id, released)
+
+      if (batch.length > 0) {
+        yield* store.appendBatch(id, batch)
+      }
+
+      if (batch.length > 0 || released.length > 0) {
+        delivery.changes.publish(id, 'Durable')
+      }
+
+      commands.delivered(id, done)
+
+      if (!held) {
+        recovering.delete(id)
+      }
+
+      return inputId
+    }, access)
+
+    const commit = Effect.fnUntraced(function* (id: ThreadId) {
+      const thread = yield* storedThread(database, id)
+
+      if (Option.isSome(thread) && thread.value.archivedAt === null) {
+        return yield* saveBatch(id, thread.value)
+      }
+
+      commands.delivered(id, Array.from(pending.get(id)?.keys() ?? []))
+
+      recovering.delete(id)
+
+      return undefined
+    })
+
+    const abandon = (id: ThreadId, inputId: InputId) =>
       Effect.gen(function* () {
-        const thread = yield* storedThread(database, id)
+        yield* savedWaits(yield* SqlClient.SqlClient).abandon(id, inputId)
 
-        if (Option.isNone(thread) || thread.value.archivedAt !== null) {
-          commands.delivered(id, Array.from(pending.get(id)?.keys() ?? []))
+        recovering.delete(id)
 
-          return undefined
-        }
-
-        const store = yield* ThreadStore
-        const events = yield* store.read(id)
-        const exits = pending.get(id)
-
-        if (!exits || delivery.owned(id)) {
-          return undefined
-        }
-
-        const { batch, done, inputId } = completionBatch(
-          commands,
-          id,
-          exits,
-          events,
-          thread.value.coordinator === null,
-        )
-
-        if (batch.length > 0) {
-          yield* store.appendBatch(id, batch)
-
-          delivery.changes.publish(id, 'Durable')
-        }
-
-        commands.delivered(id, done)
-
-        return inputId
-      }).pipe(Effect.provide(ThreadStore.sqlite(database)))
+        delivery.changes.publish(id, 'Durable')
+      }).pipe(access)
 
     const backoff = Schedule.min([
       Schedule.exponential('100 millis'),
@@ -218,7 +121,7 @@ export const makeBackgroundCompletions = (
     const deliver = Effect.fnUntraced(function* (id: ThreadId) {
       queued.delete(id)
 
-      if (delivery.owned(id) || !pending.has(id)) {
+      if (delivery.owned(id) || !unsettled(id)) {
         return
       }
 
@@ -231,7 +134,9 @@ export const makeBackgroundCompletions = (
             schedule: backoff,
           }),
           Effect.catch(({ reason }) =>
-            Effect.logWarning('Background follow-up was not accepted.', { id, reason }),
+            Effect.logWarning('Background follow-up was not accepted.', { id, reason }).pipe(
+              Effect.andThen(abandon(id, inputId)),
+            ),
           ),
         )
       }
@@ -262,6 +167,25 @@ export const makeBackgroundCompletions = (
         Effect.forkScoped,
       )
     }).pipe(Effect.forever, Effect.forkScoped({ startImmediately: true }))
+
+    const recover = Effect.gen(function* () {
+      yield* ThreadStore
+
+      for (const { id } of yield* savedWaits(yield* SqlClient.SqlClient).threads) {
+        recovering.add(id)
+
+        wake(id)
+      }
+    })
+
+    yield* recover.pipe(
+      access,
+      Effect.tapError((error) =>
+        Effect.logWarning('Could not read the saved background waits.', { reason: error._tag }),
+      ),
+      Effect.retry(backoff),
+      Effect.forkScoped,
+    )
 
     return { wake }
   })

@@ -145,6 +145,8 @@ export const ThreadEventData = Schema.Union([
           id: CommandSessionId,
           status: Schema.Literals(['completed', 'error']),
           exitCode: BackgroundCommand.fields.exitCode,
+          name: Schema.optionalKey(BackgroundCommand.fields.name),
+          lost: Schema.optionalKey(Schema.Literal(true)),
         }),
       ),
     ),
@@ -238,6 +240,12 @@ export const ThreadEventData = Schema.Union([
     runId: RunId,
     sessionId: CommandSessionId,
     reason: Schema.Literals(['Exited', 'Lost']),
+    lost: Schema.optionalKey(
+      Schema.Struct({
+        name: BackgroundCommand.fields.name,
+        completion: BackgroundCommand.fields.completion,
+      }),
+    ),
     background: Schema.optionalKey(
       Schema.Struct({
         name: BackgroundCommand.fields.name,
