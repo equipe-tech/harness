@@ -195,8 +195,6 @@ export class GitHubRepositories extends Context.Service<
             }
           })
 
-        const cleanUp = (staging: string, target: string) => discardStaging(fs, staging, target)
-
         const publish = (staging: string, target: string) =>
           publishStaging(fs, staging, target).pipe(
             Effect.andThen(
@@ -301,7 +299,7 @@ export class GitHubRepositories extends Context.Service<
                       })),
                 ),
                 Effect.onExit((exit) =>
-                  exit._tag === 'Failure' ? cleanUp(staging, target) : Effect.void,
+                  exit._tag === 'Failure' ? discardStaging(fs, staging, target) : Effect.void,
                 ),
               )
 
@@ -309,7 +307,7 @@ export class GitHubRepositories extends Context.Service<
                 outcome._tag === 'Failed'
                   ? CloneProgress.cases.Failed.make({
                       message: outcome.message,
-                      left: yield* cleanUp(staging, target),
+                      left: yield* discardStaging(fs, staging, target),
                     })
                   : CloneProgress.cases.Added.make({ project: outcome.project })
 

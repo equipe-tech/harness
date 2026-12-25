@@ -81,6 +81,3 @@ export class ProjectNamingStore extends Context.Service<
       }),
     ).pipe(Layer.provide(threadDatabaseWriter(filename)))
 }
-
-export const getProjectNamingSettings = (project: string) =>
-  Effect.flatMap(ProjectNamingStore, (store) => store.get(project))
