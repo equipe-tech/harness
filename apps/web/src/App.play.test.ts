@@ -109,6 +109,7 @@ const app = (
     upload,
     submit = unavailable,
     archive = unavailable,
+    markUnread,
     store = KeyValueStore.layerMemory,
   }: {
     readonly previews?: (
@@ -133,6 +134,9 @@ const app = (
       readonly id: ThreadId
       readonly withRevision?: boolean
     }) => Effect.Effect<typeof ArchiveReceipt.Type, WorkspaceError>
+    readonly markUnread?: (request: {
+      readonly id: ThreadId
+    }) => Effect.Effect<void, WorkspaceError>
     readonly store?: Layer.Layer<KeyValueStore.KeyValueStore>
   } = {},
 ) => {
@@ -148,7 +152,7 @@ const app = (
         GetThread: () => Effect.succeed(snapshot),
         GetProviderUsage: () => usage ?? Effect.succeed({ accounts: [] }),
         MarkThreadRead: markRead,
-        MarkThreadUnread: () => Effect.void,
+        MarkThreadUnread: (request) => markUnread?.(request) ?? Effect.void,
         GetNewChat: () =>
           Effect.succeed({
             ...settings,
@@ -852,80 +856,162 @@ const runningConversation = Effect.gen(function* () {
   return { play, frames, acknowledged }
 })
 
-test.each(['single', 'bulk'])(
-  'keeps a foreground %s unread mark until reopen or a newer result',
-  async (mode) => {
-    await Effect.gen(function* () {
-      const bulk = mode === 'bulk'
+test('keeps a foreground unread mark until the thread is reopened', async () => {
+  await Effect.gen(function* () {
+    const seen: ThreadDetail = {
+      ...snapshot,
+      status: 'Idle',
+      alert: { kind: 'Done', sequence: 12 },
+    }
 
-      const seen: ThreadDetail = bulk
-        ? {
-            ...snapshot,
-            status: 'Failed',
-            alert: { kind: 'Failed', sequence: 12, reason: 'InvalidRequest', paused: false },
-            unseenFailure: false,
-          }
-        : { ...snapshot, status: 'Idle', alert: { kind: 'Done', sequence: 12 } }
+    const unread: ThreadDetail = { ...seen, status: 'Done' }
+    const reads: Array<number> = []
+    const rows = yield* Queue.unbounded<Workspace>()
+    const details = yield* Queue.unbounded<ThreadDetail>()
 
-      const unread: ThreadDetail = bulk
-        ? { ...seen, unseenFailure: true }
-        : { ...seen, status: 'Done' }
+    yield* Queue.offer(rows, { preview: false, threads: [seen] })
 
-      const reads: Array<number> = []
-      const rows = yield* Queue.unbounded<Workspace>()
-      const details = yield* Queue.unbounded<ThreadDetail>()
+    yield* Queue.offer(details, seen)
 
-      yield* Queue.offer(rows, { preview: false, threads: [seen] })
+    const play = yield* HtmlPlay.make(
+      app(
+        ({ sequence }) =>
+          Effect.sync(() => {
+            reads.push(sequence)
+          }),
+        { workspace: Stream.fromQueue(rows), watchThread: () => Stream.fromQueue(details) },
+      ),
+      { selected: id },
+    )
 
-      yield* Queue.offer(details, seen)
+    yield* play.expect(Locator.inside(transcript, Locator.text(answer))).toExist()
 
-      const play = yield* HtmlPlay.make(
-        app(
-          ({ sequence }) =>
-            Effect.sync(() => {
-              reads.push(sequence)
-            }),
-          { workspace: Stream.fromQueue(rows), watchThread: () => Stream.fromQueue(details) },
-        ),
-        { selected: id },
-      )
+    play.root.send({ _tag: 'PickedThreadAction', id, action: 'MarkUnread' })
 
-      yield* play.expect(Locator.inside(transcript, Locator.text(answer))).toExist()
+    yield* Queue.offer(details, unread)
 
-      if (bulk) {
-        play.root.send({ _tag: 'PickedSelection', id, mode: 'Toggle' })
+    yield* Queue.offer(rows, { preview: false, threads: [unread] })
 
-        yield* play.click(HtmlLocator.role('button', { name: /^Mark unread/ }))
-      } else {
-        play.root.send({ _tag: 'PickedThreadAction', id, action: 'MarkUnread' })
-      }
+    yield* TestHost.settle
 
-      yield* Queue.offer(details, unread)
+    expect(reads).toEqual([])
 
-      yield* Queue.offer(rows, { preview: false, threads: [unread] })
+    yield* play.expect(inboxShortcut).toHaveText('Inbox1')
 
-      yield* TestHost.settle
+    play.root.send({ _tag: 'PickedThread', id })
 
-      expect(reads).toEqual([])
+    yield* TestHost.settle
 
-      yield* play.expect(HtmlLocator.role('button', { name: /^Inbox/ })).toHaveText('Inbox1')
+    expect(reads).toEqual([12])
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
 
-      if (bulk) {
-        yield* Queue.offer(details, {
-          ...unread,
-          alert: { kind: 'Failed', sequence: 14, reason: 'InvalidRequest', paused: false },
-          sequence: 14,
-        })
-      } else {
-        play.root.send({ _tag: 'PickedThread', id })
-      }
+test('marks an open failure unread from the selection menu until a newer result', async () => {
+  await Effect.gen(function* () {
+    const seen: ThreadDetail = {
+      ...snapshot,
+      status: 'Failed',
+      alert: { kind: 'Failed', sequence: 12, reason: 'InvalidRequest', paused: false },
+      unseenFailure: false,
+    }
 
-      yield* TestHost.settle
+    const unread: ThreadDetail = { ...seen, unseenFailure: true }
+    const rows = yield* Queue.unbounded<Workspace>()
+    const details = yield* Queue.unbounded<ThreadDetail>()
+    const marked = yield* Deferred.make<{ readonly id: ThreadId }>()
 
-      expect(reads).toEqual(bulk ? [14] : [12])
-    }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
-  },
-)
+    yield* Queue.offer(rows, { preview: false, threads: [seen] })
+
+    yield* Queue.offer(details, seen)
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace: Stream.fromQueue(rows),
+        watchThread: () => Stream.fromQueue(details),
+        markUnread: (request) => Deferred.succeed(marked, request).pipe(Effect.asVoid),
+      }),
+      { selected: id },
+    )
+
+    const { host: renderer } = yield* TestHost.TestHost
+
+    const reads = () =>
+      renderer
+        .mounts()
+        .filter(({ mount }) => mount.name === 'AcknowledgeThreadRead')
+        .map(({ mount }) => mount.args)
+
+    yield* play.expect(Locator.inside(transcript, Locator.text(answer))).toExist()
+
+    yield* play.click(button('Select Check mounted thread'))
+
+    yield* play.click(button('Selection options'))
+
+    yield* play.click(HtmlLocator.role('menuitem', { name: 'Mark unread' }))
+
+    expect(yield* Deferred.await(marked)).toEqual({ id })
+
+    yield* Queue.offer(details, unread)
+
+    yield* Queue.offer(rows, { preview: false, threads: [unread] })
+
+    yield* play.expect(inboxShortcut).toHaveText('Inbox1')
+
+    expect(reads()).toEqual([])
+
+    yield* Queue.offer(details, {
+      ...unread,
+      alert: { kind: 'Failed', sequence: 14, reason: 'InvalidRequest', paused: false },
+      sequence: 14,
+    })
+
+    yield* TestHost.settle
+
+    expect(reads()).toEqual([{ id, sequence: 14 }])
+  }).pipe(Effect.scoped, Effect.provide(alertHost), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('closes the selection menu for good when the connection drops', async () => {
+  await Effect.gen(function* () {
+    const live: Workspace = { preview: false, threads: [snapshot] }
+    const rows = yield* Queue.unbounded<Workspace | null>()
+    const archive = HtmlLocator.role('menuitem', { name: 'Archive…' })
+    const clear = button('Clear selection')
+
+    yield* Queue.offer(rows, live)
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, { workspace: interruptibleWatch(rows) }),
+      { selected: id },
+    )
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* play.click(button('Select Check mounted thread'))
+
+    yield* play.click(button('Selection options'))
+
+    yield* play.expect(archive).toExist()
+
+    yield* Queue.offer(rows, null)
+
+    yield* play.expect(button('Reconnecting - Open Server settings')).toExist()
+
+    yield* play.expect(archive).toHaveCount(0)
+
+    yield* Queue.offer(rows, live)
+
+    yield* TestClock.adjust('400 millis')
+
+    yield* play.expect(button('Selection options')).toExist()
+
+    yield* play.expect(archive).toHaveCount(0)
+
+    yield* play.press('Escape')
+
+    yield* play.expect(clear).toHaveCount(0)
+  }).pipe(Effect.scoped, Effect.provide(alertHost), Effect.timeout('30 seconds'), Effect.runPromise)
+})
 
 test('views a question without acknowledging it and marks only the subsequent failure event seen', async () => {
   await Effect.gen(function* () {

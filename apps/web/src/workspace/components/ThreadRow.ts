@@ -161,7 +161,7 @@ const pickButton = <M>(
     })
     .disabled(groupingDisabled)
     .on('click', ({ shift }) => select(thread.id, shift ? 'Range' : 'Toggle'))
-    .children(icon(h, pressed ? 'check' : 'circle'))
+    .children(h.span.class('thread-pick-mark').children(pressed && icon(h, 'check')))
 }
 
 const archiveButton = <M>(h: Html.H<M>, thread: ThreadSummary, actions: ThreadRowActions<M>) => {
