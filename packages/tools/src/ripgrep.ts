@@ -107,10 +107,14 @@ type RunRipgrep = <A extends { readonly scanned: boolean }>(
   consume: (stdout: Stream.Stream<string, ToolFailure>) => Effect.Effect<A, ToolFailure>,
 ) => Effect.Effect<A & { readonly notes: ReadonlyArray<string> }, ToolFailure>
 
-const skippedPathsNote = (stderr: string) => {
-  const [first = ''] = stderr.trim().split('\n')
+const skippedPath =
+  /^rg: (?<path>.+?)(?:: IO error for operation on \k<path>)?: (?<reason>[^:]+ \(os error \d+\))$/m
 
-  return `[Incomplete results. Could not read some paths, for example ${first.replace(/^rg: /, '').slice(0, 120)}]`
+const skippedPathsNote = (stderr: string, display: RipgrepTarget['display']) => {
+  const { path, reason } = skippedPath.exec(stderr)?.groups ?? {}
+  const example = path ? `, for example ${formatRipgrepPath(display(path))}: ${reason}` : '.'
+
+  return `[Incomplete results. Could not read some paths${example}]`
 }
 
 export const makeRipgrep = Effect.gen(function* () {
@@ -158,7 +162,7 @@ export const makeRipgrep = Effect.gen(function* () {
       const code = yield* child.exitCode
 
       if (code === 2 && output.scanned) {
-        return { ...output, notes: [skippedPathsNote(stderr)] }
+        return { ...output, notes: [skippedPathsNote(stderr, target.display)] }
       }
 
       if (code !== 0 && code !== 1) {

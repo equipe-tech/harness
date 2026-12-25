@@ -200,19 +200,23 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     await chmod(locked, 0o000)
 
     try {
-      const searchNote =
-        '[Incomplete results. Could not read some paths, for example ./data: IO error for operation on ./data: Permission denied (os error 13)]'
+      const note =
+        '[Incomplete results. Could not read some paths, for example ../partly-readable/data: Permission denied (os error 13)]'
 
       expect(await run('search', { pattern: 'side effect', path })).toBe(
-        `../partly-readable/helper.ts:1: side effect\n${searchNote}`,
+        `../partly-readable/helper.ts:1: side effect\n${note}`,
       )
 
       expect(await run('search', { pattern: 'missing symbol', path })).toBe(
-        `No matches found.\n${searchNote}`,
+        `No matches found.\n${note}`,
       )
 
       expect(await run('files', { query: 'helper.ts', path })).toBe(
-        '../partly-readable/helper.ts\n[Incomplete results. Could not read some paths, for example ./data: Permission denied (os error 13)]',
+        `../partly-readable/helper.ts\n${note}`,
+      )
+
+      expect(await run('files', { query: 'zzzzzzzzzzzz', path })).toBe(
+        `No matching files found.\n${note}`,
       )
 
       const suggested = await Effect.runPromise(

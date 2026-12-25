@@ -79,13 +79,13 @@ const linePreview = (text: string) => {
 const formatLine = ({ path, number, text }: SearchLine, separator: ':' | '-') =>
   `${formatRipgrepPath(path)}${separator}${number}${separator} ${text}`
 
-type SearchRow = { readonly text: string; readonly order: number }
+type SearchRow = { readonly text: string; readonly bytes: number; readonly order: number }
 
-const previewBudget = toolOutputLimit - 600
+const previewBudget = toolOutputLimit - 200
 
 class SearchWindow {
   private readonly matches: Array<SearchRow> = []
-  private readonly contexts: Array<SearchRow & { readonly bytes: number }> = []
+  private readonly contexts: Array<SearchRow> = []
   private pending: Array<SearchLine> = []
   private lastMatch: SearchLine | undefined
   private totalMatches = 0
@@ -126,18 +126,30 @@ class SearchWindow {
 
     this.matchBytes += bytes
 
-    while (this.matchBytes + this.contextBytes > previewBudget) {
+    this.trimContext(previewBudget)
+
+    return true
+  }
+
+  private trimContext(budget: number) {
+    while (this.matchBytes + this.contextBytes > budget) {
       const removed = this.contexts.pop()
 
       if (removed === undefined) {
-        break
+        return
       }
 
       this.contextBytes -= removed.bytes
       this.contextTruncated = true
     }
+  }
 
-    return true
+  private fit(budget: number) {
+    this.trimContext(budget)
+
+    while (this.matchBytes > budget) {
+      this.matchBytes -= this.matches.pop()?.bytes ?? this.matchBytes
+    }
   }
 
   add(record: typeof lineRecord.Type) {
@@ -178,7 +190,7 @@ class SearchWindow {
 
     this.pending = []
 
-    this.matches.push({ text, order: this.order++ })
+    this.matches.push({ text, bytes, order: this.order++ })
 
     this.lastMatch = line
   }
@@ -201,6 +213,8 @@ class SearchWindow {
     if (this.totalMatches === 0) {
       return ['No matches found.', ...notes].join('\n')
     }
+
+    this.fit(previewBudget - Buffer.byteLength(notes.join('\n')))
 
     const rows = [...this.matches, ...this.contexts]
       .sort((a, b) => a.order - b.order)
