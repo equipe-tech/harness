@@ -1,3 +1,4 @@
+import { CommandWaitStarted } from '@harness/agent-loop/nested-waits'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { ToolStop } from '@harness/agent-loop/tool-registry'
 import { Deferred, Effect, Result } from 'effect'
@@ -116,7 +117,10 @@ export const wait = (
   stop?: ToolStop,
   input: Effect.Effect<void, ToolFailure> = Effect.void,
 ) =>
-  Effect.raceFirst(
-    input.pipe(Effect.andThen(Deferred.await(session.ended))),
-    Effect.raceFirst(Effect.sleep(milliseconds), stop?.requested ?? Effect.never),
+  Effect.andThen(
+    Effect.flatten(CommandWaitStarted),
+    Effect.raceFirst(
+      input.pipe(Effect.andThen(Deferred.await(session.ended))),
+      Effect.raceFirst(Effect.sleep(milliseconds), stop?.requested ?? Effect.never),
+    ),
   )
