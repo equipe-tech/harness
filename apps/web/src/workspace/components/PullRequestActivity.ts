@@ -7,7 +7,6 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 import { inputClass } from '#components/Input'
 
-import { counted } from '../count-label.ts'
 import { fileName } from '../file-mentions.ts'
 import { ReplyField } from '../pull-request-page-fields.ts'
 import type { PageActions, PageView } from '../pull-request-page-view.ts'
@@ -184,7 +183,11 @@ const remarks = <M>(
     remark(h, view, entry, index === 0 ? place : undefined),
   ),
   conversation.omitted > 0 &&
-    h.p.class('environment-note').children(`and ${counted(conversation.omitted, 'more reply')}`),
+    h.p
+      .class('environment-note')
+      .children(
+        `and ${conversation.omitted} more ${conversation.omitted === 1 ? 'reply' : 'replies'}`,
+      ),
   failure(h, view.page, resolveSlot(conversation.id)),
   view.page.reply === conversation.id
     ? replyForm(h, view, conversation.id, actions)

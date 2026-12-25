@@ -7,11 +7,11 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
 
 import { imageAttachment } from '../../../../../packages/agent-loop/src/attachment.fixture.ts'
-import { noModelPreferences } from '../../settings/model-preferences.ts'
 import { DraftImage, ImageKey } from '../attachment-draft.ts'
 import { blankNewChatDraft } from '../new-chat-draft.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
 import { ChipEditor } from './ChipEditor.ts'
+import { fixtureCheckout, fixtureChoices, newChatProps } from './NewChat.test-utils.ts'
 import { CreateThread, NewChatEvents, NewChatNoDeps } from './NewChat.ts'
 import { UploadImage } from './UploadImage.ts'
 
@@ -36,23 +36,11 @@ test('restoring New chat resumes only the unfinished image and sends both attach
   const draft = { ...blankNewChatDraft, project: '/fixture' }
 
   const story = Story.start(NewChatNoDeps, {
-    project: null,
-    live: true,
-    skillsInSlashMenu: true,
-    models: noModelPreferences,
+    ...newChatProps,
     draft: { ...draft, images: [first, DraftImage.Uploading(second)] },
   })
-    .loaded('newChat', {
-      quotas: {},
-      host: 'fixture',
-      projects: [{ name: 'fixture', path: '/fixture' }],
-      models: [],
-      accounts: [],
-      model: 'sol',
-      thinking: 'low',
-      speed: 'standard',
-    })
-    .loaded('checkout', { project: '/fixture', current: null, branches: [], worktrees: [] })
+    .loaded('newChat', { ...fixtureChoices, models: [] })
+    .loaded('checkout', fixtureCheckout)
 
   story.expectExact(UploadImage)
 
@@ -81,41 +69,18 @@ test('New chat accepts image drops over its header', () => {
   Effect.runSync(
     Effect.scoped(
       Effect.gen(function* () {
-        const scene = yield* HtmlScene.make(
-          NewChatNoDeps,
-          {
-            project: null,
-            live: true,
-            skillsInSlashMenu: true,
-            models: noModelPreferences,
-          },
-          { slots: (h) => ({ header: h.h1.children('New chat') }) },
-        )
+        const scene = yield* HtmlScene.make(NewChatNoDeps, newChatProps, {
+          slots: (h) => ({ header: h.h1.children('New chat') }),
+        })
 
         const title = HtmlLocator.role('heading', { name: 'New chat' })
 
         scene
           .loaded('newChat', {
-            quotas: {},
-            host: 'fixture',
-            projects: [{ name: 'fixture', path: '/fixture' }],
-            models: [
-              {
-                id: 'sol',
-                name: 'Sol',
-                provider: 'Codex',
-                thinkingLevels: ['low'],
-                speeds: ['standard'],
-                contextWindow: 500_000,
-                imageInput: true,
-              },
-            ],
-            accounts: [],
-            model: 'sol',
-            thinking: 'low',
-            speed: 'standard',
+            ...fixtureChoices,
+            models: fixtureChoices.models.map((model) => ({ ...model, imageInput: true })),
           })
-          .loaded('checkout', { project: '/fixture', current: null, branches: [], worktrees: [] })
+          .loaded('checkout', fixtureCheckout)
           .expectMount(
             ChipEditor({
               value: { text: '', mentions: [] },

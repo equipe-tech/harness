@@ -3,21 +3,22 @@ import { expect, test } from 'bun:test'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { PullRequestError } from '@harness/contracts/pull-request'
 import type { PullRequestBadge, ThreadEnvironment } from '@harness/contracts/pull-request'
-import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
-import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { HtmlLocator } from 'effect/ui/html/testing'
+import { Dialog, DialogEvents } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
 
 import { ReturnFocus } from '#components/ReturnFocus'
 
 import { escapeMessage } from './app-escape.ts'
+import { blankEditor, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
-import { AppNoDeps, RailWidth } from './App.ts'
+import { AppNoDeps } from './App.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { SendThreadInput } from './workspace/components/Composer.ts'
-import { FollowLatestTurn } from './workspace/components/Conversation.ts'
-import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { ReturnLinkFocus } from './workspace/components/PullRequestLinkForm.ts'
 import { PanelWidth } from './workspace/components/Workers.ts'
 import { FocusComposer } from './workspace/composer-field.ts'
@@ -25,10 +26,11 @@ import { emptyMessage } from './workspace/message-draft.ts'
 import {
   LinkThreadPullRequest,
   ReadyPullRequest,
+  RefreshEnvironment,
   SendPullRequestMerge,
   UnlinkThreadPullRequest,
 } from './workspace/pull-request-commands.ts'
-import { commit, environment, linked } from './workspace/pull-request.test-utils.ts'
+import { badge, commit, environment, linked } from './workspace/pull-request.test-utils.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { SaveDraft } from './workspace/saved-drafts.ts'
 
@@ -50,48 +52,12 @@ const workspace = {
   preview: false,
 }
 
-const detail: ThreadDetail = {
-  ...summary(id, 'Ship the parser'),
-  sequence: 0,
-  runStartedAt: null,
-  timeline: [],
-  model: 'gpt-6.2-sol',
-  thinking: 'medium',
-  speed: 'standard',
-}
+const detail = threadDetail(summary(id, 'Ship the parser'))
 
-const badge = (thread: ThreadId, change: Partial<PullRequestBadge> = {}): PullRequestBadge => ({
-  id: thread,
-  number: 236,
-  state: 'Open',
-  checks: 'Passing',
-  attention: null,
-  review: 'None',
-  merge: 'Clean',
-  failing: 0,
-  running: 0,
-  passed: 0,
-  blocker: null,
-  stale: false,
-  others: 0,
-  ...change,
-})
+const badgeOf = (thread: ThreadId, change: Partial<PullRequestBadge> = {}) =>
+  badge({ id: thread, ...change })
 
-const blankEditor = ChipEditor({
-  value: emptyMessage,
-  readOnly: false,
-  acceptsImages: false,
-  autofocus: true,
-})
-
-const scene = () =>
-  HtmlScene.start(AppNoDeps, { selected: id })
-    .mounted(RailWidth)
-    .loaded('workspace', workspace)
-    .loaded('thread', detail)
-    .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
-    .expectMount(blankEditor)
+const scene = () => threadScene(workspace)(detail).expectMount(blankEditor)
 
 const story = () =>
   Story.start(AppNoDeps, { selected: id }).loaded('workspace', workspace).loaded('thread', detail)
@@ -110,7 +76,7 @@ const opened = () =>
     .subscription(
       'pull-request-badges:0',
       AppMessage.ReceivedPullRequestBadges({
-        badges: [badge(id, { attention: 'Below', stack: { position: 3, size: 3 } })],
+        badges: [badgeOf(id, { attention: 'Below', stack: { position: 3, size: 3 } })],
       }),
     )
     .click(
@@ -198,14 +164,14 @@ test('drops the environment of a thread that is not selected', () => {
 
 test('keeps the object of an unchanged badge when another one changes', () => {
   const view = story().send(
-    AppMessage.ReceivedPullRequestBadges({ badges: [badge(id), badge(other, { number: 7 })] }),
+    AppMessage.ReceivedPullRequestBadges({ badges: [badgeOf(id), badgeOf(other, { number: 7 })] }),
   )
 
   const before = view.model.pullRequestBadges
 
   view.send(
     AppMessage.ReceivedPullRequestBadges({
-      badges: [badge(id), badge(other, { number: 7, checks: 'Failing' })],
+      badges: [badgeOf(id), badgeOf(other, { number: 7, checks: 'Failing' })],
     }),
   )
 
@@ -214,11 +180,7 @@ test('keeps the object of an unchanged badge when another one changes', () => {
 })
 
 const mergeReady = () => {
-  const view = story()
-
-  view.send(AppMessage.OpenedWorkerOverview())
-
-  view.send(received(environment()))
+  const view = overview().send(received(environment()))
 
   view.send(AppMessage.OpenedMergeDialog({ id, pullRequest: 'acme/app#236' }))
 
@@ -251,9 +213,7 @@ test.each(['Blocked', 'Behind'] as const)(
   'adds a %s pull request to the merge queue after one confirmation',
   (merge) => {
     const queued = environment({ pullRequests: [linked({ usesQueue: true, merge })] })
-    const view = story()
-
-    view.send(AppMessage.OpenedWorkerOverview()).send(received(queued))
+    const view = overview().send(received(queued))
 
     view
       .send(AppMessage.OpenedMergeDialog({ id, pullRequest: 'acme/app#236' }))
@@ -286,23 +246,62 @@ test('asks to confirm again when the head changes under the dialog', () => {
   expect(view.pending.map(({ command }) => command.args)).toEqual([sent(commit('b'))])
 })
 
-test('keeps the dialog and reloads when GitHub reports that the stack changed', () => {
-  const view = mergeReady().send(AppMessage.ConfirmedMerge())
+const staleMerge = () =>
+  mergeReady()
+    .send(AppMessage.ConfirmedMerge())
+    .fail(SendPullRequestMerge, new PullRequestError({ reason: 'Changed', detail: 'Head moved.' }))
 
-  view.fail(
-    SendPullRequestMerge,
-    new PullRequestError({ reason: 'Changed', detail: 'Head moved.' }),
-  )
+test('keeps the dialog and reloads when GitHub reports that the stack changed', () => {
+  const view = staleMerge()
 
   expect(view.model.pullRequests.merge).toMatchObject({ changed: true, sending: false })
   expect(view.pending.map(({ command }) => command.args)).toEqual([{ id }])
 })
 
+const unavailable = new WorkspaceError({ reason: 'Unavailable' })
+const reloadFailed = 'Harness or GitHub did not answer. Try again.'
+
+test('shows a failed reload in the dialog, also after a newer head arrived', () => {
+  const waiting = staleMerge()
+    .keepPending(RefreshEnvironment)
+    .send(received(environment({ pullRequests: [linked({ head: commit('b') })] })))
+    .fail(RefreshEnvironment, unavailable)
+
+  expect(waiting.model.pullRequests.merge).toMatchObject({
+    changed: true,
+    head: commit('b'),
+    error: reloadFailed,
+  })
+})
+
+test('ignores a failed reload once the change was reviewed or another merge went stale', () => {
+  const reviewed = staleMerge()
+    .keepPending(RefreshEnvironment)
+    .send(AppMessage.ReviewedMergeChange())
+    .fail(RefreshEnvironment, unavailable)
+
+  expect(reviewed.model.pullRequests.merge).toMatchObject({ changed: false, error: null })
+
+  const retried = staleMerge()
+    .keepPending(RefreshEnvironment)
+    .send(AppMessage.ReviewedMergeChange())
+    .send(AppMessage.ConfirmedMerge())
+    .fail(SendPullRequestMerge, new PullRequestError({ reason: 'Changed', detail: 'Head moved.' }))
+    .keepPending(RefreshEnvironment)
+    .fail(RefreshEnvironment, unavailable)
+
+  expect(retried.model.pullRequests.merge?.error).toBe(
+    'The pull request changed on GitHub. Reloading it.',
+  )
+
+  retried.fail(RefreshEnvironment, unavailable)
+
+  expect(retried.model.pullRequests.merge?.error).toBe(reloadFailed)
+})
+
 test('offers Merge when the reply to Mark as ready arrives after the new state', () => {
   const draft = environment({ pullRequests: [linked({ state: 'Draft' })] })
-  const view = story()
-
-  view.send(AppMessage.OpenedWorkerOverview()).send(received(draft))
+  const view = overview().send(received(draft))
 
   view
     .send(AppMessage.RequestedPullRequestReady({ id, pullRequest: 'acme/app#236' }))
@@ -315,9 +314,7 @@ test('offers Merge when the reply to Mark as ready arrives after the new state',
 })
 
 test('unlinks the pull request once', () => {
-  const view = story()
-
-  view.send(AppMessage.OpenedWorkerOverview()).send(received(environment()))
+  const view = overview().send(received(environment()))
 
   view
     .send(AppMessage.RequestedPullRequestUnlink({ id, pullRequest: 'acme/app#236' }))
@@ -464,17 +461,12 @@ test('leaves out pull requests and changes on a server without them', () => {
 })
 
 test('reads but offers no write in a preview workspace', () => {
-  const view = HtmlScene.start(AppNoDeps, { selected: id })
-    .mounted(RailWidth)
-    .loaded('workspace', { ...workspace, preview: true })
-    .loaded('thread', detail)
-    .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
+  const view = threadScene({ ...workspace, preview: true })(detail)
     .expectMount(ChipEditor({ value: emptyMessage, readOnly: true, acceptsImages: false }))
     .subscription(
       'pull-request-badges:0',
       AppMessage.ReceivedPullRequestBadges({
-        badges: [badge(id)],
+        badges: [badgeOf(id)],
       }),
     )
     .click(HtmlLocator.role('button', { name: 'Open environment: PR #236, open' }))
@@ -499,9 +491,7 @@ const asked = (action: 'Checks' | 'Create') =>
 const failing = environment({ pullRequests: [linked({ checks: 'Failing' })] })
 
 test('submits an agent request like a typed message when the thread is idle and empty', () => {
-  const view = story()
-
-  view.send(AppMessage.OpenedWorkerOverview()).send(received(failing)).send(asked('Checks'))
+  const view = overview().send(received(failing)).send(asked('Checks'))
 
   const draft = view.model.drafts[id]
 
@@ -511,9 +501,7 @@ test('submits an agent request like a typed message when the thread is idle and 
 })
 
 test('appends an agent request once to a draft with text instead of sending it', () => {
-  const view = story()
-
-  view.send(AppMessage.OpenedWorkerOverview()).send(received(failing))
+  const view = overview().send(received(failing))
 
   view.send(
     AppMessage.EditedDraft({ id, message: { text: 'Also mind', mentions: [] }, caret: null }),
@@ -684,6 +672,52 @@ test('closes a sending merge dialog only while the connection is lost', () => {
   view.resolve(SendPullRequestMerge, 'Merged')
 
   expect(view.model.pullRequests.notice).toEqual({ id, text: 'Merged.' })
+})
+
+test('cancels a sending merge from the dialog once the connection is lost', () => {
+  const dialog = HtmlLocator.role('alertdialog')
+  const cancel = Locator.inside(dialog, HtmlLocator.role('button', { name: 'Cancel' }))
+  const pressedCancel = DialogEvents.RequestedClose({ reason: 'close-press' })
+
+  opened()
+    .subscription(environmentKey, received(environment()))
+    .mounted(ReturnFocus)
+    .click(Locator.inside(section, HtmlLocator.role('button', { name: 'Merge' })))
+    .click(Locator.inside(dialog, HtmlLocator.role('button', { name: 'Merge' })))
+    .keepPending(SendPullRequestMerge)
+    .expect(cancel)
+    .toBeDisabled()
+    .childEmit(Dialog, 'pull-request-merge', pressedCancel)
+    .expect(dialog)
+    .toExist()
+    .loaded('workspace', { ...workspace, reconnecting: true })
+    .expect(cancel)
+    .toBeDisabled(false)
+    .childEmit(Dialog, 'pull-request-merge', pressedCancel)
+    .expect(dialog)
+    .toHaveCount(0)
+})
+
+test('shows the failure of a dismissed merge instead of an older Mark as ready failure', () => {
+  const draft = environment({ pullRequests: [linked({ state: 'Draft' })] })
+  const dialog = HtmlLocator.role('alertdialog')
+
+  opened()
+    .subscription(environmentKey, received(draft))
+    .mounted(ReturnFocus)
+    .click(Locator.inside(section, HtmlLocator.role('button', { name: 'Mark as ready' })))
+    .fail(ReadyPullRequest, new PullRequestError({ reason: 'Refused', detail: 'Not ready.' }))
+    .expect(Locator.inside(section, HtmlLocator.role('alert')))
+    .toHaveText('Not ready.')
+    .subscription(environmentKey, received(environment()))
+    .click(Locator.inside(section, HtmlLocator.role('button', { name: 'Merge' })))
+    .click(Locator.inside(dialog, HtmlLocator.role('button', { name: 'Merge' })))
+    .keepPending(SendPullRequestMerge)
+    .loaded('workspace', { ...workspace, reconnecting: true })
+    .childEmit(Dialog, 'pull-request-merge', DialogEvents.RequestedClose({ reason: 'close-press' }))
+    .fail(SendPullRequestMerge, new PullRequestError({ reason: 'Refused', detail: 'Conflict.' }))
+    .expect(Locator.inside(section, HtmlLocator.role('alert')))
+    .toHaveText('Conflict.')
 })
 
 test('ignores a focus request for a thread that is no longer selected', () => {

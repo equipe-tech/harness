@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test'
-import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
@@ -8,17 +7,11 @@ import { InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
 import { replyText } from '@harness/contracts/question'
 import type { Question, QuestionReply } from '@harness/contracts/question'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import {
-  ThreadCatalog,
-  threadCatalogLayer,
-  withThreadLock,
-} from '@harness/thread-runtime/thread-runtime'
-import { Deferred, Effect, FileSystem, Stream } from 'effect'
+import { withThreadLock } from '@harness/thread-runtime/thread-runtime'
+import { Deferred, Effect } from 'effect'
 
-import {
-  responseEnded,
-  scriptedProvider,
-} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { capture, threadProject } from './scenario.test-utils.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 import { projectWork } from './timeline.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
@@ -91,19 +84,7 @@ const answered: ReadonlyArray<ThreadEventData> = [
 
 const seed = (events: ReadonlyArray<ThreadEventData>) =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-question-' })
-    const database = join(cwd, 'threads.sqlite')
-
-    const id = yield* Effect.flatMap(ThreadCatalog, (catalog) =>
-      catalog.create({
-        cwd,
-        systemPrompt: 'Fixture prompt',
-        model: 'stub',
-        thinking: 'low',
-        speed: 'standard',
-      }),
-    ).pipe(Effect.provide(threadCatalogLayer(database)))
+    const { id, database } = yield* threadProject
 
     yield* Effect.flatMap(ThreadStore, (store) => store.appendBatch(id, events)).pipe(
       Effect.provide(ThreadStore.sqlite(database)),
@@ -157,13 +138,7 @@ test('retries a saved answer after the original execution exited before resuming
     const { id, database } = yield* seed(answered)
     const requested = yield* Deferred.make<ModelRequest>()
 
-    const provider = scriptedProvider([
-      (request) =>
-        Stream.fromEffect(Deferred.succeed(requested, request)).pipe(
-          Stream.drain,
-          Stream.concat(Stream.make(responseEnded())),
-        ),
-    ])
+    const provider = scriptedProvider([capture(requested)])
 
     return yield* Effect.gen(function* () {
       const execution = yield* ThreadExecution
@@ -228,13 +203,7 @@ const answerForm = (reply: QuestionReply, answeredCall = toolCallId) =>
     const { id, database } = yield* seed(asking(form))
     const requested = yield* Deferred.make<ModelRequest>()
 
-    const provider = scriptedProvider([
-      (request) =>
-        Stream.fromEffect(Deferred.succeed(requested, request)).pipe(
-          Stream.drain,
-          Stream.concat(Stream.make(responseEnded())),
-        ),
-    ])
+    const provider = scriptedProvider([capture(requested)])
 
     return yield* Effect.gen(function* () {
       const execution = yield* ThreadExecution

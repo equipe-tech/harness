@@ -162,7 +162,7 @@ export const storedThreadSettings = (sql: SqlClient.SqlClient) => {
       }),
     )
 
-  return { ensureEditable, openRunDirectories, readRun, update }
+  return { ensureEditable, hasEvents, openRunDirectories, readRun, update }
 }
 
 export const newThreadDefaults: Omit<typeof ModelSettings.Service, 'systemPrompt'> = {

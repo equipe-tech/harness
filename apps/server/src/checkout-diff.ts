@@ -11,7 +11,11 @@ const patchLimit = 400_000
 const totalPatchLimit = 2_000_000
 
 const diffArguments = [
+  '-c',
+  'core.quotePath=false',
   'diff',
+  '--src-prefix=a/',
+  '--dst-prefix=b/',
   '--no-ext-diff',
   '--no-textconv',
   '--no-color',
@@ -71,24 +75,61 @@ const rawFiles = (listed: string) => {
   return files
 }
 
+const escapeCharacter = (character: string) => {
+  const code = character.charCodeAt(0)
+
+  if (character === '"' || character === '\\') {
+    return `\\${character}`
+  }
+
+  return code > 0x7f ? character : `\\${'abtnvfr'[code - 7] ?? code.toString(8).padStart(3, '0')}`
+}
+
+const headerPath = (path: string) => {
+  const escaped = path.replaceAll(/["\\\p{Cc}]/gu, escapeCharacter)
+
+  return escaped === path ? path : `"${escaped}"`
+}
+
+const patchesByFile = (patches: string) =>
+  new Map(
+    patches.split(/(?<=\n)(?=diff --git )/u).map((patch) => {
+      const moved = /^(?:rename|copy) from (.*)\n(?:rename|copy) to (.*)$/mu.exec(patch)
+
+      return [moved ? `${moved[1]}\n${moved[2]}` : patch.slice(0, patch.indexOf('\n')), patch]
+    }),
+  )
+
+const patchKey = ({ status, from, path }: RawFile) =>
+  status === 'R' || status === 'C'
+    ? `${headerPath(from)}\n${headerPath(path)}`
+    : `diff --git ${headerPath(`a/${from}`)} ${headerPath(`b/${path}`)}`
+
+const decoded = (bytes: string) => Buffer.from(bytes, 'latin1').toString('utf8')
+
 const parseDiff = (output: string): ReadonlyArray<DiffFile> => {
   const [listed = '', ...rest] = output.split('\0\0')
-  const patches = rest.join('\0\0').split(/^(?=diff --git )/mu)
-  let next = 0
+  const patches = patchesByFile(rest.join('\0\0'))
 
-  return rawFiles(listed).map(({ status, from, path }) => {
-    const replaced = status === 'T'
-    const patch = replaced ? null : hunksOf(patches[next] ?? '')
+  return rawFiles(listed).flatMap((file) => {
+    const { status, from, path } = file
+    const section = patches.get(patchKey(file))
 
-    next += replaced ? 2 : 1
-
-    return {
-      path,
-      ...(status === 'R' && { previousPath: from }),
-      state: stateOf(status),
-      ...countsOf(patch),
-      patch,
+    if (status === 'M' && section === undefined) {
+      return []
     }
+
+    const patch = status === 'T' || section === undefined ? null : hunksOf(decoded(section))
+
+    return [
+      {
+        path: decoded(path),
+        ...(status === 'R' && { previousPath: decoded(from) }),
+        state: stateOf(status),
+        ...countsOf(patch),
+        patch,
+      },
+    ]
   })
 }
 
@@ -151,16 +192,20 @@ export const readCheckoutDiff = (
     const root = (yield* readGitOutput(cwd, ['rev-parse', '--show-toplevel'])).replace(/\n$/u, '')
 
     const tracked = parseDiff(
-      yield* readGitOutput(root, [
-        ...diffArguments,
-        '--diff-filter=ACDMRT',
-        '--find-renames',
-        '--raw',
-        '--patch',
-        '-z',
-        commit,
-        '--',
-      ]),
+      yield* readGitOutput(
+        root,
+        [
+          ...diffArguments,
+          '--diff-filter=ACDMRT',
+          '--find-renames',
+          '--raw',
+          '--patch',
+          '-z',
+          commit,
+          '--',
+        ],
+        'latin1',
+      ),
     )
 
     const listed = yield* readGitOutput(root, ['ls-files', '--others', '--exclude-standard', '-z'])

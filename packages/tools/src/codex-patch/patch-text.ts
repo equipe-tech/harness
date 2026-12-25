@@ -72,6 +72,43 @@ type Replacement = {
   readonly insert: ReadonlyArray<string>
 }
 
+const partialLineHint = (
+  charge: Charge,
+  lines: ReadonlyArray<string>,
+  before: ReadonlyArray<string>,
+  start: number,
+) => {
+  const unmatched = new Set(before.map((line) => line.trim()))
+
+  unmatched.delete('')
+
+  for (let index = start; index < lines.length; index += 1) {
+    const line = lines[index] ?? ''
+
+    charge(1 + line.length)
+
+    unmatched.delete(line.trim())
+  }
+
+  const [partial] = unmatched
+
+  if (partial === undefined) {
+    return ''
+  }
+
+  for (let index = start; index < lines.length; index += 1) {
+    const line = lines[index] ?? ''
+
+    charge(1 + line.length + partial.length)
+
+    if (line.includes(partial)) {
+      return `\nLine ${index + 1} of the file is longer than this patch line: ${JSON.stringify(partial.slice(0, 80))}. Context and - lines must match whole lines. For an edit inside a long line, run a command that replaces the exact text.`
+    }
+  }
+
+  return ''
+}
+
 const findChunk = (
   charge: Charge,
   lines: ReadonlyArray<string>,
@@ -95,7 +132,9 @@ const findChunk = (
     }
   }
 
-  throw new Error(`Failed to find expected lines in ${path}:\n${before.join('\n')}`)
+  throw new Error(
+    `Failed to find expected lines in ${path}:\n${before.join('\n')}${partialLineHint(charge, lines, before, endOfFile ? Math.max(start, lines.length - before.length) : start)}`,
+  )
 }
 
 const chunkReplacements = (

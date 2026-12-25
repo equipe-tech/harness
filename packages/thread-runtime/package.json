@@ -11,6 +11,7 @@
     "./thread-settings": "./src/thread-settings.ts",
     "./thread-deletions": "./src/thread-deletions.ts",
     "./provider-runtime": "./src/provider-runtime.ts",
+    "./git-executable": "./src/git-executable.ts",
     "./project-prompt": "./src/project-prompt.ts"
   },
   "dependencies": {

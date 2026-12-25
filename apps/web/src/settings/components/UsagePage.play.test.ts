@@ -1,22 +1,19 @@
 import { expect, test } from 'bun:test'
 
 import type { ProviderUsage } from '@harness/contracts/provider-account'
-import { WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Layer, Queue } from 'effect'
-import { RpcGroup } from 'effect/rpc'
 import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { TestHost } from 'effect/ui/testing'
 
 import { GetProviderUsage } from '../../queries/GetProviderUsage.ts'
-import { workspaceHttp } from '../../workspace-rpc.test-utils.ts'
+import { workspaceHttp, workspaceRequests } from '../../workspace-rpc.test-utils.ts'
 import { defaultUsage } from '../usage-preferences.ts'
 import { UsagePage } from './UsagePage.ts'
 
-const requests = RpcGroup.make(
-  ...Array.from(WorkspaceRpc.requests.values()).filter((rpc) => rpc._tag === 'GetProviderUsage'),
-)
+const requests = workspaceRequests('GetProviderUsage')
 
 const refresh = HtmlLocator.role('button', { name: 'Refresh usage' })
 

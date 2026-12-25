@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test'
-import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { appendFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Effect, Schema } from 'effect'
 
 import { read, readTextStream } from './read.ts'
+import { withTemporaryDirectory } from './temporary-directory.test-utils.ts'
 
 const readFrom = (workingDirectory: string, offset = 1, limit?: number, path = 'fixture.txt') =>
   Effect.runPromise(
@@ -23,17 +23,12 @@ const readFrom = (workingDirectory: string, offset = 1, limit?: number, path = '
     ),
   )
 
-const withFile = async (contents: string, run: (directory: string) => Promise<void>) => {
-  const directory = await mkdtemp(join(tmpdir(), 'harness-read-'))
-
-  try {
+const withFile = (contents: string, run: (directory: string) => Promise<void>) =>
+  withTemporaryDirectory(async (directory) => {
     await writeFile(join(directory, 'fixture.txt'), contents)
 
     await run(directory)
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
-}
+  })
 
 test('caps the number of displayed lines and resumes at the omitted line', () =>
   withFile('line\n'.repeat(2000) + 'last\n', async (directory) => {

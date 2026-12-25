@@ -9,7 +9,7 @@ import { HtmlLocator } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { imageAttachment } from '../../../packages/agent-loop/src/attachment.fixture.ts'
-import { sent, threadScene, workspaceOf } from './app-scene.test-utils.ts'
+import { sent, threadDetail, threadScene, workspaceOf } from './app-scene.test-utils.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import type { FieldChange } from './workspace/components/ChipEditor.ts'
 import { CancelThreadRun, SendThreadInput } from './workspace/components/Composer.ts'
@@ -22,7 +22,7 @@ import { SaveDraft } from './workspace/saved-drafts.ts'
 const id = ThreadId.make('thread-scene')
 const runId = RunId.make('run-scene')
 
-const thread: ThreadDetail = {
+const thread = threadDetail({
   id,
   project: '/work/harness',
   projectName: 'harness',
@@ -30,18 +30,13 @@ const thread: ThreadDetail = {
   provider: 'Codex',
   status: 'Idle',
   lastActivityAt: null,
-  sequence: 0,
-  runStartedAt: null,
-  timeline: [],
-  model: 'gpt-6.2-sol',
-  thinking: 'medium',
-  speed: 'standard',
-}
+})
 
 const workspace = workspaceOf(thread)
 
 const draft = HtmlLocator.role('textbox', { name: 'Message draft' })
 const send = HtmlLocator.role('button', { name: 'Send message' })
+const stop = HtmlLocator.role('button', { name: 'Stop run' })
 const continueRun = HtmlLocator.role('button', { name: 'Continue run' })
 
 const cancelledThread: ThreadDetail = {
@@ -140,9 +135,6 @@ test('replaces the running composer with the pending question', () => {
 })
 
 test('offers Stop for an open failed run until the draft has text, then Send', () => {
-  const stop = HtmlLocator.role('button', { name: 'Stop run' })
-  const send = HtmlLocator.role('button', { name: 'Send message' })
-
   scene({ ...thread, status: 'Failed', runId })
     .expect(stop)
     .toBeDisabled(false)
@@ -358,7 +350,6 @@ test('hides Continue while the only image of a blank draft uploads', () => {
 test('holds Enter and Send until the last image of the reply finishes uploading', () => {
   const first = png('first.png')
   const last = png('last.png')
-  const send = HtmlLocator.role('button', { name: 'Send message' })
 
   const view = imageScene()
     .mounted(ChipEditor, typed('Compare these.'))
@@ -387,8 +378,6 @@ test('holds Enter and Send until the last image of the reply finishes uploading'
 
 test('keeps Stop for an open run until an image without text uploads, then sends it on Enter', () => {
   const image = png('chart.png')
-  const stop = HtmlLocator.role('button', { name: 'Stop run' })
-  const send = HtmlLocator.role('button', { name: 'Send message' })
 
   const view = scene({ ...thread, status: 'Failed', runId, imageInput: true })
     .expectMount(editor(emptyMessage, false, true))

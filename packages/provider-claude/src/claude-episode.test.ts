@@ -9,7 +9,7 @@ import { importHistory, streamEpisode } from './claude-episode.ts'
 import type { ClaudeProcess } from './claude-process.ts'
 import { decodeLine } from './cli-protocol.ts'
 import type { CliMessage } from './cli-protocol.ts'
-import { assistant, request, user } from './provider-claude.fixture.ts'
+import { assistant, idleProcess, request, user } from './provider-claude.fixture.ts'
 import { makeExchange } from './tool-exchange.ts'
 
 let failure: ProviderError
@@ -21,11 +21,8 @@ beforeAll(async () => {
       const pulls = yield* Queue.unbounded<void>()
 
       const child: ClaudeProcess = {
+        ...idleProcess,
         read: Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(lines))),
-        write: () => Effect.void,
-        isRunning: Effect.succeed(true),
-        close: Effect.void,
-        retire: Effect.void,
       }
 
       const response = yield* streamEpisode(
@@ -67,13 +64,11 @@ test('starts timing after history confirmation but before the live user write re
   ])
 
   const child: ClaudeProcess = {
+    ...idleProcess,
     read: TestClock.adjust('100 millis').pipe(
       Effect.andThen(decodeLine('{"type":"result","subtype":"success"}', 100_000_000n)),
     ),
     write: (line) => (line.includes('"text":"live"') ? TestClock.adjust('20 millis') : Effect.void),
-    isRunning: Effect.succeed(true),
-    close: Effect.void,
-    retire: Effect.void,
   }
 
   const aliases = new Map()
@@ -95,14 +90,11 @@ test('starts timing after history confirmation but before the live user write re
 
 const failedEpisode = (fields: Record<string, string | number | null>) => {
   const child: ClaudeProcess = {
+    ...idleProcess,
     read: decodeLine(
       JSON.stringify({ type: 'result', subtype: 'success', is_error: true, ...fields }),
       0n,
     ),
-    write: () => Effect.void,
-    isRunning: Effect.succeed(true),
-    close: Effect.void,
-    retire: Effect.void,
   }
 
   return Effect.runPromise(
@@ -220,11 +212,8 @@ const replay = async (frames: ReadonlyArray<Schema.Json>) => {
   const events: Array<ProviderEvent> = []
 
   const child: ClaudeProcess = {
+    ...idleProcess,
     read: Effect.suspend(() => lines.shift() ?? Effect.never),
-    write: () => Effect.void,
-    isRunning: Effect.succeed(true),
-    close: Effect.void,
-    retire: Effect.void,
   }
 
   const result = await Effect.runPromise(
