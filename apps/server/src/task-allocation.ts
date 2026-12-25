@@ -4,6 +4,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { Effect, FileSystem, Option } from 'effect'
 
 import { git } from './git-checkout.ts'
+import type { GitFailure } from './git-checkout.ts'
 import { TaskCheckoutRefused } from './task-snapshot.ts'
 
 type Allocation = {
@@ -14,6 +15,22 @@ type Allocation = {
 
 const marker = 'harness-worker'
 const claim = (worker: ThreadId) => `harness task worktree of ${worker}`
+
+const registrationReads = 5
+
+const changingRegistration =
+  /worktrees\/[^/\n]+\/commondir\b|Invalid path '[^'\n]+\/worktrees\/[^/'\n]+'/u
+
+const rereadRegistrations = <A, E extends { readonly _tag: string }, R>(
+  command: Effect.Effect<A, E | GitFailure, R>,
+) =>
+  Effect.retry(command, {
+    times: registrationReads - 1,
+    while: (error) =>
+      error._tag === 'GitFailure' &&
+      'output' in error &&
+      changingRegistration.test(String(error.output)),
+  })
 
 const isLink = (path: string) =>
   Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readLink(path)).pipe(
@@ -69,10 +86,8 @@ export const inspectAllocation = Effect.fnUntraced(function* (allocation: Alloca
   return yield* registration(allocation).pipe(Effect.orElseSucceed(() => 'Foreign' as const))
 })
 
-export const createAllocation = Effect.fnUntraced(function* (
-  { worker, repository, path }: Allocation,
-  head: string,
-) {
+export const createAllocation = Effect.fnUntraced(function* (allocation: Allocation, head: string) {
+  const { worker, repository, path } = allocation
   const fs = yield* FileSystem.FileSystem
 
   yield* git(repository, [
@@ -87,21 +102,18 @@ export const createAllocation = Effect.fnUntraced(function* (
     head,
   ]).pipe(
     Effect.catch((error) =>
-      fs
-        .exists(join(path, '.git'))
-        .pipe(
-          Effect.flatMap((added) =>
-            added
-              ? Effect.logWarning('A Git hook failed in a new task worktree.', { error })
-              : Effect.fail(error),
-          ),
-        ),
+      Effect.flatMap(inspectAllocation(allocation), (state) =>
+        state === 'Unfinished'
+          ? Effect.logWarning('A Git hook failed in a new task worktree.', { error })
+          : Effect.fail(error),
+      ),
     ),
+    rereadRegistrations,
   )
 
   yield* fs.writeFileString(join(yield* adminDirectory(path), marker), worker)
 
-  yield* git(repository, ['worktree', 'unlock', path])
+  yield* rereadRegistrations(git(repository, ['worktree', 'unlock', path]))
 })
 
 export const discardAllocation = (
