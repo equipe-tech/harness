@@ -61,8 +61,8 @@ const renewalScenario = () =>
 
         yield* TestClock.adjust('61 seconds')
 
-        const nearExpiry = yield* auth.status
-        const callsAfterStatus = requests.length
+        const nearExpiry = yield* auth.accounts
+        const callsAfterListing = requests.length
         const renewed = yield* auth.credential
         const saved = yield* store.get(accountId)
 
@@ -70,7 +70,7 @@ const renewalScenario = () =>
           fresh,
           callsWhileFresh,
           nearExpiry,
-          callsAfterStatus,
+          callsAfterListing,
           renewed,
           saved,
           requests,
@@ -79,19 +79,15 @@ const renewalScenario = () =>
     }),
   )
 
-test('returns a fresh token without a refresh and keeps status read-only near expiry', async () => {
+test('returns a fresh token without a refresh and reads accounts without a refresh near expiry', async () => {
   const renewal = await renewalScenario()
 
   expect(renewal.fresh).toEqual({ accountId, accessToken: Redacted.make(oldAccess) })
   expect(renewal.callsWhileFresh).toBe(0)
 
-  expect(renewal.nearExpiry).toEqual({
-    _tag: 'SignedIn',
-    accountId,
-    expiresAt: DateTime.makeUnsafe(120_000),
-  })
+  expect(renewal.nearExpiry).toEqual([{ accountId, expiresAt: DateTime.makeUnsafe(120_000) }])
 
-  expect(renewal.callsAfterStatus).toBe(0)
+  expect(renewal.callsAfterListing).toBe(0)
 })
 
 test('refreshes a still-valid token near expiry and stores its replacement', async () => {
@@ -163,7 +159,7 @@ const together = (response: () => Response) =>
           Fiber.join(third),
         ])
 
-        return { results, requests, status: yield* auth.status }
+        return { results, requests, accounts: yield* auth.accounts }
       }).pipe(Effect.provide(layer))
     }),
   )
@@ -187,11 +183,7 @@ test('shares a malformed refresh failure, preserves the credential, and redacts 
   expect(malformed.requests).toBe(1)
   expect(errors).toMatchObject([failure, failure, failure])
 
-  expect(malformed.status).toEqual({
-    _tag: 'SignedIn',
-    accountId,
-    expiresAt: DateTime.makeUnsafe(120_000),
-  })
+  expect(malformed.accounts).toEqual([{ accountId, expiresAt: DateTime.makeUnsafe(120_000) }])
 
   expect(diagnostics).not.toContain(oldAccess)
   expect(diagnostics).not.toContain(oldRefresh)
@@ -207,7 +199,7 @@ const rejectRefresh = () =>
       const denied = yield* Effect.flip(auth.credential)
       const later = yield* Effect.flip(auth.credential)
 
-      return { denied, later, status: yield* auth.status }
+      return { denied, later, accounts: yield* auth.accounts }
     }).pipe(
       Effect.provide(
         authLayer(
@@ -226,7 +218,7 @@ test('removes the credential after the server rejects a refresh', async () => {
 
   expect(rejected.denied).toMatchObject({ _tag: 'SignedOut', reason: 'RefreshRejected' })
   expect(rejected.later).toMatchObject({ _tag: 'SignedOut', reason: 'NoCredential' })
-  expect(rejected.status).toEqual({ _tag: 'SignedOut' })
+  expect(rejected.accounts).toEqual([])
 })
 
 test.each([
@@ -427,7 +419,7 @@ test('resolves each saved account separately and signs out of one account', asyn
   })
 })
 
-test('uses the first account with a saved credential as the default for status and access', async () => {
+test('uses the first account with a saved credential as the default for access', async () => {
   const outcome = await run(
     Effect.gen(function* () {
       const vault = yield* memoryVault()
@@ -446,15 +438,15 @@ test('uses the first account with a saved credential as the default for status a
         yield* (yield* CredentialStore).set(otherCredential)
 
         const auth = yield* ChatGptAuth
-        const status = yield* auth.status
+        const [first] = yield* auth.accounts
         const access = yield* auth.credential
 
-        return { status: status._tag === 'SignedIn' && status.accountId, access: access.accountId }
+        return { first: first?.accountId, access: access.accountId }
       }).pipe(Effect.provide(authLayer(unexpected, CredentialStore.layerVault(vault))))
     }),
   )
 
-  expect(outcome).toEqual({ status: otherAccountId, access: otherAccountId })
+  expect(outcome).toEqual({ first: otherAccountId, access: otherAccountId })
 })
 
 test('saves a rotated credential when the last caller leaves and the request deadline passes', async () => {
@@ -832,7 +824,7 @@ test('reports unreadable credentials without deleting them', async () => {
       const auth = yield* ChatGptAuth
 
       return {
-        status: yield* Effect.flip(auth.status),
+        accounts: yield* Effect.flip(auth.accounts),
         access: yield* Effect.flip(auth.credential),
       }
     }).pipe(
@@ -844,7 +836,7 @@ test('reports unreadable credentials without deleting them', async () => {
 
   const invalid = { _tag: 'StoreUnavailable', reason: 'InvalidCredential' }
 
-  expect(corrupt.status).toMatchObject(invalid)
+  expect(corrupt.accounts).toMatchObject(invalid)
   expect(corrupt.access).toMatchObject(invalid)
 })
 

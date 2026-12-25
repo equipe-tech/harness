@@ -86,8 +86,6 @@ const item = (name: string) => HtmlLocator.role('menuitem', { name })
 test('disables grouping controls while the workspace reconnects and restores them afterwards', () => {
   const pick = HtmlLocator.role('button', { name: 'Select Docs' })
 
-  const opened = MenuEvents.RequestedOpen({ reason: 'trigger-press', triggerId: null })
-
   threadScene(workspace)(threadDetail(grouped))
     .expectMount(blankEditor)
     .expectMount(sidebarDrag([grouped, docs], null, AppMessage.DroppedThreads))
@@ -381,29 +379,16 @@ test('a new selection replaces settled lifecycle results but leaves pending writ
   expect(story.model.selection?.expectedMemberships).toEqual([{ thread: docs.id, group: null }])
 })
 
-test('a range in New chat skips the previously open member of a collapsed group', () => {
+test.each([
+  ['in New chat skips the previously open', AppMessage.StartedChat({})],
+  ['under the Inbox overview skips the covered', AppMessage.OpenedInbox()],
+])('a range %s member of a collapsed group', (_, covering) => {
   const end = { ...docs, id: ThreadId.make('end'), group: { id: 'z', name: 'Zebra' } }
 
   const story = groupStory()
     .loaded('workspace', { preview: false, threads: [docs, grouped, end] })
     .send(AppMessage.ToggledProject({ project: '["/service","release"]' }))
-    .send(AppMessage.StartedChat({}))
-    .send(AppMessage.PickedSelection({ id: docs.id, mode: 'Toggle' }))
-    .send(AppMessage.PickedSelection({ id: end.id, mode: 'Range' }))
-
-  expect(story.model.selection?.expectedMemberships).toEqual([
-    { thread: docs.id, group: null },
-    { thread: end.id, group: 'z' },
-  ])
-})
-
-test('a range under the Inbox overview skips the covered member of a collapsed group', () => {
-  const end = { ...docs, id: ThreadId.make('end'), group: { id: 'z', name: 'Zebra' } }
-
-  const story = groupStory()
-    .loaded('workspace', { preview: false, threads: [docs, grouped, end] })
-    .send(AppMessage.ToggledProject({ project: '["/service","release"]' }))
-    .send(AppMessage.OpenedInbox())
+    .send(covering)
     .send(AppMessage.PickedSelection({ id: docs.id, mode: 'Toggle' }))
     .send(AppMessage.PickedSelection({ id: end.id, mode: 'Range' }))
 

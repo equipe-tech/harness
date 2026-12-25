@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import type { PullRequestBadge, ThreadEnvironment } from '@harness/contracts/pull-request'
+import type { ThreadEnvironment } from '@harness/contracts/pull-request'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Queue, Stream } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
@@ -13,7 +13,7 @@ import { Locator, TestHost } from 'effect/ui/testing'
 import { threadDetail } from './app-scene.test-utils.ts'
 import { App } from './App.ts'
 import { workspaceHttp, workspaceProtocol, workspaceRequests } from './workspace-rpc.test-utils.ts'
-import { environment, linked } from './workspace/pull-request.test-utils.ts'
+import { badge, environment, linked } from './workspace/pull-request.test-utils.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { PullRequestWatch, workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 
@@ -35,22 +35,6 @@ const host = TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))
 const live = <A>(value: A) => Stream.succeed(value).pipe(Stream.concat(Stream.never))
 const panel = HtmlLocator.role('complementary', { name: 'Environment' })
 const fixChecks = Locator.inside(panel, HtmlLocator.role('button', { name: 'Fix checks' }))
-
-const badge: PullRequestBadge = {
-  id,
-  number: 236,
-  state: 'Open' as const,
-  checks: 'Failing' as const,
-  attention: null,
-  review: 'None',
-  merge: 'Clean',
-  failing: 0,
-  running: 0,
-  passed: 0,
-  blocker: null,
-  stale: false,
-  others: 0,
-}
 
 const mount = Effect.gen(function* () {
   const environments = yield* Queue.unbounded<ThreadEnvironment>()
@@ -76,7 +60,7 @@ const mount = Effect.gen(function* () {
         client,
         watches,
         Layer.succeed(PullRequestWatch, {
-          badges: live([badge]),
+          badges: live([badge({ checks: 'Failing' })]),
           environment: () => Stream.fromQueue(environments),
         }),
         RememberThread.toLayer(() => Effect.void),

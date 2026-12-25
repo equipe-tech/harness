@@ -84,14 +84,8 @@ const collectMessages = ({ summary, held, tail }: ModelContext): ReadonlyArray<M
 
   for (const entries of [held, tail]) {
     for (const entry of entries) {
-      if (entry._tag === 'Message') {
-        messages.push(entry.message)
-      } else {
-        messages.push(entry.response)
-
-        for (const result of entry.results) {
-          messages.push(result)
-        }
+      for (const message of entryMessages(entry)) {
+        messages.push(message)
       }
     }
   }

@@ -12,7 +12,7 @@ import { Effect, Fiber, Layer, Queue, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { makeIdleThreads } from './idle-threads.ts'
-import { pollUntil, threadProject } from './scenario.test-utils.ts'
+import { pollUntil, startedInput, threadProject } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { makeThreadWatchReads, watchThread } from './thread-watch.ts'
 import type { MeterSources } from './workspace-meters.ts'
@@ -276,17 +276,7 @@ test('one clock serves both tabs and checks the run activity lock without a data
       const store = yield* ThreadStore
       const inputId = InputId.make('start')
 
-      yield* store.appendBatch(id, [
-        {
-          _tag: 'InputQueued',
-          inputId,
-          text: 'Start',
-          delivery: 'Interrupt',
-          attachments: [],
-          mentions: [],
-        },
-        { _tag: 'InputAccepted', inputId, runId: RunId.make('open') },
-      ])
+      yield* store.appendBatch(id, startedInput(inputId, RunId.make('open')))
 
       const reader = yield* makeThreadWatchReads(yield* WorkspaceReader)
 

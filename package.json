@@ -17,7 +17,6 @@
   "scripts": {
     "build:native": "bun apps/cli/scripts/compile-native.ts",
     "check:changed": "bun scripts/ci/check-changed.ts",
-    "commitlint": "commitlint",
     "desktop": "bun run --cwd apps/desktop build && bun apps/desktop/src/launch.ts",
     "dev": "bun apps/server/src/main.ts",
     "preview": "bun run dev --demo",

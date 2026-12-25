@@ -45,6 +45,8 @@ test('upgrades an existing catalog before the first event and wakes a completed 
         expect(db.query('SELECT lifecycle FROM threads').get()).toEqual({ lifecycle: null })
       }
 
+      yield* Layer.build(ThreadStore.sqlite(filename))
+
       yield* TestClock.setTime(110)
 
       const completed = yield* makeThreadLifecycle(filename).change(complete(id))
@@ -116,6 +118,8 @@ test('refuses startup and removed project writes and invalidates an old wake aft
       const { catalog, filename, thread, reserve } = yield* startProject
       const { id } = yield* reserve
       const { change } = makeThreadLifecycle(filename)
+
+      yield* Layer.build(ThreadStore.sqlite(filename))
 
       yield* catalog.create({ ...thread, startId: id })
 

@@ -3,72 +3,58 @@ import { expect, test } from 'bun:test'
 import { Clock, Effect } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { pooledPrelude } from './cell-prelude.ts'
 import { compileCellRuntime } from './cell-runtime.ts'
 import { makeCellVmCache } from './cell-vm.ts'
-
-const preludeFilename = 'cell-prelude.js'
 
 test('reuses the same QuickJS VM after a clean reset and clears guest state', async () => {
   const observed = await Effect.runPromise(
     Effect.gen(function* () {
       const { wasm } = yield* compileCellRuntime
-      const clock = yield* Clock.Clock
-      const cache = makeCellVmCache(clock)
+      const cache = makeCellVmCache(yield* Clock.Clock)
 
-      return yield* Effect.promise(async () => {
-        const first = await cache.acquire(wasm, '[]', pooledPrelude.source, preludeFilename)
+      yield* Effect.addFinalizer(() => Effect.sync(() => cache.clear()))
 
-        const write = first.vm.evalCode('globalThis.marker = 7')
+      const acquire = Effect.promise(() => cache.acquire(wasm, '[]'))
 
-        write.dispose()
+      const first = yield* acquire
 
-        return { wasm, cache, first }
-      }).pipe(
-        Effect.flatMap(({ wasm: module, cache: vmCache, first }) =>
-          Effect.gen(function* () {
-            yield* TestClock.adjust('500 millis')
+      first.vm.evalCode('globalThis.marker = 7').dispose()
 
-            const firstNow = first.vm.evalCode('performance.now()')
-            const firstElapsed = firstNow.toNumber()
+      yield* TestClock.adjust('500 millis')
 
-            firstNow.dispose()
+      const firstNow = first.vm.evalCode('performance.now()')
+      const firstElapsed = firstNow.toNumber()
 
-            vmCache.reset()
+      firstNow.dispose()
 
-            yield* TestClock.adjust('500 millis')
+      cache.reset()
 
-            const second = yield* Effect.promise(() =>
-              vmCache.acquire(module, '[]', pooledPrelude.source, preludeFilename),
-            )
+      yield* TestClock.adjust('500 millis')
 
-            const markerHandle = second.vm.evalCode('typeof globalThis.marker')
-            const startHandle = second.vm.evalCode('performance.now()')
+      const second = yield* acquire
+      const markerHandle = second.vm.evalCode('typeof globalThis.marker')
+      const startHandle = second.vm.evalCode('performance.now()')
 
-            yield* TestClock.adjust('12500 micros')
+      yield* TestClock.adjust('12500 micros')
 
-            const laterHandle = second.vm.evalCode('performance.now()')
+      const laterHandle = second.vm.evalCode('performance.now()')
 
-            const result = {
-              reused: second.vm === first.vm,
-              firstElapsed,
-              markerType: markerHandle.toString(),
-              secondStart: startHandle.toNumber(),
-              secondLater: laterHandle.toNumber(),
-            }
+      const result = {
+        reused: second.vm === first.vm,
+        firstElapsed,
+        markerType: markerHandle.toString(),
+        secondStart: startHandle.toNumber(),
+        secondLater: laterHandle.toNumber(),
+      }
 
-            markerHandle.dispose()
+      markerHandle.dispose()
 
-            startHandle.dispose()
+      startHandle.dispose()
 
-            laterHandle.dispose()
+      laterHandle.dispose()
 
-            return result
-          }),
-        ),
-        Effect.ensuring(Effect.sync(() => cache.clear())),
-      )
-    }).pipe(Effect.provide(TestClock.layer())),
+      return result
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   )
 
   expect(observed).toEqual({
@@ -86,7 +72,7 @@ test('evicts and replaces a QuickJS VM whose linear memory exceeds the reuse cap
   const cache = makeCellVmCache()
 
   try {
-    const oversized = await cache.acquire(wasm, '[]', pooledPrelude.source, preludeFilename)
+    const oversized = await cache.acquire(wasm, '[]')
 
     const allocation = oversized.vm.evalCode('new Uint8Array(6 * 1024 * 1024).byteLength')
 
@@ -98,7 +84,7 @@ test('evicts and replaces a QuickJS VM whose linear memory exceeds the reuse cap
 
     cache.reset()
 
-    const replacement = await cache.acquire(wasm, '[]', pooledPrelude.source, preludeFilename)
+    const replacement = await cache.acquire(wasm, '[]')
 
     expect(replacement.vm).not.toBe(oversized.vm)
   } finally {

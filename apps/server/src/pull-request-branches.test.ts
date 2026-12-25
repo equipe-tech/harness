@@ -154,14 +154,8 @@ test('follows a differently named upstream only when Git pushes there or a fork 
 test('treats a pull request as current only while the checkout pushes to its head branch', () =>
   run(
     Effect.gen(function* () {
-      const { database, project, thread } = yield* server()
-      const cwd = yield* worktree(project, 'feat/topic')
-      const head = yield* commit(cwd, 'topic')
-
-      yield* push(cwd, 'feat/topic')
-
-      const id = yield* thread(cwd)
-      const github = fakeGitHub()
+      const { database, project, pushedThread } = yield* server()
+      const { head, id, github } = yield* pushedThread('feat/topic')
 
       github.world.set(1, pullRequest(1, 'feat/topic', head, { updatedAt: 9 }))
 

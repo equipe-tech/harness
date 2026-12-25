@@ -2,6 +2,10 @@ import { Clock } from 'effect'
 import { QuickJS } from 'quickjs-wasi'
 import type { HostFunction, JSValueHandle, Snapshot } from 'quickjs-wasi'
 
+import { pooledPrelude } from './cell-prelude.ts'
+
+export const preludeFilename = 'cell-prelude.js'
+
 export const cellMemoryLimit = 32 * 1024 * 1024
 
 const maxReusableMemory = 2 * 1024 * 1024
@@ -241,24 +245,19 @@ export const makeCellVmCache = (clock: Clock.Clock = Clock.Clock.defaultValue())
   let compiledPrelude: Uint8Array | undefined
   let cached: ReusableVm | undefined
 
-  const compilePrelude = async (wasm: WebAssembly.Module, source: string, filename: string) => {
+  const compilePrelude = async (wasm: WebAssembly.Module) => {
     if (compiledPrelude) {
       return compiledPrelude
     }
 
     using vm = await QuickJS.create({ wasm, memoryLimit: cellMemoryLimit })
 
-    compiledPrelude = vm.compile(source, filename)
+    compiledPrelude = vm.compile(pooledPrelude.source, preludeFilename)
 
     return compiledPrelude
   }
 
-  const acquire = async (
-    wasm: WebAssembly.Module,
-    names: string,
-    preludeSource: string,
-    preludeFilename: string,
-  ) => {
+  const acquire = async (wasm: WebAssembly.Module, names: string) => {
     if (cached && (cached.wasm !== wasm || cached.names !== names)) {
       cached.dispose()
 
@@ -266,7 +265,7 @@ export const makeCellVmCache = (clock: Clock.Clock = Clock.Clock.defaultValue())
     }
 
     if (!cached) {
-      const bytecode = await compilePrelude(wasm, preludeSource, preludeFilename)
+      const bytecode = await compilePrelude(wasm)
 
       cached = await createReusableVm(wasm, names, bytecode, clock)
     }

@@ -17,54 +17,6 @@ import { accountKey } from './recorded-account.ts'
 const labels = (accounts: ReadonlyArray<{ readonly label: string }>) =>
   accounts.map(({ label }) => label)
 
-test('adds a Claude account in its own directory, makes it the default, and signs it out', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'harness-claude-control-'))
-
-  try {
-    const observed = await Effect.gen(function* () {
-      const provider = yield* ModelProvider
-      const [control] = provider.accountControls ?? []
-      const list = provider.accounts?.() ?? Effect.succeed([])
-      const prompts: Array<AccountSignInPrompt> = []
-
-      if (control === undefined) {
-        return yield* Effect.die('Missing Claude account control')
-      }
-
-      const added = yield* control.signIn((prompt) => Effect.sync(() => prompts.push(prompt)))
-      const afterSignIn = labels(yield* list)
-
-      yield* control.setDefault(added.id)
-
-      const afterDefault = labels(yield* list)
-
-      yield* control.signOut(added.id)
-
-      return { added, prompts, afterSignIn, afterDefault, afterSignOut: labels(yield* list) }
-    }).pipe(
-      Effect.provide(
-        stubLayer({
-          accountsDirectory: root,
-          env: { STUB_DEFAULT_EMAIL: 'first@example.com', STUB_LOGIN_EMAIL: 'added@example.com' },
-        }),
-      ),
-      Effect.runPromise,
-    )
-
-    expect(observed).toMatchObject({
-      added: { provider: 'Claude', label: 'added@example.com' },
-      prompts: [{ url: 'https://claude.ai/oauth/authorize?stub=1' }],
-      afterSignIn: ['first@example.com', 'added@example.com'],
-      afterDefault: ['added@example.com', 'first@example.com'],
-      afterSignOut: ['first@example.com'],
-    })
-
-    expect(await readdir(root)).toEqual([])
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
 const withRoot = async <A>(run: (root: string) => Promise<A>) => {
   const root = await mkdtemp(join(tmpdir(), 'harness-claude-control-'))
 
@@ -97,6 +49,38 @@ const withControl = <A, E>(
     Effect.runPromise,
   )
 
+test('adds a Claude account in its own directory, makes it the default, and signs it out', () =>
+  withRoot(async (root) => {
+    const observed = await withControl(
+      root,
+      { STUB_DEFAULT_EMAIL: 'first@example.com', STUB_LOGIN_EMAIL: 'added@example.com' },
+      (control, list) =>
+        Effect.gen(function* () {
+          const prompts: Array<AccountSignInPrompt> = []
+          const added = yield* control.signIn((prompt) => Effect.sync(() => prompts.push(prompt)))
+          const afterSignIn = labels(yield* list)
+
+          yield* control.setDefault(added.id)
+
+          const afterDefault = labels(yield* list)
+
+          yield* control.signOut(added.id)
+
+          return { added, prompts, afterSignIn, afterDefault, afterSignOut: labels(yield* list) }
+        }),
+    )
+
+    expect(observed).toMatchObject({
+      added: { provider: 'Claude', label: 'added@example.com' },
+      prompts: [{ url: 'https://claude.ai/oauth/authorize?stub=1' }],
+      afterSignIn: ['first@example.com', 'added@example.com'],
+      afterDefault: ['added@example.com', 'first@example.com'],
+      afterSignOut: ['first@example.com'],
+    })
+
+    expect(await readdir(root)).toEqual([])
+  }))
+
 const managedCopy = async (root: string, name: string, email: string) => {
   await mkdir(join(root, name))
 
@@ -105,26 +89,16 @@ const managedCopy = async (root: string, name: string, email: string) => {
 
 const stubId = (email: string) => accountKey(email, 'stub-org')
 
-test('removes the new directory when the Claude sign-in does not finish', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'harness-claude-control-'))
-
-  try {
-    const failure = await Effect.gen(function* () {
-      const [control] = (yield* ModelProvider).accountControls ?? []
-
-      return yield* Effect.flip(control?.signIn(() => Effect.void) ?? Effect.die('Missing'))
-    }).pipe(
-      Effect.provide(stubLayer({ accountsDirectory: root, env: { STUB_DEFAULT_EMAIL: '' } })),
-      Effect.runPromise,
+test('removes the new directory when the Claude sign-in does not finish', () =>
+  withRoot(async (root) => {
+    const failure = await withControl(root, {}, (control) =>
+      Effect.flip(control.signIn(() => Effect.void)),
     )
 
     expect(failure).toMatchObject({ reason: 'ProviderUnavailable' })
 
     expect(await readdir(root)).toEqual([])
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
+  }))
 
 test('removes the new directory when the Claude CLI cannot start', () =>
   withRoot(async (root) => {

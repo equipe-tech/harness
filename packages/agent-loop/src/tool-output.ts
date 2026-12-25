@@ -1,6 +1,7 @@
 import { basename, dirname, join } from 'node:path'
 
 import type { ThreadId } from '@harness/contracts/ids'
+import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { ByteSize, Context, Data, Effect, FileSystem, Layer, Option, Result } from 'effect'
 import type { PlatformError } from 'effect'
 
@@ -15,19 +16,35 @@ export const RetainToolOutput = Context.Reference<
 
 export const toolOutputLimit = 50 * 1024
 
+export const textOf = (outcome: ToolOutcome) => {
+  if (outcome._tag === 'Failed') {
+    return outcome.message
+  }
+
+  return outcome._tag === 'Completed' && typeof outcome.content === 'string'
+    ? outcome.content
+    : undefined
+}
+
+export const replaceText = (outcome: ToolOutcome, text: string): ToolOutcome =>
+  outcome._tag === 'Completed'
+    ? { _tag: 'Completed', content: text }
+    : { _tag: 'Failed', message: text }
+
 const hash = (value: string) => new Bun.CryptoHasher('sha256').update(value).digest('hex')
 
 class UnsafeSpillDirectory extends Data.TaggedError('UnsafeSpillDirectory') {}
 
-const checkDirectory = (info: FileSystem.File.Info) => {
+const isPrivate = ({ mode, uid }: FileSystem.File.Info) => {
   const user = process.getuid?.()
 
-  return info.type === 'Directory' &&
-    (info.mode & 0o077) === 0 &&
-    (user === undefined || Option.getOrUndefined(info.uid) === user)
+  return (mode & 0o077) === 0 && (user === undefined || Option.getOrUndefined(uid) === user)
+}
+
+const checkDirectory = (info: FileSystem.File.Info) =>
+  info.type === 'Directory' && isPrivate(info)
     ? Effect.void
     : Effect.fail(new UnsafeSpillDirectory())
-}
 
 const fileName = ({ runId, toolCallId }: ToolCallIdentity) => {
   const label = toolCallId.replaceAll(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48)
@@ -56,16 +73,8 @@ const spillDirectory = (database: string, id: ThreadId) => {
   return join(dirname(database), `harness-tool-output-${key}`)
 }
 
-const privateFile = (info: FileSystem.File.Info) => {
-  const user = process.getuid?.()
-
-  return (
-    info.type === 'File' &&
-    (info.mode & 0o077) === 0 &&
-    (user === undefined || Option.getOrUndefined(info.uid) === user) &&
-    Option.getOrUndefined(info.nlink) === 1n
-  )
-}
+const privateFile = (info: FileSystem.File.Info) =>
+  info.type === 'File' && isPrivate(info) && Option.getOrUndefined(info.nlink) === 1n
 
 const readSpill = Effect.fnUntraced(function* (
   fs: FileSystem.FileSystem,
@@ -286,14 +295,9 @@ export class ToolOutputSpill extends Context.Service<
         })
 
         const project: ToolOutcomeProjection = Effect.fnUntraced(function* (outcome, identity) {
-          const value =
-            outcome._tag === 'Completed'
-              ? outcome.content
-              : outcome._tag === 'Failed'
-                ? outcome.message
-                : undefined
+          const value = textOf(outcome)
 
-          if (typeof value !== 'string' || Buffer.byteLength(value) <= toolOutputLimit) {
+          if (value === undefined || Buffer.byteLength(value) <= toolOutputLimit) {
             return outcome
           }
 
@@ -304,9 +308,7 @@ export class ToolOutputSpill extends Context.Service<
             truncated: false,
           })
 
-          return outcome._tag === 'Completed'
-            ? { _tag: 'Completed', content: preview }
-            : { _tag: 'Failed', message: preview }
+          return replaceText(outcome, preview)
         })
 
         return { project, render, purge }

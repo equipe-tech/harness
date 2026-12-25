@@ -127,12 +127,9 @@ export const checkCompletion = Effect.fnUntraced(function* (
     return yield* new WorkspaceError({ reason: 'Busy' })
   }
 
-  const [index] =
-    yield* sql`SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'thread_events_delivery_settled'`
-
   const settled = sql`(
     SELECT thread_id, sequence, payload
-    FROM thread_events ${index ? sql`INDEXED BY thread_events_delivery_settled` : sql``}
+    FROM thread_events INDEXED BY thread_events_delivery_settled
     WHERE ${deliverySettlement(sql)}
   )`
 

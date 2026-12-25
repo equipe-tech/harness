@@ -40,7 +40,7 @@ const interceptFirst = (make: Interceptor) => {
     constructor(url: URL) {
       super(url, { smol: true })
 
-      this.hooks = make((data) => {
+      const emit = (data: WorkerMessage) => {
         this.forwarding = true
 
         try {
@@ -48,7 +48,9 @@ const interceptFirst = (make: Interceptor) => {
         } finally {
           this.forwarding = false
         }
-      })
+      }
+
+      this.hooks = make(emit)
 
       this.addEventListener('message', (event: MessageEvent<WorkerMessage>) => {
         if (this.forwarding || !this.hooks.onWorker) {
@@ -57,15 +59,7 @@ const interceptFirst = (make: Interceptor) => {
 
         event.stopImmediatePropagation()
 
-        this.hooks.onWorker(event.data, () => {
-          this.forwarding = true
-
-          try {
-            this.dispatchEvent(new MessageEvent('message', { data: event.data }))
-          } finally {
-            this.forwarding = false
-          }
-        })
+        this.hooks.onWorker(event.data, () => emit(event.data))
       })
     }
 

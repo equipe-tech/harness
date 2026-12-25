@@ -1,6 +1,7 @@
-#!/usr/bin/env bun
-import { existsSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+
+import { readWorkspacePackages, workspaceResolver } from '../../dev/scripts/workspace-packages.ts'
 
 export type Suite = 'core' | 'browser'
 
@@ -35,7 +36,8 @@ const fileRules: ReadonlyArray<FileRule> = [
     why: 'the workflow that runs the tests',
   },
   {
-    pattern: /^scripts\/ci\/(?:budget|run-tests|select-tests|shards|within)\.ts$/u,
+    pattern:
+      /^(?:scripts\/ci\/(?:budget|run-tests|select-tests|shards|within)|dev\/scripts\/workspace-packages)\.ts$/u,
     suites: allSuites,
     why: 'test selection and shard harness',
   },
@@ -141,10 +143,7 @@ const suiteFiles = (suite: Suite): ReadonlyArray<string> =>
     suite === 'browser' ? isBrowserTest(path) : !isBrowserTest(path),
   )
 
-const transpilers = {
-  ts: new Bun.Transpiler({ loader: 'ts' }),
-  tsx: new Bun.Transpiler({ loader: 'tsx' }),
-}
+const transpiler = new Bun.Transpiler({ loader: 'ts' })
 
 const relativeModuleLiteral = /['"`](\.{1,2}\/[^'"`\s]+\.(?:[cm]?[jt]sx?|json))['"`]/gu
 
@@ -153,121 +152,19 @@ const workspaceModuleLiteral =
 
 const siblingModuleLiteral = /['"`]([^'"`\s/]+\.[cm]?[jt]sx?)['"`]/gu
 
-const isWorkspaceSpecifier = (specifier: string) =>
-  specifier === '.' ||
-  specifier === '..' ||
-  specifier.startsWith('./') ||
-  specifier.startsWith('../') ||
-  specifier.startsWith('#') ||
-  specifier.startsWith('@harness/')
+let resolver: ReturnType<typeof workspaceResolver> | undefined
 
-type PackageExports = {
-  readonly directory: string
-  readonly name: string
-  readonly exports: Readonly<Record<string, string>>
-  readonly imports: Readonly<Record<string, string>>
-}
+const resolveImport = (path: string, specifier: string) => {
+  resolver ??= workspaceResolver(readWorkspacePackages(root))
 
-const isStringRecord = (value: unknown): value is Record<string, string> =>
-  typeof value === 'object' &&
-  value !== null &&
-  !Array.isArray(value) &&
-  Object.values(value).every((entry) => typeof entry === 'string')
-
-const loadWorkspacePackages = (): ReadonlyArray<PackageExports> => {
-  const packages: Array<PackageExports> = []
-
-  for (const manifestPath of new Bun.Glob('{apps,packages}/*/package.json').scanSync({
-    cwd: root,
-  })) {
-    const raw: unknown = JSON.parse(readFileSync(join(root, manifestPath), 'utf8'))
-
-    if (
-      typeof raw !== 'object' ||
-      raw === null ||
-      !('name' in raw) ||
-      typeof raw.name !== 'string'
-    ) {
-      continue
-    }
-
-    const exportsMap = 'exports' in raw && isStringRecord(raw.exports) ? raw.exports : {}
-    const importsMap = 'imports' in raw && isStringRecord(raw.imports) ? raw.imports : {}
-
-    packages.push({
-      directory: dirname(manifestPath),
-      name: raw.name,
-      exports: exportsMap,
-      imports: importsMap,
-    })
-  }
-
-  return packages
-}
-
-const workspacePackages = loadWorkspacePackages()
-
-const matchPattern = (entries: Readonly<Record<string, string>>, key: string) => {
-  for (const [from, to] of Object.entries(entries)) {
-    const [prefix, suffix] = from.split('*')
-
-    if (
-      suffix === undefined ? from === key : key.startsWith(prefix ?? '') && key.endsWith(suffix)
-    ) {
-      return to.replace('*', key.slice((prefix ?? '').length, key.length - (suffix ?? '').length))
-    }
-  }
-
-  return undefined
-}
-
-const resolveFilePath = (candidate: string): string | undefined => {
-  const extensions = ['', '.ts', '.tsx', '.js', '.jsx', '.json', '/index.ts', '/index.tsx']
-
-  for (const extension of extensions) {
-    const full = join(root, `${candidate}${extension}`)
-
-    if (existsSync(full) && !statSync(full).isDirectory()) {
-      return relative(root, full)
-    }
-  }
-
-  return undefined
-}
-
-const resolveFrom = (specifier: string, from: string): string | undefined => {
-  if (!isWorkspaceSpecifier(specifier)) {
-    return undefined
-  }
-
-  if (specifier.startsWith('.')) {
-    return resolveFilePath(join(dirname(from), specifier))
-  }
-
-  if (specifier.startsWith('#')) {
-    const home = workspacePackages.find(({ directory }) => from.startsWith(`${directory}/`))
-    const target = home ? matchPattern(home.imports, specifier) : undefined
-
-    return home && target ? resolveFilePath(join(home.directory, target)) : undefined
-  }
-
-  const home = workspacePackages.find(
-    ({ name }) => specifier === name || specifier.startsWith(`${name}/`),
-  )
-
-  const subpath = home
-    ? specifier === home.name
-      ? '.'
-      : `.${specifier.slice(home.name.length)}`
-    : undefined
-
-  const target = home && subpath ? matchPattern(home.exports, subpath) : undefined
-
-  return home && target ? resolveFilePath(join(home.directory, target)) : undefined
+  return resolver(path, specifier)
 }
 
 const explicitDependencies = new Map<string, ReadonlyArray<string>>([
-  ['apps/server/src/web-assets.ts', ['apps/web/src/main.ts', 'apps/web/src/dither-worker.ts']],
+  [
+    'apps/server/src/web-assets.ts',
+    ['apps/web/src/main.ts', 'apps/web/src/dither-worker.ts', 'apps/web/src/highlight-worker.ts'],
+  ],
 ])
 
 const dependencyCache = new Map<string, ReadonlyArray<string>>()
@@ -278,7 +175,6 @@ const scanDependencies = (path: string): ReadonlyArray<string> => {
   }
 
   const source = readFileSync(join(root, path), 'utf8').replace(/^#!.*\n/u, '\n')
-  const transpiler = path.endsWith('x') ? transpilers.tsx : transpilers.ts
   const imports = transpiler.scanImports(source).map((entry) => entry.path)
 
   const literals = [...source.matchAll(relativeModuleLiteral)].flatMap((match) =>
@@ -298,9 +194,11 @@ const scanDependencies = (path: string): ReadonlyArray<string> => {
 
   return [
     ...[...imports, ...literals].flatMap((specifier) => {
-      const target = resolveFrom(specifier, path)
+      const target = resolveImport(path, specifier)
 
-      return target !== undefined && isWorkspaceModule(target) ? [target] : []
+      return target !== undefined && isWorkspaceModule(target) && existsSync(join(root, target))
+        ? [target]
+        : []
     }),
     ...named,
     ...(explicitDependencies.get(path) ?? []),
@@ -326,11 +224,7 @@ const reachableFrom = (entries: ReadonlyArray<string>) => {
   const pending = [...entries]
 
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-    if (
-      seen.has(next) ||
-      !existsSync(join(root, next)) ||
-      statSync(join(root, next)).isDirectory()
-    ) {
+    if (seen.has(next)) {
       continue
     }
 
@@ -464,29 +358,4 @@ export const changedSince = (base: string): ReadonlyArray<string> => {
     .toString()
     .split('\0')
     .filter((line) => line !== '')
-}
-
-if (import.meta.main) {
-  const suite = process.argv[2]
-
-  if (suite !== 'core' && suite !== 'browser') {
-    throw new Error('Usage: select-tests.ts <core|browser> [output]')
-  }
-
-  const base = process.env.SELECT_BASE_SHA
-
-  const selection = selectTests(
-    suite,
-    base === undefined || base === '' ? undefined : changedSince(base),
-  )
-
-  const output = process.argv[3]
-
-  if (output !== undefined) {
-    await Bun.write(output, `${selection.files.join('\n')}\n`)
-  }
-
-  console.log(
-    `${suite}: ${selection.mode} - ${String(selection.files.length)} file(s) - ${selection.reason}`,
-  )
 }

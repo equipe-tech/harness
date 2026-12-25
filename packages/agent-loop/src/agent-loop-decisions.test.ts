@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { InputId, ResponseId, RunId } from '@harness/contracts/ids'
+import { InputId, ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { Delivery, ThreadEventData } from '@harness/contracts/thread-event'
 import { Deferred, Effect, Fiber, FileSystem, Stream } from 'effect'
 
@@ -179,3 +179,48 @@ test.each([
     })
   },
 )
+
+test('reports the output limit when the only queued input waits for its own agent run', async () => {
+  const provider = scriptedProvider([
+    () => Stream.make(assistantText('partial'), responseEnded('Length')),
+  ])
+
+  const { result, events } = await runWithLoop(
+    provider.layer,
+    [],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'first input', 'Interrupt')
+
+      yield* loop.submit(
+        thread,
+        'agent input',
+        'FollowUp',
+        InputId.make('received'),
+        [],
+        undefined,
+        undefined,
+        [],
+        { thread: ThreadId.make('other'), request: InputId.make('request'), kind: 'Request' },
+      )
+
+      const result = yield* Effect.result(loop.run(thread, 'NonAgent'))
+
+      return { result, events: yield* store.read(thread) }
+    }),
+  )
+
+  expect(provider.requests).toHaveLength(1)
+
+  expect(events.at(-1)).toMatchObject({
+    _tag: 'RunEnded',
+    failure: { reason: 'OutputLimitReached' },
+  })
+
+  expect(result).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ProviderError', reason: 'OutputLimitReached' },
+  })
+})
