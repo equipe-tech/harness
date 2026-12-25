@@ -35,11 +35,13 @@ bun run test
 `unimported.ts` also reports an export that only tests use and its own module never calls.
 Both checks read source text, so they follow the formatter's layout and compare production files and test files separately.
 
+[`verified-tree.ts`](../../scripts/ci/verified-tree.ts) runs those steps and records a pass in `.cache/verified-trees`. The record covers the bytes on disk of every file that Git does not ignore, the ignored sources in the workspace, the commands, the Bun version, and the installed packages. Verifying the same content again, including after a commit, prints that the files already passed. The pre-push hook uses the same record and prints the same `ok` line for a recorded pass and a new one. A failure, or a file that changes during the run, records nothing, even when the file gets its old content back. A record that cannot be read or saved prints a warning and never changes the result. CI ignores the records. Set `HARNESS_FRESH_CHECKS=1` to run the steps again.
+
 `bun run test` runs [`scripts/ci/run-tests.ts`](../../scripts/ci/run-tests.ts), which pre-bundles the database and cell workers into a disposable directory once and then runs every `*.test.ts` file in parallel workers, isolates modules per file, and runs in random order. Pass `core` or `browser` (plus shard indices) to run one suite with JUnit output, or pass `bun test` arguments directly.
 [`bunfig.toml`](../../bunfig.toml) loads [`dev/scripts/test-environment.ts`](../scripts/test-environment.ts), which removes `HARNESS_DATABASE` and `HARNESS_PORT` before each test file and routes worker URLs to the pre-bundled files when present. A shell inside a Harness thread inherits both variables, and a spawned CLI or server would otherwise reach the live database and server instead of its temporary home.
 No suite retries a failed test.
 
-Run `bun run check:changed` during local iteration to run `scripts/verify.sh` plus only the `core` and `browser` test files reached by changes since `origin/next`. Passing results are cached in `.cache/check-changed.json` by a SHA-256 fingerprint of the working tree; pass `--no-cache` to bypass it.
+Run `bun run check:changed` during local iteration to run `scripts/verify.sh` plus only the `core` and `browser` test files reached by changes since `origin/next`. Passing results are cached in `.cache/check-changed.json` by a SHA-256 fingerprint of the working tree; pass `--no-cache` to bypass it and the recorded verification.
 
 Run `bun run test:native` to build the optional [native executable](GETTING_STARTED.md#build-the-native-cli-and-server) and exercise the [CLI suite](../../apps/cli/src/main.test.ts) against it. The suite copies the executable and its runtime directory into a temporary directory with spaces in its name. The normal test command uses the source bundle.
 
@@ -224,7 +226,7 @@ The [setup action](../../.github/actions/setup/action.yml) installs the Bun rele
 
 - `pre-commit` lints and formats the staged files, fixes what it can, and stages the fixes.
 - `commit-msg` checks Conventional Commits through [`commitlint.config.cjs`](../../commitlint.config.cjs).
-- `pre-push` runs [`pre-push.ts`](../../scripts/hooks/pre-push.ts): the secret scan of the pushed commits, `bun run verify`, and the `core` and `browser` tests reached by changes since `origin/next`. It stops after the first stage that fails: scan and verify, then `core`, then `browser`.
+- `pre-push` runs [`pre-push.ts`](../../scripts/hooks/pre-push.ts): the secret scan of the pushed commits, `bun run verify` unless the same files already passed, and the `core` and `browser` tests reached by changes since `origin/next`. It stops after the first stage that fails: scan and verify, then `core`, then `browser`.
 
 Never bypass hooks or commit with a red gate.
 The local secret scan skips with a hint when `gitleaks` is not installed.
