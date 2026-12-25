@@ -55,6 +55,8 @@ export const migrateThreadStorage = Effect.fnUntraced(function* (sql: SqlClient.
       OR (project IS NULL AND cwd = project_directories.path)
   )`
 
+  yield* sql`DELETE FROM project_directories WHERE ${unusedDirectory}`
+
   yield* sql`
     CREATE TRIGGER IF NOT EXISTS forget_project_directory AFTER DELETE ON threads
     BEGIN
