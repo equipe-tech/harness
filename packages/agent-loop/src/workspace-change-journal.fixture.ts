@@ -13,7 +13,7 @@ export type ReadChanges = NonNullable<
   Effect.Success<ReturnType<typeof serverDatabase>>
 >['workspaceChanges']
 
-const seedCatalog = Effect.gen(function* () {
+export const seedCatalog = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
   using seed = new Database(filename)
