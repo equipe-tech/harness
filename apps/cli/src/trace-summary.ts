@@ -20,7 +20,6 @@ const decodeLine = Schema.decodeUnknownOption(TraceLine)
 const decodeRecovery = Schema.decodeUnknownOption(WorkspaceRecovery, { onExcessProperty: 'error' })
 
 const topCommandCount = 5
-const commandTextWidth = 80
 const childGroups: ReadonlyArray<ChildGroup> = ['command', 'provider', 'inhibitor', 'other']
 
 const recordTime = (record: TraceRecord) => (record._tag === 'Span' ? record.startedAt : record.at)
@@ -162,7 +161,7 @@ const commandTable = (
 ) => [
   title,
   ...table(
-    ['CPU', 'PEAK RSS', 'EXIT', 'THREAD', 'TOOL CALL', 'CMD'],
+    ['CPU', 'PEAK RSS', 'EXIT', 'THREAD', 'TOOL CALL'],
     commands
       .toSorted((a, b) => rank(b) - rank(a))
       .slice(0, topCommandCount)
@@ -172,7 +171,6 @@ const commandTable = (
         exit(span),
         textAttribute(span, 'threadId'),
         textAttribute(span, 'toolCallId'),
-        terminalCell(textAttribute(span, 'cmd')).slice(0, commandTextWidth),
       ]),
   ),
 ]
