@@ -1,4 +1,4 @@
-import { constants, Database } from 'bun:sqlite'
+import { Database } from 'bun:sqlite'
 import type { SQLQueryBindings } from 'bun:sqlite'
 
 import { projectionIntervalMs, serializeSqlError } from './database-protocol.ts'
@@ -47,11 +47,6 @@ const isBusyError = (cause: unknown): boolean => {
   return typeof errno === 'number' && ((errno & 0xff) === 5 || (errno & 0xff) === 6)
 }
 
-const pause = (ms: number) =>
-  new Promise<void>((resolve) => {
-    setTimeout(resolve, ms)
-  })
-
 const enableWal = async (db: Database, busyTimeoutMs: number) => {
   const deadline = performance.now() + busyTimeoutMs
 
@@ -69,30 +64,15 @@ const enableWal = async (db: Database, busyTimeoutMs: number) => {
         throw error
       }
 
-      await pause(10)
+      await Bun.sleep(10)
     }
   }
 
   db.run(`PRAGMA busy_timeout = ${busyTimeoutMs}`)
 }
 
-const createConnection = ({ filename, readonly }: WorkerInit): Database => {
-  if (filename.startsWith('file:')) {
-    const flags =
-      constants.SQLITE_OPEN_URI |
-      (readonly
-        ? constants.SQLITE_OPEN_READONLY
-        : constants.SQLITE_OPEN_READWRITE | constants.SQLITE_OPEN_CREATE)
-
-    return new Database(filename, flags)
-  }
-
-  return new Database(filename, {
-    readonly,
-    readwrite: !readonly,
-    create: !readonly,
-  })
-}
+const createConnection = ({ filename, readonly }: WorkerInit) =>
+  new Database(filename, { readonly, readwrite: !readonly, create: !readonly })
 
 const openDatabase = async (init: WorkerInit): Promise<Database> => {
   const busyTimeoutMs = init.readonly ? readerBusyTimeoutMs : writerBusyTimeoutMs
@@ -142,7 +122,7 @@ const beginImmediate = async (db: Database) => {
 
         attempt += 1
 
-        await pause(delayMs)
+        await Bun.sleep(delayMs)
       }
     }
   } finally {
@@ -211,19 +191,12 @@ const executeRows = async (
   return queryRows(db, text, params, safeIntegers)
 }
 
-const executeValues = async (
+const executeValues = (
   db: Database,
-  readonly: boolean,
   text: string,
   params: ReadonlyArray<unknown>,
   safeIntegers: boolean,
-): Promise<ReadonlyArray<ReadonlyArray<unknown>>> => {
-  if (!readonly && params.length === 0 && text.trim() === 'BEGIN IMMEDIATE') {
-    await beginImmediate(db)
-
-    return []
-  }
-
+): ReadonlyArray<ReadonlyArray<unknown>> => {
   const statement = db.query<object, Array<SQLQueryBindings>>(text)
 
   statement.safeIntegers(safeIntegers)
@@ -396,13 +369,7 @@ const dispatchRequest = async (request: WorkerRequest): Promise<WorkerResponse> 
       return {
         id: request.id,
         _tag: 'Values',
-        value: await executeValues(
-          db,
-          init.readonly,
-          request.text,
-          request.params,
-          request.safeIntegers,
-        ),
+        value: executeValues(db, request.text, request.params, request.safeIntegers),
       }
     case 'TaskProgress':
     case 'WorkspaceSnapshot':
