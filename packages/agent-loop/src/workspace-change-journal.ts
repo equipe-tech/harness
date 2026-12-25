@@ -214,31 +214,26 @@ export const installWorkspaceJournal = Effect.fnUntraced(function* (sql: SqlClie
   return yield* coverage(sql, signature)
 })
 
-const readChanges = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  cursor: WorkspaceCheckpoint,
-  after?: WorkspaceCheckpoint,
-): Effect.fn.Return<Batch['changes'], SqlError> {
+export const changedKeysSql = `
+  SELECT kind, id, count(*) AS occurrences FROM workspace_changes
+  WHERE sequence > ? AND sequence <= ?
+  GROUP BY kind, id ORDER BY min(sequence)
+`
+
+export const replayDistance = (cursor: WorkspaceCheckpoint, after?: WorkspaceCheckpoint) => {
   if (!isCursor(after) || after.epoch !== cursor.epoch) {
     return null
   }
 
   const distance = cursor.sequence - after.sequence
 
-  if (distance < 0 || distance > retention) {
-    return null
-  }
+  return distance < 0 || distance > retention ? null : distance
+}
 
-  if (distance === 0) {
-    return []
-  }
-
-  const rows = yield* sql`
-    SELECT kind, id, count(*) AS occurrences FROM workspace_changes
-    WHERE sequence > ${after.sequence} AND sequence <= ${cursor.sequence}
-    GROUP BY kind, id ORDER BY min(sequence)
-  `
-
+export const completeChanges = (
+  rows: ReadonlyArray<unknown>,
+  distance: number,
+): Batch['changes'] => {
   const changes: Array<typeof Change.Type> = []
   let count = 0
 
@@ -253,6 +248,26 @@ const readChanges = Effect.fnUntraced(function* (
   }
 
   return count === distance ? changes : null
+}
+
+const readChanges = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  cursor: WorkspaceCheckpoint,
+  after?: WorkspaceCheckpoint,
+): Effect.fn.Return<Batch['changes'], SqlError> {
+  const distance = replayDistance(cursor, after)
+
+  if (distance === null) {
+    return null
+  }
+
+  if (distance === 0) {
+    return []
+  }
+
+  const rows = yield* sql.unsafe(changedKeysSql, [cursor.sequence - distance, cursor.sequence])
+
+  return completeChanges(rows, distance)
 })
 
 export const workspaceChanges =

@@ -163,3 +163,38 @@ test('retries a failed activity read and a projection assembled across an owner 
 
   expect(Effect.runSync(project(owned)).threads[0]?.lastActivityAt).toBe(35)
 })
+
+test('an unchanged row keeps its summary until its evidence depends on another owner interval', () => {
+  const owner = { running: new Set([local]), revision: 1 }
+  const ended = ThreadId.make('ended')
+  const endedRow = { ...activeRow, id: ended }
+  const failed: ActiveThreadActivity = { ...running, status: 'Failed', evidence: 'History' }
+
+  const current = new Map<ThreadId, ActiveThreadActivity>([
+    [local, { ...running, evidence: 'LocalOwner' }],
+    [ended, failed],
+  ])
+
+  const { project } = makeWorkspaceProjectionCache(
+    noMeterSources,
+    () => Effect.succeed(current),
+    1024,
+    owner,
+  )
+
+  const statuses = (...rows: Array<WorkspaceThreadRow>) =>
+    Effect.runSync(project(snapshot(...rows))).threads.map(({ status }) => status)
+
+  expect(statuses(activeRow, endedRow)).toEqual(['Running', 'Failed'])
+
+  current.set(local, { ...running, status: 'Waiting' })
+
+  current.set(ended, { ...failed, status: 'Waiting' })
+
+  expect(statuses(activeRow, endedRow)).toEqual(['Running', 'Failed'])
+
+  owner.revision += 1
+
+  expect(statuses(activeRow, endedRow)).toEqual(['Waiting', 'Failed'])
+  expect(statuses(activeRow, { ...endedRow })).toEqual(['Waiting', 'Waiting'])
+})

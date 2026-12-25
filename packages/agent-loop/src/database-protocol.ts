@@ -87,6 +87,33 @@ export type WorkspaceSnapshotData = {
   readonly rows: ReadonlyArray<WorkspaceThreadRow>
 }
 
+export type WorkspaceBaseCursor = {
+  readonly schema: number
+  readonly checkpoint: WorkspaceCheckpoint
+}
+
+export type WorkspaceStamps = {
+  readonly stamp: string | null
+  readonly activeStamp: string | null
+  readonly revision?: string | undefined
+}
+
+export type WorkspaceSnapshotReply = {
+  readonly _tag: 'WorkspaceSnapshot'
+  readonly stamps: WorkspaceStamps
+  readonly value: WorkspaceSnapshotData | null
+  readonly size: { readonly schema: number; readonly bytes: number } | null
+}
+
+export type WorkspaceChangesReply = {
+  readonly _tag: 'WorkspaceChanges'
+  readonly stamps: WorkspaceStamps
+  readonly checkpoint: WorkspaceCheckpoint
+  readonly changed: ReadonlyArray<string>
+  readonly starts: ReadonlyArray<WorkspaceStartRow>
+  readonly rows: ReadonlyArray<WorkspaceThreadRow>
+}
+
 export type WorkerInit = {
   readonly _tag: 'Init'
   readonly filename: string
@@ -134,6 +161,7 @@ export type WorkerRequest =
   | {
       readonly _tag: 'WorkspaceSnapshot'
       readonly stamp: string | null
+      readonly after: WorkspaceBaseCursor | null
       readonly id: number
     }
 
@@ -182,12 +210,8 @@ export type WorkerSuccess =
       readonly _tag: 'Append'
       readonly value: ReadonlyArray<AppendResult>
     }
-  | {
-      readonly id: number
-      readonly _tag: 'WorkspaceSnapshot'
-      readonly stamp: string | null
-      readonly value: WorkspaceSnapshotData | null
-    }
+  | (WorkspaceSnapshotReply & { readonly id: number })
+  | (WorkspaceChangesReply & { readonly id: number })
 
 export type WorkerResponse =
   | WorkerSuccess
