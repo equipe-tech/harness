@@ -9,7 +9,7 @@ while read -r action group; do
   [ "$action" = watch ] && groups="$groups $group"
 done
 for group in $groups; do
-  kill -KILL -- "-$group" 2>/dev/null
+  kill -s KILL -- "-$group" 2>/dev/null
 done
 rm -rf -- "$1"
 `
