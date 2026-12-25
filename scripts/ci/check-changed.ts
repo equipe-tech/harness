@@ -141,6 +141,11 @@ const main = async () => {
     }
   }
 
+  const selections = allSuites.map((suite) => ({
+    suite,
+    files: selectTests(suite, changed).files,
+  }))
+
   const results = [
     await runCheck('verify', ['bash', 'scripts/verify.sh'], {
       cwd: root,
@@ -148,9 +153,7 @@ const main = async () => {
     }),
   ]
 
-  for (const suite of allSuites) {
-    const { files } = selectTests(suite, changed)
-
+  for (const { suite, files } of selections) {
     if (files.length === 0) {
       results.push({ label: `${suite} (skipped - 0 files)`, exitCode: 0, output: '' })
 
