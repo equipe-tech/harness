@@ -5,6 +5,32 @@ export const ReportSchemaUpdate = Context.Reference<(updating: boolean) => Effec
   { defaultValue: () => () => Effect.void },
 )
 
+const readLimit = '30 seconds'
+
+const readFile = (filename: string) =>
+  Effect.gen(function* () {
+    const reader = yield* Effect.acquireRelease(
+      Effect.try(() =>
+        Bun.spawn(['/bin/cat', filename], {
+          env: {},
+          stdin: 'ignore',
+          stdout: 'ignore',
+          stderr: 'ignore',
+        }),
+      ),
+      (process) => Effect.sync(() => process.kill('SIGKILL')),
+    )
+
+    reader.unref()
+
+    yield* Effect.promise(() => reader.exited)
+  }).pipe(Effect.scoped, Effect.timeout(readLimit), Effect.ignore)
+
+export const ReadSavedHistory = Context.Reference<(filename: string) => Effect.Effect<void>>(
+  'harness/ReadSavedHistory',
+  { defaultValue: () => readFile },
+)
+
 export const reportUpdate = Effect.fnUntraced(function* <A, E, R>(update: Effect.Effect<A, E, R>) {
   const report = yield* ReportSchemaUpdate
   let reported = false

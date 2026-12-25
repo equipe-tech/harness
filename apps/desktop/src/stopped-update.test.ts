@@ -228,7 +228,7 @@ let observed: Awaited<ReturnType<typeof observe>>
 
 beforeAll(async () => {
   observed = await observe()
-})
+}, 40_000)
 
 const intact = { integrity: [['ok']], events: history }
 
