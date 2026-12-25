@@ -1,5 +1,5 @@
 import { pendingThreadWaits } from '@harness/agent-loop/thread-coordination'
-import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
+import { ThreadReadPolicy } from '@harness/agent-loop/thread-database'
 import { isQueuedInput } from '@harness/agent-loop/thread-projections'
 import { consumedThreadWaits } from '@harness/agent-loop/thread-requests'
 import type { RequestOutcome, ThreadRequest } from '@harness/agent-loop/thread-requests'
@@ -16,10 +16,10 @@ import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect } from 'effect'
-import { SqlClient } from 'effect/sql'
+import type { SqlClient } from 'effect/sql'
 
 import { delivered } from './request-delivery.ts'
-import { notificationId, requestedEvent, requestSources } from './request-intent.ts'
+import { notificationId, requestedEvent } from './request-intent.ts'
 
 const requestIndex = (events: ReadonlyArray<ThreadEvent>) => {
   const intents = new Map<InputId, ThreadRequest>()
@@ -90,7 +90,7 @@ const requestEvents = (sql: SqlClient.SqlClient, source: ThreadId) => {
   `.pipe(Effect.flatMap((rows) => readHistoryRows(rows, 0)))
 }
 
-const senderSettled = (sql: SqlClient.SqlClient, source: ThreadId) =>
+export const senderSettled = (sql: SqlClient.SqlClient, source: ThreadId) =>
   requestEvents(sql, source).pipe(
     Effect.map(
       ({ events }) =>
@@ -100,13 +100,5 @@ const senderSettled = (sql: SqlClient.SqlClient, source: ThreadId) =>
         ),
     ),
     Effect.orElseSucceed(() => false),
+    Effect.provideService(ThreadReadPolicy, () => 'Wait'),
   )
-
-export const unsettledSenders = (database: string) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient
-
-    return yield* Effect.filter(yield* requestSources(sql), ({ source }) =>
-      Effect.map(senderSettled(sql, source), (settled) => !settled),
-    )
-  }).pipe(Effect.provide(threadDatabaseReader(database)))

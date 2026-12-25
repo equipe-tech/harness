@@ -174,6 +174,12 @@ const waited = (content: string): ThreadEventData => ({
   outcome: { _tag: 'Completed', content },
 })
 
+const longResult = JSON.stringify({
+  request: 'sent',
+  status: 'completed',
+  answer: 'x'.repeat(4096),
+})
+
 const settledHistories: ReadonlyArray<ReadonlyArray<ThreadEventData>> = [
   [sent(false), closed, ended],
   [sent(true), closed, ended, skipped],
@@ -224,11 +230,20 @@ test('startup reads the complete history only of senders with unfinished or unre
 
       yield* Effect.forEach(settledHistories, seed)
 
+      const compressed = yield* seed([sent(true), ...wait, closed, waited(longResult), ended])
       const unsettled = yield* Effect.forEach(unsettledHistories, seed)
       const unreadable = yield* seed([sent(false), closed, ended])
       const db = new Database(database)
 
       try {
+        expect(
+          db
+            .query(
+              'SELECT sequence FROM thread_events WHERE thread_id = ? AND output_zstd NOT NULL',
+            )
+            .values(compressed),
+        ).toEqual([[5]])
+
         db.run('INSERT INTO thread_events(thread_id, sequence, payload) VALUES (?, 4, ?)', [
           unreadable,
           '{"_tag":"RunEnded"',

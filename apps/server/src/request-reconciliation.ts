@@ -1,17 +1,18 @@
 import { inputRun } from '@harness/agent-loop/run-cancellation'
-import { ThreadReadPolicy } from '@harness/agent-loop/thread-database'
+import { threadDatabaseReader, ThreadReadPolicy } from '@harness/agent-loop/thread-database'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Effect, Option, Queue, Schedule, Schema, Semaphore } from 'effect'
+import { Context, Effect, Layer, Option, Queue, Schedule, Schema, Semaphore } from 'effect'
+import { SqlClient } from 'effect/sql'
 
 import { waitingForAgent } from './agent-delivery.ts'
 import { makeRequestDelivery, trackRequest } from './request-delivery.ts'
 import type { Delivery, DeliveryServices } from './request-delivery.ts'
-import { notificationId, notificationTarget } from './request-intent.ts'
+import { notificationId, notificationTarget, requestSources } from './request-intent.ts'
 import type { Policy } from './request-intent.ts'
-import { senderRequests, unsettledSenders } from './sender-requests.ts'
+import { senderRequests, senderSettled } from './sender-requests.ts'
 
 const backoff = Schedule.min([Schedule.exponential('250 millis'), Schedule.spaced('30 seconds')])
 
@@ -122,11 +123,14 @@ export const makeRequestTracker = Effect.fnUntraced(function* (
     active.delete(request)
   }, Effect.scoped)
 
-  const senders = yield* unsettledSenders(database).pipe(
-    Effect.provideService(ThreadReadPolicy, () => 'Wait'),
-  )
+  const reader = yield* Layer.build(threadDatabaseReader(database))
+  const sql = Context.get(reader, SqlClient.SqlClient)
 
-  for (const { source, project } of senders) {
+  for (const { source, project } of yield* requestSources(sql)) {
+    if (yield* senderSettled(sql, source)) {
+      continue
+    }
+
     const restore = restoreSender(source, project, policy, store, services, register).pipe(
       Effect.provideService(ThreadReadPolicy, () => 'Wait'),
       Effect.tapError(({ operation }) =>

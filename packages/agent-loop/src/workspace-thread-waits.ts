@@ -42,9 +42,10 @@ export const threadWaitSequences = (sql: SqlClient.SqlClient, id: Statement.Frag
   WITH waits AS MATERIALIZED (${waitCalls(sql, id, sql`0`, waitIndex(sql))})
   SELECT sequence FROM waits
   UNION ALL
-  SELECT step.sequence FROM thread_events step ${waitIndex(sql)}
+  SELECT step.sequence FROM waits CROSS JOIN thread_events step ${waitIndex(sql)}
   WHERE step.thread_id = ${id} AND ${indexed(sql, sql`step.payload`)}
-    AND ${callId(sql, sql`step.payload`)} IN (SELECT call FROM waits)
+    AND ${callId(sql, sql`step.payload`)} = waits.call
+    AND json_extract(step.payload, '$.runId') = waits.run
 `
 
 export const workspaceWaitSequences = (
