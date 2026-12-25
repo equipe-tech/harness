@@ -68,16 +68,18 @@
   padding-inline-start: calc(2 * var(--space-2) + var(--control-icon));
 }
 
-.thread-item:has(> .thread-pick[aria-pressed='true']) > .thread-row {
+.thread-item:has(> .thread-pick[data-selecting][aria-pressed='true']) > .thread-row {
   background: var(--state-selected);
 }
 
-.thread-item:has(> .thread-pick[data-selecting][aria-pressed='false']) > .thread-row[aria-current] {
+.thread-item:has(> .thread-pick[data-selecting][aria-pressed='false'])
+  > .thread-row[aria-current='true'] {
   background: none;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .thread-item:has(> .thread-pick[aria-pressed='false']) > .thread-row[aria-current]:hover {
+  .thread-item:has(> .thread-pick[data-selecting][aria-pressed='false'])
+    > .thread-row[aria-current='true']:hover {
     background: var(--state-hover);
   }
 
@@ -92,6 +94,7 @@
   .thread-item:has(> .thread-pick[data-selecting])
     > .thread-row
     > :is(.icon, .thread-status):first-child {
+    display: grid;
     visibility: hidden;
   }
 }

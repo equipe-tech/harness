@@ -9,7 +9,11 @@
 
 .sidebar-groups {
   flex: none;
+  grid-auto-rows: max-content;
+  max-height: 60%;
   padding: var(--space-3);
+  overflow-y: auto;
+  scrollbar-width: thin;
   border-radius: var(--rounded-lg);
   background: var(--state-hover);
   font-size: var(--type-mini-size);
