@@ -4,7 +4,7 @@ import { beforeAll, expect, test } from 'bun:test'
 import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 
-import { denseExcerpt, splitText } from './dense-excerpt.ts'
+import { contextOf, denseExcerpt, splitText } from './dense-excerpt.ts'
 import { sequenced } from './thread-events.test-utils.ts'
 import { makeThreadLog } from './thread-log.ts'
 
@@ -21,6 +21,7 @@ const hostile = {
   vowelSigns: 'a\u19B0'.repeat(50_000),
   oneToken: `${'x'.repeat(200_000)} tide`,
   sentences: 'tide. '.repeat(50_000),
+  wideLetters: '𝒕𝒊𝒅𝒆𝒔'.repeat(20_000),
 }
 
 test.each(Object.entries(hostile))('bounds the work for a record made of %s', (_, text) => {
@@ -31,9 +32,10 @@ test.each(Object.entries(hostile))('bounds the work for a record made of %s', (_
   db.run("CREATE VIRTUAL TABLE places USING fts5vocab(entries, 'instance')")
 
   const insert = db.prepare('INSERT INTO entries(body) VALUES (?)')
-  const pieces = splitText(text.replaceAll('\0', ' '), 96)
+  const pieces = splitText(text.replaceAll('\0', ' '))
+  const contexts = pieces.map((_, i) => contextOf(pieces, i).text)
 
-  pieces.forEach((piece) => insert.run(piece))
+  contexts.forEach((context) => insert.run(context))
 
   const [largest] = db
     .query<{ tokens: number }, []>(
@@ -41,8 +43,9 @@ test.each(Object.entries(hostile))('bounds the work for a record made of %s', (_
     )
     .all()
 
-  expect(largest?.tokens).toBeLessThanOrEqual(96)
-  expect(pieces.length).toBeLessThanOrEqual(Math.ceil(text.length / 96))
+  expect(pieces.length).toBeLessThanOrEqual(Math.ceil(text.length / 56))
+  expect(largest?.tokens).toBeLessThanOrEqual(198)
+  expect(Math.max(...contexts.map((context) => context.length))).toBeLessThanOrEqual(396)
   expect(denseExcerpt(`${text} tide`, ['tide'])).toContain('tide')
 })
 
@@ -68,22 +71,6 @@ test('prefers words close together over the same words at both ends of a passage
   expect(denseExcerpt(text, ['tide', 'harbor'])).toContain('The tide leaves the harbor')
 })
 
-test('shows both ends of a match that is longer than a passage', () => {
-  const match = `tide\u0903${' '.repeat(3000)}harbor`
-  const text = `${'sand '.repeat(500)}${`${match} reef `.repeat(600)}${'sand '.repeat(500)}`
-  const excerpt = denseExcerpt(text, ['tide\u0903harbor'])
-
-  expect(excerpt).toContain(match)
-  expect(excerpt.length).toBeLessThan(40_000)
-})
-
-test('ignores the end of a long word that looks like a search word after a cut', () => {
-  const sand = 'sand '.repeat(600)
-  const text = `${'x'.repeat(192)}tide ${sand}The real tide. ${sand}${'tide '.repeat(600)}`
-
-  expect(denseExcerpt(text, ['tide'])).toContain('The real tide.')
-})
-
 const search = async (text: string, words: string) => {
   const events = sequenced([
     {
@@ -104,6 +91,83 @@ const search = async (text: string, words: string) => {
 
   return page.events[0]?.text
 }
+
+const parts = (count: number) =>
+  Array.from({ length: count }, (_, i) => String.fromCodePoint(97 + (i % 26))).join('\u0903')
+
+const far = `tide\u0903${' '.repeat(3000)}harbor`
+
+const longMatches: Array<[string, string, string, string]> = [
+  [
+    '30 parts, repeated',
+    `${'sand '.repeat(500)}${`${parts(30)} `.repeat(2000)}`,
+    parts(30),
+    parts(20),
+  ],
+  [
+    '30 parts, once',
+    `${'a reef '.repeat(2000)}${parts(30)} ${'a reef '.repeat(2000)}`,
+    parts(30),
+    parts(20),
+  ],
+  [
+    '30 parts, cut by a sentence start before it',
+    `${'sand '.repeat(500)}${`Reef. ${'sand '.repeat(12)}${parts(30)} `.repeat(600)}`,
+    parts(30),
+    parts(8),
+  ],
+  [
+    '30 parts and an ordinary word',
+    `${'tide '.repeat(2000)}${parts(30)} ${'tide '.repeat(2000)}`,
+    `${parts(30)} tide`,
+    `tide ${parts(6)}`,
+  ],
+  [
+    'parts far apart, repeated',
+    `${far} reef `.repeat(600),
+    'tide\u0903harbor',
+    'tide\u0903…harbor',
+  ],
+  [
+    'parts far apart, once',
+    `${'tide reef '.repeat(2000)}${far} ${'tide reef '.repeat(2000)}`,
+    'tide\u0903harbor',
+    'tide\u0903…harbor',
+  ],
+  [
+    '1,500 letters',
+    `${'sand '.repeat(500)}${`${'q'.repeat(1500)} reef `.repeat(600)}`,
+    'q'.repeat(1500),
+    'q'.repeat(32),
+  ],
+]
+
+test.each(longMatches)(
+  'previews a long match without clipping it: %s',
+  async (_, text, word, shown) => {
+    const preview = await search(text, word)
+
+    expect(preview).toContain(shown)
+    expect(preview).not.toContain('[excerpt omitted]')
+    expect(preview?.length).toBeLessThanOrEqual(400)
+  },
+)
+
+test.each([66, 132, 150, 199])(
+  'ignores the end of a word of %i more letters that looks like the search word',
+  (letters) => {
+    const long = `${'x'.repeat(letters)}tide `
+    const text = `${long.repeat(200)}The real tide. ${'sand '.repeat(600)}`
+
+    expect(denseExcerpt(text, ['tide'])).toContain('The real tide.')
+  },
+)
+
+test('ignores the end of a long word when a cut falls next to its accent', () => {
+  const long = `${'x'.repeat(46)}\u0301tide sand sand sand `
+
+  expect(denseExcerpt(`${long.repeat(120)}The real tide.`, ['tide'])).toContain('The real tide.')
+})
 
 test.each([
   [512, 6000, '…tide tide'],

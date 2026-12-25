@@ -1,18 +1,41 @@
 import { Database } from 'bun:sqlite'
 
-export const splitText = (text: string, size: number) =>
-  text.match(new RegExp(`[^]{1,${size}}[\\p{L}\\p{N}\\p{Co}]{0,96}`, 'gu')) ?? []
+const excerptLimit = 396
+const token = String.raw`\p{L}\p{N}\p{Co}\u0300-\u0331`
+const piece = new RegExp(`[^]{1,56}[${token}]{0,10}`, 'gu')
+const wordStart = new RegExp(`^[${token}]+`, 'u')
+const wordEnd = new RegExp(`[${token}]$`, 'u')
+const gap = new RegExp(`[^${token}]{3,}|[\\u0300-\\u0331]{3,}`, 'gu')
 
-const passageExcerpt = (text: string, words: ReadonlyArray<string>, size: number) => {
+export const splitText = (text: string) => text.match(piece) ?? []
+
+export const contextOf = (pieces: ReadonlyArray<string>, passage: number) => {
+  const wide = { start: Math.max(0, passage - 1), end: passage + 4 }
+  const fits = pieces.slice(wide.start, wide.end).join('').length <= excerptLimit
+  const { start, end } = fits ? wide : { start: passage, end: passage + 3 }
+  const text = pieces.slice(start, end).join('')
+  const startsInWord = wordEnd.test(pieces[start - 1] ?? '')
+
+  return {
+    text: (startsInWord ? text.replace(wordStart, '') : text).trim(),
+    mark: (excerpt: string) => {
+      const lead = start > 0 && !excerpt.startsWith('…') ? '…' : ''
+      const tail = end < pieces.length && !excerpt.endsWith('…') ? '…' : ''
+
+      return `${lead}${excerpt}${tail}`
+    },
+  }
+}
+
+const passageExcerpt = (text: string, words: ReadonlyArray<string>) => {
   using db = new Database(':memory:')
 
   db.run("CREATE VIRTUAL TABLE passages USING fts5(body, tokenize='unicode61 remove_diacritics 2')")
 
   const insert = db.prepare('INSERT INTO passages(body) VALUES (?)')
-  const pieces = splitText(text, size)
-  const quoted = words.map((word) => `"${word}"`)
+  const pieces = splitText(text)
 
-  db.transaction(() => pieces.forEach((piece, i) => insert.run(piece + (pieces[i + 1] ?? ''))))()
+  db.transaction(() => pieces.forEach((_, i) => insert.run(pieces.slice(i, i + 3).join(''))))()
 
   const ranked = db.query<{ id: number }, [string, number | bigint, number]>(
     `SELECT p.rowid AS id FROM json_each(?) w CROSS JOIN passages p
@@ -26,20 +49,15 @@ const passageExcerpt = (text: string, words: ReadonlyArray<string>, size: number
   )
 
   const excerpts: Array<string> = []
-  const choices = words.length > 1 ? 8 : 1
+  const choices = words.length > 1 ? 4 : 1
 
-  for (const { id } of ranked.all(JSON.stringify(quoted), 0, pieces.length)) {
-    const start = Math.max(0, id - 2)
-    const context = pieces.slice(start, id + 2)
-    const { lastInsertRowid } = insert.run(context.join('').trim())
-    const found = snippet.get(quoted.join(' OR '), lastInsertRowid)
+  for (const { id } of ranked.all(JSON.stringify(words), 0, pieces.length)) {
+    const context = contextOf(pieces, id - 1)
+    const { lastInsertRowid } = insert.run(context.text)
+    const found = snippet.get(words.join(' OR '), lastInsertRowid)
 
     if (found) {
-      const lead = start > 0 && !found.excerpt.startsWith('…') ? '…' : ''
-      const cut = start + context.length < pieces.length
-      const tail = cut && !found.excerpt.endsWith('…') ? '…' : ''
-
-      excerpts.push(`${lead}${found.excerpt}${tail}`)
+      excerpts.push(context.mark(found.excerpt))
     }
 
     if (excerpts.length === choices) {
@@ -51,21 +69,34 @@ const passageExcerpt = (text: string, words: ReadonlyArray<string>, size: number
 
   excerpts.forEach((excerpt) => insert.run(excerpt))
 
-  const best = ranked.get(JSON.stringify(quoted), last, 1)
+  const best = ranked.get(JSON.stringify(words), last, 1)
 
-  return best ? excerpts[best.id - Number(last) - 1] : undefined
+  return excerpts[best ? best.id - Number(last) - 1 : 0]
 }
+
+const shortenGap = (run: string) =>
+  /^[\u0300-\u0331]+$/.test(run) ? run.slice(0, 2) : `${run.slice(0, 1)}…`
+
+const sameWord = (word: string) =>
+  word
+    .normalize('NFD')
+    .replaceAll(/[\u0300-\u0331]/g, '')
+    .toLowerCase()
 
 export const denseExcerpt = (body: string, words: ReadonlyArray<string>) => {
   const text = body.replaceAll('\0', ' ')
-  let size = 96
-  let excerpt = passageExcerpt(text, words, size)
 
-  while (excerpt === undefined && size < text.length) {
-    size *= 64
+  const distinct = new Map(words.map((word) => [sameWord(word), word]))
 
-    excerpt = passageExcerpt(text, words, size)
-  }
+  const starts = Array.from(distinct.values(), (word) => {
+    const start = Array.from(word).slice(0, 32).join('')
 
-  return excerpt ?? text
+    return start === word ? `"${word}"` : `"${start}"*`
+  })
+
+  return (
+    passageExcerpt(text, starts) ??
+    passageExcerpt(text.replaceAll(gap, shortenGap), starts) ??
+    `${text.slice(0, excerptLimit)}…`
+  )
 }
