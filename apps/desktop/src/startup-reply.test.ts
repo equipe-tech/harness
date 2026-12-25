@@ -8,6 +8,7 @@ const setup = () => {
 
   const reply = startupReply({
     waiting: () => events.push('waiting'),
+    update: (updating) => events.push(updating ? 'updating' : 'updated'),
     connect: async () => {
       events.push('pair')
     },
@@ -38,6 +39,18 @@ test('a managed startup waits for the next reply without requesting a restart', 
   await reply(JSON.stringify({ link: '/pair', socket: '/next', owned: false, upgrade: false }))
 
   expect(events).toEqual(['waiting', 'pair'])
+})
+
+test('a history update keeps the startup open until the pairing link arrives', async () => {
+  const { events, reply } = setup()
+
+  await reply(JSON.stringify({ updating: true }))
+
+  await reply(JSON.stringify({ updating: false }))
+
+  await reply(JSON.stringify({ link: '/pair', socket: '/own', owned: true, upgrade: false }))
+
+  expect(events).toEqual(['updating', 'updated', 'pair'])
 })
 
 test('declining a pending upgrade quits without restarting or opening the old pairing link', async () => {

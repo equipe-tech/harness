@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
+import { ReportSchemaUpdate } from '@harness/agent-loop/schema-update'
 import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import {
   accessTokenFile,
@@ -348,6 +349,7 @@ export const withLocalServer = Effect.fnUntraced(function* <A, R>(
     socket: string,
   ) => Effect.Effect<A, PlatformError.PlatformError, R>,
   mode: LaunchMode = 'Foreground',
+  reportUpdate: (updating: boolean) => Effect.Effect<void> = () => Effect.void,
 ) {
   const fs = yield* FileSystem.FileSystem
   const database = yield* localDatabase
@@ -368,6 +370,7 @@ export const withLocalServer = Effect.fnUntraced(function* <A, R>(
 
           const server = yield* serve(database, trace, mode, key).pipe(
             Effect.provideContext(workers),
+            Effect.provideService(ReportSchemaUpdate, reportUpdate),
             Effect.withTracer(trace.tracer),
           )
 

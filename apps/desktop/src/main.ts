@@ -5,9 +5,9 @@ import { app, autoUpdater, BrowserWindow, dialog, screen, shell } from 'electron
 
 import { destination, pairingUrl, previewFrame, serviceAction } from './navigation.ts'
 import { desktopMessages, launchRuntime } from './packaged-runtime.ts'
-import { showRestart } from './restart-page.ts'
 import { confirmService, confirmServiceUpgrade } from './service-confirmation.ts'
 import { watchWorkspace } from './smoke.ts'
+import { showProgress } from './startup-page.ts'
 import { startupReply } from './startup-reply.ts'
 import type { Connection } from './startup-reply.ts'
 import { startUpdates } from './update.ts'
@@ -31,6 +31,7 @@ const smoke =
 let runtime: ReturnType<typeof launchRuntime> | undefined
 let closing = false
 let smokePassed = false
+let updating = false
 let startup: ReturnType<typeof setTimeout> | undefined
 
 const shutdown = async (failure: boolean) => {
@@ -42,7 +43,7 @@ const shutdown = async (failure: boolean) => {
 
   clearTimeout(startup)
 
-  const clean = await runtime?.stop()
+  const clean = await runtime?.stop(updating)
 
   if (failure || clean === false || (smoke && !smokePassed)) {
     if (!smoke) {
@@ -310,7 +311,22 @@ const openWindow = () => {
 
         startup = setTimeout(fail, 660_000)
 
-        void showRestart(window)
+        void showProgress(window, 'restart')
+      }
+    },
+    update: (started) => {
+      if (active || !canInteract()) {
+        return
+      }
+
+      updating = started
+
+      clearTimeout(startup)
+
+      if (updating) {
+        void showProgress(window, 'update')
+      } else {
+        startup = setTimeout(fail, 45_000)
       }
     },
     quit: () => shutdown(false),
@@ -327,7 +343,7 @@ const openWindow = () => {
     request: (action) => {
       if (canInteract()) {
         if (action === 'restart') {
-          void showRestart(window)
+          void showProgress(window, 'restart')
         } else {
           startup = setTimeout(fail, 45_000)
         }

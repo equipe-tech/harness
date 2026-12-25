@@ -1,5 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { Deferred, Effect, Exit, Pool, Scope } from 'effect'
+import { Context, Deferred, Effect, Exit, Pool, Scope } from 'effect'
 import { SqlClient, Statement } from 'effect/sql'
 import type { SqlConnection } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
@@ -28,8 +28,11 @@ import { trackReaderVersions } from './reader-versions.ts'
 
 const entry = new URL('./database-worker.ts', import.meta.url)
 
-const requestTimeoutMs = 120_000
 const closeTimeoutMs = 1000
+
+export const RequestLimit = Context.Reference<number>('harness/RequestLimit', {
+  defaultValue: () => 120_000,
+})
 
 export type StartDatabaseWorker = (entry: URL, readonly: boolean) => Worker
 
@@ -149,9 +152,9 @@ const acquire = Effect.fnUntraced(function* (
 
   const send = (
     makeRequest: (id: number) => WorkerRequest,
-    timeoutMs = requestTimeoutMs,
+    timeoutMs?: number,
   ): Effect.Effect<WorkerSuccess, SqlError> =>
-    Effect.suspend(() => {
+    Effect.flatMap(RequestLimit, (limitMs) => {
       if (closed) {
         return Effect.fail(lostWorkerError())
       }
@@ -161,7 +164,7 @@ const acquire = Effect.fnUntraced(function* (
       nextId += 1
 
       const reply = Deferred.makeUnsafe<WorkerSuccess, SqlError>()
-      const timer = setTimeout(retire, timeoutMs)
+      const timer = setTimeout(retire, timeoutMs ?? limitMs)
 
       pending.set(id, { reply, timer })
 

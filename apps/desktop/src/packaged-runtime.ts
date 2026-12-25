@@ -38,9 +38,7 @@ export const desktopPath = (
   return [...directories.add('/usr/local/bin')].join(delimiter)
 }
 
-export const launchRuntime = (failed: () => void) => {
-  const resources = process.resourcesPath
-
+export const launchRuntime = (failed: () => void, resources = process.resourcesPath) => {
   const child = spawn(join(resources, 'harness-server'), [process.cwd()], {
     cwd: resources,
     env: { ...process.env, PATH: desktopPath(process.env.PATH, homedir(), process.platform) },
@@ -90,7 +88,7 @@ export const launchRuntime = (failed: () => void) => {
       child.stdin.write(`${action}\n`)
     },
     messages,
-    async stop() {
+    async stop(updating: boolean) {
       stopping = true
 
       child.stdin.end()
@@ -99,10 +97,10 @@ export const launchRuntime = (failed: () => void) => {
         return exited
       }
 
-      const deadline = setTimeout(() => child.kill('SIGKILL'), 10_000)
+      const deadline = setTimeout(() => child.kill('SIGKILL'), updating ? 1000 : 10_000)
 
       try {
-        return await exited
+        return (await exited) || updating
       } finally {
         clearTimeout(deadline)
       }

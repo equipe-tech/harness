@@ -273,6 +273,8 @@ Both paths use the [same ownership logic](../../apps/desktop/src/desktop-server.
 
 If pairing still fails after three seconds, the sidecar checks the service registration and loaded command. Only a running service from this installation gets the longer startup wait. Electron shows the restart window during that wait. The sidecar requires the same managed PID and requests pairing only through its verified socket.
 
+When Electron's own server must update the schema of a saved history, the update can outlast the 45 seconds that a packaged app allows for startup. After one second the [event schema](../../packages/agent-loop/src/schema-update.ts) reports the update, and the sidecar forwards its start and end. Electron suspends its deadline, shows that the history is updating, and allows another 45 seconds after the end. A new database, a current schema and a short update send no report. The database pool bounds each statement of the update, so a stuck one still ends the sidecar and opens the startup error. Quitting during an update stops the sidecar after one second instead of ten. SQLite then discards the open transaction, and the next launch starts the update again.
+
 Each desktop bundle has a build ID. The server publishes it in its private state and loads the packaged web assets into memory before accepting clients. A running service keeps serving the same scripts, chunks, and styles even if an update replaces the installation.
 
 Before pairing, the sidecar checks for a service from the same installation with a different or missing build ID. The registration and the manager's loaded command must match that installation's service command. See [ADR-0097](adr/0097-ship-the-desktop-server-as-an-executable.md). The manager PID must match the published socket owner. On inspection failure, Electron offers a fresh check or quits without pairing. Electron asks before restarting an outdated service. Quitting instead leaves the service and its runs alone. After confirmation, the window shows that the service is restarting until the sidecar replies. Under the service lock, a confirmed restart rechecks the launch target, socket and PID before stopping the owner. The replacement must publish the expected build ID before the desktop pairs. A mismatch ends the attempt without another restart prompt.
@@ -328,7 +330,7 @@ The server publishes live execution with a separate SQLite activity file for the
 
 If the server exits, a later explicit run can recover the thread. No background recovery starts when a browser watches a thread. [Delegation](#delegation) is the exception.
 
-The thread store records the Effect clock's epoch milliseconds on each event append. Events saved before this field had no recorded time and read as `null`. The thread store and catalog check their schemas without taking a write lock. If a schema is behind, its owner checks again and migrates it in one SQLite write transaction.
+The thread store records the Effect clock's epoch milliseconds on each event append. Events saved before this field had no recorded time and read as `null`. The thread store and catalog check their schemas without taking a write lock. If a schema is behind, its owner checks again and migrates it in one SQLite write transaction. A [database pool](../../packages/agent-loop/src/database-pool.ts) request fails and retires its worker after two minutes. Each statement of an event schema migration has one hour, because building an index reads the whole history.
 
 ### Background commands
 
