@@ -21,6 +21,7 @@ import type {
   PromptCacheTtl,
 } from './cli-protocol.ts'
 import { hasDifferentSigner, structuredHistory } from './history-import.ts'
+import type { ToolAliases } from './mcp-inband.ts'
 import { endResponse, readUsage, reduceEvent, startResponse } from './response-reducer.ts'
 import type { ResponseEnd } from './response-reducer.ts'
 import type { ToolExchange } from './tool-exchange.ts'
@@ -187,13 +188,14 @@ export const importHistory = Effect.fnUntraced(function* (
   process: ClaudeProcess,
   exchange: ToolExchange,
   request: ModelRequest,
+  aliases: ToolAliases,
   cacheTtl: PromptCacheTtl,
   checkBilling: Effect.Effect<void, ProviderError>,
-  images: Parameters<typeof structuredHistory>[3],
+  images: Parameters<typeof structuredHistory>[4],
 ) {
   const resolveAlias = hasDifferentSigner(request.messages, request.model)
 
-  if (resolveAlias && !structuredHistory(request.messages, undefined, cacheTtl, images)) {
+  if (resolveAlias && !structuredHistory(request.messages, undefined, aliases, cacheTtl, images)) {
     return { _tag: 'Unrepresentable' } as const
   }
 
@@ -201,7 +203,7 @@ export const importHistory = Effect.fnUntraced(function* (
     ? yield* resolveReplayModel(process, exchange, request.model)
     : request.model
 
-  const history = structuredHistory(request.messages, model, cacheTtl, images)
+  const history = structuredHistory(request.messages, model, aliases, cacheTtl, images)
 
   if (!history) {
     return { _tag: 'Unrepresentable' } as const

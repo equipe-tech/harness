@@ -43,14 +43,14 @@ test('retries a cut with whitespace and signed thinking using only the original 
     text: '  \n',
   })
 
-  expect(structuredHistory([prompt, cut], model, '1h', () => '')).toEqual({
+  expect(structuredHistory([prompt, cut], model, new Map(), '1h', () => '')).toEqual({
     held: [],
     last: { _tag: 'User', content: [{ type: 'text', text: 'Find the next prime.' }] },
   })
 })
 
 test('retries a cut after complete text with a live user continuation', () => {
-  expect(structuredHistory([prompt, keptText], model, '1h', () => '')).toEqual({
+  expect(structuredHistory([prompt, keptText], model, new Map(), '1h', () => '')).toEqual({
     held: [
       { _tag: 'User', content: [{ type: 'text', text: 'Find the next prime.' }] },
       {
@@ -67,6 +67,7 @@ test('imports the retry answer without a separator after a thinking-only cut on 
     structuredHistory(
       [prompt, keptReasoning, retryAnswer, nextPrompt],
       'claude-sonnet-4-6',
+      new Map(),
       '1h',
       () => '',
     ),
@@ -83,7 +84,9 @@ test('imports the retry answer without a separator after a thinking-only cut on 
 })
 
 test('holds the original prompt when new input follows a thinking-only cut', () => {
-  expect(structuredHistory([prompt, keptReasoning, nextPrompt], model, '1h', () => '')).toEqual({
+  expect(
+    structuredHistory([prompt, keptReasoning, nextPrompt], model, new Map(), '1h', () => ''),
+  ).toEqual({
     held: [
       {
         _tag: 'User',
@@ -99,6 +102,7 @@ test('separates the kept cut text from the retry answer exactly once on reimport
     structuredHistory(
       [prompt, keptText, keptReasoning, retryAnswer, nextPrompt],
       model,
+      new Map(),
       '1h',
       () => '',
     ),
@@ -128,7 +132,7 @@ test('imports images inside the tool result and omits them from unstructured rep
   } as const
 
   const messages = [prompt, call, result]
-  const history = structuredHistory(messages, model, '1h', () => 'encoded-bytes')
+  const history = structuredHistory(messages, model, new Map(), '1h', () => 'encoded-bytes')
 
   expect(history?.last.content).toEqual([
     {

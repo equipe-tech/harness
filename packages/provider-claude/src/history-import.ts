@@ -12,6 +12,7 @@ import type {
   UserContent,
 } from './cli-protocol.ts'
 import { replayToolName } from './mcp-inband.ts'
+import type { ToolAliases } from './mcp-inband.ts'
 import type { ToolResult, UserMessage } from './session-plan.ts'
 
 type ReplayFrame =
@@ -153,7 +154,11 @@ const thinkingBlock = (
   return item.text ? [textBlock(item.text)] : []
 }
 
-const assistantBlocks = (items: ReadonlyArray<ResponseItem>, model: string | undefined) => {
+const assistantBlocks = (
+  items: ReadonlyArray<ResponseItem>,
+  model: string | undefined,
+  aliases: ToolAliases,
+) => {
   const blocks: Array<AssistantBlock> = []
 
   for (const item of items) {
@@ -170,17 +175,13 @@ const assistantBlocks = (items: ReadonlyArray<ResponseItem>, model: string | und
         break
       case 'ToolCall': {
         const { arguments: input, toolCallId } = item
+        const name = replayToolName(aliases, item.name)
 
-        if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+        if (!name || typeof input !== 'object' || input === null || Array.isArray(input)) {
           return undefined
         }
 
-        blocks.push({
-          type: 'tool_use',
-          id: toWireId(toolCallId),
-          name: replayToolName(item.name),
-          input,
-        })
+        blocks.push({ type: 'tool_use', id: toWireId(toolCallId), name, input })
 
         break
       }
@@ -193,6 +194,7 @@ const assistantBlocks = (items: ReadonlyArray<ResponseItem>, model: string | und
 export const structuredHistory = (
   messages: ReadonlyArray<ModelMessage>,
   model: string | undefined,
+  aliases: ToolAliases,
   cacheTtl: PromptCacheTtl,
   images: RequestImages,
 ) => {
@@ -225,7 +227,7 @@ export const structuredHistory = (
       return true
     }
 
-    const content = assistantBlocks(items, model)
+    const content = assistantBlocks(items, model, aliases)
 
     if (!content || !frames.length || unanswered.size) {
       return false
