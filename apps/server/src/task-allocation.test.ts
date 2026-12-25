@@ -1,4 +1,6 @@
-import { expect, test } from 'bun:test'
+import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 
 import { ThreadId } from '@harness/contracts/ids'
@@ -9,6 +11,36 @@ import { run, runShell, threadProject } from './scenario.test-utils.ts'
 import { createAllocation, discardAllocation, inspectAllocation } from './task-allocation.ts'
 import { commit } from './worktree-placement.fixture.ts'
 
+const traces = mkdtempSync(join(tmpdir(), 'harness-git-trace-'))
+const trace = join(traces, 'events.json')
+const target = process.env['GIT_TRACE2_EVENT']
+
+beforeAll(() => {
+  process.env['GIT_TRACE2_EVENT'] = trace
+})
+
+afterAll(() => {
+  if (target === undefined) {
+    delete process.env['GIT_TRACE2_EVENT']
+  } else {
+    process.env['GIT_TRACE2_EVENT'] = target
+  }
+
+  rmSync(traces, { recursive: true })
+})
+
+const starts = (command: string, path: string) =>
+  readFileSync(trace, 'utf8')
+    .split('\n')
+    .filter(
+      (line) =>
+        line.includes('"event":"start"') &&
+        line.includes(`"worktree","${command}"`) &&
+        line.includes(JSON.stringify(path)),
+    )
+
+const quoted = (path: string) => `'${path.replaceAll("'", `'\\''`)}'`
+
 const repository = Effect.gen(function* () {
   const { directory, fs } = yield* threadProject
   const base = yield* fs.realPath(directory)
@@ -16,7 +48,6 @@ const repository = Effect.gen(function* () {
   const admin = join(root, '.git')
   const hooks = join(admin, 'hooks')
   const log = join(base, 'hooks.log')
-  const trace = join(base, 'trace.json')
   const other = join(admin, 'worktrees/other')
 
   yield* fs.makeDirectory(root)
@@ -34,7 +65,7 @@ const repository = Effect.gen(function* () {
 
     yield* fs.makeDirectory(hooks, { recursive: true })
 
-    yield* fs.writeFileString(path, `#!/bin/sh\necho "$@" >> "${log}"\n${script}\n`)
+    yield* fs.writeFileString(path, `#!/bin/sh\necho "$@" >> ${quoted(log)}\n${script}\n`)
 
     yield* fs.chmod(path, 0o755)
   })
@@ -59,7 +90,7 @@ const repository = Effect.gen(function* () {
 
     yield* fs.writeFileString(complete, '../..\n')
 
-    yield* runShell(`mkfifo "${commondir}"`, root)
+    yield* runShell(`mkfifo ${quoted(commondir)}`, root)
 
     expect((yield* fs.stat(commondir)).type).toBe('FIFO')
 
@@ -68,7 +99,7 @@ const repository = Effect.gen(function* () {
         Bun.spawn([
           'sh',
           '-c',
-          `exec 3> "${commondir}"; ${meanwhile}; mv "${complete}" "${commondir}"; printf '${firstRead}' >&3`,
+          `exec 3> ${quoted(commondir)}; ${meanwhile}; mv ${quoted(complete)} ${quoted(commondir)}; printf '${firstRead}' >&3`,
         ]),
       ),
       (writer) =>
@@ -91,12 +122,7 @@ const repository = Effect.gen(function* () {
       register,
       fs.writeFileString(join(other, 'commondir'), ''),
     ),
-    trace,
-    addStarts: Effect.map(fs.readFileString(trace), (events) =>
-      events
-        .split('\n')
-        .filter((line) => line.includes('"event":"start"') && line.includes('"worktree","add"')),
-    ),
+    other,
     allocation: {
       worker: ThreadId.make('worker'),
       repository: admin,
@@ -106,25 +132,6 @@ const repository = Effect.gen(function* () {
     ranOnce: `${'0'.repeat(40)} ${head} 1\n`,
   }
 })
-
-const traced = (trace: string) =>
-  Effect.acquireRelease(
-    Effect.sync(() => {
-      const target = process.env['GIT_TRACE2_EVENT']
-
-      process.env['GIT_TRACE2_EVENT'] = trace
-
-      return target
-    }),
-    (target) =>
-      Effect.sync(() => {
-        if (target === undefined) {
-          delete process.env['GIT_TRACE2_EVENT']
-        } else {
-          process.env['GIT_TRACE2_EVENT'] = target
-        }
-      }),
-  )
 
 test.each([
   ['writes', ''],
@@ -157,14 +164,11 @@ test.each(relativePaths)(
   (relative) =>
     run(
       Effect.gen(function* () {
-        const { fs, root, head, hook, trace, addStarts, allocation, hookRuns, ranOnce } =
-          yield* repository
+        const { fs, root, head, hook, allocation, hookRuns, ranOnce } = yield* repository
 
         yield* git(root, ['config', 'worktree.useRelativePaths', relative])
 
         yield* hook(`echo 'fatal: failed to read worktrees/other/commondir' >&2\nexit 1`)
-
-        yield* traced(trace)
 
         yield* createAllocation(allocation, head)
 
@@ -175,7 +179,7 @@ test.each(relativePaths)(
         expect(isAbsolute(linked)).toBe(relative === 'false')
         expect(yield* inspectAllocation(allocation)).toBe('Owned')
         expect(yield* hookRuns).toBe(ranOnce)
-        expect(yield* addStarts).toHaveLength(1)
+        expect(starts('add', allocation.path)).toHaveLength(1)
       }),
     ),
 )
@@ -183,19 +187,16 @@ test.each(relativePaths)(
 test('gives up after five adds while another registration stays unreadable', () =>
   run(
     Effect.gen(function* () {
-      const { head, trace, addStarts, allocation, leaveRegistrationUnreadable, hookRuns } =
-        yield* repository
+      const { head, allocation, leaveRegistrationUnreadable, hookRuns } = yield* repository
 
       yield* leaveRegistrationUnreadable
-
-      yield* traced(trace)
 
       expect(yield* Effect.flip(createAllocation(allocation, head))).toMatchObject({
         _tag: 'GitFailure',
         args: expect.arrayContaining(['worktree', 'add']),
       })
 
-      expect(yield* addStarts).toHaveLength(5)
+      expect(starts('add', allocation.path)).toHaveLength(5)
       expect(yield* inspectAllocation(allocation)).toBe('Absent')
       expect(yield* hookRuns).toBe('')
     }),
@@ -204,14 +205,12 @@ test('gives up after five adds while another registration stays unreadable', () 
 test('reports the failed add when a file appears at its path', () =>
   run(
     Effect.gen(function* () {
-      const { fs, base, head, trace, addStarts, allocation, changeRegistration } = yield* repository
+      const { fs, base, head, allocation, changeRegistration } = yield* repository
       const { path } = allocation
 
       yield* fs.makeDirectory(join(base, 'worktrees'))
 
-      yield* changeRegistration('', `echo notes > "${path}"`)
-
-      yield* traced(trace)
+      yield* changeRegistration('', `echo notes > ${quoted(path)}`)
 
       expect(yield* Effect.flip(createAllocation(allocation, head))).toMatchObject({
         _tag: 'GitFailure',
@@ -222,8 +221,37 @@ test('reports the failed add when a file appears at its path', () =>
         _tag: 'PlatformError',
       })
 
-      expect(yield* addStarts).toHaveLength(1)
+      expect(starts('add', allocation.path)).toHaveLength(1)
       expect(yield* fs.readFileString(path)).toBe('notes\n')
+    }),
+  ))
+
+test('leaves a worktree unfinished after one failed unlock, and a new start replaces it', () =>
+  run(
+    Effect.gen(function* () {
+      const { fs, head, hook, other, allocation } = yield* repository
+      const { path } = allocation
+
+      yield* hook(`mkdir -p ${quoted(other)}; cd ${quoted(other)}
+echo initializing > locked; echo ${quoted(other)} > gitdir; echo ${head} > HEAD; : > commondir`)
+
+      expect(yield* Effect.flip(createAllocation(allocation, head))).toMatchObject({
+        _tag: 'GitFailure',
+        args: ['worktree', 'unlock', path],
+      })
+
+      expect(starts('unlock', path)).toHaveLength(1)
+      expect(yield* inspectAllocation(allocation)).toBe('Unfinished')
+
+      yield* hook('')
+
+      yield* fs.remove(other, { recursive: true })
+
+      yield* discardAllocation(allocation, 'Unfinished')
+
+      yield* createAllocation(allocation, head)
+
+      expect(yield* inspectAllocation(allocation)).toBe('Owned')
     }),
   ))
 
@@ -237,7 +265,7 @@ test('leaves alone a directory that appears at its path before the add is repeat
 
       yield* fs.makeDirectory(join(base, 'worktrees'))
 
-      yield* changeRegistration('', `ln -s "${directory}" "${allocation.path}"`)
+      yield* changeRegistration('', `ln -s ${quoted(directory)} ${quoted(allocation.path)}`)
 
       expect(yield* Effect.flip(createAllocation(allocation, head))).toMatchObject({
         _tag: 'GitFailure',
