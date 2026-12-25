@@ -14,5 +14,3 @@ export const threadLinkTarget = (url: string) => {
 
   return id ? ThreadId.make(id) : undefined
 }
-
-export const mayLinkThread = (text: string) => /thread:\/\/|[?&;]thread=/iu.test(text)

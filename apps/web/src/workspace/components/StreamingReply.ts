@@ -1,0 +1,25 @@
+import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import type { Html } from 'effect/ui/html'
+
+import { replySlots } from '../turns.ts'
+import { messageMarkdown } from './MessageMarkdown.ts'
+import type { ThreadLinks } from './ThreadLink.ts'
+
+export const streamingReply = <M>(
+  h: Html.H<M>,
+  thread: ThreadDetail,
+  links: ThreadLinks<M> | undefined,
+) =>
+  thread.streaming &&
+  messageMarkdown(
+    h,
+    thread.id,
+    'streaming',
+    thread.streaming,
+    replySlots(thread.timeline).next,
+    'Thread',
+    links?.pick,
+  )
+    .key('streaming')
+    .class('message message-assistant')
+    .attrs({ 'aria-label': 'Assistant', 'aria-busy': 'true' })

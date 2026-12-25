@@ -37,10 +37,13 @@ const Timeline = Html.component({
       h.button.on('click', 'Received').children('Receive update'),
       thread !== undefined &&
         conversation(h, thread, false, [], 'Full', {
-          links: (id) =>
-            id === sender
-              ? { title: 'Plan release', status: 'Idle', archived: false, picked: 'Picked' }
-              : undefined,
+          links: {
+            from: thread.id,
+            threads: {
+              [sender]: { title: 'Plan release', status: 'Idle', archived: false, reachable: true },
+            },
+            pick: () => 'Picked',
+          },
         }),
     )
   },

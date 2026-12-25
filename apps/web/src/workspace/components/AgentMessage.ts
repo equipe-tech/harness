@@ -84,7 +84,10 @@ const excerpt = (text: string) =>
     .replace(/^(?:#{1,6}|[>*-])\s+/u, '')
     .replaceAll(/\*\*|`/gu, '')
 
-const threadTitle = (target: ReturnType<ThreadLinks<unknown>>, thread: ThreadId | undefined) => {
+const threadTitle = (
+  target: ThreadLinks<unknown>['threads'][string] | undefined,
+  thread: ThreadId | undefined,
+) => {
   if (thread === undefined) {
     return 'Agent'
   }
@@ -101,12 +104,13 @@ const threadAction = <M>(
   thread: ThreadId | undefined,
   links: ThreadLinks<M> | undefined,
 ) => {
-  const picked = thread === undefined ? undefined : links?.(thread)?.picked
+  const target = thread === undefined ? undefined : links?.threads[thread]
 
   return (
     thread !== undefined &&
-    picked !== undefined &&
-    threadAnchor(h, thread, picked)
+    links !== undefined &&
+    target?.reachable === true &&
+    threadAnchor(h, thread, links.pick({ id: thread, from: links.from }))
       .class(buttonClass({ variant: 'ghost', size: 'xs' }))
       .children(icon(h, 'arrowRight'), 'Open thread')
   )
@@ -119,11 +123,11 @@ const requestText = <M>(
   owner: ThreadId,
   links: ThreadLinks<M> | undefined,
 ) => {
-  const listed = thread !== undefined && links?.(thread) !== undefined
+  const listed = thread !== undefined && links?.threads[thread] !== undefined
   const author = outbound ? owner : listed ? thread : undefined
   const origin = author === undefined ? 'UnlistedAgent' : 'Agent'
 
-  return messageMarkdown(h, author ?? owner, String(sequence), text, -sequence, origin, links)
+  return messageMarkdown(h, author ?? owner, String(sequence), text, -sequence, origin, links?.pick)
 }
 
 const requestDetail = <M>(
@@ -162,7 +166,7 @@ export const agentMessage = <M>(
   const exchange = exchangeOf(entry)
   const { kind, outbound, thread, text } = exchange
   const fold = foldOf(entry)
-  const title = threadTitle(thread === undefined ? undefined : links?.(thread), thread)
+  const title = threadTitle(thread === undefined ? undefined : links?.threads[thread], thread)
 
   return PromptFold(h, {
     key: `request-${owner}-${fold}`,

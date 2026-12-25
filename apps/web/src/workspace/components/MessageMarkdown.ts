@@ -10,7 +10,7 @@ import { assistantMarkdown, parseAssistantMarkdown } from '../assistant-markdown
 import { isGitHubUrl } from '../github-links.ts'
 import { messageFileTarget } from '../message-file-target.ts'
 import { linkReference } from '../message-links.ts'
-import { mayLinkThread, threadLinkTarget } from '../thread-reference-links.ts'
+import { threadLinkTarget } from '../thread-reference-links.ts'
 import { CodeBlock } from './CodeBlock.ts'
 import { externalLink, outbound } from './ExternalLink.ts'
 import { GitHubLink } from './GitHubLink.ts'
@@ -19,7 +19,7 @@ import { MathFormula } from './MathFormula.ts'
 import { MermaidBlock } from './MermaidBlock.ts'
 import { MessageFileLink } from './MessageFileLink.ts'
 import { threadChip } from './ThreadLink.ts'
-import type { ThreadLinks } from './ThreadLink.ts'
+import type { PickThread } from './ThreadLink.ts'
 
 const alignments: Record<Markdown.Alignment, string | undefined> = {
   None: undefined,
@@ -65,7 +65,7 @@ const linkView = <M>(
   thread: ThreadId,
   scope: string,
   origin: Origin,
-  links: ThreadLinks<M> | undefined,
+  pick: PickThread<M> | undefined,
 ): Views<M>['Link'] => {
   let occurrence = 0
 
@@ -94,7 +94,7 @@ const linkView = <M>(
     const linked = origins[origin].threads ? threadLinkTarget(link.url) : undefined
 
     if (linked !== undefined) {
-      return threadChip(h, linked, links, content)
+      return threadChip(h, key, linked, pick, content)
     }
 
     if (origins[origin].files === 'Text' && !isWebUrl(link.url)) {
@@ -117,7 +117,7 @@ const imageView = <M>(
   streaming: boolean,
   parsed: Parsed,
   origin: Origin,
-  links: ThreadLinks<M> | undefined,
+  pick: PickThread<M> | undefined,
 ): Views<M>['Image'] => {
   const { files, threads } = origins[origin]
   const inline = files === 'Inline' && !streaming
@@ -129,7 +129,7 @@ const imageView = <M>(
     const linked = threads ? threadLinkTarget(url) : undefined
 
     if (linked !== undefined) {
-      return threadChip(h, linked, links, label)
+      return threadChip(h, `${scope}-image-${occurrence++}`, linked, pick, label)
     }
 
     if (files === 'Text' && !isWebUrl(url)) {
@@ -192,10 +192,10 @@ const views = <M>(
   streaming: boolean,
   parsed: Parsed,
   origin: Origin,
-  links: ThreadLinks<M> | undefined,
+  pick: PickThread<M> | undefined,
 ): Partial<Views<M>> => ({
-  Link: linkView<M>(thread, scope, origin, links),
-  Image: imageView<M>(thread, scope, streaming, parsed, origin, links),
+  Link: linkView<M>(thread, scope, origin, pick),
+  Image: imageView<M>(thread, scope, streaming, parsed, origin, pick),
   Text: formulaView<M>(scope, parsed),
   CodeBlock: (h, { language, value }, occurrence) => {
     const block = `${slot}:${occurrence}`
@@ -238,14 +238,14 @@ const markdownView = <M>(
   text: string,
   slot: number,
   origin: Origin,
-  links?: ThreadLinks<M>,
+  pick?: PickThread<M>,
 ) => {
   const streaming = scope === 'streaming'
   const parsed = streaming ? parseAssistantMarkdown(text) : assistantMarkdown(text)
 
   return h.div.class('markdown').children(
     Markdown.viewBlocks(h, parsed.document, {
-      views: views(thread, `${thread}-${scope}`, slot, streaming, parsed, origin, links),
+      views: views(thread, `${thread}-${scope}`, slot, streaming, parsed, origin, pick),
     }),
   )
 }
@@ -257,18 +257,8 @@ export const messageMarkdown = <M>(
   text: string,
   slot: number,
   origin: Origin = 'Thread',
-  links?: ThreadLinks<M>,
+  pick?: PickThread<M>,
 ) =>
   scope === 'streaming'
-    ? h.div.children(
-        h.lazy(
-          markdownView<M>,
-          thread,
-          scope,
-          text,
-          slot,
-          origin,
-          mayLinkThread(text) ? links : undefined,
-        ),
-      )
-    : markdownView(h, thread, scope, text, slot, origin, links)
+    ? h.div.children(h.lazy(markdownView<M>, thread, scope, text, slot, origin, pick))
+    : markdownView(h, thread, scope, text, slot, origin, pick)

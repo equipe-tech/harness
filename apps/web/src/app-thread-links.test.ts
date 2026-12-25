@@ -17,7 +17,7 @@ const thread = (id: string): ThreadSummary => ({
   lastActivityAt: null,
 })
 
-test('keeps one resolver until the workspace, the archives or the viewed thread change', () => {
+test('keeps the same links until the workspace, the archives or the viewed thread change', () => {
   const threads = [thread('first'), thread('second')]
   const workspace = AsyncResult.success({ threads, preview: false })
   const state = { threadChanges: [], archives: {} }
@@ -33,14 +33,17 @@ test('keeps one resolver until the workspace, the archives or the viewed thread 
     first,
   )
 
-  expect([links(second)?.archived, archived(second)?.archived]).toEqual([false, true])
+  expect([links.threads[second], archived.threads[second]]).toMatchObject([
+    { archived: false, reachable: true },
+    { archived: true, reachable: false },
+  ])
 
-  expect(threadLinks(workspace, state, second)(second)?.picked).toBeUndefined()
+  expect(threadLinks(workspace, state, second).threads[second]?.reachable).toBe(false)
 
   const running = AsyncResult.success({
     threads: [thread('first'), { ...thread('second'), status: 'Running' as const }],
     preview: false,
   })
 
-  expect(threadLinks(running, state, first)(second)?.status).toBe('Running')
+  expect(threadLinks(running, state, first).threads[second]?.status).toBe('Running')
 })
