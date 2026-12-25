@@ -61,6 +61,7 @@ export const PullRequestDetail = Schema.Struct({
       name: Schema.String,
       state: Schema.Literals(['Approved', 'ChangesRequested', 'Requested']),
       commit: Schema.optionalKey(CommitId),
+      teamAvatar: Schema.optionalKey(Schema.NullOr(Schema.String)),
     }),
   ),
   suggested: Schema.Array(Login),

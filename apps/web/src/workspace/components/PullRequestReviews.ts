@@ -24,16 +24,17 @@ const reviewLooks: Record<
 const reviewerRow = <M>(
   h: Html.H<M>,
   { detail }: PageView,
-  { name, state, outdated }: ReviewerRow,
+  { name, state, outdated, teamAvatar }: ReviewerRow,
 ) => {
   const look = reviewLooks[state]
+  const avatars = teamAvatar === undefined ? detail?.avatars : { [name]: teamAvatar }
 
   return h.li
     .key(name)
     .class('page-reviewer')
     .attr('data-outdated', outdated ? '' : undefined)
     .children(
-      pullRequestAvatar(h, detail?.avatars, name),
+      pullRequestAvatar(h, avatars, name),
       h.span.class('page-author truncate').children(name),
       h.span
         .class('page-review')

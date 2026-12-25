@@ -822,3 +822,23 @@ test('keeps the initial of the author under an avatar that loads when it is visi
     .expect(Locator.inside(avatar, Locator.text('A', { exact: true })))
     .toExist()
 })
+
+test('shows the logo of a requested team that shares its name with the author', () => {
+  const person = 'https://avatars.githubusercontent.com/u/1?s=40'
+  const team = 'https://avatars.githubusercontent.com/t/4?s=40'
+  const reviews = Locator.inside(panel, HtmlLocator.role('region', { name: 'Reviews' }))
+
+  pageScene()
+    .loaded('pullRequestDetail', {
+      ...detailOf(),
+      author: 'core',
+      avatars: { core: person },
+      reviewers: [{ name: 'core', state: 'Requested', teamAvatar: team }],
+    })
+    .expect(Locator.inside(reviews, Locator.attr('src', team)))
+    .toExist()
+    .expect(Locator.inside(reviews, Locator.attr('src', person)))
+    .toBeAbsent()
+    .expect(Locator.inside(panel, Locator.attr('src', person)))
+    .toExist()
+})
