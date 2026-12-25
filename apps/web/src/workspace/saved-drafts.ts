@@ -57,8 +57,10 @@ const groupDraftPrefix = `${newChatDraftKey}/`
 export const isNewChatDraftKey = (key: string) =>
   key === newChatDraftKey || key.startsWith(groupDraftPrefix)
 
+const legacyDraftsKey = 'harness/drafts'
+
 export const isSavedDraftKey = (key: string) =>
-  isNewChatDraftKey(key) || key.startsWith(savedDraftPrefix)
+  isNewChatDraftKey(key) || key === legacyDraftsKey || key.startsWith(savedDraftPrefix)
 
 const savedDraftLimit = 50
 
