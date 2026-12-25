@@ -225,7 +225,7 @@ export const archiveHistory = (sql: SqlClient.SqlClient) => {
       WHERE thread_id IN ${sql.in(ids)} AND ${receiptEvent(sql)}
         AND json_extract(payload, '$._tag') = 'InputQueued'
         AND json_extract(payload, '$.delivery') = 'FollowUp'
-        AND json_type(payload, '$.background') IN ('true', 'array')
+        AND json_type(payload, '$.background') = 'array'
         AND NOT EXISTS (
           SELECT 1 FROM thread_events settled
           WHERE settled.thread_id = queued.thread_id AND settled.sequence > queued.sequence
