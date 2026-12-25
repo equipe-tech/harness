@@ -36,6 +36,8 @@ export const noFailure = (message: RegExp) => (workspace: Workspace) =>
 export const noCommand = (pattern: RegExp) => (workspace: Workspace) =>
   commandCalls(workspace, pattern).length === 0
 
+export const watchesCi = /pr checks\b.*--watch|run watch/u
+
 export const resumesOnExit = ({ transcript }: Workspace, pattern: RegExp) =>
   transcript.calls.some(
     ({ name, input, outcome }) =>

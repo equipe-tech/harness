@@ -1,6 +1,6 @@
 import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
 import { Schema } from 'effect'
@@ -64,6 +64,10 @@ const snapshot = async (ref: string, directory: string) => {
     })
 
     await Bun.write(`${directory}.tar`, new Response(archive.stdout))
+
+    if ((await archive.exited) !== 0) {
+      throw new Error('Could not archive the working tree.')
+    }
   } else {
     await command(['git', 'archive', '--output', `${directory}.tar`, ref])
   }
@@ -81,13 +85,19 @@ const names = values.case.length > 0 ? values.case : caseNames
 
 names.forEach(findCase)
 
+if (!Bun.which('jq')) {
+  throw new Error('The fake gh command needs jq on PATH.')
+}
+
 const output = await mkdtemp(join(tmpdir(), 'harness-evals-'))
 
 const decodeResult = Schema.decodeUnknownSync(Schema.fromJsonString(TrialResult))
 let exhausted = false
 
-const runTrial = async (source: string, name: string, trial: number) => {
-  const directory = join(output, basename(source), `${name}-${trial}`)
+type Variant = { readonly ref: string; readonly id: string; readonly directory: string }
+
+const runTrial = async (variant: Variant, name: string, trial: number) => {
+  const directory = join(output, variant.id, `${name}-${trial}`)
   const home = join(directory, 'home')
 
   await mkdir(home, { recursive: true })
@@ -95,7 +105,8 @@ const runTrial = async (source: string, name: string, trial: number) => {
   const child = Bun.spawn(
     [
       process.execPath,
-      join(source, 'dev/evals/trial.ts'),
+      '--no-env-file',
+      join(variant.directory, 'dev/evals/trial.ts'),
       JSON.stringify({
         name,
         directory,
@@ -105,9 +116,10 @@ const runTrial = async (source: string, name: string, trial: number) => {
       }),
     ],
     {
-      cwd: source,
+      cwd: variant.directory,
       env: {
         HOME: home,
+        GIT_CONFIG_GLOBAL: join(home, '.gitconfig'),
         USER: process.env.USER,
         LANG: process.env.LANG,
         TMPDIR: process.env.TMPDIR,
@@ -130,30 +142,36 @@ const runTrial = async (source: string, name: string, trial: number) => {
 
   const result = decodeResult(await file.text())
 
-  exhausted ||= result.quota.some(({ used }) => used >= Number(values['max-quota']))
+  exhausted ||= result.quota.some(
+    ({ used, resetsAt }) => resetsAt > Date.now() && used >= Number(values['max-quota']),
+  )
 
   return { name, directory, result }
 }
 
 console.log(`Artifacts: ${output}`)
 
-const sources = await Promise.all(
-  values.ref.map((ref) => snapshot(ref, join(output, 'source', ref.replaceAll('/', '-')))),
+const variants = await Promise.all(
+  values.ref.map(async (ref, index): Promise<Variant> => {
+    const id = `${index + 1}-${ref.replaceAll(/[^\w.-]/gu, '-')}`
+
+    return { ref, id, directory: await snapshot(ref, join(output, 'source', id)) }
+  }),
 )
 
 const queue = Array.from({ length: Number(values.trials) }, (_, trial) =>
-  names.flatMap((name) => sources.map((source) => ({ source, name, trial: trial + 1 }))),
+  names.flatMap((name) => variants.map((variant) => ({ variant, name, trial: trial + 1 }))),
 ).flat()
 
 const finished: Array<Awaited<ReturnType<typeof runTrial>> & { readonly source: string }> = []
 
 const work = async () => {
   for (let next = queue.shift(); next && !exhausted; next = queue.shift()) {
-    const { source, name, trial } = next
+    const { variant, name, trial } = next
 
-    const trialResult = await runTrial(source, name, trial)
+    const trialResult = await runTrial(variant, name, trial)
 
-    finished.push({ ...trialResult, source: basename(source) })
+    finished.push({ ...trialResult, source: `${variant.ref} (${variant.id})` })
   }
 }
 

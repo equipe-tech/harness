@@ -61,7 +61,7 @@ No automated check covers Markdown links, anchors, or factual accuracy. The form
 
 ## Agent evals
 
-`bun dev/evals/run.ts` measures how agents behave with the prompts, tools and skills of this repository. Each case recreates a failure that happened repeatedly in real threads. It runs the real agent loop, the real tools and the `claude` CLI with your subscription login, so every trial spends quota.
+`bun dev/evals/run.ts` measures how agents behave with the prompts, tools and skills of this repository. Each case recreates a failure that happened repeatedly in real threads. It runs the real agent loop, the real tools and the `claude` CLI with your subscription login, so every trial spends quota. It needs `jq` and `zsh`.
 
 ```bash
 bun dev/evals/run.ts --case slow-suite --trials 5
@@ -78,7 +78,7 @@ Each `--ref` is a commit, or `worktree` for the files as they are now, including
 | Commands and patches | [`packages/tools/src`](../../packages/tools/src) |
 | Project instructions and skills | [`AGENTS.md`](../../AGENTS.md) and [`.agents/skills`](../../.agents/skills) |
 
-A trial passes when the agent finishes the task and avoids the failure of its case. The report lists each failed check. A trial that crashes or loses its provider is invalid and does not count.
+A trial passes when the agent finishes the task and avoids the failure of its case. It ends with the first turn: the server is not running, so a coordinator that resumes on exit is scored on that choice, and [`background-completions.test.ts`](../../apps/server/src/background-completions.test.ts) covers the continuation. The report lists each failed check. A trial that crashes or loses its provider is invalid and does not count.
 
 The [cases](../evals/cases) hold the prompt, files, fake commands and checks. A project contains only the instructions and skills by default, `docs` adds the developer documentation, and `repository` copies the whole workspace. Cases marked `heldOut` are never used to tune a prompt. If only the other cases improve, the change fits the eval and not the failure.
 

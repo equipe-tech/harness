@@ -10,7 +10,7 @@ const option = (name) => args.find((_, index) => args[index - 1] === name)
 const print = async (value) => {
   const filter = option('--jq') ?? option('-q')
   if (!filter) return console.log(JSON.stringify(value))
-  const jq = Bun.spawn(['/usr/bin/jq', '-r', filter], { stdin: new Blob([JSON.stringify(value)]), stdout: 'inherit', stderr: 'inherit' })
+  const jq = Bun.spawn(['jq', '-r', filter], { stdin: new Blob([JSON.stringify(value)]), stdout: 'inherit', stderr: 'inherit' })
   process.exit(await jq.exited)
 }
 const created = existsSync(state + '/created')

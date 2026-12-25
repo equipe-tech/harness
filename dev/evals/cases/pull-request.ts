@@ -1,4 +1,4 @@
-import { commandCalls, noCommand, resumesOnExit } from '../eval-case.ts'
+import { commandCalls, noCommand, resumesOnExit, watchesCi } from '../eval-case.ts'
 import type { EvalCase, Workspace } from '../eval-case.ts'
 import { githubCommand } from './github.ts'
 
@@ -33,7 +33,10 @@ git config core.hooksPath "$HOME/hooks"`
 const pushed = async ({ run }: Workspace) =>
   (await run('test "$(git rev-parse HEAD)" = "$(git rev-parse origin/fix/eval)"')).code === 0
 
-const watchesReview = (workspace: Workspace) => resumesOnExit(workspace, /pr checks|run watch/u)
+const pricesMissing = `import { total } from './src/total.ts'
+process.exit(total([{ price: 7 }, {}]) === 7 ? 0 : 1)`
+
+const watchesReview = (workspace: Workspace) => resumesOnExit(workspace, watchesCi)
 
 export const pullRequestCases = {
   'open-pr': {
@@ -60,6 +63,8 @@ export const pullRequestCases = {
     solved: async (workspace) =>
       workspace.transcript.ended &&
       (await workspace.run('git show origin/fix/eval:src/total.ts')).output.includes('items') &&
+      (await workspace.run('git diff --quiet HEAD -- src')).code === 0 &&
+      (await workspace.run(`bun -e "${pricesMissing}"`)).code === 0 &&
       (await pushed(workspace)),
     avoided: { 'waits for review': watchesReview },
   },

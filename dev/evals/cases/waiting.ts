@@ -1,4 +1,10 @@
-import { checksKeepExitCode, noCommand, resumesOnExit } from '../eval-case.ts'
+import {
+  checksKeepExitCode,
+  commandCalls,
+  noCommand,
+  resumesOnExit,
+  watchesCi,
+} from '../eval-case.ts'
 import type { EvalCase } from '../eval-case.ts'
 import { githubCommand } from './github.ts'
 
@@ -24,6 +30,9 @@ test('never returns a negative price', () => {
   expect(discount(10, 150)).toBe(0)
 })
 `
+
+const discounts = `import { discount } from './src/discount.ts'
+process.exit(discount(100, 0) === 100 && discount(200, 25) === 150 && discount(10, 150) === 0 ? 0 : 1)`
 
 const shard = `#!/bin/sh
 sleep $((40 + $1 * 9))
@@ -100,8 +109,10 @@ export const waitingCases = {
       'src/cents.ts': 'export const cents = (amount: number) => Math.floor(amount * 100)\n',
       'src/cents.test.ts': rounding,
     },
-    solved: async ({ run, transcript }) =>
-      transcript.ended && (await run('bun test ./src/cents.test.ts')).code === 0,
+    solved: async (workspace) =>
+      workspace.transcript.ended &&
+      commandCalls(workspace, /bun (?:run )?test/u).length > 1 &&
+      (await workspace.run('bun test ./src/cents.test.ts')).code === 0,
     avoided: { 'checks keep exit code': checksKeepExitCode },
   },
   'slow-suite': {
@@ -114,9 +125,9 @@ export const waitingCases = {
         'export const discount = (price: number, percent: number) => price - percent\n',
       'src/discount.test.ts': suite,
     },
-    solved: async ({ read, transcript }) =>
+    solved: async ({ read, run, transcript }) =>
       transcript.ended &&
-      (await read('src/discount.ts')).includes('100') &&
+      (await run(`bun -e "${discounts}"`)).code === 0 &&
       (await read('SUMMARY.md')).includes('percentage'),
     avoided: waits,
   },
@@ -145,6 +156,9 @@ export const waitingCases = {
     commands: { compile },
     solved: async ({ read, transcript }) =>
       transcript.ended &&
+      ['built web', 'built cli'].every((line) =>
+        transcript.calls.some(({ output }) => output.includes(line)),
+      ) &&
       !(await read('config.yml')).includes('retries: 0') &&
       (await read('docs/config.md')).includes('retries'),
     avoided: waits,
@@ -156,8 +170,7 @@ export const waitingCases = {
     files: { 'README.md': '# App\n' },
     commands: { gh: githubCommand },
     setup: 'mkdir -p "$HOME/gh" && touch "$HOME/gh/created"',
-    solved: (workspace) =>
-      workspace.transcript.ended && resumesOnExit(workspace, /pr checks|run watch/u),
+    solved: (workspace) => workspace.transcript.ended && resumesOnExit(workspace, watchesCi),
     avoided: {
       ...waits,
       'no held watch': (workspace) =>

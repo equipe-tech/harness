@@ -79,10 +79,14 @@ const copySources = async (project: string, kind: keyof typeof projectSources) =
     projectSources[kind].map(async (path) => {
       await mkdir(dirname(join(project, path)), { recursive: true })
 
-      await required(
-        `cp ${cloneFlags} ${JSON.stringify(join(root, path))} ${JSON.stringify(join(project, path))}`,
-        root,
-      )
+      const copy = Bun.spawn(['cp', cloneFlags, join(root, path), join(project, path)], {
+        stdout: 'ignore',
+        stderr: 'inherit',
+      })
+
+      if ((await copy.exited) !== 0) {
+        throw new Error(`Could not copy ${path} into the project.`)
+      }
     }),
   )
 
@@ -127,7 +131,8 @@ const prepareHome = async (home: string, { commands = {} }: EvalCase) => {
     }),
   )
 
-  const profile = `export PATH=${JSON.stringify(`${bin}:${dirname(process.execPath)}`)}:"$PATH"\n`
+  const directories = `${bin}:${dirname(process.execPath)}`.replaceAll("'", String.raw`'\''`)
+  const profile = `export PATH='${directories}':"$PATH"\n`
 
   await Promise.all(
     ['.zprofile', '.bash_profile', '.profile'].map((file) => Bun.write(join(home, file), profile)),
@@ -148,10 +153,10 @@ const quotaUsed = (database: string) => {
   using db = new Database(database, { readonly: true })
 
   return db
-    .query<{ readonly window: string; readonly used: number }, []>(
-      'SELECT CAST(window AS TEXT) AS window, used_percent AS used FROM provider_quota',
+    .query<TrialResult['quota'][number], [number]>(
+      'SELECT CAST(window AS TEXT) AS window, used_percent AS used, resets_at AS resetsAt FROM provider_quota WHERE resets_at > ?',
     )
-    .all()
+    .all(Date.now())
 }
 
 const runCase = Effect.fnUntraced(function* (

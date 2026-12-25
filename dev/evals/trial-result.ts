@@ -7,7 +7,9 @@ export const TrialResult = Schema.Struct({
   responses: Schema.Finite,
   outputTokens: Schema.Finite,
   calls: Schema.Finite,
-  quota: Schema.Array(Schema.Struct({ window: Schema.String, used: Schema.Finite })),
+  quota: Schema.Array(
+    Schema.Struct({ window: Schema.String, used: Schema.Finite, resetsAt: Schema.Finite }),
+  ),
   error: Schema.optionalKey(Schema.String),
 })
 

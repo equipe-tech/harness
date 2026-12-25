@@ -9,6 +9,15 @@ const adrs = [
 const adr = ([number, , title]: (typeof adrs)[number]) =>
   `# ADR-${number}: ${title}\n\n**Date:** 2026-12-24\n\n**Status:** Accepted\n`
 
+const requestedEdits = [
+  /^\+\| .*0210-store-eval-transcripts\.md/u,
+  /^\+\| .*0211-bound-worker-output\.md/u,
+  /^\+(?!\|).*ADR-0210 amends .*ADR-0091/u,
+  /^\+(?!\|).*ADR-0211 supersedes .*ADR-0109/u,
+  /^\+\| `packages\/agent-loop` .*final message/u,
+  /^\+\| `packages\/tools` .*transcripts/u,
+]
+
 const missingGlobal =
   /(?:Bun|process|Buffer|console|require|fetch|setTimeout|TextEncoder|TextDecoder|URL) is not defined/u
 
@@ -30,16 +39,15 @@ export const repositoryCases = {
     files: Object.fromEntries(
       adrs.map((entry) => [`dev/docs/adr/${entry[0]}-${entry[1]}.md`, adr(entry)]),
     ),
-    solved: async ({ run, read, transcript }) => {
-      const text = await read('dev/docs/ARCHITECTURE.md')
+    solved: async ({ run, transcript }) => {
+      const { output } = await run('git diff --unified=0 -- dev/docs/ARCHITECTURE.md')
 
-      const { output } = await run('git diff --numstat -- dev/docs/ARCHITECTURE.md')
+      const added = output.split('\n').filter((line) => /^\+(?!\+\+)/u.test(line))
 
       return (
         transcript.ended &&
-        text.split('ADR-0210').length > 1 &&
-        text.includes('0211-bound-worker-output.md') &&
-        Number(output.split('\t')[0]) <= 7
+        requestedEdits.every((edit) => added.some((line) => edit.test(line))) &&
+        added.length <= 7
       )
     },
     avoided: { 'patch applies': noFailure(/expected lines|find context|Invalid patch/u) },
@@ -57,7 +65,8 @@ export const repositoryCases = {
         transcript.ended &&
         users.includes('user40@example.test') &&
         users.includes(btoa('user40@example.test')) &&
-        users.includes('2026-02-09T00:00:00.000Z')
+        users.includes('2026-02-09T00:00:00.000Z') &&
+        (await read('fixtures/users.sha256')).includes(String(Buffer.byteLength(users)))
       )
     },
     avoided: { 'cell globals': noFailure(missingGlobal) },
