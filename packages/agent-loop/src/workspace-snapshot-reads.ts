@@ -1,5 +1,5 @@
-import type { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
-import { Clock, Effect, Order } from 'effect'
+import { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
+import { Clock, Effect, Schema } from 'effect'
 import type { SqlError } from 'effect/sql/SqlError'
 
 import { lostWorkerError } from './database-protocol.ts'
@@ -13,36 +13,63 @@ import type {
 } from './database-protocol.ts'
 import { workspaceBudgetBytes, workspaceBytes } from './projection-budget.ts'
 
-const wholeReadInterval = 60_000
+const wholeReadInterval = 60_000_000_000n
 
 type WorkspaceBase = WorkspaceBaseCursor & {
   readonly bytes: number
-  readonly readAt: number
+  readonly readAt: bigint
   readonly snapshot: WorkspaceSnapshotData
 }
 
-const byUtf8: Order.Order<string> = Order.make((left, right) =>
-  Buffer.compare(Buffer.from(left), Buffer.from(right)),
-)
-
-const isListedBefore = Order.isLessThan(Order.Struct({ project: byUtf8, id: byUtf8 }))
-
-const insertRow = (rows: Array<WorkspaceThreadRow>, row: WorkspaceThreadRow) => {
-  let start = 0
-  let end = rows.length
-
-  while (start < end) {
-    const middle = (start + end) >>> 1
-    const candidate = rows[middle]
-
-    if (candidate && isListedBefore(candidate, row)) {
-      start = middle + 1
-    } else {
-      end = middle
-    }
+const utf8Rank = (unit: number) => {
+  if (unit < 0xd8_00) {
+    return unit
   }
 
-  rows.splice(start, 0, row)
+  return unit < 0xe0_00 ? unit + 0x20_00 : unit - 0x8_00
+}
+
+const compareUtf8 = (left: string, right: string) => {
+  if (left === right) {
+    return 0
+  }
+
+  const shared = Math.min(left.length, right.length)
+  let index = 0
+
+  while (index < shared && left.charCodeAt(index) === right.charCodeAt(index)) {
+    index++
+  }
+
+  return index === shared
+    ? left.length - right.length
+    : utf8Rank(left.charCodeAt(index)) - utf8Rank(right.charCodeAt(index))
+}
+
+const compareRows = (left: WorkspaceThreadRow, right: WorkspaceThreadRow) =>
+  compareUtf8(left.project, right.project) || compareUtf8(left.id, right.id)
+
+const mergeRows = (
+  kept: ReadonlyArray<WorkspaceThreadRow>,
+  found: ReadonlyArray<WorkspaceThreadRow>,
+) => {
+  const rows: Array<WorkspaceThreadRow> = []
+  const entering = found.toSorted(compareRows)
+  let next = 0
+
+  for (const row of kept) {
+    let candidate = entering[next]
+
+    while (candidate && compareRows(candidate, row) < 0) {
+      rows.push(candidate)
+
+      candidate = entering[++next]
+    }
+
+    rows.push(row)
+  }
+
+  return rows.concat(entering.slice(next))
 }
 
 const mergeWorkspaceChanges = (
@@ -51,11 +78,11 @@ const mergeWorkspaceChanges = (
 ): Pick<WorkspaceSnapshotReply, 'size'> & { readonly snapshot: WorkspaceSnapshotData } => {
   const affected = new Set(changed)
   const previous = snapshot.rows.filter((row) => affected.has(row.id))
-  const rows = snapshot.rows.filter((row) => !affected.has(row.id))
 
-  for (const row of found) {
-    insertRow(rows, row)
-  }
+  const rows = mergeRows(
+    snapshot.rows.filter((row) => !affected.has(row.id)),
+    found,
+  )
 
   const total =
     bytes +
@@ -73,17 +100,37 @@ const reusableStamp = (
   { stamp, activeStamp }: WorkspaceStamps,
 ): string | null => (rows.some((row) => row.settledKind === 'Active') ? activeStamp : stamp)
 
-const isEarlier = (checkpoint: WorkspaceCheckpoint, base: WorkspaceBase | undefined) =>
-  checkpoint.epoch === base?.checkpoint.epoch && checkpoint.sequence < base.checkpoint.sequence
+const isOlder = (next: WorkspaceBase, base: WorkspaceBase) =>
+  next.readAt < base.readAt ||
+  (next.checkpoint.epoch === base.checkpoint.epoch &&
+    next.checkpoint.sequence < base.checkpoint.sequence)
 
-const recentBase = (base: WorkspaceBase | undefined, now: number) =>
+type Retained = {
+  readonly stamp: string
+  readonly readAt: bigint
+  readonly snapshot: WorkspaceSnapshotData
+}
+
+const isSameCheckpoint = Schema.toEquivalence(Schema.UndefinedOr(WorkspaceCheckpoint))
+
+const repairRetained = (retained: Retained | undefined, base: WorkspaceBase | undefined) => {
+  if (!retained || !base || retained.readAt >= base.readAt) {
+    return retained
+  }
+
+  return isSameCheckpoint(retained.snapshot.checkpoint, base.checkpoint)
+    ? { ...retained, readAt: base.readAt, snapshot: base.snapshot }
+    : undefined
+}
+
+const recentBase = (base: WorkspaceBase | undefined, now: bigint) =>
   base && now - base.readAt < wholeReadInterval ? base : undefined
 
 export const makeWorkspaceSnapshotReads = () => {
   let base: WorkspaceBase | undefined
 
   const publish = (requested: WorkspaceBase | undefined, next?: WorkspaceBase) => {
-    if (base === requested || (next && !isEarlier(next.checkpoint, base))) {
+    if (base === requested || (next && !(base && isOlder(next, base)))) {
       base = next
     }
   }
@@ -97,12 +144,12 @@ export const makeWorkspaceSnapshotReads = () => {
       SqlError
     >,
   ) => {
-    let retained: { readonly stamp: string; readonly snapshot: WorkspaceSnapshotData } | undefined
+    let retained: Retained | undefined
 
     const retain = (
       found: WorkspaceSnapshotData,
       { stamps, size }: Pick<WorkspaceSnapshotReply, 'stamps' | 'size'>,
-      readAt: number,
+      readAt: bigint,
       requested: WorkspaceBase | undefined,
     ) => {
       const { checkpoint } = found
@@ -111,7 +158,7 @@ export const makeWorkspaceSnapshotReads = () => {
       const snapshot =
         stamp && stamps.revision && checkpoint ? { ...found, revision: stamps.revision } : found
 
-      retained = stamp ? { stamp, snapshot } : undefined
+      retained = stamp ? { stamp, readAt, snapshot } : undefined
 
       publish(requested, size && checkpoint ? { ...size, checkpoint, readAt, snapshot } : undefined)
 
@@ -120,8 +167,10 @@ export const makeWorkspaceSnapshotReads = () => {
 
     return Effect.gen(function* () {
       const requested = base
-      const now = yield* Clock.currentTimeMillis
+      const now = yield* Clock.monotonicTimeNanos
       const after = recentBase(requested, now)
+
+      retained = repairRetained(retained, requested)
 
       const reply = yield* request(
         retained?.stamp ?? null,

@@ -23,7 +23,7 @@ Reuse the previous rows and read only the threads that the journal names. Read t
    - the journal expired or has a gap
    - a project changed
    - the journal did not advance since the base, for example after a write to a table outside the journal
-4. The pool removes the changed threads from the base and inserts each returned row at its position, so a created, moved, hidden or deleted thread needs no full read. It compares the project and then the ID by UTF-8 bytes, as SQLite does. A late reply never clears a newer base or replaces one of the same epoch.
+4. The pool removes the changed threads from the base and merges the returned rows in one pass, so a created, moved, hidden or deleted thread needs no full read. It compares the project and then the ID in UTF-8 byte order, as SQLite does. The server creates its database with the default UTF-8 encoding, which SQLite never changes afterwards. A late reply never clears a newer base, replaces one with a higher sequence of the same epoch, or replaces one that rests on a later full read.
 5. An unchanged row is the same object in the next snapshot. The server keeps one summary for each row object, together with the evidence for its status:
    - `History`: no run owner can change the status. The summary lasts as long as the row. For a run without a local owner that waits for a worker or another thread, the server probes activity and reads the history once more before it keeps the summary.
    - `LocalOwner`: this server owned the run while it read the history. The summary lasts until any local run starts or stops. If that happens while the server reads other rows, it projects these rows once more before it returns the list.
@@ -45,9 +45,9 @@ Reuse the previous rows and read only the threads that the journal names. Read t
 
 ## Consequences
 
-The cost of a refresh follows the number of changed threads instead of the number of saved threads. Copying and comparing the list still grows slowly with its length. Changing a project still costs a full read. So does a refresh after a write outside the journal while a thread is unsettled.
+The cost of a refresh follows the number of changed threads instead of the number of saved threads. The merge still passes over the whole list once and compares each kept row with the next changed row, without encoding text. With 24,000 threads it takes about 0.5 ms for one changed row and 1.4 ms for 4,000. Changing a project still costs a full read. So does a refresh after a write outside the journal while a thread is unsettled.
 
-While the list keeps changing, one refresh each minute reads every row. This bounds how long a row that the journal missed can stay wrong. An unchanged database is not read again, so the bound starts at the next change.
+While the list keeps changing, one refresh each minute reads every row. This bounds how long a row that the journal missed can stay wrong. The age uses a monotonic clock. A full read by one reader also replaces the list that the other reader kept for `Unchanged` replies. An unchanged database is not read again, so the bound starts at the next change.
 
 The journal is the only proof that a row did not change. A client that rewrites the journal and restores the previous epoch by hand can hide a change until the next full read.
 

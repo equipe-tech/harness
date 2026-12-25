@@ -9,6 +9,8 @@ import { TestClock } from 'effect/testing'
 
 import type {
   WorkspaceBaseCursor,
+  WorkspaceChangesReply,
+  WorkspaceSnapshotData,
   WorkspaceSnapshotReply,
   WorkspaceThreadRow,
 } from './database-protocol.ts'
@@ -17,6 +19,11 @@ import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import { ThreadStore } from './thread-store.ts'
 import { workspaceCatalogTables } from './workspace-catalog.fixture.ts'
 import { makeWorkspaceSnapshotReads } from './workspace-snapshot-reads.ts'
+
+type WorkspaceReply =
+  | { readonly _tag: 'Unchanged' }
+  | WorkspaceSnapshotReply
+  | WorkspaceChangesReply
 
 type Storage = NonNullable<Effect.Success<ReturnType<typeof serverDatabase>>>
 
@@ -299,7 +306,7 @@ test('entering, moved and leaving threads keep the other rows and the order of t
     }),
   ))
 
-test('one minute after the last whole read the next refresh reads every row again', () =>
+test('one minute after the last whole read the next refresh reads every row again, even if the clock moved back', () =>
   Effect.gen(function* () {
     const requested: Array<number | undefined> = []
 
@@ -317,6 +324,8 @@ test('one minute after the last whole read the next refresh reads every row agai
 
     yield* read
 
+    yield* TestClock.setTime(0)
+
     yield* TestClock.adjust('1 second')
 
     const healed = yield* read
@@ -326,6 +335,110 @@ test('one minute after the last whole read the next refresh reads every row agai
     expect(healed?.rows.map(({ title }) => title)).toEqual(['First', 'Second'])
     expect(requested).toEqual([undefined, 10, 11, undefined, 10])
   }).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise))
+
+const titles = (snapshot: WorkspaceSnapshotData | null) =>
+  snapshot?.rows.map(({ title }) => title).join(' ')
+
+const stamped = { stamp: 'current', activeStamp: null }
+
+const wholeAt = (sequence: number, title: string) => ({
+  ...full,
+  stamps: stamped,
+  value: { rows: [row('one', title)], starts: [], checkpoint: at(sequence) },
+})
+
+const missedAt = (sequence: number) => ({ ...patch(sequence), stamps: stamped })
+
+const withReaders = (
+  use: (
+    reader: (
+      replies: Array<Effect.Effect<WorkspaceReply>>,
+    ) => Effect.Effect<string | undefined, SqlError>,
+    requested: ReadonlyArray<readonly [string | null, number | undefined]>,
+  ) => Effect.Effect<void, SqlError, Scope.Scope>,
+) =>
+  Effect.gen(function* () {
+    const requested: Array<readonly [string | null, number | undefined]> = []
+    const reads = makeWorkspaceSnapshotReads()
+
+    yield* use(
+      (replies) =>
+        reads((stamp, after) => {
+          requested.push([stamp, after?.checkpoint.sequence])
+
+          return replies.shift() ?? Effect.die('Unexpected request')
+        }).pipe(Effect.map(titles)),
+      requested,
+    )
+  }).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise)
+
+const unchanged = Effect.succeed({ _tag: 'Unchanged' as const })
+
+test('a whole read by one reader also repairs the list that the other reader kept', () =>
+  withReaders((reader, requested) =>
+    Effect.gen(function* () {
+      const first = reader([
+        Effect.succeed(wholeAt(10, 'Old')),
+        Effect.succeed(missedAt(11)),
+        unchanged,
+        unchanged,
+      ])
+
+      const second = reader([Effect.succeed(wholeAt(11, 'New'))])
+
+      yield* first
+
+      expect(yield* first).toBe('Old')
+
+      yield* TestClock.adjust('1 minute')
+
+      expect(yield* second).toBe('New')
+      expect([yield* first, yield* first]).toEqual(['New', 'New'])
+
+      expect(requested).toEqual([
+        [null, undefined],
+        ['current', 10],
+        [null, undefined],
+        ['current', 11],
+        ['current', 11],
+      ])
+    }),
+  ))
+
+test.each([11, 12])(
+  'a late patch at change %d on an older whole read never replaces the repaired list',
+  (sequence) =>
+    withReaders((reader, requested) =>
+      Effect.gen(function* () {
+        const held = yield* Deferred.make<WorkspaceReply>()
+
+        const first = reader([
+          Effect.succeed(wholeAt(10, 'Old')),
+          Deferred.await(held),
+          Effect.succeed({ ...patch(13, row('one', 'Newest')), stamps: stamped }),
+        ])
+
+        const second = reader([Effect.succeed(wholeAt(11, 'New'))])
+
+        yield* first
+
+        yield* TestClock.adjust('59 seconds')
+
+        const late = yield* Effect.forkChild(first, { startImmediately: true })
+
+        yield* TestClock.adjust('1 second')
+
+        yield* second
+
+        yield* Deferred.succeed(held, missedAt(sequence))
+
+        yield* Fiber.join(late)
+
+        expect(yield* first).toBe('Newest')
+        expect(requested.at(-1)?.[1]).toBe(11)
+      }),
+    ),
+)
 
 const addHidden = (id: string, origin: string) =>
   `INSERT OR REPLACE INTO threads (id, cwd, project, model, thinking, title, origin_input) VALUES ('${id}', '/gone', '/gone', 'stub', 'low', 'Hidden', '${origin}')`
