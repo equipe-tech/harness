@@ -35,15 +35,13 @@ const developmentScripts = Effect.promise(async () => {
   )
 })
 
-const developmentFiles = () => {
+const developmentFiles = (fs: FileSystem.FileSystem) => {
   const served = new Map<string, WebAsset>()
 
   return (path: string) =>
-    Effect.promise(async () => {
-      const file = Bun.file(new URL(path, web))
-
-      const current = webAsset(await file.bytes(), file.type)
-
+    Effect.gen(function* () {
+      const file = Bun.fileURLToPath(new URL(path, web))
+      const current = webAsset(new Uint8Array(yield* fs.readFile(file)), Bun.file(file).type)
       const previous = served.get(path)
 
       if (previous?.digest() === current.digest()) {
@@ -53,7 +51,13 @@ const developmentFiles = () => {
       served.set(path, current)
 
       return current
-    })
+    }).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === 'NotFound',
+        () => Effect.undefined,
+      ),
+      Effect.orDie,
+    )
 }
 
 export const compressedSuffix = '.gz'
@@ -67,14 +71,15 @@ const packagedClient =
 
 export const browserAssets = (directory = packagedClient) =>
   Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+
     if (!directory) {
       return {
         scripts: yield* Effect.cached(developmentScripts),
-        file: developmentFiles(),
+        file: developmentFiles(fs),
       }
     }
 
-    const fs = yield* FileSystem.FileSystem
     const root = Bun.fileURLToPath(directory)
     const assets = new Map<string, WebAsset>()
     const before = yield* fs.stat(root)

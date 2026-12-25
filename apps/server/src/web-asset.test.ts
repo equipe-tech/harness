@@ -27,7 +27,7 @@ test.each([
   expect(response.headers.get('vary')).toBe('Accept-Encoding')
 })
 
-test('sends the same script in either encoding under a different strong tag', async () => {
+test('sends the same script in either encoding under its own tag', async () => {
   const plain = respond({})
   const compressed = respond({ 'accept-encoding': 'gzip' })
 
@@ -38,8 +38,8 @@ test('sends the same script in either encoding under a different strong tag', as
   expect(new TextDecoder().decode(Bun.gunzipSync(body))).toBe(source)
   expect(body.byteLength).toBeLessThan(source.length)
   expect(plain.headers.get('etag')).toMatch(/^"[^"]+"$/u)
-  expect(compressed.headers.get('etag')).toMatch(/^"[^"]+"$/u)
-  expect(compressed.headers.get('etag')).not.toBe(plain.headers.get('etag'))
+  expect(compressed.headers.get('etag')).toMatch(/^W\/"[^"]+"$/u)
+  expect(compressed.headers.get('etag')).not.toBe(`W/${plain.headers.get('etag')}`)
 })
 
 test('sends fonts and very small files uncompressed', async () => {
@@ -56,7 +56,7 @@ test('sends fonts and very small files uncompressed', async () => {
 
 test.each([
   ['the exact tag', (tag: string) => tag],
-  ['a weak form of the tag', (tag: string) => `W/${tag}`],
+  ['a strong form of the tag', (tag: string) => tag.replace('W/', '')],
   ['a list that holds the tag', (tag: string) => `"older", W/"with,comma", ${tag}`],
   ['any stored copy', () => '*'],
 ])('answers 304 without a body for %s', async (_, candidates) => {

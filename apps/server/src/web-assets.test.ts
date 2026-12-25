@@ -5,12 +5,14 @@ import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { Effect, FileSystem } from 'effect'
+import { Headers, HttpServerResponse } from 'effect/http'
 
+import { webAsset, webAssetResponse } from './web-asset.ts'
 import { browserAssets } from './web-assets.ts'
 
 const text = (asset?: { readonly body: Uint8Array }) => new TextDecoder().decode(asset?.body)
 
-const load = (directory: URL) =>
+const load = (directory?: URL) =>
   Effect.runPromise(browserAssets(directory).pipe(Effect.provide(BunFileSystem.layer)))
 
 test('the server rejects an installation replaced between asset reads', async () => {
@@ -63,10 +65,11 @@ test('the server rejects an installation replaced between asset reads', async ()
 test('an installed server sends the compressed copy that its build staged', async () => {
   const web = await mkdtemp(join(tmpdir(), 'harness-staged-assets-'))
 
-  const staged = new Uint8Array([31, 139, 8, 0])
+  const source = 'start()\n'.repeat(1000)
+  const staged = Bun.gzipSync(source, { level: 1 })
 
   try {
-    await Bun.write(join(web, 'main.js'), 'start()')
+    await Bun.write(join(web, 'main.js'), source)
 
     await Bun.write(join(web, 'main.js.gz'), staged)
 
@@ -74,12 +77,30 @@ test('an installed server sends the compressed copy that its build staged', asyn
 
     const assets = await Effect.runPromise(scripts)
 
-    expect(text(assets.get('./main.js'))).toBe('start()')
-    expect(assets.get('./main.js')?.gzip()).toEqual(staged)
+    const script = assets.get('./main.js') ?? webAsset(new Uint8Array(), '')
+
+    const response = HttpServerResponse.toWeb(
+      webAssetResponse(script, { headers: Headers.fromInput({ 'accept-encoding': 'gzip' }) }),
+    )
+
+    expect(text(script)).toBe(source)
+    expect(staged).not.toEqual(Bun.gzipSync(source))
+    expect(response.headers.get('content-encoding')).toBe('gzip')
+
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(staged)
+
     expect(assets.has('./main.js.gz')).toBe(false)
   } finally {
     await rm(web, { recursive: true, force: true })
   }
+})
+
+test('a missing development file reads as absent', async () => {
+  const { file } = await load()
+
+  expect(await Effect.runPromise(file('src/removed.css'))).toBeUndefined()
+
+  expect(text(await Effect.runPromise(file('src/tokens.css')))).toContain(':root')
 })
 
 test('a running service keeps one complete web build when an update replaces the app', async () => {

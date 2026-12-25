@@ -3,6 +3,9 @@ import type { HttpServerRequest } from 'effect/http'
 
 const smallestCompressed = 1024
 
+export const compressible = (type: string, size: number) =>
+  type.startsWith('text/') && size >= smallestCompressed
+
 export const webAsset = (
   body: Uint8Array<ArrayBuffer>,
   type: string,
@@ -16,7 +19,7 @@ export const webAsset = (
     body,
     type,
     digest: () => (digest ??= new Bun.CryptoHasher('sha256').update(body).digest('base64url')),
-    compressible: type.startsWith('text/') && body.byteLength >= smallestCompressed,
+    compressible: compressible(type, body.byteLength),
     gzip: () => (compressed ??= Bun.gzipSync(body)),
   }
 }
@@ -52,7 +55,7 @@ export const webAssetResponse = (
   const tag = compressed ? `"${asset.digest()}-gzip"` : `"${asset.digest()}"`
 
   const headers = {
-    ETag: tag,
+    ETag: compressed ? `W/${tag}` : tag,
     ...(asset.compressible && { Vary: 'Accept-Encoding' }),
   }
 
