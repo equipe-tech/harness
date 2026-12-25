@@ -199,7 +199,7 @@ The [recording reader](../scripts/code-mode-recording.ts) opens the named databa
 ## Validation
 
 [CI](../../.github/workflows/ci.yml) runs on pull requests, merge groups, pushes to `next`, a daily schedule, and manual dispatch.
-`Verify` (`bun run verify`), four `core` shards, and two `browser` shards start together. No job waits for a plan.
+`Verify` (`bun run verify`), six `core` shards, and two `browser` shards start together. No job waits for a plan.
 Each shard runs [`scripts/ci/run-tests.ts`](../../scripts/ci/run-tests.ts), which selects the test files and takes its share by the per-file durations in [`scripts/ci/test-durations.json`](../../scripts/ci/test-durations.json). Every shard reads the same commit, so all shards compute the same split.
 On pull requests, `SELECT_BASE_SHA=HEAD^1` selects only the test files reached by the changed files through [`scripts/ci/select-tests.ts`](../../scripts/ci/select-tests.ts) (fail-closed on unrecognized files and global inputs). A shard without files ends after setup.
 On merge groups, pushes to `next`, and scheduled runs, `SELECT_BASE_SHA` is empty so every test file runs.
