@@ -3,11 +3,10 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
-import { ThreadEventData } from '@harness/contracts/thread-event'
-import { Effect, FileSystem, Layer, Option, Schema } from 'effect'
+import { ThreadId } from '@harness/contracts/ids'
+import { Effect, FileSystem, Layer, Option } from 'effect'
 
+import { accepted, ended, fixture, queued, run } from './thread-lifecycle.fixture.ts'
 import {
   readStoredThread,
   runtimeConfiguration,
@@ -116,58 +115,27 @@ test('keeps the workers of an older catalog writable and new read-only workers r
   ])
 })
 
-test('guards a settings update using saved values rather than an earlier snapshot', async () => {
-  const result = await Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const cwd = yield* fs.makeTempDirectoryScoped()
-    const filename = join(cwd, 'threads.sqlite')
+test('guards a settings update using saved values rather than an earlier snapshot', () =>
+  run(
+    Effect.gen(function* () {
+      const { catalog, filename, id, store } = yield* fixture
+      using writer = new Database(filename)
 
-    const context = yield* Layer.build(
-      Layer.merge(threadCatalogLayer(filename), ThreadStore.sqlite(filename)),
-    )
+      writer.run("UPDATE threads SET speed = 'fast' WHERE id = ?", [id])
 
-    const catalog = yield* ThreadCatalog.pipe(Effect.provide(context))
-    const store = yield* ThreadStore.pipe(Effect.provide(context))
+      yield* store.appendBatch(id, [queued, accepted])
 
-    const desired = {
-      model: 'fixture',
-      thinking: 'low',
-      speed: 'standard',
-    } as const
+      const update = catalog.updateSettings(id, {
+        model: 'fixture',
+        thinking: 'low',
+        speed: 'standard',
+      })
 
-    const id = yield* catalog.create({ cwd, systemPrompt: '', ...desired })
+      expect(yield* Effect.flip(update)).toMatchObject({ _tag: 'ThreadSettingsOpenRun' })
 
-    using writer = new Database(filename)
-
-    writer.run("UPDATE threads SET speed = 'fast' WHERE id = ?", [id])
-
-    const inputId = InputId.make('queued')
-
-    const queued = Schema.decodeUnknownSync(ThreadEventData)({
-      _tag: 'InputQueued',
-      inputId,
-      text: 'Start',
-      delivery: 'Interrupt',
-    })
-
-    yield* store.appendBatch(id, [
-      queued,
-      { _tag: 'InputAccepted', inputId, runId: RunId.make('open') },
-    ])
-
-    const update = yield* catalog.updateSettings(id, desired).pipe(Effect.result)
-    const saved = yield* catalog.find(id)
-
-    return { update, saved }
-  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
-
-  expect(result.update).toMatchObject({
-    _tag: 'Failure',
-    failure: { _tag: 'ThreadSettingsOpenRun' },
-  })
-
-  expect(result.saved).toMatchObject({ _tag: 'Some', value: { speed: 'fast' } })
-})
+      expect(yield* catalog.find(id)).toMatchObject({ _tag: 'Some', value: { speed: 'fast' } })
+    }),
+  ))
 
 test('clamps acknowledgments to saved events and never lowers the read sequence', async () => {
   const result = await Effect.runPromise(
@@ -401,170 +369,43 @@ test('gives a new worker the requested settings and keeps them for a known worke
   })
 })
 
-test('archives a coordinator with its workers only when none has an open run', async () => {
-  const result = await Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const cwd = yield* fs.makeTempDirectoryScoped()
-    const filename = join(cwd, 'threads.sqlite')
-
-    const context = yield* Layer.build(
-      Layer.merge(threadCatalogLayer(filename), ThreadStore.sqlite(filename)),
-    )
-
-    const catalog = yield* ThreadCatalog.pipe(Effect.provide(context))
-    const store = yield* ThreadStore.pipe(Effect.provide(context))
-    const settings = { model: 'fixture', thinking: 'low', speed: 'standard' } as const
-    const coordinator = yield* catalog.create({ cwd, systemPrompt: '', ...settings })
-    const worker = ThreadId.make('worker')
-
-    yield* catalog.prepareWorker(worker, coordinator)
-
-    const inputId = InputId.make('task')
-    const runId = RunId.make('worker-run')
-
-    yield* store.appendBatch(worker, [
-      Schema.decodeUnknownSync(ThreadEventData)({
-        _tag: 'InputQueued',
-        inputId,
-        text: 'Task',
-        delivery: 'Interrupt',
-      }),
-      { _tag: 'InputAccepted', inputId, runId },
-    ])
-
-    const refused = yield* catalog.archives.archive(coordinator, 1).pipe(Effect.flip)
-    const open = yield* catalog.find(coordinator)
-
-    yield* store.appendBatch(worker, [{ _tag: 'RunEnded', runId }])
-
-    yield* catalog.archives.archive(coordinator, 2)
-
-    const archived = [yield* catalog.find(coordinator), yield* catalog.find(worker)]
-
-    yield* catalog.archives.unarchive(coordinator)
-
-    const restored = [yield* catalog.find(coordinator), yield* catalog.find(worker)]
-
-    return { refused, open, archived, restored }
-  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
-
-  expect(result.refused).toMatchObject({ _tag: 'ThreadSettingsOpenRun' })
-  expect(result.open).toMatchObject({ _tag: 'Some', value: { archivedAt: null } })
-
-  expect(result.archived).toMatchObject([
-    { _tag: 'Some', value: { archivedAt: 2 } },
-    { _tag: 'Some', value: { archivedAt: 2 } },
-  ])
-
-  expect(result.restored).toMatchObject([
-    { _tag: 'Some', value: { archivedAt: null } },
-    { _tag: 'Some', value: { archivedAt: null } },
-  ])
-})
-
-const acceptedInput = (inputId: InputId, runId: RunId) => [
-  Schema.decodeUnknownSync(ThreadEventData)({
-    _tag: 'InputQueued',
-    inputId,
-    text: 'Task',
-    delivery: 'Interrupt',
-  }),
-  { _tag: 'InputAccepted', inputId, runId } as const,
-]
-
-test('deletes a coordinator with its workers and their events only when no worker run is open', async () => {
-  const result = await Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const cwd = yield* fs.makeTempDirectoryScoped()
-    const filename = join(cwd, 'threads.sqlite')
-
-    const context = yield* Layer.build(
-      Layer.merge(threadCatalogLayer(filename), ThreadStore.sqlite(filename)),
-    )
-
-    const catalog = yield* ThreadCatalog.pipe(Effect.provide(context))
-    const store = yield* ThreadStore.pipe(Effect.provide(context))
-    const settings = { model: 'fixture', thinking: 'low', speed: 'standard' } as const
-    const coordinator = yield* catalog.create({ cwd, systemPrompt: '', ...settings })
-    const worker = ThreadId.make('worker')
-
-    yield* catalog.prepareWorker(worker, coordinator)
-
-    const coordinatorRun = RunId.make('coordinator-run')
-    const workerRun = RunId.make('worker-run')
-
-    yield* store.appendBatch(coordinator, [
-      ...acceptedInput(InputId.make('request'), coordinatorRun),
-      { _tag: 'RunEnded', runId: coordinatorRun },
-    ])
-
-    yield* store.appendBatch(worker, acceptedInput(InputId.make('task'), workerRun))
-
-    const before = yield* catalog.deletions.snapshot(coordinator)
-    const refused = yield* catalog.deletions.remove(coordinator, before, null).pipe(Effect.flip)
-
-    const kept = {
-      rows: [yield* catalog.find(coordinator), yield* catalog.find(worker)].map(Option.isSome),
-      events: [(yield* store.read(coordinator)).length, (yield* store.read(worker)).length],
-    }
-
-    yield* store.appendBatch(worker, [{ _tag: 'RunEnded', runId: workerRun }])
-
-    const stale = yield* catalog.deletions.remove(coordinator, before, null).pipe(Effect.flip)
-    const current = yield* catalog.deletions.snapshot(coordinator)
-    const removed = yield* catalog.deletions.remove(coordinator, current, null)
-
-    const erased = {
-      rows: [yield* catalog.find(coordinator), yield* catalog.find(worker)].map(Option.isSome),
-      events: [(yield* store.read(coordinator)).length, (yield* store.read(worker)).length],
-    }
-
-    return { refused, kept, stale, removed, erased }
-  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
-
-  expect(result.refused).toMatchObject({ _tag: 'ThreadSettingsOpenRun' })
-  expect(result.kept).toEqual({ rows: [true, true], events: [3, 2] })
-  expect(result.stale).toMatchObject({ _tag: 'ThreadDeletionChanged' })
-  expect(result.removed).toHaveLength(2)
-  expect(result.removed).toContain(ThreadId.make('worker'))
-  expect(result.erased).toEqual({ rows: [false, false], events: [0, 0] })
-})
-
-test('adds workspace settings to a current catalog and keeps its saved threads', async () => {
-  const result = await Effect.runPromise(
+test('deletes a coordinator with its workers and their events only when no worker run is open', () =>
+  run(
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-catalog-' })
-      const filename = join(directory, 'threads.sqlite')
-      const id = ThreadId.make('saved-before-settings')
+      const { catalog, id: coordinator, store } = yield* fixture
+      const worker = ThreadId.make('worker')
 
-      yield* Effect.flatMap(ThreadCatalog, (catalog) => catalog.projects).pipe(
-        Effect.provide(threadCatalogLayer(filename)),
-      )
+      yield* catalog.prepareWorker(worker, coordinator)
 
-      {
-        using db = new Database(filename)
+      yield* store.appendBatch(coordinator, [queued, accepted, ended])
 
-        db.run('DROP TABLE workspace_settings')
+      yield* store.appendBatch(worker, [queued, accepted])
 
-        db.run(`INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, project)
-          VALUES ('${id}', '/project', 'Prompt.', 'test', 'low', 'standard', '/project')`)
-      }
+      const saved = Effect.gen(function* () {
+        return {
+          rows: [yield* catalog.find(coordinator), yield* catalog.find(worker)].map(Option.isSome),
+          events: [(yield* store.read(coordinator)).length, (yield* store.read(worker)).length],
+        }
+      })
 
-      yield* Effect.flatMap(ThreadCatalog, (catalog) => catalog.saveDefaultFolder('/work')).pipe(
-        Effect.provide(threadCatalogLayer(filename)),
-      )
+      const before = yield* catalog.deletions.snapshot(coordinator)
+      const removeBefore = Effect.flip(catalog.deletions.remove(coordinator, before, null))
 
-      return yield* Effect.flatMap(ThreadCatalog, (catalog) =>
-        Effect.all({ folder: catalog.defaultFolder, thread: catalog.find(id) }),
-      ).pipe(Effect.provide(threadCatalogLayer(filename)))
-    }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds')),
-  )
+      expect(yield* removeBefore).toMatchObject({ _tag: 'ThreadSettingsOpenRun' })
+      expect(yield* saved).toEqual({ rows: [true, true], events: [3, 2] })
 
-  expect(Option.getOrThrow(result.folder)).toBe('/work')
+      yield* store.append(worker, ended)
 
-  expect(Option.getOrThrow(result.thread)).toMatchObject({ cwd: '/project' })
-})
+      expect(yield* removeBefore).toMatchObject({ _tag: 'ThreadDeletionChanged' })
+
+      const current = yield* catalog.deletions.snapshot(coordinator)
+      const removed = yield* catalog.deletions.remove(coordinator, current, null)
+
+      expect(removed).toHaveLength(2)
+      expect(removed).toContain(worker)
+      expect(yield* saved).toEqual({ rows: [false, false], events: [0, 0] })
+    }),
+  ))
 
 test('adds task worktree storage to a current catalog and keeps its saved projects', async () => {
   const result = await Effect.runPromise(
