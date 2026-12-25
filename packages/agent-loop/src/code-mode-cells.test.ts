@@ -34,19 +34,21 @@ const start = (source: string) => ({
   invoke: () => Effect.die('unexpected nested call'),
 })
 
-test('runs isolated JavaScript and returns the last expression', async () => {
-  const observation = await withCells(
+const runCell = (input: Parameters<CodeModeCells['Service']['start']>[0]) =>
+  withCells(
     Effect.gen(function* () {
       const cells = yield* CodeModeCells
-
-      const cellId = yield* cells.start(
-        start(`text([typeof fetch, typeof Bun, typeof process, typeof require]);
-      const moduleLoaded = await import('node:fs').then(() => true, () => false);
-      ({ moduleLoaded, atomics: 'Atomics' in globalThis, sharedBuffer: 'SharedArrayBuffer' in globalThis })`),
-      )
+      const cellId = yield* cells.start(input)
 
       return yield* cells.observe(owner, cellId, observationOptions)
     }),
+  )
+
+test('runs isolated JavaScript and returns the last expression', async () => {
+  const observation = await runCell(
+    start(`text([typeof fetch, typeof Bun, typeof process, typeof require]);
+      const moduleLoaded = await import('node:fs').then(() => true, () => false);
+      ({ moduleLoaded, atomics: 'Atomics' in globalThis, sharedBuffer: 'SharedArrayBuffer' in globalThis })`),
   )
 
   expect(observation).toMatchObject({
@@ -59,29 +61,14 @@ test('runs isolated JavaScript and returns the last expression', async () => {
 })
 
 test('rejects allocations above the cell heap limit', async () => {
-  const observation = await withCells(
-    Effect.gen(function* () {
-      const cells = yield* CodeModeCells
-      const cellId = yield* cells.start(start('new ArrayBuffer(64 * 1024 * 1024)'))
-
-      return yield* cells.observe(owner, cellId, observationOptions)
-    }),
-  )
+  const observation = await runCell(start('new ArrayBuffer(64 * 1024 * 1024)'))
 
   expect(observation.state).toMatchObject({ _tag: 'Failed', message: 'out of memory' })
 })
 
 test('distinguishes a literal null placeholder from a failed large output conversion', async () => {
-  const observed = await withCells(
-    Effect.gen(function* () {
-      const cells = yield* CodeModeCells
-
-      const cellId = yield* cells.start(
-        start('text("<null>"); const large = "ø".repeat(31 * 1024 * 1024); text(large); "<null>"'),
-      )
-
-      return yield* cells.observe(owner, cellId, observationOptions)
-    }),
+  const observed = await runCell(
+    start('text("<null>"); const large = "ø".repeat(31 * 1024 * 1024); text(large); "<null>"'),
   )
 
   expect(observed).toMatchObject({
@@ -92,19 +79,11 @@ test('distinguishes a literal null placeholder from a failed large output conver
 })
 
 test('reports the script line when a nested tool rejects', async () => {
-  const observation = await withCells(
-    Effect.gen(function* () {
-      const cells = yield* CodeModeCells
-
-      const cellId = yield* cells.start({
-        ...start('text("before");\nawait tools.check({});'),
-        tools: [{ name: 'check', help: '' }],
-        invoke: () => Effect.succeed({ _tag: 'Failed', message: 'invalid argument' }),
-      })
-
-      return yield* cells.observe(owner, cellId, observationOptions)
-    }),
-  )
+  const observation = await runCell({
+    ...start('text("before");\nawait tools.check({});'),
+    tools: [{ name: 'check', help: '' }],
+    invoke: () => Effect.succeed({ _tag: 'Failed', message: 'invalid argument' }),
+  })
 
   expect(observation).toMatchObject({
     state: { _tag: 'Failed', message: 'invalid argument', line: 2 },
@@ -113,19 +92,11 @@ test('reports the script line when a nested tool rejects', async () => {
 })
 
 test('reports an oversized host result without sending its value to QuickJS', async () => {
-  const observed = await withCells(
-    Effect.gen(function* () {
-      const cells = yield* CodeModeCells
-
-      const cellId = yield* cells.start({
-        ...start('await tools.read({})'),
-        tools: [{ name: 'read', help: '' }],
-        invoke: () => Effect.succeed({ _tag: 'Completed', content: '😃'.repeat(1_200_000) }),
-      })
-
-      return yield* cells.observe(owner, cellId, observationOptions)
-    }),
-  )
+  const observed = await runCell({
+    ...start('await tools.read({})'),
+    tools: [{ name: 'read', help: '' }],
+    invoke: () => Effect.succeed({ _tag: 'Completed', content: '😃'.repeat(1_200_000) }),
+  })
 
   expect(observed.state).toMatchObject({
     _tag: 'Failed',

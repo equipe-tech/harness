@@ -13,62 +13,53 @@ test('reuses the same QuickJS VM after a clean reset and clears guest state', as
   const observed = await Effect.runPromise(
     Effect.gen(function* () {
       const { wasm } = yield* compileCellRuntime
-      const clock = yield* Clock.Clock
-      const cache = makeCellVmCache(clock)
+      const cache = makeCellVmCache(yield* Clock.Clock)
 
-      return yield* Effect.promise(async () => {
-        const first = await cache.acquire(wasm, '[]', pooledPrelude.source, preludeFilename)
+      yield* Effect.addFinalizer(() => Effect.sync(() => cache.clear()))
 
-        const write = first.vm.evalCode('globalThis.marker = 7')
-
-        write.dispose()
-
-        return { wasm, cache, first }
-      }).pipe(
-        Effect.flatMap(({ wasm: module, cache: vmCache, first }) =>
-          Effect.gen(function* () {
-            yield* TestClock.adjust('500 millis')
-
-            const firstNow = first.vm.evalCode('performance.now()')
-            const firstElapsed = firstNow.toNumber()
-
-            firstNow.dispose()
-
-            vmCache.reset()
-
-            yield* TestClock.adjust('500 millis')
-
-            const second = yield* Effect.promise(() =>
-              vmCache.acquire(module, '[]', pooledPrelude.source, preludeFilename),
-            )
-
-            const markerHandle = second.vm.evalCode('typeof globalThis.marker')
-            const startHandle = second.vm.evalCode('performance.now()')
-
-            yield* TestClock.adjust('12500 micros')
-
-            const laterHandle = second.vm.evalCode('performance.now()')
-
-            const result = {
-              reused: second.vm === first.vm,
-              firstElapsed,
-              markerType: markerHandle.toString(),
-              secondStart: startHandle.toNumber(),
-              secondLater: laterHandle.toNumber(),
-            }
-
-            markerHandle.dispose()
-
-            startHandle.dispose()
-
-            laterHandle.dispose()
-
-            return result
-          }),
-        ),
-        Effect.ensuring(Effect.sync(() => cache.clear())),
+      const acquire = Effect.promise(() =>
+        cache.acquire(wasm, '[]', pooledPrelude.source, preludeFilename),
       )
-    }).pipe(Effect.provide(TestClock.layer())),
+
+      const first = yield* acquire
+
+      first.vm.evalCode('globalThis.marker = 7').dispose()
+
+      yield* TestClock.adjust('500 millis')
+
+      const firstNow = first.vm.evalCode('performance.now()')
+      const firstElapsed = firstNow.toNumber()
+
+      firstNow.dispose()
+
+      cache.reset()
+
+      yield* TestClock.adjust('500 millis')
+
+      const second = yield* acquire
+      const markerHandle = second.vm.evalCode('typeof globalThis.marker')
+      const startHandle = second.vm.evalCode('performance.now()')
+
+      yield* TestClock.adjust('12500 micros')
+
+      const laterHandle = second.vm.evalCode('performance.now()')
+
+      const result = {
+        reused: second.vm === first.vm,
+        firstElapsed,
+        markerType: markerHandle.toString(),
+        secondStart: startHandle.toNumber(),
+        secondLater: laterHandle.toNumber(),
+      }
+
+      markerHandle.dispose()
+
+      startHandle.dispose()
+
+      laterHandle.dispose()
+
+      return result
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   )
 
   expect(observed).toEqual({

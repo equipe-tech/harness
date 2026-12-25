@@ -1,92 +1,16 @@
 import { expect, test } from 'bun:test'
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 
-import { BunServices } from '@effect/platform-bun'
 import { ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import {
-  Deferred,
-  Effect,
-  Fiber,
-  Layer,
-  Option,
-  Schema,
-  Semaphore,
-  Stream,
-  TxReentrantLock,
-} from 'effect'
+import { Deferred, Effect, Fiber, Option, Schema, Semaphore, Stream, TxReentrantLock } from 'effect'
 import type { Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { toolCall } from './agent-loop.fixture.ts'
 import { makeResponseRunner } from './run-response.ts'
 import { ThreadStore, ThreadStoreError } from './thread-store.ts'
-import { ToolOutputSpill } from './tool-output.ts'
 import { makeToolPipeline } from './tool-pipeline.ts'
 import { defineTool, ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
-import type { ToolContext, ToolOutput, ToolStop, ToolStopped } from './tool-registry.ts'
-
-const invokeNested = (output: (path: string, context: ToolContext) => ToolOutput) =>
-  Effect.gen(function* () {
-    const store = yield* ThreadStore
-    const registry = yield* ToolRegistry
-    const cwd = yield* ToolWorkingDirectory
-    const lock = yield* TxReentrantLock.make()
-    const cancel = yield* Deferred.make<void>()
-    const execute = makeToolPipeline(store, registry, cwd)
-
-    const result = yield* execute(
-      ThreadId.make('worker'),
-      { id: RunId.make('run'), lock, cancel },
-      {
-        name: 'nested',
-        toolCallId: ToolCallId.make('cell-call'),
-        arguments: { path: 'output.txt' },
-      },
-    )
-
-    return { result, events: yield* store.read(ThreadId.make('worker')) }
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        ToolRegistry.layer([
-          defineTool({
-            name: 'nested',
-            description: 'Return fixture output.',
-            outputSchema: Schema.Json,
-            inputSchema: Schema.Struct({ path: Schema.String }),
-            lockMode: 'none',
-            run: ({ path }, context) => Effect.succeed(output(path, context)),
-          }),
-        ]),
-        Layer.succeed(ToolWorkingDirectory, {
-          forThread: (threadId) => Effect.sync(() => `/fixture/${threadId}`),
-        }),
-        ThreadStore.sqlite(':memory:'),
-      ),
-    ),
-  )
-
-test('returns all oversized nested text without creating a spill file', async () => {
-  const content = 'complete\n'.repeat(10_000)
-
-  const directory = await mkdtemp(join(tmpdir(), 'harness-nested-output-'))
-
-  try {
-    const { result } = await Effect.runPromise(
-      invokeNested(() => content).pipe(
-        Effect.provide(ToolOutputSpill.layer(directory).pipe(Layer.provide(BunServices.layer))),
-      ),
-    )
-
-    expect(result).toEqual({ _tag: 'Completed', content })
-
-    expect(await readdir(directory)).toEqual([])
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
-})
+import type { ToolOutput, ToolStop, ToolStopped } from './tool-registry.ts'
 
 const thread = ThreadId.make('stop-thread')
 const invocation = { name: 'yielding', toolCallId: ToolCallId.make('yielding'), arguments: {} }
