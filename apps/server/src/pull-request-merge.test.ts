@@ -4,6 +4,7 @@ import type { MergePullRequest } from '@harness/contracts/pull-request'
 import { Clock, Duration, Effect, Fiber, Queue } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import type { World } from './fake-github-world.test-utils.ts'
 import {
   commit,
   offline,
@@ -13,24 +14,16 @@ import {
   withGitHub,
   world,
 } from './github-pull-requests.test-utils.ts'
-
-type World = Parameters<typeof withGitHub>[0]
-
-type Call = {
-  readonly kind: string
-  readonly path: string
-  readonly input: unknown
-  readonly token: string | undefined
-}
+import type { DecodedCall } from './github-pull-requests.test-utils.ts'
 
 const target = (number: number) => ({ owner: 'team', name: 'app', number })
 
 const reads = new Set(['auth', 'query', 'GET'])
 
-const writes = (calls: ReadonlyArray<Call>) =>
+const writes = (calls: ReadonlyArray<DecodedCall>) =>
   calls.flatMap(({ kind, path, input }) => (reads.has(kind) ? [] : [{ kind, path, input }]))
 
-const logins = (calls: ReadonlyArray<Call>) => ({
+const logins = (calls: ReadonlyArray<DecodedCall>) => ({
   resolved: calls.filter(({ kind }) => kind === 'auth').length,
   used: [
     ...new Set(calls.flatMap(({ kind, token }) => (kind === 'auth' ? [] : [`${kind} ${token}`]))),
