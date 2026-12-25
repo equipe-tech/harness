@@ -44,23 +44,21 @@ const seen = (
   return [title, note, steps.map(({ label }) => label)]
 }
 
-const commented = (body: string) => ({
-  detail: {
-    reviewers: [{ name: 'ayla', state: 'ChangesRequested' as const }],
-    activity: [
-      {
-        _tag: 'Conversation' as const,
-        id: 'PRRT_1',
-        path: 'packages/billing/src/totals.ts',
-        line: 14,
-        resolved: false,
-        outdated: false,
-        comments: [{ id: 'c', author: 'ayla', body, at: 0 }],
-        omitted: 0,
-        at: 0,
-      },
-    ],
-  },
+const commented = (body: string): Partial<PullRequestDetail> => ({
+  reviewers: [{ name: 'ayla', state: 'ChangesRequested' }],
+  activity: [
+    {
+      _tag: 'Conversation',
+      id: 'PRRT_1',
+      path: 'packages/billing/src/totals.ts',
+      line: 14,
+      resolved: false,
+      outdated: false,
+      comments: [{ id: 'c', author: 'ayla', body, at: 0 }],
+      omitted: 0,
+      at: 0,
+    },
+  ],
 })
 
 const check = (
@@ -97,7 +95,10 @@ test.each([
   ],
   [
     'requested changes',
-    seen({ review: 'ChangesRequested', unresolved: 1 }, commented('round before\nor after?')),
+    seen(
+      { review: 'ChangesRequested', unresolved: 1 },
+      { detail: commented('round before\nor after?') },
+    ),
     [
       '1 review asks for changes',
       'totals.ts:14 · “round before or after?”',
@@ -106,7 +107,10 @@ test.each([
   ],
   [
     'a long comment cut inside an emoji',
-    seen({ review: 'ChangesRequested', unresolved: 1 }, commented(`${'a'.repeat(79)}🚀`)),
+    seen(
+      { review: 'ChangesRequested', unresolved: 1 },
+      { detail: commented(`${'a'.repeat(79)}🚀`) },
+    ),
     [
       '1 review asks for changes',
       `totals.ts:14 · “${'a'.repeat(79)}…”`,
