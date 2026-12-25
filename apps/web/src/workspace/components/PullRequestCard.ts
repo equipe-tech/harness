@@ -4,6 +4,7 @@ import type { Scope } from 'effect'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { counted } from '../count-label.ts'
 import { waitingForReview } from '../pull-request-action.ts'
 import type { PullRequestAction } from '../pull-request-action.ts'
 import { stateNames } from '../pull-request-label.ts'
@@ -38,7 +39,7 @@ const reviewFact = (
 ): CardFact | undefined => {
   const text = [
     review === 'Required' && waiting === waitingForReview ? undefined : reviewNames[review],
-    unresolved > 0 && `${unresolved} unresolved ${unresolved === 1 ? 'comment' : 'comments'}`,
+    unresolved > 0 && counted(unresolved, 'unresolved comment'),
   ]
     .filter(Boolean)
     .join(' · ')

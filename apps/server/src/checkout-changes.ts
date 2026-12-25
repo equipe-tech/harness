@@ -34,7 +34,7 @@ const changedFile = (record: string): ChangedFile | undefined => {
   }
 }
 
-const header = (records: ReadonlyArray<string>, name: string, absent: string) => {
+export const header = (records: ReadonlyArray<string>, name: string, absent: string) => {
   const prefix = `# ${name} `
   const value = records.find((record) => record.startsWith(prefix))?.slice(prefix.length)
 

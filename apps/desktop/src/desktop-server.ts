@@ -103,6 +103,7 @@ export const connectDesktop = <E>(
       const connect = withLocalServer(
         (url, link, socket) => exchange(link, socket, url),
         'Desktop',
+        (updating) => send(JSON.stringify({ updating })),
       ).pipe(
         Effect.catchIf(
           (failure) => failure._tag === 'ServerOwnershipError' && failure.reason === 'Owned',

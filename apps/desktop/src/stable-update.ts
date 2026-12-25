@@ -99,20 +99,12 @@ export const stableUpdates = (
       return 'Unavailable'
     }
 
-    const { owned } = workspace
-
     confirming = true
 
     try {
       const accepted = await host.confirm(version, activeRuns, workspace)
 
-      if (
-        !accepted ||
-        closed ||
-        state.version !== version ||
-        host.workspace() !== workspace ||
-        workspace.owned !== owned
-      ) {
+      if (!accepted || closed || host.workspace() !== workspace) {
         return 'Cancelled'
       }
     } finally {

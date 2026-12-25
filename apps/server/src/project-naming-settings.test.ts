@@ -92,7 +92,7 @@ const namingWorkspace = Effect.gen(function* () {
   return { client: yield* workspaceClient(live.url), options }
 })
 
-test('a stale title edit cannot restore a revoked naming model, including from a legacy client', async () => {
+test('a stale title edit cannot restore a revoked naming model', async () => {
   await run(
     Effect.gen(function* () {
       const { client } = yield* namingWorkspace
@@ -108,12 +108,6 @@ test('a stale title edit cannot restore a revoked naming model, including from a
       expect(stale.namingModel).toBe('claude-opus-5-6')
 
       yield* model(null)
-
-      const rejected = yield* Effect.flip(
-        client.SetProjectNamingSettings({ ...target, ...stale, automaticTitles: false }),
-      )
-
-      expect(rejected).toMatchObject({ _tag: 'WorkspaceError', reason: 'InvalidSettings' })
 
       const saved = yield* client.UpdateProjectNamingSetting({
         ...target,

@@ -83,24 +83,3 @@ export const deleteBackgroundCommand = (
       return yield* new WorkspaceError({ reason: 'NotFound' })
     }
   })
-
-export const stopBackgroundCommands = (
-  commands: Commands | undefined,
-  id: ThreadId,
-  targets: ReadonlyArray<number>,
-) =>
-  Effect.gen(function* () {
-    if (!commands) {
-      return yield* new WorkspaceError({ reason: 'ReadOnly' })
-    }
-
-    const available = new Set(commands.list(id).map((command) => command.id))
-
-    if (targets.some((key) => !available.has(key))) {
-      return yield* new WorkspaceError({ reason: 'NotFound' })
-    }
-
-    for (const key of targets) {
-      commands.stop(id, key)
-    }
-  })

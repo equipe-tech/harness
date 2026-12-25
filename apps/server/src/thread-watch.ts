@@ -88,7 +88,7 @@ const readUpdate = (
     : undefined
 }
 
-export const replacementOffset = (previous: string, next: string) => {
+const replacementOffset = (previous: string, next: string) => {
   let offset = next.startsWith(previous) ? previous.length : 0
   let end = Math.min(previous.length, next.length)
 
