@@ -83,10 +83,8 @@ export type ImageControls<M> = {
   readonly draggedOut: M
 }
 
-export const fieldDrop = <M>(controls: ImageControls<M>) =>
-  controls.accepting
-    ? { draggedIn: controls.draggedIn, draggedOut: controls.draggedOut, images: controls.images }
-    : undefined
+export const acceptedImages = <M>(controls: ImageControls<M>) =>
+  controls.accepting ? controls.images : undefined
 
 const pickerKey = <M>(controls: ImageControls<M> | undefined) =>
   controls === undefined
@@ -368,7 +366,7 @@ const savedComposer = <M, R>(h: Html.H<M>, thread: ThreadDetail, slots: Composer
         edit: undefined,
         moved: undefined,
         submit: undefined,
-        drop: undefined,
+        images: undefined,
         drawer: undefined,
       }),
       composerToolbar(h, modelLabel(h, thread), undefined, [
@@ -406,7 +404,7 @@ const liveComposer = <M, R>(
         edit: controls.edit,
         moved: controls.moved,
         submit: controls.submit,
-        drop: fieldDrop(controls.images),
+        images: acceptedImages(controls.images),
         drawer: fieldDrawer(h, controls.drawer),
         keys: controls.keys,
         autofocusKey: thread.id,
