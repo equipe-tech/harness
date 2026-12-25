@@ -35,9 +35,9 @@ const catalog = Effect.fnUntraced(function* (tables: string) {
 
 const addHistory = (db: Database) => {
   db.exec(`
-    CREATE TABLE thread_events (thread_id TEXT, sequence INTEGER, payload TEXT, PRIMARY KEY (thread_id, sequence));
-    INSERT INTO thread_events VALUES ('one', 1, '{"_tag":"InputAccepted","inputId":"input","runId":"run"}');
-    INSERT INTO thread_events VALUES ('one', 7, '{"_tag":"ItemCompleted","runId":"run","responseId":"reply","item":{"_tag":"AssistantText","text":"ok"}}');
+    CREATE TABLE thread_events (thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence));
+    INSERT INTO thread_events (thread_id, sequence, payload) VALUES ('one', 1, '{"_tag":"InputAccepted","inputId":"input","runId":"run"}');
+    INSERT INTO thread_events (thread_id, sequence, payload) VALUES ('one', 7, '{"_tag":"ItemCompleted","runId":"run","responseId":"reply","item":{"_tag":"AssistantText","text":"ok"}}');
   `)
 
   db.run('UPDATE threads SET lifecycle = ?', [JSON.stringify(snoozed)])
@@ -46,9 +46,13 @@ const addHistory = (db: Database) => {
 test('read-only fallback projects the event maximum and patches lifecycle without new history', () =>
   run(
     Effect.gen(function* () {
-      const file = yield* catalog(
-        'CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, speed TEXT, system_prompt TEXT);',
-      )
+      const file = yield* catalog(`
+        CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT, removed_at INTEGER) WITHOUT ROWID;
+        CREATE TABLE threads (
+          id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, speed TEXT, system_prompt TEXT,
+          project TEXT, read_sequence INTEGER NOT NULL DEFAULT 0, coordinator TEXT, account TEXT, archived_at INTEGER, title TEXT, pinned_at INTEGER
+        );
+      `)
 
       using db = new Database(file)
       const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(file)))

@@ -203,7 +203,7 @@ test('archives only confirmed eligible rows, advances once and preserves failure
     .expectExact(other, active, RememberThread.make({ id: busy.id, replace: true }))
     .resolve(RememberThread, undefined)
     .fail(other, new WorkspaceError({ reason: 'OpenRun' }))
-    .resolve(active, { _tag: 'None' })
+    .resolve(active, { revision: 1, worktree: { _tag: 'None' } })
 
   expect(story.model.selected).toBe(busy.id)
   expect(story.model.selection).toBeNull()

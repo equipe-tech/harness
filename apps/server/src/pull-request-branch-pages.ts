@@ -1,7 +1,8 @@
 import type { GitHubRemote } from '@harness/contracts/github-links'
-import { Effect, Option, Schema } from 'effect'
+import { Effect, Schema } from 'effect'
 
 import type { GitHubFailure, GitHubTransport } from './github-graphql.ts'
+import { decodedReply } from './github-graphql.ts'
 import type { PullRequestRecord } from './pull-request-node.ts'
 import type { AliasResult } from './pull-request-placement.ts'
 import { newestCount, OpenHeadsPage, openHeadsQuery } from './pull-request-query.ts'
@@ -17,13 +18,15 @@ export const ownedBy =
 
 export const branchPages = (transport: GitHubTransport) => {
   const pageAfter = ({ owner, name }: GitHubRemote, branch: string, after: string | undefined) =>
-    Effect.gen(function* () {
-      const cursor = after === undefined ? {} : { after }
-      const reply = yield* transport.graphql(openHeadsQuery, { owner, name, branch, ...cursor })
-      const page = decodePage(reply.data)
-
-      return Option.isSome(page) ? page.value.repository.pullRequests : yield* reply.failure
-    })
+    decodedReply(
+      transport.graphql(openHeadsQuery, {
+        owner,
+        name,
+        branch,
+        ...(after !== undefined && { after }),
+      }),
+      decodePage,
+    ).pipe(Effect.map(({ repository }) => repository.pullRequests))
 
   const openNumbers = (repository: GitHubRemote, branch: string, owner: string) =>
     Effect.gen(function* () {

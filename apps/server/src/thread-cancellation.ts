@@ -86,7 +86,7 @@ export const makeThreadCancellation = <A>(options: {
     ).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.catchTag('ThreadLockError', ({ reason }) =>
-        Effect.fail(new WorkspaceError({ reason: reason === 'Busy' ? 'Busy' : 'Unavailable' })),
+        Effect.fail(new WorkspaceError({ reason })),
       ),
     )
 

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtempDisposable, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -18,13 +18,9 @@ const labels = (accounts: ReadonlyArray<{ readonly label: string }>) =>
   accounts.map(({ label }) => label)
 
 const withRoot = async <A>(run: (root: string) => Promise<A>) => {
-  const root = await mkdtemp(join(tmpdir(), 'harness-claude-control-'))
+  await using root = await mkdtempDisposable(join(tmpdir(), 'harness-claude-control-'))
 
-  try {
-    return await run(root)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
+  return await run(root.path)
 }
 
 const withControl = <A, E>(

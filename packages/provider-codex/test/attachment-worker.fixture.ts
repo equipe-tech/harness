@@ -3,14 +3,12 @@ import { basename, dirname, join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { AttachmentStore } from '@harness/agent-loop/attachment-store'
-import { ModelProvider, ModelSettings } from '@harness/agent-loop/model-provider'
-import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
+import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { recallEvents } from '@harness/agent-loop/thread-recall'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
-import { ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import { Effect, FileSystem, Layer, Result, Schema } from 'effect'
 
+import { agentLoopLayer } from '../../agent-loop/src/agent-loop.fixture.ts'
 import { imageAttachment, imageUpload } from '../../agent-loop/src/attachment.fixture.ts'
 import {
   backendLayer,
@@ -51,18 +49,12 @@ const provider = Layer.effect(
   })),
 ).pipe(Layer.provide(backend))
 
-const services = AgentLoop.layer.pipe(
-  Layer.provide(QuotaLedger.discard),
-  Layer.provideMerge([
-    provider,
-    AttachmentStore.sqlite(database).pipe(Layer.provide(BunServices.layer)),
-    ThreadStore.sqlite(database),
-    ToolRegistry.layer([]),
-    ToolWorkingDirectory.layer(dirname(database)),
-    ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
-    Layer.succeed(ModelSettings, { ...request, model }),
-  ]),
-)
+const services = agentLoopLayer({
+  provider,
+  settings: { ...request, model },
+  store: database,
+  directories: dirname(database),
+}).pipe(Layer.provideMerge(AttachmentStore.sqlite(database).pipe(Layer.provide(BunServices.layer))))
 
 const report = await execute(
   Effect.gen(function* () {

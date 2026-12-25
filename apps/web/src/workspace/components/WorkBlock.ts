@@ -7,6 +7,7 @@ import { Html } from 'effect/ui/html'
 
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
+import { ReturnFocus } from '#components/ReturnFocus'
 import { threadStatus } from '#components/ThreadStatus'
 
 import { WorkDisplay } from '../../settings/preferences.ts'
@@ -15,7 +16,6 @@ import { FollowWorkSteps } from '../work-step-scroll.ts'
 import { retryText, toolLabel, workDuration, workTitle } from '../work-summary.ts'
 import { HistoryWindow } from './HistoryWindow.ts'
 import { Thought } from './Thought.ts'
-import { WorkRangeControl } from './WorkRangeControl.ts'
 
 const Work = ThreadDetail.fields.timeline.value.cases.Work
 
@@ -199,12 +199,16 @@ const stepsView = (h: H, props: typeof WorkBlockProps.Type, full: boolean) => {
 }
 
 const rangeButton = (h: H, full: boolean, count: number) =>
-  WorkRangeControl(h, {
-    view: ({ button }) =>
-      button(h.button, h.id('work-steps'), full)
-        .on('click', WorkBlockMessage.ChoseView({ view: full ? 'Recent' : 'Full' }))
-        .children(full ? `Show latest ${recentStepCount} steps` : `Show all ${count} steps`),
-  })
+  h.button
+    .class('work-range')
+    .attrs({
+      type: 'button',
+      'aria-controls': h.id('work-steps'),
+      'aria-expanded': `${full}`,
+    })
+    .on('click', WorkBlockMessage.ChoseView({ view: full ? 'Recent' : 'Full' }))
+    .onMount(ReturnFocus({ container: '.work', target: '.work-summary' }))
+    .children(full ? `Show latest ${recentStepCount} steps` : `Show all ${count} steps`)
 
 export const KeepWorkFocus = Mount.make('KeepWorkFocus', {}, (summary: HTMLButtonElement) =>
   Effect.addFinalizer(() =>

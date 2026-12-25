@@ -1,13 +1,4 @@
-type DitherParams = {
-  readonly size: number
-  readonly strength: number
-  readonly contrast: number
-}
-
-export type DitherInput = {
-  readonly image: Blob
-  readonly settings: DitherParams
-}
+import type { DitherRequest } from './background-dither.ts'
 
 const gridEdge = 1640
 
@@ -77,7 +68,7 @@ const writePixel = (
 export const ditherPixels = (
   pixels: Uint8ClampedArray,
   width: number,
-  { strength, contrast }: Omit<DitherParams, 'size'>,
+  { strength, contrast }: Omit<typeof DitherRequest.Type.settings, 'size'>,
 ) => {
   const dithered = new Uint8ClampedArray(pixels.length)
   const height = width > 0 ? Math.ceil(pixels.length / (4 * width)) : 0
@@ -94,7 +85,7 @@ export const ditherPixels = (
   return dithered
 }
 
-export const renderDither = async ({ image, settings }: DitherInput) => {
+export const renderDither = async ({ image, settings }: typeof DitherRequest.Type) => {
   const bitmap = await createImageBitmap(image)
 
   try {

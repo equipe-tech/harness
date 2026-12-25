@@ -68,10 +68,11 @@ const scenario = Effect.gen(function* () {
     thread_id TEXT NOT NULL,
     sequence INTEGER NOT NULL CHECK (sequence > 0),
     payload TEXT NOT NULL,
+    recorded_at INTEGER,
     PRIMARY KEY (thread_id, sequence)
   ) WITHOUT ROWID`)
 
-  db.run('INSERT INTO thread_events VALUES (?, ?, ?)', [
+  db.run('INSERT INTO thread_events VALUES (?, ?, ?, NULL)', [
     id,
     1,
     JSON.stringify({

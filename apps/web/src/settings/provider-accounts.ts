@@ -4,11 +4,7 @@ import { Effect } from 'effect'
 import { Command, Query } from 'effect/ui'
 
 import { GetProviderUsage } from '../queries/GetProviderUsage.ts'
-import {
-  AccountSignInStream,
-  WorkspaceClient,
-  workspaceFailure,
-} from '../workspace/services/WorkspaceClient.ts'
+import { AccountSignInStream, workspaceCall } from '../workspace/services/WorkspaceClient.ts'
 
 export const AccountsTag = Query.Tag('accounts')
 
@@ -64,13 +60,7 @@ export class MakeDefaultAccount extends Command.Service<MakeDefaultAccount>()(
     optimistic: (target) => [changeAccount(target, 'MakeDefault')],
   },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (target) => client.MakeDefaultAccount(target).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.MakeDefaultAccount))
 }
 
 export class SignOutAccount extends Command.Service<SignOutAccount>()('settings/SignOutAccount', {
@@ -79,11 +69,5 @@ export class SignOutAccount extends Command.Service<SignOutAccount>()('settings/
   invalidates: refreshAccounts,
   optimistic: (target) => [changeAccount(target, 'SignOut')],
 }) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (target) => client.SignOutAccount(target).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.SignOutAccount))
 }

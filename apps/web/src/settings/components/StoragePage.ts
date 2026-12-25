@@ -11,8 +11,8 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
 import { GetStorage } from '../../queries/GetStorage.ts'
-import { WorkspaceClient, workspaceFailure } from '../../workspace/services/WorkspaceClient.ts'
-import { settingsSelect } from './SettingsSelect.ts'
+import { WorkspaceClient, workspaceCall } from '../../workspace/services/WorkspaceClient.ts'
+import { settingsSelectRow } from './SettingsSelect.ts'
 import { canClean, sameTarget, storageUsage } from './StorageUsage.ts'
 import { switchRow } from './SwitchRow.ts'
 
@@ -24,13 +24,7 @@ export class SetStoragePolicy extends Command.Service<SetStoragePolicy>()(
     invalidates: () => [GetStorage.entry({})],
   },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (policy) => client.SetStoragePolicy(policy).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.SetStoragePolicy))
 }
 
 export class CleanWorktree extends Command.Service<CleanWorktree>()('settings/CleanStorage', {
@@ -38,13 +32,7 @@ export class CleanWorktree extends Command.Service<CleanWorktree>()('settings/Cl
   error: WorkspaceError,
   invalidates: () => [GetStorage.entry({})],
 }) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (target) => client.CleanStorage(target).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.CleanStorage))
 }
 
 const RefreshStorage = Command.make('settings/RefreshStorage', { args: {} }, () =>
@@ -134,38 +122,22 @@ const policySection = (h: H, model: Model, report: StorageReport, disabled: bool
             h.span.class('settings-row-detail').attr('role', 'status').children('Saving…'),
         ),
       h.div.class('settings-rows').children(
-        h.div.class('settings-row').children(
-          h.div
-            .class('settings-row-text')
-            .children(
-              h.span
-                .class('settings-row-title')
-                .attr('id', 'storage-retention')
-                .children('Automatic cleanup'),
-              h.span
-                .class('settings-row-detail')
-                .attr('id', 'storage-retention-detail')
-                .children(
-                  'By default, eligible worktrees are removed immediately after archive. Choose Keep to turn off automatic cleanup.',
-                ),
-            ),
-          settingsSelect(h, Retention, {
-            key: 'storage-retention',
-            labelledBy: 'storage-retention',
-            describedBy: 'storage-retention-detail',
-            open: model.open && !disabled,
-            disabled,
-            value: String(hours),
-            items: periods,
-            changedOpen: (open) => StoragePageMessage.ChangedMenu({ open }),
-            picked: (value) =>
-              StoragePageMessage.EditedPolicy({
-                change: {
-                  hours: RetentionHours.literals.find((item) => String(item) === value) ?? hours,
-                },
-              }),
-          }),
-        ),
+        settingsSelectRow(h, 'Automatic cleanup', Retention, {
+          key: 'storage-retention',
+          detail:
+            'By default, eligible worktrees are removed immediately after archive. Choose Keep to turn off automatic cleanup.',
+          open: model.open && !disabled,
+          disabled,
+          value: String(hours),
+          items: periods,
+          changedOpen: (open) => StoragePageMessage.ChangedMenu({ open }),
+          picked: (value) =>
+            StoragePageMessage.EditedPolicy({
+              change: {
+                hours: RetentionHours.literals.find((item) => String(item) === value) ?? hours,
+              },
+            }),
+        }),
         switchRow(h, {
           id: 'storage-snapshots',
           title: 'Snapshot changes',
@@ -186,14 +158,7 @@ const failure = ({ reason, path }: Extract<Model['activity'], { _tag: 'Failed' }
       return 'This workspace is read-only.'
     case 'DeletionChanged':
     case 'WorktreeConflict':
-    case 'WorktreeMissing':
-    case 'NotFound':
       return 'The worktree changed. Review the latest storage report before trying again.'
-    case 'UncommittedChanges':
-      return 'Local changes prevented cleanup.'
-    case 'Busy':
-    case 'OpenRun':
-      return 'The workspace is busy. Try again later.'
     default:
       return path !== null
         ? 'Could not confirm cleanup. Check the worktree and event history before trying again.'
@@ -260,7 +225,6 @@ export const StoragePageNoDeps = Html.component({
     report: {
       query: GetStorage,
       args: ({ props }) => (props.live ? {} : undefined),
-      dropPrevious: true,
       restore: false,
       onChange: () => StoragePageMessage.ChangedReport(),
     },

@@ -4,6 +4,7 @@ import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { InputAttachment } from '@harness/contracts/input-attachment'
 import { PullRequestBadge } from '@harness/contracts/pull-request'
 import {
+  ArchiveReceipt,
   CreateThread,
   ProjectChoice,
   ThreadDeletion,
@@ -209,8 +210,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedArchive: { id: ThreadId, completedRevision: Schema.optionalKey(Schema.NonEmptyString) },
   ArchivedThread: {
     id: ThreadId,
-    worktree: WorktreeOutcome,
-    revision: Schema.NullOr(Schema.Natural),
+    ...ArchiveReceipt.fields,
     sequence: Schema.Natural,
     advance: Schema.NullOr(
       Schema.Struct({
@@ -221,7 +221,7 @@ export const AppMessage = UiSchema.TaggedEnum({
     ),
   },
   RequestedUnarchive: { id: ThreadId },
-  UnarchivedThread: { id: ThreadId, revision: Schema.NullOr(Schema.Natural) },
+  UnarchivedThread: { id: ThreadId, revision: Schema.Natural },
   FailedArchiveChange: { id: ThreadId, reason: WorkspaceError.fields.reason },
   ReflectedArchives: {},
   RequestedArchiveUndo: {},

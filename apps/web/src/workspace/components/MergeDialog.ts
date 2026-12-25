@@ -1,8 +1,10 @@
 import type { MergeMethod } from '@harness/contracts/pull-request'
 import type { Html } from 'effect/ui/html'
-import { AlertDialog, RadioGroup } from 'effect/ui/kit'
+import { RadioGroup } from 'effect/ui/kit'
 
 import { buttonClass } from '#components/Button'
+import { dialogFrame } from '#components/DialogFrame'
+import type { DialogParts } from '#components/DialogFrame'
 
 import type { MergePrompt } from '../pull-request-state.ts'
 
@@ -100,11 +102,9 @@ const warnings = <M>(
       .children('This pull request cannot be merged right now.'),
 ]
 
-type Dialog = Parameters<NonNullable<Parameters<typeof AlertDialog>[1]['view']>>[0]
-
 const content = <M>(
   h: Html.H<M>,
-  dialog: Dialog,
+  dialog: DialogParts,
   view: MergeDialog & { readonly prompt: MergePrompt },
   actions: MergeDialogActions<M>,
 ) => {
@@ -165,30 +165,15 @@ const content = <M>(
 export const mergeDialog = <M>(h: Html.H<M>, view: MergeDialog, actions: MergeDialogActions<M>) => {
   const { prompt } = view
 
-  return AlertDialog(h, {
+  return dialogFrame(h, {
     key: 'pull-request-merge',
-    props: { open: prompt !== null },
-    onEmit: {
-      RequestedOpen: () => undefined,
-      RequestedClose: () => actions.closed,
-      Settled: () => undefined,
-    },
-    view: (dialog) =>
-      h.div
-        .class('dialog-host')
-        .children(
-          dialog
-            .portal(h.div)
-            ?.children(
-              dialog.backdrop(h.div.class('dialog-backdrop')),
-              dialog
-                .viewport(h.div.class('dialog-viewport deletion-viewport'))
-                .children(
-                  dialog
-                    .popup(h.div.class('dialog'))
-                    .children(prompt !== null && content(h, dialog, { ...view, prompt }, actions)),
-                ),
-            ),
-        ),
+    role: 'alertdialog',
+    open: prompt !== null,
+    closed: actions.closed,
+    viewportClass: 'deletion-viewport',
+    popup: (dialog) =>
+      dialog
+        .popup(h.div.class('dialog'))
+        .children(prompt !== null && content(h, dialog, { ...view, prompt }, actions)),
   })
 }

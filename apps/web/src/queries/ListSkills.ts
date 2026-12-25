@@ -1,9 +1,9 @@
 import { ListSkills as ListSkillsRequest, SkillSummary } from '@harness/contracts/mention-sources'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Schema } from 'effect'
+import { Schema } from 'effect'
 import { Query } from 'effect/ui'
 
-import { WorkspaceClient, workspaceFailure } from '../workspace/services/WorkspaceClient.ts'
+import { workspaceCall } from '../workspace/services/WorkspaceClient.ts'
 
 export class ListSkills extends Query.Service<ListSkills>()('workspace/ListSkills', {
   args: ListSkillsRequest.fields,
@@ -13,11 +13,5 @@ export class ListSkills extends Query.Service<ListSkills>()('workspace/ListSkill
   idleTimeToLive: '1 minute',
   refetchInterval: '10 seconds',
 }) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (request) => client.ListSkills(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.ListSkills))
 }

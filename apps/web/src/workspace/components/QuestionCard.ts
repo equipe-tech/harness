@@ -10,7 +10,7 @@ import {
 } from '@harness/contracts/question'
 import type { Question } from '@harness/contracts/question'
 import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Schema } from 'effect'
+import { Layer, Schema } from 'effect'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
@@ -27,7 +27,7 @@ import {
   pickedDraft,
 } from '../question-draft.ts'
 import type { QuestionDraft } from '../question-draft.ts'
-import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { WorkspaceClient, workspaceCall } from '../services/WorkspaceClient.ts'
 import { checkoutRecovery } from './CheckoutRecovery.ts'
 
 export class AnswerThreadQuestion extends Command.Service<AnswerThreadQuestion>()(
@@ -45,19 +45,16 @@ export class AnswerThreadQuestion extends Command.Service<AnswerThreadQuestion>(
   },
 ) {
   static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return ({ id, inputId, toolCallId, questions, reply }) =>
-        client
-          .SubmitThreadInput({
+    workspaceCall(
+      (client) =>
+        ({ id, inputId, toolCallId, questions, reply }) =>
+          client.SubmitThreadInput({
             id,
             inputId,
             text: replyText(questions, reply),
             answer: { toolCallId, reply },
-          })
-          .pipe(Effect.mapError(workspaceFailure))
-    }),
+          }),
+    ),
   )
 }
 
@@ -104,16 +101,22 @@ type Props = typeof QuestionCardDef.props.Type
 
 type Model = typeof QuestionCardDef.model.Type
 
-const editedDrafts = (
+const redrafted = (
   { questions }: Props,
   { active, drafts }: Model,
-  change: (question: Question, draft: QuestionDraft) => QuestionDraft,
+  change: (question: Question, draft: QuestionDraft, text: string) => QuestionDraft,
+  text: string,
 ) => {
   const question = questions[active]
 
-  return question === undefined
-    ? drafts
-    : drafts.map((draft, index) => (index === active ? change(question, draft) : draft))
+  return {
+    inputId: null,
+    failure: null,
+    drafts:
+      question === undefined
+        ? drafts
+        : drafts.map((draft, index) => (index === active ? change(question, draft, text) : draft)),
+  }
 }
 
 const answer = ({ id, toolCallId, questions }: Props, inputId: InputId, reply: QuestionReply) =>
@@ -170,43 +173,15 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
     PickedTab: ($, { index }) =>
       index >= 0 && index < $.props.questions.length ? kept($.evolve({ active: index })) : $.model,
     PickedOption: ($, { label }) =>
-      $.model.sending
-        ? $.model
-        : kept(
-            $.evolve({
-              inputId: null,
-              failure: null,
-              drafts: editedDrafts($.props, $.model, (question, draft) =>
-                pickedDraft(question, draft, label),
-              ),
-            }),
-          ),
+      $.model.sending ? $.model : kept($.evolve(redrafted($.props, $.model, pickedDraft, label))),
     EditedText: ($, { text }) =>
-      $.model.sending
-        ? $.model
-        : kept(
-            $.evolve({
-              inputId: null,
-              failure: null,
-              drafts: editedDrafts($.props, $.model, (question, draft) =>
-                editedDraft(question, draft, text),
-              ),
-            }),
-          ),
+      $.model.sending ? $.model : kept($.evolve(redrafted($.props, $.model, editedDraft, text))),
     PressedDigit: ($, { digit }) => {
       const option = $.props.questions[$.model.active]?.options[digit - 1]
 
       return option === undefined || $.model.sending
         ? $.model
-        : kept(
-            $.evolve({
-              inputId: null,
-              failure: null,
-              drafts: editedDrafts($.props, $.model, (question, draft) =>
-                pickedDraft(question, draft, option.label),
-              ),
-            }),
-          )
+        : kept($.evolve(redrafted($.props, $.model, pickedDraft, option.label)))
     },
     PressedPrimary: ($, { newInputId }) => {
       if ($.model.active < $.props.questions.length - 1) {

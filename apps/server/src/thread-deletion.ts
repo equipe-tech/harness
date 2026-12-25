@@ -7,6 +7,7 @@ import type { WorktreeOutcome } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, FileSystem, Layer, Schema } from 'effect'
 
+import { jsonDigest } from './json-digest.ts'
 import { TraceRetention } from './server-trace.ts'
 import { coordinatorThread, lockedCatalogWrite, withWorkerLocks } from './thread-archive.ts'
 import { ThreadExecution } from './thread-execution.ts'
@@ -64,9 +65,7 @@ export const threadDeletionLayer = (database: string) =>
                 members.map((member) => member.id),
               )
 
-          const revision = new Bun.CryptoHasher('sha256')
-            .update(JSON.stringify([id, members, pending]))
-            .digest('hex')
+          const revision = jsonDigest([id, members, pending])
 
           const impact: ThreadDeletionImpact = {
             revision,

@@ -155,12 +155,14 @@ export const CheckContextNode = Schema.Union([
   }),
 ])
 
+export const PageInfo = Schema.Struct({
+  hasNextPage: Schema.Boolean,
+  endCursor: Schema.NullOr(Schema.String),
+})
+
 const Rollup = Schema.Struct({
   contexts: Schema.Struct({
-    pageInfo: Schema.Struct({
-      hasNextPage: Schema.Boolean,
-      endCursor: Schema.NullOr(Schema.String),
-    }),
+    pageInfo: PageInfo,
     nodes: Schema.Array(Schema.Unknown),
   }),
 })
@@ -174,10 +176,7 @@ export const CheckPage = Schema.Struct({
 export const OpenHeadsPage = Schema.Struct({
   repository: Schema.Struct({
     pullRequests: Schema.Struct({
-      pageInfo: Schema.Struct({
-        hasNextPage: Schema.Boolean,
-        endCursor: Schema.NullOr(Schema.String),
-      }),
+      pageInfo: PageInfo,
       nodes: Schema.Array(
         Schema.Struct({
           number: Schema.Int.check(Schema.isGreaterThan(0)),

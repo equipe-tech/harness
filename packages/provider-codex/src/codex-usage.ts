@@ -122,10 +122,6 @@ export const probeUsage = Effect.fnUntraced(
     const id = yield* Schema.decodeEffect(ChatGptAccountId)(account.id)
     const access = yield* auth.accountCredential(id, 'ReadOnly')
 
-    if (access.accountId !== id) {
-      return yield* failed('SignedOut')
-    }
-
     const request = HttpClientRequest.get(endpoint).pipe(
       HttpClientRequest.bearerToken(access.accessToken),
       HttpClientRequest.setHeaders({

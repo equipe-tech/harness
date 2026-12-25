@@ -1,7 +1,7 @@
 export const workspaceCatalogTables = `
   CREATE TABLE threads (
     id TEXT PRIMARY KEY, cwd TEXT, project TEXT, model TEXT, thinking TEXT, speed TEXT, system_prompt TEXT,
-    title TEXT, read_sequence INTEGER NOT NULL DEFAULT 0, coordinator TEXT, archived_at INTEGER,
+    title TEXT, read_sequence INTEGER NOT NULL DEFAULT 0, coordinator TEXT, account TEXT, archived_at INTEGER,
     pinned_at INTEGER, thread_group TEXT, lifecycle TEXT
   ) WITHOUT ROWID;
   CREATE TABLE thread_starts (

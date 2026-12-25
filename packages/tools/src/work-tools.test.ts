@@ -2,15 +2,17 @@ import { expect, test } from 'bun:test'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { ModelProvider, ModelSettings } from '@harness/agent-loop/model-provider'
-import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
+import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
-import { ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import { ThreadId } from '@harness/contracts/ids'
 import { Effect, Layer, Stream } from 'effect'
 
-import { exec, responseEnded, stop } from '../../agent-loop/src/agent-loop.fixture.ts'
+import {
+  agentLoopLayer,
+  exec,
+  responseEnded,
+  stop,
+} from '../../agent-loop/src/agent-loop.fixture.ts'
 import { CommandSessions } from './command-sessions.ts'
 import { FileMutationLocks } from './file-mutation-locks.ts'
 import { makeWorkToolsLayer } from './work-tools.ts'
@@ -23,28 +25,22 @@ const runCell = (code: string, correction: string) => {
     Layer.provide(BunServices.layer),
   )
 
-  const layer = AgentLoop.layer.pipe(
-    Layer.provide(QuotaLedger.discard),
-    Layer.provideMerge([
-      registry,
-      ToolWorkingDirectory.layer(process.cwd()),
-      ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
-      Layer.succeed(ModelSettings, {
-        model: 'fixture',
-        thinking: 'off',
-        speed: 'standard',
-        systemPrompt: 'Run the command fixture.',
-      }),
-      Layer.succeed(ModelProvider, {
-        models: [],
-        stream: ({ messages }) =>
-          messages.some((message) => message._tag === 'ToolResult')
-            ? stop()
-            : Stream.make(exec('run-command', code), responseEnded()),
-      }),
-    ]),
-    Layer.provideMerge(ThreadStore.sqlite(':memory:')),
-  )
+  const layer = agentLoopLayer({
+    provider: Layer.succeed(ModelProvider, {
+      models: [],
+      stream: ({ messages }) =>
+        messages.some((message) => message._tag === 'ToolResult')
+          ? stop()
+          : Stream.make(exec('run-command', code), responseEnded()),
+    }),
+    settings: {
+      model: 'fixture',
+      thinking: 'off',
+      speed: 'standard',
+      systemPrompt: 'Run the command fixture.',
+    },
+    registry,
+  })
 
   return Effect.runPromise(
     Effect.gen(function* () {

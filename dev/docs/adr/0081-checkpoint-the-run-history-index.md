@@ -19,7 +19,7 @@ Store one disposable index alongside the thread's history revision. Read the ind
 
 ## Rollout
 
-The server adds two nullable columns to the existing revision table. The [revision triggers](../../../packages/agent-loop/src/history-revisions.ts) clear both columns when an update, deletion or out-of-order insertion advances the revision. A database without an index uses the original events until a later reduction can be saved. A schema change invalidates older checkpoints. Change the format number when the representation or the rules for discarding events change.
+The revision table has two nullable columns for the index and its checksum. The [revision triggers](../../../packages/agent-loop/src/history-revisions.ts) clear both columns when an update, deletion or out-of-order insertion advances the revision. A database without an index uses the original events until a later reduction can be saved. A schema change invalidates older checkpoints. Change the format number when the representation or the rules for discarding events change.
 
 ## Alternatives considered
 
