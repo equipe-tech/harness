@@ -267,7 +267,10 @@ const resolveFrom = (specifier: string, from: string): string | undefined => {
 }
 
 const explicitDependencies = new Map<string, ReadonlyArray<string>>([
-  ['apps/server/src/web-assets.ts', ['apps/web/src/main.ts', 'apps/web/src/dither-worker.ts']],
+  [
+    'apps/server/src/web-assets.ts',
+    ['apps/web/src/main.ts', 'apps/web/src/dither-worker.ts', 'apps/web/src/highlight-worker.ts'],
+  ],
 ])
 
 const dependencyCache = new Map<string, ReadonlyArray<string>>()
