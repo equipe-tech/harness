@@ -55,3 +55,19 @@ test('drops the steps of a growing block unless another block uses them', () => 
 
   expect(kept).toEqual([undefined, '[1, 2', '[1, 2]'])
 })
+
+test('keeps a step of a growing block that colors the start of another block', () => {
+  const block = Symbol('growing block')
+  const step = code('css', 'a {')
+  const whole = code('css', 'a { color: red')
+
+  rememberCode(step, block)
+
+  expect(overlappingCode('css', 'a { margin: 0')).toBe(step)
+
+  rememberCode(whole, block)
+
+  forgetOutgrown(step, whole, block)
+
+  expect(finishedCode('css', step.source)).toBe(step)
+})

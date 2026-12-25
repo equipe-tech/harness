@@ -95,7 +95,7 @@ export const overlappingCode = (language: string, source: string) => {
     }
 
     if (best !== undefined) {
-      return best
+      return finishedCode(language, best.source)
     }
   }
 
