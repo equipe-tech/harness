@@ -8,7 +8,7 @@ import { ListSkills } from '../queries/ListSkills.ts'
 import { fileSearchDebounce, SearchFiles } from '../queries/SearchFiles.ts'
 import { WatchWorkspace } from '../queries/WatchWorkspace.ts'
 import { chosenProject, isPath, newChatFileSearch, newChatSkillList } from './new-chat-state.ts'
-import type { NewChatLoaded, NewChatModel, ScopeProps } from './new-chat-state.ts'
+import type { NewChatLoaded, NewChatModel } from './new-chat-state.ts'
 
 export const newChatQueries = {
   newChat: { query: GetNewChat, args: () => ({}) },
@@ -63,9 +63,9 @@ export const newChatQueries = {
       queries: loaded,
     }: {
       readonly model: NewChatModel
-      readonly props: ScopeProps
+      readonly props: { readonly project: string | null }
       readonly queries: NewChatLoaded
-    }) => newChatFileSearch(model, loaded, props),
+    }) => newChatFileSearch(model, loaded, props.project),
   },
   skills: {
     query: ListSkills,
@@ -76,7 +76,7 @@ export const newChatQueries = {
       queries: loaded,
     }: {
       readonly model: NewChatModel
-      readonly props: ScopeProps & { readonly skillsInSlashMenu: boolean }
+      readonly props: { readonly project: string | null; readonly skillsInSlashMenu: boolean }
       readonly queries: NewChatLoaded
     }) => newChatSkillList(model, loaded, props),
   },

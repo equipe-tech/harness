@@ -16,7 +16,6 @@ import { AsyncResult } from 'effect/reactivity'
 import { UiSchema } from 'effect/ui'
 
 import { ProjectSource } from '../projects/project-sources.ts'
-import type { CheckoutDefaults } from '../settings/checkout-defaults.ts'
 import { preferredNewChat } from '../settings/model-preferences.ts'
 import type { ModelPreferences } from '../settings/model-preferences.ts'
 import {
@@ -257,21 +256,12 @@ export type NewChatLoaded = {
   readonly checkout: AsyncResult.AsyncResult<ProjectCheckout, WorkspaceError>
 }
 
-export type ScopeProps = {
-  readonly project: string | null
-  readonly checkoutDefaults: CheckoutDefaults
-}
-
-const newChatScope = (model: NewChatModel, loaded: NewChatLoaded, props: ScopeProps) => {
+const newChatScope = (model: NewChatModel, loaded: NewChatLoaded, initial: string | null) => {
   const project = AsyncResult.isSuccess(loaded.newChat)
-    ? chosenProject(loaded.newChat.value, model, props.project)
+    ? chosenProject(loaded.newChat.value, model, initial)
     : undefined
 
-  const checkout = checkoutChoice(
-    currentCheckout(loaded.checkout, project),
-    model,
-    props.checkoutDefaults,
-  )
+  const checkout = checkoutChoice(currentCheckout(loaded.checkout, project), model)
 
   return project === undefined || checkout === undefined
     ? undefined
@@ -281,10 +271,10 @@ const newChatScope = (model: NewChatModel, loaded: NewChatLoaded, props: ScopePr
 export const newChatFileSearch = (
   model: NewChatModel,
   loaded: NewChatLoaded,
-  props: ScopeProps,
+  initial: string | null,
 ) => {
   const query = fileQuery(model)
-  const scope = query === undefined ? undefined : newChatScope(model, loaded, props)
+  const scope = query === undefined ? undefined : newChatScope(model, loaded, initial)
 
   return query === undefined || scope === undefined ? undefined : { scope, query }
 }
@@ -292,10 +282,13 @@ export const newChatFileSearch = (
 export const newChatSkillList = (
   model: NewChatModel,
   loaded: NewChatLoaded,
-  props: ScopeProps & { readonly skillsInSlashMenu: boolean },
+  {
+    project,
+    skillsInSlashMenu,
+  }: { readonly project: string | null; readonly skillsInSlashMenu: boolean },
 ) => {
-  const scope = listsSkills(model, props.skillsInSlashMenu)
-    ? newChatScope(model, loaded, props)
+  const scope = listsSkills(model, skillsInSlashMenu)
+    ? newChatScope(model, loaded, project)
     : undefined
 
   return scope === undefined ? undefined : { scope }

@@ -6,5 +6,3 @@ export const CheckoutDefaults = Schema.Struct({
 })
 
 export type CheckoutDefaults = typeof CheckoutDefaults.Type
-
-export const initialCheckoutDefaults: CheckoutDefaults = { newWorktree: true, fromRemote: false }

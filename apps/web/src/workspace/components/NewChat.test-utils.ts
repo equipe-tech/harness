@@ -1,13 +1,12 @@
 import type { NewChat, ProjectCheckout } from '@harness/contracts/workspace-rpc'
 
-import { initialCheckoutDefaults } from '../../settings/checkout-defaults.ts'
 import { noModelPreferences } from '../../settings/model-preferences.ts'
 
 export const newChatProps = {
   project: null,
   skillsInSlashMenu: true,
   models: noModelPreferences,
-  checkoutDefaults: initialCheckoutDefaults,
+  checkoutDefaults: { newWorktree: true, fromRemote: false },
 }
 
 export const fixtureChoices: NewChat = {

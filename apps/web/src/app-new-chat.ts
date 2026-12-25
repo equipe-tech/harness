@@ -4,8 +4,10 @@ import { groupDraftRecovery } from './app-group-draft-recovery.ts'
 import type { H, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import type { CheckoutDefaults } from './settings/checkout-defaults.ts'
+import { checkoutDefaults } from './settings/preferences.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
-import { blankNewChatDraft, groupDraftKey } from './workspace/new-chat-draft.ts'
+import { groupDraftKey, startedDraft } from './workspace/new-chat-draft.ts'
 
 const normalDraft = ({ chatProject, newChatDraft, newChatSave }: AppModel) => {
   const restore = newChatDraft && (chatProject === null || chatProject === newChatDraft.project)
@@ -16,14 +18,14 @@ const normalDraft = ({ chatProject, newChatDraft, newChatSave }: AppModel) => {
   }
 }
 
-const chatDraft = (model: AppModel) => {
+const chatDraft = (model: AppModel, defaults: CheckoutDefaults) => {
   const { chatProject, chatGroup, groupDrafts } = model
 
   if (chatGroup !== null && chatProject !== null) {
     const entry = groupDrafts[groupDraftKey(chatProject, chatGroup)]
 
     return {
-      draft: entry?.draft ?? { ...blankNewChatDraft, project: chatProject, group: chatGroup },
+      draft: entry?.draft ?? { ...startedDraft(defaults), project: chatProject, group: chatGroup },
       saveFailed: entry?.save === 'Failed',
       error: entry?.error ?? null,
     }
@@ -40,8 +42,9 @@ export const newChat = (
   workspace: WorkspaceResult,
 ) => {
   const { chatProject, chatStart, preferences } = model
-  const { models, skillsInSlashMenu, startInNewWorktree, startFromRemote } = preferences
-  const editor = chatDraft(model)
+  const { models, skillsInSlashMenu } = preferences
+  const defaults = checkoutDefaults(preferences)
+  const editor = chatDraft(model, defaults)
   const project = editor.draft?.project ?? chatProject ?? listed ?? null
 
   return NewChat(h, {
@@ -51,7 +54,7 @@ export const newChat = (
       project,
       models,
       skillsInSlashMenu,
-      checkoutDefaults: { newWorktree: startInNewWorktree, fromRemote: startFromRemote },
+      checkoutDefaults: defaults,
       ...editor,
     },
     onEmit: {

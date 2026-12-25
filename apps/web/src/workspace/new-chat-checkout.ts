@@ -19,29 +19,23 @@ export const baseBranch = (checkout: ProjectCheckout, model: Pick<NewChatModel, 
     : (checkout.branches[0] ?? null)
 }
 
-export const startsNewWorktree = (
-  model: Pick<NewChatModel, 'newWorktree'>,
-  defaults: CheckoutDefaults,
-) => model.newWorktree ?? defaults.newWorktree
+type CheckoutTarget = Pick<
+  NewChatModel,
+  'base' | 'newWorktree' | 'fromRemote' | 'prefersRemote' | 'worktree' | 'existingBranch'
+>
 
 export const hasRemoteBase = ({ remoteBases }: ProjectCheckout, base: string | null) =>
   base !== null && remoteBases?.includes(base) === true
 
-const newWorktree = (
-  checkout: ProjectCheckout,
-  model: Pick<NewChatModel, 'fromRemote'>,
-  defaults: CheckoutDefaults,
-  base: string,
-): Checkout => {
-  const fromRemote = model.fromRemote ?? (defaults.fromRemote && hasRemoteBase(checkout, base))
+const newWorktree = (checkout: ProjectCheckout, model: CheckoutTarget, base: string): Checkout => {
+  const fromRemote = model.fromRemote || (model.prefersRemote && hasRemoteBase(checkout, base))
 
   return { _tag: 'NewWorktree', base, ...(fromRemote && { fromRemote }) }
 }
 
 export const checkoutChoice = (
   checkout: ProjectCheckout | undefined,
-  model: Pick<NewChatModel, 'base' | 'newWorktree' | 'fromRemote' | 'worktree' | 'existingBranch'>,
-  defaults: CheckoutDefaults,
+  model: CheckoutTarget,
 ): Checkout | undefined => {
   if (checkout === undefined) {
     return undefined
@@ -63,19 +57,15 @@ export const checkoutChoice = (
     return model.base === null ? { _tag: 'Current' } : undefined
   }
 
-  if (startsNewWorktree(model, defaults)) {
-    return newWorktree(checkout, model, defaults, base)
+  if (model.newWorktree) {
+    return newWorktree(checkout, model, base)
   }
 
   return base === checkout.current ? { _tag: 'Current' } : { _tag: 'Branch', branch: base }
 }
 
-export const requestedCheckout = (
-  checkout: ProjectCheckout | undefined,
-  model: NewChatModel,
-  defaults: CheckoutDefaults,
-) => {
-  const choice = checkoutChoice(checkout, model, defaults)
+export const requestedCheckout = (checkout: ProjectCheckout | undefined, model: NewChatModel) => {
+  const choice = checkoutChoice(checkout, model)
 
   return choice?._tag === 'NewWorktree' && model.branchName !== null
     ? { ...choice, name: model.branchName }
@@ -109,33 +99,26 @@ export const projectPick = (
   existingBranch: null,
 })
 
-export const canNameWorktree = (model: NewChatModel, defaults: CheckoutDefaults) =>
-  startsNewWorktree(model, defaults) &&
-  model.worktree === null &&
-  model.existingBranch === null &&
-  !model.sending
+export const canNameWorktree = (model: NewChatModel) =>
+  model.newWorktree && model.worktree === null && model.existingBranch === null && !model.sending
 
-const departure = (picked: boolean, initial: boolean) => (picked === initial ? null : picked)
-
-const pickedMode = (model: NewChatModel, value: string, defaults: CheckoutDefaults) => {
+const pickedMode = (model: NewChatModel, value: string) => {
   if (value === 'current') {
     return {
       ...unchipped(model, true),
       base: null,
       branchName: null,
-      newWorktree: departure(false, defaults.newWorktree),
+      newWorktree: false,
       worktree: null,
     }
   }
 
   if (value === 'worktree:remote') {
-    const fromRemote =
-      !canNameWorktree(model, defaults) || !(model.fromRemote ?? defaults.fromRemote)
-
     return {
       ...unchipped(model, true),
-      newWorktree: departure(true, defaults.newWorktree),
-      fromRemote: departure(fromRemote, defaults.fromRemote),
+      newWorktree: true,
+      fromRemote: !canNameWorktree(model) || !(model.fromRemote || model.prefersRemote),
+      prefersRemote: false,
       worktree: null,
     }
   }
@@ -144,12 +127,7 @@ const pickedMode = (model: NewChatModel, value: string, defaults: CheckoutDefaul
     ? {
         ...unchipped(model, true),
         branchName: null,
-        newWorktree: departure(
-          model.existingBranch !== null ||
-            !startsNewWorktree(model, defaults) ||
-            model.worktree !== null,
-          defaults.newWorktree,
-        ),
+        newWorktree: model.existingBranch !== null || !model.newWorktree || model.worktree !== null,
         worktree: null,
       }
     : undefined
@@ -175,9 +153,20 @@ export const checkoutPick = (
   defaults: CheckoutDefaults,
 ) => {
   const picked =
-    value === null ? undefined : (pickedMode(model, value, defaults) ?? pickedTarget(model, value))
+    value === null ? undefined : (pickedMode(model, value) ?? pickedTarget(model, value))
 
-  return picked === undefined ? {} : { ...picked, existingBranch: null }
+  if (picked === undefined) {
+    return {}
+  }
+
+  const { newWorktree, fromRemote, prefersRemote } = { ...model, ...picked }
+
+  return {
+    ...picked,
+    existingBranch: null,
+    checkoutPicked:
+      newWorktree !== defaults.newWorktree || fromRemote || prefersRemote !== defaults.fromRemote,
+  }
 }
 
 export const orderedBranches = (checkout: ProjectCheckout, base: string | null) =>

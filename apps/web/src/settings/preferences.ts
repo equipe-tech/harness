@@ -3,6 +3,7 @@ import { KeyValueStore } from 'effect/persistence'
 import { Command } from 'effect/ui'
 
 import { Background, defaultBackground } from './background.ts'
+import type { CheckoutDefaults } from './checkout-defaults.ts'
 import { ModelPreferences, noModelPreferences } from './model-preferences.ts'
 import { withStorageLock } from './storage-lock.ts'
 import { themeProperties, themeVariables } from './theme-colors.ts'
@@ -92,6 +93,14 @@ export const defaultPreferences: Preferences = {
   startFromRemote: false,
   workDisplay: defaultWorkDisplay,
 }
+
+export const checkoutDefaults = ({
+  startInNewWorktree,
+  startFromRemote,
+}: Preferences): CheckoutDefaults => ({
+  newWorktree: startInNewWorktree,
+  fromRemote: startFromRemote,
+})
 
 const preferencesKey = 'harness/preferences'
 const soundKey = 'harness/completion-sound'

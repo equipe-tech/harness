@@ -5,7 +5,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Combobox, ComboboxEvents } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
 
-import { blankNewChatDraft } from '../new-chat-draft.ts'
+import { blankNewChatDraft, newChatDraft, startedDraft } from '../new-chat-draft.ts'
 import type { NewChatDraft } from '../new-chat-draft.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
 import { ChipEditor } from './ChipEditor.ts'
@@ -65,7 +65,9 @@ test('blocks a missing base until a listed branch replaces it without losing the
     .expect(HtmlLocator.role('option', { name: 'removed' }))
     .toBeAbsent()
     .childEmit(Combobox, 'branch', checkoutPicked('branch:main'))
-    .emitted(NewChatEvents.ChangedDraft({ draft: { ...draft, base: 'main' } }))
+    .emitted(
+      NewChatEvents.ChangedDraft({ draft: { ...draft, base: 'main', checkoutPicked: false } }),
+    )
     .expect(send)
     .toBeDisabled(false)
     .keydown(editor, 'Enter')
@@ -85,7 +87,11 @@ test('blocks a missing worktree until a listed branch replaces it', () => {
     .expect(HtmlLocator.role('option', { name: 'review' }))
     .toBeAbsent()
     .childEmit(Combobox, 'branch', checkoutPicked('branch:main'))
-    .emitted(NewChatEvents.ChangedDraft({ draft: { ...saved, base: 'main', worktree: null } }))
+    .emitted(
+      NewChatEvents.ChangedDraft({
+        draft: { ...saved, base: 'main', worktree: null, checkoutPicked: false },
+      }),
+    )
     .expect(send)
     .toBeDisabled(false)
     .keydown(editor, 'Enter')
@@ -97,12 +103,8 @@ test('blocks a missing worktree until a listed branch replaces it', () => {
   })
 })
 
-const openedBranches = (
-  saved: NewChatDraft,
-  remoteBases: ReadonlyArray<string>,
-  checkoutDefaults = props.checkoutDefaults,
-) =>
-  HtmlScene.start(NewChatNoDeps, { ...props, checkoutDefaults, draft: saved })
+const openedBranches = (saved: NewChatDraft, remoteBases: ReadonlyArray<string>) =>
+  HtmlScene.start(NewChatNoDeps, { ...props, draft: saved })
     .loaded('newChat', atlasChoices)
     .loaded('checkout', { ...checkout, remoteBases })
     .expectMount(
@@ -124,7 +126,9 @@ test('starts from the remote only when picked for a base with a remote', () => {
     .expect(remoteOption)
     .toHaveAttribute('aria-checked', 'false')
     .childEmit(Combobox, 'branch', checkoutPicked('worktree:remote'))
-    .emitted(NewChatEvents.ChangedDraft({ draft: { ...draft, fromRemote: true } }))
+    .emitted(
+      NewChatEvents.ChangedDraft({ draft: { ...draft, fromRemote: true, checkoutPicked: true } }),
+    )
     .keydown(editor, 'Enter')
     .expectExact(CreateThread)
 
@@ -151,55 +155,78 @@ test('keeps a saved remote start after its remote is gone until the user turns i
     .expect(remoteOption)
     .toHaveAttribute('aria-checked', 'true')
     .childEmit(Combobox, 'branch', checkoutPicked('worktree:remote'))
-    .emitted(NewChatEvents.ChangedDraft({ draft }))
+    .emitted(NewChatEvents.ChangedDraft({ draft: { ...draft, checkoutPicked: false } }))
     .keydown(editor, 'Enter')
     .expectExact(CreateThread)
 
   expect(cleared.pending.at(-1)?.command.args).toHaveProperty('checkout', local)
 })
 
-test('starts from the remote by default only for a base with a remote', () => {
-  const defaults = { newWorktree: true, fromRemote: true }
-  const local = { _tag: 'NewWorktree', base: 'release', name: 'feature/login' }
+const remoteDefaults = { newWorktree: true, fromRemote: true }
 
-  const sent = (view: ReturnType<typeof openedBranches>) =>
-    view.keydown(editor, 'Enter').expectExact(CreateThread).pending.at(-1)?.command.args
-
-  expect(sent(openedBranches(draft, ['release'], defaults))).toHaveProperty('checkout', {
-    ...local,
-    fromRemote: true,
+const opensWith = (checkoutDefaults: typeof remoteDefaults, saved?: NewChatDraft | null) =>
+  Story.start(NewChatNoDeps, {
+    ...props,
+    project: '/atlas',
+    checkoutDefaults,
+    ...(saved && { draft: saved }),
   })
+    .loaded('newChat', atlasChoices)
+    .loaded('checkout', { ...checkout, remoteBases: ['main'] })
 
-  expect(sent(openedBranches(draft, [], defaults))).toHaveProperty('checkout', local)
+const typed = NewChatMessage.EditedDraft({ message: draft.message, caret: null })
 
-  const declined = openedBranches(draft, ['release'], defaults)
-    .expect(remoteOption)
-    .toHaveAttribute('aria-checked', 'true')
-    .childEmit(Combobox, 'branch', checkoutPicked('worktree:remote'))
-    .emitted(NewChatEvents.ChangedDraft({ draft: { ...draft, fromRemote: false } }))
+const sentCheckout = (story: ReturnType<typeof opensWith>) =>
+  story
+    .send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make('defaults') }))
+    .expectExact(CreateThread)
+    .pending.at(-1)?.command.args
 
-  expect(sent(declined)).toHaveProperty('checkout', local)
+const pick = (value: string) => NewChatMessage.PickedCheckout({ value })
+
+const remoteStory = () => opensWith(remoteDefaults).send(typed)
+
+test('starts from the remote by default only for a base with a remote', () => {
+  const local = remoteStory().send(pick('branch:release'))
+  const declined = remoteStory().send(pick('worktree:remote'))
+  const worktree = { _tag: 'NewWorktree', base: 'main' }
+
+  expect(sentCheckout(remoteStory())).toHaveProperty('checkout', { ...worktree, fromRemote: true })
+  expect(sentCheckout(local)).toHaveProperty('checkout', { ...worktree, base: 'release' })
+  expect(sentCheckout(declined)).toHaveProperty('checkout', worktree)
 })
 
-test('starts in the current checkout by default until New worktree is picked', () => {
-  const defaults = { newWorktree: false, fromRemote: true }
-  const saved = { ...draft, base: null, branchName: null }
-  const opened = () => openedBranches(saved, ['main'], defaults)
-  const kept = opened().keydown(editor, 'Enter').expectExact(CreateThread)
+test('keeps an explicit remote pick that matches the default after the remote is gone', () => {
+  const story = opensWith({ newWorktree: false, fromRemote: true })
+    .send(typed)
+    .send(pick('worktree:remote'))
+    .loaded('checkout', { ...checkout, remoteBases: [] })
 
-  expect(kept.pending.at(-1)?.command.args).toHaveProperty('checkout', { _tag: 'Current' })
-
-  const picked = opened()
-    .childEmit(Combobox, 'branch', checkoutPicked('worktree:new'))
-    .emitted(NewChatEvents.ChangedDraft({ draft: { ...saved, newWorktree: true } }))
-    .keydown(editor, 'Enter')
-    .expectExact(CreateThread)
-
-  expect(picked.pending.at(-1)?.command.args).toHaveProperty('checkout', {
+  expect(sentCheckout(story)).toHaveProperty('checkout', {
     _tag: 'NewWorktree',
     base: 'main',
     fromRemote: true,
   })
+})
+
+test('a draft keeps the checkout it started with after the defaults change', () => {
+  const named = opensWith(remoteDefaults)
+    .send(typed)
+    .send(NewChatMessage.PickedBranchName({ name: 'feature/login' }))
+
+  const saved = newChatDraft(named.model, '/atlas')
+  const reopened = opensWith({ newWorktree: false, fromRemote: false }, saved)
+
+  expect(sentCheckout(reopened)).toHaveProperty('checkout', {
+    _tag: 'NewWorktree',
+    base: 'main',
+    name: 'feature/login',
+    fromRemote: true,
+  })
+
+  const fresh = opensWith({ newWorktree: false, fromRemote: false }).send(typed)
+
+  expect(sentCheckout(fresh)).toHaveProperty('checkout', { _tag: 'Current' })
 })
 
 test('requires an explicit current checkout pick when no branches remain', () => {
@@ -214,7 +241,7 @@ test('requires an explicit current checkout pick when no branches remain', () =>
     .childEmit(Combobox, 'branch', checkoutPicked('current'))
     .emitted(
       NewChatEvents.ChangedDraft({
-        draft: { ...draft, branchName: null, base: null, newWorktree: false },
+        draft: { ...draft, branchName: null, base: null, newWorktree: false, checkoutPicked: true },
       }),
     )
     .keydown(editor, 'Enter')
@@ -296,7 +323,22 @@ test('keeps Start from remote for a group when it is the only choice', () => {
     .loaded('workspace', { preview: false, threads: [member] })
     .loaded('checkout', { ...checkout, remoteBases: ['main'] })
     .send(NewChatMessage.PickedCheckout({ value: 'worktree:remote' }))
-    .emitted(NewChatEvents.ChangedDraft({ draft: remoteStart }))
+    .emitted(NewChatEvents.ChangedDraft({ draft: { ...remoteStart, checkoutPicked: true } }))
     .send(NewChatMessage.PickedCheckout({ value: 'worktree:remote' }))
     .emitted(NewChatEvents.ChangedDraft({ draft: null }))
+})
+
+test('a group without text keeps a local start picked against a remote default', () => {
+  const blank = { ...startedDraft(remoteDefaults), project: '/atlas', group: 'reviews' }
+
+  Story.start(NewChatNoDeps, { ...grouped, checkoutDefaults: remoteDefaults, draft: blank })
+    .loaded('newChat', atlasChoices)
+    .loaded('workspace', { preview: false, threads: [member] })
+    .loaded('checkout', { ...checkout, remoteBases: ['main'] })
+    .send(pick('worktree:remote'))
+    .emitted(
+      NewChatEvents.ChangedDraft({
+        draft: { ...blank, prefersRemote: false, checkoutPicked: true },
+      }),
+    )
 })

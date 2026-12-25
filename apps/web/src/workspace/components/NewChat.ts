@@ -44,12 +44,7 @@ import {
   projectPick,
   requestedCheckout,
 } from '../new-chat-checkout.ts'
-import {
-  blankNewChatDraft,
-  changedNewChatDraft,
-  NewChatDraft,
-  newChatDraft,
-} from '../new-chat-draft.ts'
+import { changedNewChatDraft, NewChatDraft, newChatDraft, startedDraft } from '../new-chat-draft.ts'
 import { chatImages, uploadImages } from '../new-chat-images.ts'
 import {
   branchMenu,
@@ -208,11 +203,7 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
 
   const project = chosenProject(data.value, $.model, $.props.project)
 
-  const checkout = requestedCheckout(
-    currentCheckout(loaded, project),
-    $.model,
-    $.props.checkoutDefaults,
-  )
+  const checkout = requestedCheckout(currentCheckout(loaded, project), $.model)
 
   const target = groupTarget($.model, project, $.queries.workspace, data.waiting)
 
@@ -288,7 +279,7 @@ const submit = () =>
 const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatData) => {
   const project = chosenProject(data, model, h.props.project)
   const loaded = currentCheckout(h.queries.checkout, project)
-  const checkout = checkoutChoice(loaded, model, h.props.checkoutDefaults)
+  const checkout = checkoutChoice(loaded, model)
 
   const { target, issue } =
     groupTarget(model, project, h.queries.workspace, h.queries.newChat.waiting) ?? {}
@@ -327,9 +318,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
       ],
       context: [
         projectMenu(h, data, model, project, availableFolders(h.queries.folders), target),
-        loaded &&
-          offersBranches(loaded, checkout) &&
-          branchMenu(h, loaded, model, checkout, h.props.checkoutDefaults),
+        loaded && offersBranches(loaded, checkout) && branchMenu(h, loaded, model, checkout),
         machineMenu(h, data, model),
         sendButton(h, {
           sending: model.sending,
@@ -418,9 +407,7 @@ const updateChat = NewChatDef.update({
   PickedSource: ($, { source }) => $.evolve({ sourceMenu: false, source }),
   ClosedSource: ($) => $.evolve({ source: null }),
   PickedBranchName: ($, { name }) =>
-    canNameWorktree($.model, $.props.checkoutDefaults)
-      ? $.evolve({ ...closedMenu, branchName: name, error: null })
-      : $.model,
+    canNameWorktree($.model) ? $.evolve({ ...closedMenu, branchName: name, error: null }) : $.model,
   PickedCheckout: ($, { value }) =>
     $.evolve({
       ...closedMenu,
@@ -436,7 +423,7 @@ const updateChat = NewChatDef.update({
 
 export const NewChatNoDeps = NewChatDef.make({
   init: ($) => {
-    const draft = $.props.draft ?? blankNewChatDraft
+    const draft = $.props.draft ?? startedDraft($.props.checkoutDefaults)
 
     return $.set({ ...initialNewChat(draft, $.props.project), error: $.props.error ?? null }).run(
       ...uploadImages(draft.images.filter(DraftImage.is('Uploading'))),

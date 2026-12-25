@@ -14,7 +14,6 @@ import { icon } from '#components/Icon'
 import { projectSourceDialog } from '../projects/components/ProjectSourceDialog.ts'
 import { folderMeta } from '../projects/folder-meta.ts'
 import { sourcesMenu } from '../projects/project-sources.ts'
-import type { CheckoutDefaults } from '../settings/checkout-defaults.ts'
 import { contextLabel } from './components/Composer.ts'
 import { modelMenu } from './model-menu.ts'
 import type { ChosenModel } from './model-settings.ts'
@@ -24,7 +23,6 @@ import {
   hasRemoteBase,
   isWorktreeName,
   orderedBranches,
-  startsNewWorktree,
 } from './new-chat-checkout.ts'
 import {
   NewChatMessage,
@@ -268,7 +266,6 @@ const checkoutModes = (
 const isChecked = (
   value: string,
   model: NewChatModel,
-  defaults: CheckoutDefaults,
   choice: Checkout | undefined,
   base: string | null,
 ) => {
@@ -280,7 +277,7 @@ const isChecked = (
     case 'current':
       return choice?._tag === 'Current'
     case 'worktree:new':
-      return startsNewWorktree(model, defaults)
+      return model.newWorktree
     case 'worktree:remote':
       return isRemoteStart(choice)
     default:
@@ -293,12 +290,11 @@ export const branchMenu = (
   checkout: ProjectCheckout,
   model: NewChatModel,
   choice: Checkout | undefined,
-  defaults: CheckoutDefaults,
 ) => {
   const hasBranches = checkout.branches.length > 0
   const state = menuState(model, 'Branch')
   const base = baseBranch(checkout, model)
-  const naming = hasBranches && canNameWorktree(model, defaults)
+  const naming = hasBranches && canNameWorktree(model)
   const placeholder = naming ? 'Search branches or name a new branch' : 'Search branches'
   const { label, detail } = branchLabel(checkout, model, choice)
   const modes = checkoutModes(checkout, choice, base)
@@ -330,7 +326,7 @@ export const branchMenu = (
   ]
 
   const hintOf = (value: string) => modes.find((mode) => mode.value === value)?.hint
-  const checked = (value: string) => isChecked(value, model, defaults, choice, base)
+  const checked = (value: string) => isChecked(value, model, choice, base)
 
   return Combobox(h, {
     key: 'branch',
