@@ -21,11 +21,9 @@ import { unchangedDraft } from './workspace/draft-submission.ts'
 import { echoedInput, queuedRetry } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { isArchived, isWorker } from './workspace/thread-summary.ts'
+import { isReconnecting } from './workspace/workspace-connection.ts'
 
 type Update = Parameters<typeof activeComposer>[0]
-
-const disconnected = (workspace: WorkspaceResult) =>
-  AsyncResult.isSuccess(workspace) && workspace.value.reconnecting === true
 
 export const submissionOutbox = (
   { model, queries }: Update,
@@ -36,7 +34,7 @@ export const submissionOutbox = (
     ? {
         navigation: model.manualNavigation,
         sequence: detail.sequence,
-        disconnected: disconnected(queries.workspace),
+        disconnected: isReconnecting(queries.workspace),
       }
     : null
 
@@ -46,7 +44,7 @@ const automatic = (outbox: ThreadDraft['outbox'] | undefined) =>
 export const disconnectedOutbox = (draft: ThreadDraft, workspace: WorkspaceResult) => {
   const current = automatic(draft.outbox)
 
-  return current && (current.disconnected || disconnected(workspace))
+  return current && (current.disconnected || isReconnecting(workspace))
     ? { ...current, disconnected: true }
     : undefined
 }
@@ -115,7 +113,9 @@ const disconnectedDraft = AppDef.update('DisconnectedDraft', ($, { id, inputId }
   const draft = $.model.drafts[id]
   const outbox = automatic(draft?.outbox)
 
-  return outbox && draft?.submission?.input.inputId === inputId && disconnected($.queries.workspace)
+  return outbox &&
+    draft?.submission?.input.inputId === inputId &&
+    isReconnecting($.queries.workspace)
     ? $.evolve({
         drafts: (drafts) => ({
           ...drafts,

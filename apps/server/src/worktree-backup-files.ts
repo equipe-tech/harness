@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path'
 import { Data, Effect, FileSystem } from 'effect'
 
 import { within } from './checkout-access.ts'
+import { optionalInfo } from './optional-path.ts'
 import { requirePrivateDirectory } from './private-file.ts'
 
 export class UnverifiedBackup extends Data.TaggedError('UnverifiedBackup') {}
@@ -88,13 +89,7 @@ export const backupChanges = Effect.fnUntraced(function* (
 })
 
 const present = (fs: FileSystem.FileSystem, file: string) =>
-  fs.lstat(file).pipe(
-    Effect.as(true),
-    Effect.catchIf(
-      (error) => error.reason._tag === 'NotFound',
-      () => Effect.succeed(false),
-    ),
-  )
+  Effect.map(optionalInfo(fs, file), (info) => info !== undefined)
 
 type FileStep = {
   readonly name: string

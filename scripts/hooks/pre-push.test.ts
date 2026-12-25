@@ -3,10 +3,13 @@ import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/pro
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { waitingMessage } from '../ci/test-slot.ts'
+
 const hook = join(import.meta.dirname, 'pre-push.ts')
 
 let repository = ''
 let exitCode: number | null = null
+let output = ''
 let startedSuites: ReadonlyArray<string> = []
 let deletion: ReturnType<typeof Bun.spawnSync>
 
@@ -39,6 +42,7 @@ beforeAll(async () => {
     `import { appendFileSync } from 'node:fs'
 const suite = process.argv[2]
 appendFileSync(${JSON.stringify(started)}, suite + '\\n')
+console.log(${JSON.stringify(waitingMessage)})
 process.exitCode = suite === 'core' ? 7 : 0
 `,
   )
@@ -51,9 +55,11 @@ process.exitCode = suite === 'core' ? 7 : 0
     cwd: repository,
     env: { ...process.env, HK_FROM_REF: '', HK_TO_REF: '' },
     stdin: 'ignore',
-    stdout: 'ignore',
+    stdout: 'pipe',
     stderr: 'inherit',
   })
+
+  output = await child.stdout.text()
 
   exitCode = await child.exited
 
@@ -73,6 +79,12 @@ test('a failed core suite rejects the push before the browser suite starts', () 
   expect(startedSuites).toEqual(['core'])
 
   expect(exitCode).toBe(1)
+})
+
+test('a suite that waits for another run says so before the results', () => {
+  const [first] = output.split('\n')
+
+  expect(first).toBe(waitingMessage)
 })
 
 test('a push that only deletes a remote branch passes without running checks', () => {

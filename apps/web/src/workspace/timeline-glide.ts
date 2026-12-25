@@ -2,9 +2,7 @@ const cancelGlideEvent = 'harness:cancel-timeline-glide'
 const navigatingAttribute = 'data-navigating'
 
 export const cancelTimelineGlide = (timeline: EventTarget) => {
-  if ('dispatchEvent' in timeline) {
-    timeline.dispatchEvent(new Event(cancelGlideEvent))
-  }
+  timeline.dispatchEvent(new Event(cancelGlideEvent))
 }
 
 export const onTimelineNavigation = (

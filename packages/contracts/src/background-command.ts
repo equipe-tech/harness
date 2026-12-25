@@ -47,11 +47,6 @@ export const WatchBackgroundLog = Rpc.make('WatchBackgroundLog', {
   stream: true,
 })
 
-export const StopBackgroundCommands = Rpc.make('StopBackgroundCommands', {
-  payload: { id: ThreadId, commandIds: Schema.Array(commandId).check(Schema.isMaxLength(8)) },
-  error: WorkspaceError,
-})
-
 export const DeleteBackgroundCommand = Rpc.make('DeleteBackgroundCommand', {
   payload: { id: ThreadId, commandId, startedAt: Schema.Natural },
   error: WorkspaceError,

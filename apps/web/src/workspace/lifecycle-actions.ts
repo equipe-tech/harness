@@ -105,7 +105,7 @@ const completionBlock = ({ status, alert, lifecycle }: ThreadSummary) => {
     : null
 }
 
-const blocked: Record<LifecycleAction, (row: ThreadSummary) => string | null> = {
+export const lifecycleBlock: Record<LifecycleAction, (row: ThreadSummary) => string | null> = {
   Complete: completionBlock,
   CompleteNext: completionBlock,
   Reopen: ({ lifecycle }) => (lifecycle?.state === 'Completed' ? null : 'Not completed'),
@@ -190,7 +190,7 @@ const observe = (row: ThreadSummary, action: LifecycleAction): Target => ({
   group: row.group?.id ?? null,
   sequence: row.lifecycleSequence ?? 0,
   before: row.lifecycle ?? null,
-  blocked: blocked[action](row),
+  blocked: lifecycleBlock[action](row),
   stream: action === 'Snooze' || action === 'Wake' ? runningStream(row) : null,
   receipt: null,
   error: null,

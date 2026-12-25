@@ -26,6 +26,7 @@ import {
   recoveryRefs,
 } from './checkout-repair-refs.ts'
 import { registrations } from './checkout-repair-registrations.ts'
+import { jsonDigest } from './json-digest.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { placementRoot } from './worktree-root.ts'
 
@@ -72,9 +73,7 @@ const assessment = (
     ...fields,
   }
 
-  const revision = new Bun.CryptoHasher('sha256')
-    .update(JSON.stringify([report, thread.coordinator, recovery, evidence]))
-    .digest('hex')
+  const revision = jsonDigest([report, thread.coordinator, recovery, evidence])
 
   return { report: { ...report, revision }, recovery }
 }
@@ -95,7 +94,7 @@ const checkoutOwner = Effect.fnUntraced(function* (catalog: Catalog, thread: Pla
   return thread.coordinator
 })
 
-const records = Effect.fnUntraced(function* (catalog: Catalog, thread: PlacedThread) {
+export const records = Effect.fnUntraced(function* (catalog: Catalog, thread: PlacedThread) {
   const path = thread.cwd
 
   const ownership = Option.getOrUndefined(
@@ -376,7 +375,9 @@ export const makeCheckoutRepair = (
         return yield* new WorkspaceError({ reason: 'InvalidInput' })
       }
 
-      return yield* fetchCheckoutBranch(recovery.project, recovery.branch, recovery.source)
+      yield* fetchCheckoutBranch(recovery.project, recovery.branch, recovery.source)
+
+      return
     }
 
     yield* recreate(fs, state, request.action._tag)

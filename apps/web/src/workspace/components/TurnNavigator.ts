@@ -174,12 +174,6 @@ export const TrackTurns = Mount.makeStream(
         let reportFrame: number | undefined
 
         const scheduleReport = () => {
-          if (typeof requestAnimationFrame !== 'function') {
-            report()
-
-            return
-          }
-
           if (reportFrame !== undefined) {
             return
           }
@@ -215,24 +209,23 @@ export const TrackTurns = Mount.makeStream(
 
         const content = timeline.querySelector(':scope > .timeline-content')
 
-        const resizes =
-          typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(scheduleReport)
+        const resizes = new ResizeObserver(scheduleReport)
 
-        resizes?.observe(timeline)
+        resizes.observe(timeline)
 
         if (content !== null) {
-          resizes?.observe(content, { box: 'border-box' })
+          resizes.observe(content, { box: 'border-box' })
         }
 
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
-            if (reportFrame !== undefined && typeof cancelAnimationFrame === 'function') {
+            if (reportFrame !== undefined) {
               cancelAnimationFrame(reportFrame)
             }
 
             listening.abort()
 
-            resizes?.disconnect()
+            resizes.disconnect()
           }),
         )
 

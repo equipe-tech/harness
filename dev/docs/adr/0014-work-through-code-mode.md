@@ -61,7 +61,7 @@ Self-extending capabilities, such as the Eta `esmrunandkeep` tool, need a separa
 
 2026-12-07: Every model works through code mode only. Item 14 no longer allows a model profile to expose work tools directly, and no evaluation reopens that option. The temporary `--tool-mode direct` switch and the saved tool mode of a thread are removed. The direct mode in [ADR-0023](0023-park-runs-for-user-questions.md) item 1, [ADR-0027](0027-share-thread-settings-updates.md), and [ADR-0031](0031-delegate-tasks-to-worker-threads-through-thread-history.md) item 1 no longer exists. A thread created in direct mode keeps its history and continues in code mode. The catalog drops the `tool_mode` column when it opens the database.
 
-2026-12-25: The catalog no longer drops the `tool_mode` column, and the runbook that restored it for an older build is removed. Every release drops the column, so only a database last opened by a build from before 2026-12-07 can still have it.
+2026-12-25: The catalog no longer drops the `tool_mode` column, and the runbook that restored it for an older build is removed. Every release up to v0.3.0 drops the column. A database can still have it if no build that drops it has opened it, for example an old backup. New threads cannot be saved there until one of those releases has opened it once.
 
 ## References
 

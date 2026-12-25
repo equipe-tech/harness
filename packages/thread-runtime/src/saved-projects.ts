@@ -10,24 +10,13 @@ export type SavedProject = { readonly path: string; readonly name: string | null
 
 export class ProjectHasFailedStart extends Data.TaggedError('ProjectHasFailedStart') {}
 
-export const migrateSavedProjects = (sql: SqlClient.SqlClient) =>
-  Effect.gen(function* () {
-    yield* sql`CREATE TABLE IF NOT EXISTS projects (path TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID`
-
-    const columns = yield* sql<{
-      readonly name: string
-    }>`SELECT name FROM pragma_table_info('projects')`
-
-    const named = (column: string) => columns.some(({ name }) => name === column)
-
-    if (!named('name')) {
-      yield* sql`ALTER TABLE projects ADD COLUMN name TEXT`
-    }
-
-    if (!named('removed_at')) {
-      yield* sql`ALTER TABLE projects ADD COLUMN removed_at INTEGER`
-    }
-  })
+export const migrateSavedProjects = (sql: SqlClient.SqlClient) => sql`
+  CREATE TABLE IF NOT EXISTS projects (
+    path TEXT PRIMARY KEY NOT NULL,
+    name TEXT,
+    removed_at INTEGER
+  ) WITHOUT ROWID
+`
 
 export const storedProjects = (sql: SqlClient.SqlClient) => {
   const { ensureEditable } = storedThreadSettings(sql)

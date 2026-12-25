@@ -232,6 +232,14 @@ const workspaceSnapshots = (open: OpenWatch) =>
 export const workspaceFailure = (error: { readonly _tag: string }) =>
   error instanceof WorkspaceError ? error : new WorkspaceError({ reason: 'Unavailable' })
 
+export const workspaceCall = <Request, A, E extends { readonly _tag: string }, R>(
+  call: (client: WorkspaceClient['Service']) => (request: Request) => Effect.Effect<A, E, R>,
+) =>
+  Effect.map(
+    WorkspaceClient,
+    (client) => (request: Request) => call(client)(request).pipe(Effect.mapError(workspaceFailure)),
+  )
+
 const unknownRequest = (defect: unknown) =>
   typeof defect === 'string' && defect.startsWith('Unknown request tag: ')
 
@@ -288,11 +296,7 @@ const followed = <A, B>(
 ): Stream.Stream<A | B, WorkspaceError> =>
   watch.pipe(
     Stream.concat(interrupted),
-    Stream.catchDefect((defect) =>
-      typeof defect === 'string' && defect.startsWith('Unknown request tag')
-        ? unsupported
-        : interrupted,
-    ),
+    Stream.catchDefect((defect) => (unknownRequest(defect) ? unsupported : interrupted)),
     Stream.retry(watchRetry),
   )
 

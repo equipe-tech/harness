@@ -2,8 +2,7 @@ import { Layer, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Subscription } from 'effect/ui'
 
-import { icon } from '#components/Icon'
-
+import { sidebarToggle } from './app-sheet-header.ts'
 import type { H, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
@@ -44,6 +43,7 @@ import { accessChanges } from './settings/system-notifications.ts'
 import { leftThread } from './workspace/pull-request-state.ts'
 import { shownRail } from './workspace/sidebar-rail.ts'
 import { isArchived, isWorker } from './workspace/thread-summary.ts'
+import { connectedWorkspace, currentWorkspace } from './workspace/workspace-connection.ts'
 
 const changedPreferences = (preferences: Preferences) =>
   AppMessage.ChangedPreferences({ preferences })
@@ -110,12 +110,7 @@ export const quotaAlertSubscription = (
   const inApp = visible && preferences.inAppNotifications
   const system = preferences.systemNotifications
 
-  if (
-    !(inApp || system) ||
-    !AsyncResult.isSuccess(workspace) ||
-    workspace.value.preview ||
-    workspace.value.reconnecting
-  ) {
+  if (!(inApp || system) || connectedWorkspace(workspace) === undefined) {
     return Subscription.make('quota-alerts-off', watchQuotaAccess(false))
   }
 
@@ -156,18 +151,12 @@ const archivedThreads = (workspace: WorkspaceResult) =>
         .toSorted((left, right) => (right.archivedAt ?? 0) - (left.archivedAt ?? 0))
     : []
 
-const liveServer = (workspace: WorkspaceResult) =>
-  AsyncResult.isSuccess(workspace) &&
-  !workspace.value.preview &&
-  !workspace.waiting &&
-  !workspace.value.reconnecting
-
 const memoryPage = (h: H, workspace: WorkspaceResult) => {
   const snapshot = AsyncResult.isSuccess(workspace) ? workspace.value : undefined
 
   return MemoryPage(h, {
     props: {
-      live: !!snapshot && !snapshot.preview && !snapshot.reconnecting,
+      live: connectedWorkspace(workspace) !== undefined,
       threads:
         snapshot?.threads.filter(
           (thread) => !isArchived(thread) && !isWorker(thread) && !thread.starting,
@@ -187,7 +176,7 @@ const workspacePage = (
     case 'Projects':
       return ProjectsPage(h, {
         props: {
-          live: liveServer(workspace),
+          live: currentWorkspace(workspace) !== undefined,
           project: state.settingsProject,
           threads:
             state.settingsProject !== null && AsyncResult.isSuccess(workspace)
@@ -197,13 +186,13 @@ const workspacePage = (
         onEmit: { OpenedProject: ({ project }) => AppMessage.PickedSettingsProject({ project }) },
       })
     case 'Storage':
-      return StoragePage(h, { props: { live: liveServer(workspace) } })
+      return StoragePage(h, { props: { live: currentWorkspace(workspace) !== undefined } })
     case 'Usage':
       return appUsage(h, state, 'Settings')
     case 'Server':
       return ServerPage(h, {
         props: {
-          live: liveServer(workspace),
+          live: currentWorkspace(workspace) !== undefined,
           nativeControls: navigator.userAgent.includes('HarnessServiceControls'),
         },
       })
@@ -279,19 +268,12 @@ export const settingsSheet = (
   state: AppModel,
 ) =>
   h.main.class('sheet settings-sheet').children(
-    h.header.class('sheet-header settings-header').children(
-      h.button
-        .class('toggle-sidebar')
-        .attrs({
-          type: 'button',
-          'aria-label': 'Toggle settings menu',
-          'aria-controls': 'workspace-sidebar',
-          'aria-expanded': `${state.panelOpen}`,
-        })
-        .on('click', AppMessage.ToggledSidebar())
-        .children(icon(h, 'panel')),
-      h.span.class('desktop-settings-label').children('Settings'),
-    ),
+    h.header
+      .class('sheet-header settings-header')
+      .children(
+        sidebarToggle(h, state, 'Toggle settings menu'),
+        h.span.class('desktop-settings-label').children('Settings'),
+      ),
     !state.preferencesSaved &&
       h.div
         .class('settings-notice settings-save-notice')

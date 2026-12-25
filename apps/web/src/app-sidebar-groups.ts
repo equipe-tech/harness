@@ -1,5 +1,4 @@
 import type { GroupThreads } from '@harness/contracts/coordination'
-import { AsyncResult } from 'effect/reactivity'
 import { Command } from 'effect/ui'
 
 import { bulkThreadUpdates } from './app-bulk-threads.ts'
@@ -17,16 +16,9 @@ import { groupLifecycle, groupRequest, membershipRequest } from './workspace/sid
 import { pickSelection, selectableThread } from './workspace/sidebar-selection.ts'
 import type { SidebarSelection } from './workspace/sidebar-selection.ts'
 import { isLifecycleHidden } from './workspace/thread-summary.ts'
+import { currentWorkspace } from './workspace/workspace-connection.ts'
 
 type Update = Parameters<typeof startedChat>[0]
-
-const currentWorkspace = (workspace: Update['queries']['workspace']) =>
-  AsyncResult.isSuccess(workspace) &&
-  !workspace.value.preview &&
-  !workspace.value.reconnecting &&
-  !workspace.waiting
-    ? workspace
-    : undefined
 
 const visibleWorkspace = ($: Update) => {
   const workspace = currentWorkspace($.queries.workspace)

@@ -159,12 +159,6 @@ export const ChipEditor = Mount.makeStream(
         }),
 )
 
-type Drop<M> = {
-  readonly images?: ReadonlyArray<DraftImage>
-  readonly draggedIn: M
-  readonly draggedOut: M
-}
-
 export type FieldKeys<M> = {
   readonly escape: M | undefined
   readonly previous: M | undefined
@@ -180,7 +174,7 @@ type Field<M> = {
     | undefined
   readonly moved: ((caret: Caret) => M) | undefined
   readonly submit: (() => M) | undefined
-  readonly drop: Drop<M> | undefined
+  readonly images: ReadonlyArray<DraftImage> | undefined
   readonly drawer: FieldDrawer<M> | undefined
   readonly keys?: FieldKeys<M>
   readonly autofocusKey?: string
@@ -218,9 +212,9 @@ const identified = <M>(h: Html.H<M>, { autofocusKey, ref }: Field<M>) => {
 
 export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
   const { autofocusKey } = field
-  const unchipped = unchippedCount(field.message, field.drop?.images)
+  const unchipped = unchippedCount(field.message, field.images)
 
-  const editor = identified(h, field)
+  return identified(h, field)
     .class('message-field')
     .attrs({
       role: 'textbox',
@@ -241,19 +235,9 @@ export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
       ChipEditor({
         value: field.message,
         readOnly: field.readOnly,
-        acceptsImages: field.drop !== undefined,
+        acceptsImages: field.images !== undefined,
         ...(unchipped > 0 && { unchipped }),
         ...(autofocusKey !== undefined && { autofocus: true }),
       }).pipe(Mount.map((change) => changeMessage(field, change) ?? Component.noop)),
     )
-
-  const { drop } = field
-
-  return drop === undefined
-    ? editor
-    : editor
-        .dropTarget({ accepts: ['Files'], dropEffect: 'copy' })
-        .on('drop', () => drop.draggedOut)
-        .on('dragenter', () => drop.draggedIn)
-        .on('dragleave', () => drop.draggedOut)
 }

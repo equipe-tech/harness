@@ -317,7 +317,7 @@ const currentBranch = (directory: string) =>
     Effect.orElseSucceed(() => null),
   )
 
-const unreachable = (project: string, head: string) =>
+export const unreachable = (project: string, head: string) =>
   git(project, [
     'for-each-ref',
     '--contains',

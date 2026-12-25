@@ -1,10 +1,5 @@
 import { ThreadId } from '@harness/contracts/ids'
-import {
-  ArchiveResult,
-  UnarchiveResult,
-  WorkspaceError,
-  WorktreeOutcome,
-} from '@harness/contracts/workspace-rpc'
+import { ArchiveReceipt, WorkspaceError, WorktreeOutcome } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
 import { Command } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
@@ -12,14 +7,15 @@ import type { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 
 import {
-  requireServerSupport,
   WorkspaceClient,
+  requireServerSupport,
+  workspaceCall,
   workspaceFailure,
 } from '../services/WorkspaceClient.ts'
 
 export class ArchiveThread extends Command.Service<ArchiveThread>()('workspace/ArchiveThread', {
   args: { id: ThreadId, completedRevision: Schema.optionalKey(Schema.NonEmptyString) },
-  success: ArchiveResult,
+  success: ArchiveReceipt,
   error: WorkspaceError,
 }) {
   static readonly layer = this.toLayer(
@@ -36,15 +32,14 @@ export class ArchiveThread extends Command.Service<ArchiveThread>()('workspace/A
 
 export class UnarchiveThread extends Command.Service<UnarchiveThread>()(
   'workspace/UnarchiveThread',
-  { args: { id: ThreadId }, success: UnarchiveResult, error: WorkspaceError },
+  { args: { id: ThreadId }, success: Schema.Natural, error: WorkspaceError },
 ) {
   static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return ({ id }) =>
-        client.UnarchiveThread({ id, withRevision: true }).pipe(Effect.mapError(workspaceFailure))
-    }),
+    workspaceCall(
+      (client) =>
+        ({ id }) =>
+          client.UnarchiveThread({ id, withRevision: true }),
+    ),
   )
 }
 
@@ -123,7 +118,7 @@ export const archiveNotice = <M>(h: Html.H<M>, notice: ArchiveNotice | null, und
     .attr('role', 'status')
     .children(
       notice !== null && [
-        h.span.class('archive-notice-text').children(`Archived ${notice.title}`),
+        h.span.class('truncate').children(`Archived ${notice.title}`),
         h.span.attr('aria-hidden', 'true').children('·'),
         h.button
           .class(buttonClass({ variant: 'link', size: 'xs' }))

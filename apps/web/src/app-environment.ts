@@ -23,6 +23,7 @@ import {
 import type { PullRequestActions, PullRequestView } from './workspace/pull-request-view.ts'
 import { blankDraft, pendingMessage } from './workspace/thread-draft.ts'
 import { isArchived } from './workspace/thread-summary.ts'
+import { connectedWorkspace, isReconnecting } from './workspace/workspace-connection.ts'
 
 export const pullRequestActions = (
   id: ThreadId,
@@ -64,7 +65,6 @@ export const pullRequestView = (
 ): PullRequestView => {
   const { id } = thread
   const archive = state.archives[id]
-  const live = AsyncResult.isSuccess(workspace) ? workspace.value : undefined
   const panel = panelOf(state.pullRequests, id)
   const inFlight = pendingMessage(state.drafts[id] ?? blankDraft, thread)?.text
   const environment = panel.snapshot?.value
@@ -75,7 +75,7 @@ export const pullRequestView = (
     asking: (action, linked) =>
       !!environment && repeats(inFlight, agentPrompt(action, environment, linked)),
     badged: state.pullRequestBadges[id]?.number,
-    live: live?.preview === false && !live.reconnecting,
+    live: connectedWorkspace(workspace) !== undefined,
     archived: isArchived(listedThread(workspace, id) ?? thread, archive),
     archiving: archive?.sending === true,
   }
@@ -114,9 +114,6 @@ export const environmentSections = (
   return [location, changesSection(h, environment), pullRequests]
 }
 
-const offline = (workspace: WorkspaceResult) =>
-  AsyncResult.isSuccess(workspace) && workspace.value.reconnecting === true
-
 const leftBehind = ({ pullRequests }: AppModel, id: ThreadId | undefined) => {
   const changes = id === undefined ? null : environmentOf(pullRequests, id)?.value?.changes
 
@@ -139,7 +136,7 @@ export const pullRequestMergeDialog = (h: H, state: AppModel, workspace: Workspa
       allowed: linked !== undefined && mergeable(linked),
       current: prompt !== null && currentEnvironment(state.pullRequests, prompt.id) !== null,
       leftBehind: leftBehind(state, prompt?.id),
-      offline: offline(workspace),
+      offline: isReconnecting(workspace),
     },
     {
       closed: AppMessage.ClosedMergeDialog(),

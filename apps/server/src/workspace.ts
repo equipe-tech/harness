@@ -44,13 +44,7 @@ import { metersFor, modelProvider, noMeterSources } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
 import { makeWorkspaceProjectionCache } from './workspace-projection-cache.ts'
 import { makeWorkspaceProofs } from './workspace-proofs.ts'
-import {
-  decodeLifecycle,
-  projectWorkspaceSnapshot,
-  resolveActiveRows,
-  threadOrder,
-  toEvent,
-} from './workspace-snapshot.ts'
+import { decodeLifecycle, resolveActiveRows, threadOrder, toEvent } from './workspace-snapshot.ts'
 import type { ActiveThreadActivity, ActiveThreadTarget } from './workspace-snapshot.ts'
 import { readThreadHistory } from './workspace-thread-history.ts'
 import type { CachedHistory } from './workspace-thread-history.ts'
@@ -219,14 +213,6 @@ const makeReader = Effect.fnUntraced(function* (
   return {
     readWorkspace: () =>
       Effect.gen(function* () {
-        const projected = yield* threads.listProjected
-
-        if (projected !== null) {
-          const { workspace } = yield* projectWorkspaceSnapshot(sources, projected, summarizeIds)
-
-          return workspace
-        }
-
         const { starts, rows, findActivity } = yield* threads.list
         const saved = yield* Effect.forEach(rows, summarize(findActivity), { concurrency: 8 })
         const pending = starts.map((start) => startingSummary(sources, start))

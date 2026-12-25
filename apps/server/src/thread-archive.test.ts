@@ -425,11 +425,7 @@ test('orders archive and Undo receipts against the live workspace even when both
           }),
         ).pipe(Stream.runHead, Effect.map(Option.getOrThrow))
 
-        return {
-          archived: 'revision' in archived ? archived.revision : 0,
-          undone: undone ?? 0,
-          snapshot,
-        }
+        return { archived: archived.revision, undone, snapshot }
       }),
     ),
   )
@@ -528,7 +524,11 @@ test('a reply over SubmitThreadInput reopens an archived thread, and a retry of 
     ),
   )
 
-  expect(observed.archived).toEqual({ _tag: 'Removed', path: observed.cwd })
+  expect(observed.archived).toEqual({
+    revision: expect.any(Number),
+    worktree: { _tag: 'Removed', path: observed.cwd },
+  })
+
   expect(observed.retried).toBe(InputId.make('first'))
   expect(observed.afterRetry.archivedAt).toBeNumber()
   expect(observed.afterRetry.checkout).toBe(false)
@@ -884,7 +884,7 @@ test('deleting keeps a linked checkout that a worktree path reaches through a sy
   expect(observed.kept).toBe('Outside work.\n')
 })
 
-test('startup keeps a dirty worktree when migrating a legacy discard without a revision', async () => {
+test('startup keeps a dirty worktree when its saved discard has no revision', async () => {
   const observed = await Effect.runPromise(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
@@ -905,8 +905,6 @@ test('startup keeps a dirty worktree when migrating a legacy discard without a r
 
       yield* Effect.promise(async () => {
         await using sql = new Bun.SQL({ adapter: 'sqlite', filename: database })
-
-        await sql`ALTER TABLE discarded_worktrees DROP COLUMN revision`
 
         await sql`INSERT INTO discarded_worktrees (path, project, losses)
           VALUES (${path}, ${project}, '["UncommittedChanges"]')`

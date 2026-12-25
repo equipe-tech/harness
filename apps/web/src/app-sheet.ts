@@ -164,6 +164,14 @@ const isLive = (workspace: WorkspaceResult, thread?: ThreadResult) =>
 const pendingQuestion = (thread: ThreadDetail) =>
   thread.coordinator === undefined ? thread.pendingQuestion : undefined
 
+const editableThread = (workspace: WorkspaceResult, thread: ThreadDetail | undefined) =>
+  thread !== undefined &&
+  !thread.starting &&
+  isLive(workspace) &&
+  pendingQuestion(thread) === undefined
+    ? thread
+    : undefined
+
 export const composerThread = (
   workspace: WorkspaceResult,
   thread: ThreadResult,
@@ -173,25 +181,17 @@ export const composerThread = (
     ? undefined
     : openThread(thread, state.selected)
 
-  return detail !== undefined &&
-    !detail.starting &&
-    isLive(workspace) &&
-    pendingQuestion(detail) === undefined
-    ? detail
-    : undefined
+  return editableThread(workspace, detail)
 }
 
 const imageControls = (
   workspace: WorkspaceResult,
-  thread: ThreadDetail | undefined,
+  detail: ThreadDetail | undefined,
   state: AppModel,
 ): ImageControls<typeof AppMessage.Type> | undefined => {
-  if (
-    thread === undefined ||
-    thread.starting ||
-    !isLive(workspace) ||
-    pendingQuestion(thread) !== undefined
-  ) {
+  const thread = editableThread(workspace, detail)
+
+  if (thread === undefined) {
     return undefined
   }
 

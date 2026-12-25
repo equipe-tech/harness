@@ -1,3 +1,4 @@
+import { toolResult } from '@harness/agent-loop/event-text'
 import type { RequestImages } from '@harness/agent-loop/model-provider'
 import type { ResponseItem } from '@harness/agent-loop/thread-projections'
 import type { ToolCallId } from '@harness/contracts/ids'
@@ -7,7 +8,7 @@ import { writeForResponse } from './claude-process.ts'
 import type { ClaudeProcess } from './claude-process.ts'
 import { invalidResponse } from './cli-protocol.ts'
 import type { ControlRequest } from './cli-protocol.ts'
-import { mcpPrefix, respondToControl, toolReply, toolResult } from './mcp-inband.ts'
+import { mcpPrefix, respondToControl, toolReply } from './mcp-inband.ts'
 import type { McpCall, ToolAliases } from './mcp-inband.ts'
 import type { ToolResult } from './session-plan.ts'
 

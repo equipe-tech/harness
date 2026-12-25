@@ -28,7 +28,7 @@ import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
 import { discardStaging, publishStaging, stageFolder } from './claimed-folders.ts'
 import { git } from './git-checkout.ts'
-import { cloneFailure, cloneStep, splitOutput } from './git-clone-output.ts'
+import { cloneFailure, cloneStep } from './git-clone-output.ts'
 import { gh, gitHubHost, gitHubRemote, gitHubSession } from './github-cli.ts'
 import { pagesFrom, pageSize, repositoryPage } from './github-repository-page.ts'
 import type { RepositoryRow } from './github-repository-page.ts'
@@ -213,7 +213,6 @@ export class GitHubRepositories extends Context.Service<
         ) =>
           Effect.gen(function* () {
             const lines: Array<string> = []
-            let pending = ''
             let shown = ''
 
             const child = yield* spawner.spawn(
@@ -254,16 +253,9 @@ export class GitHubRepositories extends Context.Service<
 
             yield* child.stderr.pipe(
               Stream.decodeText(),
-              Stream.runForEach((chunk) => {
-                const split = splitOutput(pending, chunk)
-
-                pending = split.pending
-
-                return Effect.forEach(split.lines, report, { discard: true })
-              }),
+              Stream.splitLines,
+              Stream.runForEach(report),
             )
-
-            lines.push(pending)
 
             const code = yield* child.exitCode
 

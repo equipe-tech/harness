@@ -6,7 +6,6 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
 import { BrowseFolders } from '../../queries/BrowseFolders.ts'
@@ -14,7 +13,7 @@ import { GetProjectDefaults } from '../../queries/GetProjectDefaults.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
 import { folderMeta } from '../folder-meta.ts'
 import { AddProject } from '../project-commands.ts'
-import { ProjectDialogEvents, projectDialog } from '../project-dialog.ts'
+import { dialogButton, ProjectDialogEvents, projectDialog } from '../project-dialog.ts'
 import { addFailureText, folderOf } from '../project-paths.ts'
 
 const Reason = WorkspaceError.fields.reason
@@ -254,18 +253,14 @@ const pathField = (h: Html.H<Message>, field: PathField) =>
   )
 
 const dialogActions = (h: Html.H<Message>, adding: boolean, target: ProjectFolder | undefined) => [
-  h.button
-    .class(buttonClass({ variant: 'ghost', size: 'xs' }))
-    .attr('type', 'button')
-    .disabled(adding)
-    .on('click', OpenFolderMessage.RequestedClose())
-    .children('Cancel'),
-  h.button
-    .class(buttonClass({ variant: 'primary', size: 'xs' }))
-    .attr('type', 'button')
-    .disabled(target === undefined || adding)
-    .on('click', OpenFolderMessage.RequestedAdd())
-    .children(adding ? 'Adding…' : 'Add project'),
+  dialogButton(h, 'ghost', 'Cancel', OpenFolderMessage.RequestedClose(), adding),
+  dialogButton(
+    h,
+    'primary',
+    adding ? 'Adding…' : 'Add project',
+    OpenFolderMessage.RequestedAdd(),
+    target === undefined || adding,
+  ),
 ]
 
 export const OpenFolderDialogNoDeps = OpenFolderDef.make({

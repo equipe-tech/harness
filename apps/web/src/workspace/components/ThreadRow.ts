@@ -245,8 +245,6 @@ const item = <M>(
     .class(tree ? 'thread-item tree-row' : 'thread-item activity-row')
     .attrs({
       'data-window-key': `thread:${thread.id}`,
-      'data-thread-id': thread.id,
-      'data-project': thread.project,
       'aria-posinset': String(position),
       'aria-setsize': String(count),
     })

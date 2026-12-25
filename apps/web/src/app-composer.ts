@@ -255,10 +255,6 @@ export const startupUpdates = {
 }
 
 export const startedChat = AppDef.update('StartedChat', ($, { project, group }) => {
-  if (group !== undefined && project === undefined) {
-    return $.model
-  }
-
   const { chatProject, newChatDraft, creating } = $.model
 
   const hiddenDraft =
@@ -336,13 +332,8 @@ export const requestedArchive = AppDef.update('RequestedArchive', ($, { _tag, ..
       }).run(
         ArchiveThread.make(request).pipe(
           Command.match({
-            onSuccess: (result) =>
-              AppMessage.ArchivedThread({
-                id,
-                sequence,
-                advance: advance ?? null,
-                ...('revision' in result ? result : { worktree: result, revision: null }),
-              }),
+            onSuccess: (receipt) =>
+              AppMessage.ArchivedThread({ id, sequence, advance: advance ?? null, ...receipt }),
             onFailure: ({ reason }) => AppMessage.FailedArchiveChange({ id, reason }),
           }),
         ),

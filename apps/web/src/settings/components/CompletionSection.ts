@@ -8,7 +8,7 @@ import { Effect, Layer, Schema } from 'effect'
 import { Command, Component } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { WorkspaceClient, workspaceFailure } from '../../workspace/services/WorkspaceClient.ts'
+import { WorkspaceClient, workspaceCall } from '../../workspace/services/WorkspaceClient.ts'
 import {
   Activity,
   completionEditor,
@@ -31,13 +31,7 @@ export class PreviewCompletion extends Command.Service<PreviewCompletion>()(
     error: WorkspaceError,
   },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (draft) => client.PreviewCompletion(draft).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.PreviewCompletion))
 }
 
 const confirmed = (settings: CompletionSettings, draft: CompletionDraft) =>
@@ -56,13 +50,7 @@ export class SetCompletionPolicy extends Command.Service<SetCompletionPolicy>()(
         : [],
   },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (draft) => client.SetCompletionPolicy(draft).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.SetCompletionPolicy))
 }
 
 const ReloadCompletion = Command.make(

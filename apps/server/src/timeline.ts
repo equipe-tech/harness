@@ -123,15 +123,6 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
     boundaryAt = at
   }
 
-  const pushMessage = (
-    event: ThreadEvent,
-    message: Omit<Extract<TimelineEntry, { _tag: 'Message' }>, '_tag' | 'sequence' | 'sentAt'>,
-  ) =>
-    pushEntry(
-      { _tag: 'Message', sequence: event.sequence, ...message, sentAt: event.recordedAt },
-      event.recordedAt,
-    )
-
   const stopRun = (event: ThreadEvent) => {
     closeWork(event.recordedAt)
 
@@ -209,11 +200,17 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
         const { item } = event
 
         if (item._tag === 'AssistantText') {
-          pushMessage(event, {
-            role: 'Assistant',
-            text: item.text,
-            ...answer(event),
-          })
+          pushEntry(
+            {
+              _tag: 'Message',
+              sequence: event.sequence,
+              role: 'Assistant',
+              text: item.text,
+              ...answer(event),
+              sentAt: event.recordedAt,
+            },
+            event.recordedAt,
+          )
         }
 
         if (item._tag === 'Reasoning' && item.text.trim() !== '') {

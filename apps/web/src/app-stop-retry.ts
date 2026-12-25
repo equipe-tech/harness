@@ -1,11 +1,11 @@
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
+import { hasInputContent } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { changingThread } from './app-thread-delivery.ts'
-import { hasSendableContent } from './workspace/attachment-draft.ts'
 import type { StopRetry } from './workspace/components/RunStop.ts'
 import { runContinuation } from './workspace/run-continuation.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
@@ -20,7 +20,7 @@ export const stopRetry = (
 ): StopRetry<typeof AppMessage.Type> | undefined => {
   const draft = state.drafts[thread.id] ?? blankDraft
 
-  if (!editable || hasSendableContent({ text: draft.message.text, images: draft.images })) {
+  if (!editable || hasInputContent(draft.message.text, draft.images.length)) {
     return undefined
   }
 

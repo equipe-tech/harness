@@ -3,7 +3,6 @@ import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
 import {
   DeleteBackgroundCommand,
-  StopBackgroundCommands,
   WatchBackgroundCommands,
   WatchBackgroundLog,
 } from './background-command.ts'
@@ -165,7 +164,7 @@ export const workspaceSyncHeader = 'x-harness-workspace-sync'
 
 export { WorkspaceError } from './workspace-error.ts'
 
-export { ArchiveResult, UnarchiveResult } from './thread-archive.ts'
+export { ArchiveReceipt } from './thread-archive.ts'
 
 export { ThreadDeletion, WorktreeLoss, WorktreeOutcome } from './thread-deletion.ts'
 
@@ -294,7 +293,6 @@ export const WorkspaceRpc = RpcGroup.make(
   }).annotate(Rpc.ParseOptions, { onExcessProperty: 'error' }),
   DeleteBackgroundCommand,
   GetThreadAlertPreviews,
-  StopBackgroundCommands,
   Rpc.make('ReportWorkspaceRecovery', {
     payload: WorkspaceRecovery,
     error: WorkspaceError,
