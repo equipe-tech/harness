@@ -79,6 +79,22 @@ export const withBundledWorkers = <A>(run: Run<A>): Promise<A> =>
 const isSuite = (value: string | undefined): value is Suite =>
   value === 'core' || value === 'browser'
 
+export const testCommand = (args: ReadonlyArray<string>) => [
+  process.execPath,
+  'test',
+  '--parallel',
+  '--isolate=modules',
+  '--randomize',
+  ...args,
+]
+
+const spawnTests = (args: ReadonlyArray<string>, extraEnv: Readonly<Record<string, string>>) =>
+  Bun.spawn(testCommand(args), {
+    cwd: root,
+    env: { ...process.env, ...extraEnv },
+    stdio: ['inherit', 'inherit', 'inherit'],
+  }).exited
+
 const runSuite = async (suite: Suite, index = '1', total = '1'): Promise<number> => {
   const base = process.env.SELECT_BASE_SHA
 
@@ -121,50 +137,21 @@ const runSuite = async (suite: Suite, index = '1', total = '1'): Promise<number>
     return 0
   }
 
-  const runCommand = async (extraEnv: Readonly<Record<string, string>>) => {
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        'test',
-        '--parallel',
-        '--isolate=modules',
-        '--randomize',
-        '--reporter=junit',
-        `--reporter-outfile=${report}`,
-        ...files.map((file) => `./${file}`),
-      ],
-      {
-        cwd: root,
-        env: { ...process.env, ...extraEnv },
-        stdio: ['inherit', 'inherit', 'inherit'],
-      },
+  const runFiles = (extraEnv: Readonly<Record<string, string>>) =>
+    spawnTests(
+      ['--reporter=junit', `--reporter-outfile=${report}`, ...files.map((file) => `./${file}`)],
+      extraEnv,
     )
-
-    return await child.exited
-  }
 
   return withSlotForFiles(files, async () => {
     await prepareOutput()
 
-    return await (suite === 'browser'
-      ? withTemporaryFiles(runCommand)
-      : withBundledWorkers(runCommand))
+    return await (suite === 'browser' ? withTemporaryFiles(runFiles) : withBundledWorkers(runFiles))
   })
 }
 
-const runDirect = (args: ReadonlyArray<string>): Promise<number> =>
-  withBundledWorkers(async (workerEnv) => {
-    const child = Bun.spawn(
-      [process.execPath, 'test', '--parallel', '--isolate=modules', '--randomize', ...args],
-      {
-        cwd: root,
-        env: { ...process.env, ...workerEnv },
-        stdio: ['inherit', 'inherit', 'inherit'],
-      },
-    )
-
-    return await child.exited
-  })
+const runDirect = (args: ReadonlyArray<string>) =>
+  withBundledWorkers((extraEnv) => spawnTests(args, extraEnv))
 
 const namesFiles = (args: ReadonlyArray<string>) =>
   parseArgs({

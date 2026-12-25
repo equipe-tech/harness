@@ -5,7 +5,7 @@ import { readWorkspacePackages, workspaceResolver } from '../../dev/scripts/work
 
 export type Suite = 'core' | 'browser'
 
-const allSuites: ReadonlyArray<Suite> = ['core', 'browser']
+export const allSuites: ReadonlyArray<Suite> = ['core', 'browser']
 
 type FileRule = {
   readonly pattern: RegExp
