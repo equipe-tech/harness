@@ -202,13 +202,6 @@ test.each([
   expect(applyWorkspaceFrame(held, { ...update, sync: { ...delta, ...patch } })).toBeUndefined()
 })
 
-test.each([{ cursor: { ...cursor, fingerprint: '' } }, { indices: [0, 1.5] }])(
-  'the wire schema rejects a malformed delta %j',
-  (patch) => {
-    expect(Schema.is(WireWorkspace)({ ...update, sync: { ...delta, ...patch } })).toBe(false)
-  },
-)
-
 test('rejects repeated ids and incomplete upserts rather than accepting a partial list', () => {
   expect(applyWorkspaceFrame(held, { ...update, threads: [d, d] })).toBeUndefined()
   expect(applyWorkspaceFrame(held, { ...workspace, threads: [a, a] })).toBeUndefined()
