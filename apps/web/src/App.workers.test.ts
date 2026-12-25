@@ -184,6 +184,31 @@ test('folds the finished workers of a long list and keeps the active ones in vie
   expect(titles()).toEqual(folded)
 })
 
+const finished = (index: number, status: ThreadSummary['status'] = 'Done') => ({
+  ...summary(`worker-done-${index}`, `Finished ${index}`, status, id),
+  lastActivityAt: index,
+})
+
+test('keeps a focused worker in Overview until the focus moves to another row', () => {
+  const four = [0, 1, 2, 3].map((index) => finished(index))
+  const overview = HtmlLocator.role('region', { name: 'All workers' })
+  const row = (name: string) => Locator.inside(overview, HtmlLocator.role('button', { name }))
+
+  openWorker()
+    .keepPending('worker')
+    .loaded('workspace', { ...workspace, threads: [coordinator, ...four, finished(4, 'Running')] })
+    .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'Overview' })))
+    .fire(row('Finished 0'), 'focusin', { within: false })
+    .loaded('workspace', { ...workspace, threads: [coordinator, ...four, finished(4)] })
+    .expect(row('Finished 0'))
+    .toExist()
+    .expect(row('Finished 1'))
+    .toBeAbsent()
+    .fire(row('Finished 4'), 'focusin', { within: true })
+    .expect(row('Finished 0'))
+    .toBeAbsent()
+})
+
 test('names the role and settings of a worker in Overview and above its conversation', () => {
   const overview = HtmlLocator.role('region', { name: 'All workers' })
   const details = HtmlLocator.role('group', { name: 'Worker details' })

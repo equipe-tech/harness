@@ -245,6 +245,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedWorker: { id: ThreadId },
   OpenedWorkerOverview: {},
   ToggledFinished: { list: FinishedList },
+  FocusedOverviewRow: { row: Schema.NullOr(Schema.String) },
   ...pullRequestPageMessages,
   ClosedWorkerTab: {},
   ClosedWorkerPanel: {},

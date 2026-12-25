@@ -15,6 +15,7 @@ export const workerActions: WorkerActions<typeof AppMessage.Type> = {
   openedWorker: (id) => AppMessage.OpenedWorker({ id }),
   openedOverview: AppMessage.OpenedWorkerOverview(),
   toggledFinished: (list) => AppMessage.ToggledFinished({ list }),
+  focusedRow: (row) => AppMessage.FocusedOverviewRow({ row }),
   openedCommand: (target) => AppMessage.OpenedCommand({ target }),
   closedCommand: AppMessage.ClosedCommandTab(),
   deletedCommand: (id, target) => AppMessage.RequestedCommandDeletion({ id, target }),

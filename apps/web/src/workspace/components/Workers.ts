@@ -40,6 +40,7 @@ export type WorkerActions<M> = {
   readonly openedWorker: (id: ThreadId) => M
   readonly openedOverview: M
   readonly toggledFinished: (list: FinishedList) => M
+  readonly focusedRow: (row: string | null) => M
   readonly openedCommand: (target: CommandTarget) => M
   readonly toggledCommands: M
   readonly closedCommand: M
@@ -255,7 +256,13 @@ const workerOverview = <M, R>(
   actions: WorkerActions<M>,
 ) => {
   const expanded = panel.unfolded.includes('Workers')
-  const { shown, folded } = foldFinished(workers, workerFinishedAt, expanded)
+
+  const { shown, folded } = foldFinished(
+    workers,
+    workerFinishedAt,
+    expanded,
+    ({ id }) => id === panel.focusedRow,
+  )
 
   return h.section
     .attr('aria-label', 'All workers')
@@ -270,7 +277,7 @@ const workerOverview = <M, R>(
             false,
             actions.openedWorker(worker.id),
             profiles.get(worker.id),
-          ),
+          ).on('focusin', actions.focusedRow(worker.id)),
         ),
       ),
       finishedToggle(h, folded, expanded, actions.toggledFinished('Workers')),
@@ -282,6 +289,7 @@ const overview = <M, R>(h: Html.H<M>, view: PanelView<M, R>, actions: WorkerActi
 
   return h.div
     .class('worker-overview')
+    .on('focusin', actions.focusedRow(null))
     .children(
       environment,
       workers.length > 0 && workerOverview(h, view, actions),

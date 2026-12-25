@@ -22,6 +22,7 @@ export const WorkerPanel = Schema.Struct({
   width: Schema.Number,
   splitDiff: Schema.Boolean,
   unfolded: Schema.Array(FinishedList),
+  focusedRow: Schema.NullOr(Schema.String),
   resize: Schema.NullOr(WidthDrag),
 })
 
@@ -37,6 +38,7 @@ export const closedWorkerPanel: WorkerPanel = {
   width: 420,
   splitDiff: true,
   unfolded: [],
+  focusedRow: null,
   resize: null,
 }
 
@@ -58,6 +60,7 @@ export const openedOverview = (panel: WorkerPanel): WorkerPanel => ({
   tray: null,
   open: true,
   view: 'Overview',
+  focusedRow: null,
 })
 
 export const toggledFinished = (panel: WorkerPanel, list: FinishedList): WorkerPanel => ({

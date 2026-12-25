@@ -29,6 +29,8 @@ type ListView = {
   readonly live: boolean
 }
 
+const rowKey = ({ id, startedAt }: CommandSummary) => `${id}-${startedAt}`
+
 const compactIcon = buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })
 
 const deleteButton = <M>(
@@ -59,7 +61,7 @@ const commandRow = <M>(
   const { name, id } = command
   const { panel, list } = view
 
-  return h.li.key(`${id}-${command.startedAt}`).children(
+  return h.li.key(rowKey(command)).children(
     h.div.class('command-row').children(
       activityRow(h, {
         title: name,
@@ -86,7 +88,13 @@ const commandRows = <M>(
   rows: ReadonlyArray<CommandSummary>,
   actions: WorkerActions<M>,
 ) =>
-  h.ul.class('command-list').children(rows.map((command) => commandRow(h, view, command, actions)))
+  h.ul
+    .class('command-list')
+    .children(
+      rows.map((command) =>
+        commandRow(h, view, command, actions).on('focusin', actions.focusedRow(rowKey(command))),
+      ),
+    )
 
 export const commandTray = <M>(
   h: Html.H<M>,
@@ -132,6 +140,7 @@ export const commandOverview = <M>(h: Html.H<M>, view: ListView, actions: Worker
     rows,
     ({ finishedAt }) => finishedAt ?? undefined,
     expanded,
+    (command) => rowKey(command) === panel.focusedRow,
   )
 
   return (
