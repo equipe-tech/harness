@@ -849,3 +849,27 @@ test('counts every word of a record past the 127-word boundary', () =>
       ])
     }),
   ))
+
+test('damage to an omitted match rebuilds the index only when a search returns that match', () =>
+  isolated((store, db) =>
+    Effect.gen(function* () {
+      yield* store.appendBatch(id, [answer('tide offshore'), answer('tide'), answer('tide')])
+
+      const search = (word: string) => store.searchLog(id, { search: word, limit: 1 }, () => [])
+
+      yield* search('tide')
+
+      db.run("UPDATE thread_search_records SET checksum='damaged' WHERE sequence=1")
+
+      const damaged = () =>
+        db.query("SELECT sequence FROM thread_search_records WHERE checksum='damaged'").values()
+
+      const page = yield* search('tide')
+
+      expect(positions(page)).toEqual([3])
+      expect(page.more).toBe(true)
+      expect(damaged()).toEqual([[1]])
+      expect(positions(yield* search('offshore'))).toEqual([1])
+      expect(damaged()).toEqual([])
+    }),
+  ))
