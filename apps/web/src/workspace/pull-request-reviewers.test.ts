@@ -1,35 +1,27 @@
 import { expect, test } from 'bun:test'
 
 import { reviewerRows } from './pull-request-reviewers.ts'
-import { linked, pullRequestDetail } from './pull-request.test-utils.ts'
+import { commit, linked, pullRequestDetail } from './pull-request.test-utils.ts'
 
-const review = (author: string, state: 'Approved' | 'ChangesRequested', at: number) => ({
-  _tag: 'Review' as const,
-  id: `${author}-${at}`,
-  author,
-  state,
-  body: '',
-  at,
-})
-
-test('marks a review as outdated when a commit came after it and lists blockers first', () => {
+test('marks a review of another commit as outdated whatever its date and lists blockers first', () => {
   const rows = reviewerRows(
-    pullRequestDetail(linked(), {
+    pullRequestDetail(linked({ head: commit('b') }), {
       reviewers: [
         { name: 'davi', state: 'Requested' },
-        { name: 'ayla', state: 'Approved' },
-        { name: 'octocat', state: 'ChangesRequested' },
+        { name: 'bruno', state: 'Approved' },
+        { name: 'ayla', state: 'Approved', commit: commit('a') },
+        { name: 'octocat', state: 'ChangesRequested', commit: commit('b') },
       ],
       activity: [
-        review('ayla', 'Approved', 10),
-        { _tag: 'Commit', id: 'c', author: 'nothingrotf', headline: 'fix', at: 20 },
-        review('octocat', 'ChangesRequested', 30),
+        { _tag: 'Review', id: 'r', author: 'ayla', state: 'Approved', body: '', at: 30 },
+        { _tag: 'Commit', id: commit('b'), author: 'nothingrotf', headline: 'fix', at: 10 },
       ],
     }),
   )
 
   expect(rows.map(({ name, outdated }) => [name, outdated])).toEqual([
     ['octocat', false],
+    ['bruno', false],
     ['ayla', true],
     ['davi', false],
   ])

@@ -1,4 +1,4 @@
-import { PullRequestError } from '@harness/contracts/pull-request'
+import { CommitId, PullRequestError } from '@harness/contracts/pull-request'
 import type { PullRequest, PullRequestTarget } from '@harness/contracts/pull-request'
 import type { PullRequestActivity, PullRequestDetail } from '@harness/contracts/pull-request-detail'
 import { Effect, Schema } from 'effect'
@@ -22,7 +22,7 @@ const detailQuery = `query($owner: String!, $name: String!, $number: Int!, $head
       autoMergeRequest { mergeMethod } viewerCanEnableAutoMerge viewerCanReopen
       headRef { id }
       baseRef { compare(headRef: $head) { behindBy } }
-      latestOpinionatedReviews(first: 50) { nodes { author { ${actorFields} } state } }
+      latestOpinionatedReviews(first: 50) { nodes { author { ${actorFields} } state commit { oid } } }
       reviewRequests(first: 50) { nodes { requestedReviewer {
         ... on User { ${actorFields} } ... on Bot { ${actorFields} }
         ... on Mannequin { ${actorFields} } ... on Team { slug }
@@ -74,7 +74,13 @@ const DetailNode = Schema.Struct({
     Schema.Struct({ compare: Schema.NullOr(Schema.Struct({ behindBy: Schema.Natural })) }),
   ),
   latestOpinionatedReviews: Schema.NullOr(
-    nodes(Schema.Struct({ author: Actor, state: Schema.String })),
+    nodes(
+      Schema.Struct({
+        author: Actor,
+        state: Schema.String,
+        commit: Schema.NullOr(Schema.Struct({ oid: CommitId })),
+      }),
+    ),
   ),
   reviewRequests: Schema.NullOr(
     nodes(
@@ -218,10 +224,12 @@ const activityOf = (node: DetailNode) => {
 type Reviewer = PullRequestDetail['reviewers'][number]
 
 const decidedReviewers = (node: DetailNode): ReadonlyArray<Reviewer> =>
-  (node.latestOpinionatedReviews?.nodes ?? []).flatMap(({ author, state }) => {
+  (node.latestOpinionatedReviews?.nodes ?? []).flatMap(({ author, state, commit }) => {
     const decided = opinion(state)
 
-    return author === null || decided === undefined ? [] : [{ name: author.login, state: decided }]
+    return author === null || decided === undefined
+      ? []
+      : [{ name: author.login, state: decided, ...(commit && { commit: commit.oid }) }]
   })
 
 const requestedReviewers = (node: DetailNode): ReadonlyArray<Reviewer> =>
@@ -291,7 +299,8 @@ const deletable = (node: DetailNode, pullRequest: PullRequest, defaultBranch: st
   repositoryKey(pullRequest.headRepository) === repositoryKey(pullRequest)
 
 export const pullRequestDetails =
-  (transport: GitHubTransport, reader: PullRequestReader) => (target: PullRequestTarget) =>
+  (transport: Pick<GitHubTransport, 'graphql'>, reader: Pick<PullRequestReader, 'observe'>) =>
+  (target: PullRequestTarget) =>
     Effect.gen(function* () {
       const { owner, name, number } = target
       const observed = yield* reader.observe({ owner, name }, { branches: [], numbers: [number] })

@@ -60,6 +60,7 @@ export const PullRequestDetail = Schema.Struct({
     Schema.Struct({
       name: Schema.String,
       state: Schema.Literals(['Approved', 'ChangesRequested', 'Requested']),
+      commit: Schema.optionalKey(CommitId),
     }),
   ),
   suggested: Schema.Array(Login),

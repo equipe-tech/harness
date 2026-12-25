@@ -258,7 +258,7 @@ export const pullRequestCases = (now: number) => {
         detail: {
           reviewers: [
             { name: 'octocat', state: 'ChangesRequested' },
-            { name: 'ayla', state: 'Approved' },
+            { name: 'ayla', state: 'Approved', commit: 'b'.repeat(40) },
             { name: 'davi', state: 'Requested' },
           ],
           comments: 7,
