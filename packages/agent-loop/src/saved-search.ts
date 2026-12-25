@@ -1,7 +1,7 @@
 import { normalize } from 'node:path'
 
 import type { ThreadId } from '@harness/contracts/ids'
-import { Effect } from 'effect'
+import { Effect, Semaphore } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 
 import { signalBits } from './evidence-signals.ts'
@@ -241,8 +241,10 @@ const indexedLookup = (
   writer: SqlClient.SqlClient,
   filename: string,
   queryLog: QueryLog,
-) =>
-  Effect.fnUntraced(function* (
+) => {
+  const ranking = Semaphore.makeUnsafe(1)
+
+  return Effect.fnUntraced(function* (
     id: ThreadId,
     query: LogQuery,
     expression: string,
@@ -250,12 +252,14 @@ const indexedLookup = (
     access?: LogAccess,
   ) {
     for (let attempt = 0; attempt < 3; attempt++) {
-      const page = yield* reader.withTransaction(
+      const lookup = reader.withTransaction(
         Effect.andThen(
           authorizeIndex(reader, id, access),
           select(reader, id, query, expression, filename, fileOperations, access),
         ),
       )
+
+      const page = yield* access ? lookup : ranking.withPermit(lookup)
 
       const result = page && (yield* rankPage(queryLog, id, query, expression, page))
 
@@ -279,6 +283,7 @@ const indexedLookup = (
 
     return undefined
   })
+}
 
 export const makeLogLookup = (
   reader: SqlClient.SqlClient,

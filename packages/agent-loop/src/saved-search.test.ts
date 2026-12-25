@@ -6,7 +6,7 @@ import { BunFileSystem } from '@effect/platform-bun'
 import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { AttachmentId } from '@harness/contracts/input-attachment'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
-import { Deferred, Effect, Fiber, FileSystem } from 'effect'
+import { Deferred, Effect, Fiber, FileSystem, Queue } from 'effect'
 import { Statement } from 'effect/sql'
 
 import { threadDatabaseWorkers } from './thread-database.ts'
@@ -871,5 +871,53 @@ test('damage to an omitted match rebuilds the index only when a search returns t
       expect(damaged()).toEqual([[1]])
       expect(positions(yield* search('offshore'))).toEqual([1])
       expect(damaged()).toEqual([])
+    }),
+  ))
+
+test('two searches ranking at once leave a reader free for other reads', () =>
+  isolated((store) =>
+    Effect.gen(function* () {
+      const ranking = yield* Queue.unbounded<string>()
+      const resume = yield* Deferred.make<void>()
+
+      yield* store.appendBatch(id, [answer('tide'), answer('sand')])
+
+      yield* lookup(store, 'tide')
+
+      const search = (word: string) =>
+        lookup(store, word).pipe(
+          Effect.map(positions),
+          Effect.provideService(Statement.CurrentTransformer, (statement) =>
+            statement.compile()[0].includes('frequencies AS MATERIALIZED')
+              ? Queue.offer(ranking, word).pipe(
+                  Effect.andThen(Deferred.await(resume)),
+                  Effect.as(statement),
+                )
+              : Effect.succeed(statement),
+          ),
+          Effect.forkChild({ startImmediately: true }),
+        )
+
+      const first = yield* search('tide')
+
+      expect(yield* Queue.take(ranking)).toBe('tide')
+
+      const second = yield* search('sand')
+
+      const listing = yield* store
+        .searchLog(id, {}, () => [])
+        .pipe(
+          Effect.tap(() => Queue.offer(ranking, 'listing')),
+          Effect.forkChild({ startImmediately: true }),
+        )
+
+      const next = yield* Queue.take(ranking)
+
+      yield* Deferred.succeed(resume, undefined)
+
+      expect(next).toBe('listing')
+      expect(positions(yield* Fiber.join(listing))).toEqual([2, 1])
+      expect(yield* Fiber.join(first)).toEqual([1])
+      expect(yield* Fiber.join(second)).toEqual([2])
     }),
   ))
