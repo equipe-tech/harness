@@ -1,4 +1,4 @@
-import { Database } from 'bun:sqlite'
+import { Database, SQLiteError } from 'bun:sqlite'
 import type { SQLQueryBindings } from 'bun:sqlite'
 
 import { projectionIntervalMs, serializeSqlError } from './database-protocol.ts'
@@ -28,24 +28,8 @@ const reusableWalBytes = 8 * 1024 * 1024
 const writerBusyTimeoutMs = 5000
 const readerBusyTimeoutMs = 250
 
-const isBusyError = (cause: unknown): boolean => {
-  if (typeof cause !== 'object' || cause === null) {
-    return false
-  }
-
-  const code = 'code' in cause ? cause.code : undefined
-
-  if (
-    typeof code === 'string' &&
-    (code.startsWith('SQLITE_BUSY') || code.startsWith('SQLITE_LOCKED'))
-  ) {
-    return true
-  }
-
-  const errno = 'errno' in cause ? cause.errno : undefined
-
-  return typeof errno === 'number' && ((errno & 0xff) === 5 || (errno & 0xff) === 6)
-}
+const isBusyError = (cause: unknown) =>
+  cause instanceof SQLiteError && [5, 6].includes(cause.errno & 0xff)
 
 const enableWal = async (db: Database, busyTimeoutMs: number) => {
   const deadline = performance.now() + busyTimeoutMs

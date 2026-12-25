@@ -7,10 +7,8 @@ import type { SqlError } from 'effect/sql/SqlError'
 import { deserializeSqlError, lostWorkerError } from './database-protocol.ts'
 import type {
   AppendInput,
-  AppendResult,
   AppendWrite,
   Lookup,
-  LookupResult,
   ProjectionNotice,
   TaskProgressRow,
   WorkerInit,
@@ -190,78 +188,64 @@ const acquire = Effect.fnUntraced(function* (
         ),
   )
 
+  const reply = <Tag extends WorkerSuccess['_tag']>(
+    makeRequest: (id: number) => WorkerRequest,
+    ...tags: ReadonlyArray<Tag>
+  ) =>
+    Effect.filterOrFail(
+      send(makeRequest),
+      (response): response is Extract<WorkerSuccess, { _tag: Tag }> =>
+        tags.some((tag) => tag === response._tag),
+      lostWorkerError,
+    )
+
   const rows = (text: string, params: ReadonlyArray<unknown>) =>
     Effect.flatMap(SqlClient.SafeIntegers, (safeIntegers) =>
-      Effect.flatMap(
-        send((id) => ({ _tag: 'Query', id, text, params, safeIntegers })),
-        (response) =>
-          response._tag === 'Query'
-            ? Effect.succeed(response.value)
-            : Effect.fail(lostWorkerError()),
+      Effect.map(
+        reply((id) => ({ _tag: 'Query', id, text, params, safeIntegers }), 'Query'),
+        ({ value }) => value,
       ),
     )
 
   const values = (text: string, params: ReadonlyArray<unknown>) =>
     Effect.flatMap(SqlClient.SafeIntegers, (safeIntegers) =>
-      Effect.flatMap(
-        send((id) => ({ _tag: 'Values', id, text, params, safeIntegers })),
-        (response) =>
-          response._tag === 'Values'
-            ? Effect.succeed(response.value)
-            : Effect.fail(lostWorkerError()),
+      Effect.map(
+        reply((id) => ({ _tag: 'Values', id, text, params, safeIntegers }), 'Values'),
+        ({ value }) => value,
       ),
     )
 
   const openTasks = cachedRead<ReadonlyArray<TaskProgressRow>>((stamp) =>
-    Effect.flatMap(
-      send((id) => ({ _tag: 'TaskProgress', id, threads: null, stamp })),
-      (response) =>
-        response._tag === 'TaskProgress' || response._tag === 'Unchanged'
-          ? Effect.succeed(response)
-          : Effect.fail(lostWorkerError()),
+    reply(
+      (id) => ({ _tag: 'TaskProgress', id, threads: null, stamp }),
+      'TaskProgress',
+      'Unchanged',
     ),
   )
 
   const snapshot = cachedRead<WorkspaceSnapshotData>((stamp) =>
-    Effect.flatMap(
-      send((id) => ({ _tag: 'WorkspaceSnapshot', id, stamp })),
-      (response) =>
-        response._tag === 'WorkspaceSnapshot' || response._tag === 'Unchanged'
-          ? Effect.succeed(response)
-          : Effect.fail(lostWorkerError()),
-    ),
+    reply((id) => ({ _tag: 'WorkspaceSnapshot', id, stamp }), 'WorkspaceSnapshot', 'Unchanged'),
   )
 
   return {
     connection: statementConnection(rows, values),
-    lookup: (group: ReadonlyArray<Lookup>): Effect.Effect<ReadonlyArray<LookupResult>, SqlError> =>
-      Effect.flatMap(
-        send((id) => ({ _tag: 'Lookups', id, group })),
-        (response) =>
-          response._tag === 'Lookups'
-            ? Effect.succeed(response.value)
-            : Effect.fail(lostWorkerError()),
+    lookup: (group: ReadonlyArray<Lookup>) =>
+      Effect.map(
+        reply((id) => ({ _tag: 'Lookups', id, group }), 'Lookups'),
+        ({ value }) => value,
       ),
     closed: () => closed,
     taskProgress: (threads: ReadonlyArray<ThreadId> | null) =>
       threads === null
         ? openTasks
-        : Effect.flatMap(
-            send((id) => ({ _tag: 'TaskProgress', id, threads, stamp: null })),
-            (response) =>
-              response._tag === 'TaskProgress'
-                ? Effect.succeed(response.value)
-                : Effect.fail(lostWorkerError()),
+        : Effect.map(
+            reply((id) => ({ _tag: 'TaskProgress', id, threads, stamp: null }), 'TaskProgress'),
+            ({ value }) => value,
           ),
-    append: (
-      group: ReadonlyArray<AppendWrite>,
-    ): Effect.Effect<ReadonlyArray<AppendResult>, SqlError> =>
-      Effect.flatMap(
-        send((id) => ({ _tag: 'Append', id, group })),
-        (response) =>
-          response._tag === 'Append'
-            ? Effect.succeed(response.value)
-            : Effect.fail(lostWorkerError()),
+    append: (group: ReadonlyArray<AppendWrite>) =>
+      Effect.map(
+        reply((id) => ({ _tag: 'Append', id, group }), 'Append'),
+        ({ value }) => value,
       ),
     workspaceSnapshot: () => snapshot,
   }
